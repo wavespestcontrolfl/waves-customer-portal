@@ -47,6 +47,13 @@ vi.mock('../utils/api', () => {
   return { default: proxy };
 });
 
+const stripeMocks = vi.hoisted(() => ({
+  getStripe: vi.fn(),
+}));
+vi.mock('../lib/stripeLoader', () => ({
+  getStripe: (...args) => stripeMocks.getStripe(...args),
+}));
+
 import api from '../utils/api';
 import PortalPage, {
   BillingTab,
@@ -485,5 +492,74 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     await waitFor(() => expect(api.getNextService).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(api.getAutopay).toHaveBeenCalledTimes(2));
     expect(screen.getByText('Lawn Care is confirmed')).toBeInTheDocument();
+  });
+
+  it('tears down and remounts the One-Tap Stripe Payment Element across biometric lock/unlock without releasing the held slot', async () => {
+    const peUnmount = vi.fn();
+    const peMount = vi.fn();
+    const peOn = vi.fn((ev, cb) => { if (ev === 'ready') cb(); });
+    const createElement = vi.fn(() => ({ mount: peMount, unmount: peUnmount, on: peOn }));
+    const elementsFn = vi.fn(() => ({ create: createElement }));
+    stripeMocks.getStripe.mockResolvedValue({ elements: elementsFn });
+    api.createSetupIntent.mockResolvedValue({ publishableKey: 'pk_test_123', clientSecret: 'seti_secret_1' });
+    api.getPropertyRecommendations.mockResolvedValue({ available: true, oneTap: true, cards: [PRICED_OFFER] });
+    api.oneTapInit.mockResolvedValue({ ...ONE_TAP_INIT, hasCardOnFile: false });
+    api.oneTapRelease.mockResolvedValue({ released: true });
+
+    vi.useFakeTimers();
+    try {
+      const view = render(<DashboardTab customer={baseCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      fireEvent.click(screen.getByText('Add now — $84.00 per application'));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      fireEvent.click(screen.getByText('Agree and choose a time'));
+      fireEvent.click(screen.getByText(/Arrival 8:00 AM–10:00 AM/));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+      expect(peMount).toHaveBeenCalledTimes(1);
+
+      biometricState.locked = true;
+      view.rerender(<DashboardTab customer={baseCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
+      expect(peUnmount).toHaveBeenCalledTimes(1);
+      expect(api.oneTapRelease).not.toHaveBeenCalled();
+
+      biometricState.locked = false;
+      view.rerender(<DashboardTab customer={baseCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+      await act(async () => { vi.advanceTimersByTime(150); });
+      expect(peMount).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/held for 15 minutes/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves unsaved billing recipient email edits during silent portal refresh while updating balance', async () => {
+    api.getBalance
+      .mockResolvedValueOnce({ currentBalance: 50, openInvoices: [] })
+      .mockResolvedValueOnce({ currentBalance: 125, openInvoices: [] });
+    api.getNotificationPrefs.mockResolvedValue({
+      billingEmail: 'old-billing@example.com',
+      billingReminderChannel: 'sms',
+      invoiceChannel: 'sms',
+      paymentIssueChannel: 'sms',
+      paymentConfirmationChannel: 'sms',
+      billingChannelsAvailable: true,
+      smsEnabled: true,
+    });
+
+    window.history.replaceState({}, '', '/?tab=billing');
+    render(<BrowserRouter><PortalPage /></BrowserRouter>);
+    const emailInput = await screen.findByLabelText('Billing email');
+    expect(emailInput).toHaveValue('old-billing@example.com');
+    expect(await screen.findByText('$50.00')).toBeInTheDocument();
+
+    fireEvent.change(emailInput, { target: { value: 'new-billing@example.com' } });
+    expect(emailInput).toHaveValue('new-billing@example.com');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+    expect(await screen.findByText('$125.00')).toBeInTheDocument();
+    expect(screen.getByLabelText('Billing email')).toHaveValue('new-billing@example.com');
+    expect(api.getNotificationPrefs).toHaveBeenCalledTimes(1);
   });
 });

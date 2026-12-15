@@ -374,6 +374,10 @@ function BiometricGuardedPortal({ locked, children }) {
   return createPortal(children, document.body);
 }
 
+function shouldMountOneTapCard(open, step, mustCollectCard, biometricLocked) {
+  return Boolean(open && step === 'confirm' && mustCollectCard && !biometricLocked);
+}
+
 function useBiometricOverlayLocks(open, onClose) {
   const locked = useBiometricLock();
   const active = open && !locked;
@@ -1878,21 +1882,6 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
     return () => { stale = true; };
   }, [open, card, resume]);
 
-  // Leaving the confirm step ("Change time") unmounts the Payment Element's
-  // container — tear the Stripe objects down with it so the mount effect can
-  // rebuild from scratch on return (a lingering elementsRef made it bail and
-  // the customer got a dead card form).
-  useEffect(() => {
-    if (step === 'confirm') return;
-    if (paymentElementRef.current) {
-      try { paymentElementRef.current.unmount(); } catch { /* already gone */ }
-    }
-    paymentElementRef.current = null;
-    elementsRef.current = null;
-    stripeRef.current = null;
-    setCardReady(false);
-  }, [step]);
-
   // Release the hold when the overlay closes without a completed purchase.
   useEffect(() => {
     if (!open) return undefined;
@@ -1954,8 +1943,25 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
   // the EXISTING portal save-card sequence (SetupIntent → Payment Element →
   // save), with the same locked consent copy. Save only; no charge.
   const mustCollectCard = !!init && (!init.hasCardOnFile || needsCard) && !cardSaved;
+  const showCardElement = shouldMountOneTapCard(open, step, mustCollectCard, biometricLocked);
+
+  // Leaving the confirm step ("Change time") or covering the overlay under
+  // Face ID lock unmounts the Payment Element's container — tear the Stripe
+  // objects down with it so the mount effect rebuilds cleanly on return/unlock
+  // while keeping the purchase and held slot intact.
   useEffect(() => {
-    if (!open || step !== 'confirm' || !mustCollectCard || elementsRef.current) return undefined;
+    if (showCardElement) return;
+    if (paymentElementRef.current) {
+      try { paymentElementRef.current.unmount(); } catch { /* already gone */ }
+    }
+    paymentElementRef.current = null;
+    elementsRef.current = null;
+    stripeRef.current = null;
+    setCardReady(false);
+  }, [showCardElement]);
+
+  useEffect(() => {
+    if (!showCardElement || elementsRef.current) return undefined;
     let stale = false;
     (async () => {
       setCardBusy(true);
@@ -1985,7 +1991,7 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
       }
     })();
     return () => { stale = true; };
-  }, [open, step, mustCollectCard]);
+  }, [showCardElement]);
 
   const handleSaveCard = async () => {
     if (!stripeRef.current || !elementsRef.current || cardBusy) return;
@@ -7566,7 +7572,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
       // not fetch saved-card details it will never render (the cards route
       // is not widened for cancelled reads either).
       cancelledAccount ? Promise.resolve({ cards: [] }) : api.getCards(),
-      cancelledAccount ? Promise.resolve(null) : api.getNotificationPrefs().catch(() => null),
+      // Automatic/silent refreshes update balance, payments, cards, and Auto Pay
+      // without clobbering unsaved billing email or notification preference edits.
+      cancelledAccount || silent ? Promise.resolve(undefined) : api.getNotificationPrefs().catch(() => null),
       api.getAutopay().catch(() => ({ state: 'unknown', loadError: true })),
     ])
       .then(([payData, balData, cardData, prefsData, autopayData]) => {
@@ -7579,29 +7587,31 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           setCards(cardData.cards || []);
           setAutopay(autopayData);
         }
-        setBillingPrefsLoadError(!prefsData);
-        if (prefsData) {
-          setBillingEmail(prefsData.billingEmail || '');
-          setSavedBillingEmail(prefsData.billingEmail || '');
-          setBillingReminderChannel(prefsData.billingReminderChannel || 'sms');
-          setInvoiceChannel(prefsData.invoiceChannel || 'sms');
-          setSavedInvoiceChannel(prefsData.invoiceChannel || 'sms');
-          setPaymentIssueChannel(prefsData.paymentIssueChannel || 'sms');
-          setSavedPaymentIssueChannel(prefsData.paymentIssueChannel || 'sms');
-          setPaymentSmsOff(prefsData.paymentConfirmationSms === false);
-          setPaymentSmsReenabled(false);
-          setPaymentConfirmationChannel(prefsData.paymentConfirmationChannel || 'sms');
-          setReceiptChannelEdited(false);
-          setReceiptEditMarkAccepted(prefsData.receiptChannelEditMark === true);
-          const nextBillingChannels = Object.fromEntries(BILLING_CHANNEL_FIELDS.map((field) => [
-            field.key,
-            normalizeBillingChannels(prefsData[field.key], prefsData[field.legacyKey] || 'sms'),
-          ]));
-          setBillingChannelsAvailable(prefsData.billingChannelsAvailable === true);
-          setBillingChannels(nextBillingChannels);
-          setSavedBillingChannels(nextBillingChannels);
-          setAppPreferencesAvailable(prefsData.appPreferencesAvailable === true);
-          setSmsPrefEnabled(prefsData.smsEnabled !== false);
+        if (!silent) {
+          setBillingPrefsLoadError(!prefsData);
+          if (prefsData) {
+            setBillingEmail(prefsData.billingEmail || '');
+            setSavedBillingEmail(prefsData.billingEmail || '');
+            setBillingReminderChannel(prefsData.billingReminderChannel || 'sms');
+            setInvoiceChannel(prefsData.invoiceChannel || 'sms');
+            setSavedInvoiceChannel(prefsData.invoiceChannel || 'sms');
+            setPaymentIssueChannel(prefsData.paymentIssueChannel || 'sms');
+            setSavedPaymentIssueChannel(prefsData.paymentIssueChannel || 'sms');
+            setPaymentSmsOff(prefsData.paymentConfirmationSms === false);
+            setPaymentSmsReenabled(false);
+            setPaymentConfirmationChannel(prefsData.paymentConfirmationChannel || 'sms');
+            setReceiptChannelEdited(false);
+            setReceiptEditMarkAccepted(prefsData.receiptChannelEditMark === true);
+            const nextBillingChannels = Object.fromEntries(BILLING_CHANNEL_FIELDS.map((field) => [
+              field.key,
+              normalizeBillingChannels(prefsData[field.key], prefsData[field.legacyKey] || 'sms'),
+            ]));
+            setBillingChannelsAvailable(prefsData.billingChannelsAvailable === true);
+            setBillingChannels(nextBillingChannels);
+            setSavedBillingChannels(nextBillingChannels);
+            setAppPreferencesAvailable(prefsData.appPreferencesAvailable === true);
+            setSmsPrefEnabled(prefsData.smsEnabled !== false);
+          }
         }
         setLoading(false);
       }).catch(err => {
