@@ -27,6 +27,7 @@ const {
 } = require('./sms-solicitation-classifier');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { knownCallerPhoneExists } = require('../utils/known-caller-phone');
+const { hasAutoLinkedSmsContact } = require('./sms-household-link');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 
 const ENTRY_POINT = 'cold_text_auto_reply';
@@ -210,7 +211,7 @@ async function findPriorContactRace(conn, args) {
   const recruitingCheck = isRecruitingPhoneFn || require('../utils/recruiting-thread-scope').isRecruitingPhone;
   const last10Expr = (col) => `RIGHT(REGEXP_REPLACE(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10) = ?`;
   const [hasCust, hasLead, hasRecruit, hasVmClaim, hasLeadAuto, hasOutSms, hasOutAudit, hasPrevIn, staleThread] = await Promise.all([
-    knownCallerPhoneExists(conn, from),
+    knownCallerPhoneExists(conn, from).then((hit) => hit || hasAutoLinkedSmsContact(conn, from)),
     conn('leads').whereNull('deleted_at').whereRaw(last10Expr('phone'), [phoneDigits]).first('id'),
     recruitingCheck(from),
     conn('voicemail_sms_claims').where((w) => w.where({ phone: from }).orWhereRaw(last10Expr('phone'), [phoneDigits])).first('phone'),

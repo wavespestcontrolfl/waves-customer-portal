@@ -7,6 +7,7 @@ const {
   matchHouseholdAccountFromSmsText,
   autoLinkSmsHouseholdContact,
   resolveOrAutoLinkHouseholdForInbound,
+  hasAutoLinkedSmsContact,
   _private,
 } = require('../services/sms-household-link');
 
@@ -444,7 +445,7 @@ describe('sms-household-link Part 2: deterministic street + holder-name auto-lin
     ]);
     expect(updated.service_preferences.office_confirmed_slot_phones).toBeUndefined();
     expect(updated.service_preferences.login_attested_phone_keys).toBeUndefined();
-    // Inbox/bell attribution resolves auto_linked_sms_contacts ONLY while gate is 'true'; turning gate off/shadow hides them immediately:
+    // Inbox/bell attribution and cold-text suppression resolve auto_linked_sms_contacts ONLY while gate is 'true':
     const prevGate = process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
     try {
       process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = 'true';
@@ -452,11 +453,14 @@ describe('sms-household-link Part 2: deterministic street + holder-name auto-lin
         customerId: CUST_ID, slotKind: 'auto_linked_sms', autoLinked: true, displayLabel: 'Jordan Rivera (Alex Rivera)',
       });
       expect(await listUniqueHouseholdPhonesForCustomer(dbLive, CUST_ID)).toEqual([HOUSEHOLD_PHONE]);
+      expect(await hasAutoLinkedSmsContact(dbLive, HOUSEHOLD_PHONE)).toBe(true);
       delete process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
       expect(await resolveSavedHouseholdSmsContact(dbLive, HOUSEHOLD_PHONE)).toBeNull();
       expect(await listUniqueHouseholdPhonesForCustomer(dbLive, CUST_ID)).toEqual([]);
+      expect(await hasAutoLinkedSmsContact(dbLive, HOUSEHOLD_PHONE)).toBe(false);
       process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = 'shadow';
       expect(await resolveSavedHouseholdSmsContact(dbLive, HOUSEHOLD_PHONE)).toBeNull();
+      expect(await hasAutoLinkedSmsContact(dbLive, HOUSEHOLD_PHONE)).toBe(false);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
       else process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = prevGate;
@@ -492,7 +496,7 @@ describe('sms-household-link Part 2: deterministic street + holder-name auto-lin
     expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop UnitB2', dbUnitA._state.customers[0])).toBe(true);
     expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop UnitA1', dbUnitA._state.customers[0])).toBe(false);
 
-    // Competing unit-first customer row ('Apt 4, 123 Main St') breaks uniqueness against '123 Main St':
+    // Competing unit-first customer rows (with or without directional) break uniqueness:
     const dbUnitFirst = makeFakeDb({
       customers: [
         makeCustomer({ id: CUST_ID, address_line1: '123 Main St' }),
@@ -500,6 +504,23 @@ describe('sms-household-link Part 2: deterministic street + holder-name auto-lin
       ],
     });
     expect(await matchHouseholdAccountFromSmsText(dbUnitFirst, { phone: HOUSEHOLD_PHONE, body: 'Alex Rivera at 123 Main St' })).toBeNull();
+    const dbUnitFirstDir = makeFakeDb({
+      customers: [
+        makeCustomer({ id: CUST_ID, address_line1: '123 Main St W' }),
+        makeCustomer({ id: OTHER_CUST_ID, phone: ALT_PHONE, address_line1: 'Apt 4, 123 Main St W' }),
+      ],
+    });
+    expect(await matchHouseholdAccountFromSmsText(dbUnitFirstDir, { phone: HOUSEHOLD_PHONE, body: 'Alex Rivera at 123 Main St W' })).toBeNull();
+
+    // Full address without comma before city/state/ZIP still matches customer city while preserving compound-street guard:
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Hi this is Jordan Rivera at 742 Pine Harbor Loop Sarasota FL 34202',
+    })).toMatchObject({ strongMatch: true, customerId: CUST_ID });
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Hi this is Jordan Rivera at 742 Pine Harbor Loop Sarasota',
+    })).toMatchObject({ strongMatch: true, customerId: CUST_ID });
 
     // Compound streets, spelled-out/comma directions, hyphenated house numbers, and suffixless+conflicting history:
     const dbBayView = makeFakeDb({ customers: [makeCustomer({ address_line1: '123 Bay View' })] });

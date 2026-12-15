@@ -181,6 +181,23 @@ describe('SMS auto-linked household contact isolation guards (PR 2A)', () => {
     );
     expect(intlCarried.auto_linked_sms_slot_phones).toEqual([{ phone_key: UK_SAME_SUFFIX, source: 'sms_auto_link' }]);
 
+    // carrySlotPreferenceArrays also preserves auto_linked_sms_contacts from loser onto winner while deduplicating held phones:
+    const carriedContacts = dedupeTest.carrySlotPreferenceArrays(
+      {
+        auto_linked_sms_contacts: [
+          { phone: HOUSEHOLD_PHONE, phone_key: '9415550142', name: 'Jordan Rivera', source: 'sms_auto_link' },
+          { phone: HOLDER_PHONE, phone_key: '9415550101', name: 'Duplicate Primary', source: 'sms_auto_link' },
+        ],
+      },
+      {},
+      new Set(),
+      makeCustomer(),
+      {},
+    );
+    expect(carriedContacts.auto_linked_sms_contacts).toEqual([
+      { phone: HOUSEHOLD_PHONE, phone_key: '9415550142', name: 'Jordan Rivera', source: 'sms_auto_link' },
+    ]);
+
     const staleConfirm = dedupeTest.carrySlotPreferenceArrays(
       { office_confirmed_slot_phones: [{ phone_key: '9415550142', by: 'old-admin', at: '2026-01-01T00:00:00Z' }] },
       { auto_linked_sms_slot_phones: [{ phone_key: '9415550142', source: 'sms_auto_link' }] },
