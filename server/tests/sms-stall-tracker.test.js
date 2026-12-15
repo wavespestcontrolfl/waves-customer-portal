@@ -13,6 +13,7 @@ function makeMockConn({ outbounds = [], calls = [] } = {}) {
       where: () => chain,
       whereIn: () => chain,
       whereNotNull: () => chain,
+      whereRaw: () => chain,
       modify: () => chain,
       orderBy: () => chain,
       select: async () => (table === 'sms_log' ? outbounds : calls),

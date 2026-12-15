@@ -16,6 +16,7 @@ const db = require('../models/db');
 const { followUpDueAt, loadSlaCalendar } = require('./followup-sla-watcher');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { phoneIdentityKey } = require('../utils/phone');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 
 const DEFAULT_OPEN_MINUTES = 30;
 const LOOKBACK_HOURS = 48;
@@ -63,12 +64,14 @@ async function findOverdueStallThreads({
   calendar = null,
 } = {}) {
   const since = new Date(now.getTime() - LOOKBACK_HOURS * 3600000);
-  const outbounds = await conn('sms_log')
-    .where({ direction: 'outbound' })
-    .whereIn('message_type', ['manual', 'ai_approved', 'ai_revised'])
-    .whereIn('status', ['queued', 'sent', 'delivered'])
-    .whereNotNull('customer_id')
-    .where('created_at', '>=', since)
+  const outbounds = await excludeUnresolvedSendReservations(
+    conn('sms_log')
+      .where({ direction: 'outbound' })
+      .whereIn('message_type', ['manual', 'ai_approved', 'ai_revised'])
+      .whereIn('status', ['queued', 'sent', 'delivered'])
+      .whereNotNull('customer_id')
+      .where('created_at', '>=', since),
+  )
     .orderBy('created_at', 'asc')
     .select('id', 'customer_id', 'to_phone', 'message_body', 'created_at');
 
