@@ -46,9 +46,9 @@ const INVOICE_REQUIRED_READERS = [
 ];
 const FULL_SCAN_TRIGGERS = new Set([...ALL_BASELINES, ...DATE_HOME_RELS, 'scripts/lib/compat-shim-scan.js']);
 const REQUIRED_DATE_EXPORTS = {
-  'server/utils/datetime-et.js': ['addETDays', 'etDateString', 'etCalendarDaysUntil', 'validCalendarDate'],
+  'server/utils/datetime-et.js': ['addETDays', 'etDateString', 'formatETDate', 'etCalendarDaysUntil', 'validCalendarDate'],
   'server/utils/date-only.js': ['dateOnlyString', 'validDateOnly'],
-  'server/utils/staff-time-work-date.js': ['addStaffWorkDays'],
+  'server/utils/staff-time-work-date.js': ['addStaffWorkDays', 'staffWorkDate'],
 };
 const ONE_DAY_MS = '(?:86400000|86_400_000|864e5|8\\.64e7|24 *\\* *60 *\\* *60 *\\* *1000|60 *\\* *60 *\\* *24 *\\* *1000|1000 *\\* *60 *\\* *60 *\\* *24|60 *\\* *24 *\\* *60 *\\* *1000|24 *\\* *3600 *\\* *1000|3600 *\\* *24 *\\* *1000|1000 *\\* *3600 *\\* *24|86400 *\\* *1000|1000 *\\* *86400)';
 const ANY_DAY_MS = new RegExp(`(?<![\\w.])${ONE_DAY_MS}(?![\\w.])`, 'g');

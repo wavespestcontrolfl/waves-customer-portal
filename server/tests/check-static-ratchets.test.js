@@ -41,9 +41,9 @@ function makeFixtureRepo() {
   writeRel(
     dir,
     'server/utils/datetime-et.js',
-    'module.exports = { addETDays: () => "", etDateString: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };\n',
+    'module.exports = { addETDays: () => "", etDateString: () => "", formatETDate: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };\n',
   );
-  writeRel(dir, 'server/utils/staff-time-work-date.js', 'module.exports = { addStaffWorkDays: () => "" };\n');
+  writeRel(dir, 'server/utils/staff-time-work-date.js', 'module.exports = { addStaffWorkDays: () => "", staffWorkDate: () => "" };\n');
   writeRel(dir, 'server/utils/date-only.js', 'module.exports = { dateOnlyString: () => "", validDateOnly: () => true };\n');
   for (const rel of [
     'server/services/billing-lane.js',
@@ -163,7 +163,7 @@ describe('scripts/check-static-ratchets.js', () => {
       [
         'throw new Error("MUST NEVER EXECUTE");',
         'function customDateHelper(d) { return String(d); }',
-        'module.exports = { addETDays: () => "", etDateString: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "", customDateHelper };',
+        'module.exports = { addETDays: () => "", etDateString: () => "", formatETDate: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "", customDateHelper };',
       ].join('\n'),
     );
 
@@ -229,7 +229,7 @@ describe('scripts/check-static-ratchets.js', () => {
       [
         "const h1 = require('./holidays.json');",
         "const h2 = require('./holidays');",
-        'module.exports = { h1, h2, addETDays: () => "", etDateString: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
+        'module.exports = { h1, h2, addETDays: () => "", etDateString: () => "", formatETDate: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
       ].join('\n'),
     );
     git(dir, ['add', '.']);
@@ -241,14 +241,22 @@ describe('scripts/check-static-ratchets.js', () => {
 
     fs.unlinkSync(path.join(dir, 'server/services/stripe-pricing.js'));
     writeRel(dir, 'server/routes/billing-v2.js', 'module.exports = { ok: true };\n');
+    writeRel(
+      dir,
+      'server/utils/datetime-et.js',
+      'module.exports = { addETDays: () => "", etDateString: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };\n',
+    );
+    writeRel(dir, 'server/utils/staff-time-work-date.js', 'module.exports = { addStaffWorkDays: () => "" };\n');
     git(dir, ['add', '-A']);
-    git(dir, ['commit', '-m', 'delete billing home and drop amount_paid']);
+    git(dir, ['commit', '-m', 'delete billing home, drop amount_paid, and drop required date exports']);
     const badHead = git(dir, ['rev-parse', 'HEAD']);
     const badRes = runStaticRatchets({ cwd: dir, base: jsonHead, head: badHead });
     expect(badRes.ok).toBe(false);
     const joined = badRes.failures.join('\n');
     expect(joined).toContain('[billing-rule-home] missing home file server/services/stripe-pricing.js');
     expect(joined).toContain('[invoice-amount-owed] server/routes/billing-v2.js: required owed-amount reader must carry amount_paid');
+    expect(joined).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export formatETDate');
+    expect(joined).toContain('[date-arithmetic-home] server/utils/staff-time-work-date.js: missing required export staffWorkDate');
   });
 
   test('static AST date-sink extraction matches runtime exports on the real Waves date helper modules', () => {
