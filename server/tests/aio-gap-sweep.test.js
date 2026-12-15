@@ -100,6 +100,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({
   request: jest.fn(),
+  isPaymentRequired: jest.fn(() => false),
   serpLocation: jest.requireActual('../services/seo/dataforseo').serpLocation,
 }));
 
@@ -126,6 +127,7 @@ const rowOf = (query) => mockState.results.find((r) => r.query === query);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  dataforseo.isPaymentRequired.mockReturnValue(false);
   Object.assign(mockState, { runs: [], results: [], gsc: [], gap: [], managed: [], queries: [], ids: 0, insertError: null, failResultUpdates: 0 });
 });
 
@@ -555,6 +557,37 @@ describe('processSweepChunk', () => {
     const logged = logger.error.mock.calls.map((c) => c.join(' ')).join('\n');
     expect(logged).toContain('res-x');
     expect(logged).not.toContain('941 555 0100');
+  });
+
+  test('pauses without claiming rows or spending budget when DataForSEO 402 cooldown is already active', async () => {
+    const run = openRun({ max_cost_usd: 0.05 });
+    for (let i = 0; i < 5; i += 1) pendingRow(`q${i}`, { impressions_90d: 100 - i });
+    dataforseo.isPaymentRequired.mockReturnValue(true);
+
+    const out = await sweep.processSweepChunk({ chunkSize: 5 });
+    expect(dataforseo.request).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ runId: run.id, processed: 0, errors: 0, costUsd: 0, status: 'open' });
+    expect(run.status).toBe('open');
+    expect(run.attempted).toBe(0);
+    expect(run.cost_usd).toBe(0);
+    expect(mockState.results.every((r) => r.status === 'pending')).toBe(true);
+  });
+
+  test('stops the chunk, releases the row back to pending, and books $0 cost when a request hits 402', async () => {
+    const run = openRun({ max_cost_usd: 0.05 });
+    for (let i = 0; i < 6; i += 1) pendingRow(`q${i}`, { impressions_90d: 100 - i });
+    dataforseo.request.mockImplementation(async (_path, _body, _retries, opts = {}) => {
+      dataforseo.isPaymentRequired.mockReturnValue(true);
+      if (opts.onPaymentRequired) opts.onPaymentRequired();
+      return null;
+    });
+
+    const out = await sweep.processSweepChunk({ chunkSize: 6 });
+    expect(out).toMatchObject({ runId: run.id, processed: 0, errors: 0, costUsd: 0, status: 'open' });
+    expect(run.status).toBe('open');
+    expect(run.attempted).toBe(0);
+    expect(run.cost_usd).toBe(0);
+    expect(mockState.results.every((r) => r.status === 'pending' && r.captured_at == null)).toBe(true);
   });
 });
 

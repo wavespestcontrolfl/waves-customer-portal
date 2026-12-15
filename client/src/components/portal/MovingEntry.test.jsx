@@ -5,6 +5,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../utils/api', () => ({ default: { getMovingEntry: vi.fn(), startMove: vi.fn() } }));
@@ -70,6 +71,21 @@ describe('MovingEntry', () => {
 
     api.startMove.mockResolvedValueOnce({ path: 'https://elsewhere.example/x' });
     expect(await openMovingPage()).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('uses SPA navigation inside a router without reloading the document', async () => {
+    api.startMove.mockResolvedValueOnce({ path: '/moving/spa-tok' });
+    render(
+      <MemoryRouter initialEntries={['/?tab=plan']}>
+        <Routes>
+          <Route path="/" element={<MovingEntry enabled />} />
+          <Route path="/moving/:token" element={<div>Moving SPA page</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: MOVING_HEADLINE }));
+    expect(await screen.findByText('Moving SPA page')).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
   });
 });

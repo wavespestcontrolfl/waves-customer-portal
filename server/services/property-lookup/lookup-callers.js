@@ -32,46 +32,46 @@
 const CALLERS = freezeEntries({
   // Staff, can answer: the admin estimate tool's own lookup route (occupancy
   // buttons on the panel; wholeProperty for an association job).
-  admin_estimate_tool: { surface: 'staff', suiteSizing: true, calls: 1, file: 'routes/property-lookup-v2.js', why: 'the panel asks and answers the scope question' },
+  admin_estimate_tool: { surface: 'staff', suiteSizing: true, livePermitLookup: true, calls: 1, file: 'routes/property-lookup-v2.js', why: 'the panel asks and answers the scope question' },
   // Automation that drafts a priced estimate from a call: the composer's own
   // commercial verdict answers for it, and an unresolved scope goes red.
-  estimator_engine: { surface: 'automation', suiteSizing: true, calls: 1, file: 'services/estimator-engine/index.js', why: 'the engine answers scope from the call and refuses to price an unresolved one' },
+  estimator_engine: { surface: 'automation', suiteSizing: true, livePermitLookup: true, calls: 1, file: 'services/estimator-engine/index.js', why: 'the engine answers scope from the call and refuses to price an unresolved one' },
   // Staff, but no answer surface: the legacy GET lookup route (no client
   // reads it today) and the Intelligence Bar's lookup tool. A suite question
   // raised here could not be answered, and its 409 at pricing would block
   // the bar. Suite sizing stays with the admin estimate tool.
-  admin_lookup_get: { surface: 'staff', suiteSizing: false, calls: 1, file: 'routes/admin-property-lookup.js', why: 'no answer surface' },
-  intelligence_bar_lookup: { surface: 'staff', suiteSizing: false, calls: 1, file: 'services/intelligence-bar/estimate-tools.js', why: 'no answer surface; suite sizing is the estimate tool\'s' },
+  admin_lookup_get: { surface: 'staff', suiteSizing: false, livePermitLookup: true, calls: 1, file: 'routes/admin-property-lookup.js', why: 'no answer surface' },
+  intelligence_bar_lookup: { surface: 'staff', suiteSizing: false, livePermitLookup: true, calls: 1, file: 'services/intelligence-bar/estimate-tools.js', why: 'no answer surface; suite sizing is the estimate tool\'s' },
   // Staff editor for lawn / bed / tree areas: the building is not what it
   // measures.
-  property_service_areas: { surface: 'staff', suiteSizing: false, calls: 1, file: 'services/property-service-areas.js', why: 'area editor; building size is not read' },
+  property_service_areas: { surface: 'staff', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/property-service-areas.js', why: 'area editor; building size is not read' },
   // Cache warm after a call: the engine opts in itself when it runs.
-  call_cache_warm: { surface: 'automation', suiteSizing: false, calls: 1, file: 'services/call-property-lookup.js', why: 'warms the shared cache; the consumer decides' },
+  call_cache_warm: { surface: 'automation', suiteSizing: false, livePermitLookup: true, calls: 1, file: 'services/call-property-lookup.js', why: 'warms the shared cache; the consumer decides' },
   // Customer-facing: the website quote and lookup, the portal / chat pricing,
   // the service report cross-sell and its warm. Never a Places listing, never
   // a suite size (#4840: public surfaces keep the ordinary lookup).
-  public_property_lookup: { surface: 'public', suiteSizing: false, calls: 1, file: 'routes/public-property-lookup.js', why: 'customer surface' },
-  public_quote: { surface: 'public', suiteSizing: false, calls: 1, file: 'routes/public-quote.js', why: 'customer surface, cache-only' },
-  customer_pricing_ai: { surface: 'customer', suiteSizing: false, calls: 1, file: 'services/customer-pricing-ai.js', why: 'customer self-quote' },
-  report_cross_sell: { surface: 'customer', suiteSizing: false, calls: 1, file: 'services/service-report/cross-sell.js', why: 'customer report, cache-only' },
-  report_cross_sell_prewarm: { surface: 'automation', suiteSizing: false, calls: 1, file: 'services/service-report/evidence-prewarm.js', why: 'warms the cross-sell cache for a customer report' },
+  public_property_lookup: { surface: 'public', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'routes/public-property-lookup.js', why: 'customer surface' },
+  public_quote: { surface: 'public', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'routes/public-quote.js', why: 'customer surface, cache-only' },
+  customer_pricing_ai: { surface: 'customer', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/customer-pricing-ai.js', why: 'customer self-quote' },
+  report_cross_sell: { surface: 'customer', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/service-report/cross-sell.js', why: 'customer report, cache-only' },
+  report_cross_sell_prewarm: { surface: 'automation', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/service-report/evidence-prewarm.js', why: 'warms the cross-sell cache for a customer report' },
   // The one-time job to plan offer's price (buildStartOffer in cross-sell.js): a job computes it with nobody
   // watching, and it goes to the customer in an offer email. Its own file and entry, so it never runs under the
   // report card's decision. Cache-only, with strict cache reads; a customer surface, so never a suite size.
-  plan_start_offer: { surface: 'customer', suiteSizing: false, calls: 1, file: 'services/service-report/start-offer-lookup.js', why: 'customer offer price that a job computes: cache-only, strict cache reads' },
+  plan_start_offer: { surface: 'customer', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/service-report/start-offer-lookup.js', why: 'customer offer price that a job computes: cache-only, strict cache reads' },
   // Website lead drafts (GATE_LEAD_DRAFT_PROPERTY_LOOKUP): a free cache read
   // when the draft is built, and one live lookup in the background for a
   // draft priced on the default size. Only a county-assessed single-family
   // home and lot at an address with no unit is used; no answer surface.
-  lead_draft: { surface: 'automation', suiteSizing: false, calls: 2, file: 'services/lead-draft-measurements.js', why: 'a cache-only read when the draft is built, then one background lookup for a draft still on the default size; county home and lot only' },
+  lead_draft: { surface: 'automation', suiteSizing: false, livePermitLookup: true, calls: 2, file: 'services/lead-draft-measurements.js', why: 'a cache-only read when the draft is built, then one background lookup for a draft still on the default size; county home and lot only' },
   // The app-made new-home estimate for a customer's move (GATE_MOVING_AUTO_ESTIMATE): one
   // lookup of the new address per move, priced only on the county-assessed home and lot of
   // a single-family house; no answer surface, the office prices anything else.
-  moving_auto_estimate: { surface: 'automation', suiteSizing: false, calls: 1, file: 'services/moving-auto-estimate.js', why: 'one lookup per move; county home and lot only; the office prices anything else' },
+  moving_auto_estimate: { surface: 'automation', suiteSizing: false, livePermitLookup: true, calls: 1, file: 'services/moving-auto-estimate.js', why: 'one lookup per move; county home and lot only; the office prices anything else' },
   // The technician estimate tool's price preview (GATE_TECH_ESTIMATES): a free cache-only read of the visit's or the
   // typed address, then at most one live lookup on a miss (counted against the technician's daily budget), priced
   // at list price. A technician cannot answer a suite or whole-building question.
-  tech_estimate_tool: { surface: 'staff', suiteSizing: false, calls: 2, file: 'services/tech-estimate-price.js', why: 'technician price preview: a cache-only read, then one live lookup on a miss; no way to answer the scope question' },
+  tech_estimate_tool: { surface: 'staff', suiteSizing: false, livePermitLookup: true, calls: 2, file: 'services/tech-estimate-price.js', why: 'technician price preview: a cache-only read, then one live lookup on a miss; no way to answer the scope question' },
 });
 
 function freezeEntries(registry) {
@@ -97,8 +97,12 @@ const TRIO_CALLERS = freezeEntries({
 function lookupOptionsFor(callerId, extra = {}) {
   const caller = CALLERS[callerId];
   if (!caller) throw new Error(`unknown property-lookup caller: ${callerId}`);
-  const { commercialSuiteSizing: _ignored, ...rest } = extra;
-  return caller.suiteSizing ? { ...rest, commercialSuiteSizing: true } : rest;
+  const { commercialSuiteSizing: _ignoredSuite, livePermitLookup: _ignoredLivePermit, ...rest } = extra;
+  return {
+    ...rest,
+    ...(caller.suiteSizing ? { commercialSuiteSizing: true } : {}),
+    ...(caller.livePermitLookup ? { livePermitLookup: true } : {}),
+  };
 }
 
 module.exports = { CALLERS, TRIO_CALLERS, lookupOptionsFor };

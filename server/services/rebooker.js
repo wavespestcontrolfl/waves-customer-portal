@@ -804,6 +804,22 @@ const SERIES_MOVE_SNAPSHOT_COLUMNS = [
 // The two automatic night writers: auto-dispatch and the day re-plan (services/day-replan, owner 2026-11-03). Neither
 // is a person's choice of date or time, so neither stamps a date exception, ends a customer-pick hand-off, or resets the
 // recurring due date; both fail closed on an unreadable blackout list.
+const { assertAutomatedVisitMovesAllowed } = require('./scheduling/visit-promise-chokepoint');
+
+function buildSeriesChokepointRequests(siblings, startIdx, preservedFutureIds, projectOccurrenceDate, newWindow) {
+  const requests = [];
+  for (let i = startIdx; i < siblings.length; i += 1) {
+    const sib = siblings[i];
+    if (!RESCHEDULABLE_STATUSES.has(sib.status)) continue;
+    if (i > startIdx && preservedFutureIds.has(String(sib.id))) continue;
+    const isAnchor = i === startIdx;
+    const targetDate = isAnchor ? dateOnly(projectOccurrenceDate(0, sib)) : dateOnly(projectOccurrenceDate(i - startIdx, sib));
+    const windowStart = isAnchor ? (newWindow?.start ?? sib.window_start) : sib.window_start;
+    requests.push({ id: sib.id, date: targetDate, windowStart });
+  }
+  return requests;
+}
+
 const isNightWriter = (initiatedBy) => initiatedBy === 'auto_dispatch' || initiatedBy === 'day_replan';
 
 // One exception (owner 2026-11-26, the night run moves a plan's first visit): a night writer's day move of the PARENT row
@@ -2943,10 +2959,9 @@ class SmartRebooker {
       // for a grouped member, its own derived window — so a guard can judge
       // the placement being written rather than the caller's plan.
       if (typeof options.moveGuard === 'function') {
-        await options.moveGuard({
-          trx, technicianId: keptTechId, service, destination: { date: newDateStr, windowStart: updates.window_start },
-        });
+        await options.moveGuard({ trx, technicianId: keptTechId, service, destination: { date: newDateStr, windowStart: updates.window_start } });
       }
+      await assertAutomatedVisitMovesAllowed(trx, [{ id: serviceId, date: newDateStr, windowStart: updates.window_start }], { initiatedBy });
       // Row lock on the moving stop itself, immediately before verify
       // (Codex round 1 P1 on PR #5267, PRRT_kwDOR3YQi86mzgqH):
       // verifyArrivalCapacity's own row lock only covers the DESTINATION
@@ -4324,14 +4339,9 @@ class SmartRebooker {
         }
         await options.moveGuard({ trx, technicianId: siblings[droppedIdx].technician_id, service: guardedService, nextVisit });
       }
-      // First recurring-config write, after every reviewed destination was
-      // re-probed and accepted under its occupancy lock.
+      await assertAutomatedVisitMovesAllowed(trx, buildSeriesChokepointRequests(siblings, startIdx, preservedFutureIds, projectOccurrenceDate, newWindow), { initiatedBy });
       if (isMonthBasedPattern) {
-        await trx('scheduled_services').where({ id: parentId }).update({
-          recurring_nth: opts.nth,
-          recurring_weekday: opts.weekday,
-          updated_at: trx.fn.now(),
-        });
+        await trx('scheduled_services').where({ id: parentId }).update({ recurring_nth: opts.nth, recurring_weekday: opts.weekday, updated_at: trx.fn.now() });
       }
       // Lawn rounds: the moved visit's date now places every later visit (its
       // offset in its round and its weekday). The parent's own date is history,

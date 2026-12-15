@@ -213,6 +213,28 @@ function shownPlanStillStored(estData) {
     === planKeys(publicMembershipView(estData?.membershipSnapshot)?.existingServices);
 }
 
+function premisesKeyForCustomer(customer) {
+  const linkage = require('./estimate-property-linkage');
+  return linkage.normalizedStampedStreet(
+    customer?.address_line1, customer?.address_line2, customer?.city, customer?.zip,
+  ) || null;
+}
+
+function premisesScopeMatch(a, b) {
+  if (!a || !b) return false;
+  const linkage = require('./estimate-property-linkage');
+  return linkage.sameScopeKey(a, b) && linkage.scopeKeysShareLocality(a, b);
+}
+
+function confirmDraftEligible(est, customer) {
+  if (!est || est.status !== 'draft' || estimateExpired(est)) return false;
+  const primaryStreet = premisesKeyForCustomer(customer);
+  const estStreet = est.address ? require('./estimate-property-linkage').normalizedEstimateStreet(est.address) : null;
+  if (!premisesScopeMatch(estStreet, primaryStreet)) return false;
+  const frozenKey = parseEstimateData(est.estimate_data)?.oneTapPurchase?.pricedPremisesKey;
+  return Boolean(frozenKey && premisesScopeMatch(frozenKey, primaryStreet) && premisesScopeMatch(frozenKey, estStreet));
+}
+
 // Pricing for the done screen and for a repeated confirm: the frozen
 // figures, with ONLY the existing services the accept repriced in full
 // (extensionOutcome.appliedFamilies). A shown service whose reprice parked
@@ -280,10 +302,14 @@ async function listOffers({ customerId }) {
   if (!(await accountCanOneTap(customerId))) return { offers: [] };
   // One family at a time: each build is a run of short reads, and five at
   // once would hold five pool connections for every My Plan load.
+  // sharedContext hoists the per-customer premises, ownership, plan-rate, and
+  // estimate-seed reads across the five families.
+  const sharedContext = {};
   const offers = [];
   for (const targetKey of PURCHASE_FAMILIES) {
-    const basis = await buildPortalPurchaseBasis(customerId, db, { targetKey });
+    const basis = await buildPortalPurchaseBasis(customerId, db, { targetKey, sharedContext });
     if (basis) offers.push(basis.payload);
+    if (sharedContext.premises === null) break;
   }
   return { offers };
 }
@@ -482,24 +508,14 @@ async function initPurchase({ customerId, clicked }) {
     oneTapPurchase: {
       fingerprint: offer.fingerprint,
       optionId: offer.option.id,
-      perVisit,
-      // The discount figures the customer was shown, frozen with the offer:
-      // resume and the done screen read them back, and confirm refuses when
-      // the stored plan no longer matches them.
+      perVisit, pricedPremisesKey: premisesKeyForCustomer(basis.customer),
       pricing,
       initiatedAt: new Date().toISOString(),
     },
   };
 
-  // Supersede-then-create runs in ONE transaction serialized by a
-  // per-customer advisory lock (P2: two tabs initing concurrently could
-  // both pass the supersede update before either inserted, leaving two
-  // open purchases — and two capacity-blocking holds). The CAS on the
-  // still-open states stays (P0): a purchase that COMPLETES between a read
-  // and a blind id-keyed update must never be flipped to voided — holds
-  // are released post-commit and only for rows the update actually
-  // transitioned (releaseReservation only deletes live customer-less
-  // holds, so a committed visit is untouchable either way).
+  // Supersede-then-create runs in ONE transaction serialized by per-customer advisory lock;
+  // CAS on open states prevents voiding a concurrent completion.
   const token = crypto.randomBytes(16).toString('hex');
   const { superseded, estimate, purchase } = await db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`one_tap_init:${customerId}`]);
@@ -1132,7 +1148,7 @@ async function confirm({ customerId, purchaseId, termsAccepted, ip, userAgent })
         .where({ id: purchase.estimate_id })
         .forUpdate()
         .first();
-      if (!est || est.status !== 'draft' || estimateExpired(est)) throw httpError(409, OFFER_CHANGED);
+      if (!confirmDraftEligible(est, freshCustomer)) throw httpError(409, OFFER_CHANGED);
 
       // Frozen-offer revalidation (codex P1): while open, the synthesized
       // draft is an ordinary editable draft — PUT /api/admin/estimates/:id

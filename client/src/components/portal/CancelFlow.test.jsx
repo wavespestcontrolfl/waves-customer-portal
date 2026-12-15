@@ -405,6 +405,29 @@ describe('Screen 2 — reason and resolution', () => {
     await screen.findByRole('heading', { name: 'All set' });
     expect(api.cancelResolutionAccept).toHaveBeenCalledWith({ reasonCode: 'away', families: [], templateId: 'away_hold', params: { resumeDate: '2026-11-15' } });
   });
+
+  it('ignores an out-of-order toggleFamily preview response so stale numbers never overwrite a newer selection', async () => {
+    renderFlow();
+    await openReview();
+    let resolveFirst;
+    let resolveSecond;
+    api.cancelResolutionPreview
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveSecond = r; }));
+
+    const lawn = screen.getByRole('checkbox', { name: /lawn care/i });
+    fireEvent.click(lawn); // request 1 (slow)
+    fireEvent.click(lawn); // request 2 (fast)
+
+    resolveSecond({ kind: 'none', impact: impact({ accountMonthlyAfter: 77 }) });
+    expect(await screen.findByText(/\$77\.00/)).toBeInTheDocument();
+
+    // Late arrival from request 1 must NOT overwrite $77.00.
+    resolveFirst({ kind: 'none', impact: impact({ accountMonthlyAfter: 999 }) });
+    await waitFor(() => expect(api.cancelResolutionPreview).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(/\$999\.00/)).not.toBeInTheDocument();
+    expect(screen.getByText(/\$77\.00/)).toBeInTheDocument();
+  });
 });
 
 describe('scheduled-visit fee (a pulled visit already inside its late-cancellation window)', () => {

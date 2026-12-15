@@ -111,8 +111,14 @@
  *      (`@anthropic-ai/sdk`, `openai`, `@google/genai`, `@google/generative-ai`) or raw
  *      provider URLs outside `server/services/llm/`.
  *
+ *  21. no-direct-visit-move — pure-AST guard (`scripts/lib/direct-visit-move-guards.js`,
+ *      shrink-only baseline `server/tests/fixtures/direct-visit-move-baseline.json`,
+ *      owner 2026-12-15 Phase 1): blocks new direct `scheduled_services` date/window
+ *      updates, dynamic/spread update payloads, and raw SQL slot updates across all
+ *      runtime `server/` files (including pinning update counts in canonical writers).
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
- * 17–20; server/tests/ and client/src/ `*.test.*` for rules 13–16.
+ * 17–21; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -151,6 +157,12 @@ const {
   reportPaidSdkViolations,
   reportStalePaidSdkBaseline,
 } = require('./lib/paid-sdk-guards');
+const {
+  loadDirectVisitMoveBaseline,
+  checkDirectVisitMovesInSource,
+  reportDirectVisitMoveViolations,
+  reportStaleDirectVisitMoveBaseline,
+} = require('./lib/direct-visit-move-guards');
 
 // =========================================================================
 // What to scan
@@ -801,6 +813,8 @@ function main() {
   const deadBellScanned = {};
   const paidSdkBaseline = loadPaidSdkBaseline();
   const paidSdkScanned = {};
+  const directMoveBaseline = loadDirectVisitMoveBaseline();
+  const directMoveScanned = {};
   const { catalog: bellCatalog, violations: catalogViolations } = checkDeadBellCatalog(deadBellBaseline);
   let violations = catalogViolations;
   for (const file of files) {
@@ -817,12 +831,14 @@ function main() {
       violations += reportDeadBellViolations(relPath, src, bellCatalog, deadBellBaseline, deadBellScanned);
     }
     violations += reportPaidSdkViolations(relPath, src, paidSdkBaseline, paidSdkScanned);
+    violations += reportDirectVisitMoveViolations(relPath, src, directMoveBaseline, directMoveScanned);
   }
   violations += reportStaleAiFenceBaseline(aiFenceBaseline, aiFenceScanned);
   if (bellCatalog) {
     violations += reportStaleDeadBellBaseline(deadBellBaseline, deadBellScanned);
   }
   violations += reportStalePaidSdkBaseline(paidSdkBaseline, paidSdkScanned);
+  violations += reportStaleDirectVisitMoveBaseline(directMoveBaseline, directMoveScanned);
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
@@ -876,5 +892,8 @@ module.exports = {
   checkPaidSdkInSource,
   reportPaidSdkViolations,
   reportStalePaidSdkBaseline,
+  checkDirectVisitMovesInSource,
+  reportDirectVisitMoveViolations,
+  reportStaleDirectVisitMoveBaseline,
   moduleExistsOnDisk,
 };

@@ -112,6 +112,10 @@ async function lookupPageWithRetry(liveUrl, state, { budgetCents, maxAttempts })
   try {
     state.attempts++;
     const first = await dataforseo.checkIndexedDetailed(liveUrl);
+    if (first.paymentRequired) {
+      state.paymentRequired = true;
+      return 'unknown';
+    }
     const firstCost = Number(first.cost) || 0;
     state.spentUsd += firstCost;
 
@@ -124,6 +128,10 @@ async function lookupPageWithRetry(liveUrl, state, { budgetCents, maxAttempts })
     ) {
       state.attempts++;
       const retry = await dataforseo.checkIndexedDetailed(liveUrl);
+      if (retry.paymentRequired) {
+        state.paymentRequired = true;
+        return 'unknown';
+      }
       state.spentUsd += Number(retry.cost) || 0;
       return retry.verdict;
     }
@@ -132,6 +140,21 @@ async function lookupPageWithRetry(liveUrl, state, { budgetCents, maxAttempts })
     logger.error(`[link-indexer] lookup failed for ${liveUrl}: ${err.message}`);
     return 'unknown';
   }
+}
+
+async function persistGroupRows(rows, verdict, now, targetIndexed) {
+  let checked = 0;
+  for (const p of rows) {
+    try {
+      const tgt = await targetIndexed(p.target_page);
+      const patch = buildRowPatch(p, verdict, tgt, now);
+      await db('seo_link_prospects').where({ id: p.id }).update(patch);
+      checked++;
+    } catch (err) {
+      logger.error(`[link-indexer] ${p.id} (${p.target_domain}) failed: ${err.message}`);
+    }
+  }
+  return checked;
 }
 
 async function indexProspects(
@@ -143,9 +166,7 @@ async function indexProspects(
     pages: 0, answered: 0, indexed: 0, notIndexed: 0, unknown: 0,
     checked: 0, attempts: 0, spentUsd: 0,
   };
-  if (prospects.length === 0) return empty;
-
-  const groups = groupProspectsByPage(prospects);
+  const groups = prospects.length ? groupProspectsByPage(prospects) : [];
   if (groups.length === 0) return empty;
 
   // GSC target-page indexation — inspect each unique target page once per run.
@@ -159,32 +180,27 @@ async function indexProspects(
   }
 
   const budgetCents = Number.isFinite(budgetUsd) ? Math.round(budgetUsd * 100) : Infinity;
-  const state = { attempts: 0, spentUsd: 0 };
-  let pages = 0, answered = 0, indexed = 0, notIndexed = 0, unknown = 0, checked = 0;
+  const state = { attempts: 0, spentUsd: 0, paymentRequired: false };
+  const tally = { pages: 0, answered: 0, indexed: 0, notIndexed: 0, unknown: 0, checked: 0 };
   const now = new Date();
 
   for (const group of groups) {
-    if (budgetReached(state.spentUsd, budgetCents) || state.attempts >= maxAttempts) break;
+    if (state.paymentRequired || budgetReached(state.spentUsd, budgetCents) || state.attempts >= maxAttempts) break;
 
     const verdict = await lookupPageWithRetry(group.liveUrl, state, { budgetCents, maxAttempts });
-    pages++;
-    if (verdict === 'indexed') { indexed++; answered++; }
-    else if (verdict === 'not_indexed') { notIndexed++; answered++; }
-    else unknown++;
-
-    for (const p of group.rows) {
-      try {
-        const tgt = await targetIndexed(p.target_page);
-        const patch = buildRowPatch(p, verdict, tgt, now);
-        await db('seo_link_prospects').where({ id: p.id }).update(patch);
-        checked++;
-      } catch (err) {
-        logger.error(`[link-indexer] ${p.id} (${p.target_domain}) failed: ${err.message}`);
-      }
+    if (state.paymentRequired) {
+      logger.warn('[link-indexer] stopping run: DataForSEO returned 402 Payment Required');
+      break;
     }
+    tally.pages++;
+    if (verdict === 'indexed') { tally.indexed++; tally.answered++; }
+    else if (verdict === 'not_indexed') { tally.notIndexed++; tally.answered++; }
+    else tally.unknown++;
+
+    tally.checked += await persistGroupRows(group.rows, verdict, now, targetIndexed);
   }
 
-  return { pages, answered, indexed, notIndexed, unknown, checked, attempts: state.attempts, spentUsd: state.spentUsd };
+  return { ...tally, attempts: state.attempts, spentUsd: state.spentUsd };
 }
 
 async function run({ budgetUsd = DAILY_BUDGET_USD, maxAttempts = DEFAULT_MAX_ATTEMPTS } = {}) {

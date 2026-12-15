@@ -63,7 +63,6 @@ const { getNwsHourlyRain, getNwsHourlyRainPatient } = require('../weather-foreca
 const rainPass = require('../auto-dispatch/rain-pass');
 const workHours = require('./work-hour-rain');
 const { withCatalogKeys, rainBookingWindowFor, isWetWindow, normalizeAfterHours, RAIN_AFTER_HOURS } = require('./rain-fit');
-const { loadRecentObservedRain, isObservedRainWetBefore } = require('./recent-observed-rain');
 const { loadSeriesRows, planMovesOf } = require('./rain-plan-moves');
 const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
 const { ZONE_COORDS } = require('./forecast-zones');
@@ -260,23 +259,25 @@ function baseOf(row) {
   return base;
 }
 
-// Shadow-only 24-hour lawn rain verdict for July review telemetry ($0, 0 cards,
-// never alters the 4-hour day-of rain-pass decision).
+// Shadow-only post-visit 24-hour lawn rain verdict for July review telemetry ($0,
+// 0 cards, never alters the 4-hour day-of rain-pass decision). Stamped with
+// `lawn_24h_wet_mode: 'after_only'` (owner 2026-12-15: rain stopping before a visit
+// does not matter) so July readouts never mix pre-Dec-15 before+after rows with
+// post-Dec-15 after-only rows.
 function shadowLawn24hWet(row, hourly, ctx) {
   const resolved = ctx.resolvedServices?.get(row.visit.services) || row.visit.services;
   const win = rainBookingWindowFor(resolved);
   if (!win.isLawn24h) return null;
   const slot = { date: ctx.day, start_time: toHHMM(row.visit.reach.startMin), end_time: toHHMM(row.visit.reach.endMin) };
-  if (ctx.observedRain && row.visit.point && isObservedRainWetBefore(ctx.observedRain, row.visit.point, slot, { beforeHours: win.beforeHours, now: ctx.now })) {
-    return true;
-  }
-  return isWetWindow(hourly, slot, ctx.today, win.afterHours, { beforeHours: win.beforeHours, nowMs: ctx.now ? ctx.now.getTime() : null });
+  return isWetWindow(hourly, slot, ctx.today, win.afterHours);
 }
 
-function attachShadowLawn24h(base, row, hourly, ctx, early = false) {
-  if (early && row.reason !== 'no_forecast') return;
+function attachShadowLawn24h(base, row, hourly, ctx) {
   const lawn24hWet = shadowLawn24hWet(row, hourly, ctx);
-  if (lawn24hWet !== null) base.lawn_24h_wet = lawn24hWet;
+  if (lawn24hWet !== null) {
+    base.lawn_24h_wet = lawn24hWet;
+    base.lawn_24h_wet_mode = 'after_only';
+  }
 }
 
 /**
@@ -287,10 +288,7 @@ async function proposeFor(row, ctx) {
   const afterHours = normalizeAfterHours(row.afterHours);
   const base = baseOf(row);
   const earlyReason = { no_point: 'no_point', no_forecast: 'unread_forecast', error: 'error' }[row.reason];
-  if (earlyReason) {
-    attachShadowLawn24h(base, row, null, ctx, true);
-    return { ...base, decision: 'none', reason: earlyReason };
-  }
+  if (earlyReason) return { ...base, decision: 'none', reason: earlyReason };
   Object.assign(base, Object.fromEntries([
     ['advisories', row.advisories],
     ['storm_hazard', row.stormLabel],
@@ -453,11 +451,8 @@ async function planDay({ now, conn, day, today, read, deps }) {
     if (!seriesRead) seriesRead = Promise.resolve().then(() => (deps.loadSeries || loadSeriesRows)(conn, members)).catch((err) => { err.planning = true; throw err; });
     return seriesRead;
   };
-  const observedRain = await Promise.resolve(deps.recentObservedRain
-    ? deps.recentObservedRain(conn, { now })
-    : loadRecentObservedRain(conn, { now })).catch(() => null);
   const decided = await decideDay(rows, {
-    day, today, now, observedRain, resolvedServices, read: readHourly, readAlerts, occupied, blackouts: closedDays(conn, deps), seriesRows,
+    day, today, resolvedServices, read: readHourly, readAlerts, occupied, blackouts: closedDays(conn, deps), seriesRows,
     dayHours: rainPass.serviceDay(deps),
     earliestMin: day === today ? parts.hour * 60 + parts.minute : 0,
   });

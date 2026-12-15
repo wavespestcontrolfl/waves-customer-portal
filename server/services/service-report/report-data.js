@@ -4500,6 +4500,12 @@ function tracedZoneRenderMeta(tracedRow, traceEligibilityGateOn, satelliteVerdic
 
 function buildTracedTreatmentZonePayload(tracedRow, { tracedSnapshotUrl, tracedMaskUrl, traceEligibilityGateOn, satelliteVerdict }) {
   const { variant, captionKey } = tracedZoneRenderMeta(tracedRow, traceEligibilityGateOn, satelliteVerdict);
+  const reusedOutline = require('../outline-reuse').isReusedTreatmentZoneRow(tracedRow);
+  const label = reusedOutline
+    ? 'Saved property perimeter map showing the areas treated today.'
+    : (tracedRow.capture_mode === 'interior'
+      ? 'Interior and perimeter treatment traced on-site by your technician.'
+      : 'Treated perimeter traced on-site by your technician.');
   return {
     snapshotUrl: tracedSnapshotUrl,
     maskUrl: tracedMaskUrl,
@@ -4507,9 +4513,8 @@ function buildTracedTreatmentZonePayload(tracedRow, { tracedSnapshotUrl, tracedM
     closedLoop: Boolean(tracedRow.closed_loop),
     capturedAt: tracedRow.updated_at || tracedRow.created_at || null,
     captureMode: tracedRow.capture_mode || null,
-    label: tracedRow.capture_mode === 'interior'
-      ? 'Interior and perimeter treatment traced on-site by your technician.'
-      : 'Treated perimeter traced on-site by your technician.',
+    label,
+    ...(reusedOutline ? { reusedOutline: true } : {}),
     pathPoints: parseJsonArray(tracedRow.path_points)
       .map((p) => ({ x: numberOrNull(p?.px?.x), y: numberOrNull(p?.px?.y) }))
       .filter((p) => p.x != null && p.y != null),

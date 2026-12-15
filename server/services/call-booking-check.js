@@ -45,6 +45,7 @@ const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
 const { resolveStatedOneTimeCallPrice, resolveConfirmedCallStatedPrice } = require('../utils/call-agreed-price');
 const { readsAsOneOneTimeJob, serviceNameKey: nameKey } = require('./call-one-time-job');
+const { UNSETTLED_JOB_FLAGS } = require('./call-one-time-job');
 
 const OWN_PREFIX = 'call-booking-check:';
 const AREA = 'Schedule';
@@ -142,15 +143,67 @@ function rowTakesNoCallPrice(row) {
 // A call with an agreed total (quoted_price_usd) has no stated price, by that rule. It is not this check's
 // case: the booking's own price rule reads that total, and whether a total stands (who offered it, who
 // accepted it, whether it was final) is that rule's question.
-function statedPriceInfoFor(reading, catalogRow) {
+// Single WDO inspection calls carry service_intent='inspection_only' and often tag
+// secondary_categories=['termite']; allow the read-only Schedule price bell (never
+// auto-billing) to flag unpriced confirmed WDO bookings with an agent-stated quote.
+function readsAsSingleWdoInspection(reading) {
+  const req = reading?.service_request;
+  if (!req || req.service_intent !== 'inspection_only' || req.primary_service_category === 'bundled_waveguard') return false;
+  if (req.waveguard_tier_mentioned || require('./call-prepay-choice').billingChoiceOf(reading)) return false;
+  const entries = [req.price, ...(Array.isArray(req.prices) ? req.prices : [])].filter((e) => e && typeof e === 'object');
+  if (entries.some((e) => e.tier_mentioned || e.prepay_term === 'annual')) return false;
+  const flags = Array.isArray(reading.triage_flags) ? reading.triage_flags : [];
+  if (flags.some((f) => UNSETTLED_JOB_FLAGS.includes(f))) return false;
+  const extraCats = (Array.isArray(req.secondary_categories) ? req.secondary_categories : []).filter((c) => c && c !== 'wdo' && c !== 'termite');
+  const extraProps = Array.isArray(reading.property?.additional_properties) ? reading.property.additional_properties : [];
+  return extraCats.length === 0 && extraProps.length === 0;
+}
+
+function isHedgedWdoAgentTerm(term) {
+  if (!term || term.stated_by !== 'agent' || term.amount_max_usd != null) return false;
+  if (term.caller_response !== 'no_response' && term.caller_response !== 'accepted') return false;
+  if (term.unit !== 'one_time' && term.unit !== 'unknown') return false;
+  return !term.tier_mentioned && term.prepay_term !== 'annual';
+}
+
+function isConfirmedHedgedWdoCall(svc, sched) {
+  return Boolean(svc && svc.quoted_price_usd == null && svc.price_discussed !== false
+    && sched && sched.status === 'confirmed' && sched.caller_accepted_slot === true && sched.agent_committed_booking === true);
+}
+
+function hedgedWdoStatedPrice(reading) {
+  const svc = reading?.service_request;
+  if (!isConfirmedHedgedWdoCall(svc, reading?.scheduling)) return null;
+  const raw = Array.isArray(svc.prices) && svc.prices.length ? svc.prices : (svc.price ? [svc.price] : []);
+  // Keep every numbered OR accepted term (matches call-agreed-price statedPriceTerms) so an
+  // accepted additional fee with null amount is never dropped before the single-term check.
+  const terms = raw.filter((e) => e && typeof e === 'object'
+    && (e.amount_usd != null || e.amount_max_usd != null || e.accepted === true || e.caller_response === 'accepted'));
+  const notCallers = terms.filter((e) => e.stated_by !== 'caller');
+  const acceptedCallers = terms.filter((e) => e.stated_by === 'caller' && (e.accepted === true || e.caller_response === 'accepted'));
+  if (notCallers.length !== 1 || acceptedCallers.length > 0 || !isHedgedWdoAgentTerm(notCallers[0])) return null;
+  const amount = Number(notCallers[0].amount_usd);
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
+function statedPriceInfoFor(reading, catalogRow, { allowHedgedWdo = false } = {}) {
   if (reading.service_request.price_discussed === false) return null;
   const acceptedStated = resolveStatedOneTimeCallPrice(reading);
-  const rawPrice = acceptedStated ?? resolveConfirmedCallStatedPrice(reading)?.amount ?? null;
+  const confirmedStated = resolveConfirmedCallStatedPrice(reading)?.amount ?? null;
+  const rawPrice = acceptedStated ?? confirmedStated ?? (allowHedgedWdo ? hedgedWdoStatedPrice(reading) : null);
   const { price, source } = require('./call-booking-catalog').resolveCallBookingPrice({
     quotedPrice: rawPrice, catalogRow,
   });
   if (source !== 'transcript') return null;
   return { amount: price, callerAccepted: acceptedStated !== null };
+}
+
+function priceCheckJobScope(visit, reading, row, billingByName) {
+  const heardKey = nameKey(reading.service_request.specific_service_name);
+  if (heardKey !== nameKey(visit.row_name) || heardKey !== nameKey(visit.service_type)) return { ok: false, isSingleWdo: false };
+  if (billingByName.get(heardKey) !== 'one_time') return { ok: false, isSingleWdo: false };
+  const isSingleWdo = require('./call-booking-catalog').isWdoCatalogRow(row) && readsAsSingleWdoInspection(reading);
+  return { ok: readsAsOneOneTimeJob(reading) || isSingleWdo, isSingleWdo };
 }
 
 // What the visit and the reading of its call say about the price, as they stand now:
@@ -167,14 +220,14 @@ function judgePrice(visit, billingByName) {
   // The visit's own facts settle it first, whatever else can be read (a visit whose catalog row is gone, too).
   if (visitHasPrice(visit) || visitTakesNoCallPrice(visit)) return { verdict: 'agrees' };
   if (!visit.row_billing_type) return { verdict: 'unknown' };
-  if (rowTakesNoCallPrice(catalogRowOf(visit))) return { verdict: 'agrees' };
+  const row = catalogRowOf(visit);
+  if (rowTakesNoCallPrice(row)) return { verdict: 'agrees' };
   const reading = visit.v2_extraction_status === 'valid' ? readingOf(visit) : null;
   const request = reading && reading.service_request;
   if (!request || typeof request !== 'object') return { verdict: 'unknown' };
-  const heardKey = nameKey(request.specific_service_name);
-  const sameService = heardKey === nameKey(visit.row_name) && heardKey === nameKey(visit.service_type);
-  if (!sameService || billingByName.get(heardKey) !== 'one_time' || !readsAsOneOneTimeJob(reading)) return { verdict: 'unknown' };
-  const priceInfo = statedPriceInfoFor(reading, catalogRowOf(visit));
+  const scope = priceCheckJobScope(visit, reading, row, billingByName);
+  if (!scope.ok) return { verdict: 'unknown' };
+  const priceInfo = statedPriceInfoFor(reading, row, { allowHedgedWdo: scope.isSingleWdo });
   if (!priceInfo) return { verdict: 'unknown' };
   return priceInfo.callerAccepted
     ? { verdict: 'problem', amount: priceInfo.amount }

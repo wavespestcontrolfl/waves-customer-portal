@@ -28,10 +28,18 @@ function last4(phone) {
   return digits.slice(-4);
 }
 
+const ENTRY_POINT_MAX_LEN = 80;
+
 function preview(body, n = 240) {
   if (!body) return null;
   const s = String(body);
   return s.length <= n ? s : s.slice(0, n);
+}
+
+function clampEntryPoint(value) {
+  if (!value) return null;
+  const s = String(value);
+  return s.length <= ENTRY_POINT_MAX_LEN ? s : s.slice(0, ENTRY_POINT_MAX_LEN);
 }
 
 /**
@@ -55,7 +63,7 @@ async function persistAudit(record) {
     audience: input.audience,
     purpose: input.purpose,
     channel: input.channel,
-    entry_point: input.entryPoint || null,
+    entry_point: clampEntryPoint(input.entryPoint),
     identity_trust_level: identityTrust || input.identityTrustLevel || null,
 
     body_hash: sha256(input.body),
@@ -99,6 +107,7 @@ async function persistAudit(record) {
 
 module.exports = {
   persistAudit,
+  ENTRY_POINT_MAX_LEN,
   // Exposed for tests
-  _internals: { sha256, last4, preview },
+  _internals: { sha256, last4, preview, clampEntryPoint },
 };

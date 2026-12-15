@@ -31,6 +31,10 @@ jest.mock('../services/scheduling/day-stops', () => ({
   ...jest.requireActual('../services/scheduling/day-stops'),
   preloadServiceLocations: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../services/scheduling/visit-promise-chokepoint', () => ({
+  ...jest.requireActual('../services/scheduling/visit-promise-chokepoint'),
+  assertAutomatedVisitMovesAllowed: jest.fn().mockResolvedValue({ checked: true, changed: 1 }),
+}));
 jest.mock('../services/scheduling/blackout-dates', () => ({
   isBlackoutDate: jest.fn().mockResolvedValue(false),
   getBlackoutDates: jest.fn().mockResolvedValue(new Set()),

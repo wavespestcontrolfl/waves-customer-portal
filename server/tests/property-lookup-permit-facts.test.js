@@ -335,7 +335,9 @@ describe('permitBuildingFactsEstimate — read-side guards', () => {
     expect(permitBuildingFactsEstimate(rc({ ...FACTS, stories: 9 })).stories).toBeNull();
   });
 
-  it('labels a permit with no issue date by number alone', () => {
+  it('labels a permit with no issue date by number alone, and uses agencyLabel when present', () => {
     expect(permitBuildingFactsEstimate(rc({ ...FACTS, issuedAt: null })).sourceLabel).toBe('Manatee building permit BLD2503-01234');
+    expect(permitBuildingFactsEstimate(rc({ ...FACTS, agencyLabel: 'North Port', permitNo: 'BRNEW-99-00101', issuedAt: '2026-06-08' })).sourceLabel)
+      .toBe('North Port building permit BRNEW-99-00101, issued Jun 2026');
   });
 });

@@ -12,7 +12,6 @@
  */
 
 const { rainFitFor, rainBookingWindowFor, rainTierOf, rankingNeedsForecast, boundedHourlyRain } = require('./rain-fit');
-const { loadRecentObservedRain, isObservedRainWetBefore } = require('./recent-observed-rain');
 const logger = require('../logger');
 const { loadOccupancy, conflictsForTarget } = require('../rain-out');
 const { checkArrivalPlacement } = require('./arrival-route');
@@ -23,7 +22,7 @@ const {
 } = require('./block-rank');
 const { ADMIN_DAY_END_MINUTES } = require('./window-rules');
 const { FAMILY_TIE_BREAK_MAX_MIN } = require('../auto-dispatch/service-category');
-const { etParts, etDateString } = require('../../utils/datetime-et');
+const { etParts } = require('../../utils/datetime-et');
 
 const FAMILY_TIE_SCORE = Symbol('familyTieScore');
 
@@ -666,38 +665,6 @@ function publicChip(chip) {
  * chance of rain for each chip's hour. Both lookups fail open: a chip keeps
  * the model's numbers, or shows no rain.
  */
-const isFiniteCoord = (v) => v != null && v !== '' && Number.isFinite(Number(v));
-
-function hintNowDate(today, deps) {
-  if (deps?.now instanceof Date) return deps.now;
-  if (today instanceof Date) return today;
-  return new Date();
-}
-
-function hintNowMs(today, deps) {
-  if (deps?.now instanceof Date) return deps.now.getTime();
-  if (today instanceof Date) return today.getTime();
-  if (typeof today === 'string' && today === etDateString(new Date())) return Date.now();
-  return null;
-}
-
-function readHintForecast(rainLookup, lat, lng, { ranking, coreRanking }) {
-  // Day-4-only lawn checks (beforeHours=24 carrying Day-3 storms) use free NWS only — never widen paid Open-Meteo fallback.
-  if (ranking && !coreRanking) return rainLookup(lat, lng, true, { nwsOnly: true }).catch(() => null);
-  return rainLookup(lat, lng, ranking).catch(() => null);
-}
-
-async function resolveHintObservedWet({ enabled = true, isLawn24h, beforeHours, lat, lng, today, deps }) {
-  if (!enabled || !isLawn24h || !isFiniteCoord(lat) || !isFiniteCoord(lng)) return null;
-  const now = hintNowDate(today, deps);
-  const load = deps?.recentObservedRain || loadRecentObservedRain;
-  const conn = deps?.db !== undefined ? deps.db : require('../../models/db');
-  const snapshot = await Promise.resolve(load(conn, { now })).catch(() => null);
-  if (!snapshot) return null;
-  const point = { lat: Number(lat), lng: Number(lng) };
-  return (slot) => isObservedRainWetBefore(snapshot, point, slot, { beforeHours, now });
-}
-
 async function buildBestRows(days, {
   pickedDate, today, lat, lng, picked = null, spanMin = 60, pickedEnd, serviceTypes, rainSpan = null,
   paidRoads, roadSpender, deps = {},
@@ -705,17 +672,11 @@ async function buildBestRows(days, {
   const rainLookup = deps.hourlyRain || boundedHourlyRain;
   // One forecast read serves the labels and the ranking. No hour on screen: no lookup (Codex #6045 r1).
   const fit = rainFitFor(serviceTypes);
-  const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(serviceTypes);
-  const ranking = rankingNeedsForecast(fit, days, today, pickedDate, beforeHours);
-  const coreRanking = rankingNeedsForecast(fit, days, today, pickedDate, 0);
+  const { afterHours } = rainBookingWindowFor(serviceTypes);
+  const ranking = rankingNeedsForecast(fit, days, today, pickedDate);
   const forecast = days.some((day) => day.hours.length) || picked?.fits === true
-    ? readHintForecast(rainLookup, lat, lng, { ranking, coreRanking }) : Promise.resolve(null);
-  const observedWet = await resolveHintObservedWet({ enabled: ranking, isLawn24h, beforeHours, lat, lng, today, deps });
-  const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan, afterHours, {
-    beforeHours,
-    nowMs: hintNowMs(today, deps),
-    observedWet,
-  });
+    ? rainLookup(lat, lng, ranking).catch(() => null) : Promise.resolve(null);
+  const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan, afterHours);
   const rows = pickBestRows(days, { pickedDate, today, tierOf });
   // The picked hour's verdict gets the same treatment, so its sentence and
   // its own chip never disagree. Its window is the one scorePickedHour
@@ -875,21 +836,10 @@ function openTimeHour(h, date, tierOf) {
 
 async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSpan = null, deps = {} }) {
   const fit = rainFitFor(serviceTypes);
-  const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(serviceTypes);
-  const needs = rankingNeedsForecast(fit, days, today, null, beforeHours);
-  const coreNeeds = rankingNeedsForecast(fit, days, today, null, 0);
-  const rainLookup = deps.hourlyRain || boundedHourlyRain;
-  const [hourly, observedWet] = needs
-    ? await Promise.all([
-      readHintForecast(rainLookup, lat, lng, { ranking: true, coreRanking: coreNeeds }),
-      resolveHintObservedWet({ isLawn24h, beforeHours, lat, lng, today, deps }),
-    ])
-    : [null, null];
-  const tierOf = rainTierOf(fit, hourly, today, rainSpan, afterHours, {
-    beforeHours,
-    nowMs: hintNowMs(today, deps),
-    observedWet,
-  });
+  const { afterHours } = rainBookingWindowFor(serviceTypes);
+  const hourly = rankingNeedsForecast(fit, days, today, null)
+    ? await (deps.hourlyRain || boundedHourlyRain)(lat, lng, true).catch(() => null) : null;
+  const tierOf = rainTierOf(fit, hourly, today, rainSpan, afterHours);
   return days.map((day) => ({
     ...day,
     hours: day.hours.map((h) => openTimeHour(h, day.date, tierOf)),

@@ -11,24 +11,39 @@ const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryP
 function fakeDb(tables = {}) {
   return (table) => {
     const rows = tables[table] || [];
+    const makeChain = (currentRows) => {
+      const chain = {
+        where(criteria) {
+          const next = currentRows.filter((row) => Object.entries(criteria).every(([k, v]) => row[k] === v));
+          return makeChain(next);
+        },
+        whereRaw(sql, bindings = []) {
+          if (/COALESCE\(active,\s*true\)\s*=\s*true/i.test(sql)) {
+            return makeChain(currentRows.filter((row) => (row.active ?? true) === true));
+          }
+          if (/COALESCE\(status,\s*''\)\s*NOT IN/i.test(sql)) {
+            const excluded = new Set(bindings);
+            return makeChain(currentRows.filter((row) => !excluded.has(row.status ?? '')));
+          }
+          return makeChain(currentRows);
+        },
+        first: (...cols) => Promise.resolve(currentRows[0]
+          ? (cols.length ? Object.fromEntries(cols.map((c) => [c, currentRows[0][c]])) : currentRows[0])
+          : null),
+        // customerHasOnlyPrimaryPremises reads customer_properties/
+        // scheduled_services with select()/distinct() rather than first()
+        // — both just materialize the whole filtered set here.
+        select: (...cols) => Promise.resolve(currentRows.map((row) => (cols.length
+          ? Object.fromEntries(cols.map((c) => [c, row[c]]))
+          : row))),
+        distinct: (cols) => Promise.resolve(currentRows.map((row) => (cols?.length
+          ? Object.fromEntries(cols.map((c) => [c, row[c]]))
+          : row))),
+      };
+      return chain;
+    };
     return {
-      where(criteria) {
-        const filtered = rows.filter((row) => Object.entries(criteria).every(([k, v]) => row[k] === v));
-        return {
-          first: (...cols) => Promise.resolve(filtered[0]
-            ? (cols.length ? Object.fromEntries(cols.map((c) => [c, filtered[0][c]])) : filtered[0])
-            : null),
-          // customerHasOnlyPrimaryPremises reads customer_properties/
-          // scheduled_services with select()/distinct() rather than first()
-          // — both just materialize the whole filtered set here.
-          select: (...cols) => Promise.resolve(filtered.map((row) => (cols.length
-            ? Object.fromEntries(cols.map((c) => [c, row[c]]))
-            : row))),
-          distinct: (cols) => Promise.resolve(filtered.map((row) => (cols?.length
-            ? Object.fromEntries(cols.map((c) => [c, row[c]]))
-            : row))),
-        };
-      },
+      ...makeChain(rows),
       // Mirrors the live scheduled_services schema so the proof's own
       // column-presence checks (stamp/property_id/source_estimate_id) don't
       // silently skip a leg in tests.
@@ -220,6 +235,83 @@ describe('customerHasOnlyPrimaryPremises', () => {
         ],
       });
       expect(await customerHasOnlyPrimaryPremises(db, 'customer-1', {}, PRIMARY_STREET, { unresolvedFails: true })).toBe(true);
+    });
+  });
+
+  describe('activePropertiesOnly option (live portal offers vs permanent historical reports)', () => {
+    const OLD_INACTIVE_PROPERTY = {
+      id: 'prop-old',
+      customer_id: 'customer-1',
+      address_line1: '88 Old Palm Ave',
+      address_line2: null,
+      city: 'Venice',
+      zip: '34285',
+      active: false,
+    };
+    const ACTIVE_SECOND_PROPERTY = {
+      id: 'prop-second',
+      customer_id: 'customer-1',
+      address_line1: '88 Old Palm Ave',
+      address_line2: null,
+      city: 'Venice',
+      zip: '34285',
+      active: true,
+    };
+
+    test('default (activePropertiesOnly: false) STILL rejects an account with an inactive old property (historical report P0 guard)', async () => {
+      const db = fakeDb({
+        customer_properties: [{ ...PRIMARY_PROPERTY, active: true }, OLD_INACTIVE_PROPERTY],
+        scheduled_services: [],
+      });
+      expect(await customerHasOnlyPrimaryPremises(db, 'customer-1', {}, PRIMARY_STREET)).toBe(false);
+    });
+
+    test('activePropertiesOnly: true allows a moved customer whose old property is inactive and whose old-address visits are terminal', async () => {
+      const db = fakeDb({
+        customer_properties: [{ ...PRIMARY_PROPERTY, active: true }, OLD_INACTIVE_PROPERTY],
+        scheduled_services: [
+          {
+            customer_id: 'customer-1', status: 'completed',
+            service_address_line1: '88 Old Palm Ave', service_address_city: 'Venice', service_address_zip: '34285',
+          },
+          {
+            customer_id: 'customer-1', status: 'cancelled',
+            service_address_line1: '88 Old Palm Ave', service_address_city: 'Venice', service_address_zip: '34285',
+          },
+          {
+            customer_id: 'customer-1', status: 'scheduled',
+            service_address_line1: '100 Sample Trail', service_address_city: 'Bradenton', service_address_zip: '34211',
+          },
+        ],
+      });
+      expect(await customerHasOnlyPrimaryPremises(db, 'customer-1', {}, PRIMARY_STREET, { activePropertiesOnly: true })).toBe(true);
+    });
+
+    test('activePropertiesOnly: true still blocks if customer has 2 active properties or has_multi_home=true', async () => {
+      const twoActiveDb = fakeDb({
+        customer_properties: [{ ...PRIMARY_PROPERTY, active: true }, ACTIVE_SECOND_PROPERTY],
+        scheduled_services: [],
+      });
+      expect(await customerHasOnlyPrimaryPremises(twoActiveDb, 'customer-1', {}, PRIMARY_STREET, { activePropertiesOnly: true })).toBe(false);
+
+      const multiFlagDb = fakeDb({
+        customer_properties: [{ ...PRIMARY_PROPERTY, active: true }],
+        scheduled_services: [],
+      });
+      expect(await customerHasOnlyPrimaryPremises(multiFlagDb, 'customer-1', { has_multi_home: true }, PRIMARY_STREET, { activePropertiesOnly: true })).toBe(false);
+    });
+
+    test('activePropertiesOnly: true still blocks if there is a live upcoming visit at another address', async () => {
+      const db = fakeDb({
+        customer_properties: [{ ...PRIMARY_PROPERTY, active: true }, OLD_INACTIVE_PROPERTY],
+        scheduled_services: [
+          {
+            customer_id: 'customer-1', status: 'scheduled',
+            service_address_line1: '88 Old Palm Ave', service_address_city: 'Venice', service_address_zip: '34285',
+          },
+        ],
+      });
+      expect(await customerHasOnlyPrimaryPremises(db, 'customer-1', {}, PRIMARY_STREET, { activePropertiesOnly: true })).toBe(false);
     });
   });
 });

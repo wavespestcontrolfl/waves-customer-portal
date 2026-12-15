@@ -9,6 +9,10 @@ const conferencePath = require('../services/call-conference-path');
 const callHold = require('../services/call-hold');
 const holdScript = require('../services/call-hold-script');
 const { staffForwardInternalCallerId, createInternalForwardGuards } = require('../services/staff-forward-caller-id');
+const {
+  getActiveForwardNumbers,
+  getCsrNumberMap,
+} = require('../services/staff-call-ring');
 const twilio = require('twilio');
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
@@ -603,8 +607,6 @@ function sanitizeVoiceProviderError(value) {
     .replace(/\b\d{10,15}\b/g, '[phone]');
 }
 
-let warnedForwardNumberFallback = false;
-
 function parseJsonObject(value) {
   if (!value) return {};
   if (typeof value === 'object' && !Array.isArray(value)) return value;
@@ -748,69 +750,10 @@ function shouldAlertInboundDialFailure({ status, shouldRecordVoicemail, parentCa
   return isFailureStatus(status) && !shouldRecordVoicemail;
 }
 
-function parseForwardNumbers(value) {
-  const seen = new Set();
-  return String(value || '')
-    .split(',')
-    .map(n => toE164(n.trim()))
-    .filter(Boolean)
-    .filter((n) => {
-      if (seen.has(n)) return false;
-      seen.add(n);
-      return true;
-    });
-}
-
-function getFallbackForwardNumbers() {
-  const explicit = parseForwardNumbers(process.env.WAVES_FALLBACK_FORWARD_NUMBERS);
-  if (explicit.length || String(process.env.WAVES_FALLBACK_FORWARD_NUMBERS || '').trim()) return explicit;
-
-  const envFallback = parseForwardNumbers([
-    process.env.OWNER_PHONE,
-    process.env.ADAM_PHONE,
-    process.env.VIRGINIA_PHONE,
-    process.env.OFFICE_MANAGER_PHONE,
-    process.env.WAVES_OFFICE_MANAGER_PHONE,
-  ].filter(Boolean).join(','));
-
-  if (envFallback.length && !warnedForwardNumberFallback) {
-    logger.warn('[voice] WAVES_FALLBACK_FORWARD_NUMBERS is not configured; using staff phone env fallback for inbound forwarding');
-    warnedForwardNumberFallback = true;
-  }
-
-  return envFallback;
-}
-
 // Map the staff number that pressed 1 to a CSR name, for call-scoring
-// attribution. The inbound <Dial> simul-rings distinct per-person numbers, so
-// the winning leg's To/Called identifies who answered. Operator-controlled via
-// WAVES_CSR_NUMBER_MAP ("+19415551234:Virginia,+19415995678:Adam"); falls back
-// to the same named per-person env vars that feed the dial list. Returns null
-// when unmapped so downstream scoring stays 'Unknown' rather than guessing.
-function getCsrNumberMap() {
-  const map = new Map();
-  const addEntry = (rawNumber, name) => {
-    const e164 = toE164(rawNumber);
-    if (e164 && name && !map.has(e164)) map.set(e164, name);
-  };
-  // Explicit override first (operator-authoritative).
-  String(process.env.WAVES_CSR_NUMBER_MAP || '')
-    .split(',')
-    .map((pair) => pair.trim())
-    .filter(Boolean)
-    .forEach((pair) => {
-      const idx = pair.lastIndexOf(':');
-      if (idx > 0) addEntry(pair.slice(0, idx), pair.slice(idx + 1).trim());
-    });
-  // Named per-person env fallback (same identities the dial already uses).
-  addEntry(process.env.VIRGINIA_PHONE, 'Virginia');
-  addEntry(process.env.ADAM_PHONE, 'Adam');
-  addEntry(process.env.OFFICE_MANAGER_PHONE, 'Office Manager');
-  addEntry(process.env.WAVES_OFFICE_MANAGER_PHONE, 'Office Manager');
-  addEntry(process.env.OWNER_PHONE, 'Waves');
-  return map;
-}
-
+// attribution. Identity/attribution ALWAYS reads the full configured env list
+// (never filtered by staff_call_ring pauses) so a paused staff member calling
+// in is still recognized as staff.
 function resolveCsrName(staffNumber) {
   const e164 = toE164(staffNumber);
   if (!e164) return null;
@@ -1186,7 +1129,7 @@ async function appendRelayTransfer(req, twiml, callSid, handoff = {}, recoveryFa
       return 'voicemail';
     }
   }
-  const forwardNumbers = getFallbackForwardNumbers();
+  const forwardNumbers = await getActiveForwardNumbers(db);
   if (forwardNumbers.length === 0) {
     // The recorder's action is /voicemail-complete, so /call-complete never
     // runs to re-classify this call: stamp voicemail here, exactly as the
@@ -1863,7 +1806,7 @@ router.post('/voice', async (req, res) => {
     // Waves-owned voicemail recorder.
     const twiml = new VoiceResponse();
     appendLanguageVestibule(twiml, { greetingUrl, vestibule }); // greeting = disclosure; replayed on a menu re-entry (hook P0)
-    const forwardNumbers = getFallbackForwardNumbers();
+    const forwardNumbers = await getActiveForwardNumbers(db);
     if (forwardNumbers.length === 0) {
       logger.error('[voice] No inbound staff forward numbers configured; sending caller to Waves voicemail');
       await db('call_log').where('twilio_call_sid', CallSid).update({
@@ -2007,7 +1950,7 @@ router.post('/call-complete', async (req, res) => {
     // tech_line_unaccepted_leg so a late carrier-voicemail recording stays
     // superseded rather than attaching as the customer call's recording.
     if (req.query.stage === 'tech_line' && dialUnanswered) {
-      const officeNumbers = parentCallEnded ? [] : getFallbackForwardNumbers();
+      const officeNumbers = parentCallEnded ? [] : await getActiveForwardNumbers(db);
       if (officeNumbers.length || (parentCallEnded && DialCallSid)) {
         await db('call_log').where('twilio_call_sid', CallSid).update({
           metadata: db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{tech_line_unaccepted_leg}', ?::jsonb, true)", [JSON.stringify(DialCallSid || null)]),
@@ -4868,7 +4811,7 @@ router.post('/call-status', async (req, res) => {
 router.post('/conference-enter', async (req, res) => {
   const { CallSid, From, To } = req.body || {};
   const ringTimeoutSec = Math.min(60, Math.max(5, parseInt(req.query.ring, 10) || 30));
-  const forwardNumbers = getFallbackForwardNumbers();
+  const forwardNumbers = await getActiveForwardNumbers(db);
   const stashedToken = conferencePath.takeCallToken(CallSid);
   const twiml = new VoiceResponse();
   try {
