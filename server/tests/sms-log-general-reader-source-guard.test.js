@@ -250,7 +250,7 @@ const ALLOWLIST = [
   },
   {
     file: 'services/sms-household-link.js',
-    snippet: "const rows = await excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)",
+    snippet: "let q = excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)",
     reason: "inbound-only (direction: 'inbound') 7-day same-line thread context read for household auto-linking — a send reservation is always an outbound placeholder and can never match.",
   },
   {

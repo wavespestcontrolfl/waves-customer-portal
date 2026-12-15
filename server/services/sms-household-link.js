@@ -15,6 +15,7 @@ const { tenantPhoneKeys } = require('./call-visit-recipient');
 const { whereLiveCustomer } = require('./customer-stages');
 const { sameHouseNumberStreet } = require('./call-triage-flags');
 const { splitStreetLineUnit } = require('../utils/address-normalizer');
+const { isSmsReaction } = require('./sms-intent');
 const featureGates = require('../config/feature-gates');
 
 const MAX_AUTO_LINKED_CONTACTS = 5;
@@ -47,7 +48,10 @@ const SUFFIX_VARIANTS = {
 const STREET_SUFFIX_CANON = Object.fromEntries(
   Object.entries(SUFFIX_VARIANTS).flatMap(([canon, pat]) => pat.split('|').map((v) => [v, canon])),
 );
-const COMPASS_CANON = { n: 'n', north: 'n', s: 's', south: 's', e: 'e', east: 'e', w: 'w', west: 'w', ne: 'ne', nw: 'nw', se: 'se', sw: 'sw' };
+const COMPASS_CANON = {
+  n: 'n', north: 'n', s: 's', south: 's', e: 'e', east: 'e', w: 'w', west: 'w',
+  ne: 'ne', northeast: 'ne', nw: 'nw', northwest: 'nw', se: 'se', southeast: 'se', sw: 'sw', southwest: 'sw',
+};
 const ADDRESS_STOP_WORDS = new Set((
   'for at in on is and or please pls we need want to my our the with about from this that today tomorrow next call ' +
   'text spray treat service visit bug bugs ant ants pest lawn yard apt apartment unit ste suite lot spc space bldg ' +
@@ -59,14 +63,15 @@ const COUNT_UNITS = new Set((
   'ant ants roach roaches spider spiders wasp wasps bee bees mouse mice rat rats tree trees bush bushes dollar ' +
   'dollars buck bucks cent cents percent pct sqft sq ft inch inches foot feet yard yards mile miles'
 ).split(' '));
-const THIRD_PARTY_ROLE_RE = /\b(?:realtor|real\s+estate|agent|broker|property\s+manag(?:er|ement)|manag(?:e|es|ing)\s+(?:the\s+|this\s+|their\s+)?propert(?:y|ies)|landlord|tenant|rent(?:er|ing|s)?|lease|leasing|hoa|contractor|builder|inspector|lender|title\s+(?:company|agent)|cleaner|cleaning|housekeeper|pool\s+(?:guy|tech|service|company)|lawn\s+(?:guy|crew|service)|landscape(?:r|ing)?|neighbor|neighbour|babysitter|nanny|caretaker|plumber|electrician|roofer|handyman)\b/i;
-const UNIT_CUE_ALL_RE = /\b(?:apt|apartment|unit|ste|suite|lot|spc|space|bldg|building|floor)(?:\b|(?=\d|[a-rt-z]\b))/gi;
-const DWELLING_UNIT_RE = /\b(?:apt|apartment|unit|ste|suite|lot|spc|space)(?:[\s.:/#-]+(?:no\.?\s*|number\s*)?([a-z0-9-]+)|(\d[a-z0-9-]*|[a-rt-z]))\b|#\s*([a-z0-9-]+)\b/gi;
-const BLDG_UNIT_RE = /\b(?:bldg|building)(?:[\s.:/#-]+(?:no\.?\s*|number\s*)?([a-z0-9-]+)|(\d[a-z0-9-]*|[a-rt-z]))\b/gi;
+const THIRD_PARTY_ROLE_RE = /\b(?:realtor|real\s+estate|agent|broker|property\s+manag(?:er|ement)|manag(?:e|es|ing)\s+(?:the\s+|this\s+|their\s+)?propert(?:y|ies)|i\s+manage\b|manag(?:e|es|ing)\s+\d|landlord|tenant|rent(?:er|ing|s)?|lease|leasing|hoa|contractor|builder|inspector|lender|title\s+(?:company|agent)|cleaner|cleaning|housekeeper|pool\s+(?:guy|tech|service|company)|lawn\s+(?:guy|crew|service)|landscape(?:r|ing)?|neighbor|neighbour|babysitter|nanny|caretaker|plumber|electrician|roofer|handyman|i(?:'m|\s+am)\s+not\b|not\s+(?:the\s+)?(?:owner|account\s+holder|homeowner)|wrong\s+(?:number|person)|don'?t\s+(?:know|live)|no\s+longer\s+live|moved\s+out)\b/i;
+const UNIT_CUE_ALL_RE = /\b(?:apt|apartment|unit|ste|suite|lot|spc|space|bldg|building|floor)(?:\b|(?=\d|[a-rt-z](?:\b|\d)))/gi;
+const DWELLING_UNIT_RE = /\b(?:apt|apartment|unit|ste|suite|lot|spc|space)(?:[\s.:/#-]+(?:no\.?\s*|number\s*)?([a-z0-9-]+)|(\d[a-z0-9-]*|[a-rt-z]\d[a-z0-9-]*|[a-rt-z]))\b|#\s*([a-z0-9-]+)\b/gi;
+const BLDG_UNIT_RE = /\b(?:bldg|building)(?:[\s.:/#-]+(?:no\.?\s*|number\s*)?([a-z0-9-]+)|(\d[a-z0-9-]*|[a-rt-z]\d[a-z0-9-]*|[a-rt-z]))\b/gi;
 const FLOOR_UNIT_RE = /\bfloor(?:[\s.:/#-]+(?:no\.?\s*|number\s*)?([a-z0-9-]+)|(\d[a-z0-9-]*))\b/gi;
 const STREET_EXT_WORDS = new Set('estates estate gardens garden manor ridge creek meadows heights landing pointe commons plaza village hills oaks'.split(' '));
 const SERVICE_NOUNS_AFTER = 'ant|ants|bug|bugs|bee|bees|wasp|wasps|roach|roaches|spider|spiders|termite|termites|pest|pests|weed|weeds|lawn|yard|pool|roof|gate|fence|door|tree|palm|grass|turf|mold|mildew|control|treatment|service|spray|damage|problem|issue|removal|inspection';
 const ABBREV_DOT_RE = /\b(st|rd|ave|blvd|dr|ln|ct|cir|pl|trl|ter|terr|pkwy|hwy|n|s|e|w|ne|nw|se|sw|apt|ste|bldg|mr|mrs|ms)\.(?=\s|$)/gi;
+const COMMA_DIR_RE = /\b(st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|ct|court|cir|circle|way|loop|pl|place|trl|trail|ter|terrace|pkwy|parkway|hwy|highway)\s*,\s*(n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest)\b/gi;
 const CUSTOMER_LINK_COLS = [
   'id', 'first_name', 'last_name', 'phone', 'secondary_phone', 'secondary_contact_name',
   'service_contact_name', 'service_contact_phone', 'service_contact_email', 'service_contact_role',
@@ -334,13 +339,14 @@ function completeStreetPhrase(house, rawTail) {
 function extractStreetCandidates(text) {
   const out = [];
   const seen = new Set();
-  const norm = String(text || '').replace(ABBREV_DOT_RE, '$1');
+  const norm = String(text || '').replace(ABBREV_DOT_RE, '$1').replace(COMMA_DIR_RE, '$1 $2');
   const re = /\b(\d{1,6}[A-Za-z]?)\s+([A-Za-z0-9][A-Za-z0-9'.-]*(?:\s+[A-Za-z0-9][A-Za-z0-9'.-]*){0,5})/g;
   for (const clause of norm.split(/[\r\n,;!?)()]+|\.(?:\s+|$)/)) {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(clause)) !== null && out.length < 20) {
       re.lastIndex = m.index + m[1].length + 1;
+      if (m.index > 0 && /[-/]/.test(clause[m.index - 1])) continue;
       const candidate = completeStreetPhrase(m[1], m[2]);
       const key = candidate?.line.toLowerCase();
       if (!candidate || seen.has(key)) continue;
@@ -512,14 +518,15 @@ async function matchHouseholdAccountFromSmsText(dbLike, { phone, body, recentBod
   if (!e164) return null;
   if ((await queryCustomersByAllPhoneDigits(dbLike, phoneMatchDigits(e164), 1, { includeAutoLinked: true })).length > 0) return null;
   if (await hasLiveLeadForPhone(dbLike, e164)) return null;
-  const combined = [body, ...recentBodies.slice(0, 5)].filter(Boolean).join(' \n ');
+  const cleanRecent = recentBodies.filter((b) => b && !isSmsReaction(b)).slice(0, 5);
+  const combined = [body, ...cleanRecent].filter(Boolean).join(' \n ');
   if (THIRD_PARTY_ROLE_RE.test(combined)) return null;
   const candidates = extractStreetCandidates(combined);
   if (!candidates.length || hasConflictingStreetCandidates(candidates)) return null;
-  const patterns = [...new Set(candidates.map((c) => c.house.toLowerCase()))].slice(0, 6).map((h) => `${h} %`);
-  const likeSql = patterns.map(() => "LOWER(TRIM(COALESCE(address_line1, ''))) LIKE ?").join(' OR ');
+  const patterns = [...new Set(candidates.map((c) => c.house.toLowerCase()))].slice(0, 6).map((h) => `(^|[^a-z0-9])${h} `);
+  const matchSql = patterns.map(() => "LOWER(COALESCE(address_line1, '')) ~ ?").join(' OR ');
   const activeRows = await whereLiveCustomer(dbLike('customers').select(CUSTOMER_LINK_COLS))
-    .whereRaw(`(${likeSql})`, patterns).orderBy('id', 'asc').limit(MAX_ADDRESS_CANDIDATE_ROWS + 1);
+    .whereRaw(`(${matchSql})`, patterns).orderBy('id', 'asc').limit(MAX_ADDRESS_CANDIDATE_ROWS + 1);
   if (activeRows.length > MAX_ADDRESS_CANDIDATE_ROWS) return null;
   const uniqueHit = findUniqueAddressMatch(activeRows, candidates, combined);
   if (!uniqueHit) return null;
@@ -605,16 +612,17 @@ async function autoLinkSmsHouseholdContact(conn, { phone, customerId, contactNam
   });
 }
 
-async function loadRecentThreadBodies(conn, e164, toPhone) {
+async function loadRecentThreadBodies(conn, e164, toPhone, smsSid = null) {
   const toVariants = toPhone ? phoneMatchDigits(toPhone) : [];
   if (!toVariants.length) return [];
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const rows = await excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)
+  let q = excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)
     .whereRaw("NOT (COALESCE(metadata->'spam_verdict'->>'enforced', 'false') = 'true')")
     .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [phoneMatchDigits(e164)])
-    .whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVariants])
-    .orderBy('created_at', 'desc').limit(5).select('message_body');
-  return rows.map((r) => r.message_body).filter(Boolean);
+    .whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVariants]);
+  if (smsSid) q = q.where((qb) => qb.whereNull('twilio_sid').orWhereNot('twilio_sid', smsSid));
+  const rows = await q.orderBy('created_at', 'desc').limit(5).select('message_body');
+  return rows.map((r) => r.message_body).filter((b) => b && !isSmsReaction(b));
 }
 
 async function resolveOrAutoLinkHouseholdForInbound(conn, { phone, toPhone, body, smsSid }) {
@@ -624,7 +632,7 @@ async function resolveOrAutoLinkHouseholdForInbound(conn, { phone, toPhone, body
   if (mode !== 'shadow' && mode !== 'true') return null;
   const e164 = usAutoLinkE164(phone);
   if (!e164 || !String(body || '').trim()) return null;
-  const recentBodies = await loadRecentThreadBodies(conn, e164, toPhone);
+  const recentBodies = await loadRecentThreadBodies(conn, e164, toPhone, smsSid);
   const match = await matchHouseholdAccountFromSmsText(conn, { phone: e164, body, recentBodies });
   if (!match || !match.strongMatch) return null;
   const linked = await autoLinkSmsHouseholdContact(conn, {
