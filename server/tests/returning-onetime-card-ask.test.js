@@ -29,6 +29,7 @@ const {
 } = require('../services/returning-onetime-card-ask');
 const { deferredSmsHandoff } = require('../services/messaging/deferred-replay-registry');
 const paymentConsents = require('../services/payment-method-consents');
+const secureAppointmentPlans = require('../services/secure-appointment-plans');
 
 function makeReturningDb({
   customer = { id: 'cust-ret', waveguard_tier: null, monthly_rate: null },
@@ -277,28 +278,37 @@ describe('GATE_CARD_ASK_RETURNING_ONETIME (returning cardless one-time card ask)
     expect(converted).toEqual({ blockedReason: 'existing_recurring_customer', result: null });
     expect(dispatchFn).not.toHaveBeenCalled();
 
-    // External/composer claim routes returning customer through serialized cooldown check.
+    // External/composer claim routes returning one-time visits through serialized cooldown check,
+    // while preserving the existing direct-rodent setup disclosure exception.
     const rawClaim = jest.fn(async () => true);
-    let extCalls = 0;
-    const extDb = jest.fn((table) => {
-      if (table === 'scheduled_services') {
-        extCalls += 1;
-        return {
-          where() { return this; },
-          whereRaw() { return this; },
-          first: async () => (extCalls === 1 ? { id: BASE_VISIT.id, customer_id: BASE_VISIT.customer_id } : { id: 'done-prior' }),
-        };
-      }
-      return makeReturningDb()(table);
-    });
-    extDb.transaction = jest.fn(async (fn) => {
-      const inner = makeReturningDb({ recentStamp: { id: 'visit-other' } });
-      const trx = (t) => inner(t);
-      trx.raw = jest.fn(async () => ({ rows: [] }));
-      return fn(trx);
-    });
-    expect(await claimExternalCardLinkWithReturningGuard(extDb, { visitId: BASE_VISIT.id, stamp: NOW, token: 'tok', rawClaimFn: rawClaim })).toBe(false);
+    const makeExtDb = () => {
+      let extCalls = 0;
+      const extDb = jest.fn((table) => {
+        if (table === 'scheduled_services') {
+          extCalls += 1;
+          return {
+            where() { return this; },
+            whereRaw() { return this; },
+            first: async () => (extCalls === 1 ? { id: BASE_VISIT.id, customer_id: BASE_VISIT.customer_id } : { id: 'done-prior' }),
+          };
+        }
+        return makeReturningDb()(table);
+      });
+      extDb.transaction = jest.fn(async (fn) => {
+        const inner = makeReturningDb({ recentStamp: { id: 'visit-other' } });
+        const trx = (t) => inner(t);
+        trx.raw = jest.fn(async () => ({ rows: [] }));
+        return fn(trx);
+      });
+      return extDb;
+    };
+    jest.spyOn(secureAppointmentPlans, 'resolveDirectRodentSetupObligation').mockResolvedValueOnce(0);
+    expect(await claimExternalCardLinkWithReturningGuard(makeExtDb(), { visitId: BASE_VISIT.id, stamp: NOW, token: 'tok', rawClaimFn: rawClaim })).toBe(false);
     expect(rawClaim).not.toHaveBeenCalled();
+
+    jest.spyOn(secureAppointmentPlans, 'resolveDirectRodentSetupObligation').mockResolvedValueOnce(99);
+    expect(await claimExternalCardLinkWithReturningGuard(makeExtDb(), { visitId: BASE_VISIT.id, stamp: NOW, token: 'tok', rawClaimFn: rawClaim })).toBe(true);
+    expect(rawClaim).toHaveBeenCalledTimes(1);
 
     // Kill switch flipped off overnight blocks replay.
     process.env.GATE_CARD_ASK_RETURNING_ONETIME = 'off';

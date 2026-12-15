@@ -118,6 +118,9 @@ async function claimExternalCardLinkWithReturningGuard(dbh, { visitId, stamp, to
     if (!visit?.customer_id) return false;
     const prior = await dbh('scheduled_services').where({ customer_id: visit.customer_id, status: 'completed' }).whereRaw('id <> ?', [visitId]).first('id');
     if (!prior) return rawClaimFn(visitId, stamp, token, dbh);
+    if ((await require('./secure-appointment-plans').resolveDirectRodentSetupObligation(dbh, { id: visitId })) > 0) {
+      return rawClaimFn(visitId, stamp, token, dbh);
+    }
     return (await claimReturningCardLinkSerialized(dbh, { visit, stamp, token, claimFn: rawClaimFn })).claimed;
   } catch (err) {
     logger.warn(`[appt-card-request] external returning claim failed closed for visit ${visitId}: ${err.message}`);
