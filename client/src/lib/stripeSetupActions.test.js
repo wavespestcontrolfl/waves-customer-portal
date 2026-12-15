@@ -37,10 +37,10 @@ describe('redirectToSetupIntentAction', () => {
     expect(mocks.openExternalUrl).not.toHaveBeenCalled();
   });
 
-  it('hands cross-origin Stripe URLs to openExternalUrl inside the native app without stranding WKWebView', () => {
+  it('hands cross-origin Stripe URLs to openExternalUrl inside the native app and returns false so the still-mounted form clears busy state', () => {
     mocks.native = true;
     const url = 'https://payments.stripe.com/microdeposit/pacs_test';
-    expect(redirectToSetupIntentAction({ next_action: { redirect_to_url: { url } } })).toBe(true);
+    expect(redirectToSetupIntentAction({ next_action: { redirect_to_url: { url } } })).toBe(false);
     expect(mocks.openExternalUrl).toHaveBeenCalledWith(url);
     expect(assign).not.toHaveBeenCalled();
   });

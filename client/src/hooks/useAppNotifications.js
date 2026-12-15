@@ -37,8 +37,10 @@ function readAppNotificationStatus(customerId, { force = false } = {}) {
     const deviceState = isNativeApp() ? await nativePushConnectionState() : 'web';
     const status = await api.getCustomerPushStatus().catch(() => null);
     const value = { status, deviceState };
-    if (cacheByKey.size >= 8) cacheByKey.clear();
-    cacheByKey.set(key, { at: Date.now(), value });
+    if (inflightByKey.get(key) === task) {
+      if (cacheByKey.size >= 8) cacheByKey.clear();
+      cacheByKey.set(key, { at: Date.now(), value });
+    }
     return value;
   })().finally(() => {
     if (inflightByKey.get(key) === task) inflightByKey.delete(key);

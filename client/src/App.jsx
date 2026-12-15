@@ -278,11 +278,12 @@ function NewsletterExternalRedirect() {
 }
 
 function ExternalRedirect({ to }) {
+  const { search, hash } = useLocation();
+  const targetRef = useRef(`${to}${search}${hash}`);
   useEffect(() => {
-    const target = `${to}${window.location.search}${window.location.hash}`;
-    if (isNativeApp()) openExternalUrl(target);
-    else window.location.replace(target);
-  }, [to]);
+    if (isNativeApp()) openExternalUrl(targetRef.current);
+    else window.location.replace(targetRef.current);
+  }, []);
   return isNativeApp() ? <Navigate to="/" replace /> : null;
 }
 
@@ -298,6 +299,8 @@ import useAdminViewport from './hooks/useAdminViewport';
 import { isAdminPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
 import AdminTabRedirect from './components/admin/AdminTabRedirect';
 import AdminDetailRedirect from './components/admin/AdminDetailRedirect';
+import AdminFieldViewEntry from './components/AdminFieldViewEntry';
+import AdminIndexRedirect from './components/AdminIndexRedirect';
 import { isNativeApp } from './native/platform';
 import { openExternalUrl, registerNativeNavigator } from './native/nativeLinks';
 import { lazy, Suspense } from 'react';
@@ -459,8 +462,6 @@ export function lazyWithRetry(factory) {
 // no rendered-output change.
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
 const AdminLayout = lazyWithRetry(() => import('./components/AdminLayoutV2'));
-const AdminFieldViewEntry = lazyWithRetry(() => import('./components/AdminFieldViewEntry'));
-const AdminIndexRedirect = lazyWithRetry(() => import('./components/AdminIndexRedirect'));
 const AdminMorePage = lazyWithRetry(() => import('./pages/admin/MorePage'));
 const TechPortalRedirect = lazyWithRetry(() => import('./components/tech/TechPortalRedirect'));
 const AdminLoginPage = lazyWithRetry(() => import('./pages/AdminLoginPage'));

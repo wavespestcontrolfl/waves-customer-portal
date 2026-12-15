@@ -184,4 +184,25 @@ describe('nativeLinks', () => {
       clickSpy.mockRestore();
     }
   });
+
+  it('keeps document navigation for /go/*, /?tab=request, and Stripe return URLs even when SPA navigator is registered', () => {
+    const spa = vi.fn();
+    const unregister = registerNativeNavigator(spa);
+    const assign = vi.fn();
+    const origLoc = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...origLoc, origin: 'https://portal.wavespestcontrol.com', pathname: '/', search: '', hash: '', assign },
+    });
+    try {
+      expect(navigateToCustomerUrl('https://portal.wavespestcontrol.com/go/review')).toBe(true);
+      expect(navigateToCustomerUrl('https://portal.wavespestcontrol.com/?tab=request')).toBe(true);
+      expect(navigateToCustomerUrl('https://portal.wavespestcontrol.com/?tab=billing&stripe_setup_flow=portal_add_card&setup_intent=seti_1')).toBe(true);
+      expect(spa).not.toHaveBeenCalled();
+      expect(assign).toHaveBeenCalledTimes(3);
+    } finally {
+      unregister();
+      Object.defineProperty(window, 'location', { configurable: true, value: origLoc });
+    }
+  });
 });

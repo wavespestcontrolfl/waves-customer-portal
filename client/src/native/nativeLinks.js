@@ -32,7 +32,8 @@ import { reportNativeLink } from '../lib/reportError';
 import { markPageNavigating } from '../lib/staleChunkReload';
 
 const STAFF_OR_API_PATH = /^\/(admin|tech|api)(\/|$)/;
-const SERVER_REDIRECT_PATH = /^\/(l|r)(\/|$)/;
+const SERVER_REDIRECT_PATH = /^\/(l|r|go)(\/|$)/;
+const STRIPE_RETURN_PARAMS = ['stripe_setup_flow', 'setup_intent', 'payment_intent', 'redirect_status'];
 const EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:', 'sms:']);
 const LINK_ROUTES = new Map([['', 'home'], ['l', 'shortlink'], ['estimate', 'estimate']]);
 const ERROR_OUTCOMES = new Set([
@@ -120,10 +121,16 @@ function dispatchLinkRefresh(target) {
   }));
 }
 
+function requiresDocumentNavigation(target) {
+  if (SERVER_REDIRECT_PATH.test(target.pathname)) return true;
+  if (target.searchParams.get('tab') === 'request') return true;
+  return STRIPE_RETURN_PARAMS.some((k) => target.searchParams.has(k));
+}
+
 function canUseSpaNavigator(target, loc) {
   return typeof spaNavigator === 'function'
     && loc === window.location
-    && !SERVER_REDIRECT_PATH.test(target.pathname);
+    && !requiresDocumentNavigation(target);
 }
 
 export function sameOriginUrl(rawUrl, loc = window.location) {

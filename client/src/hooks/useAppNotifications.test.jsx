@@ -95,4 +95,25 @@ describe('useAppNotifications deduplication & TTL cache', () => {
     rerender(<Consumer customerId="cust-2" onValue={(v) => { latest = v; }} />);
     await waitFor(() => expect(mocks.connectionState).toHaveBeenCalledTimes(3));
   });
+
+  it('prevents an invalidated slower probe from overwriting a newer refresh result in cache', async () => {
+    let resolveSlow;
+    mocks.connectionState
+      .mockImplementationOnce(() => new Promise((r) => { resolveSlow = r; }))
+      .mockResolvedValueOnce('granted');
+    mocks.getCustomerPushStatus.mockResolvedValue({ available: true, enabled: true, fresh: true });
+
+    let latest;
+    render(<Consumer customerId="cust-1" onValue={(v) => { latest = v; }} />);
+    // Invalidate & start newer probe while the initial probe is still pending.
+    await act(async () => { latest.refresh(); });
+    await waitFor(() => expect(latest?.ready).toBe(true));
+
+    // Resolve the older invalidated probe last with 'denied'; it must not poison the 15s cache.
+    await act(async () => { resolveSlow('denied'); });
+    let second;
+    render(<Consumer customerId="cust-1" onValue={(v) => { second = v; }} />);
+    expect(second?.deviceState).toBe('granted');
+    expect(second?.ready).toBe(true);
+  });
 });

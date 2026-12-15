@@ -51,9 +51,12 @@ export function redirectToSetupIntentAction(setupIntent) {
   if (!actionUrl) return false;
   // In Capacitor WKWebView (limitsNavigationsToAppBoundDomains), assigning
   // window.location to stripe.com strands or blocks the webview; hand external
-  // hosted verification URLs to Safari/system browser instead.
+  // hosted verification URLs to Safari/system browser instead. Return false so
+  // callers in the still-mounted WebView clear busy state and show the
+  // incomplete-verification guidance if the customer cancels or returns.
   if (isNativeApp() && isCrossOriginUrl(actionUrl)) {
-    return openExternalUrl(actionUrl);
+    openExternalUrl(actionUrl);
+    return false;
   }
   window.location.assign(actionUrl);
   return true;
