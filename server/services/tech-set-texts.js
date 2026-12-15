@@ -35,6 +35,10 @@ const SET_TEXTS = Object.freeze({
   }),
 });
 const SET_TEXT_KINDS = Object.freeze(Object.keys(SET_TEXTS));
+// Explicit allowlist of set-text kinds allowed for single-visit on-site contacts so
+// future billing or account-level set texts can never go to a third party by default.
+const ONSITE_SET_TEXT_KINDS = Object.freeze(['gate_locked', 'dog_outside', 'garage_access']);
+const ONSITE_SET_TEXT_KIND_SET = new Set(ONSITE_SET_TEXT_KINDS);
 
 // Same ended list the tech code reader uses (access-code-capture.js): a visit
 // in one of these states is over, so a "your gate is locked" text is stale.
@@ -47,6 +51,10 @@ const REPLY_PREVIEW_CHARS = 320;
 
 function isSetTextKind(kind) {
   return Object.prototype.hasOwnProperty.call(SET_TEXTS, String(kind || ''));
+}
+
+function isOnSiteSetTextKind(kind) {
+  return ONSITE_SET_TEXT_KIND_SET.has(String(kind || ''));
 }
 
 function setTextLabel(kind) {
@@ -65,8 +73,8 @@ function renderSetText(kind, customer) {
   return SET_TEXTS[kind].text(greeting(customer));
 }
 
-function setTextClaimKey(visitId, kind) {
-  return `tech-set-text:${visitId}:${kind}`;
+function setTextClaimKey(visitId, kind, targetKind) {
+  return targetKind === 'onsite' ? `tech-set-text:${visitId}:onsite:${kind}` : `tech-set-text:${visitId}:${kind}`;
 }
 
 async function openSetTextVisit(conn, visitId, now = new Date()) {
@@ -118,7 +126,7 @@ async function setTextReply(conn, { customerId, customerPhone, lineNumber, visit
     .whereRaw("metadata->>'set_text_kind' IS NOT NULL")
     .orderBy('sent_at', 'desc')
     .select('sent_at', 'metadata', 'provider_message_id', 'blocked_code'))
-    .filter((row) => metaOf(row).fromNumber === lineNumber && deliveredSetText(row));
+    .filter((row) => metaOf(row).fromNumber === lineNumber && metaOf(row).contact_target !== 'onsite' && deliveredSetText(row));
   const mine = sends.find((row) => stopIds.has(metaOf(row).scheduled_service_id));
   if (!mine) return { setText: null, reply: null, ambiguous: false };
   const kind = metaOf(mine).set_text_kind;
@@ -147,18 +155,67 @@ async function setTextReply(conn, { customerId, customerPhone, lineNumber, visit
   };
 }
 
+async function setTextReplyForOnSite(conn, { onsitePhone, lineNumber, visitIds, now = new Date() }) {
+  const stopIds = new Set(visitIds);
+  const since = new Date(now.getTime() - REPLY_WINDOW_MS);
+  const { _internals: { sha256 } } = require('./messaging/audit');
+  const sends = (await conn('messaging_audit_log')
+    .whereNull('customer_id')
+    .where({ to_hash: sha256(onsitePhone), entry_point: 'tech_line_text' })
+    .whereNotNull('sent_at')
+    .whereNotNull('provider_message_id')
+    .where('sent_at', '>=', since)
+    .whereRaw("metadata->>'set_text_kind' IS NOT NULL")
+    .whereRaw("metadata->>'contact_target' = 'onsite'")
+    .orderBy('sent_at', 'desc')
+    .select('sent_at', 'metadata', 'provider_message_id', 'blocked_code'))
+    .filter((row) => metaOf(row).fromNumber === lineNumber && deliveredSetText(row));
+  const mine = sends.find((row) => stopIds.has(metaOf(row).scheduled_service_id));
+  if (!mine) return { setText: null, reply: null, ambiguous: false };
+  const kind = metaOf(mine).set_text_kind;
+  const setText = { kind, label: setTextLabel(kind), sentAt: mine.sent_at };
+  if (sends.some((row) => !stopIds.has(metaOf(row).scheduled_service_id))) {
+    return { setText, reply: null, ambiguous: true };
+  }
+  const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const reply = await excludeUnresolvedSendReservations(conn('sms_log')
+    .where({ direction: 'inbound', from_phone: onsitePhone, to_phone: lineNumber })
+    .where('created_at', '>', mine.sent_at))
+    .orderBy('created_at', 'desc')
+    .first('message_body', 'created_at', 'metadata');
+  if (!reply) return { setText, reply: null, ambiguous: false };
+  const media = metaOf(reply).media;
+  return {
+    setText,
+    reply: {
+      body: String(reply.message_body || '').slice(0, REPLY_PREVIEW_CHARS),
+      receivedAt: reply.created_at,
+      mediaCount: Array.isArray(media) ? media.length : 0,
+    },
+    ambiguous: false,
+  };
+}
+
 function setTextOptions() {
   return SET_TEXT_KINDS.map((kind) => ({ kind, label: SET_TEXTS[kind].label }));
 }
 
+function onSiteSetTextOptions() {
+  return ONSITE_SET_TEXT_KINDS.map((kind) => ({ kind, label: SET_TEXTS[kind].label }));
+}
+
 module.exports = {
   SET_TEXT_KINDS,
+  ONSITE_SET_TEXT_KINDS,
   isSetTextKind,
+  isOnSiteSetTextKind,
   setTextLabel,
   setTextOptions,
+  onSiteSetTextOptions,
   renderSetText,
   setTextClaimKey,
   openSetTextVisit,
   setTextReply,
+  setTextReplyForOnSite,
   _test: { greeting, REPLY_WINDOW_MS },
 };

@@ -29,6 +29,10 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { gateEnvValue } = require('../config/feature-gates');
 const { isAssignable } = require('./technician-eligibility');
 const { toE164, isLikelyE164 } = require('../utils/phone');
+const { phoneKeyOf, formatRoleLabel } = require('./onsite-contact');
+const { redactFreeTextAccessCodes } = require('./technician-visit-scope');
+const { parseMetaObj } = require('../utils/call-link-override');
+const { REPLY_WINDOW_MS } = require('./tech-set-texts')._test;
 
 const GATE = 'GATE_TECH_LINES';
 const TEXT_CARD_TYPE = 'tech_line_sms';
@@ -168,16 +172,132 @@ async function replyVisitFor(technicianId, customer, from) {
   }
 }
 
+async function onSiteReplyCandidatesFor(technicianId, from) {
+  const phoneKey = phoneKeyOf(from);
+  if (!phoneKey) return [];
+  try {
+    const base = db('visit_onsite_contacts as oc');
+    if (typeof base?.join !== 'function') return [];
+    const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
+    const { etDateString } = require('../utils/datetime-et');
+    const q = base
+      .join('scheduled_services', 'scheduled_services.id', 'oc.scheduled_service_id')
+      .where('oc.phone_key', phoneKey);
+    const rows = await technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, q)
+      .orderByRaw('ABS(scheduled_services.scheduled_date - ?::date), scheduled_services.scheduled_date', [etDateString()])
+      .select('scheduled_services.id as visit_id', 'scheduled_services.scheduled_date', 'oc.name', 'oc.role');
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    logger.warn(`[tech-line] on-site reply lookup failed for technician ${technicianId} (${errorTag(err)})`);
+    return [];
+  }
+}
+
+async function recentAuditOutboundTarget(lineNumber, e164, since) {
+  try {
+    const { _internals: { sha256 } } = require('./messaging/audit');
+    const { isRealProviderSend } = require('./sms-auto-send');
+    const auditQ = db('messaging_audit_log');
+    if (typeof auditQ?.whereNotNull !== 'function' || typeof auditQ?.limit !== 'function') return null;
+    const rows = await auditQ
+      .where({ to_hash: sha256(e164), entry_point: 'tech_line_text' })
+      .whereNotNull('sent_at')
+      .whereNotNull('provider_message_id')
+      .where('sent_at', '>=', since)
+      .orderBy('sent_at', 'desc')
+      .limit(10)
+      .select('metadata', 'provider_message_id', 'blocked_code');
+    if (!Array.isArray(rows)) return null;
+    const hit = rows.find((r) => r.blocked_code == null
+      && isRealProviderSend({ sent: true, providerMessageId: r.provider_message_id })
+      && parseMetaObj(r.metadata).fromNumber === lineNumber);
+    if (!hit) return null;
+    const meta = parseMetaObj(hit.metadata);
+    return { visitId: meta.scheduled_service_id || null, target: meta.contact_target === 'onsite' ? 'onsite' : 'customer' };
+  } catch (err) {
+    logger.warn(`[tech-line] outbound audit tie-break failed (${errorTag(err)})`);
+    return null;
+  }
+}
+
+async function recentSmsLogOutboundTarget(lineNumber, e164, since) {
+  try {
+    const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+    const smsQ = db('sms_log');
+    if (typeof smsQ?.whereRaw !== 'function') return null;
+    const row = await excludeUnresolvedSendReservations(smsQ)
+      .where({ direction: 'outbound', from_phone: lineNumber, to_phone: e164 })
+      .whereRaw("status IN ('queued', 'sent', 'delivered', 'accepted') AND NULLIF(TRIM(COALESCE(twilio_sid, '')), '') IS NOT NULL")
+      .where('created_at', '>=', since)
+      .orderBy('created_at', 'desc')
+      .first('customer_id', 'metadata');
+    if (!row) return null;
+    const meta = parseMetaObj(row.metadata);
+    const isOnSite = !row.customer_id && (meta.onsite_contact === true || meta.standalone_contact === true);
+    return { visitId: meta.scheduled_service_id || null, target: isOnSite ? 'onsite' : 'customer' };
+  } catch (err) {
+    logger.warn(`[tech-line] outbound sms tie-break failed (${errorTag(err)})`);
+    return null;
+  }
+}
+
+async function recentTechLineOutboundTarget(lineNumber, from) {
+  const e164 = toE164(from || '');
+  if (!e164) return null;
+  const since = new Date(Date.now() - REPLY_WINDOW_MS);
+  const fromAudit = await recentAuditOutboundTarget(lineNumber, e164, since);
+  return fromAudit || recentSmsLogOutboundTarget(lineNumber, e164, since);
+}
+
+function buildOnSiteCardMeta(match) {
+  const safeName = redactFreeTextAccessCodes(String(match.name || '').trim()) || 'On-site contact';
+  const roleLabel = formatRoleLabel(match.role);
+  const senderName = roleLabel ? `${safeName} · ${roleLabel}` : safeName;
+  return {
+    headline: 'On-site contact text',
+    customerId: null,
+    senderName,
+    replyVisitId: match.visit_id,
+    replyTarget: 'onsite',
+    onSiteRoleLabel: roleLabel,
+    pushTag: `tech-line-onsite-${match.visit_id}`,
+  };
+}
+
+async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from }) {
+  const onSiteMatches = await onSiteReplyCandidatesFor(tech.id, from);
+  const customer = await customerForCard(tech, matchedCustomer);
+  const customerReplyVisitId = await replyVisitFor(tech.id, customer, from);
+  if (onSiteMatches.length > 0) {
+    const recent = (customerReplyVisitId || onSiteMatches.length > 1)
+      ? await recentTechLineOutboundTarget(lineNumber, from)
+      : null;
+    const pickOnSite = !customerReplyVisitId || recent?.target === 'onsite';
+    if (pickOnSite) {
+      const matched = (recent?.visitId && onSiteMatches.find((m) => String(m.visit_id) === String(recent.visitId))) || onSiteMatches[0];
+      return buildOnSiteCardMeta(matched);
+    }
+  }
+  const senderName = customer
+    ? [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || displayPhone(from)
+    : displayPhone(from);
+  return {
+    headline: 'Text on your line',
+    customerId: customer?.id || null,
+    senderName,
+    replyVisitId: customerReplyVisitId,
+    replyTarget: null,
+    onSiteRoleLabel: null,
+    pushTag: `tech-line-${String(from || '').replace(/\D/g, '')}`,
+  };
+}
+
 // One tech_notifications card (kept until the tech taps "Got it") + one
 // best-effort push. Returns true when the card was written.
 async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0 }) {
   const tech = await technicianForLine(lineNumber);
   if (!tech) return false;
-  const customer = await customerForCard(tech, matchedCustomer);
-  const replyVisitId = await replyVisitFor(tech.id, customer, from);
-  const senderName = customer
-    ? [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || displayPhone(from)
-    : displayPhone(from);
+  const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from });
   const text = String(body || '').trim();
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
@@ -185,16 +305,18 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
     await db('tech_notifications').insert({
       technician_id: tech.id,
       type: TEXT_CARD_TYPE,
-      message: `Text from ${senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
+      message: `Text from ${card.senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
       payload: JSON.stringify({
-        headline: 'Text on your line',
+        headline: card.headline,
         line: lineNumber,
         from,
-        customer_id: customer?.id || null,
-        customer_name: senderName,
+        customer_id: card.customerId,
+        customer_name: card.senderName,
         body: text.slice(0, CARD_BODY_CHARS),
         media_count: mediaCount,
-        reply_visit_id: replyVisitId,
+        reply_visit_id: card.replyVisitId,
+        ...(card.replyTarget ? { reply_target: card.replyTarget } : {}),
+        ...(card.onSiteRoleLabel ? { onsite_role_label: card.onSiteRoleLabel } : {}),
       }),
     });
   } catch (err) {
@@ -204,10 +326,10 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
   try {
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
-      title: `Text from ${senderName}`,
+      title: `Text from ${card.senderName}`,
       body: snippet.slice(0, PUSH_SNIPPET_CHARS),
       url: '/tech',
-      tag: `tech-line-${String(from || '').replace(/\D/g, '')}`,
+      tag: card.pushTag,
       priority: 'high',
     });
   } catch (pushErr) {

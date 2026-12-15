@@ -42,10 +42,12 @@ const { normalizeGsmPunctuation } = require('../services/messaging/gsm-normalize
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const featureGates = require('../config/feature-gates');
 const { isEnabled } = featureGates;
-const { setTextOptions, setTextReply } = require('../services/tech-set-texts');
+const { setTextOptions, setTextReply, setTextReplyForOnSite } = require('../services/tech-set-texts');
 const {
-  publicLine, visitCustomer, replyNoticeRefusal, claimSend, releaseClaim, sendClaimedText, sendSetText,
+  UUID_RE, publicLine, visitCustomer, visitTarget, resolveReplyNoticeTarget, claimSend, releaseClaim, sendClaimedText, sendSetText,
 } = require('../services/tech-line-texts');
+const { technicianVisitRowInScope } = require('../services/technician-visit-scope');
+const { resolveVisitContact } = require('../services/onsite-contact');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -89,6 +91,65 @@ router.get('/', async (req, res) => {
   }
 });
 
+function resolveSmsRouteTarget(req) {
+  if (req.body?.replyToNoticeId != null) {
+    return resolveReplyNoticeTarget(req, req.body.replyToNoticeId, req.body?.scheduledServiceId);
+  }
+  return visitTarget(req, req.body?.scheduledServiceId, req.body?.target);
+}
+
+function smsClaimKey(target, body) {
+  return target.target === 'onsite'
+    ? `tech-line-text:onsite:${target.visit.id}:${sentBodyHash(body)}`
+    : `tech-line-text:${target.customer.id}:${sentBodyHash(body)}`;
+}
+
+async function lookupOnSiteReplies(req, ids, lineNumber) {
+  const visits = [];
+  for (const id of ids) {
+    if (!UUID_RE.test(id)) return { status: 400, json: { error: 'scheduledServiceIds is required' } };
+    const svc = await db('scheduled_services').where({ id }).first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
+    if (!svc) return { status: 404, json: { error: 'Visit not found' } };
+    if (!technicianVisitRowInScope(req, svc)) return { status: 403, json: { error: 'Not assigned to this visit' } };
+    visits.push(svc);
+  }
+  if (visits.some((v) => v.customer_id !== visits[0].customer_id)) {
+    return { status: 400, json: { error: "Those visits are not one customer's stop" } };
+  }
+  const rows = await db('visit_onsite_contacts').whereIn('scheduled_service_id', ids).select('scheduled_service_id', 'phone_key');
+  const primary = rows.find((r) => String(r.scheduled_service_id) === String(ids[0])) || rows[0];
+  if (!primary) return { status: 200, json: { setText: null, reply: null, ambiguous: false } };
+  const resolved = await resolveVisitContact(db, { scheduledServiceId: primary.scheduled_service_id, target: 'onsite' });
+  if (resolved.error) return { status: 200, json: { setText: null, reply: null, ambiguous: false } };
+  const matchingVisitIds = rows.filter((r) => r.phone_key === resolved.phoneKey).map((r) => String(r.scheduled_service_id));
+  const out = await setTextReplyForOnSite(db, { onsitePhone: resolved.phone, lineNumber, visitIds: matchingVisitIds });
+  return { status: 200, json: out };
+}
+
+function bridgeConflictQuery(target, lineNumber) {
+  if (target.target === 'onsite') return { source: 'tech-click', toPhone: target.to, fromPhone: lineNumber };
+  return { source: 'tech-click', customerId: target.customer.id, fromPhone: lineNumber };
+}
+
+function bridgeCallPayload({ req, ctx, target }) {
+  if (target.target === 'onsite') {
+    return {
+      to: target.to, bridgePhone: ctx.cell, from: ctx.line.number, customer: null,
+      source: 'tech-click', adminUserId: req.technicianId, leadName: target.name,
+      metadata: {
+        scheduledServiceId: target.visit.id, onSiteVisitId: target.visit.id, onsiteContact: true,
+        customer_link_override: { customer_id: null, reason: 'visit_onsite_contact' },
+      },
+    };
+  }
+  return {
+    to: target.to, bridgePhone: ctx.cell, from: ctx.line.number, customer: target.customer,
+    source: 'tech-click', adminUserId: req.technicianId,
+    metadata: { scheduledServiceId: target.visit.id },
+    leadName: [target.customer.first_name, target.customer.last_name].filter(Boolean).join(' ').trim(),
+  };
+}
+
 router.post('/sms', async (req, res, next) => {
   try {
     const body = String(req.body?.body || '').trim();
@@ -96,24 +157,10 @@ router.post('/sms', async (req, res, next) => {
     if (body.length > MAX_TEXT_CHARS) return res.status(400).json({ error: `Message must be ${MAX_TEXT_CHARS} characters or fewer` });
     const ctx = await techLineContext(req.technicianId, { strict: true });
     if (!ctx) return res.status(409).json({ error: 'You have no tech line assigned', code: 'NO_TECH_LINE' });
-    const target = await visitCustomer(req, req.body?.scheduledServiceId);
-    if (target.error) return res.status(target.status).json({ error: target.error });
-    if (req.body?.replyToNoticeId != null) {
-      const refusal = await replyNoticeRefusal(req, req.body.replyToNoticeId, target);
-      if (refusal) return res.status(refusal.status).json({ error: refusal.error, ...(refusal.code ? { code: refusal.code } : {}) });
-    }
+    const target = await resolveSmsRouteTarget(req);
+    if (target.error) return res.status(target.status).json({ error: target.error, ...(target.code ? { code: target.code } : {}) });
 
-    // Two PWA instances submitting the same text near-simultaneously must
-    // not both reach Twilio: a DURABLE claim on (customer, sent-body hash)
-    // is taken BEFORE the send and committed on its own — the loser 409s at
-    // once, and once Twilio has accepted the text the evidence survives
-    // whatever happens afterwards (codex #4072 r10 / r11 / r13 P2). The
-    // audit row is best-effort by design, so it is never the proof. A send
-    // that definitively never left (a refusal, a validator block, a throw
-    // before acceptance) releases the claim so a real retry can send; an
-    // ambiguous outcome keeps it.
-    const claimKey = `tech-line-text:${target.customer.id}:${sentBodyHash(body)}`;
-    const out = await sendClaimedText({ actor: req, ctx, target, body, claimKey });
+    const out = await sendClaimedText({ actor: req, ctx, target, body, claimKey: smsClaimKey(target, body) });
     res.status(out.status).json(out.json);
   } catch (err) { next(sanitized(err, 'text')); }
 });
@@ -122,7 +169,9 @@ router.post('/sms', async (req, res, next) => {
 // duplicate claim per visit and kind.
 router.post('/set-text', async (req, res, next) => {
   try {
-    const out = await sendSetText({ actor: req, scheduledServiceId: req.body?.scheduledServiceId, kind: String(req.body?.kind || '') });
+    const out = await sendSetText({
+      actor: req, scheduledServiceId: req.body?.scheduledServiceId, kind: String(req.body?.kind || ''), target: req.body?.target,
+    });
     res.status(out.status).json(out.json);
   } catch (err) { next(sanitized(err, 'set text')); }
 });
@@ -132,26 +181,57 @@ router.post('/set-text', async (req, res, next) => {
 // changes as members finish, and a set text sent for any of them is the
 // stop's. Every id must be in the caller's scope and the same customer's.
 const MAX_STOP_VISITS = 6;
+function errorJson(target) {
+  return target.code ? { error: target.error, code: target.code } : { error: target.error };
+}
+
+function callClaimError(target) {
+  return target.target === 'onsite'
+    ? 'A call to this on-site contact was just started from your line — try again in a minute'
+    : 'A call to this customer was just started from your line — try again in a minute';
+}
+
+async function lookupCustomerReplies(req, ids, lineNumber) {
+  const targets = [];
+  for (const id of ids) {
+    const target = await visitCustomer(req, id);
+    if (target.error) return { status: target.status, json: { error: target.error } };
+    targets.push(target);
+  }
+  if (targets.some((t) => t.customer.id !== targets[0].customer.id)) {
+    return { status: 400, json: { error: "Those visits are not one customer's stop" } };
+  }
+  const out = await setTextReply(db, {
+    customerId: targets[0].customer.id, customerPhone: targets[0].to, lineNumber, visitIds: ids,
+  });
+  return { status: 200, json: out };
+}
+
+async function validateCallPrerequisites(req) {
+  if (!isEnabled('twilioVoice')) return { status: 409, json: { error: 'Voice calling is disabled', code: 'VOICE_GATE_OFF' } };
+  const ctx = await techLineContext(req.technicianId, { strict: true });
+  if (!ctx) return { status: 409, json: { error: 'You have no tech line assigned', code: 'NO_TECH_LINE' } };
+  if (!ctx.cell) return { status: 409, json: { error: 'Your staff profile needs your cell number before calls can bridge to you', code: 'NO_CELL' } };
+  const target = await visitTarget(req, req.body?.scheduledServiceId, req.body?.target);
+  if (target.error) return { status: target.status, json: errorJson(target) };
+  return { ctx, target };
+}
+
 router.get('/replies', async (req, res, next) => {
   try {
     if (!featureGates.techSetTextsLive()) return res.status(404).json({ error: 'Not found' });
     const ids = [...new Set(String(req.query?.scheduledServiceIds || '').split(',').map((id) => id.trim()).filter(Boolean))];
     if (!ids.length || ids.length > MAX_STOP_VISITS) return res.status(400).json({ error: 'scheduledServiceIds is required' });
+    const targetKind = req.query?.target;
+    if (targetKind && targetKind !== 'customer' && targetKind !== 'onsite') {
+      return res.status(400).json({ error: 'Invalid contact target' });
+    }
     const ctx = await techLineContext(req.technicianId, { strict: true });
     if (!ctx) return res.status(409).json({ error: 'You have no tech line assigned', code: 'NO_TECH_LINE' });
-    const targets = [];
-    for (const id of ids) {
-      const target = await visitCustomer(req, id);
-      if (target.error) return res.status(target.status).json({ error: target.error });
-      targets.push(target);
-    }
-    if (targets.some((t) => t.customer.id !== targets[0].customer.id)) {
-      return res.status(400).json({ error: 'Those visits are not one customer\'s stop' });
-    }
-    const out = await setTextReply(db, {
-      customerId: targets[0].customer.id, customerPhone: targets[0].to, lineNumber: ctx.line.number, visitIds: ids,
-    });
-    res.json(out);
+    const out = targetKind === 'onsite'
+      ? await lookupOnSiteReplies(req, ids, ctx.line.number)
+      : await lookupCustomerReplies(req, ids, ctx.line.number);
+    res.status(out.status).json(out.json);
   } catch (err) { next(sanitized(err, 'reply lookup')); }
 });
 
@@ -162,41 +242,21 @@ const BRIDGE_CLAIM_WINDOW = '1 minute';
 
 router.post('/call', async (req, res, next) => {
   try {
-    if (!isEnabled('twilioVoice')) return res.status(409).json({ error: 'Voice calling is disabled', code: 'VOICE_GATE_OFF' });
-    const ctx = await techLineContext(req.technicianId, { strict: true });
-    if (!ctx) return res.status(409).json({ error: 'You have no tech line assigned', code: 'NO_TECH_LINE' });
-    if (!ctx.cell) return res.status(409).json({ error: 'Your staff profile needs your cell number before calls can bridge to you', code: 'NO_CELL' });
-    const target = await visitCustomer(req, req.body?.scheduledServiceId);
-    if (target.error) return res.status(target.status).json({ error: target.error });
+    const pre = await validateCallPrerequisites(req);
+    if (pre.status) return res.status(pre.status).json(pre.json);
+    const { ctx, target } = pre;
 
-    // One bridge at a time to this customer: the panel's Call lock is a
-    // timer, not call state, so a tap after it lapses (or from a reloaded
-    // page) must not ring the tech and dial the customer again while the
-    // first bridge is still ringing or connected (codex #4072 r8 P2) — the
-    // row check covers a live call to this customer OR from this line (two
-    // visits from two PWAs would ring the same cell twice, r20 P2); the
-    // claim, keyed on the line, covers two taps racing the first row's
-    // insert (r9 P2), without pinning a pool connection (r15).
-    if (await activeBridgeCall({ source: 'tech-click', customerId: target.customer.id, fromPhone: ctx.line.number })) {
+    if (await activeBridgeCall(bridgeConflictQuery(target, ctx.line.number))) {
       return res.status(409).json({ error: 'A call from your line is still ringing or connected', code: 'CALL_IN_FLIGHT' });
     }
     const claimKey = `tech-bridge:${ctx.line.number}`;
     if (!(await claimSend(claimKey, BRIDGE_CLAIM_WINDOW))) {
-      return res.status(409).json({ error: 'A call to this customer was just started from your line — try again in a minute', code: 'CALL_IN_FLIGHT' });
+      return res.status(409).json({ error: callClaimError(target), code: 'CALL_IN_FLIGHT' });
     }
 
     let bridged;
     try {
-      bridged = await placeBridgeCall({
-        to: target.to,
-        bridgePhone: ctx.cell,
-        from: ctx.line.number,
-        customer: target.customer,
-        source: 'tech-click',
-        adminUserId: req.technicianId,
-        metadata: { scheduledServiceId: target.visit.id },
-        leadName: [target.customer.first_name, target.customer.last_name].filter(Boolean).join(' ').trim(),
-      });
+      bridged = await placeBridgeCall(bridgeCallPayload({ req, ctx, target }));
     } catch (err) {
       // A definitive rejection placed no call: the claim goes back so the
       // tech can retry now. An AMBIGUOUS transport failure (the bridge

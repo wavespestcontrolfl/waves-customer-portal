@@ -18,8 +18,11 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { isRealProviderSend, isAmbiguousProviderOutcome } = require('./sms-auto-send');
 const { reserveHumanReply, settleHumanReply } = require('./sms-suggest-mode');
 const {
-  isSetTextKind, renderSetText, setTextClaimKey, openSetTextVisit,
+  isSetTextKind, isOnSiteSetTextKind, renderSetText, setTextClaimKey, openSetTextVisit,
 } = require('./tech-set-texts');
+const { resolveVisitContact, isOnSiteSmsBlocked } = require('./onsite-contact');
+const { checkOnSiteSmsBodyPolicy } = require('./onsite-contact-comms');
+const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { toE164, isLikelyE164 } = require('../utils/phone');
 
@@ -52,7 +55,66 @@ async function visitCustomer(actor, scheduledServiceId) {
   // error, never a target: dialing it would re-enter /voice with the tech
   // line as caller ID (codex #4072 r1 P1). The SMS provider blocks the same.
   if (TWILIO_NUMBERS.isInternalNumber(to)) return { status: 409, error: 'This customer\'s phone on file is a Waves number — fix it before contacting them' };
-  return { customer, to, visit: svc };
+  return { target: 'customer', customer, to, visit: svc };
+}
+
+async function visitOnSiteContact(actor, scheduledServiceId) {
+  if (!UUID_RE.test(String(scheduledServiceId || ''))) return { status: 400, error: 'scheduledServiceId is required' };
+  const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
+  if (!svc) return { status: 404, error: 'Visit not found' };
+  if (!technicianVisitRowInScope(actor, svc)) return { status: 403, error: 'Not assigned to this visit' };
+  const resolved = await resolveVisitContact(db, { scheduledServiceId, target: 'onsite' });
+  if (resolved.error) return { status: resolved.status || 409, error: resolved.error, code: resolved.code };
+  return {
+    target: 'onsite',
+    customer: null,
+    to: resolved.phone,
+    phoneKey: resolved.phoneKey,
+    name: resolved.name,
+    role: resolved.role,
+    roleLabel: resolved.roleLabel,
+    visit: svc,
+  };
+}
+
+async function visitTarget(actor, scheduledServiceId, targetKind) {
+  if (!targetKind || targetKind === 'customer') return visitCustomer(actor, scheduledServiceId);
+  if (targetKind === 'onsite') return visitOnSiteContact(actor, scheduledServiceId);
+  return { status: 400, error: 'Invalid contact target' };
+}
+
+function parseNoticePayload(notice) {
+  let p = notice?.payload || null;
+  if (typeof p === 'string') {
+    try { p = JSON.parse(p); } catch { p = null; }
+  }
+  return p && typeof p === 'object' ? p : null;
+}
+
+const REPLY_CHANGED_ERR = {
+  customer: "This customer's phone on file is not the number that texted. Open the visit to text them.",
+  onsite: 'The on-site contact on this visit is no longer the number that texted. Open the visit to text them.',
+};
+
+const replyChangedRefusal = (kind) => ({ status: 409, error: REPLY_CHANGED_ERR[kind], code: 'REPLY_SENDER_CHANGED' });
+const isValidUuid = (v) => UUID_RE.test(String(v));
+
+async function resolveReplyNoticeTarget(actor, noticeId, scheduledServiceId) {
+  if (!isValidUuid(noticeId)) return { status: 400, error: 'replyToNoticeId is not a notice id' };
+  if (!isValidUuid(scheduledServiceId)) return { status: 400, error: 'scheduledServiceId is required' };
+  const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
+  if (!svc) return { status: 404, error: 'Visit not found' };
+  if (!technicianVisitRowInScope(actor, svc)) return { status: 403, error: 'Not assigned to this visit' };
+  const notice = await db('tech_notifications')
+    .where({ id: noticeId, technician_id: actor.technicianId, type: TEXT_CARD_TYPE })
+    .first('payload');
+  const p = parseNoticePayload(notice);
+  const noticeTarget = p && p.reply_target === 'onsite' ? 'onsite' : 'customer';
+  if (!p || String(p.reply_visit_id) !== String(scheduledServiceId)) return replyChangedRefusal(noticeTarget);
+  // Target is derived strictly from the notice card (never client `target`).
+  const target = await visitTarget(actor, scheduledServiceId, noticeTarget);
+  if (target.error) return [403, 404].includes(target.status) ? replyChangedRefusal(noticeTarget) : target;
+  return toE164(String(p.from)) === target.to ? target : replyChangedRefusal(noticeTarget);
 }
 
 // A Reply from a Today text card (TechNoticeFeed) answers that card's sender.
@@ -208,17 +270,78 @@ async function textFromLine({ actor, ctx, target, body, metadata }) {
   return { status: 200, json: { success: true, from: publicLine(ctx) } };
 }
 
+function buildTechOnSiteHandoff({ actor, scheduledServiceId, targetPhone }) {
+  return (dispatch) => db.transaction(async (trx) => {
+    await lockSmsPhone(trx, targetPhone);
+    const live = await resolveVisitContact(trx, { scheduledServiceId, target: 'onsite', lockRow: true });
+    if (live?.error) return { ok: false, code: live.code || 'ONSITE_TARGET_CHANGED', reason: live.error, retryable: false };
+    if (!technicianVisitRowInScope(actor, live.visit)) return { ok: false, code: 'NOT_ASSIGNED', reason: 'Not assigned to this visit', retryable: false };
+    if (live.phone !== targetPhone) return { ok: false, code: 'ONSITE_TARGET_CHANGED', reason: 'The on-site contact on this visit changed', retryable: false };
+    const blocked = await isOnSiteSmsBlocked({ phoneE164: live.phone, phoneKey: live.phoneKey, customerId: live.visit.customer_id, conn: trx, strict: true });
+    if (blocked) return { ok: false, code: 'ONSITE_SMS_OPTED_OUT', reason: 'Opted out of texts — call only', retryable: false };
+    return dispatch(trx);
+  });
+}
+
+function buildNotDeliveredOutcome({ ctx, target, result }) {
+  const ambiguous = isAmbiguousProviderOutcome(result);
+  const code = result.code || (result.sent ? 'SMS_GATE_OFF' : 'NOT_SENT');
+  logger.info(`[tech-line] text from ${ctx.line.number} not sent for visit ${target.visit.id}: ${code}${ambiguous ? ' (ambiguous)' : ''}`);
+  return {
+    status: 409,
+    ambiguous,
+    json: {
+      error: ambiguous
+        ? 'The carrier did not confirm this text — it may still go out. Check the thread before sending it again.'
+        : (result.reason || (result.sent ? 'Texting is switched off right now' : 'Message was not sent')),
+      code,
+      deferred: Boolean(result.deferred),
+      ...(ambiguous ? { mayHaveSent: true } : {}),
+    },
+  };
+}
+
+async function sendOnSiteTextFromLine({ actor, ctx, target, body, metadata }) {
+  const blocked = await isOnSiteSmsBlocked({ phoneE164: target.to, phoneKey: target.phoneKey, customerId: target.visit.customer_id, conn: db, strict: true });
+  if (blocked) return { status: 409, json: { error: 'Opted out of texts — call only', code: 'ONSITE_SMS_OPTED_OUT' } };
+  const policyErr = await checkOnSiteSmsBodyPolicy(body, target.to);
+  if (policyErr) return { status: policyErr.status, json: { error: policyErr.error, code: 'ONSITE_LINK_BLOCKED' } };
+  let result;
+  try {
+    result = await sendCustomerMessage({
+      to: target.to, body, channel: 'sms', audience: 'lead', purpose: 'conversational',
+      customerId: undefined, standaloneContact: true, identityTrustLevel: 'phone_provided_unverified',
+      entryPoint: 'tech_line_text', logInHandoff: true,
+      withSmsHandoff: buildTechOnSiteHandoff({ actor, scheduledServiceId: target.visit.id, targetPhone: target.to }),
+      metadata: {
+        ...metadata,
+        original_message_type: 'manual', tech_line: true, onsite_contact: true, standalone_contact: true,
+        contact_target: 'onsite', scheduled_service_id: target.visit.id, adminUserId: actor.technicianId, fromNumber: ctx.line.number,
+      },
+    });
+  } catch (err) {
+    if (!(err?.providerOutcome?.sent === true && isRealProviderSend(err.providerOutcome))) throw err;
+    logger.error(`[tech-line] on-site text accepted but audit write failed (${String(err.code || err.name || 'error')}) for visit ${target.visit.id}`);
+    return { status: 200, json: { success: true, from: publicLine(ctx) } };
+  }
+  if (!(result.sent && isRealProviderSend(result))) return buildNotDeliveredOutcome({ ctx, target, result });
+  return { status: 200, json: { success: true, from: publicLine(ctx) } };
+}
+
 // One text under its durable claim: the claim is taken BEFORE the send and
 // released only when the text definitively never left (a refusal, a validator
 // block, a throw before acceptance); an ambiguous outcome keeps it. Shared by
 // /sms (claim on customer + body) and /set-text (claim on visit + kind).
 async function sendClaimedText({ actor, ctx, target, body, claimKey, metadata = null }) {
   if (!(await claimSend(claimKey, DUPLICATE_TEXT_WINDOW))) {
-    return { status: 409, json: { error: 'This text just went out to the customer', code: 'DUPLICATE_TEXT' } };
+    const duplicateMsg = target?.target === 'onsite' ? 'This text just went out to the on-site contact' : 'This text just went out to the customer';
+    return { status: 409, json: { error: duplicateMsg, code: 'DUPLICATE_TEXT' } };
   }
   let out;
   try {
-    out = await textFromLine({ actor, ctx, target, body, metadata });
+    out = target?.target === 'onsite'
+      ? await sendOnSiteTextFromLine({ actor, ctx, target, body, metadata })
+      : await textFromLine({ actor, ctx, target, body, metadata });
   } catch (err) {
     if (!isAmbiguousProviderOutcome(err?.providerOutcome)) await releaseClaim(claimKey);
     throw err;
@@ -237,18 +360,21 @@ async function sendClaimedText({ actor, ctx, target, body, claimKey, metadata = 
 // caller's scope with a usable customer phone, and a visit that is today's
 // and not finished. The voice line reads the wording back from this before
 // the technician says yes; the send re-checks all of it.
-async function prepareSetText({ actor, scheduledServiceId, kind }) {
+async function prepareSetText({ actor, scheduledServiceId, kind, target: targetKind }) {
   const refuse = (status, json) => ({ ok: false, status, json });
   if (!featureGates.techSetTextsLive()) return refuse(404, { error: 'Not found' });
-  if (!isSetTextKind(kind)) return refuse(400, { error: 'Unknown set text', code: 'UNKNOWN_SET_TEXT' });
+  const isOnSite = targetKind === 'onsite';
+  const kindValid = isOnSite ? isOnSiteSetTextKind(kind) : isSetTextKind(kind);
+  if (!kindValid) return refuse(400, { error: 'Unknown set text', code: 'UNKNOWN_SET_TEXT' });
   const ctx = await techLineContext(actor.technicianId, { strict: true });
   if (!ctx) return refuse(409, { error: 'You have no tech line assigned', code: 'NO_TECH_LINE' });
-  const target = await visitCustomer(actor, scheduledServiceId);
-  if (target.error) return refuse(target.status, { error: target.error });
+  const target = await visitTarget(actor, scheduledServiceId, targetKind);
+  if (target.error) return refuse(target.status, { error: target.error, ...(target.code ? { code: target.code } : {}) });
   if (!(await openSetTextVisit(db, target.visit.id))) {
     return refuse(409, { error: 'Set texts are for today\'s visits that are not finished', code: 'VISIT_NOT_OPEN' });
   }
-  return { ok: true, ctx, target, kind, body: renderSetText(kind, target.customer) };
+  const recipient = isOnSite ? { first_name: target.name } : target.customer;
+  return { ok: true, ctx, target, kind, body: renderSetText(kind, recipient) };
 }
 
 // A set text: fixed wording rendered here, never client text. The claim is on
@@ -258,15 +384,15 @@ async function prepareSetText({ actor, scheduledServiceId, kind }) {
 // the customer, phone and wording the technician heard read back: if any of
 // them changed since (an office edit), nothing is sent and the caller reads
 // it back again.
-async function sendSetText({ actor, scheduledServiceId, kind, expect = null }) {
-  const prepared = await prepareSetText({ actor, scheduledServiceId, kind });
+async function sendSetText({ actor, scheduledServiceId, kind, target: targetKind, expect = null }) {
+  const prepared = await prepareSetText({ actor, scheduledServiceId, kind, target: targetKind });
   if (!prepared.ok) return { status: prepared.status, json: prepared.json };
   const { ctx, target, body } = prepared;
-  if (expect && (expect.customerId !== target.customer.id || expect.to !== target.to || expect.body !== body)) {
+  if (expect && (expect.customerId !== (target.customer?.id || null) || expect.to !== target.to || expect.body !== body)) {
     return { status: 409, json: { error: 'The customer or the wording changed since it was read back', code: 'SET_TEXT_CHANGED' } };
   }
   const out = await sendClaimedText({
-    actor, ctx, target, body, claimKey: setTextClaimKey(target.visit.id, kind), metadata: { set_text_kind: kind },
+    actor, ctx, target, body, claimKey: setTextClaimKey(target.visit.id, kind, target.target), metadata: { set_text_kind: kind },
   });
   return out.status === 200 ? { ...out, json: { ...out.json, kind, body } } : out;
 }
@@ -275,7 +401,9 @@ module.exports = {
   UUID_RE,
   publicLine,
   visitCustomer,
+  visitTarget,
   replyNoticeRefusal,
+  resolveReplyNoticeTarget,
   claimSend,
   releaseClaim,
   sendClaimedText,

@@ -103,6 +103,7 @@ router.get('/', async (req, res, next) => {
       .limit(20);
     let parsed = await refreshVisitCards(rows.map(parseRow), db);
     if (photoAlerts.isEnabled()) parsed = await photoAlerts.refreshPhotoCardDates(parsed, db);
+    parsed = parsed.map((row) => sanitizeNotificationForRole(row, req));
     res.json({ notifications: parsed });
   } catch (err) { next(err); }
 });
@@ -287,6 +288,15 @@ function parsePayload(v) {
 
 function parseRow(r) {
   return { ...r, payload: parsePayload(r.payload) };
+}
+
+// Keep `payload.from` in DB so POST /api/tech/line/sms can verify replyToNoticeId,
+// but strip raw sender phone digits from tech-line SMS payloads served to non-admins.
+function sanitizeNotificationForRole(row, req) {
+  if (String(req?.techRole || '').toLowerCase() === 'admin') return row;
+  if (row?.type !== 'tech_line_sms' || !row.payload || typeof row.payload !== 'object') return row;
+  const { from: _omitFrom, ...safePayload } = row.payload;
+  return { ...row, payload: safePayload };
 }
 
 module.exports = router;
