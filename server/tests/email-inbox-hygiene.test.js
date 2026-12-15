@@ -84,11 +84,17 @@ function setupDb(firstResults = {}, selectResults = {}, updateResults = {}) {
       const q = selectQueues[table];
       return Promise.resolve(q && q.length ? q.shift() : []).then(resolve, reject);
     };
-    builder.update = jest.fn(async (patch) => {
+    builder.update = jest.fn((patch) => {
       state.updates.push({ table, patch });
       state.updateFilters.push({ table, filters: [...filters] });
       const q = updateQueues[table];
-      return q && q.length ? q.shift() : 1;
+      const result = q && q.length ? q.shift() : 1;
+      const promise = Promise.resolve(result);
+      return {
+        returning: jest.fn(async () => (Array.isArray(result) ? result : [])),
+        then: promise.then.bind(promise),
+        catch: promise.catch.bind(promise),
+      };
     });
     builder.insert = jest.fn((row) => {
       state.inserts.push({ table, row });
@@ -261,19 +267,30 @@ describe('sweepQuarantine', () => {
 describe('rescueSpamFolder', () => {
   const { rescueSpamFolder } = require('../services/email/inbox-hygiene');
 
-  test('moves a known customer out of SPAM, marks important, rings the bell', async () => {
-    const state = setupDb({ customers: [{ id: 'cust-1', email: 'jane@customer.example' }] });
+  test('moves a known customer out of SPAM, marks important, rings the allowlisted inbound_email bell', async () => {
+    const state = setupDb(
+      { customers: [{ id: 'cust-1', email: 'jane@customer.example' }] },
+      { technicians: [[{ id: 'admin-1', role: 'admin' }]] },
+    );
     gmailClient.listAllMessages.mockResolvedValueOnce({ messages: [{ id: 'spam-1' }], truncated: false });
     gmailClient.getMessage.mockResolvedValueOnce({
+      gmail_id: 'spam-1',
       from_address: 'jane@customer.example',
       from_name: 'Jane',
       subject: 'Where is my report?',
+      received_at: new Date(),
+      label_ids: ['SPAM'],
       authentication_results: 'mx.google.com; dkim=pass header.i=@customer.example header.d=customer.example; spf=pass smtp.mailfrom=jane@customer.example',
     });
     const counts = await rescueSpamFolder();
     expect(gmailClient.modifyLabels).toHaveBeenCalledWith('spam-1', ['INBOX', 'IMPORTANT'], ['SPAM']);
     expect(counts).toEqual({ scanned: 1, rescued: 1, customers: 1, unauthenticated: 0 });
-    expect(state.inserts.find((i) => i.table === 'notifications').row.category).toBe('email_rescue');
+    const notif = state.inserts.find((i) => i.table === 'notifications')?.row;
+    expect(notif?.category).toBe('inbound_email');
+    expect(notif?.title).toContain('(was in Spam)');
+    const meta = typeof notif?.metadata === 'string' ? JSON.parse(notif.metadata) : notif?.metadata;
+    expect(meta?.payload?.gmailId).toBe('spam-1');
+    expect(meta?.payload?.bellReason).toBe('spam_rescued');
   });
 
   test('a spoofed known sender (no aligned auth) is NEVER rescued — review bell instead', async () => {

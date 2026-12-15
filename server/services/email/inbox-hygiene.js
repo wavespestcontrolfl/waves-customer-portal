@@ -679,18 +679,11 @@ async function rescueSpamFolder(now = new Date()) {
         counts.rescued += 1;
         if (verdict.kind === 'customer') {
           counts.customers += 1;
-          // Through NotificationService so the admin bell policy chokepoint
-          // covers this bell (was a raw insert; failures stay non-critical —
-          // notifyAdmin never throws).
-          await require('../notification-service').notifyAdmin(
-            'email_rescue',
-            'Customer email rescued from Spam',
-            `${full.from_name || fromAddress}: "${(full.subject || '(no subject)').slice(0, 80)}" was in Gmail Spam — moved back to the inbox and marked important.`,
-            {
-              icon: '\u{1F6DF}',
-              link: '/admin/email',
-            },
-          );
+          // Atomic claim + allowlisted customer_email_received bell (replaces
+          // the muted email_rescue call so rescued customers actually ring once).
+          const { ringSpamRescuedCustomerEmail } = require('./unlinked-email-bell');
+          await ringSpamRescuedCustomerEmail({ ...full, gmail_id: full?.gmail_id || m.id }, verdict, { now })
+            .catch((err) => logger.warn(`[inbox-hygiene] spam rescue bell failed for ${m.id}: ${err.message}`));
         }
         logger.info(`[inbox-hygiene] rescued ${verdict.kind} email from spam (${m.id})`);
       } catch (e) {

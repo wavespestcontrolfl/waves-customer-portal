@@ -751,6 +751,9 @@ async function sweepUnclaimedCustomerEmailBells() {
     .whereNotNull('customer_id')
     .where('received_at', '>', new Date(Date.now() - CUSTOMER_EMAIL_BELL_MAX_AGE_MS))
     .where({ is_archived: false })
+    // Never prematurely settle SPAM-foldered rows before rescueSpamFolder runs
+    // (COALESCE keeps NULL label_ids rows intact).
+    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")
     // Terminal exclusions the DB can see (bulk class, List-Unsubscribe)
     // never occupy the page (hook P1 — starvation).
     .whereNull('list_unsubscribe')
@@ -903,10 +906,10 @@ async function ringCustomerEmailBell(email, { customerId, parsed, classified, le
     // notification with the same tag rather than stacking a second one —
     // settling before dispatch would instead turn that crash into a
     // permanent loss (hook P1).
-    if (reclaimed) {
-      const prior = await db('notifications').where({ recipient_type: 'admin', category: 'inbound_email' })
-        .whereRaw("metadata->'payload'->>'emailId' = ?", [String(email.id)]).first('id');
-      if (prior) { await settleCustomerEmailBell(email.id, lease); return; }
+    const { hasPriorBellForEmail } = require('./unlinked-email-bell');
+    if (await hasPriorBellForEmail({ emailId: email.id, gmailId: email.gmail_id })) {
+      await settleCustomerEmailBell(email.id, lease);
+      return;
     }
     const { triggerNotification } = require('../notification-triggers');
     let stats = null;

@@ -199,7 +199,8 @@ function identify(item, lookups) {
   const anchor = found.anchor || item.bellAt;
   const peers = new Set(found.phones.map((p) => phoneIdentityKey(p)).filter(Boolean));
   const primaryConv = found.primaryConv || null;
-  if (!anchor || (!customerId && !peers.size)) return null;
+  const hasEmailThread = item.kind === 'email' && Boolean(found.email?.gmail_thread_id);
+  if (!anchor || (!customerId && !peers.size && !hasEmailThread)) return null;
   return { item, customerId, peers, primaryConv, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
 }
 
@@ -462,9 +463,11 @@ function staffActionFields(found, item) {
   return { staffActionAt: action ? action.at : null, staffActionKind: action ? action.kind : null };
 }
 
-// An email a person answered: a Gmail SENT row in its thread that reaches the customer.
+// An email a person answered: a Gmail SENT row in its thread (linked to the
+// customer when known, or any person SENT reply in the same thread for unlinked
+// inbound_email bells such as service contacts, open leads, and complaints).
 async function attachEmailReplies(conn, idents, bundles) {
-  const emailIdents = idents.filter((i) => i.item.kind === 'email' && i.customerId && i.email?.gmail_thread_id);
+  const emailIdents = idents.filter((i) => i.item.kind === 'email' && i.email?.gmail_thread_id);
   if (!emailIdents.length) return;
   const sent = await conn('emails as er').whereRaw(personSentFilter('er'))
     .whereIn('er.gmail_thread_id', unique(emailIdents.map((i) => i.email.gmail_thread_id)))
@@ -473,8 +476,15 @@ async function attachEmailReplies(conn, idents, bundles) {
     const at = asDate(row.received_at);
     const owners = emailIdents.filter((i) => i.email.gmail_thread_id === row.gmail_thread_id && at && at.getTime() > i.anchor.getTime());
     if (!owners.length) continue;
+    const unlinkedOwners = owners.filter((o) => !o.customerId);
+    for (const owner of unlinkedOwners) {
+      const bundle = bundles.get(String(owner.item.id));
+      bundle.replyAt = later(bundle.replyAt, at);
+    }
+    const linkedOwners = owners.filter((o) => o.customerId);
+    if (!linkedOwners.length) continue;
     const { customerId: linked } = await emailCustomerLink(conn, row);
-    for (const owner of owners.filter((o) => String(linked) === o.customerId)) {
+    for (const owner of linkedOwners.filter((o) => String(linked) === o.customerId)) {
       const bundle = bundles.get(String(owner.item.id));
       bundle.replyAt = later(bundle.replyAt, at);
     }
