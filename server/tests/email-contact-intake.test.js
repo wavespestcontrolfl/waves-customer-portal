@@ -409,7 +409,7 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
       (r) => r.table === 'customers' && String(r.sql).includes('RIGHT(')
     );
     expect(phoneRaw).toBeDefined();
-    expect(phoneRaw.sql).toContain('^1?[0-9]{10}$');
+    expect(phoneRaw.sql).toContain('^1{0,1}[0-9]{10}$');
     expect(phoneRaw.bindings).toEqual(['8105550101', '9415550102']);
     const secondaryPhoneRaw = state.raws.find(
       (r) => r.table === 'customers' && String(r.sql).includes('secondary_phone')
