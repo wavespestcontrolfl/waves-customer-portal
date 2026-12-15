@@ -81,13 +81,18 @@ function ReminderTechPickerButton({ reminder, technicians, busy, onReassign }) {
   );
 }
 
-function gridKeyDown(onEdit, reminder) {
-  if (!onEdit) return undefined;
-  return (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onEdit(reminder);
-    }
+function editActionProps(onEdit, reminder) {
+  if (!onEdit) return {};
+  return {
+    role: 'button',
+    tabIndex: 0,
+    onClick: () => onEdit(reminder),
+    onKeyDown: (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onEdit(reminder);
+      }
+    },
   };
 }
 
@@ -152,10 +157,7 @@ export function TimeGridReminderBlock({
     <div
       data-testid="inline-reminder-block"
       title={stopTitleTooltip(reminder, windowLabel)}
-      onClick={() => onEdit?.(reminder)}
-      role={onEdit ? 'button' : undefined}
-      tabIndex={onEdit ? 0 : undefined}
-      onKeyDown={gridKeyDown(onEdit, reminder)}
+      {...editActionProps(onEdit, reminder)}
       className={cn(
         'absolute z-[4] rounded-xs border border-zinc-200 bg-white shadow-xs overflow-hidden flex items-center justify-between gap-2 px-2 text-14 leading-tight',
         onEdit && 'cursor-pointer hover:bg-zinc-50',
@@ -264,15 +266,12 @@ function DesktopRouteReminderRow({ reminder, busy, onStatusChange, onEdit, showG
   const { accent, serviceLine, done } = kindMeta(reminder);
   const timeLabel = formatReminderTime12(reminder.reminderTime) || (reminder.placement === 'nearby' ? 'Nearby' : 'Along route');
   const driveText = reminder.driveInShown && Number.isFinite(reminder.driveFromPrevMin) ? `${reminder.driveFromPrevMin} min drive` : null;
-  const editProps = onEdit
-    ? { role: 'button', tabIndex: 0, onClick: () => onEdit(reminder), onKeyDown: gridKeyDown(onEdit, reminder) }
-    : {};
 
   return (
     <div data-testid="inline-reminder-row" className="flex items-stretch bg-white border-b border-zinc-100 last:border-b-0">
       {showGutter && <span className="shrink-0 w-8 pl-3 py-2 text-14 text-ink-tertiary" aria-hidden="true">·</span>}
       <div
-        {...editProps}
+        {...editActionProps(onEdit, reminder)}
         className={cn(
           'min-w-0 flex-1 text-left pl-2 pr-2 py-2 text-14 leading-tight border-l-[3px] bg-white',
           onEdit && 'cursor-pointer hover:bg-zinc-50 u-focus-ring',
