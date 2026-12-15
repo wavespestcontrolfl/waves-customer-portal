@@ -4969,21 +4969,27 @@ interactive policy (`fastStructuredInteractive`) through the shared
 dispatcher with a 6-second budget for both legs, split evenly and enforced by
 the chain (`reserveFallbackBudget`, `hardDeadline`), so a stalled first model
 leaves the backup its share.
-Verdicts (`solicitation`, `confidence`, `method`, `version`, `mode`, `enforced`)
+Verdicts (`solicitation`, `confidence`, `kind`, `method`, `version`, `mode`, `enforced`)
 are stored under `metadata.spam_verdict` on unified messages and ordinary or
-natural-language opt-out `sms_log` rows. Read state, opt-out suppression,
+natural-language opt-out `sms_log` rows (`kind` is `b2b_pitch`, `consumer_blast`,
+`legitimate`, or `unknown`; missing or unknown kinds fail open and never enforce).
+Read state, opt-out suppression,
 TwiML replies, notifications and estimator routing retain their existing
-behavior in shadow mode. Enforced pitches remain in both message stores,
-are marked read when the verdict is attached, and return empty TwiML before
-lead creation, quoting, alerts or
+behavior in shadow mode. Enforced pitches (`kind: 'b2b_pitch'`) and enforced
+mass consumer spam blasts (`kind: 'consumer_blast'`, which additionally require
+a code-verified link or mass-SMS opt-out footer and must pass a transactional
+exemption covering OTP/verification/passcode/delivery/bank alerts) remain in both
+message stores, are marked read when the verdict is attached, and return empty
+TwiML before lead creation, quoting, alerts or
 auto-replies. A compliance-eligible sender's genuine consent command
 (including a natural-language opt-out or a wrong-number report) bypasses
 enforcement — decided before the classifier ever runs — and retains
 suppression and its existing responses. A non-eligible sender's opt-out-
 shaped phrasing, including a vendor's own reply-instruction footer such as
 `Reply NO if you need me to stop texting`, is never treated as the sender's
-own opt-out: only the classifier's model verdict governs enforcement for
-them, and an enforced verdict never creates a suppression row. The
+own opt-out: enforcement for them requires the classifier's explicit model
+verdict (plus the link/footer + non-transactional guard for `consumer_blast`),
+and an enforced verdict never creates a suppression row. The
 unanswered digest omits a thread only when its latest eligible inbound has
 an enforced verdict, so a later genuine message resurfaces.
 Verdict attachment merges metadata without replacing unrelated fields. Failed
