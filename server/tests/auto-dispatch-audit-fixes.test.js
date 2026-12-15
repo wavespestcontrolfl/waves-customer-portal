@@ -380,7 +380,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(sent).toHaveLength(0);
   });
 
-  test('defers 4:25 AM tick if run is missing or hard-failed, then reports on 5:15 AM catch-up tick', async () => {
+  test('defers 4:40 AM chained tick if run is missing or hard-failed, then reports on 5:15 AM catch-up tick', async () => {
     const sent = [];
     const hardFailedData = { ...cleanData, run: { ...cleanData.run, status: 'failed' }, moves: [] };
 
@@ -413,10 +413,11 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
   test('split same-house query scopes to same property instead of flagging multi-property customers', async () => {
     const rawSqls = [];
     const fakeConn = (table) => {
-      if (table === 'auto_dispatch_runs') {
+      if (table === 'auto_dispatch_runs' || table === 'day_replan_plans' || table === 'job_health') {
         const q = {
           whereIn: () => q,
           where: () => q,
+          select: async () => [],
           orderBy: async () => [],
         };
         return q;
@@ -946,7 +947,9 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
             return chain;
           },
           select() {
-            if (name === 'reschedule_log as rl') return Promise.resolve([]);
+            if (name === 'reschedule_log as rl' || name === 'day_replan_plans' || name === 'job_health') {
+              return Promise.resolve([]);
+            }
             return chain;
           },
         };
@@ -1064,5 +1067,304 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(
       nightlyAuditEmail._private.extractRainBlocks([earlierMove, laterBlock], [earlierMove], [], [], new Set(['run-1', 'run-2'])).map((r) => r.scheduled_service_id),
     ).toEqual(['svc-reblocked']);
+  });
+});
+
+describe('5. Day replan DB status, plain owner copy, unnetted savings, and combined #9383/#9325 regression', () => {
+  const makeReplanConn = ({ plans = [], healthRows = [], svcRows = [], throwOnTable = null } = {}) => (table) => {
+    const q = {
+      where: () => q,
+      leftJoin: () => q,
+      whereIn: () => q,
+      select: async () => {
+        if (throwOnTable && table.startsWith(throwOnTable)) throw new Error(`${table} unreadable`);
+        if (table === 'day_replan_plans') return plans;
+        if (table === 'job_health') return healthRows;
+        return svcRows;
+      },
+    };
+    return q;
+  };
+
+  test('distinguishes ran (0 moves) from did_not_run, failed, interrupted, and N plans failed using DB state', async () => {
+    const dayStart = new Date('2026-12-10T05:00:00Z');
+    const dayEnd = new Date('2026-12-11T05:00:00Z');
+
+    const ranZero = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_success_at: '2026-12-10T09:41:00Z', last_status: 'success', last_error: null }],
+      }),
+      dayStart, dayEnd, '2026-12-10', 'apply',
+    );
+    expect(ranZero.status).toBe('ran');
+    const ranEmail = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 50, total_failed: 0 },
+      moves: [], failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [],
+      dayReplan: ranZero,
+    });
+    expect(ranEmail.highCount).toBe(0);
+    expect(ranEmail.subject).not.toMatch(/^FIX:/);
+    expect(ranEmail.text).toContain('Overnight route re-plan: ran.');
+    expect(ranEmail.text).toContain('Visits moved overnight (0 customers):');
+    expect(ranEmail.text).toContain('- No visits moved overnight.');
+
+    const didNotRun = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [],
+        healthRows: [{ last_started_at: '2026-12-09T09:40:00Z', last_success_at: '2026-12-09T09:41:00Z', last_status: 'success', last_error: null }],
+      }),
+      dayStart, dayEnd, '2026-12-10', 'apply',
+    );
+    expect(didNotRun.status).toBe('did_not_run');
+    const missingEmail = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 50, total_failed: 0 },
+      moves: [], failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [],
+      dayReplan: didNotRun,
+    });
+    expect(missingEmail.highCount).toBe(1);
+    expect(missingEmail.subject).toMatch(/^FIX:/);
+    expect(missingEmail.text).toContain('Overnight route re-plan: did not run.');
+    expect(missingEmail.text).toContain('[HIGH] Overnight route re-plan did not run on 2026-12-10.');
+    expect(missingEmail.text).not.toContain('- No visits moved overnight.');
+
+    const plansFailed = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [{ id: 'p-fail', mode: 'apply', service_date: '2026-12-12', accepted: true, reason: 'accepted', saved_min: 14, changes: [], apply_status: 'failed' }],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_status: 'failed', last_error: 'day-replan run unhealthy: status=completed_with_errors failed=1' }],
+      }),
+      dayStart, dayEnd, '2026-12-10', 'apply',
+    );
+    expect(plansFailed.status).toBe('plans_failed');
+    expect(plansFailed.failedPlanCount).toBe(2);
+    expect(nightlyAuditEmail._private.formatDayReplanStatusLine(plansFailed)).toBe('Overnight route re-plan: 2 plans failed.');
+
+    const failedLock = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_status: 'failed', last_error: 'day-replan tick skipped (lease_held) - the run lock was held' }],
+      }),
+      dayStart, dayEnd, '2026-12-10', 'apply',
+    );
+    expect(failedLock.status).toBe('failed');
+    const lockEmail = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 50, total_failed: 0 },
+      moves: [], failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [],
+      dayReplan: failedLock,
+    });
+    expect(lockEmail.text).toContain('Overnight route re-plan: failed to run.');
+    expect(lockEmail.text).toContain('[HIGH] Overnight route re-plan failed on 2026-12-10 (previous overnight job still running).');
+
+    const interrupted = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_status: 'deploy_interrupted', last_error: 'process exited mid-run' }],
+      }),
+      dayStart, dayEnd, '2026-12-10', 'apply',
+    );
+    expect(interrupted.status).toBe('interrupted');
+    expect(nightlyAuditEmail._private.formatDayReplanStatusLine(interrupted)).toBe('Overnight route re-plan: interrupted by a server restart.');
+
+    const offState = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({ plans: [], healthRows: [] }),
+      dayStart, dayEnd, '2026-12-10', 'off',
+    );
+    expect(offState.status).toBe('off');
+    const offEmail = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+      moves: [], failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [],
+      dayReplan: offState,
+    });
+    expect(offEmail.highCount).toBe(0);
+    expect(offEmail.text).toContain('Overnight route re-plan: off.');
+    expect(offEmail.text).not.toContain('Visits moved overnight');
+
+    await expect(
+      nightlyAuditEmail._private.loadDayReplanAuditData(
+        makeReplanConn({ throwOnTable: 'day_replan_plans' }),
+        dayStart, dayEnd, '2026-12-10', 'apply',
+      ),
+    ).rejects.toThrow('day_replan_plans unreadable');
+  });
+
+  test('renders plain owner copy with zero internal jargon, unnetted savings vs double-booking spend, overflow plans, and negative savings tolerance', async () => {
+    const dayReplan = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [
+          {
+            id: 'p-save', mode: 'apply', service_date: '2026-12-11', accepted: true, reason: 'accepted',
+            saved_min: '27.00', apply_status: 'applied',
+            changes: [{ id: 's-alpha', from: '13:00', to: '11:00' }],
+          },
+          {
+            id: 'p-overlap-applied', mode: 'apply', service_date: '2026-12-10', accepted: true, reason: 'overlap_cleared',
+            saved_min: '-7.00', apply_status: 'applied',
+            changes: [
+              { id: 's-beta-1', from: '09:00', to: '10:00' },
+              { id: 's-beta-2', from: '09:00', to: '10:00' },
+            ],
+          },
+          {
+            id: 'p-overlap-overflow', mode: 'apply', service_date: '2026-12-12', accepted: true, reason: 'overlap_cleared',
+            saved_min: '-5.00', apply_status: 'skipped', apply_reason: 'overlap_cap_reached',
+            changes: [{ id: 's-gamma', from: '09:00', to: '10:00' }],
+          },
+        ],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_success_at: '2026-12-10T09:41:00Z', last_status: 'success' }],
+        svcRows: [
+          { id: 's-alpha', customer_id: 'c-alpha', first_name: 'Sample', last_name: 'Alpha', city: 'Sarasota' },
+          { id: 's-beta-1', customer_id: 'c-beta', first_name: 'Sample', last_name: 'Beta', city: 'Bradenton' },
+          { id: 's-beta-2', customer_id: 'c-beta', first_name: 'Sample', last_name: 'Beta', city: 'Bradenton' },
+          { id: 's-gamma', customer_id: 'c-gamma', first_name: 'Sample', last_name: 'Gamma', city: 'Parrish' },
+        ],
+      }),
+      new Date('2026-12-10T05:00:00Z'),
+      new Date('2026-12-11T05:00:00Z'),
+      '2026-12-10',
+      'apply',
+    );
+
+    const composed = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 80, total_skipped: 79, total_failed: 0 },
+      moves: [{
+        scheduled_service_id: 'svc-neg',
+        first_name: 'Sample', last_name: 'Delta', city: 'Venice',
+        service_type: 'Quarterly Pest Control Service',
+        old_scheduled_date: '2026-12-15', old_window_start: null,
+        new_scheduled_date: '2026-12-15', new_window_start: '10:00:00',
+        route_metrics_snapshot: { drive_saving_minutes: -5 },
+      }],
+      failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [],
+      dayReplan,
+    });
+
+    // Co-visit pair counted once -> 2 customers moved total, grouped cleanly per plan
+    expect(composed.dayReplanCustomerCount).toBe(2);
+    expect(composed.text).toContain('Visits moved overnight (2 customers):');
+    expect(composed.html).toContain('<h3>Visits moved overnight (2 customers)</h3>');
+    expect(composed.text).toContain('Fri Dec 11, Sample Alpha (Sarasota): 1–2 PM → 11 AM–12 PM. Shorter route. Saved 27 min (est.).');
+    expect(composed.text).toContain('Thu Dec 10, Sample Beta (Bradenton): 9–10 AM → 10–11 AM. Fixed a double-booking. Drive +7 min (est.).');
+    // Unnetted separate savings vs double-booking spend lines
+    expect(composed.text).toContain('Saved ~$23 (~27 min estimated) on 1 day.');
+    expect(composed.text).toContain('Spent ~$6 (+7 min estimated) fixing 1 double-booking.');
+    expect(composed.text).not.toContain('$17');
+    // Overflow overlap plan surfaced clearly for PR 2B cap of 3/night
+    expect(composed.text).toContain('Double-Booking Fixes Not Applied — Needs Person (1):');
+    expect(composed.text).toContain('Sat Dec 12: Sample Gamma (Parrish) (9–10 AM → 10–11 AM) — nightly cap reached — not applied. Drive +5 min (est.).');
+    expect(composed.html).toContain('<h3>Double-Booking Fixes Not Applied — Needs Person (1)</h3>');
+    // Zero internal jargon in owner copy
+    for (const jargon of ['Day Replan Applied', 'overlap_cleared', 'model-min', 'model min']) {
+      expect(composed.text).not.toContain(jargon);
+      expect(composed.html).not.toContain(jargon);
+    }
+    // Negative 4:10 AM savings total tolerated without ugly "~$-4" or "~-5 min saved"
+    expect(composed.netMin).toBe(-5);
+    expect(composed.subject).toContain('+5 min (~$4) added');
+    expect(composed.text).toContain('Net drive added: +5 min (~$4).');
+    expect(composed.text).not.toContain('~$-4');
+    expect(composed.subject).not.toContain('~$-4');
+  });
+
+  test('combined regression: preserves #9383 rain blocks + #9325 bell:true + DB day-replan status/copy + fail-closed internal-only send', async () => {
+    const { bellAllowed } = require('../services/notification-bell-policy');
+    const sent = [];
+    const alerts = [];
+    const dayReplan = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [
+          {
+            id: 'p-zero', mode: 'apply', service_date: '2026-12-10', accepted: true, reason: 'overlap_cleared',
+            saved_min: '0.00', apply_status: 'applied',
+            changes: [{ id: 's-one', from: '09:00', to: '10:00' }],
+          },
+        ],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_success_at: '2026-12-10T09:41:00Z', last_status: 'success' }],
+        svcRows: [{ id: 's-one', customer_id: 'c-one', first_name: 'Sample', last_name: 'OverlapFixed', city: 'Bradenton' }],
+      }),
+      new Date('2026-12-10T05:00:00Z'),
+      new Date('2026-12-11T05:00:00Z'),
+      '2026-12-10',
+      'apply',
+    );
+
+    const combinedData = {
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 60, total_skipped: 58, total_failed: 0 },
+      moves: [],
+      failures: [],
+      proofreaderHolds: [],
+      rainBlocks: [
+        {
+          scheduled_service_id: 'svc-rain-high',
+          first_name: 'Sample', last_name: 'RainBlocked', city: 'Parrish',
+          action: 'no_change', reason_code: 'ROUTE_ORDER_CHANGED',
+          old_scheduled_date: '2026-12-13', new_scheduled_date: '2026-12-14',
+          constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-13' } },
+        },
+        {
+          scheduled_service_id: 'svc-rain-benign',
+          first_name: 'Sample', last_name: 'RainSkipped', city: 'Bradenton',
+          action: 'no_change', reason_code: 'SUPERSEDED_DURING_RUN',
+          old_scheduled_date: '2026-12-13',
+          constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'superseded' } },
+        },
+      ],
+      unexpectedSms: [],
+      overlaps: [
+        {
+          scheduled_date: '2026-12-14', tech: 'TechOne',
+          cust_a: 'Sample StillOpenA', start_a: '11:00:00', locked_a: false,
+          cust_b: 'Sample StillOpenB', start_b: '11:00:00', locked_b: true,
+        },
+      ],
+      splitVisits: [],
+      dayReplan,
+    };
+
+    const res = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-10T09:45:00Z'),
+      alreadySentToday: async () => false,
+      loadData: async () => combinedData,
+      sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
+      raiseAdminAlert: async (category, card, opts) => { alerts.push({ category, card, opts }); },
+      stampSentToday: async () => {},
+    });
+
+    expect(res.sent).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe('contact@wavespestcontrol.com');
+    // #9383 rain-block reporting intact
+    expect(res.text).toContain('[HIGH] Rain move blocked for Sample RainBlocked');
+    expect(res.text).toContain('Rain moves skipped (schedule changed / grouped / guard): 1.');
+    // Remaining unresolved overlap still surfaced for a person
+    expect(res.text).toContain('[HIGH] Same-tech overlap on 2026-12-14 (TechOne): Sample StillOpenA (11 AM) vs Sample StillOpenB (11 AM) (unresolved — needs person).');
+    // New DB status + plain-English overnight moves intact
+    expect(res.text).toContain('Overnight route re-plan: ran.');
+    expect(res.text).toContain('Visits moved overnight (1 customer):');
+    expect(res.text).toContain('Fixed 1 double-booking with $0 extra drive (+0 min estimated).');
+    expect(res.text).toContain('Thu Dec 10, Sample OverlapFixed (Bradenton): 9–10 AM → 10–11 AM. Fixed a double-booking. Drive +0 min (est.).');
+    // #9325 bell: true intact and passes real bellAllowed policy
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].opts.bell).toBe(true);
+    expect(await bellAllowed({ category: alerts[0].category, options: alerts[0].opts })).toBe(true);
+
+    // Fail-closed guard: never emails an external customer address
+    const extSent = [];
+    const blocked = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-10T09:45:00Z'),
+      to: 'customer@example.com',
+      alreadySentToday: async () => false,
+      loadData: async () => combinedData,
+      sendgrid: { isConfigured: () => true, sendOne: async (msg) => { extSent.push(msg); } },
+      raiseAdminAlert: async () => {},
+      stampSentToday: async () => {},
+    });
+    expect(blocked.skipped).toBe('recipient');
+    expect(extSent).toHaveLength(0);
   });
 });
