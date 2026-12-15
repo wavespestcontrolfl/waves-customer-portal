@@ -84,7 +84,7 @@ const ANDROID_EMOJI_SMS_REACTION_RE = new RegExp(`^${ZERO_WIDTH_PAD}*(${EMOJI_SE
 // ("Thanks, but you missed the backyard") falls through to the normal
 // pipeline. The drafter's own contract already defines this class as
 // "warrants NO reply" — this is the deterministic notification-side twin.
-const COURTESY_TOKEN_RE = String.raw`(?:thanks?|thank\s+(?:you|u)|thx|ty|tysm|ok(?:ay)?|sounds\s+(?:good|great|perfect)|great|perfect|awesome|cool|nice|wonderful|got\s+it|will\s+do|noted|understood|no\s+(?:problem|worries)|np|you\s+(?:too|as\s+well)|all\s+good|good\s+deal|appreciate\s+(?:it|you|that|ya)|much\s+appreciated|see\s+(?:you|ya)\s+(?:then|soon|tomorrow|there)|have\s+a\s+(?:good|great|nice|wonderful)\s+(?:one|day|night|evening|weekend)|cheers|my\s+pleasure|(?:you'?re\s+)?welcome|(?:so|very)\s+much|again|a\s+lot|for\s+(?:the\s+)?(?:update|info|heads\s+up|letting\s+(?:me|us)\s+know)|i\s+appreciate\s+(?:it|you|that)|we\s+appreciate\s+(?:it|you|that)|(?:that'?s|that\s+is)\s+(?:great|perfect|fine|awesome)|all\s+set|(?:will|talk\s+to\s+you)\s+(?:then|soon|later)|good)`;
+const COURTESY_TOKEN_RE = String.raw`(?:thanks?|thank\s+(?:you|u)|thx|ty|tysm|ok(?:ay)?|sounds\s+(?:good|great|perfect|like\s+a\s+plan)|great|perfect|awesome|cool|nice|wonderful|got\s+it|will\s+do|noted|understood|no\s+(?:problem|worries)|np|you\s+(?:too|as\s+well)|all\s+good|good\s+deal|appreciate\s+(?:it|you|that|ya)|much\s+appreciated|see\s+(?:you|ya)\s+(?:then|soon|tomorrow|there)|have\s+a\s+(?:good|great|nice|wonderful)\s+(?:one|day|night|evening|weekend)|cheers|my\s+pleasure|(?:you'?re\s+)?welcome|(?:so|very)\s+much|again|a\s+lot|for\s+(?:the\s+)?(?:update|info|heads\s+up|letting\s+(?:me|us)\s+know)|i\s+appreciate\s+(?:it|you|that)|we\s+appreciate\s+(?:it|you|that)|(?:that'?s|that\s+is)\s+(?:great|perfect|fine|awesome)|all\s+set|(?:will|talk\s+to\s+you)\s+(?:then|soon|later)|good)`;
 // Tokens that only close a thread when they sit NEXT TO a real closer: a bare
 // "Ok" / "Okay" can answer an operational question ("does 9am work?") the
 // same way a bare "yes" does, so alone it stays loud. Bare affirmatives
@@ -95,7 +95,7 @@ const WEAK_ONLY_RE = /^(?:ok(?:ay)?)[\s,.!\-]*$/iu;
 // they are content ("Again" = the pests are back, "Good" can answer "how did
 // it go?"). At least one anchor is required (hook P1). "Ok good" closes the
 // same way "Ok great" does (admin alert audit 2026-11-02, finding 5).
-const CLOSER_ANCHOR_RE = new RegExp(String.raw`(?:thanks?|thank\s+(?:you|u)|thx|ty|tysm|ok(?:ay)?|sounds\s+(?:good|great|perfect)|great|perfect|awesome|cool|nice|wonderful|got\s+it|will\s+do|noted|understood|no\s+(?:problem|worries)|np|you\s+(?:too|as\s+well)|all\s+good|good\s+deal|appreciate|much\s+appreciated|see\s+(?:you|ya)|have\s+a\s+(?:good|great|nice|wonderful)|cheers|my\s+pleasure|welcome|all\s+set)`, 'iu');
+const CLOSER_ANCHOR_RE = new RegExp(String.raw`(?:thanks?|thank\s+(?:you|u)|thx|ty|tysm|ok(?:ay)?|sounds\s+(?:good|great|perfect|like\s+a\s+plan)|great|perfect|awesome|cool|nice|wonderful|got\s+it|will\s+do|noted|understood|no\s+(?:problem|worries)|np|you\s+(?:too|as\s+well)|all\s+good|good\s+deal|appreciate|much\s+appreciated|see\s+(?:you|ya)|have\s+a\s+(?:good|great|nice|wonderful)|cheers|my\s+pleasure|welcome|all\s+set)`, 'iu');
 const COURTESY_ONLY_RE = new RegExp(`^(?:${COURTESY_TOKEN_RE}\\s*[,.!\\-]*\\s*){1,5}$`, 'iu');
 // One trailing addressee after a THANKS-family token ("Thanks Adam", "Thank
 // you guys!"). Only KNOWN addressees qualify — the people customers actually
@@ -224,6 +224,9 @@ const COURTESY_TAIL_BLOCK_RE = new RegExp(
 
 const COURTESY_TEAMS = ['browns', 'bucs', 'buccaneers', 'bolts', 'lightning', 'rays', 'gators', 'noles', 'seminoles', 'canes', 'hurricanes', 'dolphins', 'fins', 'jaguars', 'jags', 'magic', 'heat', 'panthers', 'knights', 'bills', 'chiefs', 'eagles', 'packers', 'bears', 'lions', 'steelers', 'ravens', 'bengals', 'cowboys', 'giants', 'jets', 'patriots', 'pats', 'yankees', 'mets', 'cubs', 'braves', 'dawgs', 'vols', 'buckeyes', 'team'];
 const COURTESY_SIGNOFF_AGAIN_RE = /^(?:thanks|thank\s+you)\s+again$/i;
+// Bounded festive emoji allowed ONLY beside a matched seasonal/courtesy
+// sign-off in courtesyTailWould (never ❓ ❗ 🚨 😡 👎 😢 or arbitrary symbols).
+const FESTIVE_SIGNOFF_EMOJI_RE = /(?:[\u{1F384}\u{1F385}\u{1F381}\u{2603}\u{2744}\u{1F383}\u{1F983}\u{1F386}\u{1F387}\u{1F973}]\ufe0f?(?:\p{Emoji_Modifier})?)+/gu;
 // One TAIL part must match one of these in full (case-insensitive).
 const COURTESY_SIGNOFF_RE = new RegExp(
   '^(?:'
@@ -231,6 +234,8 @@ const COURTESY_SIGNOFF_RE = new RegExp(
     `go\\s+(?:${COURTESY_TEAMS.join('|')})`,
     'roll\\s+tide', 'war\\s+eagle', 'fins\\s+up',
     'have\\s+a\\s+(?:good|great|nice|wonderful|blessed|safe)\\s+(?:one|day|night|evening|weekend|week|morning|afternoon|trip|holiday)',
+    'have\\s+a\\s+merry\\s+christmas',
+    'have\\s+a\\s+happy\\s+(?:new\\s+year|holidays?|thanksgiving|easter|halloween|weekend|friday)',
     'enjoy\\s+(?:the|your)\\s+(?:day|evening|weekend|week|game|holiday|trip)',
     '(?:much\\s+)?appreciated',
     'appreciate\\s+(?:it|you|ya|that|you\\s+guys)',
@@ -264,18 +269,25 @@ function courtesyTailWould(body, { awaitingAnswer = true } = {}) {
   const raw = String(body ?? '').replace(/[‘’]/g, "'").trim();
   if (awaitingAnswer || raw.length > COURTESY_TAIL_MAX_CHARS) return false;
   if (isCourtesyOnlyStrict(raw, { awaitingAnswer: false })) return false;
-  // Emoji and other symbols, "?", "@" and digits in one test; then a URL.
-  if (COURTESY_TAIL_REJECT_CHARS_RE.test(raw) || COURTESY_TAIL_URL_RE.test(raw)) return false;
+  if (COURTESY_TAIL_URL_RE.test(raw)) return false;
   if (hasSchedulingIntent(raw) || hasRescheduleOrAwayIntent(raw)) return false;
   const m = COURTESY_TAIL_BREAK_RE.exec(raw);
-  if (!m || !headIsCourtesyGrammar(raw.slice(0, m.index))) return false;
-  const tail = raw.slice(m.index + m[0].length);
-  if (tail.split(/[^a-z']+/i).filter((w) => /[a-z]/i.test(w)).length > COURTESY_TAIL_MAX_WORDS) return false;
+  if (!m) return false;
+  const cleanHead = raw.slice(0, m.index).replace(ACK_EMOJI_RE, ' ').replace(/\s+/g, ' ').trim();
+  const cleanTail = raw.slice(m.index + m[0].length)
+    .replace(ACK_EMOJI_RE, ' ')
+    .replace(FESTIVE_SIGNOFF_EMOJI_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Any remaining non-ASCII/emoji (❓ 🚨 👎 😡 🐼 …), "?", "@" or digits fail closed.
+  if (COURTESY_TAIL_REJECT_CHARS_RE.test(`${cleanHead}\n${cleanTail}`)) return false;
+  if (!headIsCourtesyGrammar(cleanHead)) return false;
+  if (cleanTail.split(/[^a-z']+/i).filter((w) => /[a-z]/i.test(w)).length > COURTESY_TAIL_MAX_WORDS) return false;
   // Allowlist (structural): one or two TAIL parts, each a recognized sign-off.
   // Unknown prose ("You missed the backyard") stays actionable. The denylist is
   // an extra guard on top; "thanks again" is a sign-off although "again" is
   // listed as a contrast word.
-  const parts = tail.split(/[,.!]+/).map((x) => x.trim()).filter(Boolean);
+  const parts = cleanTail.split(/[,.!]+/).map((x) => x.trim()).filter(Boolean);
   return [1, 2].includes(parts.length) && parts.every((part) => COURTESY_SIGNOFF_RE.test(part)
     && (COURTESY_SIGNOFF_AGAIN_RE.test(part) || !COURTESY_TAIL_BLOCK_RE.test(part)));
 }

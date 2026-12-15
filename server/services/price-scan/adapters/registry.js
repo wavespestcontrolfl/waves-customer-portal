@@ -33,6 +33,16 @@ function isAmazonVendor(vendor) {
   });
 }
 
+// Walmart Business hosts — anchored to parsed hostname (exact or dot-suffix) so
+// walmart.com.mx, walmart.ca, notwalmart.com, or walmart.com.evil.com never route here.
+const WALMART_HOSTS = ['walmart.com'];
+function isWalmartVendor(vendor) {
+  return [vendor.host, vendor.url, vendor.website].some((src) => {
+    const h = hostOf(src);
+    return !!h && WALMART_HOSTS.some((b) => h === b || h.endsWith(`.${b}`));
+  });
+}
+
 // The parsed hostname of a vendor-supplied location string (accepts a scheme-less host by
 // assuming https), or '' if unparseable. Used to anchor Shopify routing to a real host
 // rather than a substring of operator-editable text.
@@ -57,10 +67,17 @@ function isShopifyVendor(vendor) {
   });
 }
 
-// vendor: { name?, host?, url?, website? }
-function selectAdapterKey(vendor = {}) {
+function selectHostAnchoredAdapter(vendor) {
   if (isShopifyVendor(vendor)) return 'shopify';
   if (isAmazonVendor(vendor)) return 'amazon';
+  if (isWalmartVendor(vendor)) return 'walmart';
+  return null;
+}
+
+// vendor: { name?, host?, url?, website? }
+function selectAdapterKey(vendor = {}) {
+  const anchored = selectHostAnchoredAdapter(vendor);
+  if (anchored) return anchored;
   const hay = `${vendor.host || ''} ${vendor.url || ''} ${vendor.website || ''} ${vendor.name || ''}`.trim();
   if (!hay) return 'generic';
   const locationHosts = [vendor.host, vendor.url, vendor.website].map(hostOf).filter(Boolean);
@@ -90,6 +107,7 @@ const ADAPTER_LOADERS = {
   forestry: () => require('./forestry'), // nopCommerce grouped products (paid freight)
   shopify: () => require('./shopify'), // generic Shopify storefront (base URL from vendor.website)
   amazon: () => require('./amazon-business'), // Amazon Business Product Search API (no browser)
+  walmart: () => require('./walmart-business'), // Walmart Business curated /ip/ HTTP adapter (no browser)
   generic: () => require('./generic'),
 };
 

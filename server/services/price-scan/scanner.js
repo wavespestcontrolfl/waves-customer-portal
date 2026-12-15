@@ -24,6 +24,10 @@ function hasProof(candidate) {
 }
 
 const vendorLabel = (vendor) => (vendor && (vendor.name || vendor.vendor_id)) || 'unknown-vendor';
+const ERROR_SKIP_REASONS = Object.freeze({
+  VENDOR_BLOCKED: 'blocked',
+  SHAPE_CHANGED: 'shape_changed',
+});
 
 // Shape one VERIFIED candidate into a /report item. Returns null when the
 // candidate lacks proof, a usable price, or a vendor id — so a proofless or
@@ -95,9 +99,9 @@ async function scanProduct(product, vendors, deps = {}) {
     try {
       candidate = await fetchCandidate(adapter, vendor, product);
     } catch (err) {
-      // A Cloudflare bot check is the vendor's answer, not a broken fetch: report it as
-      // 'blocked' (not fetch-class, so an always-blocking vendor never degrades a run).
-      const reason = err && err.code === 'VENDOR_BLOCKED' ? 'blocked' : 'fetch_error';
+      // A bot check or payload shape drift is reported distinctly from transient
+      // network errors so the weekly breakdown flags blocks and schema drift loudly.
+      const reason = (err && ERROR_SKIP_REASONS[err.code]) || 'fetch_error';
       skipped.push({ vendor: vendorLabel(vendor), reason, detail: err.message });
       continue;
     }
