@@ -17,7 +17,7 @@ const {
   ADMIN_ALERT_SKIP_DIRS: SKIP_DIRS,
   ADMIN_ALERT_EXCLUDED: EXCLUDED,
   countRawNotifyCalls: rawCalls,
-} = require('../../scripts/lib/static-ratchet-matchers');
+} = require('../../scripts/lib/admin-alert-scan');
 
 const SERVER_ROOT = path.join(__dirname, '..');
 const BASELINE_PATH = path.join(__dirname, 'fixtures', 'admin-alert-raw-callsites.json');
