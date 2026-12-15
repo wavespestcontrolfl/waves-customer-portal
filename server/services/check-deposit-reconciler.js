@@ -10,8 +10,9 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, parseETDateTime, addETDays, addETBusinessDays, dateOnlyString } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
-const { invoiceAmountDue } = require('./invoice-helpers');
+const { invoiceAmountDue, invoiceDepositCreditCents } = require('./invoice-helpers');
 const { openSelfPayInvoicesByAmountDue, rowIsSelfPayDue } = require('./open-balance');
+const PayerService = require('./payer');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
 const { enqueueReceiptDelivery, scheduleReceiptDeliveryDrain } = require('./receipt-delivery-queue');
@@ -38,12 +39,10 @@ function hasElapsedBusinessDays(startDateStr, todayStr, businessDays) {
   const start = toDay(startDateStr); const today = toDay(todayStr);
   return Boolean(start && today && today > start && today >= etDateString(addETBusinessDays(parseETDateTime(`${start}T12:00`), businessDays)));
 }
-
 function normLabel(...vals) {
   const raw = vals.find((v) => v !== null && v !== undefined && String(v).trim() !== '') || '';
   return String(raw).replace(/[-_]+/g, ' ');
 }
-
 function matchesPinnedDepositAccount(row, env) {
   const pinnedId = String(env.CHECK_DEPOSIT_PLAID_ACCOUNT_ID || '').trim();
   if (pinnedId) return String(row.plaid_account_id || row.account_id || '') === pinnedId;
@@ -52,46 +51,46 @@ function matchesPinnedDepositAccount(row, env) {
   const allowed = new Set(labelsRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
   return allowed.has(String(row.account_label || '').trim().toLowerCase());
 }
-
 function isDesignatedDepositAccount(row, env = process.env) {
   if (!row || String(row.account_type || '').toLowerCase() !== 'bank') return false;
   const pinned = matchesPinnedDepositAccount(row, env);
   if (pinned !== null) return pinned;
   const normalized = normLabel(row.account_label);
-  return CAPITAL_ONE_LABEL_RE.test(normLabel(row.institution_name, row.account_label))
-    && OPERATING_CHECKING_RE.test(normLabel(row.plaid_subtype, row.account_label))
-    && !EXCLUDED_BANK_SUBTYPE_RE.test(normalized);
+  return CAPITAL_ONE_LABEL_RE.test(normLabel(row.institution_name, row.account_label)) && OPERATING_CHECKING_RE.test(normLabel(row.plaid_subtype, row.account_label)) && !EXCLUDED_BANK_SUBTYPE_RE.test(normalized);
 }
-
 function bankRowHasCompetingClaim(row) {
   if (!row || row.matched_expense_id || row.matched_payout_id) return true;
   const sug = row.suggestion && typeof row.suggestion === 'object' ? row.suggestion : {};
-  if (COMPETING_SUGGESTION_KEYS.some((k) => Boolean(sug[k]))) return true;
-  if (COMPETING_SUGGESTION_ARRAYS.some((k) => Array.isArray(sug[k]) && sug[k].length > 0)) return true;
-  return sug.rule?.kind === 'personal';
+  return COMPETING_SUGGESTION_KEYS.some((k) => Boolean(sug[k])) || COMPETING_SUGGESTION_ARRAYS.some((k) => Array.isArray(sug[k]) && sug[k].length > 0) || sug.rule?.kind === 'personal';
 }
 
-function isMobileDepositCredit(row, env = process.env) {
-  if (!isDesignatedDepositAccount(row, env) || row.direction !== 'credit' || bankRowHasCompetingClaim(row)) return false;
+function resolveDesignatedDepositAccount(plaidAccounts, env = process.env) {
+  const hits = (plaidAccounts || []).filter((r) => isDesignatedDepositAccount(r, env));
+  return hits.length === 1 ? hits[0] : null;
+}
+function matchesDesignatedBank(row, env, designatedAccountId) {
+  if (!isDesignatedDepositAccount(row, env)) return false;
+  return !designatedAccountId || String(row.plaid_account_id || '') === String(designatedAccountId);
+}
+function isMobileDepositCredit(row, env = process.env, designatedAccountId = null) {
+  if (!matchesDesignatedBank(row, env, designatedAccountId) || row.direction !== 'credit' || bankRowHasCompetingClaim(row)) return false;
   return MOBILE_DEPOSIT_RE.test(`${row.description || ''} ${row.original_description || ''}`);
 }
-
 function sameBankAccount(a, b) {
   if (a.plaid_account_id && b.plaid_account_id) return String(a.plaid_account_id) === String(b.plaid_account_id);
   const la = String(a.account_label || '').trim().toLowerCase();
   const lb = String(b.account_label || '').trim().toLowerCase();
   return Boolean(la && lb && la === lb);
 }
-
-function isPossibleReturnedCheckDebit(row, recentDeposits, env = process.env) {
-  if (!isDesignatedDepositAccount(row, env) || row.direction !== 'debit') return false;
+function isPossibleReturnedCheckDebit(row, recentDeposits, env = process.env, designatedAccountId = null) {
+  if (!matchesDesignatedBank(row, env, designatedAccountId) || row.direction !== 'debit') return false;
   const text = `${row.description || ''} ${row.original_description || ''}`;
   if (RETURN_WORDING_RE.test(text)) return true;
   if (OUTGOING_NSF_ONLY_RE.test(text) || NON_RETURN_DEBIT_RE.test(text)) return false;
   const cents = Math.round(Number(row.amount || 0) * 100);
   const debitDay = toDay(row.txn_date);
-  if (cents <= 0 || !debitDay || !Array.isArray(recentDeposits)) return false;
-  return recentDeposits.some((dep) => Number(dep.amount_cents) === cents && toDay(dep.deposit_txn_date) <= debitDay && sameBankAccount(dep, row));
+  return cents > 0 && Boolean(debitDay) && Array.isArray(recentDeposits)
+    && recentDeposits.some((dep) => Number(dep.amount_cents) === cents && toDay(dep.deposit_txn_date) <= debitDay && sameBankAccount(dep, row));
 }
 
 function inCheckWindow(depDay, recDay) {
@@ -130,29 +129,30 @@ function buildUnambiguousMatches(deposits, checks) {
   return { matches, ambiguousDeposits };
 }
 
-// Verify this check was the SOLE payment settling the invoice's full post-credit bill
-// (mirrors checkoutTenderIsSoleMoney so a completing check on a part-paid invoice never
-// generates an overstated full-bill receipt automatically).
-async function checkIsSoleInvoicePayment(trx, inv, checkId) {
-  const fullDueCents = Math.round(invoiceAmountDue({ total: inv.total, credit_applied: inv.credit_applied || 0, amount_paid: 0 }) * 100);
-  if (Number(inv.check_amount_cents) !== fullDueCents) return false;
-  const otherPayment = await trx('payments')
-    .whereIn('status', ['paid', 'refunded', 'processing'])
-    .whereRaw("metadata::jsonb ->> 'invoice_id' = ?", [String(inv.id)])
-    .whereRaw("COALESCE(metadata::jsonb ->> 'check_deposit_id', '') <> ?", [String(checkId)])
-    .first('id');
+// Verify this check was the SOLE payment settling the invoice's full bill and no
+// prior card/credit/deposit or live third-party payer makes an auto-receipt wrong.
+async function checkIsSoleInvoicePayment(trx, inv, checkId, resolvePayerFn) {
+  if (Number(inv.credit_applied || 0) > 0 || invoiceDepositCreditCents(inv) > 0) return false;
+  if (inv.card_brand || inv.card_last_four || (inv.payment_method && inv.payment_method !== 'check')) return false;
+  if (Number(inv.check_amount_cents) !== Math.round(Number(inv.total || 0) * 100)) return false;
+  try {
+    const resolved = await resolvePayerFn({ database: trx, customerId: String(inv.customer_id), ...(inv.scheduled_service_id ? { scheduledServiceId: String(inv.scheduled_service_id) } : {}), throwOnError: true });
+    if (resolved?.payerId) return false;
+  } catch (err) {
+    logger.warn(`[check-deposits] live payer resolve failed for invoice ${inv.id} — skipping receipt: ${err.message}`);
+    return false;
+  }
+  const otherPayment = await trx('payments').whereIn('status', ['paid', 'refunded', 'processing']).whereRaw("metadata::jsonb ->> 'invoice_id' = ?", [String(inv.id)]).whereRaw("COALESCE(metadata::jsonb ->> 'check_deposit_id', '') <> ?", [String(checkId)]).first('id');
   return !otherPayment;
 }
 
-async function loadAndDeliverCheckReceipts(trx, checkId, amountCents, mode, enqueueFn) {
-  const links = await trx('check_deposit_invoices as cdi')
-    .join('invoices as i', 'i.id', 'cdi.invoice_id')
-    .where('cdi.check_deposit_id', checkId)
-    .select('i.id', 'i.status', 'i.payer_id', 'i.total', 'i.credit_applied', 'i.receipt_sent_at', 'i.receipt_sms_sent_at', 'cdi.amount_cents as check_amount_cents');
+async function loadAndDeliverCheckReceipts(trx, checkId, amountCents, mode, enqueueFn, resolvePayerFn) {
+  const links = await trx('check_deposit_invoices as cdi').join('invoices as i', 'i.id', 'cdi.invoice_id').where('cdi.check_deposit_id', checkId)
+    .select('i.id', 'i.customer_id', 'i.scheduled_service_id', 'i.status', 'i.payer_id', 'i.total', 'i.credit_applied', 'i.line_items', 'i.card_brand', 'i.card_last_four', 'i.payment_method', 'i.receipt_sent_at', 'i.receipt_sms_sent_at', 'cdi.amount_cents as check_amount_cents');
   const eligible = [];
   for (const inv of links) {
     if (inv.status !== 'paid' || inv.payer_id || inv.receipt_sent_at || inv.receipt_sms_sent_at) continue;
-    if (await checkIsSoleInvoicePayment(trx, inv, checkId)) eligible.push(inv);
+    if (await checkIsSoleInvoicePayment(trx, inv, checkId, resolvePayerFn)) eligible.push(inv);
   }
   if (mode === 'off') return { queuedCount: 0, gateState: 'off' };
   if (mode === 'shadow') {
@@ -167,13 +167,11 @@ async function loadAndDeliverCheckReceipts(trx, checkId, amountCents, mode, enqu
   }
   return { queuedCount, gateState: queuedCount > 0 ? 'queued' : 'deduped' };
 }
-
 function withAccountMeta(row, metaById) {
   if (!row || !metaById || !row.plaid_account_id) return row;
   const meta = metaById.get(String(row.plaid_account_id));
   return meta ? { ...row, plaid_subtype: row.plaid_subtype || meta.plaid_subtype, institution_name: row.institution_name || meta.institution_name } : row;
 }
-
 async function raiseCheckAlert(raiseAlertFn, { action, why, subjectId, doneWhen, dedupeKey, detail, tag }) {
   const opts = detail ? { dedupeKey, bellDefault: true, detail } : { dedupeKey, bellDefault: true };
   return raiseAlertFn('payment', {
@@ -181,14 +179,11 @@ async function raiseCheckAlert(raiseAlertFn, { action, why, subjectId, doneWhen,
     subject: { type: 'check', id: String(subjectId) }, doneWhen, who: 'person',
   }, opts).catch((err) => { logger.warn(`[check-deposits] ${tag} alert failed: ${err.message}`); return null; });
 }
-
 async function loadPlaidBankAccounts(conn) {
-  return conn('plaid_accounts as pa')
-    .join('plaid_items as pi', 'pi.id', 'pa.plaid_item_id')
+  return conn('plaid_accounts as pa').join('plaid_items as pi', 'pi.id', 'pa.plaid_item_id')
     .where({ 'pa.enabled': true, 'pa.account_type': 'bank' }).whereNotIn('pi.status', ['removed', 'setup'])
     .select('pa.account_id', 'pa.account_label', 'pa.account_type', 'pa.plaid_subtype', 'pi.institution_name', 'pi.last_synced_at');
 }
-
 async function loadClaimedPlaidIds(conn) {
   const [checkRows, noticeRows] = await Promise.all([
     conn('check_deposits').whereNotNull('plaid_transaction_id').select('plaid_transaction_id'),
@@ -197,111 +192,91 @@ async function loadClaimedPlaidIds(conn) {
   return new Set([...checkRows, ...noticeRows].map((r) => r.plaid_transaction_id));
 }
 
-async function verifyUniqueMatchUnderLock(trx, lockedBank, lockedCheck, env, metaById) {
+async function verifyUniqueMatchUnderLock(trx, lockedBank, lockedCheck, env, metaById, designatedAccountId) {
   const cents = Number(lockedCheck.amount_cents);
   const depDay = toDay(lockedBank.txn_date);
   const recDay = toDay(lockedCheck.received_date);
   const [checks, bankCredits, claimedIds] = await Promise.all([
     trx('check_deposits').where({ status: 'received', amount_cents: cents }).select('id', 'amount_cents', 'received_date'),
-    trx('bank_transactions as bt')
-      .where({ 'bt.account_type': 'bank', 'bt.direction': 'credit', 'bt.source': 'plaid', 'bt.status': 'unmatched' })
-      .whereNotNull('bt.plaid_transaction_id').where('bt.txn_date', '>=', shiftEtDay(recDay, -WINDOWS.beforeDays)).whereRaw(BANK_CHANGE_NONE_SQL).select(BANK_TXN_COLS),
+    trx('bank_transactions as bt').where({ 'bt.account_type': 'bank', 'bt.direction': 'credit', 'bt.source': 'plaid', 'bt.status': 'unmatched', 'bt.plaid_account_id': designatedAccountId }).whereNotNull('bt.plaid_transaction_id').where('bt.txn_date', '>=', shiftEtDay(recDay, -WINDOWS.beforeDays)).whereRaw(BANK_CHANGE_NONE_SQL).select(BANK_TXN_COLS),
     loadClaimedPlaidIds(trx),
   ]);
   if (claimedIds.has(lockedBank.plaid_transaction_id)) return false;
   const windowChecks = checks.filter((c) => inCheckWindow(depDay, toDay(c.received_date)));
-  const windowDeps = bankCredits.filter((b) => !claimedIds.has(b.plaid_transaction_id) && Math.round(Number(b.amount) * 100) === cents && isMobileDepositCredit(withAccountMeta(b, metaById), env) && inCheckWindow(toDay(b.txn_date), recDay));
+  const windowDeps = bankCredits.filter((b) => !claimedIds.has(b.plaid_transaction_id) && Math.round(Number(b.amount) * 100) === cents && isMobileDepositCredit(withAccountMeta(b, metaById), env, designatedAccountId) && inCheckWindow(toDay(b.txn_date), recDay));
   return windowChecks.length === 1 && windowChecks[0].id === lockedCheck.id && windowDeps.length === 1 && windowDeps[0].id === lockedBank.id;
 }
-
-async function applyMatchedDeposit({ deposit, check, database, mode, enqueueFn, scheduleDrainFn, env = process.env, metaById = null }) {
+async function applyMatchedDeposit({ deposit, check, database, mode, enqueueFn, scheduleDrainFn, resolvePayerFn, env = process.env }) {
   let queuedCount = 0;
   const committed = await database.transaction(async (trx) => {
     if (typeof trx.raw === 'function') await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['check-deposit-match', Number(check.amount_cents)]);
-    const lockedBank = await trx('bank_transactions as bt')
-      .where({ 'bt.id': deposit.id, 'bt.direction': 'credit', 'bt.status': 'unmatched' }).whereRaw(BANK_CHANGE_NONE_SQL).forUpdate()
-      .first(BANK_TXN_COLS);
-    if (!lockedBank || !isMobileDepositCredit(withAccountMeta(lockedBank, metaById), env) || Math.round(Number(lockedBank.amount) * 100) !== Number(check.amount_cents)) return false;
-
+    const liveAccounts = await loadPlaidBankAccounts(trx);
+    const liveDesignated = resolveDesignatedDepositAccount(liveAccounts, env);
+    if (!liveDesignated) return false;
+    const liveMetaById = new Map(liveAccounts.map((a) => [String(a.account_id), a]));
+    const liveDesignatedId = String(liveDesignated.account_id);
+    const lockedBank = await trx('bank_transactions as bt').where({ 'bt.id': deposit.id, 'bt.direction': 'credit', 'bt.status': 'unmatched' }).whereRaw(BANK_CHANGE_NONE_SQL).forUpdate().first(BANK_TXN_COLS);
+    if (!lockedBank || !isMobileDepositCredit(withAccountMeta(lockedBank, liveMetaById), env, liveDesignatedId) || Math.round(Number(lockedBank.amount) * 100) !== Number(check.amount_cents)) return false;
     const lockedCheck = await trx('check_deposits').where({ id: check.id, status: 'received' }).forUpdate().first();
-    if (!lockedCheck || !(await verifyUniqueMatchUnderLock(trx, lockedBank, lockedCheck, env, metaById))) return false;
-
+    if (!lockedCheck || !(await verifyUniqueMatchUnderLock(trx, lockedBank, lockedCheck, env, liveMetaById, liveDesignatedId))) return false;
     const prevSug = lockedBank.suggestion && typeof lockedBank.suggestion === 'object' ? lockedBank.suggestion : {};
-    const claimed = await trx('bank_transactions').where({ id: lockedBank.id, status: 'unmatched' }).update({
-      status: 'ignored', match_method: 'check_deposit', matched_at: trx.fn.now(),
-      suggestion: JSON.stringify({ ...prevSug, checkDepositId: check.id }), updated_at: trx.fn.now(),
-    });
+    const claimed = await trx('bank_transactions').where({ id: lockedBank.id, status: 'unmatched' }).update({ status: 'ignored', match_method: 'check_deposit', matched_at: trx.fn.now(), suggestion: JSON.stringify({ ...prevSug, checkDepositId: check.id }), updated_at: trx.fn.now() });
     if (!claimed) return false;
-
-    const delivered = await loadAndDeliverCheckReceipts(trx, check.id, check.amount_cents, mode, enqueueFn);
+    const delivered = await loadAndDeliverCheckReceipts(trx, check.id, check.amount_cents, mode, enqueueFn, resolvePayerFn);
     queuedCount = delivered.queuedCount;
-    await trx('check_deposits').where({ id: check.id }).update({
-      status: 'deposited', bank_transaction_id: lockedBank.id, plaid_transaction_id: lockedBank.plaid_transaction_id,
-      deposit_txn_date: toDay(lockedBank.txn_date), deposited_at: trx.fn.now(), receipt_gate_state: delivered.gateState, updated_at: trx.fn.now(),
-    });
-    await trx('check_deposit_orphans').where({ plaid_transaction_id: lockedBank.plaid_transaction_id, status: 'open' })
-      .update({ status: 'resolved', resolved_at: trx.fn.now(), updated_at: trx.fn.now() });
+    await trx('check_deposits').where({ id: check.id }).update({ status: 'deposited', bank_transaction_id: lockedBank.id, plaid_transaction_id: lockedBank.plaid_transaction_id, deposit_txn_date: toDay(lockedBank.txn_date), deposited_at: trx.fn.now(), receipt_gate_state: delivered.gateState, updated_at: trx.fn.now() });
+    await trx('check_deposit_orphans').where({ plaid_transaction_id: lockedBank.plaid_transaction_id, status: 'open' }).update({ status: 'resolved', resolved_at: trx.fn.now(), updated_at: trx.fn.now() });
     return true;
   });
-
   if (committed) {
     const keys = [`check-not-deposited:${check.id}`, `check-deposit-orphan:${deposit.plaid_transaction_id}`, `check-deposit-ambiguous:${deposit.plaid_transaction_id}`];
-    await closeAdminAlertKeys(database, keys, 'check deposit matched', { resolution: 'Matched to Capital One mobile deposit' })
-      .catch((err) => logger.warn(`[check-deposits] matched alert close failed: ${err.message}`));
+    await closeAdminAlertKeys(database, keys, 'check deposit matched', { resolution: 'Matched to Capital One mobile deposit' }).catch((err) => logger.warn(`[check-deposits] matched alert close failed: ${err.message}`));
     if (queuedCount > 0) scheduleDrainFn({ delayMs: 3000, limit: 5 });
   }
   return { committed, queuedCount };
 }
-
 async function alertAmbiguousDeposits(ambiguousDeposits, raiseAlertFn) {
   let alerted = 0;
   for (const { deposit, count } of ambiguousDeposits.values()) {
     const amtText = `$${Number(deposit.amount).toFixed(2)}`;
-    const notif = await raiseCheckAlert(raiseAlertFn, {
-      action: `review ambiguous ${amtText} check deposit`, why: `Multiple pending checks or deposits match ${amtText}, so nothing auto-matched.`,
-      subjectId: deposit.id, doneWhen: 'check_deposit_reviewed', dedupeKey: `check-deposit-ambiguous:${deposit.plaid_transaction_id}`,
-      detail: `${count} recorded check(s) matched this ${amtText} deposit on ${toDay(deposit.txn_date)}. Confirm in Capital One.`, tag: 'ambiguous',
-    });
+    const notif = await raiseCheckAlert(raiseAlertFn, { action: `review ambiguous ${amtText} check deposit`, why: `Multiple pending checks or deposits match ${amtText}, so nothing auto-matched.`, subjectId: deposit.id, doneWhen: 'check_deposit_reviewed', dedupeKey: `check-deposit-ambiguous:${deposit.plaid_transaction_id}`, detail: `${count} recorded check(s) matched this ${amtText} deposit on ${toDay(deposit.txn_date)}. Confirm in Capital One.`, tag: 'ambiguous' });
     if (notif?.id) alerted += 1;
   }
   return alerted;
 }
-
 async function buildOrphanCandidates(cents, { database, openInvoicesFn, selfPayFn }) {
   const raw = await openInvoicesFn(cents, { database });
   const candidates = [];
+  let resolveFailed = false;
   for (const row of raw) {
-    if (row.status === 'draft' || !(await selfPayFn(row.customer_id, row, { database }))) continue;
-    candidates.push({
-      invoice_id: row.id, invoice_number: row.invoice_number, customer_id: row.customer_id,
-      customer_name: [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' '),
-      amount_due_cents: Math.round(invoiceAmountDue(row) * 100), status: row.status,
-    });
+    if (row.status === 'draft') continue;
+    const ok = await selfPayFn(row.customer_id, row, { database, onResolveFailure: () => { resolveFailed = true; } });
+    if (!ok) continue;
+    candidates.push({ invoice_id: row.id, invoice_number: row.invoice_number, customer_id: row.customer_id, customer_name: [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' '), amount_due_cents: Math.round(invoiceAmountDue(row) * 100), status: row.status });
   }
-  return candidates;
+  return { candidates, resolveFailed };
 }
-
 function alertOrphan(raiseAlertFn, id, plaidId, cents) {
   const amtText = `$${(cents / 100).toFixed(2)}`;
-  return raiseCheckAlert(raiseAlertFn, {
-    action: `match ${amtText} bank check deposit`, why: `A ${amtText} mobile check deposit landed with open invoice matches.`,
-    subjectId: id, doneWhen: 'check_deposit_reviewed', dedupeKey: `check-deposit-orphan:${plaidId}`, tag: 'orphan',
-  });
+  return raiseCheckAlert(raiseAlertFn, { action: `match ${amtText} bank check deposit`, why: `A ${amtText} mobile check deposit landed with open invoice matches.`, subjectId: id, doneWhen: 'check_deposit_reviewed', dedupeKey: `check-deposit-orphan:${plaidId}`, tag: 'orphan' });
 }
-
 async function resolveStaleOrphan(database, orphan, reason) {
   await database('check_deposit_orphans').where({ id: orphan.id, status: 'open' }).update({ status: 'resolved', resolved_at: database.fn.now(), updated_at: database.fn.now() });
   await closeAdminAlertKeys(database, [`check-deposit-orphan:${orphan.plaid_transaction_id}`], reason, { resolution: reason }).catch((err) => logger.warn(`[check-deposits] orphan close failed: ${err.message}`));
 }
 
-async function refreshOpenOrphans({ database, claimedPlaidIds, openInvoicesFn, selfPayFn, raiseAlertFn, env, metaById }) {
+async function refreshOpenOrphans({ database, claimedPlaidIds, openInvoicesFn, selfPayFn, raiseAlertFn, env, metaById, designatedAccountId }) {
   const openOrphans = await database('check_deposit_orphans as o').leftJoin('bank_transactions as bt', 'bt.id', 'o.bank_transaction_id').where({ 'o.status': 'open' }).select('o.id', 'o.plaid_transaction_id', 'o.amount_cents', 'o.txn_date', 'bt.id as bt_id', 'bt.status as bt_status', 'bt.direction', 'bt.account_type', 'bt.account_label', 'bt.plaid_account_id', 'bt.amount', 'bt.txn_date as bt_txn_date', 'bt.description', 'bt.original_description', 'bt.suggestion', 'bt.matched_expense_id', 'bt.matched_payout_id');
   for (const o of openOrphans) {
-    const bankOk = o.bt_id && o.bt_status === 'unmatched' && !claimedPlaidIds.has(o.plaid_transaction_id) && isMobileDepositCredit(withAccountMeta(o, metaById), env);
+    const bankOk = o.bt_id && o.bt_status === 'unmatched' && !claimedPlaidIds.has(o.plaid_transaction_id) && isMobileDepositCredit(withAccountMeta(o, metaById), env, designatedAccountId);
     if (!bankOk) { await resolveStaleOrphan(database, o, 'Bank deposit changed or already claimed'); continue; }
     const cents = Math.round(Number(o.amount) * 100);
-    const candidates = await buildOrphanCandidates(cents, { database, openInvoicesFn, selfPayFn });
-    if (!candidates.length) { await resolveStaleOrphan(database, o, 'No open invoice candidates remain'); continue; }
+    const { candidates, resolveFailed } = await buildOrphanCandidates(cents, { database, openInvoicesFn, selfPayFn });
+    if (!candidates.length) {
+      if (resolveFailed) logger.warn(`[check-deposits] payer resolve failed while refreshing orphan ${o.id} — keeping open for retry`);
+      else await resolveStaleOrphan(database, o, 'No open invoice candidates remain');
+      continue;
+    }
     await database('check_deposit_orphans').where({ id: o.id, status: 'open' }).update({ amount_cents: cents, txn_date: toDay(o.bt_txn_date) || toDay(o.txn_date), candidates: JSON.stringify(candidates), updated_at: database.fn.now() });
     await alertOrphan(raiseAlertFn, o.id, o.plaid_transaction_id, cents);
   }
@@ -316,7 +291,7 @@ async function createOrphanDeposits(unmatchedDeposits, { database, today, watchF
     const depDate = toDay(dep.txn_date);
     if (!depDate || depDate < cutoff || seen.has(dep.plaid_transaction_id)) continue;
     const cents = Math.round(Number(dep.amount) * 100);
-    const candidates = await buildOrphanCandidates(cents, { database, openInvoicesFn, selfPayFn });
+    const { candidates } = await buildOrphanCandidates(cents, { database, openInvoicesFn, selfPayFn });
     if (!candidates.length) continue;
     const inserted = await database('check_deposit_orphans').insert({
       bank_transaction_id: dep.id, plaid_transaction_id: dep.plaid_transaction_id, txn_date: depDate, amount_cents: cents,
@@ -329,15 +304,14 @@ async function createOrphanDeposits(unmatchedDeposits, { database, today, watchF
   return created;
 }
 
-function designatedDepositSyncFresh(plaidAccounts, nowMs, env = process.env) {
-  const designated = (plaidAccounts || []).filter((r) => isDesignatedDepositAccount(r, env));
-  if (designated.length !== 1) return false;
-  const ms = designated[0].last_synced_at ? new Date(designated[0].last_synced_at).getTime() : 0;
+function designatedDepositSyncFresh(designatedAccount, nowMs) {
+  if (!designatedAccount?.last_synced_at) return false;
+  const ms = new Date(designatedAccount.last_synced_at).getTime();
   return ms > 0 && nowMs - ms <= WINDOWS.plaidFreshHours * 3600 * 1000;
 }
 
-async function alertUnseenChecks({ database, plaidAccounts, today, nowMs, raiseAlertFn, env = process.env }) {
-  if (!designatedDepositSyncFresh(plaidAccounts, nowMs, env)) return 0;
+async function alertUnseenChecks({ database, designatedAccount, today, nowMs, raiseAlertFn }) {
+  if (!designatedDepositSyncFresh(designatedAccount, nowMs)) return 0;
   const pending = await database('check_deposits').where({ status: 'received' }).whereNull('not_deposited_alerted_at').where('received_date', '>=', shiftEtDay(today, -WINDOWS.unseenMaxAge)).select('id', 'amount_cents', 'check_number', 'received_date');
   let alerted = 0;
   for (const chk of pending) {
@@ -355,7 +329,7 @@ async function alertUnseenChecks({ database, plaidAccounts, today, nowMs, raiseA
   return alerted;
 }
 
-async function alertPossibleReturnedChecks({ database, today, watchFrom, raiseAlertFn, env = process.env, metaById = null }) {
+async function alertPossibleReturnedChecks({ database, today, watchFrom, raiseAlertFn, env = process.env, metaById = null, designatedAccountId = null }) {
   const debitFloor = [watchFrom, shiftEtDay(today, -WINDOWS.returnLookback)].sort().pop();
   const [recentDeposits, debits] = await Promise.all([
     database('check_deposits as cd').leftJoin('bank_transactions as bt', 'bt.id', 'cd.bank_transaction_id').where({ 'cd.status': 'deposited' }).where('cd.deposit_txn_date', '>=', shiftEtDay(today, -WINDOWS.returnCheckDays)).select('cd.amount_cents', 'cd.deposit_txn_date', 'bt.account_label', 'bt.plaid_account_id'),
@@ -363,7 +337,7 @@ async function alertPossibleReturnedChecks({ database, today, watchFrom, raiseAl
   ]);
   let alerted = 0;
   for (const row of debits) {
-    if (!isPossibleReturnedCheckDebit(withAccountMeta(row, metaById), recentDeposits, env)) continue;
+    if (!isPossibleReturnedCheckDebit(withAccountMeta(row, metaById), recentDeposits, env, designatedAccountId)) continue;
     const amtText = `$${Number(row.amount).toFixed(2)}`;
     const notif = await raiseCheckAlert(raiseAlertFn, {
       action: `review ${amtText} bank return debit`, why: `Capital One posted a ${amtText} debit that may be a returned check.`,
@@ -375,33 +349,47 @@ async function alertPossibleReturnedChecks({ database, today, watchFrom, raiseAl
   return alerted;
 }
 
-async function reconcileCheckDeposits({ now = Date.now(), env = process.env, watchFrom, database = db, receiptMode, enqueueFn = enqueueReceiptDelivery, scheduleDrainFn = scheduleReceiptDeliveryDrain, raiseAlertFn = raiseAdminAlert, openInvoicesFn = openSelfPayInvoicesByAmountDue, selfPayFn = rowIsSelfPayDue } = {}) {
-  const effectiveWatchFrom = watchFrom || watchStartDate(env);
-  const mode = receiptMode || checkDepositReceiptsMode(env);
+const DEFAULT_DEPS = {
+  database: db, enqueueFn: enqueueReceiptDelivery, scheduleDrainFn: scheduleReceiptDeliveryDrain,
+  raiseAlertFn: raiseAdminAlert, openInvoicesFn: openSelfPayInvoicesByAmountDue,
+  selfPayFn: rowIsSelfPayDue, resolvePayerFn: PayerService.resolveForInvoice,
+};
+async function reconcileCheckDeposits(opts = {}) {
+  const cfg = { ...DEFAULT_DEPS, ...opts };
+  const now = cfg.now ?? Date.now();
+  const env = cfg.env || process.env;
+  const effectiveWatchFrom = cfg.watchFrom || watchStartDate(env);
+  const mode = cfg.receiptMode || checkDepositReceiptsMode(env);
   const today = etDateString(new Date(now));
   const [receivedChecks, claimedPlaidIds, plaidAccounts] = await Promise.all([
-    database('check_deposits').where({ status: 'received' }).select('id', 'amount_cents', 'received_date', 'check_number'),
-    loadClaimedPlaidIds(database),
-    loadPlaidBankAccounts(database),
+    cfg.database('check_deposits').where({ status: 'received' }).select('id', 'amount_cents', 'received_date', 'check_number'),
+    loadClaimedPlaidIds(cfg.database),
+    loadPlaidBankAccounts(cfg.database),
   ]);
+  const designatedAccount = resolveDesignatedDepositAccount(plaidAccounts, env);
+  if (!designatedAccount) {
+    logger.warn('[check-deposits] skipping reconciliation: need exactly one enabled designated Capital One checking account');
+    return { matched: 0, receiptsQueued: 0, ambiguousAlerts: 0, orphansCreated: 0, notDepositedAlerts: 0, returnAlerts: 0 };
+  }
+  const designatedAccountId = String(designatedAccount.account_id);
   const metaById = new Map(plaidAccounts.map((a) => [String(a.account_id), a]));
   const depFloor = computeDepositScanFloor(today, effectiveWatchFrom, receivedChecks);
-  const bankRows = await database('bank_transactions as bt').where({ 'bt.account_type': 'bank', 'bt.direction': 'credit', 'bt.source': 'plaid', 'bt.status': 'unmatched' }).whereNotNull('bt.plaid_transaction_id').where('bt.txn_date', '>=', depFloor).whereRaw(BANK_CHANGE_NONE_SQL).select(BANK_TXN_COLS);
-  const mobileDeposits = bankRows.filter((r) => isMobileDepositCredit(withAccountMeta(r, metaById), env) && !claimedPlaidIds.has(r.plaid_transaction_id));
+  const bankRows = await cfg.database('bank_transactions as bt').where({ 'bt.account_type': 'bank', 'bt.direction': 'credit', 'bt.source': 'plaid', 'bt.status': 'unmatched', 'bt.plaid_account_id': designatedAccountId }).whereNotNull('bt.plaid_transaction_id').where('bt.txn_date', '>=', depFloor).whereRaw(BANK_CHANGE_NONE_SQL).select(BANK_TXN_COLS);
+  const mobileDeposits = bankRows.filter((r) => isMobileDepositCredit(withAccountMeta(r, metaById), env, designatedAccountId) && !claimedPlaidIds.has(r.plaid_transaction_id));
   const { matches, ambiguousDeposits } = buildUnambiguousMatches(mobileDeposits, receivedChecks);
   const matchedPlaidIds = new Set();
   let matched = 0;
   let receiptsQueued = 0;
   for (const pair of matches) {
-    const out = await applyMatchedDeposit({ ...pair, database, mode, enqueueFn, scheduleDrainFn, env, metaById });
+    const out = await applyMatchedDeposit({ ...pair, database: cfg.database, mode, enqueueFn: cfg.enqueueFn, scheduleDrainFn: cfg.scheduleDrainFn, resolvePayerFn: cfg.resolvePayerFn, env });
     if (out.committed) { matched += 1; receiptsQueued += out.queuedCount; matchedPlaidIds.add(pair.deposit.plaid_transaction_id); claimedPlaidIds.add(pair.deposit.plaid_transaction_id); }
   }
-  const ambiguousAlerts = await alertAmbiguousDeposits(ambiguousDeposits, raiseAlertFn);
-  await refreshOpenOrphans({ database, claimedPlaidIds, openInvoicesFn, selfPayFn, raiseAlertFn, env, metaById });
+  const ambiguousAlerts = await alertAmbiguousDeposits(ambiguousDeposits, cfg.raiseAlertFn);
+  await refreshOpenOrphans({ database: cfg.database, claimedPlaidIds, openInvoicesFn: cfg.openInvoicesFn, selfPayFn: cfg.selfPayFn, raiseAlertFn: cfg.raiseAlertFn, env, metaById, designatedAccountId });
   const unmatchedDeposits = mobileDeposits.filter((d) => !matchedPlaidIds.has(d.plaid_transaction_id) && !ambiguousDeposits.has(d.plaid_transaction_id));
-  const orphansCreated = await createOrphanDeposits(unmatchedDeposits, { database, today, watchFrom: effectiveWatchFrom, raiseAlertFn, openInvoicesFn, selfPayFn });
-  const notDepositedAlerts = await alertUnseenChecks({ database, plaidAccounts, today, nowMs: now, raiseAlertFn, env });
-  const returnAlerts = await alertPossibleReturnedChecks({ database, today, watchFrom: effectiveWatchFrom, raiseAlertFn, env, metaById });
+  const orphansCreated = await createOrphanDeposits(unmatchedDeposits, { database: cfg.database, today, watchFrom: effectiveWatchFrom, raiseAlertFn: cfg.raiseAlertFn, openInvoicesFn: cfg.openInvoicesFn, selfPayFn: cfg.selfPayFn });
+  const notDepositedAlerts = await alertUnseenChecks({ database: cfg.database, designatedAccount, today, nowMs: now, raiseAlertFn: cfg.raiseAlertFn });
+  const returnAlerts = await alertPossibleReturnedChecks({ database: cfg.database, today, watchFrom: effectiveWatchFrom, raiseAlertFn: cfg.raiseAlertFn, env, metaById, designatedAccountId });
   return { matched, receiptsQueued, ambiguousAlerts, orphansCreated, notDepositedAlerts, returnAlerts };
 }
 

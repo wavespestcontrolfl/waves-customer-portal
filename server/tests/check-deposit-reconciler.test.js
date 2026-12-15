@@ -242,38 +242,45 @@ describe('Capital One account scoping, classification, business days, and lookba
 });
 
 describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshness, notification retries)', () => {
-  test('reserves unmatched Capital One bank row atomically, ignores already-claimed rows, respects off/shadow/true gate, and skips payer/sent invoices', async () => {
+  test('reserves unmatched Capital One bank row atomically, ignores already-claimed rows, respects off/shadow/true gate, and skips payer/disputed-card/sent invoices', async () => {
     const buildFixture = () => makeDbStub({
+      plaid_items: [{ id: 'item-cap', status: 'active', institution_name: 'Capital One', last_synced_at: '2026-12-16T14:00:00Z' }],
+      plaid_accounts: [{ account_id: 'acc-cap', plaid_item_id: 'item-cap', enabled: true, account_type: 'bank', plaid_subtype: 'checking', account_label: 'Capital One Checking 3965' }],
       bank_transactions: [
-        { id: 'bt-1', plaid_transaction_id: 'plaid-m1', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
-        { id: 'bt-zelle', plaid_transaction_id: 'plaid-z1', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
-        { id: 'bt-other-acct', plaid_transaction_id: 'plaid-other', status: 'unmatched', account_type: 'bank', account_label: 'Mercury Checking', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
-        { id: 'bt-already-ignored', plaid_transaction_id: 'plaid-ign', status: 'ignored', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: { personal: true } },
+        { id: 'bt-1', plaid_transaction_id: 'plaid-m1', plaid_account_id: 'acc-cap', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
+        { id: 'bt-zelle', plaid_transaction_id: 'plaid-z1', plaid_account_id: 'acc-cap', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
+        { id: 'bt-other-acct', plaid_transaction_id: 'plaid-other', plaid_account_id: 'acc-merc', status: 'unmatched', account_type: 'bank', account_label: 'Mercury Checking', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
+        { id: 'bt-already-ignored', plaid_transaction_id: 'plaid-ign', plaid_account_id: 'acc-cap', status: 'ignored', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: { personal: true } },
       ],
       inbound_payment_notices: [{ id: 'ipn-1', plaid_transaction_id: 'plaid-z1' }],
       invoices: [
-        { id: 'inv-1', status: 'paid', payer_id: null, total: '140.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
-        { id: 'inv-part', status: 'paid', payer_id: null, total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
-        { id: 'inv-2', status: 'paid', payer_id: 99, total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
-        { id: 'inv-3', status: 'paid', payer_id: null, total: '100.00', credit_applied: '0', receipt_sent_at: '2026-12-15T12:00:00Z', receipt_sms_sent_at: null },
+        { id: 'inv-1', customer_id: 'cust-1', status: 'paid', payer_id: null, payment_method: 'check', total: '140.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-part', customer_id: 'cust-1', status: 'paid', payer_id: null, payment_method: 'check', total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-card-hist', customer_id: 'cust-1', status: 'paid', payer_id: null, payment_method: 'check', card_brand: 'visa', card_last_four: '4242', total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-live-payer', customer_id: 'cust-payer', status: 'paid', payer_id: null, payment_method: 'check', total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-2', customer_id: 'cust-1', status: 'paid', payer_id: 99, payment_method: 'check', total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-3', customer_id: 'cust-1', status: 'paid', payer_id: null, payment_method: 'check', total: '100.00', credit_applied: '0', receipt_sent_at: '2026-12-15T12:00:00Z', receipt_sms_sent_at: null },
       ],
       check_deposits: [
         { id: 'chk-1', amount_cents: 20000, received_date: '2026-12-15', status: 'received', plaid_transaction_id: null },
       ],
       check_deposit_invoices: [
         { check_deposit_id: 'chk-1', invoice_id: 'inv-1', amount_cents: 14000 },
-        { check_deposit_id: 'chk-1', invoice_id: 'inv-part', amount_cents: 6000 }, // completing $60 on a $100 part-paid bill -> MUST NOT auto-enqueue $100 receipt!
+        { check_deposit_id: 'chk-1', invoice_id: 'inv-part', amount_cents: 6000 }, // completing $60 on $100 part-paid bill -> skip
+        { check_deposit_id: 'chk-1', invoice_id: 'inv-card-hist', amount_cents: 10000 }, // prior disputed card -> skip
+        { check_deposit_id: 'chk-1', invoice_id: 'inv-live-payer', amount_cents: 10000 }, // live third-party payer -> skip
         { check_deposit_id: 'chk-1', invoice_id: 'inv-2', amount_cents: 10000 },
         { check_deposit_id: 'chk-1', invoice_id: 'inv-3', amount_cents: 10000 },
       ],
       check_deposit_orphans: [{ id: 'orp-1', bank_transaction_id: 'bt-1', plaid_transaction_id: 'plaid-m1', status: 'open' }],
     });
+    const resolvePayerFn = jest.fn(async ({ customerId }) => (customerId === 'cust-payer' ? { payerId: 'payer-live-1' } : { payerId: null }));
 
     // 1. OFF: reserves bank row, matches check, enqueues 0 receipts.
     const dbOff = buildFixture();
     const enqueueOff = jest.fn(async () => ({ enqueued: true }));
     const resOff = await reconcileCheckDeposits({
-      now: Date.parse('2026-12-16T15:00:00Z'), database: dbOff, receiptMode: 'off', enqueueFn: enqueueOff, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbOff, receiptMode: 'off', enqueueFn: enqueueOff, resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
     });
     expect(resOff.matched).toBe(1);
     expect(resOff.receiptsQueued).toBe(0);
@@ -290,18 +297,18 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     const dbShadow = buildFixture();
     const enqueueShadow = jest.fn(async () => ({ enqueued: true }));
     const resShadow = await reconcileCheckDeposits({
-      now: Date.parse('2026-12-16T15:00:00Z'), database: dbShadow, receiptMode: 'shadow', enqueueFn: enqueueShadow, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbShadow, receiptMode: 'shadow', enqueueFn: enqueueShadow, resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
     });
     expect(resShadow.matched).toBe(1);
     expect(resShadow.receiptsQueued).toBe(0);
     expect(enqueueShadow).not.toHaveBeenCalled();
     expect(dbShadow._state.check_deposits[0].receipt_gate_state).toBe('shadow');
 
-    // 3. TRUE: enqueues ONLY inv-1 (skips third-party inv-2 and already-sent inv-3).
+    // 3. TRUE: enqueues ONLY inv-1 (skips part-paid, disputed-card, live third-party payer, invoice payer, already-sent).
     const dbLive = buildFixture();
     const enqueueLive = jest.fn(async () => ({ enqueued: true }));
     const resLive = await reconcileCheckDeposits({
-      now: Date.parse('2026-12-16T15:00:00Z'), database: dbLive, receiptMode: 'true', enqueueFn: enqueueLive, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbLive, receiptMode: 'true', enqueueFn: enqueueLive, resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
     });
     expect(resLive.matched).toBe(1);
     expect(resLive.receiptsQueued).toBe(1);
@@ -310,15 +317,24 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     expect(enqueueLive).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: 'inv-1', source: 'check_deposit_matched', customerInitiated: false }));
     expect(scheduleReceiptDeliveryDrain).toHaveBeenCalledTimes(1);
 
-    // 4. TRUE when all invoices are payer-billed / already receipted -> stamps 'skipped' (not 'queued').
+    // 4. TRUE when all invoices are skipped -> stamps 'skipped'.
     const dbSkipped = buildFixture();
     dbSkipped._state.invoices[0].receipt_sent_at = '2026-12-15T12:00:00Z';
     const resSkipped = await reconcileCheckDeposits({
-      now: Date.parse('2026-12-16T15:00:00Z'), database: dbSkipped, receiptMode: 'true', enqueueFn: jest.fn(), raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbSkipped, receiptMode: 'true', enqueueFn: jest.fn(), resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
     });
     expect(resSkipped.matched).toBe(1);
     expect(resSkipped.receiptsQueued).toBe(0);
     expect(dbSkipped._state.check_deposits[0].receipt_gate_state).toBe('skipped');
+
+    // 5. Disabled or multiple Capital One checking accounts MUST skip auto-matching.
+    const dbMulti = buildFixture();
+    dbMulti._state.plaid_accounts.push({ account_id: 'acc-cap-2', plaid_item_id: 'item-cap', enabled: true, account_type: 'bank', plaid_subtype: 'checking', account_label: 'Capital One Checking 8888' });
+    const resMulti = await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbMulti, receiptMode: 'true', enqueueFn: jest.fn(), resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(resMulti.matched).toBe(0);
+    expect(dbMulti._state.check_deposits[0].status).toBe('received');
   });
 
   test('scopes 24h Plaid freshness to Capital One account, retries missing-check alert when notify returns null, and retries open orphan notifications', async () => {
@@ -343,9 +359,9 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     // When Capital One is fresh but notifyAdmin returns null -> MUST NOT stamp not_deposited_alerted_at!
     const dbFresh = makeDbStub({
       plaid_items: [{ id: 'item-cap', status: 'active', institution_name: 'Capital One', last_synced_at: new Date(nowMs - 1000).toISOString() }],
-      plaid_accounts: [{ account_id: 'acc-cap', plaid_item_id: 'item-cap', enabled: true, account_type: 'bank', account_label: 'Capital One Checking 3965' }],
+      plaid_accounts: [{ account_id: 'acc-cap', plaid_item_id: 'item-cap', enabled: true, account_type: 'bank', plaid_subtype: 'checking', account_label: 'Capital One Checking 3965' }],
       bank_transactions: [
-        { id: 'bt-orphan', plaid_transaction_id: 'plaid-o1', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '310.00', txn_date: '2026-12-21', description: 'Mobile Deposit' },
+        { id: 'bt-orphan', plaid_transaction_id: 'plaid-o1', plaid_account_id: 'acc-cap', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '310.00', txn_date: '2026-12-21', description: 'Mobile Deposit' },
       ],
       check_deposits: [{ id: 'chk-stale', amount_cents: 12500, received_date: '2026-12-14', status: 'received', not_deposited_alerted_at: null }],
     });
@@ -358,6 +374,13 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     expect(pass1.notDepositedAlerts).toBe(0);
     expect(dbFresh._state.check_deposits[0].not_deposited_alerted_at).toBeNull();
     expect(pass1.orphansCreated).toBe(1);
+
+    // Transient payer resolve failure MUST keep the open orphan card alive instead of resolving it!
+    await reconcileCheckDeposits({
+      now: nowMs, watchFrom: '2026-12-15', database: dbFresh, receiptMode: 'off', raiseAlertFn: failingAlert, openInvoicesFn,
+      selfPayFn: async (_cid, _row, { onResolveFailure }) => { onResolveFailure?.(new Error('db timeout')); return false; },
+    });
+    expect(dbFresh._state.check_deposit_orphans[0].status).toBe('open');
 
     // Pass 2 with working notifications: stamps missing-check alert AND retries the open orphan bell!
     const okAlert = validatingAlertSpy();

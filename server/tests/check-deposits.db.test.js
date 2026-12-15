@@ -185,6 +185,10 @@ async function createIsolatedSchema() {
     const btId = randomUUID();
     const plaidId = `plaid-dep-${randomUUID().slice(0, 8)}`;
 
+    const itemId = randomUUID();
+    const plaidAcctId = `cap-chk-${randomUUID().slice(0, 8)}`;
+    await knex('plaid_items').insert({ id: itemId, item_id: `item-${randomUUID().slice(0, 8)}`, institution_name: 'Capital One', access_token_enc: 'enc-test', status: 'active', last_synced_at: new Date() });
+    await knex('plaid_accounts').insert({ plaid_item_id: itemId, account_id: plaidAcctId, account_label: 'Capital One Checking 3965', account_type: 'bank', plaid_subtype: 'checking', sync_from: todayEt, enabled: true });
     await knex('customers').insert({ id: custId, first_name: 'Casey', last_name: 'Tester', phone: '+19415550188' });
     await knex('invoices').insert({ id: invId, token: randomUUID(), customer_id: custId, invoice_number: 'WPC-TEST-9920', status: 'paid', total: 145.00, subtotal: 145.00, payment_method: 'check' });
     await knex('check_deposits').insert({ id: chkId, customer_id: custId, check_number: '2005', amount_cents: 14500, received_date: todayEt, status: 'received' });
@@ -192,6 +196,7 @@ async function createIsolatedSchema() {
     await knex('bank_transactions').insert({
       id: btId,
       plaid_transaction_id: plaidId,
+      plaid_account_id: plaidAcctId,
       row_hash: plaidRowHash(plaidId),
       status: 'unmatched',
       account_type: 'bank',
@@ -208,6 +213,7 @@ async function createIsolatedSchema() {
       database: knex,
       receiptMode: 'true',
       scheduleDrainFn: () => {},
+      resolvePayerFn: async () => ({ payerId: null }),
       raiseAlertFn: async () => ({ id: 'noop' }),
       openInvoicesFn: async () => [],
     });
