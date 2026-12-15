@@ -141,16 +141,18 @@ function isLeadWebhookDraftHeld(est) {
   return Boolean(autoSend.blockedAt || autoSend.blocked_at);
 }
 
-function hasCompetingSentEstimate(est, sentRows) {
+function hasCompetingSentEstimate(est, sentRows, minAfter = null) {
   if (!sentRows?.length) return false;
   const estCreated = parseIsoDate(est.created_at);
   if (!estCreated) return false;
+  const afterDate = minAfter && Number.isFinite(minAfter.getTime()) && minAfter.getTime() > estCreated.getTime()
+    ? minAfter : estCreated;
   const estId = String(est.id).toLowerCase();
   const { witnessAt } = require('./call-commitments');
   const { sameProperty } = require('./estimate-draft-retire');
   return sentRows.some((other) => {
     if (String(other.id).toLowerCase() === estId) return false;
-    if (!witnessAt(other, estCreated)) return false;
+    if (!witnessAt(other, afterDate)) return false;
     return sameProperty({
       draft_property_id: est.property_id || null,
       draft_address: est.address || '',

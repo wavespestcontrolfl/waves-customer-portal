@@ -2677,7 +2677,13 @@ describe('customer-contact classes', () => {
         ];
         expect(await reasonFor(bell)).toEqual({ cls: 'new_lead', reason: null });
 
-        // 3. Genuine delivered estimate for the SAME property after draft creation -> retires as Estimate was sent.
+        // 3. Delivered estimate BEFORE the newer inquiry's bell (even after an older inherited draft's created_at) -> stays open.
+        const laterBell = note({
+          id: uid(618),
+          category: 'new_lead',
+          created_at: at(20),
+          metadata: { triggerKey: 'new_lead', payload: { leadId, customerId: CUST, draftEstimateId: heldEstId } },
+        });
         mockTables.estimates = [
           heldDraft,
           {
@@ -2685,6 +2691,9 @@ describe('customer-contact classes', () => {
             address: '100 Main St, Parrish, FL 34219', sent_at: at(10), handed_off_at: at(10), archived_at: null,
           },
         ];
+        expect(await reasonFor(laterBell)).toEqual({ cls: 'new_lead', reason: null });
+
+        // 4. Genuine delivered estimate for the SAME property after both draft creation and bell -> retires as Estimate was sent.
         expect(await reasonFor(bell)).toEqual({ cls: 'new_lead', reason: 'Estimate was sent' });
       });
     });

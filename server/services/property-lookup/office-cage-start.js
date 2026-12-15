@@ -42,7 +42,7 @@ const CAGE_START_MAX_SQFT = 2000;
 const twoSizesLive = () => require('../../config/feature-gates').cageTwoSizesLive?.() === true;
 
 const {
-  fourSizeOf, twoSizeOf, hasLegacyKey,
+  fourSizeOf, twoSizeOf, hasLegacyKey, isInferredCage,
 } = require('./cage-sizes');
 
 const up = (value) => String(value || '').toUpperCase();
@@ -96,6 +96,7 @@ function seededCageTwoSizes(features, evidence, savedSize, four) {
 
 function seededCageFourSizes(features, evidence, savedSize, four) {
   if (savedSize === 'OVERSIZED') return features;
+  if (isInferredCage(evidence)) return { ...features, poolCageReview: true };
   if (four === 'OVERSIZED' && (hasLegacyKey(evidence) || savedSize === 'LARGE')) {
     return { ...features, poolCageSize: 'oversized' };
   }

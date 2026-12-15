@@ -959,7 +959,7 @@ async function loadHeldWebDraftReplacements(rows, data, conn) {
   const customerIds = [...new Set(held.map((h) => h.custId).filter(Boolean))];
   const sentByCustomer = await loadSentEstimatesByCustomer(customerIds, earliestCreatedAt(held.map((h) => h.est)), conn);
   for (const { row, est, custId } of held) {
-    if (custId && hasCompetingSentEstimate(est, sentByCustomer.get(custId))) {
+    if (custId && hasCompetingSentEstimate(est, sentByCustomer.get(custId), bellEventAt(row))) {
       data.heldWebDraftReplaced.add(String(row.id));
     }
   }

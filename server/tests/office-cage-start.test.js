@@ -290,6 +290,9 @@ describe('seededCageFeatures (an accepted estimate\'s saved cage replayed on a l
       expect(seededCageFeatures(large, { poolCageSqft: 750 })).toBe(large);
       const oversized = seed('oversized');
       expect(seededCageFeatures(oversized, { poolCageSqft: 500, poolCageLegacySize: 'MEDIUM' })).toBe(oversized);
+      // Explicit inferred evidence with no measured area stays held on rollback too.
+      expect(seededCageFeatures(seed('medium'), { poolCageSize: 'MEDIUM', poolCageSizeInferred: true }))
+        .toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
     });
 
     test('a null legacy key alone, gate-off-era evidence (area, no key) and null evidence are unchanged', () => {

@@ -132,10 +132,11 @@ function trustedCountyPoolCageFeatures(enriched, featuresTrusted) {
   const up = (value) => String(value ?? '').trim().toUpperCase();
   const cageRecordBacked = poolCageIsRecordBacked(enriched);
   const poolRecordBacked = poolFeaturesAreRecordBacked(enriched);
-  const poolCage = cageRecordBacked || (featuresTrusted && up(enriched.poolCage) === 'YES');
+  // Require a decided pool before adopting a county cage area (a county screened-porch
+  // row with pool: 'NO' is a lanai/patio, not a pool cage — matches public-quote.js).
   const pool = (poolRecordBacked && up(enriched.pool) === 'YES')
-    || poolCage
     || (featuresTrusted && up(enriched.pool) === 'YES');
+  const poolCage = pool && (cageRecordBacked || (featuresTrusted && up(enriched.poolCage) === 'YES'));
   const out = {};
   if (pool) out.pool = true;
   if (poolCage) {

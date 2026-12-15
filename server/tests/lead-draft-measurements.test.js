@@ -520,6 +520,14 @@ describe('county propertyType, pool cage, photo facts, and aerial turf wiring (2
     expect(bigDraft.automation.status).toBe('generated');
     expect(bigDraft.automation.quoteRequired).toBe(false);
     expect(bigDraft.annual).toBeGreaterThan(medDraft.annual);
+
+    // County screened porch/lanai with pool: 'NO' must NOT be adopted as a pool cage.
+    const porchNoPool = countyMeasurements(lookupOf(countyRecord(), {
+      pool: 'NO', poolSource: 'county', poolCage: 'YES', poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED',
+    }));
+    expect(porchNoPool.features?.poolCage).toBeUndefined();
+    const porchDraft = await buildAutomatedLeadDraftEstimate({ ...readyLead(), measurements: porchNoPool });
+    expect(porchDraft.annual).toBe(bareDraft.annual);
   });
 
   test('form micro-taps override county cage (explicit no clears cage; county large cage keeps large +$12 price; oversized/unmeasured cages still hold)', async () => {
