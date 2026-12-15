@@ -8160,9 +8160,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             ...require('./service-report/lawn-report-facts').spotAreaFreeze(lawnFast),
             // Tech-speed telemetry from the typed CompletionPanel (contract
             // §10) — opaque client timings, persisted for budget analysis.
-            ...(completionTelemetry && typeof completionTelemetry === 'object' && !Array.isArray(completionTelemetry)
-              ? { completionTelemetry }
-              : {}),
+            ...(completionTelemetry && typeof completionTelemetry === 'object' && !Array.isArray(completionTelemetry) ? { completionTelemetry } : {}),
             // Delivery posture at completion time, frozen on the record:
             // /api/services + documents.js suppress report links/downloads for
             // non-auto_send rows — a later graduation to auto_send must not
@@ -8204,6 +8202,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // (service-closeout-requirements.js frozenCloseoutRequirements).
             ...(closeoutRequirementsSnapshot ? { closeoutRequirements: closeoutRequirementsSnapshot } : {}),
           };
+          await require('./outline-reuse').applyCompletionOutlineReuse({ trx, lockedSvcRow, svc, completionProfile, completionAreas, protocolActionScopes: reportProtocolActionScopes, products, technicianNotes, body: completionInput.body, visitOutcome, isIncompleteVisit, isBackfillCompletion, noPesticideApplied, traceShown, structuredNotes });
           // Report identity snapshot (report-identity-snapshot.js): the
           // customer name, visit address, technician name, linked service
           // title, and each applied product's approved report facts are

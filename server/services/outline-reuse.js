@@ -1,0 +1,269 @@
+// Fail-closed property outline reuse (GATE_OUTLINE_REUSE, dark by default — owner 2026-12-15).
+// Same-family only (pest/lawn/mosquito), canonical address + property verified, manual earlier-visit
+// sources only (`/<scheduled_service_id>/`), affirmative exterior evidence on completed visits,
+// and FOR SHARE source row lock through commit so concurrent replacement/delete cannot drop S3 keys.
+const db = require('../models/db');
+const featureGates = require('../config/feature-gates');
+const logger = require('./logger');
+const { resolveTraceEligibility } = require('./service-report/trace-eligibility');
+const { isReserviceVisit } = require('./reservice-asks');
+const { addressCanNameProperty, unitKey, streetEmbeddedUnitKey } = require('./customer-properties');
+
+const KEY_TO_FAMILY = new Map([
+  ...['pest_general_quarterly', 'pest_general_bimonthly', 'pest_general_monthly', 'pest_general_semiannual', 'pest_initial_cleanout', 'one_time_pest_control'].map((k) => [k, 'pest']),
+  ...['lawn_care_6_week', 'lawn_care_monthly', 'lawn_care_8_week', 'lawn_care_program', 'one_time_lawn_treatment', 'lawn_fertilization'].map((k) => [k, 'lawn']),
+  ...['mosquito_monthly', 'mosquito_seasonal', 'mosquito_event'].map((k) => [k, 'mosquito']),
+]);
+const FINDINGS_TO_FAMILY = new Map([['one_time_pest_treatment', 'pest'], ['one_time_lawn_treatment', 'lawn'], ['mosquito_event', 'mosquito']]);
+
+const HARD_EXCLUDE_SERVICE_RE = /\b(re-?service|call\s*back|callback|bed\s*bugs?|german\s*roach|bait\s*station|trapping|exclusion|sanitation|inspection|wdo|misting|bee|wasp|mud\s*dauber|hornet|dethatch|plugging|aeration|palm\s*injection|termite|wildlife|wood\s*destroying|consult)/i;
+const LOCKED_OR_INTERIOR_RE = /\b(locked\s*gate|gate\s*(was\s*)?locked|inaccessible|no\s*access|could\s*not\s*access|unable\s*to\s*access|dog\s*(in|out\s*in)\s*(the\s*)?yard|interior[\s-]*only|inside[\s-]*only|no\s*exterior|skipped\s*(the\s*)?(exterior|back\s*yard|backyard|yard|lawn)|inspection[\s-]*only|did\s*not\s*(treat|spray)\s*(the\s*)?(exterior|yard|lawn|outside))\b/i;
+const EXTERIOR_AREA_RE = /\b(exterior|perimeter|foundation|eaves|soffit|yard|lawn|turf|lanai|patio|pool\s*cage|fence|mulch|beds|driveway|outside|front|back|side)\b/i;
+const INTERIOR_AREA_RE = /\b(interior|kitchen|bath|bathroom|bedroom|living|attic|closet|pantry|laundry|garage\s*interior|inside)\b/i;
+const PEST_LABEL_RE = /\b(quarterly|bi-?monthly|monthly|semi-?annual|general|one-?time|initial)\b.*\bpest\b|\bpest\s*(control|cleanout|maintenance|service)\b/i;
+const TREE_SHRUB_RE = /\b(tree|shrub|ornamental|palm|irrigation)\b/i;
+const FAMILY_MODES = { pest: new Set(['perimeter']), lawn: new Set(['lawn', 'lawn_highlight']), mosquito: new Set(['yard']) };
+const OUTLINE_QUERY_COLS = ['tzm.*', 'ss.service_type', 'ss.scheduled_date', 'ss.property_id as source_property_id'];
+
+function classifyByLabel(label) {
+  if (PEST_LABEL_RE.test(label)) return 'pest';
+  if (/\blawn\b|\bturf\b/i.test(label) && !TREE_SHRUB_RE.test(label)) return 'lawn';
+  return /\bmosquito\b/i.test(label) ? 'mosquito' : null;
+}
+
+function classifyOutlineFamily({ serviceType = '', findingsType = null, serviceKey = null } = {}) {
+  const key = String(serviceKey || '').trim().toLowerCase();
+  const findings = String(findingsType || '').trim().toLowerCase();
+  const label = String(serviceType || '').trim();
+  if (/reservice|re_service|callback/.test(key)) return null;
+  if (HARD_EXCLUDE_SERVICE_RE.test(label) || HARD_EXCLUDE_SERVICE_RE.test(findings)) return null;
+  return KEY_TO_FAMILY.get(key) || FINDINGS_TO_FAMILY.get(findings) || classifyByLabel(label);
+}
+
+function parseFormattedAddress(raw) {
+  const parts = String(raw || '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length && /^(usa|united states)$/i.test(parts[parts.length - 1])) parts.pop();
+  if (!parts.length) return null;
+  const out = { address_line1: parts[0], address_line2: null, city: null, state: null, zip: null };
+  const tail = parts.slice(1);
+  if (tail.length) {
+    const stZip = tail[tail.length - 1].match(/^([A-Za-z]{2})\s+(\d{5})(?:-\d{4})?$/);
+    if (stZip) { out.state = stZip[1].toUpperCase(); out.zip = stZip[2]; tail.pop(); }
+    else if (/^\d{5}(?:-\d{4})?$/.test(tail[tail.length - 1])) out.zip = tail.pop().slice(0, 5);
+    if (tail.length) out.city = tail.pop();
+    if (tail.length) out.address_line2 = tail.join(' ');
+  }
+  return out;
+}
+
+const unitOfRecord = (rec) => unitKey(rec?.address_line2) || streetEmbeddedUnitKey(rec?.address_line1) || '';
+
+function canonicalAddressMatches(rawSourceAddress, targetRecord) {
+  const src = parseFormattedAddress(rawSourceAddress);
+  if (!src?.address_line1 || !targetRecord?.address_line1) return false;
+  if ((targetRecord.zip || targetRecord.city) && !src.zip && !src.city) return false;
+  if (unitOfRecord(src) !== unitOfRecord(targetRecord)) return false;
+  return addressCanNameProperty(src, targetRecord) && addressCanNameProperty(targetRecord, src);
+}
+
+function parsePathPoints(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return [];
+  try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+}
+
+function isHandSavedOutlineRow(row, family) {
+  if (!row || !FAMILY_MODES[family] || typeof row.snapshot_s3_key !== 'string' || !row.snapshot_s3_key) return false;
+  if (row.capture_mode === 'interior') return false;
+  const pts = parsePathPoints(row.path_points);
+  if (family === 'pest') return pts.length >= 2 && (row.capture_mode === 'perimeter' || row.capture_mode == null);
+  return Boolean(row.closed_loop) && pts.length >= 3 && FAMILY_MODES[family].has(row.capture_mode);
+}
+
+// Reused rows keep the source visit's S3 key (`/<source_service_id>/...`); manual traces own theirs.
+function isManualSourceOutlineRow(row, family) {
+  return isHandSavedOutlineRow(row, family) && Boolean(row.scheduled_service_id) && row.snapshot_s3_key.includes(`/${row.scheduled_service_id}/`);
+}
+
+function datePartOf(raw) {
+  if (!raw) return '';
+  if (raw instanceof Date) return raw.toISOString().slice(0, 10);
+  const m = String(raw).match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+}
+
+function isEarlierSourceVisit(row, scheduledService) {
+  if (!row || !scheduledService || String(row.scheduled_service_id) === String(scheduledService.id)) return false;
+  const [srcDate, curDate] = [datePartOf(row.scheduled_date), datePartOf(scheduledService.scheduled_date)];
+  return srcDate && curDate ? srcDate < curDate : true;
+}
+
+const areaStringsOf = (areas) => (Array.isArray(areas) ? areas.map((a) => (typeof a === 'string' ? a : a?.name || a?.area || '')).filter(Boolean) : []);
+
+function productAreaStringsOf(products) {
+  if (!Array.isArray(products)) return [];
+  return products
+    .filter((p) => p && typeof p === 'object')
+    .flatMap((p) => [p.applicationArea, p.area, p.application_area, p.treated_place, ...(Array.isArray(p.areaPlaces) ? p.areaPlaces : []), ...(Array.isArray(p.treated_places) ? p.treated_places : [])])
+    .filter((v) => typeof v === 'string')
+    .flatMap((v) => v.split(','))
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+const hasExteriorProtocolScope = (scopes) => Array.isArray(scopes) && scopes.some((s) => s && typeof s === 'object' && String(s.scope || '').toLowerCase() === 'exterior' && s.treatmentApplied === true);
+
+function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products }) {
+  if (areas.some((a) => EXTERIOR_AREA_RE.test(a)) || hasExteriorProtocolScope(protocolActionScopes)) return true;
+  const prodTags = productAreaStringsOf(products);
+  if (prodTags.some((t) => EXTERIOR_AREA_RE.test(t))) return true;
+  if (family === 'pest' || !Array.isArray(products) || products.length === 0) return false;
+  return !(prodTags.length > 0 && prodTags.every((t) => INTERIOR_AREA_RE.test(t)));
+}
+
+function hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes } = {}) {
+  if (!family) return { ok: false, reason: 'ineligible_family' };
+  if (LOCKED_OR_INTERIOR_RE.test(String(notes || ''))) return { ok: false, reason: 'locked_or_interior_note' };
+  const areas = areaStringsOf(completionAreas);
+  if (areas.some((a) => LOCKED_OR_INTERIOR_RE.test(a))) return { ok: false, reason: 'locked_or_interior_area' };
+  if (areas.length > 0 && !areas.some((a) => EXTERIOR_AREA_RE.test(a)) && areas.every((a) => INTERIOR_AREA_RE.test(a))) {
+    return { ok: false, reason: 'interior_only_areas' };
+  }
+  if (hasPositiveExteriorWork({ family, areas, protocolActionScopes, products })) return { ok: true, reason: 'confirmed_exterior' };
+  return { ok: false, reason: family === 'pest' ? 'no_exterior_evidence' : 'no_applied_work' };
+}
+
+async function resolveCurrentAddressRecord(knex, svc) {
+  if (svc?.property_id) {
+    const prop = await knex('customer_properties').where({ id: svc.property_id }).first('address_line1', 'address_line2', 'city', 'state', 'zip');
+    if (prop?.address_line1) return prop;
+  }
+  if (svc?.service_address_line1) {
+    return { address_line1: svc.service_address_line1, address_line2: svc.service_address_line2 || null, city: svc.service_address_city || null, state: svc.service_address_state || null, zip: svc.service_address_zip || null };
+  }
+  if (svc?.customer_id) {
+    const cust = await knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'state', 'zip');
+    if (cust?.address_line1) return cust;
+  }
+  return null;
+}
+
+async function customerHasSingleActiveHome(knex, customerId) {
+  if (!customerId) return false;
+  const rows = await knex('customer_properties').where({ customer_id: customerId, active: true }).limit(2).select('id');
+  return rows.length <= 1;
+}
+
+function pickMatchingCandidate(rows, family, scheduledService, targetAddr) {
+  return rows.find((row) => (
+    isEarlierSourceVisit(row, scheduledService)
+    && classifyOutlineFamily({ serviceType: row.service_type }) === family
+    && isManualSourceOutlineRow(row, family)
+    && canonicalAddressMatches(row.address, targetAddr)
+  )) || null;
+}
+
+async function queryOutlines(knex, filterFn, excludeServiceId) {
+  const q = knex('treatment_zone_maps as tzm').join('scheduled_services as ss', 'ss.id', 'tzm.scheduled_service_id');
+  filterFn(q);
+  return q.where('ss.id', '<>', excludeServiceId).where('ss.status', 'completed')
+    .orderBy('tzm.updated_at', 'desc').orderBy('ss.scheduled_date', 'desc').limit(15).select(OUTLINE_QUERY_COLS);
+}
+
+async function findReusablePropertyOutline({ knex = db, scheduledService, family }) {
+  if (!scheduledService?.id || !family) return null;
+  const targetAddr = await resolveCurrentAddressRecord(knex, scheduledService);
+  if (!targetAddr) return null;
+  if (scheduledService.property_id) {
+    const byProp = await queryOutlines(knex, (q) => q.where('ss.property_id', scheduledService.property_id), scheduledService.id);
+    const hit = pickMatchingCandidate(byProp, family, scheduledService, targetAddr);
+    if (hit) return { sourceRow: hit, family, matchedBy: 'property_id' };
+  }
+  if (!scheduledService.customer_id || !(await customerHasSingleActiveHome(knex, scheduledService.customer_id))) return null;
+  const legacyRows = await queryOutlines(knex, (q) => q.where('ss.customer_id', scheduledService.customer_id).whereNull('ss.property_id'), scheduledService.id);
+  const hit = pickMatchingCandidate(legacyRows, family, scheduledService, targetAddr);
+  return hit ? { sourceRow: hit, family, matchedBy: 'legacy_single_home_address' } : null;
+}
+
+const normalizedCaptureMode = (sourceMode, family) => sourceMode || (family === 'pest' ? 'perimeter' : null);
+const familyForVisit = (svc, completionProfile) => classifyOutlineFamily({ serviceType: svc?.service_type, findingsType: completionProfile?.findingsType, serviceKey: completionProfile?.serviceKey || svc?.service_key_snapshot });
+const isCallbackOrReservice = (svc, completionProfile) => svc?.is_callback === true || isReserviceVisit({ is_callback: svc?.is_callback === true, service_key: completionProfile?.serviceKey || svc?.service_key_snapshot });
+const isOutlineReuseGateOn = () => featureGates.outlineReuseLive() && featureGates.isEnabled('treatmentZoneMap');
+
+async function findReusablePropertyOutlineSummary({ knex = db, scheduledService, completionProfile = null }) {
+  if (!isOutlineReuseGateOn() || isCallbackOrReservice(scheduledService, completionProfile)) return null;
+  const family = familyForVisit(scheduledService, completionProfile);
+  if (!family) return null;
+  try {
+    const match = await findReusablePropertyOutline({ knex, scheduledService, family });
+    if (!match) return null;
+    const src = match.sourceRow;
+    return { available: true, family, captureMode: normalizedCaptureMode(src.capture_mode, family), linearFt: src.linear_ft ?? null, sourceDate: src.scheduled_date || src.updated_at || null };
+  } catch (err) {
+    logger.warn(`[outline-reuse] summary lookup unavailable for ${scheduledService?.id}: ${err?.message || err}`);
+    return null;
+  }
+}
+
+function visitExcludedFromReuse({ svc, completionProfile, visitOutcome, skipOutlineReuse, isIncompleteVisit, isBackfillCompletion, noPesticideApplied, traceShown }) {
+  if (!isOutlineReuseGateOn()) return 'gate_off';
+  if (skipOutlineReuse === true) return 'tech_skipped';
+  if (visitOutcome !== undefined && visitOutcome !== 'completed') return 'outcome_not_completed';
+  if (isCallbackOrReservice(svc, completionProfile)) return 'reservice_or_callback';
+  return (isIncompleteVisit || isBackfillCompletion || noPesticideApplied || traceShown === false) ? 'visit_excluded' : null;
+}
+
+function checkFreezePreconditions(params) {
+  const blocked = visitExcludedFromReuse(params);
+  if (blocked) return { reason: blocked };
+  const { svc, completionProfile, completionAreas, protocolActionScopes, products, notes } = params;
+  const family = familyForVisit(svc, completionProfile);
+  const evidence = hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes });
+  if (!evidence.ok) return { reason: evidence.reason };
+  const eligibility = resolveTraceEligibility({ findingsType: completionProfile?.findingsType, serviceKey: completionProfile?.serviceKey, displayName: svc?.service_type || '' });
+  return eligibility?.eligible ? { family } : { reason: eligibility?.reason || 'trace_ineligible' };
+}
+
+function buildFrozenOutlineRecord(svc, src, family, sp) {
+  return {
+    scheduled_service_id: svc.id, customer_id: svc.customer_id || src.customer_id || null,
+    created_by_technician_id: svc.technician_id || src.created_by_technician_id || null,
+    path_points: JSON.stringify(parsePathPoints(src.path_points)), closed_loop: Boolean(src.closed_loop),
+    linear_ft: src.linear_ft ?? null, center_lat: src.center_lat ?? null, center_lng: src.center_lng ?? null,
+    zoom: src.zoom ?? null, address: src.address || null, snapshot_s3_key: src.snapshot_s3_key,
+    mask_s3_key: src.mask_s3_key || null, capture_mode: normalizedCaptureMode(src.capture_mode, family), updated_at: sp.fn.now(),
+  };
+}
+
+async function freezeReusableOutlineForVisit(params) {
+  const check = checkFreezePreconditions(params);
+  if (!check.family) return { reused: false, reason: check.reason };
+  const { trx, svc } = params;
+  try {
+    return await trx.transaction(async (sp) => {
+      if (await sp('treatment_zone_maps').where({ scheduled_service_id: svc.id }).first('id')) return { reused: false, reason: 'already_traced' };
+      const match = await findReusablePropertyOutline({ knex: sp, scheduledService: svc, family: check.family });
+      if (!match) return { reused: false, reason: 'no_prior_outline' };
+      const lockedSrc = await sp('treatment_zone_maps').where({ id: match.sourceRow.id }).forShare().first('*');
+      if (!lockedSrc || !isManualSourceOutlineRow(lockedSrc, check.family)) return { reused: false, reason: 'source_changed' };
+      const inserted = await sp('treatment_zone_maps').insert(buildFrozenOutlineRecord(svc, lockedSrc, check.family, sp)).onConflict('scheduled_service_id').ignore().returning('*');
+      const row = inserted?.[0] || null;
+      return row ? { reused: true, row, family: check.family, sourceServiceId: lockedSrc.scheduled_service_id, matchedBy: match.matchedBy } : { reused: false, reason: 'already_traced' };
+    });
+  } catch (err) {
+    logger.warn(`[outline-reuse] freeze skipped for ${svc?.id}: ${err?.message || err}`);
+    return { reused: false, reason: 'lookup_failed' };
+  }
+}
+
+async function applyCompletionOutlineReuse({ structuredNotes, lockedSvcRow, svc, technicianNotes, body, ...args }) {
+  const targetSvc = lockedSvcRow || svc;
+  const outcome = await freezeReusableOutlineForVisit({ ...args, svc: targetSvc, notes: technicianNotes || targetSvc?.notes || '', skipOutlineReuse: body?.skipOutlineReuse === true });
+  if (outcome?.reused && outcome.row?.updated_at && structuredNotes?.traceJudged) structuredNotes.traceJudged.seen = outcome.row.updated_at;
+  return outcome;
+}
+
+module.exports = {
+  classifyOutlineFamily, parseFormattedAddress, canonicalAddressMatches, isHandSavedOutlineRow, isManualSourceOutlineRow,
+  hasConfirmedExteriorEvidence, findReusablePropertyOutline, findReusablePropertyOutlineSummary, freezeReusableOutlineForVisit, applyCompletionOutlineReuse,
+};

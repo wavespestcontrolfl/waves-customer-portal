@@ -1088,7 +1088,9 @@ function loadHasPriorTreatmentZone(svc, knex) {
         .first('id');
       if (own) return { hasCurrentTreatmentZone: true };
       const propertyId = svc.property_id || null;
-      if (!propertyId) return {};
+      const reusableOutline = await require('./outline-reuse')
+        .findReusablePropertyOutlineSummary({ knex, scheduledService: svc });
+      if (!propertyId) return reusableOutline ? { reusableOutline } : {};
       const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
       const priorRows = await knex('treatment_zone_maps as tzm')
         .join('scheduled_services as ss', 'ss.id', 'tzm.scheduled_service_id')
@@ -1100,9 +1102,10 @@ function loadHasPriorTreatmentZone(svc, knex) {
         .orderBy('ss.scheduled_date', 'desc')
         .limit(10)
         .select('tzm.id', 'ss.service_type');
-      return priorRows.some((r) => isLawnTreatmentServiceType(r.service_type))
+      const base = priorRows.some((r) => isLawnTreatmentServiceType(r.service_type))
         ? { hasPriorTreatmentZone: true }
         : {};
+      return reusableOutline ? { ...base, reusableOutline } : base;
     } catch (err) {
       logger.warn(`[lawn-fast] treatment zone check unavailable for ${svc?.id}: ${err?.code || 'Error'}`);
       return {};

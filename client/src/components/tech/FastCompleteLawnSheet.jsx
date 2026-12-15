@@ -135,6 +135,7 @@ import {
 } from './FastCompleteParts';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
+import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import { KnownTroubleAreas, PlaceAddButtons, PlaceControl } from './LawnSpotPlace';
 import { HeldLines, SodBanner } from './LawnSodParts';
 import { newSodOf, sodAddLook, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../../lib/lawn-sod-sheet';
@@ -389,6 +390,7 @@ const optionalContextFields = (raw) => {
     undoSend: undoSendFromContext(data),
     hasCurrentTreatmentZone: data.hasCurrentTreatmentZone === true,
     hasPriorTreatmentZone: data.hasPriorTreatmentZone === true,
+    reusableOutline: data.reusableOutline || null,
     ...treatmentAddonsContextFrom(data),
   };
 };
@@ -2099,7 +2101,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // The blog post search is offered while the server answers available.
   const blog = useBlogPostOffer({ base, request });
   const blockService = useMemo(() => ({ id: service?.id, customerId: ctx.raw?.customerId ?? service?.routedCustomerId ?? null }), [service?.id, service?.routedCustomerId, ctx.raw?.customerId]);
-  const [traced, setTraced] = useState(false);
+  const [traced, setTraced] = useState(false); const outlineReuse = useOutlineReuseSkip();
 
   const { stockRow, checkingStock, checkStock } = useStockHold({ ctx, service, rows, products, request });
 
@@ -2153,7 +2155,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos: progress.photos, assessed: progress.assessed, canConfirm: progress.canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow })));
   const barAction = barActionFor({ missingReason, dictationPending, progress, block });
   const footerWarnings = [...limitWarningsOf(rows), ...heldPlaceWarningsOf(rows), ...tetrinoWarnings, ...missingAreaWarningsOf(rows, lawnSqft)];
-  const buildBody = () => ({ ...completionBody({ newSod, form: addonCheck.withNote(form), rows, ctx: sheetCtx, assessmentId, gaugeHeightIn, lawnSqft, propertyAreas: propertyAreas.data, explicitArea: propertyAreas.explicit, typed, tipsAvailable, guideCards: guideCardsOf(guide), guideChecks, chinchTap, tetrinoScout: sheetCtx.tetrinoScout && tetrinoRecorded ? tetrinoScout : null, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...addonCheck.notDoneField() });
+  const buildBody = () => ({ ...completionBody({ newSod, form: addonCheck.withNote(form), rows, ctx: sheetCtx, assessmentId, gaugeHeightIn, lawnSqft, propertyAreas: propertyAreas.data, explicitArea: propertyAreas.explicit, typed, tipsAvailable, guideCards: guideCardsOf(guide), guideChecks, chinchTap, tetrinoScout: sheetCtx.tetrinoScout && tetrinoRecorded ? tetrinoScout : null, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...addonCheck.notDoneField(), ...outlineReuse.field() });
   usePrepareRecommendations({ base, request, ctx: sheetCtx, missingReason, locked, assessmentId, rows });
   const submitAfterClears = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
@@ -2239,7 +2241,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
             onUnavailable={propertyAreas.onUnavailable}
             onVisitAreaChange={propertyAreas.setVisitArea}
           />
-          <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} disabled={locked || dictationPending} onOpen={openTracer} />
+          <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />
           {typed && (
             <ChoiceSection title="Lawn condition" columns={3}>
               {LAWN_CONDITION_OPTIONS.map((label) => (

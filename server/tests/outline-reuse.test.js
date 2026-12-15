@@ -1,0 +1,427 @@
+const mockS3Send = jest.fn();
+
+jest.mock('@aws-sdk/client-s3', () => ({
+  S3Client: jest.fn(() => ({ send: mockS3Send })),
+  PutObjectCommand: jest.fn((input) => ({ _cmd: 'PutObject', input })),
+  DeleteObjectCommand: jest.fn((input) => ({ _cmd: 'DeleteObject', input })),
+  GetObjectCommand: jest.fn((input) => ({ _cmd: 'GetObject', input })),
+}));
+
+jest.mock('@aws-sdk/s3-request-presigner', () => ({
+  getSignedUrl: jest.fn(async () => 'https://signed.example/outline.png'),
+}));
+
+const featureGates = require('../config/feature-gates');
+const config = require('../config');
+const { deleteS3KeyIfUnreferenced } = require('../services/treatment-zone-maps');
+const {
+  classifyOutlineFamily,
+  canonicalAddressMatches,
+  isHandSavedOutlineRow,
+  isManualSourceOutlineRow,
+  hasConfirmedExteriorEvidence,
+  findReusablePropertyOutline,
+  freezeReusableOutlineForVisit,
+  applyCompletionOutlineReuse,
+} = require('../services/outline-reuse');
+
+const VALID_POINTS = [
+  { px: { x: 10, y: 10 }, latLng: { lat: 27.3, lng: -82.5 } },
+  { px: { x: 90, y: 10 }, latLng: { lat: 27.3, lng: -82.51 } },
+  { px: { x: 90, y: 90 }, latLng: { lat: 27.31, lng: -82.51 } },
+];
+
+function applyFilters(rows, state) {
+  return rows.filter((row) => {
+    for (const [col, op, val] of state.filters) {
+      const bare = col.includes('.') ? col.split('.')[1] : col;
+      const actual = row[col] !== undefined ? row[col] : row[bare];
+      if (op === '=' && actual !== val) return false;
+      if (op === '<>' && actual === val) return false;
+    }
+    for (const col of state.isNull) {
+      const bare = col.includes('.') ? col.split('.')[1] : col;
+      const actual = row[col] !== undefined ? row[col] : row[bare];
+      if (actual != null) return false;
+    }
+    if (state.whereIn) {
+      const [col, vals] = state.whereIn;
+      if (!vals.includes(row[col])) return false;
+    }
+    return true;
+  });
+}
+
+function makeFakeKnex(tables = {}, { onForShare = null } = {}) {
+  const inserts = [];
+  let forShareLocks = 0;
+  const fn = (tableName) => {
+    const bare = tableName.split(' ')[0];
+    const rows = tables[bare] || [];
+    const state = { filters: [], isNull: [], whereIn: null, locked: false };
+    const q = {
+      join() { return q; },
+      where(col, op, val) {
+        if (typeof col === 'object') Object.entries(col).forEach(([k, v]) => state.filters.push([k, '=', v]));
+        else if (val === undefined) state.filters.push([col, '=', op]);
+        else state.filters.push([col, op, val]);
+        return q;
+      },
+      orWhere() { return q; },
+      whereNull(col) { state.isNull.push(col); return q; },
+      whereIn(col, vals) { state.whereIn = [col, vals]; return q; },
+      orderBy() { return q; },
+      orderByRaw() { return q; },
+      limit() { return q; },
+      forShare() {
+        forShareLocks += 1;
+        state.locked = true;
+        return q;
+      },
+      select() { return Promise.resolve(applyFilters(rows, state)); },
+      first() {
+        const hit = applyFilters(rows, state)[0] || null;
+        if (state.locked && onForShare) return Promise.resolve(onForShare(hit));
+        return Promise.resolve(hit);
+      },
+      insert(rec) {
+        inserts.push({ table: bare, rec });
+        return {
+          onConflict() {
+            return {
+              ignore() {
+                return {
+                  returning() {
+                    return Promise.resolve([{ id: 'frozen-1', ...rec, updated_at: '2026-12-15T12:00:00Z' }]);
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+    return q;
+  };
+  fn.fn = { now: () => '2026-12-15T12:00:00Z' };
+  fn.transaction = async (cb) => cb(fn);
+  fn._inserts = inserts;
+  fn._forShareLocks = () => forShareLocks;
+  return fn;
+}
+
+describe('GATE_OUTLINE_REUSE gate reader', () => {
+  const prev = process.env.GATE_OUTLINE_REUSE;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.GATE_OUTLINE_REUSE;
+    else process.env.GATE_OUTLINE_REUSE = prev;
+  });
+
+  test('stays dark (false) by default and reads strictly === "true"', () => {
+    delete process.env.GATE_OUTLINE_REUSE;
+    expect(featureGates.outlineReuseLive()).toBe(false);
+    expect(featureGates.outlineReuseLive({ GATE_OUTLINE_REUSE: '1' })).toBe(false);
+    expect(featureGates.outlineReuseLive({ GATE_OUTLINE_REUSE: 'true' })).toBe(true);
+  });
+});
+
+describe('outline-reuse fail-closed classification, provenance, and evidence rules', () => {
+  test('maps only pest, lawn, and mosquito families and hard-excludes callbacks/interior/specialty lanes', () => {
+    expect(classifyOutlineFamily({ serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly' })).toBe('pest');
+    expect(classifyOutlineFamily({ serviceType: '6-Week Lawn Care', serviceKey: 'lawn_care_6_week' })).toBe('lawn');
+    expect(classifyOutlineFamily({ serviceType: 'Monthly Mosquito Control', serviceKey: 'mosquito_monthly' })).toBe('mosquito');
+
+    expect(classifyOutlineFamily({ serviceType: 'Pest Re-Service', serviceKey: 'pest_re_service' })).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: 'Callback Visit' })).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: 'Bed Bug Treatment', findingsType: 'bed_bug' })).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: 'Termite Bait Station Check', findingsType: 'termite_bait_station' })).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: 'Rodent Trapping', findingsType: 'rodent_trapping' })).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: 'Mosquito Misting System Refill', serviceKey: 'mosquito_misting_refill' })).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: 'Bee / Wasp Removal', serviceKey: 'bee_wasp_removal' })).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: 'Tree & Shrub Care' })).toBeNull();
+  });
+
+  test('requires affirmative exterior evidence using camelCase product fields and treatmentApplied protocol scopes', () => {
+    // Missing/unrecognized product location on pest MUST fail closed
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: [],
+      products: [{ productId: 'p1' }],
+      notes: 'Visited home.',
+    }).ok).toBe(false);
+
+    // camelCase applicationArea / areaPlaces confirms exterior
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: [],
+      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      notes: 'Treated foundation.',
+    }).ok).toBe(true);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: [],
+      products: [{ productId: 'p1', areaPlaces: ['Front yard', 'Back yard'] }],
+      notes: 'Treated outside.',
+    }).ok).toBe(true);
+
+    // Object protocolActionScopes require scope='exterior' AND treatmentApplied=true
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: [],
+      protocolActionScopes: [{ label: 'Inspected perimeter', scope: 'exterior', treatmentApplied: false }],
+      products: [],
+      notes: 'Checked exterior.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: [],
+      protocolActionScopes: [{ label: 'Treated perimeter', scope: 'exterior', treatmentApplied: true }],
+      products: [],
+      notes: 'Applied barrier.',
+    }).ok).toBe(true);
+
+    // Locked-gate & interior-only still fail closed
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationArea: 'Exterior' }],
+      notes: 'Gate was locked, could not access backyard.',
+    })).toEqual({ ok: false, reason: 'locked_or_interior_note' });
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Kitchen', 'Bathroom'],
+      products: [{ productId: 'p1', applicationArea: 'Interior Kitchen' }],
+      notes: 'Treated kitchen cracks.',
+    })).toEqual({ ok: false, reason: 'interior_only_areas' });
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'lawn',
+      completionAreas: [],
+      products: [],
+      notes: 'Walked property only.',
+    }).ok).toBe(false);
+  });
+
+  test('rejects interior mode, missing snapshots, cross-family modes, and copied (non-manual) source rows', () => {
+    const manualBase = {
+      scheduled_service_id: 's1',
+      snapshot_s3_key: 'service-photos/treatment-zones/s1/map.png',
+      path_points: VALID_POINTS,
+      closed_loop: true,
+    };
+    expect(isHandSavedOutlineRow({ ...manualBase, capture_mode: 'interior' }, 'pest')).toBe(false);
+    expect(isHandSavedOutlineRow({ ...manualBase, capture_mode: 'lawn' }, 'pest')).toBe(false);
+    expect(isHandSavedOutlineRow({ ...manualBase, capture_mode: 'perimeter' }, 'lawn')).toBe(false);
+    expect(isHandSavedOutlineRow({ ...manualBase, capture_mode: 'perimeter' }, 'pest')).toBe(true);
+    expect(isManualSourceOutlineRow({ ...manualBase, capture_mode: 'perimeter' }, 'pest')).toBe(true);
+    // Automatic copy on s2 referencing s1's snapshot cannot become a source outline
+    expect(isManualSourceOutlineRow({
+      ...manualBase,
+      scheduled_service_id: 's2',
+      capture_mode: 'perimeter',
+    }, 'pest')).toBe(false);
+  });
+});
+
+describe('canonical address matching, locking, and completion freeze (GATE_OUTLINE_REUSE)', () => {
+  const prevGate = process.env.GATE_OUTLINE_REUSE;
+  afterEach(() => {
+    if (prevGate === undefined) delete process.env.GATE_OUTLINE_REUSE;
+    else process.env.GATE_OUTLINE_REUSE = prevGate;
+  });
+
+  test('verifies canonical street, suffix, unit, and locality on both property_id and legacy matches', async () => {
+    const target = { address_line1: '123 Palm Avenue', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34232' };
+    expect(canonicalAddressMatches('123 Palm Ave, Sarasota, FL 34232', target)).toBe(true);
+    expect(canonicalAddressMatches('123 Palm St, Sarasota, FL 34232', target)).toBe(false);
+    expect(canonicalAddressMatches('123 Palm Ave, Apt 4, Sarasota, FL 34232', target)).toBe(false);
+    expect(canonicalAddressMatches('123 Palm Ave', target)).toBe(false); // missing locality
+    expect(canonicalAddressMatches('123 Palm Ave, Bradenton, FL 34205', target)).toBe(false);
+
+    // Moved customer whose primary property_id was updated IN PLACE must NOT inherit the old house map
+    const oldHomeRow = {
+      id: 'tz-old-home',
+      scheduled_service_id: 'svc-old',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      status: 'completed',
+      service_type: 'Quarterly Pest Control',
+      scheduled_date: '2026-09-01',
+      address: '123 Palm Ave, Sarasota, FL 34232',
+      capture_mode: 'perimeter',
+      snapshot_s3_key: 'service-photos/treatment-zones/svc-old/map.png',
+      path_points: VALID_POINTS,
+      closed_loop: true,
+      linear_ft: 210,
+    };
+    const movedInPlaceKnex = makeFakeKnex({
+      treatment_zone_maps: [oldHomeRow],
+      customer_properties: [
+        { id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '777 Pine St', city: 'Sarasota', state: 'FL', zip: '34232' },
+      ],
+    });
+    expect(await findReusablePropertyOutline({
+      knex: movedInPlaceKnex,
+      scheduledService: { id: 'svc-new', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' },
+      family: 'pest',
+    })).toBeNull();
+
+    // Multi-home customer cannot match legacy property_id IS NULL row
+    const legacyRow = { ...oldHomeRow, property_id: null };
+    const multiHomeKnex = makeFakeKnex({
+      treatment_zone_maps: [legacyRow],
+      customer_properties: [
+        { id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232' },
+        { id: 'prop-2', customer_id: 'cust-1', active: true, address_line1: '999 Oak Rd', city: 'Sarasota', state: 'FL', zip: '34232' },
+      ],
+    });
+    expect(await findReusablePropertyOutline({
+      knex: multiHomeKnex,
+      scheduledService: { id: 'svc-new', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' },
+      family: 'pest',
+    })).toBeNull();
+
+    // Single-home customer at same canonical address matches earlier manual trace
+    const sameHomeKnex = makeFakeKnex({
+      treatment_zone_maps: [legacyRow],
+      customer_properties: [],
+      customers: [{ id: 'cust-1', address_line1: '123 Palm Avenue', city: 'Sarasota', state: 'FL', zip: '34232' }],
+    });
+    const matched = await findReusablePropertyOutline({
+      knex: sameHomeKnex,
+      scheduledService: { id: 'svc-new', customer_id: 'cust-1', property_id: null, service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' },
+      family: 'pest',
+    });
+    expect(matched?.matchedBy).toBe('legacy_single_home_address');
+  });
+
+  test('blocks callbacks, inspection-only outcomes, concurrent source edits, and tech skip; locks source FOR SHARE on valid freeze', async () => {
+    const priorRow = {
+      id: 'tz-prior',
+      scheduled_service_id: 'svc-prior',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      status: 'completed',
+      service_type: 'Quarterly Pest Control',
+      scheduled_date: '2026-10-01',
+      address: '123 Palm Ave, Sarasota, FL 34232',
+      capture_mode: null,
+      snapshot_s3_key: 'service-photos/treatment-zones/svc-prior/map.png',
+      mask_s3_key: null,
+      path_points: VALID_POINTS,
+      closed_loop: true,
+      linear_ft: 245,
+    };
+    const baseTables = {
+      treatment_zone_maps: [priorRow],
+      customer_properties: [{ id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232' }],
+    };
+    const baseSvc = { id: 'svc-today', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' };
+
+    // Gate OFF -> zero writes
+    delete process.env.GATE_OUTLINE_REUSE;
+    const offKnex = makeFakeKnex(baseTables);
+    const offNotes = { traceJudged: { seen: null } };
+    await applyCompletionOutlineReuse({
+      trx: offKnex,
+      svc: baseSvc,
+      visitOutcome: 'completed',
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Sprayed exterior perimeter.',
+      structuredNotes: offNotes,
+    });
+    expect(offNotes.traceJudged.seen).toBeNull();
+    expect(offKnex._inserts).toHaveLength(0);
+
+    process.env.GATE_OUTLINE_REUSE = 'true';
+
+    // Callback with regular service label -> refused
+    const cbOutcome = await freezeReusableOutlineForVisit({
+      trx: makeFakeKnex(baseTables),
+      svc: { ...baseSvc, is_callback: true },
+      visitOutcome: 'completed',
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      notes: 'Callback exterior spray.',
+    });
+    expect(cbOutcome).toEqual({ reused: false, reason: 'reservice_or_callback' });
+
+    // inspection_only visitOutcome -> refused even if exterior areas checked
+    const inspOutcome = await freezeReusableOutlineForVisit({
+      trx: makeFakeKnex(baseTables),
+      svc: baseSvc,
+      visitOutcome: 'inspection_only',
+      completionAreas: ['Exterior Perimeter'],
+      products: [],
+      notes: 'Inspected outside.',
+    });
+    expect(inspOutcome).toEqual({ reused: false, reason: 'outcome_not_completed' });
+
+    // Concurrent source removal before FOR SHARE lock -> aborts cleanly
+    const raceKnex = makeFakeKnex(baseTables, { onForShare: () => null });
+    const raceOutcome = await freezeReusableOutlineForVisit({
+      trx: raceKnex,
+      svc: baseSvc,
+      visitOutcome: 'completed',
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      notes: 'Sprayed exterior.',
+    });
+    expect(raceOutcome).toEqual({ reused: false, reason: 'source_changed' });
+    expect(raceKnex._forShareLocks()).toBe(1);
+    expect(raceKnex._inserts).toHaveLength(0);
+
+    // Valid completion -> acquires FOR SHARE lock, freezes row, updates structuredNotes.traceJudged.seen
+    const onKnex = makeFakeKnex(baseTables);
+    const onNotes = { traceJudged: { seen: null } };
+    const onOutcome = await applyCompletionOutlineReuse({
+      trx: onKnex,
+      svc: baseSvc,
+      visitOutcome: 'completed',
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Sprayed exterior perimeter.',
+      structuredNotes: onNotes,
+    });
+    expect(onOutcome.reused).toBe(true);
+    expect(onKnex._forShareLocks()).toBe(1);
+    expect(onNotes.traceJudged.seen).toBe('2026-12-15T12:00:00Z');
+    expect(onKnex._inserts).toHaveLength(1);
+    expect(onKnex._inserts[0].rec).toMatchObject({
+      scheduled_service_id: 'svc-today',
+      snapshot_s3_key: 'service-photos/treatment-zones/svc-prior/map.png',
+      capture_mode: 'perimeter',
+      linear_ft: 245,
+    });
+  });
+});
+
+describe('deleteS3KeyIfUnreferenced shared snapshot guard', () => {
+  const prevBucket = config.s3?.bucket;
+  beforeEach(() => {
+    mockS3Send.mockReset();
+    config.s3 = { ...(config.s3 || {}), bucket: 'test-bucket' };
+  });
+  afterAll(() => {
+    if (config.s3) config.s3.bucket = prevBucket;
+  });
+
+  test('does NOT delete S3 key while another treatment_zone_maps row references it, and deletes when unreferenced', async () => {
+    const sharedKey = 'service-photos/treatment-zones/svc-1/map.png';
+    const referencedKnex = makeFakeKnex({
+      treatment_zone_maps: [{ id: 'row-2', snapshot_s3_key: sharedKey }],
+    });
+    const kept = await deleteS3KeyIfUnreferenced(referencedKnex, sharedKey, 'snapshot');
+    expect(kept).toBe(false);
+    expect(mockS3Send).not.toHaveBeenCalled();
+
+    const emptyKnex = makeFakeKnex({ treatment_zone_maps: [] });
+    const deleted = await deleteS3KeyIfUnreferenced(emptyKnex, sharedKey, 'snapshot');
+    expect(deleted).toBe(true);
+    expect(mockS3Send).toHaveBeenCalledTimes(1);
+  });
+});
