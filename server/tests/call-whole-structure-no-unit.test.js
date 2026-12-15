@@ -864,7 +864,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       extracted: baseExtracted,
       preAdoptionExtracted: { ...baseExtracted },
       services: CATALOG,
-      transcription: 'Caller: What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The gate code is #1234. The lockbox is on the left side of the door, takes one half hour.',
+      transcription: 'Caller: What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The gate code is #1234. The lockbox is by the AC unit on the left side of the door, takes one half hour.',
       v2Extraction: baseV2({
         property: {
           property_type: 'multi_family',
@@ -913,6 +913,8 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the second floor only.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: WDO for the second floor of the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: Please inspect just the upstairs.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I only own the left side. I need a WDO for closing.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We only need the upstairs inspected.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO at 100 Example Loop #B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: WDO for the B side of the duplex.' })).toBe(AV_UNIT_MISSING);
     const businessAv = { ...AV_UNIT_MISSING, addressUse: { business: true, residential: false } };
