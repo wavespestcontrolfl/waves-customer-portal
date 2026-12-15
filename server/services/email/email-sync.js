@@ -450,14 +450,13 @@ function resolveReplyToFields(existing, parsed) {
   };
 }
 
-function shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery }) {
+async function shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery }) {
   if (skipLiveAutomation || isArchived || existing.auto_action) return false;
   if (existing.classification && existing.classification !== 'vendor') return false;
-  // Restrict the claimed-row exception strictly to confirmed spam rescues
-  // (decoupled from bell settlement so a failed rescue bell never drops
-  // classification, and ordinary customer emails never burn extra AI spend).
-  const { hasSpamRescuedMarker } = require('./unlinked-email-bell');
-  return bellRecovery === 'ineligible' || (bellRecovery === 'claimed' && hasSpamRescuedMarker(existing.extracted_data));
+  if (bellRecovery === 'ineligible') return true;
+  if (bellRecovery !== 'claimed') return false;
+  const { isSpamRescuedGmailId } = require('./unlinked-email-bell');
+  return isSpamRescuedGmailId(existing.gmail_id);
 }
 
 async function upsertEmail(parsed, { backfill = false } = {}) {
@@ -581,7 +580,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // classification here using the refreshed row (including updated auth
     // headers) and guarded by scheduleBackgroundClassify.
     const refreshedExisting = { ...existing, ...refreshedFields };
-    if (shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery })
+    if ((await shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery }))
       && !(await isControlMessage(refreshedExisting))) {
       scheduleBackgroundClassify(refreshedExisting);
     }
@@ -753,7 +752,9 @@ async function bellClaimColumnExists() {
 
 async function sweepUnclaimedCustomerEmailBells() {
   if (!(await bellClaimColumnExists())) return 0;
-  const rows = await db('emails')
+  const { getActiveSpamRescuedGmailIds } = require('./unlinked-email-bell');
+  const spamRescuedIds = [...(await getActiveSpamRescuedGmailIds())];
+  let q = db('emails')
     .whereNull('customer_bell_settled_at')
     // Unclaimed, or a lease that went stale (process died mid-delivery) —
     // reclaimable, never permanently lost (hook P1).
@@ -765,13 +766,12 @@ async function sweepUnclaimedCustomerEmailBells() {
     // (COALESCE keeps NULL label_ids rows intact), and leave spam-rescued rows
     // to unlinked-email-bell's 48h rescue recovery sweep.
     .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")
-    .whereRaw("COALESCE(extracted_data->>'spam_rescued_at', '') = ''")
     // Terminal exclusions the DB can see (bulk class, List-Unsubscribe)
     // never occupy the page (hook P1 — starvation).
     .whereNull('list_unsubscribe')
-    .where((b) => b.whereNull('classification').orWhereNotIn('classification', [...NEVER_RING_CLASSES]))
-    .orderBy('received_at', 'asc')
-    .limit(50);
+    .where((b) => b.whereNull('classification').orWhereNotIn('classification', [...NEVER_RING_CLASSES]));
+  if (spamRescuedIds.length) q = q.whereNotIn('gmail_id', spamRescuedIds);
+  const rows = await q.orderBy('received_at', 'asc').limit(50);
   let rung = 0;
   for (const row of rows) {
     const parsed = { from_name: row.from_name, from_address: row.from_address, subject: row.subject, label_ids: row.label_ids || [] };
@@ -818,8 +818,8 @@ async function isControlMessage(row) {
  */
 async function recoverLostCustomerEmailBell(existing, { customerId, parsed, backfill }) {
   // Spam-rescued rows own their own 48h recovery sweep (ringSpamRescuedCustomerEmail).
-  const { hasSpamRescuedMarker } = require('./unlinked-email-bell');
-  if (hasSpamRescuedMarker(existing.extracted_data)) return 'claimed';
+  const { isSpamRescuedGmailId } = require('./unlinked-email-bell');
+  if (await isSpamRescuedGmailId(existing.gmail_id)) return 'claimed';
   // A persisted NON-bulk classification (the crash window is after the
   // classifier wrote, before the bell) must not disqualify the row.
   const bulk = existing.classification && NEVER_RING_CLASSES.has(existing.classification);

@@ -101,7 +101,10 @@ function setupDb(firstResults = {}, selectResults = {}, updateResults = {}) {
       const rows = [{ id: 'new-1', ...row }];
       const promise = Promise.resolve(rows);
       const returning = jest.fn(async () => rows);
-      const conflictChain = { ignore: jest.fn(() => ({ returning, then: promise.then.bind(promise), catch: promise.catch.bind(promise) })) };
+      const conflictChain = {
+        ignore: jest.fn(() => ({ returning, then: promise.then.bind(promise), catch: promise.catch.bind(promise) })),
+        merge: jest.fn(() => ({ returning, then: promise.then.bind(promise), catch: promise.catch.bind(promise) })),
+      };
       return { returning, onConflict: jest.fn(() => conflictChain), then: promise.then.bind(promise), catch: promise.catch.bind(promise) };
     });
     return builder;

@@ -417,6 +417,40 @@ describe('Bug 3: serialized 3/sender and 5/total 24h stranger complaint cap', ()
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'complaint' }, { now: NOW })).rang).toBe(true);
     expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
     expect(JSON.parse(tables.system_settings[0].value)).toHaveLength(1);
+
+    // Stale worker failing after replacement worker took over lease MUST NOT erase replacement's complaint quota
+    const staleLease = new Date(NOW.getTime() - 15 * MIN_MS);
+    const freshLease = new Date(NOW.getTime() - 1 * MIN_MS);
+    const repHash = unlinkedBell.hashSenderAddress('rep@example.invalid');
+    installDb({
+      emails: [baseEmail({ id: 'e-owned', gmail_id: 'g-own', from_address: 'rep@example.invalid', classification: 'complaint', customer_bell_claimed_at: freshLease })],
+      system_settings: [{ key: unlinkedBell.COMPLAINT_CAP_SETTING_KEY, value: JSON.stringify([{ id: 'e-owned', h: repHash, at: freshLease.getTime() }]) }],
+    });
+    // Simulate stale worker trying to release its old lease — lease check fails, quota untouched
+    await unlinkedBell.settleOrReleaseClaim('e-owned', staleLease, { customer_bell_claimed_at: null });
+    expect(tables.emails[0].customer_bell_claimed_at).toEqual(freshLease);
+    expect(JSON.parse(tables.system_settings[0].value)).toHaveLength(1);
+  });
+
+  test('failed new_lead alert recovers even for legitimate noreply@ form relay; restored complaint awaits INBOX label refresh', async () => {
+    installDb({
+      emails: [
+        baseEmail({
+          id: 'e-noreply-lead', gmail_id: 'g-nr', from_address: 'no-reply@example.invalid',
+          classification: 'lead_inquiry', auto_action: 'lead_created',
+        }),
+        baseEmail({
+          id: 'e-restored', gmail_id: 'g-rst', classification: 'complaint',
+          is_archived: false, label_ids: ['Label_Quarantine'], updated_at: new Date(NOW.getTime() - 60 * 1000),
+        }),
+      ],
+    });
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(true);
+    expect(triggerNotification.mock.calls[0][1].bellReason).toBe('lead_bell_recovery');
+
+    // Recently restored complaint missing INBOX label stays unsettled until Gmail sync refreshes labels
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
+    expect(tables.emails[1].customer_bell_settled_at).toBeNull();
   });
 
   test('sweep does not prematurely settle a fresh lead_inquiry row before handleLeadInquiry finishes', async () => {
@@ -472,7 +506,7 @@ describe('Bug 1: spam-rescued customer email — unique attribution, durable cla
     expect((await unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW })).rang).toBe(false);
     expect(tables.emails[0].customer_bell_claimed_at).toBeNull();
     expect(tables.emails[0].customer_bell_settled_at).toBeNull();
-    expect(JSON.parse(tables.emails[0].extracted_data).spam_rescued_at).toBeTruthy();
+    expect(await unlinkedBell.isSpamRescuedGmailId('g-30h', NOW.getTime())).toBe(true);
 
     // Sweep retries 30h-old spam-rescued row even though it is past the 24h normal bell window
     expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(1);
