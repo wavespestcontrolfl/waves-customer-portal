@@ -44064,7 +44064,8 @@
         "review": "Owner 2026-12-15 (\"neon\"): arrival-first pre-spray lawn photo AI check inside VisitBriefPanel (LawnPreSprayPhotoCard.jsx). Posts 1-3 compressed arrival photos with preSpray: true to existing POST /admin/lawn-assessment/assess (tech-scoped, saves assessment + photos once and reuses on closeout). Tests: LawnPreSprayPhotoCard.test.jsx, LawnAssessmentCompletionBlock.test.jsx, lawn-visit-neon-fallback.test.js, lawn-prespray-brief.test.js.",
         "reason": "Technician arrival camera upload inside VisitBriefPanel before mixing/spraying; not an Intelligence Bar text command."
       }
-    }
+    },
+    {"id":"f889587e36dbc45ce5316449","module":"Customer360OutlinesSection.jsx","ui":{"file":"client/src/components/admin/Customer360OutlinesSection.jsx","line":72,"handler":"Customer360OutlinesSection"},"operation":{"method":"GET","endpoint":"/admin/dispatch/customers/:param/property-outlines","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"PMemXkk5CewvUe7yYJ6eGs0VS3zbDvuAaYAnRKlIqF8","exception":{"review":"Owner 2026-12-15 (PACK, MAKE THEM ALL OPTIONAL FOR NOW): optional desktop Property Outlines viewer & tracer in Customer 360 (Customer360OutlinesSection.jsx). Reads saved Pest/Lawn/Mosquito outlines and target visit via GET /admin/dispatch/customers/:customerId/property-outlines (requireAdmin). Tests: customer-property-outlines.test.js, Customer360OutlinesSection.test.jsx.","reason":"Interactive visual satellite map viewer/tracer in Customer 360; not an Intelligence Bar text command."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {
