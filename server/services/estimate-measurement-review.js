@@ -453,7 +453,7 @@ function formatTreeShrubShownLine(shownBedAreaSqFt, shownPalmCount) {
     return `Estimate priced ${palmCountPhrase(shownPalmCount)} and about ${shownBedAreaSqFt.toLocaleString()} sq ft of plant beds.`;
   }
   if (shownBedAreaSqFt) {
-    return `Estimate priced about ${shownBedAreaSqFt.toLocaleString()} sq ft of plant beds (no palms priced).`;
+    return `Estimate priced about ${shownBedAreaSqFt.toLocaleString()} sq ft of plant beds.`;
   }
   return shownPalmCount ? `Estimate priced ${palmCountPhrase(shownPalmCount)}.` : null;
 }

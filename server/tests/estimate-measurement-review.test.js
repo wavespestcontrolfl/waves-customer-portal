@@ -669,6 +669,8 @@ describe('createEstimateMeasurementReview', () => {
     expect(result).toEqual({ success: true, deduped: false });
     expect(database.inserts).toHaveLength(1);
     expect(database.inserts[0].requested_service).toBe(TREE_SHRUB_REVIEW_SERVICE_KEY);
+    expect(database.inserts[0].description).toContain('Estimate priced about 600 sq ft of plant beds.');
+    expect(database.inserts[0].description).not.toMatch(/no palms priced/i);
     expect(database.serviceRequestWhereClauses).toContainEqual({
       estimate_id: 'est-1',
       requested_service: TREE_SHRUB_REVIEW_SERVICE_KEY,

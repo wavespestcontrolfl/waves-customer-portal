@@ -30698,6 +30698,13 @@ function stampedTreeShrubPalmCountInBundle(bundle) {
 // it is nested under a services[] section whose key/category resolves to
 // tree_shrub via recurringServiceKey — and gets frequency.palmCount
 // set/deleted directly instead.
+function anchoredTreeShrubPalmCount(bundle, estData) {
+  if (bundle?.measuredBasisAnchor && Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'tree_shrub')) {
+    return bundle.measuredBasisAnchor.tree_shrub?.palmCount ?? null;
+  }
+  return treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(bundle);
+}
+
 function syncTreeShrubMeasuredBasis(section, validCount) {
   const intelligence = section && section.intelligence;
   if (!intelligence || section.key === 'bundle' || section.quoteRequired === true) return intelligence;
@@ -31380,7 +31387,7 @@ async function buildPricingBundleInner(estimate) {
       source: snapshotBundle.source || 'send_snapshot',
       ...palmLabTestFeeField,
       snapshotHit: true,
-    })), estimate, estData), treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(snapshotBundle));
+    })), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData));
   }
 
   // A sent snapshot above is a frozen customer promise. Recomputed engine
@@ -31407,7 +31414,7 @@ async function buildPricingBundleInner(estimate) {
     // cache entry written before this deploy must never serve a stale count.
     return stampTreeShrubPalmCount(
       finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount({ ...cached, cacheHit: true })), estimate, estData),
-      treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(cached),
+      anchoredTreeShrubPalmCount(cached, estData),
     );
   }
 

@@ -36,7 +36,7 @@ describe('Tree & Shrub measurement-review helpers', () => {
       value: 'about 600 sq ft',
       bedAreaSqFt: 600,
       palmCount: null,
-    })).toBe('We priced about 600 sq ft of plant beds (no palms priced).');
+    })).toBe('We priced about 600 sq ft of plant beds.');
 
     expect(treeShrubBasisSummary({
       scope: 'tree_shrub',
@@ -174,7 +174,7 @@ describe('MeasurementReviewSheet', () => {
       />
     );
 
-    expect(screen.getByText('We priced about 600 sq ft of plant beds (no palms priced).')).toBeInTheDocument();
+    expect(screen.getByText('We priced about 600 sq ft of plant beds.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Plant beds look smaller' }));
     fireEvent.click(screen.getByRole('button', { name: 'Request re-check' }));
 

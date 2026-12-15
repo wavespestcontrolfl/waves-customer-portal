@@ -3646,7 +3646,7 @@ export function treeShrubBasisSummary(measuredBasis) {
   const bedVal = measuredBasis?.label === 'Plant beds' && measuredBasis?.value ? measuredBasis.value : null;
   const palmText = hasPalms ? `${palms} ${palms === 1 ? 'palm' : 'palms'}` : null;
   if (bedVal && palmText) return `We priced ${palmText} and ${bedVal} of plant beds.`;
-  if (bedVal) return `We priced ${bedVal} of plant beds (no palms priced).`;
+  if (bedVal) return `We priced ${bedVal} of plant beds.`;
   if (palmText) return `We priced ${palmText}.`;
   return null;
 }

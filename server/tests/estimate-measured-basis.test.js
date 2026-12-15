@@ -22,7 +22,13 @@
 
 const estimatePublic = require('../routes/estimate-public');
 
-const { measuredBasisForSection, attachMeasuredBasis, stampTreeShrubPalmCount } = estimatePublic;
+const {
+  measuredBasisForSection,
+  attachMeasuredBasis,
+  stampTreeShrubPalmCount,
+  buildPricingBundle,
+} = estimatePublic;
+const { setEstimatePricingCache, clearAllEstimatePricingCache } = require('../services/estimate-pricing-cache');
 
 const v1Result = (lawnMeta, extra = {}) => ({ results: { lawnMeta }, ...extra });
 const tsV1Result = (tsMeta, extra = {}) => ({ results: { tsMeta }, ...extra });
@@ -314,6 +320,73 @@ describe('attachMeasuredBasis', () => {
       bedAreaSqFt: null,
       palmCount: 4,
     });
+  });
+
+  test('cache-hit replay keeps the engine-anchored Tree & Shrub palmCount (including null) over stale stored estData', async () => {
+    clearAllEstimatePricingCache();
+    const staleStoredEstData = {
+      result: {
+        recurring: {
+          services: [{ service: 'tree_shrub', name: 'Tree & Shrub Care', pa: 90, mo: 45, ann: 540, v: 6 }],
+        },
+        results: {
+          ts: [{ tier: 'standard', v: 6, pa: 90, mo: 45, ann: 540 }],
+          tsMeta: { eb: 600, palmCount: 8, palmCountSource: 'service_line' },
+        },
+      },
+    };
+    const estimate = {
+      id: 'est-cache-anchor-1',
+      updated_at: '2026-12-15T05:00:00.000Z',
+      estimate_data: JSON.stringify(staleStoredEstData),
+    };
+    const cachedAnchorBundle = {
+      source: 'engine_invocation',
+      waveGuardTier: 'Bronze',
+      frequencies: [{
+        key: 'standard',
+        label: 'Standard',
+        monthly: 45,
+        annual: 540,
+        perTreatment: 90,
+        visitsPerYear: 6,
+        serviceCategory: 'tree_shrub',
+        palmCount: 3,
+        perServiceTreatments: [{ service: 'tree_shrub', label: 'Tree & Shrub Care', perTreatment: 90, displayPrice: 90, monthly: 45, visitsPerYear: 6, palmCount: 3 }],
+      }],
+      measuredBasisAnchor: {
+        lawn_care: null,
+        commercial_lawn: null,
+        tree_shrub: {
+          scope: 'tree_shrub',
+          label: 'Plant beds',
+          value: 'about 600 sq ft',
+          source: 'Our estimate for your property',
+          bedAreaSqFt: 600,
+          palmCount: 3,
+        },
+      },
+    };
+    setEstimatePricingCache(estimate, cachedAnchorBundle);
+    const replayed = await buildPricingBundle(estimate);
+    const tsSection = replayed.services.find((s) => s.key === 'tree_shrub');
+    expect(tsSection.intelligence.measuredBasis.palmCount).toBe(3);
+    expect(tsSection.frequencies[0].perServiceTreatments[0].palmCount).toBe(3);
+
+    // Explicit null palmCount in the engine anchor also outranks stale stored 8 palms.
+    const estimateNull = { ...estimate, id: 'est-cache-anchor-null' };
+    setEstimatePricingCache(estimateNull, {
+      ...cachedAnchorBundle,
+      measuredBasisAnchor: {
+        ...cachedAnchorBundle.measuredBasisAnchor,
+        tree_shrub: { ...cachedAnchorBundle.measuredBasisAnchor.tree_shrub, palmCount: null },
+      },
+    });
+    const replayedNull = await buildPricingBundle(estimateNull);
+    const tsSectionNull = replayedNull.services.find((s) => s.key === 'tree_shrub');
+    expect(tsSectionNull.intelligence.measuredBasis.palmCount).toBeNull();
+    expect(tsSectionNull.frequencies[0].perServiceTreatments[0].palmCount).toBeUndefined();
+    clearAllEstimatePricingCache();
   });
 
   test('is a no-op on malformed input rather than throwing', () => {
