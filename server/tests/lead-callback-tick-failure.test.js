@@ -127,6 +127,7 @@ describe('runLeadCallbackTick', () => {
     const out = await runLeadCallbackTick({ now: NOON_ET });
     expect(out).toEqual({ reminded: 0, rang: 0, stranded: 0, noAnswer: 0 });
     expect(_shared.sendFollowup).not.toHaveBeenCalled();
+    expect(updates.some((u) => u.table === 'lead_callback_requests' && u.patch.reminded_at === NOON_ET)).toBe(true);
     expect(updates.some((u) => u.table === 'lead_callback_requests' && u.patch.state === 'scheduled' && u.patch.ring_claimed_at === null)).toBe(true);
   });
 });

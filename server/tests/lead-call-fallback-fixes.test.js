@@ -544,35 +544,42 @@ describe('PR B2: Virginia-first CALL routing and missed-CALL fallback SMS (GATE_
     expect(mockState.updates.some((u) => u.table === 'call_log' && u.payload.metadata?.bindings?.[0] === 'competing_call_superseded_at')).toBe(true);
     mockState.competingCall = null;
 
-    // 4. After Virginia's hours (6 PM ET) with Adam paused: NEVER bypasses to Virginia, NEVER dials paused Adam, and stays BELL-ONLY (zero customer SMS when no phone rang).
+    // 4. After Virginia's hours (6 PM ET) with Adam paused: NEVER bypasses to Virginia, NEVER dials paused Adam, inserts NO call_log row (preserving 24h ring allowance), and stays BELL-ONLY (zero customer SMS).
     mockBridge.mockClear();
+    mockInsertBridgeRow.mockClear();
     mockNotifyAdmin.mockClear();
     mockSendCustomerMessage.mockClear();
     const afterHoursOut = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_6PM_ET });
-    expect(afterHoursOut).toEqual({ rang: false, reason: 'staff_paused', callLogId: 'call-leg-1' });
+    expect(afterHoursOut).toEqual({ rang: false, reason: 'staff_paused' });
+    expect(mockInsertBridgeRow).not.toHaveBeenCalled();
     expect(mockBridge).not.toHaveBeenCalled();
     expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
+    expect(mockNotifyAdmin.mock.calls[0][3].dedupeKey).toBe('lead-call-reply-missed:paused:9415550101:2026-12-15');
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
 
     // 5. Booked callback (allowVirginiaFallback: false) with Adam paused: returns staff_paused BEFORE running blocker so booking is NOT consumed, zero dial, zero SMS.
     mockBridge.mockClear();
+    mockInsertBridgeRow.mockClear();
     mockNotifyAdmin.mockClear();
     mockSendCustomerMessage.mockClear();
     const bookedBlocker = jest.fn(async () => null);
     const bookedOut = await placeRing({ customer: LEAD_CUSTOMER, fromPhone: PHONE, now: WEEKDAY_10AM_ET, blocker: bookedBlocker });
     expect(bookedOut).toEqual({ rang: false, reason: 'staff_paused' });
     expect(bookedBlocker).not.toHaveBeenCalled();
+    expect(mockInsertBridgeRow).not.toHaveBeenCalled();
     expect(mockBridge).not.toHaveBeenCalled();
     expect(mockNotifyAdmin).not.toHaveBeenCalled();
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
 
-    // 6. Gate OFF with Adam paused during weekday hours: NEVER bypasses to Virginia or dials paused Adam, bell-only (zero SMS).
+    // 6. Gate OFF with Adam paused during weekday hours: NEVER bypasses to Virginia or dials paused Adam, bell-only with no call_log insert (zero SMS).
     delete process.env.GATE_LEAD_CALL_FALLBACK;
     mockBridge.mockClear();
+    mockInsertBridgeRow.mockClear();
     mockNotifyAdmin.mockClear();
     mockSendCustomerMessage.mockClear();
     const gateOffOut = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_10AM_ET });
-    expect(gateOffOut).toEqual({ rang: false, reason: 'staff_paused', callLogId: 'call-leg-1' });
+    expect(gateOffOut).toEqual({ rang: false, reason: 'staff_paused' });
+    expect(mockInsertBridgeRow).not.toHaveBeenCalled();
     expect(mockBridge).not.toHaveBeenCalled();
     expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();

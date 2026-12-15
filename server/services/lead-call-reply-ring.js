@@ -23,7 +23,7 @@ const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const { parseCallTextReply } = require('./sms-service-intent');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { etParts } = require('../utils/datetime-et');
+const { etParts, etDateString } = require('../utils/datetime-et');
 const { isValidNanpNumber } = require('../utils/phone');
 const { gsmSafeName, normalizeGsmPunctuation } = require('./messaging/gsm-normalize');
 const { countSegments } = require('./messaging/segment-counter');
@@ -518,15 +518,17 @@ function buildFallbackMeta(target, customer, now, allowVirginiaFallback) {
   };
 }
 
-async function settlePausedRing({ claim, customer, fromPhone, from, now }) {
-  logger.info(`[lead-call-reply-ring] skipped ring for customer ${customer.id}: staff_paused (call_log ${claim.callLogId})`);
-  await db('call_log').where({ id: claim.callLogId }).whereNull('twilio_call_sid').whereNull('bridged_at')
-    .update({ status: 'failed', updated_at: now })
-    .catch((err) => logger.warn(`[lead-call-reply-ring] paused-ring status update failed for ${claim.callLogId} (${errTag(err)})`));
-  const pausedRow = { id: claim.callLogId, customer_id: customer.id, to_phone: fromPhone, from_phone: from, bridged_at: null, created_at: now, metadata: claim.metadata };
-  await settleMissedRow(pausedRow)
-    .catch((err) => logger.warn(`[lead-call-reply-ring] paused-ring settle failed for ${claim.callLogId} (${errTag(err)})`));
-  return { rang: false, reason: 'staff_paused', callLogId: claim.callLogId };
+async function settlePausedRing({ claim, customer, digits, name, firstName, now }) {
+  logger.info(`[lead-call-reply-ring] skipped ring for customer ${customer.id}: staff_paused`);
+  await raiseMissedBell({
+    customerId: customer.id,
+    name,
+    firstName,
+    leadId: claim.leadId || null,
+    callLogId: null,
+    attemptKey: `paused:${digits}:${etDateString(now)}`,
+  }).catch((err) => logger.warn(`[lead-call-reply-ring] paused-ring bell failed for customer ${customer.id} (${errTag(err)})`));
+  return { rang: false, reason: 'staff_paused' };
 }
 
 async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(), blocker, allowVirginiaFallback = false }) {
@@ -549,6 +551,7 @@ async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(
     const blocked = await blocker({ customer, digits, now }, trx);
     if (blocked) return { blocker: blocked };
     const leadId = await newestLeadId(customer.id, trx);
+    if (target.unavailable) return { leadId, skippedPaused: true };
     const metadata = {
       type: 'lead_call_reply_ring',
       leadId,
@@ -565,7 +568,7 @@ async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(
     logger.info(`[lead-call-reply-ring] no ring for customer ${customer.id}: ${claim.blocker}`);
     return { rang: false, reason: claim.blocker };
   }
-  if (target.unavailable) return settlePausedRing({ claim, customer, fromPhone, from, now });
+  if (claim.skippedPaused) return settlePausedRing({ claim, customer, digits, name, firstName, now });
 
   try {
     await placeBridgeCall({

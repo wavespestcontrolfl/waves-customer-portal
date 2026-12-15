@@ -271,6 +271,16 @@ describe('staff-call-ring service', () => {
     expect(await staffCallRing.getEffectivePausedForwardNumbers(mockDb)).toEqual([]);
     expect(await staffCallRing.isForwardNumberPaused(ADAM, mockDb)).toBe(false);
     expect(await staffCallRing.isForwardNumberPaused(VIRGINIA, mockDb)).toBe(false);
+
+    // Stored numbers no longer in WAVES_FALLBACK_FORWARD_NUMBERS are ignored so removed phones never stay invisibly paused.
+    const removedPhone = '+19415550177';
+    store.set(staffCallRing.STAFF_CALL_RING_KEY, {
+      key: staffCallRing.STAFF_CALL_RING_KEY,
+      value: JSON.stringify({ pausedNumbers: [removedPhone] }),
+      updated_at: new Date(),
+    });
+    expect(await staffCallRing.getEffectivePausedForwardNumbers(mockDb)).toEqual([]);
+    expect(await staffCallRing.isForwardNumberPaused(removedPhone, mockDb)).toBe(false);
   });
 
   test('cold-start DB error falls back to full env ring list so incoming calls still ring', async () => {

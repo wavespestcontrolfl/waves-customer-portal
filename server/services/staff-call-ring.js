@@ -116,8 +116,10 @@ function filterActiveForwardNumbers(configuredNumbers, pausedNumbers) {
 
 function resolveEffectivePausedNumbers(configuredNumbers, pausedNumbers) {
   if (!Array.isArray(pausedNumbers) || pausedNumbers.length === 0 || !Array.isArray(configuredNumbers) || configuredNumbers.length <= 1) return [];
-  const activeSet = new Set(filterActiveForwardNumbers(configuredNumbers, pausedNumbers));
-  return pausedNumbers.filter((n) => !activeSet.has(n));
+  const configuredSet = new Set(configuredNumbers);
+  const inConfigured = pausedNumbers.filter((n) => configuredSet.has(n));
+  const activeSet = new Set(filterActiveForwardNumbers(configuredNumbers, inConfigured));
+  return inConfigured.filter((n) => !activeSet.has(n));
 }
 
 async function getActiveForwardNumbers(conn = db, env = process.env) {

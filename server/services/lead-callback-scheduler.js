@@ -78,7 +78,10 @@ async function sendReminders(now) {
       await db('lead_callback_requests').where({ id: row.id, state: 'scheduled' }).update({ state: 'cancelled', updated_at: now });
       continue;
     }
-    if (await isForwardNumberPaused(adamPhone(), db)) continue;
+    if (await isForwardNumberPaused(adamPhone(), db)) {
+      await claim(row, 'reminded_at', 'scheduled', now);
+      continue;
+    }
     if (!(await claim(row, 'reminded_at', 'scheduled', now))) continue;
     const time = formatETTime(new Date(row.scheduled_for));
     const rung = await raiseLeadBell({
