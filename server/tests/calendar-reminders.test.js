@@ -595,6 +595,25 @@ describe('calendar-reminders service', () => {
         actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
       })
     ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+    // Row lock + in-transaction serialization prevents post-commit admin reassignment leak
+    const origTrx = mockDb.transaction.getMockImplementation();
+    mockDb.transaction.mockImplementationOnce(async (fn) => {
+      const out = await fn(mockDb);
+      // Simulate admin reassigning + editing notes immediately after tech commit
+      dbState.reminders[0].assigned_to_id = UUID_3;
+      dbState.reminders[0].notes = 'Private admin note for Sam';
+      return out;
+    });
+    const safeResult = await service.updateReminder({
+      reminderId: REM_1,
+      patch: { title: 'Dylan own update' },
+      actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+    });
+    expect(safeResult.title).toBe('Dylan own update');
+    expect(safeResult.notes).not.toBe('Private admin note for Sam');
+    expect(safeResult.assignedToId).toBe(UUID_2);
+    mockDb.transaction.mockImplementation(origTrx);
   });
 
   test('guard: creating or updating a reminder NEVER touches customer comms, scheduled_services, or day-replan', async () => {

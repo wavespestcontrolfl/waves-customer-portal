@@ -19,20 +19,37 @@ const { countyLotPinForAddress } = require('./property-lookup/county-lot-pin');
 
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const DEFAULT_TIMEOUT_MS = 3000;
+const ACCESS_NOTE_SPLIT_RE = /\s*(?:[;|—–]|\s--\s|\b(?:gate|code|pin|lockbox|alarm|keypad|buzzer|call|text|ask\s+for|ring)\b)/i;
+const SENSITIVE_CODE_RE = /(?:#\s*\d{3,}|\*\s*\d{3,}|\b(?:gate|code|pin|lockbox|alarm|keypad|buzzer)\b)/i;
+const STREET_NUMBER_RE = /^\d+[A-Za-z]?\s+\S/;
+
+function trimToZipBoundary(text, zip) {
+  if (!zip) return text;
+  const idx = text.lastIndexOf(zip);
+  if (idx < 0) return text;
+  return text.slice(0, idx + zip.length).trim();
+}
 
 function cleanReminderAddressForGeocode(raw) {
   if (!raw || typeof raw !== 'string') return null;
-  // Strip parenthetical instructions like "(DL Branch; East Manatee ...)" before geocoding.
-  const stripped = raw
+  // Strip parentheticals, brackets, and trailing gate/access instructions so
+  // private notes or gate codes never reach an external geocoder.
+  const noParens = raw
     .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ');
+  const beforeNote = noParens.split(ACCESS_NOTE_SPLIT_RE)[0] || '';
+  const compact = beforeNote
     .replace(/\s+/g, ' ')
     .replace(/,\s*,+/g, ',')
     .replace(/^[,\s-]+|[,\s-]+$/g, '')
     .trim();
-  if (!stripped || stripped.length < 5) return null;
-  const zip = zipFromAddressText(stripped);
-  const line1 = stripped.split(',')[0].trim();
-  return { full: stripped, line1, zip };
+  const zip = zipFromAddressText(compact);
+  const full = trimToZipBoundary(compact, zip).replace(/[,\s-]+$/, '').trim();
+  if (!full || full.length < 5 || !STREET_NUMBER_RE.test(full) || SENSITIVE_CODE_RE.test(full)) {
+    return null;
+  }
+  const line1 = full.split(',')[0].trim();
+  return { full, line1, zip };
 }
 
 function validPin(lat, lng, zip = null) {
@@ -75,16 +92,16 @@ async function lookupCensusPin(cleaned, { fetchImpl = globalThis.fetch, timeoutM
 }
 
 async function tryCountyPin(cleaned, countyLookup) {
-  if (!cleaned.line1 || !cleaned.zip) return { pin: null, checked: false };
+  if (!cleaned.line1 || !cleaned.zip) return { pin: null, transientError: false };
   try {
     const lot = await countyLookup({ address_line1: cleaned.line1, zip: cleaned.zip });
     if (lot && validPin(lot.lat, lot.lng, cleaned.zip)) {
-      return { pin: { lat: Number(lot.lat), lng: Number(lot.lng), source: 'county' }, checked: true };
+      return { pin: { lat: Number(lot.lat), lng: Number(lot.lng), source: 'county' }, transientError: false };
     }
-    return { pin: null, checked: true };
+    return { pin: null, transientError: false };
   } catch (err) {
     logger.warn(`[calendar-reminders-geo] county lookup skipped (${err.code || err.name || 'error'})`);
-    return { pin: null, checked: false };
+    return { pin: null, transientError: true };
   }
 }
 
@@ -103,7 +120,7 @@ async function resolveReminderPin(rawAddress, deps = {}) {
   try {
     const census = await lookupCensusPin(cleaned, deps);
     if (census.pin) return census;
-    return { pin: null, definitive: census.definitive };
+    return { pin: null, definitive: Boolean(census.definitive && !county.transientError) };
   } catch (err) {
     logger.warn(`[calendar-reminders-geo] census lookup failed (${err.code || err.name || 'error'})`);
     return { pin: null, definitive: false };

@@ -4,8 +4,8 @@
  * Calendar Reminders & Drive-Bys (30-min default schedule items).
  *
  * Stored separately from `scheduled_services` so reminders never trigger
- * customer SMS/emails, invoices, or close-out flows, while active timed items
- * tie into day blocks, drive-time chains, and auto-dispatch routing.
+ * customer SMS/emails, invoices, or close-out flows. Stores duration and
+ * free-geocoded coordinates so scheduling and routing readers can consume them.
  * - Technicians can add reminders/drive-bys directly to their own day (`active`).
  * - Technician requests assigned to another teammate save as `pending_approval`
  *   and ring an admin bell first; the recipient never sees the request until approved.
@@ -307,7 +307,7 @@ async function approveReminder({ reminderId, decision, actor }) {
   const nextStatus = decision === 'approve' ? 'active' : 'dismissed';
   const now = new Date();
 
-  await db.transaction(async (trx) => {
+  const result = await db.transaction(async (trx) => {
     const [updated] = await trx('calendar_reminders')
       .where({ id: reminderId, status: 'pending_approval' })
       .update({
@@ -330,9 +330,9 @@ async function approveReminder({ reminderId, decision, actor }) {
       'reminder_reviewed',
       { resolution: decision === 'approve' ? 'Cleared: reminder request approved' : 'Cleared: reminder request declined' }
     );
+    return loadSerializedById(updated.id, true, trx);
   });
 
-  const result = await loadSerializedById(reminderId, true);
   if (decision === 'approve' && result?.address && result.lat == null) {
     scheduleReminderGeocode({ id: result.id, address: result.address });
   }
@@ -384,6 +384,38 @@ function assertPatchPermissions({ existing, updates, isAdmin, actor, hasFieldEdi
   return { isOwnerAssignee };
 }
 
+function scopeReminderUpdate(trx, { reminderId, existing, isAdmin, isOwnerAssignee, actor }) {
+  const scoped = trx('calendar_reminders');
+  if (isAdmin) {
+    scoped.where({ id: reminderId, status: existing.status });
+  } else if (isOwnerAssignee) {
+    scoped.where({ id: reminderId, assigned_to_id: actor.id }).whereIn('status', ['active', 'completed']);
+  } else {
+    scoped.where({ id: reminderId, created_by_id: actor.id, status: 'pending_approval' });
+  }
+  return scoped;
+}
+
+function buildUpdatePatch(updates, existing, now) {
+  const dbPatch = { ...updates, updated_at: now };
+  if (updates.status !== undefined) {
+    dbPatch.completed_at = updates.status === 'completed' ? now : null;
+  }
+  const addressChanged = updates.address !== undefined && updates.address !== (existing.address || null);
+  if (addressChanged) {
+    dbPatch.lat = null;
+    dbPatch.lng = null;
+    dbPatch.geocode_attempted_at = null;
+  }
+  return { dbPatch, regeocodeAddress: addressChanged ? updates.address : null };
+}
+
+async function lockReminderForUpdate(trx, reminderId) {
+  const q = trx('calendar_reminders').where({ id: reminderId });
+  if (typeof q.forUpdate === 'function') q.forUpdate();
+  return q.first();
+}
+
 async function updateReminder({ reminderId, patch = {}, actor }) {
   if (!UUID_RE.test(String(reminderId || ''))) throw makeError('Reminder id is invalid.');
   const updates = parsePatchFields(patch);
@@ -391,8 +423,8 @@ async function updateReminder({ reminderId, patch = {}, actor }) {
   const isAdmin = actor?.role === 'admin';
   let regeocodeAddress = null;
 
-  await db.transaction(async (trx) => {
-    const existing = await trx('calendar_reminders').where({ id: reminderId }).first();
+  const result = await db.transaction(async (trx) => {
+    const existing = await lockReminderForUpdate(trx, reminderId);
     if (!existing) throw makeError('Reminder not found.', 404, 'NOT_FOUND');
 
     const { isOwnerAssignee } = assertPatchPermissions({ existing, updates, isAdmin, actor, hasFieldEdits });
@@ -402,28 +434,11 @@ async function updateReminder({ reminderId, patch = {}, actor }) {
       if (!assignee) throw makeError('Selected teammate was not found.', 404, 'TEAMMATE_NOT_FOUND');
     }
 
-    const scoped = trx('calendar_reminders');
-    if (isAdmin) {
-      scoped.where({ id: reminderId, status: existing.status });
-    } else if (isOwnerAssignee) {
-      scoped.where({ id: reminderId, assigned_to_id: actor.id }).whereIn('status', ['active', 'completed']);
-    } else {
-      scoped.where({ id: reminderId, created_by_id: actor.id, status: 'pending_approval' });
-    }
+    const scoped = scopeReminderUpdate(trx, { reminderId, existing, isAdmin, isOwnerAssignee, actor });
+    const built = buildUpdatePatch(updates, existing, new Date());
+    regeocodeAddress = built.regeocodeAddress;
 
-    const now = new Date();
-    const dbPatch = { ...updates, updated_at: now };
-    if (updates.status !== undefined) {
-      dbPatch.completed_at = updates.status === 'completed' ? now : null;
-    }
-    if (updates.address !== undefined && updates.address !== (existing.address || null)) {
-      dbPatch.lat = null;
-      dbPatch.lng = null;
-      dbPatch.geocode_attempted_at = null;
-      regeocodeAddress = updates.address;
-    }
-
-    const [updated] = await scoped.update(dbPatch).returning('*');
+    const [updated] = await scoped.update(built.dbPatch).returning('*');
     if (!updated) throw makeError('Reminder status changed concurrently.', 409, 'CONCURRENT_UPDATE');
 
     if (existing.status === 'pending_approval') {
@@ -434,20 +449,23 @@ async function updateReminder({ reminderId, patch = {}, actor }) {
         { resolution: 'Cleared: pending reminder request closed' }
       );
     }
+    // Serialize inside the same locked transaction so a post-commit admin
+    // reassignment can never expose another teammate's new details on reload.
+    return loadSerializedById(updated.id, isAdmin, trx);
   });
 
   if (regeocodeAddress) {
     scheduleReminderGeocode({ id: reminderId, address: regeocodeAddress });
   }
-  return loadSerializedById(reminderId, isAdmin);
+  return result;
 }
 
 async function updateReminderStatus({ reminderId, status, actor }) {
   return updateReminder({ reminderId, patch: { status }, actor });
 }
 
-async function loadSerializedById(id, isAdmin) {
-  const row = await db('calendar_reminders as cr')
+async function loadSerializedById(id, isAdmin, conn = db) {
+  const row = await conn('calendar_reminders as cr')
     .leftJoin('technicians as assignee', 'assignee.id', 'cr.assigned_to_id')
     .leftJoin('technicians as creator', 'creator.id', 'cr.created_by_id')
     .select('cr.*', 'assignee.name as assigned_to_name', 'creator.name as created_by_name')

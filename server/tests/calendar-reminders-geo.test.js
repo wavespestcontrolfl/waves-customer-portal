@@ -177,6 +177,31 @@ describe('calendar-reminders-geo ($0 free pin resolution + CAS guard)', () => {
     expect(res).toEqual({ pin: null, definitive: false });
   });
 
+  test('strips gate codes and private instructions before calling external Census geocoder', async () => {
+    const fetchedUrls = [];
+    await resolveReminderPin('904 301 Blvd W, Bradenton, FL 34205 gate code #4821 call Adam', {
+      countyLotPinForAddress: jest.fn(async () => null),
+      fetchImpl: jest.fn(async (url) => {
+        fetchedUrls.push(url);
+        return { ok: true, json: async () => ({ result: { addressMatches: [] } }) };
+      }),
+    });
+    expect(fetchedUrls).toHaveLength(1);
+    const sentAddress = new URL(fetchedUrls[0]).searchParams.get('address');
+    expect(sentAddress).toBe('904 301 Blvd W, Bradenton, FL 34205');
+    expect(sentAddress).not.toMatch(/4821|gate|code|adam/i);
+
+    expect(cleanReminderAddressForGeocode('Gate #4821 behind oak tree')).toBeNull();
+  });
+
+  test('county GIS outage followed by empty Census stays non-definitive for retry', async () => {
+    const res = await resolveReminderPin('904 301 Blvd W, Bradenton, FL 34205', {
+      countyLotPinForAddress: jest.fn(async () => { throw new Error('ETIMEDOUT'); }),
+      fetchImpl: jest.fn(async () => ({ ok: true, json: async () => ({ result: { addressMatches: [] } }) })),
+    });
+    expect(res).toEqual({ pin: null, definitive: false });
+  });
+
   test('no-match write guards whereNull(lat, lng) so an overlapping miss never erases a resolved pin', async () => {
     const whereNullCols = [];
     const fakeConn = () => ({
