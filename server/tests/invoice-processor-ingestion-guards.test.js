@@ -166,6 +166,22 @@ describe('vendorForSender parent-domain category inheritance', () => {
     }));
   });
 
+  test('a subdomain row with blank/whitespace vendor_name does NOT inherit the parent domain category', async () => {
+    mockState.vendors = [
+      { domain: 'sub.acme.example', vendor_name: '   ', expense_category: null },
+      { domain: 'acme.example', vendor_name: 'Acme Cloud', expense_category: 'Software & Technology' },
+    ];
+    extraction({ vendor_name: 'Sub Merchant', invoice_number: 'INV-103', invoice_date: '2026-12-03', total: 60 });
+    await processVendorInvoice(
+      { id: 'e-blank-vendor', gmail_id: 'g-2c', from_address: 'billing@sub.acme.example', subject: 'Your receipt' },
+      { extracted: {} },
+    );
+    expect(inserted()).toEqual(expect.objectContaining({
+      category_id: null,
+      amount: 60,
+    }));
+  });
+
   test('an exact-address row on a shared billing platform with null category does NOT inherit the platform category', async () => {
     mockState.vendors = [
       { domain: 'invoice+acct_99@pay-platform.example', vendor_name: 'Custom Vendor', expense_category: null },
@@ -240,17 +256,51 @@ describe('settled receipt amount-mismatch review guard', () => {
     })]);
   });
 
-  test('replaying a previously held amount_mismatch email after a PDF download failure preserves the hold instead of booking classifier fallback', async () => {
+  test('replaying a previously held email (amount_mismatch, closed_period, possible_duplicate) retains the hold across incomplete PDF retries and today-fallback dates', async () => {
     mockState.vendors = [{ domain: 'cloud-host.example', vendor_name: 'Cloud Host', expense_category: 'Software & Technology' }];
+
+    // Case 1: incomplete PDF retry returning only total 42.94 must NOT release amount_mismatch hold.
     mockState.me = { expense_id: null, auto_action: 'invoice_detected:amount_mismatch' };
+    extraction({ invoice_number: 'CH-10', invoice_date: '2026-12-03', total: 42.94 });
+    await processVendorInvoice(
+      { id: 'e-replay-partial', gmail_id: 'g-4c', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
+      { extracted: {} },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites.filter(([t, op]) => t === 'emails' && op === 'update')).toEqual([]);
+
+    // Case 2: failed PDF retry with undated classifier amount must NOT release closed_period hold into today's open period.
+    mockWrites.length = 0;
+    mockState.me = { expense_id: null, auto_action: 'invoice_detected:closed_period' };
     mockCreate.mockRejectedValue(new Error('transient PDF failure'));
     await processVendorInvoice(
-      { id: 'e-replay-hold', gmail_id: 'g-4c', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
-      { extracted: { payment_status: 'paid', invoice_amount: '$42.94', invoice_date: '2026-12-03' } },
+      { id: 'e-replay-closed', gmail_id: 'g-4d', from_address: 'billing@cloud-host.example', subject: 'Your invoice' },
+      { extracted: { payment_status: 'paid', invoice_amount: '$271.89' } },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites.filter(([t, op]) => t === 'emails' && op === 'update')).toEqual([]);
+  });
+
+  test('undated paid payment confirmation still checks opposite-notice review using received_at', async () => {
+    mockState.vendors = [];
+    mockState.hasPdf = false;
+    mockState.billingPairRows = [
+      { expense_id: 'exp-inv-dated', subject: 'You have a new invoice from Mailer (INV-88)' },
+    ];
+    await processVendorInvoice(
+      {
+        id: 'e-undated-pay',
+        gmail_id: 'g-u3',
+        from_address: 'noreply@mailer.example',
+        from_name: 'Mailer',
+        subject: 'Your payment to Mailer was successful (P-88)',
+        received_at: '2026-12-04T05:17:05.000Z',
+      },
+      { extracted: { payment_status: 'paid', invoice_amount: '$19.95' } },
     );
     expect(inserted()).toBeUndefined();
     expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
-      auto_action: 'invoice_detected:amount_mismatch',
+      auto_action: 'invoice_detected:possible_duplicate',
     })]);
   });
 
