@@ -8672,6 +8672,8 @@ function auditCommercialQuoteBookableFor({ extracted = {}, transcription = '', s
 const isV1RetiredExtraction = (extracted, preAdoptionExtracted) =>
   extracted?.v1_retired === true || preAdoptionExtracted?.v1_retired === true;
 
+const UNSETTLED_V2_SINGLE_SERVICE_FLAGS = new Set(['ambiguous_pest_or_service', 'multi_property_call']);
+
 function hasCleanSingleV2Service(v2Extraction) {
   if (!isV2Extraction(v2Extraction)) return null;
   const sr = v2Extraction.service_request || {};
@@ -8680,7 +8682,7 @@ function hasCleanSingleV2Service(v2Extraction) {
   if (Array.isArray(sr.secondary_categories) && sr.secondary_categories.length > 0) return null;
   if (Array.isArray(v2Extraction.property?.additional_properties) && v2Extraction.property.additional_properties.length > 0) return null;
   const flags = Array.isArray(v2Extraction.triage_flags) ? v2Extraction.triage_flags : [];
-  return flags.includes('ambiguous_pest_or_service') ? null : specific;
+  return flags.some((f) => UNSETTLED_V2_SINGLE_SERVICE_FLAGS.has(f)) ? null : specific;
 }
 
 function hasConcreteOneTimeV2Service(v2Extraction) {
@@ -8805,7 +8807,6 @@ function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, pr
   if (unclearServiceAssessment && serviceMayForceAssessment(v2Extraction)) return addressValidation;
   const prop = property || v2Extraction?.property || {};
   const views = viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired);
-  if (!views.length) return addressValidation;
   const results = views.map((view) => {
     const coarse = resolveSchedulableCallService(view, { transcription });
     const row = resolveCallBookingCatalogService({
@@ -8839,6 +8840,7 @@ function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, pr
   if (results.some((r) => r.waived === addressValidation)) return addressValidation;
   const out = results[results.length - 1].waived;
   out.wholeStructureUnitWaived.service = results[results.length - 1].service;
+  if (v1Retired) out.wholeStructureUnitWaived.v1Retired = true;
   return out;
 }
 

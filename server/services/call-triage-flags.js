@@ -1254,7 +1254,7 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
 const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|one|our|my|this|that)';
 const UNIT_LEVEL_WORDING_RE = new RegExp(
-  `\\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\\.\\s*#?|\\s+#?)[a-z0-9]+|units?|(?:lot|spc|space)\\s*#?\\s*\\d+[a-z]?|bay\\s*#?\\s*\\d+[a-z]?|bay\\s+[a-z]\\b|(?:our|my|the|this|that|each|single|one)\\s+bay\\b|side\\s*#?\\s*[a-z0-9]\\b|the\\s+[a-z0-9]\\s+side\\b|[a-z0-9]\\s+side\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|half)\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half)\\s+only\\b|(?:for|on|in|inspect|treat|check|spray|do|just|only)\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half)\\b(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b|#\\s*[a-z0-9]+\\b`,
+  `\\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\\.\\s*#?|\\s+#?)[a-z0-9]+|(?:apt|unit|ste|suite|lot|spc|bay)\\d+[a-z]?|(?:apt|unit)[a-z]\\b|units?|(?:lot|spc|space)\\s*#?\\s*\\d+[a-z]?|bay\\s*#?\\s*\\d+[a-z]?|bay\\s+[a-z]\\b|(?:our|my|the|this|that|each|single|one)\\s+bay\\b|side\\s*#?\\s*(?:[a-z0-9]|one|two|three|four)\\b|the\\s+[a-z0-9]\\s+side\\b|[a-z0-9]\\s+side\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|half)\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half)\\s+only\\b|(?:for|on|in|inspect|treat|check|spray|do|just|only)\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half)\\b(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b|#\\s*[a-z0-9]+\\b`,
   'i',
 );
 
@@ -1428,21 +1428,26 @@ function applyBusinessWholeBuildingUnitWaiver(av, opts = {}) {
 //   - any other waiver (whole-structure) carries when the caller-supplied
 //     scalar inputs (service and property type) match: `scalarInputsMatch`.
 // `stored` is the persisted (unwaived, marker-stamped) verdict.
+const RESIDENTIAL_V2_UNSETTLED_FLAGS = new Set(['ambiguous_pest_or_service', 'multi_property_call']);
+
 function residentialWaiverCarriesToCandidate(stored, candidate, transcript) {
   const prop = candidate.property || {};
   const addr = prop.service_address || {};
   const lines = [addr.street_line_1, addr.raw_text].filter(Boolean);
-  const lists = [candidate.service_request?.secondary_categories, prop.additional_properties];
+  const waiver = stored.wholeStructureUnitWaived;
+  const v2SingleBlocked = waiver.v1Retired === true && (
+    [candidate.service_request?.secondary_categories, prop.additional_properties].some((a) => Array.isArray(a) && a.length > 0)
+    || (candidate.triage_flags || []).some((f) => RESIDENTIAL_V2_UNSETTLED_FLAGS.has(f))
+  );
   const hasDisqualifier = [
+    v2SingleBlocked,
     [prop.whole_building_occupancy, prop.whole_building_occupancy_final].includes(false),
     prop.service_address_occupancy === 'commercial',
     Boolean(String(addr.street_line_2 || '').trim()),
     lines.some((l) => Boolean(unitAnywhereOnLine(String(l)))),
-    lists.some((list) => Array.isArray(list) && list.length > 0),
-    (candidate.triage_flags || []).includes('ambiguous_pest_or_service'),
   ].includes(true);
   if (hasDisqualifier) return false;
-  const serviceKey = stored.wholeStructureUnitWaived.service;
+  const serviceKey = waiver.service;
   if (!serviceKey) return true;
   if (serviceKey === 'wdo_inspection' && require('./call-booking-catalog').hasExplicitWdoRefusal({ v2Extraction: candidate, transcription: transcript })) return false;
   return applyWholeStructureUnitWaiver(stored, {

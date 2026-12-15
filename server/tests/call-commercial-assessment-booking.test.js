@@ -1438,6 +1438,7 @@ describe('codex #6046 round 11', () => {
       expect(check(makeV2({ service_request: { primary_service_category: 'pest_general', specific_service_name: 'Waves Assessment', secondary_categories: ['rodent'] } }))).toBe(false);
       expect(check(makeV2({ property: { ...extraction().property, additional_properties: [{ street_line_1: '200 Bay Rd' }] } }))).toBe(false);
       expect(check(makeV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(false);
+      expect(check(makeV2({ triage_flags: ['multi_property_call'] }))).toBe(false);
       expect(check(null)).toBe(false);
     });
   });

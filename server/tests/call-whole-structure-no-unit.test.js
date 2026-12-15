@@ -908,6 +908,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: We need WDO for the left-hand side of the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: It is a duplex, the WDO is for the left side.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: It is a duplex. I need a WDO on the left side.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for side two of the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: WDO for the B side of the duplex.' })).toBe(AV_UNIT_MISSING);
     const businessAv = { ...AV_UNIT_MISSING, addressUse: { business: true, residential: false } };
     expect(run(baseV2(), { addressValidation: businessAv })).toBe(businessAv);
@@ -925,22 +926,35 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2({
       property: { property_type: 'mobile_home', service_address: { raw_text: 'Lot 12, 100 Example Loop', street_line_1: 'Lot 12, 100 Example Loop' } },
     }))).toBe(AV_UNIT_MISSING);
+    for (const compactLine of ['100 Example Loop Apt2B', '100 Example Loop UnitB', '100 Example Loop Ste12']) {
+      expect(run(baseV2({
+        property: { property_type: 'multi_family', service_address: { raw_text: compactLine, street_line_1: compactLine } },
+      }))).toBe(AV_UNIT_MISSING);
+    }
     expect(run(baseV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ triage_flags: ['multi_property_call'] }))).toBe(AV_UNIT_MISSING);
     expect(run(null)).toBe(AV_UNIT_MISSING);
   });
 
-  test('waiverCarriesToCandidate re-evaluates residential occupancy, unit, and multi-service safeguards for offline audits', () => {
-    const storedWaived = {
+  test('waiverCarriesToCandidate re-evaluates residential occupancy, unit, and V1-retired single-service safeguards for offline audits', () => {
+    const storedRetiredWaived = {
+      ...AV_UNIT_MISSING,
+      wholeStructureUnitWaived: { missingComponents: ['subpremise'], originalStatus: 'ambiguous', service: 'wdo_inspection', v1Retired: true },
+    };
+    const storedLegacyV1Waived = {
       ...AV_UNIT_MISSING,
       wholeStructureUnitWaived: { missingComponents: ['subpremise'], originalStatus: 'ambiguous', service: 'wdo_inspection' },
     };
-    expect(waiverCarriesToCandidate(storedWaived, baseV2(), { transcript: 'Duplex WDO inspection.', scalarInputsMatch: true })).toBe(true);
-    expect(waiverCarriesToCandidate(storedWaived, baseV2({ property: { property_type: 'multi_family', whole_building_occupancy: false } }), { scalarInputsMatch: true })).toBe(false);
-    expect(waiverCarriesToCandidate(storedWaived, baseV2({ property: { property_type: 'multi_family', service_address_occupancy: 'commercial' } }), { scalarInputsMatch: true })).toBe(false);
-    expect(waiverCarriesToCandidate(storedWaived, baseV2({ property: { property_type: 'multi_family', service_address: { street_line_1: '100 Example Loop', street_line_2: 'B' } } }), { scalarInputsMatch: true })).toBe(false);
-    expect(waiverCarriesToCandidate(storedWaived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(false);
-    expect(waiverCarriesToCandidate(storedWaived, baseV2(), { transcript: 'Caller: WDO for the B side of the duplex.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Duplex WDO inspection.', scalarInputsMatch: true })).toBe(true);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', whole_building_occupancy: false } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address_occupancy: 'commercial' } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { street_line_1: '100 Example Loop', street_line_2: 'B' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ triage_flags: ['multi_property_call'] }), { scalarInputsMatch: true })).toBe(false);
+    // Legacy V1-present waivers match live V1 routing (do not apply V1-retired-only secondary_categories rejection).
+    expect(waiverCarriesToCandidate(storedLegacyV1Waived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(true);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: WDO for the B side of the duplex.', scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(null, baseV2(), { scalarInputsMatch: true })).toBe(true);
-    expect(waiverCarriesToCandidate(storedWaived, baseV2(), { transcript: 'Caller: We do not need a WDO report, just a general check.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: We do not need a WDO report, just a general check.', scalarInputsMatch: true })).toBe(false);
   });
 });
