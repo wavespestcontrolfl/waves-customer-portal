@@ -19,15 +19,16 @@ const OFFICE_REVIEW_SOURCE_ACTIONS = require('./call-booking-source-actions').OF
 const LIVE_VISIT_STATUSES = ['pending', 'confirmed'];
 const WDO_ONETIME_COVERAGE_OPS_KEY = 'wdo-onetime-card-coverage';
 const WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY = `${WDO_ONETIME_COVERAGE_OPS_KEY}:partial`;
+const STALE_CLAIM_MS = 10 * 60 * 1000;
 const QUERY_LIMIT = 500;
 // Postgres ARE-compatible non-alphanumeric word boundary (matches no-cost-visit-types.js).
 const WDO_LABEL_SQL_REGEX = '(^|[^a-z0-9])wdo($|[^a-z0-9])';
 
-function applyPricedCardCoverageFilters(qb, dbh, oneHourAgo) {
+function applyPricedCardCoverageFilters(qb, dbh, { oneHourAgo, staleClaimCutoff }) {
   return qb
     .where('s.estimated_price', '>', 0)
     .where('s.created_at', '<=', oneHourAgo)
-    .whereNull('s.card_link_sent_at')
+    .where((claim) => claim.whereNull('s.card_link_sent_at').orWhere('s.card_link_sent_at', '<', staleClaimCutoff))
     .where((payer) => payer
       .where((j) => j.whereNotNull('s.payer_id').whereRaw('pj.active IS DISTINCT FROM TRUE'))
       .orWhere((p) => p.whereNull('s.payer_id').where('s.self_pay_override', true))
@@ -51,12 +52,13 @@ function applyPricedCardCoverageFilters(qb, dbh, oneHourAgo) {
     .whereNotExists(function hsCust() {
       this.select(dbh.raw('1')).from('scheduled_services as v3')
         .whereRaw('v3.customer_id = s.customer_id').whereNotIn('v3.status', TERMINAL_STATUSES)
-        .whereNotNull('v3.card_link_sent_at');
+        .where('v3.card_link_sent_at', '>=', staleClaimCutoff);
     });
 }
 
 function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, horizonEt }) {
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+  const staleClaimCutoff = new Date(now.getTime() - STALE_CLAIM_MS);
   return excludeHeld(
     dbh('scheduled_services as s').join('customers as c', 's.customer_id', 'c.id')
       .leftJoin('services as svc', 'svc.id', 's.service_id')
@@ -71,7 +73,7 @@ function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, hor
     .whereNull('s.recurring_parent_id').whereNull('s.recurring_pattern')
     .whereRaw("COALESCE(s.service_type, '') !~* ?", [ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX])
     .where((qb) => qb
-      .where((priced) => applyPricedCardCoverageFilters(priced, dbh, oneHourAgo))
+      .where((priced) => applyPricedCardCoverageFilters(priced, dbh, { oneHourAgo, staleClaimCutoff }))
       .orWhere((blank) => blank.whereNull('s.estimated_price').where((svcMatch) => svcMatch
         .where('svc.service_key', 'wdo_inspection')
         .orWhere((fixedOneTime) => fixedOneTime.where('svc.pricing_type', 'fixed').where('svc.billing_type', 'one_time').where('svc.base_price', '>', 0))
@@ -186,8 +188,9 @@ async function deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors
     throw new Error(`${digestKey} in-app ops digest disabled (${total} finding(s) undelivered)`);
   }
   const delivered = await (deliver || opsDigest.deliverOpsDigest)({
-    key: digestKey, dedupeKey: digestKey, audience: 'engineering',
-    fallOff: true, refreshOnDedupe: true, subject: headline, headline, summary,
+    key: digestKey,
+    ...(incomplete ? {} : { dedupeKey: digestKey, refreshOnDedupe: true }),
+    audience: 'engineering', fallOff: true, subject: headline, headline, summary,
     text: `${headline}\n${summary}\nVisits: ${itemKeys.join(', ')}`, link: '/admin/dispatch', count: total, itemKeys,
     sendEmail: async () => ({ ok: false, error: `${digestKey} has no email path` }),
   });
@@ -207,12 +210,15 @@ async function runWdoOneTimeCardCoverageCheck(dbh = db, { now = new Date(), deli
   const { blankPrice, uncoveredPriced, lookupErrors } = await scanCoverageVisits(dbh, rows, {
     getApptTime, nowMs, maxMs: nowMs + 48 * 60 * 60 * 1000,
   });
+  const incomplete = lookupErrors > 0 || truncated;
   if (blankPrice.length + uncoveredPriced.length > 0) {
-    return deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors, truncated, deliver, retire });
+    const res = await deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors, truncated, deliver, retire });
+    if (incomplete) throw new Error(`${WDO_ONETIME_COVERAGE_OPS_KEY} scan incomplete (${lookupErrors} lookup error(s), truncated=${truncated})`);
+    return res;
   }
-  if (lookupErrors > 0 || truncated) {
+  if (incomplete) {
     logger.warn(`[wdo-onetime-coverage] preserving standing alert — ${lookupErrors} lookup error(s), truncated=${truncated}`);
-    return { total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors, truncated, retired: false };
+    throw new Error(`${WDO_ONETIME_COVERAGE_OPS_KEY} scan incomplete (${lookupErrors} lookup error(s), truncated=${truncated})`);
   }
   await retireCoverageKey(retire, WDO_ONETIME_COVERAGE_OPS_KEY);
   await retireCoverageKey(retire, WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY);

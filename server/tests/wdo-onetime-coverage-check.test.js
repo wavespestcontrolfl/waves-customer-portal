@@ -59,6 +59,7 @@ function makeCheckDb(rows = []) {
       return chain;
     },
     orWhere(...args) {
+      whereCalls.push(args);
       if (typeof args[0] === 'function') { depth += 1; args[0](chain); depth -= 1; }
       return chain;
     },
@@ -141,6 +142,9 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     expect(dbh._whereCalls.some((c) => c[0] === 'svc.base_price' && c[1] === '>' && c[2] === 0)).toBe(true);
     // Card-coverage exclusions (like s.card_link_sent_at) must stay inside the priced branch, not top-level (so blank-price WDOs still surface).
     expect(dbh._topWhereNullCols).not.toContain('s.card_link_sent_at');
+    // Stale card_link_sent_at claims (>10m old) without a sent/satisfied request must NOT hide uncovered visits, while fresh/parked claims stay excluded.
+    expect(dbh._whereCalls.some((c) => c[0] === 's.card_link_sent_at' && c[1] === '<')).toBe(true);
+    expect(dbh._whereNotExistsSql.some((s) => s.startsWith('where:v3.card_link_sent_at:>='))).toBe(true);
     // Unsent pending card requests and cancelled visits must not suppress coverage findings.
     expect(dbh._whereNotExistsSql).toContain('notNull:r.sent_at');
     expect(dbh._whereNotExistsSql).toContain('notNull:r2.sent_at');
@@ -169,7 +173,7 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     })).rejects.toThrow(/in-app ops digest disabled/);
   });
 
-  test('mixed findings + lookup failure writes companion partial digest without overwriting or retiring the standing alert', async () => {
+  test('mixed findings + lookup failure writes non-overwriting partial digest and throws scan-incomplete without retiring standing alert', async () => {
     const deliver = jest.fn(async () => ({ ok: true, channel: 'in_app' }));
     const retire = jest.fn(async () => 1);
     const blankWdo = {
@@ -183,21 +187,21 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
       customer_phone: '+19415550101',
     };
     const erroredVisit = { ...blankWdo, id: 'visit-wdo-err', customer_id: 'cust-b' };
-    const res = await runWdoOneTimeCardCoverageCheck(makeCheckDb([blankWdo, erroredVisit]), {
+    await expect(runWdoOneTimeCardCoverageCheck(makeCheckDb([blankWdo, erroredVisit]), {
       now: new Date('2026-12-10T13:17:00Z'),
       deliver,
       retire,
       apptTimeLookup: async (id) => (id === 'visit-wdo-ok' ? new Date('2026-12-10T18:00:00Z') : null),
-    });
-    expect(res).toMatchObject({ total: 1, blankPrice: 1, uncoveredPriced: 0, lookupErrors: 1, truncated: false, partial: true, itemKeys: ['visit-wdo-ok'] });
+    })).rejects.toThrow(/scan incomplete/);
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
       key: WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY,
-      dedupeKey: WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY,
     }));
+    expect(deliver.mock.calls[0][0].dedupeKey).toBeUndefined();
+    expect(deliver.mock.calls[0][0].refreshOnDedupe).toBeUndefined();
     expect(retire).not.toHaveBeenCalled();
   });
 
-  test('lookup failures (apptTime throw, null apptTime, saved-card error, payer_check_uncertain, or truncated scan) preserve standing alert and NEVER call retireIfClean', async () => {
+  test('lookup failures (apptTime throw, null apptTime, saved-card error, autopay error, or truncated scan) preserve standing alert, throw scan-incomplete, and NEVER call retireIfClean', async () => {
     const retire = jest.fn(async () => 1);
     const visit = {
       id: 'visit-err-1',
@@ -209,29 +213,26 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
       call_sms_cleared_at: null,
       customer_phone: '+19415550101',
     };
-    const errAppt = await runWdoOneTimeCardCoverageCheck(makeCheckDb([visit]), {
+    await expect(runWdoOneTimeCardCoverageCheck(makeCheckDb([visit]), {
       now: new Date('2026-12-10T13:17:00Z'),
       retire,
       apptTimeLookup: async () => { throw new Error('db timeout'); },
-    });
-    expect(errAppt).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 1, truncated: false, retired: false });
+    })).rejects.toThrow(/scan incomplete \(1 lookup error/);
     expect(retire).not.toHaveBeenCalled();
 
-    const nullAppt = await runWdoOneTimeCardCoverageCheck(makeCheckDb([visit]), {
+    await expect(runWdoOneTimeCardCoverageCheck(makeCheckDb([visit]), {
       now: new Date('2026-12-10T13:17:00Z'),
       retire,
       apptTimeLookup: async () => null,
-    });
-    expect(nullAppt).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 1, truncated: false, retired: false });
+    })).rejects.toThrow(/scan incomplete \(1 lookup error/);
     expect(retire).not.toHaveBeenCalled();
 
     jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockRejectedValueOnce(new Error('stripe down'));
-    const errCard = await runWdoOneTimeCardCoverageCheck(makeCheckDb([visit]), {
+    await expect(runWdoOneTimeCardCoverageCheck(makeCheckDb([visit]), {
       now: new Date('2026-12-10T13:17:00Z'),
       retire,
       apptTimeLookup: async () => new Date('2026-12-10T18:00:00Z'),
-    });
-    expect(errCard).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 1, truncated: false, retired: false });
+    })).rejects.toThrow(/scan incomplete \(1 lookup error/);
     expect(retire).not.toHaveBeenCalled();
 
     jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValueOnce(null);
@@ -245,21 +246,19 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
       if (table === 'customers') return { where() { return this; }, first() { return Promise.resolve({ id: 'cust-1', autopay_enabled: true }); } };
       return dbAutopayErr._baseChain;
     });
-    const errAutopay = await runWdoOneTimeCardCoverageCheck(dbAutopayErr, {
+    await expect(runWdoOneTimeCardCoverageCheck(dbAutopayErr, {
       now: new Date('2026-12-10T13:17:00Z'),
       retire,
       apptTimeLookup: async () => new Date('2026-12-10T18:00:00Z'),
-    });
-    expect(errAutopay).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 1, truncated: false, retired: false });
+    })).rejects.toThrow(/scan incomplete \(1 lookup error/);
     expect(retire).not.toHaveBeenCalled();
 
     const overflowRows = Array.from({ length: QUERY_LIMIT + 1 }, (_, i) => ({ ...visit, id: `visit-over-${i}` }));
-    const truncRes = await runWdoOneTimeCardCoverageCheck(makeCheckDb(overflowRows), {
+    await expect(runWdoOneTimeCardCoverageCheck(makeCheckDb(overflowRows), {
       now: new Date('2026-12-10T13:17:00Z'),
       retire,
       apptTimeLookup: async () => new Date('2026-12-15T18:00:00Z'),
-    });
-    expect(truncRes).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 0, truncated: true, retired: false });
+    })).rejects.toThrow(/truncated=true/);
     expect(retire).not.toHaveBeenCalled();
   });
 
