@@ -270,7 +270,7 @@ describe('nightly audit email chains after 4:40 AM day-replan (5:15 AM catch-up 
     isEnabled.mockImplementation((name) => name === 'cronJobs' || name === 'autoDispatch');
     runAutoDispatchAuditEmail.mockResolvedValueOnce({ sent: true });
     initScheduledJobs();
-    const { catchup15 } = findAuditCrons();
+    const { catchup15, dayReplan40 } = findAuditCrons();
 
     await catchup15[0][1]();
     expect(runExclusive.mock.calls.map(([name]) => name)).toEqual([
@@ -278,9 +278,34 @@ describe('nightly audit email chains after 4:40 AM day-replan (5:15 AM catch-up 
       'day-replan-nightly',
       'auto-dispatch-recurring',
     ]);
+    expect(runExclusive.mock.calls[0][2]).toEqual({ waitForLockMs: 10 * 60 * 1000 });
     expect(runExclusive.mock.calls[1][2]).toEqual({ recordHealth: false, waitForLockMs: 10 * 60 * 1000 });
     expect(runExclusive.mock.calls[2][2]).toEqual({ recordHealth: false, waitForLockMs: 10 * 60 * 1000 });
     expect(runAutoDispatchAuditEmail).toHaveBeenCalledWith(expect.objectContaining({ isCatchUpTick: true }));
+
+    // If a late 4:40 primary audit is still in flight at 5:15 AM, catch-up waits for it instead of getting dropped
+    jest.clearAllMocks();
+    isEnabled.mockImplementation((name) => name === 'cronJobs' || name === 'autoDispatch');
+    dayReplanMode.mockReturnValue('off');
+    let releasePrimary;
+    const primaryWait = new Promise((resolve) => { releasePrimary = resolve; });
+    const callOrder = [];
+    runAutoDispatchAuditEmail.mockImplementation(async ({ isCatchUpTick }) => {
+      callOrder.push(isCatchUpTick ? 'catchup-start' : 'primary-start');
+      if (!isCatchUpTick) {
+        await primaryWait;
+        callOrder.push('primary-deferred');
+        return { skipped: 'waiting_for_catchup', todayEt: '2026-12-14' };
+      }
+      callOrder.push('catchup-sent');
+      return { sent: true };
+    });
+    const pPrimary = dayReplan40[1]();
+    await new Promise((r) => setImmediate(r));
+    const pCatchup = catchup15[0][1]();
+    releasePrimary();
+    await Promise.all([pPrimary, pCatchup]);
+    expect(callOrder).toEqual(['primary-start', 'primary-deferred', 'catchup-start', 'catchup-sent']);
 
     // If a late day-replan still holds day-replan-nightly after wait timeout, fail health instead of sending stale email
     jest.clearAllMocks();

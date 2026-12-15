@@ -817,33 +817,47 @@ function nightPassLockOptions() {
 }
 
 const AUDIT_LOCK_WAIT_MS = 10 * 60 * 1000;
+let activePrimaryAudit = null;
 
 async function triggerNightlyAuditEmail(isCatchUpTick) {
   const { isEnabled } = require('../config/feature-gates');
   if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
+  // If a late 4:40 primary audit is still in flight on this process at 5:15 AM,
+  // wait for it first so runScheduled's same-process coalescing never drops the
+  // night's only catch-up tick; cross-replica overlap waits via waitForLockMs.
+  if (isCatchUpTick && activePrimaryAudit) await activePrimaryAudit.catch(() => {});
   const waitOpts = { recordHealth: false, waitForLockMs: AUDIT_LOCK_WAIT_MS };
-  try {
-    await runExclusive('auto-dispatch-audit-email', async () => {
-      const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
-      // Canonical lock order matches 4:40 AM day-replan (day-replan-nightly -> auto-dispatch-recurring)
-      // so neither 4:40 nor 5:15 catch-up can race a late day-replan or night writer (zero deadlock cycle).
-      const afterReplan = await runExclusive('day-replan-nightly', async () => {
-        const afterDispatch = await runExclusive('auto-dispatch-recurring', async () => {
-          const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
-          if (res && (res.skipped === 'query_failed' || res.error === true)) {
-            throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+  const outerOpts = isCatchUpTick ? { waitForLockMs: AUDIT_LOCK_WAIT_MS } : undefined;
+  const run = (async () => {
+    try {
+      await runExclusive('auto-dispatch-audit-email', async () => {
+        const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
+        // Canonical lock order matches 4:40 AM day-replan (day-replan-nightly -> auto-dispatch-recurring)
+        // so neither 4:40 nor 5:15 catch-up can race a late day-replan or night writer (zero deadlock cycle).
+        const afterReplan = await runExclusive('day-replan-nightly', async () => {
+          const afterDispatch = await runExclusive('auto-dispatch-recurring', async () => {
+            const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+            if (res && (res.skipped === 'query_failed' || res.error === true)) {
+              throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+            }
+          }, waitOpts);
+          if (afterDispatch && afterDispatch.skipped === true) {
+            throw new Error(`audit deferred (${afterDispatch.reason}) - night writer still holds lock`);
           }
         }, waitOpts);
-        if (afterDispatch && afterDispatch.skipped === true) {
-          throw new Error(`audit deferred (${afterDispatch.reason}) - night writer still holds lock`);
+        if (afterReplan && afterReplan.skipped === true) {
+          throw new Error(`audit deferred (${afterReplan.reason}) - day-replan still holds lock`);
         }
-      }, waitOpts);
-      if (afterReplan && afterReplan.skipped === true) {
-        throw new Error(`audit deferred (${afterReplan.reason}) - day-replan still holds lock`);
-      }
-    });
-  } catch (err) {
-    logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+      }, outerOpts);
+    } catch (err) {
+      logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+    }
+  })();
+  if (!isCatchUpTick) {
+    activePrimaryAudit = run;
+    try { await run; } finally { if (activePrimaryAudit === run) activePrimaryAudit = null; }
+  } else {
+    await run;
   }
 }
 

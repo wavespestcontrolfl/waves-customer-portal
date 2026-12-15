@@ -1402,4 +1402,14 @@ describe('5. Day replan DB status, plain owner copy, unnetted savings, and combi
     expect(shadowThenApply.mode).toBe('shadow');
     expect(nightlyAuditEmail._private.formatDayReplanStatusLine(shadowThenApply)).toBe('Overnight route re-plan: ran (shadow only — no visits moved).');
   });
+
+  test('counts distinct service dates in impact summary when two technicians save drive time on the same calendar date', () => {
+    const impact = nightlyAuditEmail._private.summarizeDayReplanImpact([
+      { id: 'p-tech1', technician_id: 't1', service_date: '2026-12-11', reason: 'accepted', saved_min: 18 },
+      { id: 'p-tech2', technician_id: 't2', service_date: '2026-12-11', reason: 'accepted', saved_min: 22 },
+    ]);
+    expect(impact.savedDays).toBe(1);
+    expect(impact.savedMin).toBe(40);
+    expect(impact.lines).toEqual(['Saved ~$34 (~40 min estimated) on 1 day.']);
+  });
 });

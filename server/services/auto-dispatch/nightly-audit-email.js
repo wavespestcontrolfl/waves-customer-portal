@@ -265,28 +265,36 @@ function formatUnappliedOverlapLine(plan, svcById) {
   const move = entries.length ? entries.map((e) => `${e.label} (${e.span})`).join('; ') : 'double-booking repair';
   return `${fmtShortDate(plan.service_date)}: ${move} — ${formatUnappliedReason(plan.apply_reason)}.${drive ? ` ${drive}.` : ''}`;
 }
-function tallyPlanImpact(s, plan) {
+function tallyPlanImpact(s, plan, idx) {
   const delta = finiteNum(plan.saved_min);
   const r = delta == null ? 0 : Math.round(delta);
+  const dateKey = toDateStr(plan.service_date) || `plan:${plan.id || idx}`;
   if (plan.reason === 'overlap_cleared') {
     if (r < 0) { s.overlapCostDays += 1; s.overlapExtraMin += Math.abs(r); }
     else if (r > 0) { s.overlapSaveDays += 1; s.overlapSavedMin += r; }
     else { s.overlapZeroDays += 1; }
-  } else if (r > 0) { s.savedDays += 1; s.savedMin += r; }
-  else if (r < 0) { s.routeExtraDays += 1; s.routeExtraMin += Math.abs(r); }
+  } else if (r > 0) { s.savedDates.add(dateKey); s.savedMin += r; }
+  else if (r < 0) { s.routeExtraDates.add(dateKey); s.routeExtraMin += Math.abs(r); }
 }
 function summarizeDayReplanImpact(appliedPlans = []) {
-  const s = { savedDays: 0, savedMin: 0, routeExtraDays: 0, routeExtraMin: 0, overlapCostDays: 0, overlapExtraMin: 0, overlapZeroDays: 0, overlapSaveDays: 0, overlapSavedMin: 0 };
-  for (const plan of appliedPlans) tallyPlanImpact(s, plan);
+  const s = { savedDates: new Set(), savedMin: 0, routeExtraDates: new Set(), routeExtraMin: 0, overlapCostDays: 0, overlapExtraMin: 0, overlapZeroDays: 0, overlapSaveDays: 0, overlapSavedMin: 0 };
+  appliedPlans.forEach((plan, idx) => tallyPlanImpact(s, plan, idx));
+  const savedDays = s.savedDates.size;
+  const routeExtraDays = s.routeExtraDates.size;
   const $ = (min) => Math.round(min * DRIVE_DOLLARS_PER_MIN);
   const u = (n, one, many) => (n === 1 ? one : many);
   const lines = [];
-  if (s.savedDays > 0) lines.push(`Saved ~$${$(s.savedMin)} (~${s.savedMin} min estimated) on ${s.savedDays} ${u(s.savedDays, 'day', 'days')}.`);
-  if (s.routeExtraDays > 0) lines.push(`Added ~$${$(s.routeExtraMin)} (+${s.routeExtraMin} min estimated) on ${s.routeExtraDays} ${u(s.routeExtraDays, 'day', 'days')}.`);
+  if (savedDays > 0) lines.push(`Saved ~$${$(s.savedMin)} (~${s.savedMin} min estimated) on ${savedDays} ${u(savedDays, 'day', 'days')}.`);
+  if (routeExtraDays > 0) lines.push(`Added ~$${$(s.routeExtraMin)} (+${s.routeExtraMin} min estimated) on ${routeExtraDays} ${u(routeExtraDays, 'day', 'days')}.`);
   if (s.overlapCostDays > 0) lines.push(`Spent ~$${$(s.overlapExtraMin)} (+${s.overlapExtraMin} min estimated) fixing ${s.overlapCostDays} ${u(s.overlapCostDays, 'double-booking', 'double-bookings')}.`);
   if (s.overlapZeroDays > 0) lines.push(`Fixed ${s.overlapZeroDays} ${u(s.overlapZeroDays, 'double-booking', 'double-bookings')} with $0 extra drive (+0 min estimated).`);
   if (s.overlapSaveDays > 0) lines.push(`Saved ~$${$(s.overlapSavedMin)} (~${s.overlapSavedMin} min estimated) while fixing ${s.overlapSaveDays} ${u(s.overlapSaveDays, 'double-booking', 'double-bookings')}.`);
-  return { ...s, savedDollars: $(s.savedMin), overlapExtraDollars: $(s.overlapExtraMin), lines };
+  return {
+    savedDays, savedMin: s.savedMin, routeExtraDays, routeExtraMin: s.routeExtraMin,
+    overlapCostDays: s.overlapCostDays, overlapExtraMin: s.overlapExtraMin,
+    overlapZeroDays: s.overlapZeroDays, overlapSaveDays: s.overlapSaveDays, overlapSavedMin: s.overlapSavedMin,
+    savedDollars: $(s.savedMin), overlapExtraDollars: $(s.overlapExtraMin), lines,
+  };
 }
 const isEtToday = (ts, todayEt) => Boolean(ts && etDateString(new Date(ts)) === todayEt);
 const STARTED_HEALTH_STATUS = { failed: 'failed', deploy_interrupted: 'interrupted', running: 'did_not_finish' };
