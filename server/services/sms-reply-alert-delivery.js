@@ -233,13 +233,45 @@ function isBellDelivered(stats) {
   return Boolean(stats && !stats.error && (stats.bellWritten || Number(stats.push?.sent || 0) > 0));
 }
 
+// The shared outbound automated-SMS sender number (+19413187612) doubles as the
+// Bradenton/Lakewood Ranch office line. When a prospect who called Sarasota,
+// Venice, or Parrish replies to an automated voicemail/quote text sent from
+// +19413187612, attribute the bell to the line they actually called within 30d.
+const SHARED_AUTO_SMS_LAST10 = '9413187612';
+const CALL_ORIGIN_ATTRIBUTION_DAYS = 30;
+
+async function resolveUnknownOfficeSource(From, To, numberConfig) {
+  const fallback = officeLineWords(numberConfig);
+  const toDigits = String(To || '').replace(/\D/g, '').slice(-10);
+  const fromDigits = String(From || '').replace(/\D/g, '').slice(-10);
+  if (toDigits !== SHARED_AUTO_SMS_LAST10 || fromDigits.length !== 10) return fallback;
+  try {
+    const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+    const since = new Date(Date.now() - CALL_ORIGIN_ATTRIBUTION_DAYS * 24 * 60 * 60 * 1000);
+    const call = await whereNotSandboxCall(db('call_log'))
+      .where('direction', 'inbound')
+      .where('created_at', '>=', since)
+      .whereRaw("RIGHT(regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [fromDigits])
+      .whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) != ?", [SHARED_AUTO_SMS_LAST10])
+      .whereRaw("NULLIF(BTRIM(COALESCE(metadata->>'location', '')), '') IS NOT NULL")
+      .orderBy('created_at', 'desc')
+      .first(db.raw("metadata->>'location' AS location"));
+    const loc = String(call?.location || '').trim();
+    if (loc) return `the ${loc} line`;
+  } catch (err) {
+    logger.warn('[twilio-webhook] unknown office source lookup failed', { code: err?.code || err?.name || 'error' });
+  }
+  return fallback;
+}
+
 // True when the ring landed (a bell row written or refreshed, or a push sent): the caller then skips the quiet row.
 // False when the text is not eligible, or the ring failed (the quiet row stays as the fallback).
 // Never throws.
 async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, ...rest }) {
   try {
     if (!isRingableUnknownText({ ...rest, message, mediaCount })) return false;
-    const stats = await ringTrackingLineTextBell({ From, MessageSid, source: officeLineWords(rest.numberConfig), message });
+    const source = await resolveUnknownOfficeSource(From, rest.To, rest.numberConfig);
+    const stats = await ringTrackingLineTextBell({ From, MessageSid, source, message });
     return isBellDelivered(stats);
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office text ring failed', { code: err?.code || err?.name || 'error' });

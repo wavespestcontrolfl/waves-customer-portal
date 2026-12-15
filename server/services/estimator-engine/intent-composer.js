@@ -53,6 +53,7 @@ WHEN TO SKIP (decision="skip", with skip_reason):
 - The call is not actually a quote request (wrong number, vendor, existing-service complaint, reschedule).
 - You cannot tell what service the caller wants even with the SMS thread and profile.
 - Mixed-use or multi-parcel property discussions that need human scoping.
+- Do NOT skip when a caller explicitly asks for a pest or lawn quote while also mentioning "assess my situation", "take a look", or "possibly/maybe quarterly" — draft the requested service (default pest frequency=quarterly); skip only when they ask purely for an on-site assessment with no quote requested.
 Skipping is the correct, expected output for those — a wrong guessed estimate in front of a customer is worse than no draft.
 
 EVIDENCE (required): for every service you select, and for frequency/commercial decisions, include a verbatim quote from the transcript or SMS thread (speaker: caller or agent) that supports it. Quotes must appear character-for-character in the source text.

@@ -2070,15 +2070,29 @@ async function voicemailCallbackReminderPass(now, clock) {
   }
 }
 
+// Held AI call quote draft 30-min reminder (draft-review-reminder.js; owner 2026-12-14): an open estimator_engine
+// draft bell whose estimate is still an unsent draft after 30 business minutes (Mon-Sat 8 AM-6 PM ET) sends ONE
+// admin-only phone banner. After the closes above, so a bell this run just closed sends nothing.
+async function draftReviewReminderPass(now, clock) {
+  try {
+    return (await require('./draft-review-reminder').runDraftReviewReminder({ now, ...(clock ? { clock } : {}) })).reminded || null;
+  } catch (err) {
+    logger.warn(`[alert-relevance] the draft review reminder pass failed: ${errSummary(err)}`);
+    return null;
+  }
+}
+
 // The reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
 async function reminderPasses(now, clock) {
   const leadCallReminders = await leadCallReminderPass(now, clock);
   const newLeadRealerts = await newLeadRealertPass(now, clock);
   const voicemailCallbackReminders = await voicemailCallbackReminderPass(now, clock);
+  const draftReviewReminders = await draftReviewReminderPass(now, clock);
   return {
     ...(leadCallReminders ? { leadCallReminders } : {}),
     ...(newLeadRealerts ? { newLeadRealerts } : {}),
     ...(voicemailCallbackReminders ? { voicemailCallbackReminders } : {}),
+    ...(draftReviewReminders ? { draftReviewReminders } : {}),
   };
 }
 
