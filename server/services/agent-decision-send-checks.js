@@ -179,10 +179,10 @@ async function labelFactsBlock({ decision, outgoingBody }) {
 // now says again what prompts 25 to 28 said (Charlotte County is served except Punta Gorda), so an UNEDITED draft from 29 to 36
 // is refused too: it could turn away a customer who is now served; a person rewrites it. Prompts 25 to 28 and 37_n on
 // (sms-shadow-drafter.js) were not affected by that.
-// HOLIDAYS LINE (owner 2026-11-24): every prompt below 41_n carried COMPANY FACTS line 6, "We work Sundays and holidays, same as any
-// other day". Waves is now closed on six holidays, so an unedited draft from any of them could promise a visit on one of those days
-// (prompts 25 to 28 and 37 to 40 included); a person rewrites it. 41_n on (sms-shadow-drafter.js) carry the closed-days line.
-const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 41;
+// HOLIDAYS ACTUAL DATES ONLY (owner 2026-12-15, "actual only"): prompts 41_n to 96_n carried COMPANY FACTS line 6 saying
+// weekend holidays also close the observed Friday/Monday. Waves now closes on the actual holiday date only, so an unedited
+// draft from any prompt below 97n is refused; a person rewrites it. 97n on (sms-shadow-drafter.js) carry the actual-date line.
+const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 97;
 function draftedBeforeAnswerBook(decision) {
   const m = /^house_voice_v12_real_answers(\d*)/.exec(String(decision?.prompt_version || ''));
   if (!m) return false;

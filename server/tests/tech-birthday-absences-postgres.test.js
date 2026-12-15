@@ -363,7 +363,7 @@ postgres('technician days off (real Postgres, rolled back)', () => {
       expect(closed.has('2026-12-25')).toBe(true);
     });
 
-    test('Thanksgiving (a Thursday), a Sunday July 4 (its observed Monday is closed), NULL work_days and an every-day list give no row', async () => {
+    test('Thanksgiving (a Thursday), NULL work_days and an every-day list give no row; Sunday July 4 2027 gives Monday July 5 when observed weekdays stay open', async () => {
       await setClosures(['thanksgiving', 'independence_day']);
       const monThu = await makeTech('Synthetic MonThu2', { work_days: MON_THU });
       const nullDays = await makeTech('Synthetic NullDays');
@@ -373,10 +373,10 @@ postgres('technician days off (real Postgres, rolled back)', () => {
       expect(await rowsFor(nullDays.id)).toEqual([]);
       expect(await svc.syncTechDaysOff({ now: HOLIDAY_NOW, technicianIds: [allDays.id] })).toMatchObject({ written: 0, failed: 0 });
       expect(await rowsFor(allDays.id)).toEqual([]);
-      // July 4 2027 (Sunday): the pure rule names Monday 07-05, which the observed closure covers
+      // July 4 2027 (Sunday): Waves stays open on Monday 07-05 (owner 2026-12-15 "actual only"), so a Mon-Thu tech takes Monday 07-05 off.
       const july = await svc.syncTechDaysOff({ now: new Date('2027-06-20T17:00:00Z'), technicianIds: [monThu.id] });
-      expect(july).toMatchObject({ written: 0, failed: 0 });
-      expect(await rowsFor(monThu.id)).toEqual([]);
+      expect(july).toMatchObject({ written: 1, failed: 0 });
+      expect(await openDates(monThu.id)).toEqual(['2027-07-05']);
     });
 
     test('a birthday on the same date as a taken day is one row, and a second tick writes nothing', async () => {

@@ -90,8 +90,8 @@ describe('gate on', () => {
 
   test('prompt version is bumped, distinguishable, and fits the column', () => {
     // '_cf' = COMPANY FACTS, '_cfl' = + LABEL FACTS (PR #5416), '_cflv' = + VISIT STATUS & OPEN LOOPS (PR #5499), 'cflvp' = + PAYMENT FACTS (PR #5331), numeric token 5 = FREE RE-SERVICE (PR #5336) + a fresh identity above PR #5334's 3 (LIVE ETA) and #5416's 3_cfl (4 was the pre-contract claim checker, never merged); '7_m' (#5610) = the compact scheme: number 6 + one cumulative key 'm' (+ MISSED VISIT).
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers93_n');
-    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers93_n+e');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers97n');
+    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers97n+e');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers_cf');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers2');
@@ -175,14 +175,15 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
   });
   test('the retired wording is kept verbatim so earlier stored renders can be rebuilt', () => {
     expect(Object.keys(RETIRED_COMPANY_FACT_LINES).sort()).toEqual(['0', '10', '22', '6']);
-    // line 6, holidays (owner 2026-11-24): the wording before Waves closed on six holidays
-    expect(RETIRED_COMPANY_FACT_LINES[6]).toBe('We work Sundays and holidays, same as any other day.');
+    // line 6, holidays: 2026-11-24 observed-weekday wording (retired 2026-12-15 "actual only"); original pre-2026-11-24 wording moved to OLDER_RETIRED
+    expect(RETIRED_COMPANY_FACT_LINES[6]).toContain('falls on a Saturday, we are also closed the Friday before');
     expect(RETIRED_COMPANY_FACT_LINES[0]).toMatch(/include an interior spray as well as the exterior/);
     expect(RETIRED_COMPANY_FACT_LINES[10]).toMatch(/accept cards at the visit, never cash/);
     // line 22 was reworded twice on 2026-11-23 (a hold of places until a second technician was hired); the hold ended with the
     // hire, so the line says again what it said before. The seven-place hold wording is the newest retired one, the six-place one the older.
     expect(RETIRED_COMPANY_FACT_LINES[22]).toMatch(/not taking new customers in Rotonda, Placida, Boca Grande, Babcock Ranch, Gulf Cove, Charlotte Harbor or Deep Creek yet/);
-    expect(Object.keys(OLDER_RETIRED_COMPANY_FACT_LINES)).toEqual(['22']);
+    expect(Object.keys(OLDER_RETIRED_COMPANY_FACT_LINES).sort()).toEqual(['22', '6']);
+    expect(OLDER_RETIRED_COMPANY_FACT_LINES[6]).toBe('We work Sundays and holidays, same as any other day.');
     expect(OLDER_RETIRED_COMPANY_FACT_LINES[22]).toMatch(/not taking new customers in Port Charlotte, Englewood, Rotonda, Placida, Boca Grande or Babcock Ranch yet/);
   });
   test('the holidays line says Waves is closed on the six holidays and works Sundays and every other holiday (owner 2026-11-24)', () => {
@@ -222,22 +223,25 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
     expect(factsLineMatchesSettings({ closedHolidays: six.slice(1), weeklyDaysOff: [] })).toBe(false);
     expect(factsLineMatchesSettings({})).toBe(false);
   });
-  test('the holidays line states the observed-weekday rule, and holidays.js closes exactly those days (Christmas 2027 is a Saturday)', () => {
+  test('the holidays line states the actual-dates-only rule, and holidays.js closes only those dates (owner 2026-12-15)', () => {
     const { holidaysBetween } = require('../services/scheduling/holidays');
     const line = COMPANY_FACTS[6];
-    expect(line).toContain('falls on a Saturday, we are also closed the Friday before');
-    expect(line).toContain('falls on a Sunday, we are also closed the Monday after');
-    // only the three fixed-date holidays can fall on a weekend; the line names exactly those
-    for (const fixed of ["New Year's Day", 'the 4th of July', 'Christmas']) expect(line.split('falls on a Saturday')[0]).toContain(fixed);
+    expect(line).toContain('actual holiday date only, not on an observed weekday when a holiday falls on a weekend');
+    expect(line).not.toContain('also closed the Friday before');
+    expect(line).not.toContain('also closed the Monday after');
     const big6 = ['new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas'];
     const closed = (from, to) => holidaysBetween(from, to, big6).map((d) => d.date);
-    // Christmas 2027 is Saturday 12-25: Friday 12-24 is closed too
-    expect(closed('2027-12-20', '2027-12-30')).toEqual(['2027-12-24', '2027-12-25']);
-    // Christmas 2022 is a Sunday: Monday 12-26 is closed too
-    expect(closed('2022-12-20', '2022-12-30')).toEqual(['2022-12-25', '2022-12-26']);
-    // New Year's Day 2028 is a Saturday: Friday 2027-12-31 is closed
-    expect(closed('2027-12-28', '2028-01-04')).toEqual(['2027-12-31', '2028-01-01']);
-    // Black Friday, Christmas Eve on a weekday (2026-12-24) and New Year's Eve stay open
+    // 2027: exactly 6 actual dates (Mon Jul 5, Fri Dec 24, Fri Dec 31 stay open)
+    expect(closed('2027-01-01', '2027-12-31')).toEqual([
+      '2027-01-01', '2027-05-31', '2027-07-04', '2027-09-06', '2027-11-25', '2027-12-25',
+    ]);
+    // Christmas 2027 is Saturday 12-25: Friday 12-24 stays open
+    expect(closed('2027-12-20', '2027-12-30')).toEqual(['2027-12-25']);
+    // July 4 2027 is Sunday 07-04: Monday 07-05 stays open
+    expect(closed('2027-07-01', '2027-07-07')).toEqual(['2027-07-04']);
+    // New Year's Day 2028 is Saturday 01-01: Friday 2027-12-31 stays open
+    expect(closed('2027-12-28', '2028-01-04')).toEqual(['2028-01-01']);
+    // Black Friday, Christmas Eve and New Year's Eve stay open
     expect(closed('2026-11-27', '2026-11-27')).toEqual([]);
     expect(closed('2026-12-24', '2026-12-24')).toEqual([]);
     expect(closed('2026-12-31', '2026-12-31')).toEqual([]);
@@ -272,7 +276,7 @@ describe('fact lines pass the drafter\'s own compliance screens', () => {
   });
   test('plain restatements of the facts are not banned copy', () => {
     for (const reply of [
-      'We are closed on New Year\'s Day, Memorial Day, the 4th of July, Labor Day, Thanksgiving and Christmas. When New Year\'s Day, the 4th of July or Christmas falls on a Saturday, we are also closed the Friday before. When one falls on a Sunday, we are also closed the Monday after. We work Sundays and all other holidays.',
+      'We are closed on New Year\'s Day, Memorial Day, the 4th of July, Labor Day, Thanksgiving and Christmas. We close on the actual holiday date only, not on an observed weekday when a holiday falls on a weekend. We work Sundays and all other holidays.',
       'Rain is fine once the treatment has dried and bonded to surfaces; after that it holds up to weather.',
       'You can pay by the card on file, or by check or cash through the office, or mail a check to Waves Pest Control, 13649 Luxe Ave #110, Bradenton, FL 34211.',
       'You and the friend you refer each get a $25 credit.',
@@ -526,13 +530,14 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
   const facts = require('../services/sms-company-facts');
   const { LABEL_FACTS_NONE_SECTION } = require('../services/sms-label-facts');
   const { exactLabelFactsSection: labelSectionOf } = facts;
-  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[1]; // the 29-line render live 2026-11-25 (prompts 45 to 52): today's wording, seven lines fewer
-  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[2]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44): today's wording, five lines fewer
-  const holidaysRender = facts.knownCompanyFactsRenders()[3]; // the 26-line render with the old holidays line 6 only (prompts 25 to 28 and 37 to 40), until 2026-11-24
-  const holdRender = facts.knownCompanyFactsRenders()[4]; // the 26-line render of the seven-place hold (prompts 33 to 36), live 2026-11-23 for hours
-  const serviceAreaRender = facts.knownCompanyFactsRenders()[5]; // the 26-line render of the six-place hold (prompts 29 to 32)
-  const oldRender = facts.knownCompanyFactsRenders()[6]; // the 19-line render live from 2026-10-09 to 2026-10-22
-  const oldestRender = facts.knownCompanyFactsRenders()[7]; // the 16-line render of 2026-10-03
+  const observedHolidaysRender = facts.knownCompanyFactsRenders()[1]; // the 36-line render live 2026-11-25 to 2026-12-15 (prompts 53 to 96): observed-weekday line 6
+  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[2]; // the 29-line render live 2026-11-25 (prompts 45 to 52): observed-weekday line 6
+  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[3]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44): observed-weekday line 6
+  const holidaysRender = facts.knownCompanyFactsRenders()[4]; // the 26-line render with the pre-2026-11-24 holidays line 6 only (prompts 25 to 28 and 37 to 40)
+  const holdRender = facts.knownCompanyFactsRenders()[5]; // the 26-line render of the seven-place hold (prompts 33 to 36), live 2026-11-23 for hours
+  const serviceAreaRender = facts.knownCompanyFactsRenders()[6]; // the 26-line render of the six-place hold (prompts 29 to 32)
+  const oldRender = facts.knownCompanyFactsRenders()[7]; // the 19-line render live from 2026-10-09 to 2026-10-22
+  const oldestRender = facts.knownCompanyFactsRenders()[8]; // the 16-line render of 2026-10-03
   // per-customer head long enough that the company section would not fit a raw 6,000-char prefix
   const head = `CUSTOMER: synthetic\n${Array.from({ length: 110 }, (_, n) => `SERVICE HISTORY ${n}: Quarterly Pest completed`).join('\n')}\n`;
   const tail = 'BILLING:\n- balance: none\nRECENT PHONE CALLS:\n- 2026-10-01: caller was told the tech arrives Thursday\nRECENT SMS THREAD:\n[CUSTOMER] THREAD_SENTINEL';
@@ -567,16 +572,19 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
       expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== hold.split('\n')[i])).toHaveLength(2);
       expect(hold).toContain('We work Sundays and holidays, same as any other day.');
     }
-    // the render before the holidays change differs from today's in the holidays line 6 only
+    // the render live until 2026-12-15 differs from today's in the holidays line 6 only (observed-weekday wording -> actual-date-only wording)
+    expect(observedHolidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(36);
+    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== observedHolidaysRender.split('\n')[i])).toHaveLength(1);
+    expect(observedHolidaysRender).toContain('falls on a Saturday, we are also closed the Friday before');
+    // the render before the 2026-11-24 holidays change differs from today's in the holidays line 6 only
     expect(holidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(26);
     expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== holidaysRender.split('\n')[i])).toHaveLength(1);
-    // the render live until the standing answers were added is the first 26 lines of today's list, word for word
+    // the 26-line and 29-line renders from Nov 24-25 carry the observed-weekday line 6 and are prefixes of observedHolidaysRender
     expect(beforeStandingAnswersRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(26);
-    expect(facts.renderCompanyFactsSection().startsWith(beforeStandingAnswersRender.replace(/\n$/, '\n'))).toBe(true);
+    expect(observedHolidaysRender.startsWith(beforeStandingAnswersRender.replace(/\n$/, '\n'))).toBe(true);
     expect(beforeStandingAnswersRender).not.toContain('emergency and overnight');
-    // the render live until the staff facts were added is the first 29 lines of today's list, word for word
     expect(beforeStaffFactsRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(29);
-    expect(facts.renderCompanyFactsSection().startsWith(beforeStaffFactsRender.replace(/\n$/, '\n'))).toBe(true);
+    expect(observedHolidaysRender.startsWith(beforeStaffFactsRender.replace(/\n$/, '\n'))).toBe(true);
     expect(holidaysRender).toContain('We work Sundays and holidays, same as any other day.');
     expect(holidaysRender).toContain('Charlotte County except Punta Gorda');
     expect(facts.renderCompanyFactsSection()).not.toContain('same as any other day');
@@ -713,16 +721,16 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(verdict.reason).toMatch(/company fact retired/);
     const snap = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers14_n', getBody: () => body })({});
     expect(snap.ok).toBe(false);
-    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers41_n', getBody: () => 'See you Tuesday!' })({});
+    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers97n', getBody: () => 'See you Tuesday!' })({});
     expect(fresh.ok).toBe(true);
   });
-  // Owner rulings 2026-11-23 (service area hold, ended when the second technician was hired) and 2026-11-24 (closed on six holidays):
-  // a draft from any prompt below 41 carries a line that is wrong today (29 to 36 turned places away; every one of them said Waves
-  // works every holiday), so an unedited one is refused. 41 and later are current.
-  test('an unedited draft from any prompt below 41 is refused; 41 and later are not', async () => {
+  // Owner rulings 2026-11-23 (service area hold), 2026-11-24 (closed on six holidays) and 2026-12-15 (actual holiday dates only):
+  // a draft from any prompt below 97 carries a retired company-facts line (41 to 96 said weekend holidays also close observed weekdays),
+  // so an unedited one is refused. 97 and later are current.
+  test('an unedited draft from any prompt below 97 is refused; 97 and later are not', async () => {
     const sc = require('../services/agent-decision-send-checks');
-    const body = 'We work Sundays and holidays, same as any other day.';
-    for (const v of ['25_n', '26_n', '28_n', '29_n', '30_n', '32_n', '33_n', '36_n', '37_n', '40_n', '29_n+e', '32_n+bcelmvA', '33_n+c', '36_n+bcelmvA', '37_n+e', '40_n+bcelmvA']) {
+    const body = 'When Christmas falls on a Saturday, we are also closed the Friday before.';
+    for (const v of ['25_n', '29_n', '33_n', '37_n', '40_n', '41_n', '53_n', '93_n', '96_n', '96_n+e', '96_n+bcelmvA']) {
       const row = { id: 'd1', input_snapshot: '{}', prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body };
       // immediate send, scheduled send, the provider-boundary row check and the auto-send snapshot check
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: body })).toMatch(/company fact retired/);
@@ -733,7 +741,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
       // a staff-edited body goes out
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: `${body} Please confirm.` })).toBeNull();
     }
-    for (const v of ['41_n', '42_n', '43_n', '44_n', '45_n', '48_n', '49_n', '52_n', '42_n+c', '41_n+e', '44_n+bcelmvA', '48_n+bcelmvA', '52_n+bcelmvA']) {
+    for (const v of ['97n', '98n', '99n', '100n', '97n+c', '97n+e', '100n+bcelmvA']) {
       expect(retiredCompanyFactBlock({ decision: { prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body }, outgoingBody: body })).toBeNull();
     }
     // older than the answer book is still refused
@@ -754,7 +762,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(retiredCompanyFactBlock({ decision, outgoingBody: RETIRED_COMPANY_FACT_LINES[10] })).toMatch(/company fact retired/);
   });
   test('a draft from the answer-book prompts, or not a real-answers draft, is never refused by it', () => {
-    for (const prompt_version of ['house_voice_v12_real_answers41_n', 'house_voice_v12_real_answers42_n+c', 'house_voice_v11', null]) {
+    for (const prompt_version of ['house_voice_v12_real_answers97n', 'house_voice_v12_real_answers98n+c', 'house_voice_v11', null]) {
       for (const body of [COMPANY_FACTS[10], 'We don’t take cash during your visit; please pay cash through the office.', COMPANY_FACTS[0]]) {
         expect(retiredCompanyFactBlock({ decision: { prompt_version }, outgoingBody: body })).toBeNull();
       }
@@ -800,16 +808,14 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
     expect(heldPlaceInConversationContext('CUSTOMER: synthetic\nADDRESS: 1 Sample Way, Port Charlotte, FL 33952\n')).toBe(true);
     expect(heldPlaceInConversationContext(null)).toBe(false);
   });
-  test('every earlier render carries the retired holidays line; today\'s render and typed text do not (owner 2026-11-24)', () => {
+  test('every earlier render carries a retired holidays line; today\'s render and typed text do not (owner 2026-11-24 & 2026-12-15)', () => {
     const { carriesRetiredHolidayLine, carriesRetiredServiceAreaLine } = cf;
     const block = (render, thread = '') => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n${thread}`;
     const [today, ...earlier] = knownCompanyFactsRenders();
     expect(earlier.length).toBeGreaterThan(0);
-    // keyed on the recorded render: the messages never matter ("December 25?" / "Yes" is as stale as "Christmas?")
-    // earlier[0] (prompts 45 to 52) and earlier[1] (prompts 41 to 44) have the closed-holidays line, so they are not retired
-    expect(carriesRetiredHolidayLine(block(earlier[0]))).toBe(false);
-    expect(carriesRetiredHolidayLine(block(earlier[1]))).toBe(false);
-    for (const render of earlier.slice(2)) {
+    // keyed on the recorded render: every earlier render carries either the 2026-11-24 observed-weekday line (RETIRED[6])
+    // or the pre-2026-11-24 no-closures line (OLDER_RETIRED[6]), so all earlier renders are retired on holidays.
+    for (const render of earlier) {
       expect(carriesRetiredHolidayLine(block(render))).toBe(true);
       expect(carriesRetiredHolidayLine(block(render, '[CUSTOMER] December 25?\n[STAFF] Yes'))).toBe(true);
     }
@@ -818,20 +824,21 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
     // a header typed into a thread proves nothing, and neither does a missing company section
     expect(carriesRetiredHolidayLine('no billing line')).toBe(false);
     expect(carriesRetiredHolidayLine(null)).toBe(false);
-    // the line each prior render is built with is the one RETIRED_COMPANY_FACT_LINES keeps
-    for (const render of earlier.slice(2)) expect(render).toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
+    // earlier[0..2] carry the 2026-11-24 observed-weekday line (RETIRED[6]); earlier[3..] carry the pre-2026-11-24 line (OLDER_RETIRED[6])
+    for (const render of earlier.slice(0, 3)) expect(render).toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
+    for (const render of earlier.slice(3)) expect(render).toContain(cf.OLDER_RETIRED_COMPANY_FACT_LINES[6]);
     expect(today).not.toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
-    // the service-area gate is separate: the render live until the holidays change (prompts 25 to 28, 37 to 40) had today's service-area line
-    expect(carriesRetiredServiceAreaLine(block(earlier[0]))).toBe(false);
-    expect(carriesRetiredServiceAreaLine(block(earlier[1]))).toBe(false);
-    expect(carriesRetiredServiceAreaLine(block(earlier[2]))).toBe(false);
-    for (const render of earlier.slice(3)) expect(carriesRetiredServiceAreaLine(block(render))).toBe(true);
+    expect(today).not.toContain(cf.OLDER_RETIRED_COMPANY_FACT_LINES[6]);
+    // the service-area gate is separate: earlier[0..3] carried today's service-area line
+    for (const render of earlier.slice(0, 4)) expect(carriesRetiredServiceAreaLine(block(render))).toBe(false);
+    for (const render of earlier.slice(4)) expect(carriesRetiredServiceAreaLine(block(render))).toBe(true);
     expect(carriesRetiredServiceAreaLine(block(today))).toBe(false);
   });
   test('the retired topics are those of the block\'s own render: the 26-line render keeps payment and inside-spray exchanges', () => {
     const block = (render) => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n`;
-    const [, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
-    // the 41 to 44 render carries no retired line, and it is a prefix of today's render: no topic is retired for it
+    const [, observed36, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
+    // the renders carrying only a retired holiday line have no retired service-area/payment/inside topic regex (holidays are keyed on carriesRetiredHolidayLine)
+    expect(cf.retiredTopicReForBlock(block(observed36))).toBeNull();
     expect(cf.retiredTopicReForBlock(block(beforeStaff))).toBeNull();
     expect(cf.retiredTopicReForBlock(block(beforeStanding))).toBeNull();
     // both 26-line hold renders (seven places, six places) keep today's payment and inside-spray lines

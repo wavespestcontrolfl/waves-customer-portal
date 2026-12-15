@@ -34,8 +34,9 @@
  *     week). A Friday or Saturday holiday gives a Monday to Thursday technician the Thursday before. None earlier in the
  *     week: no row;
  *   - own date Sunday, not a work day: the first work day after it (Monday for a Monday to Thursday technician);
- *   - a taken day that Waves is itself closed on (a closed holiday, its observed weekday, a weekly day off or a
- *     one-off blackout date) gets no row: a Sunday July 4 is taken on Monday July 5, which Waves closes as the observed day.
+ *   - a taken day that Waves is itself closed on (a closed holiday, a weekly day off or a one-off blackout date)
+ *     gets no row. Since 2026-12-15 ("actual only"), Waves does not close observed weekdays, so a Sunday July 4
+ *     gives a Monday to Thursday technician Monday July 5 off while Waves stays open.
  * A holiday-taken row is an ordinary row of the same source and reason as a birthday row; a date that is both is one row.
  * If the closure settings cannot be read, no holiday row is written and none is cleared in that pass (a row of a
  * technician who still has a birthday that day, or who is no longer assignable, is handled as usual); the read failure

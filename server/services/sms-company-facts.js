@@ -42,9 +42,9 @@ const COMPANY_FACTS = Object.freeze([
   'We treat honeybees. Offer the soonest available time.',
   'Wildlife: we do rodent trapping only. Snakes, raccoons, squirrels and other wildlife are referred to a wildlife company.',
   // Owner 2026-11-24: Waves is closed on the Big 6 holidays (scheduling/holidays.js keys new_years_day,
-  // memorial_day, independence_day, labor_day, thanksgiving, christmas); every other day works. The three fixed-date ones
-  // (New Year's Day, 4th of July, Christmas) also close the observed weekday when they fall on a weekend (holidays.js).
-  'We are closed on New Year\'s Day, Memorial Day, the 4th of July, Labor Day, Thanksgiving and Christmas. When New Year\'s Day, the 4th of July or Christmas falls on a Saturday, we are also closed the Friday before. When one falls on a Sunday, we are also closed the Monday after. We work Sundays and all other holidays. For a given date, the open times we offer are the final word.',
+  // memorial_day, independence_day, labor_day, thanksgiving, christmas); every other day works.
+  // Owner 2026-12-15 ("actual only"): Waves closes on the holiday's actual calendar date only, never an observed weekday.
+  'We are closed on New Year\'s Day, Memorial Day, the 4th of July, Labor Day, Thanksgiving and Christmas. We close on the actual holiday date only, not on an observed weekday when a holiday falls on a weekend. We work Sundays and all other holidays. For a given date, the open times we offer are the final word.',
   'Rain: a treatment needs to dry and bond to surfaces; after that it holds up to weather.',
   'Lawn program: fertilizer, weed control and insect control only. No mowing. Treatments follow a seasonal rotation. Never name product brands.',
   'Watering advice you may give: follow the county\'s watering days, water early in the morning, and water deeply and less often.',
@@ -129,19 +129,23 @@ const moneyPolicyFacts = () => COMPANY_FACTS.filter((f) => MONEY_POLICY_FACT_PRE
 // 22, the service area: owner 2026-11-23 held places until a second technician was hired, in two wordings (six places,
 // then seven the same day); the hold ended with the hire and the line says again what it said before 2026-11-23. So the
 // newest hold wording is here and the first one is in OLDER_RETIRED_COMPANY_FACT_LINES;
-// 6, holidays: owner 2026-11-24 closed Waves on six holidays, so "we work Sundays and holidays, same as any other day" ended).
+// 6, holidays: owner 2026-11-24 closed Waves on six holidays (+ observed weekdays, ending "we work Sundays and holidays,
+// same as any other day"), then owner 2026-12-15 ("actual only") removed observed-weekday closures. So the 2026-11-24
+// observed-weekday wording is here and the original pre-2026-11-24 wording is in OLDER_RETIRED_COMPANY_FACT_LINES.
 // A stored facts_block keeps the render it was drafted with, so the text each retired line had
 // is kept here, verbatim, to rebuild those earlier renders (PRIOR_COMPANY_FACTS_RENDERS below).
 const RETIRED_COMPANY_FACT_LINES = Object.freeze({
   0: 'Recurring, one-time and re-service pest visits include an interior spray as well as the exterior. The only exception is a customer who does not want the inside done.',
-  6: 'We work Sundays and holidays, same as any other day.',
+  6: 'We are closed on New Year\'s Day, Memorial Day, the 4th of July, Labor Day, Thanksgiving and Christmas. When New Year\'s Day, the 4th of July or Christmas falls on a Saturday, we are also closed the Friday before. When one falls on a Sunday, we are also closed the Monday after. We work Sundays and all other holidays. For a given date, the open times we offer are the final word.',
   10: `Paying: technicians accept cards at the visit, never cash. Checks are mailed to ${WAVES_BRAND_NAME}, ${WAVES_ADDRESS_LINE}.`,
   22: 'We serve Manatee and Sarasota counties, plus Englewood, Port Charlotte, Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. We are not taking new customers in Rotonda, Placida, Boca Grande, Babcock Ranch, Gulf Cove, Charlotte Harbor or Deep Creek yet; we plan to start there once we add a second technician. Existing customers there keep their visits, reschedules and re-service. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
 });
 // A line reworded more than once keeps its earlier retired wordings here (renders name them with `olderRetired`).
+// 6: the original wording before 2026-11-24 ("we work Sundays and holidays, same as any other day").
 // 22: the first hold wording (2026-11-23): six places not taking new customers (Port Charlotte, Englewood, Rotonda, Placida,
 // Boca Grande, Babcock Ranch).
 const OLDER_RETIRED_COMPANY_FACT_LINES = Object.freeze({
+  6: 'We work Sundays and holidays, same as any other day.',
   22: 'We serve Manatee and Sarasota counties, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. We are not taking new customers in Port Charlotte, Englewood, Rotonda, Placida, Boca Grande or Babcock Ranch yet; we plan to start there once we add a second technician. Existing customers there keep their visits, reschedules and re-service. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
 });
 
@@ -179,26 +183,24 @@ function renderCompanyFactsLines(count, { retired = false, olderRetired = [] } =
 // (hasExactCompanyFacts): an old item must never grade the new identity. Any change to the
 // render also moves both prompt version numbers in sms-shadow-drafter.
 const PRIOR_COMPANY_FACTS_RENDERS = Object.freeze([
-  // 2026-11-25 owner rulings (texting AI fix, step 2): seven lines APPENDED (perimeter band, lawn insect control, pest report before a
-  // visit, rain moves, new sod, wasp nests, ants). The 29-line render live 2026-11-25 (prompts 45 to 52) has today's wording for every
-  // one of its lines, so it is the first 29 lines of today's list and needs no `retired` entry. No line was reworded.
-  { lines: 29, sha256: 'f22377899d74db87a65fcd13745316b89ff3e6b672216d88dd236774aaa5baa2' },
-  // 2026-11-25 standing answers (owner 2026-11-23 / 2026-11-25 "all rec"): three lines APPENDED (emergency service, ants near a
-  // pantry, in-wall tube systems). The 26-line render live 2026-11-24 to
-  // 2026-11-25 (prompts 41 to 44) has today's wording for every one of its lines, so it is the first 26 lines of today's list and
-  // needs no `retired` entry. No line was reworded, so the retired-facts send guard does not move.
-  { lines: 26, sha256: 'c1280281fafe73f1447b09f7bc92d3a20d3e7b2150b2b7835d110d5b180d8138' },
+  // 2026-12-15 actual-holiday-dates-only ruling (owner "actual only"): line 6 dropped observed-weekday closures.
+  // The 36-line render live 2026-11-25 to 2026-12-15 (prompts 53 to 96) carried the observed-weekday wording on line 6.
+  { lines: 36, retired: [6], sha256: '10413a434310ee8f98ad10bde3d1b9ff0f0ae4c1e68318795bb3ab829d4983e1' },
+  // 2026-11-25 owner rulings (texting AI fix, step 2): seven lines APPENDED (prompts 45 to 52, observed-weekday line 6).
+  { lines: 29, retired: [6], sha256: 'f22377899d74db87a65fcd13745316b89ff3e6b672216d88dd236774aaa5baa2' },
+  // 2026-11-25 standing answers (prompts 41 to 44, observed-weekday line 6).
+  { lines: 26, retired: [6], sha256: 'c1280281fafe73f1447b09f7bc92d3a20d3e7b2150b2b7835d110d5b180d8138' },
   // 2026-11-24 holidays line 6 (owner: closed on six holidays): the 26-line render live 2026-10-22 to 2026-11-23 (prompts 25 to 28)
-  // and again until this change (prompts 37 to 40, the service area served again), with the old holidays line 6 only.
-  { lines: 26, retired: [6], sha256: 'f58c532ee993a9b46b3af4505b5ab82f000c68e3a3209b0f65c51397804f02f0' },
+  // and again until 2026-11-24 (prompts 37 to 40, the service area served again), with the original pre-2026-11-24 line 6.
+  { lines: 26, olderRetired: [6], sha256: 'f58c532ee993a9b46b3af4505b5ab82f000c68e3a3209b0f65c51397804f02f0' },
   // Service area held places ended with the second hire (prompts 33 to 36): the 26-line render of the seven-place hold, with that
-  // service-area line 22 and the old holidays line 6. The render before it (six places, prompts 29 to 32) follows.
-  { lines: 26, retired: [22, 6], sha256: '73b8adba115c4c1eb3bd8c306a37b8ba3609f39cda15ac6aeb99e64080c9aa69' },
-  { lines: 26, olderRetired: [22], retired: [6], sha256: '468057aeb7bdddbca9bb3c796decc7f34f86800e6957c00a0c2e7b435356891e' },
+  // service-area line 22 and the original pre-2026-11-24 holidays line 6. The render before it (six places, prompts 29 to 32) follows.
+  { lines: 26, retired: [22], olderRetired: [6], sha256: '73b8adba115c4c1eb3bd8c306a37b8ba3609f39cda15ac6aeb99e64080c9aa69' },
+  { lines: 26, olderRetired: [22, 6], sha256: '468057aeb7bdddbca9bb3c796decc7f34f86800e6957c00a0c2e7b435356891e' },
   // 2026-10-09 aftercare lines (#6197): identities 9_m to 14_n, the last render with the old inside-spray and paying wording
-  { lines: 19, retired: true, sha256: '3a72b3d4acb47ca8f95cfe6ddb9aedf65c696f6cc3f60efb5999725bf7880577' },
+  { lines: 19, retired: true, olderRetired: [6], sha256: '3a72b3d4acb47ca8f95cfe6ddb9aedf65c696f6cc3f60efb5999725bf7880577' },
   // 2026-10-03 service knowledge (#5723): identities 6_cflvp, 7_m, 8_m
-  { lines: 16, retired: true, sha256: 'abed23421e2f7745d97d48a70e95a496f6636a411764cc02e43360d0d9a2e1e2' },
+  { lines: 16, retired: true, olderRetired: [6], sha256: 'abed23421e2f7745d97d48a70e95a496f6636a411764cc02e43360d0d9a2e1e2' },
 ]);
 // Today's render first, then each earlier one, newest first.
 function knownCompanyFactsRenders() {
