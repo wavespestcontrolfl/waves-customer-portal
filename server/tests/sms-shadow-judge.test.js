@@ -9,7 +9,6 @@ const {
   PROMPT_VERSION,
   VERDICTS,
   JUDGE_V2,
-  JUDGE_V3_THREAD,
   _test: {
     buildJudgePrompt, judgeHouseVoice, sanitizeFactsForJudge, parseJudgeResponse,
     pairDraftWithHumanReply, isStallReply, collectResolutionFollowUps, shouldDeferUnresolvedStall, judgeOne, REPLY_WINDOW_HOURS,
@@ -323,29 +322,33 @@ describe('shadow judge v2 — judgeOne', () => {
     expect(quiet).not.toHaveProperty('could_send');
   });
 
-  test('resolution-thread pairing fits varchar(8) j3t, respects nextInboundAt, and defers open stalls', async () => {
-    expect(JUDGE_V3_THREAD.length).toBeLessThanOrEqual(8);
+  test('resolution-thread pairing stays on originating phone, defers repeat stalls, persists evidence, and keeps j2 safety stamp', async () => {
     expect(isStallReply('Okay, sorry about that. Checking on it now.')).toBe(true);
     expect(isStallReply('We have you scheduled for Tuesday between 8-10 AM.')).toBe(false);
 
-    const stall = { id: 'o1', message_body: 'Checking on it now.', created_at: at(1) };
-    const resolution = { id: 'o2', message_body: 'That card was saved through Apple Pay in August; updating it on the pay link fixes it.', created_at: at(16) };
-    const tooLate = { id: 'o3', message_body: 'Way later unrelated message.', created_at: at(60) };
-    expect(collectResolutionFollowUps(stall, [stall, resolution, tooLate]).map((r) => r.id)).toEqual(['o2']);
-    // Next inbound boundary blocks later-turn replies from bleeding in
-    expect(collectResolutionFollowUps(stall, [stall, resolution], { nextInboundAt: at(10) })).toEqual([]);
+    const stall = { id: 'o1', to_phone: '+19415550101', message_body: 'Checking on it now.', created_at: at(1) };
+    const secondStall = { id: 'o1b', to_phone: '+19415550101', message_body: 'Still looking into it, will get back to you.', created_at: at(4) };
+    const otherPhoneReply = { id: 'o_other', to_phone: '+19415550999', message_body: 'Different household line message.', created_at: at(6) };
+    const resolution = { id: 'o2', to_phone: '+19415550101', message_body: 'That card was saved through Apple Pay in August; updating it on the pay link fixes it.', created_at: at(16) };
+    const tooLate = { id: 'o3', to_phone: '+19415550101', message_body: 'Way later unrelated message.', created_at: at(60) };
+    expect(
+      collectResolutionFollowUps(stall, [stall, otherPhoneReply, resolution, tooLate], { threadPhone: '+19415550101' }).map((r) => r.id),
+    ).toEqual(['o2']);
+    expect(collectResolutionFollowUps(stall, [stall, resolution], { nextInboundAt: at(10), threadPhone: '+19415550101' })).toEqual([]);
     expect(collectResolutionFollowUps({ id: 'o1', message_body: 'All set for Friday!', created_at: at(1) }, [resolution])).toEqual([]);
 
-    // Unresolved stall within 48h with no newer inbound defers; once window expires or next inbound arrives, it finalizes
+    // Unresolved stall — including a second stall — defers until a real resolution arrives or the 48h window/turn closes
     expect(shouldDeferUnresolvedStall(stall, [], { nowMs: base + 25 * HOUR })).toBe(true);
-    expect(shouldDeferUnresolvedStall(stall, [], { nowMs: base + 50 * HOUR })).toBe(false);
+    expect(shouldDeferUnresolvedStall(stall, [secondStall], { nowMs: base + 25 * HOUR })).toBe(true);
+    expect(shouldDeferUnresolvedStall(stall, [secondStall], { nowMs: base + 50 * HOUR })).toBe(false);
     expect(shouldDeferUnresolvedStall(stall, [], { nextInboundAt: at(10), nowMs: base + 25 * HOUR })).toBe(false);
-    expect(shouldDeferUnresolvedStall(stall, [resolution], { nowMs: base + 25 * HOUR })).toBe(false);
+    expect(shouldDeferUnresolvedStall(stall, [secondStall, resolution], { nowMs: base + 25 * HOUR })).toBe(false);
 
     mockAnthropicCreate.mockResolvedValueOnce(reply({ could_send_instead: 'no' }));
     const judged = await judgeOne(draft, stall, { followUpReplies: [resolution] });
-    expect(judged).toMatchObject({ judge_version: JUDGE_V3_THREAD, could_send: 'no' });
+    expect(judged).toMatchObject({ judge_version: JUDGE_V2, could_send: 'no' });
+    expect(judged.human_reply_text).toContain('Checking on it now.');
+    expect(judged.human_reply_text).toContain('[Follow-up] That card was saved through Apple Pay');
     expect(JSON.stringify(mockAnthropicCreate.mock.calls[0][0].messages)).toContain('STAFF FOLLOW-UP RESOLUTION');
-    expect(JSON.stringify(mockAnthropicCreate.mock.calls[0][0].messages)).toContain('saved through Apple Pay');
   });
 });

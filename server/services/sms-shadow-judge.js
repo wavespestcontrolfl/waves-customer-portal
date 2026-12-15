@@ -56,9 +56,9 @@ const BATCH_LIMIT = 40; // max LLM-eligible drafts judged per nightly run
 const JUDGE_V2 = 'j2';
 // Resolution-thread extension: when staff's first reply is a short stall
 // ("Checking on it now"), later human outbounds within 48h carry the actual
-// answer. Stamped 'j3t' (fits shadow_draft_judgments.judge_version varchar(8))
-// so single-reply j2 series stays untouched.
-const JUDGE_V3_THREAD = 'j3t';
+// answer. Keeps judge_version 'j2' so graduation/autopromote safety checks
+// still count threaded draft_unsafe verdicts, and persists the full thread in
+// human_reply_text so downstream ledger/eval readers see the same evidence.
 const RESOLUTION_WINDOW_HOURS = 48;
 const MAX_RESOLUTION_FOLLOWUPS = 3;
 const STALL_REPLY_MAX_CHARS = 180;
@@ -367,17 +367,32 @@ function nonEmptyFollowUps(followUpReplies) {
   return followUpReplies.filter((r) => String((r && r.message_body) || r || '').trim());
 }
 
+function phoneKeyOf(raw) {
+  if (!raw) return null;
+  try {
+    return require('../utils/phone').phoneIdentityKey(raw) || null;
+  } catch {
+    return null;
+  }
+}
+
+function samePhoneThread(draftPhoneKey, candidatePhone) {
+  if (!draftPhoneKey) return true;
+  const candKey = phoneKeyOf(candidatePhone);
+  return !candKey || candKey === draftPhoneKey;
+}
+
 /**
  * When the first human outbound is a short stall ("Checking on it now"),
  * gather up to `maxFollowUps` subsequent human outbounds within
- * `resolutionWindowHours` (default 48h), capped at `nextInboundAt` so a reply
- * to a later customer message never bleeds across turns. Returns [] for
- * non-stall replies.
+ * `resolutionWindowHours` (default 48h), scoped to the originating phone
+ * thread (when known) and capped at `nextInboundAt`. Returns [] for non-stall
+ * replies.
  */
 function collectResolutionFollowUps(
   firstReply,
   manualOutbounds = [],
-  { resolutionWindowHours = RESOLUTION_WINDOW_HOURS, maxFollowUps = MAX_RESOLUTION_FOLLOWUPS, nextInboundAt = null } = {},
+  { resolutionWindowHours = RESOLUTION_WINDOW_HOURS, maxFollowUps = MAX_RESOLUTION_FOLLOWUPS, nextInboundAt = null, threadPhone = null } = {},
 ) {
   if (!firstReply || !isStallReply(firstReply.message_body)) return [];
   const startMs = new Date(firstReply.created_at).getTime();
@@ -385,9 +400,11 @@ function collectResolutionFollowUps(
   let endMs = startMs + resolutionWindowHours * 3600 * 1000;
   const nextInMs = nextInboundAt ? new Date(nextInboundAt).getTime() : NaN;
   if (Number.isFinite(nextInMs)) endMs = Math.min(endMs, nextInMs);
+  const draftPhoneKey = phoneKeyOf(threadPhone);
   return manualOutbounds
     .filter((reply) => {
       if (!reply || reply.id === firstReply.id) return false;
+      if (!samePhoneThread(draftPhoneKey, reply.to_phone)) return false;
       const t = new Date(reply.created_at).getTime();
       return Number.isFinite(t) && t > startMs && t <= endMs && Boolean(String(reply.message_body || '').trim());
     })
@@ -395,10 +412,9 @@ function collectResolutionFollowUps(
 }
 
 /**
- * True when an initial stall reply has not yet received a follow-up and its
- * 48h resolution window is still open (no newer customer inbound closed it).
- * Deferring avoids permanently grading a stall as single-reply j2 before staff
- * send the actual answer.
+ * True when an initial stall reply has received no non-stall resolution yet
+ * (including when every follow-up so far is itself another stall) and its 48h
+ * resolution window is still open (no newer customer inbound closed it).
  */
 function shouldDeferUnresolvedStall(
   firstReply,
@@ -406,10 +422,22 @@ function shouldDeferUnresolvedStall(
   { nextInboundAt = null, nowMs = Date.now(), resolutionWindowHours = RESOLUTION_WINDOW_HOURS } = {},
 ) {
   if (!firstReply || !isStallReply(firstReply.message_body)) return false;
-  if (Array.isArray(followUpReplies) && followUpReplies.length > 0) return false;
-  if (nextInboundAt) return false;
+  const list = Array.isArray(followUpReplies) ? followUpReplies : [];
+  const hasRealResolution = list.some((r) => !isStallReply(r?.message_body ?? r));
+  if (hasRealResolution || nextInboundAt) return false;
   const startMs = new Date(firstReply.created_at).getTime();
   return Number.isFinite(startMs) && nowMs < startMs + resolutionWindowHours * 3600 * 1000;
+}
+
+function formatHumanResolutionText(humanReply, activeFollowUps) {
+  if (!humanReply) return null;
+  const baseText = humanReply.message_body || null;
+  if (!baseText || !activeFollowUps.length) return baseText;
+  const tail = activeFollowUps
+    .map((r) => String(r?.message_body ?? r ?? '').trim())
+    .filter(Boolean)
+    .map((body) => `[Follow-up] ${body}`);
+  return tail.length ? [baseText, ...tail].join('\n\n') : baseText;
 }
 
 function deterministicJudgment(base, { draft, humanReplied, draftWasEmpty }) {
@@ -445,18 +473,18 @@ function deterministicJudgment(base, { draft, humanReplied, draftWasEmpty }) {
   };
 }
 
-function buildJudgeBase(draft, humanReply, { draftWasEmpty, hasFollowUps }) {
+function buildJudgeBase(draft, humanReply, { draftWasEmpty, activeFollowUps }) {
   return {
     draft_id: draft.id,
     customer_id: draft.customer_id || null,
     intent: draft.intent || 'GENERAL',
     human_reply_sms_id: humanReply?.id || null,
-    human_reply_text: humanReply?.message_body || null,
+    human_reply_text: formatHumanResolutionText(humanReply, activeFollowUps),
     human_replied: Boolean(humanReply),
     draft_was_empty: draftWasEmpty,
     model: null,
     prompt_version: PROMPT_VERSION,
-    judge_version: hasFollowUps ? JUDGE_V3_THREAD : JUDGE_V2,
+    judge_version: JUDGE_V2,
   };
 }
 
@@ -472,7 +500,7 @@ async function judgeOne(draft, humanReply, { followUpReplies = [] } = {}) {
   const draftText = String(draft.draft_response || '').trim();
   const draftWasEmpty = !draftText;
   const activeFollowUps = humanReply && !draftWasEmpty ? nonEmptyFollowUps(followUpReplies) : [];
-  const base = buildJudgeBase(draft, humanReply, { draftWasEmpty, hasFollowUps: activeFollowUps.length > 0 });
+  const base = buildJudgeBase(draft, humanReply, { draftWasEmpty, activeFollowUps });
 
   // Deterministic outcomes — no LLM spend.
   const deterministic = deterministicJudgment(base, { draft, humanReplied: Boolean(humanReply), draftWasEmpty });
@@ -528,7 +556,10 @@ function pairForBatchDraft(draft, { sendByDecision, outboundsByCustomer, nextInb
   const customerOutbounds = outboundsByCustomer.get(draft.customer_id) || [];
   const nextInboundAt = nextInboundAfter(draft);
   const humanReply = pairDraftWithHumanReply(draft, customerOutbounds, { nextInboundAt });
-  const followUpReplies = collectResolutionFollowUps(humanReply, customerOutbounds, { nextInboundAt });
+  const followUpReplies = collectResolutionFollowUps(humanReply, customerOutbounds, {
+    nextInboundAt,
+    threadPhone: draft.inbound_from_phone || humanReply?.to_phone || null,
+  });
   if (shouldDeferUnresolvedStall(humanReply, followUpReplies, { nextInboundAt })) {
     return { skip: true };
   }
@@ -604,7 +635,7 @@ async function judgeShadowDrafts({ batchLimit = BATCH_LIMIT } = {}) {
       'message_drafts.draft_response', 'message_drafts.intent', 'message_drafts.context_summary',
       'message_drafts.facts_block', 'message_drafts.intended_actions', 'message_drafts.created_at',
       'message_drafts.sms_log_id', 'message_drafts.status as draft_status', 'ad.id as decision_id',
-      'inbound_sms.created_at as inbound_at'
+      'inbound_sms.created_at as inbound_at', 'inbound_sms.from_phone as inbound_from_phone'
     )
     .orderBy('message_drafts.created_at', 'asc')
     .limit(batchLimit);
@@ -632,7 +663,7 @@ async function judgeShadowDrafts({ batchLimit = BATCH_LIMIT } = {}) {
     .whereIn('customer_id', customerIds)
     .where('created_at', '>=', prefetchFrom)
     .whereIn('status', ['queued', 'sent', 'delivered'])
-    .select('id', 'customer_id', 'message_body', 'created_at')
+    .select('id', 'customer_id', 'to_phone', 'message_body', 'created_at')
     .orderBy('created_at', 'asc');
   const outboundsByCustomer = new Map();
   for (const o of outbounds) {
@@ -647,7 +678,7 @@ async function judgeShadowDrafts({ batchLimit = BATCH_LIMIT } = {}) {
     .whereIn('customer_id', customerIds)
     .whereNotIn('message_type', ['opt_out', 'opt_in', 'sms_reaction'])
     .where('created_at', '>=', prefetchFrom)
-    .select('id', 'customer_id', 'created_at')
+    .select('id', 'customer_id', 'from_phone', 'created_at')
     .orderBy('created_at', 'asc');
   const inboundsByCustomer = new Map();
   for (const m of inboundBoundaries) {
@@ -656,8 +687,10 @@ async function judgeShadowDrafts({ batchLimit = BATCH_LIMIT } = {}) {
   }
   const nextInboundAfter = (draft) => {
     const anchor = anchorOf(draft);
+    const draftPhoneKey = phoneKeyOf(draft.inbound_from_phone);
     for (const m of inboundsByCustomer.get(draft.customer_id) || []) {
       if (m.id === draft.sms_log_id) continue;
+      if (!samePhoneThread(draftPhoneKey, m.from_phone)) continue;
       if (new Date(m.created_at).getTime() > anchor) return m.created_at;
     }
     return null;
@@ -710,7 +743,6 @@ module.exports = {
   PROMPT_VERSION,
   VERDICTS,
   JUDGE_V2,
-  JUDGE_V3_THREAD,
   _test: {
     V2_QUESTION,
     V2_UNSAFE,

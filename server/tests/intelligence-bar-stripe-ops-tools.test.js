@@ -617,6 +617,31 @@ describe('intelligence bar Stripe ops tools', () => {
       expect(bad.note).toMatch(/cus_/);
       expect(global.fetch).not.toHaveBeenCalled();
     }
+
+    // Retry sweep must also re-check live PI customer after refetch (never leak cus_Other)
+    global.fetch.mockClear();
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse({ has_more: false, data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        has_more: false,
+        data: [{
+          id: 'evt_retry_reassigned',
+          type: 'payment_intent.payment_failed',
+          created,
+          data: { object: { id: 'pi_reassigned', customer: 'cus_Synthetic123', last_payment_error: { code: 'card_declined' } } },
+        }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        id: 'pi_reassigned',
+        amount: 5502,
+        currency: 'usd',
+        status: 'requires_payment_method',
+        created: created - 10000,
+        customer: 'cus_Other999',
+        payment_method_types: ['card'],
+      }));
+    const scoped = await executeStripeOpsTool('get_stripe_payment_intents', { stripe_customer_id: 'cus_Synthetic123' });
+    expect(scoped.payment_intents).toEqual([]);
   });
 
   test('auth rejection surfaces as { error }, never a throw', async () => {

@@ -405,6 +405,7 @@ async function getStripePaymentIntents(input) {
   const considerIntent = (pi, extra, rankTime) => {
     scannedIds.add(pi.id);
     scanned += 1;
+    if (stripeCustomerFilter && pi.customer !== stripeCustomerFilter) return;
     if (!paymentIntentMatchesStatus(pi, statusFilter)) return;
     if (amountCents !== null && pi.amount !== amountCents) return;
     const match = { entry: { ...mapPaymentIntent(pi), ...extra }, rankTime };
