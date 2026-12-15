@@ -144,19 +144,39 @@ async function callGenerationStillValidForFallback(db, callLogId, ownerProcGener
   return row.processing_generation == null || Number(row.processing_generation) === Number(ownerProcGeneration);
 }
 
+async function resolveLiveDeferredLinkage(db, deferred, partyIds) {
+  let { firstName, customerId, leadId } = partyIds;
+  if (!firstName && deferred.firstName) firstName = deferred.firstName;
+  if (!leadId && deferred.leadId) {
+    const liveLead = await db('leads').where({ id: deferred.leadId }).whereNull('deleted_at').first('id').catch(() => null);
+    if (liveLead) leadId = liveLead.id;
+  }
+  if (!customerId && deferred.customerId) {
+    const liveCust = await db('customers').where({ id: deferred.customerId }).whereNull('deleted_at').first('id').catch(() => null);
+    if (liveCust) customerId = liveCust.id;
+  }
+  return { firstName, customerId, leadId };
+}
+
 async function parkStreetClarifyFallbackOnEstimatorFailure({
   db, dryRun, quotePromised, origin, context, gatheredAddress, deferredStreetClarifyPhone, callLogId, ownerProcGeneration,
 }) {
-  if (dryRun || !quotePromised || !deferredStreetClarifyPhone || origin?.channel !== 'call') return;
+  const deferred = typeof deferredStreetClarifyPhone === 'string'
+    ? { phone: deferredStreetClarifyPhone }
+    : (deferredStreetClarifyPhone || null);
+  if (dryRun || !quotePromised || !deferred?.phone || origin?.channel !== 'call') return;
   try {
     const { hasStreetHouseNumber: hasHouseNum, parkClarifyAsk } = require('./estimate-clarify-asks');
     if (hasHouseNum(gatheredAddress)) return;
     const effectiveCallId = callLogId || context?.call?.id || null;
     if (!(await callGenerationStillValidForFallback(db, effectiveCallId, ownerProcGeneration))) return;
+    const party = clarifyPartyIds(context || {});
+    const linkage = await resolveLiveDeferredLinkage(db, deferred, party);
     await parkClarifyAsk({
       missing: ['street_address'],
-      phone: deferredStreetClarifyPhone,
-      ...clarifyPartyIds(context || {}),
+      phone: deferred.phone,
+      ...party,
+      ...linkage,
       ...(effectiveCallId ? { callLogId: effectiveCallId } : {}),
       source: 'call_estimator_fallback',
       channelProvenance: 'voice',

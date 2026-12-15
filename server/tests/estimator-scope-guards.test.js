@@ -1961,6 +1961,43 @@ describe('post-draft street_address clarify retirement', () => {
     }));
   });
 
+  test('preserves processor-verified lead/customer linkage when buildCallContext fails without lead context', async () => {
+    const { parkStreetClarifyFallbackOnEstimatorFailure } = require('../services/call-contact-clarify-guards');
+    const mockDb = (table) => ({
+      where: () => ({
+        whereNull: () => ({
+          first: async () => (table === 'leads' ? { id: 'lead-deferred-1' } : { id: 'cust-deferred-1' }),
+        }),
+        first: async () => ({ processing_generation: 3, status: 'processing' }),
+      }),
+    });
+    await parkStreetClarifyFallbackOnEstimatorFailure({
+      db: mockDb,
+      dryRun: false,
+      quotePromised: true,
+      origin: { channel: 'call' },
+      context: { error: 'no_usable_transcript', call: { id: 'call-ctx-err' } },
+      gatheredAddress: null,
+      deferredStreetClarifyPhone: {
+        phone: '+19415550142',
+        leadId: 'lead-deferred-1',
+        customerId: 'cust-deferred-1',
+        firstName: 'Jordan',
+      },
+      callLogId: 'call-ctx-err',
+      ownerProcGeneration: 3,
+    });
+    expect(mockParkClarify).toHaveBeenCalledWith(expect.objectContaining({
+      missing: ['street_address'],
+      phone: '+19415550142',
+      leadId: 'lead-deferred-1',
+      customerId: 'cust-deferred-1',
+      firstName: 'Jordan',
+      callLogId: 'call-ctx-err',
+      source: 'call_estimator_fallback',
+    }));
+  });
+
   test('dryRun never retires clarify asks', async () => {
     mockComposeIntent.mockResolvedValue({ intent: draftIntent(), model: 'test-model' });
     await runDraftPipeline({

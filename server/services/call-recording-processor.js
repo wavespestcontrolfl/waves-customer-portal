@@ -20220,7 +20220,12 @@ const CallRecordingProcessor = {
             });
             const streetOwed = streetCheck.owed;
             if (!unitOwed && streetCheck.deferredToEstimator && clarifyAni) {
-              deferredStreetClarifyPhone = clarifyAni;
+              deferredStreetClarifyPhone = {
+                phone: clarifyAni,
+                leadId: leadId || null,
+                customerId: customerId || null,
+                firstName: extracted.first_name || null,
+              };
             }
             const clarifyMissing = unitOwed ? ['unit_number'] : (streetOwed ? ['street_address'] : []);
             if (clarifyUnitOwed && !unitOwed) {

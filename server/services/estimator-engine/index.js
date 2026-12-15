@@ -3397,10 +3397,13 @@ async function runDraftPipeline({
                 || !intent.skip_category);
             if (missing.length && context.phone && !unclarifiableSkip) {
               const { parkClarifyAsk } = require('../estimate-clarify-asks');
-              const delegatedCallStreet = Boolean(deferredStreetClarifyPhone && origin.channel === 'call' && missing.includes('street_address'));
+              const deferredPhone = typeof deferredStreetClarifyPhone === 'string'
+                ? deferredStreetClarifyPhone
+                : (deferredStreetClarifyPhone?.phone || null);
+              const delegatedCallStreet = Boolean(deferredPhone && origin.channel === 'call' && missing.includes('street_address'));
               await parkClarifyAsk({
                 missing,
-                phone: delegatedCallStreet ? deferredStreetClarifyPhone : context.phone,
+                phone: delegatedCallStreet ? deferredPhone : context.phone,
                 firstName: context.lead?.first_name || context.customer?.first_name || null,
                 customerId: (!context.customerPhoneAmbiguous && context.customer?.id) || null,
                 leadId: (context.leadIsForThisCall && context.lead?.id) || null,
