@@ -16,12 +16,16 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { isInServiceAreaBox, zipFromAddressText } = require('./service-area');
 const { countyLotPinForAddress } = require('./property-lookup/county-lot-pin');
+const { redactAccessCodes } = require('./context-aggregator');
+const { containsReportAccessCode } = require('./service-report/technician-report-copy');
+const { parseRawAddress } = require('../utils/address-normalizer');
 
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const DEFAULT_TIMEOUT_MS = 3000;
-const ACCESS_NOTE_SPLIT_RE = /\s*(?:[;|—–]|\s--\s|\b(?:gate|code|pin|lockbox|alarm|keypad|buzzer|call|text|ask\s+for|ring)\b)/i;
-const SENSITIVE_CODE_RE = /(?:#\s*\d{3,}|\*\s*\d{3,}|\b(?:gate|code|pin|lockbox|alarm|keypad|buzzer)\b)/i;
+const RETRY_DELAYS_MS = [15_000, 60_000];
+const ACCESS_NOTE_SPLIT_RE = /\s*(?:[;|—–]|\s--\s|\b(?:gate|code|pin|combo|combination|garage|lock\s?box|alarm|keypad|buzzer|passcode|password|call|text|ask\s+for|ring)\b)/i;
 const STREET_NUMBER_RE = /^\d+[A-Za-z]?\s+\S/;
+const CITY_WORDS_RE = /^[A-Za-z][A-Za-z.\s'-]{1,40}$/;
 
 function trimToZipBoundary(text, zip) {
   if (!zip) return text;
@@ -30,13 +34,28 @@ function trimToZipBoundary(text, zip) {
   return text.slice(0, idx + zip.length).trim();
 }
 
+function hasPrivateAccessCode(text) {
+  const s = String(text || '');
+  return redactAccessCodes(s) !== s || containsReportAccessCode(s);
+}
+
+function formatStructuredAddress(line1, parsed, zip) {
+  const city = parsed?.city && CITY_WORDS_RE.test(parsed.city) && !hasPrivateAccessCode(parsed.city)
+    ? parsed.city.trim()
+    : null;
+  const state = parsed?.state && /^[A-Z]{2}$/i.test(parsed.state) ? parsed.state.toUpperCase() : null;
+  // Never send free-form text to an external geocoder: require a street line
+  // plus either a 5-digit ZIP or a validated city + 2-letter state.
+  if (!zip && !(city && state)) return null;
+  const tail = state && zip ? `${state} ${zip}` : (zip || state);
+  return [line1, city, tail].filter(Boolean).join(', ');
+}
+
 function cleanReminderAddressForGeocode(raw) {
   if (!raw || typeof raw !== 'string') return null;
   // Strip parentheticals, brackets, and trailing gate/access instructions so
   // private notes or gate codes never reach an external geocoder.
-  const noParens = raw
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\[[^\]]*\]/g, ' ');
+  const noParens = raw.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ');
   const beforeNote = noParens.split(ACCESS_NOTE_SPLIT_RE)[0] || '';
   const compact = beforeNote
     .replace(/\s+/g, ' ')
@@ -44,11 +63,15 @@ function cleanReminderAddressForGeocode(raw) {
     .replace(/^[,\s-]+|[,\s-]+$/g, '')
     .trim();
   const zip = zipFromAddressText(compact);
-  const full = trimToZipBoundary(compact, zip).replace(/[,\s-]+$/, '').trim();
-  if (!full || full.length < 5 || !STREET_NUMBER_RE.test(full) || SENSITIVE_CODE_RE.test(full)) {
+  const candidate = trimToZipBoundary(compact, zip).replace(/[,\s-]+$/, '').trim();
+  if (!candidate || candidate.length < 5 || !STREET_NUMBER_RE.test(candidate) || hasPrivateAccessCode(candidate)) {
     return null;
   }
-  const line1 = full.split(',')[0].trim();
+  const line1 = candidate.split(',')[0].trim();
+  if (!STREET_NUMBER_RE.test(line1) || hasPrivateAccessCode(line1)) return null;
+  const parsed = parseRawAddress(candidate);
+  const full = formatStructuredAddress(line1, parsed, zip);
+  if (!full || hasPrivateAccessCode(full)) return null;
   return { full, line1, zip };
 }
 
@@ -133,9 +156,14 @@ async function resolveReminderPin(rawAddress, deps = {}) {
  * never erases an already-resolved pin.
  */
 async function geocodeAndStoreReminderPin({ id, address, conn = db, resolver = resolveReminderPin } = {}) {
-  if (!id || !address) return null;
+  const outcome = await attemptReminderPinStore({ id, address, conn, resolver });
+  return outcome.pin;
+}
+
+async function attemptReminderPinStore({ id, address, conn = db, resolver = resolveReminderPin } = {}) {
+  if (!id || !address) return { pin: null, retryable: false };
   const result = await resolver(address);
-  if (!result || (!result.pin && !result.definitive)) return null;
+  if (!result || (!result.pin && !result.definitive)) return { pin: null, retryable: true };
   const now = new Date();
   const patch = result.pin
     ? { lat: result.pin.lat, lng: result.pin.lng, geocode_attempted_at: now, updated_at: now }
@@ -145,23 +173,37 @@ async function geocodeAndStoreReminderPin({ id, address, conn = db, resolver = r
     query.whereNull('lat').whereNull('lng');
   }
   const updated = await query.update(patch);
-  return updated > 0 ? (result.pin || null) : null;
+  return { pin: updated > 0 ? (result.pin || null) : null, retryable: false };
 }
 
 /**
- * Kick off free geocoding off the HTTP request path.
+ * Kick off free geocoding off the HTTP request path, with bounded retries for
+ * transient county/Census outages (preserving the address-equality CAS guard).
  * No-op in `NODE_ENV=test` unless an explicit `resolver` is injected.
  */
-function scheduleReminderGeocode({ id, address, conn = db, resolver = null } = {}) {
+function scheduleReminderGeocode({
+  id,
+  address,
+  conn = db,
+  resolver = null,
+  retryDelaysMs = RETRY_DELAYS_MS,
+} = {}) {
   if (!id || !address) return;
   if (process.env.NODE_ENV === 'test' && typeof resolver !== 'function') return;
-  const run = () => {
-    geocodeAndStoreReminderPin({ id, address, conn, resolver: resolver || resolveReminderPin }).catch((err) => {
-      logger.warn(`[calendar-reminders-geo] background geocode failed (${err.code || err.name || 'error'})`);
-    });
+  const effectiveResolver = resolver || resolveReminderPin;
+  const runAttempt = (attemptIdx) => {
+    attemptReminderPinStore({ id, address, conn, resolver: effectiveResolver })
+      .then((outcome) => {
+        if (!outcome.retryable || attemptIdx >= retryDelaysMs.length) return;
+        const timer = setTimeout(() => runAttempt(attemptIdx + 1), retryDelaysMs[attemptIdx]);
+        if (typeof timer.unref === 'function') timer.unref();
+      })
+      .catch((err) => {
+        logger.warn(`[calendar-reminders-geo] background geocode failed (${err.code || err.name || 'error'})`);
+      });
   };
-  if (typeof setImmediate === 'function') setImmediate(run);
-  else Promise.resolve().then(run);
+  if (typeof setImmediate === 'function') setImmediate(() => runAttempt(0));
+  else Promise.resolve().then(() => runAttempt(0));
 }
 
 module.exports = {
