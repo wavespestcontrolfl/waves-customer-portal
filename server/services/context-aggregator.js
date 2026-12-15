@@ -1600,9 +1600,7 @@ class ContextAggregator {
     const billingUnavailable = allInvoices === null || payerLinkage.failed === true || failedFacts === null;
     // Codex round-46 P1: unknown ownership exposes NO invoice-derived money (see resolveInvoiceOwnership).
     const ownership = resolveInvoiceOwnership(allInvoices, payerLinkage, billingUnavailable);
-    const { ownPaymentsAll, paymentsReadCut } = await loadOwnPaymentsWindow({
-      customer, payerLinkage, firstPage: paymentsFirstPage, payerInvoiceIds: ownership.payerInvoiceIds,
-    });
+    const { ownPaymentsAll, paymentsReadCut } = await loadOwnPaymentsWindow({ customer, payerLinkage, firstPage: paymentsFirstPage, payerInvoiceIds: ownership.payerInvoiceIds });
     const inFlightMoney = await inFlightMoneyPromise;
     const recentPayments = deriveRecentPayments(ownPaymentsAll, paymentsReadCut);
     escalateClassCDeclinesIfLive(customer.id, recentPayments.recentWindow, billingUnavailable);
