@@ -1945,18 +1945,11 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
   const mustCollectCard = !!init && (!init.hasCardOnFile || needsCard) && !cardSaved;
   const showCardElement = shouldMountOneTapCard(open, step, mustCollectCard, biometricLocked);
 
-  // Leaving the confirm step ("Change time") or covering the overlay under
-  // Face ID lock unmounts the Payment Element's container — tear the Stripe
-  // objects down with it so the mount effect rebuilds cleanly on return/unlock
-  // while keeping the purchase and held slot intact.
+  // Tear down Stripe Payment Element on step leave or Face ID lock; rebuild on return/unlock.
   useEffect(() => {
     if (showCardElement) return;
-    if (paymentElementRef.current) {
-      try { paymentElementRef.current.unmount(); } catch { /* already gone */ }
-    }
-    paymentElementRef.current = null;
-    elementsRef.current = null;
-    stripeRef.current = null;
+    if (paymentElementRef.current) { try { paymentElementRef.current.unmount(); } catch { /* gone */ } }
+    paymentElementRef.current = null; elementsRef.current = null; stripeRef.current = null;
     setCardReady(false);
   }, [showCardElement]);
 
