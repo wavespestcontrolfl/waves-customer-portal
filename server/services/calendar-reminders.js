@@ -1,10 +1,11 @@
 'use strict';
 
 /**
- * Non-blocking Calendar Reminders & Drive-Bys (V1).
+ * Calendar Reminders & Drive-Bys (30-min default schedule items).
  *
- * Completely separate from `scheduled_services`:
- * - Never blocks booking availability or sends customer SMS/emails.
+ * Stored separately from `scheduled_services` so reminders never trigger
+ * customer SMS/emails, invoices, or close-out flows, while active timed items
+ * tie into day blocks, drive-time chains, and auto-dispatch routing.
  * - Technicians can add reminders/drive-bys directly to their own day (`active`).
  * - Technician requests assigned to another teammate save as `pending_approval`
  *   and ring an admin bell first; the recipient never sees the request until approved.
@@ -15,11 +16,15 @@ const { raiseAdminAlert } = require('./admin-alert-compose');
 const alertEpisodes = require('./admin-alert-episodes');
 const { etDateString, dateOnlyString, parseETDateTime, formatETDayDate } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
+const { scheduleReminderGeocode } = require('./calendar-reminders-geo');
 
 const VALID_KINDS = new Set(['reminder', 'drive_by']);
 const VALID_PATCH_STATUSES = new Set(['active', 'completed', 'dismissed']);
 const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEFAULT_DURATION_MINUTES = 30;
+const MIN_DURATION_MINUTES = 15;
+const MAX_DURATION_MINUTES = 480;
 
 function makeError(message, status = 400, code = 'INVALID_INPUT') {
   const err = new Error(message);
@@ -58,32 +63,62 @@ function parseTextField(value, { label, maxLen }) {
   return text;
 }
 
-function validateCreateInput(input, actor) {
-  const kind = input?.kind ? String(input.kind).trim() : 'reminder';
-  if (!VALID_KINDS.has(kind)) throw makeError('Reminder kind must be reminder or drive_by.');
-
-  const title = parseTextField(input?.title, { label: 'Title', maxLen: 160 });
-  if (!title) throw makeError('Title is required.');
-
-  const notes = parseTextField(input?.notes, { label: 'Notes', maxLen: 500 });
-  const address = parseTextField(input?.address, { label: 'Address', maxLen: 240 });
-
-  const reminderDate = input?.reminderDate ? String(input.reminderDate).trim() : etDateString();
-  if (!validDateOnly(reminderDate)) throw makeError('Reminder date must be YYYY-MM-DD.');
-
-  let reminderTime = null;
-  if (input?.reminderTime != null && String(input.reminderTime).trim() !== '') {
-    reminderTime = String(input.reminderTime).trim();
-    if (!HHMM_RE.test(reminderTime)) throw makeError('Reminder time must be HH:MM (24-hour).');
+function parseDurationMinutes(raw, fallback = DEFAULT_DURATION_MINUTES) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < MIN_DURATION_MINUTES || parsed > MAX_DURATION_MINUTES) {
+    throw makeError(`Duration must be a whole number between ${MIN_DURATION_MINUTES} and ${MAX_DURATION_MINUTES} minutes.`);
   }
+  return parsed;
+}
 
-  const assignedToId = input?.assignedToId ? String(input.assignedToId).trim() : String(actor.id);
-  if (!UUID_RE.test(assignedToId)) throw makeError('Assignee id is invalid.');
+function parseReminderTime(raw) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const trimmed = String(raw).trim();
+  if (!HHMM_RE.test(trimmed)) throw makeError('Reminder time must be HH:MM (24-hour).');
+  return trimmed;
+}
 
-  return { kind, title, notes, address, reminderDate, reminderTime, assignedToId };
+function parseKind(raw, fallback = null) {
+  const kind = raw ? String(raw).trim() : fallback;
+  if (!VALID_KINDS.has(kind)) throw makeError('Reminder kind must be reminder or drive_by.');
+  return kind;
+}
+
+function parseRequiredTitle(raw) {
+  const title = parseTextField(raw, { label: 'Title', maxLen: 160 });
+  if (!title) throw makeError('Title is required.');
+  return title;
+}
+
+function parseReminderDate(raw, fallback = null) {
+  const reminderDate = raw ? String(raw).trim() : fallback;
+  if (!validDateOnly(reminderDate)) throw makeError('Reminder date must be YYYY-MM-DD.');
+  return reminderDate;
+}
+
+function parseAssigneeId(raw, fallback = null) {
+  const assignedToId = raw ? String(raw).trim() : fallback;
+  if (!UUID_RE.test(String(assignedToId || ''))) throw makeError('Assignee id is invalid.');
+  return String(assignedToId);
+}
+
+function validateCreateInput(input = {}, actor) {
+  return {
+    kind: parseKind(input.kind, 'reminder'),
+    title: parseRequiredTitle(input.title),
+    notes: parseTextField(input.notes, { label: 'Notes', maxLen: 500 }),
+    address: parseTextField(input.address, { label: 'Address', maxLen: 240 }),
+    reminderDate: parseReminderDate(input.reminderDate, etDateString()),
+    reminderTime: parseReminderTime(input.reminderTime),
+    durationMinutes: parseDurationMinutes(input.durationMinutes),
+    assignedToId: parseAssigneeId(input.assignedToId, String(actor.id)),
+  };
 }
 
 function serializeReminder(row, isAdmin) {
+  const lat = row.lat != null && Number.isFinite(Number(row.lat)) ? Number(row.lat) : null;
+  const lng = row.lng != null && Number.isFinite(Number(row.lng)) ? Number(row.lng) : null;
   return {
     id: row.id,
     kind: row.kind,
@@ -91,7 +126,11 @@ function serializeReminder(row, isAdmin) {
     notes: row.notes || null,
     reminderDate: dateOnlyString(row.reminder_date),
     reminderTime: row.reminder_time || null,
+    durationMinutes: Number(row.duration_minutes) || DEFAULT_DURATION_MINUTES,
     address: row.address || null,
+    lat,
+    lng,
+    geocodeAttemptedAt: row.geocode_attempted_at || null,
     assignedToId: row.assigned_to_id,
     assignedToName: formatTeammateName({ name: row.assigned_to_name }, isAdmin),
     createdById: row.created_by_id,
@@ -211,7 +250,7 @@ async function createReminder({ input, actor }) {
   const now = new Date();
   const initialStatus = needsApproval ? 'pending_approval' : 'active';
 
-  return db.transaction(async (trx) => {
+  const serialized = await db.transaction(async (trx) => {
     const [inserted] = await trx('calendar_reminders')
       .insert({
         kind: clean.kind,
@@ -219,6 +258,7 @@ async function createReminder({ input, actor }) {
         notes: clean.notes,
         reminder_date: clean.reminderDate,
         reminder_time: clean.reminderTime,
+        duration_minutes: clean.durationMinutes,
         address: clean.address,
         assigned_to_id: assignee.id,
         created_by_id: actor.id,
@@ -230,7 +270,7 @@ async function createReminder({ input, actor }) {
       })
       .returning('*');
 
-    const serialized = serializeReminder({
+    const out = serializeReminder({
       ...inserted,
       assigned_to_name: assignee.name,
       created_by_name: actor.name,
@@ -238,7 +278,7 @@ async function createReminder({ input, actor }) {
 
     if (needsApproval) {
       const { spec, opts } = buildReminderApprovalSpec({
-        reminder: serialized,
+        reminder: out,
         actor,
         assignee,
       });
@@ -248,8 +288,13 @@ async function createReminder({ input, actor }) {
       }
     }
 
-    return serialized;
+    return out;
   });
+
+  if (serialized.address) {
+    scheduleReminderGeocode({ id: serialized.id, address: serialized.address });
+  }
+  return serialized;
 }
 
 async function approveReminder({ reminderId, decision, actor }) {
@@ -287,33 +332,74 @@ async function approveReminder({ reminderId, decision, actor }) {
     );
   });
 
-  return loadSerializedById(reminderId, true);
+  const result = await loadSerializedById(reminderId, true);
+  if (decision === 'approve' && result?.address && result.lat == null) {
+    scheduleReminderGeocode({ id: result.id, address: result.address });
+  }
+  return result;
 }
 
-async function updateReminderStatus({ reminderId, status, actor }) {
-  if (!UUID_RE.test(String(reminderId || ''))) throw makeError('Reminder id is invalid.');
-  if (!VALID_PATCH_STATUSES.has(status)) {
-    throw makeError('Status must be active, completed, or dismissed.');
-  }
+const EDITABLE_PATCH_KEYS = ['kind', 'title', 'notes', 'reminderDate', 'reminderTime', 'durationMinutes', 'address', 'assignedToId'];
 
+const PATCH_PARSERS = [
+  ['status', 'status', (v) => {
+    if (!VALID_PATCH_STATUSES.has(v)) throw makeError('Status must be active, completed, or dismissed.');
+    return v;
+  }],
+  ['kind', 'kind', (v) => parseKind(v)],
+  ['title', 'title', (v) => parseRequiredTitle(v)],
+  ['notes', 'notes', (v) => parseTextField(v, { label: 'Notes', maxLen: 500 })],
+  ['reminderDate', 'reminder_date', (v) => parseReminderDate(v)],
+  ['reminderTime', 'reminder_time', (v) => parseReminderTime(v)],
+  ['durationMinutes', 'duration_minutes', (v) => parseDurationMinutes(v)],
+  ['address', 'address', (v) => parseTextField(v, { label: 'Address', maxLen: 240 })],
+  ['assignedToId', 'assigned_to_id', (v) => parseAssigneeId(v)],
+];
+
+function parsePatchFields(patch = {}) {
+  const updates = {};
+  for (const [key, col, parse] of PATCH_PARSERS) {
+    if (patch[key] !== undefined) updates[col] = parse(patch[key]);
+  }
+  if (!Object.keys(updates).length) throw makeError('No reminder updates were provided.');
+  return updates;
+}
+
+function assertPatchPermissions({ existing, updates, isAdmin, actor, hasFieldEdits }) {
+  if (isAdmin && existing.status === 'pending_approval') {
+    throw makeError('Use approve or decline to review pending reminder requests.', 409, 'USE_APPROVE_ENDPOINT');
+  }
+  const isOwnerAssignee = sameUuid(existing.assigned_to_id, actor.id)
+    && (existing.status === 'active' || existing.status === 'completed');
+  const isCreatorWithdrawingPending = sameUuid(existing.created_by_id, actor.id)
+    && existing.status === 'pending_approval'
+    && updates.status === 'dismissed'
+    && !hasFieldEdits;
+  if (!isAdmin && !isOwnerAssignee && !isCreatorWithdrawingPending) {
+    throw makeError('Cannot update another teammate reminder.', 403, 'FORBIDDEN');
+  }
+  if (!isAdmin && updates.assigned_to_id && !sameUuid(updates.assigned_to_id, existing.assigned_to_id)) {
+    throw makeError('Only admins can reassign reminders to another teammate.', 403, 'FORBIDDEN');
+  }
+  return { isOwnerAssignee };
+}
+
+async function updateReminder({ reminderId, patch = {}, actor }) {
+  if (!UUID_RE.test(String(reminderId || ''))) throw makeError('Reminder id is invalid.');
+  const updates = parsePatchFields(patch);
+  const hasFieldEdits = EDITABLE_PATCH_KEYS.some((key) => patch[key] !== undefined);
   const isAdmin = actor?.role === 'admin';
+  let regeocodeAddress = null;
 
   await db.transaction(async (trx) => {
     const existing = await trx('calendar_reminders').where({ id: reminderId }).first();
     if (!existing) throw makeError('Reminder not found.', 404, 'NOT_FOUND');
 
-    if (isAdmin && existing.status === 'pending_approval') {
-      throw makeError('Use approve or decline to review pending reminder requests.', 409, 'USE_APPROVE_ENDPOINT');
-    }
+    const { isOwnerAssignee } = assertPatchPermissions({ existing, updates, isAdmin, actor, hasFieldEdits });
 
-    const isOwnerAssignee = String(existing.assigned_to_id) === String(actor.id)
-      && (existing.status === 'active' || existing.status === 'completed');
-    const isCreatorWithdrawingPending = String(existing.created_by_id) === String(actor.id)
-      && existing.status === 'pending_approval'
-      && status === 'dismissed';
-
-    if (!isAdmin && !isOwnerAssignee && !isCreatorWithdrawingPending) {
-      throw makeError('Cannot update another teammate reminder.', 403, 'FORBIDDEN');
+    if (updates.assigned_to_id && !sameUuid(updates.assigned_to_id, existing.assigned_to_id)) {
+      const assignee = await trx('technicians').where({ id: updates.assigned_to_id, active: true }).first('id');
+      if (!assignee) throw makeError('Selected teammate was not found.', 404, 'TEAMMATE_NOT_FOUND');
     }
 
     const scoped = trx('calendar_reminders');
@@ -326,17 +412,19 @@ async function updateReminderStatus({ reminderId, status, actor }) {
     }
 
     const now = new Date();
-    const [updated] = await scoped
-      .update({
-        status,
-        completed_at: status === 'completed' ? now : null,
-        updated_at: now,
-      })
-      .returning('*');
-
-    if (!updated) {
-      throw makeError('Reminder status changed concurrently.', 409, 'CONCURRENT_UPDATE');
+    const dbPatch = { ...updates, updated_at: now };
+    if (updates.status !== undefined) {
+      dbPatch.completed_at = updates.status === 'completed' ? now : null;
     }
+    if (updates.address !== undefined && updates.address !== (existing.address || null)) {
+      dbPatch.lat = null;
+      dbPatch.lng = null;
+      dbPatch.geocode_attempted_at = null;
+      regeocodeAddress = updates.address;
+    }
+
+    const [updated] = await scoped.update(dbPatch).returning('*');
+    if (!updated) throw makeError('Reminder status changed concurrently.', 409, 'CONCURRENT_UPDATE');
 
     if (existing.status === 'pending_approval') {
       await alertEpisodes.closeAdminAlertKeys(
@@ -348,7 +436,14 @@ async function updateReminderStatus({ reminderId, status, actor }) {
     }
   });
 
+  if (regeocodeAddress) {
+    scheduleReminderGeocode({ id: reminderId, address: regeocodeAddress });
+  }
   return loadSerializedById(reminderId, isAdmin);
+}
+
+async function updateReminderStatus({ reminderId, status, actor }) {
+  return updateReminder({ reminderId, patch: { status }, actor });
 }
 
 async function loadSerializedById(id, isAdmin) {
@@ -362,11 +457,13 @@ async function loadSerializedById(id, isAdmin) {
 }
 
 module.exports = {
+  DEFAULT_DURATION_MINUTES,
   alertDedupeKey,
   buildReminderApprovalSpec,
   listTeammates,
   listReminders,
   createReminder,
   approveReminder,
+  updateReminder,
   updateReminderStatus,
 };

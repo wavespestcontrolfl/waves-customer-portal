@@ -527,4 +527,111 @@ describe('calendar-reminders service', () => {
     const middlewareNames = approveLayer.route.stack.map((s) => s.name);
     expect(middlewareNames).toContain('requireAdmin');
   });
+
+  test('defaults durationMinutes to 30, validates 15..480 bounds, and supports full field edits via updateReminder', async () => {
+    const created = await service.createReminder({
+      input: {
+        kind: 'drive_by',
+        title: 'Manatee Tax Collector',
+        reminderDate: '2026-12-15',
+        reminderTime: '11:00',
+        address: '904 301 Blvd W, Bradenton, FL 34205',
+        assignedToId: UUID_1,
+      },
+      actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+    });
+    expect(created.durationMinutes).toBe(30);
+
+    await expect(
+      service.createReminder({
+        input: { kind: 'reminder', title: 'Too short', reminderDate: '2026-12-15', durationMinutes: 10, assignedToId: UUID_1 },
+        actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      service.createReminder({
+        input: { kind: 'reminder', title: 'Too long', reminderDate: '2026-12-15', durationMinutes: 500, assignedToId: UUID_1 },
+        actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Seed existing coordinates, then change address -> coordinates clear for re-geocode
+    dbState.reminders[0].lat = 27.4702;
+    dbState.reminders[0].lng = -82.5694;
+    dbState.reminders[0].geocode_attempted_at = new Date();
+
+    const edited = await service.updateReminder({
+      reminderId: REM_1,
+      patch: {
+        title: 'Tax Collector — DL Branch',
+        durationMinutes: 45,
+        reminderTime: '11:30',
+        address: '600 301 Blvd W, Bradenton, FL 34205',
+        assignedToId: UUID_2,
+      },
+      actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+    });
+    expect(edited.title).toBe('Tax Collector — DL Branch');
+    expect(edited.durationMinutes).toBe(45);
+    expect(edited.reminderTime).toBe('11:30');
+    expect(edited.assignedToId).toBe(UUID_2);
+    expect(edited.lat).toBeNull();
+    expect(edited.lng).toBeNull();
+    expect(edited.geocodeAttemptedAt).toBeNull();
+
+    // Tech can edit own reminder title/duration, but CANNOT reassign to another tech
+    const techEdited = await service.updateReminder({
+      reminderId: REM_1,
+      patch: { durationMinutes: 60 },
+      actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+    });
+    expect(techEdited.durationMinutes).toBe(60);
+
+    await expect(
+      service.updateReminder({
+        reminderId: REM_1,
+        patch: { assignedToId: UUID_3 },
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+
+  test('guard: creating or updating a reminder NEVER touches customer comms, scheduled_services, or day-replan', async () => {
+    const touchedTables = [];
+    const origImpl = mockDb.getMockImplementation();
+    mockDb.mockImplementation((tableRaw) => {
+      touchedTables.push(String(tableRaw).split(' as ')[0].trim());
+      return origImpl(tableRaw);
+    });
+
+    try {
+      await service.createReminder({
+        input: {
+          kind: 'drive_by',
+          title: 'Drop off check',
+          reminderDate: '2026-12-15',
+          reminderTime: '11:00',
+          durationMinutes: 30,
+          address: '904 301 Blvd W, Bradenton, FL 34205',
+          assignedToId: UUID_1,
+        },
+        actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+      });
+      await service.updateReminder({
+        reminderId: REM_1,
+        patch: { durationMinutes: 45, title: 'Updated check drop' },
+        actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+      });
+    } finally {
+      mockDb.mockImplementation(origImpl);
+    }
+
+    // Must ONLY touch technicians and calendar_reminders (never sms/messages/scheduled_services/replan)
+    expect([...new Set(touchedTables)].sort()).toEqual(['calendar_reminders', 'technicians']);
+    // Must not import SMS, email, auto-dispatch, or day-replan modules
+    const src = require('fs').readFileSync(require.resolve('../services/calendar-reminders'), 'utf8');
+    const requireCalls = (src.match(/require\([^)]+\)/g) || []).join('\n');
+    expect(requireCalls).not.toMatch(/twilio|sms|email|day-replan|auto-dispatch/i);
+  });
 });
