@@ -270,10 +270,10 @@ describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacat
         baseEmail({ id: 'e-race', gmail_id: 'g-race', lead_id: 'lead-4', auto_action: 'linked_to_existing_lead', classification: 'lead_inquiry' }),
       ],
       leads: [
-        { id: 'lead-1', created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
-        { id: 'lead-2', created_at: new Date(NOW.getTime() - 2 * HOUR_MS), deleted_at: null },
-        { id: 'lead-3', created_at: new Date(NOW.getTime() - 2 * HOUR_MS), deleted_at: null },
-        { id: 'lead-4', created_at: new Date(NOW.getTime() - 1 * HOUR_MS), deleted_at: null },
+        { id: 'lead-1', status: 'new', converted_at: null, created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
+        { id: 'lead-2', status: 'new', converted_at: null, created_at: new Date(NOW.getTime() - 2 * HOUR_MS), deleted_at: null },
+        { id: 'lead-3', status: 'new', converted_at: null, created_at: new Date(NOW.getTime() - 2 * HOUR_MS), deleted_at: null },
+        { id: 'lead-4', status: 'new', converted_at: null, created_at: new Date(NOW.getTime() - 1 * HOUR_MS), deleted_at: null },
       ],
       notifications: [{ id: 'n-lead-ok', recipient_type: 'admin', category: 'new_lead', metadata: { emailId: 'e-new-ok' } }],
     });
@@ -308,29 +308,61 @@ describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacat
     expect(triggerNotification.mock.calls[0][1].bellReason).toBe('in_thread_reply');
   });
 
-  test('open lead emailing in a fresh thread as scheduling rings; sweep-settled "other" email can still be claimed on reclassification', async () => {
+  test('open lead emailing in a fresh thread as scheduling rings while closed/converted leads do not; sweep-settled "other" email rings on staff reclassify via executeAutoAction', async () => {
     installDb({
       emails: [
         baseEmail({ id: 'e-lead-fresh', gmail_id: 'g-lf', gmail_thread_id: 't-fresh', from_address: 'openlead@example.invalid', classification: 'scheduling', auto_action: null }),
+        baseEmail({ id: 'e-closed', gmail_id: 'g-cl', gmail_thread_id: 't-cl', from_address: 'closed@example.invalid', classification: 'scheduling', auto_action: null }),
+        baseEmail({ id: 'e-conv', gmail_id: 'g-cv', gmail_thread_id: 't-cv', from_address: 'converted@example.invalid', classification: 'scheduling', auto_action: null }),
         baseEmail({ id: 'e-reclass', gmail_id: 'g-rc', gmail_thread_id: 't-rc', from_address: 'openlead@example.invalid', classification: 'other', auto_action: null }),
       ],
       leads: [
-        { id: 'lead-open', email: 'openlead@example.invalid', status: 'new', created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
+        { id: 'lead-open', email: 'openlead@example.invalid', status: 'new', converted_at: null, created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
+        { id: 'lead-cancelled', email: 'closed@example.invalid', status: 'cancelled', converted_at: null, created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
+        { id: 'lead-converted', email: 'converted@example.invalid', status: 'new', converted_at: new Date(NOW.getTime() - 12 * HOUR_MS), created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
       ],
     });
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'scheduling' }, { now: NOW })).rang).toBe(true);
     expect(triggerNotification.mock.calls[0][1].bellReason).toBe('open_lead_reply');
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'scheduling' }, { now: NOW })).rang).toBe(false);
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[2], { category: 'scheduling' }, { now: NOW })).rang).toBe(false);
 
     // Sweep settles unmatched 'other' row (claimed_at stays NULL, settled_at set)
     expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
-    expect(tables.emails[1].customer_bell_claimed_at).toBeNull();
-    expect(tables.emails[1].customer_bell_settled_at).toBeInstanceOf(Date);
+    expect(tables.emails[3].customer_bell_claimed_at).toBeNull();
+    expect(tables.emails[3].customer_bell_settled_at).toBeInstanceOf(Date);
 
-    // Later reclassification to lead_inquiry / scheduling CAN still claim & ring once
-    const lease = new Date(NOW.getTime() + 60 * 1000);
-    expect(await unlinkedBell.claimEmailBellLease('e-reclass', lease, false, lease.getTime())).toBe(1);
-    expect(tables.emails[1].customer_bell_claimed_at).toEqual(lease);
-    expect(tables.emails[1].customer_bell_settled_at).toBeNull();
+    // Staff reclassification runs executeAutoAction directly -> reopens skipped row and rings
+    tables.emails[3].classification = 'scheduling';
+    const { executeAutoAction } = require('../services/email/email-actions');
+    await executeAutoAction(tables.emails[3], { category: 'scheduling', confidence: 1 }, { allowStale: true, now: NOW });
+    expect(triggerNotification).toHaveBeenCalledTimes(2);
+    expect(tables.emails[3].customer_bell_claimed_at).toBeInstanceOf(Date);
+    expect(tables.emails[3].customer_bell_settled_at).toBeInstanceOf(Date);
+  });
+
+  test('transient thread-lookup DB error leaves email unsettled for retry', async () => {
+    installDb({
+      emails: [baseEmail({ id: 'e-dberr', gmail_id: 'g-de', classification: 'scheduling', auto_action: null })],
+    });
+    const origImpl = db.getMockImplementation();
+    let seenThreadLookup = false;
+    db.mockImplementation((rawTable) => {
+      const chain = origImpl(rawTable);
+      if (rawTable === 'emails') {
+        const origRaw = chain.whereRaw;
+        chain.whereRaw = (sql, bindings) => {
+          if (String(sql).includes("'SENT'") && !seenThreadLookup) {
+            seenThreadLookup = true;
+            throw new Error('transient pg error');
+          }
+          return origRaw(sql, bindings);
+        };
+      }
+      return chain;
+    });
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
+    expect(tables.emails[0].customer_bell_settled_at).toBeNull();
   });
 
   test('failed dispatch and crashed stale leases recover via sweepUnclaimedUnlinkedEmailBells', async () => {

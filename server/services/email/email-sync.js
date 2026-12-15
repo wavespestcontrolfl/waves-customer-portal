@@ -453,11 +453,11 @@ function resolveReplyToFields(existing, parsed) {
 function shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery }) {
   if (skipLiveAutomation || isArchived || existing.auto_action) return false;
   if (existing.classification && existing.classification !== 'vendor') return false;
-  // Restrict the settled-row exception strictly to confirmed pre-sync spam
-  // rescues so ordinary failed-classifier customer emails never burn extra AI spend.
+  // Restrict the claimed-row exception strictly to confirmed spam rescues
+  // (decoupled from bell settlement so a failed rescue bell never drops
+  // classification, and ordinary customer emails never burn extra AI spend).
   const { hasSpamRescuedMarker } = require('./unlinked-email-bell');
-  return bellRecovery === 'ineligible'
-    || (bellRecovery === 'claimed' && Boolean(existing.customer_bell_settled_at) && hasSpamRescuedMarker(existing.extracted_data));
+  return bellRecovery === 'ineligible' || (bellRecovery === 'claimed' && hasSpamRescuedMarker(existing.extracted_data));
 }
 
 async function upsertEmail(parsed, { backfill = false } = {}) {

@@ -452,6 +452,16 @@ const AUTO_ACTION_HANDLERS = {
   vendor_invoice: handleVendorInvoice, vendor_communication: handleVendorComm, regulatory: handleRegulatoryEmail,
 };
 
+async function notifyPostActionUnlinkedBell(email, classification, now) {
+  if (!email || !email.id) return;
+  try {
+    const { maybeRingUnlinkedCustomerBell } = require('./unlinked-email-bell');
+    await maybeRingUnlinkedCustomerBell(email, classification, now ? { now } : undefined);
+  } catch (err) {
+    logger.warn(`[email-actions] unlinked bell check failed for ${email.id}: ${err.message}`);
+  }
+}
+
 async function executeAutoAction(email, classification, opts = {}) {
   try {
     const staleSkip = await maybeSkipStaleAutoAction(email, classification, opts);
@@ -480,6 +490,7 @@ async function executeAutoAction(email, classification, opts = {}) {
     }
     const handler = AUTO_ACTION_HANDLERS[classification.category];
     if (handler) await handler(email, classification);
+    await notifyPostActionUnlinkedBell(email, classification, opts?.now);
   } catch (err) {
     logger.error(`[email-actions] Auto-action failed for ${email.id} (${classification.category}): ${err.message}`);
     // Callers that clear recovery state on success (reclassify commit, the

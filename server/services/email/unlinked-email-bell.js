@@ -11,11 +11,13 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { domainFromAddress, normalizeAddress, isBlocked, hasWavesOutboundToSenderInThread } = require('./spam-blocker');
+const { applyOpenLeadPredicate } = require('../lead-statuses');
 
 const BELL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RESCUE_BELL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 const UNLINKED_BELL_LEASE_MS = 10 * 60 * 1000;
 const LEAD_RECOVERY_GRACE_MS = 2 * 60 * 1000;
+const THREAD_SETTLE_GRACE_MS = 5 * 60 * 1000;
 const COMPLAINT_CAP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const COMPLAINT_MAX_PER_SENDER_24H = 3;
 const COMPLAINT_MAX_TOTAL_24H = 5;
@@ -23,7 +25,6 @@ const COMPLAINT_CAP_SETTING_KEY = 'unlinked_complaint_bell_cap_v1';
 
 const NEVER_RING_CLASSES = new Set(['spam', 'marketing_newsletter', 'vendor', 'vendor_invoice', 'vendor_communication']);
 const IN_THREAD_RING_CLASSES = new Set(['lead_inquiry', 'customer_request', 'scheduling', 'complaint']);
-const OPEN_LEAD_TERMINAL_STATUSES = ['won', 'lost', 'disqualified', 'duplicate', 'unresponsive', 'handled'];
 const SKIP_AUTO_ACTIONS = new Set(['backfill_skipped', 'stale_email_skipped', 'lead_skipped_automated_sender']);
 
 const AUTO_SENDER_PREFIX_RE = /^(mailer-daemon|postmaster|noreply|no-reply|donotreply|do-not-reply|bounce|bounces|autoresponder)@/i;
@@ -118,7 +119,7 @@ async function findSavedServiceContactMatch(fromAddress) {
 
 async function leadExistedBeforeEmail(leadId, receivedAt) {
   if (!leadId || !receivedAt) return false;
-  const lead = await db('leads').where({ id: leadId }).whereNull('deleted_at')
+  const lead = await applyOpenLeadPredicate(db('leads').where({ id: leadId }).whereNull('deleted_at'))
     .where('created_at', '<', new Date(receivedAt)).first('id');
   return Boolean(lead);
 }
@@ -126,8 +127,7 @@ async function leadExistedBeforeEmail(leadId, receivedAt) {
 async function hasPriorOpenLeadByEmail(fromAddress, receivedAt) {
   const normalized = normalizeAddress(fromAddress);
   if (!normalized || !receivedAt) return false;
-  const lead = await db('leads').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at')
-    .where((q) => q.whereNull('status').orWhereNotIn('status', OPEN_LEAD_TERMINAL_STATUSES))
+  const lead = await applyOpenLeadPredicate(db('leads').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at'))
     .where('created_at', '<', new Date(receivedAt)).first('id');
   return Boolean(lead);
 }
@@ -274,6 +274,7 @@ async function matchActionableLeadOrThreadRule(row, category, senderLabel) {
   const wavesReplied = await hasWavesOutboundToSenderInThread({
     gmailThreadId: row.gmail_thread_id, fromAddress: row.from_address,
     emailId: row.id, receivedAt: row.received_at, authResults: row.authentication_results,
+    throwOnError: true,
   });
   if (wavesReplied) return { reason: 'in_thread_reply', fromName: senderLabel };
   return category === 'complaint' ? { reason: 'unlinked_complaint', fromName: `Complaint — ${senderLabel}` } : null;
@@ -348,6 +349,11 @@ function isWithinLeadProcessingGrace(row, nowMs) {
   return isLeadFlow && Boolean(row.updated_at) && (nowMs - new Date(row.updated_at).getTime() < LEAD_RECOVERY_GRACE_MS);
 }
 
+function shouldDeferUnmatchedSettlement(row, reason, nowMs) {
+  if (reason !== 'no_rule_match' || !IN_THREAD_RING_CLASSES.has(row.classification)) return false;
+  return hasFreshTimestamp(row.received_at, THREAD_SETTLE_GRACE_MS, nowMs);
+}
+
 async function sweepActionableRow(row, now, nowMs) {
   if (hasSpamRescuedMarker(row.extracted_data)) {
     const out = await ringSpamRescuedCustomerEmail(row, null, { now, allowReclaim: true }).catch(() => ({ rang: false, reason: 'error' }));
@@ -358,7 +364,9 @@ async function sweepActionableRow(row, now, nowMs) {
   const out = await maybeRingUnlinkedCustomerBell(row, row.classification ? { category: row.classification } : null, { now, allowReclaim: true })
     .catch(() => ({ rang: false, reason: 'error' }));
   if (!out.rang && (out.reason === 'no_rule_match' || out.reason === 'base_ineligible')) {
-    if (row.classification || out.reason === 'base_ineligible') await settleTerminalRow(row, nowMs);
+    if ((row.classification || out.reason === 'base_ineligible') && !shouldDeferUnmatchedSettlement(row, out.reason, nowMs)) {
+      await settleTerminalRow(row, nowMs);
+    }
   }
   return out.rang ? 1 : 0;
 }

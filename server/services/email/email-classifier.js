@@ -309,8 +309,7 @@ async function classifyEmail(email, { now = new Date() } = {}) {
     const emailActions = require('./email-actions');
     const actionEmail = await persistClassificationUpdate(email, validated, shouldStageRegulatoryPending(validated, email, emailActions), nowDate);
     if (!actionEmail) return null;
-    await emailActions.executeAutoAction(actionEmail, validated);
-    await notifyUnlinkedEmailBellSafe(actionEmail, validated, nowDate);
+    await emailActions.executeAutoAction(actionEmail, validated, { now: nowDate });
     logger.info(`[email-classifier] ${email.id}: ${validated.category} (${validated.confidence})`);
     return validated;
   } catch (err) {
