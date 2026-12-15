@@ -256,7 +256,13 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // total become rendered Payment status sentences, a call-drafted or new-home estimate renders its price like any other, and the PENDING
 // ESTIMATE line points at those sentences where it used to forbid the topic. New sentence families and a changed instruction, so the numbers
 // move once more, to "93" / "94" (here) and "95" / "96" (B1): the texting AI gap changes took 69-92 (all merged). The company facts text is unchanged, so no line is retired.
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}93_n`;
+// COMPANY BRAIN AUDIT (owner 2026-12-15, "fix both", Fable 5.2 advised): COMPANY FACTS line 22 updated for the Friday
+// southern-route check on new far-south leads (Rotonda West 33947, Placida 33946, Cape Haze, Gulf Cove, far North Port) while
+// keeping existing North Port and Rotonda West customers on the Friday route, and line 36 appended (remote estimates are free;
+// real-estate WDO termite inspections are paid). The exact render changed, so the numbers move to 97n / 98n (here) and
+// 99n / 100n (B1), dropping the '_' before 'n' so 3-digit versions stay <=32 chars (40 chars with all tags + patch tag =
+// PROMPT_VERSION_COLUMN_MAX). sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}97n`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -266,7 +272,7 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}93_n`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}94_n`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}98n`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
@@ -274,8 +280,8 @@ const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}94_n`;
 // cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers96_n'
 // is 32 chars, 39 with the six tags b c e l m v (+ separator), under PROMPT_VERSION_COLUMN_MAX (40) - pinned by a test. The
 // effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the 25/26 cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}95_n`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}96_n`;
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}99n`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}100n`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──
