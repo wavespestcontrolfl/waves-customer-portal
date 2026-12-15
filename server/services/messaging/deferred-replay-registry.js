@@ -1562,12 +1562,19 @@ const REGISTRY = {
     },
     smsHandoff(meta, dispatch) {
       const { withSmsConsentLock } = require('../../utils/customer-comms-lock');
-      return withSmsConsentLock(db, { phone: meta.to_phone, customerId: meta.customer_id }, async (trx) => {
-        const svc = await trx('scheduled_services')
-          .where({ id: meta.scheduled_service_id })
+      const targetPhone = meta.resolved_to_phone || meta.to_phone || null;
+      return withSmsConsentLock(db, { phone: targetPhone, customerId: meta.customer_id }, async (trx) => {
+        const svc = await trx('scheduled_services').where({ id: meta.scheduled_service_id })
           .first('id', 'status', 'card_link_sent_at', 'customer_id', 'scheduled_date', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'followup_included', 'estimated_price', 'service_type');
         if (!svc || !svc.customer_id || String(svc.customer_id) !== String(meta.customer_id)) {
           return { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: 'visit-missing-or-customer-changed' };
+        }
+        if (meta.explicit_recipient !== true) {
+          const acct = await trx('customers').where({ id: meta.customer_id }).first('phone');
+          const d10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+          if (!acct || !d10(targetPhone) || d10(acct.phone) !== d10(targetPhone)) {
+            return { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: 'recipient-phone-changed', retryable: true };
+          }
         }
         const blocked = await require('../returning-onetime-card-ask').recheckReturningOneTimeLive(trx, svc);
         if (blocked) return { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: blocked };

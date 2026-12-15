@@ -542,7 +542,7 @@ async function autoSecureFromSavedMethod({ visit, savedMethod, trigger }) {
 // means a concurrent run owns it — never adopt that. Shared by the
 // service's own SMS delivery and the composer's /sms send. Returns true
 // when this run holds the claim under `stamp`.
-async function claimCardLinkSend(visitId, stamp, token, dbh = db) {
+async function claimCardLinkSendRaw(visitId, stamp, token, dbh = db) {
   const claimed = await dbh('scheduled_services')
     .where({ id: visitId })
     .whereNull('card_link_sent_at')
@@ -564,6 +564,11 @@ async function claimCardLinkSend(visitId, stamp, token, dbh = db) {
   if (adopted !== 1) return false;
   logger.warn(`[appt-card-request] reclaimed stale send claim for visit ${visitId}`);
   return true;
+}
+
+async function claimCardLinkSend(visitId, stamp, token, dbh = db) {
+  if (dbh !== db) return claimCardLinkSendRaw(visitId, stamp, token, dbh);
+  return claimExternalCardLinkWithReturningGuard(db, { visitId, stamp, token, rawClaimFn: claimCardLinkSendRaw });
 }
 
 async function markCardLinkSendOutcome(visitId, stamp) {
@@ -638,17 +643,10 @@ async function markCardLinkSendOutcome(visitId, stamp) {
 // (gate, template, payer exemption, saved card, rodent / commercial, plan,
 // past and unpriced visits) is unchanged.
 const {
-  RETURNING_ONETIME_COOLDOWN_DAYS,
-  evaluateReturningOneTimeCardAsk,
-  lockAndRecheckReturningCooldown,
-  claimReturningCardLinkSerialized,
-  dispatchReturningWithCustomerLock,
-  returningCardInviteWindow,
-  returningCustomerFlagSql,
-  preBudgetReturningCardlessOk,
-  applyReturningCardHistoryFilters,
-  applyReturningInviteDedupeFilters,
-  loadLockedCardInviteHistory,
+  RETURNING_ONETIME_COOLDOWN_DAYS, evaluateReturningOneTimeCardAsk, lockAndRecheckReturningCooldown,
+  claimReturningCardLinkSerialized, claimExternalCardLinkWithReturningGuard, dispatchReturningWithCustomerLock,
+  returningCardInviteWindow, returningCustomerFlagSql, preBudgetReturningCardlessOk,
+  applyReturningCardHistoryFilters, applyReturningInviteDedupeFilters, loadLockedCardInviteHistory,
 } = require('./returning-onetime-card-ask');
 
 const CUSTOMER_LOCK_HELD_TRIGGERS = new Set(['previsit_backstop', 'unified_card_add_sweep']);
@@ -696,9 +694,9 @@ async function insertInlineCardRequest({ visit, trigger, token, returningBypass,
 
 async function claimVisitCardLinkSend({ visit, stamp, token, returningBypass, trigger, customerLockHeld }) {
   if (returningBypass && !customerLockHeld && !CUSTOMER_LOCK_HELD_TRIGGERS.has(trigger)) {
-    return claimReturningCardLinkSerialized(db, { visit, stamp, token, claimFn: claimCardLinkSend });
+    return claimReturningCardLinkSerialized(db, { visit, stamp, token, claimFn: claimCardLinkSendRaw });
   }
-  const ok = await claimCardLinkSend(visit.id, stamp, token);
+  const ok = await claimCardLinkSendRaw(visit.id, stamp, token);
   return ok ? { claimed: true, reason: null } : { claimed: false, reason: 'link_already_sent' };
 }
 

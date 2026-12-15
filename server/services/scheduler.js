@@ -7045,7 +7045,7 @@ function initScheduledJobs() {
           const replayRegistry = require('./messaging/deferred-replay-registry');
           const replayHandoffMeta = { ...claimMeta,
             customer_id: msg.customer_id || claimMeta.customer_id || null,
-            to_phone: msg.to_phone || null };
+            to_phone: toPhone || null };
           const replayInput = {
             to: toPhone,
             // msg.replay_body: set above for a held job-offer text (its real link); every other row sends its stored body.

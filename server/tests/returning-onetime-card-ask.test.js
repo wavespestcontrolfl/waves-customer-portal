@@ -22,6 +22,7 @@ const {
   preBudgetReturningCardlessOk,
   recheckReturningOneTimeLive,
   claimReturningCardLinkSerialized,
+  claimExternalCardLinkWithReturningGuard,
   dispatchReturningWithCustomerLock,
   applyReturningInviteDedupeFilters,
   loadLockedCardInviteHistory,
@@ -233,29 +234,71 @@ describe('GATE_CARD_ASK_RETURNING_ONETIME (returning cardless one-time card ask)
     expect(claimFn).not.toHaveBeenCalled();
   });
 
-  test('dispatchReturningWithCustomerLock & recheckReturningOneTimeLive recheck kill switch, plan conversion, and saved card at dispatch/replay', async () => {
+  test('dispatchReturningWithCustomerLock & recheckReturningOneTimeLive reload live visit, pass trx dbh, and recheck kill switch, plan conversion, and saved card', async () => {
     process.env.GATE_CARD_ASK_RETURNING_ONETIME = 'live';
     process.env.GATE_CARD_ASK_RETURNING_ONETIME_SINCE = SINCE;
-    jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValue(null);
+    const cardSpy = jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValue(null);
 
     const makeLockDb = (opts = {}) => {
       const inner = makeReturningDb(opts);
-      const trx = (table) => inner(table);
+      const liveVisit = opts.liveVisit !== undefined ? opts.liveVisit : { ...BASE_VISIT, status: 'confirmed' };
+      let svcCalls = 0;
+      const trx = (table) => {
+        if (table === 'scheduled_services') {
+          svcCalls += 1;
+          if (svcCalls === 1) return { where() { return this; }, first: async () => liveVisit };
+        }
+        return inner(table);
+      };
       trx.raw = jest.fn(async () => ({ rows: [] }));
-      return { transaction: jest.fn(async (fn) => fn(trx)) };
+      return { trx, transaction: jest.fn(async (fn) => fn(trx)) };
     };
 
-    // Eligible live returning cardless customer dispatches under customer-comms lock.
+    // Eligible live returning cardless customer dispatches under customer-comms lock and passes trx to saved-card lookup.
     const dispatchFn = jest.fn(async () => ({ sent: true }));
-    const sent = await dispatchReturningWithCustomerLock(makeLockDb(), BASE_VISIT, dispatchFn, NOW);
+    const lock1 = makeLockDb();
+    const sent = await dispatchReturningWithCustomerLock(lock1, BASE_VISIT, dispatchFn, NOW);
     expect(sent).toEqual({ blockedReason: null, result: { sent: true } });
     expect(dispatchFn).toHaveBeenCalledTimes(1);
+    expect(cardSpy).toHaveBeenCalledWith(BASE_VISIT.customer_id, { dbh: lock1.trx });
+
+    // Visit cancelled or repriced to $0 after initial read blocks dispatch under lock.
+    dispatchFn.mockClear();
+    const cancelled = await dispatchReturningWithCustomerLock(makeLockDb({ liveVisit: { ...BASE_VISIT, status: 'cancelled' } }), BASE_VISIT, dispatchFn, NOW);
+    expect(cancelled).toEqual({ blockedReason: 'visit_not_live', result: null });
+    expect(dispatchFn).not.toHaveBeenCalled();
+
+    const reassigned = await dispatchReturningWithCustomerLock(makeLockDb({ liveVisit: { ...BASE_VISIT, customer_id: 'other-cust' } }), BASE_VISIT, dispatchFn, NOW);
+    expect(reassigned).toEqual({ blockedReason: 'visit_missing_or_reassigned', result: null });
+    expect(dispatchFn).not.toHaveBeenCalled();
 
     // Plan conversion after claim blocks dispatch under lock.
-    dispatchFn.mockClear();
     const converted = await dispatchReturningWithCustomerLock(makeLockDb({ liveRecurring: { id: 'rec-new' } }), BASE_VISIT, dispatchFn, NOW);
     expect(converted).toEqual({ blockedReason: 'existing_recurring_customer', result: null });
     expect(dispatchFn).not.toHaveBeenCalled();
+
+    // External/composer claim routes returning customer through serialized cooldown check.
+    const rawClaim = jest.fn(async () => true);
+    let extCalls = 0;
+    const extDb = jest.fn((table) => {
+      if (table === 'scheduled_services') {
+        extCalls += 1;
+        return {
+          where() { return this; },
+          whereRaw() { return this; },
+          first: async () => (extCalls === 1 ? { id: BASE_VISIT.id, customer_id: BASE_VISIT.customer_id } : { id: 'done-prior' }),
+        };
+      }
+      return makeReturningDb()(table);
+    });
+    extDb.transaction = jest.fn(async (fn) => {
+      const inner = makeReturningDb({ recentStamp: { id: 'visit-other' } });
+      const trx = (t) => inner(t);
+      trx.raw = jest.fn(async () => ({ rows: [] }));
+      return fn(trx);
+    });
+    expect(await claimExternalCardLinkWithReturningGuard(extDb, { visitId: BASE_VISIT.id, stamp: NOW, token: 'tok', rawClaimFn: rawClaim })).toBe(false);
+    expect(rawClaim).not.toHaveBeenCalled();
 
     // Kill switch flipped off overnight blocks replay.
     process.env.GATE_CARD_ASK_RETURNING_ONETIME = 'off';

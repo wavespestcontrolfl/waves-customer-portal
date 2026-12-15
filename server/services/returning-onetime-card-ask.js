@@ -14,27 +14,21 @@ const COOLDOWN_MS = RETURNING_ONETIME_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
 
 function returningCardInviteWindow(now = new Date()) {
   const sinceDate = cardAskReturningOneTimeSinceDate();
-  if (!sinceDate || !cardAskReturningOneTimeLive()) return null;
-  return { sinceDate, cooldownCutoff: new Date(now.getTime() - COOLDOWN_MS) };
+  return sinceDate && cardAskReturningOneTimeLive() ? { sinceDate, cooldownCutoff: new Date(now.getTime() - COOLDOWN_MS) } : null;
 }
-
 function returningOneTimeVisitEligible(visit, sinceDate) {
   if (!visit || !sinceDate) return false;
-  const pattern = String(visit.recurring_pattern || '').trim().toLowerCase() === 'one_time' ? null : visit.recurring_pattern;
-  if (isRecurringLineageVisit({ ...visit, recurring_pattern: pattern }) || visit.is_callback === true || visit.followup_included === true) return false;
+  if (isRecurringLineageVisit(visit) || visit.is_callback === true || visit.followup_included === true) return false;
   if (isAlwaysFreeServiceType(visit.service_type) || !(Number(visit.estimated_price) > 0)) return false;
   const createdMs = visit.created_at ? new Date(visit.created_at).getTime() : Number.NaN;
   return Number.isFinite(createdMs) && createdMs >= sinceDate.getTime();
 }
-
 async function probeReturningOneTimeBlockReason(dbh, visit, now = new Date()) {
   const cooldownCutoff = new Date(now.getTime() - COOLDOWN_MS);
   const [cust, liveRecurring, recentReq, recentStamp] = await Promise.all([
     dbh('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first('id', 'waveguard_tier', 'monthly_rate'),
     dbh('scheduled_services as rec').where('rec.customer_id', visit.customer_id).whereNotIn('rec.status', TERMINAL_STATUSES)
-      .where((qb) => qb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereRaw("COALESCE(rec.recurring_pattern, '') NOT IN ('', 'one_time')")).first('rec.id'),
-    // Count only sent invitations (sent_at stamped — excludes auto-secure satisfied rows & abandoned inline drafts),
-    // covering both visit-linked and standalone customer-scoped setup requests (scheduled_service_id IS NULL).
+      .where((qb) => qb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereNotNull('rec.recurring_pattern')).first('rec.id'),
     dbh('appointment_card_requests as r').where('r.customer_id', visit.customer_id)
       .where((w) => w.whereNull('r.scheduled_service_id').orWhereRaw('r.scheduled_service_id <> ?', [visit.id]))
       .where('r.sent_at', '>=', cooldownCutoff).first('r.id'),
@@ -43,14 +37,12 @@ async function probeReturningOneTimeBlockReason(dbh, visit, now = new Date()) {
   ]);
   if (!cust || isMembershipCustomerRow(cust)) return 'existing_plan_member';
   if (liveRecurring) return 'existing_recurring_customer';
-  if (recentReq || recentStamp) return 'returning_recent_card_ask';
-  return null;
+  return recentReq || recentStamp ? 'returning_recent_card_ask' : null;
 }
-
-async function returningSweepCardlessCheck(customerId, cache = null) {
+async function returningSweepCardlessCheck(customerId, cache = null, dbh = null) {
   if (cache && cache.has(customerId)) return cache.get(customerId);
   try {
-    const cardless = !(await require('./payment-method-consents').findConsentedChargeableCard(customerId));
+    const cardless = !(await require('./payment-method-consents').findConsentedChargeableCard(customerId, dbh ? { dbh } : undefined));
     if (cache) cache.set(customerId, cardless);
     return cardless;
   } catch (err) {
@@ -58,16 +50,14 @@ async function returningSweepCardlessCheck(customerId, cache = null) {
     return false;
   }
 }
-
 async function preBudgetReturningCardlessOk(visit, cache = null) {
   return visit && visit.is_returning_customer ? returningSweepCardlessCheck(visit.customer_id, cache) : true;
 }
-
 function returningCustomerFlagSql(dbh, window) {
-  if (!window) return dbh.raw('false as is_returning_customer');
-  return dbh.raw("EXISTS (SELECT 1 FROM scheduled_services done WHERE done.customer_id = s.customer_id AND done.status = 'completed' AND done.id <> s.id) as is_returning_customer");
+  return window
+    ? dbh.raw("EXISTS (SELECT 1 FROM scheduled_services done WHERE done.customer_id = s.customer_id AND done.status = 'completed' AND done.id <> s.id) as is_returning_customer")
+    : dbh.raw('false as is_returning_customer');
 }
-
 async function evaluateReturningOneTimeCardAsk(dbh, { visit, savedMethodLookupFailed = false, now = new Date() } = {}) {
   const mode = cardAskReturningOneTimeMode();
   const sinceDate = cardAskReturningOneTimeSinceDate();
@@ -90,10 +80,10 @@ async function evaluateReturningOneTimeCardAsk(dbh, { visit, savedMethodLookupFa
   logger.info(`[appt-card-request] existing-customer gate bypassed for cardless one-time visit ${visit.id} (owner ruling 2026-12-15)`);
   return { allow: true, reason: 'returning_onetime_allowed' };
 }
-
 async function recheckReturningOneTimeLive(dbh, visit, now = new Date()) {
   const sinceDate = cardAskReturningOneTimeSinceDate();
   if (!cardAskReturningOneTimeLive() || !sinceDate) return 'returning_gate_off';
+  if (visit?.status && !['pending', 'confirmed'].includes(String(visit.status).toLowerCase())) return 'visit_not_live';
   if (!returningOneTimeVisitEligible(visit, sinceDate)) return 'returning_visit_ineligible';
   try {
     const blocked = await probeReturningOneTimeBlockReason(dbh, visit, now);
@@ -102,35 +92,46 @@ async function recheckReturningOneTimeLive(dbh, visit, now = new Date()) {
     logger.warn(`[appt-card-request] returning dispatch recheck failed closed for visit ${visit.id}: ${err.message}`);
     return 'returning_check_failed';
   }
-  return (await returningSweepCardlessCheck(visit.customer_id)) ? null : 'saved_card_on_file';
+  return (await returningSweepCardlessCheck(visit.customer_id, null, dbh)) ? null : 'saved_card_on_file';
 }
-
 async function lockAndRecheckReturningCooldown(trx, visit, now = new Date()) {
   await lockCustomerComms(trx, visit.customer_id);
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['previsit-card-invite', String(visit.customer_id)]);
   return probeReturningOneTimeBlockReason(trx, visit, now);
 }
-
 async function claimReturningCardLinkSerialized(dbh, { visit, stamp, token, claimFn, now = new Date() }) {
   try {
     return await dbh.transaction(async (trx) => {
       const blocked = await lockAndRecheckReturningCooldown(trx, visit, now);
       if (blocked) return { claimed: false, reason: blocked };
-      const ok = await claimFn(visit.id, stamp, token, trx);
-      return ok ? { claimed: true, reason: null } : { claimed: false, reason: 'link_already_sent' };
+      return (await claimFn(visit.id, stamp, token, trx)) ? { claimed: true, reason: null } : { claimed: false, reason: 'link_already_sent' };
     });
   } catch (err) {
     logger.warn(`[appt-card-request] returning locked cooldown claim failed closed for visit ${visit.id}: ${err.message}`);
     return { claimed: false, reason: 'returning_check_failed' };
   }
 }
-
+async function claimExternalCardLinkWithReturningGuard(dbh, { visitId, stamp, token, rawClaimFn }) {
+  if (!cardAskReturningOneTimeLive()) return rawClaimFn(visitId, stamp, token, dbh);
+  try {
+    const visit = await dbh('scheduled_services').where({ id: visitId }).first('id', 'customer_id');
+    if (!visit?.customer_id) return false;
+    const prior = await dbh('scheduled_services').where({ customer_id: visit.customer_id, status: 'completed' }).whereRaw('id <> ?', [visitId]).first('id');
+    if (!prior) return rawClaimFn(visitId, stamp, token, dbh);
+    return (await claimReturningCardLinkSerialized(dbh, { visit, stamp, token, claimFn: rawClaimFn })).claimed;
+  } catch (err) {
+    logger.warn(`[appt-card-request] external returning claim failed closed for visit ${visitId}: ${err.message}`);
+    return false;
+  }
+}
 async function dispatchReturningWithCustomerLock(dbh, visit, dispatchFn, now = new Date()) {
   return dbh.transaction(async (trx) => {
     await lockCustomerComms(trx, visit.customer_id);
-    const blocked = await recheckReturningOneTimeLive(trx, visit, now);
-    if (blocked) return { blockedReason: blocked, result: null };
-    return { blockedReason: null, result: await dispatchFn() };
+    const liveVisit = await trx('scheduled_services').where({ id: visit.id })
+      .first('id', 'status', 'customer_id', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'followup_included', 'estimated_price', 'service_type');
+    if (!liveVisit || String(liveVisit.customer_id) !== String(visit.customer_id)) return { blockedReason: 'visit_missing_or_reassigned', result: null };
+    const blocked = await recheckReturningOneTimeLive(trx, liveVisit, now);
+    return blocked ? { blockedReason: blocked, result: null } : { blockedReason: null, result: await dispatchFn() };
   });
 }
 
@@ -182,7 +183,7 @@ async function loadLockedCardInviteHistory(trx, visit, now = new Date()) {
   const stampQ = trx('scheduled_services').where({ customer_id: visit.customer_id }).whereNotNull('card_link_sent_at');
   if (isReturning) stampQ.where((w) => w.where('card_link_sent_at', '>=', window.cooldownCutoff).orWhere('id', visit.id));
   const [reqRow, stampRow, cardless] = await Promise.all([
-    reqQ.first('r.id'), stampQ.first('id'), isReturning ? returningSweepCardlessCheck(visit.customer_id) : Promise.resolve(true),
+    reqQ.first('r.id'), stampQ.first('id'), isReturning ? returningSweepCardlessCheck(visit.customer_id, null, trx) : Promise.resolve(true),
   ]);
   if (isReturning && !cardless) return { reqRow: reqRow || { id: 'returning_saved_card_skip' }, stampRow, isReturning };
   return { reqRow, stampRow, isReturning };
@@ -192,5 +193,6 @@ module.exports = {
   RETURNING_ONETIME_COOLDOWN_DAYS, returningCardInviteWindow, returningSweepCardlessCheck,
   preBudgetReturningCardlessOk, returningCustomerFlagSql, evaluateReturningOneTimeCardAsk,
   recheckReturningOneTimeLive, lockAndRecheckReturningCooldown, claimReturningCardLinkSerialized,
-  dispatchReturningWithCustomerLock, applyReturningCardHistoryFilters, applyReturningInviteDedupeFilters, loadLockedCardInviteHistory,
+  claimExternalCardLinkWithReturningGuard, dispatchReturningWithCustomerLock,
+  applyReturningCardHistoryFilters, applyReturningInviteDedupeFilters, loadLockedCardInviteHistory,
 };
