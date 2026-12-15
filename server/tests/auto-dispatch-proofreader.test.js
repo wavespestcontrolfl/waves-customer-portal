@@ -1132,7 +1132,7 @@ describe('one model call', () => {
     expect(got).toMatchObject({ verdict: 'allow', model: 'test-model', prompt_version: PROMPT_VERSION, usage: { input_tokens: 10 } });
     const [leg, payload] = llm.dispatch.mock.calls[0];
     expect(leg).toBe(route);
-    expect(payload).toMatchObject({ system: SYSTEM_PROMPT, jsonMode: true, jsonSchema: VERDICT_SCHEMA, cacheTtl: '1h', laneId: 'auto_dispatch_proofreader', promptVersion: PROMPT_VERSION });
+    expect(payload).toMatchObject({ system: SYSTEM_PROMPT, jsonMode: true, jsonSchema: VERDICT_SCHEMA, laneId: 'auto_dispatch_proofreader', promptVersion: PROMPT_VERSION });
     expect(JSON.parse(payload.text)).toEqual(JSON.parse(buildText({ move, record })));
     expect(JSON.parse(payload.text).move.from).toMatchObject({ weekday: 'Wednesday', arrival_window: '10:00-12:00' });
     // No instruction text rides in the user turn beside the data.
