@@ -375,12 +375,12 @@ fi
 #   SKIP_STATIC_RATCHETS=1 git push   — skip this check
 if [ "${SKIP_STATIC_RATCHETS:-0}" = "1" ]; then
   echo "[static-ratchets] SKIP_STATIC_RATCHETS=1 set — skipping static ratchet check." >&2
-elif command -v node >/dev/null 2>&1 && [ -f scripts/check-static-ratchets.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+elif [ "$TG_APPLIES" = "1" ] && command -v node >/dev/null 2>&1 && [ -n "$TG_SCRIPT_DIR" ] && [ -f "$TG_SCRIPT_DIR/check-static-ratchets.js" ] && git -C "$REPO_ROOT" rev-parse --verify "$GUARD_BASE" >/dev/null 2>&1; then
   SR_SEEN=" "
   for sr_sha in "${GUARD_SHAS[@]}"; do
     case "$SR_SEEN" in *" $sr_sha "*) continue ;; esac
     SR_SEEN="$SR_SEEN$sr_sha "
-    node scripts/check-static-ratchets.js --base "$BASE" --head "$sr_sha" >&2
+    node "$TG_SCRIPT_DIR/check-static-ratchets.js" --cwd "$REPO_ROOT" --base "$GUARD_BASE" --head "$sr_sha" >&2
     sr_rc=$?
     if [ "$sr_rc" -ne 0 ]; then
       exit 1
