@@ -4,6 +4,9 @@ const {
   getInvoiceEmailRecipients,
   getReceiptEmailRecipients,
   getServiceReportEmailRecipients,
+  contactWithheldFromReports,
+  enRouteTrackerVarsForContact,
+  emailWithheldFromReports,
 } = require('../services/customer-contact');
 
 const customer = {
@@ -384,6 +387,31 @@ describe('customer contact recipient routing', () => {
     // Non-agent household contacts still receive reports.
     expect(getServiceReportEmailRecipients({ ...customer, service_contact_role: 'spouse_partner' }, {}).map((r) => r.email))
       .toEqual(['terry@example.com', 'lana@example.com']);
+  });
+
+  test('home_seller and listing_agent slots stay out of permanent appointment delivery, and report-withheld slots never get holder tracker links (owner 2026-12-15)', () => {
+    for (const role of ['home_seller', 'listing_agent']) {
+      const slotCust = { ...customer, service_contact_role: role };
+      expect(getAppointmentContacts(slotCust, { appointment_notify_primary: false })).toEqual([]);
+      expect(getAppointmentContacts(slotCust, {}).map((c) => c.role)).toEqual(['primary']);
+    }
+    // Calling buyer agent (real_estate_agent) and tenant still stay eligible for appointment ETA texts,
+    // but enRouteTrackerVarsForContact strips the holder /track/:token URL for all report-withheld roles.
+    for (const role of ['tenant', 'real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      const slotCust = { ...customer, service_contact_role: role };
+      expect(contactWithheldFromReports(slotCust, { role: 'service_contact', phone: customer.service_contact_phone })).toBe(true);
+      expect(enRouteTrackerVarsForContact(slotCust, { role: 'service_contact', phone: customer.service_contact_phone }, {
+        trackClause: 'Track live: https://go.test/l/tok\n\n', trackUrl: 'https://go.test/l/tok',
+      })).toEqual({ track_clause: '', track_url: '' });
+      expect(emailWithheldFromReports(slotCust, customer.service_contact_email)).toBe(true);
+    }
+    // Primary holder and spouse slot still receive the holder tracker URL.
+    const spouseCust = { ...customer, service_contact_role: 'spouse_partner' };
+    expect(contactWithheldFromReports(spouseCust, { role: 'primary', phone: customer.phone })).toBe(false);
+    expect(contactWithheldFromReports(spouseCust, { role: 'service_contact', phone: customer.service_contact_phone })).toBe(false);
+    expect(enRouteTrackerVarsForContact(spouseCust, { role: 'primary', phone: customer.phone }, {
+      trackClause: 'Track live: https://go.test/l/tok\n\n', trackUrl: 'https://go.test/l/tok',
+    })).toEqual({ track_clause: 'Track live: https://go.test/l/tok\n\n', track_url: 'https://go.test/l/tok' });
   });
 
   test('a property profile whose account role is unknown withholds every unlabeled contact', () => {

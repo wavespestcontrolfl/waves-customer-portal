@@ -26,6 +26,7 @@ jest.mock("../services/customer-contact", () => ({
   // Real implementation: the en-route fallback consults it to avoid re-adding
   // a holder who explicitly opted out (codex #2992 P1).
   prefsUnavailable: jest.requireActual("../services/customer-contact").prefsUnavailable,
+  enRouteTrackerVarsForContact: jest.requireActual("../services/customer-contact").enRouteTrackerVarsForContact,
 }));
 // Opt-in hold is exercised by its own suite — pass-through here so these
 // en-route cases test the send legs, not the hold.

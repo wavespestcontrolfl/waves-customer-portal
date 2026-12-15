@@ -26,14 +26,18 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
 jest.mock('../routes/admin-sms-templates', () => ({ getTemplate: jest.fn() }));
 jest.mock('../config/twilio-numbers', () => ({ getOutboundNumber: jest.fn(() => '+19413180000') }));
-jest.mock('../services/customer-contact', () => ({
-  getAppointmentContacts: jest.fn(() => []),
-  isServiceContactRole: jest.fn((role) => String(role || '').startsWith('service_contact')),
-  getPrimaryContact: jest.fn(() => ({ phone: null })),
-  prefsUnavailable: jest.fn(() => false),
-  PREFS_UNAVAILABLE: Object.freeze({ __prefsUnavailable: true }),
-  firstNameFrom: jest.fn((name) => String(name || '').trim().split(/\s+/)[0] || null),
-}));
+jest.mock('../services/customer-contact', () => {
+  const actual = jest.requireActual('../services/customer-contact');
+  return {
+    getAppointmentContacts: jest.fn(() => []),
+    isServiceContactRole: jest.fn((role) => String(role || '').startsWith('service_contact')),
+    getPrimaryContact: jest.fn(() => ({ phone: null })),
+    prefsUnavailable: jest.fn(() => false),
+    PREFS_UNAVAILABLE: Object.freeze({ __prefsUnavailable: true }),
+    firstNameFrom: jest.fn((name) => String(name || '').trim().split(/\s+/)[0] || null),
+    enRouteTrackerVarsForContact: (...args) => actual.enRouteTrackerVarsForContact(...args),
+  };
+});
 jest.mock('../services/recipient-optin', () => ({
   filterRecipientsByOptin: jest.fn(async (contacts) => contacts),
 }));
@@ -119,6 +123,25 @@ describe('eligibleEntries: one rule, judged on the V2 entry alone', () => {
       // Role on either copy of the same number wins.
       expect(eligible({ secondary_contact: entry({ role }), secondary_contacts: [entry({ role: 'other', appointment_texts_scope: 'ongoing' })] })[0].thisVisitOnly).toBe(true);
     }
+    // Cross-extractor restriction: when V1 (or the profile filter) identifies an excluded phone while V2 says 'other',
+    // visitOnlyPhones restricts the V2-consented number to thisVisitOnly without ever granting consent on its own.
+    const restricted = VisitRecipient.eligibleEntries(
+      { secondary_contacts: [entry({ role: 'other', appointment_texts_scope: 'ongoing' })] },
+      { visitOnlyPhones: [BOB] },
+    );
+    expect(restricted).toHaveLength(1);
+    expect(restricted[0].thisVisitOnly).toBe(true);
+    expect(VisitRecipient.eligibleEntries(
+      { secondary_contacts: [entry({ role: 'other', wants_appointment_texts: false })] },
+      { visitOnlyPhones: [BOB] },
+    )).toEqual([]);
+    // Sparse first-name-only V2 realtor paired with a phone-bearing V2 array mirror marked 'other' stays thisVisitOnly.
+    const sparse = eligible({
+      secondary_contact: { first_name: 'Bob', last_name: null, phone_e164: null, role: 'real_estate_agent', wants_appointment_texts: false },
+      secondary_contacts: [entry({ role: 'other', appointment_texts_scope: 'ongoing' })],
+    });
+    expect(sparse).toHaveLength(1);
+    expect(sparse[0].thisVisitOnly).toBe(true);
   });
 
   test('a report-only request (wants_notifications) or a presence-only flag (on_site) is NOT a request to text them', () => {
@@ -500,6 +523,39 @@ describe('sendTechEnRoute hands the en-route text to the visit-only recipients',
     getAppointmentContacts.mockReturnValue([]);
     await enRoute();
     expect(VisitRecipient.notifyVisitRecipients).not.toHaveBeenCalled();
+  });
+
+  test('existing confirmed agent slot never receives the holder tracker token through sendTechEnRoute; primary holder still does (owner 2026-12-15)', async () => {
+    process.env[GATE] = 'true';
+    const agentPhone = '+19415557777';
+    const custWithAgent = {
+      ...CUSTOMER,
+      service_contact_name: 'Chris Agent',
+      service_contact_phone: agentPhone,
+      service_contact_role: 'real_estate_agent',
+      service_contacts_consent_at: '2026-12-01T00:00:00Z',
+    };
+    const db = require('../models/db');
+    db.mockImplementation((table) => {
+      const q = {};
+      ['where', 'whereRaw', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+      q.first = jest.fn(async () => (table === 'customers' ? custWithAgent : null));
+      return q;
+    });
+    getAppointmentContacts.mockReturnValue([
+      { phone: agentPhone, name: 'Chris Agent', role: 'service_contact' },
+      PRIMARY,
+    ]);
+    smsTemplatesRouter.getTemplate.mockImplementation(async (_key, vars) => `Hi ${vars.first_name}! ${vars.track_clause}${vars.track_url}`);
+    await enRoute();
+    const agentCall = sendCustomerMessage.mock.calls.find(([input]) => input.to === agentPhone);
+    const holderCall = sendCustomerMessage.mock.calls.find(([input]) => input.to === HOLDER);
+    expect(agentCall).toBeTruthy();
+    expect(agentCall[0].body).not.toContain('/track/');
+    expect(agentCall[0].body).not.toContain('tok-1');
+    expect(agentCall[0].body).not.toContain('Track live');
+    expect(holderCall).toBeTruthy();
+    expect(holderCall[0].body).toContain('Track live:');
   });
 });
 

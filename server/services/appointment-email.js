@@ -24,7 +24,16 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const EmailTemplateLibrary = require('./email-template-library');
-const { getPrimaryContact, getAppointmentContacts, getServiceContactSlots, SERVICE_CONTACT_COLUMNS, PREFS_UNAVAILABLE, withAccountPrimaryContact } = require('./customer-contact');
+const {
+  getPrimaryContact,
+  getAppointmentContacts,
+  getServiceContactSlots,
+  slotExcludedFromAppointments,
+  emailWithheldFromReports,
+  SERVICE_CONTACT_COLUMNS,
+  PREFS_UNAVAILABLE,
+  withAccountPrimaryContact,
+} = require('./customer-contact');
 const { portalUrl: buildPortalUrl } = require('../utils/portal-url');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { propertyDisplayLabel } = require('../utils/property-display');
@@ -100,6 +109,7 @@ async function loadCustomer(customerId) {
       'state',
       'zip',
       'profile_label',
+      'contact_role',
       // Service-contact slots so the email fallback can reach the same recipients
       // the appointment SMS targets (getAppointmentContacts reads these).
       ...SERVICE_CONTACT_COLUMNS,
@@ -225,6 +235,7 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // service contact can still receive the notice.
   for (const slot of getServiceContactSlots(customer)) {
     if (declinedSlotRoles.has(slot.role)) { declinedByContact = true; continue; }
+    if (isSlotExcludedFromEmail(slot)) continue;
     add(slot.email, slot.name);
   }
   // Last resort: the primary customer email (e.g. email-only customer with no
@@ -323,6 +334,15 @@ async function moveHoldLive(scheduledServiceId, renderedSlotMs = null) {
   return require('./visit-groups').appointmentSendHeld(scheduledServiceId, renderedSlotMs);
 }
 
+function isSlotExcludedFromEmail(slot) {
+  return slotExcludedFromAppointments(slot);
+}
+
+function sanitizeRecipientPayload(customer, recipient, eventType, payload) {
+  if (eventType !== 'appointment.en_route' || recipient?.holder) return payload;
+  return emailWithheldFromReports(customer, recipient?.email) ? { ...payload, track_url: '' } : payload;
+}
+
 async function sendTemplate({ customerId, templateKey, eventType, payload = {}, idempotencyKey, categories = [], triggerEventId, metadata = {}, recipientFilter = null, moveHoldServiceId = null, renderedSlotMs = null, scheduledServiceId = null, stillCurrent }) {
   // Street-level address hold (owner ruling 2026-10-01): no email about a visit that is a live
   // unconfirmed hold until the office confirms. Same predicate as the SMS send step; fails closed.
@@ -381,7 +401,7 @@ async function sendTemplate({ customerId, templateKey, eventType, payload = {}, 
       company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
       company_email: CONTACT_EMAIL,
       property_label: propertyLabel(customer),
-      ...payload,
+      ...sanitizeRecipientPayload(customer, recipient, eventType, payload),
     };
     // Per-recipient idempotency so a second recipient is not deduped against the
     // first. Hash the address to a bounded token — appending a full email could

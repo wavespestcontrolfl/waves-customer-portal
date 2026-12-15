@@ -698,6 +698,12 @@ describe('persistCallSecondaryContact', () => {
     // Same number, same first name — still blocked: the lender's next call is
     // usually a DIFFERENT buyer's inspection.
     expect(slotOnlyLinkAllowed(customer, '+18777175476', { first_name: 'Robert' })).toBe(false);
+    // Backfilled transaction-only roles (home_seller, listing_agent, realtor, real_estate_agent) must NEVER
+    // grant automatic household matching, even without or with a matching first name (owner 2026-12-15).
+    for (const role of ['home_seller', 'listing_agent', 'realtor', 'real_estate_agent']) {
+      expect(slotOnlyLinkAllowed({ ...customer, service_contact_role: role }, '+18777175476', {})).toBe(false);
+      expect(slotOnlyLinkAllowed({ ...customer, service_contact_role: role }, '+18777175476', { first_name: 'Robert' })).toBe(false);
+    }
     // Household-type role on the same shape still links (control).
     const householdCustomer = { ...customer, service_contact_role: 'tenant' };
     expect(slotOnlyLinkAllowed(householdCustomer, '+18777175476', { first_name: 'Robert' })).toBe(true);

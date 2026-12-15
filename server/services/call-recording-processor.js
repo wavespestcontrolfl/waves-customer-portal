@@ -49,6 +49,7 @@ const {
   backfillExcludedSlotRoles,
   finalizeCallSecondaryContacts,
   buildExcludedAccessContactsNote,
+  excludedAccessPhoneList,
   buildAttachedCallInternalNote,
   appendExcludedAccessNoteOnReusedRow,
 } = require('./call-realtor-buyer');
@@ -5348,8 +5349,8 @@ const AV_COUNTY_ENUM = { manatee: 'Manatee', sarasota: 'Sarasota', charlotte: 'C
 // agent-type (schema 1.7.0): a loan officer/title coordinator arranges
 // inspections for MANY buyers — their next call is usually a different
 // customer, so a slot-phone hit alone must go to review, not auto-link.
-const HOUSEHOLD_SLOT_ROLES = new Set(['tenant', 'spouse_partner', 'family_member', 'home_buyer', 'home_seller', 'landlord']);
-const AGENT_TYPE_SLOT_ROLES = new Set(['real_estate_agent', 'property_manager', 'lender']);
+const HOUSEHOLD_SLOT_ROLES = new Set(['tenant', 'spouse_partner', 'family_member', 'home_buyer', 'landlord']);
+const AGENT_TYPE_SLOT_ROLES = new Set(['real_estate_agent', 'realtor', 'listing_agent', 'home_seller', 'property_manager', 'lender']);
 // Roles for a person who will be AT the property on the visit day. Narrower
 // than HOUSEHOLD_SLOT_ROLES on purpose: home_seller and landlord are not
 // on-site for the appointment, and agent-type roles serve many accounts.
@@ -23846,6 +23847,7 @@ const CallRecordingProcessor = {
                 contactPhone,
                 extracted,
                 v2Extraction: v2CanonicalExtraction,
+                visitOnlyPhones: excludedAccessPhoneList(excludedSellerAccessContacts),
                 blocked: v2SmsBlocked || v2DoNotContact || callbackNumberNeededHoldActive,
               });
               // NOTE: payer_id is stamped only on FRESH bookings (insert +

@@ -314,4 +314,28 @@ describe('appointment email recipient resolution (fan-out to appointment contact
     expect(res.reason).toBe('missing_email');
     expect(EmailTemplates.sendTemplate).not.toHaveBeenCalled();
   });
+
+  test('en-route email withholds holder track_url from real_estate_agent slots and excludes home_seller slots (owner 2026-12-15)', async () => {
+    mockDb({
+      customer: {
+        id: 'c7', first_name: 'Buyer', email: 'buyer@example.com', phone: '+19415551111',
+        service_contact_name: 'Haley Agent', service_contact_phone: '+19415552222', service_contact_email: 'haley@brokerage.com', service_contact_role: 'real_estate_agent',
+        service_contact2_name: 'Sam Seller', service_contact2_phone: '+19415553333', service_contact2_email: 'sam@seller.com', service_contact2_role: 'home_seller',
+        service_contacts_consent_at: '2026-12-01T00:00:00Z',
+      },
+      prefs: { appointment_notify_primary: true },
+    });
+
+    const res = await AppointmentEmail.sendTechEnRouteEmail({
+      customerId: 'c7', scheduledServiceId: 'ss7', techName: 'Matt', etaMinutes: 15,
+      trackUrl: 'https://portal.wavespestcontrol.com/track/secret-holder-token',
+    });
+
+    expect(res.ok).toBe(true);
+    const byTo = Object.fromEntries(EmailTemplates.sendTemplate.mock.calls.map(([c]) => [c.to, c.payload]));
+    expect(Object.keys(byTo).sort()).toEqual(['buyer@example.com', 'haley@brokerage.com']);
+    expect(byTo['buyer@example.com'].track_url).toBe('https://portal.wavespestcontrol.com/track/secret-holder-token');
+    expect(byTo['haley@brokerage.com'].track_url).toBe('');
+    expect(byTo['sam@seller.com']).toBeUndefined();
+  });
 });

@@ -3,7 +3,7 @@
 
 const { toE164, isLikelyE164, isValidNanpNumber, isImpossibleNanpPhone } = require('../utils/phone');
 const { EMAIL_RE } = require('./newsletter-subscribers');
-const { mapSecondaryContactToLegacy, mapSecondaryContactsToLegacy } = require('../utils/extraction-compat');
+const { mapSecondaryContactToLegacy, mapSecondaryContactsToLegacy, canonicalV2Secondary } = require('../utils/extraction-compat');
 
 const REALTOR_LENDER_ROLES = new Set(['real_estate_agent', 'lender']);
 const INSPECTION_ARRANGER_ROLES = new Set(['real_estate_agent', 'lender', 'home_buyer']);
@@ -290,6 +290,8 @@ function collectRawSecondarySources({ extracted, v2Extraction, call, withoutAnsw
     raw.push(extracted.secondary_contact);
   }
   if (v2Extraction) {
+    const v2Canonical = canonicalV2Secondary(v2Extraction);
+    if (v2Canonical) raw.push(v2Canonical);
     const v2Single = mapSecondaryContactToLegacy(v2Extraction.secondary_contact);
     if (v2Single) raw.push(v2Single);
     const v2Arr = Array.isArray(v2Extraction.secondary_contacts)
@@ -422,6 +424,10 @@ function accessContactDedupeKey(contact) {
   if (email) return `e:${email}`;
   const name = `${normName(contact?.first_name)}|${normName(contact?.last_name)}`;
   return name === '|' ? '' : `n:${name}`;
+}
+
+function excludedAccessPhoneList(excludedContacts) {
+  return (Array.isArray(excludedContacts) ? excludedContacts : []).map((c) => c?.phone).filter(Boolean);
 }
 
 function buildExcludedAccessContactsNote(excludedContacts) {
@@ -952,6 +958,6 @@ module.exports = {
   shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent, explicitOptinEligibleForSecondary,
   maybeQueueExplicitOptinAsk, isExcludedSellerSideProfileContact, partitionExcludedSellerSideContacts,
   secondarySlotPrecheckReason, resolveSecondarySlotPrecheck, backfillExcludedSlotRole, backfillExcludedSlotRoles,
-  buildExcludedAccessContactsNote, buildAttachedCallInternalNote, appendExcludedAccessNoteOnReusedRow,
+  buildExcludedAccessContactsNote, excludedAccessPhoneList, buildAttachedCallInternalNote, appendExcludedAccessNoteOnReusedRow,
   finalizeCallSecondaryContacts, collectRawSecondarySources, resolveExcludedTransactionRole,
 };

@@ -26,6 +26,7 @@ const {
   effectiveSecondarySmsConsent,
   isExcludedSellerSideProfileContact,
   buildExcludedAccessContactsNote,
+  excludedAccessPhoneList,
   buildAttachedCallInternalNote,
   appendExcludedAccessNoteOnReusedRow,
   backfillExcludedSlotRoles,
@@ -728,6 +729,7 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(procSrc).toContain('finalizeCallSecondaryContacts({ buyerPromotedAsCustomer, promotedBuyer, callSecondaryContacts, extracted, v2Extraction: v2CanonicalExtraction, call, withoutAnsweringStaffName })');
     expect(procSrc).toContain('backfillExcludedSlotRoles({ enabled: process.env.GATE_CALL_SECONDARY_CONTACT === \'true\', conn: db, customerId: pendingCrmLink.verifiedCustomerId, excludedContacts: excludedSellerAccessContacts');
     expect(procSrc).toContain('buildExcludedAccessContactsNote(excludedSellerAccessContacts)');
+    expect(procSrc).toContain('visitOnlyPhones: excludedAccessPhoneList(excludedSellerAccessContacts)');
     expect(procSrc).toContain('buildAttachedCallInternalNote(attachable.row.internal_notes, callSid, excludedSellerAccessContacts)');
     expect(procSrc).toContain('appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts');
     expect(procSrc).toContain('appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts');
@@ -782,6 +784,30 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(mergedOverride.excludedAccessContacts).toEqual([
       expect.objectContaining({ phone: '+15550166666', role: 'home_seller' }),
     ]);
+
+    // Sparse first-name-only V2 realtor paired with a phone-bearing V2 array mirror (while V1 says 'other')
+    // must STILL be excluded and propagate its phone to excludedAccessPhoneList for visit-only routing.
+    const sparseMirror = finalizeCallSecondaryContacts({
+      buyerPromotedAsCustomer: false,
+      promotedBuyer: { promoted: false },
+      callSecondaryContacts: [
+        { first_name: 'Chris', last_name: 'Carter', phone: '+15550177777', role: 'other', wants_notifications: true },
+      ],
+      extracted: {
+        secondary_contact: { first_name: 'Chris', last_name: 'Carter', phone: '+15550177777', role: 'other', wants_notifications: true },
+      },
+      v2Extraction: {
+        secondary_contact: { first_name: 'Chris', last_name: null, phone_e164: null, role: 'real_estate_agent', wants_notifications: false },
+        secondary_contacts: [
+          { first_name: 'Chris', last_name: 'Carter', phone_e164: '+15550177777', role: 'other', wants_appointment_texts: true },
+        ],
+      },
+    });
+    expect(sparseMirror.callSecondaryContacts).toEqual([]);
+    expect(sparseMirror.excludedAccessContacts).toEqual([
+      expect.objectContaining({ phone: '+15550177777', role: 'real_estate_agent' }),
+    ]);
+    expect(excludedAccessPhoneList(sparseMirror.excludedAccessContacts)).toEqual(['+15550177777']);
   });
 
   test('protective role-only backfill labels existing unlabeled seller/agent slots without touching labeled slots or primary phone', async () => {

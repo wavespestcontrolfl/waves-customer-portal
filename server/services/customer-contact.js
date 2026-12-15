@@ -210,6 +210,18 @@ function samePhone(a, b) {
   return !!da && !!db && da === db;
 }
 
+const APPOINTMENT_EXCLUDED_SLOT_ROLES = new Set(['home_seller', 'listing_agent']);
+
+function slotExcludedFromAppointments(slot) {
+  return APPOINTMENT_EXCLUDED_SLOT_ROLES.has(String(slot?.contactRole || '').trim().toLowerCase());
+}
+
+function isAppointmentSlotEligible(slot, primaryPhone, contacts, held) {
+  if (!slot.phone || slotExcludedFromAppointments(slot)) return false;
+  if (samePhone(slot.phone, primaryPhone) || contacts.some((c) => samePhone(c.phone, slot.phone))) return false;
+  return !held.has(clean(slot.phone).replace(/\D/g, '').slice(-10));
+}
+
 function getAppointmentContacts(customer, prefs = {}, { skipConsentGate = false } = {}) {
   if (!customer) return [];
   const primary = getPrimaryContact(customer);
@@ -228,11 +240,7 @@ function getAppointmentContacts(customer, prefs = {}, { skipConsentGate = false 
   if (skipConsentGate || serviceContactsConsented(customer)) {
     const held = skipConsentGate ? new Set() : unconsentedSlotPhoneKeys(customer);
     for (const slot of getServiceContactSlots(customer)) {
-      const distinct = !!slot.phone
-        && !samePhone(slot.phone, primary.phone)
-        && !contacts.some(c => samePhone(c.phone, slot.phone));
-      if (!distinct) continue;
-      if (held.has(clean(slot.phone).replace(/\D/g, '').slice(-10))) continue;
+      if (!isAppointmentSlotEligible(slot, primary.phone, contacts, held)) continue;
       contacts.push({
         phone: slot.phone,
         email: slot.email || primary.email,
@@ -337,6 +345,31 @@ function slotWithheldFromReports(customer, slot) {
   const role = String(slot?.contactRole || '').trim().toLowerCase();
   if (REPORT_WITHHELD_SLOT_ROLES.has(role)) return true;
   return managedAccount(customer) && !REPORT_ALLOWED_ROLES_ON_MANAGED_ACCOUNT.has(role);
+}
+
+// Report-withheld service contacts (tenants, real estate / listing agents,
+// home sellers, managed-account occupants) must NEVER receive the account
+// holder's /track/:token link, which exposes serviceReportToken and
+// invoiceToken once the visit completes (owner 2026-12-15 "fix").
+function contactWithheldFromReports(customer, contact) {
+  if (!customer || !contact || !isServiceContactRole(contact.role)) return false;
+  return getServiceContactSlots(customer).some((slot) => (
+    (slot.role === contact.role || (contact.phone && slot.phone && samePhone(slot.phone, contact.phone)))
+    && slotWithheldFromReports(customer, slot)
+  ));
+}
+
+function enRouteTrackerVarsForContact(customer, contact, { trackClause = '', trackUrl = '' } = {}) {
+  if (contactWithheldFromReports(customer, contact)) return { track_clause: '', track_url: '' };
+  return { track_clause: trackClause, track_url: trackUrl || '' };
+}
+
+function emailWithheldFromReports(customer, email) {
+  const target = cleanEmail(email);
+  if (!customer || !target) return false;
+  return getServiceContactSlots(customer).some((slot) => (
+    slot.email && cleanEmail(slot.email) === target && slotWithheldFromReports(customer, slot)
+  ));
 }
 
 function getServiceReportEmailRecipients(customer, prefs = {}) {
@@ -657,6 +690,12 @@ module.exports = {
   isServiceContactRole,
   markServiceContactSlotsAsTenant,
   slotWithheldFromReports,
+  slotExcludedFromAppointments,
+  contactWithheldFromReports,
+  enRouteTrackerVarsForContact,
+  emailWithheldFromReports,
+  REPORT_WITHHELD_SLOT_ROLES,
+  APPOINTMENT_EXCLUDED_SLOT_ROLES,
   serviceContactsConsented,
   withAccountPrimaryContactStrict,
   getBillingContact,
