@@ -130,5 +130,28 @@ describe('recent-observed-rain (24h lawn post-rain guard)', () => {
     const skipped = await refreshRecentObservedRain({ db: conn, now: freshNow, fetchObs, minIntervalMs: 30 * 60 * 1000 });
     expect(skipped).toEqual({ ok: true, skipped: 'fresh', today: '2026-12-14', yesterday: '2026-12-13' });
     expect(fetchObs).toHaveBeenCalledTimes(1);
+
+    // Header-only empty ASOS reply (4 empty station objects) is rejected so confirmed rain is never erased.
+    const emptyFetch = jest.fn(async () => ({ SRQ: {}, VNC: {}, PGD: {}, SPG: {} }));
+    const rejected = await refreshRecentObservedRain({ db: conn, now, fetchObs: emptyFetch });
+    expect(rejected).toEqual({ ok: false, reason: 'today_unread', today: '2026-12-14', yesterday: '2026-12-13' });
+
+    // Partial refresh merges with previously observed hours today instead of dropping them.
+    const priorToday = {
+      updatedAt: '2026-12-14T18:00:00.000Z',
+      days: {
+        '2026-12-13': { SRQ: { 16: 0.22 } },
+        '2026-12-14': { SRQ: { 11: 0.40 } },
+      },
+    };
+    const mergeInsert = jest.fn(() => ({ onConflict: jest.fn(() => ({ merge: jest.fn(async () => {}) })) }));
+    const mergeConn = jest.fn(() => ({
+      where: () => ({ first: async () => ({ value: JSON.stringify(priorToday) }) }),
+      insert: mergeInsert,
+    }));
+    const partialFetch = jest.fn(async () => ({ SRQ: { 14: 0.15 }, VNC: {}, PGD: {}, SPG: {} }));
+    expect((await refreshRecentObservedRain({ db: mergeConn, now, fetchObs: partialFetch })).ok).toBe(true);
+    const mergedSaved = JSON.parse(mergeInsert.mock.calls[0][0].value);
+    expect(mergedSaved.days['2026-12-14'].SRQ).toEqual({ 11: 0.40, 14: 0.15 });
   });
 });

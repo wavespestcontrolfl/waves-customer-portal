@@ -607,5 +607,16 @@ describe('best rows rank by rain fit', () => {
     expect(isWetWindow(fourDayHourly, { date: '2026-10-10', start_time: '09:00', end_time: '10:00' }, TODAY, 24, { beforeHours: 24 })).toBe(true);
     const day3Dry = fourDayHourly.map((row) => (row.startTime.startsWith('2026-10-09') ? { ...row, rainChance: 10 } : row));
     expect(isWetWindow(day3Dry, { date: '2026-10-09', start_time: '14:00', end_time: '15:00' }, TODAY, 24, { beforeHours: 24 })).toBe(false);
+
+    // Fall-back DST (2026-11-01): when the second 01:00 (-05:00) is missing, never reuse 01:00 (-04:00) as dry!
+    const fallMissingSecond1Am = [
+      { startTime: '2026-10-31T23:00:00-04:00', rainChance: 10 },
+      { startTime: '2026-11-01T00:00:00-04:00', rainChance: 10 },
+      { startTime: '2026-11-01T01:00:00-04:00', rainChance: 10 },
+      // 2026-11-01T01:00:00-05:00 intentionally omitted
+      { startTime: '2026-11-01T02:00:00-05:00', rainChance: 10 },
+      { startTime: '2026-11-01T03:00:00-05:00', rainChance: 10 },
+    ];
+    expect(isWetWindow(fallMissingSecond1Am, { date: '2026-11-01', start_time: '00:00', end_time: '01:00' }, '2026-11-01', 2)).toBeNull();
   });
 });

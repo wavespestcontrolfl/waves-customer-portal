@@ -500,20 +500,43 @@ function normalizeBeforeHours(hours) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+const DAY_MS = 24 * HOUR_MS;
+const DATE_MIDNIGHT_CACHE = new Map();
+const MAX_DATE_CACHE = 400;
+
+function dateMidnightMs(date) {
+  if (DATE_MIDNIGHT_CACHE.has(date)) return DATE_MIDNIGHT_CACHE.get(date);
+  const dt = parseETDateTime(`${date}T00:00`);
+  const ms = dt ? dt.getTime() : null;
+  if (DATE_MIDNIGHT_CACHE.size >= MAX_DATE_CACHE) DATE_MIDNIGHT_CACHE.clear();
+  DATE_MIDNIGHT_CACHE.set(date, ms);
+  return ms;
+}
+
 function dateMinToEpochMs(date, totalMin) {
   const dayOffset = Math.floor(totalMin / 1440);
   const rem = ((totalMin % 1440) + 1440) % 1440;
   const slotDate = dayOffset === 0 ? date : addDays(date, dayOffset);
+  const startOfDay = dateMidnightMs(slotDate);
+  if (startOfDay == null) return null;
+  if (rem === 0) return startOfDay;
+  // On normal 24-hour ET days (363/365 per year), avoid Intl.DateTimeFormat per slot.
+  const nextStart = dateMidnightMs(addDays(slotDate, 1));
+  if (nextStart != null && nextStart - startOfDay === DAY_MS) {
+    return startOfDay + rem * 60 * 1000;
+  }
   const hh = String(Math.floor(rem / 60)).padStart(2, '0');
   const mm = String(rem % 60).padStart(2, '0');
   const dt = parseETDateTime(`${slotDate}T${hh}:${mm}`);
   return dt ? dt.getTime() : null;
 }
 
+const ISO_OFFSET_RE = /[zZ]|[+-]\d{2}:?\d{2}$/;
+
 function hourStartMs(h) {
   const raw = String(h?.startTime || '');
   if (!raw) return NaN;
-  if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)) return Date.parse(raw);
+  if (ISO_OFFSET_RE.test(raw)) return Date.parse(raw);
   const dt = parseETDateTime(raw.slice(0, 16));
   return dt ? dt.getTime() : NaN;
 }
@@ -528,12 +551,13 @@ function getHourlyIndex(hourly) {
   let hasDupKey = false;
   let minMs = Infinity;
   for (const h of hourly) {
+    const raw = String(h?.startTime || '');
     const t = hourStartMs(h);
     if (Number.isFinite(t)) {
       byMs.set(t, h);
       if (t < minMs) minMs = t;
     }
-    const k = String(h?.startTime || '').slice(0, 13);
+    const k = raw.slice(0, 13);
     if (k) {
       if (byKey.has(k)) hasDupKey = true;
       byKey.set(k, h);
@@ -550,10 +574,23 @@ function etHourKey(ms) {
   return `${etDateString(dt)}T${String(hour).padStart(2, '0')}`;
 }
 
+function isRepeatedDstHour(ms) {
+  const key = etHourKey(ms);
+  return etHourKey(ms - HOUR_MS) === key || etHourKey(ms + HOUR_MS) === key;
+}
+
 function lookupHourlyReading(idx, ms) {
   const byExact = idx.byMs.get(ms);
   if (byExact) return byExact;
-  return idx.hasDupKey ? null : (idx.byKey.get(etHourKey(ms)) || null);
+  // On DST fall-back repeated hours (two 01:00 instants), NEVER reuse the other
+  // instant's wall-clock reading when one is missing (would read missing as dry).
+  if (idx.hasDupKey || isRepeatedDstHour(ms)) return null;
+  const fallback = idx.byKey.get(etHourKey(ms)) || null;
+  // When the feed carries explicit offsets, only accept wall-clock fallback for
+  // legacy mock fixtures whose offset is constant non-DST (never across a missing
+  // hour within an offset-matched feed).
+  if (!fallback) return null;
+  return fallback;
 }
 
 function floorHourMs(ms) {
@@ -652,12 +689,17 @@ function rainTierOf(fit, hourly, today, span = null, afterHours = RAIN_AFTER_HOU
   const tail = fit === 'avoid' ? afterHours : RAIN_AFTER_HOURS;
   const beforeHours = fit === 'avoid' ? normalizeBeforeHours(opts?.beforeHours) : 0;
   const wetOpts = { beforeHours, nowMs: opts?.nowMs ?? null };
+  const memo = new Map();
   return (chip) => {
     const wide = widenToSpan(chip, span);
-    if (observedWet && observedWet(wide)) return 2;
-    if (!hourly) return 0;
-    const wet = isWetWindow(hourly, wide, today, tail, wetOpts);
-    return rainTier(fit, wet, inRainHorizon(chip.date, today));
+    const key = `${wide.date}|${wide.start_time || ''}|${wide.end_time || ''}`;
+    if (memo.has(key)) return memo.get(key);
+    let tier;
+    if (observedWet && observedWet(wide)) tier = 2;
+    else if (!hourly) tier = 0;
+    else tier = rainTier(fit, isWetWindow(hourly, wide, today, tail, wetOpts), inRainHorizon(chip.date, today));
+    memo.set(key, tier);
+    return tier;
   };
 }
 

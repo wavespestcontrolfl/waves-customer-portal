@@ -32,9 +32,34 @@ function stripMeta(obs) {
   const out = {};
   for (const [station, hours] of Object.entries(obs)) {
     if (station.startsWith('_') || !hours || typeof hours !== 'object') continue;
-    out[station] = hours;
+    const valid = {};
+    for (const [hr, val] of Object.entries(hours)) {
+      const n = Number(val);
+      if (Number.isFinite(n)) valid[hr] = n;
+    }
+    if (Object.keys(valid).length > 0) out[station] = valid;
   }
   return Object.keys(out).length ? out : null;
+}
+
+function mergeDayObs(priorDay, freshDay) {
+  if (!priorDay) return freshDay;
+  if (!freshDay) return priorDay;
+  const merged = {};
+  for (const station of new Set([...Object.keys(priorDay), ...Object.keys(freshDay)])) {
+    const pHours = priorDay[station] || {};
+    const fHours = freshDay[station] || {};
+    const hours = {};
+    for (const hr of new Set([...Object.keys(pHours), ...Object.keys(fHours)])) {
+      const pVal = Number(pHours[hr]);
+      const fVal = Number(fHours[hr]);
+      if (Number.isFinite(pVal) && Number.isFinite(fVal)) hours[hr] = Math.max(pVal, fVal);
+      else if (Number.isFinite(fVal)) hours[hr] = fVal;
+      else if (Number.isFinite(pVal)) hours[hr] = pVal;
+    }
+    if (Object.keys(hours).length > 0) merged[station] = hours;
+  }
+  return Object.keys(merged).length ? merged : null;
 }
 
 function parseSnapshot(raw) {
@@ -92,13 +117,14 @@ async function upsertSnapshot(conn, snapshot, now) {
 async function resolveYesterdayObs({ prior, yesterday, now, readDay }) {
   const existing = prior?.days?.[yesterday] || null;
   if (existing && etParts(now).hour >= 3) return existing;
-  return (await readDaySafe(readDay, yesterday)) || existing;
+  return mergeDayObs(existing, await readDaySafe(readDay, yesterday));
 }
 
 /**
  * Refresh the 2-day (yesterday + today ET) ASOS hourly rainfall snapshot in
  * system_settings. Runs in the background scheduler at $0/mo (free IEM ASOS).
- * Never throws; preserves an earlier day's readings if one fetch fails.
+ * Never throws; rejects header-only empty replies and merges with previously
+ * observed buckets so an incomplete refresh never erases confirmed rainfall.
  */
 async function refreshRecentObservedRain({ db = null, now = new Date(), fetchObs = null, minIntervalMs = 0 } = {}) {
   const conn = db || require('../../models/db');
@@ -110,11 +136,12 @@ async function refreshRecentObservedRain({ db = null, now = new Date(), fetchObs
     if (isFreshWithin(prior?.updatedAt, now.getTime(), minIntervalMs)) {
       return { ok: true, skipped: 'fresh', today, yesterday };
     }
-    const todayObs = await readDaySafe(readDay, today);
-    if (!todayObs) {
-      logger.warn(`[recent-observed-rain] refresh skipped: ${today} ASOS read unavailable`);
+    const todayFresh = await readDaySafe(readDay, today);
+    if (!todayFresh) {
+      logger.warn(`[recent-observed-rain] refresh skipped: ${today} ASOS read unavailable or empty`);
       return { ok: false, reason: 'today_unread', today, yesterday };
     }
+    const todayObs = mergeDayObs(prior?.days?.[today], todayFresh);
     const yesterdayObs = await resolveYesterdayObs({ prior, yesterday, now, readDay });
     const days = { ...(yesterdayObs ? { [yesterday]: yesterdayObs } : {}), [today]: todayObs };
     const snapshot = { updatedAt: now.toISOString(), days };
