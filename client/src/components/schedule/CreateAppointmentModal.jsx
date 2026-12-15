@@ -2654,7 +2654,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Notes & Confirm state
   const [customerNotes, setCustomerNotes] = useState('');
-  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '' });
+  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '', autoText: false });
   const [sendSms, setSendSms] = useState(true);
   // Secure-card / Auto Pay setup text — OFF by default (owner call): the
   // office opts in per booking; server-side policy (payer exemption,
@@ -2671,7 +2671,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // "Customer saves it here, now" pick. "Text them the link" is exactly
   // today's sendCardLink, so firstGroupSendFlags is untouched. Off or a failed
   // read keeps today's checkbox.
-  const [inPersonAvailable, setInPersonAvailable] = useState(false);
+  const [inPersonAvailable, setInPersonAvailable] = useState(false); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
   const [bookedSheet, setBookedSheet] = useState(null);
@@ -2681,7 +2681,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       .then(r => {
         if (cancelled) return;
         setCardLinkAvailable(!!r?.enabled);
-        setInPersonAvailable(!!r?.enabled && r?.inPerson === true);
+        setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -3637,7 +3637,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const selectCustomer = (c) => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(c); setOnSiteContact({ name: '', phone: '', role: '' });
+    setSelectedCustomer(c); setOnSiteContact({ name: '', phone: '', role: '', autoText: false });
     const label = c.profileLabel && c.profileLabel !== 'Primary' ? ` - ${c.profileLabel}` : '';
     setCustomerSearch(`${c.firstName} ${c.lastName}${label}`);
     setCustomerResults([]);
@@ -3646,7 +3646,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const clearSelectedCustomer = () => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(null); setOnSiteContact({ name: '', phone: '', role: '' });
+    setSelectedCustomer(null); setOnSiteContact({ name: '', phone: '', role: '', autoText: false });
     setCustomerSearch('');
     return true;
   };
@@ -7614,7 +7614,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.amber }}>Internal Notes (Admin only)</label>
             <textarea id="new-appt-internal-notes" value={internalNotes} onChange={e => setInternalNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
           </div>
-          <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} disabled={saving} idPrefix="new-appt-onsite" />
+          <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} autoTextsEnabled={onsiteAutoTextsEnabled} mode="create" disabled={saving} idPrefix="new-appt-onsite" />
           {/* Book sends nothing to the caller: the confirmation goes out once the customer is linked. */}
           {!newCallerBookMode && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14 }}>

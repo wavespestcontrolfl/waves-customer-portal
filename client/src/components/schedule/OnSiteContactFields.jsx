@@ -12,7 +12,7 @@ export const ONSITE_ROLE_OPTIONS = [
   { value: 'other', label: 'Other' },
 ];
 
-const EMPTY_CONTACT = { name: '', phone: '', role: '' };
+const EMPTY_CONTACT = { name: '', phone: '', role: '', autoText: false };
 const VALID_ROLE_VALUES = new Set(ONSITE_ROLE_OPTIONS.map((o) => o.value).filter(Boolean));
 
 const INPUT_STYLE = {
@@ -23,7 +23,12 @@ const LABEL_STYLE = { display: 'block', fontSize: 12, color: '#52525b', marginBo
 
 export function normalizeOnSiteDraft(contact) {
   if (!contact || typeof contact !== 'object') return { ...EMPTY_CONTACT };
-  return { name: String(contact.name || ''), phone: String(contact.phone || ''), role: String(contact.role || '') };
+  return {
+    name: String(contact.name || ''),
+    phone: String(contact.phone || ''),
+    role: String(contact.role || ''),
+    autoText: contact.autoText === true,
+  };
 }
 
 export function isOnSiteDraftEmpty(draft) {
@@ -46,6 +51,7 @@ export function onSiteContactPayload(draft) {
     name: String(draft.name || '').trim(),
     phone: String(draft.phone || '').trim(),
     role: String(draft.role || '').trim() || null,
+    ...(draft.autoText === true ? { autoText: true } : {}),
   };
 }
 
@@ -125,18 +131,64 @@ function OnSiteContactInputs({ draft, disabled, idPrefix, onField }) {
   );
 }
 
-export default function OnSiteContactFields({
-  value, onChange, savedContacts = [], disabled = false, hidden = false, idPrefix = 'onsite-contact',
-}) {
+function OnSiteAutoTextToggle({ checked, disabled, mode, idPrefix, onToggle }) {
+  return (
+    <label
+      htmlFor={`${idPrefix}-auto-text`}
+      data-testid={`${idPrefix}-auto-text-toggle`}
+      style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '8px 0 6px', cursor: disabled ? 'default' : 'pointer' }}
+    >
+      <input
+        id={`${idPrefix}-auto-text`}
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onToggle(e.target.checked)}
+        style={{ marginTop: 2, width: 16, height: 16, accentColor: '#18181b' }}
+      />
+      <span style={{ fontSize: 13, color: '#18181b', lineHeight: 1.35 }}>
+        Auto-send appointment reminders &amp; on-the-way map link to this contact
+        <span style={{ display: 'block', fontSize: 12, color: '#52525b', marginTop: 2 }}>
+          {mode === 'edit'
+            ? 'Applies to upcoming reminders and on-the-way map link for this visit (saving never sends an immediate text).'
+            : 'Single visit only. Informational texts and map-only link — no invoices or account details.'}
+        </span>
+      </span>
+    </label>
+  );
+}
+
+const hasPartialOnSiteInput = (draft) => Boolean(String(draft.name || '').trim()) !== Boolean(String(draft.phone || '').trim());
+const onSiteHelperCopy = (autoTextsEnabled, autoText) => (
+  autoTextsEnabled && autoText
+    ? 'Single visit only. Uncheck above to keep manual Call/Text only.'
+    : 'Single visit only. Saving never texts this person.'
+);
+
+const phoneDigitsOf = (value) => String(value || '').replace(/\D/g, '').slice(-10);
+
+export default function OnSiteContactFields(props) {
+  const { value, onChange, savedContacts, disabled, hidden, autoTextsEnabled, mode, idPrefix } = props;
+  const prefix = idPrefix || 'onsite-contact';
   const draft = normalizeOnSiteDraft(value);
   const hasAny = !isOnSiteDraftEmpty(draft);
   const [expanded, setExpanded] = useState(hasAny);
   if (hidden) return null;
   const isOpen = expanded || hasAny;
-  const setField = (key, nextVal) => onChange?.({ ...draft, [key]: nextVal });
+  const setField = (key, nextVal) => {
+    const phoneChanged = key === 'phone' && phoneDigitsOf(nextVal) !== phoneDigitsOf(draft.phone);
+    onChange?.({ ...draft, [key]: nextVal, ...(phoneChanged ? { autoText: false } : {}) });
+  };
   const applySaved = (saved) => {
     setExpanded(true);
-    onChange?.({ name: saved.name || '', phone: saved.phone || '', role: VALID_ROLE_VALUES.has(saved.role) ? saved.role : '' });
+    const nextPhone = saved.phone || '';
+    const phoneChanged = phoneDigitsOf(nextPhone) !== phoneDigitsOf(draft.phone);
+    onChange?.({
+      name: saved.name || '',
+      phone: nextPhone,
+      role: VALID_ROLE_VALUES.has(saved.role) ? saved.role : '',
+      autoText: phoneChanged ? false : draft.autoText,
+    });
   };
   const clearAll = () => { onChange?.({ ...EMPTY_CONTACT }); setExpanded(false); };
 
@@ -144,7 +196,7 @@ export default function OnSiteContactFields({
     return (
       <div style={{ marginBottom: 12 }}>
         <button
-          type="button" disabled={disabled} onClick={() => setExpanded(true)}
+          type="button" disabled={Boolean(disabled)} onClick={() => setExpanded(true)}
           style={{
             width: '100%', textAlign: 'left', padding: '10px 12px', borderRadius: 4,
             border: '1px dashed #d4d4d8', background: '#fafafa', color: '#18181b',
@@ -159,26 +211,35 @@ export default function OnSiteContactFields({
 
   return (
     <div
-      data-testid={`${idPrefix}-section`}
+      data-testid={`${prefix}-section`}
       style={{ marginBottom: 12, padding: 12, borderRadius: 4, border: '1px solid #d4d4d8', background: '#fafafa' }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
         <div style={{ fontSize: 14, fontWeight: 600, color: '#18181b' }}>On-site contact (this visit only)</div>
         <button
-          type="button" disabled={disabled} onClick={clearAll}
+          type="button" disabled={Boolean(disabled)} onClick={clearAll}
           style={{ border: 'none', background: 'transparent', color: '#52525b', fontSize: 13, textDecoration: 'underline', cursor: disabled ? 'default' : 'pointer', padding: '4px 6px' }}
         >
           {hasAny ? 'Clear' : 'Hide'}
         </button>
       </div>
-      <SavedContactFillBar savedContacts={savedContacts} disabled={disabled} onSelect={applySaved} />
-      <OnSiteContactInputs draft={draft} disabled={disabled} idPrefix={idPrefix} onField={setField} />
-      {Boolean(String(draft.name || '').trim()) !== Boolean(String(draft.phone || '').trim()) && (
+      <SavedContactFillBar savedContacts={savedContacts || []} disabled={Boolean(disabled)} onSelect={applySaved} />
+      <OnSiteContactInputs draft={draft} disabled={Boolean(disabled)} idPrefix={prefix} onField={setField} />
+      {autoTextsEnabled && (
+        <OnSiteAutoTextToggle
+          checked={draft.autoText}
+          disabled={Boolean(disabled)}
+          mode={mode || 'create'}
+          idPrefix={prefix}
+          onToggle={(next) => setField('autoText', next)}
+        />
+      )}
+      {hasPartialOnSiteInput(draft) && (
         <div role="status" style={{ fontSize: 12, color: '#b91c1c', marginBottom: 4 }}>
           Enter both name and phone to save an on-site contact.
         </div>
       )}
-      <div style={{ fontSize: 12, color: '#52525b' }}>Single visit only. Saving never texts this person.</div>
+      <div style={{ fontSize: 12, color: '#52525b' }}>{onSiteHelperCopy(autoTextsEnabled, draft.autoText)}</div>
     </div>
   );
 }
