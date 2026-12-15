@@ -918,6 +918,8 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: This is a duplex. I need the left side inspected for closing.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: Only inspect half the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I only own half the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I only own the bottom half.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I need a WDO for the lower half only.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We only need the upstairs inspected.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO at 100 Example Loop #B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: WDO for the B side of the duplex.' })).toBe(AV_UNIT_MISSING);
@@ -943,6 +945,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       '100 Example Loop Ste12',
       '100 Example Loop Lot B Parrish FL 34219',
       '100 Example Loop Lot A12 Parrish FL 34219',
+      '100 Example Loop, lot twelve',
       '100 Example Loop Lot Number 12 Parrish FL 34219',
       '100 Example Loop Space A Parrish FL 34219',
       '100 Example Loop Space B12 Parrish FL 34219',
@@ -956,6 +959,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       }))).toBe(AV_UNIT_MISSING);
     }
     expect(run(baseV2(), { transcription: 'Caller: We are in lot number 12 and need a WDO.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We are at 100 Example Loop, lot twelve, and need a WDO.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We are in space number 23 and need a WDO.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({ triage_flags: ['multi_property_call'] }))).toBe(AV_UNIT_MISSING);
@@ -978,6 +982,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Lot B Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Space A Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Bldg 3 Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'mobile_home', service_address: { raw_text: '100 Example Loop, lot twelve', street_line_1: '100 Example Loop' } } }), { transcript: 'Caller: WDO at 100 Example Loop, lot twelve.', scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ triage_flags: ['multi_property_call'] }), { scalarInputsMatch: true })).toBe(false);
     // Legacy V1-present waivers match live V1 routing (do not apply V1-retired-only secondary_categories rejection).

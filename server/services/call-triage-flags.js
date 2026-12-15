@@ -1252,13 +1252,14 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|one|our|my|this|that)';
+const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|rear|top|bottom|upper|lower|one|our|my|this|that)';
 const FLOOR_SCOPE_RE = '(?:(?:first|second|third|fourth|1st|2nd|3rd|4th|top|bottom|upper|lower|ground)\\s+(?:floor|level|story)|upstairs|downstairs)';
 const BUILDING_DET_RE = '(?:(?:the|a|an|this|that|our|my)\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)';
 const EQUIPMENT_UNIT_PREFIX_RE = '(?<!\\b(?:a\\/?c|hvac|air(?:\\s+conditioning)?|cooling|heating|heat\\s+pump|condenser|compressor|handler|window|wall|roof(?:top)?|garage|storage|shed|pool|pump|filter|control|power|main|backup|generator)\\s+)';
 const NUM_LABEL_RE = '(?:(?:number|no\\.?|num\\.?)\\s*#?\\s*|#\\s*)?';
-const UNIT_ID_RE = '(?:\\d+[a-z]?|[a-z]\\d+[a-z]?|[a-z])';
-const UNIT_ID_NON_A_RE = '(?:\\d+[a-z]?|[a-z]\\d+[a-z]?|[b-z])';
+const SPOKEN_NUM_RE = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s]+(?:one|two|three|four|five|six|seven|eight|nine))?)';
+const UNIT_ID_RE = `(?:\\d+[a-z]?|[a-z]\\d+[a-z]?|${SPOKEN_NUM_RE}|[a-z])`;
+const UNIT_ID_NON_A_RE = `(?:\\d+[a-z]?|[a-z]\\d+[a-z]?|${SPOKEN_NUM_RE}|[b-z])`;
 const ADDRESS_HASH_UNIT_RE = /#\s*[a-z0-9]+\b/i;
 const ADDRESS_EMBEDDED_UNIT_RE = new RegExp(
   `(?:#\\s*[a-z0-9]+|\\b(?:lot|spc|space|bldg|building|trlr|trailer|slip|rm|room|flr|floor|ste|suite|apt|apartment|unit|bay)(?:\\.\\s*|\\s+)${NUM_LABEL_RE}${UNIT_ID_RE}|\\b(?:lot|spc|space|bldg|building|trlr|trailer|slip|rm|room|flr|floor|ste|suite|apt|apartment|unit|bay)\\.?\\s*#\\s*[a-z0-9]+|\\b(?:lot|spc|bldg|trlr|rm|flr|ste|apt|unit|bay)\\d+[a-z]?|\\b(?:apt|unit|bldg)[a-rt-z])\\b`,
