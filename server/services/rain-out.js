@@ -105,6 +105,11 @@ function isValidReason(reasonCode) {
     || (reasonCode === CUSTOM_REASON && customReasonEnabled());
 }
 
+// Mirrors appointment-reminders.js ADMIN_PAREN_RE: strips only admin frequency/term
+// suffixes like (Monthly) / (Every 30 Days) / (1-Year Term), preserving customer-facing
+// service descriptions such as "WDO Inspection (Termite Letter)".
+const ADMIN_PAREN_RE = /\s*\((?:[A-Z][a-z]+(?:-[A-Z][a-z]+)?|Every \d+ \w+|\d+-Year Term)\)/g;
+
 // Catalog service label for Quick Move texts (owner 2026-11-01 & 2026-12-15):
 // exact stored catalog casing with admin-only parentheticals stripped.
 // Guards against bare appointment-reminders mocks that omit smsServiceLabelStored.
@@ -115,7 +120,7 @@ function formatQuickMoveServiceLabel(serviceType) {
   }
   if (!serviceType) return 'service';
   const cleaned = String(serviceType)
-    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(ADMIN_PAREN_RE, '')
     .replace(/\s+[—–]\s+[^&,]+?(?=\s+&\s+|,\s+|\s*$)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -410,13 +415,9 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
     })
     : renderPresetMovedNotice({ service, reasonCode, target, note: message, rescheduleUrl, serviceId, templateBody })), url);
   if (!measured.ok) {
-    return {
-      ok: false,
-      // A preset rung with a live snapshot that failed to render is a
-      // transient error, not an uncapped rung — the sheet hides the counter
-      // either way, and commit() refuses the move on the same condition.
-      reason: isCustom ? 'custom_message_unavailable' : (templateBody ? 'note_cap_unavailable' : 'uncapped'),
-    };
+    return handleUnmeasuredPreview({
+      isCustom, templateBody, message, service, reasonCode, target, url, serviceId,
+    });
   }
   const previewBody = await buildMovedSmsPreviewBody({
     isCustom, service, reasonCode, target, customWindow, message, url, templateBody, measured,
@@ -432,6 +433,52 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
     remaining: perSegment * MOVED_SMS_MAX_SEGMENTS - used,
     encoding: seg.encoding,
     previewBody,
+  };
+}
+
+async function handleUnmeasuredPreview({ isCustom, templateBody, message, service, reasonCode, target, url, serviceId }) {
+  const dayOnlyFallback = await previewDayOnlyWithoutV4({
+    isCustom, templateBody, message, service, reasonCode, target, url, serviceId,
+  });
+  if (dayOnlyFallback) return dayOnlyFallback;
+  return {
+    ok: false,
+    // A preset rung with a live snapshot that failed to render is a
+    // transient error, not an uncapped rung — the sheet hides the counter
+    // either way, and commit() refuses the move on the same condition.
+    reason: isCustom ? 'custom_message_unavailable' : (templateBody ? 'note_cap_unavailable' : 'uncapped'),
+  };
+}
+
+// Delivery checks dayRainRung independently of GATE_RAINOUT_MOVE_BANNER / v4
+// when no note is typed. When v4 is absent or the banner gate is off, still
+// preview eligible day-only notices instead of returning `uncapped`.
+async function previewDayOnlyWithoutV4({ isCustom, templateBody, message, service, reasonCode, target, url, serviceId }) {
+  if (isCustom || templateBody || message) return null;
+  const projectedWindow = await projectedStopWindow(service, target).catch(() => target.window);
+  const dayOnly = await rainMoveDayOnly({
+    job: service, customer: { id: service.cust_id || service.customer_id },
+    chosen: { date: target.date, window: projectedWindow }, customerNote: '', isCustom: false,
+    projectedStaffMove: true,
+  });
+  if (!dayOnly) return null;
+  const effectiveUrl = (url && !previewLinkSuppressedByNoticeWindow(service, target, projectedWindow)) ? url : null;
+  const maskedUrl = effectiveUrl ? placeholderOfLength(effectiveUrl) : null;
+  const raw = await renderDayRainBody({
+    firstName: service.first_name, serviceType: service.service_type, date: target.date,
+    reasonClause: composeReasonClause({ reasonCode }), reasonCode, rescheduleUrl: maskedUrl, serviceId,
+  });
+  if (!raw) return null;
+  const seg = measureAsSent(raw);
+  const perSegment = seg.encoding === 'GSM_7' ? 153 : 67;
+  return {
+    ok: true,
+    segments: seg.segmentCount,
+    maxSegments: MOVED_SMS_MAX_SEGMENTS,
+    withinCap: seg.segmentCount <= MOVED_SMS_MAX_SEGMENTS,
+    remaining: perSegment * MOVED_SMS_MAX_SEGMENTS - usedCapacity(seg),
+    encoding: seg.encoding,
+    previewBody: seg.sent,
   };
 }
 
@@ -483,7 +530,9 @@ async function renderPresetPreviewBody({ service, reasonCode, target, projectedW
   const reasonClause = composeReasonClause({ reasonCode });
   if (!message) {
     const dayOnly = await rainMoveDayOnly({
-      job: service, customer: { id: service.cust_id || service.customer_id }, chosen: target, customerNote: message, isCustom: false,
+      job: service, customer: { id: service.cust_id || service.customer_id },
+      chosen: { date: target.date, window: projectedWindow }, customerNote: message, isCustom: false,
+      projectedStaffMove: true,
     });
     if (dayOnly) {
       const dayBody = await renderDayRainBody({
@@ -836,12 +885,13 @@ function customerArrivalOption(dateStr, window) {
 // arrival window comes the day before. The recorded/inferred intent decides (a customer's own set time keeps its window); the
 // rain move records no intent itself. Inside the cutoff (most rain moves: tomorrow or the day after) the decision is false and
 // the copy is today's. A dispatcher note, a custom message and a missing start keep today's copy. Never throws.
-async function rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom, now = undefined }) {
+async function rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom, projectedStaffMove = false, now = undefined }) {
   if (isCustom || customerNote || !chosen?.date || !chosen.window?.start) return false;
   const { parseETDateTime } = require('../utils/datetime-et');
   const newStartAt = parseETDateTime(`${String(chosen.date)}T${String(chosen.window.start).slice(0, 5)}`);
   return require('./day-only-move-notice').moveNoticeDayOnly({
     serviceId: job.id, customerId: customer.id, newStartAt, oldDate: job.scheduled_date, newDate: String(chosen.date),
+    projectedStaffMove,
     ...(now ? { now } : {}),
   });
 }

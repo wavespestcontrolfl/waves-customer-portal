@@ -697,8 +697,17 @@ const SCHEDULE_MOVE_LEADS = {
   custom: 'our schedule changed',
 };
 
+// Mirrors server appointment-reminders.js ADMIN_PAREN_RE so customer-facing
+// descriptions like "WDO Inspection (Termite Letter)" stay intact while admin
+// cadence/term suffixes like "(Monthly)" or "(1-Year Term)" are stripped.
+const ADMIN_SERVICE_PAREN_RE = /\s*\((?:[A-Z][a-z]+(?:-[A-Z][a-z]+)?|Every \d+ \w+|\d+-Year Term)\)/g;
+
 function weatherMoveServiceLabel(serviceType) {
-  const cleaned = String(serviceType || '').replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  const cleaned = String(serviceType || '')
+    .replace(ADMIN_SERVICE_PAREN_RE, '')
+    .replace(/\s+[—–]\s+[^&,]+?(?=\s+&\s+|,\s+|\s*$)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   return cleaned || 'service';
 }
 

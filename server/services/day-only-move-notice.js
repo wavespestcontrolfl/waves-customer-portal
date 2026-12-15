@@ -49,13 +49,13 @@ async function renderDayRow(templateKey, vars, context) {
  * May this move notice promise only the new day? Never throws; false on any failure. `ids` (or `serviceId`) are the visits
  * whose recorded intent decides when `intent` is absent.
  */
-async function moveNoticeDayOnly({ serviceId, ids = null, customerId, newStartAt, oldDate, newDate, intent, now = undefined }) {
+async function moveNoticeDayOnly({ serviceId, ids = null, customerId, newStartAt, oldDate, newDate, intent, projectedStaffMove = false, now = undefined }) {
   try {
     const timePromise = require('./time-promise');
     const reminders = require('./appointment-reminders');
     const prefs = await reminders.getReminderPrefs(customerId, { scheduledServiceId: serviceId });
     return await timePromise.dayOnlyMoveDecision(db, {
-      id: serviceId, ids, newStartAt, oldDate, newDate, reminder24hEnabled: reminders.reminder24hWillSend(prefs), intent,
+      id: serviceId, ids, newStartAt, oldDate, newDate, reminder24hEnabled: reminders.reminder24hWillSend(prefs), intent, projectedStaffMove,
       ...(now ? { now } : {}),
     });
   } catch (err) {

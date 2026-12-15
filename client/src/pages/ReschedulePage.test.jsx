@@ -531,10 +531,10 @@ describe('ReschedulePage weather-move banner', () => {
     }
   });
 
-  it('never claims a dry window and preserves catalog service casing', async () => {
+  it('never claims a dry window, preserves catalog service casing, and keeps customer-facing parentheticals', async () => {
     stubFetch({
       get: jsonResponse(reschedulablePayload({
-        service: { type: 'Quarterly Pest Control Service (quarterly)' },
+        service: { type: 'Quarterly Pest Control Service (Monthly)' },
         weatherMove: { ...weatherMove, toChance: 10 },
       })),
     });
@@ -544,6 +544,16 @@ describe('ReschedulePage weather-move banner', () => {
     expect(await screen.findByText(/rain moved your Quarterly Pest Control Service to a new window/)).toBeInTheDocument();
     expect(screen.queryByText(/dry window/)).not.toBeInTheDocument();
     expect(screen.queryByText(/% rain/)).not.toBeInTheDocument();
+    cleanup();
+
+    stubFetch({
+      get: jsonResponse(reschedulablePayload({
+        service: { type: 'WDO Inspection (Termite Letter)' },
+        weatherMove: { ...weatherMove, fromChance: null, toChance: null },
+      })),
+    });
+    renderPage();
+    expect(await screen.findByText(/rain moved your WDO Inspection \(Termite Letter\) to a new window/)).toBeInTheDocument();
   });
 
   it('exempt services skip the liquid-bonding explainer even on rain moves (codex P2)', async () => {

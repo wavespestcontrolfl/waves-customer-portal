@@ -294,6 +294,12 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
     expect(rendered).not.toMatch(/[{}]|%|chance/i);
   });
 
+  test('preserves customer-facing parentheticals like WDO Inspection (Termite Letter) while stripping admin cadence suffixes', () => {
+    expect(formatQuickMoveServiceLabel('WDO Inspection (Termite Letter)')).toBe('WDO Inspection (Termite Letter)');
+    expect(formatQuickMoveServiceLabel('Quarterly Pest Control Service (Monthly)')).toBe('Quarterly Pest Control Service');
+    expect(formatQuickMoveServiceLabel('Termite Renewal (1-Year Term)')).toBe('Termite Renewal');
+  });
+
   test('legacy v2 fallback helpers emit zero percentages for every weather reason', () => {
     for (const reasonCode of SWFL_WEATHER_REASONS) {
       const lead = composeWeatherLead({ reasonCode, isSameDay: false, todayChance: 90 });
@@ -418,6 +424,31 @@ describe('previewMovedSms read-only and URL masking contract', () => {
     expect(sameDayCustom.ok).toBe(true);
     expect(sameDayCustom.previewBody).toContain('Need another time? Reply here.');
     expect(sameDayCustom.previewBody).not.toContain('Change time:');
+  });
+
+  test('previews eligible day-only notices even when GATE_RAINOUT_MOVE_BANNER is off, and passes projectedStaffMove:true', async () => {
+    delete process.env.GATE_RAINOUT_MOVE_BANNER;
+    const dayNotice = require('../services/day-only-move-notice');
+    const dayOnlySpy = jest.spyOn(dayNotice, 'moveNoticeDayOnly').mockResolvedValueOnce(true);
+    try {
+      wirePreviewDb('rain_out_moved_day_v2');
+      buildRescheduleLink.mockResolvedValueOnce({ url: SHORT_URL, line: '' });
+
+      const preview = await RainOut.previewMovedSms({
+        serviceId: 'svc-preview',
+        reasonCode: 'weather_rain',
+        customMessage: '',
+        target: { date: '2099-06-18', window: { start: '09:00', end: '10:00' } },
+      });
+
+      expect(dayOnlySpy).toHaveBeenCalledWith(expect.objectContaining({ projectedStaffMove: true }));
+      expect(preview.ok).toBe(true);
+      expect(preview.previewBody).toContain("We'll text your arrival window the day before.");
+      expect(preview.previewBody).toContain('Change day: portal.wavespestcontrol.com/l/xxxxxxxxxx');
+      expect(preview.previewBody).not.toContain('k3j9m2x7qp');
+    } finally {
+      dayOnlySpy.mockRestore();
+    }
   });
 });
 
