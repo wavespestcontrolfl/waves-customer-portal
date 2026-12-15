@@ -762,8 +762,10 @@ async function sweepUnclaimedCustomerEmailBells() {
     .where('received_at', '>', new Date(Date.now() - CUSTOMER_EMAIL_BELL_MAX_AGE_MS))
     .where({ is_archived: false })
     // Never prematurely settle SPAM-foldered rows before rescueSpamFolder runs
-    // (COALESCE keeps NULL label_ids rows intact).
+    // (COALESCE keeps NULL label_ids rows intact), and leave spam-rescued rows
+    // to unlinked-email-bell's 48h rescue recovery sweep.
     .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")
+    .whereRaw("COALESCE(extracted_data->>'spam_rescued_at', '') = ''")
     // Terminal exclusions the DB can see (bulk class, List-Unsubscribe)
     // never occupy the page (hook P1 — starvation).
     .whereNull('list_unsubscribe')
@@ -815,6 +817,9 @@ async function isControlMessage(row) {
  * two as handled; 'offered' means the claim was attempted).
  */
 async function recoverLostCustomerEmailBell(existing, { customerId, parsed, backfill }) {
+  // Spam-rescued rows own their own 48h recovery sweep (ringSpamRescuedCustomerEmail).
+  const { hasSpamRescuedMarker } = require('./unlinked-email-bell');
+  if (hasSpamRescuedMarker(existing.extracted_data)) return 'claimed';
   // A persisted NON-bulk classification (the crash window is after the
   // classifier wrote, before the bell) must not disqualify the row.
   const bulk = existing.classification && NEVER_RING_CLASSES.has(existing.classification);

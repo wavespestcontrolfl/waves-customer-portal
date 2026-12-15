@@ -85,7 +85,7 @@ function installDb(overrides = {}) {
       }
       if (s.includes('jsonb_exists') && s.includes("'SENT'")) {
         const labels = Array.isArray(row.label_ids) ? row.label_ids : [];
-        return labels.includes('SENT') && !labels.includes('INBOX');
+        return labels.includes('SENT') && !labels.includes('INBOX') && !labels.includes('DRAFT');
       }
       if (s.includes("payload'->>'emailId' = ?")) return String(parseObj(row.metadata)?.payload?.emailId || '') === String(bindings[0]);
       if (s.includes("metadata->>'emailId' = ?")) return String(parseObj(row.metadata)?.emailId || '') === String(bindings[0]);
@@ -161,6 +161,7 @@ function installDb(overrides = {}) {
       },
       whereNull(col) { predicates.push((r) => r[normCol(col)] == null); return chain; },
       whereNotNull(col) { predicates.push((r) => r[normCol(col)] != null); return chain; },
+      whereNot(a, b) { predicates.push((r) => r[normCol(a)] !== b); return chain; },
       whereIn(col, list) { predicates.push((r) => list.includes(r[normCol(col)])); return chain; },
       whereNotIn(col, list) { predicates.push((r) => !list.includes(r[normCol(col)])); return chain; },
       whereRaw(sql, bindings) { predicates.push(rawPred(sql, bindings)); return chain; },
@@ -285,28 +286,57 @@ describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacat
     expect(triggerNotification.mock.calls[1][1].bellReason).toBe('lead_bell_recovery');
   });
 
-  test('in-thread customer reply (including genuine "on vacation" reschedule) rings while "other" and real OOO/bounces stay silent', async () => {
+  test('in-thread customer reply (including genuine "on vacation" reschedule) rings while "other", internal-only forwards, and real OOO/bounces stay silent', async () => {
     installDb({
       emails: [
-        baseEmail({ id: 'e-sent', gmail_id: 'g-s1', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com' }),
+        baseEmail({ id: 'e-sent', gmail_id: 'g-s1', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com', to_address: 'sender@example.invalid' }),
         baseEmail({ id: 'e-vac', gmail_id: 'g-v1', classification: 'scheduling', subject: 'Reschedule Friday visit', snippet: 'Hi, we will be on vacation until next week, can you move Friday to Tuesday?' }),
         baseEmail({ id: 'e-dir', gmail_id: 'g-d1', classification: 'other' }),
         baseEmail({ id: 'e-ooo', gmail_id: 'g-o1', classification: 'customer_request', subject: 'Automatic reply: Out of Office', snippet: 'I am currently out of the office.' }),
         baseEmail({ id: 'e-bnc', gmail_id: 'g-b1', classification: 'customer_request', subject: 'Delivery Status Notification (Failure)', snippet: 'Address not found' }),
+        // Thread where Waves ONLY forwarded internally — must NOT qualify sender for in-thread bypass
+        baseEmail({ id: 'e-fwd-sent', gmail_id: 'g-fs1', gmail_thread_id: 'thread-fwd', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com', to_address: 'tech@wavespestcontrol.com' }),
+        baseEmail({ id: 'e-fwd-in', gmail_id: 'g-fi1', gmail_thread_id: 'thread-fwd', classification: 'scheduling', from_address: 'stranger@example.invalid' }),
       ],
     });
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'scheduling' }, { now: NOW })).rang).toBe(true);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[2], { category: 'other' }, { now: NOW })).rang).toBe(false);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[3], { category: 'customer_request' }, { now: NOW })).rang).toBe(false);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[4], { category: 'customer_request' }, { now: NOW })).rang).toBe(false);
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[6], { category: 'scheduling' }, { now: NOW })).rang).toBe(false);
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     expect(triggerNotification.mock.calls[0][1].bellReason).toBe('in_thread_reply');
+  });
+
+  test('open lead emailing in a fresh thread as scheduling rings; sweep-settled "other" email can still be claimed on reclassification', async () => {
+    installDb({
+      emails: [
+        baseEmail({ id: 'e-lead-fresh', gmail_id: 'g-lf', gmail_thread_id: 't-fresh', from_address: 'openlead@example.invalid', classification: 'scheduling', auto_action: null }),
+        baseEmail({ id: 'e-reclass', gmail_id: 'g-rc', gmail_thread_id: 't-rc', from_address: 'openlead@example.invalid', classification: 'other', auto_action: null }),
+      ],
+      leads: [
+        { id: 'lead-open', email: 'openlead@example.invalid', status: 'new', created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
+      ],
+    });
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'scheduling' }, { now: NOW })).rang).toBe(true);
+    expect(triggerNotification.mock.calls[0][1].bellReason).toBe('open_lead_reply');
+
+    // Sweep settles unmatched 'other' row (claimed_at stays NULL, settled_at set)
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
+    expect(tables.emails[1].customer_bell_claimed_at).toBeNull();
+    expect(tables.emails[1].customer_bell_settled_at).toBeInstanceOf(Date);
+
+    // Later reclassification to lead_inquiry / scheduling CAN still claim & ring once
+    const lease = new Date(NOW.getTime() + 60 * 1000);
+    expect(await unlinkedBell.claimEmailBellLease('e-reclass', lease, false, lease.getTime())).toBe(1);
+    expect(tables.emails[1].customer_bell_claimed_at).toEqual(lease);
+    expect(tables.emails[1].customer_bell_settled_at).toBeNull();
   });
 
   test('failed dispatch and crashed stale leases recover via sweepUnclaimedUnlinkedEmailBells', async () => {
     installDb({
       emails: [
-        baseEmail({ id: 'e-sent', gmail_id: 'g-s1', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com' }),
+        baseEmail({ id: 'e-sent', gmail_id: 'g-s1', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com', to_address: 'sender@example.invalid' }),
         baseEmail({ id: 'e-fail', gmail_id: 'g-f1', classification: 'scheduling' }),
         baseEmail({ id: 'e-stale', gmail_id: 'g-st1', classification: 'customer_request', customer_bell_claimed_at: new Date(NOW.getTime() - 15 * MIN_MS), customer_bell_settled_at: null }),
       ],

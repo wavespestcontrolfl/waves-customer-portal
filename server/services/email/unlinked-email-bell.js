@@ -10,8 +10,7 @@ const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
-const { domainFromAddress, normalizeAddress, isBlocked } = require('./spam-blocker');
-const { personSentFilter } = require('./email-customer-link');
+const { domainFromAddress, normalizeAddress, isBlocked, hasWavesOutboundToSenderInThread } = require('./spam-blocker');
 
 const BELL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RESCUE_BELL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
@@ -24,6 +23,7 @@ const COMPLAINT_CAP_SETTING_KEY = 'unlinked_complaint_bell_cap_v1';
 
 const NEVER_RING_CLASSES = new Set(['spam', 'marketing_newsletter', 'vendor', 'vendor_invoice', 'vendor_communication']);
 const IN_THREAD_RING_CLASSES = new Set(['lead_inquiry', 'customer_request', 'scheduling', 'complaint']);
+const OPEN_LEAD_TERMINAL_STATUSES = ['won', 'lost', 'disqualified', 'duplicate', 'unresponsive', 'handled'];
 const SKIP_AUTO_ACTIONS = new Set(['backfill_skipped', 'stale_email_skipped', 'lead_skipped_automated_sender']);
 
 const AUTO_SENDER_PREFIX_RE = /^(mailer-daemon|postmaster|noreply|no-reply|donotreply|do-not-reply|bounce|bounces|autoresponder)@/i;
@@ -116,16 +116,18 @@ async function findSavedServiceContactMatch(fromAddress) {
   return { matched: true, accountLabel: name, ambiguous: rows.length > 1 };
 }
 
-async function hasPriorWavesSentInThread(gmailThreadId, receivedAt) {
-  if (!gmailThreadId || !receivedAt) return false;
-  const prior = await db('emails as er').where('er.gmail_thread_id', gmailThreadId)
-    .whereRaw(personSentFilter('er')).where('er.received_at', '<', new Date(receivedAt)).first('er.id');
-  return Boolean(prior);
-}
-
 async function leadExistedBeforeEmail(leadId, receivedAt) {
   if (!leadId || !receivedAt) return false;
   const lead = await db('leads').where({ id: leadId }).whereNull('deleted_at')
+    .where('created_at', '<', new Date(receivedAt)).first('id');
+  return Boolean(lead);
+}
+
+async function hasPriorOpenLeadByEmail(fromAddress, receivedAt) {
+  const normalized = normalizeAddress(fromAddress);
+  if (!normalized || !receivedAt) return false;
+  const lead = await db('leads').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at')
+    .where((q) => q.whereNull('status').orWhereNotIn('status', OPEN_LEAD_TERMINAL_STATUSES))
     .where('created_at', '<', new Date(receivedAt)).first('id');
   return Boolean(lead);
 }
@@ -238,12 +240,15 @@ async function ringClaimedEmailBell(email, { fromName, customerId = null, reason
   return { rang: wasBellSent(stats), stats };
 }
 
+// Delivered/capped rows have BOTH claimed_at and settled_at; sweep-skipped
+// unmatched rows have claimed_at IS NULL + settled_at set, so direct callers
+// (e.g. staff reclassify -> lead_inquiry) can still claim and ring them once.
 async function claimEmailBellLease(rowId, token, allowReclaim, nowMs) {
-  let q = db('emails').where({ id: rowId }).whereNull('customer_bell_settled_at');
+  let q = db('emails').where({ id: rowId });
   q = allowReclaim
-    ? q.whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - UNLINKED_BELL_LEASE_MS)])
+    ? q.whereNull('customer_bell_settled_at').whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - UNLINKED_BELL_LEASE_MS)])
     : q.whereNull('customer_bell_claimed_at');
-  return q.update({ customer_bell_claimed_at: token });
+  return q.update({ customer_bell_claimed_at: token, customer_bell_settled_at: null });
 }
 
 async function claimAndRingUnlinkedBell(row, { fromName, reason, nowMs = Date.now(), allowReclaim = false }) {
@@ -257,6 +262,23 @@ async function claimAndRingUnlinkedBell(row, { fromName, reason, nowMs = Date.no
   return ringClaimedEmailBell(row, { fromName, customerId: null, reason, lease: token, senderAddress: row.from_address, nowMs });
 }
 
+async function matchActionableLeadOrThreadRule(row, category, senderLabel) {
+  if (row.auto_action === 'lead_created') return { reason: 'lead_bell_recovery', fromName: senderLabel };
+  if (row.auto_action === 'linked_to_existing_lead' && await leadExistedBeforeEmail(row.lead_id, row.received_at)) {
+    return { reason: 'open_lead_reply', fromName: senderLabel };
+  }
+  if (!IN_THREAD_RING_CLASSES.has(category)) return null;
+  if (await hasPriorOpenLeadByEmail(row.from_address, row.received_at)) {
+    return { reason: 'open_lead_reply', fromName: senderLabel };
+  }
+  const wavesReplied = await hasWavesOutboundToSenderInThread({
+    gmailThreadId: row.gmail_thread_id, fromAddress: row.from_address,
+    emailId: row.id, receivedAt: row.received_at, authResults: row.authentication_results,
+  });
+  if (wavesReplied) return { reason: 'in_thread_reply', fromName: senderLabel };
+  return category === 'complaint' ? { reason: 'unlinked_complaint', fromName: `Complaint — ${senderLabel}` } : null;
+}
+
 async function resolveUnlinkedBellReason(row, category) {
   const senderLabel = row.from_name || row.from_address;
   if (!category || !NEVER_RING_CLASSES.has(category)) {
@@ -266,15 +288,7 @@ async function resolveUnlinkedBellReason(row, category) {
     }
   }
   if (!category || NEVER_RING_CLASSES.has(category)) return null;
-  if (row.auto_action === 'lead_created') return { reason: 'lead_bell_recovery', fromName: senderLabel };
-  if (row.auto_action === 'linked_to_existing_lead' && await leadExistedBeforeEmail(row.lead_id, row.received_at)) {
-    return { reason: 'open_lead_reply', fromName: senderLabel };
-  }
-  if (IN_THREAD_RING_CLASSES.has(category) && await hasPriorWavesSentInThread(row.gmail_thread_id, row.received_at)) {
-    return { reason: 'in_thread_reply', fromName: senderLabel };
-  }
-  if (category === 'complaint') return { reason: 'unlinked_complaint', fromName: `Complaint — ${senderLabel}` };
-  return null;
+  return matchActionableLeadOrThreadRule(row, category, senderLabel);
 }
 
 function logStaleCapSkip(email, row, nowMs) {
@@ -289,7 +303,9 @@ function isLeaseBlocked(row, allowReclaim, nowMs) {
 }
 
 function isUnlinkedRowBlocked(row, allowReclaim, nowMs) {
-  return !row || Boolean(row.customer_id) || Boolean(row.customer_bell_settled_at) || isLeaseBlocked(row, allowReclaim, nowMs);
+  if (!row || Boolean(row.customer_id)) return true;
+  if (allowReclaim && Boolean(row.customer_bell_settled_at)) return true;
+  return isLeaseBlocked(row, allowReclaim, nowMs);
 }
 
 async function maybeRingUnlinkedCustomerBell(email, classification, { now = new Date(), allowReclaim = false } = {}) {
