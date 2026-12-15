@@ -481,22 +481,35 @@ function sentReachesInboundSender(sentRow, inboundEmail) {
   return recipients.some((addr) => targets.has(addr));
 }
 
+async function loadAutoSentGmailIds(conn, threadIds) {
+  if (!threadIds.length) return new Set();
+  const rows = await conn('emails').whereIn('gmail_thread_id', threadIds)
+    .whereRaw("draft_gmail_id LIKE 'auto_sent:%'").select('draft_gmail_id');
+  return new Set((rows || []).map((r) => String(r?.draft_gmail_id || '').slice('auto_sent:'.length).trim()).filter(Boolean));
+}
+
 // An email a person answered: a Gmail SENT row in its thread (linked to the
 // customer when known, or addressed to the inbound sender/reply_to for unlinked
 // inbound_email bells such as service contacts, open leads, and complaints).
 async function attachEmailReplies(conn, idents, bundles) {
   const emailIdents = idents.filter((i) => i.item.kind === 'email' && i.email?.gmail_thread_id);
   if (!emailIdents.length) return;
+  const threadIds = unique(emailIdents.map((i) => i.email.gmail_thread_id));
   const sent = await conn('emails as er').whereRaw(personSentFilter('er'))
-    .whereIn('er.gmail_thread_id', unique(emailIdents.map((i) => i.email.gmail_thread_id)))
-    .select('er.id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at');
+    .whereIn('er.gmail_thread_id', threadIds)
+    .select('er.id', 'er.gmail_id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at');
+  const unlinkedThreadIds = unique(emailIdents.filter((i) => !i.customerId).map((i) => i.email.gmail_thread_id));
+  const autoSentIds = await loadAutoSentGmailIds(conn, unlinkedThreadIds);
   for (const row of sent) {
     const at = asDate(row.received_at);
     const owners = emailIdents.filter((i) => i.email.gmail_thread_id === row.gmail_thread_id && at && at.getTime() > i.anchor.getTime());
     if (!owners.length) continue;
-    for (const owner of owners.filter((o) => !o.customerId && sentReachesInboundSender(row, o.email))) {
-      const bundle = bundles.get(String(owner.item.id));
-      bundle.replyAt = later(bundle.replyAt, at);
+    const isAutoSent = Boolean(row.gmail_id) && autoSentIds.has(String(row.gmail_id));
+    if (!isAutoSent) {
+      for (const owner of owners.filter((o) => !o.customerId && sentReachesInboundSender(row, o.email))) {
+        const bundle = bundles.get(String(owner.item.id));
+        bundle.replyAt = later(bundle.replyAt, at);
+      }
     }
     const linkedOwners = owners.filter((o) => o.customerId);
     if (!linkedOwners.length) continue;

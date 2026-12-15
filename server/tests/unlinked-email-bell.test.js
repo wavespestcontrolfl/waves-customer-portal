@@ -83,6 +83,9 @@ function installDb(overrides = {}) {
         const labels = Array.isArray(row.label_ids) ? row.label_ids : parseObj(row.label_ids);
         return !(Array.isArray(labels) && labels.includes('SPAM'));
       }
+      if (s.includes("draft_gmail_id LIKE 'auto_sent:%'")) {
+        return String(row.draft_gmail_id || '').startsWith('auto_sent:');
+      }
       if (s.includes('jsonb_exists') && s.includes("'SENT'")) {
         const labels = Array.isArray(row.label_ids) ? row.label_ids : [];
         return labels.includes('SENT') && !labels.includes('INBOX') && !labels.includes('DRAFT');
@@ -242,6 +245,16 @@ describe('Bug 2: saved household/service-contact email rings without mutating em
       emailId: 'e-svc',
       bellReason: 'service_contact',
     }), { dedupeKey: 'customer-email-bell:g-svc' });
+
+    // Fresh unclassified service-contact row (15s old) waits for classifyEmail; aged row recovers
+    const freshSvc = baseEmail({
+      id: 'e-svc-fresh', gmail_id: 'g-svcf', from_address: 'spouse@example.invalid',
+      from_name: 'Spouse Example', classification: null, auto_action: null,
+      updated_at: new Date(NOW.getTime() - 15 * 1000),
+    });
+    tables.emails.push(freshSvc);
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
+    expect(freshSvc.customer_bell_claimed_at).toBeNull();
   });
 
   test('ambiguous property-manager service_contact2_email still rings without guessing a customer name', async () => {
@@ -547,19 +560,25 @@ describe('Bug 1: spam-rescued customer email — unique attribution, durable cla
 });
 
 describe('Auto-close parity: unlinked inbound_email bells close ONLY on real external replies', () => {
-  test('internal forward AND attacker-controlled internal Reply-To do NOT close the bell; reply to sender DOES', async () => {
+  test('internal forward, internal Reply-To, and auto_sent lead reply do NOT close the bell; human reply DOES', async () => {
     const receivedAt = new Date(NOW.getTime() - 3 * HOUR_MS);
     const forwardedAt = new Date(NOW.getTime() - 2 * HOUR_MS);
+    const autoSentAt = new Date(NOW.getTime() - 90 * MIN_MS);
     const repliedAt = new Date(NOW.getTime() - 1 * HOUR_MS);
     installDb({
       emails: [
         baseEmail({
           id: 'e-unlinked', gmail_thread_id: 't-unlinked', from_address: 'sender@example.invalid',
-          reply_to: 'contact@wavespestcontrol.com', customer_id: null, received_at: receivedAt,
+          reply_to: 'contact@wavespestcontrol.com', draft_gmail_id: 'auto_sent:g-auto-reply',
+          customer_id: null, received_at: receivedAt,
         }),
         baseEmail({
-          id: 'e-fwd', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: forwardedAt,
+          id: 'e-fwd', gmail_id: 'g-fwd', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: forwardedAt,
           from_address: 'contact@wavespestcontrol.com', to_address: 'contact@wavespestcontrol.com',
+        }),
+        baseEmail({
+          id: 'e-auto', gmail_id: 'g-auto-reply', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: autoSentAt,
+          from_address: 'contact@wavespestcontrol.com', to_address: 'sender@example.invalid',
         }),
       ],
     });

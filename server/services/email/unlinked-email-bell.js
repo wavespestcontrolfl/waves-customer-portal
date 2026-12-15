@@ -431,6 +431,7 @@ async function sweepUnclaimedUnlinkedEmailBells(now = new Date()) {
     .where('received_at', '>', new Date(nowMs - BELL_MAX_AGE_MS)).orderBy('received_at', 'asc').limit(25);
   const unclassifiedServiceContacts = await applyCommonSweepFilters(db('emails'), nowMs)
     .whereNull('customer_id').whereNull('classification').where('received_at', '>', new Date(nowMs - BELL_MAX_AGE_MS))
+    .where((w) => w.where('auto_action', 'like', 'classify_cap_%').orWhere('updated_at', '<', new Date(nowMs - LEAD_RECOVERY_GRACE_MS)))
     .whereRaw(SERVICE_CONTACT_EXISTS_SQL).orderBy('received_at', 'asc').limit(25);
   let rung = 0;
   const seen = new Set();
@@ -461,7 +462,7 @@ function buildSpamRescuedInsertRow(src, uniqueCustomerId, labelIds, lease, { sta
     message_id: src.message_id || null, reply_to: src.reply_to || null,
     authentication_results: src.authentication_results || null, received_at: new Date(src.received_at),
     is_read: Boolean(src.is_read), is_starred: Boolean(src.is_starred), is_archived: stagedOnly,
-    customer_id: uniqueCustomerId || null, auto_action: 'classify_cap_deferred',
+    customer_id: uniqueCustomerId || null, auto_action: null,
     customer_bell_claimed_at: stagedOnly ? null : lease, customer_bell_settled_at: null, updated_at: lease,
   };
 }

@@ -812,9 +812,11 @@ async function isControlMessage(row) {
  * two as handled; 'offered' means the claim was attempted).
  */
 async function recoverLostCustomerEmailBell(existing, { customerId, parsed, backfill }) {
-  // Spam-rescued rows own their own 48h recovery sweep (ringSpamRescuedCustomerEmail).
+  // Spam-rescued rows own their own 48h bell recovery sweep; returning
+  // 'ineligible' lets upsertEmail still run normal safeguarded classification
+  // for unclassified rows while sweepUnclaimedCustomerEmailBells excludes them.
   const { isSpamRescuedGmailId } = require('./unlinked-email-bell');
-  if (await isSpamRescuedGmailId(existing.gmail_id)) return 'claimed';
+  if (await isSpamRescuedGmailId(existing.gmail_id)) return 'ineligible';
   // A persisted NON-bulk classification (the crash window is after the
   // classifier wrote, before the bell) must not disqualify the row.
   const bulk = existing.classification && NEVER_RING_CLASSES.has(existing.classification);
