@@ -26,7 +26,7 @@ const { arrivalWindowRoutingEnabled, loadArrivalRouteContext, enumerateArrivalPl
 const { SHIFT, capacityEnabled, placementFitsShift, customerMaxDetourMinutes, selfServeArrivalGraceMinutes } = require('./policy');
 const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { readZoneRouteDays } = require('./zone-route-days');
-const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
+const { serviceFamilyPreference, serviceFamilyTieBreak } = require('../auto-dispatch/service-category');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
 const { ensureCatalogLoaded, expectedMinutesSync } = require('./expected-service-minutes');
@@ -174,14 +174,59 @@ async function preloadBandLegs(travel, routes) {
 // A fit whose every leg came back from Google (with or without traffic).
 const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
 
-function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin }) {
+function arrivalTargetType(context, opts) {
+  if (opts?.customerFacing === true || opts?.noCustomerReads === true) return null;
+  return context?.target?.service_type || (opts ? staffFamilyServiceTypeFor(opts, false) : null);
+}
+
+function arrivalNeighbors(rows, fit, targetId) {
+  const order = Array.isArray(fit?.routeOrder) ? fit.routeOrder : [];
+  const index = order.indexOf(targetId);
+  if (index < 0) return { before: null, after: null };
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return {
+    before: index > 0 ? byId.get(order[index - 1]) : null,
+    after: byId.get(order[index + 1]) || null,
+  };
+}
+
+function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
+  const targetType = arrivalTargetType(context, opts);
+  if (!targetType || !Array.isArray(context?.rows)) return 0;
+  const targetId = context.target?.id;
+  const neighbors = arrivalNeighbors(context.rows, fit, targetId);
+  return serviceFamilyTieBreak(
+    context.rows.filter((row) => row.technician_id === techId),
+    targetType,
+    { ...neighbors, excludeId: targetId },
+  );
+}
+
+// Staff-only bounded same-service-family target (skip customer self-serve
+// pickers so a <=3 min tie-break never jumps a slot 6 days ahead of tomorrow).
+function staffFamilyServiceTypeFor(opts, wantsPackedEnds) {
+  if (wantsPackedEnds || opts.customerFacing === true || opts.noCustomerReads === true) return null;
+  if (opts.serviceIdentity?.serviceType) return opts.serviceIdentity.serviceType;
+  if (opts.serviceType) return opts.serviceType;
+  if (Array.isArray(opts.serviceTypes) && opts.serviceTypes.length) return opts.serviceTypes.filter(Boolean).join(' + ');
+  return opts.serviceKey || null;
+}
+
+function gapFamilyTie(dayStops, targetServiceType, before, after) {
+  if (!targetServiceType) return 0;
+  return serviceFamilyTieBreak(dayStops, targetServiceType, { before, after });
+}
+
+function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin, opts }) {
   const daysOut = Math.max(0, (new Date(`${date}T12:00:00Z`) - new Date(`${dateFrom}T12:00:00Z`)) / 86400000);
   const stopsThatDay = fit.arrivals.length - 1;
+  const familyTie = arrivalSlotFamilyTie(context, tech.id, fit, opts);
   return {
     date, technician: { id: tech.id, name: tech.name },
     start_time: windowStart, end_time: windowEnd,
     detour_minutes: fit.detourMinutes, total_drive_minutes: fit.driveMinutes,
-    score: fit.detourMinutes + daysOut * 0.5,
+    score: fit.detourMinutes + daysOut * 0.5 - familyTie,
+    ...(familyTie ? { service_family_score: familyTie } : {}),
     waiting_minutes: fit.waitingMinutes, arrival_delay_minutes: fit.arrivalDelayMinutes,
     estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
     ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
@@ -357,7 +402,7 @@ async function findArrivalWindowSlots(opts) {
       rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + count;
     }
     route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({
-      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin,
+      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin, opts,
     }));
     slots.push(...route.slots);
   }
@@ -1097,6 +1142,7 @@ function buildDayStops(services, {
         customer: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Unknown',
         city: s.city,
         service_type: s.service_type,
+        estimated_duration_minutes: s.estimated_duration_minutes,
         ...(isHoldStop(s) ? { hold: true } : {}),
         // Expected-minutes padding credit (owner ruling 2026-09-23) — only
         // resolved for a customer-facing caller; a plain endMin-startMin
@@ -1224,15 +1270,12 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   // it — skipping here starved otherwise-valid slots around every
   // coordless stop (codex round-9 P2).
 
-  // Day delay penalty — prefer sooner days (0.5 min/day)
+  // Day delay penalty (0.5 min/day) minus bounded staff-only <=3 min family tie-break.
   const daysOut = Math.max(0, (new Date(date + 'T12:00:00') - new Date(dateFrom + 'T12:00:00')) / (1000 * 60 * 60 * 24));
-  const score = extraDrive + daysOut * 0.5;
+  const familyTie = gapFamilyTie(dayStops, geo.staffFamilyServiceType, prevIsStop ? prev : null, nextIsStop ? next : null);
+  const score = extraDrive + daysOut * 0.5 - familyTie;
 
-  const effectiveOpenMin = Math.max(
-    dayOpen,
-    startFloorFor(date, earliestStartMin, startFloorByDate),
-    date === todayEt ? todayFloorMin : 0,
-  );
+  const effectiveOpenMin = Math.max(dayOpen, startFloorFor(date, earliestStartMin, startFloorByDate), date === todayEt ? todayFloorMin : 0);
 
   const makeCandidate = (candidateStartMin) => {
     const candidateEndMin = candidateStartMin + durationMinutes;
@@ -1254,6 +1297,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
       drive_in_minutes: hasCoords(prev) ? driveIn : null,
       drive_out_minutes: hasCoords(next) ? driveOut : null,
       score,
+      ...(familyTie ? { service_family_score: familyTie } : {}),
       // Last start this gap can hold (its end still clears the drive to
       // the next anchor). Availability surfaces that only offer clean
       // grid-aligned times use this to fan out EVERY aligned start the gap
@@ -1764,9 +1808,9 @@ async function findAvailableSlots(opts) {
   // Invariants every gap's geometry (evaluateGap) needs, bundled once so the
   // per-gap call site stays a single readable line.
   const geo = {
-    newStop, dateFrom, stopBuffer, candidateExpectedMinutes,
-    durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
-    arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0,
+    newStop, dateFrom, stopBuffer, candidateExpectedMinutes, durationMinutes, dayOpen, earliestStartMin, startFloorByDate,
+    todayEt, todayFloorMin, arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0,
+    staffFamilyServiceType: staffFamilyServiceTypeFor(opts, wantsPackedEnds),
   };
 
   const dayParams = {
@@ -1822,6 +1866,8 @@ module.exports = {
     buildDayStops,
     // GATE_TECH_START_POINTS: one (date, tech) day's candidates, anchored at the tech's start point.
     candidatesForDay,
+    staffFamilyServiceTypeFor,
+    arrivalSlotFamilyTie,
     // Shared travel-gap neighbour shape (Codex r4 on #5314) — reused by
     // slot-reservation.js's reserve-time rival-hold check so it builds the
     // EXACT same entity shape the offer side does, never a hand-rolled one.

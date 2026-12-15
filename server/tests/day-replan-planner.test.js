@@ -3,7 +3,7 @@
  * Points sit on a flat plane where one unit is one minute of driving, so every expected number
  * can be checked by hand.
  */
-const { planDay } = require('../services/day-replan/planner');
+const { planDay, LAWN_MORNING_PENALTY_MIN, MAX_LAWN_MORNING_PENALTY_MIN } = require('../services/day-replan/planner');
 
 const legMin = (a, b) => Math.round(Math.hypot(a.lat - b.lat, a.lng - b.lng));
 const origin = { lat: 0, lng: 0 };
@@ -643,5 +643,85 @@ describe('pack objective (packAllowanceMin; the close-gaps P1 measurement only)'
       expect(result.best.order).toEqual(['A', 'F', 'B']);
       expect(result.best.driveMin).toBeLessThanOrEqual(80);
     } finally { T.o.B = 10; T.B.F = 10; }
+  });
+});
+
+describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
+  const DRY_LONG = { startMin: 8 * 60, endMin: 10 * 60 };
+  const DRY_SHORT = { startMin: 8 * 60, endMin: 12 * 60 };
+
+  test('puts movable 4h+ lawn spray at 8 AM ahead of movable exterior pest with zero idle morning gap', () => {
+    // Symmetric distances: both orders drive the same; lower id 'a_pest' would win without lawn-morning priority.
+    const stops = [
+      stop('a_pest', 10, 8, { pref: DRY_SHORT, dryMorningClass: 'short' }),
+      stop('b_lawn', 10, 9, { pref: DRY_LONG, dryMorningClass: 'long' }),
+    ];
+    const inp = input(stops, { options: { minSavingMin: 0 } });
+    const r = planDay(inp);
+    expect(LAWN_MORNING_PENALTY_MIN).toBe(3);
+    expect(MAX_LAWN_MORNING_PENALTY_MIN).toBe(6);
+    expect(r.best.order).toEqual(['b_lawn', 'a_pest']);
+    expect(r.best.slots).toEqual({ b_lawn: 8 * 60, a_pest: 9 * 60 });
+    expect(r.best).not.toHaveProperty('morningPenaltyMin');
+    replayAndCheck(inp, r);
+  });
+
+  test('bounded to 3 min per out-of-order lawn stop and exact branch-and-bound pruning never misses the lawn-first winner', () => {
+    // Asymmetric table: a_pest first drives 30 (o->a 5, a->b 15, b->o 10),
+    // b_lawn first drives 32 (o->b 10, b->a 17, a->o 5) => +2 min raw drive (< 3 min penalty).
+    // Because 'a_pest' sorts before 'b_lawn', exact DFS visits [a_pest, b_lawn] FIRST (drive 30, penalty 3, cost 33).
+    // Branch-and-bound must prune against effective cost 33 (not raw 30) so [b_lawn, a_pest] (drive 32, penalty 0, cost 32) wins.
+    const makeLeg = (bToA) => {
+      const tbl = {
+        o: { a_pest: 5, b_lawn: 10 },
+        a_pest: { o: 5, b_lawn: 15 },
+        b_lawn: { o: 10, a_pest: bToA },
+      };
+      const k = (p) => p.id || 'o';
+      return (x, y) => (k(x) === k(y) ? 0 : tbl[k(x)][k(y)]);
+    };
+    const stops = [
+      stop('a_pest', 0, 8, { pref: DRY_SHORT, dryMorningClass: 'short' }),
+      stop('b_lawn', 0, 9, { pref: DRY_LONG, dryMorningClass: 'long' }),
+    ];
+
+    const withinBound = planDay({ stops, origin, departureMin: 8 * 60, legMin: makeLeg(17), options: { minSavingMin: 0 } });
+    expect(withinBound.best.order).toEqual(['b_lawn', 'a_pest']);
+    expect(withinBound.best.driveMin).toBe(32);
+
+    // +4 min raw drive (> 3 min penalty): real drive saving wins over lawn-first.
+    const overBound = planDay({ stops, origin, departureMin: 8 * 60, legMin: makeLeg(19), options: { minSavingMin: 0 } });
+    expect(overBound.best.order).toEqual(['a_pest', 'b_lawn']);
+    expect(overBound.best.driveMin).toBe(30);
+  });
+
+  test('pushing a movable lawn stop into the afternoon still incurs the penalty (cannot dodge past noon)', () => {
+    // Relaxed dry windows (pref: null): lawn booked at 12:00 after pest at 8:00 still moves ahead of pest.
+    const stops = [
+      stop('a_pest', 10, 8, { dryMorningClass: 'short' }),
+      stop('b_lawn', 10, 12, { dryMorningClass: 'long' }),
+    ];
+    const r = planDay(input(stops, { options: { minSavingMin: 0 } }));
+    expect(r.best.order).toEqual(['b_lawn', 'a_pest']);
+    expect(r.best.slots.b_lawn).toBe(8 * 60);
+    expect(r.best.slots.a_pest).toBe(9 * 60);
+  });
+
+  test('pest-only days keep 8 AM filled and fixed morning stops never trigger a mixed-morning penalty', () => {
+    const pestOnly = [
+      stop('p1', 10, 8, { pref: DRY_SHORT, dryMorningClass: 'short' }),
+      stop('p2', 12, 9, { pref: DRY_SHORT, dryMorningClass: 'short' }),
+    ];
+    const rPest = planDay(input(pestOnly, { options: { minSavingMin: 0 } }));
+    expect(rPest.best.slots.p1).toBe(8 * 60);
+    expect(rPest.best.slots.p2).toBe(9 * 60);
+
+    // Fixed short stop at 8 AM is excluded from mixed-morning penalty, so movable lawn keeps its 9 AM slot cleanly.
+    const fixedShort = [
+      stop('f_pest', 10, 8, { movable: false, dryMorningClass: 'short' }),
+      stop('m_lawn', 10, 9, { pref: DRY_LONG, dryMorningClass: 'long' }),
+    ];
+    const rFixed = planDay(input(fixedShort, { options: { minSavingMin: 0 } }));
+    expect(rFixed.best.slots).toEqual({ f_pest: 8 * 60, m_lawn: 9 * 60 });
   });
 });

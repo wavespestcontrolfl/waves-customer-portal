@@ -80,6 +80,14 @@ const DEFAULT_OPTIONS = Object.freeze({
 
 const MAX_LOCAL_PASSES = 500;
 const SHARED_MAX_WIDTH_MIN = 60;
+// Lawn-morning priority on mixed days (owner 2026-12-14 'lawn morning'):
+// when movable 4h+ lawn sprays ('long') and movable 1-3h exterior pest/T&S
+// stops ('short') fall on the same day, each out-of-order lawn stop (starting
+// strictly after any movable short stop) adds LAWN_MORNING_PENALTY_MIN (capped
+// at MAX_LAWN_MORNING_PENALTY_MIN) to the planner's ranking cost. Always >= 0,
+// so branch-and-bound drive pruning stays exact and never creates idle gaps.
+const LAWN_MORNING_PENALTY_MIN = 3;
+const MAX_LAWN_MORNING_PENALTY_MIN = 6;
 
 // Hours held by stops are two bitmasks (hour h = bit h); hours are 0..23:
 //   used1: at least one stop holds hour h;
@@ -193,6 +201,13 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     fixedUsed1 = next.used1;
     fixedUsed2 = next.used2;
   }
+  const longIndices = [];
+  const shortIndices = [];
+  stops.forEach((s, i) => {
+    if (!s.movable) return;
+    if (s.dryMorningClass === 'long') longIndices.push(i);
+    else if (s.dryMorningClass === 'short') shortIndices.push(i);
+  });
   return {
     stops,
     n: stops.length,
@@ -207,6 +222,9 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     grandfathered,
     bookedOverlaps,
     dayEndMin: Infinity,
+    longIndices,
+    shortIndices,
+    hasMixedMorning: longIndices.length > 0 && shortIndices.length > 0,
   };
 }
 
@@ -299,12 +317,31 @@ function evaluate(ctx, order) {
   return finish(ctx, state, order, slots);
 }
 
+function morningOrderPenaltyMin(ctx, slots) {
+  if (!ctx.hasMixedMorning) return 0;
+  let earliestShort = Infinity;
+  for (const j of ctx.shortIndices) {
+    if (slots[j] < earliestShort) earliestShort = slots[j];
+  }
+  let outOfOrderLong = 0;
+  for (const i of ctx.longIndices) {
+    if (slots[i] > earliestShort) outOfOrderLong += 1;
+  }
+  return Math.min(MAX_LAWN_MORNING_PENALTY_MIN, outOfOrderLong * LAWN_MORNING_PENALTY_MIN);
+}
+
+function effectivePlanCost(plan) {
+  return plan.driveMin + (plan.morningPenaltyMin || 0);
+}
+
 function finish(ctx, state, order, slots) {
   const returnLeg = ctx.leg[state.prev][ctx.n];
   const returnAtMin = state.t + returnLeg;
   if (ctx.opts.returnByMin != null && returnAtMin > ctx.opts.returnByMin) return null;
+  const morningPenaltyMin = morningOrderPenaltyMin(ctx, slots);
   return {
     driveMin: state.drive + returnLeg,
+    morningPenaltyMin,
     endMin: state.t,
     order: order.slice(),
     slots: slots.slice(),
@@ -336,6 +373,8 @@ function comparePlans(ctx, a, b) {
     if (overA !== overB) return overA ? 1 : -1;
     if (a.endMin !== b.endMin) return a.endMin - b.endMin;
   }
+  const costDiff = effectivePlanCost(a) - effectivePlanCost(b);
+  if (costDiff !== 0) return costDiff;
   if (a.driveMin !== b.driveMin) return a.driveMin - b.driveMin;
   if (a.endMin !== b.endMin) return a.endMin - b.endMin;
   const changed = changedCount(ctx, a) - changedCount(ctx, b);
@@ -363,8 +402,9 @@ function exhaustiveSearch(ctx) {
       if (taken[idx]) continue;
       const next = step(ctx, state, idx);
       // Strictly more: an equal prefix can still tie on drive and win on the later tie-breaks.
-      // The pack objective prunes at its drive limit; the live rule at the best plan's drive.
-      const cap = ctx.packLimit != null ? ctx.packLimit : (best ? best.driveMin : Infinity);
+      // The pack objective prunes at its drive limit; the live rule at the best plan's effective
+      // cost (driveMin + morningPenaltyMin, exact because morningPenaltyMin >= 0).
+      const cap = ctx.packLimit != null ? ctx.packLimit : (best ? effectivePlanCost(best) : Infinity);
       if (!next || next.drive > cap) continue;
       taken[idx] = true;
       order.push(idx);
@@ -590,4 +630,4 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
   };
 }
 
-module.exports = { planDay, DEFAULT_OPTIONS };
+module.exports = { planDay, DEFAULT_OPTIONS, LAWN_MORNING_PENALTY_MIN, MAX_LAWN_MORNING_PENALTY_MIN };

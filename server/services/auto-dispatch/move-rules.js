@@ -35,6 +35,7 @@
  */
 const { weekdayOf } = require('./scoring');
 const { isBounceBackDate } = require('./bounce-guard');
+const { FAMILY_TIE_BREAK_MAX_MIN } = require('./service-category');
 
 function round2(v) { return Math.round(v * 100) / 100; }
 
@@ -467,15 +468,26 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
   };
 }
 
+// Effective drive saving for ordering ALREADY-QUALIFYING candidates (strict
+// weak ordering, transitive across every permutation; never changes which
+// candidates qualify). Bounded to +-1.5 min (<= 3.0 min max swing between a
+// matching-family day and an opposite-family day); same-tech co-visit pairing
+// keeps max bonus so a non-co-visit never outranks a co-visit on equal drive.
+function effectiveSaving(row) {
+  if (row.cand && row.cand.same_tech_co_visit === true) return row.saving + FAMILY_TIE_BREAK_MAX_MIN;
+  const raw = Number(row.cand && row.cand.service_family_tie) || 0;
+  return row.saving + Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
+}
+
 // Order of qualifying slots (strict weak ordering — transitive across every
-// permutation): Sunday last (owner 2026-10-24); then bigger modeled drive
-// saving first; then same-tech co-visit pairing on saving ties; then exact
-// same arrival start hour (owner 2026-12-01, one arrival window & one
-// reminder); then nearby same-customer multi-property pairing (adjacent first);
-// then `rest`.
+// permutation): Sunday last (owner 2026-10-24); then bigger effective drive
+// saving (modeled drive saving plus bounded <=3 min same-family tie-break);
+// then same-tech co-visit pairing on saving ties; then exact same arrival
+// start hour (owner 2026-12-01, one arrival window & one reminder); then
+// nearby same-customer multi-property pairing (adjacent first); then `rest`.
 function byBarThenSaving(a, b, _flag, rest) {
   return Number(a.sunday) - Number(b.sunday)
-    || b.saving - a.saving
+    || effectiveSaving(b) - effectiveSaving(a)
     || Number(Boolean(b.cand && b.cand.same_tech_co_visit)) - Number(Boolean(a.cand && a.cand.same_tech_co_visit))
     || Number(Boolean(b.cand && b.cand.same_hour_co_visit)) - Number(Boolean(a.cand && a.cand.same_hour_co_visit))
     || Number(Boolean(b.cand && b.cand.nearby_multi_property)) - Number(Boolean(a.cand && a.cand.nearby_multi_property))

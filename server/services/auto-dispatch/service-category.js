@@ -171,24 +171,53 @@ function serviceFamily(serviceType) {
   return null;
 }
 
+// Bounded soft same-service-family tie-break (owner 2026-12-14): at most
+// +-1.5 min (<= 3.0 min max swing between a 100%-matching day and a 100%-opposite
+// day), rounded to 0.5-min steps. Excludes `excludeId` so a stop never counts
+// itself; empty, unknown, and combined lawn+pest work stay 0.
+const FAMILY_TIE_BREAK_MAX_MIN = 1.5;
+
+function familyWorkDominance(rows, family, excludeId) {
+  const work = { lawn: 0, pest: 0 };
+  const skip = excludeId != null ? String(excludeId) : null;
+  for (const row of rows || []) {
+    if (skip && row?.id != null && String(row.id) === skip) continue;
+    const key = serviceFamily(row?.service_type);
+    if (key) work[key] += Math.max(0, Number(row.estimated_duration_minutes) || 60);
+  }
+  const total = work.lawn + work.pest;
+  if (!total) return 0;
+  const other = family === 'lawn' ? 'pest' : 'lawn';
+  return (work[family] - work[other]) / total;
+}
+
+function familyNeighborSwitches(family, before, after) {
+  const previous = serviceFamily(before?.service_type);
+  const next = serviceFamily(after?.service_type);
+  const prevDiff = previous && previous !== family ? 1 : 0;
+  const nextDiff = next && next !== family ? 1 : 0;
+  const split = previous && next && previous !== next ? 1 : 0;
+  return prevDiff + nextDiff - split;
+}
+
+function serviceFamilyTieBreak(rows, serviceType, { before, after, excludeId } = {}) {
+  const family = serviceFamily(serviceType);
+  if (!family) return 0;
+  const dominance = familyWorkDominance(rows, family, excludeId);
+  const switches = familyNeighborSwitches(family, before, after);
+  const raw = FAMILY_TIE_BREAK_MAX_MIN * dominance - 0.3 * switches;
+  const clamped = Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
+  return Math.round(clamped * 2) / 2;
+}
+
 // A finite preference, measured in route-score minutes. Work rows contribute
 // their actual allowance; several services at one visit do not count as
 // several geographic stops. Empty, unknown and balanced days stay neutral.
 function serviceFamilyPreference(rows, serviceType, { before, after } = {}) {
   const family = serviceFamily(serviceType);
   if (!family) return 0;
-  const work = { lawn: 0, pest: 0 };
-  for (const row of rows) {
-    const key = serviceFamily(row.service_type);
-    if (key) work[key] += Math.max(0, Number(row.estimated_duration_minutes) || 60);
-  }
-  const total = work.lawn + work.pest;
-  const other = family === 'lawn' ? 'pest' : 'lawn';
-  const dominance = total ? (work[family] - work[other]) / total : 0;
-  const previous = serviceFamily(before?.service_type);
-  const next = serviceFamily(after?.service_type);
-  const switches = Number(!!previous && previous !== family) + Number(!!next && next !== family)
-    - Number(!!previous && !!next && previous !== next);
+  const dominance = familyWorkDominance(rows, family, null);
+  const switches = familyNeighborSwitches(family, before, after);
   return 8 * dominance - 3 * switches;
 }
 
@@ -221,6 +250,8 @@ module.exports = {
   classifyServiceCategory,
   serviceFamily,
   serviceFamilyPreference,
+  serviceFamilyTieBreak,
+  FAMILY_TIE_BREAK_MAX_MIN,
   defaultTimeWindow,
   timeWindowForPreferenceKey,
 };

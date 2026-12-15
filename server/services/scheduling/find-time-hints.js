@@ -21,7 +21,16 @@ const {
   blockMetricsFromStops, rankSlotsWithBlockSteering,
 } = require('./block-rank');
 const { ADMIN_DAY_END_MINUTES } = require('./window-rules');
+const { FAMILY_TIE_BREAK_MAX_MIN } = require('../auto-dispatch/service-category');
 const { etParts } = require('../../utils/datetime-et');
+
+const FAMILY_TIE_SCORE = Symbol('familyTieScore');
+
+function familyTieSymbolField(slot) {
+  return Number.isFinite(slot?.service_family_score) && slot.service_family_score !== 0
+    ? { [FAMILY_TIE_SCORE]: slot.service_family_score }
+    : {};
+}
 
 function toMin(hhmm) {
   const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
@@ -522,6 +531,7 @@ function summarizeHintDays(slots, { from, to, rejectionsByDate, closedDates, off
       // The day's existing stops already arrive late; this hour adds no new late stop.
       ...(slot.day_already_late === true ? { day_already_late: true } : {}),
       ...(slot[BLOCK_METRICS] ? { [BLOCK_METRICS]: slot[BLOCK_METRICS] } : {}),
+      ...familyTieSymbolField(slot),
       [GAP_LEGS]: slot[GAP_LEGS],
     });
   }
@@ -556,8 +566,20 @@ function compareNum(a, b) {
   return a < b ? -1 : 1;
 }
 
+function familyTieOf(chip) {
+  const raw = Number(chip?.[FAMILY_TIE_SCORE] ?? chip?.service_family_score);
+  if (!Number.isFinite(raw)) return 0;
+  return Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
+}
+
+function effectiveDetourOf(chip) {
+  const detour = finiteOr(chip?.detour_minutes);
+  return Number.isFinite(detour) ? detour - familyTieOf(chip) : Infinity;
+}
+
 function byBest(a, b) {
-  return compareNum(finiteOr(a.detour_minutes), finiteOr(b.detour_minutes))
+  return compareNum(effectiveDetourOf(a), effectiveDetourOf(b))
+    || compareNum(finiteOr(a.detour_minutes), finiteOr(b.detour_minutes))
     || compareNum(finiteOr(a.drive_in_minutes), finiteOr(b.drive_in_minutes))
     || a.date.localeCompare(b.date)
     || a.start_time.localeCompare(b.start_time);
@@ -572,7 +594,7 @@ function sortBestChips(chips, { tierOf = null } = {}) {
   const tierVal = (c) => (tierOf ? tierOf(c) : 0);
   const detourOf = (c) => finiteOr(c.detour_minutes);
   const ranked = rankSlotsWithBlockSteering(chips, {
-    scoreOf: detourOf,
+    scoreOf: effectiveDetourOf,
     detourOf,
     groupKey: (c) => `${tierVal(c)}|${c.date}|${c.technician?.id ?? ''}`,
     tieBreak: byBest,
@@ -848,5 +870,5 @@ async function buildHintSummary(plan, everyStart, {
 module.exports = {
   validateHintParams, markUnknownDetours, guardHintStarts, scorePickedHour, scorePickedHourByTech,
   hintSearchPlan, buildHintSummary, summarizeHintDays, summaryRangeEnd, SUMMARY_MAX_DAYS, OPEN_TIMES_MAX_DAYS, loadSummaryDayFacts, openTimesBoxLive,
-  pickBestRows, buildBestRows, buildOpenTimes, rainForWindow,
+  pickBestRows, buildBestRows, buildOpenTimes, rainForWindow, FAMILY_TIE_SCORE,
 };

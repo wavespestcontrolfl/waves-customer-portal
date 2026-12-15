@@ -31,7 +31,9 @@ const {
   guardHintStarts,
   summarizeHintDays,
   pickBestRows,
+  FAMILY_TIE_SCORE,
 } = require('../services/scheduling/find-time-hints');
+const { _internals: findTimeInternals } = require('../services/scheduling/find-time');
 const { _internals: bookingInternals } = require('../routes/booking');
 
 const OPEN_MIN = 8 * 60;
@@ -282,5 +284,128 @@ describe('online booking curation (booking.js curateSlots) integration', () => {
     const picks = bookingInternals.curateSlots(ranked, new Date('2026-11-30T12:00:00Z'), 4);
     expect(picks).toHaveLength(1);
     expect(picks[0].start_time).toBe('16:00');
+  });
+});
+
+describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () => {
+  test('staffFamilyServiceTypeFor enables staff pickers and stays null for customer pickers', () => {
+    const { staffFamilyServiceTypeFor } = findTimeInternals;
+    expect(staffFamilyServiceTypeFor({ serviceType: 'Lawn Care' }, false)).toBe('Lawn Care');
+    expect(staffFamilyServiceTypeFor({ serviceKey: 'lawn_care' }, false)).toBe('lawn_care');
+    expect(staffFamilyServiceTypeFor({ serviceTypes: ['Lawn Care'] }, false)).toBe('Lawn Care');
+    expect(staffFamilyServiceTypeFor({ serviceType: 'Lawn Care', customerFacing: true }, false)).toBeNull();
+    expect(staffFamilyServiceTypeFor({ serviceType: 'Lawn Care' }, true)).toBeNull();
+    expect(staffFamilyServiceTypeFor({ serviceType: 'Lawn Care', noCustomerReads: true }, false)).toBeNull();
+  });
+
+  test('arrivalSlotFamilyTie works for both existing and prospective staff visits, excludes self, and skips customer callers', () => {
+    const { arrivalSlotFamilyTie } = findTimeInternals;
+    const lawnRows = [
+      { id: 'l1', technician_id: 't1', service_type: 'Lawn Care', estimated_duration_minutes: 60 },
+      { id: 'l2', technician_id: 't1', service_type: 'Lawn Care', estimated_duration_minutes: 60 },
+    ];
+    const existingCtx = { target: { id: 'l1', service_type: 'Lawn Care' }, rows: lawnRows };
+    expect(arrivalSlotFamilyTie(existingCtx, 't1', { routeOrder: ['l1', 'l2'] })).toBe(1.5);
+    // Prospective new visit carries no context.target.service_type — falls back to opts.serviceType.
+    const prospectiveCtx = { target: { id: '__prospective__' }, rows: lawnRows };
+    expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Lawn Care' })).toBe(1.5);
+    expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Pest Control' })).toBe(-1.5);
+    // Customer-facing callers always stay neutral (0).
+    expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Lawn Care', customerFacing: true })).toBe(0);
+  });
+
+  test('candidatesForDay applies <=3 min family tie-break to score for staff pickers without altering detour_minutes or customer pickers', () => {
+    const { candidatesForDay } = findTimeInternals;
+    const tech = { id: 't1', name: 'Tech One', home_lat: 27.433, home_lng: -82.405 };
+    const mkSvc = (id, serviceType) => ({
+      id,
+      technician_id: 't1',
+      scheduled_date: '2026-12-01',
+      window_start: '08:00',
+      window_end: '09:00',
+      estimated_duration_minutes: 60,
+      service_type: serviceType,
+      lat: 27.433,
+      lng: -82.405,
+    });
+    const run = (services, staffFamilyServiceType) => candidatesForDay('2026-12-01', tech, {
+      services,
+      scheduleBlocks: [],
+      geo: {
+        newStop: { lat: 27.433, lng: -82.405 },
+        dateFrom: '2026-12-01',
+        stopBuffer: 15,
+        candidateExpectedMinutes: null,
+        durationMinutes: 60,
+        dayOpen: 8 * 60,
+        earliestStartMin: null,
+        startFloorByDate: null,
+        todayEt: '2026-11-30',
+        todayFloorMin: 0,
+        arrivalGraceMinutes: 0,
+        staffFamilyServiceType,
+      },
+      excludeSet: new Set(),
+      wantsPackedEnds: false,
+      wantsExpectedMinutesCredit: false,
+      slotStepMinutes: 60,
+      durationMinutes: 60,
+      dayOpen: 8 * 60,
+      dayClose: 17 * 60,
+      everyStepStart: false,
+      techStartPoints: false,
+    }).candidates[0];
+
+    const matching = run([mkSvc('l1', 'Lawn Care')], 'Lawn Care');
+    const opposite = run([mkSvc('p1', 'Pest Control')], 'Lawn Care');
+    const customer = run([mkSvc('p1', 'Pest Control')], null);
+
+    expect(matching.service_family_score).toBe(1.5);
+    expect(opposite.service_family_score).toBe(-1.5);
+    expect(matching.detour_minutes).toBe(opposite.detour_minutes);
+    expect(opposite.score - matching.score).toBe(3);
+    expect(customer.service_family_score).toBeUndefined();
+    expect(customer.score).toBe(customer.detour_minutes);
+  });
+
+  test('staff phone picker weekRow prefers a matching-family day within <= 3 min while preserving detour_minutes, rain priority, and > 3 min drive wins', () => {
+    const mkSlot = (date, detour, familyScore) => ({
+      date,
+      start_time: '09:00',
+      end_time: '10:00',
+      detour_minutes: detour,
+      drive_in_minutes: detour,
+      stops_that_day: 2,
+      technician: { id: 't1', name: 'Tech One' },
+      service_family_score: familyScore,
+    });
+    const days = summarizeHintDays([
+      mkSlot('2026-12-02', 12, 1.5),  // all-lawn day: eff 10.5
+      mkSlot('2026-12-03', 10, -1.5), // all-pest day: eff 11.5 (2 min less raw detour, within <= 3 min swing)
+    ], { from: '2026-12-01', to: '2026-12-05' });
+
+    // Symbol metadata stays hidden from JSON payloads.
+    expect(days[1].hours[0][FAMILY_TIE_SCORE]).toBe(1.5);
+    expect(JSON.parse(JSON.stringify(days[1].hours[0]))).not.toHaveProperty('service_family_score');
+
+    const close = pickBestRows(days, { pickedDate: '2026-12-01', today: '2026-12-01' });
+    expect(close.week.map((c) => c.date)).toEqual(['2026-12-02', '2026-12-03']);
+    expect(close.week[0].detour_minutes).toBe(12);
+
+    // > 3 min real drive saving still wins (detour 8, family -1.5 => eff 9.5 < 10.5).
+    const widerDays = summarizeHintDays([
+      mkSlot('2026-12-02', 12, 1.5),
+      mkSlot('2026-12-03', 8, -1.5),
+    ], { from: '2026-12-01', to: '2026-12-05' });
+    const wider = pickBestRows(widerDays, { pickedDate: '2026-12-01', today: '2026-12-01' });
+    expect(wider.week.map((c) => c.date)).toEqual(['2026-12-03', '2026-12-02']);
+
+    // Rain tier still overrides family tie-break.
+    const rain = pickBestRows(days, {
+      pickedDate: '2026-12-01',
+      today: '2026-12-01',
+      tierOf: (c) => (c.date === '2026-12-02' ? 1 : 0),
+    });
+    expect(rain.week.map((c) => c.date)).toEqual(['2026-12-03', '2026-12-02']);
   });
 });
