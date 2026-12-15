@@ -19,7 +19,7 @@ const NORTH_STOP = { lat: 27.55, lng: -82.41 };
 const FAR_SOUTH = { lat: 27.08, lng: -82.38 };
 
 describe('day-blocks merging, scoping, and fixtures', () => {
-  test('merges overlapping schedule_block + located calendar_reminder without double-counting minutes', () => {
+  test('merges overlapping schedule_block + located calendar_reminder without double-counting minutes and preserves surrounding unavailable time', () => {
     const merged = mergeDayBlocks([
       {
         id: 'blk-1', source: 'schedule_block', technician_id: 't1', date: '2026-12-15',
@@ -33,13 +33,54 @@ describe('day-blocks merging, scoping, and fixtures', () => {
       },
     ]);
 
-    expect(merged).toHaveLength(1);
-    expect(merged[0].startMin).toBe(660);
-    expect(merged[0].endMin).toBe(720);
-    expect(merged[0].endMin - merged[0].startMin).toBe(60);
-    expect(merged[0].durationMinutes).toBe(30);
-    expect(merged[0].lat).toBe(TAX_COLLECTOR.lat);
-    expect(merged[0].lng).toBe(TAX_COLLECTOR.lng);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toMatchObject({ startMin: 660, endMin: 690, durationMinutes: 30, lat: TAX_COLLECTOR.lat, lng: TAX_COLLECTOR.lng });
+    expect(merged[1]).toMatchObject({ startMin: 690, endMin: 720, durationMinutes: 30 });
+    expect(hasBlockCoords(merged[1])).toBe(false);
+    const totalMinutes = merged.reduce((sum, b) => sum + (b.endMin - b.startMin), 0);
+    expect(totalMinutes).toBe(60);
+
+    // Wide unlocated block starting BEFORE the located reminder preserves the preceding
+    // unavailable interval so customer stops cannot sneak into 10:00-11:00.
+    const wideMerged = mergeDayBlocks([
+      {
+        id: 'blk-wide', source: 'schedule_block', technician_id: 't1', date: '2026-12-15',
+        start_time: '10:00:00', end_time: '12:00:00', startMin: 600, endMin: 720,
+      },
+      {
+        id: 'rem-mid', reminderId: 'rem-mid', source: 'calendar_reminder', technician_id: 't1',
+        date: '2026-12-15', start_time: '11:00:00', end_time: '11:30:00', startMin: 660, endMin: 690,
+        durationMinutes: 30, lat: TAX_COLLECTOR.lat, lng: TAX_COLLECTOR.lng,
+        title: 'Midday Errand', kind: 'drive_by', status: 'active',
+      },
+    ]);
+    expect(wideMerged.map((b) => [b.startMin, b.endMin, hasBlockCoords(b)])).toEqual([
+      [600, 660, false],
+      [660, 690, true],
+      [690, 720, false],
+    ]);
+
+    // A 10:30-10:45 customer stop MUST be rejected (tight window) and even a 2-hr window
+    // cannot sneak into 10:00-11:00 (must be pushed past 12:00).
+    const earlyStop = {
+      id: 's-early', window_start: '10:30:00', window_end: '10:45:00',
+      estimated_duration_minutes: 15, lat: SOUTH_STOP.lat, lng: SOUTH_STOP.lng, planning_exempt: true,
+    };
+    const blockedCustomer = simulateArrivalRoute(RouteOptimizer, () => ({ startMin: 630, endMin: 645 }), [earlyStop], {
+      startMin: 480,
+      origin: HQ,
+      end: HQ,
+      blockedIntervals: wideMerged.map(toSimBlock),
+    });
+    expect(blockedCustomer).toBeNull();
+    const pushedCustomer = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, [earlyStop], {
+      startMin: 480,
+      origin: HQ,
+      end: HQ,
+      blockedIntervals: wideMerged.map(toSimBlock),
+    });
+    expect(pushedCustomer).not.toBeNull();
+    expect(pushedCustomer.arrivals[0].arrivalMin).toBeGreaterThanOrEqual(720);
   });
 
   test('scopes tech reminders strictly and ignores unassigned reminders', async () => {
@@ -148,5 +189,48 @@ describe('simulateArrivalRoute, planned-blocks, and stop-drive-legs with located
     // 11:00 reminder runs AFTER the 09:00 morning stops and BEFORE the 15:00 afternoon stop
     expect(sim.locatedBlockArrivals[0].arrivalMin).toBeGreaterThan(byId.get('s3').arrivalMin);
     expect(byId.get('s4').arrivalMin).toBeGreaterThan(sim.locatedBlockArrivals[0].departureMin);
+  });
+
+  test('excludes elapsed located reminders and demotes already-started reminders during remaining-day simulation', () => {
+    const morningReminder = {
+      id: 'rem-am', reminderId: 'rem-am', source: 'calendar_reminder', title: 'Morning Errand',
+      startMin: 600, endMin: 630, reminderStartMin: 600, durationMinutes: 30,
+      lat: TAX_COLLECTOR.lat, lng: TAX_COLLECTOR.lng,
+    };
+    const afternoonStop = {
+      id: 's-pm', window_start: '14:00:00', window_end: '15:00:00',
+      estimated_duration_minutes: 30, lat: SOUTH_STOP.lat, lng: SOUTH_STOP.lng, planning_exempt: true,
+    };
+
+    // Same-day 13:00 lookup with an un-dismissed 10:00-10:30 reminder MUST succeed (not revisit 10:00).
+    const pmSim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, [afternoonStop], {
+      startMin: 780,
+      origin: HQ,
+      end: HQ,
+      blockedIntervals: [morningReminder],
+    });
+    expect(pmSim).not.toBeNull();
+    expect(pmSim.locatedBlockArrivals).toBeUndefined();
+    expect(pmSim.arrivals).toHaveLength(1);
+
+    // Same-day 10:15 lookup (reminder already started at 10:00, ends 10:30):
+    // afternoon stop still succeeds, while a 10:15-10:25 stop stays blocked.
+    const midPmSim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, [afternoonStop], {
+      startMin: 615,
+      origin: HQ,
+      end: HQ,
+      blockedIntervals: [morningReminder],
+    });
+    expect(midPmSim).not.toBeNull();
+
+    const midBlockedSim = simulateArrivalRoute(RouteOptimizer, () => ({ startMin: 615, endMin: 625 }), [
+      { id: 's-mid', window_start: '10:15:00', window_end: '10:25:00', estimated_duration_minutes: 10, lat: HQ.lat, lng: HQ.lng, planning_exempt: true },
+    ], {
+      startMin: 615,
+      origin: HQ,
+      end: HQ,
+      blockedIntervals: [morningReminder],
+    });
+    expect(midBlockedSim).toBeNull();
   });
 });

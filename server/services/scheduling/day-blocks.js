@@ -111,53 +111,70 @@ function validInterval(b) {
   return Boolean(b && Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin);
 }
 
+function sliceBlock(block, startMin, endMin) {
+  return {
+    ...block,
+    startMin,
+    endMin,
+    start_time: formatHHMMSS(startMin),
+    end_time: formatHHMMSS(endMin),
+    durationMinutes: endMin - startMin,
+  };
+}
+
+function mergeUnlocatedIntervals(blocks) {
+  if (blocks.length <= 1) return blocks.map((b) => ({ ...b }));
+  const sorted = [...blocks].sort((a, b) => (
+    a.startMin - b.startMin
+    || b.endMin - a.endMin
+    || String(a.id || '').localeCompare(String(b.id || ''))
+  ));
+  const merged = [];
+  for (const cur of sorted) {
+    const prev = merged.at(-1);
+    if (!prev || cur.startMin > prev.endMin) {
+      merged.push({ ...cur });
+      continue;
+    }
+    merged[merged.length - 1] = sliceBlock(prev, prev.startMin, Math.max(prev.endMin, cur.endMin));
+  }
+  return merged;
+}
+
+function subtractInterval(intervals, cutStart, cutEnd) {
+  const out = [];
+  for (const b of intervals) {
+    if (cutEnd <= b.startMin || cutStart >= b.endMin) {
+      out.push(b);
+      continue;
+    }
+    if (cutStart > b.startMin) out.push(sliceBlock(b, b.startMin, cutStart));
+    if (cutEnd < b.endMin) out.push(sliceBlock(b, cutEnd, b.endMin));
+  }
+  return out;
+}
+
 /**
  * Merge overlapping time blocks so paired schedule_blocks + calendar_reminders
- * (e.g. a 11:00–12:00 block over an 11:00–11:30 drive-by) never double-count
- * minutes, while preserving every located reminder's coordinates and metadata.
+ * never double-count minutes, while preserving every located reminder's exact
+ * span/coordinates and every preceding/trailing unlocated unavailable slice.
  * Two overlapping located reminders keep separate located waypoints in
  * deterministic order.
  */
 function mergeDayBlocks(rawBlocks) {
   const valid = (rawBlocks || []).map((b) => (b && b.source ? b : normalizeScheduleBlock(b))).filter(validInterval);
   if (valid.length <= 1) return valid;
-  const sorted = [...valid].sort((a, b) => (
+  const located = valid.filter(hasBlockCoords).map((b) => ({ ...b }));
+  let unlocated = mergeUnlocatedIntervals(valid.filter((b) => !hasBlockCoords(b)));
+  for (const loc of located) {
+    unlocated = subtractInterval(unlocated, loc.startMin, loc.endMin);
+  }
+  return [...unlocated, ...located].sort((a, b) => (
     a.startMin - b.startMin
     || b.endMin - a.endMin
     || (hasBlockCoords(b) ? 1 : 0) - (hasBlockCoords(a) ? 1 : 0)
     || String(a.id || '').localeCompare(String(b.id || ''))
   ));
-  const merged = [];
-  for (const cur of sorted) {
-    const prev = merged.at(-1);
-    const overlaps = prev && cur.startMin < prev.endMin;
-    if (!overlaps) {
-      merged.push({ ...cur });
-      continue;
-    }
-    const prevLocated = hasBlockCoords(prev);
-    const curLocated = hasBlockCoords(cur);
-    if (prevLocated && curLocated) {
-      // Both have distinct physical pins: keep both waypoints in deterministic order.
-      merged.push({ ...cur });
-      continue;
-    }
-    const startMin = Math.min(prev.startMin, cur.startMin);
-    const endMin = Math.max(prev.endMin, cur.endMin);
-    const keeper = curLocated ? cur : prev;
-    const keeperDuration = hasBlockCoords(keeper) && Number.isFinite(keeper.durationMinutes) && keeper.durationMinutes > 0
-      ? Math.min(keeper.durationMinutes, endMin - startMin)
-      : endMin - startMin;
-    merged[merged.length - 1] = {
-      ...keeper,
-      startMin,
-      endMin,
-      start_time: formatHHMMSS(startMin),
-      end_time: formatHHMMSS(endMin),
-      durationMinutes: keeperDuration,
-    };
-  }
-  return merged;
 }
 
 function stripLocatedBlockCoords(blocks) {

@@ -775,6 +775,28 @@ function computeReturnMinutes(RouteOptimizer, legMinutes, state, end, unlocatedB
   return { returnDeparture, returnMin };
 }
 
+function partitionBlockedIntervals(blockedIntervals, startMin, reportLate) {
+  const locatedBlocks = [];
+  const unlocatedBlocks = [];
+  for (const b of blockedIntervals) {
+    if (!hasBlockCoords(b)) {
+      unlocatedBlocks.push(b);
+      continue;
+    }
+    if (b.endMin <= startMin) continue;
+    const targetStart = Number.isFinite(b.reminderStartMin) ? b.reminderStartMin : b.startMin;
+    if (!reportLate && targetStart < startMin) {
+      // Reminder already began before startMin (e.g. mid-day placement lookup):
+      // preserve its remaining blocked time without failing the afternoon on a
+      // past arrival-grace deadline.
+      unlocatedBlocks.push({ startMin: b.startMin, endMin: b.endMin });
+      continue;
+    }
+    locatedBlocks.push(b);
+  }
+  return { locatedBlocks, unlocatedBlocks };
+}
+
 function simulateArrivalRoute(RouteOptimizer, rangeForStop, seq, {
   startMin = 8 * 60, origin = RouteOptimizer.HQ, dayEndMin = Infinity, reportLate = false,
   includeReturnInFinish = false, legMinutes, bufferMinutes = 0, blockedIntervals = [],
@@ -783,8 +805,7 @@ function simulateArrivalRoute(RouteOptimizer, rangeForStop, seq, {
 } = {}) {
   if (blockedIntervals.some(block => !Number.isFinite(block.startMin) || !Number.isFinite(block.endMin) || block.endMin <= block.startMin)) return null;
   blockedIntervals = [...blockedIntervals].sort((a, b) => a.startMin - b.startMin);
-  const locatedBlocks = blockedIntervals.filter(hasBlockCoords);
-  const unlocatedBlocks = blockedIntervals.filter((b) => !hasBlockCoords(b));
+  const { locatedBlocks, unlocatedBlocks } = partitionBlockedIntervals(blockedIntervals, startMin, reportLate);
   let state = { clock: startMin, prev: origin, travelMin: 0, waitingMin: 0 };
   const arrivals = [];
   const locatedBlockArrivals = [];
