@@ -6490,6 +6490,16 @@ function AnnualOfferClosedCard() {
   );
 }
 
+function useRefusedSlotKeys(serviceMode, selectedFrequency, serviceCadences, firstVisitService) {
+  const [excludedSlotKeys, setExcludedSlotKeys] = useState([]);
+  useEffect(() => { setExcludedSlotKeys([]); }, [serviceMode, selectedFrequency, serviceCadences, firstVisitService]);
+  const recordRefusedSlot = useCallback((body, fallbackSlotId) => {
+    const refusedKey = body?.offerExpired ? '' : String(body?.slotId || fallbackSlotId || '').split('.')[0];
+    if (refusedKey) setExcludedSlotKeys((prev) => (prev.includes(refusedKey) ? prev : [...prev, refusedKey]));
+  }, []);
+  return [excludedSlotKeys, recordRefusedSlot];
+}
+
 export default function EstimateViewPage() {
   const { token } = useParams();
   const { setFooterNoGuarantee } = useWavesShell();
@@ -7086,6 +7096,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }
     return Object.keys(out).length ? out : null;
   }, [serviceCadenceCombos, services, selected]);
+  const [excludedSlotKeys, recordRefusedSlot] = useRefusedSlotKeys(serviceMode, selectedFrequency, serviceCadences, firstVisitService);
   const currentFrequency = useMemo(() => {
     const pestSection = services.find((section) => section.key === 'pest_control');
     const primarySection = pestSection || services.find((section) => section.isRecurring) || services[0];
@@ -8396,16 +8407,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
     try {
       const reservePayload = { slotId: slotIdForAttempt, serviceMode: serviceModeForAttempt };
-      if (serviceModeForAttempt !== 'one_time' && selectedFrequencyForAttempt) {
-        reservePayload.selectedFrequency = selectedFrequencyForAttempt;
-      }
-      // Bundle combo axes: the mosquito tier travels here (not in the pest
-      // selectedFrequency) — the server's seasonal redemption check needs it.
-      if (serviceModeForAttempt !== 'one_time' && serviceCadences) {
-        reservePayload.serviceCadences = serviceCadences;
-      }
-      if (serviceModeForAttempt !== 'one_time' && firstVisitService) {
-        reservePayload.firstVisitService = firstVisitService;
+      if (serviceModeForAttempt !== 'one_time') {
+        if (selectedFrequencyForAttempt) reservePayload.selectedFrequency = selectedFrequencyForAttempt;
+        // Bundle combo axes: the mosquito tier travels here (not in the pest
+        // selectedFrequency) — the server's seasonal redemption check needs it.
+        if (serviceCadences) reservePayload.serviceCadences = serviceCadences;
+        if (firstVisitService) reservePayload.firstVisitService = firstVisitService;
       }
       const r = await fetch(`${API_BASE}/public/estimates/${token}/reserve`, {
         method: 'POST',
@@ -8435,9 +8442,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         setSelectedSlotMeta(null);
         if (/slot no longer available/i.test(message)) {
           // A taken slot: the default copy, never a reason an earlier accept
-          // refusal left behind.
+          // refusal left behind. Server already invalidated the estimate's cache;
+          // record the refused slot key so it can never reappear on refresh.
           setDeadHoldNote(null);
           setCtaPhase('slot_conflict');
+          recordRefusedSlot(body, selectedSlotId);
           setSlotsRefreshSignal((v) => v + 1);
         } else if (/estimate is no longer active/i.test(message)) {
           setCtaPhase('configure');
@@ -11336,6 +11345,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   selectedSlotFallbackMeta={selectedSlotMeta}
                   licenseNumber={estimate.licenseNumber}
                   refreshSignal={slotsRefreshSignal}
+                  excludedSlotKeys={excludedSlotKeys}
                   serviceMode={serviceMode}
                   selectedFrequency={selectedFrequency}
                   serviceCadences={serviceCadences}

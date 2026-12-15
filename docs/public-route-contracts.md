@@ -8640,33 +8640,47 @@ code, error code, message text, limiter, signature or token changes.
   `POST /:token/find-slots` (primary and expander lists, plus the ASAP
   windows); `POST /api/public/estimates/:token/first-visit/availability`
   (commercial first visit).
-- Phone agent (voice): its availability searches are never filtered. With the
+- Phone agent (voice): its non-graced availability searches are never filtered. With the
   gate set, each search runs the check in shadow only, after the answer is
   built and without waiting for it (the call's tool timeout is 3 seconds).
-- `off`: byte-identical to before; the check code is never loaded.
-- `shadow`: the check runs and logs one `[customer-route-check]` line; the
-  list is today's list.
-- `true`: an hour is removed only if, at every placement that keeps the new
+  Hour/plan-mode candidates that relied on arrival-window grace are stripped
+  on voice because synchronous `placementAllowsGrace` certification does not run.
+- `off`: byte-identical for strict-clear slots; when a surfaced offer list
+  (or `noCustomerReads` practice-line search) contains an hour/plan-mode
+  candidate that relied on arrival-window grace, practice-line drops it with
+  zero customer reads while estimate/confirmation rebuilds certify only the
+  graced subset in shadow mode (`placementAllowsGrace`) without filtering strict slots.
+- `shadow`: the check runs and logs one `[customer-route-check]` line; strict-clear
+  slots stay unchanged, while grace-dependent slots that fail `placementAllowsGrace`
+  are dropped (`grace_removed=N`) so no surfaced list offers a guaranteed-409 slot.
+- `true`: for strict-clear slots, an hour is removed only if, at every placement that keeps the new
   customer's own 2-hour window, a customer who is on time without the new
   visit would arrive late (the evaluator's `explain` diagnosis tries the visit
   at every position of the day; `newlyLateStopIds`). Stops already late
-  before the new visit never count. A late day end alone never removes an
+  before the new visit never count. A late day end alone never removes a strict-clear
   hour. A placement that "saves" the others only by missing the new
   customer's own window does not count. A customer who is newly late is a new
   broken promise even on a day that is already late elsewhere or runs past
   the day end, so such a day still loses the hour. If one placement keeps
   every promise, or the new customer cannot be reached in their own window
-  anywhere (`target_late`), the start stays. A day that is only already late
-  (`baseline_late`) or only past the day end (`day_end`) keeps it. Also kept:
-  unverified routes, return-time, margin or overcommitted results, errors, a
-  missing diagnosis, and starts not checked in time all stay. Each start is checked
-  at its own minute and technician. Order, slot shapes and signed offers
+  anywhere (`target_late`), a strict-clear start stays. A day that is only already late
+  (`baseline_late`) or only past the day end (`day_end`) keeps a strict-clear start. Also kept
+  for strict-clear starts: unverified routes, return-time, margin or overcommitted results, errors, a
+  missing diagnosis, and starts not checked in time all stay. By contrast, a
+  candidate that relied on hour/plan-mode arrival-window grace (`travelGapAdmission.usedGrace`)
+  is kept ONLY when `placementAllowsGrace` (`result?.feasible === true`, retrying with
+  `place: true` when `target.route_order == null` to match `occupancy.js` commit),
+  failing closed on `baseline_late`, `day_end`, `target_late`, `route_unverified`,
+  missing tech, load errors, skipped checks, or budget timeout. Each start is checked
+  at its own minute and technician (with per-hour tech collapse deferred until after
+  certification when any graced candidate is present). Order, slot shapes and signed offers
   (`slot_sig`) of the kept starts are unchanged.
-- Floor: if the input list contains any offered start dated today through
-  today+6 (Eastern) and removals would leave none in that window, the whole
-  list is served unchanged. When the input list itself starts after today+6
+- Floor: if the input list contains any non-graced (or grace-certified) offered start dated today through
+  today+6 (Eastern) and removals would leave none in that window, the eligible
+  list is served unchanged. Uncertified grace-dependent slots are excluded before
+  floor evaluation so the floor never resurrects a guaranteed-409 graced slot. When the input list itself starts after today+6
   (e.g. a week-two search, future move-in date, or funneled days), partial
-  removals stand and the floor keeps the list whole only if removals would
+  removals stand and the floor keeps the eligible list whole only if removals would
   leave zero starts at all. The check runs
   after every eligibility filter (time of day, lead time, season, notice
   window, last start, zone day), so the floor is judged on the list the
@@ -8676,23 +8690,28 @@ code, error code, message text, limiter, signature or token changes.
   the floor, the time budget and the route reads are shared. The reschedule
   list routes skip the check while a late-move limit holds the page back,
   because that limit drops later days after the list is built.
-- Fail-open: any error, a missing pin, `GATE_ADMIN_ARRIVAL_WINDOWS` (and
+- Fail-open: for strict-clear slots, any error, a missing pin, `GATE_ADMIN_ARRIVAL_WINDOWS` (and
   capacity mode) both off, or a check that passes its time budget (about
-  1.5 seconds a request) serves the unfiltered list. The check never throws
+  1.5 seconds a request) serves the unfiltered strict-clear list. Uncertified
+  grace-dependent slots fail closed on those paths so commit never 409-loops. The check never throws
   into the route.
 - Cost: no Google call. Drive times are the default route-optimizer estimate
   (the GPS-fitted drive clock).
-- Commits and confirmations are unchanged and are NOT filtered. Every
+- Commits and confirmations are unchanged for strict-clear slots and are NOT filtered. Every
   confirmation, commit, reserve or recheck path rebuilds its anti-forgery list
-  WITHOUT the check: `POST /api/public/reschedule/:token` (and its SLOT_TAKEN
+  WITHOUT strict-slot filtering (omitting `surface`; when any candidate relied on
+  hour/plan-mode arrival-window grace, only graced candidates are certified via
+  `placementAllowsGrace` in shadow mode so collapsing selects the certified
+  technician while leaving strict-clear slots untouched): `POST /api/public/reschedule/:token` (and its SLOT_TAKEN
   refresh and the move-limit full-range build), `POST /api/public/reservice/:token`,
   `POST /api/public/inspection/:token` and its revalidation,
   `POST /api/public/estimate-assessment/:token`, the commercial first-visit
   booking (`POST /api/public/estimates/:token/first-visit`), `/api/booking/confirm` and the capture-intent revalidation, the
   estimate reserve (`POST /api/public/estimates/:token/reserve` and its
-  SLOT_UNAVAILABLE refresh), the voice booking-time recheck, and the text-link
+  SLOT_UNAVAILABLE refresh, which invalidates the estimate cache and strips the
+  refused slot from the returned `availableSlots`), the voice booking-time recheck, and the text-link
   and one-tap rebuilds. So a time a list offered is still accepted when
-  confirmed, with the gate in any mode. A time the check removed from a list
+  confirmed, with the gate in any mode. A strict-clear time the check removed from a list
   can still be confirmed by a client that already holds it.
 - Estimate page cache: the five-minute slot cache is keyed by the route check
   mode (and by whether the caller asked for the check), so changing the gate
@@ -11306,3 +11325,6 @@ Rich inbound new-lead SMS auto-drafts (`GATE_SMS_RICH_LEAD_DRAFTS`, owner 2026-1
 
 Apple Pay & Google Pay card-saving on SetupIntent flows (`GATE_WALLET_CARD_SAVE`, owner 2026-12-14 `"ALL REC"`, `server/config/feature-gates.js`, `server/routes/billing-v2.js`, `server/routes/estimate-slots-public.js`, `server/services/recurring-card-on-file.js`, `server/services/appointment-card-request.js`, `client/src/components/billing/WalletCardSaveButton.jsx`, `client/src/components/estimate/InlineAutoPayCapture.jsx`, `client/src/pages/SecureAppointmentPage.jsx`, `client/src/components/billing/AutopayCard.jsx`, `client/src/pages/PortalPage.jsx`):
 - `GATE_WALLET_CARD_SAVE` (`walletCardSaveLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, $0/mo vendor spend): when off, `POST /api/billing/cards/setup-intent`, `POST /api/public/estimates/:token/recurring-card-intent`, and `GET / POST /api/public/secure-card/:token` omit `walletCardSave` byte-identically and the client mounts nothing. When `'true'`, those responses echo `walletCardSave: true`, enabling Stripe Express Checkout (`applePay: 'auto'`, `googlePay: 'auto'`, `link: 'never'`) under the Card tab only (Bank remains first). Button stays hidden and both `click` and `confirm` fail closed until the authorization checkbox (and any estimate terms on `/secure`) is checked, shares an in-flight lock with the parent form, stays unmounted on Book-at-the-Table phone hand-off (`hideWallets=true`), and reuses the existing SetupIntent + `/save-card` / `/accept` / `/complete` server verification without new routes or migrations.
+
+Offer-vs-commit arrival-grace parity & 409 anti-loop refresh (2026-12-14, `server/services/scheduling/travel-gap.js`, `server/services/scheduling/occupancy.js`, `server/services/scheduling/customer-route-check.js`, `server/services/estimate-slot-availability.js`, `server/routes/booking.js`, `server/routes/estimate-slots-public.js`, `client/src/pages/EstimateViewPage.jsx`, `client/src/components/estimate/SlotPicker.jsx`):
+- No new public routes, auth changes, or wire fields (internal non-JSON Symbol markers only). Updates the `Customer route check (GATE_CUSTOMER_ROUTE_CHECK)` contract above so hour/plan-mode grace-dependent slots require `placementAllowsGrace` parity on surfaced offer lists (while honoring service-line priority before grace preference), and confirmation rebuilds (omitting `surface`) certify only graced candidates in shadow mode without filtering strict-clear slots. `POST /api/public/estimates/:token/reserve` on `409 SLOT_UNAVAILABLE` invalidates the estimate's slot cache before refreshing `availableSlots` and strips the refused `(date, windowStart, techId)` from `primary`/`expander`/`calendarSlots`; `EstimateViewPage` / `SlotPicker` record the refused slot key in `excludedSlotKeys` and trigger a fresh offer-policy `GET /available-slots` so the refused slot cannot loop.

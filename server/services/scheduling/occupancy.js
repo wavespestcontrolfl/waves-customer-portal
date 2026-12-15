@@ -72,7 +72,9 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const defaultDb = require('../../models/db');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { guardedCoordSelects } = require('./day-stops');
-const { travelGapEnabled, travelGapConflicts, travelGapArrivalGraceMinutes } = require('./travel-gap');
+const {
+  travelGapEnabled, travelGapConflicts, travelGapArrivalGraceMinutes, placementAllowsGrace,
+} = require('./travel-gap');
 const { multiTechConfirmLive } = require('../../config/feature-gates');
 const { ensureCatalogLoaded, stopExpectedMinutesSync } = require('./expected-service-minutes');
 const { loadRowRampMap, applyCandidateRampMinutes, rampFromMap } = require('./tech-ramp');
@@ -880,9 +882,9 @@ function graceTargetSpec(travel, candidate, candidateWindowMinutes) {
   };
 }
 
-function placementAllowsGrace(result) {
-  return result?.feasible === true;
-}
+// Whole-route feasibility predicate (`placementAllowsGrace`) is imported from
+// `./travel-gap` so offer-side certification (customer-route-check.js) and
+// commit-side grace waiver share one source of truth.
 
 /**
  * Whole-route verification before waiving a strict non-overlapping travel_gap
