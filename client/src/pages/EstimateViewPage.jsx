@@ -6490,6 +6490,16 @@ function AnnualOfferClosedCard() {
   );
 }
 
+function useRefusedSlotKeys(serviceMode, selectedFrequency, serviceCadences, firstVisitService) {
+  const [excludedSlotKeys, setExcludedSlotKeys] = useState([]);
+  useEffect(() => { setExcludedSlotKeys([]); }, [serviceMode, selectedFrequency, serviceCadences, firstVisitService]);
+  const recordRefusedSlot = useCallback((body, fallbackSlotId) => {
+    const refusedKey = body?.offerExpired ? '' : String(body?.slotId || fallbackSlotId || '').split('.')[0];
+    if (refusedKey) setExcludedSlotKeys((prev) => (prev.includes(refusedKey) ? prev : [...prev, refusedKey]));
+  }, []);
+  return [excludedSlotKeys, recordRefusedSlot];
+}
+
 export default function EstimateViewPage() {
   const { token } = useParams();
   const { setFooterNoGuarantee } = useWavesShell();
@@ -6808,7 +6818,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // the configure page, not bounce straight back into review.
   const autoAdvancedSlotRef = useRef(null);
   const [slotsRefreshSignal, setSlotsRefreshSignal] = useState(0);
-  const [excludedSlotKeys, setExcludedSlotKeys] = useState([]);
   const [addServiceRequestState, setAddServiceRequestState] = useState({ status: 'idle', message: '' });
 
   // null = no clock yet (no hold, or the first tick has not run). Starting at
@@ -7087,7 +7096,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }
     return Object.keys(out).length ? out : null;
   }, [serviceCadenceCombos, services, selected]);
-  useEffect(() => { setExcludedSlotKeys([]); }, [serviceMode, selectedFrequency, serviceCadences, firstVisitService]);
+  const [excludedSlotKeys, recordRefusedSlot] = useRefusedSlotKeys(serviceMode, selectedFrequency, serviceCadences, firstVisitService);
   const currentFrequency = useMemo(() => {
     const pestSection = services.find((section) => section.key === 'pest_control');
     const primarySection = pestSection || services.find((section) => section.isRecurring) || services[0];
@@ -8398,16 +8407,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
     try {
       const reservePayload = { slotId: slotIdForAttempt, serviceMode: serviceModeForAttempt };
-      if (serviceModeForAttempt !== 'one_time' && selectedFrequencyForAttempt) {
-        reservePayload.selectedFrequency = selectedFrequencyForAttempt;
-      }
-      // Bundle combo axes: the mosquito tier travels here (not in the pest
-      // selectedFrequency) — the server's seasonal redemption check needs it.
-      if (serviceModeForAttempt !== 'one_time' && serviceCadences) {
-        reservePayload.serviceCadences = serviceCadences;
-      }
-      if (serviceModeForAttempt !== 'one_time' && firstVisitService) {
-        reservePayload.firstVisitService = firstVisitService;
+      if (serviceModeForAttempt !== 'one_time') {
+        if (selectedFrequencyForAttempt) reservePayload.selectedFrequency = selectedFrequencyForAttempt;
+        // Bundle combo axes: the mosquito tier travels here (not in the pest
+        // selectedFrequency) — the server's seasonal redemption check needs it.
+        if (serviceCadences) reservePayload.serviceCadences = serviceCadences;
+        if (firstVisitService) reservePayload.firstVisitService = firstVisitService;
       }
       const r = await fetch(`${API_BASE}/public/estimates/${token}/reserve`, {
         method: 'POST',
@@ -8441,8 +8446,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           // record the refused slot key so it can never reappear on refresh.
           setDeadHoldNote(null);
           setCtaPhase('slot_conflict');
-          const refusedKey = body.offerExpired ? '' : String(body.slotId || selectedSlotId || '').split('.')[0];
-          if (refusedKey) setExcludedSlotKeys((prev) => (prev.includes(refusedKey) ? prev : [...prev, refusedKey]));
+          recordRefusedSlot(body, selectedSlotId);
           setSlotsRefreshSignal((v) => v + 1);
         } else if (/estimate is no longer active/i.test(message)) {
           setCtaPhase('configure');

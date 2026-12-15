@@ -265,6 +265,12 @@ function filterExcludedPayload(payload, excludedSet) {
   return { ...payload, primary, expander, calendarSlots, metadata: reconcileFirstDayMetadata(payload.metadata, remaining) };
 }
 
+function excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass }) {
+  const set = new Set(excludedSlotKeys || []);
+  const isSlotUnavailable = (slot) => (glass && glassSlotIsStale(slot)) || set.has(slotBaseKey(slot));
+  return { activeData: filterExcludedPayload(data, set), activeSearchData: filterExcludedPayload(searchData, set), activePickedData: filterExcludedPayload(pickedData, set), isSlotUnavailable };
+}
+
 export default function SlotPicker({
   website = false,
   token,
@@ -276,7 +282,7 @@ export default function SlotPicker({
   selectedSlotFallbackMeta = null,
   licenseNumber = null,
   refreshSignal,
-  excludedSlotKeys = [],
+  excludedSlotKeys,
   serviceMode = 'recurring',
   selectedFrequency = null,
   // Bundle combo axes ({ mosquito: 'seasonal9' }): the mosquito tier changes
@@ -339,11 +345,7 @@ export default function SlotPicker({
     return () => clearInterval(id);
   }, [glass]);
 
-  const excludedKeySet = new Set(excludedSlotKeys || []);
-  const activeData = filterExcludedPayload(data, excludedKeySet);
-  const activeSearchData = filterExcludedPayload(searchData, excludedKeySet);
-  const activePickedData = filterExcludedPayload(pickedData, excludedKeySet);
-  const isSlotUnavailable = (slot) => (glass && glassSlotIsStale(slot)) || excludedKeySet.has(slotBaseKey(slot));
+  const { activeData, activeSearchData, activePickedData, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
 
   // Report the first open slot's date up to the page (hero {date} token).
   // A loaded response with NO slots reports null so the page drops a stale

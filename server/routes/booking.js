@@ -1855,20 +1855,26 @@ async function certifyConfirmationGraced(candidates, targetOpts) {
   }
 }
 
+function resolveRouteCheckOpts(surface, noCustomerReads, confirmArgs) {
+  const eff = routeCheckSurfaceFor(surface, noCustomerReads);
+  return { stripUncertified: Boolean(eff) || Boolean(noCustomerReads), confirmTarget: !eff && !noCustomerReads ? confirmArgs : null };
+}
+
 async function applyRouteCheckWithFunnelFallback({
-  routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, routeCheckOpts,
+  routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs, routeCheckOpts,
 }) {
+  const opts = routeCheckOpts || resolveRouteCheckOpts(surface, noCustomerReads, confirmArgs);
   let effectiveFunneled = funneledCandidates;
-  let routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, routeCheckOpts);
+  let routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, opts);
   const excluded = new Set();
   while (offerFunnel && routeCandidates.length === 0 && effectiveFunneled.length > 0 && excluded.size < stampedCandidates.length) {
     effectiveFunneled.forEach((c) => excluded.add(c));
     const remaining = stampedCandidates.filter((c) => !excluded.has(c));
     if (!remaining.length) break;
-    const next = await funnelOfferPool(remaining, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
-    if (!next.length) break;
-    effectiveFunneled = next;
-    routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, routeCheckOpts);
+    const nextPool = await funnelOfferPool(remaining, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
+    if (!nextPool.length) break;
+    effectiveFunneled = nextPool;
+    routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, opts);
   }
   return { routeCandidates, effectiveFunneled };
 }
@@ -2434,7 +2440,7 @@ function routeCheckSurfaceFor(surface, noCustomerReads) {
   return noCustomerReads ? null : surface;
 }
 
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], routeCheckServiceId = null, serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], routeCheckServiceId, serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -2869,17 +2875,12 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const stampedCandidates = (await rainRank.stamp([...candidateMap.values()])).sort(compareRankedSlots);
   // GATE_CUSTOMER_ROUTE_CHECK (customer-route-check.js): null with the gate
   // off or no surface named, and nothing below runs.
-  const routeCheckSurface = routeCheckSurfaceFor(surface, noCustomerReads);
-  const routeCheck = routeCheckPlan({ surface: routeCheckSurface, lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly, serviceIdentity, serviceLabels, serviceKey, routeCheckServiceId });
+  const routeCheck = routeCheckPlan({ surface: routeCheckSurfaceFor(surface, noCustomerReads), lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly, serviceIdentity, serviceLabels, serviceKey, routeCheckServiceId });
   // South-zone day funnel (GATE_SOUTH_ZONE_DAY_FUNNEL), opt-in per caller with the address text
   // (the lead assessment link): the pool narrows BEFORE the customer route check, as on the estimate page.
   const funneledCandidates = await funnelOfferPool(stampedCandidates, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
   // Practice line (noCustomerReads=true) must never read customers via route check: drop uncertified graced slots.
-  const confirmTarget = !routeCheckSurface && !noCustomerReads ? { lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId } : null;
-  const { routeCandidates, effectiveFunneled } = await applyRouteCheckWithFunnelFallback({
-    routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates,
-    routeCheckOpts: { stripUncertified: Boolean(routeCheckSurface) || Boolean(noCustomerReads), confirmTarget },
-  });
+  const { routeCandidates, effectiveFunneled } = await applyRouteCheckWithFunnelFallback({ routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs: { lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId } });
   const mrMap = dedupeBestByStart(routeCandidates);
   const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, effectiveFunneled);
   await maybeAddBookingMakeRoomSlot({

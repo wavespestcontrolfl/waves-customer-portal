@@ -3176,10 +3176,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // GATE_CUSTOMER_ROUTE_CHECK: drop only a start that would make another customer late,
   // over the final eligible pool (every filter above has run). Inside this uncached
   // builder, so a wrapper cache hit neither recomputes nor logs.
-  const { routeChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({
-    allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel,
-    checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile },
-  });
+  const { routeChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile } });
   // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
   const makeRoomArgs = {
     estimateId, pool: routeChecked, coords, durationMinutes: serviceProfile.durationMinutes, candidateExpectedMinutes,
