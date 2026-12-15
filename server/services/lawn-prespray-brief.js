@@ -20,6 +20,7 @@ const { isReclaimedService } = require('./lawn-reclaimed-water');
 const { sodHolds } = require('./lawn-sod-holds');
 const { scheduleUnconfirmedAfterMove } = require('./irrigation-schedule-confirmation');
 const { liveRateTable } = require('./irrigation-rates');
+const { readEffectivePreferences } = require('./property-preferences-store');
 const approvalEngine = require('./waveguard-approval-engine');
 
 const GROUP11_WINDOW_DAYS = 120;
@@ -219,10 +220,15 @@ async function loadCelsiusCapAlert(knex, svc, { propertyId, visitDay }) {
       ? placed.filter((row) => !row.treated_property_id || String(row.treated_property_id) === String(propertyId)).length
       : worstPropertyCount(placed);
     if (count < CELSIUS_ANNUAL_CAP) return null;
+    const visitMonth = Number(String(visitDay).slice(5, 7));
+    const coolSeason = visitMonth >= 11 || visitMonth <= 3;
+    const guidance = coolSeason
+      ? 'Use Blindside or another labeled Nov–Mar option for broadleaf/sedge spots.'
+      : 'Apr–Oct protocol holds weed spraying after the Celsius cap is reached — do not substitute Blindside.';
     return {
       code: 'celsius_annual_cap',
       severity: 'warn',
-      text: `Celsius WG is at ${count}/${CELSIUS_ANNUAL_CAP} applications in the last 365 days. Use Blindside or another labeled option for broadleaf/sedge spots.`,
+      text: `Celsius WG is at ${count}/${CELSIUS_ANNUAL_CAP} applications in the last 365 days. ${guidance}`,
     };
   } catch (err) {
     logger.warn?.(`[lawn-prespray-brief] Celsius cap check skipped for ${svc?.id}: ${err?.code || err?.name || 'Error'}`);
@@ -405,6 +411,16 @@ function assemblePreSprayBrief(summary, alerts) {
   };
 }
 
+async function loadEffectivePrefs(knex, customerId, propertyId, fallbackPrefs) {
+  if (!propertyId) return fallbackPrefs;
+  try {
+    const res = await savepointRead(knex, (k) => readEffectivePreferences(k, customerId, propertyId));
+    return res && !res.error && res.prefs ? res.prefs : fallbackPrefs;
+  } catch {
+    return fallbackPrefs;
+  }
+}
+
 async function lawnPreSprayBriefForVisit(svc, opts) {
   if (!svc || !svc.customer_id || !isLawnTreatmentServiceType(svc.service_type)) return null;
   const knex = opts?.knex || db;
@@ -417,11 +433,12 @@ async function lawnPreSprayBriefForVisit(svc, opts) {
     const celsiusAlert = await loadCelsiusCapAlert(knex, svc, { propertyId, visitDay });
     const reclaimedAlert = await loadReclaimedAlert(knex, svc);
     const blindSpotAlerts = await loadRecentBlindSpotAlerts(knex, svc, { propertyId, visitDay });
+    const effectivePrefs = await loadEffectivePrefs(knex, svc.customer_id, propertyId, prefs);
     const alerts = [
       ...fungicideAlerts,
       celsiusAlert,
       ...blindSpotAlerts,
-      buildWateringAlert(prefs, visitDay),
+      buildWateringAlert(effectivePrefs, visitDay),
       reclaimedAlert,
       ...baseMix.holdAlerts,
     ].filter(Boolean);

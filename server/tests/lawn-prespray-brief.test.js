@@ -20,6 +20,8 @@ function makeFakeKnex({
   fungicideRows = [],
   celsiusRows = [],
   propertyRow = null,
+  customerProperties = [],
+  overrideRow = null,
   recentVisits = [],
   recentProducts = [],
   prefsRow = null,
@@ -31,7 +33,7 @@ function makeFakeKnex({
       _joined: false,
     };
     const chain = () => q;
-    for (const m of ['where', 'whereIn', 'whereNotIn', 'whereNull', 'orderBy', 'offset', 'limit', 'modify', 'leftJoin', 'join']) {
+    for (const m of ['where', 'whereIn', 'whereNotIn', 'whereNull', 'orderBy', 'offset', 'limit', 'modify', 'leftJoin', 'join', 'forShare']) {
       q[m] = (...args) => {
         if (m === 'join') q._joined = true;
         if (m === 'modify' && typeof args[0] === 'function') args[0](q);
@@ -46,12 +48,14 @@ function makeFakeKnex({
       }
       if (table === 'property_application_history as pah') return celsiusRows;
       if (table === 'scheduled_services as ss') return recentVisits;
+      if (table === 'customer_properties') return customerProperties;
       return [];
     };
     q.first = async () => {
       if (throws[table]) throw new Error(`${table} outage`);
       if (table === 'customer_properties') return propertyRow;
       if (table === 'property_preferences') return prefsRow;
+      if (table === 'property_preference_overrides') return overrideRow;
       return undefined;
     };
     return q;
@@ -263,6 +267,51 @@ describe('lawnPreSprayBriefForVisit end-to-end checks', () => {
     };
     const brief = await lawnPreSprayBriefForVisit(LAWN_SVC, { knex, prefs: rooted });
     expect(brief?.alerts.map((a) => a.code)).toEqual(['overwatering']);
+  });
+
+  test('does not recommend Blindside for Apr-Oct Celsius cap visits', async () => {
+    const knex = makeFakeKnex({
+      celsiusRows: [
+        { property_id: 'prop-1', visit_property_id: 'prop-1' },
+        { property_id: 'prop-1', visit_property_id: 'prop-1' },
+      ],
+    });
+    const summer = await lawnPreSprayBriefForVisit(
+      { ...LAWN_SVC, scheduled_date: '2026-07-15' },
+      { knex },
+    );
+    expect(summer.alerts[0].code).toBe('celsius_annual_cap');
+    expect(summer.alerts[0].text).toMatch(/Apr–Oct protocol holds weed spraying.*do not substitute Blindside/);
+  });
+
+  test('resolves secondary-home irrigation overrides via readEffectivePreferences', async () => {
+    const primaryId = '11111111-1111-4111-8111-111111111111';
+    const secondaryId = '22222222-2222-4222-8222-222222222222';
+    const homes = [
+      { id: primaryId, is_primary: true },
+      { id: secondaryId, is_primary: false },
+    ];
+    const secondarySafeKnex = makeFakeKnex({
+      customerProperties: homes,
+      prefsRow: { customer_id: 'cust-1', watering_days: ['Mon', 'Wed', 'Fri', 'Sun'], irrigation_system: true },
+      overrideRow: { overrides: { watering_days: ['Tue', 'Fri'] } },
+    });
+    expect(await lawnPreSprayBriefForVisit(
+      { ...LAWN_SVC, property_id: secondaryId },
+      { knex: secondarySafeKnex, prefs: { watering_days: ['Mon', 'Wed', 'Fri', 'Sun'], irrigation_system: true } },
+    )).toBeNull();
+
+    const secondaryOverwaterKnex = makeFakeKnex({
+      customerProperties: homes,
+      prefsRow: { customer_id: 'cust-1', watering_days: ['Mon', 'Thu'], irrigation_system: true },
+      overrideRow: { overrides: { watering_days: ['Mon', 'Tue', 'Thu', 'Sat'] } },
+    });
+    const brief = await lawnPreSprayBriefForVisit(
+      { ...LAWN_SVC, property_id: secondaryId },
+      { knex: secondaryOverwaterKnex, prefs: { watering_days: ['Mon', 'Thu'], irrigation_system: true } },
+    );
+    expect(brief?.alerts.map((a) => a.code)).toEqual(['overwatering']);
+    expect(brief.alerts[0].text).toMatch(/4 days\/wk \(Mon\/Tue\/Thu\/Sat\)/);
   });
 
   test('fail-soft on full database outage returns null without throwing', async () => {
