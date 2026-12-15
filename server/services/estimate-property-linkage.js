@@ -84,18 +84,18 @@ function splitFlatStreetAndUnit(line1, line2 = '') {
 // multi-word cities begin. Requires BOTH city and 5-digit ZIP on the structured side so it
 // never loosens wrong-house protection, preserves token boundaries (house vs numbered street)
 // plus '#' and hyphenated unit identifiers, and enforces unit compatibility.
-function matchesStructuredAddressFlat(rawLine, structured, { allowUnitlessToUnit = false } = {}) {
+function matchesStructuredAddressFlat(rawLine, structured) {
   if (!rawLine || !structured || !structured.address_line1) return false;
   const streetPrefix = stripStructuredLocalitySuffix(rawLine, structured);
   if (!streetPrefix) return false;
   const raw = splitFlatStreetAndUnit(streetPrefix);
   const cand = splitFlatStreetAndUnit(structured.address_line1, structured.address_line2);
   if (!raw.street || !cand.street || raw.street !== cand.street) return false;
-  return raw.unit === cand.unit || (allowUnitlessToUnit && !raw.unit);
+  return raw.unit === cand.unit;
 }
 
 function flatPrimaryMatch(parts, rawAddress, cust) {
-  return Boolean(parts?.partial && matchesStructuredAddressFlat(rawAddress, cust, { allowUnitlessToUnit: true }));
+  return Boolean(parts?.partial && matchesStructuredAddressFlat(rawAddress, cust));
 }
 
 function findPartialPropertyMatch(rows, parts) {

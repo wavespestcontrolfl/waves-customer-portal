@@ -205,6 +205,11 @@ function sameDestRoadSpecFor(finalChain, idA, idB, { date, startMinA, startMinB,
   };
 }
 
+function sharesStartHour(rows, startTime) {
+  const start = String(startTime || '').slice(0, 5);
+  return Boolean(start) && (rows || []).some((r) => r && String(r.window_start || '').slice(0, 5) === start);
+}
+
 function samePhysicalOrder(rowsA, rowsB) {
   const idsA = currentOrder(physicalStops(rowsA)).map((s) => String(s.id));
   const idsB = currentOrder(physicalStops(rowsB)).map((s) => String(s.id));
@@ -215,9 +220,10 @@ function samePhysicalOrder(rowsA, rowsB) {
 // grouped member row so physicalStops/routeCost/routeOrderCovers keep full
 // sibling durations and member IDs without double-collapsing). If A carries
 // a certified insertion order that no longer covers destStops, reject (null).
-// Beyond the route-order horizon, clearing existing ranks must not reorder
-// existing physical stops (otherwise the road-savings baseline derived from
-// the reordered chain would ignore the original destination order).
+// Beyond the route-order horizon, mirror apply.js:1348 + rebooker.js:430 —
+// writeOrderNumbers clears existing ranks whenever Leg A carries route_order_ids
+// OR shares a start hour with an existing destination stop, and clearing must
+// not reorder existing physical stops (protecting the road-savings baseline).
 function buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon = false } = {}) {
   const placedA = {
     ...aStop,
@@ -227,12 +233,13 @@ function buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon = false } = 
     route_order: null,
   };
   if (Array.isArray(aCand.route_order_ids) && !routeOrderCovers(destStops, aCand.route_order_ids)) return null;
-  if (!Array.isArray(aCand.route_order_ids) || !aCand.route_order_ids.length) return [...destStops, placedA];
-  if (beyondHorizon) {
+  const hasRouteOrder = Array.isArray(aCand.route_order_ids) && aCand.route_order_ids.length > 0;
+  if (beyondHorizon && (hasRouteOrder || sharesStartHour(destStops, aCand.start_time))) {
     const clearedDest = destStops.map((s) => (s && s.route_order != null ? { ...s, route_order: null } : s));
     if (!samePhysicalOrder(destStops, clearedDest)) return null;
     return [...clearedDest, placedA];
   }
+  if (!hasRouteOrder) return [...destStops, placedA];
   const rank = new Map();
   aCand.route_order_ids.forEach((raw, idx) => {
     const id = raw === '__candidate__' ? String(placedA.id) : String(raw);
@@ -385,15 +392,14 @@ async function verifyExactTwoStopDay(dbc, entryA, entryB, { expectedOrder = null
 
 function stampRouteOrderWithA(rows, syntheticA, aRouteOrderIds, { beyondHorizon = false } = {}) {
   const withA = [...rows, syntheticA];
-  // Match apply.js:1348 — writeOrderNumbers only runs when Leg A carries a
-  // non-empty certified route_order_ids; without it, existing ranks stay intact.
-  if (!Array.isArray(aRouteOrderIds) || !aRouteOrderIds.length) return withA;
-  // Mirror arrival-route.js writeOrderNumbers: beyond the 14-day route-order
-  // horizon, Leg A's certified commit clears route_order to NULL on the
-  // destination date so Leg B sees arrival-time/created_at ordering.
-  if (beyondHorizon) {
+  const hasRouteOrder = Array.isArray(aRouteOrderIds) && aRouteOrderIds.length > 0;
+  // Match apply.js:1348 + rebooker.js:430: beyond the 14-day horizon,
+  // writeOrderNumbers runs (and clears route_order to NULL) whenever Leg A
+  // carries certified route_order_ids OR shares a start hour with an existing stop.
+  if (beyondHorizon && (hasRouteOrder || sharesStartHour(rows, syntheticA?.window_start))) {
     return withA.map((r) => (r && r.route_order != null ? { ...r, route_order: null } : r));
   }
+  if (!hasRouteOrder) return withA;
   const completedCount = rows.filter((r) => r && r.status === 'completed').length;
   const rank = new Map();
   aRouteOrderIds.forEach((raw, idx) => {

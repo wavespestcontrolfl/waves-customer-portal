@@ -321,22 +321,18 @@ describe('comma-less full-address primary matching', () => {
     zip: '34219',
   };
 
-  test('matches comma-less primary, abbreviations, ZIP+4, multi-word cities, and primary-only unitless compat', () => {
+  test('matches comma-less primary, abbreviations, ZIP+4, multi-word cities, and enforces strict unit equality consistently', () => {
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', primary)).toBe(true);
     expect(matchesStructuredAddressFlat('100 126th Ter E Parrish FL 34219-1234, USA', primary)).toBe(true);
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish 34219', primary)).toBe(true);
     expect(matchesStructuredAddressFlat('200 Main St North Port FL 34287', {
       address_line1: '200 Main Street', city: 'North Port', state: 'FL', zip: '34287',
     })).toBe(true);
-    // Unitless estimate does NOT match a unit-bearing property by default (protects secondary
-    // properties and WDO pricing in admin-schedule.js), and only matches when allowUnitlessToUnit
-    // is explicitly granted for the customer's verified primary.
+    // Strict unit equality keeps linkage, admin-schedule WDO pricing, and completion-pricing aligned:
+    // a unitless comma-less quote never silently matches an apartment/unit, while an explicit unit does.
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
       ...primary, address_line2: 'Apt 4',
     })).toBe(false);
-    expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
-      ...primary, address_line2: 'Apt 4',
-    }, { allowUnitlessToUnit: true })).toBe(true);
     expect(estimateQuotesCustomerAddress('100 126th Terrace E Parrish FL 34219', {
       ...primary, address_line2: 'Apt 4',
     })).toBe(false);

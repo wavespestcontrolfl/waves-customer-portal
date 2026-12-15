@@ -969,9 +969,12 @@ describe('beyond-14d horizon parity & shared-hour commit stability', () => {
       beyondHorizon: true,
     });
     expect(metrics).toBeNull();
-    // Without route_order_ids, apply.js:1348 skips writeOrderNumbers so existing ranks remain untouched even >14d out.
-    const uncertified = stampRouteOrderWithA(customOrderedDest, { ...stopA, route_order: null }, null, { beyondHorizon: true });
+    // Without route_order_ids and without a shared hour, apply.js:1348 skips writeOrderNumbers so existing ranks remain untouched even >14d out.
+    const uncertified = stampRouteOrderWithA(customOrderedDest, { ...stopA, window_start: '09:00', route_order: null }, null, { beyondHorizon: true });
     expect(uncertified.find((r) => r.id === 'exist-late').route_order).toBe(1);
     expect(uncertified.find((r) => r.id === 'exist-early').route_order).toBe(2);
+    // Even without route_order_ids, sharing a destination hour triggers sharedRouteOrder in rebooker.js, which clears ranks >14d out.
+    const sharedHourUncertified = stampRouteOrderWithA(customOrderedDest, { ...stopA, window_start: '10:00', route_order: null }, null, { beyondHorizon: true });
+    expect(sharedHourUncertified.every((r) => r.route_order === null)).toBe(true);
   });
 });
