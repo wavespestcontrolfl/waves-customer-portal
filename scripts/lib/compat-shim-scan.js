@@ -210,6 +210,7 @@ if (require.main === module && process.argv.includes('--write-baseline')) {
 
 module.exports = {
   BASELINE_PATH,
+  isExcludedSource,
   scanSource,
   scanRepo,
   baselineFromScan,
