@@ -3,11 +3,12 @@
  *
  * The weekly "series" job on the owner's other Mac used to push its numbered
  * Facebook, Instagram and Google Business posts through Zernio, a paid posting
- * API (owner decision 2026-11-01). The portal posts to those three networks
- * for free, so the job now hands them here: /media hosts the picture or video
- * on the social CDN, /posts stores one scheduled social_media_posts row that
- * the existing scheduler publishes (services/social-series-intake.js). TikTok
- * and X stay on Zernio and are refused here.
+ * API (owner decision 2026-11-01). The portal posts to Facebook, Instagram,
+ * Google Business and LinkedIn for free, so the job now hands them here: /media
+ * hosts the picture or video on the social CDN, /posts stores one scheduled
+ * social_media_posts row that the existing scheduler publishes
+ * (services/social-series-intake.js). TikTok and X stay on Zernio and are
+ * refused here.
  *
  * Built like /api/ops/digest (routes/ops-digest-ingest.js): token-only auth,
  * unobservable while dark, body parsed only after auth.
@@ -132,7 +133,7 @@ router.post('/media', darkUnlessConfigured, ingestAuth, async (req, res) => {
 });
 
 // Channel -> its own SOCIAL_FLAGS switch (social-media.js).
-const CHANNEL_FLAGS = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled' };
+const CHANNEL_FLAGS = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled', linkedin: 'linkedinEnabled' };
 
 // Fail closed: a row the scheduler would never post must not be stored (it
 // would sit 'scheduled' and look handled). Read at call time. A temporary

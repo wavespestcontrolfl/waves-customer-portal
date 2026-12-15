@@ -95,7 +95,14 @@ beforeEach(() => {
   mockReads.calls = [];
   mockUploadImage.mockReset();
   mockUploadVideo.mockReset();
-  Object.assign(mockFlags, { automationEnabled: true, scheduledPosts: true, facebookEnabled: true, instagramEnabled: true, gbpEnabled: true });
+  Object.assign(mockFlags, {
+    automationEnabled: true,
+    scheduledPosts: true,
+    facebookEnabled: true,
+    instagramEnabled: true,
+    gbpEnabled: true,
+    linkedinEnabled: true,
+  });
   process.env.NODE_ENV = 'test';
   process.env.SOCIAL_SERIES_INGEST_TOKEN = TOKEN;
   process.env.SOCIAL_MEDIA_CDN_DOMAIN = CDN;
@@ -217,10 +224,11 @@ describe('POST /posts validation', () => {
     await refused({ captionByPlatform: { tiktok: 'x' } }, 'invalid_caption');
   });
 
-  test('instagram needs media; a video needs media and cannot go to gbp', async () => {
+  test('instagram needs media; a video needs media and cannot go to gbp or linkedin', async () => {
     await refused({ mediaUrl: undefined, platforms: ['instagram'] }, 'media_required');
     await refused({ mediaUrl: undefined, isVideo: true, platforms: ['facebook'] }, 'media_required');
     await refused({ isVideo: true, mediaUrl: VID_URL, platforms: ['facebook', 'gbp'] }, 'video_not_supported_on_gbp');
+    await refused({ isVideo: true, mediaUrl: VID_URL, platforms: ['facebook', 'linkedin'] }, 'video_not_supported_on_linkedin');
   });
 
   test('mediaUrl must be a URL /media minted: https, the social CDN host, a series-<uuid> path', async () => {
@@ -255,9 +263,10 @@ describe('POST /posts validation', () => {
     await refused({ scheduleDate: '2027-02-01T12:00:00Z' }, 'schedule_date_too_far');
   });
 
-  test('copy that the publisher would refuse, and GBP over 1500 characters', async () => {
+  test('copy that the publisher would refuse, GBP over 1500 chars, and LinkedIn over 3000 chars', async () => {
     await refused({ caption: 'Guaranteed results!' }, 'content_rejected');
     await refused({ platforms: ['gbp'], mediaUrl: undefined, caption: 'g'.repeat(1501) }, 'caption_too_long');
+    await refused({ platforms: ['linkedin'], mediaUrl: undefined, gbpLocation: undefined, caption: 'l'.repeat(3001) }, 'caption_too_long');
     await refused({ platforms: ['facebook'], mediaUrl: undefined, caption: 'f'.repeat(501) }, 'content_rejected');
   });
 
@@ -333,6 +342,31 @@ describe('POST /posts storage', () => {
     }
   });
 
+  test('linkedin is accepted alone or paired with gmb and respects captionByPlatform.linkedin', async () => {
+    const solo = await post(good({
+      id: 'week-12-linkedin-only',
+      platforms: ['linkedin'],
+      gbpLocation: undefined,
+      captionByPlatform: { linkedin: 'LinkedIn specific copy.' },
+    }));
+    expect(solo.status).toBe(201);
+    expect(JSON.parse(mockInserts[0].row.platforms_posted)).toEqual(['linkedin']);
+    expect(JSON.parse(mockInserts[0].row.custom_content)).toEqual({ linkedin: 'LinkedIn specific copy.' });
+    expect(mockInserts[0].row.gbp_location_ids).toBeNull();
+    expect(mockInserts[0].row.image_url).toBe(IMG_URL);
+
+    mockInserts.length = 0;
+    const paired = await post(good({
+      id: 'week-12-gbp-linkedin',
+      platforms: ['gmb', 'linkedin'],
+      gbpLocation: 'Bradenton',
+    }));
+    expect(paired.status).toBe(201);
+    expect(JSON.parse(mockInserts[0].row.platforms_posted)).toEqual(['gbp', 'linkedin']);
+    expect(JSON.parse(mockInserts[0].row.gbp_location_ids)).toEqual(['bradenton']);
+    expect(mockInserts[0].row.image_url).toBe(IMG_URL);
+  });
+
   test('a stored id answers deduped before the time window and the switches: a retry never reads as failed', async () => {
     mockExisting.row = { id: 'row-old', scheduled_for: new Date('2026-10-01T13:05:00Z') };
     const late = await post(good({ scheduleDate: '2026-10-01T09:05:00-04:00' }));
@@ -391,6 +425,8 @@ describe('POST /posts storage', () => {
     expect(refused.json).toEqual({ ok: false, reason: 'platform_disabled', detail: 'instagram' });
     mockFlags.gbpEnabled = false;
     expect((await post(good({ platforms: ['gmb'], mediaUrl: undefined }))).json).toEqual({ ok: false, reason: 'platform_disabled', detail: 'gbp' });
+    mockFlags.linkedinEnabled = false;
+    expect((await post(good({ platforms: ['linkedin'], gbpLocation: undefined }))).json).toEqual({ ok: false, reason: 'platform_disabled', detail: 'linkedin' });
     expect(mockInserts).toHaveLength(0);
     // a channel nobody asked for being off does not matter
     const ok = await post(good({ platforms: ['facebook'], mediaUrl: undefined }));

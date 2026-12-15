@@ -94,11 +94,10 @@ describe('the CSR scorer refuses to persist after ownership moves', () => {
     expect(preceding).toContain("reason: 'ownership_lost'");
   });
 
-  test('the processor hands its claim check to the scorer', () => {
+  test('the processor no longer invokes per-call CSR Coach scoring (retired 2026-12-15)', () => {
     const processor = require('fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
-    const callAt = processor.indexOf('CSRCoach.scoreCallIfApplicable({');
-    expect(callAt).toBeGreaterThan(-1);
-    expect(processor.slice(callAt, callAt + 900)).toContain('stillOwnsClaim');
+    expect(processor).not.toContain('CSRCoach.scoreCallIfApplicable(');
+    expect(processor).not.toContain('CSRCoach.scoreCall(');
   });
 });
 
@@ -119,27 +118,14 @@ describe('the CSR sales-rubric applicability gate lives in csr-coach.js, not the
   const processorSource = require('fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
   const coachSource = require('fs').readFileSync(require.resolve('../services/csr/csr-coach'), 'utf8');
 
-  test('the processor calls scoreCallIfApplicable exactly once and never calls the applicability check or scoreCall directly', () => {
+  test('the processor no longer calls CSRCoach scoring helpers (retired 2026-12-15)', () => {
     const csrSection = processorSource.slice(
       processorSource.indexOf('Step 8: CSR Coach scoring'),
       processorSource.indexOf('newsletterCandidate && v2EmailBlocked'),
     );
-    expect(csrSection).toContain('CSRCoach.scoreCallIfApplicable({');
+    expect(csrSection).not.toContain('CSRCoach.scoreCallIfApplicable(');
     expect(csrSection).not.toContain('CSRCoach.csrScoringApplies(');
     expect(csrSection).not.toContain('CSRCoach.scoreCall(');
-    // The only decision left in the processor is consuming the abandon
-    // signal — no applicability branch of its own.
-    expect(csrSection).toContain('if (csrOutcome?.abandon)');
-  });
-
-  test('the processor wires direction from isOutboundCall and v2Promoted from the enforce-mode test used elsewhere in the file', () => {
-    const callAt = processorSource.indexOf('CSRCoach.scoreCallIfApplicable({');
-    const closeAt = processorSource.indexOf('});', callAt);
-    const call = processorSource.slice(callAt, closeAt);
-    expect(call).toContain('isOutboundCall(call)');
-    expect(call).toContain('v2Result?.extraction || null');
-    expect(call).toContain("v2Result?.status || null");
-    expect(call).toContain('CALL_EXTRACTION_V2_DRIVES_ROUTING && CALL_EXTRACTION_V2_ENABLED');
   });
 
   test('scoreCallIfApplicable in csr-coach.js checks applicability before scoring and skips with no insert', () => {
@@ -473,7 +459,7 @@ describe('claim ceiling is derived from the provider budgets', () => {
     expect(coach.slice(start, end)).toMatch(/scoreResult\.reason === 'ownership_lost'/);
 
     const processor = require('fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
-    expect(processor).toContain("if (csrOutcome?.abandon) return abandonToPeer('finalization after CSR scoring');");
+    expect(processor).not.toContain('CSRCoach.scoreCallIfApplicable(');
   });
 
   test('the recordings list forces only rows that already finished', () => {

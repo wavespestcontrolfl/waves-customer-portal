@@ -4,8 +4,9 @@
  *
  * That job used to push Facebook, Instagram and Google Business (GBP) posts
  * through Zernio, a paid third-party posting API. The portal already posts to
- * those three networks for free (social-media.js publishToAll) and already has
- * a scheduler (content-scheduler.js processScheduledPosts), so this intake
+ * Facebook, Instagram, Google Business (GBP) and LinkedIn for free
+ * (social-media.js publishToAll) and already has a scheduler
+ * (content-scheduler.js processScheduledPosts), so this intake
  * stores each series post as ONE social_media_posts row (source_type 'series',
  * status 'scheduled') and the existing scheduler posts it at its time, through
  * the same compliance judge as every other scheduled post. TikTok and X stay
@@ -22,7 +23,7 @@ const { WAVES_LOCATIONS, CITY_TO_LOCATION } = require('../config/locations');
 const SOURCE_TYPE = 'series';
 const ID_RE = /^[a-z0-9][a-z0-9._:-]{0,119}$/i;
 const MAX_TITLE_CHARS = 500;
-const MAX_CHANNEL_CAPTION_CHARS = { gbp: 1500 };
+const MAX_CHANNEL_CAPTION_CHARS = { gbp: 1500, linkedin: 3000 };
 const ISO_WITH_OFFSET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i;
 const MAX_PAST_MS = 60 * 60 * 1000;
 const MAX_AHEAD_MS = 60 * 24 * 60 * 60 * 1000;
@@ -32,7 +33,8 @@ const MAX_AHEAD_MS = 60 * 24 * 60 * 60 * 1000;
 // media the series job itself uploaded.
 const MINTED_PATH_RE = /^\/social-media\/series-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|mp4)$/;
 // Request spelling -> the channel name publishToAll and the scheduler use.
-const CHANNEL_ALIASES = { facebook: 'facebook', instagram: 'instagram', gmb: 'gbp', gbp: 'gbp' };
+const CHANNEL_ALIASES = { facebook: 'facebook', instagram: 'instagram', gmb: 'gbp', gbp: 'gbp', linkedin: 'linkedin' };
+const NO_VIDEO_CHANNELS = ['gbp', 'linkedin'];
 
 const refuse = (reason, detail) => ({ error: { reason, detail } });
 
@@ -59,7 +61,7 @@ function validatePlatforms(raw) {
   const channels = [];
   for (const entry of raw) {
     const channel = CHANNEL_ALIASES[String(entry || '').trim().toLowerCase()];
-    if (!channel) return refuse('invalid_platforms', 'platforms may contain only facebook, instagram, gmb or gbp');
+    if (!channel) return refuse('invalid_platforms', 'platforms may contain only facebook, instagram, gmb, gbp or linkedin');
     if (channels.includes(channel)) return refuse('invalid_platforms', 'platforms must not repeat a channel (gmb and gbp are the same channel)');
     channels.push(channel);
   }
@@ -75,7 +77,7 @@ function validateCaptions(body) {
   if (!isPlainObject(raw)) return refuse('invalid_caption', 'captionByPlatform must be an object');
   for (const [key, text] of Object.entries(raw)) {
     const channel = CHANNEL_ALIASES[key.toLowerCase()];
-    if (!channel) return refuse('invalid_caption', 'captionByPlatform keys may be only facebook, instagram, gmb or gbp');
+    if (!channel) return refuse('invalid_caption', 'captionByPlatform keys may be only facebook, instagram, gmb, gbp or linkedin');
     if (typeof text !== 'string') return refuse('invalid_caption', `captionByPlatform.${key} must be a string`);
     if (overrides[channel] !== undefined) return refuse('invalid_caption', 'captionByPlatform repeats a channel (gmb and gbp are the same channel)');
     if (text.trim()) overrides[channel] = text.trim();
@@ -107,7 +109,8 @@ function validateMedia(body, channels) {
   if (media.value && (media.value.kind === 'video') !== isVideo) {
     return refuse('media_kind_mismatch', isVideo ? 'isVideo needs an .mp4 mediaUrl' : 'an .mp4 mediaUrl needs isVideo: true');
   }
-  if (isVideo && channels.includes('gbp')) return refuse('video_not_supported_on_gbp', 'a video post cannot go to gbp');
+  const noVideo = isVideo && NO_VIDEO_CHANNELS.find((c) => channels.includes(c));
+  if (noVideo) return refuse(`video_not_supported_on_${noVideo}`, `a video post cannot go to ${noVideo}`);
   if (channels.includes('instagram') && !media.value) return refuse('media_required', 'instagram requires mediaUrl');
   return { value: { mediaUrl: media.value ? media.value.url : null, isVideo } };
 }
