@@ -1286,18 +1286,22 @@ const entryCarriesUnresolvedEvidence = (e) => hasRawQuoteValue(e?.evidence_quote
   || e?.amount_usd != null || e?.amount_max_usd != null || Boolean(e?.stated_by)
   || (e?.caller_response != null && e.caller_response !== 'not_at_issue');
 
+const hasPriceJudgment = (sr) => sr.quote_requested === true || sr.quote_promised === true
+  || sr.price_offered_by_staff != null || sr.price_is_final != null || sr.price_accepted_by_caller != null;
+
 // Production's wdo_inspection row is pricing_type='variable', so unquoted WDO phone calls
 // need explicit catalog fallback for wdoCallBookingPrice ($150-$275 home-size table) — ONLY
-// when the call has zero price discussion or quote evidence (owner lesson 2026-12-15).
-function hasAnyWdoPriceEvidence(v2Extraction, quotedPrice) {
+// when V2 extraction affirmatively proves no price was discussed and no unresolved quote
+// signal exists (owner lesson 2026-12-15; missing/legacy extraction fails closed to null).
+function isVerifiedUnquotedWdoCall(v2Extraction, quotedPrice) {
   const sr = v2Extraction?.service_request;
-  if (hasRawQuoteValue(quotedPrice) || hasRawQuoteValue(sr?.quoted_price_usd)) return true;
-  if (sr?.price_discussed === true || sr?.quote_promised === true || sr?.price_offered_by_staff === true || sr?.price_is_final === true || sr?.price_accepted_by_caller === true) return true;
-  return v2PriceEntries(v2Extraction).some(entryCarriesUnresolvedEvidence);
+  if (!sr || typeof sr !== 'object' || sr.price_discussed !== false) return false;
+  if (hasRawQuoteValue(quotedPrice) || hasRawQuoteValue(sr.quoted_price_usd) || hasPriceJudgment(sr)) return false;
+  return !v2PriceEntries(v2Extraction).some(entryCarriesUnresolvedEvidence);
 }
 
 function resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice) {
-  const isUnquotedWdo = isWdoCatalogRow(catalogRow) && !hasAnyWdoPriceEvidence(v2Extraction, quotedPrice);
+  const isUnquotedWdo = isWdoCatalogRow(catalogRow) && isVerifiedUnquotedWdoCall(v2Extraction, quotedPrice);
   const base = Number(catalogRow.base_price);
   if ((catalogRow.pricing_type === 'fixed' || isUnquotedWdo) && Number.isFinite(base) && base > 0) {
     return { price: Math.round(base * 100) / 100, source: 'catalog' };

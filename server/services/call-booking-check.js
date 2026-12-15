@@ -174,9 +174,12 @@ function hedgedWdoStatedPrice(reading) {
   const svc = reading?.service_request;
   if (!isConfirmedHedgedWdoCall(svc, reading?.scheduling)) return null;
   const raw = Array.isArray(svc.prices) && svc.prices.length ? svc.prices : (svc.price ? [svc.price] : []);
-  const terms = raw.filter((e) => e && typeof e === 'object' && (e.amount_usd != null || e.amount_max_usd != null));
+  // Keep every numbered OR accepted term (matches call-agreed-price statedPriceTerms) so an
+  // accepted additional fee with null amount is never dropped before the single-term check.
+  const terms = raw.filter((e) => e && typeof e === 'object'
+    && (e.amount_usd != null || e.amount_max_usd != null || e.accepted === true || e.caller_response === 'accepted'));
   const notCallers = terms.filter((e) => e.stated_by !== 'caller');
-  const acceptedCallers = terms.filter((e) => e.stated_by === 'caller' && e.accepted === true);
+  const acceptedCallers = terms.filter((e) => e.stated_by === 'caller' && (e.accepted === true || e.caller_response === 'accepted'));
   if (notCallers.length !== 1 || acceptedCallers.length > 0 || !isHedgedWdoAgentTerm(notCallers[0])) return null;
   const amount = Number(notCallers[0].amount_usd);
   return Number.isFinite(amount) && amount > 0 ? amount : null;

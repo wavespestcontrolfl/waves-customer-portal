@@ -1,15 +1,14 @@
 'use strict';
 
-// Guards for 2026-12-15 WDO phone pricing lesson:
-// 1. Unquoted WDO phone bookings on production's pricing_type='variable' catalog row
-//    resolve the $150-$275 home-size/construction table price (wdoCallBookingPrice).
-// 2. Any WDO call with price discussion or unresolved/hedged/declined/invalid quote
-//    evidence holds estimated_price=null (never overwrites with $250 catalog or
-//    auto-invoices an unaccepted non-final estimate).
-// 3. Hedged single agent WDO quotes (Jessica H. shape: "Um, probably looking at like 175.",
-//    service_intent='inspection_only', secondary_categories=['termite'], price_offered_by_staff=false)
-//    ring the read-only 15-minute call-booking-check Schedule price bell so staff confirms
-//    the price before billing.
+// Guards for WDO phone pricing on production's pricing_type='variable' catalog row:
+// 1. Verified unquoted WDO phone bookings (V2 price_discussed=false, zero unresolved
+//    quote signals) resolve the $150-$275 home-size/construction table price.
+// 2. Missing V2 extraction (legacy/shadow routing) and any unresolved quote judgment,
+//    quote_requested, hedged/declined/invalid quote, or incomplete discussion stay null
+//    (never silently fall back to $250 catalog or auto-invoice unconfirmed quotes).
+// 3. Hedged single agent WDO quotes on confirmed bookings (inspection_only, optional
+//    termite secondary tag, price_offered_by_staff=false) ring the read-only 15-minute
+//    call-booking-check Schedule price bell so staff confirms the price before billing.
 // 4. Implicit evidence amount matching compares exact integer cents (rejects $175.01 vs $175).
 
 const mockLookup = jest.fn();
@@ -46,6 +45,23 @@ const PROD_RODENT_INSP_ROW = {
 const ADDRESS = { line1: '100 Sample Way', line2: '', city: 'Palmetto', state: 'FL', zip: '34221' };
 const BILLING = new Map([['wdo inspection service', 'one_time']]);
 
+const VERIFIED_UNQUOTED_WDO_V2 = {
+  scheduling: { status: 'confirmed', caller_accepted_slot: true, agent_committed_booking: true },
+  service_request: {
+    quoted_price_usd: null,
+    price_discussed: false,
+    quote_requested: false,
+    quote_promised: false,
+    price_is_final: null,
+    price_offered_by_staff: null,
+    price_accepted_by_caller: null,
+    price: null,
+    prices: [],
+    specific_service_name: 'WDO Inspection Service',
+    service_intent: 'inspection_only',
+  },
+};
+
 describe('WDO phone pricing fix on production pricing_type=variable catalog row', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -59,8 +75,8 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
     });
   });
 
-  test('unquoted WDO call on variable catalog row resolves catalog fallback and then WDO table price', async () => {
-    const resolved = resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: null });
+  test('verified unquoted WDO call (price_discussed=false) resolves catalog fallback and WDO table price; missing V2 fails closed', async () => {
+    const resolved = resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: VERIFIED_UNQUOTED_WDO_V2 });
     expect(resolved).toEqual({ price: 250, source: 'catalog' });
     const withTable = await wdoCallBookingPrice(resolved, {
       catalogRow: PROD_WDO_ROW,
@@ -69,23 +85,25 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
     expect(withTable).toMatchObject({ price: 150, source: 'wdo_table' });
     expect(callBookingPriceNote(withTable)).toBe('Price by home size and construction: $150.00.');
 
-    // Unquoted V2 extraction with price_discussed=false also resolves the table price.
-    const unquotedV2 = {
-      scheduling: { status: 'confirmed', caller_accepted_slot: true, agent_committed_booking: true },
-      service_request: {
-        quoted_price_usd: null,
-        price_discussed: false,
-        price_is_final: null,
-        price_offered_by_staff: null,
-        price_accepted_by_caller: null,
-        price: null,
-        prices: [],
-        specific_service_name: 'WDO Inspection Service',
-        service_intent: 'inspection_only',
-      },
-    };
-    expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: unquotedV2 }))
-      .toEqual({ price: 250, source: 'catalog' });
+    // Missing V2 extraction (legacy/shadow routing) MUST fail closed to null (never assume unquoted).
+    expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: null }))
+      .toEqual({ price: null, source: null });
+
+    // Unresolved judgments (false instead of null) or quote_requested=true block fallback even if price_discussed=false.
+    for (const patch of [
+      { price_discussed: null },
+      { quote_requested: true },
+      { price_is_final: false },
+      { price_offered_by_staff: false },
+      { price_accepted_by_caller: false },
+    ]) {
+      const blockedV2 = {
+        ...VERIFIED_UNQUOTED_WDO_V2,
+        service_request: { ...VERIFIED_UNQUOTED_WDO_V2.service_request, ...patch },
+      };
+      expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: blockedV2 }))
+        .toEqual({ price: null, source: null });
+    }
   });
 
   test('hedged unaccepted WDO quote holds estimated_price=null (never auto-billed or overwritten by $250) and rings the Schedule price bell', () => {
@@ -104,7 +122,7 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
           accepted: false,
           stated_by: 'agent',
           caller_response: 'no_response',
-          evidence_quote: 'Um, probably looking at like 175.',
+          evidence_quote: 'Probably around 175.',
         },
         prices: [],
         secondary_categories: ['termite'],
@@ -113,14 +131,12 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
         service_intent: 'inspection_only',
       },
     };
-    // Booking never auto-bills an unaccepted non-final hedged quote and never overwrites with $250.
     expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: hedgedV2 }))
       .toEqual({ price: null, source: null });
 
-    // Read-only Schedule price bell catches the blank-price WDO visit and surfaces $175 for staff confirmation.
     const visit = {
-      id: 'visit-jessica',
-      visit_date: '2026-11-24',
+      id: 'visit-wdo-1',
+      visit_date: '2026-12-10',
       service_type: 'WDO Inspection Service',
       row_name: 'WDO Inspection Service',
       row_service_key: 'wdo_inspection',
@@ -131,9 +147,9 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
       ai_extraction_enriched: hedgedV2,
     };
     expect(judgePrice(visit, BILLING)).toEqual({ verdict: 'problem', amount: 175, callerAccepted: false });
-    expect(priceDetailFor({ visit, amount: 175, name: 'Jessica H.', callerAccepted: false })).toContain('$175');
+    expect(priceDetailFor({ visit, amount: 175, name: 'Pat Synthetic', callerAccepted: false })).toContain('$175');
 
-    // Declined quotes, ranges, and non-inspection conflicting intents do NOT ring the WDO price bell.
+    // Declined quotes, ranges, extra services, and second accepted null-amount fees do NOT ring the WDO price bell.
     const declinedVisit = {
       ...visit,
       ai_extraction_enriched: {
@@ -160,6 +176,21 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
       },
     };
     expect(judgePrice(extraServiceVisit, BILLING)).toEqual({ verdict: 'unknown' });
+
+    const extraAcceptedNullFeeVisit = {
+      ...visit,
+      ai_extraction_enriched: {
+        ...hedgedV2,
+        service_request: {
+          ...hedgedV2.service_request,
+          prices: [
+            hedgedV2.service_request.price,
+            { amount_usd: null, amount_max_usd: null, unit: 'one_time', accepted: true, stated_by: 'agent', caller_response: 'accepted' },
+          ],
+        },
+      },
+    };
+    expect(judgePrice(extraAcceptedNullFeeVisit, BILLING)).toEqual({ verdict: 'unknown' });
   });
 
   test('declined ranges, invalid quotes ($15), disputed accepted quotes, and incomplete price discussions never fall through to $250 catalog', () => {
@@ -219,7 +250,7 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
   });
 
   test('non-WDO variable one-time service stays unpriced when unquoted (no unintended widening)', () => {
-    expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_RODENT_INSP_ROW, v2Extraction: null }))
+    expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_RODENT_INSP_ROW, v2Extraction: VERIFIED_UNQUOTED_WDO_V2 }))
       .toEqual({ price: null, source: null });
   });
 });
