@@ -42,6 +42,33 @@ describe('computePaycheck: federal income tax', () => {
     expect(Math.abs(result.federalIncomeTaxCents - dollars * 100)).toBeLessThanOrEqual(50);
   });
 
+  // IRS Pub. 15-T (2027, rev. Dec 2, 2026), WEEKLY wage bracket table for 2020-or-later W-4s,
+  // read at the middle of each $10 row ($480-$490 -> $485, ..., $1,500-$1,510 -> $1,505).
+  // Columns: MFJ standard, MFJ checkbox, HOH standard, HOH checkbox, single standard, single checkbox.
+  const BRACKET_ROWS_2027 = [
+    [485, [0, 17, 1, 26, 17, 37]],
+    [605, [0, 29, 13, 40, 29, 51]],
+    [775, [14, 50, 30, 61, 50, 83]],
+    [925, [29, 68, 46, 80, 68, 116]],
+    [1055, [42, 83, 62, 109, 83, 144]],
+    [1505, [94, 156, 116, 212, 156, 249]],
+  ];
+  const cases2027 = BRACKET_ROWS_2027.flatMap(([wage, dollars]) => COLUMNS.map(([status, checkbox], i) => (
+    [wage, status, checkbox, dollars[i]]
+  )));
+
+  test.each(cases2027)('2027 final Pub. 15-T: $%i weekly, %s, Step 2 box %s → about $%i', (wage, status, checkbox, dollars) => {
+    const result = computePaycheck({
+      ...FULL_WEEK,
+      payDate: '2027-01-15',
+      hourlyRate: '25.00',
+      regularMinutes: String((wage / 25) * 60),
+      w4: { formYear: 2027, filingStatus: status, step2Checkbox: checkbox },
+    });
+    expect(result.grossPayCents).toBe(wage * 100);
+    expect(Math.abs(result.federalIncomeTaxCents - dollars * 100)).toBeLessThanOrEqual(50);
+  });
+
   test('the 2026 and 2027 schedules are Pub. 15-T\'s construction from the Rev. Proc. tax tables', () => {
     // Pub. 15-T builds its automated tables from the year's tax rate tables and standard deduction: the STANDARD
     // schedule starts its 10% band at the standard deduction less the Worksheet 1A line 1g amount; the Step 2
