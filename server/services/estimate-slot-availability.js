@@ -39,7 +39,8 @@ const { capacityEnabled, selfServeArrivalGraceMinutes } = require('./scheduling/
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { guardedCoordSelects } = require('./scheduling/day-stops');
 const {
-  violatesTravelGap, travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes, travelGapArrivalGraceMinutes,
+  travelGapAdmission, markNeedsArrivalGrace, slotNeedsArrivalGrace,
+  travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes, travelGapArrivalGraceMinutes,
 } = require('./scheduling/travel-gap');
 const { ensureCatalogLoaded, expectedServiceMinutes, stopExpectedMinutesSync, expectedMinutesForServices } = require('./scheduling/expected-service-minutes');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
@@ -1442,6 +1443,8 @@ function collapseSameStartSlots(slots = []) {
     if (at === undefined) {
       byStart.set(key, out.length);
       out.push(slot);
+    } else if (slotNeedsArrivalGrace(out[at]) !== slotNeedsArrivalGrace(slot)) {
+      if (!slotNeedsArrivalGrace(slot)) out[at] = slot;
     } else if (compareCustomerFacingSlots(slot, out[at]) < 0) {
       out[at] = slot;
     }
@@ -1573,6 +1576,10 @@ function shiftHoursKey() {
 // Gate off returns the very same array, so the output is byte-identical.
 function applyOnePerHour(slots) {
   return onePerHourOn() ? collapseSameStartSlots(slots) : slots;
+}
+
+function shouldDeferCollapse(lineRanking, pool) {
+  return Boolean(lineRanking) || pool.some(slotNeedsArrivalGrace);
 }
 
 function compareCustomerFacingSlots(a, b) {
@@ -2130,21 +2137,15 @@ async function filterCollidingSlots(slots, {
     // packed-before-next-stop candidate; a slot with no known duration
     // falls back to legacy (no windowMinutes -> paddingMinutesOf is 0).
     const candidateWindow = Number.isFinite(s.durationMinutes) ? s.durationMinutes : (slotEnd - slotStart);
-    return !violatesTravelGap(
-      {
-        startMin: slotStart, endMin: slotEnd, ...candidatePin,
-        windowMinutes: candidateWindow,
-        expectedMinutes: Number.isFinite(candidateExpectedMinutes)
-          ? Math.min(candidateExpectedMinutes, candidateWindow)
-          : candidateWindow,
-      },
+    const expectedMinutes = Number.isFinite(candidateExpectedMinutes) ? Math.min(candidateExpectedMinutes, candidateWindow) : candidateWindow;
+    const admission = travelGapAdmission(
+      { startMin: slotStart, endMin: slotEnd, ...candidatePin, windowMinutes: candidateWindow, expectedMinutes },
       dayRows,
-      {
-        arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
-        technicianId: s.techId || null,
-        requireAssignedTech: true,
-      },
+      { arrivalGraceMinutes: travelGapArrivalGraceMinutes(), technicianId: s.techId || null, requireAssignedTech: true },
     );
+    if (!admission.allowed) return false;
+    if (admission.usedGrace) markNeedsArrivalGrace(s);
+    return true;
   });
 }
 
@@ -2461,25 +2462,61 @@ function prospectiveServiceFields(serviceProfile) {
 // removal can never leave an empty picker (the floor returns the pool whole). The helper
 // returns the input's own objects in input order. Returns the pool unchanged with the
 // gate off or on any error.
-async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null }) {
+function dropUncertifiedGraced(pool) {
+  return Array.isArray(pool) && pool.some(slotNeedsArrivalGrace) ? pool.filter((s) => !slotNeedsArrivalGrace(s)) : pool;
+}
+function estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile) {
+  return {
+    prospective: { lat: coords?.lat, lng: coords?.lng, estimated_duration_minutes: durationMinutes, ...prospectiveServiceFields(serviceProfile) },
+    excludeEstimateId: estimateId,
+  };
+}
+async function certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs }) {
+  if (!Array.isArray(pool) || !pool.some(slotNeedsArrivalGrace)) return pool;
+  const routeCheck = require('./scheduling/customer-route-check');
+  const checked = await routeCheck.filterOfferedSlots({
+    surface: 'estimate_grace', mode: 'shadow', slots: pool.filter(slotNeedsArrivalGrace), durationMinutes, today: new Date(), floor: false,
+    ...(budgetMs != null ? { budgetMs } : {}),
+    target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
+  });
+  const certified = new Set(Array.isArray(checked.slots) ? checked.slots : []);
+  return pool.filter((s) => !slotNeedsArrivalGrace(s) || certified.has(s));
+}
+async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null, budgetMs }) {
   try {
-    if (mode === 'off' || !pool.length) return pool;
+    if (!pool.length) return pool;
+    if (mode === 'off') return await certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs });
     const routeCheck = require('./scheduling/customer-route-check');
     const checked = await routeCheck.filterOfferedSlots({
       surface: 'estimate', mode, slots: pool, durationMinutes, today: new Date(),
-      target: {
-        prospective: {
-          lat: coords.lat, lng: coords.lng, estimated_duration_minutes: durationMinutes,
-          ...prospectiveServiceFields(serviceProfile),
-        },
-        excludeEstimateId: estimateId,
-      },
+      ...(budgetMs != null ? { budgetMs } : {}),
+      target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
     });
-    return Array.isArray(checked.slots) ? checked.slots : pool;
+    return Array.isArray(checked.slots) ? checked.slots : dropUncertifiedGraced(pool);
   } catch (err) {
     logger.warn(`[customer-route-check] estimate check failed, serving the unfiltered list: ${err.message}`);
-    return pool;
+    return dropUncertifiedGraced(pool);
   }
+}
+async function routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible, funnel, checkOpts }) {
+  const deadline = Date.now() + (checkOpts?.budgetMs || 1500);
+  let currentFunneled = funneledEligible;
+  let currentFunnel = funnel;
+  let routeChecked = await routeCheckedPool(currentFunneled, checkOpts);
+  const excluded = new Set();
+  while (currentFunnel && routeChecked.length === 0 && currentFunneled.length > 0 && excluded.size < allBookable.length) {
+    const remainingBudgetMs = deadline - Date.now();
+    if (remainingBudgetMs <= 0) break;
+    currentFunneled.forEach((s) => excluded.add(s));
+    const remaining = allBookable.filter((s) => !excluded.has(s));
+    if (!remaining.length) break;
+    const next = applyZoneDayFunnel(remaining, funnelDays, { preferredSeedDates });
+    if (!next.slots.length) break;
+    currentFunneled = next.slots;
+    currentFunnel = next.funnel;
+    routeChecked = await routeCheckedPool(currentFunneled, { ...checkOpts, budgetMs: remainingBudgetMs });
+  }
+  return { routeChecked, funneledEligible: currentFunneled, funnel: currentFunnel };
 }
 
 // Make room at booking (GATE_BOOKING_MAKE_ROOM, scheduling/booking-make-room.js). OFFER LISTS ONLY, like the route
@@ -3132,7 +3169,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // order (collapse first; applyLineOfferRule with no ranking returns its input).
   const collapseStarts = (slots) => applyOnePerHour(applyLineOfferRule(slots, lineRanking, { sameStart: true }));
   const mergedPool = dedupeSlots([...asap, ...classified]);
-  const sortedPool = (lineRanking ? mergedPool : collapseStarts(mergedPool)).sort(compareCustomerFacingSlots);
+  const deferCollapse = shouldDeferCollapse(lineRanking, mergedPool);
+  const sortedPool = (deferCollapse ? mergedPool : collapseStarts(mergedPool)).sort(compareCustomerFacingSlots);
   // Preserve the collision-checked windows while choosing the displayed options.
   const bookable = filterSeasonalSlots(
     filterPastSlotsForToday(sortedPool, { minimumLeadMinutes: opts.minimumLeadMinutes }),
@@ -3170,13 +3208,11 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     });
   }
   const allBookable = filterTimeOfDay(bookable, opts.timeOfDay).sort(compareCustomerFacingSlots);
-  const { slots: funneledEligible, funnel } = applyZoneDayFunnel(allBookable, funnelDays, { preferredSeedDates });
+  const { slots: initialFunneled, funnel: initialFunnel } = applyZoneDayFunnel(allBookable, funnelDays, { preferredSeedDates });
   // GATE_CUSTOMER_ROUTE_CHECK: drop only a start that would make another customer late,
   // over the final eligible pool (every filter above has run). Inside this uncached
   // builder, so a wrapper cache hit neither recomputes nor logs.
-  const routeChecked = await routeCheckedPool(funneledEligible, {
-    coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile,
-  });
+  const { routeChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile } });
   // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
   const makeRoomArgs = {
     estimateId, pool: routeChecked, coords, durationMinutes: serviceProfile.durationMinutes, candidateExpectedMinutes,
@@ -3201,10 +3237,10 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     const removed = new Set(funneledEligible.filter((slot) => !kept.has(slot)));
     countedBookable = bookable.filter((slot) => !removed.has(slot));
   }
-  // LIVE line map, ranked lists only: now the home-first choice at one start and the
-  // one-per-hour collapse (deferred above), on the list and on the count alike.
-  const funneledBookable = lineRanking ? collapseStarts(routeChecked) : routeChecked;
-  if (lineRanking) countedBookable = collapseStarts(countedBookable);
+  // LIVE line map or graced candidates: run the one-per-hour collapse AFTER
+  // routeCheckedPool so an uncertified graced tech never hides a valid alternate tech.
+  const funneledBookable = deferCollapse ? collapseStarts(routeChecked) : routeChecked;
+  if (deferCollapse) countedBookable = collapseStarts(countedBookable);
   // Route-first ordering only on the coords path — the no-coords fallback
   // above has no detour data, so its ordering is unchanged either way.
   // Rain fit + 24h observed-rain hide (never empties; forecast demotes only).
@@ -3536,6 +3572,7 @@ module.exports = {
     compareCustomerFacingSlots,
     resolveEstimateSlotProfile,
     addMinutesToHHMM,
+    routeCheckWithFunnelFallback,
     slotWindowFitsDay,
     signCustomerFacingSlots,
     filterCollidingSlots,

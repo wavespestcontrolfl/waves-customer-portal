@@ -230,6 +230,57 @@ function FirstVisitServiceChooser({ serviceMode, data, firstVisitService, onChan
   );
 }
 
+function slotBaseKey(slot) {
+  if (!slot) return '';
+  if (slot.slotId) return String(slot.slotId).split('.')[0];
+  return `${slot.date}_${String(slot.windowStart || '').slice(0, 5).replace(':', '-')}_${slot.techId || 'unassigned'}`;
+}
+
+function excludeRefusedSlots(list, excludedSet) {
+  if (!Array.isArray(list) || !excludedSet.size) return list;
+  const filtered = list.filter((slot) => !excludedSet.has(slotBaseKey(slot)));
+  return filtered.length === list.length ? list : filtered;
+}
+
+function reconcileFirstDayMetadata(metadata, remaining) {
+  if (!metadata?.firstDayAvailability) return metadata;
+  const firstDate = remaining[0]?.date || null;
+  if (!firstDate) return { ...metadata, firstDayAvailability: null };
+  const sameDayCount = remaining.filter((s) => s.date === firstDate).length;
+  return { ...metadata, firstDayAvailability: { ...metadata.firstDayAvailability, date: firstDate, openCount: sameDayCount } };
+}
+
+function promoteExpanderIfEmptied(primary, expander) {
+  if (!Array.isArray(primary) || primary.length || !Array.isArray(expander) || !expander.length) return { primary, expander };
+  return { primary: [expander[0]], expander: expander.slice(1) };
+}
+function filterExcludedPayload(payload, excludedSet) {
+  if (!payload || !excludedSet.size) return payload;
+  const rawPrimary = excludeRefusedSlots(payload.primary, excludedSet);
+  const rawExpander = excludeRefusedSlots(payload.expander, excludedSet);
+  const calendarSlots = excludeRefusedSlots(payload.calendarSlots, excludedSet);
+  if (rawPrimary === payload.primary && rawExpander === payload.expander && calendarSlots === payload.calendarSlots) return payload;
+  const { primary, expander } = promoteExpanderIfEmptied(rawPrimary, rawExpander);
+  const remaining = calendarSlots?.length ? calendarSlots : [...(primary || []), ...(expander || [])];
+  return {
+    ...payload, primary, expander, calendarSlots,
+    ...(payload.summary ? { summary: null } : {}),
+    metadata: reconcileFirstDayMetadata(payload.metadata, remaining),
+  };
+}
+
+function excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass }) {
+  const set = new Set(excludedSlotKeys || []);
+  const isSlotUnavailable = (slot) => (glass && glassSlotIsStale(slot)) || set.has(slotBaseKey(slot));
+  return {
+    activeData: filterExcludedPayload(data, set),
+    activeSearchData: filterExcludedPayload(searchData, set),
+    activePickedData: filterExcludedPayload(pickedData, set),
+    filterSearchBody: (body) => filterExcludedPayload(body, set),
+    isSlotUnavailable,
+  };
+}
+
 export default function SlotPicker({
   website = false,
   token,
@@ -241,6 +292,7 @@ export default function SlotPicker({
   selectedSlotFallbackMeta = null,
   licenseNumber = null,
   refreshSignal,
+  excludedSlotKeys,
   serviceMode = 'recurring',
   selectedFrequency = null,
   // Bundle combo axes ({ mosquito: 'seasonal9' }): the mosquito tier changes
@@ -303,19 +355,21 @@ export default function SlotPicker({
     return () => clearInterval(id);
   }, [glass]);
 
+  const { activeData, activeSearchData, activePickedData, filterSearchBody, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
+
   // Report the first open slot's date up to the page (hero {date} token).
   // A loaded response with NO slots reports null so the page drops a stale
   // date instead of keeping an earlier claim (codex P2, PR #2439); before
   // load it stays silent so the page's neutral copy holds.
   useEffect(() => {
-    if (!onFirstSlotDate || !data) return;
+    if (!onFirstSlotDate || !activeData) return;
     // Apply the same staleness filter the pills use — otherwise the hero
     // promises a day whose slots render disabled. freshnessTick keeps the
     // claim honest while the page sits open.
-    const slots = [...(data?.primary || []), ...(data?.expander || [])];
+    const slots = [...(activeData?.primary || []), ...(activeData?.expander || [])];
     const firstOpen = glass ? slots.find((s) => !glassSlotIsStale(s)) : slots[0];
     onFirstSlotDate(firstOpen?.date || null);
-  }, [data, onFirstSlotDate, glass, freshnessTick]);
+  }, [activeData, onFirstSlotDate, glass, freshnessTick]);
 
   // Past-14-days look-ahead: reads the 90-day horizon once when the 14-day list
   // is a bookable answer with no slots (the dead end). See slotLookahead.js.
@@ -329,11 +383,11 @@ export default function SlotPicker({
     firstVisitService,
     refreshSignal,
     blocked,
-    data,
-    searchData,
-    pickedData,
+    data: activeData,
+    searchData: activeSearchData,
+    pickedData: activePickedData,
     pickedDate,
-    isStale: (slot) => glass && glassSlotIsStale(slot),
+    isStale: isSlotUnavailable,
     formatTime: (slot) => String(formatSlotDate(slot.date, slot.windowStart).window).split('–')[0],
     // Its reads hit the same slot route, so a 409 the page owns goes up from them too (codex pre-push P1).
     onRefusal: (_status, body) => pageTookRefusal(body),
@@ -346,12 +400,12 @@ export default function SlotPicker({
 
   // Every slot list currently on screen (default + full calendar + search + picked-date).
   const visibleSlots = [
-    ...bodySlots(data),
-    ...calendarBodySlots(data),
-    ...bodySlots(searchData),
-    ...calendarBodySlots(searchData),
-    ...bodySlots(pickedData),
-    ...calendarBodySlots(pickedData),
+    ...bodySlots(activeData),
+    ...calendarBodySlots(activeData),
+    ...bodySlots(activeSearchData),
+    ...calendarBodySlots(activeSearchData),
+    ...bodySlots(activePickedData),
+    ...calendarBodySlots(activePickedData),
     ...view.all,
   ];
   const selectedSlot = selectedSlotId
@@ -536,7 +590,7 @@ export default function SlotPicker({
     setPickedDay(null);
     selectSlot(null);
     setSearchData(body);
-    return { summary: body.summary };
+    return { summary: filterSearchBody(body).summary };
   };
 
   const clearFinder = () => {
@@ -612,15 +666,13 @@ export default function SlotPicker({
 
   // The list on screen: a search or picked-date result replaces the default
   // window (same rule as before — the finder results owned the list).
-  const activePayload = searchData || pickedData || null;
+  const activePayload = activeSearchData || activePickedData || null;
   const listSlots = (payload) => (payload ? [...(payload.primary || []), ...(payload.expander || [])] : []);
-  const shownSlots = (view.slots || bodySlots(activePayload || data))
-    .filter((slot) => !(glass && glassSlotIsStale(slot)));
+  const shownSlots = (view.slots || bodySlots(activePayload || activeData)).filter((slot) => !isSlotUnavailable(slot));
   // Full open pool feeds the calendar grid so every open day and time stays
   // selectable; `shownSlots` stays curated for the top-3 best-times strip.
-  const gridSlots = (view.slots ? view.all : calendarBodySlots(activePayload || data))
-    .filter((slot) => !(glass && glassSlotIsStale(slot)));
-  const rangeBounds = resolveGridRangeBounds({ searchData, pickedDate, view, data });
+  const gridSlots = (view.slots ? view.all : calendarBodySlots(activePayload || activeData)).filter((slot) => !isSlotUnavailable(slot));
+  const rangeBounds = resolveGridRangeBounds({ searchData: activeSearchData, pickedDate, view, data: activeData });
   const availability = toAvailability(gridSlots, rangeBounds);
   // The API lists are engine-ordered (soonest / route-optimal first) — the
   // top three feed the picker's "Our best times" strip.
@@ -653,7 +705,7 @@ export default function SlotPicker({
   const picker = (
     <>
       {!collapseWebsitePicker && view.notice ? <div style={{ fontSize: 14, color: W.textBody, marginBottom: 12 }}>{view.notice}</div> : null}
-      {!collapseWebsitePicker ? <NoTimeSoonNote blocked={blocked || !!firstVisitFrom} searching={!!activePayload} answer={data} slots={shownSlots} /> : null}
+      {!collapseWebsitePicker ? <NoTimeSoonNote blocked={blocked || !!firstVisitFrom} searching={!!activePayload} answer={activeData} slots={shownSlots} /> : null}
       <SchedulePicker
         frame="inner"
         availability={availability}
@@ -678,7 +730,7 @@ export default function SlotPicker({
     <>
       <SchedulePickerStyles />
       {view.notice ? <div style={{ fontSize: 14, color: W.textBody, marginBottom: 12 }}>{view.notice}</div> : null}
-      <NoTimeSoonNote blocked={blocked || !!firstVisitFrom} searching={false} answer={data} slots={shownSlots} />
+      <NoTimeSoonNote blocked={blocked || !!firstVisitFrom} searching={false} answer={activeData} slots={shownSlots} />
       <PickerBestTimes
         frame="inner"
         slots={rankedSlots}
@@ -815,7 +867,7 @@ export default function SlotPicker({
   // opening only from the REAL first slot (owner 2026-07-06: name the actual
   // date + city). Stale slots are skipped or the heading promises a day the
   // customer can't tap.
-  const allSlots = listSlots(data);
+  const allSlots = listSlots(activeData);
   const firstYmd = (glass ? allSlots.find((s) => !glassSlotIsStale(s)) : allSlots[0])?.date || null;
   const firstDateLabel = firstYmd
     ? new Date(`${firstYmd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
@@ -871,7 +923,7 @@ export default function SlotPicker({
         <>
           {search}
           {glass && !activePayload && !pickedDate && !pickedLoading ? (
-            <GlassScarcityBadge info={glassScarcityInfo(allSlots, data?.metadata?.firstDayAvailability)} />
+            <GlassScarcityBadge info={glassScarcityInfo(allSlots, activeData?.metadata?.firstDayAvailability)} />
           ) : null}
           {pickedLoading ? <div style={{ fontSize: 14, color: W.textCaption, marginBottom: 12 }}>Loading times…</div> : pickedError ? (
             <PickedDateError error={pickedError} onRetry={() => onPickDate(pickedDate)} />

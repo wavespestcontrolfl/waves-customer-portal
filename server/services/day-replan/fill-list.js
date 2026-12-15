@@ -390,7 +390,7 @@ const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String
  * A job's rain verdict for one fit, by its rain rule (`rule`: its area's hours and its rainFitFor class, null when the
  * class could not be read): when the fit would run in rain, 'in' for rain-safe work ('prefer') and 'out' for any other
  * job; null otherwise (dry, unknown, or no rule). The hours are the booked row's, as the booking ranking reads a slot
- * (customer-rain-rank.js slotRainTierOf: its window), to the modeled departure when the work runs past the row's end.
+ * (customer-rain-rank.js slotRainPlan: its window), to the modeled departure when the work runs past the row's end.
  */
 function rainVerdict(rule, day, fit, today, now = null) {
   if (!rule) return null;

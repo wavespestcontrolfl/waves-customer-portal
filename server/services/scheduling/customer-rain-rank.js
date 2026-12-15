@@ -98,10 +98,6 @@ async function customerRainPolicy({ serviceIdentity, serviceLabels = [], exclude
   }
 }
 
-async function customerRainTierOf(opts = {}) {
-  return (await customerRainPolicy(opts))?.tierOf || null;
-}
-
 // Public availability routes are unauthenticated, and each cold coordinate
 // costs an outbound forecast read (a paid one when NWS fails). So a read is
 // made only for a point inside the service area's coarse box, and at most
@@ -211,15 +207,6 @@ async function slotRainPlan(slots, opts = {}) {
   return { rainTierOf: wrapBookingSlotFn(policy.tierOf), isObservedWet: wrapBookingSlotFn(policy.isObservedWet), isLawn24h: Boolean(policy.isLawn24h) };
 }
 
-/**
- * The tier function for estimate slots ({ date, windowStart, windowEnd }),
- * or null (today's order). Preserved for existing callers and tests.
- */
-async function slotRainTierOf(slots, opts = {}) {
-  const plan = await slotRainPlan(slots, opts);
-  return plan.rainTierOf;
-}
-
 // An estimate's services as { name, serviceKey } for the classifier. A row's
 // display label can differ from the catalog name, so its catalog key settles
 // the identity ahead of it. In order: the verified key frozen on the line
@@ -294,6 +281,6 @@ function stampRainTiers(candidates, tierOf) {
 // Tier difference for a comparator's first key; 0 for unstamped rows.
 const rainTierDiff = (a, b) => (a.rain_tier ?? 0) - (b.rain_tier ?? 0);
 
-module.exports = { slotRainTierOf, slotRainPlan, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, applyDeferredObservedWetHide, customerRainPolicy, customerRainTierOf, stampRainTiers, withDisplayTier, rainTierDiff,
+module.exports = { slotRainPlan, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, applyDeferredObservedWetHide, customerRainPolicy, stampRainTiers, withDisplayTier, rainTierDiff,
   // The fill list's rain rule names an estimate's services as this page does (day-replan/fill-list.js).
   estimateServiceIdentities };

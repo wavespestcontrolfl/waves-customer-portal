@@ -958,6 +958,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     config,
     today: new Date(),
     excludeServiceIds: [svc.id],
+    routeCheckServiceId: svc.id,
     // Offer lists only (GATE_CUSTOMER_ROUTE_CHECK): the GET list and find-slots pass
     // `offer: true`. Every confirmation rebuild omits it, so it serves the unfiltered list.
     // The two list routes also omit it while a late-move limit holds the page back: the limit

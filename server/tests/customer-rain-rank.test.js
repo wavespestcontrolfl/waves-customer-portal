@@ -23,7 +23,7 @@ const { findAvailableSlots } = require('../services/scheduling/find-time');
 const { listOccupiedWindows } = require('../services/scheduling/occupancy');
 const { getHourlyRainOutlook } = require('../services/weather-forecast');
 const { buildBookingAvailability } = require('../routes/booking')._internals;
-const { customerRainTierOf, startCustomerRainRank, stampRainTiers, rainTierDiff, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
+const { customerRainPolicy, startCustomerRainRank, stampRainTiers, rainTierDiff, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 const dayOffset = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
@@ -243,13 +243,13 @@ describe('buildBookingAvailability rain rank', () => {
 describe('customer-rain-rank helpers', () => {
   test('skip (another ranking profile owns the order) reads nothing', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
-    expect(await customerRainTierOf({ serviceLabels: ['Pest Control'], lat: 1, lng: 2, skip: true, deps: { hourlyRain } })).toBeNull();
+    expect(await customerRainPolicy({ serviceLabels: ['Pest Control'], lat: 1, lng: 2, skip: true, deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
   test('a booking with no service is neutral: no forecast read', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
-    expect(await customerRainTierOf({ serviceLabels: [], lat: 1, lng: 2, deps: { hourlyRain } })).toBeNull();
+    expect(await customerRainPolicy({ serviceLabels: [], lat: 1, lng: 2, deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 

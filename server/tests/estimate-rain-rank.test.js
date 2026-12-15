@@ -15,7 +15,7 @@ const {
   firstDayAvailabilityForLead,
   withMakeRoomSlot,
 } = require('../services/estimate-slot-availability')._internals;
-const { slotRainTierOf, demoteByRainTier, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
+const { slotRainPlan, demoteByRainTier, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 const dayOffset = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
@@ -147,7 +147,7 @@ describe('demoteByRainTier', () => {
   });
 });
 
-describe('slotRainTierOf', () => {
+describe('slotRainPlan', () => {
   const IN_AREA = { point: { lat: 27.4, lng: -82.4 } };
   const HOURLY = Array.from({ length: 13 }, (_, i) => {
     const h = 7 + i;
@@ -156,7 +156,7 @@ describe('slotRainTierOf', () => {
   beforeEach(() => { rankTest._forecastStarts.length = 0; });
 
   test('an outdoor estimate: the wet window is tier 2, the dry one 0', async () => {
-    const tierOf = await slotRainTierOf([slot(D1, '14:00'), slot(D1, '08:00')], { services: [{ label: 'Pest Control', service: 'pest_control' }], ...IN_AREA, deps: { hourlyRain: async () => HOURLY } });
+    const { rainTierOf: tierOf } = await slotRainPlan([slot(D1, '14:00'), slot(D1, '08:00')], { services: [{ label: 'Pest Control', service: 'pest_control' }], ...IN_AREA, deps: { hourlyRain: async () => HOURLY } });
     expect(tierOf(slot(D1, '14:00'))).toBe(2);
     expect(tierOf(slot(D1, '08:00'))).toBe(0);
   });
@@ -167,14 +167,14 @@ describe('slotRainTierOf', () => {
       .mockImplementation(async ({ service_key_snapshot: key }) => ({ serviceKey: key || null, findingsType: null }));
     const opts = { ...IN_AREA, deps: { hourlyRain: async () => HOURLY } };
     // An inspection sold under a label that reads like spray work: rain-OK, so the wet window is tier 0.
-    const inspection = await slotRainTierOf([slot(D1, '14:00')], { services: [{ label: 'Exterior Spray Package', catalogServiceKey: 'wdo_inspection' }], ...opts });
+    const { rainTierOf: inspection } = await slotRainPlan([slot(D1, '14:00')], { services: [{ label: 'Exterior Spray Package', catalogServiceKey: 'wdo_inspection' }], ...opts });
     expect(inspection(slot(D1, '14:00'))).toBe(0);
     expect(spy).toHaveBeenCalledWith({ service_type: 'Exterior Spray Package', service_key_snapshot: 'wdo_inspection' }, undefined);
     // Spray work sold under a label that reads like an inspection: outdoor, tier 2.
-    const spray = await slotRainTierOf([slot(D1, '14:00')], { services: [{ label: 'Home Inspection Visit', catalogServiceKey: 'pest_general_quarterly' }], ...opts });
+    const { rainTierOf: spray } = await slotRainPlan([slot(D1, '14:00')], { services: [{ label: 'Home Inspection Visit', catalogServiceKey: 'pest_general_quarterly' }], ...opts });
     expect(spray(slot(D1, '14:00'))).toBe(2);
     // A recurring row has no frozen key, only the one the catalog lookup resolved.
-    const resolved = await slotRainTierOf([slot(D1, '14:00')], { services: [{ label: 'Rodent Program', service: 'rodent_bait', resolvedServiceKey: 'rodent_bait_quarterly' }], ...opts });
+    const { rainTierOf: resolved } = await slotRainPlan([slot(D1, '14:00')], { services: [{ label: 'Rodent Program', service: 'rodent_bait', resolvedServiceKey: 'rodent_bait_quarterly' }], ...opts });
     expect(resolved(slot(D1, '14:00'))).toBe(0);
     spy.mockRestore();
   });
@@ -186,12 +186,12 @@ describe('slotRainTierOf', () => {
     const row = { label: 'Rodent Bait Stations', service: 'rodent_bait' };
     const profile = { serviceMode: 'recurring', services: [row] };
     const catalogLinkForProfile = jest.fn(async () => ({ service_key: 'rodent_bait_quarterly' }));
-    const tierOf = await slotRainTierOf([slot(D1, '14:00')], { profile, ...IN_AREA, deps: { hourlyRain: async () => HOURLY, catalogLinkForProfile } });
+    const { rainTierOf: tierOf } = await slotRainPlan([slot(D1, '14:00')], { profile, ...IN_AREA, deps: { hourlyRain: async () => HOURLY, catalogLinkForProfile } });
     // The label alone reads as outdoor; the looked-up key is rain-OK.
     expect(tierOf(slot(D1, '14:00'))).toBe(0);
     expect(catalogLinkForProfile).toHaveBeenCalledWith(undefined, { ...profile, services: [row] });
     // A failed lookup leaves the label (word rules): outdoor, tier 2.
-    const failing = await slotRainTierOf([slot(D1, '14:00')], { profile, ...IN_AREA, deps: { hourlyRain: async () => HOURLY, catalogLinkForProfile: async () => { throw new Error('down'); } } });
+    const { rainTierOf: failing } = await slotRainPlan([slot(D1, '14:00')], { profile, ...IN_AREA, deps: { hourlyRain: async () => HOURLY, catalogLinkForProfile: async () => { throw new Error('down'); } } });
     expect(failing(slot(D1, '14:00'))).toBe(2);
     spy.mockRestore();
   });
@@ -202,9 +202,9 @@ describe('slotRainTierOf', () => {
       .mockImplementation(async ({ service_key_snapshot: key }) => ({ serviceKey: key || null, findingsType: null }));
     const inspections = Array.from({ length: 13 }, (_, i) => ({ label: `Inspection ${i}`, catalogServiceKey: 'wdo_inspection' }));
     const opts = { ...IN_AREA, deps: { hourlyRain: async () => HOURLY } };
-    const over = await slotRainTierOf([slot(D1, '14:00')], { services: inspections, ...opts });
+    const { rainTierOf: over } = await slotRainPlan([slot(D1, '14:00')], { services: inspections, ...opts });
     expect(over(slot(D1, '14:00'))).toBe(2);
-    const atCap = await slotRainTierOf([slot(D1, '14:00')], { services: inspections.slice(0, 12), ...opts });
+    const { rainTierOf: atCap } = await slotRainPlan([slot(D1, '14:00')], { services: inspections.slice(0, 12), ...opts });
     expect(atCap(slot(D1, '14:00'))).toBe(0);
     spy.mockRestore();
   });
@@ -220,7 +220,7 @@ describe('slotRainTierOf', () => {
       { label: 'Lawn Care', service: 'lawn_care', catalogServiceKey: 'lawn_care_monthly' },
     ] };
     expect(appointmentServicesFor(profile).map((s) => s.service)).toEqual(['rodent_bait']);
-    const tierOf = await slotRainTierOf([slot(D1, '14:00')], { profile, services: appointmentServicesFor(profile), ...IN_AREA, deps: { hourlyRain: async () => HOURLY } });
+    const { rainTierOf: tierOf } = await slotRainPlan([slot(D1, '14:00')], { profile, services: appointmentServicesFor(profile), ...IN_AREA, deps: { hourlyRain: async () => HOURLY } });
     expect(tierOf(slot(D1, '14:00'))).toBe(0);
     // One-time work and a combined allocation keep every service.
     expect(appointmentServicesFor({ ...profile, serviceMode: 'one_time' })).toHaveLength(2);
@@ -232,18 +232,17 @@ describe('slotRainTierOf', () => {
 
   test('no slot inside the 3 dates: null, nothing read', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
-    expect(await slotRainTierOf([slot(dayOffset(9), '09:00')], { services: ['Pest Control'], ...IN_AREA, deps: { hourlyRain } })).toBeNull();
+    expect((await slotRainPlan([slot(dayOffset(9), '09:00')], { services: ['Pest Control'], ...IN_AREA, deps: { hourlyRain } })).rainTierOf).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
   test('no coordinates: null (no forecast point)', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
-    expect(await slotRainTierOf([slot(D1, '14:00')], { services: ['Pest Control'], deps: { hourlyRain } })).toBeNull();
+    expect((await slotRainPlan([slot(D1, '14:00')], { services: ['Pest Control'], deps: { hourlyRain } })).rainTierOf).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
   test('slotRainPlan detects observed 24h rain for one-time lawn weed estimates and keeps forecast demote-only', async () => {
-    const { slotRainPlan } = require('../services/scheduling/customer-rain-rank');
     const { filterObservedWetSlots } = require('../services/scheduling/recent-observed-rain');
     const now = new Date('2026-12-14T22:00:00Z');
     const obsSnapshot = {
