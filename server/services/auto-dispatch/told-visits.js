@@ -146,12 +146,15 @@ async function resolvePromises(conn, ids, now, options = {}) {
   if (!options.onSnapshot && opensSnapshot(conn)) {
     return conn.transaction((trx) => resolvePromises(trx, ids, now, { ...options, onSnapshot: true }), SNAPSHOT);
   }
-  const { sameDateOnly = false, membersOut = null, firstOut = null, candidatesOut = null } = options;
+  const { sameDateOnly = false, membersOut = null, firstOut = null, candidatesOut = null, latestByVisitOut = null } = options;
   const detector = require('../no-show-detector');
   const wanted = ids.map(String);
   const { stopOf, memberIds, dateOf, rowOf } = await loadStopMembers(conn, wanted);
   const events = await detector.loadPromiseEvents(conn, [...new Set([...wanted, ...memberIds])], { now });
   const latest = detector.latestPromises(events, now);
+  if (latestByVisitOut) {
+    for (const [k, v] of latest.entries()) latestByVisitOut.set(k, v);
+  }
   const eventsByVisit = detector.byVisit(events);
   // `sameDateOnly` may be the EXPECTED date (the date a confirmation replay renders, time-promise
   // dayOnlyReplayDecision): the filter then uses that date, and a visit observed on another date (or none) answers an
@@ -204,78 +207,104 @@ function earliestToldOnDate(events, visitDate, now) {
 }
 
 const SIGNUP_CONFIRMATION_TEMPLATE_KEYS = Object.freeze([
-  'estimate.accepted_signup',
-  'estimate.accepted_onboarding',
-  'estimate.accepted_additional_property',
+  'estimate.accepted_signup', 'estimate.accepted_onboarding', 'estimate.accepted_additional_property',
 ]);
 const DELIVERED_EMAIL_STATUSES = Object.freeze([
   'sent', 'processed', 'delivered', 'complained', 'spam_report', 'unsubscribed',
 ]);
-
+const DELIVERED_EMAIL_STATUS_SET = new Set(DELIVERED_EMAIL_STATUSES);
+const QUEUED_IN_FLIGHT_MS = 2 * 60 * 1000;
 const SIGNUP_APPOINTMENT_PREFIX = 'Your first visit is scheduled for ';
+const DELIVERED_STATUS_SQL = DELIVERED_EMAIL_STATUSES.map((s) => `'${s}'`).join(', ');
+const EFFECTIVE_SIGNUP_SENT_SQL = `COALESCE(
+  CASE WHEN em.status IN (${DELIVERED_STATUS_SQL}) AND em.sent_at IS NOT NULL THEN em.sent_at END,
+  CASE WHEN rec.status IN (${DELIVERED_STATUS_SQL}) AND rec.sent_at IS NOT NULL THEN rec.sent_at END,
+  CASE WHEN em.status = 'queued' THEN COALESCE(em.queued_at, em.created_at) END,
+  CASE WHEN rec.status = 'queued' THEN COALESCE(rec.queued_at, rec.created_at) END
+)`;
 
-/**
- * Does a stored estimate-accepted `appointment_line` match the visit's slot
- * `(scheduledDate, windowStart)`? Reuses the sender's own `appointmentLineFor`
- * formatter so multi-service estimates only lock the visit whose slot was
- * quoted, direct admin slot edits without reschedule_log unlock, and end-only
- * duration edits keep the lock. Non-standard copy or unreadable dates fail
- * closed (true).
- */
+function toMsOrNaN(value) {
+  if (value == null) return NaN;
+  const ms = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+function resolveEmailLegMs({ status, sentAt, queuedAt, createdAt }, nowMs, includeInFlight) {
+  if ((status == null && sentAt != null) || DELIVERED_EMAIL_STATUS_SET.has(status)) {
+    const ms = toMsOrNaN(sentAt);
+    return Number.isFinite(ms) && ms <= nowMs ? ms : NaN;
+  }
+  if (includeInFlight && status === 'queued') {
+    const ms = toMsOrNaN(queuedAt || createdAt);
+    return Number.isFinite(ms) && ms <= nowMs && ms >= nowMs - QUEUED_IN_FLIGHT_MS ? ms : NaN;
+  }
+  return NaN;
+}
+
+function resolveSignupEmailEffectiveMs(row, now = new Date(), { includeInFlight = true } = {}) {
+  const nowMs = toMsOrNaN(now);
+  if (!Number.isFinite(nowMs) || !row) return NaN;
+  const origMs = resolveEmailLegMs({ status: row.status, sentAt: row.sent_at, queuedAt: row.queued_at, createdAt: row.created_at }, nowMs, includeInFlight);
+  const recMs = resolveEmailLegMs({ status: row.recovery_status, sentAt: row.recovery_sent_at, queuedAt: row.recovery_queued_at, createdAt: row.recovery_created_at }, nowMs, includeInFlight);
+  if (Number.isFinite(origMs) && Number.isFinite(recMs)) return Math.max(origMs, recMs);
+  return Number.isFinite(origMs) ? origMs : recMs;
+}
+
 function signupEmailMatchesVisitSlot(appointmentLine, scheduledDate, windowStart) {
   const line = String(appointmentLine || '').trim();
   if (!line) return false;
   if (!line.startsWith(SIGNUP_APPOINTMENT_PREFIX)) return true;
-  const { toDateStr } = require('./dates');
-  const dateStr = toDateStr(scheduledDate);
+  const dateStr = require('./dates').toDateStr(scheduledDate);
   if (!dateStr) return true;
-  const expected = require('../estimate-accepted-email')._private.appointmentLineFor({
-    scheduled_date: dateStr,
-    window_start: windowStart || null,
-  });
+  const expected = require('../estimate-accepted-email')._private.appointmentLineFor({ scheduled_date: dateStr, window_start: windowStart || null });
   return !expected || line === expected;
 }
 
-/**
- * Delivered estimate-accepted signup/onboarding emails that stated a concrete
- * first-visit appointment line (`payload_snapshot->>'appointment_line'`),
- * scoped strictly to root/one-time visits (`recurring_parent_id IS NULL`) whose
- * current `(scheduled_date, window_start)` still matches the quoted line so
- * recurring Visit 2+ rows, unquoted multi-service siblings, and moved visits
- * are never locked. Supersession reuses `eligibility.placementSql('rl.')` so
- * end-only duration edits and technician reassignments do not clear the lock.
- * Kept strictly in told-visits (auto-dispatch and day-replan only) so
- * appointment-reminders and no-show-detector are unaffected.
- */
+function applySignupDeliveryFilter(qb, now, inFlightFloor) {
+  qb.where(function origDelivered() {
+    this.whereIn('em.status', DELIVERED_EMAIL_STATUSES).whereNotNull('em.sent_at').where('em.sent_at', '<=', now);
+  }).orWhere(function recDelivered() {
+    this.whereIn('rec.status', DELIVERED_EMAIL_STATUSES).whereNotNull('rec.sent_at').where('rec.sent_at', '<=', now);
+  }).orWhere(function origInFlight() {
+    this.where('em.status', 'queued').whereRaw('COALESCE(em.queued_at, em.created_at) BETWEEN ? AND ?', [inFlightFloor, now]);
+  }).orWhere(function recInFlight() {
+    this.where('rec.status', 'queued').whereRaw('COALESCE(rec.queued_at, rec.created_at) BETWEEN ? AND ?', [inFlightFloor, now]);
+  });
+}
+
+// Delivered or active in-flight estimate-accepted confirmation emails (including bounce_recovery:<id> resends)
+// for root/one-time visits whose current slot still matches the quoted appointment_line. Scoped strictly to
+// told-visits (auto-dispatch and day-replan only) so reminders and no-show-detector are unaffected.
 async function loadSignupEmailToldRows(conn, ids, now = new Date()) {
   const wanted = [...new Set((ids || []).filter((v) => v != null).map(String))];
   if (!wanted.length) return [];
   const { placementSql } = require('./eligibility');
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const inFlightFloor = new Date(nowDate.getTime() - QUEUED_IN_FLIGHT_MS);
   const rows = await conn('scheduled_services as sv')
     .join('email_messages as em', function joinSignupEmail() {
       this.on(conn.raw("split_part(em.idempotency_key, ':', 2) = sv.source_estimate_id::text"));
+    })
+    .leftJoin('email_messages as rec', function joinRecoveryEmail() {
+      this.on(conn.raw("rec.idempotency_key = 'bounce_recovery:' || em.id::text"));
     })
     .whereIn('sv.id', wanted)
     .whereNull('sv.recurring_parent_id')
     .whereNotNull('sv.source_estimate_id')
     .whereIn('em.template_key', SIGNUP_CONFIRMATION_TEMPLATE_KEYS)
-    .whereIn('em.status', DELIVERED_EMAIL_STATUSES)
-    .whereNotNull('em.sent_at')
-    .where('em.sent_at', '<=', now)
+    .where(function filterDeliveredOrInFlight() { applySignupDeliveryFilter(this, nowDate, inFlightFloor); })
     .whereRaw("NULLIF(BTRIM(COALESCE(em.payload_snapshot->>'appointment_line', '')), '') IS NOT NULL")
-    .whereRaw('(sv.date_exception_at IS NULL OR sv.date_exception_at <= em.sent_at)')
+    .whereRaw(`(sv.date_exception_at IS NULL OR sv.date_exception_at <= ${EFFECTIVE_SIGNUP_SENT_SQL})`)
     .whereRaw(`NOT EXISTS (
       SELECT 1 FROM reschedule_log rl
-      WHERE rl.scheduled_service_id = sv.id
-        AND rl.new_date IS NOT NULL
-        AND rl.created_at > em.sent_at
-        AND ${placementSql('rl.')}
+      WHERE rl.scheduled_service_id = sv.id AND rl.new_date IS NOT NULL
+        AND rl.created_at > ${EFFECTIVE_SIGNUP_SENT_SQL} AND ${placementSql('rl.')}
     )`)
     .select(
-      'sv.id as visit_id',
-      'sv.scheduled_date',
-      'sv.window_start',
-      'em.sent_at',
+      'sv.id as visit_id', 'sv.scheduled_date', 'sv.window_start',
+      'em.status', 'em.sent_at', 'em.queued_at', 'em.created_at',
+      'rec.status as recovery_status', 'rec.sent_at as recovery_sent_at',
+      'rec.queued_at as recovery_queued_at', 'rec.created_at as recovery_created_at',
       conn.raw("em.payload_snapshot->>'appointment_line' as appointment_line"),
     );
   return (rows || []).filter((r) => (
@@ -285,12 +314,12 @@ async function loadSignupEmailToldRows(conn, ids, now = new Date()) {
   ));
 }
 
-function latestSignupSentAtByVisit(rows) {
+function latestSignupSentAtByVisit(rows, now = new Date()) {
   const byVisit = new Map();
   for (const r of rows || []) {
     if (r?.visit_id == null) continue;
     const key = String(r.visit_id);
-    const ms = r.sent_at ? new Date(r.sent_at).getTime() : NaN;
+    const ms = resolveSignupEmailEffectiveMs(r, now, { includeInFlight: true });
     if (!Number.isFinite(ms)) continue;
     const prev = byVisit.get(key);
     if (prev == null || ms > prev) byVisit.set(key, ms);
@@ -298,54 +327,51 @@ function latestSignupSentAtByVisit(rows) {
   return byVisit;
 }
 
-function signupEmailToldForStop(id, membersOut, candidatesOut, signupByVisit) {
+function signupEmailToldForStop(id, membersOut, latestByVisitOut, signupByVisit) {
   const memberIds = (membersOut.get(id) || []).map((m) => String(m.id));
   const checkIds = memberIds.length ? memberIds : [String(id)];
-  let latestSentMs = null;
-  for (const mid of checkIds) {
-    const ms = signupByVisit.get(mid);
-    if (ms != null && (latestSentMs == null || ms > latestSentMs)) latestSentMs = ms;
-  }
-  if (latestSentMs == null) return false;
-  const withdrawnNewer = (candidatesOut.get(id) || []).some((p) => {
-    if (!p || p.withdrawn !== true || !p.communicated_at) return false;
-    const at = new Date(p.communicated_at).getTime();
-    return Number.isFinite(at) && at > latestSentMs;
+  return checkIds.some((mid) => {
+    const sentMs = signupByVisit.get(mid);
+    if (sentMs == null) return false;
+    const ownLatest = latestByVisitOut.get(mid);
+    if (!ownLatest || ownLatest.withdrawn !== true || !ownLatest.communicated_at) return true;
+    const at = new Date(ownLatest.communicated_at).getTime();
+    return !Number.isFinite(at) || at <= sentMs;
   });
-  return !withdrawnNewer;
 }
 
-/** Set of requested ids whose root/one-time visit received a delivered estimate-accepted confirmation email
- *  quoting an appointment_line that has not since been superseded by a move. Throws on DB failure (fail closed). */
+/** Set of requested ids whose root/one-time visit received a delivered (or active in-flight) estimate-accepted
+ *  confirmation email quoting an appointment_line that has not since been superseded by a move. Throws on DB failure (fail closed). */
 async function loadSignupEmailToldVisitIds(conn, ids, now = new Date()) {
   if (!ids || ids.length === 0) return new Set();
-  const signupByVisit = latestSignupSentAtByVisit(await loadSignupEmailToldRows(conn, ids, now));
+  const signupByVisit = latestSignupSentAtByVisit(await loadSignupEmailToldRows(conn, ids, now), now);
   return new Set(ids.filter((id) => signupByVisit.has(String(id))));
 }
 
 /** Set of the given ids whose communicated window (the visit's own latest promise, or its stop's) locks the visit
  *  against automatic moves on its current date (`sameDateOnly: true` by default so stale reminders from missed or
  *  rebooked dates do not freeze the new date). Delivered 72-hour day-only reminders (`tier === 'reminder72h'`) lock
- *  the date even when `anyPromise` is false, while pre-72h day-only confirmations stay movable (W20). Delivered
- *  estimate-accepted confirmation emails with an appointment_line also lock unmoved root/one-time visits (owner
- *  2026-12-15). With `anyPromise` (GATE_DAY_ONLY_PROMISE) ANY resolved promise counts. A withdrawn promise never counts. */
+ *  the date even when `anyPromise` is false, while pre-72h day-only confirmations stay movable (W20). Delivered or
+ *  in-flight estimate-accepted confirmation emails with an appointment_line also lock unmoved root/one-time visits
+ *  (owner 2026-12-15). With `anyPromise` (GATE_DAY_ONLY_PROMISE) ANY resolved promise counts. A withdrawn promise never counts. */
 async function loadToldVisitIds(conn, ids, now = new Date(), { anyPromise = false, sameDateOnly = true } = {}) {
   if (!ids || ids.length === 0) return new Set();
   return readSnapshot(conn, async (snap) => {
     const candidatesOut = new Map();
     const membersOut = new Map();
-    await resolvePromises(snap, ids, now, { sameDateOnly, candidatesOut, membersOut });
+    const latestByVisitOut = new Map();
+    await resolvePromises(snap, ids, now, { sameDateOnly, candidatesOut, membersOut, latestByVisitOut });
     const allMemberIds = [...new Set([
       ...ids.map(String),
       ...[...membersOut.values()].flatMap((list) => list.map((m) => String(m.id))),
     ])];
-    const signupByVisit = latestSignupSentAtByVisit(await loadSignupEmailToldRows(snap, allMemberIds, now));
+    const signupByVisit = latestSignupSentAtByVisit(await loadSignupEmailToldRows(snap, allMemberIds, now), now);
     return new Set(ids.filter((id) => (
       (candidatesOut.get(id) || []).some((promise) => (
         !!promise && promise.withdrawn !== true
         && (anyPromise || promise.start_at != null || (promise.tier === 'reminder72h' && promise.level === 'day'))
       ))
-      || signupEmailToldForStop(id, membersOut, candidatesOut, signupByVisit)
+      || signupEmailToldForStop(id, membersOut, latestByVisitOut, signupByVisit)
     )));
   });
 }
@@ -421,5 +447,7 @@ module.exports = {
   NIGHT_FREEZE_ANY_PROMISE,
   SIGNUP_CONFIRMATION_TEMPLATE_KEYS,
   DELIVERED_EMAIL_STATUSES,
+  QUEUED_IN_FLIGHT_MS,
+  resolveSignupEmailEffectiveMs,
   signupEmailMatchesVisitSlot,
   earliestToldOnDate, loadToldVisitIds, loadSignupEmailToldVisitIds, loadSignupEmailToldRows, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };

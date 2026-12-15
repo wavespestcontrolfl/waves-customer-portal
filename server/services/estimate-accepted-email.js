@@ -328,19 +328,70 @@ async function resolveRecipient({ customerId, estimateId }) {
   return { email, handoffCheck, firstName: clean(customer?.first_name || greetingFirstToken({ customerName: own?.customer_name, customer })) || 'there' };
 }
 
+const DEAD_APPOINTMENT_STATUSES = new Set(['cancelled', 'rescheduled', 'no_show']);
+
+// Re-read the visit row under FOR SHARE after email_messages is durably queued
+// so any concurrent auto-dispatch or day-replan transaction holding FOR UPDATE
+// either sees the queued row and refuses its move, or commits first and causes
+// this handoff check to abort pre-provider (retryable) instead of sending a
+// stale appointment time.
+async function appointmentSlotStillMatches(appointmentId, expectedLine) {
+  const row = await db('scheduled_services')
+    .where({ id: appointmentId })
+    .forShare()
+    .first('scheduled_date', 'window_start', 'status');
+  if (!row || DEAD_APPOINTMENT_STATUSES.has(String(row.status || '').toLowerCase())) return false;
+  return appointmentLineFor(row) === expectedLine;
+}
+
+function buildOnboardingHandoffHook(ctx, appointmentLine, onAbort) {
+  const checkContact = Boolean(ctx.recipient.handoffCheck);
+  const checkSlot = Boolean(appointmentLine && ctx.appointment?.id);
+  if (!checkContact && !checkSlot) return null;
+  return async () => {
+    if (checkContact) {
+      try {
+        const declined = await require('./contact-notification-prefs')
+          .contactEmailDeclines(ctx.customerId, ctx.recipient.email, { requireSlot: ctx.recipient.handoffCheck === 'slot' });
+        if (declined) { onAbort('contact_declined'); return false; }
+      } catch (err) {
+        logger.warn(`[estimate-accepted-email] contact choices unreadable at the handoff for estimate ${ctx.estimateId}: ${err.message}`);
+        onAbort('contact_declined');
+        return false;
+      }
+    }
+    if (checkSlot) {
+      try {
+        if (!(await appointmentSlotStillMatches(ctx.appointment.id, appointmentLine))) {
+          onAbort('appointment_slot_changed');
+          return false;
+        }
+      } catch (err) {
+        logger.warn(`[estimate-accepted-email] appointment slot unreadable at the handoff for estimate ${ctx.estimateId}: ${err.message}`);
+        onAbort('appointment_slot_changed');
+        return false;
+      }
+    }
+    return true;
+  };
+}
+
 // One send of the onboarding email: the combined signup variant when given,
 // else the plain email. When the combined template (or the short one) is
 // unavailable the customer still gets the plain email exactly as today, and
 // membership.started goes out separately because nothing was folded in.
 // Returns the sendTemplate result and the variant that actually went out.
 async function sendOnboardingTemplate(ctx, variant) {
+  const appointmentLine = appointmentLineFor(ctx.appointment);
+  let abortReason = null;
+  const onQueued = buildOnboardingHandoffHook(ctx, appointmentLine, (reason) => { abortReason = reason; });
   const send = (v) => EmailTemplateLibrary.sendTemplate({
     templateKey: v ? v.templateKey : BASE_TEMPLATE_KEY,
     to: ctx.recipient.email,
     payload: {
       first_name: ctx.recipient.firstName,
       service_type: clean(ctx.serviceLabel) || 'service',
-      appointment_line: appointmentLineFor(ctx.appointment),
+      appointment_line: appointmentLine,
       acceptance_note: ctx.acceptanceNote,
       customer_portal_url: portalUrl('/login'),
       company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
@@ -354,25 +405,7 @@ async function sendOnboardingTemplate(ctx, variant) {
     // SendGrid 4xx bodies can echo the recipient address — keep provider
     // errors out of the logs and log a redacted reason below.
     suppressProviderErrorLog: true,
-    // A contact's address re-checked immediately before the provider call
-    // (codex #6363 r27 P2): a decline that lands during the library's own
-    // template / idempotency / suppression awaits aborts the send; an
-    // unreadable table aborts too (fail closed). An address that matched a
-    // contact slot at resolution must still occupy one (requireSlot, r28
-    // security P2); an unmatched estimate address is only re-read for a
-    // decline. The holder's own address and a customer-less accept were
-    // never checked and are not re-checked.
-    ...(ctx.recipient.handoffCheck ? {
-      onQueued: async () => {
-        try {
-          return !(await require('./contact-notification-prefs')
-            .contactEmailDeclines(ctx.customerId, ctx.recipient.email, { requireSlot: ctx.recipient.handoffCheck === 'slot' }));
-        } catch (err) {
-          logger.warn(`[estimate-accepted-email] contact choices unreadable at the handoff for estimate ${ctx.estimateId}: ${err.message}`);
-          return false;
-        }
-      },
-    } : {}),
+    ...(onQueued ? { onQueued } : {}),
   });
   let sent = { result: null, variant };
   try {
@@ -380,11 +413,17 @@ async function sendOnboardingTemplate(ctx, variant) {
   } catch (err) {
     if (!variant || !isTemplateUnavailable(err)) throw err;
     logger.warn(`[estimate-accepted-email] ${variant.templateKey} unavailable for estimate ${ctx.estimateId}; sending the plain onboarding email`);
+    abortReason = null;
     sent = { result: await send(null), variant: null };
   }
-  // Aborted at the handoff: nothing reached the provider; the contact's
-  // decline is terminal for this address, like a suppression.
-  if (sent.result?.aborted) sent = { ...sent, result: { sent: false, blocked: true, reason: 'contact_declined' } };
+  // Aborted at the handoff: nothing reached the provider. A contact decline is
+  // terminal for this address (like a suppression), while a concurrent slot
+  // change stays transient so a retry can email the updated time.
+  if (sent.result?.aborted) {
+    sent = abortReason === 'appointment_slot_changed'
+      ? { ...sent, result: { sent: false, outcome: 'failed', reason: 'appointment_slot_changed' } }
+      : { ...sent, result: { sent: false, blocked: true, reason: 'contact_declined' } };
+  }
   const { result } = sent;
   if (result?.sent) logger.info(`[estimate-accepted-email] onboarding email sent for estimate ${ctx.estimateId}`);
   else logger.info(`[estimate-accepted-email] onboarding email NOT sent for estimate ${ctx.estimateId} (${result?.blocked ? 'suppression-blocked' : (result?.reason || 'not sent')})`);

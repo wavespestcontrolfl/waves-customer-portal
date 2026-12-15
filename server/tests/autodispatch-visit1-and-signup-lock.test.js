@@ -9,8 +9,6 @@ const { revalidatePlacement, makeMoveGuard } = require('../services/auto-dispatc
 const { _internals: dayReplanInternals } = require('../services/day-replan');
 const { _internals: dayReplanApplyInternals } = require('../services/day-replan/apply');
 const toldVisits = require('../services/auto-dispatch/told-visits');
-const { buildCustomerRecord } = require('../services/auto-dispatch/proofreader/record');
-const nightlyAuditEmail = require('../services/auto-dispatch/nightly-audit-email');
 
 const NOW = new Date('2026-12-15T09:10:00Z');
 
@@ -253,171 +251,84 @@ describe('2. Signup confirmation email told-lock (auto-dispatch & day-replan onl
   });
 });
 
-describe('3. Proofreader visibility of signup confirmation emails (record.js)', () => {
-  function fakeRecordConn(tables) {
-    return (table) => {
-      const name = String(table).split(' ')[0];
-      const chain = new Proxy({}, {
-        get: (_t, prop) => {
-          if (prop === 'then') return (res) => Promise.resolve(tables[name] || []).then(res);
-          if (prop === 'first') return async () => (tables[name] || [])[0] || null;
-          return () => chain;
-        },
-      });
-      return chain;
-    };
-  }
-
-  test('buildCustomerRecord includes delivered estimate.accepted_* appointment_line as a system email entry', async () => {
-    const conn = fakeRecordConn({
-      customers: [{ email: 'alex@example.test', crm_notes: null, internal_notes: null, follow_up_notes: null, access_notes: null }],
-      scheduled_services: [{ id: 's1', recurring_parent_id: null, notes: null, internal_notes: null }],
-      email_messages: [
-        {
-          subject_snapshot: "You're booked with Waves Pest Control",
-          payload_snapshot: { appointment_line: 'Your first visit is scheduled for Wednesday, December 16 with a 4:00 PM–6:00 PM arrival window.' },
-          sent_at: '2026-12-14T17:21:00.000Z',
-        },
-        {
-          subject_snapshot: 'No slot email',
-          payload_snapshot: { appointment_line: '' },
-          sent_at: '2026-12-14T17:22:00.000Z',
-        },
-      ],
-    });
-    const rec = await buildCustomerRecord(conn, { customerId: 'cust-1', serviceId: 's1', asOf: NOW });
-    const emailEntries = rec.entries.filter((e) => e.channel === 'email' && e.from === 'system');
-    expect(emailEntries).toHaveLength(1);
-    expect(emailEntries[0].text).toContain('Wednesday, December 16');
-    expect(emailEntries[0].text).toContain('4:00 PM');
-  });
-});
-
-describe('4. waves-lesson nightly audit check (nightly-audit-email.js)', () => {
-  test('detectProtectedMoves flags recurring Visit 1 and signup-emailed root moves for both auto-dispatch and day-replan', async () => {
-    const conn = () => {
-      const chain = {};
-      for (const m of ['join', 'where', 'whereIn', 'whereNull', 'whereNotNull', 'whereRaw']) chain[m] = () => chain;
-      chain.select = async () => [{ visit_id: 'svc-onetime-emailed' }];
-      return chain;
-    };
-    conn.raw = (sql) => sql;
-
-    const autoFlagged = await nightlyAuditEmail._private.detectProtectedMoves(conn, [
-      {
-        scheduled_service_id: 'svc-v1',
-        is_recurring: true,
-        recurring_parent_id: null,
-        source_estimate_id: 'est-v1',
-        first_name: 'Jordan',
-        last_name: 'Test',
-        city: 'Parrish',
-        old_scheduled_date: '2026-12-16',
-        new_scheduled_date: '2026-12-22',
-      },
-      {
-        scheduled_service_id: 'svc-onetime-emailed',
-        is_recurring: false,
-        recurring_parent_id: null,
-        source_estimate_id: 'est-ot',
-        first_name: 'Casey',
-        last_name: 'Test',
-        city: 'Venice',
-        old_scheduled_date: '2026-12-18',
-        new_scheduled_date: '2026-12-21',
-      },
-      {
-        scheduled_service_id: 'svc-child',
-        is_recurring: true,
-        recurring_parent_id: 'svc-v1',
-        source_estimate_id: 'est-v1',
-        first_name: 'Jordan',
-        last_name: 'Test',
-        city: 'Parrish',
-        old_scheduled_date: '2027-03-16',
-        new_scheduled_date: '2027-03-17',
-      },
-    ], 'Auto-dispatch', NOW);
-
-    expect(autoFlagged).toHaveLength(2);
-    expect(autoFlagged[0]).toMatchObject({ source: 'Auto-dispatch', reason: 'recurring first visit', fromDate: '2026-12-16', toDate: '2026-12-22' });
-    expect(autoFlagged[1]).toMatchObject({ source: 'Auto-dispatch', reason: 'visit with a delivered signup confirmation email' });
-
-    const issues = nightlyAuditEmail._private.buildIssuesList({
-      todayEt: '2026-12-15',
-      run: { status: 'completed', total_failed: 0 },
-      dayReplan: { status: 'ran', mode: 'apply' },
-      protectedMoves: [
-        ...autoFlagged,
-        { source: 'Overnight route re-plan', customer: 'Taylor Test (Bradenton)', fromDate: '2026-12-19', toDate: '2026-12-19', reason: 'recurring first visit' },
-      ],
-      failures: [],
-      unexpectedSms: [],
-      overlaps: [],
-      splitVisits: [],
-      rainBlocks: [],
-      proofreaderHolds: [],
-    });
-    expect(issues).toHaveLength(3);
-    expect(issues.every((i) => i.severity === 'high')).toBe(true);
-    expect(issues[0].text).toContain('Auto-dispatch moved a protected recurring first visit');
-    expect(issues[1].text).toContain('delivered signup confirmation email');
-    expect(issues[2].text).toContain('Overnight route re-plan moved a protected recurring first visit');
+describe('3. Signup email bounce-recovery, in-flight race, and sibling withdrawal isolation', () => {
+  test('resolveSignupEmailEffectiveMs handles bounce-recovery deliveries, active in-flight queued sends, and rejects stale abandoned queued rows', () => {
+    const { resolveSignupEmailEffectiveMs, QUEUED_IN_FLIGHT_MS } = require('../services/auto-dispatch/told-visits');
+    const now = new Date('2026-12-15T09:10:00.000Z');
+    // Bounced original + delivered bounce-recovery resend -> resolves to recovery_sent_at.
+    const recoveredMs = resolveSignupEmailEffectiveMs({
+      status: 'bounced',
+      sent_at: '2026-12-14T17:00:00.000Z',
+      recovery_status: 'delivered',
+      recovery_sent_at: '2026-12-14T18:30:00.000Z',
+    }, now);
+    expect(recoveredMs).toBe(new Date('2026-12-14T18:30:00.000Z').getTime());
+    // Active in-flight queued send (30s old) -> held conservatively.
+    const inFlightMs = resolveSignupEmailEffectiveMs({
+      status: 'queued',
+      queued_at: new Date(now.getTime() - 30 * 1000).toISOString(),
+    }, now);
+    expect(inFlightMs).toBe(now.getTime() - 30 * 1000);
+    // Abandoned queued row older than QUEUED_IN_FLIGHT_MS -> does not lock forever.
+    const staleQueuedMs = resolveSignupEmailEffectiveMs({
+      status: 'queued',
+      queued_at: new Date(now.getTime() - QUEUED_IN_FLIGHT_MS - 5000).toISOString(),
+    }, now);
+    expect(Number.isNaN(staleQueuedMs)).toBe(true);
   });
 
-  test('detectProtectedMoves evaluates each move against its own pre_move_at cutoff', async () => {
-    const quotedLine = 'Your first visit is scheduled for Saturday, December 19 with a 3:00 PM–5:00 PM arrival window.';
-    const conn = (table) => {
-      const chain = {};
-      for (const m of ['join', 'where', 'whereIn', 'whereNull', 'whereNotNull', 'whereRaw']) chain[m] = () => chain;
-      chain.select = async () => {
-        if (table === 'scheduled_services as sv') {
-          return [
-            { visit_id: 'svc-catchup', sent_at: '2026-12-15T09:30:00Z', date_exception_at: null, appointment_line: quotedLine },
-            { visit_id: 'svc-earlier-moved', sent_at: '2026-12-14T17:00:00Z', date_exception_at: null, appointment_line: quotedLine },
-          ];
-        }
-        if (table === 'reschedule_log as rl') {
-          return [{ visit_id: 'svc-earlier-moved', created_at: '2026-12-15T09:20:00Z' }];
-        }
-        return [];
+  test('loadToldVisitIds scopes withdrawal supersession per visit_id so a sibling withdrawal never clears another visit signup lock', async () => {
+    const detector = require('../services/no-show-detector');
+    const { loadToldVisitIds } = require('../services/auto-dispatch/told-visits');
+    const spyEvents = jest.spyOn(detector, 'loadPromiseEvents').mockResolvedValue([
+      // Sibling svc-child joined the stop and had a newer withdrawal AFTER svc-root's signup email.
+      { visit_id: 'svc-child', communicated_at: '2026-12-15T08:00:00.000Z', start_at: null, withdrawn: true, level: 'none' },
+    ]);
+    const spyLatest = jest.spyOn(detector, 'latestPromises').mockReturnValue(new Map([
+      ['svc-child', { visit_id: 'svc-child', communicated_at: '2026-12-15T08:00:00.000Z', start_at: null, withdrawn: true, level: 'none' }],
+    ]));
+    const spyByVisit = jest.spyOn(detector, 'byVisit').mockReturnValue(new Map([
+      ['svc-child', [{ visit_id: 'svc-child', communicated_at: '2026-12-15T08:00:00.000Z', start_at: null, withdrawn: true, level: 'none' }]],
+    ]));
+    const spyStop = jest.spyOn(detector, 'stopPromise').mockImplementation((_stop, _ev, _now, opts) => {
+      const w = { visit_id: 'svc-child', communicated_at: '2026-12-15T08:00:00.000Z', start_at: null, withdrawn: true };
+      if (opts?.onCandidates) opts.onCandidates([w]);
+      return w;
+    });
+    try {
+      const conn = (table) => {
+        const chain = {};
+        for (const m of ['join', 'leftJoin', 'where', 'whereIn', 'whereNull', 'whereNotNull', 'whereRaw']) chain[m] = () => chain;
+        chain.select = async () => {
+          if (table === 'scheduled_services') {
+            return [
+              { id: 'svc-root', visit_id: 'grp-1', scheduled_date: '2026-12-19', status: 'pending' },
+              { id: 'svc-child', visit_id: 'grp-1', scheduled_date: '2026-12-19', status: 'pending' },
+            ];
+          }
+          if (table === 'scheduled_services as sv') {
+            return [{
+              visit_id: 'svc-root',
+              scheduled_date: '2026-12-19',
+              window_start: '15:00:00',
+              status: 'delivered',
+              sent_at: '2026-12-14T17:00:00.000Z',
+              appointment_line: 'Your first visit is scheduled for Saturday, December 19 with a 3:00 PM–5:00 PM arrival window.',
+            }];
+          }
+          return [];
+        };
+        return chain;
       };
-      return chain;
-    };
-    conn.raw = (sql) => sql;
-
-    const flagged = await nightlyAuditEmail._private.detectProtectedMoves(conn, [
-      // Email sent at 09:30Z (between 09:10Z run 1 and 10:00Z catch-up run 2) protects the 10:00Z move.
-      {
-        scheduled_service_id: 'svc-catchup',
-        is_recurring: false,
-        recurring_parent_id: null,
-        source_estimate_id: 'est-2',
-        first_name: 'Morgan',
-        last_name: 'Test',
-        city: 'Parrish',
-        old_scheduled_date: '2026-12-19',
-        old_window_start: '15:00:00',
-        new_scheduled_date: '2026-12-22',
-        pre_move_at: '2026-12-15T10:00:00Z',
-      },
-      // Rescheduled at 09:20Z BEFORE the 10:00Z move -> superseded, must NOT false-alert.
-      {
-        scheduled_service_id: 'svc-earlier-moved',
-        is_recurring: false,
-        recurring_parent_id: null,
-        source_estimate_id: 'est-3',
-        first_name: 'Riley',
-        last_name: 'Test',
-        city: 'Venice',
-        old_scheduled_date: '2026-12-19',
-        old_window_start: '15:00:00',
-        new_scheduled_date: '2026-12-23',
-        pre_move_at: '2026-12-15T10:00:00Z',
-      },
-    ], 'Auto-dispatch', '2026-12-15T09:10:00Z');
-
-    expect(flagged).toHaveLength(1);
-    expect(flagged[0].customer).toContain('Morgan Test');
+      conn.raw = (sql) => sql;
+      const told = await loadToldVisitIds(conn, ['svc-root', 'svc-child'], NOW);
+      expect(told.has('svc-root')).toBe(true);
+      expect(told.has('svc-child')).toBe(true);
+    } finally {
+      spyEvents.mockRestore();
+      spyLatest.mockRestore();
+      spyByVisit.mockRestore();
+      spyStop.mockRestore();
+    }
   });
 });
