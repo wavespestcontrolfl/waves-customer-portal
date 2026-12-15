@@ -245,7 +245,7 @@ describe('Schema alignment: loadDayStops uses customer_properties, ss.lat/lng, c
 });
 
 describe('Guard #4: separate day-before copy vs same-day copy', () => {
-  test('composeWeatherLead uses tomorrow wording when isDayBefore is true and never says today', () => {
+  test('composeWeatherLead and composeReasonClause use tomorrow wording without percentages when isDayBefore is true and never say today', () => {
     const rainHigh = RainOut._test.composeWeatherLead({
       reasonCode: 'weather_rain',
       isSameDay: false,
@@ -256,8 +256,16 @@ describe('Guard #4: separate day-before copy vs same-day copy', () => {
       sourceChance: 80,
       todayStr: '2026-12-01',
     });
-    expect(rainHigh).toBe('storms are expected tomorrow (80% chance)');
-    expect(rainHigh).not.toMatch(/today|this morning/i);
+    expect(rainHigh).toBe('rain is expected tomorrow');
+    expect(rainHigh).not.toMatch(/today|this morning|%|chance/i);
+
+    const rainClause = RainOut._test.composeReasonClause({
+      reasonCode: 'weather_rain',
+      isDayBefore: true,
+      sourceDate: '2026-12-02',
+      todayStr: '2026-12-01',
+    });
+    expect(rainClause).toBe(' because rain is expected tomorrow');
 
     const sameDay = RainOut._test.composeWeatherLead({
       reasonCode: 'weather_rain',
@@ -265,7 +273,8 @@ describe('Guard #4: separate day-before copy vs same-day copy', () => {
       hour: 9,
       todayChance: 80,
     });
-    expect(sameDay).toBe('rain is moving through your area this morning');
+    expect(sameDay).toBe('rain is affecting our route today');
+    expect(sameDay).not.toMatch(/%|chance/i);
   });
 });
 

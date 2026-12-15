@@ -179,3 +179,37 @@ describe('admin-dispatch rain-out options for a technician on a recurring visit'
     expect(opts.sameDayOnly).toBeUndefined();
   });
 });
+
+describe('admin-dispatch rain-out/sms-preview technician ownership and move-permission guards', () => {
+  const RainOut = require('../services/rain-out');
+  const { techMoveRefusal } = require('../services/scheduling/tech-move-permission');
+
+  beforeEach(() => {
+    RainOut.previewMovedSms.mockClear();
+    techMoveRefusal.mockReset();
+    techMoveRefusal.mockResolvedValue(null);
+    db.__state.scheduledServices.push(
+      { id: 'svc-own', technician_id: 'tech-1', customer_id: 'cust-1', status: 'scheduled', scheduled_date: etToday, service_type: 'Pest Control' },
+    );
+  });
+
+  test('refuses 403 when a technician requests sms-preview for another technician\'s stop', async () => {
+    const r = await post('/api/admin/dispatch/svc-other/rain-out/sms-preview');
+    expect(r.status).toBe(403);
+    expect(RainOut.previewMovedSms).not.toHaveBeenCalled();
+  });
+
+  test('refuses 403 when a technician\'s Can move visits switch is off, even on their own stop', async () => {
+    techMoveRefusal.mockResolvedValueOnce({ status: 403, payload: { error: 'Ask the office to move this visit.', code: 'move_not_allowed' } });
+    const r = await post('/api/admin/dispatch/svc-own/rain-out/sms-preview');
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe('move_not_allowed');
+    expect(RainOut.previewMovedSms).not.toHaveBeenCalled();
+  });
+
+  test('allows a technician with move permission to preview their own stop', async () => {
+    const r = await post('/api/admin/dispatch/svc-own/rain-out/sms-preview');
+    expect(r.status).toBe(200);
+    expect(RainOut.previewMovedSms).toHaveBeenCalledTimes(1);
+  });
+});

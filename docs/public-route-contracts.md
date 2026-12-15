@@ -1454,6 +1454,17 @@ are OMITTED for every other visit (no extra query) and when building them
 throws; the POST is unchanged (a pick is a single-visit move and clears the
 marker).
 
+Quick Move weather banner & SWFL reasons on `/api/reschedule/:token` (owner
+2026-12-15): `weatherMove` accepts all seven SWFL weather reason codes
+(`weather_rain`, `weather_lightning`, `weather_flood`, `weather_tropical`,
+`weather_hurricane`, `weather_wind`, `weather_heat`), no longer queries NWS for
+rain percentages, and returns `fromChance: null` / `toChance: null` so the
+customer banner never renders `% rain` chips. The companion staff-authenticated
+`POST /api/admin/dispatch/:serviceId/rain-out/sms-preview` endpoint returns the
+masked `previewBody` and enforces `completionOwnershipError` (403 on another
+technician's visit), `techMoveRefusal` (403 when a technician's move switch is
+off), and `404` for an unknown visit before rendering personalized copy.
+
 Lawn rounds on the public reschedule link (owner 2026-10-28, `lawn_rounds_9`;
 no gate, inert until a visit carries that pattern; every other pattern is
 byte-identical). A `lawn_rounds_9` visit has one visit in each of nine fixed

@@ -19,7 +19,7 @@ const { renderSmsTemplate } = require('./sms-template-renderer');
 const { formatETDay, formatETDate, etDateString } = require('../utils/datetime-et');
 
 const DAY_RESCHEDULED_KEY = 'appointment_rescheduled_day_v1';
-const DAY_RAIN_KEY = 'rain_out_moved_day_v1';
+const DAY_RAIN_KEY = 'rain_out_moved_day_v2';
 const DAY_SERIES_KEYS = Object.freeze({
   appointment_series_rescheduled: 'appointment_series_rescheduled_day_v1',
   appointment_recurring_placement_confirmed: 'appointment_recurring_placement_confirmed_day_v1',
@@ -35,10 +35,11 @@ function requiredFor(templateKey) {
 }
 
 /** Renders one day row, or null when it is missing, disabled or did not render (the caller then sends today's copy). */
-async function renderDayRow(templateKey, vars, context) {
+async function renderDayRow(templateKey, vars, context, renderOpts = {}) {
   try {
     const required = requiredFor(templateKey);
-    const body = await renderSmsTemplate(templateKey, vars, context, required ? { requiredVars: required } : {});
+    const opts = { ...(required ? { requiredVars: required } : {}), ...renderOpts };
+    const body = await renderSmsTemplate(templateKey, vars, context, opts);
     if (body) return body;
   } catch { /* fall through */ }
   logger.warn(`[day-only-move] ${templateKey} is missing, disabled or did not render - sending the window copy`);
@@ -49,13 +50,13 @@ async function renderDayRow(templateKey, vars, context) {
  * May this move notice promise only the new day? Never throws; false on any failure. `ids` (or `serviceId`) are the visits
  * whose recorded intent decides when `intent` is absent.
  */
-async function moveNoticeDayOnly({ serviceId, ids = null, customerId, newStartAt, oldDate, newDate, intent, now = undefined }) {
+async function moveNoticeDayOnly({ serviceId, ids = null, customerId, newStartAt, oldDate, newDate, intent, projectedStaffMove = false, now = undefined }) {
   try {
     const timePromise = require('./time-promise');
     const reminders = require('./appointment-reminders');
     const prefs = await reminders.getReminderPrefs(customerId, { scheduledServiceId: serviceId });
     return await timePromise.dayOnlyMoveDecision(db, {
-      id: serviceId, ids, newStartAt, oldDate, newDate, reminder24hEnabled: reminders.reminder24hWillSend(prefs), intent,
+      id: serviceId, ids, newStartAt, oldDate, newDate, reminder24hEnabled: reminders.reminder24hWillSend(prefs), intent, projectedStaffMove,
       ...(now ? { now } : {}),
     });
   } catch (err) {
