@@ -16,12 +16,10 @@ const singleServiceEntry = (opts) => {
   const single = opts?.serviceType || opts?.serviceKey || '';
   return single ? [{ service_type: single, ...(opts?.serviceKey ? { service_key: opts.serviceKey } : {}) }] : [];
 };
-
 function nonSelfMemberIds(target, fallbackSelfId = null) {
   const selfId = target?.id != null ? String(target.id) : (fallbackSelfId != null ? String(fallbackSelfId) : null);
   return (Array.isArray(target?.memberIds) ? target.memberIds : []).filter((id) => id != null && (!selfId || String(id) !== selfId));
 }
-
 function nonSelfMemberServices(target) {
   const members = Array.isArray(target?.memberServices) ? target.memberServices : [];
   if (!members.length) return [];
@@ -31,7 +29,6 @@ function nonSelfMemberServices(target) {
   if (members.length === 1 && members[0]?.id == null) return [];
   return members.filter((m) => !selfId || m?.id == null || String(m.id) !== selfId);
 }
-
 function requestedServiceEntries(opts) {
   if (!Array.isArray(opts?.serviceTypes) || !opts.serviceTypes.length) return singleServiceEntry(opts);
   const keys = Array.isArray(opts.serviceKeys) ? opts.serviceKeys : [];
@@ -44,7 +41,6 @@ function requestedServiceEntries(opts) {
     return acc;
   }, []);
 }
-
 function staffFamilyServiceTypeFor(opts, wantsPackedEnds) {
   if (wantsPackedEnds || isCustomerOpts(opts)) return null;
   const named = combineServiceTypes([
@@ -64,7 +60,6 @@ function arrivalTargetType(context, opts) {
   const pending = pendingServiceTypes(opts);
   return combineServiceTypes(pending.length ? [...nonSelfMemberServices(context?.target), ...pending, ...addons] : [...stored, ...addons]);
 }
-
 function arrivalNeighbors(rows, fit, targetId, excludeIds = []) {
   const order = Array.isArray(fit?.routeOrder) ? fit.routeOrder : [];
   const index = order.indexOf(targetId);
@@ -74,7 +69,6 @@ function arrivalNeighbors(rows, fit, targetId, excludeIds = []) {
   const pick = (ids) => { const hit = ids.find((id) => !skip.has(String(id))); return hit != null ? byId.get(String(hit)) || null : null; };
   return { before: pick(order.slice(0, index).reverse()), after: pick(order.slice(index + 1)) };
 }
-
 function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
   const targetType = arrivalTargetType(context, opts);
   if (!targetType || !Array.isArray(context?.rows)) return 0;
@@ -86,7 +80,6 @@ function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
     { ...arrivalNeighbors(context.rows, fit, target?.id, excludeIds), excludeIds },
   );
 }
-
 function gapFamilyTie(dayStops, targetServiceType, before, after, excludeIds = null) {
   if (!targetServiceType) return 0;
   const skip = new Set(Array.from(excludeIds || []).filter((id) => id != null).map(String));
@@ -111,7 +104,6 @@ const catalogKeyOf = (item) => {
   const key = item && typeof item === 'object' ? (item.service_key || item.serviceKey || item.service_key_snapshot) : null;
   return typeof key === 'string' && key.trim() ? key.trim() : null;
 };
-
 async function loadCatalogRowsForItems(db, items) {
   if (typeof db !== 'function') return [];
   const ids = [...new Set((items || []).map(catalogIdOf).filter(Boolean))];
@@ -122,7 +114,6 @@ async function loadCatalogRowsForItems(db, items) {
     return Array.isArray(rows) ? rows : [];
   } catch { return []; }
 }
-
 function itemFamiliesWithCatalog(item, byId, byKey) {
   const catalogRow = (catalogIdOf(item) && byId.get(catalogIdOf(item))) || (catalogKeyOf(item) && byKey.get(catalogKeyOf(item))) || null;
   if (catalogRow) {
@@ -132,7 +123,6 @@ function itemFamiliesWithCatalog(item, byId, byKey) {
   const text = combineServiceTypes([item]);
   return text ? serviceFamilies(text) : new Set();
 }
-
 async function resolveCatalogFamilyLabel(db, items) {
   const list = (items || []).filter(Boolean);
   if (!list.length) return null;
@@ -146,17 +136,14 @@ async function resolveCatalogFamilyLabel(db, items) {
   if (families.size !== 1) return null;
   return families.has('lawn') ? 'Lawn Care' : 'Pest Control';
 }
-
 function isProspectiveContext(context, opts) {
   return Boolean(context?.prospective || opts?.arrivalWindow?.prospective || String(context?.target?.id || '') === '__prospective__');
 }
-
 function storedUnitAddonIds(opts, target) {
   const sid = opts.arrivalWindow?.serviceId;
   if (opts.arrivalWindow?.alone === true) return [sid];
   return [sid, ...(Array.isArray(target?.memberIds) ? target.memberIds : [])];
 }
-
 async function arrivalUnitItems(db, opts, target, prospective = false) {
   const addons = explicitAddons(opts);
   const stored = prospective ? [] : storedTargetServices(target);
@@ -169,7 +156,6 @@ async function arrivalUnitItems(db, opts, target, prospective = false) {
   const unitAddons = addons ?? (await loadStoredAddonsForIds(db, storedUnitAddonIds(opts, target)));
   return [...stored, ...unitAddons];
 }
-
 async function attachStopCatalogFamilies(db, rows) {
   const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
   if (!list.length) return list;

@@ -253,3 +253,88 @@ test('loadGroupContext selects sibling service_id and service_key_snapshot for c
     openSpy.mockRestore();
   }
 });
+
+test('filterAndScoreSharedModelCandidates preserves catalog identity on day stops (e.g., Top Dress)', async () => {
+  const { _internals: { filterAndScoreSharedModelCandidates } } = require('../services/auto-dispatch/candidate-slots');
+  const topDressId = '11111111-1111-4111-8111-111111111111';
+  let dayStopCols = [];
+  const fakeDb = (table) => {
+    const chain = {};
+    ['where', 'whereNot', 'whereNotIn', 'whereNotNull', 'whereIn', 'orWhereIn', 'orWhereNull', 'leftJoin', 'orderBy', 'first']
+      .forEach((m) => { chain[m] = () => chain; });
+    chain.select = async (...cols) => {
+      const flat = cols.flat();
+      if (table === 'scheduled_services' && flat.includes('scheduled_services.service_type')) {
+        dayStopCols = flat;
+        return [{
+          id: 'td-stop', customer_id: 'c2', technician_id: 't1', scheduled_date: '2026-08-11',
+          window_start: '08:00', window_end: '09:00', estimated_duration_minutes: 60, status: 'confirmed',
+          service_type: 'Top Dress', service_id: topDressId, service_key_snapshot: 'top_dress',
+          svc_lat: 27.43, svc_lng: -82.40,
+        }];
+      }
+      if (table === 'services') {
+        return [{ id: topDressId, service_key: 'top_dress', category: 'lawn_care', name: 'Top Dress' }];
+      }
+      return [];
+    };
+    return chain;
+  };
+  const service = {
+    id: 'svc-lawn', customer_id: 'c1', property_id: 'prop-1', service_type: 'Lawn Care',
+    window_start: '09:00', estimated_duration_minutes: 60, lat: 27.43, lng: -82.40,
+  };
+  const kept = await filterAndScoreSharedModelCandidates(
+    service,
+    { lat: 27.43, lng: -82.40 },
+    [{ date: '2026-08-11', technician_id: 't1', start_time: '09:00', end_time: '10:00' }],
+    { db: fakeDb },
+    {},
+  );
+  expect(dayStopCols).toEqual(expect.arrayContaining(['scheduled_services.service_id', 'scheduled_services.service_key_snapshot']));
+  expect(kept).toHaveLength(1);
+  expect(kept[0].service_family_tie).toBe(1.5);
+});
+
+test('scoreOnSharedModel passes route neighbors so mixed-day slots penalize avoidable switches', () => {
+  const { _internals: { scoreOnSharedModel } } = require('../services/auto-dispatch/candidate-slots');
+  const service = {
+    id: 'svc-lawn', customer_id: 'c1', property_id: 'prop-1', service_type: 'Lawn Care',
+    window_start: '09:00', estimated_duration_minutes: 60, lat: 27.43, lng: -82.40,
+  };
+  const geo = { lat: 27.43, lng: -82.40 };
+  // Balanced day (120m Pest + 120m Lawn -> dominance = 0) isolates neighbor switches.
+  const balancedDayStops = [
+    { id: 'p1', customer_id: 'c2', service_type: 'Pest Control', startMin: 480, endMin: 540, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40, geo },
+    { id: 'p2', customer_id: 'c3', service_type: 'Pest Control', startMin: 600, endMin: 660, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40, geo },
+    { id: 'l1', customer_id: 'c4', service_type: 'Lawn Care', startMin: 780, endMin: 840, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40, geo },
+    { id: 'l2', customer_id: 'c5', service_type: 'Lawn Care', startMin: 900, endMin: 960, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40, geo },
+  ];
+
+  // Inserting Lawn at 09:00 between two Pest stops incurs a neighbor switch penalty (-0.5 min).
+  const betweenPest = scoreOnSharedModel(
+    service, geo,
+    { date: '2026-08-11', technician_id: 't1', start_time: '09:00', end_time: '10:00' },
+    balancedDayStops, [], { targets: [] },
+  );
+  // Inserting Lawn at 14:00 between two Lawn stops incurs no neighbor switch penalty (0 min).
+  const betweenLawn = scoreOnSharedModel(
+    service, geo,
+    { date: '2026-08-11', technician_id: 't1', start_time: '14:00', end_time: '15:00' },
+    balancedDayStops, [], { targets: [] },
+  );
+  expect(betweenPest.service_family_tie).toBe(-0.5);
+  expect(betweenLawn.service_family_tie).toBeUndefined();
+
+  // Mixed-family physical neighbor stop (Lawn + Pest sharing visit_id) stays neutral.
+  const mixedNeighborStops = [
+    { id: 'm1', visit_id: 'v-mix', customer_id: 'c2', service_type: 'Pest Control', startMin: 480, endMin: 540, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40, geo },
+    { id: 'm2', visit_id: 'v-mix', customer_id: 'c2', service_type: 'Lawn Care', startMin: 480, endMin: 540, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40, geo },
+  ];
+  const besideMixed = scoreOnSharedModel(
+    service, geo,
+    { date: '2026-08-11', technician_id: 't1', start_time: '09:00', end_time: '10:00' },
+    mixedNeighborStops, [], { targets: [] },
+  );
+  expect(besideMixed.service_family_tie).toBeUndefined();
+});

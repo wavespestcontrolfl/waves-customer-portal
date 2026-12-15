@@ -125,6 +125,8 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.status',
   'scheduled_services.reservation_expires_at',
   'scheduled_services.service_type',
+  'scheduled_services.service_id',
+  'scheduled_services.service_key_snapshot',
   'scheduled_services.is_recurring',
   'scheduled_services.is_callback',
   'scheduled_services.followup_included',
@@ -197,6 +199,8 @@ function rowToDayStop(r) {
     status: r.status,
     reservation_expires_at: r.reservation_expires_at,
     service_type: r.service_type,
+    service_id: r.service_id,
+    service_key_snapshot: r.service_key_snapshot,
     is_recurring: r.is_recurring,
     is_callback: r.is_callback,
     followup_included: r.followup_included,
@@ -982,11 +986,15 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
   const familyTarget = unitFamilyTarget !== undefined
     ? unitFamilyTarget
     : combineServiceTypes([...unitRows, ...(Array.isArray(unitAddons) ? unitAddons : [])]);
-  const rawFamilyTie = serviceFamilyTieBreak(
-    stops,
-    familyTarget,
-    { excludeIds: unitRows.map((row) => row?.id) },
-  );
+  const excludeIds = unitRows.map((row) => row?.id);
+  const skip = new Set(excludeIds.filter((id) => id != null).map(String));
+  const { prevIds, nextIds } = adjacentRouteStopIds(stops, visitStop);
+  const neighborFor = (ids) => stops.filter((s) => s?.id != null && ids.includes(String(s.id)) && !skip.has(String(s.id)));
+  const rawFamilyTie = serviceFamilyTieBreak(stops, familyTarget, {
+    before: neighborFor(prevIds),
+    after: neighborFor(nextIds),
+    excludeIds,
+  });
   // A same-house co-visit never takes an opposite-family penalty for pairing with the customer's other service.
   const serviceFamilyTie = sameTechCoVisit ? Math.max(0, rawFamilyTie) : rawFamilyTie;
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;

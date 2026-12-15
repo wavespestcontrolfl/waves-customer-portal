@@ -214,9 +214,12 @@ function combineServiceTypes(items) {
   return parts.length ? parts.join(' + ') : null;
 }
 
+const rowFamilies = (row) => (row?.service_family === 'lawn' || row?.service_family === 'pest' ? new Set([row.service_family]) : serviceFamilies(row?.service_type));
+
 function rowFamily(row) {
-  if (row?.service_family === 'lawn' || row?.service_family === 'pest') return row.service_family;
-  return serviceFamily(row?.service_type);
+  const fams = new Set();
+  for (const item of Array.isArray(row) ? row : [row]) for (const fam of rowFamilies(item)) fams.add(fam);
+  return fams.size === 1 ? [...fams][0] : null;
 }
 
 function familyWorkDominance(rows, family, excludeId, excludeIds) {
