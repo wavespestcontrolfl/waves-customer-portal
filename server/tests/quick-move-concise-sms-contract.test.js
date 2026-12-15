@@ -477,6 +477,53 @@ describe('previewMovedSms read-only and URL masking contract', () => {
       spy.mockRestore();
     }
   });
+
+  test('normalizes off-hour recurring day moves via bookedTarget() and measures day-only segment math from the day-only body', async () => {
+    process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+    const dayNotice = require('../services/day-only-move-notice');
+    const dayOnlySpy = jest.spyOn(dayNotice, 'moveNoticeDayOnly').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    try {
+      db.schema = { hasTable: jest.fn(async () => true) };
+      db.mockImplementation((table) => {
+        const q = {
+          where() { return q; }, leftJoin() { return q; }, select() { return q; }, orderBy() { return q; },
+          first: jest.fn(async () => {
+            if (table === 'scheduled_services') return { ...SERVICE, is_recurring: true };
+            if (table === 'sms_templates') return { body: TEMPLATES.rain_out_moved_v4.body, is_active: true };
+            return undefined;
+          }),
+        };
+        return q;
+      });
+      buildRescheduleLink.mockResolvedValueOnce({ url: SHORT_URL, line: '' });
+      const normalized = await RainOut.previewMovedSms({
+        serviceId: 'svc-preview',
+        reasonCode: 'weather_rain',
+        customMessage: '',
+        target: { date: '2026-06-12', window: { start: '13:30', end: '14:30' } },
+      });
+      expect(normalized.ok).toBe(true);
+      expect(normalized.previewBody).toContain('Fri, Jun 12, 1:00 PM - 3:00 PM');
+      expect(normalized.previewBody).not.toContain('1:30 PM');
+
+      // Day-only preview calculates remaining/segments directly from the day-only body.
+      wirePreviewDb('rain_out_moved_day_v2');
+      buildRescheduleLink.mockResolvedValueOnce({ url: SHORT_URL, line: '' });
+      const dayRes = await RainOut.previewMovedSms({
+        serviceId: 'svc-preview',
+        reasonCode: 'weather_rain',
+        customMessage: '',
+        target: { date: '2099-06-18', window: { start: '09:00', end: '10:00' } },
+      });
+      const daySeg = countSegments(dayRes.previewBody);
+      expect(dayRes.ok).toBe(true);
+      expect(dayRes.segments).toBe(daySeg.segmentCount);
+      expect(dayRes.remaining).toBe(306 - daySeg.gsmSlotCount);
+    } finally {
+      dayOnlySpy.mockRestore();
+      delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+    }
+  });
 });
 
 describe('SWFL NWS flood watch classification', () => {

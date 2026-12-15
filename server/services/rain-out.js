@@ -383,7 +383,12 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
   // the move on the same condition (preMoveRescheduleUrl), so the counter
   // hides rather than lies, exactly as the snapshot read below does.
   if (built.failed) return { ok: false, reason: 'note_cap_unavailable' };
+  const effectiveTarget = bookedTarget(service, target, dateOnlyString(service.scheduled_date));
   const { url } = built;
+  const dayOnlyPreview = await previewDayOnlyNotice({
+    isCustom, message, service, reasonCode, target: effectiveTarget, url, serviceId,
+  });
+  if (dayOnlyPreview) return dayOnlyPreview;
   let templateBody = null;
   if (!isCustom) {
     try {
@@ -402,59 +407,52 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
   // after the dispatcher had already acted on "fits").
   // A grouped stop's Custom body quotes the projected stop start — measured
   // on the SAME window commit() renders, so the sheet and enforcer agree.
-  const customWindow = isCustom ? await projectedStopWindow(service, target) : null;
+  const customWindow = isCustom ? await projectedStopWindow(service, effectiveTarget) : null;
   const measured = await measureWorstLinkVariant((rescheduleUrl) => (isCustom
     ? renderCustomMovedBody({
       firstName: service.first_name,
       serviceType: service.service_type,
-      date: target.date,
+      date: effectiveTarget.date,
       window: customWindow,
       customMessage: message,
       rescheduleUrl,
       serviceId,
     })
-    : renderPresetMovedNotice({ service, reasonCode, target, note: message, rescheduleUrl, serviceId, templateBody })), url);
+    : renderPresetMovedNotice({ service, reasonCode, target: effectiveTarget, note: message, rescheduleUrl, serviceId, templateBody })), url);
   if (!measured.ok) {
-    return handleUnmeasuredPreview({
-      isCustom, templateBody, message, service, reasonCode, target, url, serviceId,
-    });
+    return {
+      ok: false,
+      // A preset rung with a live snapshot that failed to render is a
+      // transient error, not an uncapped rung — the sheet hides the counter
+      // either way, and commit() refuses the move on the same condition.
+      reason: isCustom ? 'custom_message_unavailable' : (templateBody ? 'note_cap_unavailable' : 'uncapped'),
+    };
   }
   const previewBody = await buildMovedSmsPreviewBody({
-    isCustom, service, reasonCode, target, customWindow, message, url, templateBody, measured,
+    isCustom, service, reasonCode, target: effectiveTarget, customWindow, message, url, templateBody, measured,
   });
-  const seg = measured.worst;
+  return formatPreviewResult(measured.worst, previewBody);
+}
+
+function formatPreviewResult(seg, previewBody) {
   const perSegment = seg.encoding === 'GSM_7' ? 153 : 67;
-  const used = usedCapacity(seg);
   return {
     ok: true,
     segments: seg.segmentCount,
     maxSegments: MOVED_SMS_MAX_SEGMENTS,
     withinCap: seg.segmentCount <= MOVED_SMS_MAX_SEGMENTS,
-    remaining: perSegment * MOVED_SMS_MAX_SEGMENTS - used,
+    remaining: perSegment * MOVED_SMS_MAX_SEGMENTS - usedCapacity(seg),
     encoding: seg.encoding,
     previewBody,
   };
 }
 
-async function handleUnmeasuredPreview({ isCustom, templateBody, message, service, reasonCode, target, url, serviceId }) {
-  const dayOnlyFallback = await previewDayOnlyWithoutV4({
-    isCustom, templateBody, message, service, reasonCode, target, url, serviceId,
-  });
-  if (dayOnlyFallback) return dayOnlyFallback;
-  return {
-    ok: false,
-    // A preset rung with a live snapshot that failed to render is a
-    // transient error, not an uncapped rung — the sheet hides the counter
-    // either way, and commit() refuses the move on the same condition.
-    reason: isCustom ? 'custom_message_unavailable' : (templateBody ? 'note_cap_unavailable' : 'uncapped'),
-  };
-}
-
-// Delivery checks dayRainRung independently of GATE_RAINOUT_MOVE_BANNER / v4
-// when no note is typed. When v4 is absent or the banner gate is off, still
-// preview eligible day-only notices instead of returning `uncapped`.
-async function previewDayOnlyWithoutV4({ isCustom, templateBody, message, service, reasonCode, target, url, serviceId }) {
-  if (isCustom || templateBody || message) return null;
+// Delivery checks dayRainRung ahead of v4/v2 whenever no note is typed and
+// regardless of GATE_RAINOUT_MOVE_BANNER. Evaluate day-only previews in one
+// place so both the preview text and its segment count reflect the day-only
+// body that will actually send.
+async function previewDayOnlyNotice({ isCustom, message, service, reasonCode, target, url, serviceId }) {
+  if (isCustom || message) return null;
   const projectedWindow = await projectedStopWindow(service, target).catch(() => target.window);
   const dayOnly = await rainMoveDayOnly({
     job: service, customer: { id: service.cust_id || service.customer_id },
@@ -470,16 +468,7 @@ async function previewDayOnlyWithoutV4({ isCustom, templateBody, message, servic
   });
   if (!raw) return null;
   const seg = measureAsSent(raw);
-  const perSegment = seg.encoding === 'GSM_7' ? 153 : 67;
-  return {
-    ok: true,
-    segments: seg.segmentCount,
-    maxSegments: MOVED_SMS_MAX_SEGMENTS,
-    withinCap: seg.segmentCount <= MOVED_SMS_MAX_SEGMENTS,
-    remaining: perSegment * MOVED_SMS_MAX_SEGMENTS - usedCapacity(seg),
-    encoding: seg.encoding,
-    previewBody: seg.sent,
-  };
+  return formatPreviewResult(seg, seg.sent);
 }
 
 function previewLinkSuppressedByNoticeWindow(service, target, projectedWindow, now = new Date()) {
@@ -500,10 +489,8 @@ function previewLinkSuppressedByNoticeWindow(service, target, projectedWindow, n
 
 // Read-only rendered SMS text for the Quick Move sheet preview box (owner
 // 2026-12-15): masks any real shortlink code so the preview never exposes a
-// live token, suppresses the link when the projected slot lands inside the
-// self-serve move notice window (matching sendMovedSms), and renders the
-// selected target window (or day-only notice when moving >24.25 h out with
-// no custom note). Never sends or writes.
+// live token and suppresses the link when the projected slot lands inside the
+// self-serve move notice window (matching sendMovedSms). Never sends or writes.
 async function buildMovedSmsPreviewBody({ isCustom, service, reasonCode, target, customWindow, message, url, templateBody, measured }) {
   const projectedWindow = isCustom
     ? customWindow
@@ -526,24 +513,9 @@ async function buildMovedSmsPreviewBody({ isCustom, service, reasonCode, target,
 }
 
 async function renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody }) {
-  const reasonClause = composeReasonClause({ reasonCode });
-  if (!message) {
-    const dayOnly = await rainMoveDayOnly({
-      job: service, customer: { id: service.cust_id || service.customer_id },
-      chosen: { date: target.date, window: projectedWindow }, customerNote: message, isCustom: false,
-      projectedStaffMove: true,
-    });
-    if (dayOnly) {
-      const dayBody = await renderDayRainBody({
-        firstName: service.first_name, serviceType: service.service_type, date: target.date,
-        reasonClause, reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id,
-      });
-      if (dayBody) return dayBody;
-    }
-  }
   const rendered = await renderV3MovedBody({
     firstName: service.first_name, serviceType: service.service_type, date: target.date, window: projectedWindow,
-    reasonClause, reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id, templateBody,
+    reasonClause: composeReasonClause({ reasonCode }), reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id, templateBody,
   });
   return rendered ? withTeamNote(rendered, message) : null;
 }
