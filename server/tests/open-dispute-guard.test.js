@@ -36,13 +36,15 @@ describe('open-dispute-guard (AI kill-switch)', () => {
     const mockDb = makeMockDb();
     const res = await hasOpenCustomerDispute('cust-clean', mockDb);
     expect(res).toEqual({ open: false, reasons: [] });
-    // Excludes closed lost disputes (metadata.dispute_final IS NULL) and matches pre-settlement combined markers (customer_id IS NULL)
+    // Excludes closed lost disputes (metadata.dispute_final IS NULL), retained prepay markers (status='payment_pending' + no finalized dispute), and matches pre-settlement combined markers
     expect(mockDb._calls.some((c) => c.table === 'payments' && c.m === 'whereRaw' && String(c.a[0]).includes('dispute_final'))).toBe(true);
+    expect(mockDb._calls.some((c) => c.table === 'annual_prepay_terms' && c.m === 'where' && c.a[0]?.status === 'payment_pending')).toBe(true);
+    expect(mockDb._calls.some((c) => c.table === 'annual_prepay_terms' && c.m === 'whereRaw' && String(c.a[0]).includes('dispute_final'))).toBe(true);
     expect(mockDb._calls.some((c) => c.table === 'payments' && c.m === 'whereRaw' && String(c.a[0]).includes("waves_customer_id"))).toBe(true);
     expect(mockDb._calls.some((c) => c.table === 'stripe_orphan_charges' && c.m === 'whereRaw' && String(c.a[0]).includes('SPLIT_PART'))).toBe(true);
   });
 
-  test('raw handoff query checks collections_flags.flag, pre-settlement combined disputes, and fails closed on non-boolean results', async () => {
+  test('raw handoff query checks collections_flags.flag, pre-settlement combined disputes, active prepay status, and fails closed on non-boolean results', async () => {
     let seenSql = '';
     const rawTrue = {
       raw: jest.fn(async (sql) => { seenSql = String(sql); return { rows: [{ open_dispute: true }] }; }),
@@ -50,6 +52,7 @@ describe('open-dispute-guard (AI kill-switch)', () => {
     expect(await hasOpenCustomerDispute('cust-raw', rawTrue)).toEqual({ open: true, reasons: ['open_dispute_raw'] });
     expect(seenSql).toContain("flag = 'collection_hold'");
     expect(seenSql).not.toContain('flag_type');
+    expect(seenSql).toContain("apt.status = 'payment_pending'");
     expect(seenSql).toContain("waves_customer_id");
     expect(seenSql).toContain('SPLIT_PART');
 

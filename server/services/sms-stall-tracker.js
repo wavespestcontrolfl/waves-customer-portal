@@ -72,6 +72,7 @@ async function findOverdueStallThreads({
   now = new Date(),
   openMinutes = DEFAULT_OPEN_MINUTES,
   calendar = null,
+  _resolvedOut = [],
 } = {}) {
   const since = new Date(now.getTime() - LOOKBACK_HOURS * 3600000);
   const outbounds = await excludeUnresolvedSendReservations(
@@ -111,7 +112,10 @@ async function findOverdueStallThreads({
 
   const overdue = [];
   for (const stall of stalls) {
-    if (hasLaterOutbound(stall, outbounds) || hasLaterCall(stall, calls)) continue;
+    if (hasLaterOutbound(stall, outbounds) || hasLaterCall(stall, calls)) {
+      _resolvedOut.push(stall.id);
+      continue;
+    }
     let dueAt = null;
     try { dueAt = followUpDueAt(new Date(stall.created_at), slaCalendar, openMinutes); } catch { dueAt = null; }
     if (!dueAt || dueAt.getTime() > now.getTime()) continue;
@@ -125,6 +129,18 @@ async function findOverdueStallThreads({
   return overdue;
 }
 
+async function retireResolvedStallAlerts(conn, resolvedIds, now) {
+  if (!resolvedIds.length || typeof conn !== 'function') return 0;
+  try {
+    const notif = require('./notification-service');
+    const keys = resolvedIds.map((id) => `sms-stall-overdue:${id}`);
+    const q = notif._private.openToCloser(conn('notifications').where({ recipient_type: 'admin', category: 'sms' }), 'sms-stall-tracker');
+    return Number(await q
+      .whereRaw(`metadata->>'dedupeKey' IN (${keys.map(() => '?').join(', ')})`, keys)
+      .update(notif._private.doneColumns({ by: 'sms-stall-tracker', resolution: 'Staff followed up on the text thread', at: now, keepExisting: true, conn }))) || 0;
+  } catch { return 0; }
+}
+
 async function notifyOverdueStallThreads({
   conn = db,
   now = new Date(),
@@ -132,8 +148,10 @@ async function notifyOverdueStallThreads({
   calendar = null,
   raiseAlert = null,
 } = {}) {
-  const overdue = await findOverdueStallThreads({ conn, now, openMinutes, calendar });
-  if (!overdue.length) return { checked: 0, alerted: 0 };
+  const resolvedIds = [];
+  const overdue = await findOverdueStallThreads({ conn, now, openMinutes, calendar, _resolvedOut: resolvedIds });
+  const retired = await retireResolvedStallAlerts(conn, resolvedIds, now);
+  if (!overdue.length) return { checked: 0, alerted: 0, retired };
   const emit = raiseAlert || require('./admin-alert-compose').raiseAdminAlert;
   let alerted = 0;
   for (const item of overdue) {
@@ -166,7 +184,7 @@ async function notifyOverdueStallThreads({
       // Best-effort alerting; continue checking other overdue threads.
     }
   }
-  return { checked: overdue.length, alerted };
+  return { checked: overdue.length, alerted, retired };
 }
 
 async function runSmsStallTrackerTick() {

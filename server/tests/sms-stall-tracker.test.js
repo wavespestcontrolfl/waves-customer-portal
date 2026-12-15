@@ -9,19 +9,24 @@ const { OPEN_CALENDAR } = require('../services/followup-sla-watcher');
 
 function makeMockConn({ outbounds = [], calls = [] } = {}) {
   const whereRaws = [];
+  const updates = [];
   const fn = jest.fn((table) => {
     const chain = {
       where: () => chain,
       whereIn: () => chain,
+      whereNull: () => chain,
       whereNotNull: () => chain,
-      whereRaw: (sql) => { whereRaws.push({ table, sql: String(sql) }); return chain; },
+      whereRaw: (sql, params) => { whereRaws.push({ table, sql: String(sql), params }); return chain; },
       modify: () => chain,
       orderBy: () => chain,
       select: async () => (table === 'sms_log' ? outbounds : calls),
+      update: async (patch) => { updates.push({ table, patch }); return 1; },
     };
     return chain;
   });
+  fn.raw = (sql) => sql;
   fn._whereRaws = whereRaws;
+  fn._updates = updates;
   return fn;
 }
 
@@ -61,7 +66,11 @@ describe('sms-stall-tracker', () => {
     const mockNotif = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValue({ id: 'n-1' });
     try {
       const notified = await notifyOverdueStallThreads({ conn, now, openMinutes: 30, calendar: OPEN_CALENDAR });
-      expect(notified).toEqual({ checked: 1, alerted: 1 });
+      expect(notified).toEqual({ checked: 1, alerted: 1, retired: 1 });
+      // Retires open stall alerts for threads staff subsequently texted or called
+      const retireClause = conn._whereRaws.find((r) => r.table === 'notifications' && r.sql.includes("dedupeKey"));
+      expect(retireClause?.params).toEqual(expect.arrayContaining(['sms-stall-overdue:sms-resolved-1', 'sms-stall-overdue:sms-called']));
+      expect(conn._updates.some((u) => u.table === 'notifications')).toBe(true);
       expect(mockNotif).toHaveBeenCalledWith(
         'sms',
         'Comms — Follow up on waiting text thread',

@@ -50,8 +50,15 @@ const RAW_OPEN_DISPUTE_SQL = `
         AND LOWER(COALESCE(reason, '')) LIKE 'dispute%'
     )
     OR EXISTS (
-      SELECT 1 FROM annual_prepay_terms
-      WHERE customer_id = ? AND dispute_suspended_at IS NOT NULL
+      SELECT 1 FROM annual_prepay_terms apt
+      WHERE apt.customer_id = ? AND apt.status = 'payment_pending'
+        AND apt.dispute_suspended_at IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM payments fp
+          WHERE fp.customer_id = apt.customer_id AND fp.status = 'disputed'
+            AND fp.metadata->>'dispute_final' IS NOT NULL
+            AND fp.metadata->>'invoice_id' = apt.prepay_invoice_id::text
+        )
     )
     OR EXISTS (
       SELECT 1 FROM stripe_orphan_charges soc
@@ -104,8 +111,9 @@ async function hasOpenCustomerDispute(customerId, conn = db) {
         .first('id'),
       customerHasActiveCollectionHold(customerId, conn),
       conn('annual_prepay_terms')
-        .where({ customer_id: customerId })
+        .where({ customer_id: customerId, status: 'payment_pending' })
         .whereNotNull('dispute_suspended_at')
+        .whereRaw("NOT EXISTS (SELECT 1 FROM payments fp WHERE fp.customer_id = annual_prepay_terms.customer_id AND fp.status = 'disputed' AND fp.metadata->>'dispute_final' IS NOT NULL AND fp.metadata->>'invoice_id' = annual_prepay_terms.prepay_invoice_id::text)")
         .first('id'),
       conn('stripe_orphan_charges')
         .whereRaw('COALESCE(resolved, false) = false')
