@@ -603,6 +603,16 @@ function isDuplicateDraftForSameOwnerAndProperty(candidate, kept) {
   });
 }
 
+function sortAndDedupeDrafts(drafts) {
+  const sorted = [...(drafts || [])].sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a) || asTime(b.created_at) - asTime(a.created_at));
+  const out = [];
+  for (const draft of sorted) {
+    if (out.some((kept) => isDuplicateDraftForSameOwnerAndProperty(draft, kept))) continue;
+    out.push(draft);
+  }
+  return out;
+}
+
 /** Pure: recent unsent non-archived drafts not superseded by a later sent/accepted quote or booked visit, deduped per person+property. */
 function selectUnsentRecentDrafts(drafts, laterSentEstimates = [], { now = new Date(), bookedByCustomer = null } = {}) {
   const nowMs = now.getTime();
@@ -617,13 +627,7 @@ function selectUnsentRecentDrafts(drafts, laterSentEstimates = [], { now = new D
     if (createdMs < minCreatedMs || createdMs > maxCreatedMs) continue;
     eligible.push(draft);
   }
-  eligible.sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a) || asTime(b.created_at) - asTime(a.created_at));
-  const out = [];
-  for (const draft of eligible) {
-    if (out.some((kept) => isDuplicateDraftForSameOwnerAndProperty(draft, kept))) continue;
-    out.push(draft);
-  }
-  return out;
+  return sortAndDedupeDrafts(eligible);
 }
 
 function formatWholeDollars(amount) {
@@ -1019,8 +1023,7 @@ function eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds
 }
 
 function buildQuietEodRefreshPatch(conn, row, meta, remainingDrafts, remainingCalls, trackedDraftIds, trackedCallIds) {
-  const sortedDrafts = [...remainingDrafts].sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a)
-    || asTime(b.created_at) - asTime(a.created_at));
+  const sortedDrafts = sortAndDedupeDrafts(remainingDrafts);
   const alert = composeUnsentDraftsAlert(sortedDrafts, remainingCalls);
   const stored = NotificationService.normalizeAdminText({
     category: 'alert', title: alert.composed.headline, body: alert.composed.why, detail: alert.detail,
