@@ -7905,8 +7905,7 @@ ${shellTopBar()}
         <div class="existing-appt-sub">${escapeHtml(existingAppointment.serviceType || pageCopy.aggregateDayLabel || 'Service visit')}</div>
       </div>
     ` : `
-      ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayHtml(est.onsiteAssessmentOffer)}
-      <p class="card-sub">${escapeHtml(pageCopy.bookingSubhead)}</p>
+      ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayHtml(est.onsiteAssessmentOffer)}<p class="card-sub">${escapeHtml(pageCopy.bookingSubhead)}</p>
       <div id="payment-setup-summary" class="payment-setup-summary" style="display:none">
         <div class="payment-setup-summary-main">
           <div class="payment-setup-summary-kicker">Selected invoice option</div>
@@ -8325,9 +8324,7 @@ ${shellQuestionsBar()}
   // Shared state for the booking card. Each step transitions the visible
   // sub-section. Reservation auto-expires server-side after 15 min; the
   // client countdown is cosmetic but matches the backend hold.
-  const EXISTING_APPOINTMENT_ID = ${safeJsonForScript(existingAppointment?.id || null)};
-  const ONSITE_TREAT_TODAY_ID = ${safeJsonForScript(est.onsiteAssessmentOffer?.visitId || null)};
-  let selectedTreatTodayId = null;
+  const EXISTING_APPOINTMENT_ID = ${safeJsonForScript(existingAppointment?.id || null)}; const ONSITE_TREAT_TODAY_ID = ${safeJsonForScript(require('../services/onsite-assessment-treat-today').legacyOfferId(est))}; let selectedTreatTodayId = null;
   const bookingState = {
     selectedSlotId: null,
     selectedSlotLabel: null,
@@ -9042,8 +9039,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
     bookingState.countdownTimer = setInterval(tick, 1000);
   }
 
-  function cancelReservation() {
-    if (typeof exitTreatTodayMode === 'function' && selectedTreatTodayId) exitTreatTodayMode(false);
+  function cancelReservation() { if (typeof exitTreatTodayMode === 'function' && selectedTreatTodayId) exitTreatTodayMode(false);
     if (bookingState.countdownTimer) { clearInterval(bookingState.countdownTimer); bookingState.countdownTimer = null; }
     bookingState.reserveAttemptId += 1;
     bookingState.isReserving = false;
@@ -9175,10 +9171,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
       if (EXISTING_APPOINTMENT_ID) {
         payload.existingAppointmentId = EXISTING_APPOINTMENT_ID;
         delete payload.slotId;
-      } else if (selectedTreatTodayId) {
-        payload.treatTodayAssessmentId = selectedTreatTodayId;
-        delete payload.slotId;
-      }
+      } else applyTreatTodayToPayload(payload);
       if (bookingState.serviceMode === 'recurring' && DEFAULT_RECURRING_FREQUENCY) {
         payload.selectedFrequency = DEFAULT_RECURRING_FREQUENCY;
       }
@@ -9217,14 +9210,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
         setTimeout(() => location.replace(next.toString()), 1200);
         return;
       }
-      if (r.status === 409 && data.code === 'ONSITE_ASSESSMENT_UNAVAILABLE') {
-        toast(data.error || 'Your tech has left — please pick a day below.');
-        exitTreatTodayMode(true);
-        if (btn) btn.disabled = false;
-        setBookingChoiceControlsDisabled(false);
-        return;
-      }
-      if (r.status === 409) {
+      if (handleTreatTodayAccept409(r, data, btn)) return; if (r.status === 409) {
         toast(/expired|no active reservation/i.test(data.error || '')
           ? 'Reservation expired — pick another time.'
           : 'Slot conflict — pick another time.');
@@ -9254,11 +9240,10 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
   // is emitted inline so the nodes already exist).
       document.querySelectorAll('[data-pay-pref]').forEach((b) => {
         b.addEventListener('click', () => {
-          if (EXISTING_APPOINTMENT_ID || selectedTreatTodayId) pickExistingAppointmentPref(b.dataset.payPref);
+          if (EXISTING_APPOINTMENT_ID) pickExistingAppointmentPref(b.dataset.payPref);
           else pickPaymentPref(b.dataset.payPref);
         });
-      });
-  ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayScript()}
+      }); ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayScript()}
   document.querySelectorAll('[data-payment-setup]').forEach((b) => {
     b.addEventListener('click', () => choosePaymentSetup(b.dataset.paymentSetup));
   });
@@ -10311,10 +10296,7 @@ async function handleEstimateView(req, res, next) {
       }
     }
 
-    let rateReviewTermsRendered = false;
-    const onsiteOfferForView = (!linkedAppointment && featureGates.estimateConvertOnsiteAssessmentLive())
-      ? await require('../services/onsite-assessment-treat-today').resolveLiveOnsiteAssessmentOffer(db, estimate, estData).catch(() => null)
-      : null;
+    let rateReviewTermsRendered = false; const onsiteLegacyProp = await require('../services/onsite-assessment-treat-today').legacyViewProp(db, { estimate, estData, linkedAppointment });
     const legacyGreetingFirstName = await resolveEstimateGreetingFirstName(estimate, contact);
     const renderLegacyPage = (renderOpts = {}) => renderEstimatePageHtml(req.params.token, {
       id: estimate.id,
@@ -10348,8 +10330,7 @@ async function handleEstimateView(req, res, next) {
       pricingFrequencies: Array.isArray(pricingBundleForView?.frequencies)
         ? stripInternalMarginFieldsDeep(pricingBundleForView.frequencies)
         : [],
-      existingAppointment: shapeLinkedAppointment(linkedAppointment),
-      ...(onsiteOfferForView?.live ? { onsiteAssessmentOffer: onsiteOfferForView.publicOffer } : {}),
+      existingAppointment: shapeLinkedAppointment(linkedAppointment), ...onsiteLegacyProp,
       depositPolicy: depositPolicyForView.enforced ? {
         enforced: true,
         required: depositPolicyForView.required,
@@ -10629,6 +10610,54 @@ function logAcceptRefusals(req, res, next) {
   next();
 }
 
+function sanitizeAcceptContactFields(body = {}) {
+  const { value: sanitizedContactLastName, error: lastNameErr } = sanitizeContactLastName(body?.contactLastName);
+  if (lastNameErr) return { error: lastNameErr };
+  const { value: sanitizedContactFirstName, error: firstNameErr } = sanitizeContactFirstName(body?.contactFirstName);
+  if (firstNameErr) return { error: firstNameErr };
+  const { value: sanitizedContactEmail, error: emailErr } = sanitizeContactEmail(body?.contactEmail);
+  if (emailErr) return { error: emailErr };
+  return { sanitizedContactLastName, sanitizedContactFirstName, sanitizedContactEmail };
+}
+
+function validateAcceptPreflightConflicts({
+  treatTodayAssessmentId, slotId, existingAppointmentId, preflightMultiHour,
+  estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference,
+}) {
+  const onsiteSvc = require('../services/onsite-assessment-treat-today');
+  const check = onsiteSvc.validateTreatTodayAcceptRequest({
+    treatTodayAssessmentId, slotId, existingAppointmentId, estimate, estData,
+    billByInvoice, isCommercialAccept, paymentMethodPreference,
+  });
+  if (check.refuse) return { status: check.status, body: check.body };
+  if (treatTodayAssessmentId && preflightMultiHour?.multiHourOfficeSchedule) {
+    return { status: 409, body: { error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' } };
+  }
+  return null;
+}
+
+async function retireDroppedSetupIntentOnStaffQuoteChange(estimate, body) {
+  const droppedSetupIntentId = typeof body?.recurringCardSetupIntentId === 'string'
+    ? body.recurringCardSetupIntentId.trim() : '';
+  if (!droppedSetupIntentId) return null;
+  try {
+    await retireOrDenyDroppedCapture(estimate, droppedSetupIntentId);
+    return null;
+  } catch (retireErr) {
+    return { status: 503, body: { error: retireErr.message, code: retireErr.code || 'RECURRING_CARD_RETIRE_FAILED' } };
+  }
+}
+
+function validateAnnualPrepayAppointment({ annualPrepaySelected, billByInvoice, slotId, existingAppointmentId, treatTodayAssessmentId, isCommercialAccept, estimate }) {
+  if (annualPrepaySelected && billByInvoice) return { status: 400, body: { error: 'annual prepay is not available for invoice-mode estimates' } };
+  if (!annualPrepaySelected || slotId || existingAppointmentId || treatTodayAssessmentId || isCommercialAccept) return null;
+  const allowSlotlessTermiteSignBeforePay = require('../services/estimate-converter')
+    .isTermiteAnnualSignBeforePayAccept(estimate, parseEstimateDataSafe(estimate), 'prepay_annual')
+    && require('../services/pricing-engine/service-duration')
+      .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
+  return allowSlotlessTermiteSignBeforePay ? null : { status: 400, body: { error: 'annual prepay requires selecting a service appointment first' } };
+}
+
 router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req, res, next) => {
   // A captured SetupIntent a reloadable in-transaction refusal drops: retired
   // AFTER the transaction rolls back (never Stripe I/O under the row locks, and
@@ -10732,15 +10761,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // quote, so retire the intent this request submits first, as the park above does (codex
       // pre-push P0): a later accept of this estimate must never enroll the discarded card. Stripe
       // unable to confirm = the existing 503, and the tab keeps its intent.
-      const droppedSetupIntentId = typeof req.body?.recurringCardSetupIntentId === 'string'
-        ? req.body.recurringCardSetupIntentId.trim() : '';
-      if (droppedSetupIntentId) {
-        try {
-          await retireOrDenyDroppedCapture(estimate, droppedSetupIntentId);
-        } catch (retireErr) {
-          return res.status(503).json({ error: retireErr.message, code: retireErr.code || 'RECURRING_CARD_RETIRE_FAILED' });
-        }
-      }
+      const retireFail = await retireDroppedSetupIntentOnStaffQuoteChange(estimate, req.body);
+      if (retireFail) return res.status(retireFail.status).json(retireFail.body);
       return res.status(409).json({ error: staffChangedQuote.message, code: staffChangedQuote.code });
     }
     // Florida consumer notice (Rule 5E-14.105(1)): an estimate with a termite line is not
@@ -10761,18 +10783,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // deployed must still be able to accept; the client enforces required)
     // and email is optional by design. The gap verdict, the estimate write
     // and the customer fills all happen inside the accept transaction below.
-    const { value: sanitizedContactLastName, error: contactLastNameError } = sanitizeContactLastName(req.body?.contactLastName);
-    if (contactLastNameError) {
-      return res.status(400).json({ error: contactLastNameError.message, code: contactLastNameError.code });
-    }
-    const { value: sanitizedContactFirstName, error: contactFirstNameError } = sanitizeContactFirstName(req.body?.contactFirstName);
-    if (contactFirstNameError) {
-      return res.status(400).json({ error: contactFirstNameError.message, code: contactFirstNameError.code });
-    }
-    const { value: sanitizedContactEmail, error: contactEmailError } = sanitizeContactEmail(req.body?.contactEmail);
-    if (contactEmailError) {
-      return res.status(400).json({ error: contactEmailError.message, code: contactEmailError.code });
-    }
+    const { sanitizedContactLastName, sanitizedContactFirstName, sanitizedContactEmail, error: contactLastNameError } = sanitizeAcceptContactFields(req.body);
+    if (contactLastNameError) return res.status(400).json({ error: contactLastNameError.message, code: contactLastNameError.code });
     // Only the fields the server itself flags as gaps are ever written —
     // the same verdict /data advertised, recomputed INSIDE the accept
     // transaction on the locked row (codex #5102 r1 P0, r4 P2): a crafted
@@ -10874,12 +10886,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // a transaction if the payload is malformed.
     const slotId = req.body && typeof req.body.slotId === 'string' ? req.body.slotId.trim() : '';
     const existingAppointmentId = req.body && typeof req.body.existingAppointmentId === 'string' ? req.body.existingAppointmentId.trim() : '';
-    const treatTodayAssessmentId = req.body && typeof req.body.treatTodayAssessmentId === 'string' ? req.body.treatTodayAssessmentId.trim() : '';
-    if ([slotId, existingAppointmentId, treatTodayAssessmentId].filter(Boolean).length > 1) {
-      return res.status(400).json({ error: 'Choose only one scheduling option (new slot, existing appointment, or treat today)' });
-    }
-    if (treatTodayAssessmentId && !featureGates.estimateConvertOnsiteAssessmentLive()) {
-      return res.status(409).json({ error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
+    const onsiteTreatSvc = require('../services/onsite-assessment-treat-today');
+    const treatTodayAssessmentId = onsiteTreatSvc.extractAcceptId(req.body);
+    if (slotId && existingAppointmentId) {
+      return res.status(400).json({ error: 'Cannot specify both slotId and existingAppointmentId' });
     }
     const paymentMethodPreference = normalizeAcceptPaymentMethodPreference(req.body?.paymentMethodPreference);
     // Billing term is a separate concept from payment method. "prepay_annual"
@@ -10923,23 +10933,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // resolveEstimateInvoiceMode): no visit to book, so accept creates the
     // invoice directly with no slot, no card hold, no booking SMS.
     const billByInvoice = resolveEstimateInvoiceMode(estimate);
-    const treatTodayCheck = require('../services/onsite-assessment-treat-today').validateTreatTodayAcceptRequest({
-      treatTodayAssessmentId, slotId, existingAppointmentId, estimate,
-      estData: parseEstimateDataSafe(estimate), billByInvoice, isCommercialAccept, paymentMethodPreference,
-    });
-    if (treatTodayCheck.refuse) return res.status(treatTodayCheck.status).json(treatTodayCheck.body);
-    if (annualPrepaySelected && billByInvoice) {
-      return res.status(400).json({ error: 'annual prepay is not available for invoice-mode estimates' });
-    }
-    if (annualPrepaySelected && !slotId && !existingAppointmentId && !treatTodayAssessmentId && !isCommercialAccept) {
-      const allowSlotlessTermiteSignBeforePay = require('../services/estimate-converter')
-        .isTermiteAnnualSignBeforePayAccept(estimate, parseEstimateDataSafe(estimate), 'prepay_annual')
-        && require('../services/pricing-engine/service-duration')
-          .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
-      if (!allowSlotlessTermiteSignBeforePay) {
-        return res.status(400).json({ error: 'annual prepay requires selecting a service appointment first' });
-      }
-    }
+    const treatTodayEarlyErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId, existingAppointmentId, preflightMultiHour: null, estimate, estData: parseEstimateDataSafe(estimate), billByInvoice, isCommercialAccept, paymentMethodPreference });
+    if (treatTodayEarlyErr) return res.status(treatTodayEarlyErr.status).json(treatTodayEarlyErr.body);
+    const annualPrepayErr = validateAnnualPrepayAppointment({ annualPrepaySelected, billByInvoice, slotId, existingAppointmentId, treatTodayAssessmentId, isCommercialAccept, estimate });
+    if (annualPrepayErr) return res.status(annualPrepayErr.status).json(annualPrepayErr.body);
     // A plan-start quote (GATE_PORTAL_PLAN_START) is the portal card's booking path: its accept
     // must carry the visit it books, a held slot or the appointment the page shows, so it never
     // starts a plan with no visit (codex pre-push r23 P1). The page asks for a slot first
@@ -11044,10 +11041,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
-    if ((slotId || treatTodayAssessmentId) && preflightMultiHour.multiHourOfficeSchedule) {
-      if (treatTodayAssessmentId) {
-        return res.status(409).json({ error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
-      }
+    const treatTodayMultiHourErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference });
+    if (treatTodayMultiHourErr) return res.status(treatTodayMultiHourErr.status).json(treatTodayMultiHourErr.body);
+    if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
       return res.status(409).json({
         error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
         multiHourManualScheduling: true,
@@ -11315,9 +11311,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
     const multiHourOfficeSchedule = multiHourAcceptCheck.multiHourOfficeSchedule === true;
-    if (treatTodayAssessmentId && multiHourOfficeSchedule) {
-      return res.status(409).json({ error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
-    }
+    const treatTodayAcceptMhErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour: { multiHourOfficeSchedule }, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference });
+    if (treatTodayAcceptMhErr) return res.status(treatTodayAcceptMhErr.status).json(treatTodayAcceptMhErr.body);
     const multiHourMinutes = multiHourAcceptCheck.slotMinutes || multiHourAcceptCheck.onSiteMinutes || null;
     const multiHourMultiDay = multiHourAcceptCheck.multiDay === true;
 
@@ -12494,10 +12489,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           const { acquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
           await acquireScheduledInvoiceMintLock(trx, existingAppointmentRow.id);
         }
-        if (treatTodayAssessmentId) {
-          const { acquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
-          await acquireScheduledInvoiceMintLock(trx, treatTodayAssessmentId);
-        }
+        await onsiteTreatSvc.maybeAcquireMintLock(trx, treatTodayAssessmentId);
       }
       // Rung 6 (scheduling/occupancy.js ORDERING CONTRACT — r21/r22): an
       // existing customer's accept graduates a held slot / books visits, so
@@ -13827,24 +13819,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           });
         }
       }
-      let onsiteTreatTodayAssessment = null;
-      let onsiteTreatTodayVisit = null;
-      if (treatTodayAssessmentId && customerId && !isTermiteAnnualSignBeforePay) {
-        const onsiteCreated = await require('../services/onsite-assessment-treat-today').acceptOnsiteAssessmentVisit1(trx, {
-          treatTodayAssessmentId,
-          estimate: acceptedEstimateForScheduling,
-          estData: acceptedEstDataForPricing,
-          customerId,
-          selectedFrequency: acceptedSchedulingFrequencyKey,
-          treatAsOneTime,
-          paymentMethodPreference,
-          visitEstimatedPrice,
-          mintLockPreAcquired: true,
-        });
-        onsiteTreatTodayAssessment = onsiteCreated.assessment;
-        onsiteTreatTodayVisit = onsiteCreated.freshVisit1;
-        reservationCommitted = true;
-      }
+      const onsiteOut = await onsiteTreatSvc.maybeAcceptVisit1(trx, { treatTodayAssessmentId, estimate: acceptedEstimateForScheduling, estData: acceptedEstDataForPricing, customerId, selectedFrequency: acceptedSchedulingFrequencyKey, treatAsOneTime, paymentMethodPreference, visitEstimatedPrice, isTermiteAnnualSignBeforePay });
+      const { assessment: onsiteTreatTodayAssessment, freshVisit1: onsiteTreatTodayVisit } = onsiteOut;
+      reservationCommitted = reservationCommitted || onsiteOut.committed;
 
       // Record the one-time card hold atomically with the booking. The pm id
       // is frozen onto the hold row here (inside the accept transaction) so the
@@ -15268,14 +15245,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     });
 
     const { customerId, reservationCommitted, onsiteTreatTodayAssessment, onsiteTreatTodayVisit } = txResult;
-    if (onsiteTreatTodayVisit && onsiteTreatTodayAssessment) {
-      await require('../services/onsite-assessment-treat-today').finalizeOnsiteAssessmentAfterAccept({
-        assessment: onsiteTreatTodayAssessment,
-        freshVisit1: onsiteTreatTodayVisit,
-        estimate,
-        customerId,
-      });
-    }
+    await onsiteTreatSvc.maybeFinalizeAfterAccept({ assessment: onsiteTreatTodayAssessment, freshVisit1: onsiteTreatTodayVisit, estimate, customerId });
     // Post-commit, same as the call-capture backfill: the customer now has
     // an email, so open customer_email_missing review cards are settled.
     // Best-effort — a miss leaves them for the nightly auto-resolve sweep.
@@ -33775,10 +33745,7 @@ async function composeEstimateDataPayload(estimate, {
       // this AND suppresses the mirror add-service offer with it — without the
       // suppression the page answers "remove lawn" with "Add Lawn Care and save
       // more" in three places.
-      ...(offerTiersBlock ? { offerTiers: offerTiersBlock } : {}),
-      ...(await require('../services/onsite-assessment-treat-today').dataPayloadBlock(db, estimate, estimateDataForIntelligence, {
-        eligible: !adminDraftPreview && !isPdfRenderPass && acceptance?.mode === 'standard_slot_pick' && isEstimateAcceptActive(estimate),
-      })),
+      ...(offerTiersBlock ? { offerTiers: offerTiersBlock } : {}), ...(await require('../services/onsite-assessment-treat-today').dataPayloadBlock(db, estimate, estimateDataForIntelligence, { adminDraftPreview, isPdfRenderPass, acceptance, acceptActive: isEstimateAcceptActive(estimate) })),
       ...((() => {
         if (!serviceOptOutGateOn()) return {};
         const {

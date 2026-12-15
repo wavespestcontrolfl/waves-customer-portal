@@ -226,7 +226,57 @@ function EstimateSendOutcome({ outcome, preview }) {
   );
 }
 
-function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, customSmsText, acknowledged, attachPdf, attachServiceGuideKey, productDocs, offerTreatToday }) {
+function optionalAttachmentFields({ canSendEmail, attachPdf, attachServiceGuideKey, productDocs, offerTreatToday, scheduledAt, preview }) {
+  const out = {};
+  if (attachPdf && canSendEmail && preview.canAttachPdf) out.attachPdf = true;
+  if (attachServiceGuideKey && !attachPdf && canSendEmail) out.attachServiceGuideKey = attachServiceGuideKey;
+  if (canSendEmail && productDocs?.length) out.productDocs = productDocs;
+  if (offerTreatToday && !scheduledAt && preview?.onsiteAssessmentOffer?.eligible) out.offerTreatToday = true;
+  return out;
+}
+
+function optionalSendFields(args) {
+  const out = optionalAttachmentFields(args);
+  if (args.confirmedPalmCount != null) out.confirmedPalmCount = args.confirmedPalmCount;
+  if (args.ccEmails?.length) out.ccEmails = args.ccEmails;
+  if (args.canSendSms && args.customSmsText) out.customSmsText = args.customSmsText;
+  return out;
+}
+
+function OnsiteTreatTodayToggle({ preview, scheduledAt, locked, checked, onChange }) {
+  if (!preview?.onsiteAssessmentOffer?.eligible || scheduledAt) return null;
+  const offer = preview.onsiteAssessmentOffer;
+  return (
+    <label className="ui-choice-label flex items-start gap-3 text-14">
+      <Checkbox className="mt-1 shrink-0" disabled={locked} checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>Offer to treat today as Visit 1 ({offer.serviceLabel} — live for {offer.ttlMinutes || 30} min while you are On Site; ends if you tap En Route to your next stop)</span>
+    </label>
+  );
+}
+
+function ServiceGuideAttachmentSection({ ccOffered, preview, locked, attachServiceGuideKey, onToggle, onSelect }) {
+  if (!ccOffered || preview.proposalMode || !Array.isArray(preview.availableServiceGuides) || preview.availableServiceGuides.length === 0) {
+    return null;
+  }
+  const guides = preview.availableServiceGuides;
+  return (
+    <div className="space-y-2">
+      <label className="ui-choice-label flex items-start gap-3 text-14">
+        <Checkbox className="mt-1 shrink-0" disabled={locked} checked={!!attachServiceGuideKey} onChange={(e) => onToggle(e.target.checked, guides[0].key)} />
+        <span>{guides.length === 1 ? `Attach ${guides[0].label} Guide PDF (no estimate total)` : "Attach Service Guide PDF (no estimate total)"}</span>
+      </label>
+      {attachServiceGuideKey && guides.length > 1 && (
+        <select aria-label="Select Service Guide PDF" className="w-full rounded-sm border border-zinc-300 px-3 py-2 text-14" disabled={locked} value={attachServiceGuideKey} onChange={(e) => onSelect(e.target.value)}>
+          {guides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
+        </select>
+      )}
+      <p className="text-12 text-ink-secondary">Choose either the Estimate PDF or one Service Guide PDF (product labels/SDS may be attached separately).</p>
+    </div>
+  );
+}
+
+function buildAttemptPayload(args) {
+  const { method, scheduledAt, preview, acknowledged } = args;
   const canSendEmail = method === "email" || method === "both";
   const canSendSms = method === "sms" || method === "both";
   return {
@@ -238,13 +288,7 @@ function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount,
     idempotencyKey: crypto.randomUUID(),
     acknowledgeEngineReview: acknowledged,
     acknowledgeUncertainSend: acknowledged,
-    ...(attachPdf && canSendEmail && preview.canAttachPdf ? { attachPdf: true } : {}),
-    ...(attachServiceGuideKey && !attachPdf && canSendEmail ? { attachServiceGuideKey } : {}),
-    ...(canSendEmail && productDocs?.length ? { productDocs } : {}),
-    ...(offerTreatToday && !scheduledAt && preview?.onsiteAssessmentOffer?.eligible ? { offerTreatToday: true } : {}),
-    ...(confirmedPalmCount != null ? { confirmedPalmCount } : {}),
-    ...(ccEmails?.length ? { ccEmails } : {}),
-    ...(canSendSms && customSmsText ? { customSmsText } : {}),
+    ...optionalSendFields({ ...args, canSendEmail, canSendSms }),
   };
 }
 
@@ -426,50 +470,16 @@ export default function EstimateSendDialog({ request, onClose }) {
             <p className="text-14 text-ink-secondary">Delivery replaces the full estimate URL with a tracked secure link to the same offer.</p>
           </div>}
           <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => { setScheduledAt(e.target.value); if (e.target.value) setOfferTreatToday(false); }} /></Field>
-          {preview.onsiteAssessmentOffer?.eligible && !scheduledAt && (
-            <label className="ui-choice-label flex items-start gap-3 text-14">
-              <Checkbox className="mt-1 shrink-0" disabled={locked} checked={offerTreatToday} onChange={(e) => { setOfferTreatToday(e.target.checked); setError(""); }} />
-              <span>Offer to treat today as Visit 1 ({preview.onsiteAssessmentOffer.serviceLabel} — live for {preview.onsiteAssessmentOffer.ttlMinutes || 30} min while you are On Site; ends if you tap En Route to your next stop)</span>
-            </label>
-          )}
+          <OnsiteTreatTodayToggle preview={preview} scheduledAt={scheduledAt} locked={locked} checked={offerTreatToday} onChange={(next) => { setOfferTreatToday(next); setError(""); }} />
           {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); if (e.target.checked) setAttachServiceGuideKey(""); setError(""); }} /><span>Attach estimate PDF copy (shows pricing in the email)</span></label>}
-          {ccOffered && !preview.proposalMode && Array.isArray(preview.availableServiceGuides) && preview.availableServiceGuides.length > 0 && (
-            <div className="space-y-2">
-              <label className="ui-choice-label flex items-start gap-3 text-14">
-                <Checkbox
-                  className="mt-1 shrink-0"
-                  disabled={locked}
-                  checked={!!attachServiceGuideKey}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      setAttachPdf(false);
-                      setAttachServiceGuideKey(preview.availableServiceGuides[0].key);
-                    } else {
-                      setAttachServiceGuideKey("");
-                    }
-                    setError("");
-                  }}
-                />
-                <span>
-                  {preview.availableServiceGuides.length === 1
-                    ? `Attach ${preview.availableServiceGuides[0].label} Guide PDF (no estimate total)`
-                    : "Attach Service Guide PDF (no estimate total)"}
-                </span>
-              </label>
-              {attachServiceGuideKey && preview.availableServiceGuides.length > 1 && (
-                <select
-                  aria-label="Select Service Guide PDF"
-                  className="w-full rounded-sm border border-zinc-300 px-3 py-2 text-14"
-                  disabled={locked}
-                  value={attachServiceGuideKey}
-                  onChange={(e) => { setAttachServiceGuideKey(e.target.value); setError(""); }}
-                >
-                  {preview.availableServiceGuides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
-                </select>
-              )}
-              <p className="text-12 text-ink-secondary">Choose either the Estimate PDF or one Service Guide PDF (product labels/SDS may be attached separately).</p>
-            </div>
-          )}
+          <ServiceGuideAttachmentSection
+            ccOffered={ccOffered}
+            preview={preview}
+            locked={locked}
+            attachServiceGuideKey={attachServiceGuideKey}
+            onToggle={(checked, firstKey) => { if (checked) { setAttachPdf(false); setAttachServiceGuideKey(firstKey); } else { setAttachServiceGuideKey(""); } setError(""); }}
+            onSelect={(val) => { setAttachServiceGuideKey(val); setError(""); }}
+          />
           {ccOffered && preview.proposalMode && <p className="text-14 text-ink-secondary">Proposal PDF attaches automatically.</p>}
           {ccOffered && <ProductDocsPicker estimateId={request.id} disabled={locked} selected={selectedProductDocs} onChange={(next) => { setSelectedProductDocs(next); setError(""); }} />}
           {ccOffered && <Field label="CC (optional)" help="Separate multiple addresses with commas. Each person gets a copy of this estimate email for this send only."><Input aria-label="CC (optional)" type="text" inputMode="email" autoComplete="off" disabled={locked} placeholder="name@example.com, second@example.com" value={ccInput} onChange={(e) => { setCcInput(e.target.value); setError(""); }} /></Field>}

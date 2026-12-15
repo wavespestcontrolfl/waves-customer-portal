@@ -33,7 +33,7 @@ function parseData(raw) {
 }
 
 function isGateLive() {
-  return featureGates.estimateConvertOnsiteAssessmentLive();
+  return featureGates.estimateConvertOnsiteAssessmentLive?.() === true;
 }
 
 function uniqueServiceRows(rows = []) {
@@ -173,7 +173,8 @@ function policyKeysAndLabels(activeList, catalogRow) {
 function violatesTreatTodayBookingPolicy(estimate, estData, { now = new Date(), catalogRow = null, treatAsOneTime = false } = {}) {
   const today = etDateString(now);
   const planOffer = require('./plan-offer-estimate').planOfferOf(estData);
-  if (planOffer?.firstVisitFrom && today < String(planOffer.firstVisitFrom).slice(0, 10)) {
+  const floorDate = dateOnlyString(planOffer?.firstVisitFrom);
+  if (floorDate && today < floorDate) {
     return 'plan_offer_date_floor';
   }
   const activeList = activeServiceListForPolicy(estData, treatAsOneTime);
@@ -863,6 +864,98 @@ async function acceptOnsiteAssessmentVisit1(trx, {
   return { assessment: check.assessment, freshVisit1 };
 }
 
+function isDataPayloadEligible({ eligible = false, adminDraftPreview = false, isPdfRenderPass = false, acceptance = null, acceptActive = false } = {}) {
+  if (eligible) return true;
+  return !adminDraftPreview && !isPdfRenderPass && acceptance?.mode === 'standard_slot_pick' && acceptActive;
+}
+
+async function dataPayloadBlock(conn, estimate, estData, opts = {}) {
+  if (!isDataPayloadEligible(opts) || !isGateLive()) return {};
+  try {
+    const res = await resolveLiveOnsiteAssessmentOffer(conn, estimate, estData);
+    return res.live && res.publicOffer ? { onsiteAssessmentOffer: res.publicOffer } : {};
+  } catch {
+    return {};
+  }
+}
+
+function offerSendBinding(body) {
+  return body?.offerTreatToday === true ? [{ offerTreatToday: true }] : [];
+}
+
+async function legacyViewProp(conn, { estimate, estData, linkedAppointment }) {
+  if (linkedAppointment || !isGateLive()) return {};
+  try {
+    const res = await resolveLiveOnsiteAssessmentOffer(conn, estimate, estData);
+    return res.live && res.publicOffer ? { onsiteAssessmentOffer: res.publicOffer } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function assertSendOfferEligible(conn, { offerTreatToday, scheduledAt, estimate, estData }) {
+  if (!offerTreatToday) return null;
+  if (!isGateLive()) return { status: 403, body: { error: 'On-site assessment conversion is turned off.', code: 'ONSITE_ASSESSMENT_DISABLED' } };
+  if (scheduledAt) return { status: 400, body: { error: 'Cannot offer same-day treatment on a scheduled future send.', code: 'ONSITE_ASSESSMENT_SCHEDULED_SEND' } };
+  const eligibleAssessment = await findEligibleOnsiteAssessment(conn, estimate, estData);
+  if (!eligibleAssessment || violatesTreatTodayBookingPolicy(estimate, estData)) {
+    return { status: 409, body: { error: 'No eligible active On Site Waves Assessment at this property today for a single-service quote.', code: 'ONSITE_ASSESSMENT_NOT_ELIGIBLE' } };
+  }
+  return null;
+}
+
+async function applyPostSendOffer(conn, { offerTreatToday, estimate, armedBy }) {
+  if (!offerTreatToday) return {};
+  const outcome = await setOnsiteAssessmentOffer(conn, { estimate, enabled: true, armedBy });
+  if (outcome?.ok) return { onsiteAssessmentOffer: outcome };
+  return { onsiteAssessmentOfferWarning: outcome?.error || 'Estimate sent, but could not arm Treat today offer.' };
+}
+
+async function maybeAcquireMintLock(trx, treatTodayAssessmentId) {
+  if (!treatTodayAssessmentId) return;
+  await require('./scheduled-invoice-mint').acquireScheduledInvoiceMintLock(trx, treatTodayAssessmentId);
+}
+
+async function maybeAcceptVisit1(trx, opts) {
+  if (!opts.treatTodayAssessmentId || !opts.customerId || opts.isTermiteAnnualSignBeforePay) {
+    return { assessment: null, freshVisit1: null, committed: false };
+  }
+  const out = await acceptOnsiteAssessmentVisit1(trx, { ...opts, mintLockPreAcquired: true });
+  return { assessment: out.assessment, freshVisit1: out.freshVisit1, committed: true };
+}
+
+async function maybeFinalizeAfterAccept(opts) {
+  if (!opts.freshVisit1 || !opts.assessment) return;
+  await finalizeOnsiteAssessmentAfterAccept(opts);
+}
+
+function legacyOfferId(est) {
+  return est?.onsiteAssessmentOffer?.visitId || null;
+}
+
+function extractAcceptId(body) {
+  return body && typeof body.treatTodayAssessmentId === 'string' ? body.treatTodayAssessmentId.trim() : '';
+}
+
+function renderLegacyAcceptPatchScript() {
+  return `
+  const _wavesOrigPickPaymentPref = typeof pickPaymentPref === 'function' ? pickPaymentPref : null;
+  if (_wavesOrigPickPaymentPref) {
+    pickPaymentPref = (pref) => (selectedTreatTodayId ? pickExistingAppointmentPref(pref) : _wavesOrigPickPaymentPref(pref));
+  }
+  function applyTreatTodayToPayload(payload) {
+    if (!EXISTING_APPOINTMENT_ID && selectedTreatTodayId) { payload.treatTodayAssessmentId = selectedTreatTodayId; delete payload.slotId; }
+  }
+  function handleTreatTodayAccept409(r, data, btn) {
+    if (r.status !== 409 || data.code !== 'ONSITE_ASSESSMENT_UNAVAILABLE') return false;
+    toast(data.error || 'Your tech has left — please pick a day below.');
+    exitTreatTodayMode(true);
+    if (btn) btn.disabled = false;
+    setBookingChoiceControlsDisabled(false);
+    return true;
+  }`;
+}
+
 function renderPublicTreatTodayScript() {
   return `
   const treatTodaySelectBtn = document.getElementById('treat-today-select-btn');
@@ -893,7 +986,7 @@ function renderPublicTreatTodayScript() {
     if (treatTodayOtherDayBtn) treatTodayOtherDayBtn.style.display = 'none';
   }
   if (treatTodaySelectBtn) treatTodaySelectBtn.addEventListener('click', enterTreatTodayMode);
-  if (treatTodayOtherDayBtn) treatTodayOtherDayBtn.addEventListener('click', () => exitTreatTodayMode(false));`;
+  if (treatTodayOtherDayBtn) treatTodayOtherDayBtn.addEventListener('click', () => exitTreatTodayMode(false));${renderLegacyAcceptPatchScript()}`;
 }
 
 async function resolveOfferForScheduleVisit(conn, visit, estimates, now) {
@@ -942,16 +1035,6 @@ async function loadOnsiteTreatTodayOffersForSchedule(conn, services = [], { now 
   return result;
 }
 
-async function dataPayloadBlock(conn, estimate, estData, { eligible = false } = {}) {
-  if (!eligible || !isGateLive()) return {};
-  try {
-    const res = await resolveLiveOnsiteAssessmentOffer(conn, estimate, estData);
-    return res.live && res.publicOffer ? { onsiteAssessmentOffer: res.publicOffer } : {};
-  } catch {
-    return {};
-  }
-}
-
 module.exports = {
   OFFER_TTL_MINUTES,
   OFFER_TTL_MS,
@@ -968,6 +1051,15 @@ module.exports = {
   findEligibleOnsiteAssessment,
   resolveLiveOnsiteAssessmentOffer,
   dataPayloadBlock,
+  legacyViewProp,
+  legacyOfferId,
+  extractAcceptId,
+  offerSendBinding,
+  assertSendOfferEligible,
+  applyPostSendOffer,
+  maybeAcquireMintLock,
+  maybeAcceptVisit1,
+  maybeFinalizeAfterAccept,
   hasActiveTreatTodayHold,
   buildSendPreviewOffer,
   loadOnsiteTreatTodayOffersForSchedule,

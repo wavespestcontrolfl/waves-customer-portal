@@ -6419,14 +6419,10 @@ async function loadProjectCompletionContextByServiceId(services) {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
     });
-  // Active 60s Undo Send / one-tap staged closeouts so TechHomePage hydrates quiet
-  // "Sending in Xs · Undo" pills across page reloads and iOS app switches.
-  const activeStagedHolds = await require('../services/staged-service-completion')
-    .loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id))
-    .catch(() => new Map());
-  const onsiteTreatTodayOffers = await require('../services/onsite-assessment-treat-today')
-    .loadOnsiteTreatTodayOffersForSchedule(db, rows)
-    .catch(() => new Map());
+  const [activeStagedHolds, onsiteTreatTodayOffers] = await Promise.all([
+    require('../services/staged-service-completion').loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id)).catch(() => new Map()),
+    require('../services/onsite-assessment-treat-today').loadOnsiteTreatTodayOffersForSchedule(db, rows).catch(() => new Map()),
+  ]);
   const entries = await Promise.all(rows.map(async (service) => {
     let completionProfileLookupFailed = false;
     const completionProfile = await resolveCompletionProfileForScheduledService(service)
