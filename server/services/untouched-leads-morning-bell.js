@@ -15,7 +15,7 @@ const NotificationService = require('./notification-service');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { isInternalTestCustomerId, INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-queue');
-const { raiseAdminAlert, composeAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName, fitAction, listWords } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
@@ -29,8 +29,9 @@ const MAX_PAGES = 25;
 const MORNING_WINDOW_START_MINUTES = 8 * 60 + 35;
 const MORNING_WINDOW_END_MINUTES = 10 * 60;
 const CANDIDATE_STATUSES = OPEN_LEAD_STATUSES;
-const EXCLUDED_CALL_DISPOSITIONS = new Set(['spam_discarded', 'wrong_number_closed', 'no_action_needed', 'booked']);
-const SHARED_IDENTITY_SKIPS = new Set(['shared_phone', 'shared_email', 'multiple_open_leads_for_customer']);
+const EXCLUDED_CALL_DISPOSITIONS = new Set([
+  'spam_discarded', 'spam', 'wrong_number_closed', 'no_action_needed', 'booked', 'new_lead_booked',
+]);
 const CHANNEL_LABELS = Object.freeze({
   website_quote: 'website quote', form: 'web form', call: 'call', voicemail: 'voicemail', email: 'email', sms: 'text',
 });
@@ -131,12 +132,12 @@ async function loadCustomerBookingsAndQuotes(conn, leads) {
         .where('created_at', '>', earliest).select('customer_id', 'created_at')
       : [],
     estimateIds.length
-      ? handedOffWithin(conn('estimates').whereNull('estimates.archived_at').whereIn('estimates.id', estimateIds), earliest)
+      ? handedOffWithin(conn('estimates').whereIn('estimates.id', estimateIds), earliest)
         .select(HANDOFF_COLS(conn))
       : [],
     customerIds.length
       ? whereEstimateOwnedByAny(
-        handedOffWithin(conn('estimates').whereNull('estimates.archived_at'), earliest),
+        handedOffWithin(conn('estimates'), earliest),
         customerIds,
       ).select(...HANDOFF_COLS(conn), conn.raw(`${ESTIMATE_OWNER_SQL} as owner_customer_id`))
       : [],
@@ -213,17 +214,17 @@ async function findTouchedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}
     judge(conn, normalized, { humanOnlyCalls: true, allowPostReopenContact: true }),
     loadCustomerBookingsAndQuotes(conn, normalized),
   ]);
-  const sharedCustomerLeads = [];
+  const remainingCustomerLeads = [];
   for (const lead of normalized) {
     const id = String(lead.id);
     const verdict = verdicts.get(id);
     if (hasPostInboundEvidence(lead, verdict, maps)) { touched.add(id); continue; }
-    if (lead.customer_id && verdict && SHARED_IDENTITY_SKIPS.has(verdict.skip)) {
+    if (lead.customer_id) {
       const floorMs = effectiveFloorMs(lead, verdict);
-      sharedCustomerLeads.push({ ...lead, first_contact_at: new Date(floorMs).toISOString() });
+      remainingCustomerLeads.push({ ...lead, first_contact_at: new Date(floorMs).toISOString() });
     }
   }
-  if (sharedCustomerLeads.length) await addSharedCustomerContacts(conn, sharedCustomerLeads, touched);
+  if (remainingCustomerLeads.length) await addSharedCustomerContacts(conn, remainingCustomerLeads, touched);
   return touched;
 }
 
@@ -255,7 +256,7 @@ function composeUntouchedLeadsAlert(leads, now = new Date()) {
     const svc = safeName(String(l.service_interest || '').replace(/_/g, ' '), '').slice(0, 40);
     return `- ${displayName(l)} · ${channelLabel(l)}${svc ? ` · ${svc}` : ''} · waiting ${formatAgeDays(inboundAtOf(l), now)}`;
   }).join('\n');
-  return { spec, composed: composeAdminAlert(spec), detail };
+  return { spec, detail };
 }
 
 async function closeOpenMorningBells(conn, { exceptKey = null, resolution, now }) {

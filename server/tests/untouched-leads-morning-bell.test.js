@@ -67,10 +67,14 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
       { id: 'l-replied', first_name: 'Taylor', last_name: 'Replied', phone: '9415550105', customer_id: 'c-replied', lead_type: 'form_submission', first_contact_channel: 'form', status: 'contacted', first_contact_at: '2026-12-11T17:00:00Z' },
       { id: 'l-fresh', first_name: 'Fresh', last_name: 'Lead', phone: '9415550106', customer_id: 'c-fresh', lead_type: 'form_submission', first_contact_channel: 'form', status: 'new', first_contact_at: '2026-12-15T01:00:00Z' },
       { id: 'l-spam', first_name: 'Spam', last_name: 'Bot', phone: '9415550107', twilio_call_sid: 'CA-spam', lead_type: 'inbound_call', first_contact_channel: 'call', status: 'new', first_contact_at: '2026-12-12T12:00:00Z' },
+      { id: 'l-staff-spam', first_name: 'Staff', last_name: 'Spam', phone: '9415550110', twilio_call_sid: 'CA-staff-spam', lead_type: 'inbound_call', first_contact_channel: 'call', status: 'new', first_contact_at: '2026-12-12T12:00:00Z' },
+      { id: 'l-staff-booked', first_name: 'Staff', last_name: 'Booked', phone: '9415550111', twilio_call_sid: 'CA-staff-booked', lead_type: 'inbound_call', first_contact_channel: 'call', status: 'new', first_contact_at: '2026-12-12T12:00:00Z' },
       { id: 'l-answered', first_name: 'Spoke', last_name: 'Caller', phone: '9415550108', twilio_call_sid: 'CA-human', lead_type: 'inbound_call', first_contact_channel: 'call', status: 'contacted', first_contact_at: '2026-12-12T12:00:00Z' },
     ];
     const callLogBySid = new Map([
       ['CA-spam', { disposition: 'spam_discarded', source: 'twilio' }],
+      ['CA-staff-spam', { disposition: 'spam', source: 'twilio' }],
+      ['CA-staff-booked', { disposition: 'new_lead_booked', source: 'twilio' }],
       ['CA-human', { disposition: 'callback_task_created', source: 'twilio', answered_by: 'human', status: 'completed' }],
     ]);
     const touchedIds = new Set(['l-booked', 'l-replied']);
