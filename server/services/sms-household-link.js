@@ -63,7 +63,7 @@ const COUNT_UNITS = new Set((
   'ant ants roach roaches spider spiders wasp wasps bee bees mouse mice rat rats tree trees bush bushes dollar ' +
   'dollars buck bucks cent cents percent pct sqft sq ft inch inches foot feet yard yards mile miles'
 ).split(' '));
-const THIRD_PARTY_ROLE_RE = /\b(?:realtor|real\s+estate|agent|broker|property\s+manag(?:er|ement)|manag(?:e|es|ing)\s+(?:the\s+|this\s+|their\s+)?propert(?:y|ies)|i\s+manage\b|manag(?:e|es|ing)\s+\d|landlord|tenant|rent(?:er|ing|s)?|lease|leasing|hoa|contractor|builder|inspector|lender|title\s+(?:company|agent)|cleaner|cleaning|housekeeper|pool\s+(?:guy|tech|service|company)|lawn\s+(?:guy|crew|service)|landscape(?:r|ing)?|neighbor|neighbour|babysitter|nanny|caretaker|plumber|electrician|roofer|handyman|i(?:'m|\s+am)\s+not\b|not\s+(?:the\s+)?(?:owner|account\s+holder|homeowner)|wrong\s+(?:number|person)|don'?t\s+(?:know|live)|no\s+longer\s+live|moved\s+out)\b/i;
+const THIRD_PARTY_ROLE_RE = /\b(?:realtor|real\s+estate|agent|broker|property\s+manag(?:er|ement)|manag(?:e|es|ing)\s+(?:the\s+|this\s+|their\s+)?propert(?:y|ies)|i\s+manage\b|manag(?:e|es|ing)\s+\d|landlord|tenant|rent(?:er|ing|s)?|lease|leasing|hoa|contractor|builder|inspector|lender|title\s+(?:company|agent)|cleaner|cleaning|housekeeper|pool\s+(?:guy|tech|service|company)|lawn\s+(?:guy|crew|service)|landscape(?:r|ing)?|neighbor|neighbour|babysitter|nanny|caretaker|plumber|electrician|roofer|handyman|i(?:'m|\s+am)\s+not\b|this\s+(?:is\s+not|isn'?t)\b|that(?:'s|\s+is)\s+not\b|that\s+isn'?t\b|not\s+(?:the\s+)?(?:owner|account\s+holder|homeowner)|wrong\s+(?:number|person)|don'?t\s+(?:know|live)|no\s+longer\s+(?:live|at)\b|never\s+lived\b|moved\s+out|no\s+one\s+(?:here\s+)?(?:named|by\s+the\s+name))\b/i;
 const UNIT_CUE_ALL_RE = /\b(?:apt|apartment|unit|ste|suite|lot|spc|space|bldg|building|floor)(?:\b|(?=\d|[a-rt-z](?:\b|\d)))/gi;
 const DWELLING_UNIT_RE = /\b(?:apt|apartment|unit|ste|suite|lot|spc|space)(?:[\s.:/#-]+(?:no\.?\s*|number\s*)?([a-z0-9-]+)|(\d[a-z0-9-]*|[a-rt-z]\d[a-z0-9-]*|[a-rt-z]))\b|#\s*([a-z0-9-]+)\b/gi;
 const BLDG_UNIT_RE = /\b(?:bldg|building)(?:[\s.:/#-]+(?:no\.?\s*|number\s*)?([a-z0-9-]+)|(\d[a-z0-9-]*|[a-rt-z]\d[a-z0-9-]*|[a-rt-z]))\b/gi;
@@ -341,8 +341,10 @@ function addressSpanRegex(span) {
   });
   return new RegExp(`\\b${parts.join('[\\s,.-]+')}\\b`, 'gi');
 }
+const normAscii = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2018\u2019]/g, "'");
+const namePattern = (name) => normAscii(name).trim().split(/['\s-]+/).filter(Boolean).map(escapeRegExp).join("['\\s-]*");
 function stripAddressFromText(text, matchedLine, customer) {
-  let cleaned = String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+  let cleaned = normAscii(text).replace(/\s+/g, ' ');
   for (const span of [matchedLine, customer?.address_line1, customer?.city]) {
     const re = addressSpanRegex(span);
     if (re && String(span || '').trim().length >= 3) cleaned = cleaned.replace(re, ' ');
@@ -350,22 +352,21 @@ function stripAddressFromText(text, matchedLine, customer) {
   return cleaned;
 }
 const textContainsWord = (haystack, word) => {
-  const w = normWord(word);
-  return w.length >= 2 && String(haystack || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).includes(w);
+  const pat = normWord(word).length >= 2 ? namePattern(word) : '';
+  return Boolean(pat && new RegExp(`(?<![a-z0-9])${pat}(?![a-z0-9])`, 'i').test(normAscii(haystack)));
 };
 function explicitHolderNameReference(haystack, name) {
-  const esc = escapeRegExp(String(name || '').trim());
-  if (!esc || new RegExp(`\\b${esc}\\s+(?:${SERVICE_NOUNS_AFTER})\\b`, 'i').test(haystack)) return false;
-  const cueBefore = new RegExp(`\\b(?:(?:account|listed|billed|registered|name)(?:\\s+is)?\\s+under|under\\s+(?:the\\s+name|account)|account|husband|wife|spouse|partner|fiance|fiancee|mom|mother|dad|father|son|daughter|mr|mrs|ms|miss|dr|(?:calling|texting|messaging|reaching\\s+out|writing|checking\\s+in)\\s+for|for\\s+(?:my|our)\\s+(?:husband|wife|spouse|partner|fiance|fiancee|mom|mother|dad|father|son|daughter))\\.?\\s+${esc}\\b`, 'i');
-  const suffixCue = new RegExp(`\\b${esc}\\s+(?:family|household|residence|account)\\b`, 'i');
-  const possessive = new RegExp(`(?<!\\b(?:the|a|an|my|our|your|this|that)\\s+)\\b${esc}'s\\b`, 'i');
+  const esc = namePattern(name);
+  if (!esc || new RegExp(`(?<![a-z0-9])${esc}\\s+(?:${SERVICE_NOUNS_AFTER})\\b`, 'i').test(haystack)) return false;
+  const cueBefore = new RegExp(`\\b(?:(?:account|listed|billed|registered|name)(?:\\s+is)?\\s+under|under\\s+(?:the\\s+name|account)|account|husband|wife|spouse|partner|fiance|fiancee|mom|mother|dad|father|son|daughter|mr|mrs|ms|miss|dr|(?:calling|texting|messaging|reaching\\s+out|writing|checking\\s+in)\\s+for|for\\s+(?:my|our)\\s+(?:husband|wife|spouse|partner|fiance|fiancee|mom|mother|dad|father|son|daughter))\\.?\\s+${esc}(?![a-z0-9])`, 'i');
+  const suffixCue = new RegExp(`(?<![a-z0-9])${esc}\\s+(?:family|household|residence|account)\\b`, 'i');
+  const possessive = new RegExp(`(?<!\\b(?:the|a|an|my|our|your|this|that)\\s+)(?<![a-z0-9])${esc}'s\\b`, 'i');
   return cueBefore.test(haystack) || suffixCue.test(haystack) || possessive.test(haystack);
 }
-function adjacentFullName(haystack, first, last) {
-  const f = escapeRegExp(first);
-  const l = escapeRegExp(last);
-  return new RegExp(`\\b${f}[\\s.]+${l}\\b|\\b${l},\\s*${f}\\b`, 'i').test(haystack);
-}
+const adjacentFullName = (haystack, first, last) => {
+  const [f, l] = [namePattern(first), namePattern(last)];
+  return Boolean(f && l && new RegExp(`(?<![a-z0-9])${f}[\\s.]+${l}(?![a-z0-9])|(?<![a-z0-9])${l},\\s*${f}(?![a-z0-9])`, 'i').test(haystack));
+};
 function senderSharesSurname(haystack, last) {
   const sender = extractSenderName(haystack, null);
   const parts = sender ? sender.split(/\s+/).filter(Boolean) : [];
@@ -506,7 +507,7 @@ async function matchHouseholdAccountFromSmsText(dbLike, { phone, body, recentBod
   if ((await queryCustomersByAllPhoneDigits(dbLike, phoneMatchDigits(e164), 1, { includeAutoLinked: true })).length > 0) return null;
   if (await hasLiveLeadForPhone(dbLike, e164)) return null;
   const cleanRecent = recentBodies.filter((b) => b && !isSmsReaction(b)).slice(0, 5);
-  const combined = [body, ...cleanRecent].filter(Boolean).join(' \n ');
+  const combined = normAscii([body, ...cleanRecent].filter(Boolean).join(' \n '));
   if (THIRD_PARTY_ROLE_RE.test(combined)) return null;
   const candidates = extractStreetCandidates(combined);
   if (!candidates.length || hasConflictingStreetCandidates(candidates)) return null;

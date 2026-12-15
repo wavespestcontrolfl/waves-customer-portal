@@ -586,6 +586,29 @@ describe('sms-household-link Part 2: deterministic street + holder-name auto-lin
       phone: HOUSEHOLD_PHONE,
       body: 'I am not Alex Rivera at 742 Pine Harbor Loop',
     })).toBeNull();
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: "This isn't Alex Rivera at 742 Pine Harbor Loop",
+    })).toBeNull();
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'This is not Alex Rivera at 742 Pine Harbor Loop',
+    })).toBeNull();
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'I\u2019m not Alex Rivera at 742 Pine Harbor Loop',
+    })).toBeNull();
+    // Compound surnames (apostrophe, hyphen, multiword) match consistently on both sides:
+    for (const [lastName, sample] of [
+      ["O'Connor", "Hi this is Alex O'Connor at 742 Pine Harbor Loop"],
+      ["O'Connor", 'Hi this is Alex O\u2019Connor at 742 Pine Harbor Loop'],
+      ['Smith-Jones', 'Hi this is Alex Smith-Jones at 742 Pine Harbor Loop'],
+      ['De Luca', 'Hi this is Alex De Luca at 742 Pine Harbor Loop'],
+    ]) {
+      const dbComp = makeFakeDb({ customers: [makeCustomer({ last_name: lastName })] });
+      expect(await matchHouseholdAccountFromSmsText(dbComp, { phone: HOUSEHOLD_PHONE, body: sample }))
+        .toMatchObject({ strongMatch: true, matchBasis: 'full_name_and_address' });
+    }
     // Quoted SMS reactions must never supply holder-name evidence:
     expect(await matchHouseholdAccountFromSmsText(db, {
       phone: HOUSEHOLD_PHONE,
