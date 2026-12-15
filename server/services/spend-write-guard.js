@@ -1,25 +1,7 @@
 'use strict';
-/**
- * Shadow spend, write, and source-age budget guard (Phase 1 Step 2, owner
- * 2026-12-15, Fable 5.2 advised).
- *
- * Design invariants:
- *   - Shadow-only in this release: never blocks a live LLM call, expense
- *     extraction, or billing run. Enforcement per budget family lands later
- *     behind explicit GATE_* flags after the 7-day shadow readout.
- *   - Zero new DB migrations: stores one compact JSON counter row per budget
- *     key in `system_settings` (`spend_write_guard:<budgetKey>`).
- *   - Single autocommit upsert on root `db` (never `db.transaction`, never
- *     `pg_advisory_xact_lock`, never a caller's open `trx`), preventing pool
- *     exhaustion deadlocks on hot LLM paths.
- *   - Fire-and-forget in shadow mode: DB errors fail open with a rate-limited
- *     warning (max once per 60s per budget key) so telemetry never slows or
- *     breaks production work.
- *   - `email_classify` is delegated to its dedicated 150/hr atomic cap in
- *     `email-classifier.js` (PR #9461) so one rule is stated once.
- */
+// Shadow spend, write, and source-age budget guard (Phase 1 Step 2).
+// Shadow-only (never blocks), single autocommit upsert on root db, fail-open on DB errors.
 const { AsyncLocalStorage } = require('async_hooks');
-const rootDb = require('../models/db');
 const logger = require('./logger');
 const agentContext = require('./agent-control/context');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -29,6 +11,12 @@ const SETTING_PREFIX = 'spend_write_guard:';
 const WARN_COOLDOWN_MS = 60 * 1000;
 const DELEGATED_LLM_LANES = new Set(['email_classify']);
 const runBudgetStore = new AsyncLocalStorage();
+const delegatedLaneStore = new AsyncLocalStorage();
+let cachedRootDb = null;
+function getRootDb() {
+  if (!cachedRootDb) cachedRootDb = require('../models/db');
+  return cachedRootDb;
+}
 
 // Calibrated from 60-day live production count peaks (read 2026-12-15) and
 // Fable 5.2 review: tight enough to flag runaways, shadowed 7 days first.
@@ -173,9 +161,18 @@ function evalLocalBreaches(spec, { runCount = null, sourceDate = null, todayEt }
   return { runExceeded, ageDays, ageExceeded };
 }
 
-function shouldSkipDbWrite(targetConn, { conn, forceInTest }) {
-  if (typeof targetConn?.raw !== 'function') return true;
-  return process.env.NODE_ENV === 'test' && !conn && !forceInTest;
+function isTelemetryOptedOut() {
+  if (process.env.SPEND_WRITE_GUARD_DISABLE === 'true') return true;
+  if (process.env.GATE_LLM_CALL_LEDGER === 'false' && process.env.GATE_LLM_DISPATCH_METRICS === 'false') return true;
+  const workload = agentContext.current()?.workload || null;
+  return workload === 'replay' || workload === 'eval' || workload === 'sealed_eval';
+}
+
+function shouldSkipDbWrite({ conn, forceInTest }) {
+  if (conn) return typeof conn.raw !== 'function';
+  if (process.env.NODE_ENV === 'test' && !forceInTest) return true;
+  if (!process.env.DATABASE_URL || isTelemetryOptedOut()) return true;
+  return typeof getRootDb()?.raw !== 'function';
 }
 
 function logShadowBreach(budgetKey, todayEt, count, spec, runCount, ageDays) {
@@ -206,10 +203,10 @@ async function recordShadowUsage(budgetKey, opts = {}) {
   const yesterdayEt = etDateString(addETDays(now, -1));
   const tomorrowEt = etDateString(addETDays(now, 1));
   const { runExceeded, ageDays, ageExceeded } = evalLocalBreaches(spec, { runCount: opts.runCount ?? null, sourceDate: opts.sourceDate ?? null, todayEt });
-  const targetConn = opts.conn || rootDb;
   const base = { allowed: true, shadowed: true, day: todayEt, count: null, cap: spec.maxPerDay, runExceeded, ageExceeded, ageDays };
 
-  if (shouldSkipDbWrite(targetConn, opts)) return { ...base, breached: runExceeded || ageExceeded };
+  if (shouldSkipDbWrite(opts)) return { ...base, breached: runExceeded || ageExceeded };
+  const targetConn = opts.conn || getRootDb();
   try {
     const persisted = await persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, tomorrowEt, runCount: opts.runCount ?? null, ageDays, runExceeded, ageExceeded, now });
     return { ...base, ...persisted };
@@ -217,6 +214,12 @@ async function recordShadowUsage(budgetKey, opts = {}) {
     warnRateLimited(budgetKey, err, now.getTime());
     return { ...base, breached: runExceeded || ageExceeded, error: true };
   }
+}
+
+function withDelegatedBudget(lane, fn) {
+  const next = new Set(delegatedLaneStore.getStore() || []);
+  next.add(String(lane || '').trim());
+  return delegatedLaneStore.run(next, fn);
 }
 
 function resolveLlmLane(route, payload) {
@@ -228,9 +231,8 @@ function resolveLlmLane(route, payload) {
 
 function observeLlmDispatch(route, payload, opts = {}) {
   const rawLane = resolveLlmLane(route, payload);
-  if (DELEGATED_LLM_LANES.has(rawLane)) return;
+  if (DELEGATED_LLM_LANES.has(rawLane) && delegatedLaneStore.getStore()?.has(rawLane)) return;
   const budgetKey = `llm:${sanitizeLaneKey(rawLane)}`;
-  // Fire-and-forget on hot LLM path so shadow tracking never adds latency or throws.
   void recordShadowUsage(budgetKey, opts).catch(() => {});
 }
 
@@ -308,11 +310,12 @@ function collectRowBreaches(budgetKey, parsed, validDays, out) {
   }
 }
 
-async function findRecentSpendWriteBreaches(conn = rootDb, { now = new Date() } = {}) {
+async function findRecentSpendWriteBreaches(conn = null, { now = new Date() } = {}) {
+  const dbConn = conn || getRootDb();
   const todayEt = etDateString(now);
   const yesterdayEt = etDateString(addETDays(now, -1));
   const validDays = new Set([todayEt, yesterdayEt]);
-  const rows = await conn('system_settings')
+  const rows = await dbConn('system_settings')
     .where('key', 'like', `${SETTING_PREFIX}%`)
     .select('key', 'value');
 
@@ -340,7 +343,8 @@ module.exports = {
   observeEmailExpense,
   createRunBudget,
   withRunBudget,
+  withDelegatedBudget,
   getActiveRunBudget,
   findRecentSpendWriteBreaches,
-  _test: { parseCounterRow, isCounterBreached, resetWarnCooldownForTest },
+  _test: { parseCounterRow, isCounterBreached, isTelemetryOptedOut, resetWarnCooldownForTest },
 };

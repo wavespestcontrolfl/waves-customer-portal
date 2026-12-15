@@ -11,9 +11,11 @@ const {
   observeEmailExpense,
   createRunBudget,
   withRunBudget,
+  withDelegatedBudget,
   findRecentSpendWriteBreaches,
-  _test: { resetWarnCooldownForTest },
+  _test: { isTelemetryOptedOut, resetWarnCooldownForTest },
 } = require('../services/spend-write-guard');
+const MODELS = require('../config/models');
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -67,11 +69,37 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('[spend-write-guard] shadow_breach budget=writer:email_expense'));
   });
 
-  test('delegates email_classify to PR #9461 hourly cap instead of double counting', () => {
+  test('delegates email_classify only inside reserved withDelegatedBudget scope; direct uncapped calls stay tracked', async () => {
     expect(DELEGATED_LLM_LANES.has('email_classify')).toBe(true);
-    const fakeConn = { raw: jest.fn() };
-    observeLlmDispatch('email_classify', { conn: fakeConn });
+    const fakeConn = { raw: jest.fn().mockResolvedValue({ rows: [{ value: JSON.stringify({ day: '2026-12-15', count: 1 }) }] }) };
+    withDelegatedBudget('email_classify', () => {
+      observeLlmDispatch('email_classify', null, { conn: fakeConn, now: new Date('2026-12-15T15:00:00Z') });
+    });
+    await new Promise((r) => setImmediate(r));
     expect(fakeConn.raw).not.toHaveBeenCalled();
+
+    // Direct call outside reserved hourly cap (e.g. admin reclassify) IS tracked
+    observeLlmDispatch('email_classify', null, { conn: fakeConn, now: new Date('2026-12-15T15:00:00Z') });
+    await new Promise((r) => setImmediate(r));
+    expect(fakeConn.raw).toHaveBeenCalledTimes(1);
+  });
+
+  test('respects database-free and telemetry opt-out modes without opening or writing DB', async () => {
+    const prevLedger = process.env.GATE_LLM_CALL_LEDGER;
+    const prevMetrics = process.env.GATE_LLM_DISPATCH_METRICS;
+    const prevDb = process.env.DATABASE_URL;
+    try {
+      process.env.GATE_LLM_CALL_LEDGER = 'false';
+      process.env.GATE_LLM_DISPATCH_METRICS = 'false';
+      delete process.env.DATABASE_URL;
+      expect(isTelemetryOptedOut()).toBe(true);
+      const res = await recordShadowUsage('llm:editorial_review', { forceInTest: true });
+      expect(res).toMatchObject({ allowed: true, shadowed: true, count: null });
+    } finally {
+      if (prevLedger !== undefined) process.env.GATE_LLM_CALL_LEDGER = prevLedger; else delete process.env.GATE_LLM_CALL_LEDGER;
+      if (prevMetrics !== undefined) process.env.GATE_LLM_DISPATCH_METRICS = prevMetrics; else delete process.env.GATE_LLM_DISPATCH_METRICS;
+      if (prevDb !== undefined) process.env.DATABASE_URL = prevDb;
+    }
   });
 
   test('isolates per-invocation run budgets (never module-level state)', async () => {
@@ -189,7 +217,7 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
       messages: {
         create: jest.fn().mockResolvedValue({
           id: 'msg_test',
-          model: 'claude-opus-4-6',
+          model: MODELS.DEEP,
           stop_reason: 'end_turn',
           content: [{ type: 'text', text: 'ok' }],
           usage: { input_tokens: 10, output_tokens: 5 },
@@ -207,6 +235,33 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
         expect.objectContaining({ provider: 'anthropic', policy: 'shadow_judge' }),
         expect.objectContaining({ laneId: null }),
       );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('recordStreamedMessage observes inbound voice and outbound collections provider rounds', () => {
+    const metrics = require('../services/llm-dispatch-metrics');
+    const guard = require('../services/spend-write-guard');
+    const spy = jest.spyOn(guard, 'observeLlmDispatch');
+    try {
+      metrics.recordStreamedMessage({
+        provider: 'anthropic',
+        requestedModel: MODELS.DEEP,
+        message: { id: 'msg_v1', stop_reason: 'end_turn', content: [{ type: 'text', text: 'hello' }], usage: { input_tokens: 5, output_tokens: 5 } },
+        latencyMs: 50,
+        laneId: 'voice_relay',
+      });
+      metrics.recordStreamedMessage({
+        provider: 'openai',
+        requestedModel: 'gpt-5-mini',
+        message: { id: 'msg_v2', stop_reason: 'end_turn', content: [{ type: 'text', text: 'hello' }], usage: { input_tokens: 5, output_tokens: 5 } },
+        latencyMs: 50,
+        laneId: 'outbound_collections_voice',
+      });
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(spy).toHaveBeenNthCalledWith(1, expect.objectContaining({ provider: 'anthropic', policy: 'voice_relay' }), { laneId: 'voice_relay' });
+      expect(spy).toHaveBeenNthCalledWith(2, expect.objectContaining({ provider: 'openai', policy: 'outbound_collections_voice' }), { laneId: 'outbound_collections_voice' });
     } finally {
       spy.mockRestore();
     }

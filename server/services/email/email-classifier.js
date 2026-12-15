@@ -237,7 +237,7 @@ const whereDeferredEligible = (q, nowMs) => q.where({ is_archived: false })
   .where((c) => c.whereNull('classification').orWhere('classification', 'vendor'))
   .whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_settled_at IS NOT NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - DEFERRED_RETRY_MS)])
   .where((s) => s.where({ auto_action: CLASSIFY_CAP_DEFERRED }).orWhere((r) => r.whereIn('auto_action', RETRY_OR_LEASE_ACTIONS).where('updated_at', '<', new Date(nowMs - DEFERRED_RETRY_MS))));
-const { withRunBudget } = require('../spend-write-guard');
+const { withRunBudget, withDelegatedBudget } = require('../spend-write-guard');
 
 async function sweepDeferredClassifications({ now, batchSize = 25 } = {}) {
   if (deferredSweepInFlight) return 0;
@@ -302,7 +302,7 @@ async function classifyEmail(email, { now = new Date() } = {}) {
       await notifyUnlinkedEmailBellSafe(email, null, nowDate);
       return null;
     }
-    const result = await classifyEmailContent(email);
+    const result = await withDelegatedBudget('email_classify', () => classifyEmailContent(email));
     const validated = result ? validateClassificationResult(result, email.id) : null;
     if (!validated) {
       if (isDeferredProcessing(email?.auto_action)) await markDeferredOrSkipped(email, nextFailureAction(email.auto_action), nowDate);

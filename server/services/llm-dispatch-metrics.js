@@ -556,6 +556,7 @@ function failCall(callIdPromise, errorCode, { validator = false } = {}) {
  */
 function recordStreamedMessage({ provider, requestedModel, message, latencyMs = null, laneId, errorCode = null }) {
   try {
+    require('./spend-write-guard').observeLlmDispatch({ provider, model: requestedModel, policy: applyReplayLane(laneId) }, { laneId });
     // A round that resolved can still be a failed one, exactly as ledgerCall
     // files it: the model declined, the answer was cut off, or it said nothing.
     const code = errorCode
