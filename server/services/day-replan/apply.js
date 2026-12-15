@@ -48,7 +48,7 @@ const { parseETDateTime } = require('../../utils/datetime-et');
 const { staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { withHour, appSimCheck, coVisitGroups } = require('./app-sim');
-const { DEFAULT_OPTIONS } = require('./planner');
+const { DEFAULT_OPTIONS, computeOverlapMaxReturnAtMin, OVERLAP_CLEAR_MAX_EXTRA_END_MIN } = require('./planner');
 
 const INITIATOR = 'day_replan';
 const REASON_CODE = 'day_replan';
@@ -368,6 +368,14 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
   return written;
 }
 
+function effectiveSharedReturnByMin(fresh) {
+  if (fresh?.verdict?.reason !== 'overlap_cleared' || fresh?.returnByMin == null) return fresh?.returnByMin ?? null;
+  return computeOverlapMaxReturnAtMin(fresh?.check?.current?.returnAtMin ?? null, {
+    overlapClearMaxExtraEndMin: OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+    returnByMin: fresh.returnByMin,
+  });
+}
+
 /** Verify the post-write tech-day rows in `route.order` satisfy every shared-window invariant inside `trx`. */
 async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }) {
   const { routeFitsSharedHour } = require('../scheduling/shared-arrival-windows');
@@ -382,7 +390,7 @@ async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, f
     origin: fresh?.origin,
     departureMin: env?.departureMin ?? 8 * 60,
     blockedIntervals: fresh?.blocks || [],
-    returnByMin: fresh?.returnByMin ?? null,
+    returnByMin: effectiveSharedReturnByMin(fresh),
     allowEqualHourPermutations: false,
   });
   return check.fits === true;
