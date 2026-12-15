@@ -376,16 +376,24 @@ describe('Owner-approved exact-sender cleanup', () => {
       label_ids: ['INBOX'],
     };
 
-    // 1. Retry checks live Gmail labels and refuses if operator archived it
-    setupDb({ first: { blocked_email_senders: [approvedRow] } });
+    // 1. Retry checks live Gmail labels, refuses to trash if operator archived it, and preserves is_archived=true without resurrecting via handleNewsletter
+    const stateArchivedRetry = setupDb({ first: { blocked_email_senders: [approvedRow] } });
     gmailClient.getMessageLabels.mockResolvedValueOnce(['CATEGORY_UPDATES']);
-    const archivedRetry = await maybeHandleOwnerApprovedCleanup({
+    await executeAutoAction({
       ...baseEmail,
+      is_archived: true,
       auto_action: OWNER_APPROVED_UNSUB_TRASH_FAILED,
-    });
-    expect(archivedRetry).toEqual({ matched: false, settled: false });
+    }, { category: 'marketing_newsletter', confidence: 0.95 });
     expect(gmailClient.getMessageLabels).toHaveBeenCalledWith('g-hard-1');
+    expect(autoUnsubscribe).not.toHaveBeenCalled();
     expect(gmailClient.trashMessage).not.toHaveBeenCalled();
+    expect(stateArchivedRetry.updates).toEqual([
+      expect.objectContaining({
+        table: 'emails',
+        patch: expect.objectContaining({ auto_action: 'newsletter_kept', is_archived: true }),
+      }),
+    ]);
+    expect(stateArchivedRetry.updates.some((u) => u.patch.is_archived === false)).toBe(false);
 
     // 2. Claim SQL uses explicit allowlist (never overwrites regulatory/quarantined) and post-trash settlement DB error still returns matched:true without throwing
     jest.clearAllMocks();
