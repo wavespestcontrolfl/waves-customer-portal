@@ -213,10 +213,24 @@ async function lookupPublicJurisdictionRules(query, locationHint, dbConn) {
   }
 }
 
-function sanitizeVettedScienceFact(row) {
-  if (!row || typeof row.title !== 'string' || typeof row.content !== 'string') return null;
-  const rawTitle = row.title.trim();
-  const rawBody = row.content.trim();
+function parseFactMeta(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
+
+function hasVettedRegisterProvenance(row, today) {
+  if (!row || row.active !== true || String(row.status || '').toLowerCase() !== 'active') return false;
+  const { _internals: { hasProvenance } } = require('./email-division/fact-register');
+  const day = today || require('../utils/datetime-et').etDateString();
+  if (!hasProvenance(row, day)) return false;
+  return parseFactMeta(row.metadata).derived !== true;
+}
+
+function sanitizeVettedScienceFact(row, today = null) {
+  if (!hasVettedRegisterProvenance(row, today)) return null;
+  const rawTitle = typeof row.title === 'string' ? row.title.trim() : '';
+  const rawBody = typeof row.content === 'string' ? row.content.trim() : '';
   if (!rawTitle || !rawBody || TIP_SOURCE_TITLE_RE.test(rawTitle)) return null;
   if (SCIENCE_FACT_BLOCK_RE.test(`${rawTitle}\n${rawBody}`)) return null;
   // Strip trailing editorial copywriting guard sentences ("copy must not...", "the source does not give...")
@@ -227,22 +241,23 @@ function sanitizeVettedScienceFact(row) {
   if (!keptSentences.length) return null;
   const text = sanitizeCustomerSnippet(keptSentences.join(' '));
   const title = sanitizeCustomerSnippet(rawTitle, 90);
-  if (!text || !title) return null;
-  return { source: 'science_fact', sourceId: String(row.id || rawTitle), title, text };
+  return text && title ? { source: 'science_fact', sourceId: String(row.slug || row.id), title, text } : null;
 }
 
-async function lookupVettedScienceFacts(query, dbConn) {
+async function lookupVettedScienceFacts(query, dbConn, { now = new Date() } = {}) {
   if (!dbConn) return [];
   try {
+    const { SOURCE } = require('./email-division/fact-register');
+    const today = require('../utils/datetime-et').etDateString(now);
     const rows = await dbConn('knowledge_base')
-      .where({ category: 'facts' })
+      .where({ category: 'facts', source: SOURCE, active: true, status: 'active' })
       .whereRaw("to_tsvector('english', COALESCE(title, '') || ' ' || COALESCE(content, '')) @@ websearch_to_tsquery('english', ?)", [query])
       .orderByRaw("ts_rank(to_tsvector('english', COALESCE(title, '') || ' ' || COALESCE(content, '')), websearch_to_tsquery('english', ?)) DESC", [query])
-      .limit(5)
-      .select('id', 'title', 'content');
+      .limit(10)
+      .select('id', 'slug', 'source', 'status', 'active', 'title', 'summary', 'content', 'tags', 'metadata');
     const out = [];
     for (const row of rows || []) {
-      const vetted = sanitizeVettedScienceFact(row);
+      const vetted = sanitizeVettedScienceFact(row, today);
       if (vetted) out.push(vetted);
       if (out.length >= 2) break;
     }

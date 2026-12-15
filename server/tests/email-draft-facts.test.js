@@ -206,8 +206,15 @@ describe('buildEmailDraftFacts', () => {
     expect(order.indexOf('where', order.indexOf('whereBetween'))).toBeLessThan(order.indexOf('limit'));
   });
 
-  test('gated payment decline diagnosis stays dark by default and requires SPF/DKIM + payer match when enabled', async () => {
+  test('gated payment decline diagnosis stays dark by default, enforces SPF/DKIM + live payer ownership, and triggers Class C alerts', async () => {
     const prevGate = process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+    const payerLinkage = require('../services/payer-linkage');
+    const notif = require('../services/notification-service');
+    const linkageSpy = jest.spyOn(payerLinkage, 'loadLivePayerLinkage').mockResolvedValue({
+      failed: false,
+      isPayerLinked: (p) => String(p.metadata?.invoice_id || '') === 'inv-third-party',
+    });
+    const alertSpy = jest.spyOn(notif, 'notifyAdmin').mockResolvedValue({ id: 'alert-1' });
     const makeBillingConn = (paymentRows) => jest.fn((table) => {
       const builder = {};
       for (const m of ['leftJoin', 'where', 'whereNot', 'whereNull', 'orWhere', 'whereIn', 'whereBetween', 'whereRaw', 'orderBy', 'limit', 'select', 'first']) {
@@ -217,9 +224,12 @@ describe('buildEmailDraftFacts', () => {
       return builder;
     });
     const failedRow = [{
+      id: 'pay-wallet-1',
       amount: '55.02',
       payment_date: '2026-12-03',
+      payer_id: null,
       metadata: {
+        invoice_id: 'inv-own-1',
         stripe_decline: {
           decline_code: 'invalid_account',
           network_decline_code: '46',
@@ -248,7 +258,43 @@ describe('buildEmailDraftFacts', () => {
       expect(authFacts).toContain('Payment decline diagnosis (verified payer):');
       expect(authFacts).toContain('Apple Pay');
       expect(authFacts).toContain('6412');
+
+      // Third-party payer-linked failed payment is excluded even when payments.payer_id is NULL
+      const thirdPartyRow = [{ ...failedRow[0], id: 'pay-3p', metadata: { ...failedRow[0].metadata, invoice_id: 'inv-third-party' } }];
+      const thirdPartyFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(thirdPartyRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(thirdPartyFacts).not.toContain('Payment decline diagnosis');
+
+      // Failed payer-linkage lookup fails closed
+      linkageSpy.mockResolvedValueOnce({ failed: true, isPayerLinked: () => false });
+      const unknownOwnerFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(unknownOwnerFacts).not.toContain('Payment decline diagnosis');
+
+      // Class C decline renders generic copy AND fires deduped admin alert
+      const classCRow = [{
+        id: 'pay-class-c',
+        amount: '55.02',
+        payment_date: '2026-12-03',
+        payer_id: null,
+        metadata: { invoice_id: 'inv-own-2', stripe_decline: { decline_code: 'fraudulent' } },
+      }];
+      const classCFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(classCRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(classCFacts).toContain('Your bank declined it. Banks do not tell us why.');
+      expect(classCFacts).not.toMatch(/fraud/i);
+      expect(alertSpy).toHaveBeenCalledWith(
+        'payment',
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ dedupeKey: 'stripe-class-c-decline:pay-class-c' }),
+      );
     } finally {
+      linkageSpy.mockRestore();
+      alertSpy.mockRestore();
       if (prevGate === undefined) delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
       else process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = prevGate;
     }

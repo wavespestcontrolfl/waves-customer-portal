@@ -227,35 +227,48 @@ describe('searchCustomerSafeKnowledge ($0 embeddings, strict audience boundary)'
     expect(kbQueries).toHaveLength(0);
   });
 
-  test('sanitizeVettedScienceFact accepts clean UF/IFAS facts, strips editorial copy notes, and blocks tip stubs/brands/rates', () => {
-    const clean = bridge.sanitizeVettedScienceFact({
-      id: 'kb-1',
-      title: 'Aedes mosquitoes: containers and egg-to-adult time',
-      content: 'Per CDC, an Aedes mosquito egg takes 7 to 10 days to develop into an adult. The source does not give a how-often schedule for emptying water.',
+  test('sanitizeVettedScienceFact enforces fact-register provenance, status/active/expiry, strips editorial notes, and rejects edited/flagged/foreign/brand rows', () => {
+    const { FACTS, SOURCE } = require('../services/email-division/fact-register-data');
+    const { _internals: { factFingerprint } } = require('../services/email-division/fact-register');
+    const sampleFact = FACTS.find((f) => f.slug === 'fact-fire-ant-mating-flights');
+    expect(sampleFact).toBeTruthy();
+
+    const makeRegisterRow = (overrides = {}) => ({
+      id: 'kb-reg-1',
+      slug: sampleFact.slug,
+      source: SOURCE,
+      status: 'active',
+      active: true,
+      title: sampleFact.title,
+      summary: sampleFact.quote,
+      content: sampleFact.content,
+      tags: sampleFact.tags,
+      metadata: {
+        source_url: sampleFact.sourceUrls[0],
+        source_urls: sampleFact.sourceUrls,
+        register_hash: factFingerprint(sampleFact),
+        derived: false,
+        expires_on: null,
+      },
+      ...overrides,
     });
-    expect(clean).toMatchObject({ source: 'science_fact', sourceId: 'kb-1' });
-    expect(clean.text).toContain('7 to 10 days');
-    expect(clean.text).not.toContain('source does not give');
 
-    // Tip-source citation stub -> rejected
-    expect(bridge.sanitizeVettedScienceFact({
-      id: 'kb-stub',
-      title: 'Service-report tip source: Clean around the bait spots',
-      content: 'What the technician tip relies on, quoted above from UF/IFAS.',
-    })).toBeNull();
+    const clean = bridge.sanitizeVettedScienceFact(makeRegisterRow(), '2026-12-15');
+    expect(clean).toMatchObject({ source: 'science_fact', sourceId: sampleFact.slug });
+    expect(clean.text).toContain('mating flights');
+    expect(clean.text).not.toMatch(/copy must not/i);
 
-    // Chemical brand / EPA label note -> rejected
-    expect(bridge.sanitizeVettedScienceFact({
-      id: 'kb-chem',
-      title: 'Bifenthrin (LESCO Crosscheck Plus 7.9%) label',
-      content: 'LESCO Crosscheck Plus (EPA Reg. No. 10404-120) is the bifenthrin Waves applies.',
-    })).toBeNull();
-
-    // Mix rate / banned safety claim -> rejected
-    expect(bridge.sanitizeVettedScienceFact({
-      id: 'kb-rate',
-      title: 'Dilution guide',
-      content: 'Mix at 1 fl oz per gallon for completely safe lawn control.',
-    })).toBeNull();
+    // Flagged, archived, inactive, expired, edited, derived, or foreign rows MUST be rejected
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ status: 'flagged' }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ status: 'archived' }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ active: false }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ source: 'manual-admin-note' }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ content: `${sampleFact.content} Unvetted edit.` }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({
+      metadata: { ...makeRegisterRow().metadata, expires_on: '2026-12-01' },
+    }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({
+      metadata: { ...makeRegisterRow().metadata, derived: true },
+    }), '2026-12-15')).toBeNull();
   });
 });

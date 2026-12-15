@@ -218,35 +218,51 @@ function formatPaymentDayText(paymentDate) {
   return formatETDate(parseETDateTime(`${dayStr}T12:00`));
 }
 
+async function findOwnDiagnosableFailedPayment(conn, customerId) {
+  const linkage = await require('../payer-linkage').loadLivePayerLinkage(customerId, conn);
+  if (!linkage || linkage.failed === true) return null;
+  const since = new Date(Date.now() - 14 * 86400000);
+  const rows = await conn('payments')
+    .where({ customer_id: customerId, status: 'failed' })
+    .whereNull('payer_id')
+    .whereNull('superseded_by_payment_id')
+    .where('created_at', '>=', since)
+    .orderBy('created_at', 'desc')
+    .limit(5)
+    .select('id', 'amount', 'payment_date', 'metadata', 'payer_id', 'stripe_payment_intent_id', 'stripe_charge_id', 'description');
+  const { isReceiptRow } = require('../payment-status-contract');
+  return (Array.isArray(rows) ? rows : []).find((r) => (
+    !linkage.isPayerLinked(r) && isReceiptRow(r) && Boolean(parsePaymentMetaObject(r.metadata).stripe_decline)
+  )) || null;
+}
+
 async function failedPaymentDiagnosisLines(conn, customer, { spfDkimPass = false, senderMatchesPayer = false, customerAskedWhy = false } = {}) {
   if (!require('../../config/feature-gates').paymentDeclineDiagnosisLive()) return [];
   if (spfDkimPass !== true || senderMatchesPayer !== true) return [];
   try {
-    const since = new Date(Date.now() - 14 * 86400000);
-    const rows = await conn('payments')
-      .where({ customer_id: customer.id, status: 'failed' })
-      .whereNull('payer_id')
-      .whereNull('superseded_by_payment_id')
-      .where('created_at', '>=', since)
-      .orderBy('created_at', 'desc')
-      .limit(1)
-      .select('amount', 'payment_date', 'metadata');
-    const row = Array.isArray(rows) ? rows[0] : null;
-    const stripeDecline = row ? parsePaymentMetaObject(row.metadata).stripe_decline : null;
-    if (!stripeDecline) return [];
-    const { renderPaymentDeclineReply } = require('../payment-decline-diagnosis');
+    const ownRow = await findOwnDiagnosableFailedPayment(conn, customer.id);
+    if (!ownRow) return [];
+    const stripeDecline = parsePaymentMetaObject(ownRow.metadata).stripe_decline;
+    const { renderPaymentDeclineReply, notifyClassCDeclineAlert } = require('../payment-decline-diagnosis');
     const rendered = renderPaymentDeclineReply({
-      amount: row.amount,
-      paymentDate: formatPaymentDayText(row.payment_date),
+      amount: ownRow.amount,
+      paymentDate: formatPaymentDayText(ownRow.payment_date),
       decline: stripeDecline,
-      channel: 'staff_reply',
+      channel: 'email_staff_reply',
       contactRole: 'payer',
       payerVerified: true,
       customerAskedWhy: Boolean(customerAskedWhy),
       spfDkimPass: true,
       senderMatchesPayer: true,
     });
-    return rendered && rendered.allowed && rendered.text ? [`- ${rendered.text}`] : [];
+    if (rendered?.raiseAdminAlert) {
+      await notifyClassCDeclineAlert({
+        customerId: customer.id,
+        paymentId: ownRow.id,
+        declineCode: stripeDecline.decline_code || stripeDecline.code || null,
+      });
+    }
+    return rendered?.allowed && rendered.text ? [`- ${rendered.text}`] : [];
   } catch {
     return [];
   }

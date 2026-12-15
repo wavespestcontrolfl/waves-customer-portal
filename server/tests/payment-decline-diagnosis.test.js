@@ -6,8 +6,8 @@ const {
   classifyStripeDecline,
   canShareBillingDiagnosis,
   renderPaymentDeclineReply,
+  notifyClassCDeclineAlert,
 } = require('../services/payment-decline-diagnosis');
-const { CARD_SURCHARGE_RATE } = require('../services/stripe-pricing');
 
 describe('payment-decline-diagnosis (3-class rules + identity guards)', () => {
   test('Class C codes produce output BYTE-IDENTICAL to Class B and flag raiseAdminAlert', () => {
@@ -90,28 +90,55 @@ describe('payment-decline-diagnosis (3-class rules + identity guards)', () => {
     });
   });
 
-  test('identity isolation blocks residents/service contacts/household links and forces unauthenticated email to Class B + portal link only', () => {
+  test('identity isolation fails closed by default, blocks non-payers, omits amount/date when unverified, and uses approved up-to-2.9% credit-card fee wording', async () => {
+    // Missing identity defaults fail closed (never assumes verified payer)
+    const missingIdentity = renderPaymentDeclineReply({
+      amount: 55.02,
+      paymentDate: 'Dec 3, 2026',
+      decline: { decline_code: 'expired_card', card_last4: '6412' },
+    });
+    expect(missingIdentity.allowed).toBe(false);
+    expect(missingIdentity.text).toBeNull();
+
+    // Payer role without affirmative payerVerified falls back to generic portal-only WITHOUT amount/date/last4
+    const unverifiedPayer = renderPaymentDeclineReply({
+      amount: 55.02,
+      paymentDate: 'Dec 3, 2026',
+      decline: { decline_code: 'expired_card', card_last4: '6412' },
+      payLink: 'https://portal.example.test/pay/tok1',
+      contactRole: 'payer',
+      payerVerified: false,
+      channel: 'sms',
+    });
+    expect(unverifiedPayer.scope).toBe('generic_portal_only');
+    expect(unverifiedPayer.text).toContain(GENERIC_DECLINE_COPY);
+    expect(unverifiedPayer.text).not.toContain('$55.02');
+    expect(unverifiedPayer.text).not.toContain('Dec 3, 2026');
+    expect(unverifiedPayer.text).not.toContain('6412');
+
     for (const role of ['resident', 'service_contact', 'household_link', 'unknown']) {
-      expect(canShareBillingDiagnosis({ contactRole: role, channel: 'sms' })).toEqual({ allowed: false, scope: 'visit_only' });
+      expect(canShareBillingDiagnosis({ contactRole: role, payerVerified: true, channel: 'sms' })).toEqual({ allowed: false, scope: 'visit_only' });
       const res = renderPaymentDeclineReply({
         amount: 55.02,
         paymentDate: 'Dec 3, 2026',
         decline: { decline_code: 'expired_card', card_last4: '6412' },
         contactRole: role,
+        payerVerified: true,
         channel: 'sms',
       });
       expect(res.allowed).toBe(false);
       expect(res.text).toBeNull();
     }
 
-    // Unauthenticated email (SPF/DKIM fail or sender != payer): Class B + portal link ONLY, no Class A detail
+    // Unauthenticated email (SPF/DKIM fail or sender != payer): generic portal link ONLY, no amount/date/Class A detail
     const unauthEmail = renderPaymentDeclineReply({
       amount: 55.02,
       paymentDate: 'Dec 3, 2026',
       decline: { decline_code: 'expired_card', card_last4: '6412' },
       payLink: 'https://portal.example.test/pay/tok1',
       contactRole: 'payer',
-      channel: 'email',
+      payerVerified: true,
+      channel: 'email_staff_reply',
       spfDkimPass: false,
       senderMatchesPayer: true,
     });
@@ -119,17 +146,40 @@ describe('payment-decline-diagnosis (3-class rules + identity guards)', () => {
     expect(unauthEmail.scope).toBe('generic_portal_only');
     expect(unauthEmail.text).toContain(GENERIC_DECLINE_COPY);
     expect(unauthEmail.text).toContain('https://portal.example.test/pay/tok1');
+    expect(unauthEmail.text).not.toContain('$55.02');
+    expect(unauthEmail.text).not.toContain('Dec 3, 2026');
     expect(unauthEmail.text).not.toContain('expired');
     expect(unauthEmail.text).not.toContain('6412');
 
-    // Credit card fee note derives dynamically from live CARD_SURCHARGE_RATE
+    // Credit card fee note uses approved capped disclosure ("up to 2.9%"), never an exact deprecated rate
     const creditReply = renderPaymentDeclineReply({
       amount: 102.9,
       paymentDate: 'Dec 3, 2026',
       decline: { decline_code: 'expired_card', card_last4: '6412', card_funding: 'credit' },
       contactRole: 'payer',
+      payerVerified: true,
       channel: 'staff_reply',
     });
-    expect(creditReply.text).toContain(`${Number((CARD_SURCHARGE_RATE * 100).toFixed(2))}%`);
+    expect(creditReply.text).toContain('up to 2.9%');
+
+    // Class C admin alert helper calls NotificationService.notifyAdmin with per-payment dedupe key
+    const mockNotif = { notifyAdmin: jest.fn(async () => ({ id: 'n-1' })) };
+    const alerted = await notifyClassCDeclineAlert({
+      customerId: 'cust-1',
+      paymentId: 'pay-9',
+      declineCode: 'fraudulent',
+      notificationService: mockNotif,
+    });
+    expect(alerted).toBe(true);
+    expect(mockNotif.notifyAdmin).toHaveBeenCalledWith(
+      'payment',
+      expect.stringContaining('restricted bank code'),
+      expect.any(String),
+      expect.objectContaining({
+        customerId: 'cust-1',
+        dedupeKey: 'stripe-class-c-decline:pay-9',
+        metadata: { paymentId: 'pay-9', declineClass: 'C', declineCode: 'fraudulent' },
+      }),
+    );
   });
 });

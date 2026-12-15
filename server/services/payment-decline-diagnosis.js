@@ -22,12 +22,12 @@
  *     staff-approved reply (`channel === 'staff_reply'`) to a verified Bill-To
  *     payer who asked why; automated notices and unverified/unasked contexts
  *     return byte-identical Class B.
- *   - Identity isolation: only verified Bill-To payer (`contactRole === 'payer'`)
- *     gets billing details; email requires `spfDkimPass && senderMatchesPayer`
- *     or falls back to Class B + portal link only.
+ *   - Identity isolation: only verified Bill-To payer (`contactRole === 'payer'`
+ *     AND `payerVerified === true`) gets billing details (amount, date, card
+ *     last4, wallet diagnosis); email additionally requires
+ *     `spfDkimPass && senderMatchesPayer` or falls back to generic portal-only
+ *     copy with no amount, date, or card details.
  */
-
-const { CARD_SURCHARGE_RATE } = require('./stripe-pricing');
 
 const GENERIC_DECLINE_COPY = 'Your bank declined it. Banks do not tell us why.';
 
@@ -144,7 +144,8 @@ function classifyStripeDecline(rawDecline, {
 
   // Owner Pick 1 (`funds staff only`): reveal ONLY in staff replies when verified payer asked why.
   if (declineCode === 'insufficient_funds') {
-    const allowFunds = channel === 'staff_reply' && payerVerified === true && customerAskedWhy === true;
+    const isStaffChannel = channel === 'staff_reply' || channel === 'email_staff_reply';
+    const allowFunds = isStaffChannel && payerVerified === true && customerAskedWhy === true;
     return {
       declineClass: allowFunds ? 'insufficient_funds' : 'B',
       customerCopy: allowFunds ? 'The bank returned insufficient funds for this charge.' : GENERIC_DECLINE_COPY,
@@ -159,6 +160,7 @@ function classifyStripeDecline(rawDecline, {
 
 function canShareBillingDiagnosis({
   contactRole = 'unknown',
+  payerVerified = false,
   channel = 'sms',
   spfDkimPass = false,
   senderMatchesPayer = false,
@@ -166,7 +168,11 @@ function canShareBillingDiagnosis({
   if (contactRole !== 'payer') {
     return { allowed: false, scope: 'visit_only' };
   }
-  if (channel === 'email' && !(spfDkimPass === true && senderMatchesPayer === true)) {
+  if (payerVerified !== true) {
+    return { allowed: true, scope: 'generic_portal_only' };
+  }
+  const isEmailChannel = channel === 'email' || channel === 'email_staff_reply';
+  if (isEmailChannel && !(spfDkimPass === true && senderMatchesPayer === true)) {
     return { allowed: true, scope: 'generic_portal_only' };
   }
   return { allowed: true, scope: 'full' };
@@ -174,8 +180,7 @@ function canShareBillingDiagnosis({
 
 function formatLiveCardFeeNote(cardFunding) {
   if (normCode(cardFunding) !== 'credit') return '';
-  const pct = Number((CARD_SURCHARGE_RATE * 100).toFixed(2));
-  return `Credit cards include a ${pct}% fee; debit cards and bank accounts have no fee.`;
+  return 'Credit cards include a fee of up to 2.9%; debit cards and bank accounts have no fee.';
 }
 
 function formatMoneyAmount(amount) {
@@ -197,22 +202,26 @@ function renderPaymentDeclineReply({
   payLink = null,
   cardFunding = null,
   channel = 'auto_notice',
-  contactRole = 'payer',
-  payerVerified = true,
+  contactRole = 'unknown',
+  payerVerified = false,
   customerAskedWhy = false,
   spfDkimPass = false,
   senderMatchesPayer = false,
 } = {}) {
-  const access = canShareBillingDiagnosis({ contactRole, channel, spfDkimPass, senderMatchesPayer });
+  const access = canShareBillingDiagnosis({ contactRole, payerVerified, channel, spfDkimPass, senderMatchesPayer });
   if (!access.allowed) {
     return { allowed: false, scope: access.scope, declineClass: null, raiseAdminAlert: false, text: null };
   }
-  const lead = buildDeclineLead(amount, paymentDate);
   if (access.scope === 'generic_portal_only') {
-    const parts = [lead, GENERIC_DECLINE_COPY, payLink ? `You can update your card or pay here: ${payLink}` : ''].filter(Boolean);
+    const parts = [
+      'Your recent payment attempt did not go through.',
+      GENERIC_DECLINE_COPY,
+      payLink ? `You can update your card or pay here: ${payLink}` : '',
+    ].filter(Boolean);
     return { allowed: true, scope: access.scope, declineClass: 'B', raiseAdminAlert: false, text: parts.join(' ') };
   }
-  const diagnosis = classifyStripeDecline(decline, { channel, payerVerified, customerAskedWhy });
+  const lead = buildDeclineLead(amount, paymentDate);
+  const diagnosis = classifyStripeDecline(decline, { channel, payerVerified: true, customerAskedWhy });
   const feeNote = formatLiveCardFeeNote(cardFunding || unwrapDecline(decline).card_funding);
   const linkNote = payLink ? `Pay link: ${payLink}` : '';
   return {
@@ -224,6 +233,37 @@ function renderPaymentDeclineReply({
   };
 }
 
+async function notifyClassCDeclineAlert({
+  customerId,
+  paymentId = null,
+  declineCode = null,
+  notificationService = null,
+} = {}) {
+  if (!customerId && !paymentId) return false;
+  try {
+    const svc = notificationService || require('./notification-service');
+    const dedupeId = paymentId ? String(paymentId) : `cust:${customerId}:${normCode(declineCode) || 'restricted'}`;
+    await svc.notifyAdmin(
+      'payment',
+      'Payment declined with restricted bank code',
+      'A customer payment returned a restricted Stripe decline code (fraud, lost/stolen, block, or stop-payment). Customer-facing copy stays generic; review the account before retrying.',
+      {
+        customerId: customerId || null,
+        dedupeKey: `stripe-class-c-decline:${dedupeId}`,
+        link: customerId ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}&tab=billing` : '/admin/invoices',
+        metadata: {
+          paymentId: paymentId ? String(paymentId) : null,
+          declineClass: 'C',
+          declineCode: normCode(declineCode) || null,
+        },
+      },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   GENERIC_DECLINE_COPY,
   CLASS_C_CODES,
@@ -232,4 +272,5 @@ module.exports = {
   classifyStripeDecline,
   canShareBillingDiagnosis,
   renderPaymentDeclineReply,
+  notifyClassCDeclineAlert,
 };

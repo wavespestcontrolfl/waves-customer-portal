@@ -1221,6 +1221,7 @@ function paymentStatusSnapshotFor({ customerId = null, sentences, reply, inbound
 }
 
 module.exports = {
+  isReceiptRow,
   withoutCompanyPolicyCopies,
   sentenceFamily,
   familyCounts,

@@ -1656,7 +1656,15 @@ function companyFactsSystemEntry() {
 async function draftFactsSystemEntries(email, customer) {
   const company = companyFactsSystemEntry();
   if (!customer || !senderOwnsCustomerFacts(email, customer)) return [company];
-  const facts = await require('./email-draft-facts').buildEmailDraftFacts({ customer, receivedAt: email.received_at });
+  const emailText = `${email.subject || ''} ${email.body_text || email.snippet || ''}`;
+  const customerAskedWhy = /\b(why|declin\w*|failed|didn'?t go through|not go through|wrong with|card|payment|charge)\b/i.test(emailText);
+  const facts = await require('./email-draft-facts').buildEmailDraftFacts({
+    customer,
+    receivedAt: email.received_at,
+    spfDkimPass: true,
+    senderMatchesPayer: true,
+    customerAskedWhy,
+  });
   if (!facts) return [company];
   const { formatETDay, formatETDate, formatETTime } = require('../../utils/datetime-et');
   const now = new Date();

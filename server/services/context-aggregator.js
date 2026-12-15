@@ -37,6 +37,29 @@ const { gateEnvValue } = require('../config/feature-gates');
 const { loadVisitLoops, emptyVisitLoops } = require('./visit-loops-facts');
 const { DAY_ONLY_ARRIVAL_NOTE, loadDayOnlyCheck } = require('./day-only-ai-context');
 
+function parseFailedRowDecline(row) {
+  if (!row || String(row.status || '').toLowerCase() !== 'failed' || row.superseded_by_payment_id != null) return null;
+  let meta = row.metadata;
+  if (typeof meta === 'string') {
+    try { meta = JSON.parse(meta); } catch { return null; }
+  }
+  return meta && meta.stripe_decline ? meta.stripe_decline : null;
+}
+
+function escalateClassCDeclinesIfLive(customerId, recentWindow, billingUnavailable) {
+  if (billingUnavailable || !customerId || !Array.isArray(recentWindow)) return;
+  if (!require('../config/feature-gates').paymentDeclineDiagnosisLive()) return;
+  const { classifyStripeDecline, notifyClassCDeclineAlert } = require('./payment-decline-diagnosis');
+  for (const row of recentWindow) {
+    const decline = parseFailedRowDecline(row);
+    if (!decline) continue;
+    const diag = classifyStripeDecline(decline, { channel: 'auto_notice', payerVerified: true, customerAskedWhy: false });
+    if (diag.raiseAdminAlert) {
+      notifyClassCDeclineAlert({ customerId, paymentId: row.id, declineCode: diag.reasonCode }).catch(() => {});
+    }
+  }
+}
+
 // Statuses that represent a real, confidently-stated upcoming visit. This is
 // an ALLOW-list (fail-closed) on purpose: a deny-list of cancelled/completed
 // would leak phantom rows into customer-facing facts. 'rescheduled' keeps the
@@ -1582,6 +1605,7 @@ class ContextAggregator {
     });
     const inFlightMoney = await inFlightMoneyPromise;
     const recentPayments = deriveRecentPayments(ownPaymentsAll, paymentsReadCut);
+    escalateClassCDeclinesIfLive(customer.id, recentPayments.recentWindow, billingUnavailable);
     const invoiceFacts = deriveInvoiceFacts({ ...ownership, failedFacts, payerLinkage, billingUnavailable });
     const { balance } = invoiceFacts;
     // The BILLING LANE, resolved once and carried as an explicit FACT. The
