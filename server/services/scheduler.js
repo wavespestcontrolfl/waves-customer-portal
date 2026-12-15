@@ -5318,13 +5318,19 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 15 MIN — Storm watch + 30-min ASOS observed-rain snapshot ($0/mo).
+  // EVERY 15 MIN — Storm watch. Probes the NWS hourly forecast at the
+  // CUSTOMER coordinates of each tech's upcoming stops and nudges the
+  // tech (tech_notifications, same channel as geofence prompts) when
+  // heavy rain crosses the threshold inside the look-ahead. Notify-only:
+  // never reschedules, never texts customers. Internally gated to ET
+  // service hours + one alert per job per day. runExclusive because
+  // overlapping deploy instances would double-ping techs.
   // =========================================================================
   cron.schedule('*/15 * * * *', async () => {
     try {
       await runExclusive('storm-watch', async () => {
-        await require('./storm-watch').sweep();
-        await require('./scheduling/recent-observed-rain').refreshRecentObservedRain({ minIntervalMs: 30 * 60 * 1000 });
+        const StormWatch = require('./storm-watch');
+        await StormWatch.sweep();
       });
     } catch (err) {
       logger.error(`Storm watch sweep failed: ${err.message}`);

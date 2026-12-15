@@ -164,8 +164,10 @@ test('openTimes without summary mode is an ordinary hint', async () => {
 });
 
 test('an outdoor booking carries the rain tier for hours the forecast reads', async () => {
-  const wet = (h) => ({ startTime: `2026-09-01T${String(h).padStart(2, '0')}:00:00-04:00`, rainChance: h < 12 ? 80 : 10 });
-  const hourly = Array.from({ length: 24 }, (_, h) => wet(h));
+  const hourly = [
+    ...Array.from({ length: 24 }, (_, h) => ({ startTime: `2026-09-01T${String(h).padStart(2, '0')}:00:00-04:00`, rainChance: h < 12 ? 80 : 10 })),
+    ...Array.from({ length: 24 }, (_, h) => ({ startTime: `2026-09-02T${String(h).padStart(2, '0')}:00:00-04:00`, rainChance: 10 })),
+  ];
   const days = [
     { date: '2026-09-01', status: 'open', hours: [
       { start_time: '09:00', end_time: '10:00', detour_minutes: 4, technician: ADAM },
@@ -179,17 +181,24 @@ test('an outdoor booking carries the rain tier for hours the forecast reads', as
   });
   // Pest (2h tail): Sep 1 9 AM reads wet (tier 2), 2 PM dry (tier 0); Sep 20 is past the 3-day horizon (tier 0).
   expect(pestListed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 0], [0]]);
-  // Lawn (24h before/after): morning rain on Sep 1 also makes Sep 1 2 PM wet (tier 2), while Sep 20 stays clear (tier 0).
+  // Lawn (24h AFTER only, owner 2026-12-15): morning rain stopping before Sep 1 2 PM does NOT mark 2 PM wet (tier 0).
   const lawn = [{ name: 'Lawn Fertilization' }];
   const lawnListed = await buildOpenTimes(days, {
     today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn,
-    deps: { hourlyRain: jest.fn(async () => hourly), recentObservedRain: async () => null },
+    deps: { hourlyRain: jest.fn(async () => hourly) },
   });
-  expect(lawnListed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 2], [0]]);
+  expect(lawnListed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 0], [0]]);
+  // Rain 18h AFTER Sep 1 2 PM (Sep 2 09:00) DOES mark Sep 1 2 PM wet (tier 2) for lawn.
+  const wetNextMorning = hourly.map((row) => (row.startTime.startsWith('2026-09-02T09') ? { ...row, rainChance: 85 } : row));
+  const lawnWetAfter = await buildOpenTimes(days, {
+    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn,
+    deps: { hourlyRain: jest.fn(async () => wetNextMorning) },
+  });
+  expect(lawnWetAfter.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 2], [0]]);
   // No forecast: no tiers.
   const blind = await buildOpenTimes(days, {
     today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn,
-    deps: { hourlyRain: jest.fn(async () => null), recentObservedRain: async () => null },
+    deps: { hourlyRain: jest.fn(async () => null) },
   });
   expect(blind.flatMap((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([null, null, null]);
 });
