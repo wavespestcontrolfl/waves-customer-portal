@@ -4,7 +4,6 @@ const {
   draftReplyToMessageIdSql,
   inboundSmsReceiptProjectionSql,
   loadPriorOutboundBodies,
-  phoneIdentitySql,
 } = require('./sms-response-policy');
 const { signMediaForClient } = require('./sms-media');
 
@@ -405,23 +404,6 @@ async function signCommsMedia(mapped) {
   })));
 }
 
-async function listHouseholdKeysForComms(db, customerId, channel) {
-  if (channel === 'voice') return [];
-  const hhPhones = await require('./sms-household-link')
-    .listUniqueHouseholdPhonesForCustomer(db, customerId)
-    .catch(() => []);
-  return [...new Set(hhPhones.map((p) => phoneIdentityKey(p)).filter(Boolean))];
-}
-
-function applyCommsHouseholdScope(queryBuilder, customerId, hhKeys) {
-  if (!hhKeys.length) return queryBuilder.where('c.customer_id', customerId);
-  const peerExpr = phoneIdentitySql("COALESCE(NULLIF(c.contact_phone, ''), NULLIF(m.metadata->>'sms_contact_phone', ''))");
-  return queryBuilder.where((qb) => {
-    qb.where('c.customer_id', customerId)
-      .orWhereRaw(`(m.channel = 'sms' AND c.customer_id IS NULL AND ${peerExpr} = ANY (?::text[]))`, [hhKeys]);
-  });
-}
-
 async function listCustomerComms(db, customer, query = {}) {
   const customerId = customer.id;
   const parsed = parseCommsRequest(query, customerId);
@@ -468,11 +450,9 @@ async function listCustomerComms(db, customer, query = {}) {
       'sms_answer.reply_to_message_id as response_reply_to_message_id',
       db.raw(`${receiptProjection.effectiveCreatedAtSql} as effective_created_at`),
     );
-  const hhKeys = await listHouseholdKeysForComms(db, customerId, parsed.channel);
-  const rowsQuery = selectCommsColumns(applyCommsHouseholdScope(
-    db('messages as m').leftJoin('conversations as c', 'm.conversation_id', 'c.id'),
-    customerId, hhKeys,
-  )
+  const rowsQuery = selectCommsColumns(db('messages as m')
+    .leftJoin('conversations as c', 'm.conversation_id', 'c.id')
+    .where('c.customer_id', customerId)
     .whereIn('m.channel', parsed.channel === 'all' ? ['sms', 'voice'] : [parsed.channel])
     .where('m.created_at', '<=', readBefore))
     .select(db.raw('m.created_at::text AS cursor_created_at'));

@@ -382,23 +382,6 @@ async function resolveSmsLogCustomerFallbacks(rows) {
   return resolved;
 }
 
-async function resolveCustomerHouseholdKeys({ customerId, contactFilter, isTech }) {
-  if (!customerId || contactFilter !== undefined || isTech) return [];
-  const hhPhones = await require('../services/sms-household-link')
-    .listUniqueHouseholdPhonesForCustomer(db, customerId)
-    .catch(() => []);
-  return [...new Set(hhPhones.map((p) => phoneIdentityKey(p)).filter(Boolean))];
-}
-
-function applyCustomerIdScope(query, { customerId, hhKeys, addressProjection }) {
-  if (!customerId) return query;
-  if (!hhKeys.length) return query.where('conversations.customer_id', customerId);
-  return query.where((qb) => {
-    qb.where('conversations.customer_id', customerId)
-      .orWhereRaw(`(conversations.customer_id IS NULL AND ${addressProjection.peerSql} = ANY (?::text[]))`, [hhKeys]);
-  });
-}
-
 // Composer-carried prep links: the provider call AND the tagger's replay
 // marker (markPrepGuidesSent) run under the manual sender's own
 // per-customer `prep-send:<customer>` lock, so a manual send for the same
@@ -2523,15 +2506,12 @@ router.get('/log', async (req, res, next) => {
     // found, so it never pulls in a foreign row. Either way the row is added to
     // page 1 below when the newest-first cap would leave it out.
     let contactFilter = req.query.phone;
-    const hhKeys = await resolveCustomerHouseholdKeys({
-      customerId, contactFilter, isTech: isTechnicianRequest(req),
-    });
     let anchorSid = null;
     if (req.query.twilioSid !== undefined) {
       const sid = typeof req.query.twilioSid === 'string' ? req.query.twilioSid.trim() : '';
       const anchor = sid && await query.clone().clearSelect().clearOrder()
         .where('messages.twilio_sid', sid)
-        .modify((q) => { applyCustomerIdScope(q, { customerId, hhKeys, addressProjection }); })
+        .modify((q) => { if (customerId) q.where('conversations.customer_id', customerId); })
         .first(db.raw(`${addressProjection.contactPhoneSql} as contact`));
       if (anchor?.contact) {
         anchorSid = sid;
@@ -2545,14 +2525,13 @@ router.get('/log', async (req, res, next) => {
       if (!phones.length) return res.status(400).json({ error: 'A valid contact phone is required' });
       query = query.whereRaw(`regexp_replace(${addressProjection.contactPhoneSql}, '[^0-9]', '', 'g') = ANY (?::text[])`, [phones]);
     }
-    query = applyCustomerIdScope(query, { customerId, hhKeys, addressProjection });
+    if (customerId) query = query.where('conversations.customer_id', customerId);
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
       const pending = await loadPendingSmsConversations({
         excludePhones: ADMIN_PHONES,
         customerId,
-        householdPhoneKeys: hhKeys,
         since: NEEDS_REPLY_SINCE,
       });
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);

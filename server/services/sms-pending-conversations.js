@@ -69,7 +69,6 @@ function callStartedAtSql(alias = 'call_log') {
 async function loadPendingSmsConversations({
   excludePhones = [],
   customerId = null,
-  householdPhoneKeys = [],
   includeLegacyOnly = false,
   cutoff = null,
   since = null,
@@ -139,8 +138,7 @@ async function loadPendingSmsConversations({
       WHERE m.channel = 'sms'
         AND ${inSinceWindow('m.created_at')}
         AND (CAST(:customerId AS uuid) IS NULL OR m.direction = 'outbound'
-          OR c.customer_id = CAST(:customerId AS uuid)
-          OR (c.customer_id IS NULL AND cardinality(CAST(:householdPhoneKeys AS text[])) > 0))
+          OR c.customer_id = CAST(:customerId AS uuid))
         AND NOT (COALESCE(c.our_endpoint_id, '') = ANY(CAST(:excludePhones AS text[]))
           OR COALESCE(c.contact_phone, '') = ANY(CAST(:excludePhones AS text[]))
           OR COALESCE(cu.phone, '') = ANY(CAST(:excludePhones AS text[])))
@@ -163,8 +161,7 @@ async function loadPendingSmsConversations({
       FROM sms_log sl
       LEFT JOIN customers cu ON cu.id = sl.customer_id
       WHERE (CAST(:customerId AS uuid) IS NULL OR sl.direction = 'outbound'
-        OR sl.customer_id = CAST(:customerId AS uuid)
-        OR (sl.customer_id IS NULL AND cardinality(CAST(:householdPhoneKeys AS text[])) > 0))
+        OR sl.customer_id = CAST(:customerId AS uuid))
         AND ${inSinceWindow('sl.created_at')}
         AND NOT EXISTS (
           SELECT 1 FROM messages twin
@@ -207,9 +204,6 @@ async function loadPendingSmsConversations({
     ), inbound_events AS MATERIALIZED (
       SELECT * FROM projected_events s
       WHERE s.is_inbound
-        AND (CAST(:customerId AS uuid) IS NULL
-          OR s.customer_id = CAST(:customerId AS uuid)
-          OR (s.customer_id IS NULL AND s.peer = ANY(CAST(:householdPhoneKeys AS text[]))))
         AND (CAST(:cutoff AS timestamptz) IS NULL OR s.created_at <= CAST(:cutoff AS timestamptz))
         AND (CAST(:includeExpired AS boolean) OR s.created_at >= now() - interval '30 days')
         AND (CAST(:since AS timestamptz) IS NULL OR s.created_at >= CAST(:since AS timestamptz))
@@ -381,7 +375,6 @@ async function loadPendingSmsConversations({
       AND (CAST(:includeLegacyOnly AS boolean) OR li.source = 'canonical')
   `, {
     customerId: customerId || null,
-    householdPhoneKeys: Array.isArray(householdPhoneKeys) ? householdPhoneKeys : [],
     excludePhones,
     includeLegacyOnly,
     cutoff: cutoff || null,
