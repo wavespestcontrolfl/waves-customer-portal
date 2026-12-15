@@ -212,6 +212,12 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
         body_text: 'Please file by tomorrow to avoid dissolution.',
       },
       {
+        id: 'em-govdel-monday-due',
+        from_address: 'alerts@public.govdelivery.com',
+        subject: 'Response due Monday',
+        body_text: 'Response deadline tomorrow for account review.',
+      },
+      {
         id: 'em-purchasing-award',
         from_address: 'bcc-purchasing@charlottecountyfl.gov',
         subject: 'Bid awarded to Waves Pest Control',
@@ -263,9 +269,18 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
     };
 
     expect(regulatoryDigestOnlyReason(rfb, { category: 'regulatory', is_urgent: false })).toBe('gov purchasing solicitation');
+    expect(regulatoryDigestOnlyReason({
+      ...rfb,
+      subject: 'RFP #1234 Grounds Services',
+    }, { category: 'regulatory', is_urgent: false })).toBe('gov purchasing solicitation');
+    expect(regulatoryDigestOnlyReason({
+      ...rfb,
+      subject: 'RFB 27-162',
+    }, { category: 'regulatory', is_urgent: false })).toBe('gov purchasing solicitation');
     await handleRegulatoryEmail(rfb, { category: 'regulatory', is_urgent: false }, { now: NOW });
     expect(triggerNotification).not.toHaveBeenCalled();
     expect(state.updates[0].patch.auto_action).toBe(REGULATORY_DIGEST_ONLY);
+    expect(JSON.parse(state.updates[0].patch.extracted_data).regulatory_digest_routed_at).toBe(NOW.toISOString());
 
     const violation = {
       id: 'em-county-viol',

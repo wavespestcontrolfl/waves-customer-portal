@@ -921,18 +921,20 @@ function isMondayEastern(now = new Date()) {
 
 /**
  * Quiet weekly summary of non-urgent government broadcasts routed to
- * regulatory_digest_only. Matches rows received within the 14-day regulatory
- * window that arrived or were routed within the past 7 days, so an 8-14 day
- * old email classified late is never skipped on Monday.
+ * regulatory_digest_only in the past 7 days. Uses immutable
+ * regulatory_digest_routed_at (falling back to received_at) so late-classified
+ * emails are captured on the next Monday and Gmail resyncs bumping updated_at
+ * never repeat previously summarized broadcasts.
  */
 async function collectWeeklyGovDigestSummary(now = new Date(), { limit = 8, force = false } = {}) {
   if (!force && !isMondayEastern(now)) return { total: 0, items: [] };
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 3600000);
-  const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 3600000);
   const items = await db('emails')
     .where('auto_action', 'regulatory_digest_only')
-    .where('received_at', '>=', fourteenDaysAgo)
-    .where((q) => q.where('received_at', '>=', sevenDaysAgo).orWhere('updated_at', '>=', sevenDaysAgo))
+    .whereRaw(
+      "COALESCE(NULLIF(extracted_data->>'regulatory_digest_routed_at', '')::timestamptz, received_at) >= ?",
+      [sevenDaysAgo],
+    )
     .orderBy('received_at', 'desc')
     .limit(limit)
     .select('id', 'from_address', 'from_name', 'subject', 'received_at');
