@@ -525,7 +525,63 @@ describe('attachMeasuredBasis', () => {
       expect(sec.frequencies[0].perServiceTreatments[0].palmCount).toBeUndefined();
     }
 
-    // Direct stampTreeShrubPalmCount also respects an explicit null anchor or quoteRequired row.
+    // Direct stampTreeShrubPalmCount strips an existing basis when a treatment row is quoteRequired
+    // and respects an explicit null anchor.
+    const stampedQrRow = stampTreeShrubPalmCount({
+      services: [{
+        key: 'tree_shrub',
+        quoteRequired: false,
+        frequencies: [{ key: 'standard', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85, quoteRequired: true }] }],
+        intelligence: {
+          measuredBasis: { scope: 'tree_shrub', label: 'Plant beds', value: 'about 600 sq ft', source: 'Our estimate for your property', bedAreaSqFt: 600, palmCount: 6 },
+        },
+      }],
+    }, 6, { synthesizePalmsBasis: true });
+    expect(stampedQrRow.services[0].intelligence.measuredBasis).toBeUndefined();
+
+    // Slim recurring rows without palm evidence must NOT erase a frozen snapshot's priced palm count.
+    const slimSnapEst = {
+      id: 'est-slim-snap-palms',
+      status: 'sent',
+      updated_at: '2026-12-15T05:16:00.000Z',
+      estimate_data: JSON.stringify({
+        result: {
+          recurring: { services: [{ service: 'tree_shrub', name: 'Tree & Shrub Care', pa: 90, mo: 45, ann: 540, v: 6 }] },
+        },
+        sendSnapshot: {
+          version: 1,
+          pricingBundle: {
+            source: 'v1_engine_shape',
+            waveGuardTier: 'Bronze',
+            frequencies: [{
+              key: 'standard',
+              label: 'Standard',
+              monthly: 45,
+              annual: 540,
+              perTreatment: 90,
+              visitsPerYear: 6,
+              serviceCategory: 'tree_shrub',
+              palmCount: 4,
+              perServiceTreatments: [{ service: 'tree_shrub', label: 'Tree & Shrub Care', perTreatment: 90, displayPrice: 90, monthly: 45, visitsPerYear: 6, palmCount: 4 }],
+            }],
+          },
+        },
+      }),
+    };
+    const slimReplayed = await buildPricingBundle(slimSnapEst);
+    const slimSec = slimReplayed.services.find((s) => s.key === 'tree_shrub');
+    expect(slimSec.intelligence.measuredBasis).toMatchObject({ label: 'Palms', value: '4 palms', palmCount: 4 });
+    expect(slimSec.frequencies[0].perServiceTreatments[0].palmCount).toBe(4);
+
+    // Commercial lawn fallback section ('lawn_care') still resolves a commercial_lawn line item.
+    expect(measuredBasisForSection('lawn_care', {
+      lineItems: [{ service: 'commercial_lawn', turfSf: 22000, turfBasis: 'measuredTurfSf' }],
+    })).toEqual({
+      label: 'Treatable lawn',
+      value: '22,000 sq ft',
+      source: 'On-file measurement',
+    });
+
     const stampedNullAnchor = stampTreeShrubPalmCount({
       measuredBasisAnchor: { tree_shrub: null },
       services: [{
