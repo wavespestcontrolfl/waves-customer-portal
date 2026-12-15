@@ -44,6 +44,7 @@ function makeCheckDb(rows = []) {
       return subChain;
     },
     whereRaw(s) { whereNotExistsSql.push(`raw:${s}`); return subChain; },
+    orWhereRaw(s) { whereNotExistsSql.push(`orRaw:${s}`); return subChain; },
     whereNotIn(col) { whereNotExistsSql.push(`notIn:${col}`); return subChain; },
     whereNotNull(col) { whereNotExistsSql.push(`notNull:${col}`); return subChain; },
     orWhereNotNull(col) { whereNotExistsSql.push(`orNotNull:${col}`); return subChain; },
@@ -149,6 +150,10 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     expect(dbh._whereNotExistsSql).toContain('notNull:r.sent_at');
     expect(dbh._whereNotExistsSql).toContain('notNull:r2.sent_at');
     expect(dbh._whereNotExistsSql).toContain('notIn:v2.status');
+    // Explicit recurring_pattern='one_time' markers must stay eligible (not treated as recurring).
+    expect(dbh._topWhereNullCols).not.toContain('s.recurring_pattern');
+    expect(dbh._whereRawCalls.some((c) => String(c[0]).includes("COALESCE(s.recurring_pattern, '') IN ('', 'one_time')"))).toBe(true);
+    expect(dbh._whereNotExistsSql.some((s) => s.includes("COALESCE(rec.recurring_pattern, '') NOT IN ('', 'one_time')"))).toBe(true);
     const wdoRaw = dbh._whereRawCalls.find((c) => String(c[0]).includes('~* ?') && Array.isArray(c[1]) && c[1][0] === WDO_LABEL_SQL_REGEX);
     expect(wdoRaw).toBeTruthy();
     expect(WDO_LABEL_SQL_REGEX).not.toContain('\\b');

@@ -36,7 +36,7 @@ function applyPricedCardCoverageFilters(qb, dbh, { oneHourAgo, staleClaimCutoff 
     .whereRaw(notMembershipCustomerSql('c'))
     .whereNotExists(function rp() {
       this.select(dbh.raw('1')).from('scheduled_services as rec').whereRaw('rec.customer_id = s.customer_id').whereNotIn('rec.status', TERMINAL_STATUSES)
-        .where((recQb) => recQb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereNotNull('rec.recurring_pattern'));
+        .where((recQb) => recQb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereRaw("COALESCE(rec.recurring_pattern, '') NOT IN ('', 'one_time')"));
     })
     .whereNotExists(function ch() { this.select(dbh.raw('1')).from('estimate_card_holds as h').whereRaw('h.scheduled_service_id = s.id'); })
     .whereNotExists(function hr() {
@@ -70,7 +70,7 @@ function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, hor
     .where((qb) => qb.where('s.is_callback', false).orWhereNull('s.is_callback'))
     .where((qb) => qb.where('s.followup_included', false).orWhereNull('s.followup_included'))
     .where((qb) => qb.where('s.is_recurring', false).orWhereNull('s.is_recurring'))
-    .whereNull('s.recurring_parent_id').whereNull('s.recurring_pattern')
+    .whereNull('s.recurring_parent_id').whereRaw("COALESCE(s.recurring_pattern, '') IN ('', 'one_time')")
     .whereRaw("COALESCE(s.service_type, '') !~* ?", [ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX])
     .where((qb) => qb
       .where((priced) => applyPricedCardCoverageFilters(priced, dbh, { oneHourAgo, staleClaimCutoff }))
