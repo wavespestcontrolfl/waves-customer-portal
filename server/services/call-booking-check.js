@@ -44,7 +44,8 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
 const { resolveStatedOneTimeCallPrice, resolveConfirmedCallStatedPrice } = require('../utils/call-agreed-price');
-const { readsAsOneOneTimeJob, serviceNameKey: nameKey, UNSETTLED_JOB_FLAGS } = require('./call-one-time-job');
+const { readsAsOneOneTimeJob, serviceNameKey: nameKey } = require('./call-one-time-job');
+const { UNSETTLED_JOB_FLAGS } = require('./call-one-time-job');
 
 const OWN_PREFIX = 'call-booking-check:';
 const AREA = 'Schedule';
