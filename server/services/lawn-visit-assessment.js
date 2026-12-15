@@ -10,104 +10,87 @@ const { withoutNoteInfluencedProse } = require('./lawn-visit-customer-copy');
 const { lawnAssessmentRefereeLive, gateEnvValue, lawnScoreScaleV2Live } = require('../config/feature-gates');
 const { refereeVisit, skippedReferee } = require('./lawn-visit-referee');
 
-// Invalid input fails before a paid call. Provider misses return an explicit
-// unavailable result with no invented scores. The route owns the feature gate.
-// `shotList` is GATE_LAWN_SHOT_LIST as the route decided it for this request:
-// true widens the photo contract to the eight-shot list (cap 8) and reads the
-// visit under the shot-list prompt variant (shot guide, its own prompt version,
-// server-side evidence rules). Off = unchanged.
-// `lighting` (lawn lighting-aware color, owner 2026-10-04) defaults to the visit assessment gate unless
-// the caller decides it: true reads the visit under the lighting variant (the same
-// prompt plus the LIGHT block, and a light read on every photo's quality row, its
-// own prompt version). Off = the prompt, schema, stored run and return shape are
-// exactly what they were.
-// timeoutMs (optional): the caller's remaining wall-clock budget for both legs
-// together (floored at a second: this is the visit's first and only read, so
-// it always runs); absent, the dispatcher's default chain budget applies.
-async function analyzeVisit({ photos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), scale2 = lawnScoreScaleV2Live(), timeoutMs } = {}) {
+// Owner ruling 2026-12-15 ("neon"): when the primary Gemini model is a heavier
+// Gemini 4 model (e.g. gemini-4-neon), cap its leg at 30 s and fall back to
+// gemini-3.8-flash (10.6 s avg, 30/30 in the 30-visit check) through the shared
+// guarded dispatch chain (preserving circuit-breaker admission) before OpenAI.
+const FAST_GEMINI_FALLBACK_MODEL = 'gemini-3.8-flash';
+const PRIMARY_GEMINI_MAX_MS = 30 * 1000;
+
+function fastFlashRetryOptions(policy) {
+  const primary = policy?.primary;
+  const needsFlash = primary?.provider === 'gemini' && Boolean(primary.model) && primary.model !== FAST_GEMINI_FALLBACK_MODEL;
+  if (!needsFlash) return {};
+  return {
+    primaryRetry: { provider: 'gemini', model: FAST_GEMINI_FALLBACK_MODEL },
+    primaryTimeoutMs: PRIMARY_GEMINI_MAX_MS,
+    hardDeadline: true,
+  };
+}
+
+function unavailableAnalysis(base, outcome, { photoCount, scale2, refereeOn }) {
+  logger.warn(`[lawn-visit-assessment] unavailable (${outcome.reason || 'error'})`);
+  return {
+    ...base, status: 'unavailable', reason: outcome.reason || 'error',
+    provider: null, model: null, fallbackUsed: false, usage: null, raw: null,
+    ...emptyAnalysis(photoCount),
+    ...(scale2 ? { scoreScale: 2 } : {}),
+    ...(refereeOn ? { referee: skippedReferee('gemini_unavailable') } : {}),
+  };
+}
+
+async function resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, scale2, timeoutMs, started }) {
+  if (!refereeOn) return { assessed: outcome.json, referee: null };
+  // A second opinion + name referee follow any Gemini answer (primary Neon or
+  // Flash fallback); skip only when the OpenAI backup answered instead.
+  if (outcome.provider !== 'gemini') return { assessed: outcome.json, referee: skippedReferee('gemini_fallback') };
+  const { json: assessed, referee } = await refereeVisit({
+    policy, payload, geminiJson: outcome.json, visit: { photoCount: photos.length, images, context, lighting, scale2 },
+    deadline: timeoutMs != null ? started + Math.max(1000, timeoutMs) : null,
+  });
+  if (referee?.outcome === 'settled') referee.adjustedFindings = assessed.findings;
+  if (referee.triggered || referee.secondOpinion.called) {
+    logger.info(`[lawn-visit-assessment] second opinion ${referee.secondOpinion.ok ? 'ok' : 'failed'}, referee ${referee.outcome} (${referee.disputes.length} disputed)`);
+  }
+  return { assessed, referee };
+}
+
+async function analyzeVisit({ photos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), scale2 = lawnScoreScaleV2Live(), timeoutMs, skipReferee = false } = {}) {
   const { error, zones } = validateVisitPhotos(photos, { shotList });
   if (error) throw Object.assign(new Error(error), { code: 'INVALID_VISIT_PHOTOS', statusCode: 400 });
   const context = visionContext || {};
-  const images = photos.map((photo, index) => ({
-    data: photo.data,
-    mimeType: (photo.mimeType || 'image/jpeg').toLowerCase(),
-    label: photoLabel(index, zones[index]),
-  }));
+  const images = photos.map((photo, index) => ({ data: photo.data, mimeType: (photo.mimeType || 'image/jpeg').toLowerCase(), label: photoLabel(index, zones[index]) }));
   const prompt = promptFor({ shotList, lighting, scale2 });
   const started = Date.now();
   const policy = MODELS.TEXT_POLICIES.lawnVisitAssessment;
   const payload = {
-    system: prompt.system,
-    text: buildUserText(photos.length, context, { shotList, zones }),
-    images,
-    jsonMode: true,
-    jsonSchema: prompt.schema,
-    maxTokens: MAX_OUTPUT_TOKENS,
+    system: prompt.system, text: buildUserText(photos.length, context, { shotList, zones }), images,
+    jsonMode: true, jsonSchema: prompt.schema, maxTokens: MAX_OUTPUT_TOKENS,
     ...(thinkingLevel ? { thinkingLevel } : {}),
     ...(timeoutMs != null ? { timeoutMs: Math.max(1000, timeoutMs) } : {}),
-    reasoningEffort: 'medium',
-    laneId: 'lawn_visit_assessment',
-    promptVersion: prompt.version,
+    reasoningEffort: 'medium', laneId: 'lawn_visit_assessment', promptVersion: prompt.version,
   };
   const outcome = await dispatchWithFallback(policy, payload, {
     validate: (result) => validateAssessmentJson(result, photos.length, { lighting, scale2 }),
-    // Under a caller budget (POST /assess) each leg gets its share, so a
-    // stalled Gemini leaves the OpenAI backup time to answer.
     reserveFallbackBudget: true,
+    ...fastFlashRetryOptions(policy),
   });
-  // GATE_LAWN_ASSESSMENT_REFEREE (owner ruling 2026-09-29), read at call time.
-  // Off: nothing below runs and the return shape is exactly what it always was.
-  const refereeOn = lawnAssessmentRefereeLive();
+  const refereeOn = !skipReferee && lawnAssessmentRefereeLive();
   const base = {
     promptVersion: prompt.version,
     contextHash: contextHash({ photos, photoZones: zones, visionContext: context, shotList, lighting, scale2 }),
-    // The stored snapshot intentionally omits notes. The run writer uses this
-    // marker to make such a replay ineligible for exact-input comparisons.
     visionContext: contextSnapshot(context),
     technicianNotesPresent: !!context.technicianNotes,
     latencyMs: Date.now() - started,
     failures: Array.isArray(outcome.failures) ? outcome.failures : [],
   };
-  if (!outcome.ok) {
-    logger.warn(`[lawn-visit-assessment] unavailable (${outcome.reason || 'error'})`);
-    return {
-      ...base, status: 'unavailable', reason: outcome.reason || 'error',
-      provider: null, model: null, fallbackUsed: false, usage: null, raw: null,
-      ...emptyAnalysis(photos.length),
-      // The scale the visit was read under, so the technician's own scores on an
-      // unavailable read are stamped and compared on it too (GATE_LAWN_SCORE_SCALE_V2).
-      ...(scale2 ? { scoreScale: 2 } : {}),
-      ...(refereeOn ? { referee: skippedReferee('gemini_unavailable') } : {}),
-    };
-  }
-  // A second opinion + name referee only follow a Gemini answer: when the
-  // OpenAI backup already answered, there is no first read to second-guess.
-  let assessed = outcome.json;
-  let referee = null;
-  if (refereeOn) {
-    if (outcome.fallbackUsed) {
-      referee = skippedReferee('gemini_fallback');
-    } else {
-      ({ json: assessed, referee } = await refereeVisit({
-        policy, payload, geminiJson: outcome.json, visit: { photoCount: photos.length, images, context, lighting, scale2 },
-        deadline: timeoutMs != null ? started + Math.max(1000, timeoutMs) : null,
-      }));
-      // The model-claimed findings after a settled tie-break (pre-normalization,
-      // like `raw`), so the eval measures naming discipline on the final answer.
-      if (referee?.outcome === 'settled') referee.adjustedFindings = assessed.findings;
-      if (referee.triggered || referee.secondOpinion.called) {
-        logger.info(`[lawn-visit-assessment] second opinion ${referee.secondOpinion.ok ? 'ok' : 'failed'}, referee ${referee.outcome} (${referee.disputes.length} disputed)`);
-      }
-    }
-  }
+  if (!outcome.ok) return unavailableAnalysis(base, outcome, { photoCount: photos.length, scale2, refereeOn });
+  const { assessed, referee } = await resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, scale2, timeoutMs, started });
   return {
     ...base, status: 'complete', reason: null,
     provider: outcome.provider, model: outcome.model, fallbackUsed: !!outcome.fallbackUsed,
-    // `raw` stays the provider's own untouched answer; a settled name tie-break
-    // changes only the normalized fields, and `referee` records what moved.
     usage: outcome.usage || null, raw: outcome.json,
     ...withoutNoteInfluencedProse(normalizeAssessment(assessed, photos.length, zones, { shotList, lighting, scale2 }), context.technicianNotes),
-    // Gate on: latency covers the second opinion and referee calls too.
     ...(refereeOn ? { referee, latencyMs: Date.now() - started } : {}),
   };
 }
@@ -120,4 +103,4 @@ function contextSnapshot(context) {
   return snapshot;
 }
 
-module.exports = { analyzeVisit };
+module.exports = { analyzeVisit, FAST_GEMINI_FALLBACK_MODEL, PRIMARY_GEMINI_MAX_MS };
