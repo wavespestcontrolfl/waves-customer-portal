@@ -1280,7 +1280,7 @@ function applyWholeStructureUnitWaiver(av, opts = {}) {
   if (!isWholeStructureService(opts)) return av;
   if (!isMissingUnitNumber(av)) return av;
   if (av.inServiceArea !== true || av.hasUnconfirmed || av.hasReplaced) return av;
-  if (opts.commercial === true) return av;
+  if (opts.commercial === true || opts.partialOccupancy === true) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
   if (UNIT_LEVEL_WORDING_RE.test(String(opts.text || ''))) return av;
   return {

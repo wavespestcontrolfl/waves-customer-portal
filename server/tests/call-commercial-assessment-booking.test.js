@@ -1500,14 +1500,101 @@ describe('codex #6046 round 11', () => {
         `Caller: Can you do Thursday at two?\nAgent: ${DECLINED_PROPOSAL}`,
       );
       expect(declinedQuoteFreeAssessment(v2, callerSlotTranscript, [synthesized])).toBe(true);
+
+      // Legitimate ungrouped ($1350) and grouped ($1,350) four-digit declines both pass.
+      for (const rawAmt of ['$1350', '$1,350']) {
+        const bigV2 = declinedExtraction({
+          price: { amount_usd: 1350, accepted: false, caller_response: 'declined', unit: 'one_time' },
+          prices: [{ amount_usd: 1350, accepted: false, caller_response: 'declined', unit: 'one_time' }],
+        });
+        const bigSynth = synthesizeExtractedFromV2(bigV2, { flatView });
+        const bigTranscript = DECLINED_TRANSCRIPT.replace(/\$350/g, rawAmt);
+        expect(declinedQuoteFreeAssessment(bigV2, bigTranscript, [bigSynth])).toBe(true);
+      }
     });
 
-    test('declined-quote assessment lane fails closed on bare free, generic look, negated free, counteroffers, null-amount accepted entries, unclear response, quote_promised, or non-assessment service', () => {
+    test('declined-quote assessment lane fails closed on unrelated/negated/conditional free wording, missing/late caller decline, arbitrary caller counteroffers, ungrouped 4-digit truncation, null-amount accepted entries, unclear response, quote_promised, or non-assessment service', () => {
       const baseV2 = declinedExtraction();
       const baseSynth = synthesizeExtractedFromV2(baseV2, { flatView });
       const runGrounded = (v2, transcript = DECLINED_TRANSCRIPT, v1Views = [baseSynth], bookable = () => true) => grounded(v2, transcript, {
         assessmentBooking: assess({ outbound: false, bookable, v1Views }),
       });
+
+      // Unrelated no-charge ("There is no charge for parking") MUST fail closed.
+      const parkingNoCharge = DECLINED_TRANSCRIPT.replace(
+        DECLINED_PROPOSAL,
+        'There is no charge for parking — how does Thursday at two in the afternoon sound?',
+      );
+      expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', 'There is no charge for parking — how does Thursday at two in the afternoon sound?'),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), parkingNoCharge, [baseSynth])).toBe(false);
+
+      // Explicitly denied free offer ("We don't offer a free assessment") MUST fail closed.
+      const deniedFreeOffer = DECLINED_TRANSCRIPT.replace(
+        DECLINED_PROPOSAL,
+        "We don't offer a free assessment, how does Thursday at two in the afternoon sound?",
+      );
+      expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', "We don't offer a free assessment, how does Thursday at two in the afternoon sound?"),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), deniedFreeOffer, [baseSynth])).toBe(false);
+
+      // Conditional free offer ("free assessment only if you sign up") MUST fail closed.
+      const conditionalFree = DECLINED_TRANSCRIPT.replace(
+        DECLINED_PROPOSAL,
+        'It is a free assessment only if you sign up — how does Thursday at two in the afternoon sound?',
+      );
+      expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', 'It is a free assessment only if you sign up — how does Thursday at two in the afternoon sound?'),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), conditionalFree, [baseSynth])).toBe(false);
+
+      // Caller rejection AFTER booking (or missing entirely) MUST fail closed.
+      const lateRejection = [
+        'Caller: Hi, we have German roaches in our commercial salon.',
+        'Agent: Our two-visit cockroach treatment is $350.',
+        `Agent: ${DECLINED_PROPOSAL}`,
+        `Caller: ${DECLINED_ACCEPT}`,
+        `Agent: ${DECLINED_COMMIT_TURN}`,
+        'Caller: Actually no thanks on the treatment, that is too much.',
+      ].join('\n');
+      expect(declinedQuoteFreeAssessment(baseV2, lateRejection, [baseSynth])).toBe(false);
+      expect(runGrounded(baseV2, lateRejection).ok).toBe(false);
+
+      const noCallerRejection = [
+        'Caller: Hi, we have German roaches in our commercial salon.',
+        'Agent: Our two-visit cockroach treatment is $350.',
+        'Caller: Okay, tell me about Thursday.',
+        `Agent: ${DECLINED_PROPOSAL}`,
+        `Caller: ${DECLINED_ACCEPT}`,
+        `Agent: ${DECLINED_COMMIT_TURN}`,
+      ].join('\n');
+      expect(declinedQuoteFreeAssessment(baseV2, noCallerRejection, [baseSynth])).toBe(false);
+
+      // Ungrouped four-digit $3500 must NEVER truncate to match declined $350.
+      const truncated3500 = DECLINED_TRANSCRIPT.replace(
+        'Agent: Our two-visit cockroach treatment is $350.',
+        'Agent: Our two-visit cockroach treatment is $350, or $3500 for full exclusion.',
+      );
+      expect(declinedQuoteFreeAssessment(baseV2, truncated3500, [baseSynth])).toBe(false);
+
+      // Ordinary caller counteroffer ("I could do 250") MUST fail closed without allowlist phrases.
+      const callerCouldDo250 = DECLINED_TRANSCRIPT.replace(
+        'Caller: No, $350 is too much right now. Can someone just take a look first?',
+        'Caller: No, $350 is too much, I could do 250.',
+      );
+      expect(declinedQuoteFreeAssessment(baseV2, callerCouldDo250, [baseSynth])).toBe(false);
+      expect(runGrounded(baseV2, callerCouldDo250).ok).toBe(false);
 
       const bareFreeTranscript = DECLINED_TRANSCRIPT.replace(
         DECLINED_PROPOSAL,

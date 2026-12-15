@@ -446,20 +446,27 @@ function handleFailedCommercialTerms(failedReason, ctx) {
   return { ok: false, reason: failedReason };
 }
 
+const VISIT_NOUN_RE = '(?:assessment|inspection|estimate|walk[- ]?through|site\\s+survey|look[- ]?visit|visit|evaluation|consultation|quote\\s+visit|look)';
+const VISIT_ACTION_RE = '(?:come\\s+(?:out|by)|coming\\s+(?:out|by)|stop\\s+by|send\\s+(?:someone|a\\s+tech(?:nician)?)\\s+out|take\\s+a\\s+look|taking\\s+a\\s+look)';
 const FREE_VISIT_PHRASE = new RegExp(
-  `(?:${NO_CHARGE.source}`
-  + '|\\b(?:free|complimentary|no[- ]cost|no[- ]charge|no[- ]obligation)\\s+(?:on[- ]?site\\s+)?(?:waves\\s+)?(?:assessment|inspection|estimate|walk[- ]?through|site\\s+survey|look[- ]?visit|visit|evaluation|consultation|quote\\s+visit|look)\\b'
-  + '|\\b(?:assessment|inspection|estimate|walk[- ]?through|site\\s+survey|look[- ]?visit|visit|evaluation|consultation)\\s+(?:is|will\\s+be|\'s|would\\s+be)\\s+(?:completely\\s+|totally\\s+)?(?:free|complimentary|no\\s+(?:charge|cost|fee))\\b'
-  + '|\\b(?:come\\s+(?:out|by)|stop\\s+by|send\\s+(?:someone|a\\s+tech(?:nician)?)\\s+out|take\\s+a\\s+look)\\s+(?:for\\s+)?(?:free|at\\s+no\\s+(?:charge|cost|fee)|free\\s+of\\s+(?:charge|cost)|complimentary)\\b'
-  + '|\\b(?:don\'?t|do\\s+not|won\'?t|will\\s+not|never)\\s+charge\\s+(?:anything\\s+)?(?:for|to)\\s+(?:the\\s+|an?\\s+)?(?:assessment|inspection|estimate|walk[- ]?through|site\\s+survey|look[- ]?visit|visit|come\\s+out|coming\\s+out|taking\\s+a\\s+look|take\\s+a\\s+look)\\b)',
+  '(?:'
+  + `\\b(?:free|complimentary|no[- ]cost|no[- ]charge|no[- ]obligation)\\s+(?:on[- ]?site\\s+)?(?:waves\\s+)?${VISIT_NOUN_RE}\\b`
+  + `|\\b${VISIT_NOUN_RE}\\s+(?:is|will\\s+be|'s|would\\s+be)\\s+(?:completely\\s+|totally\\s+)?(?:free|complimentary|(?:at\\s+)?no\\s+(?:extra\\s+|additional\\s+|any\\s+)?(?:charge|cost|fee)|free\\s+of\\s+(?:charge|cost))\\b`
+  + `|\\b(?:no|without|free\\s+of)\\s+(?:extra\\s+|additional\\s+|any\\s+)?(?:charge|charges|cost|costs|fee|fees)\\s+(?:for|to)\\s+(?:the\\s+|an?\\s+|that\\s+)?(?:${VISIT_NOUN_RE}|${VISIT_ACTION_RE})\\b`
+  + `|\\b${VISIT_ACTION_RE}\\s+(?:for\\s+)?(?:free|(?:at\\s+)?no\\s+(?:extra\\s+|additional\\s+|any\\s+)?(?:charge|cost|fee)|free\\s+of\\s+(?:charge|cost)|complimentary)\\b`
+  + `|\\b(?:don'?t|do\\s+not|won'?t|will\\s+not|never)\\s+charge\\s+(?:anything\\s+)?(?:for|to)\\s+(?:the\\s+|an?\\s+)?(?:${VISIT_NOUN_RE}|${VISIT_ACTION_RE})\\b)`,
   'gi',
 );
-const NEGATED_FREE_VISIT_RE = /\b(?:not|never|isn['’]?t|aren['’]?t|no\s+longer|won['’]?t\s+be|wouldn['’]?t\s+be)\s+(?:a\s+|an\s+|completely\s+|totally\s+)?(?:free|complimentary|no[- ]cost|no[- ]charge)\b/i;
-const CALLER_COUNTEROFFER_RE = /\b(?:can\s+you\s+do|could\s+you\s+do|would\s+you\s+(?:do|take)|will\s+you\s+(?:do|take)|how\s+about|what\s+about|meet\s+(?:me\s+)?at|offer(?:ing)?|pay(?:ing)?)\b/i;
+const NEGATED_OR_CONDITIONAL_FREE_RE = /(?:\b(?:not|never|no\s+longer|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|won['’]?t|wouldn['’]?t|can['’]?t|cannot|don['’]?t|do\s+not|doesn['’]?t|does\s+not|didn['’]?t|did\s+not)\b(?![\s]+charge\b)[^.!?\n]{0,40}\b(?:free|complimentary|no[- ]cost|no[- ]charge|waiv(?:e|ed|ing)|without\s+(?:a\s+|any\s+)?(?:charge|cost|fee))\b|\b(?:only\s+if|unless|if\s+you\s+(?:sign|book|go\s+with|buy|proceed|move\s+forward))\b[^.!?\n]{0,40}\b(?:free|complimentary|no[- ]cost|no[- ]charge|waiv(?:e|ed|ing)|no\s+(?:charge|cost|fee))\b|\b(?:free|complimentary|no[- ]cost|no[- ]charge|waiv(?:e|ed|ing))\b[^.!?\n]{0,40}\b(?:only\s+if|unless|if\s+you\s+(?:sign|book|go\s+with|buy|proceed|move\s+forward))\b)/i;
+const CALLER_PRICE_DECLINE_RE = /\b(?:no(?!\s+(?:problem|worries|other|more\s+questions|questions|that['’]?s\s+(?:it|all))\b)(?:\s+thanks?|\s+thank\s+you)?|nope|nah|pass|decline|declining|too\s+(?:much|high|expensive|steep|pricey)|out\s+of\s+(?:my|our)\s+budget|can['’]?t\s+(?:do|afford|spend|pay)\s+that|not\s+(?:right\s+now|interested|looking\s+to\s+(?:pay|spend|do\s+that|book\s+that))|don['’]?t\s+want\s+(?:to\s+(?:pay|spend|do\s+that|book\s+that)|the\s+(?:treatment|service|full\s+treatment))|hold\s+off|skip\s+(?:that|the\s+treatment)|rather\s+(?:not|just)|just\s+(?:want|need)\s+(?:someone\s+to\s+)?(?:look|take\s+a\s+look|an?\s+assessment|an?\s+inspection|an?\s+estimate|a\s+free))\b/i;
+const CALLER_PRICE_ACCEPT_RE = /\b(?:let['’]?s\s+do\s+(?:it|that\s+treatment)|go\s+ahead\s+(?:and\s+)?(?:book|schedule|do)\s+(?:the\s+)?treatment|i['’]?ll\s+take\s+(?:it|that)|sounds?\s+good\s+for\s+\$)\b/i;
 const CLOCK_OR_DAY_SLOT_RE = /\b(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)\s+(?:at|around|after|before)\s+(?:\d{1,2}(?::[0-5]\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon)|(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?|o['’]?\s?clock))\b/gi;
-const CURRENCY_AMOUNT_RE = new RegExp(`(?:\\$\\s*(${DIGIT_AMT_RE})|(${RANGE_AMT_TOKEN})\\s*(?:dollars?|bucks)\\b)`, 'gi');
+const CALLER_NON_PRICE_NUM_RE = /\b(?:(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\d{5}(?:-\d{4})?|\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'-]+\s+(?:street|st|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|cir|circle|hwy|highway|trail|trl|ter|terrace|loop)|(?:suite|ste|unit|apt|building|bldg|floor|fl)\.?\s*#?\s*\d+[a-z]?|\d+(?:,\d{3})*(?:\.\d+)?\s*(?:-?\s*)?(?:square\s*f(?:oo|ee)t|sq\.?\s*ft\.?|acres?|visits?|treatments?|months?|weeks?|days?|hours?|minutes?|mins?|seconds?|units?|rooms?|beds?|bedrooms?|baths?|bathrooms?|stories|floors?|buildings?|people|employees|years?|times?)|20[2-9]\d)\b/gi;
+const FULL_DIGIT_AMT_RE = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?(?!\\d)';
+const FULL_PRICE_TOKEN = `(?:${FULL_DIGIT_AMT_RE}|${SPOKEN_AMT_RE})`;
+const CURRENCY_AMOUNT_RE = new RegExp(`(?:\\$\\s*(${FULL_DIGIT_AMT_RE})|(${FULL_PRICE_TOKEN})\\s*(?:dollars?|bucks)\\b)`, 'gi');
 const PRICE_LEAD_AMOUNT_RE = new RegExp(
-  `(?:\\b(?:charge|costs?|quot(?:e|ed)|pric(?:e|ed\\s+at)|totals?|(?:can|could|would|will|'ll)\\s+do(?:\\s+it)?(?:\\s+for)?|do(?:\\s+it)?\\s+for|how\\s+about|what\\s+about|maybe|or|normally|usually|regularly|only|just|is|be|was|were|take|drop(?:\\s+it)?\\s+to|down\\s+to|come\\s+down\\s+to|make\\s+it|around|about)\\s+(?:like\\s+|about\\s+|around\\s+)?)(${RANGE_AMT_TOKEN})(?!\\s*(?:-\\s*)?(?:visits?|treatments?|months?|weeks?|days?|hours?|minutes?|mins?|seconds?|square|sq\\.?|ft|feet|units?|rooms?|beds?|baths?|stories|floors?|times?|time|o['’]?clock|a\\.?m\\.?|p\\.?m\\.?|percent|%|street|st|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|cir|circle|hwy|highway|trail|trl|ter|terrace|loop)\\b)`,
+  `(?:\\b(?:charge|costs?|quot(?:e|ed)|pric(?:e|ed\\s+at)|totals?|(?:can|could|would|will|'ll)\\s+do(?:\\s+it)?(?:\\s+for)?|do(?:\\s+it)?\\s+for|how\\s+about|what\\s+about|maybe|or|normally|usually|regularly|only|just|is|be|was|were|take|drop(?:\\s+it)?\\s+to|down\\s+to|come\\s+down\\s+to|make\\s+it|around|about)\\s+(?:like\\s+|about\\s+|around\\s+)?)(${FULL_PRICE_TOKEN})(?!\\s*(?:-\\s*)?(?:visits?|treatments?|months?|weeks?|days?|hours?|minutes?|mins?|seconds?|square|sq\\.?|ft|feet|units?|rooms?|beds?|baths?|stories|floors?|times?|time|o['’]?clock|a\\.?m\\.?|p\\.?m\\.?|percent|%|street|st|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|cir|circle|hwy|highway|trail|trl|ter|terrace|loop)\\b)`,
   'gi',
 );
 const BOOKING_EVIDENCE_PATHS = new Set([
@@ -469,12 +476,12 @@ const BOOKING_EVIDENCE_PATHS = new Set([
 ]);
 
 function stripFreeVisitLanguage(raw) {
-  return String(raw || '').replace(FREE_VISIT_PHRASE, ' ').replace(NO_CHARGE, ' ');
+  return String(raw || '').replace(FREE_VISIT_PHRASE, ' ');
 }
 
 function hasExplicitFreeVisitPhrase(raw) {
   const text = String(raw || '');
-  if (NEGATED_FREE_VISIT_RE.test(text)) return false;
+  if (NEGATED_OR_CONDITIONAL_FREE_RE.test(text)) return false;
   FREE_VISIT_PHRASE.lastIndex = 0;
   return FREE_VISIT_PHRASE.test(text);
 }
@@ -525,34 +532,37 @@ function hasUndeclaredCurrencyOrLeadPrice(raw, declinedAmounts) {
   return false;
 }
 
-function callerHasCounteroffer(raw, slotWords, declinedAmounts) {
+function callerHasUnexplainedAmount(raw, slotWords, declinedAmounts, allowDeclined) {
   const str = String(raw || '');
   for (const m of str.matchAll(CURRENCY_AMOUNT_RE)) {
     const nums = amountsIn(m[1] || m[2] || '');
-    if (!nums.length || nums.some((n) => !declinedAmounts.has(n))) return true;
+    if (!nums.length || nums.some((n) => !allowDeclined || !declinedAmounts.has(n))) return true;
   }
-  if (!CALLER_COUNTEROFFER_RE.test(str)) return false;
-  const scrubbed = withoutSlotWords(str.replace(CLOCK_OR_DAY_SLOT_RE, ' '), slotWords);
+  const scrubbed = withoutSlotWords(str.replace(CLOCK_OR_DAY_SLOT_RE, ' ').replace(CALLER_NON_PRICE_NUM_RE, ' '), slotWords);
   const nums = amountsIn(scrubbed);
-  if (nums.some((n) => !declinedAmounts.has(n))) return true;
-  return spokenNumbersIn(scrubbed).length > 0 && !nums.length;
+  return nums.some((n) => !allowDeclined || !declinedAmounts.has(n));
 }
 
-function bookingEvidenceAfterDecline(v2, turns, lastDeclinedIdx) {
+function bookingEvidenceAfterDecline(v2, turns, boundaryIdx) {
   const items = (Array.isArray(v2?.evidence) ? v2.evidence : [])
     .filter((e) => e && typeof e.quote === 'string' && BOOKING_EVIDENCE_PATHS.has(e.field_path));
   if (!items.length) return false;
   return items.every((e) => turnsHolding(turns, e.quote, e.speaker)
-    .some((t) => turns.indexOf(t) > lastDeclinedIdx));
+    .some((t) => turns.indexOf(t) > boundaryIdx));
 }
 
-function postDeclineTurnsClean(turns, lastDeclinedIdx, firstAgentDeclinedIdx, slotTurns, slotWords, declinedAmounts) {
+function isCallerDeclineTurn(raw) {
+  const str = String(raw || '');
+  return CALLER_PRICE_DECLINE_RE.test(str) && !CALLER_PRICE_ACCEPT_RE.test(str);
+}
+
+function postDeclineTurnsClean(turns, boundaryIdx, firstAgentDeclinedIdx, slotTurns, slotWords, declinedAmounts) {
   for (let i = 0; i < turns.length; i += 1) {
     const t = turns[i];
-    if (t.agent && i <= lastDeclinedIdx && hasUndeclaredCurrencyOrLeadPrice(t.raw, declinedAmounts)) return false;
-    if (!t.agent && i >= firstAgentDeclinedIdx && callerHasCounteroffer(t.raw, slotWords, declinedAmounts)) return false;
-    if (i <= lastDeclinedIdx) continue;
-    if (NEGATED_FREE_VISIT_RE.test(t.raw) || PRICE_TALK.test(stripFreeVisitLanguage(t.raw))) return false;
+    if (t.agent && i <= boundaryIdx && hasUndeclaredCurrencyOrLeadPrice(t.raw, declinedAmounts)) return false;
+    if (!t.agent && i >= firstAgentDeclinedIdx && callerHasUnexplainedAmount(t.raw, slotWords, declinedAmounts, i <= boundaryIdx)) return false;
+    if (i <= boundaryIdx) continue;
+    if (NEGATED_OR_CONDITIONAL_FREE_RE.test(t.raw) || PRICE_TALK.test(stripFreeVisitLanguage(t.raw))) return false;
     if (t.agent) {
       const scrubbed = slotTurns.has(t) ? withoutSlotWords(t.raw, slotWords) : t.raw;
       if (hasNumber(scrubbed)) return false;
@@ -565,8 +575,9 @@ function postDeclineTurnsClean(turns, lastDeclinedIdx, firstAgentDeclinedIdx, sl
 // explicitly declines a quoted treatment price on the call and agrees to book a free
 // Waves Assessment instead, admit the assessment lane ONLY when every extracted price
 // entry is strictly declined, zero un-declined prices or counteroffers appear, an
-// Agent turn at/after the decline explicitly confirms a free look-visit (never bare
-// "free" or generic "take a look"), and all pinned booking turns follow cleanly.
+// explicit caller rejection follows the staff quote, an Agent turn at/after that
+// rejection unconditionally confirms a free look-visit, all pinned booking turns
+// follow cleanly, and every service view resolves to Waves Assessment.
 function declinedQuoteFreeAssessment(v2, transcript, v1Views = []) {
   const declinedAmounts = extractDeclinedAmounts(v2);
   if (!declinedAmounts) return false;
@@ -576,17 +587,19 @@ function declinedQuoteFreeAssessment(v2, transcript, v1Views = []) {
   const amountList = [...declinedAmounts];
   if (!amountList.every((amt) => turns.some((t) => t.agent && statesAmount(t.raw, amt)))) return false;
   let firstAgentDeclinedIdx = -1;
-  let lastDeclinedIdx = -1;
+  let lastAmountIdx = -1;
   turns.forEach((t, i) => {
     if (!amountList.some((amt) => statesAmount(t.raw, amt))) return;
     if (t.agent && firstAgentDeclinedIdx < 0) firstAgentDeclinedIdx = i;
-    lastDeclinedIdx = i;
+    lastAmountIdx = i;
   });
-  if (firstAgentDeclinedIdx < 0 || lastDeclinedIdx < 0) return false;
-  if (!turns.some((t, i) => t.agent && i >= lastDeclinedIdx && hasExplicitFreeVisitPhrase(t.raw))) return false;
-  if (!bookingEvidenceAfterDecline(v2, turns, lastDeclinedIdx)) return false;
+  const firstCallerDeclineIdx = turns.findIndex((t, i) => !t.agent && i > firstAgentDeclinedIdx && isCallerDeclineTurn(t.raw));
+  if (firstAgentDeclinedIdx < 0 || firstCallerDeclineIdx < 0) return false;
+  const boundaryIdx = Math.max(lastAmountIdx, firstCallerDeclineIdx);
+  if (!turns.some((t, i) => t.agent && i >= boundaryIdx && hasExplicitFreeVisitPhrase(t.raw))) return false;
+  if (!bookingEvidenceAfterDecline(v2, turns, boundaryIdx)) return false;
   const slotTurns = agentSlotTurnSet(v2, turns);
-  return postDeclineTurnsClean(turns, lastDeclinedIdx, firstAgentDeclinedIdx, slotTurns, v2?.scheduling?.agreed_slot_words, declinedAmounts);
+  return postDeclineTurnsClean(turns, boundaryIdx, firstAgentDeclinedIdx, slotTurns, v2?.scheduling?.agreed_slot_words, declinedAmounts);
 }
 
 function commercialDictatedBookingGrounded({ v2, transcript, callStartedAt, quoteBookable, pricedPath = true, assessmentBooking = null } = {}) {

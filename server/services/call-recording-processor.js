@@ -8819,6 +8819,7 @@ function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, pr
       serviceKey: row?.service_key || null,
       propertyType: prop.property_type,
       commercial: prop.property_type === 'commercial' || prop.hoa_common_area_service === true,
+      partialOccupancy: prop.whole_building_occupancy === false || prop.whole_building_occupancy_final === false,
       text: [
         transcription,
         view.call_summary,

@@ -882,6 +882,8 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2({ service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' } }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({ property: { property_type: 'multi_family', additional_properties: [{ street_line_1: '202 Oak St' }] } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', whole_building_occupancy: false } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', whole_building_occupancy_final: false } }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(AV_UNIT_MISSING);
     expect(run(null)).toBe(AV_UNIT_MISSING);
   });
