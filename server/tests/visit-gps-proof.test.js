@@ -63,29 +63,38 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
     expect(res.customerCopy).not.toContain('27.33');
     expect(res.customerCopy).not.toContain('-82.53');
 
-    // Arrival-only or completion-only visit records must NOT claim both GPS times agreed
+    // Arrival-only, completion-only, or cross-day GPS records must return status 'unverified' (never 'matched')
     for (const partial of [
       { visit_arrived_at: '2026-12-11T15:02:00.000Z', visit_completed_at: null },
       { visit_arrived_at: null, visit_completed_at: '2026-12-11T15:30:00.000Z' },
+      {
+        visit_arrived_at: '2026-12-11T04:50:00.000Z',
+        visit_completed_at: '2026-12-11T05:15:00.000Z',
+        gps_arrived_at: '2026-12-11T04:50:00.000Z', // 11:50 PM EST Dec 10
+        gps_departed_at: '2026-12-11T05:15:00.000Z', // 12:15 AM EST Dec 11
+      },
     ]) {
       getCustomerVisitGpsProof.mockResolvedValueOnce({
         visits: [{
           visit_id: 'v-partial',
           scheduled_date: '2026-12-11',
-          ...partial,
           gps_arrived_at: '2026-12-11T15:00:00.000Z',
           gps_departed_at: '2026-12-11T15:28:00.000Z',
+          ...partial,
           gps_status: 'matched',
           gps_matches_visit_record: true,
         }],
       });
       const out = await buildCustomerVisitGpsProof({ customerId: 'cust-1' });
+      expect(out.status).toBe('unverified');
       expect(out.customerCopy).toBe(CHECKING_WITH_TECH_COPY);
     }
   });
 
-  test('disagreement falls back to checking with the tech, fires a deduped Schedule admin alert, and surfaces alert persistence failures', async () => {
+  test('disagreement falls back to checking with the tech, fires a deduped Schedule admin alert even under GATE_ADMIN_BELL_POLICY, and surfaces persistence failures', async () => {
     process.env.GATE_CUSTOMER_GPS_VISIT_TIMES = 'true';
+    const prevBellPolicy = process.env.GATE_ADMIN_BELL_POLICY;
+    process.env.GATE_ADMIN_BELL_POLICY = 'true';
     getCustomerVisitGpsProof.mockResolvedValue({
       visits: [{
         visit_id: 'v-mismatch',
@@ -123,7 +132,56 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
       expect(failedAlert).toMatchObject({ status: 'mismatch', raiseAdminAlert: true, alertDelivered: false });
     } finally {
       notifySpy.mockRestore();
+      if (prevBellPolicy === undefined) delete process.env.GATE_ADMIN_BELL_POLICY;
+      else process.env.GATE_ADMIN_BELL_POLICY = prevBellPolicy;
     }
+  });
+
+  test('skips cancelled visits and refuses ambiguous same-day visits unless explicit visitId is supplied', async () => {
+    process.env.GATE_CUSTOMER_GPS_VISIT_TIMES = 'true';
+    getCustomerVisitGpsProof.mockResolvedValue({
+      visits: [
+        {
+          visit_id: 'v-cancelled',
+          status: 'cancelled',
+          scheduled_date: '2026-12-11',
+          visit_arrived_at: '2026-12-11T14:00:00.000Z',
+          visit_completed_at: '2026-12-11T14:20:00.000Z',
+          gps_arrived_at: '2026-12-11T14:00:00.000Z',
+          gps_departed_at: '2026-12-11T14:20:00.000Z',
+          gps_status: 'matched',
+          gps_matches_visit_record: true,
+        },
+        {
+          visit_id: 'v-prop-a',
+          status: 'completed',
+          scheduled_date: '2026-12-11',
+          visit_arrived_at: '2026-12-11T15:00:00.000Z',
+          visit_completed_at: '2026-12-11T15:25:00.000Z',
+          gps_arrived_at: '2026-12-11T15:00:00.000Z',
+          gps_departed_at: '2026-12-11T15:25:00.000Z',
+          gps_status: 'matched',
+          gps_matches_visit_record: true,
+        },
+        {
+          visit_id: 'v-prop-b',
+          status: 'completed',
+          scheduled_date: '2026-12-11',
+          visit_arrived_at: '2026-12-11T18:00:00.000Z',
+          visit_completed_at: '2026-12-11T18:30:00.000Z',
+          gps_arrived_at: '2026-12-11T18:00:00.000Z',
+          gps_departed_at: '2026-12-11T18:30:00.000Z',
+          gps_status: 'matched',
+          gps_matches_visit_record: true,
+        },
+      ],
+    });
+    const ambiguous = await buildCustomerVisitGpsProof({ customerId: 'cust-1' });
+    expect(ambiguous).toMatchObject({ status: 'ambiguous_visit', customerCopy: CHECKING_WITH_TECH_COPY, visitId: null });
+
+    const specific = await buildCustomerVisitGpsProof({ customerId: 'cust-1', visitId: 'v-prop-b' });
+    expect(specific).toMatchObject({ status: 'matched', visitId: 'v-prop-b' });
+    expect(specific.customerCopy).toContain('1:00 PM');
   });
 
   test('no_gps_stop, no_property_pin, and tracker_remapped return checking-with-tech fallback without alerting or quoting times', async () => {

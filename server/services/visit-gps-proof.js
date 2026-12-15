@@ -23,6 +23,7 @@ const { customerGpsVisitTimesLive } = require('../config/feature-gates');
 const { getCustomerVisitGpsProof } = require('./bouncie-visit-proof');
 
 const CHECKING_WITH_TECH_COPY = "I'm checking with the tech on the exact visit times and will follow up once confirmed.";
+const EXCLUDED_VISIT_STATUSES = new Set(['cancelled', 'canceled', 'skipped', 'no_show']);
 
 function toValidDate(iso) {
   if (!iso) return null;
@@ -49,6 +50,7 @@ async function raiseGpsMismatchAlert({ customerId, visitId, raiseAlert = null })
         who: 'person',
         subject: { type: 'visit', id: String(visitId || customerId) },
         doneWhen: 'staff_verified',
+        promise: true,
         link: customerId
           ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}&tab=services`
           : '/admin/schedule',
@@ -83,15 +85,23 @@ function formatMatchedVisitCopy(visit) {
 
 function selectTargetVisit(proof, visitId) {
   const visits = Array.isArray(proof?.visits) ? proof.visits : [];
-  if (!visits.length) return null;
-  if (!visitId) return visits[0];
-  return visits.find((v) => String(v.visit_id) === String(visitId)) || null;
+  if (!visits.length) return { visit: null, ambiguous: false };
+  if (visitId) {
+    return { visit: visits.find((v) => String(v.visit_id) === String(visitId)) || null, ambiguous: false };
+  }
+  const active = visits.filter((v) => !EXCLUDED_VISIT_STATUSES.has(String(v.status || '').toLowerCase()));
+  if (!active.length) return { visit: null, ambiguous: false };
+  const topDay = active[0].scheduled_date || null;
+  const sameDay = topDay ? active.filter((v) => v.scheduled_date === topDay) : active;
+  if (sameDay.length > 1) return { visit: null, ambiguous: true };
+  return { visit: active[0], ambiguous: false };
 }
 
 function resolveVisitCopyOutcome(visit) {
   if (visit.gps_status === 'matched' && visit.gps_matches_visit_record === true) {
     const matchedCopy = formatMatchedVisitCopy(visit);
     if (matchedCopy) return { status: 'matched', customerCopy: matchedCopy, mismatch: false };
+    return { status: 'unverified', customerCopy: CHECKING_WITH_TECH_COPY, mismatch: false };
   }
   if (visit.gps_status === 'mismatch' || visit.gps_matches_visit_record === false) {
     return { status: 'mismatch', customerCopy: CHECKING_WITH_TECH_COPY, mismatch: true };
@@ -114,9 +124,16 @@ async function buildCustomerVisitGpsProof({
     return { enabled: true, status: 'no_visit', customerCopy: CHECKING_WITH_TECH_COPY, raiseAdminAlert: false, visitId: null };
   }
   const proof = await getCustomerVisitGpsProof({ customerId, days, conn, now });
-  const visit = selectTargetVisit(proof, visitId);
+  const { visit, ambiguous } = selectTargetVisit(proof, visitId);
   if (!visit) {
-    return { enabled: true, status: 'no_visit', customerCopy: CHECKING_WITH_TECH_COPY, raiseAdminAlert: false, visitId: null };
+    return {
+      enabled: true,
+      status: ambiguous ? 'ambiguous_visit' : 'no_visit',
+      customerCopy: CHECKING_WITH_TECH_COPY,
+      raiseAdminAlert: false,
+      alertDelivered: false,
+      visitId: null,
+    };
   }
   const outcome = resolveVisitCopyOutcome(visit);
   let alertDelivered = false;
