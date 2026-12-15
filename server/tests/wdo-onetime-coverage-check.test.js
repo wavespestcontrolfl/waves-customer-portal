@@ -16,12 +16,14 @@ const disclaimedNumberHolds = require('../services/disclaimed-number-holds');
 const {
   runWdoOneTimeCardCoverageCheck,
   WDO_ONETIME_COVERAGE_OPS_KEY,
+  WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY,
   WDO_LABEL_SQL_REGEX,
   QUERY_LIMIT,
 } = require('../services/wdo-onetime-coverage-check');
 
 function makeCheckDb(rows = []) {
   const whereCalls = [];
+  const topWhereCalls = [];
   const whereRawCalls = [];
   const topWhereNullCols = [];
   let depth = 0;
@@ -30,6 +32,7 @@ function makeCheckDb(rows = []) {
     leftJoin() { return chain; },
     where(...args) {
       whereCalls.push(args);
+      if (depth === 0 && typeof args[0] === 'string') topWhereCalls.push(args);
       if (typeof args[0] === 'function') { depth += 1; args[0](chain); depth -= 1; }
       return chain;
     },
@@ -53,6 +56,7 @@ function makeCheckDb(rows = []) {
   dbh.raw = (sql) => sql;
   dbh._baseChain = chain;
   dbh._whereCalls = whereCalls;
+  dbh._topWhereCalls = topWhereCalls;
   dbh._whereRawCalls = whereRawCalls;
   dbh._topWhereNullCols = topWhereNullCols;
   return dbh;
@@ -102,10 +106,14 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
       retire,
       apptTimeLookup: async (id) => apptTimes[id],
     });
-    expect(res).toMatchObject({ total: 1, blankPrice: 1, uncoveredPriced: 0, lookupErrors: 0, itemKeys: ['visit-wdo-blank'] });
+    expect(res).toMatchObject({ total: 1, blankPrice: 1, uncoveredPriced: 0, lookupErrors: 0, truncated: false, partial: false, itemKeys: ['visit-wdo-blank'] });
     expect(notifySpy).toHaveBeenCalledTimes(1);
-    expect(retire).not.toHaveBeenCalled();
+    expect(retire).toHaveBeenCalledWith(WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY);
+    expect(retire).not.toHaveBeenCalledWith(WDO_ONETIME_COVERAGE_OPS_KEY);
     expect(dbh._whereCalls.some((c) => c[0] === 's.created_at' && c[1] === '>=')).toBe(false);
+    // The 1-hour card-request grace period applies only to priced visits, never blank-price WDOs.
+    expect(dbh._topWhereCalls.some((c) => c[0] === 's.created_at')).toBe(false);
+    expect(dbh._whereCalls.some((c) => c[0] === 's.created_at' && c[1] === '<=')).toBe(true);
     expect(dbh._whereCalls.some((c) => c[0] === 'svc.billing_type' && c[1] === 'one_time')).toBe(true);
     expect(dbh._whereCalls.some((c) => c[0] === 'svc.base_price' && c[1] === '>' && c[2] === 0)).toBe(true);
     // Card-coverage exclusions (like s.card_link_sent_at) must stay inside the priced branch, not top-level (so blank-price WDOs still surface).
@@ -113,6 +121,34 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     const wdoRaw = dbh._whereRawCalls.find((c) => String(c[0]).includes('~* ?') && Array.isArray(c[1]) && c[1][0] === WDO_LABEL_SQL_REGEX);
     expect(wdoRaw).toBeTruthy();
     expect(WDO_LABEL_SQL_REGEX).not.toContain('\\b');
+  });
+
+  test('mixed findings + lookup failure writes companion partial digest without overwriting or retiring the standing alert', async () => {
+    const deliver = jest.fn(async () => ({ ok: true, channel: 'in_app' }));
+    const retire = jest.fn(async () => 1);
+    const blankWdo = {
+      id: 'visit-wdo-ok',
+      customer_id: 'cust-a',
+      scheduled_date: '2026-12-10',
+      service_type: 'WDO Inspection Service',
+      estimated_price: null,
+      booking_source: 'portal',
+      call_sms_cleared_at: null,
+      customer_phone: '+19415550101',
+    };
+    const erroredVisit = { ...blankWdo, id: 'visit-wdo-err', customer_id: 'cust-b' };
+    const res = await runWdoOneTimeCardCoverageCheck(makeCheckDb([blankWdo, erroredVisit]), {
+      now: new Date('2026-12-10T13:17:00Z'),
+      deliver,
+      retire,
+      apptTimeLookup: async (id) => (id === 'visit-wdo-ok' ? new Date('2026-12-10T18:00:00Z') : null),
+    });
+    expect(res).toMatchObject({ total: 1, blankPrice: 1, uncoveredPriced: 0, lookupErrors: 1, truncated: false, partial: true, itemKeys: ['visit-wdo-ok'] });
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
+      key: WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY,
+      dedupeKey: WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY,
+    }));
+    expect(retire).not.toHaveBeenCalled();
   });
 
   test('lookup failures (apptTime throw, null apptTime, saved-card error, payer_check_uncertain, or truncated scan) preserve standing alert and NEVER call retireIfClean', async () => {
@@ -188,6 +224,7 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     });
     expect(res).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 0, truncated: false, retired: true });
     expect(retire).toHaveBeenCalledWith(WDO_ONETIME_COVERAGE_OPS_KEY);
+    expect(retire).toHaveBeenCalledWith(WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY);
     expect(deliver).not.toHaveBeenCalled();
   });
 

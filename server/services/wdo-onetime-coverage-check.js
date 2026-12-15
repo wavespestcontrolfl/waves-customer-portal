@@ -18,13 +18,15 @@ const { hasOpenCrossCallConsentHold } = require('./unified-card-add-sweep');
 const OFFICE_REVIEW_SOURCE_ACTIONS = require('./call-booking-source-actions').OFFICE_REVIEW_PENDING_SOURCE_ACTIONS;
 const LIVE_VISIT_STATUSES = ['pending', 'confirmed'];
 const WDO_ONETIME_COVERAGE_OPS_KEY = 'wdo-onetime-card-coverage';
+const WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY = `${WDO_ONETIME_COVERAGE_OPS_KEY}:partial`;
 const QUERY_LIMIT = 500;
 // Postgres ARE-compatible non-alphanumeric word boundary (matches no-cost-visit-types.js).
 const WDO_LABEL_SQL_REGEX = '(^|[^a-z0-9])wdo($|[^a-z0-9])';
 
-function applyPricedCardCoverageFilters(qb, dbh) {
+function applyPricedCardCoverageFilters(qb, dbh, oneHourAgo) {
   return qb
     .where('s.estimated_price', '>', 0)
+    .where('s.created_at', '<=', oneHourAgo)
     .whereNull('s.card_link_sent_at')
     .where((payer) => payer
       .where((j) => j.whereNotNull('s.payer_id').whereRaw('pj.active IS DISTINCT FROM TRUE'))
@@ -52,14 +54,13 @@ function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, hor
     's',
   )
     .whereBetween('s.scheduled_date', [todayEt, horizonEt])
-    .where('s.created_at', '<=', oneHourAgo)
     .where((qb) => qb.where('s.is_callback', false).orWhereNull('s.is_callback'))
     .where((qb) => qb.where('s.followup_included', false).orWhereNull('s.followup_included'))
     .where((qb) => qb.where('s.is_recurring', false).orWhereNull('s.is_recurring'))
     .whereNull('s.recurring_parent_id').whereNull('s.recurring_pattern')
     .whereRaw("COALESCE(s.service_type, '') !~* ?", [ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX])
     .where((qb) => qb
-      .where((priced) => applyPricedCardCoverageFilters(priced, dbh))
+      .where((priced) => applyPricedCardCoverageFilters(priced, dbh, oneHourAgo))
       .orWhere((blank) => blank.whereNull('s.estimated_price').where((svcMatch) => svcMatch
         .where('svc.service_key', 'wdo_inspection')
         .orWhere((fixedOneTime) => fixedOneTime.where('svc.pricing_type', 'fixed').where('svc.billing_type', 'one_time').where('svc.base_price', '>', 0))
@@ -143,26 +144,35 @@ async function scanCoverageVisits(dbh, rows, { getApptTime, nowMs, maxMs }) {
   return { blankPrice, uncoveredPriced, lookupErrors };
 }
 
-async function deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors, deliver }) {
+async function retireCoverageKey(retire, key) {
+  await (retire || require('./ops-digest-fall-off').retireIfClean)(key)
+    .catch((e) => logger.warn(`[wdo-onetime-coverage] retire failed for ${key}: ${e.message}`));
+}
+
+async function deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors, truncated, deliver, retire }) {
   const total = blankPrice.length + uncoveredPriced.length;
+  const incomplete = lookupErrors > 0 || truncated;
+  const digestKey = incomplete ? WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY : WDO_ONETIME_COVERAGE_OPS_KEY;
   const itemKeys = [...blankPrice, ...uncoveredPriced].map((v) => String(v.id));
   const headline = `${total} upcoming WDO/one-time stop(s) missing price or card-on-file`;
-  const summary = `${blankPrice.length} blank-price WDO/fixed booking(s), ${uncoveredPriced.length} priced cardless one-time booking(s) in the next 48h.`;
+  const partialNote = incomplete ? ` (partial scan: ${lookupErrors} lookup error(s), truncated=${truncated}; standing alert preserved)` : '';
+  const summary = `${blankPrice.length} blank-price WDO/fixed booking(s), ${uncoveredPriced.length} priced cardless one-time booking(s) in the next 48h.${partialNote}`;
   const opsDigest = require('./ops-digest');
   if (!deliver && !opsDigest.inAppEnabled()) {
     logger.warn(`[wdo-onetime-coverage] in-app ops digest disabled; skipping delivery (${total} finding(s))`);
-    return { total, blankPrice: blankPrice.length, uncoveredPriced: uncoveredPriced.length, lookupErrors, itemKeys, outcome: 'in_app_disabled' };
+    return { total, blankPrice: blankPrice.length, uncoveredPriced: uncoveredPriced.length, lookupErrors, truncated, itemKeys, outcome: 'in_app_disabled' };
   }
   const delivered = await (deliver || opsDigest.deliverOpsDigest)({
-    key: WDO_ONETIME_COVERAGE_OPS_KEY, dedupeKey: WDO_ONETIME_COVERAGE_OPS_KEY, audience: 'engineering',
+    key: digestKey, dedupeKey: digestKey, audience: 'engineering',
     fallOff: true, refreshOnDedupe: true, subject: headline, headline, summary,
     text: `${headline}\n${summary}\nVisits: ${itemKeys.join(', ')}`, link: '/admin/dispatch', count: total, itemKeys,
-    sendEmail: async () => ({ ok: false, error: `${WDO_ONETIME_COVERAGE_OPS_KEY} has no email path` }),
+    sendEmail: async () => ({ ok: false, error: `${digestKey} has no email path` }),
   });
   if (delivered?.channel !== 'in_app' || delivered?.ok === false) {
-    throw new Error(`${WDO_ONETIME_COVERAGE_OPS_KEY} digest row was not written (${delivered?.error || 'unknown'})`);
+    throw new Error(`${digestKey} digest row was not written (${delivered?.error || 'unknown'})`);
   }
-  return { total, blankPrice: blankPrice.length, uncoveredPriced: uncoveredPriced.length, lookupErrors, itemKeys };
+  if (!incomplete) await retireCoverageKey(retire, WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY);
+  return { total, blankPrice: blankPrice.length, uncoveredPriced: uncoveredPriced.length, lookupErrors, truncated, itemKeys, partial: incomplete };
 }
 
 async function runWdoOneTimeCardCoverageCheck(dbh = db, { now = new Date(), deliver = null, retire = null, apptTimeLookup = null } = {}) {
@@ -175,13 +185,14 @@ async function runWdoOneTimeCardCoverageCheck(dbh = db, { now = new Date(), deli
     getApptTime, nowMs, maxMs: nowMs + 48 * 60 * 60 * 1000,
   });
   if (blankPrice.length + uncoveredPriced.length > 0) {
-    return deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors, deliver });
+    return deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors, truncated, deliver, retire });
   }
   if (lookupErrors > 0 || truncated) {
     logger.warn(`[wdo-onetime-coverage] preserving standing alert — ${lookupErrors} lookup error(s), truncated=${truncated}`);
     return { total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors, truncated, retired: false };
   }
-  await (retire || require('./ops-digest-fall-off').retireIfClean)(WDO_ONETIME_COVERAGE_OPS_KEY).catch((e) => logger.warn(`[wdo-onetime-coverage] retire failed: ${e.message}`));
+  await retireCoverageKey(retire, WDO_ONETIME_COVERAGE_OPS_KEY);
+  await retireCoverageKey(retire, WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY);
   return { total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 0, truncated: false, retired: true };
 }
 
@@ -203,6 +214,7 @@ async function runDailyCardMonitors(runExclusive) {
 
 module.exports = {
   WDO_ONETIME_COVERAGE_OPS_KEY,
+  WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY,
   WDO_LABEL_SQL_REGEX,
   QUERY_LIMIT,
   runWdoOneTimeCardCoverageCheck,
