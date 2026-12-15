@@ -14,6 +14,10 @@ const SERVER_OWNED_PREF_KEYS = [
   // that may receive appointment texts but may never use contact login unless the
   // account holder explicitly attests them in the portal.
   'no_login_slot_phone_keys',
+  // Promoted calling buyer-agent slot phones authorized to receive appointment
+  // notices (without contact login, reports, or holder tracker links); separates
+  // buyer-arranger callers from seller/non-caller real_estate_agent slots.
+  'promoted_caller_slot_phone_keys',
   // SMS auto-linked household slots (GATE_SMS_HOUSEHOLD_AUTO_LINK): stays voice-isolated
   // across portal preference saves and estimate acceptance until office-confirmed.
   'auto_linked_sms_slot_phones',

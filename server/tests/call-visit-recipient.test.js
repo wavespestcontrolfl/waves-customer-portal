@@ -43,6 +43,8 @@ jest.mock('../services/recipient-optin', () => ({
 }));
 jest.mock('../services/contact-notification-prefs', () => ({
   filterContactsByOwnPrefs: jest.fn(async (contacts) => contacts),
+  getContactPrefRow: jest.fn(async () => null),
+  contactAllows: jest.fn(() => true),
 }));
 jest.mock('../services/appointment-email', () => ({
   sendAppointmentConfirmationEmail: jest.fn(async () => ({ ok: true })),
@@ -556,6 +558,33 @@ describe('sendTechEnRoute hands the en-route text to the visit-only recipients',
     expect(agentCall[0].body).not.toContain('Track live');
     expect(holderCall).toBeTruthy();
     expect(holderCall[0].body).toContain('Track live:');
+  });
+
+  test('existing reminder_list grants for transaction-only roles are excluded during contactsForVisit validation (owner 2026-12-15)', async () => {
+    const db = require('../models/db');
+    const reminderRows = [
+      { id: 'r1', scheduled_service_id: 'ss-1', customer_id: 'cust-1', phone_key: '9415557777', phone_e164: '+19415557777', first_name: 'Chris', last_name: 'Listing', role: 'real_estate_agent', source: 'customer_reminder_contact' },
+      { id: 'r2', scheduled_service_id: 'ss-1', customer_id: 'cust-1', phone_key: '9415558888', phone_e164: '+19415558888', first_name: 'Sam', last_name: 'Seller', role: 'home_seller', source: 'customer_reminder_contact' },
+      { id: 'r3', scheduled_service_id: 'ss-1', customer_id: 'cust-1', phone_key: '9415559999', phone_e164: '+19415559999', first_name: 'One', last_name: 'Visit', role: 'real_estate_agent', source: 'call_caller_provided' },
+      { id: 'r4', scheduled_service_id: 'ss-1', customer_id: 'cust-1', phone_key: '9415556666', phone_e164: '+19415556666', first_name: 'Pat', last_name: 'Spouse', role: 'spouse_partner', source: 'customer_reminder_contact' },
+    ];
+    db.mockImplementation((table) => {
+      const q = {};
+      ['where', 'whereRaw', 'whereNotNull', 'whereIn', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+      if (table === 'scheduled_services') q.first = jest.fn(async () => ({ id: 'ss-1', status: 'confirmed', scheduled_date: '2026-12-16', window_start: '09:00', customer_id: 'cust-1', service_type: 'Rodent Inspection' }));
+      else if (table === 'customers') q.first = jest.fn(async () => ({ phone: HOLDER }));
+      else if (table === 'visit_text_recipients') q.orderBy = jest.fn(async () => reminderRows);
+      else if (table === 'customer_reminder_contacts') {
+        let isListedQuery = false;
+        q.where = jest.fn((arg) => { if (arg && arg.listed_for_visits) isListedQuery = true; return q; });
+        q.first = jest.fn(async () => (isListedQuery ? { id: 'rc-1' } : null));
+      } else q.first = jest.fn(async () => null);
+      return q;
+    });
+    const contacts = await VisitRecipient.contactsForVisit('ss-1', 'en_route');
+    // Single-visit call_given_visit grant AND spouse_partner reminder_list control survive;
+    // both legacy reminder_list grants for real_estate_agent and home_seller are dropped.
+    expect(contacts.map((c) => c.phone)).toEqual(['+19415559999', '+19415556666']);
   });
 });
 

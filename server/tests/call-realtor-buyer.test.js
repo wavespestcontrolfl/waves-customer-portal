@@ -559,8 +559,13 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(lockCalls[0].bindings).toEqual(['+15550199999']);
     expect(lockCalls[1].bindings[0]).toBe('100samplelane34232');
     expect(insertedCustomers[0]).toMatchObject({ first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com' });
-    // Owner 2026-12-15 ("fix"): seller's listing agent is NEVER saved onto the buyer's permanent Service Contact slots or no_login_slot_phone_keys.
-    expect(JSON.parse(insertedCustomers[0].service_preferences)).toEqual({ no_login_slot_phone_keys: ['5550111111'] });
+    // Owner 2026-12-15 ("fix"): seller's listing agent is NEVER saved onto the buyer's permanent Service Contact slots or server prefs.
+    expect(JSON.parse(insertedCustomers[0].service_preferences)).toEqual({
+      no_login_slot_phone_keys: ['5550111111'],
+      promoted_caller_slot_phone_keys: ['5550111111'],
+    });
+    expect(withServerOwnedPrefs({ promoted_caller_slot_phone_keys: ['5550111111'] }, { gate_code: '1234' }))
+      .toEqual({ gate_code: '1234', promoted_caller_slot_phone_keys: ['5550111111'] });
     expect(prefUpdates[0]).toMatchObject({ w: { customer_id: 'buyer-new-1' }, p: expect.objectContaining({ appointment_notify_primary: true, service_report_notify_primary: true }) });
     expect(res.secondaryContacts).toHaveLength(1);
     expect(res.secondaryContacts[0]).toMatchObject({ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', caller_own_consent: true, is_promoted_caller: true, is_billing_party: false });
@@ -823,10 +828,10 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
       service_contact2_phone: '+15550177777',
       service_contact2_email: 'chris@brokerage.example',
       service_contact2_role: null,
-      service_contact3_name: null,
-      service_contact3_phone: null,
+      service_contact3_name: 'Legacy Other Agent',
+      service_contact3_phone: '+15550166666',
       service_contact3_email: null,
-      service_contact3_role: null,
+      service_contact3_role: 'other',
     };
     const fakeConn = (table) => {
       if (table !== 'customers') throw new Error(`unexpected table ${table}`);
@@ -851,18 +856,22 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     })).toBe(0);
     expect(updates).toHaveLength(0);
 
-    // Verified customer with unlabeled slot 2 gets protective role backfill even when wants_notifications=false;
-    // primary phone and already-labeled slot 1 stay untouched.
+    // Verified customer with unlabeled slot 2 AND generic 'other' slot 3 both get protective role backfill
+    // even when wants_notifications=false; primary phone and specific household role ('spouse_partner') stay untouched.
     const count = await backfillExcludedSlotRoles({
       enabled: true, conn: fakeConn, customerId: 'cust-1',
       excludedContacts: [
         { phone: '+15550177777', role: 'real_estate_agent', wants_notifications: false },
+        { phone: '+15550166666', role: 'listing_agent', wants_notifications: false },
         { phone: '+15550100001', role: 'home_seller', wants_notifications: false },
         { phone: '+15550188888', role: 'home_seller', wants_notifications: false },
       ],
     });
-    expect(count).toBe(1);
-    expect(updates).toEqual([{ service_contact2_role: 'real_estate_agent' }]);
+    expect(count).toBe(2);
+    expect(updates).toEqual([
+      { service_contact2_role: 'real_estate_agent' },
+      { service_contact3_role: 'listing_agent' },
+    ]);
   });
 
   test('attachment and reused-booking paths preserve excluded access notes with retry deduplication', async () => {

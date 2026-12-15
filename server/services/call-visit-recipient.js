@@ -106,9 +106,11 @@ const messageTypeFor = (kind) => KINDS[kind].messageType;
 // the customer's permanent every-visit reminder list (owner 2026-12-15 "fix"):
 // when a caller asks to text them, they get map-only texts for THIS visit only.
 const VISIT_ONLY_TRANSACTION_ROLES = new Set(['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']);
+const VISIT_ONLY_TRANSACTION_ROLE_LIST = [...VISIT_ONLY_TRANSACTION_ROLES];
+const isTransactionOnlyRole = (role) => VISIT_ONLY_TRANSACTION_ROLES.has(String(role || '').trim().toLowerCase());
 const isVisitOnlyEntry = (rawEntry, mapped) => (
   appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit'
-  || VISIT_ONLY_TRANSACTION_ROLES.has(String(mapped?.role || '').trim().toLowerCase())
+  || isTransactionOnlyRole(mapped?.role)
 );
 
 function phoneKeySet(list) {
@@ -411,22 +413,24 @@ async function materializeForVisit(scheduledServiceId, conn = db, { expectedCust
     // A row for a listed number that is NOT bound to the visit's current customer (never bound, or left over from a customer the
     // visit was moved away from) would hold the unique key and block the copy: delete it first, so the copy is a fresh row with a
     // NEW id and anything queued or minted under the old id (a held text, a claim, a tracker token) finds no row and drops.
+    const rolePlaceholders = VISIT_ONLY_TRANSACTION_ROLE_LIST.map(() => '?').join(', ');
     await trx.raw(
       `DELETE FROM ${TABLE} r
         USING scheduled_services s
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${live.map(() => '?').join(', ')}) AND r.scheduled_service_id = s.id
           AND r.customer_id IS DISTINCT FROM s.customer_id
-          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id AND c.listed_for_visits = true)`,
-      [scheduledServiceId, owner, ...live],
+          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id AND c.listed_for_visits = true AND LOWER(TRIM(COALESCE(c.role, ''))) NOT IN (${rolePlaceholders}))`,
+      [scheduledServiceId, owner, ...live, ...VISIT_ONLY_TRANSACTION_ROLE_LIST],
     );
     await trx.raw(
       `INSERT INTO ${TABLE} (scheduled_service_id, customer_id, phone_key, phone_e164, first_name, last_name, role, source, consent_version, call_log_id)
        SELECT s.id, s.customer_id, c.phone_key, c.phone_e164, c.first_name, c.last_name, c.role, ?, c.consent_version, c.call_log_id
          FROM scheduled_services s
          JOIN ${REMINDER_TABLE} c ON c.customer_id = s.customer_id AND c.listed_for_visits = true AND c.texts_stopped_at IS NULL
+           AND LOWER(TRIM(COALESCE(c.role, ''))) NOT IN (${rolePlaceholders})
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${LIVE_STATUSES.map(() => '?').join(', ')})
        ON CONFLICT (scheduled_service_id, phone_key) DO NOTHING`,
-      [REMINDER_SOURCE, scheduledServiceId, owner, ...LIVE_STATUSES],
+      [REMINDER_SOURCE, ...VISIT_ONLY_TRANSACTION_ROLE_LIST, scheduledServiceId, owner, ...LIVE_STATUSES],
     );
     // The visit moved to another customer while the copy ran: the copy may be incomplete for the new customer. Throw, so the
     // sender treats it as an unreadable recipient list (one staff bell), never a silent miss.
@@ -479,9 +483,13 @@ function stopFields(phoneKey, stops) {
   return { stopped: !!stop, stoppedAt: stop ? stop.texts_stopped_at : null, stoppedBy: stop ? stop.texts_stopped_by || null : null };
 }
 
-// The customer lists the number for every visit.
+// The customer lists the number for every visit (excluding transaction-only roles).
 async function listedBy(customerId, phoneKey, conn) {
-  return !!(await conn(REMINDER_TABLE).where({ customer_id: customerId, phone_key: phoneKey, listed_for_visits: true }).first('id'));
+  const placeholders = VISIT_ONLY_TRANSACTION_ROLE_LIST.map(() => '?').join(', ');
+  return !!(await conn(REMINDER_TABLE)
+    .where({ customer_id: customerId, phone_key: phoneKey, listed_for_visits: true })
+    .whereRaw(`LOWER(TRIM(COALESCE(role, ''))) NOT IN (${placeholders})`, VISIT_ONLY_TRANSACTION_ROLE_LIST)
+    .first('id'));
 }
 
 /**
@@ -562,7 +570,7 @@ async function ownedContact(row, visit, kind, conn, taken) {
   // A copy of the every-visit list grants only while the visit's CURRENT customer lists the number: a merge moves the visit
   // (and the copy) to an account that may not list them. Entries are never deleted, so this answer only ever widens when that
   // customer itself lists the person.
-  if (row.source === REMINDER_SOURCE && !(await listedBy(visit.customer_id, row.phone_key, conn))) return null;
+  if (row.source === REMINDER_SOURCE && (isTransactionOnlyRole(row.role) || !(await listedBy(visit.customer_id, row.phone_key, conn)))) return null;
   if (await declinedByRecipient({ customerId: visit.customer_id, phoneKey: row.phone_key, phoneE164: row.phone_e164, purpose: KINDS[kind].purpose, conn })) return null;
   const windowStart = visit.window_start ? String(visit.window_start).slice(0, 5) : null;
   const scheduledDate = dateOnlyString(visit.scheduled_date);

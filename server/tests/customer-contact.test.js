@@ -383,20 +383,33 @@ describe('customer contact recipient routing', () => {
       // Deny wins even if another slot repeats the agent's email under an allowed role.
       const dup = { ...slot, service_contact2_name: 'Dup', service_contact2_email: 'TERRY@example.com', service_contact2_role: 'home_buyer' };
       expect(getServiceReportEmailRecipients(dup, {}).map((r) => r.email)).toEqual(['lana@example.com']);
+      // Billing copy also respects withheld slot addresses while preserving the primary holder exception.
+      expect(getServiceReportEmailRecipients(slot, { service_report_notify_billing: true, billing_email: 'terry@example.com' }).map((r) => r.email))
+        .toEqual(['lana@example.com']);
+      expect(getServiceReportEmailRecipients(slot, { service_report_notify_billing: true, billing_email: 'lana@example.com' }).map((r) => r.email))
+        .toEqual(['lana@example.com']);
     }
     // Non-agent household contacts still receive reports.
     expect(getServiceReportEmailRecipients({ ...customer, service_contact_role: 'spouse_partner' }, {}).map((r) => r.email))
       .toEqual(['terry@example.com', 'lana@example.com']);
   });
 
-  test('home_seller and listing_agent slots stay out of permanent appointment delivery, and report-withheld slots never get holder tracker links (owner 2026-12-15)', () => {
-    for (const role of ['home_seller', 'listing_agent']) {
+  test('non-caller agents and sellers stay out of permanent appointment delivery, promoted caller agents stay eligible without holder tracker links (owner 2026-12-15)', () => {
+    for (const role of ['home_seller', 'listing_agent', 'real_estate_agent', 'realtor']) {
       const slotCust = { ...customer, service_contact_role: role };
       expect(getAppointmentContacts(slotCust, { appointment_notify_primary: false })).toEqual([]);
       expect(getAppointmentContacts(slotCust, {}).map((c) => c.role)).toEqual(['primary']);
     }
-    // Calling buyer agent (real_estate_agent) and tenant still stay eligible for appointment ETA texts,
-    // but enRouteTrackerVarsForContact strips the holder /track/:token URL for all report-withheld roles.
+    // Promoted calling buyer-agent (tagged in server-owned promoted_caller_slot_phone_keys) stays eligible for appointment texts,
+    // while home_seller / listing_agent stay excluded even if somehow tagged.
+    const promotedAgent = {
+      ...customer,
+      service_contact_role: 'real_estate_agent',
+      service_preferences: { promoted_caller_slot_phone_keys: ['5552220000'] },
+    };
+    expect(getAppointmentContacts(promotedAgent, { appointment_notify_primary: false }).map((c) => c.role)).toEqual(['service_contact']);
+    expect(getAppointmentContacts({ ...promotedAgent, service_contact_role: 'home_seller' }, { appointment_notify_primary: false })).toEqual([]);
+    // Report-withheld slots (including promoted caller agents and tenants) never receive the holder /track/:token URL.
     for (const role of ['tenant', 'real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
       const slotCust = { ...customer, service_contact_role: role };
       expect(contactWithheldFromReports(slotCust, { role: 'service_contact', phone: customer.service_contact_phone })).toBe(true);

@@ -4796,7 +4796,7 @@ async function persistCallSecondaryContact(customerId, contact, { smsConsentExpl
     ...buildSecondarySlotServicePrefsPatch({
       conn, customer, contact, serviceContactSlots: SERVICE_CONTACT_SLOTS, holdPhone, officeConfirmedBy,
       clearConsent: Boolean(!smsConsentExplicit && !keepConsentStamp && customer.service_contacts_consent_at),
-      blockContactLogin,
+      blockContactLogin, callerPromotedArranger,
     }),
   };
   const updated = await write.update(slotWrite);

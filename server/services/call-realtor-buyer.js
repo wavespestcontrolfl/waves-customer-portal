@@ -8,6 +8,7 @@ const { mapSecondaryContactToLegacy, mapSecondaryContactsToLegacy, canonicalV2Se
 const REALTOR_LENDER_ROLES = new Set(['real_estate_agent', 'lender']);
 const INSPECTION_ARRANGER_ROLES = new Set(['real_estate_agent', 'lender', 'home_buyer']);
 const TRANSACTION_EXCLUDED_PROFILE_ROLES = new Set(['home_seller', 'listing_agent', 'real_estate_agent', 'realtor']);
+const UNRESOLVED_SLOT_ROLES = new Set(['', 'unknown', 'other']);
 const EXCLUDED_ACCESS_NOTE_PREFIX = 'On-site access contact (not saved on customer profile):';
 const TERMINAL_BOOKING_STATUSES = new Set(['cancelled', 'completed', 'skipped', 'rescheduled']);
 const RODENT_INSPECTION_NAME_RE = /^(?:rodent|rat|mouse|mice) inspection(?: service| report)?$/;
@@ -362,10 +363,12 @@ function slotMatchesExcludedContact(customer, slot, cPhone, cEmail) {
   return Boolean(cEmail && sEmail && cEmail === sEmail);
 }
 
+const isUnresolvedSlotRole = (v) => UNRESOLVED_SLOT_ROLES.has(String(v || '').trim().toLowerCase());
+
 async function writeSlotRoleIfEmpty({ conn, customerId, customer, slot, roleToRecord, defaultDb }) {
   const wrote = await conn('customers')
     .where({ id: customerId })
-    .where((q) => q.whereNull(slot.roleCol).orWhere(slot.roleCol, ''))
+    .where((q) => q.whereNull(slot.roleCol).orWhere(slot.roleCol, '').orWhere(slot.roleCol, 'unknown').orWhere(slot.roleCol, 'other'))
     .whereRaw('?? IS NOT DISTINCT FROM ?', [slot.name, customer[slot.name] ?? null])
     .whereRaw('?? IS NOT DISTINCT FROM ?', [slot.phone, customer[slot.phone] ?? null])
     .whereRaw('?? IS NOT DISTINCT FROM ?', [slot.email, customer[slot.email] ?? null])
@@ -389,7 +392,7 @@ async function backfillExcludedSlotRole({ conn, customerId, contact }) {
   let snap = customer;
   let anyWrote = false;
   for (const slot of SERVICE_CONTACT_SLOTS) {
-    if (String(snap[slot.roleCol] || '').trim() || !slotMatchesExcludedContact(snap, slot, lookup.cPhone, lookup.cEmail)) continue;
+    if (!isUnresolvedSlotRole(snap[slot.roleCol]) || !slotMatchesExcludedContact(snap, slot, lookup.cPhone, lookup.cEmail)) continue;
     const next = await writeSlotRoleIfEmpty({ conn, customerId, customer: snap, slot, roleToRecord: lookup.roleToRecord, defaultDb });
     if (next) { snap = next; anyWrote = true; }
   }
@@ -747,12 +750,17 @@ function buildPromotedBuyerInsertRow(opts, target, account) {
   const numberConfig = opts.twilioNumbers.findByNumber(call.to_phone);
   const leadSource = numberConfig ? opts.twilioNumbers.getLeadSourceFromNumber(call.to_phone) : { source: 'phone_call' };
   const noLoginKeys = [...new Set((target.secondaryContacts || []).map((c) => phoneKey10(c?.phone)).filter(Boolean))];
+  const promotedCallerKey = phoneKey10(target.callerContact?.phone);
+  const servicePrefs = {
+    ...(noLoginKeys.length ? { no_login_slot_phone_keys: noLoginKeys } : {}),
+    ...(promotedCallerKey ? { promoted_caller_slot_phone_keys: [promotedCallerKey] } : {}),
+  };
   return opts.applyContactNormalization({
     account_id: account.accountId, is_primary_profile: !account.existingCustomer,
     profile_label: account.existingCustomer ? 'Additional property' : 'Primary',
     first_name: buyer.firstName, last_name: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
     address_line1: addr.addrLine, address_line2: addr.addrLine2, city: addr.addrCity, state: addr.addrState, zip: addr.addrZip,
-    ...(noLoginKeys.length ? { service_preferences: JSON.stringify({ no_login_slot_phone_keys: noLoginKeys }) } : {}),
+    ...(Object.keys(servicePrefs).length ? { service_preferences: JSON.stringify(servicePrefs) } : {}),
     referral_code: generateBuyerReferralCode(), lead_source: leadSource.source || 'phone_call',
     lead_source_detail: leadSource.detail || numberConfig?.domain || 'inbound call',
     pipeline_stage: 'new_lead', pipeline_stage_changed_at: new Date(), nearest_location_id: loc.id,
@@ -902,7 +910,7 @@ function projectBuyerContact(promotedBuyer, extracted, phone) {
   };
 }
 
-function buildSecondarySlotServicePrefsPatch({ conn, customer, contact, serviceContactSlots, holdPhone, officeConfirmedBy, clearConsent, blockContactLogin }) {
+function buildSecondarySlotServicePrefsPatch({ conn, customer, contact, serviceContactSlots, holdPhone, officeConfirmedBy, clearConsent, blockContactLogin, callerPromotedArranger }) {
   const key = phoneKey10(contact?.phone);
   if (!key) return {};
   let expr = "COALESCE(service_preferences, '{}'::jsonb)";
@@ -921,6 +929,10 @@ function buildSecondarySlotServicePrefsPatch({ conn, customer, contact, serviceC
   }
   if (blockContactLogin) {
     expr = `jsonb_set(${expr}, '{no_login_slot_phone_keys}', COALESCE(service_preferences -> 'no_login_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text))`;
+    bindings.push(key);
+  }
+  if (callerPromotedArranger || contact?.is_promoted_caller) {
+    expr = `jsonb_set(${expr}, '{promoted_caller_slot_phone_keys}', COALESCE(service_preferences -> 'promoted_caller_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text))`;
     bindings.push(key);
   }
   return bindings.length ? { service_preferences: conn.raw(expr, bindings) } : {};
