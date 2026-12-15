@@ -857,13 +857,13 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(slab.status).toBe('validated_accept');
     expect(slab.wholeStructureUnitWaived.service).toBe('termite_slab_pretreat');
 
-    // Residential street names containing "Bay" or words beginning with "ste" ("steps", "Sterling") MUST still waive cleanly.
+    // Residential street names containing "Bay", words beginning with "ste", and ordinary directional/timing phrases MUST still waive cleanly.
     const bayStreet = wholeStructureUnitWaiverForCall({
       addressValidation: AV_UNIT_MISSING,
       extracted: baseExtracted,
       preAdoptionExtracted: { ...baseExtracted },
       services: CATALOG,
-      transcription: 'Caller: What are the next steps for our WDO inspection at 100 Bay Rd in Sterling?',
+      transcription: 'Caller: What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The lockbox is on the left side of the door, takes one half hour.',
       v2Extraction: baseV2({
         property: {
           property_type: 'multi_family',
@@ -903,6 +903,10 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: We need WDO for just our unit in the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We need WDO for just the left side of the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: This is a duplex. Please inspect the left side only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Please inspect only side B of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need WDO for the left-hand side of the duplex.' })).toBe(AV_UNIT_MISSING);
+    const businessAv = { ...AV_UNIT_MISSING, addressUse: { business: true, residential: false } };
+    expect(run(baseV2(), { addressValidation: businessAv })).toBe(businessAv);
     expect(run(baseV2(), { transcription: 'Caller: We are in Lot 12 and need a WDO inspection.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({ property: { property_type: 'multi_family', service_address_occupancy: 'commercial' } }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({

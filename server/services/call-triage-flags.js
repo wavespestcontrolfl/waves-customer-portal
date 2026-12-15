@@ -1252,7 +1252,11 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\.\s*#?|\s+#?)[a-z0-9]+|units?|(?:lot|spc|space)\s*#?\s*\d+[a-z]?|bay\s*#?\s*\d+[a-z]?|bay\s+[a-z]\b|(?:our|my|the|this|that|each|single|one)\s+bay\b|(?:left|right|north|south|east|west|front|back|one|our|my|this|that)\s+(?:side|half)\b|half\s+of\s+(?:the\s+)?(?:duplex|triplex|fourplex|building|house|property)\b|strip\s+(?:mall|center|centre)|shopping\s+(?:center|centre)|multi-tenant|tenant\s+space)\b|#\s*[a-z0-9]+\b/i;
+const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|one|our|my|this|that)';
+const UNIT_LEVEL_WORDING_RE = new RegExp(
+  `\\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\\.\\s*#?|\\s+#?)[a-z0-9]+|units?|(?:lot|spc|space)\\s*#?\\s*\\d+[a-z]?|bay\\s*#?\\s*\\d+[a-z]?|bay\\s+[a-z]\\b|(?:our|my|the|this|that|each|single|one)\\s+bay\\b|side\\s*#?\\s*[a-z0-9]\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|half)\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half)\\s+only\\b|(?:inspect|treat|check|spray|do|just|only)\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half)\\b(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b|#\\s*[a-z0-9]+\\b`,
+  'i',
+);
 
 function isWholeStructureService({ serviceKey = null } = {}) {
   return !!serviceKey && WHOLE_STRUCTURE_SERVICE_KEYS.has(String(serviceKey));
@@ -1277,10 +1281,9 @@ function isWholeStructureService({ serviceKey = null } = {}) {
  * re-raises the unit ask. Persisted ai_address_validation keeps the ORIGINAL.
  */
 function applyWholeStructureUnitWaiver(av, opts = {}) {
-  if (!isWholeStructureService(opts)) return av;
-  if (!isMissingUnitNumber(av)) return av;
-  if (av.inServiceArea !== true || av.hasUnconfirmed || av.hasReplaced) return av;
-  if ([opts.commercial, opts.partialOccupancy, opts.hasUnitLine].includes(true)) return av;
+  if (!isWholeStructureService(opts) || !isMissingUnitNumber(av)) return av;
+  const confirmedBusiness = av.addressUse?.business === true && av.addressUse?.residential === false;
+  if ([av.inServiceArea !== true, Boolean(av.hasUnconfirmed), Boolean(av.hasReplaced), opts.commercial === true, opts.partialOccupancy === true, opts.hasUnitLine === true, confirmedBusiness].includes(true)) return av;
   if ((opts.addressLines || []).some((l) => Boolean(unitAnywhereOnLine(String(l || ''))))) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
   if (UNIT_LEVEL_WORDING_RE.test(String(opts.text || ''))) return av;
