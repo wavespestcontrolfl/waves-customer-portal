@@ -1,0 +1,158 @@
+{
+  "description": "Shrink-only legacy baseline for Rule 19 (no-dead-bell-wire, owner 2026-12-15 Phase 1). Caps may only decrease as legacy call sites are wired or removed; adding new unknown/dynamic/silenced admin bells fails CI.",
+  "registryUnknownCategories": [
+    "live_call_next_step",
+    "live_call_upset"
+  ],
+  "files": {
+    "server/routes/booking.js": {
+      "unknown-bell-category": 1
+    },
+    "server/routes/estimate-public.js": {
+      "dynamic-bell-category": 4
+    },
+    "server/routes/ops-digest-ingest.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/routes/requests.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/ads/route-fill.js": {
+      "silenced-needs-you-bell": 2,
+      "unknown-bell-category": 2
+    },
+    "server/services/appointment-reminders.js": {
+      "unknown-bell-category": 4
+    },
+    "server/services/bell-banners.js": {
+      "dynamic-trigger-key": 1
+    },
+    "server/services/booking-funnel-canary.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/call-billing-payer-guard.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/call-recording-processor.js": {
+      "dynamic-bell-category": 5
+    },
+    "server/services/call-visit-recipient.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/cancellation-resolution/actions.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/complete-scheduled-service.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/email-bounce-recovery.js": {
+      "dynamic-bell-category": 1,
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/email-operational-actions.js": {
+      "unknown-meta-trigger-key": 1
+    },
+    "server/services/estimate-converter.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/estimate-hot-view-alert.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/estimate-measurement-review.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/estimate-no-time-soon-check.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/estimate-reply-decline-sweep.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/eval/call-extraction-replay.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/eval/incident-regression.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/intelligence-bar/tools.js": {
+      "unknown-bell-category": 2
+    },
+    "server/services/inventory-margin-watchdog.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/live-call-early-summary.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/live-call-spoken-notes.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/live-call-upset-alert.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/multi-home-family.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/newsletter-proof.js": {
+      "dynamic-trigger-key": 2
+    },
+    "server/services/no-show-fee-step.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/one-tap-purchase.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/onetime-plan-offer.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/onsite-assessment-treat-today.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/ops-digest.js": {
+      "unknown-bell-category": 1
+    },
+    "server/services/paf-prepay-release.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/payment-method-consents.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/procurement/siteone-deals-digest.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/project-report-hold.js": {
+      "unknown-bell-category": 2
+    },
+    "server/services/purchase-receipts/sweep.js": {
+      "unknown-bell-category": 2
+    },
+    "server/services/schedule-integrity-watchdog.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/sms-draft-canary.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/sms-operational-actions.js": {
+      "unknown-meta-trigger-key": 2
+    },
+    "server/services/tech-unreviewed-booking-alert.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/tech-voice-pin.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/terminal-save-card.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/termite-annual-activation.js": {
+      "dynamic-bell-category": 1
+    },
+    "server/services/termite-program-agreement.js": {
+      "dynamic-bell-category": 2
+    },
+    "server/services/twilio.js": {
+      "unknown-bell-category": 2
+    },
+    "server/services/unified-card-add-sweep.js": {
+      "silenced-needs-you-bell": 1
+    }
+  }
+}

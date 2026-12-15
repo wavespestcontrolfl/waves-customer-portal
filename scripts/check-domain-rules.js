@@ -99,8 +99,14 @@
  *  18. no-new-internals-export — shrink-only baseline (`server/tests/fixtures/ai-fence-baselines.json`);
  *      no new files exporting `_internals` (test public module contracts instead).
  *
+ *  19. no-dead-bell-wire — pure-AST bell wiring check (`scripts/lib/dead-bell-guards.js`,
+ *      shrink-only baseline `server/tests/fixtures/dead-bell-wire-baseline.json`,
+ *      owner 2026-12-15 Phase 1): rejects dynamic/unregistered trigger keys or
+ *      categories, policy/registry mismatches, and `needs-you` raiseAdminAlert
+ *      calls silenced by default under `GATE_ADMIN_BELL_POLICY`.
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
- * 17–18; server/tests/ and client/src/ `*.test.*` for rules 13–16.
+ * 17–19; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -125,6 +131,14 @@ const {
   reportAiFenceViolations,
   reportStaleAiFenceBaseline,
 } = require('./lib/ai-fences');
+const {
+  loadBellCatalog,
+  checkBellRegistryConsistency,
+  checkDeadBellWiresInSource,
+  loadDeadBellBaseline,
+  reportDeadBellViolations,
+  reportStaleDeadBellBaseline,
+} = require('./lib/dead-bell-guards');
 
 // =========================================================================
 // What to scan
@@ -750,6 +764,20 @@ function checkGateCatalogue(onRailway) {
   return onRailway ? 0 : 1;
 }
 
+function checkDeadBellCatalog(baseline) {
+  try {
+    const catalog = loadBellCatalog(ROOT);
+    const problems = checkBellRegistryConsistency(catalog, baseline);
+    for (const p of problems) {
+      console.error(`${p.file}  [no-dead-bell-wire:${p.kind}]\n    ${p.detail}\n`);
+    }
+    return { catalog, violations: problems.length };
+  } catch (err) {
+    console.error(`server/services/notification-bell-policy.js  [no-dead-bell-wire]\n    Failed to load bell catalog: ${err.message}\n`);
+    return { catalog: null, violations: 1 };
+  }
+}
+
 function main() {
   const files = SCAN_DIRS.reduce((acc, d) => walk(d, acc), []).concat(
     SCAN_FILES.filter((f) => fs.existsSync(f)),
@@ -757,7 +785,10 @@ function main() {
 
   const aiFenceBaseline = loadAiFenceBaseline();
   const aiFenceScanned = { cronSchedules: {}, internalsExports: {} };
-  let violations = 0;
+  const deadBellBaseline = loadDeadBellBaseline();
+  const deadBellScanned = {};
+  const { catalog: bellCatalog, violations: catalogViolations } = checkDeadBellCatalog(deadBellBaseline);
+  let violations = catalogViolations;
   for (const file of files) {
     const relPath = rel(file);
     const src = fs.readFileSync(file, 'utf8');
@@ -768,8 +799,14 @@ function main() {
       console.error(`    ${hit.message}\n`);
     }
     violations += reportAiFenceViolations(relPath, src, aiFenceBaseline, aiFenceScanned);
+    if (bellCatalog) {
+      violations += reportDeadBellViolations(relPath, src, bellCatalog, deadBellBaseline, deadBellScanned);
+    }
   }
   violations += reportStaleAiFenceBaseline(aiFenceBaseline, aiFenceScanned);
+  if (bellCatalog) {
+    violations += reportStaleDeadBellBaseline(deadBellBaseline, deadBellScanned);
+  }
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
@@ -817,5 +854,8 @@ module.exports = {
   checkInternalsExportInSource,
   reportAiFenceViolations,
   reportStaleAiFenceBaseline,
+  checkDeadBellWiresInSource,
+  reportDeadBellViolations,
+  reportStaleDeadBellBaseline,
   moduleExistsOnDisk,
 };
