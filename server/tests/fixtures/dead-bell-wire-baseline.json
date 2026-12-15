@@ -23,10 +23,6 @@
     "server/services/account-integrity-tier-button.js": {
       "silenced-needs-you-bell": 1
     },
-    "server/services/ads/route-fill.js": {
-      "silenced-needs-you-bell": 2,
-      "unknown-bell-category": 2
-    },
     "server/services/ai-assistant/assistant.js": {
       "silenced-needs-you-bell": 2
     },
@@ -73,8 +69,7 @@
       "silenced-needs-you-bell": 1
     },
     "server/services/email-bounce-recovery.js": {
-      "dynamic-bell-category": 1,
-      "silenced-needs-you-bell": 1
+      "dynamic-bell-category": 1
     },
     "server/services/email-operational-actions.js": {
       "dynamic-meta-trigger-key": 1
@@ -147,9 +142,6 @@
     "server/services/onetime-plan-offer.js": {
       "silenced-needs-you-bell": 1
     },
-    "server/services/onsite-assessment-treat-today.js": {
-      "silenced-needs-you-bell": 1
-    },
     "server/services/ops-digest.js": {
       "unknown-bell-category": 1
     },
@@ -189,9 +181,6 @@
     "server/services/sms-operational-actions.js": {
       "dynamic-meta-trigger-key": 1,
       "unknown-meta-trigger-key": 1
-    },
-    "server/services/tech-unreviewed-booking-alert.js": {
-      "silenced-needs-you-bell": 1
     },
     "server/services/tech-voice-pin.js": {
       "silenced-needs-you-bell": 1

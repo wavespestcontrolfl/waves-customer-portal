@@ -68,6 +68,7 @@ async function raiseForVisit(svc, tap) {
         who: 'person',
       }, {
         // One notice per visit, however many times the technician taps.
+        bell: true,
         dedupeKey: keyFor(fresh.id),
         detail: `${name || 'A customer'}'s booking came from a phone call and is still waiting for office review. `
           + `The technician tapped ${tap}; the tap was refused and nothing was confirmed. `

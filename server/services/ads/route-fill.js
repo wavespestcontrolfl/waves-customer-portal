@@ -606,7 +606,7 @@ async function evaluateCpaGuard(conn, campaign, { now = new Date() } = {}) {
 async function notifyCpaGuardTripped(campaign, now) {
   const monthKey = etDateString(now).slice(0, 7);
   try {
-    await raiseAdminAlert('Leads', {
+    await raiseAdminAlert('lead', {
       area: 'Leads',
       severity: 'needs-you',
       action: 'Pause Route Fill search ad',
@@ -615,7 +615,7 @@ async function notifyCpaGuardTripped(campaign, now) {
       doneWhen: 'pause_campaign',
       who: 'person',
       link: '/admin/ads',
-    }, { dedupeKey: `ads-route-fill:cpa-guard:${campaign.id}:${monthKey}` });
+    }, { bell: true, dedupeKey: `ads-route-fill:cpa-guard:${campaign.id}:${monthKey}` });
   } catch (err) {
     logger.warn(`[ads-route-fill] CPA guard alert failed for ${campaign.campaign_name}: ${err.message}`);
   }
@@ -624,7 +624,7 @@ async function notifyCpaGuardTripped(campaign, now) {
 async function notifyMonthlyCapTripped(campaign, monthlyCap, now) {
   const monthKey = etDateString(now).slice(0, 7);
   try {
-    await raiseAdminAlert('Leads', {
+    await raiseAdminAlert('lead', {
       area: 'Leads',
       severity: 'needs-you',
       action: 'Monthly Google Ads + LSA spend cap reached',
@@ -633,7 +633,7 @@ async function notifyMonthlyCapTripped(campaign, monthlyCap, now) {
       doneWhen: 'review_ads_spend',
       who: 'person',
       link: '/admin/ads',
-    }, { dedupeKey: `ads-route-fill:monthly-cap:${monthKey}` });
+    }, { bell: true, dedupeKey: `ads-route-fill:monthly-cap:${monthKey}` });
   } catch (err) {
     logger.warn(`[ads-route-fill] monthly cap alert failed for ${campaign.campaign_name}: ${err.message}`);
   }
