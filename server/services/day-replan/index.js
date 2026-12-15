@@ -523,15 +523,17 @@ function dryWindowPref(info) {
 
 /** The stop's time window and its origin ('customer' explicit preference vs soft 'dry_time' rain preference). */
 async function loadPrefWithSource(conn, row) {
-  if (row.customer_id == null) return { pref: null, source: null };
+  if (row.customer_id == null) return { pref: null, source: null, dryClass: null };
   const prefs = await getCustomerSchedulingPreferences(row.customer_id, row.service_type, conn, {
     serviceKey: row.service_key_snapshot || null,
     propertyId: row.property_id || null,
   });
   const window = prefs && prefs.preferred_time_window;
-  if (window) return { pref: { startMin: window.startMin, endMin: window.endMin }, source: 'customer' };
-  const dry = dryWindowPref(prefs && prefs.dry_time);
-  return dry ? { pref: dry, source: 'dry_time' } : { pref: null, source: null };
+  if (window) return { pref: { startMin: window.startMin, endMin: window.endMin }, source: 'customer', dryClass: null };
+  const dryInfo = prefs && prefs.dry_time;
+  const dry = dryWindowPref(dryInfo);
+  const dryClass = dry && (dryInfo.class === 'long' || dryInfo.class === 'short') ? dryInfo.class : null;
+  return dry ? { pref: dry, source: 'dry_time', dryClass } : { pref: null, source: null, dryClass: null };
 }
 
 /** The stop's hard time window as { startMin, endMin }: the customer's explicit one, else the dry window, else null. Throws when the read fails. */
@@ -547,6 +549,7 @@ async function attachPrefs(conn, entries) {
       const loaded = await loadPrefWithSource(conn, entry.row);
       entry.pref = loaded.pref;
       entry.prefSource = loaded.source;
+      entry.dryClass = loaded.dryClass || null;
     } catch (err) {
       entry.why = 'pref_unknown';
       logger.warn(`[day-replan] preference read failed for a stop (${err.message}); it stays fixed`);
@@ -598,6 +601,14 @@ function mergeGroupPrefs(group) {
   return { pref, conflict: false };
 }
 
+/** Morning dry-order class for a movable stop with no explicit customer time ('long' | 'short' | null). */
+function dryMorningClassOf(group, movable) {
+  if (!movable || group.some((e) => e.prefSource === 'customer')) return null;
+  if (group.some((e) => e.dryClass === 'long')) return 'long';
+  if (group.some((e) => e.dryClass === 'short')) return 'short';
+  return null;
+}
+
 /**
  * One planner stop for a group of entries: a lone row, or a co-visit group (same customer, property and window)
  * merged into ONE stop charged the co-visit helpers' on-site minutes, so the search can never separate it.
@@ -610,6 +621,8 @@ function plannerStop(group, { omitRamp = false } = {}) {
   const slotWidthMin = Math.max(...group.map((e) => widthOf(e.row)));
   const workMin = group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : (omitRamp ? baseWorkDuration(lead) : workDuration(lead));
   const { pref, conflict } = mergeGroupPrefs(group);
+  const movable = !conflict && group.every((e) => !e.why);
+  const dryMorningClass = dryMorningClassOf(group, movable);
   return {
     id: lead.id,
     lat: Number(lead.lat),
@@ -627,11 +640,12 @@ function plannerStop(group, { omitRamp = false } = {}) {
       slotWidthMin,
       workMin,
     })),
-    movable: !conflict && group.every((e) => !e.why),
+    movable,
     householdKey: lead.property_id != null
       ? `prop:${lead.property_id}`
       : (lead.customer_id != null ? `cust:${lead.customer_id}` : String(lead.id)),
     pref,
+    ...(dryMorningClass ? { dryMorningClass } : {}),
   };
 }
 

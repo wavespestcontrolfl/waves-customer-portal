@@ -94,6 +94,16 @@ const EXCLUDED_OVERLAP_STATUSES = new Set(['cancelled', 'completed', 'skipped', 
 // Hours held by stops are two bitmasks (hour h = bit h); hours are 0..23:
 //   used1: at least one stop holds hour h;
 //   used2: hour h is full (reached maxPerHour, or held exclusively by a >60m/unshareable stop or blockedHours).
+// Lawn-morning priority on mixed days (owner 2026-12-14 'lawn morning'):
+// when movable 4h+ lawn sprays ('long') and movable 1-3h exterior pest/T&S
+// stops ('short') fall on the same day, each hour a movable long stop starts
+// past its earliest feasible slot adds LAWN_MORNING_PENALTY_MIN (capped at
+// MAX_LAWN_MORNING_PENALTY_MIN) to effectivePlanCost. Strictly monotone in
+// each lawn stop's start hour and always >= 0, so branch-and-bound pruning
+// stays exact and leaving 8 AM idle can never reduce the penalty.
+const LAWN_MORNING_PENALTY_MIN = 3;
+const MAX_LAWN_MORNING_PENALTY_MIN = 6;
+
 function hourBit(hour) {
   return 1 << hour;
 }
@@ -265,6 +275,13 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     if (!hhMap.has(key)) hhMap.set(key, hhMap.size);
     return hhMap.get(key);
   });
+  const longIndices = [];
+  const shortIndices = [];
+  stops.forEach((s, i) => {
+    if (!s.movable) return;
+    if (s.dryMorningClass === 'long') longIndices.push(i);
+    else if (s.dryMorningClass === 'short') shortIndices.push(i);
+  });
   return {
     stops,
     n: stops.length,
@@ -279,6 +296,9 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     grandfathered,
     bookedOverlaps,
     dayEndMin: Infinity,
+    longIndices,
+    shortIndices,
+    hasMixedMorning: longIndices.length > 0 && shortIndices.length > 0,
     blockedHours, stopHouseholdIdx, householdCount: hhMap.size,
     maxReturnAtMin: opts.returnByMin, iterations: 0, maxIterations: opts.maxSearchIterations, iterationLimitExceeded: false,
   };
@@ -388,12 +408,36 @@ function verdictInputForCtx(ctx, planned, plannedOverlaps, movedHouseholds, budg
   };
 }
 
+function attachEarliestLongSlots(ctx) {
+  if (!ctx.hasMixedMorning) return;
+  const start = startState(ctx);
+  ctx.earliestLongSlot = new Map(ctx.longIndices.map((i) => {
+    const first = step(ctx, start, i);
+    return [i, first ? first.slot : Infinity];
+  }));
+}
+
+function morningOrderPenaltyMin(ctx, slots) {
+  if (!ctx.hasMixedMorning) return 0;
+  let lateHours = 0;
+  for (const i of ctx.longIndices) {
+    const earliest = ctx.earliestLongSlot ? (ctx.earliestLongSlot.get(i) ?? Infinity) : Infinity;
+    if (slots[i] > earliest) lateHours += Math.floor((slots[i] - earliest) / 60);
+  }
+  return Math.min(MAX_LAWN_MORNING_PENALTY_MIN, lateHours * LAWN_MORNING_PENALTY_MIN);
+}
+
+function effectivePlanCost(plan) {
+  return plan.driveMin + (plan.morningPenaltyMin || 0);
+}
+
 function finish(ctx, state, order, slots) {
   const returnLeg = ctx.leg[state.prev][ctx.n];
   const returnAtMin = state.t + returnLeg;
   if (ctx.maxReturnAtMin != null && returnAtMin > ctx.maxReturnAtMin) return null;
   const plan = {
     driveMin: state.drive + returnLeg,
+    morningPenaltyMin: morningOrderPenaltyMin(ctx, slots),
     endMin: state.t,
     returnAtMin,
     order: order.slice(),
@@ -432,7 +476,11 @@ function consumeIteration(ctx) {
 }
 
 function compareDriveTieBreak(ctx, a, b) {
-  return (a.driveMin - b.driveMin) || (a.endMin - b.endMin) || (changedCount(ctx, a) - changedCount(ctx, b)) || compareIds(ctx, a, b);
+  return (effectivePlanCost(a) - effectivePlanCost(b))
+    || (a.driveMin - b.driveMin)
+    || (a.endMin - b.endMin)
+    || (changedCount(ctx, a) - changedCount(ctx, b))
+    || compareIds(ctx, a, b);
 }
 
 function compareOverlapPlans(ctx, a, b) {
@@ -459,12 +507,13 @@ function comparePlans(ctx, a, b) {
     const overB = b.driveMin > ctx.packLimit;
     if (overA !== overB) return overA ? 1 : -1;
     if (a.endMin !== b.endMin) return a.endMin - b.endMin;
+  } else if (ctx.qualifyDriveLimit != null) {
+    // Never let the soft morning preference discard a route that clears the savings floor.
+    const qualA = a.driveMin <= ctx.qualifyDriveLimit;
+    const qualB = b.driveMin <= ctx.qualifyDriveLimit;
+    if (qualA !== qualB) return qualA ? -1 : 1;
   }
-  if (a.driveMin !== b.driveMin) return a.driveMin - b.driveMin;
-  if (a.endMin !== b.endMin) return a.endMin - b.endMin;
-  const changed = changedCount(ctx, a) - changedCount(ctx, b);
-  if (changed !== 0) return changed;
-  return compareIds(ctx, a, b);
+  return compareDriveTieBreak(ctx, a, b);
 }
 
 function betterPlan(ctx, candidate, best) {
@@ -473,9 +522,18 @@ function betterPlan(ctx, candidate, best) {
 
 function searchDriveCap(ctx, best) {
   if (ctx.overlapLimit != null) {
-    return best?.verdict?.reason === 'accepted' && best.overlaps <= ctx.fixedOverlaps ? best.driveMin : ctx.overlapLimit;
+    if (best?.verdict?.reason === 'accepted' && best.overlaps <= ctx.fixedOverlaps) {
+      return Math.min(ctx.currentDriveMin - ctx.opts.minSavingMin, effectivePlanCost(best));
+    }
+    return ctx.overlapLimit;
   }
-  return ctx.packLimit != null ? ctx.packLimit : (best ? best.driveMin : Infinity);
+  if (ctx.packLimit != null) return ctx.packLimit;
+  if (!best) return Infinity;
+  const eff = effectivePlanCost(best);
+  if (ctx.qualifyDriveLimit != null && best.driveMin <= ctx.qualifyDriveLimit) {
+    return Math.min(ctx.qualifyDriveLimit, eff);
+  }
+  return eff;
 }
 
 function shouldPruneOverlapBranch(ctx, best, nextDrive, movedHh) {
@@ -790,6 +848,8 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
     ctx.maxReturnAtMin = computeOverlapMaxReturnAtMin(current.returnAtMin, ctx.opts);
   }
   if (ctx.opts.packAllowanceMin != null) ctx.packLimit = current.driveMin + ctx.opts.packAllowanceMin;
+  else ctx.qualifyDriveLimit = current.driveMin - ctx.opts.minSavingMin;
+  attachEarliestLongSlots(ctx);
   const found = searchBestPlan(ctx);
   const best = found ? describePlan(ctx, found) : null;
   const plannedOverlaps = best ? countIllegalOverlaps(stops, best.slots, ctx.opts.maxPerHour, ctx.blockedHours) : currentOverlaps;
@@ -807,7 +867,8 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
 }
 
 module.exports = {
-  planDay, DEFAULT_OPTIONS, OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN, OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+  planDay, DEFAULT_OPTIONS, LAWN_MORNING_PENALTY_MIN, MAX_LAWN_MORNING_PENALTY_MIN,
+  OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN, OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
   OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP, countIllegalOverlaps, countMovedHouseholds,
   computeOverlapMaxServiceEndMin, computeOverlapMaxReturnAtMin, evaluateVerdict,
 };
