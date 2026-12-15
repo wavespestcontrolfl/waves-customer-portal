@@ -348,7 +348,16 @@ function writtenEntry(move, row, start, end) {
  * Writes every moved visit and its reschedule_log row. The columns are the rebooker's for a same-day, same-technician
  * window change by a night writer; the CAS is the row as it was read under the locks.
  */
+const { assertAutomatedVisitMovesAllowed } = require('../scheduling/visit-promise-chokepoint');
+
+const writeMovesClock = (deps) => (typeof deps?.now === 'function' ? deps.now() : new Date());
+
 async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, reasonCode = REASON_CODE }) {
+  await assertAutomatedVisitMovesAllowed(
+    trx,
+    moves.map((m) => ({ id: m.id, date: dateStr, windowStart: minToHhmm(m.toStart) })),
+    { initiatedBy: initiator, now: writeMovesClock(deps) },
+  );
   const rows = await trx('scheduled_services').whereIn('id', moves.map((m) => m.id)).select(...WRITE_COLUMNS);
   const byId = new Map(rows.map((r) => [String(r.id), r]));
   const written = [];

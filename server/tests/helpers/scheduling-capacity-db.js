@@ -79,8 +79,14 @@ function createCapacityDbFixture(prefix = 'scheduling_capacity') {
       // empty copied table resolves the read successfully with no row,
       // falling back to the fixed defaults (matching this fixture's
       // pre-existing behavior).
-      'booking_config']) {
-      await mockPg.raw('CREATE TABLE ?? (LIKE public.?? INCLUDING ALL)', [table, table]);
+      'booking_config',
+      // Writer-level visit-move promise chokepoint reads signup emails,
+      // 24h reminders, and promise history fail-closed inside rebooker
+      // transactions — empty copies resolve cleanly with no promises.
+      'email_messages', 'appointment_reminders', 'reschedule_log',
+      'messaging_audit_log', 'sms_log', 'customer_interactions',
+      'call_log', 'activity_log', 'series_moves']) {
+      await mockPg.raw('CREATE TABLE IF NOT EXISTS ?? (LIKE public.?? INCLUDING ALL)', [table, table]);
     }
     await mockPg.raw('ALTER TABLE scheduled_services ALTER COLUMN id SET DEFAULT gen_random_uuid()');
     await mockPg('technicians').insert([ids.technician, ids.otherTech].map(id => ({ id, name: 'Fixture technician',
@@ -106,7 +112,9 @@ function createCapacityDbFixture(prefix = 'scheduling_capacity') {
     process.env.GATE_SEPARATE_COMBO_VISITS = 'true';
     process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
     for (const table of ['scheduled_services', 'estimates', 'tech_schedule_blocks', 'calendar_reminders', 'technician_capabilities',
-      'technician_absences', 'schedule_blackout_dates', 'system_settings', 'audit_log']) await mockPg(table).del();
+      'technician_absences', 'schedule_blackout_dates', 'system_settings', 'audit_log',
+      'email_messages', 'appointment_reminders', 'reschedule_log', 'messaging_audit_log',
+      'sms_log', 'customer_interactions', 'call_log', 'activity_log', 'series_moves']) await mockPg(table).del();
     await mockPg('estimates').insert(ids.estimates.map(id => ({ id, customer_id: ids.customer, status: 'sent',
       estimate_data: estimateData(), expires_at: addETDays(new Date(), 30) })));
   });

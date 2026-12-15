@@ -22,6 +22,10 @@ jest.mock('../services/tech-visit-notifications', () => ({
   notifyAssignmentChange: jest.fn().mockResolvedValue(undefined),
   notifyVisitRescheduled: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../services/scheduling/visit-promise-chokepoint', () => ({
+  ...jest.requireActual('../services/scheduling/visit-promise-chokepoint'),
+  assertAutomatedVisitMovesAllowed: jest.fn().mockResolvedValue({ checked: true, changed: 1 }),
+}));
 // Inert blackout lookups: rescheduleSeries' non-admin guards (blackout, then
 // seasonal winter) lazy-require this module, and the real one queries the db.
 jest.mock('../services/scheduling/blackout-dates', () => ({
