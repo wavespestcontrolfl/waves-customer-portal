@@ -169,7 +169,7 @@ async function lockSuggestThread(trx, key) {
  * is the question, and a newer auto-send always implies a newer inbound, which
  * the newer_inbound guard already catches.)
  */
-async function threadHasLiveAnswer(trx, { threadLast10, customerId, inboundCreatedAt, inboundSmsLogId = null }) {
+async function threadHasLiveAnswer(trx, { threadLast10, customerId, inboundCreatedAt, inboundSmsLogId = null, excludeReservationMessageType = null }) {
   // Compare against the DB's OWN timestamp, never the JS Date the caller read
   // back: pg stores created_at at microsecond precision and a JS Date carries
   // milliseconds, so `created_at > <Date>` matched the inbound row ITSELF
@@ -213,6 +213,9 @@ async function threadHasLiveAnswer(trx, { threadLast10, customerId, inboundCreat
       }).orWhere(function liveProviderHandoff() {
         this.whereRaw("metadata->>'provider_handoff_reservation' = 'true'")
           .where('created_at', '>=', new Date(Date.now() - REPLY_RESERVATION_HOLD_HOURS * 60 * 60 * 1000));
+        if (excludeReservationMessageType) {
+          this.whereRaw("COALESCE(message_type, '') <> ?", [excludeReservationMessageType]);
+        }
       });
     })
     .whereIn('status', ['scheduled', 'sending'])

@@ -42,12 +42,15 @@ const ELIGIBLE_NANP_SENDER_RE = /^\+1(?!8(?:00|33|44|55|66|77|88))[2-9]\d{2}[2-9
 const INFO_REPLY_BODY = "Hi, it's Waves! We got your text. Reply with your name and street address so we can help.\n\nReply STOP to opt out.";
 const QUOTE_REPLY_BODY = "Hi, it's Waves! Reply with your name and street address, or request a quote here: wavespestcontrol.com/quote\n\nReply STOP to opt out.";
 
-// Independent concrete pest/lawn service terms (no bare pricing words).
-const SERVICE_INQUIRY_RE = /\b(?:pest(?:s|\s+control)?|lawn(?:\s+care)?|turf|grass|weed(?:s|\s+control)?|fertiliz(?:er|ing|ation)|mosquito(?:es|s)?|termite(?:s)?|wdo|rodent(?:s)?|rat|rats|mice|mouse|ant|ants|fire\s+ants?|ghost\s+ants?|roach(?:es)?|cockroach(?:es)?|palmetto\s+bug(?:s)?|bug|bugs|wasp(?:s)?|hornet(?:s)?|yellow\s+jacket(?:s)?|flea(?:s)?|tick|ticks|bed\s*bug(?:s)?|spider(?:s)?|silverfish|chinch\s+bug(?:s)?|grub(?:s)?|fungus|shrub(?:s)?|ornamental(?:s)?|spray(?:ing)?|treat(?:ment|ing|s)?|exterminat(?:or|ion|e|ing)|waves\s+assessment|quarterly\s+(?:service|pest|plan)|monthly\s+(?:service|pest|lawn)|one[\s-]?time\s+(?:service|pest|treatment)|looking\s+for\s+(?:pest|lawn|services?))\b/i;
+// Concrete pest/lawn topic terms (excludes ambiguous singular "bug" in software/personal texts).
+const SERVICE_INQUIRY_RE = /\b(?:pest(?:s|\s+control)?|lawn(?:\s+care)?|turf|grass|weed(?:s|\s+control)?|fertiliz(?:er|ing|ation)|mosquito(?:es|s)?|termite(?:s)?|wdo|rodent(?:s)?|rat|rats|mice|mouse|ant|ants|fire\s+ants?|ghost\s+ants?|roach(?:es)?|cockroach(?:es)?|palmetto\s+bug(?:s)?|bed\s*bug(?:s)?|chinch\s+bug(?:s)?|bugs|wasp(?:s)?|hornet(?:s)?|yellow\s+jacket(?:s)?|flea(?:s)?|tick|ticks|spider(?:s)?|silverfish|grub(?:s)?|fungus|shrub(?:s)?|ornamental(?:s)?|exterminat(?:or|ion|e|ing)|waves\s+assessment|quarterly\s+(?:service|pest|plan)|monthly\s+(?:service|pest|lawn)|one[\s-]?time\s+(?:service|pest|treatment)|looking\s+for\s+(?:pest|lawn|services?))\b/i;
 
-// Affirmative pricing/quote intent only (negated asks stay on INFO_REPLY_BODY).
-const QUOTE_ASK_RE = /\b(?:quote|quotes|estimate|estimates|pric(?:e|es|ing)|cost|costs|how\s+much\s+(?:is|are|for|do|would|does|to)|rate|rates)\b/i;
-const NEGATED_QUOTE_RE = /\b(?:no|not|don'?t|do\s+not|without|skip|never)\s+(?:\w+\s+){0,3}(?:quote|quotes|estimate|estimates|pric(?:e|es|ing))\b/i;
+// Service-request or homeowner-problem context so unrelated texts (e.g. software bugs) never trigger a reply.
+const REQUEST_CONTEXT_RE = /\b(?:need|looking\s+for|want|question\s+about|do\s+you|can\s+you|could\s+you|are\s+you|hi\s+waves|hello\s+waves|interested\s+in|help|services?|treat(?:ment|ing|s)?|spray(?:ing)?|quote(?:s)?|estimate(?:s)?|pric(?:e|es|ing)|cost(?:s)?|how\s+much|schedule|book|inspect(?:ion)?|assessment|come\s+out|take\s+care\s+of|get\s+rid\s+of|everywhere|home|house|yard|property|place|kitchen|garage|attic|lanai|porch|patio|problem|issue|infest(?:ation|ed)?|nest|hive)\b/i;
+
+// Affirmative pricing/quote intent only (normalizes smart apostrophes; rejects negated or existing-quote statements).
+const AFFIRMATIVE_QUOTE_RE = /\b(?:(?:need|want|get|give|send|request|looking\s+for|asking\s+for|can\s+i\s+get|could\s+i\s+get|like)\s+(?:a\s+|an\s+|some\s+)?(?:quote|quotes|estimate|estimates|pric(?:e|es|ing)|rates?)|how\s+much\s+(?:is|are|for|do|would|does|to)|what(?:'s|\s+is|\s+are)\s+(?:your|the)\s+(?:pric(?:e|es|ing)|cost|costs|rate|rates)|(?:pest|lawn|quarterly|monthly|one[\s-]?time|rodent|termite|mosquito)\s+(?:quote|estimate|pric(?:e|ing)|rates?))\b/i;
+const NEGATED_OR_EXISTING_QUOTE_RE = /\b(?:(?:no|not|don't|do\s+not|without|skip|never)\s+(?:\w+\s+){0,3}(?:quote|quotes|estimate|estimates|pric(?:e|es|ing)|cost|costs|rate|rates)|(?:already\s+have|already\s+got|received|my|the)\s+(?:a\s+|an\s+)?(?:quote|estimate))\b/i;
 
 // Additional cold-reply partner/vendor exclusions on top of classifier blast guards.
 const EXTRA_FOOTER_RE = /\b(?:reply|text|send)\s+["']?(?:stop|end|quit|unsubscribe|no)["']?\b|\bto\s+(?:unsubscribe|opt[\s-]?out|be\s+removed)\b/i;
@@ -108,9 +111,11 @@ function isVerifiedCleanSpamVerdict(solicitation) {
   );
 }
 
+const normalizeQuotes = (text) => String(text || '').replace(/[\u2018\u2019]/g, "'");
+
 function selectReplyVariant(body) {
-  const text = String(body || '');
-  if (QUOTE_ASK_RE.test(text) && !NEGATED_QUOTE_RE.test(text)) {
+  const norm = normalizeQuotes(body);
+  if (AFFIRMATIVE_QUOTE_RE.test(norm) && !NEGATED_OR_EXISTING_QUOTE_RE.test(norm)) {
     return { variant: 'quote_link', body: QUOTE_REPLY_BODY };
   }
   return { variant: 'info_ask', body: INFO_REPLY_BODY };
@@ -145,8 +150,9 @@ function precheckColdTextInput(input, { registry = TWILIO_NUMBERS } = {}) {
   if (input?.solicitationEnforced || !isVerifiedCleanSpamVerdict(input?.solicitation)) return { ok: false, reason: 'spam_unverified' };
   if (isSolicitationPitch(text)) return { ok: false, reason: 'solicitation_pitch' };
   if (isColdReplyBlast(text)) return { ok: false, reason: 'consumer_blast' };
-  if (!SERVICE_INQUIRY_RE.test(text)) return { ok: false, reason: 'no_service_inquiry' };
-  return { ok: true, ...selectReplyVariant(text) };
+  const norm = normalizeQuotes(text);
+  if (!SERVICE_INQUIRY_RE.test(norm) || !REQUEST_CONTEXT_RE.test(norm)) return { ok: false, reason: 'no_service_inquiry' };
+  return { ok: true, ...selectReplyVariant(norm) };
 }
 
 const startOfTodayET = (now = new Date()) => parseETDateTime(`${etDateString(now)}T00:00:00`);
@@ -176,7 +182,7 @@ async function stampClaimOutcome(conn, phoneDigits, patch) {
   catch (err) { logger.warn(`[cold-text-auto-reply] claim_update_failed code=${errCode(err)}`); }
 }
 
-async function checkThreadFreshness(conn, { phoneDigits, inboundSmsLogId, inboundAt, threadCheckFn = null }) {
+async function checkThreadFreshness(conn, { phoneDigits, inboundSmsLogId, inboundAt, excludeOwnReservation = false, threadCheckFn = null }) {
   if (!inboundSmsLogId && !inboundAt) return 'missing_inbound_anchor';
   const check = threadCheckFn || require('./sms-suggest-mode').threadHasLiveAnswer;
   const stale = await check(conn, {
@@ -184,14 +190,26 @@ async function checkThreadFreshness(conn, { phoneDigits, inboundSmsLogId, inboun
     customerId: null,
     inboundCreatedAt: inboundAt || null,
     inboundSmsLogId: inboundSmsLogId || null,
+    excludeReservationMessageType: excludeOwnReservation ? ENTRY_POINT : null,
   });
   return stale ? `thread_${stale}` : null;
 }
 
-async function findPriorContactRace(conn, { from, phoneDigits, inboundSmsLogId, inboundAt, isRecruitingPhoneFn = null, threadCheckFn = null }) {
+function earlierInboundQuery(conn, { phoneDigits, inboundSmsLogId, inboundAt }) {
+  const q = excludeUnresolvedSendReservations(conn('sms_log').where({ direction: 'inbound' }))
+    .whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [phoneDigits])
+    .whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+    .whereRaw("COALESCE(metadata->'spam_verdict'->>'enforced', 'false') <> 'true'");
+  if (inboundSmsLogId) q.whereNot('id', inboundSmsLogId);
+  else if (inboundAt) q.where('created_at', '<', inboundAt);
+  return q.first('id');
+}
+
+async function findPriorContactRace(conn, args) {
+  const { from, phoneDigits, inboundSmsLogId, inboundAt, excludeOwnReservation = false, isRecruitingPhoneFn = null, threadCheckFn = null } = args;
   const recruitingCheck = isRecruitingPhoneFn || require('../utils/recruiting-thread-scope').isRecruitingPhone;
   const last10Expr = (col) => `RIGHT(REGEXP_REPLACE(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10) = ?`;
-  const [hasCust, hasLead, hasRecruit, hasVmClaim, hasLeadAuto, hasOutSms, hasOutAudit, staleThread] = await Promise.all([
+  const [hasCust, hasLead, hasRecruit, hasVmClaim, hasLeadAuto, hasOutSms, hasOutAudit, hasPrevIn, staleThread] = await Promise.all([
     knownCallerPhoneExists(conn, from),
     conn('leads').whereNull('deleted_at').whereRaw(last10Expr('phone'), [phoneDigits]).first('id'),
     recruitingCheck(from),
@@ -200,16 +218,21 @@ async function findPriorContactRace(conn, { from, phoneDigits, inboundSmsLogId, 
     excludeUnresolvedSendReservations(conn('sms_log').where({ direction: 'outbound' }))
       .whereRaw(last10Expr('to_phone'), [phoneDigits]).first('id'),
     conn('messaging_audit_log').where({ channel: 'sms', to_hash: sha256(from) }).whereNotNull('sent_at').first('id'),
-    checkThreadFreshness(conn, { phoneDigits, inboundSmsLogId, inboundAt, threadCheckFn }),
+    earlierInboundQuery(conn, { phoneDigits, inboundSmsLogId, inboundAt }),
+    checkThreadFreshness(conn, { phoneDigits, inboundSmsLogId, inboundAt, excludeOwnReservation, threadCheckFn }),
   ]);
-  if (hasCust) return 'race_customer_exists';
-  if (hasLead) return 'race_lead_exists';
-  if (hasRecruit) return 'race_recruiting_phone';
-  if (hasVmClaim) return 'race_voicemail_claim';
-  if (hasLeadAuto) return 'race_lead_auto_reply';
-  if (hasOutSms) return 'race_prior_outbound_sms';
-  if (hasOutAudit) return 'race_prior_audit_sms';
-  return staleThread;
+  const hit = [
+    [hasCust, 'race_customer_exists'],
+    [hasLead, 'race_lead_exists'],
+    [hasRecruit, 'race_recruiting_phone'],
+    [hasVmClaim, 'race_voicemail_claim'],
+    [hasLeadAuto, 'race_lead_auto_reply'],
+    [hasOutSms, 'race_prior_outbound_sms'],
+    [hasOutAudit, 'race_prior_audit_sms'],
+    [hasPrevIn, 'race_prior_inbound_sms'],
+    [staleThread, staleThread],
+  ].find(([flag]) => Boolean(flag));
+  return hit ? hit[1] : null;
 }
 
 function isKeepClaimSuppression(result) {
@@ -223,11 +246,12 @@ function logDecision(decision, fields) {
   logger.info(`[cold-text-auto-reply] decision=${decision}${parts.length ? ` ${parts.join(' ')}` : ''}`);
 }
 
-async function dispatchColdText({ conn, from, to, body, phoneDigits, inboundSmsLogId, inboundAt, sendFn, threadCheckFn }) {
+async function dispatchColdText(ctx) {
+  const { conn, from, to, body, sendFn } = ctx;
   const send = sendFn || require('./messaging/send-customer-message').sendCustomerMessage;
   const preSendCheck = async ({ database } = {}) => {
-    const stale = await checkThreadFreshness(database || conn, { phoneDigits, inboundSmsLogId, inboundAt, threadCheckFn });
-    return stale ? { ok: false, code: 'THREAD_STALE', reason: stale } : { ok: true };
+    const race = await findPriorContactRace(database || conn, { ...ctx, excludeOwnReservation: true });
+    return race ? { ok: false, code: 'THREAD_STALE', reason: race } : { ok: true };
   };
   try {
     return await send({
@@ -320,5 +344,5 @@ async function maybeSendColdTextAutoReply(input, deps) {
 module.exports = {
   maybeSendColdTextAutoReply, precheckColdTextInput, isEligibleColdTextLine, eligibleNonSpokeLineSet,
   isColdReplyBlast, isVerifiedCleanSpamVerdict, selectReplyVariant, startOfTodayET,
-  ENTRY_POINT, CLAIM_TABLE, DAILY_CAP_ET, INFO_REPLY_BODY, QUOTE_REPLY_BODY, SERVICE_INQUIRY_RE, QUOTE_ASK_RE,
+  ENTRY_POINT, CLAIM_TABLE, DAILY_CAP_ET, INFO_REPLY_BODY, QUOTE_REPLY_BODY, SERVICE_INQUIRY_RE, AFFIRMATIVE_QUOTE_RE,
 };

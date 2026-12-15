@@ -1,7 +1,7 @@
 'use strict';
 
 const { countSegments } = require('../services/messaging/segment-counter');
-const { HUMAN_REPLY_TYPES } = require('../services/sms-suggest-mode');
+const { HUMAN_REPLY_TYPES, threadHasLiveAnswer } = require('../services/sms-suggest-mode');
 const { operatorReplySql } = require('../services/staff-contact');
 const { checkSendWindow } = require('../services/messaging/validators/send-window');
 const { CLASSIFIER_VERSION } = require('../services/sms-solicitation-classifier');
@@ -34,9 +34,14 @@ function makeMockDb({ dailyCount = 0, alreadyClaimed = false, race = {} } = {}) 
   const updated = [];
 
   function tableBuilder(table) {
+    let chainDir = null;
     return {
-      where: jest.fn().mockReturnThis(),
+      where: jest.fn().mockImplementation(function w(arg) {
+        if (arg && typeof arg === 'object' && arg.direction) chainDir = arg.direction;
+        return this;
+      }),
       whereNull: jest.fn().mockReturnThis(),
+      whereNot: jest.fn().mockReturnThis(),
       whereNotNull: jest.fn().mockReturnThis(),
       whereRaw: jest.fn().mockReturnThis(),
       orWhere: jest.fn().mockReturnThis(),
@@ -60,7 +65,8 @@ function makeMockDb({ dailyCount = 0, alreadyClaimed = false, race = {} } = {}) 
         if (table === 'leads') return Promise.resolve(race.lead ? { id: 'lead-1' } : null);
         if (table === 'voicemail_sms_claims') return Promise.resolve(race.voicemailClaim ? { phone: '+19415550199' } : null);
         if (table === 'lead_auto_reply_sends') return Promise.resolve(race.leadAutoReply ? { phone_digits: '9415550199' } : null);
-        if (table === 'sms_log') return Promise.resolve(race.outboundSms ? { id: 'sms-out-1' } : null);
+        if (table === 'sms_log' && chainDir === 'outbound') return Promise.resolve(race.outboundSms ? { id: 'sms-out-1' } : null);
+        if (table === 'sms_log' && chainDir === 'inbound') return Promise.resolve(race.priorInboundSms ? { id: 'sms-prev-in-1' } : null);
         if (table === 'messaging_audit_log') return Promise.resolve(race.auditSms ? { id: 'aud-1' } : null);
         return Promise.resolve(null);
       }),
@@ -116,14 +122,22 @@ describe('Cold-text auto-reply copy, GSM-7 segment, and Dec 7 quote-link rules',
     expect(selectReplyVariant('Looking for services in Sarasota, ants everywhere').variant).toBe('info_ask');
     expect(selectReplyVariant('Hi Waves, I have a question about pest control').variant).toBe('info_ask');
     expect(selectReplyVariant('I do not need a quote. Do you treat ants?').variant).toBe('info_ask');
+    expect(selectReplyVariant('I don\u2019t need a quote. Do you treat ants?').variant).toBe('info_ask');
+    expect(selectReplyVariant('I already have a quote from earlier, quick pest question').variant).toBe('info_ask');
     expect(selectReplyVariant("Don't need an estimate yet, just asking about mosquito spray").variant).toBe('info_ask');
     expect(selectReplyVariant('Can I get a quote for quarterly pest control?').variant).toBe('quote_link');
     expect(selectReplyVariant('How much do you charge for lawn care?').variant).toBe('quote_link');
     expect(selectReplyVariant('Need an estimate for rodent treatment').variant).toBe('quote_link');
-    // Unrelated pricing-word question without concrete pest/lawn inquiry must not match at all
+    // Unrelated personal/pricing messages must not match at all
     expect(precheckColdTextInput({ ...BASE_INBOUND, body: 'How much longer until you arrive?' }))
       .toEqual({ ok: false, reason: 'no_service_inquiry' });
-    expect(precheckColdTextInput({ ...BASE_INBOUND, body: 'I do not need a quote. Do you treat ants?' }))
+    expect(precheckColdTextInput({ ...BASE_INBOUND, body: 'I fixed the bug in the app' }))
+      .toEqual({ ok: false, reason: 'no_service_inquiry' });
+    expect(precheckColdTextInput({ ...BASE_INBOUND, body: 'There are bugs in the software' }))
+      .toEqual({ ok: false, reason: 'no_service_inquiry' });
+    expect(precheckColdTextInput({ ...BASE_INBOUND, body: 'We have ants in our kitchen' }))
+      .toEqual({ ok: true, variant: 'info_ask', body: INFO_REPLY_BODY });
+    expect(precheckColdTextInput({ ...BASE_INBOUND, body: 'I don\u2019t need a quote. Do you treat ants?' }))
       .toEqual({ ok: true, variant: 'info_ask', body: INFO_REPLY_BODY });
   });
 });
@@ -263,6 +277,7 @@ describe('Gate, daily cap, atomic claim, race rechecks, thread interlock, and ou
     ['voicemail_sms_claims', { voicemailClaim: true }, 'race_voicemail_claim'],
     ['lead_auto_reply_sends', { leadAutoReply: true }, 'race_lead_auto_reply'],
     ['sms_log outbound', { outboundSms: true }, 'race_prior_outbound_sms'],
+    ['sms_log prior inbound', { priorInboundSms: true }, 'race_prior_inbound_sms'],
     ['messaging_audit_log sent', { auditSms: true }, 'race_prior_audit_sms'],
   ])('releases claim when post-claim race recheck finds %s', async (_label, race, expectedReason) => {
     const conn = makeMockDb({ race });
@@ -420,5 +435,68 @@ describe('Real sendCustomerMessage pipeline integration (customerId: null, fromN
     expect(res3).toEqual({ sent: false, reason: 'THREAD_STALE', claimKept: false });
     expect(sentCall).toBeNull();
     expect(conn3._ops.deleted).toEqual([CLAIM_TABLE]);
+
+    // 4. Late voicemail_sms_claims race appearing right before provider boundary is caught by full preSendCheck
+    failOnBoundary = false;
+    const raceState = { voicemailClaim: false };
+    const conn4 = makeMockDb({ race: raceState });
+    let vmCalls = 0;
+    const origConn4 = conn4.getMockImplementation();
+    conn4.mockImplementation((table) => {
+      const b = origConn4(table);
+      if (table === 'voicemail_sms_claims') {
+        b.first.mockImplementation(() => {
+          vmCalls += 1;
+          return Promise.resolve(vmCalls >= 2 ? { phone: '+19415550199' } : null);
+        });
+      }
+      return b;
+    });
+    const res4 = await maybeSendColdTextAutoReply(BASE_INBOUND, {
+      conn: conn4, env: { GATE_COLD_TEXT_AUTO_REPLY: 'true' },
+      isRecruitingPhoneFn: NOT_RECRUITING, threadCheckFn: NO_STALE_THREAD, sendFn: sendCustomerMessage,
+    });
+    expect(res4).toEqual({ sent: false, reason: 'THREAD_STALE', claimKept: false });
+    expect(sentCall).toBeNull();
+    expect(conn4._ops.deleted).toEqual([CLAIM_TABLE]);
+  });
+
+  test('threadHasLiveAnswer excludes only our own cold_text_auto_reply provider-handoff reservation while still blocking competing reservations', async () => {
+    const rawClauses = [];
+    const makeTrx = (inFlightRow) => {
+      let queryNum = 0;
+      const trx = jest.fn(() => {
+        queryNum += 1;
+        const thisQuery = queryNum;
+        const builder = {
+          where: jest.fn().mockImplementation(function w(arg) { if (typeof arg === 'function') arg.call(this, this); return this; }),
+          orWhere: jest.fn().mockImplementation(function ow(arg) { if (typeof arg === 'function') arg.call(this, this); return this; }),
+          whereIn: jest.fn().mockReturnThis(),
+          whereNot: jest.fn().mockReturnThis(),
+          whereRaw: jest.fn().mockImplementation(function wr(sql, binds) {
+            if (thisQuery === 2) rawClauses.push({ sql, binds });
+            return this;
+          }),
+          modify: jest.fn().mockReturnThis(),
+          first: jest.fn().mockResolvedValue(thisQuery === 2 ? inFlightRow : null),
+        };
+        return builder;
+      });
+      trx.raw = jest.fn((sql, binds) => ({ sql, binds }));
+      return trx;
+    };
+
+    const resOwn = await threadHasLiveAnswer(makeTrx(null), {
+      threadLast10: '9415550199', customerId: null, inboundSmsLogId: 'sms-in-1',
+      excludeReservationMessageType: ENTRY_POINT,
+    });
+    expect(resOwn).toBeNull();
+    expect(rawClauses).toContainEqual({ sql: "COALESCE(message_type, '') <> ?", binds: ['cold_text_auto_reply'] });
+
+    const resOther = await threadHasLiveAnswer(makeTrx({ id: 'res-human-1' }), {
+      threadLast10: '9415550199', customerId: null, inboundSmsLogId: 'sms-in-1',
+      excludeReservationMessageType: ENTRY_POINT,
+    });
+    expect(resOther).toBe('reply_in_flight');
   });
 });
