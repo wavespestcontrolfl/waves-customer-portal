@@ -1252,7 +1252,41 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?)\b/i;
+const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|rear|top|bottom|upper|lower|first|second|third|fourth|1st|2nd|3rd|4th|one|our|my|this|that)';
+const FLOOR_SCOPE_RE = '(?:(?:first|second|third|fourth|1st|2nd|3rd|4th|top|bottom|upper|lower|ground)\\s+(?:floor|level|story)|upstairs|downstairs)';
+const BUILDING_DET_RE = '(?:(?:the|a|an|this|that|our|my)\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)';
+const NUM_LABEL_RE = '(?:(?:is\\s+|would\\s+be\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+|would\\s+be\\s+)?#?\\s*|(?:is|would\\s+be)\\s+#?\\s*|#\\s*)?';
+const FULL_SEP_RE = '(?::\\s*|[\\s-]+)';
+const ABBR_SEP_RE = '(?:[.:]\\s*|[\\s-]+)';
+const SPOKEN_NUM_RE = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s]+(?:one|two|three|four|five|six|seven|eight|nine))?)';
+const UNIT_ID_RE = `(?:\\d+[a-z]?|[a-z]{1,3}\\d+[a-z]?|${SPOKEN_NUM_RE}|[a-z])`;
+const UNIT_ID_NON_A_RE = `(?:\\d+[a-z]?|[a-z]{1,3}\\d+[a-z]?|${SPOKEN_NUM_RE}|[b-z])`;
+const MEASURE_UNIT_NEG_LOOKAHEAD = '(?!\\s+(?:acres?|sq\\.?|square|f(?:oo|ee)?t|yards?|meters?|miles?|half|quarter|third|percent|%))';
+const ADDRESS_HASH_UNIT_RE = /#\s*[a-z0-9]+\b/i;
+const ADDRESS_EMBEDDED_UNIT_RE = new RegExp(
+  `(?:#\\s*[a-z0-9]+|\\b(?:lot|space|building|trailer|slip|room|floor|suite|apartment|unit|bay)(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)|\\b(?:spc|bldg|trlr|rm|flr|ste|apt)(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)|\\b(?:lot|spc|space|bldg|building|trlr|trailer|slip|rm|room|flr|floor|ste|suite|apt|apartment|unit|bay)\\d+[a-z]?|\\b(?:apt|unit|bldg)[a-rt-z])\\b`,
+  'i',
+);
+const ACCESS_CODE_HASH_RE = /\b(?:gate|access|door|entry|alarm|lockbox|lock\s+box|keypad|security|pin|box)\s*(?:code|pin|number|#)?\s*(?:is\s*)?#\s*[a-z0-9]+\b/gi;
+const SCOPE_ACTION_RE = '(?:(?:wdo|inspection|treatment|pretreat|pre-treat|service|quote|estimate)\\s+(?:for|on|in)|for|inspect|treat|check|spray|do|need|want|have|get|book|schedule|own|rent|lease|buy|buying)';
+const SIDE_DOOR_TIME_NEG_LOOKAHEAD = '(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))';
+const BUILDING_A_END_RE = 'a(?=\\s*(?:[,.;:!?\\n]|$|fl\\b|\\d{5}|in\\b|at\\b|on\\b|of\\b|for\\b|and\\b|is\\b))';
+const UNIT_LEVEL_WORDING_RE = new RegExp(
+  `\\b(?:condo(?:minium)?s?|apartments?|apts?|(?:suite|unit)(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)|ste(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)|(?:apt|apartment|unit|ste|suite|lot|spc|space|bldg|building|trlr|trailer|bay)\\d+[a-z]?|(?:apt|unit|bldg)[a-rt-z]\\b|(?:our|my|this|that|each|single|one)\\s+(?:unit|suite|bay)\\b|(?:one|each|single)\\s+of\\s+(?:the\\s+)?(?:(?:two|three|four|\\d+)\\s+)?(?:units?|suites?|bays?)\\b|(?:(?<!\\b(?:a\\/?c|hvac|air|window|wall|pool|pump|power|generator)\\s+)unit|suite|bay)\\s+(?:on|in)\\s+(?:the\\s+)?(?:${SIDE_DIRECTION_RE}(?:\\s+(?:side|half))?|${FLOOR_SCOPE_RE})\\b${SIDE_DOOR_TIME_NEG_LOOKAHEAD}|lot(?:${FULL_SEP_RE}(?:${NUM_LABEL_RE}${UNIT_ID_NON_A_RE}\\b${MEASURE_UNIT_NEG_LOOKAHEAD}|(?:is\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+)?#?\\s*a\\b|is\\s+#?\\s*a\\b(?!\\s+(?:day|week|month|year|time|more|less|bit|little|lot|new|good|big|small|duplex|house|home|building|property|half|quarter|third|full|flat|corner|vacant|wooded|cleared|acre))|#\\s*a\\b|a\\b(?!\\s+(?:day|week|month|year|time|more|less|bit|little|lot|half|quarter|third|acre)))|:?\\s*#\\s*[a-z0-9]+\\b)|spc(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)\\b|(?<!crawl\\s+)space(?:${FULL_SEP_RE}(?:${NUM_LABEL_RE}${UNIT_ID_NON_A_RE}|(?:is\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+)?#?\\s*a|#\\s*a|a(?!\\s+(?:little|bit|few|lot|couple|problem|issue|very|pretty|really|more|less)))|:?\\s*#\\s*[a-z0-9]+)\\b|bldg(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)\\b|building(?:${FULL_SEP_RE}(?:${NUM_LABEL_RE}${UNIT_ID_NON_A_RE}|${BUILDING_A_END_RE})|\\s*(?:#|(?:is\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+)?)#?\\s*a)\\b|trlr(?:${ABBR_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|[.:]?\\s*#\\s*[a-z0-9]+)\\b|trailer(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)\\b|bay(?:${FULL_SEP_RE}${NUM_LABEL_RE}${UNIT_ID_RE}|:?\\s*#\\s*[a-z0-9]+)\\b|side(?:${FULL_SEP_RE}${NUM_LABEL_RE}|\\s*#\\s*)(?:[a-z0-9]|one|two|three|four)\\b|the\\s+[a-z0-9]\\s+side\\b|[a-z0-9]\\s+side\\s+of\\s+${BUILDING_DET_RE}\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)\\s+of\\s+${BUILDING_DET_RE}\\b|half\\s+(?:of\\s+)?${BUILDING_DET_RE}\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)\\s+only\\b|${FLOOR_SCOPE_RE}\\s+(?:only|of\\s+${BUILDING_DET_RE})\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)|${FLOOR_SCOPE_RE})\\s+(?:inspected|treated|checked|sprayed|serviced|covered|done)\\b|(?:only|just)\\s+(?:(?:own|rent|lease|buy|buying|need|want)\\s+)?(?:the\\s+)?(?:${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)|${FLOOR_SCOPE_RE})\\b|${SCOPE_ACTION_RE}\\s+(?:the\\s+)?${FLOOR_SCOPE_RE}\\b|${SCOPE_ACTION_RE}\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half|unit|suite|bay)\\b${SIDE_DOOR_TIME_NEG_LOOKAHEAD}|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b`,
+  'i',
+);
+const UNIT_QA_ID_RE = `(?:\\d+[a-z]?|[a-z]{1,3}\\d+[a-z]?|${SPOKEN_NUM_RE}|[a-z](?=\\s*(?:[.,!?\\n]|$)))`;
+const UNIT_QA_FILLER_RE = "(?:(?:yes|yeah|yep|sure|uh|um|er|well|oh|like|okay|ok|actually|it(?:'s| is| would be|'d be)|that(?:'s| is| would be)|number)\\b[\\s,]*)+";
+const UNIT_QA_ANSWER_RE = new RegExp(
+  `\\b(?:(?:unit|suite|apt|apartment|bldg)(?:\\s+(?:or\\s+(?:unit|suite|apt|lot|space)\\s+)?(?:number|no\\.?|letter|id))?|(?:lot|space|building)\\s+(?:number|no\\.?|letter|id)|which\\s+(?:unit|suite|apt|lot|space|bldg|building))[^\\n]{0,40}\\?\\s*(?:(?:caller|customer)\\s*:\\s*)?(?:${UNIT_QA_FILLER_RE}(?:#\\s*)?${UNIT_QA_ID_RE}\\b${MEASURE_UNIT_NEG_LOOKAHEAD}|#\\s*[a-z0-9]+\\b|${UNIT_QA_ID_RE}(?=\\s*(?:[.,!?\\n]|$))${MEASURE_UNIT_NEG_LOOKAHEAD})`,
+  'i',
+);
+const UNIT_TEXT_PATTERNS = [UNIT_LEVEL_WORDING_RE, ADDRESS_HASH_UNIT_RE, UNIT_QA_ANSWER_RE];
+
+function addressLineHasUnit(line) {
+  const s = String(line || '');
+  return Boolean(unitAnywhereOnLine(s)) || ADDRESS_EMBEDDED_UNIT_RE.test(s);
+}
 
 function isWholeStructureService({ serviceKey = null } = {}) {
   return !!serviceKey && WHOLE_STRUCTURE_SERVICE_KEYS.has(String(serviceKey));
@@ -1271,18 +1305,19 @@ function isWholeStructureService({ serviceKey = null } = {}) {
  *     corrected street/ZIP on this shape was never adopted, so it is not
  *     waived either);
  *   - the property is not commercial/HOA and not typed or worded as a
- *     condo/apartment (unit-level work).
+ *     condo/apartment/unit-level job.
  * The waived copy keeps the original evidence under
  * `wholeStructureUnitWaived` and clears missingComponents so nothing downstream
  * re-raises the unit ask. Persisted ai_address_validation keeps the ORIGINAL.
  */
 function applyWholeStructureUnitWaiver(av, opts = {}) {
-  if (!isWholeStructureService(opts)) return av;
-  if (!isMissingUnitNumber(av)) return av;
-  if (av.inServiceArea !== true || av.hasUnconfirmed || av.hasReplaced) return av;
-  if (opts.commercial === true) return av;
+  if (!isWholeStructureService(opts) || !isMissingUnitNumber(av)) return av;
+  const confirmedBusiness = av.addressUse?.business === true && av.addressUse?.residential === false;
+  if ([av.inServiceArea !== true, Boolean(av.hasUnconfirmed), Boolean(av.hasReplaced), opts.commercial === true, opts.partialOccupancy === true, opts.hasUnitLine === true, confirmedBusiness].includes(true)) return av;
+  if ((opts.addressLines || []).some(addressLineHasUnit)) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
-  if (UNIT_LEVEL_WORDING_RE.test(String(opts.text || ''))) return av;
+  const cleanText = String(opts.text || '').replace(/[‘’]/g, "'").replace(ACCESS_CODE_HASH_RE, ' ');
+  if (UNIT_TEXT_PATTERNS.some((re) => re.test(cleanText))) return av;
   return {
     ...av,
     status: 'validated_accept',
@@ -1424,8 +1459,44 @@ function applyBusinessWholeBuildingUnitWaiver(av, opts = {}) {
 //   - any other waiver (whole-structure) carries when the caller-supplied
 //     scalar inputs (service and property type) match: `scalarInputsMatch`.
 // `stored` is the persisted (unwaived, marker-stamped) verdict.
-function waiverCarriesToCandidate(stored, candidate, { transcript = '', scalarInputsMatch = true, outbound = false } = {}) {
-  if (stored?.wholeStructureUnitWaived?.reason !== BUSINESS_WHOLE_BUILDING_WAIVER_REASON) return scalarInputsMatch;
+const RESIDENTIAL_V2_UNSETTLED_FLAGS = new Set(['ambiguous_pest_or_service', 'multi_property_call']);
+
+function residentialWaiverCarriesToCandidate(stored, candidate, transcript) {
+  const prop = candidate.property || {};
+  const addr = prop.service_address || {};
+  const lines = [addr.street_line_1, addr.raw_text].filter(Boolean);
+  const waiver = stored.wholeStructureUnitWaived;
+  const v2SingleBlocked = waiver.v1Retired === true && [
+    [candidate.service_request?.secondary_categories, prop.additional_properties].some((a) => Array.isArray(a) && a.length > 0),
+    [candidate.triage_flags].flat().some((f) => RESIDENTIAL_V2_UNSETTLED_FLAGS.has(f)),
+  ].includes(true);
+  if ([v2SingleBlocked, prop.service_address_occupancy === 'commercial', [prop.whole_building_occupancy, prop.whole_building_occupancy_final].includes(false), Boolean([addr.street_line_2].join('').trim()), lines.some(addressLineHasUnit)].includes(true)) {
+    return false;
+  }
+  const serviceKey = waiver.service;
+  if (!serviceKey) return true;
+  const replayExtracted = {
+    pain_points: [candidate.sentiment_and_lead?.objections_raised].flat().filter(Boolean).join('; '),
+    ...require('../utils/extraction-compat').flatView(candidate),
+  };
+  if (serviceKey === 'wdo_inspection' && require('./call-booking-catalog').hasExplicitWdoRefusal({ extracted: replayExtracted, v2Extraction: candidate, transcription: transcript })) return false;
+  return applyWholeStructureUnitWaiver(stored, {
+    serviceKey,
+    propertyType: prop.property_type,
+    commercial: [prop.property_type === 'commercial', prop.hoa_common_area_service === true].includes(true),
+    addressLines: lines,
+    text: [transcript, candidate.meta?.call_summary, ...lines].filter(Boolean).join('\n'),
+  }) !== stored;
+}
+
+function waiverCarriesToCandidate(stored, candidate, opts) {
+  const o = opts || {};
+  const waiver = stored?.wholeStructureUnitWaived;
+  if (waiver?.reason !== BUSINESS_WHOLE_BUILDING_WAIVER_REASON) {
+    if (o.scalarInputsMatch === false) return false;
+    if (!waiver || !candidate || typeof candidate !== 'object') return true;
+    return residentialWaiverCarriesToCandidate(stored, candidate, o.transcript || '');
+  }
   const property = candidate?.property || {};
   return applyBusinessWholeBuildingUnitWaiver(stored, {
     enabled: true,
@@ -1433,8 +1504,8 @@ function waiverCarriesToCandidate(stored, candidate, { transcript = '', scalarIn
     wholeBuildingOccupancy: property.whole_building_occupancy,
     wholeBuildingFinal: property.whole_building_occupancy_final,
     evidence: candidate?.evidence,
-    transcript,
-    outbound,
+    transcript: o.transcript || '',
+    outbound: o.outbound === true,
   }) !== stored;
 }
 

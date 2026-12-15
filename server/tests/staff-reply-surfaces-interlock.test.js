@@ -64,6 +64,7 @@ describe('staff SMS surfaces use the interlocked wrapper', () => {
     'lead_response_auto_reply', // lead auto-reply
     'lead_call_text_followup', // the answer to a lead's own CALL / TEXT reply
     'mail_home_text_to_book', // the answer to a text of a new-home postcard
+    'cold_text_auto_reply', // automatic first reply to a cold service inquiry text (GATE_COLD_TEXT_AUTO_REPLY)
     'current_customer_quote_text', // the CALL / TEXT offer to a customer who sent the quote form
     'tech_line_text', // owns reserveHumanReply itself
   ]);

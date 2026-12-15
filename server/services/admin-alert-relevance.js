@@ -584,6 +584,19 @@ function isSmsQuoteBell(meta, row) {
 // Each estimator call bell (owner 2026-11-09) and live_call_next_step bell (owner 2026-12-02): did a quote reach
 // the call's customer or lead, or a live top-level visit get booked for them, AFTER THE CALL STARTED?
 // Never closes on mere "answered" (text/call/read_at).
+// A partial-delivery bell — or one whose Approve & send tap is currently in
+// flight (buttonClaim.action === 'approve_send') — stays open against generic
+// customer-level estimate handoffs so a concurrent relevance sweep cannot close
+// the alert before partialDeliveryPending lands (and a later email never closes
+// a failed-SMS alert). Still closes on a booked visit or accepted/declined/archived.
+function partialEstimateFloor(meta, startedAt) {
+  const approvalInFlight = meta?.buttonClaim?.action === 'approve_send';
+  if (meta?.partialDeliveryPending !== true && !approvalInFlight) {
+    return { estimateSince: startedAt, skipEstimateHandoff: false };
+  }
+  return { estimateSince: startedAt, skipEstimateHandoff: true };
+}
+
 function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   const meta = parseMeta(row.metadata);
   const callSid = callSidOfBell(meta);
@@ -595,7 +608,7 @@ function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   const customerIds = [...new Set([call.customer_id, lead && !lead.deleted_at ? lead.customer_id : null, linked ? linked.customer_id : null,
     ...((sidLeads.get(callSid) || []).length === 1 ? [sidLeads.get(callSid)[0].customer_id] : [])]
     .map((id) => (id ? uuidOrNull(String(id)) : null)).filter(Boolean))];
-  return customerIds.length ? { startedAt, customerIds } : null;
+  return customerIds.length ? { startedAt, customerIds, ...partialEstimateFloor(meta, startedAt) } : null;
 }
 
 // An estimate truly unlinked to any customer or lead (neither customer_id,
@@ -719,16 +732,17 @@ async function resolveOutcomeMovedOn(conn, subjects, targetMap) {
   const phoneKeys = [...new Set([...phoneByCustomer.values()].map(canonicalPhoneKey).filter(Boolean))];
   const recipients = await loadPhoneRecipients(conn, phoneKeys);
   for (const [cid, phone] of phoneByCustomer) addRecipient(recipients, canonicalPhoneKey(phone), `customer:${cid}`);
-  for (const [id, { startedAt, customerIds }] of subjects) {
+  for (const [id, { startedAt, customerIds, estimateSince = startedAt, skipEstimateHandoff = false }] of subjects) {
     if (customerIds.some((c) => booked.get(c) && new Date(booked.get(c)).getTime() > startedAt.getTime())) {
       targetMap.set(id, 'A visit was booked');
       continue;
     }
+    if (skipEstimateHandoff) continue;
     for (const customerId of customerIds) {
       const phone = phoneByCustomer.get(customerId) || '';
       const phoneKey = canonicalPhoneKey(phone);
       const uniqueOwner = Boolean(phoneKey && recipients.get(phoneKey)?.size === 1 && recipients.get(phoneKey).has(`customer:${customerId}`));
-      const base = handedOffWithin(conn('estimates'), startedAt);
+      const base = handedOffWithin(conn('estimates'), estimateSince);
       const query = uniqueOwner
         ? whereEstimateForUniqueCustomer(base, customerId, phoneKey)
         : whereEstimateCustomerOwnership(base, customerId);
@@ -810,7 +824,8 @@ function smsQuoteSubjectOf(row, est, data, customersByPeer) {
   }
   const bellMs = row.created_at ? new Date(row.created_at).getTime() : NaN;
   if (!customerIds.length || !Number.isFinite(bellMs)) return null;
-  return { startedAt: new Date(bellMs), customerIds };
+  const startedAt = new Date(bellMs);
+  return { startedAt, customerIds, ...partialEstimateFloor(parseMeta(row.metadata), startedAt) };
 }
 
 // Text-origin estimator bells (smsThreadKey, no callSid; owner 2026-12-02): settled when the named estimate itself
@@ -1439,7 +1454,14 @@ function leadContactedMovedOn(s) {
 // An estimator call bell (CALL_QUOTE_CLASS): settled once a quote reached the call's customer or lead, or a live visit
 // was booked for them, after the call started (loadCallQuoteMovedOn). Nothing else: not read_at, not a call row, not a
 // lead's status.
-const callQuoteSettled = (s) => (s.callQuoteUnknown ? null : s.callQuoteReason);
+const callQuoteSettled = (s) => {
+  if (s.callQuoteUnknown) return null;
+  if (s.meta?.partialDeliveryPending === true) {
+    const ended = settledSmsEstimateReason(s.estimate);
+    if (ended) return ended;
+  }
+  return s.callQuoteReason;
+};
 const smsQuoteSettled = (s) => (s.smsQuoteUnknown ? null : s.smsQuoteReason);
 
 // A technician's held estimate (tech-estimate-office-bell.js, doneWhen `estimate_sent_or_closed`): the office had to check it
@@ -2070,15 +2092,29 @@ async function voicemailCallbackReminderPass(now, clock) {
   }
 }
 
+// Held AI call quote draft 30-min reminder (draft-review-reminder.js; owner 2026-12-14): an open estimator_engine
+// draft bell whose estimate is still an unsent draft after 30 business minutes (Mon-Sat 8 AM-6 PM ET) sends ONE
+// admin-only phone banner. After the closes above, so a bell this run just closed sends nothing.
+async function draftReviewReminderPass(now, clock) {
+  try {
+    return (await require('./draft-review-reminder').runDraftReviewReminder({ now, ...(clock ? { clock } : {}) })).reminded || null;
+  } catch (err) {
+    logger.warn(`[alert-relevance] the draft review reminder pass failed: ${errSummary(err)}`);
+    return null;
+  }
+}
+
 // The reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
 async function reminderPasses(now, clock) {
   const leadCallReminders = await leadCallReminderPass(now, clock);
   const newLeadRealerts = await newLeadRealertPass(now, clock);
   const voicemailCallbackReminders = await voicemailCallbackReminderPass(now, clock);
+  const draftReviewReminders = await draftReviewReminderPass(now, clock);
   return {
     ...(leadCallReminders ? { leadCallReminders } : {}),
     ...(newLeadRealerts ? { newLeadRealerts } : {}),
     ...(voicemailCallbackReminders ? { voicemailCallbackReminders } : {}),
+    ...(draftReviewReminders ? { draftReviewReminders } : {}),
   };
 }
 

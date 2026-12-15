@@ -1406,7 +1406,7 @@ router.post('/sms', async (req, res) => {
     if ((numberConfig.type === 'domain_tracking' || numberConfig.type === 'van_tracking') && !customer && !staffSender && !smsReaction && !courtesyOnly && (Body || inboundMedia.length)) {
       try {
         await require('../services/sms-reply-alert-delivery').ringTrackingLineTextBell({
-          From,
+          From, To,
           MessageSid,
           source: numberConfig.domain || 'van wrap',
           message: Body,
@@ -1502,11 +1502,8 @@ router.post('/sms', async (req, res) => {
     res.type('text/xml').send('<Response></Response>');
     setImmediate(() => { void (async () => {
      try {
-    await ringInboundNotifications({
-      customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-      To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
-      leadPreference: intakeLeadPreference,
-    });
+    await ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, leadPreference: intakeLeadPreference });
+    void require('../services/cold-text-auto-reply').maybeSendColdTextAutoReply({ from: From, to: To, body: Body, customer, complianceEligible, knownCallerRecord, knownCallerLookupFailed, staffSender, smsReaction, courtesyOnly, complianceCommand, solicitation, solicitationEnforced, recruitingReply, recruitingLedgerEvidence, recruitingLedgerLookupFailed, mediaCount: inboundMedia.length, smsLogEntry });
 
     // Van wrap tracking — new lead flow
     if (numberConfig.type === 'tracking' && !staffSender) {

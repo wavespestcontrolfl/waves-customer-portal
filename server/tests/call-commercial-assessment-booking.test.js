@@ -1356,4 +1356,161 @@ describe('codex #6046 round 11', () => {
       expect(replay.match(/'price_discussed'/g).length).toBeGreaterThanOrEqual(2);
     });
   });
+
+  describe('V1-retired commercial assessments (owner ruling 2026-12-14)', () => {
+    const { commercialAssessmentBookableFor, auditCommercialAssessmentBookableFor } = require('../services/call-recording-processor')._test;
+    const { resolveCallBookingCatalogService, resolveCallBookingPrice } = require('../services/call-booking-catalog');
+    const { synthesizeExtractedFromV2 } = require('../services/call-v1-retirement');
+    const { flatView } = require('../utils/extraction-compat');
+
+    const ROACH_ROW = { id: 'svc-roach', name: 'Cockroach Treatment', service_key: 'cockroach_control', billing_type: 'one_time', base_price: 350, pricing_type: 'fixed' };
+    const RODENT_EXCL_ROW = { id: 'svc-excl', name: 'Rodent Exclusion', service_key: 'rodent_exclusion', billing_type: 'one_time', base_price: 550, pricing_type: 'fixed' };
+    const WASP_ROW = { id: 'svc-wasp', name: 'Bee / Wasp Nest Removal Service', service_key: 'wasp_removal', billing_type: 'one_time', base_price: 175, pricing_type: 'fixed' };
+    const CATALOG = [ASSESSMENT_ROW, ONE_TIME_ROW, RECURRING_ROW, ROACH_ROW, RODENT_EXCL_ROW, WASP_ROW];
+
+    test('V1-retired Waves Assessment books cleanly across pest categories (roach, exclusion, stinging_insect), routes end-to-end, and never bills', () => {
+      const scenarios = [
+        { category: 'pest_general', transcript: 'Caller: We have German roaches in our salon kitchen and may want monthly service. Agent: Let us do a free assessment Thursday at noon.' },
+        { category: 'exclusion', transcript: 'Caller: We hear rats in the warehouse ceiling and need sealing. Agent: Let us schedule a free assessment Thursday at noon.' },
+        { category: 'stinging_insect', transcript: 'Caller: We have wasps by our shop entrance. Agent: Let us schedule a free assessment Thursday at noon.' },
+      ];
+      for (const { category, transcript } of scenarios) {
+        const v2 = extraction({
+          service: { primary_service_category: category, specific_service_name: 'Waves Assessment', price_discussed: false },
+        });
+        v2.meta = { ...v2.meta, schema_version: '1.30.0' };
+        v2.caller = { ...v2.caller, phone_e164: '+19415550100' };
+        const synthesized = synthesizeExtractedFromV2(v2, { flatView });
+        const check = commercialAssessmentBookableFor({
+          extracted: synthesized,
+          preAdoptionExtracted: { ...synthesized },
+          transcription: transcript,
+          services: CATALOG,
+        });
+        expect(check(v2)).toBe(true);
+        expect(auditCommercialAssessmentBookableFor({
+          extracted: { ...synthesized, pre_adoption_service_fields: {} },
+          transcription: transcript,
+          services: CATALOG,
+        })(v2)).toBe(true);
+
+        // End-to-end routing approves the V1-retired outbound assessment cleanly.
+        const bookableOutbound = commercialAssessmentBookableFor({
+          extracted: synthesized,
+          preAdoptionExtracted: { ...synthesized },
+          transcription: OUTBOUND,
+          services: CATALOG,
+        });
+        expect(route(v2, {
+          transcript: OUTBOUND,
+          commercialOutbound: true,
+          commercialAssessmentBookable: bookableOutbound,
+          commercialAssessmentV1Views: [synthesized],
+        }).allowed).toBe(true);
+
+        // Write-time merge matches booking resolution and bills $0 / null.
+        const mergedAtWrite = {
+          ...synthesized,
+          matched_service: 'Waves Assessment',
+          specific_service_name: 'Waves Assessment',
+          requested_service: category,
+        };
+        const row = resolveCallBookingCatalogService({ extracted: mergedAtWrite, transcription: transcript, services: CATALOG, v2Extraction: v2 });
+        expect(row).toBe(ASSESSMENT_ROW);
+        expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: row, v2Extraction: v2 })).toEqual({ price: null, source: null });
+      }
+    });
+
+    test('V1-retired Waves Assessment fails closed on coarse/null specific_service_name, secondary_categories, additional_properties, or ambiguous flag', () => {
+      const makeV2 = (patch = {}) => ({
+        ...extraction({ service: { primary_service_category: 'pest_general', specific_service_name: 'Waves Assessment', price_discussed: false } }),
+        meta: { schema_version: '1.30.0' },
+        ...patch,
+      });
+      const synthesized = synthesizeExtractedFromV2(makeV2(), { flatView });
+      const check = commercialAssessmentBookableFor({
+        extracted: synthesized,
+        preAdoptionExtracted: { ...synthesized },
+        transcription: OUTBOUND,
+        services: CATALOG,
+      });
+      expect(check(makeV2({ service_request: { primary_service_category: 'inspection_only', specific_service_name: null } }))).toBe(false);
+      expect(check(makeV2({ service_request: { primary_service_category: 'pest_general', specific_service_name: 'Waves Assessment', secondary_categories: ['rodent'] } }))).toBe(false);
+      expect(check(makeV2({ property: { ...extraction().property, additional_properties: [{ street_line_1: '200 Bay Rd' }] } }))).toBe(false);
+      expect(check(makeV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(false);
+      expect(check(makeV2({ triage_flags: ['multi_property_call'] }))).toBe(false);
+      expect(check(null)).toBe(false);
+
+      // A declined WDO pick that the catalog resolver would substitute into Waves Assessment
+      // MUST NOT qualify as a V1-retired commercial assessment (original V2 pick must be assessment).
+      const WDO_ROW = { id: 'svc-wdo', name: 'WDO Inspection (Termite Letter)', service_key: 'wdo_inspection', billing_type: 'one_time', base_price: 150, pricing_type: 'fixed' };
+      const declinedWdoV2 = makeV2({
+        service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', price_discussed: false },
+      });
+      const declinedWdoSynth = synthesizeExtractedFromV2(declinedWdoV2, { flatView });
+      const checkDeclinedWdo = commercialAssessmentBookableFor({
+        extracted: declinedWdoSynth,
+        preAdoptionExtracted: { ...declinedWdoSynth },
+        transcription: 'Caller: We do not need a WDO report, just a general look Thursday at noon.',
+        services: [...CATALOG, WDO_ROW],
+      });
+      expect(checkDeclinedWdo(declinedWdoV2)).toBe(false);
+
+      // Placeholder specific_service_name ("unknown") for stinging_insect (no coarse V2 match) MUST NOT clobber matched_service,
+      // while a conflicting V2 category ("pest_general" + "unknown") MUST overwrite stale V1 WDO with the V2 coarse match,
+      // and an unmatched concrete V2 termite service MUST overwrite a stale V1 WDO match.
+      const { v2BookingServiceView } = require('../services/call-recording-processor')._test;
+      expect(typeof v2BookingServiceView).toBe('function');
+      const view = v2BookingServiceView(
+        { matched_service: 'Bee / Wasp Nest Removal Service', specific_service_name: null },
+        makeV2({ service_request: { primary_service_category: 'stinging_insect', specific_service_name: 'unknown' } }),
+        CATALOG,
+      );
+      expect(view.matched_service).toBe('Bee / Wasp Nest Removal Service');
+      const conflictPlaceholderView = v2BookingServiceView(
+        { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: null },
+        makeV2({ service_request: { primary_service_category: 'pest_general', specific_service_name: 'unknown' } }),
+        [...CATALOG, WDO_ROW],
+      );
+      expect(conflictPlaceholderView.matched_service).toBe('General Pest Control');
+      const termiteView = v2BookingServiceView(
+        { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: null },
+        makeV2({ service_request: { primary_service_category: 'termite', specific_service_name: 'Termite Spot Treatment' } }),
+        [...CATALOG, WDO_ROW],
+      );
+      expect(termiteView.matched_service).toBe('Termite Spot Treatment');
+
+      // Model-supplied v1_retired in raw V1 JSON must be stripped by normalizeCallExtraction
+      // so a V1 response cannot spoof V1-retirement and skip independent V1 disagreement checks.
+      const { normalizeCallExtraction } = require('../utils/intake-normalize');
+      const normalizedModelV1 = normalizeCallExtraction({
+        matched_service: 'Rodent Control',
+        specific_service_name: 'Rodent Exclusion',
+        v1_retired: true,
+      });
+      expect(normalizedModelV1.v1_retired).toBeUndefined();
+      const spoofCheck = commercialAssessmentBookableFor({
+        extracted: normalizedModelV1,
+        preAdoptionExtracted: { ...normalizedModelV1 },
+        transcription: 'Caller: Can you inspect our commercial shop Thursday at noon?',
+        services: CATALOG,
+      });
+      expect(spoofCheck(makeV2({
+        service_request: { primary_service_category: 'exclusion', specific_service_name: 'Waves Assessment' },
+      }))).toBe(false);
+
+      // Independent V1 WDO disagreement MUST NOT be erased by a V2-only WDO refusal when V1 was NOT retired.
+      const v1WdoExtracted = { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: 'WDO Inspection (Termite Letter)' };
+      const v1DisagreeCheck = commercialAssessmentBookableFor({
+        extracted: v1WdoExtracted,
+        preAdoptionExtracted: { ...v1WdoExtracted },
+        transcription: 'Caller: Can you come look at our commercial shop Thursday at noon?',
+        services: [...CATALOG, WDO_ROW],
+      });
+      expect(v1DisagreeCheck(makeV2({
+        service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' },
+        meta: { schema_version: '1.30.0', call_summary: 'Caller explicitly declined a WDO report and wants an assessment.' },
+      }))).toBe(false);
+    });
+  });
 });

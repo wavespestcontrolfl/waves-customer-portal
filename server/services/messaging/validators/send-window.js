@@ -126,6 +126,9 @@ const OPERATOR_ENTRY_POINTS = new Set([
 //     the moment. Those are the night-blast incidents this window exists
 //     to stop; unfencing them is a new owner ruling, not a PR nit.
 const CUSTOMER_ACTION_ENTRY_POINTS = new Set([
+  // Owner 2026-12-14 ("do auto text", dark behind GATE_COLD_TEXT_AUTO_REPLY):
+  // immediate 1-segment reply to a cold service inquiry text (never deferred).
+  'cold_text_auto_reply',
   // Owner 2026-11-02 ("text and bell"): the CALL or TEXT offer to a current or
   // past customer who just sent the quote form goes out at once, at any hour,
   // like the lead text (services/lead-auto-reply.js).
