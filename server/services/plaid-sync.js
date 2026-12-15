@@ -638,9 +638,22 @@ function sameMoneyFields(row, r) {
 // sees the bank's latest values.
 async function noticedTransactionIds(trx, transactionIds, into = new Set()) {
   const ids = [...new Set(transactionIds.filter(Boolean))];
+  const [hasChecks, hasOrphans] = await Promise.all([
+    trx.schema.hasTable('check_deposits'),
+    trx.schema.hasTable('check_deposit_orphans'),
+  ]);
   for (let i = 0; i < ids.length; i += 500) {
-    const rows = await trx('inbound_payment_notices').whereIn('plaid_transaction_id', ids.slice(i, i + 500)).select('plaid_transaction_id');
+    const chunk = ids.slice(i, i + 500);
+    const rows = await trx('inbound_payment_notices').whereIn('plaid_transaction_id', chunk).select('plaid_transaction_id');
     for (const r of rows) into.add(r.plaid_transaction_id);
+    if (hasChecks) {
+      const checkRows = await trx('check_deposits').whereIn('plaid_transaction_id', chunk).select('plaid_transaction_id');
+      for (const r of checkRows) into.add(r.plaid_transaction_id);
+    }
+    if (hasOrphans) {
+      const orphanRows = await trx('check_deposit_orphans').whereIn('plaid_transaction_id', chunk).select('plaid_transaction_id');
+      for (const r of orphanRows) into.add(r.plaid_transaction_id);
+    }
   }
   return into;
 }

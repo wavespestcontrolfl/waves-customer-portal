@@ -229,6 +229,8 @@ const RERING = [
     decision: 'expire: only a new unexpected booking crash on a confirmed call raises it again' },
   { emitter: 'termite-quote-rescue', files: ['services/termite-quote-rescue-alerts.js'], prefixes: ['termite-draft-stale:', 'termite-quote-hot-unfollowed:'], kind: 'periodic',
     decision: 'expire, capped: while a stale termite draft or unfollowed multi-view termite quote stays open, the daily sweep raises one fresh row (auto-closes on send/follow-up)' },
+  { emitter: 'email-sync-health', files: ['services/email/email-sync-health.js'], prefixes: ['email-sync-health:'], kind: 'periodic',
+    decision: 'expire, capped: while Gmail sync cursor stays missing/stale or historical emails trigger live automation, the next hourly check raises one fresh row' },
 ];
 
 const parseMeta = (metadata) => {

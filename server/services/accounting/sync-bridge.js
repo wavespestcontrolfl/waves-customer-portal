@@ -40,6 +40,7 @@ const {
   reverseJournalEntry,
   linkJournalEntryVendor,
 } = require('./ledger');
+const { checkDepositBankEvidenceValid, recordPreviewUndepositedDebit, syncCheckDepositTransfers } = require('./check-deposit-sync');
 const rules = require('./posting-rules');
 const plaidReconcile = require('./plaid-reconcile');
 
@@ -392,6 +393,7 @@ async function previewEntry(entryInput, ctx, bucket, { isAdjustment = false } = 
   }
 
   if (key) ctx.caches.seenPreviewKeys.add(key);
+  recordPreviewUndepositedDebit(ctx, key, entryInput);
   if (isAdjustment) ctx.stats[bucket].would_adjust += 1;
   else ctx.stats[bucket].would_post += 1;
   return true;
@@ -4536,6 +4538,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
     refunds: makeBucket({ reversed: 0, would_reverse: 0, needs_review: [] }),
     stripe_fees: makeBucket(),
     stripe_payouts: makeBucket(),
+    check_deposits: makeBucket({ needs_review: [] }),
     expenses: makeBucket({
       adjusted: 0,
       would_adjust: 0,
@@ -4562,6 +4565,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
   await syncManualRefunds(conn, from, to, ctx);
   await syncStripeFees(conn, from, to, ctx);
   await syncStripePayouts(conn, from, to, ctx);
+  await syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps, { isTestCustomerRow, resolveBankTxnGlAccount, postOrPreview, loadBankFlowCutovers });
   await syncExpenses(conn, from, to, ctx, plaidGlLookup, bankCaps);
   await syncPayrollRuns(conn, from, to, ctx);
   await syncPayrollSettlements(conn, from, to, ctx, plaidGlLookup, bankCaps);
@@ -4610,4 +4614,5 @@ module.exports = {
   buildRefundedDepositRestorePayload,
   buildInvoiceDeltaEntry,
   timestampToUtcDate,
+  checkDepositBankEvidenceValid,
 };

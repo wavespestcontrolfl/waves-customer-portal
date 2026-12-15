@@ -86,6 +86,9 @@ const {
   canShareHour,
   packingPolicyForTech,
 } = require('../scheduling/shared-arrival-windows');
+const {
+  loadDayBlocks, blocksForTechDate, toSimBlock, hasBlockCoords, stripLocatedBlockCoords,
+} = require('../scheduling/day-blocks');
 
 const DEFAULT_DAYS_AHEAD = 14;
 const MAX_DAYS_AHEAD = 30;
@@ -210,11 +213,24 @@ async function loadReminder24hOffIds(conn, rows) {
  * slot's start when that slot is on `dateStr` (toldStartsOnDate; the 2-hour told shift, owner 2026-11-24). A failed read
  * fails CLOSED: every stop counts as told an hour, no stop has a told start, so the day stays fixed.
  */
+function mergeSignupToldIds(out, signupIds) {
+  for (const id of signupIds || []) {
+    out.told.add(id);
+    out.toldStart.delete(id);
+    out.toldCap.delete(id);
+  }
+  return out;
+}
+
 async function loadToldLevels(conn, rows, now, dateStr) {
   const ids = rows.map((r) => r.id);
   try {
-    const facts = await require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now);
-    return toldFactsOf(facts, ids, dateStr);
+    const toldVisits = require('../auto-dispatch/told-visits');
+    return await toldVisits.readSnapshot(conn, async (snap) => {
+      const facts = await toldVisits.loadPromiseFacts(snap, ids, now);
+      const out = toldFactsOf(facts, ids, dateStr);
+      return mergeSignupToldIds(out, await toldVisits.loadSignupEmailToldVisitIds(snap, ids, now));
+    });
   } catch (err) {
     logger.warn(`[day-replan] the told-level read failed (${err.message}); the day stays fixed`);
     return { told: new Set(ids), dayTold: new Set(), toldStart: new Map(), toldCap: new Map() };
@@ -433,7 +449,9 @@ function rowIntrinsicFixedReason(row) {
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
-  if (require('../auto-dispatch/eligibility').isMultiHourDedicatedBlock(row)) return 'multi_hour_block';
+  const eligMod = require('../auto-dispatch/eligibility');
+  if (eligMod.isMultiHourDedicatedBlock(row)) return 'multi_hour_block';
+  if (eligMod.isRecurringFirstVisit(row)) return 'recurring_first_visit';
   // A booking still waiting for the office's review (a voice-agent or legacy outbound-review row, not yet confirmed)
   // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
   if (officeReviewPending(row)) return 'office_review_pending';
@@ -487,13 +505,17 @@ function blockedHoursFor(rows, techId, techBlind) {
 // keepInvalid: every block, also one with no valid span, as dispatch reads them (arrival-route.js), so a caller can
 // leave the day unmeasured where dispatch's simulation refuses it (the route check). Unset: unchanged.
 async function loadBlocks(conn, dateStr, techId, { keepInvalid = false } = {}) {
-  const rows = await conn('tech_schedule_blocks')
-    .where({ date: dateStr }).whereNot('block_type', 'available')
-    .where((q) => q.where('technician_id', techId).orWhereNull('technician_id'))
-    .select('id', 'start_time', 'end_time');
-  const blocks = rows.map((r) => ({ startMin: hhmmToMin(r.start_time), endMin: hhmmToMin(r.end_time) }));
-  return keepInvalid ? blocks
-    : blocks.filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin);
+  const raw = await loadDayBlocks(conn, {
+    date: dateStr,
+    technicianId: techId,
+    includeScheduleBlocks: true,
+    includeReminders: Boolean(techId),
+    keepInvalid,
+  });
+  if (keepInvalid && raw.some((b) => !Number.isFinite(b.startMin) || !Number.isFinite(b.endMin) || b.endMin <= b.startMin)) {
+    return raw.map((b) => ({ startMin: b.startMin, endMin: b.endMin }));
+  }
+  return blocksForTechDate(raw, techId, dateStr).map(toSimBlock);
 }
 
 /** True when one block covers the whole working day (open to close). */
@@ -736,6 +758,53 @@ function outsideShift(row, shift) {
   return startMin == null || startMin < shift.startMin || endMin > shift.endMin ? 'outside_shift' : null;
 }
 
+function stripOneLocatedBlock(blocks, targetIdx) {
+  return blocks.map((b, idx) => (idx === targetIdx ? { startMin: b.startMin, endMin: b.endMin } : b));
+}
+
+function planWithLocatedFallback(env, { rows, entries, blocks, origin, techId, dayContext }) {
+  const locatedIndices = blocks.reduce((acc, b, idx) => (hasBlockCoords(b) ? [...acc, idx] : acc), []);
+  if (locatedIndices.length > 1) {
+    let bestPick = null;
+    for (const idx of locatedIndices) {
+      const candidateBlocks = stripOneLocatedBlock(blocks, idx);
+      const retry = planEntries(env, { rows, entries, blocks: candidateBlocks, origin, techId, dayContext });
+      if (retry.result.best && (!bestPick || retry.result.best.driveMin < bestPick.planned.result.best.driveMin)) {
+        bestPick = { planned: retry, effectiveBlocks: candidateBlocks, locatedBlockDowngraded: true };
+      }
+    }
+    if (bestPick) return bestPick;
+  }
+  const downgraded = stripLocatedBlockCoords(blocks);
+  const retry = planEntries(env, { rows, entries, blocks: downgraded, origin, techId, dayContext });
+  if (retry.result.best) {
+    return { planned: retry, effectiveBlocks: downgraded, locatedBlockDowngraded: true };
+  }
+  return null;
+}
+
+function planWithFallbacks(env, { rows, entries, blocks, origin, techId, dayContext }) {
+  const base = planEntries(env, { rows, entries, blocks, origin, techId, dayContext });
+  if (base.result.best || base.result.reason === 'search_budget_exceeded') {
+    return { planned: base, effectiveEntries: entries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
+  }
+  const hasSoftDry = entries.some((e) => e.prefSource === 'dry_time');
+  const relaxedEntries = hasSoftDry ? relaxDryTimeEntries(entries, dayContext) : null;
+  if (relaxedEntries) {
+    const retry = planEntries(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
+    if (retry.result.best) {
+      return { planned: retry, effectiveEntries: relaxedEntries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
+    }
+  }
+  if (blocks.some(hasBlockCoords)) {
+    const first = planWithLocatedFallback(env, { rows, entries, blocks, origin, techId, dayContext });
+    if (first) return { ...first, effectiveEntries: entries };
+    const second = relaxedEntries && planWithLocatedFallback(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
+    if (second) return { ...second, effectiveEntries: relaxedEntries };
+  }
+  return { planned: base, effectiveEntries: entries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
+}
+
 async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext }) {
   const reason = skipReason(rows);
   if (reason) return { skip: { reason } };
@@ -747,17 +816,18 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
-  let effectiveEntries = entries;
-  let planned = planEntries(env, { rows, entries: effectiveEntries, blocks, origin, techId, dayContext });
-  if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && entries.some((e) => e.prefSource === 'dry_time')) {
-    const relaxedEntries = relaxDryTimeEntries(entries, dayContext);
-    const retry = planEntries(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
-    if (retry.result.best) {
-      effectiveEntries = relaxedEntries;
-      planned = retry;
-    }
-  }
-  const plan = { entries: effectiveEntries, blocks, origin, dayContext, ...planned, hash: versionHash(dayContext.allRows) };
+  const { planned, effectiveEntries, effectiveBlocks, locatedBlockDowngraded } = planWithFallbacks(env, {
+    rows, entries, blocks, origin, techId, dayContext,
+  });
+  const plan = {
+    entries: effectiveEntries,
+    blocks,
+    ...(locatedBlockDowngraded ? { effectiveBlocks, locatedBlockDowngraded: true } : {}),
+    origin,
+    dayContext,
+    ...planned,
+    hash: versionHash(dayContext.allRows),
+  };
   // The day's own bounds ride with the plan when a shift or shared-window policy set them (boundsOf / apply.js).
   if (env !== runEnv) {
     Object.assign(plan, {
@@ -837,9 +907,11 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
     },
   });
   // The app's own simulator has the last word on the planner's best plan.
+  const hasLocated = (blocks || []).some(hasBlockCoords);
   const check = appSimCheck({
     groups: rowGroups, baselineOrder: result.current.order, best: result.best, origin,
     departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
+    ...(hasLocated ? { locatedBlocks: blocks } : {}),
     ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
   });
   let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin, {
@@ -1434,6 +1506,7 @@ function applyDeps() {
     loadReminder24hOffIds,
     loadManualSmsTimePromiseIds,
     loadPromiseFacts: (conn, ids, now) => require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now),
+    loadSignupEmailToldVisitIds: (conn, ids, now) => require('../auto-dispatch/told-visits').loadSignupEmailToldVisitIds(conn, ids, now),
     toldFactsOf,
     // Whether the visit's time is now a set time (apply.js toldLockFacts).
     loadSetTime,

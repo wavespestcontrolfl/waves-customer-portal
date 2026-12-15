@@ -767,6 +767,38 @@ function buildStripePayoutEntry({
 }
 
 /**
+ * 5b. Paper Check Deposit Settled to Operating Bank Account.
+ *     DR 1010 Checking (or mapped Plaid bank GL account) / CR 1060 Undeposited Funds.
+ */
+function buildCheckDepositTransferEntry({
+  checkDepositId,
+  depositDate,
+  amountCents,
+  bankAccountId = null,
+  bankAccountCode = SYSTEM_CODES.CHECKING_PRIMARY,
+  bankTransactionId = null,
+  reference = null,
+}) {
+  const amt = posInt(amountCents, 'amountCents');
+  if (amt <= 0) throw new AccountingError(400, 'Check deposit amount must be > 0');
+
+  return {
+    entryDate: depositDate,
+    entryType: 'transfer',
+    basisScope: 'both',
+    sourceType: 'check_deposit',
+    sourceId: String(checkDepositId),
+    idempotencyKey: `check-deposit:${checkDepositId}`,
+    reference: reference || String(checkDepositId),
+    memo: `Paper check deposited to bank (${reference || checkDepositId})`,
+    lines: [
+      { accountId: bankAccountId, accountCode: bankAccountId ? null : bankAccountCode, debitCents: amt, creditCents: 0, bankTransactionId },
+      { accountCode: SYSTEM_CODES.UNDEPOSITED_FUNDS, debitCents: 0, creditCents: amt },
+    ],
+  };
+}
+
+/**
  * 6. Expense / Split Purchase / Shared Bill / Loan Payment.
  *    Supports arbitrary split lines (e.g. loan principal to 2500 + interest to 6610 Line 16b,
  *    or shared bill business-% to expense + personal-% to 3100 Owner Draws).
@@ -1318,6 +1350,7 @@ module.exports = {
   buildDisputeReinstatementEntry,
   buildCustomerCreditEntry,
   buildStripePayoutEntry,
+  buildCheckDepositTransferEntry,
   buildExpenseEntry,
   buildExpenseRefundEntry,
   buildTransferEntry,

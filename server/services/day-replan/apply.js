@@ -49,6 +49,7 @@ const { staleOrderReasons, promisedWindowOrder } = require('../route-reorder-win
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { withHour, appSimCheck, coVisitGroups } = require('./app-sim');
 const { DEFAULT_OPTIONS, computeOverlapMaxReturnAtMin, OVERLAP_CLEAR_MAX_EXTRA_END_MIN } = require('./planner');
+const { blocksFingerprint, hasBlockCoords } = require('../scheduling/day-blocks');
 
 const INITIATOR = 'day_replan';
 const REASON_CODE = 'day_replan';
@@ -174,8 +175,11 @@ function finalRoute(fresh, env, techId) {
   const ordered = best.order.flatMap((id) => groupOf.get(String(id)) || []);
   const numbered = ordered.map((r, i) => ({ ...r, route_order: i + 1, window_start: (toStart.has(String(r.id)) ? withHour(r, toStart.get(String(r.id))) : r).window_start }));
   if (staleOrderReasons(numbered, numbered, { futureDay: true }).length > 0) return null;
+  const activeBlocks = fresh.effectiveBlocks || fresh.blocks || [];
+  const hasLocated = activeBlocks.some(hasBlockCoords);
   const sim = appSimCheck({
     groups: finalGroups, baselineOrder: best.order, best: null, origin: fresh.origin, departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
+    ...(hasLocated ? { locatedBlocks: activeBlocks, strictBaseline: true } : {}),
   });
   const planned = fresh.check.planned;
   if (!sim.current || !planned || sim.current.driveMin !== planned.driveMin || sim.current.endMin !== planned.endMin) return null;
@@ -222,7 +226,16 @@ async function toldLockFacts(trx, deps, { row, id, dateStr }) {
  */
 async function promiseLevelFacts(trx, deps, { id, dateStr }) {
   try {
-    return deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    const out = deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    if (typeof deps.loadSignupEmailToldVisitIds === 'function') {
+      const signupIds = await deps.loadSignupEmailToldVisitIds(trx, [id], deps.now());
+      for (const sid of signupIds || []) {
+        out.told.add(sid);
+        out.toldStart.delete(sid);
+        out.toldCap.delete(sid);
+      }
+    }
+    return out;
   } catch (_) {
     return { told: new Set([id]), dayTold: new Set(), toldStart: new Map(), toldCap: new Map() };
   }
@@ -254,6 +267,12 @@ async function resolveRecheckManualSms(trx, deps, row, dateStr, preloaded) {
   return null;
 }
 
+async function assertCustomerCommsFree(trx, row) {
+  if (!row.customer_id || !trx || !trx.isTransaction || typeof trx.raw !== 'function') return;
+  const locked = await require('../../utils/customer-comms-lock').tryLockCustomerComms(trx, row.customer_id);
+  if (!locked) throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: comms_in_flight'), { why: 'comms_in_flight' });
+}
+
 /**
  * The visit, read inside its own move transaction, must still be movable under the rules the planner used.
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
@@ -269,6 +288,7 @@ async function recheckVisit(trx, deps, {
   );
   if (!row) throw coded('NOT_MOVABLE', 'the visit no longer exists');
   if (visitHold.rowIsHeld(row)) throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: on_hold'), { why: 'on_hold' });
+  await assertCustomerCommsFree(trx, row);
   const live = (q) => q.whereNotIn('status', deps.excludedStatuses);
   const mate = row.visit_id != null
     ? await live(trx('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id })).first('id') : null;
@@ -296,7 +316,7 @@ async function recheckVisit(trx, deps, {
   if (why) throw Object.assign(coded('NOT_MOVABLE', `the visit is no longer movable: ${why}`), { why });
 }
 
-const sortedBlocks = (blocks) => JSON.stringify((blocks || []).map((b) => [b.startMin, b.endMin]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+const sortedBlocks = (blocks) => blocksFingerprint(blocks);
 const groupMembershipKey = (groups) => JSON.stringify(groups.map((g) => g.map((r) => String(r.id)).sort()).sort((a, b) => a[0].localeCompare(b[0])));
 
 /** The day under the locks must be exactly the day that was validated: every live row of the date, the technician's stops, co-visit groups and blocks. */
@@ -389,7 +409,7 @@ async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, f
     stops: techRows,
     origin: fresh?.origin,
     departureMin: env?.departureMin ?? 8 * 60,
-    blockedIntervals: fresh?.blocks || [],
+    blockedIntervals: fresh?.effectiveBlocks || fresh?.blocks || [],
     returnByMin: effectiveSharedReturnByMin(fresh),
     allowEqualHourPermutations: false,
   });

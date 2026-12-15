@@ -37,6 +37,7 @@ const dayReplanApply = require('../day-replan/apply');
 const { coVisitGroups } = require('../day-replan/app-sim');
 const { promisedWindowOrder, effectiveDayOrder } = require('../route-reorder-window-fit');
 const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
+const { blocksFingerprint } = require('../scheduling/day-blocks');
 
 const REPACK_INITIATOR = 'day_replan';
 const REPACK_REASON_CODE = 'auto_dispatch_repack';
@@ -46,7 +47,7 @@ function coded(code, message) {
 }
 
 function sortedBlocksKey(blocks) {
-  return JSON.stringify((blocks || []).map((b) => [b.startMin, b.endMin]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+  return blocksFingerprint(blocks);
 }
 
 function groupMembershipKey(groups) {

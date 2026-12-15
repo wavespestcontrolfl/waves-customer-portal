@@ -39,6 +39,7 @@ const { currentOrder } = require('../route-reorder-window-fit');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadArrivalRouteContext, evaluateArrivalPlacement, hasInsertionIncompatibleRow } = require('../scheduling/arrival-route');
+const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
 const { loadTechShifts, shiftBounds } = require('../technician-eligibility');
 const { SHIFT, capacityEnabled } = require('../scheduling/policy');
 const { toDateStr } = require('./dates');
@@ -204,11 +205,41 @@ function sameDestRoadSpecFor(finalChain, idA, idB, { date, startMinA, startMinB,
   };
 }
 
+function sharesStartHour(rows, startTime, techId = null) {
+  const start = String(startTime || '').slice(0, 5);
+  if (!start) return false;
+  return (rows || []).some((r) => (
+    r
+    && String(r.window_start || '').slice(0, 5) === start
+    && (techId == null || String(r.technician_id || '') === String(techId))
+    && !NOT_A_ROUTE_STOP_STATUSES.includes(String(r.status || ''))
+  ));
+}
+
+function samePhysicalOrder(rowsA, rowsB) {
+  const keyOf = (s) => (s.visit_id != null ? `v:${s.visit_id}` : `s:${s.id}`);
+  const keysA = currentOrder(physicalStops(rowsA)).map(keyOf);
+  const keysB = currentOrder(physicalStops(rowsB)).map(keyOf);
+  return keysA.length === keysB.length && keysA.every((k, idx) => k === keysB[idx]);
+}
+
+function clearTechRouteOrders(rows, destTechId) {
+  return (rows || []).map((r) => (
+    r && r.route_order != null && (destTechId == null || String(r.technician_id || '') === String(destTechId))
+      ? { ...r, route_order: null }
+      : r
+  ));
+}
+
 // Build the destination day's raw stop rows AFTER A lands (preserving every
 // grouped member row so physicalStops/routeCost/routeOrderCovers keep full
 // sibling durations and member IDs without double-collapsing). If A carries
 // a certified insertion order that no longer covers destStops, reject (null).
-function buildRawDestWithA(destStops, aStop, aCand) {
+// Beyond the route-order horizon, mirror apply.js:1348 + rebooker.js:430 —
+// writeOrderNumbers clears existing ranks on the destination technician's rows
+// whenever Leg A carries route_order_ids OR shares a start hour with an
+// existing destination stop, and clearing must not reorder existing physical stops.
+function buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon = false } = {}) {
   const placedA = {
     ...aStop,
     startMin: hhmmToMin(aCand.start_time),
@@ -216,25 +247,30 @@ function buildRawDestWithA(destStops, aStop, aCand) {
     window_end: aCand.end_time || null,
     route_order: null,
   };
-  if (Array.isArray(aCand.route_order_ids)) {
-    if (!routeOrderCovers(destStops, aCand.route_order_ids)) return null;
-    const rank = new Map();
-    aCand.route_order_ids.forEach((raw, idx) => {
-      const id = raw === '__candidate__' ? String(placedA.id) : String(raw);
-      rank.set(id, idx + 1);
-    });
-    return [...destStops, placedA].map((s) => (
-      s && rank.has(String(s.id)) ? { ...s, route_order: rank.get(String(s.id)) } : s
-    ));
+  if (Array.isArray(aCand.route_order_ids) && !routeOrderCovers(destStops, aCand.route_order_ids)) return null;
+  const hasRouteOrder = Array.isArray(aCand.route_order_ids) && aCand.route_order_ids.length > 0;
+  const destTechId = aCand.technician_id ?? null;
+  if (beyondHorizon && (hasRouteOrder || sharesStartHour(destStops, aCand.start_time, destTechId))) {
+    const clearedDest = clearTechRouteOrders(destStops, destTechId);
+    if (!samePhysicalOrder(destStops, clearedDest)) return null;
+    return [...clearedDest, placedA];
   }
-  return [...destStops, placedA];
+  if (!hasRouteOrder) return [...destStops, placedA];
+  const rank = new Map();
+  aCand.route_order_ids.forEach((raw, idx) => {
+    const id = raw === '__candidate__' ? String(placedA.id) : String(raw);
+    rank.set(id, idx + 1);
+  });
+  return [...destStops, placedA].map((s) => (
+    s && rank.has(String(s.id)) ? { ...s, route_order: rank.get(String(s.id)) } : s
+  ));
 }
 
 function jointDestinationMetrics({
-  destStops, destHome, aStop, bStop, aCand, bCand, bRouteOrderIds, currentScoreA, currentScoreB, vanDepartureMin, rampExtraMinutes = 0,
+  destStops, destHome, aStop, bStop, aCand, bCand, bRouteOrderIds, currentScoreA, currentScoreB, vanDepartureMin, rampExtraMinutes = 0, beyondHorizon,
 }) {
   if (!Array.isArray(destStops) || destStops.length === 0) return null;
-  const rawDestWithA = buildRawDestWithA(destStops, aStop, aCand);
+  const rawDestWithA = buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon });
   if (!rawDestWithA) return null;
   const useRouteOrder = Array.isArray(bRouteOrderIds);
   if (useRouteOrder && !routeOrderCovers(rawDestWithA, bRouteOrderIds)) return null;
@@ -370,9 +406,18 @@ async function verifyExactTwoStopDay(dbc, entryA, entryB, { expectedOrder = null
   return { techId, sourceDate, ...checked };
 }
 
-function stampRouteOrderWithA(rows, syntheticA, aRouteOrderIds) {
+function stampRouteOrderWithA(rows, syntheticA, aRouteOrderIds, { beyondHorizon = false } = {}) {
   const withA = [...rows, syntheticA];
-  if (!Array.isArray(aRouteOrderIds) || !aRouteOrderIds.length) return withA;
+  const hasRouteOrder = Array.isArray(aRouteOrderIds) && aRouteOrderIds.length > 0;
+  const destTechId = syntheticA?.technician_id ?? null;
+  // Match apply.js:1348 + rebooker.js:430: beyond the 14-day horizon,
+  // writeOrderNumbers runs (and clears route_order to NULL on the destination
+  // technician's rows) whenever Leg A carries certified route_order_ids OR
+  // shares a start hour with an existing eligible stop on that technician.
+  if (beyondHorizon && (hasRouteOrder || sharesStartHour(rows, syntheticA?.window_start, destTechId))) {
+    return clearTechRouteOrders(withA, destTechId);
+  }
+  if (!hasRouteOrder) return withA;
   const completedCount = rows.filter((r) => r && r.status === 'completed').length;
   const rank = new Map();
   aRouteOrderIds.forEach((raw, idx) => {
@@ -411,6 +456,7 @@ function syntheticRowFor(service, geo, cand, { planningExempt = false } = {}) {
     lat: geo.lat,
     lng: geo.lng,
     route_order: null,
+    created_at: service.created_at ?? null,
     ...(planningExempt ? { planning_exempt: true } : {}),
   };
 }
@@ -451,14 +497,15 @@ function usesArrivalRouting(config) {
 }
 
 async function checkSameDestArrival({ destCache, serviceA, geoA, serviceB, geoB, aCand, bCand, run }) {
-  if (!usesArrivalRouting(run.config)) return { ok: true, bRouteOrderIds: null };
+  if (!usesArrivalRouting(run.config)) return { ok: true, bRouteOrderIds: null, beyondHorizon: false };
   const arrivalMode = run.config.arrivalSearch === 'true';
+  const beyondHorizon = isBeyondRouteOrderHorizon(aCand.date, run.nowDate);
   const { context, shiftEndMin } = await loadSameDestContext(destCache, {
     destTech: aCand.technician_id, destDate: aCand.date, serviceB, geoB, run, arrivalMode,
   });
-  if (!context) return { ok: false, bRouteOrderIds: null };
+  if (!context) return { ok: false, bRouteOrderIds: null, beyondHorizon };
   const synA = syntheticRowFor(serviceA, geoA, aCand, { planningExempt: arrivalMode && !schedulingPlanMinutesOnly() });
-  const contextWithA = { ...context, rows: stampRouteOrderWithA(context.rows, synA, aCand.route_order_ids) };
+  const contextWithA = { ...context, rows: stampRouteOrderWithA(context.rows, synA, aCand.route_order_ids, { beyondHorizon }) };
   const canInsert = arrivalMode && cs().canPlaceInRoute([]) && !hasInsertionIncompatibleRow(contextWithA);
   const fit = evaluateArrivalPlacement(contextWithA, {
     windowStart: bCand.start_time,
@@ -468,11 +515,12 @@ async function checkSameDestArrival({ destCache, serviceA, geoA, serviceB, geoB,
     allowInsertion: canInsert,
     insertionMargin: canInsert,
     preserveExistingOrder: true,
+    preserveClockOrder: true,
     ...(shiftEndMin != null ? { shiftEndMin } : {}),
   });
-  if (!fit || !fit.feasible) return { ok: false, bRouteOrderIds: null };
+  if (!fit || !fit.feasible) return { ok: false, bRouteOrderIds: null, beyondHorizon };
   const bRouteOrderIds = canInsert ? activeRouteOrderIds(fit.routeOrder, contextWithA.rows, contextWithA.target.id) : null;
-  return { ok: true, bRouteOrderIds };
+  return { ok: true, bRouteOrderIds, beyondHorizon };
 }
 
 function occupiedOverlapCheck(serviceA, serviceB, aCand, bCand, occupiedByDate) {
@@ -637,6 +685,7 @@ async function evaluatePairCombinations({
         bRouteOrderIds: arrival.bRouteOrderIds, currentScoreA, currentScoreB,
         vanDepartureMin: run.config.departureMinutes,
         rampExtraMinutes: techRamp(run, aRow.cand.technician_id),
+        beyondHorizon: arrival.beyondHorizon === true,
       });
       if (!joint) continue;
       const { route_order_ids: _preAOrder, ...bCandBase } = bRow.cand;
@@ -888,6 +937,9 @@ module.exports = {
     legacyPairGapOk,
     livePairRowsValid,
     stampRouteOrderWithA,
+    buildRawDestWithA,
+    syntheticRowFor,
+    checkSameDestArrival,
     groupCandidateBuckets,
   },
 };

@@ -57,6 +57,8 @@
  * nearest-neighbour order. Tie-break: less drive, earlier end, fewer changed hours, then ids.
  */
 
+const { hasBlockCoords, LOCATED_BLOCK_ARRIVAL_GRACE_MIN } = require('../scheduling/day-blocks');
+
 const OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN = 15;
 const OVERLAP_CLEAR_MAX_EXTRA_END_MIN = 30;
 const OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP = 2;
@@ -207,9 +209,9 @@ function resolveOptions(options) {
   return merged;
 }
 
-/** Leg matrix: leg[i][j] for stops 0..n-1 and the origin as index n. */
-function buildLegs(stops, origin, legMin) {
-  const points = [...stops, origin];
+/** Leg matrix: leg[i][j] for stops 0..n-1, origin as index n, and locatedBlocks as n+1.. */
+function buildLegs(stops, origin, locatedBlocks, legMin) {
+  const points = [...stops, origin, ...(locatedBlocks || [])];
   return points.map((a, i) => points.map((b, j) => (i === j ? 0 : Number(legMin(a, b)) || 0)));
 }
 
@@ -282,10 +284,19 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     if (s.dryMorningClass === 'long') longIndices.push(i);
     else if (s.dryMorningClass === 'short') shortIndices.push(i);
   });
+  const locatedBlocks = blocks.filter((b) => hasBlockCoords(b) && b.endMin > departureMin).map((b, i) => ({
+    ...b,
+    lat: Number(b.lat),
+    lng: Number(b.lng),
+    legIdx: stops.length + 1 + i,
+  }));
+  const unlocatedBlocks = blocks.filter((b) => !hasBlockCoords(b));
   return {
     stops,
     n: stops.length,
-    leg: buildLegs(stops, origin, legMin),
+    locatedBlocks,
+    unlocatedBlocks,
+    leg: buildLegs(stops, origin, locatedBlocks, legMin),
     departureMin,
     opts,
     bound: opts.promiseMin - opts.marginMin,
@@ -354,15 +365,70 @@ function pickHour(ctx, stop, t, used1, used2, minSlot) {
   return null;
 }
 
-/** One stop appended to a partial plan; null when that makes the plan infeasible. */
-function step(ctx, state, idx) {
+function drivePastUnlocatedBlocks(unlocatedBlocks, departMin, driveMin) {
+  let depart = departMin;
+  for (let attempt = 0; attempt <= unlocatedBlocks.length; attempt += 1) {
+    const blocked = unlocatedBlocks.find((u) => depart < u.endMin && depart + driveMin > u.startMin);
+    if (!blocked) break;
+    depart = blocked.endMin;
+  }
+  return depart;
+}
+
+function advancePlannerLocatedBlock(ctx, state, block, { allowLate = false } = {}) {
+  const d = ctx.leg[state.prev][block.legIdx];
+  const depart = drivePastUnlocatedBlocks(ctx.unlocatedBlocks, state.t, d);
+  const arrive = depart + d;
+  const targetStart = Number.isFinite(block.reminderStartMin) ? block.reminderStartMin : block.startMin;
+  if (!allowLate && arrive > targetStart + LOCATED_BLOCK_ARRIVAL_GRACE_MIN) return null;
+  const startAt = Math.max(arrive, targetStart);
+  const blockSpan = Number.isFinite(block.durationMinutes) && block.durationMinutes > 0
+    ? Math.min(block.durationMinutes, Math.max(1, block.endMin - block.startMin))
+    : Math.max(1, block.endMin - block.startMin);
+  const departAt = Math.max(block.endMin, startAt + blockSpan);
+  if (!allowLate && departAt > ctx.dayEndMin) return null;
+  if (!allowLate && ctx.maxReturnAtMin != null && departAt > ctx.maxReturnAtMin) return null;
+  return { ...state, t: departAt, prev: block.legIdx, drive: state.drive + d, locIdx: state.locIdx + 1 };
+}
+
+function canDrainPlannerLocated(ctx, state) {
+  let cur = state;
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    cur = advancePlannerLocatedBlock(ctx, cur, ctx.locatedBlocks[cur.locIdx]);
+    if (!cur) return false;
+  }
+  return true;
+}
+
+function advanceBeforeStop(ctx, state, idx, stop) {
+  let cur = state;
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    const b = ctx.locatedBlocks[cur.locIdx];
+    const dStop = ctx.leg[cur.prev][idx];
+    const arriveStop = (ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, dStop) : cur.t) + dStop;
+    const startAt = stop.movable
+      ? pickHour(ctx, stop, arriveStop, cur.used1, cur.used2, cur.lastSlot)
+      : (stop.slotStartMin < b.startMin ? stop.slotStartMin : null);
+    if (startAt != null) {
+      const finishStop = Math.max(arriveStop, startAt) + stop.workMin;
+      if (canDrainPlannerLocated(ctx, { ...cur, t: finishStop, prev: idx })) break;
+    }
+    cur = advancePlannerLocatedBlock(ctx, cur, b);
+    if (!cur) return null;
+  }
+  return cur;
+}
+
+/** Place stop `idx` directly from `cur` without advancing past more located blocks. */
+function stepAtState(ctx, cur, idx) {
   const stop = ctx.stops[idx];
-  const d = ctx.leg[state.prev][idx];
-  let t = state.t + d;
-  let { used1, used2 } = state;
+  const d = ctx.leg[cur.prev][idx];
+  const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
+  let t = depart + d;
+  let { used1, used2 } = cur;
   let slot;
   if (stop.movable) {
-    slot = pickHour(ctx, stop, t, used1, used2, state.lastSlot);
+    slot = pickHour(ctx, stop, t, used1, used2, cur.lastSlot);
     if (slot == null) return null;
     const nextUsed = markHourOccupancy(used1, used2, hoursMask(slot / 60, widthHours(stop)), isShareableStop(stop), ctx.opts.maxPerHour);
     used1 = nextUsed.used1;
@@ -370,7 +436,7 @@ function step(ctx, state, idx) {
   } else {
     slot = stop.slotStartMin;
     // The route reads in hour order: a fixed stop may not follow a stop with a later hour.
-    if (slot < state.lastSlot) return null;
+    if (slot < cur.lastSlot) return null;
     if (t > slot + ctx.bound) return null;
     if (!fixedBlockOk(ctx, idx, Math.max(t, slot), stop.workMin)) return null;
   }
@@ -382,15 +448,71 @@ function step(ctx, state, idx) {
   // A shift closes the day (closeByWork): a movable stop's simulated work ends by the close, however late in its hour
   // the van arrives. A fixed stop keeps its hour, and the current route is measured as it is (simulateCurrent).
   if (ctx.opts.closeByWork === true && stop.movable && t > ctx.opts.closeMin) return null;
-  return { t, prev: idx, drive: state.drive + d, used1, used2, slot, lastSlot: slot };
+  return { t, prev: idx, drive: cur.drive + d, used1, used2, slot, lastSlot: slot, locIdx: cur.locIdx };
+}
+
+/** One stop appended to a partial plan; null when that makes the plan infeasible. */
+function step(ctx, state, idx) {
+  const stop = ctx.stops[idx];
+  const cur = advanceBeforeStop(ctx, state, idx, stop);
+  return cur ? stepAtState(ctx, cur, idx) : null;
+}
+
+/** All feasible placements of `idx` across before/after remaining located reminders. */
+function stepChoices(ctx, state, idx) {
+  const stop = ctx.stops[idx];
+  if (!stop.movable || state.locIdx >= ctx.locatedBlocks.length) {
+    const one = step(ctx, state, idx);
+    return one ? [one] : [];
+  }
+  const choices = [];
+  let cur = state;
+  while (cur) {
+    const nextBlock = ctx.locatedBlocks[cur.locIdx];
+    const next = stepAtState(ctx, cur, idx);
+    if (next && (!nextBlock || next.slot < nextBlock.startMin) && canDrainPlannerLocated(ctx, next)) {
+      choices.push(next);
+    }
+    if (!nextBlock) break;
+    cur = advancePlannerLocatedBlock(ctx, cur, nextBlock);
+  }
+  return choices;
 }
 
 function startState(ctx) {
-  return { t: ctx.departureMin, prev: ctx.n, drive: 0, used1: ctx.fixedUsed1, used2: ctx.fixedUsed2, slot: null, lastSlot: -Infinity };
+  return { t: ctx.departureMin, prev: ctx.n, drive: 0, used1: ctx.fixedUsed1, used2: ctx.fixedUsed2, slot: null, lastSlot: -Infinity, locIdx: 0 };
+}
+
+function mergeFrontierChoice(nextByKey, item, idx, next) {
+  const key = `${next.locIdx}|${next.slot}`;
+  const prev = nextByKey.get(key);
+  if (prev && (next.drive > prev.state.drive || (next.drive === prev.state.drive && next.t >= prev.state.t))) return;
+  const slots = item.slots.slice();
+  slots[idx] = next.slot;
+  nextByKey.set(key, { state: next, slots });
+}
+
+function evaluateWithLocated(ctx, order) {
+  let frontier = [{ state: startState(ctx), slots: new Array(ctx.n) }];
+  for (const idx of order) {
+    const nextByKey = new Map();
+    for (const item of frontier) {
+      for (const next of stepChoices(ctx, item.state, idx)) mergeFrontierChoice(nextByKey, item, idx, next);
+    }
+    frontier = [...nextByKey.values()];
+    if (!frontier.length) return null;
+  }
+  let best = null;
+  for (const item of frontier) {
+    const plan = finish(ctx, item.state, order, item.slots);
+    if (plan && betterPlan(ctx, plan, best)) best = plan;
+  }
+  return best;
 }
 
 /** Full simulation of one order (array of stop indexes); null when infeasible. */
 function evaluate(ctx, order) {
+  if (ctx.locatedBlocks.length > 0) return evaluateWithLocated(ctx, order);
   let state = startState(ctx);
   const slots = new Array(ctx.n);
   for (const idx of order) {
@@ -432,13 +554,19 @@ function effectivePlanCost(plan) {
 }
 
 function finish(ctx, state, order, slots) {
-  const returnLeg = ctx.leg[state.prev][ctx.n];
-  const returnAtMin = state.t + returnLeg;
+  let cur = state;
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    cur = advancePlannerLocatedBlock(ctx, cur, ctx.locatedBlocks[cur.locIdx]);
+    if (!cur) return null;
+  }
+  const returnLeg = ctx.leg[cur.prev][ctx.n];
+  const retDepart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, returnLeg) : cur.t;
+  const returnAtMin = retDepart + returnLeg;
   if (ctx.maxReturnAtMin != null && returnAtMin > ctx.maxReturnAtMin) return null;
   const plan = {
-    driveMin: state.drive + returnLeg,
+    driveMin: cur.drive + returnLeg,
     morningPenaltyMin: morningOrderPenaltyMin(ctx, slots),
-    endMin: state.t,
+    endMin: cur.t,
     returnAtMin,
     order: order.slice(),
     slots: slots.slice(),
@@ -550,20 +678,21 @@ function exhaustiveSearch(ctx) {
   const taken = new Array(ctx.n).fill(false);
   const hhCounts = new Array(ctx.householdCount).fill(0);
   const expand = (state, movedHh, idx, cap) => {
-    const next = step(ctx, state, idx);
-    if (!next || next.drive > cap) return;
-    const moved = next.slot !== ctx.stops[idx].slotStartMin;
-    const hh = ctx.stopHouseholdIdx[idx];
-    const nextMovedHh = moved && hhCounts[hh] === 0 ? movedHh + 1 : movedHh;
-    if (shouldPruneOverlapBranch(ctx, best, next.drive, nextMovedHh)) return;
-    if (moved) hhCounts[hh] += 1;
-    taken[idx] = true;
-    order.push(idx);
-    slots[idx] = next.slot;
-    visit(next, nextMovedHh);
-    order.pop();
-    taken[idx] = false;
-    if (moved) hhCounts[hh] -= 1;
+    for (const next of stepChoices(ctx, state, idx)) {
+      if (next.drive > cap) continue;
+      const moved = next.slot !== ctx.stops[idx].slotStartMin;
+      const hh = ctx.stopHouseholdIdx[idx];
+      const nextMovedHh = moved && hhCounts[hh] === 0 ? movedHh + 1 : movedHh;
+      if (shouldPruneOverlapBranch(ctx, best, next.drive, nextMovedHh)) continue;
+      if (moved) hhCounts[hh] += 1;
+      taken[idx] = true;
+      order.push(idx);
+      slots[idx] = next.slot;
+      visit(next, nextMovedHh);
+      order.pop();
+      taken[idx] = false;
+      if (moved) hhCounts[hh] -= 1;
+    }
   };
   function visit(state, movedHh) {
     if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return;
@@ -700,26 +829,35 @@ function localSearch(ctx) {
 /** The day as it stands: every stop fixed at its slot, slot order, lateness allowed and reported. */
 /** The day as it stands, visited in `order` (stop indexes): every stop fixed at its slot, lateness reported. */
 function simulateCurrent(ctx, order) {
-  let t = ctx.departureMin;
-  let prev = ctx.n;
-  let drive = 0;
+  let cur = { t: ctx.departureMin, prev: ctx.n, drive: 0, locIdx: 0 };
   const late = [];
   for (const idx of order) {
     const stop = ctx.stops[idx];
-    const d = ctx.leg[prev][idx];
-    drive += d;
-    t += d;
-    const over = t - (stop.slotStartMin + ctx.bound);
+    while (cur.locIdx < ctx.locatedBlocks.length) {
+      const b = ctx.locatedBlocks[cur.locIdx];
+      // Baseline diagnostic stays in chronological order to match simulateArrivalRoute(reportLate: true).
+      if (stop.slotStartMin < b.startMin) break;
+      cur = advancePlannerLocatedBlock(ctx, cur, b, { allowLate: true });
+    }
+    const d = ctx.leg[cur.prev][idx];
+    const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
+    cur.drive += d;
+    cur.t = depart + d;
+    const over = cur.t - (stop.slotStartMin + ctx.bound);
     if (over > 0) late.push({ id: stop.id, lateMin: over });
-    if (t < stop.slotStartMin) t = stop.slotStartMin;
-    t += stop.workMin;
-    prev = idx;
+    if (cur.t < stop.slotStartMin) cur.t = stop.slotStartMin;
+    cur.t += stop.workMin;
+    cur.prev = idx;
   }
-  const returnLeg = ctx.leg[prev][ctx.n];
+  while (cur.locIdx < ctx.locatedBlocks.length) {
+    cur = advancePlannerLocatedBlock(ctx, cur, ctx.locatedBlocks[cur.locIdx], { allowLate: true });
+  }
+  const returnLeg = ctx.leg[cur.prev][ctx.n];
+  const retDepart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, returnLeg) : cur.t;
   return {
-    driveMin: drive + returnLeg,
-    endMin: t,
-    returnAtMin: t + returnLeg,
+    driveMin: cur.drive + returnLeg,
+    endMin: cur.t,
+    returnAtMin: retDepart + returnLeg,
     order: order.map((i) => ctx.stops[i].id),
     slots: Object.fromEntries(ctx.stops.map((s) => [s.id, s.slotStartMin])),
     late,

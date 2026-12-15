@@ -1698,9 +1698,8 @@ function initScheduledJobs() {
         // artifact (the admin feed row) failed to persist on the live call.
         await require('./lead-from-extraction').sweepUnsurfacedContactInstructions();
       });
-    } catch (err) {
-      logger.error(`[voice-reservice-alert-sweep] hourly sweep failed: ${err.message}`);
-    }
+    } catch (err) { logger.error(`[voice-reservice-alert-sweep] hourly sweep failed: ${err.message}`); }
+    await require('./email/email-sync-health').runEmailSyncHealthTick(runExclusive);
   }, { timezone: 'America/New_York' });
 
   // Bounced call emails: a later call looks again (GATE_CALL_BOUNCE_SELF_FIX,
@@ -1728,20 +1727,7 @@ function initScheduledJobs() {
   cron.schedule('33 * * * *', async () => {
     if (!gateEnvValue('GATE_BANK_IMPORT') || !gateEnvValue('GATE_PLAID_SYNC')) return;
     try {
-      await runExclusive('plaid-bank-sync', async () => {
-        const out = await require('./plaid-sync').syncAllItems();
-        const failed = (out.results || []).filter(r => r.error);
-        if (failed.length) logger.warn(`[plaid-sync] hourly sync: ${failed.length}/${out.items} connection(s) failed`);
-        // Zelle credits the sync just staged → their invoices
-        // (GATE_ZELLE_BANK_RECONCILE, read inside). Its own failure never
-        // fails the sync job.
-        await require('./zelle-notice-reconciler').reconcileZelleBankFeed()
-          .catch((err) => logger.error(`[zelle-notice] hourly bank-feed pass failed: ${err.message}`));
-        // Owner-only large (>=$250) and 24h duplicate business card spend alerts
-        // (owner ruling 2026-12-01, "build all"). Isolated: never fails Plaid sync.
-        await require('./card-spend-alerts').runCardSpendSpikeAlerts()
-          .catch((err) => logger.error(`[card-spend-alerts] hourly spike pass failed: ${err.message}`));
-      });
+      await runExclusive('plaid-bank-sync', runHourlyPlaidBankSync);
     } catch (err) {
       logger.error(`[plaid-sync] hourly sync failed: ${err.message}`);
     }
@@ -11586,6 +11572,19 @@ async function runSmsRecoveryTick({ now = Date.now() } = {}) {
     await recordMissedTick('sms-operational-actions', now, `tick skipped: ${res.reason}`);
   }
   return res;
+}
+
+async function runHourlyPlaidBankSync() {
+  const out = await require('./plaid-sync').syncAllItems();
+  const failed = (out.results || []).filter((r) => r.error);
+  if (failed.length) logger.warn(`[plaid-sync] hourly sync: ${failed.length}/${out.items} connection(s) failed`);
+  // Isolated bank-feed passes (Zelle, paper checks, card spikes): none can fail Plaid sync.
+  await require('./zelle-notice-reconciler').reconcileZelleBankFeed()
+    .catch((err) => logger.error(`[zelle-notice] hourly bank-feed pass failed: ${err.message}`));
+  await require('./check-deposit-reconciler').reconcileCheckDeposits()
+    .catch((err) => logger.error(`[check-deposits] hourly bank-feed pass failed: ${err.message}`));
+  await require('./card-spend-alerts').runCardSpendSpikeAlerts()
+    .catch((err) => logger.error(`[card-spend-alerts] hourly spike pass failed: ${err.message}`));
 }
 
 module.exports = {

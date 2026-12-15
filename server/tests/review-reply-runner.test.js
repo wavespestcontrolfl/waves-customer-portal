@@ -319,7 +319,11 @@ describe('processDueAutoReplies — state machine', () => {
     expect(call.text).toBe(GOOD_DRAFT.text);
     expect(call.autoFields).toMatchObject({ auto_reply_status: 'posted', auto_reply_mode: 'service_quality', auto_reply_version: 'reply-v1', auto_reply_claimed_until: null });
     expect(JSON.parse(call.autoFields.auto_reply_grounding).review.text).toBeUndefined();
-    expect(mockNotify).toHaveBeenCalledWith('review', 'Auto-replied to a review', expect.stringContaining('5★'), expect.objectContaining({ bell: true, dedupeKey: 'review-auto-reply:rev-1:auto_posted' }));
+    expect(mockNotify).toHaveBeenCalledWith('review', 'Auto-replied to a review', expect.stringContaining('5★'), expect.objectContaining({
+      bell: true,
+      dedupeKey: 'review-auto-reply:rev-1:auto_posted',
+      metadata: expect.objectContaining({ feed: 'activity', severity: 'fyi', needsAction: false }),
+    }));
   });
 
   test('shadow mode: draft lands as [DRAFT] on review_reply, nothing publishes', async () => {

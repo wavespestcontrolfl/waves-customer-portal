@@ -222,6 +222,7 @@ async function lockAndSettleCheckTransaction(database, ctx) {
   let commitIssued = false;
   try {
     return await database.transaction(async (trx) => {
+      if (typeof trx.raw === 'function') await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['check-deposit-match', Number(ctx.amountCents)]);
       if (typeof trx.raw === 'function' && typeof ctx.payCombined.lockCombinedCustomers === 'function') {
         await ctx.payCombined.lockCombinedCustomers(trx, [ctx.customerId]);
       }

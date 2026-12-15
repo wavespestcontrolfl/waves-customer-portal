@@ -45,6 +45,7 @@ const {
 const {
   loadOutdoorHoldsForBooking, slotBlockedByOutdoorHold, outdoorHoldsAsScheduleBlocks,
 } = require('./rain-outdoor-hold');
+const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('./day-blocks');
 
 // customerWindowAdmits (scheduling/customer-windows.js) is the ONE grid /
 // day-end admission rule for customer-facing callers — the
@@ -1288,6 +1289,8 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
       [GAP_LEGS]: {
         prev: hasCoords(prev) ? { lat: Number(prev.lat), lng: Number(prev.lng) } : null,
         next: hasCoords(next) ? { lat: Number(next.lat), lng: Number(next.lng) } : null,
+        ...(prev.isLocatedBlock ? { prevIsLocatedBlock: true } : {}),
+        ...(next.isLocatedBlock ? { nextIsLocatedBlock: true } : {}),
         prevEndMin: prev.endMin,
         prevIsHome: !prevIsStop,
         // For a home-base baseline: when the van would leave home to reach
@@ -1346,18 +1349,18 @@ function withShift(dayParams, shift) {
 // `params`: { services, geo, excludeSet, wantsPackedEnds,
 //   wantsExpectedMinutesCredit, slotStepMinutes, durationMinutes, dayOpen, dayClose,
 //   everyStepStart, lastEndMin }.
-function parseBlockMinute(value) {
-  const m = String(value || '').match(/^(\d{1,2}):(\d{2})/);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+async function loadPracticeScheduleBlocks({ dateFrom, dateTo, noCustomerReads = false }) {
+  const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: true });
+  if (!dates.length) return [];
+  return loadDayBlocks(db, {
+    dates,
+    includeScheduleBlocks: Boolean(noCustomerReads && capacityEnabled()),
+    includeReminders: true,
+  });
 }
 
-async function loadPracticeScheduleBlocks({ dateFrom, dateTo, noCustomerReads = false }) {
-  if (!noCustomerReads || !capacityEnabled()) return [];
-  const rows = await db('tech_schedule_blocks')
-    .whereBetween('date', [dateFrom, dateTo])
-    .whereNot('block_type', 'available')
-    .select('id', 'date', 'technician_id', 'start_time', 'end_time');
-  return Array.isArray(rows) ? rows : [];
+function samePin(a, b) {
+  return hasCoords(a) && hasCoords(b) && Number(a.lat) === Number(b.lat) && Number(a.lng) === Number(b.lng);
 }
 
 function coalesceOccupiedStops(stops) {
@@ -1365,29 +1368,42 @@ function coalesceOccupiedStops(stops) {
   const merged = [];
   for (const stop of sorted) {
     const prev = merged[merged.length - 1];
-    if (!prev || stop.startMin > prev.endMin) {
+    // Keep a later-ending pinned stop as its own anchor when its pin differs from
+    // prev (or prev is unpinned), so pre/post travel measures against the true pin
+    // while endMin stays monotonic.
+    const keepsSeparatePin = prev && stop.endMin > prev.endMin && hasCoords(stop) && !samePin(prev, stop);
+    if (!prev || stop.startMin > prev.endMin || keepsSeparatePin) {
       merged.push({ ...stop });
-    } else if (stop.endMin > prev.endMin) {
-      merged[merged.length - 1] = { ...prev, endMin: stop.endMin, lat: stop.lat, lng: stop.lng };
+      continue;
     }
+    const next = { ...prev, endMin: Math.max(prev.endMin, stop.endMin) };
+    if (Number.isFinite(next.expectedMinutes)) {
+      const stopEffectiveEnd = Number.isFinite(stop.expectedMinutes) ? stop.startMin + stop.expectedMinutes : stop.endMin;
+      next.expectedMinutes = Math.max(next.expectedMinutes, stopEffectiveEnd - next.startMin);
+    }
+    if (!hasCoords(prev) && hasCoords(stop)) {
+      next.lat = stop.lat;
+      next.lng = stop.lng;
+    }
+    if (prev.isLocatedBlock || stop.isLocatedBlock) next.isLocatedBlock = true;
+    merged[merged.length - 1] = next;
   }
   return merged;
 }
 
-function mergeScheduleBlockStops(dayStops, scheduleBlocks, date, techId) {
+function mergeScheduleBlockStops(dayStops, scheduleBlocks, date, techId, dayOpen, lastEndMin) {
   if (!Array.isArray(scheduleBlocks) || !scheduleBlocks.length) return dayStops;
-  const matching = scheduleBlocks
-    .filter((b) => dateOnlyString(b.date) === date && (b.technician_id == null || String(b.technician_id) === String(techId)))
-    .map((b) => ({ startMin: parseBlockMinute(b.start_time), endMin: parseBlockMinute(b.end_time), id: b.id }))
-    .filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin)
+  const matching = blocksForTechDate(scheduleBlocks, techId, date)
+    .filter((b) => !(Number.isFinite(dayOpen) && b.endMin <= dayOpen) && !(Number.isFinite(lastEndMin) && b.startMin >= lastEndMin))
     .map((b, idx) => ({
-      id: `schedule_block:${b.id || idx}`,
-      lat: null,
-      lng: null,
+      id: b.source === 'calendar_reminder' ? `calendar_reminder:${b.id || idx}` : `schedule_block:${b.id || idx}`,
+      lat: hasBlockCoords(b) ? Number(b.lat) : null,
+      lng: hasBlockCoords(b) ? Number(b.lng) : null,
+      ...(b.source === 'calendar_reminder' && hasBlockCoords(b) ? { isLocatedBlock: true } : {}),
       startMin: b.startMin,
       endMin: b.endMin,
-      customer: 'Schedule block',
-      service_type: 'schedule_block',
+      customer: b.title || 'Schedule block',
+      service_type: b.source === 'calendar_reminder' ? (b.kind || 'reminder') : 'schedule_block',
     }));
   if (!matching.length) return dayStops;
   return coalesceOccupiedStops([...dayStops, ...matching]);
@@ -1405,7 +1421,7 @@ function candidatesForDay(date, tech, params) {
   const rawDayStops = buildDayStops(services, {
     tech, date, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
   });
-  const dayStops = mergeScheduleBlockStops(rawDayStops, scheduleBlocks, date, tech.id);
+  const dayStops = mergeScheduleBlockStops(rawDayStops, scheduleBlocks, date, tech.id, dayOpen, lastEndMin);
   // Build virtual stop list: HQ ... stops ... HQ
   // "Stops" include timing. For gaps we evaluate between consecutive anchors.
   // HQ is this tech's start point for an opted-in staff caller: home under

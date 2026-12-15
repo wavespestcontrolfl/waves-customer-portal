@@ -1709,7 +1709,7 @@ describe('rain-out service', () => {
     };
 
     test('gate off: every extra reason is rejected before any reschedule (fail closed)', async () => {
-      for (const reasonCode of ['running_late', 'equipment_issue', 'tech_emergency', 'customer_noshow', 'gate_locked']) {
+      for (const reasonCode of ['running_late', 'equipment_issue', 'tech_emergency', 'tech_sick', 'tech_injury', 'customer_noshow', 'gate_locked']) {
         wireSingle();
         const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode });
         expect(result).toMatchObject({ ok: false, reason: 'bad_reason' });
@@ -1741,6 +1741,28 @@ describe('rain-out service', () => {
         reason_code: 'running_late',
       });
     });
+
+    test.each(['tech_sick', 'tech_injury'])(
+      '%s keeps exact internal reason on reschedule_log while texting private copy and projecting sms_log metadata to tech_emergency',
+      async (reasonCode) => {
+        process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
+        wireSingle();
+
+        const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode });
+
+        expect(result.ok).toBe(true);
+        expect(SmartRebooker.reschedule).toHaveBeenCalledWith(
+          'svc-1', '2026-06-11', { start: '13:00', end: '14:00' }, reasonCode, 'tech',
+          { allowLive: true, qualityDates: expect.any(Set), overlapAdvisory: true, placeInRoute: true, excludeServiceIds: ['svc-1'], seriesPolicy: 'single' },
+        );
+        const vars = renderSmsTemplate.mock.calls[0][1];
+        expect(vars.weather_lead).toBe('your technician is unavailable today');
+        expect(sendCustomerMessage.mock.calls[0][0].metadata).toMatchObject({
+          original_message_type: 'rain_out_moved_v2',
+          reason_code: 'tech_emergency',
+        });
+      },
+    );
 
     test('customer_noshow REJECTS route scope — a no-show is about one customer, never the whole route', async () => {
       process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
@@ -1923,6 +1945,10 @@ describe('rain-out service', () => {
       expect(lead({ reasonCode: 'equipment_issue', isSameDay: true, hour: 9 }))
         .toBe('we had an equipment issue today');
       expect(lead({ reasonCode: 'tech_emergency', isSameDay: false, hour: 9 }))
+        .toBe('your technician is unavailable today');
+      expect(lead({ reasonCode: 'tech_sick', isSameDay: true, hour: 9 }))
+        .toBe('your technician is unavailable today');
+      expect(lead({ reasonCode: 'tech_injury', isSameDay: true, hour: 9 }))
         .toBe('your technician is unavailable today');
       expect(lead({ reasonCode: 'customer_noshow', isSameDay: true, hour: 16 }))
         .toBe('we missed you today');

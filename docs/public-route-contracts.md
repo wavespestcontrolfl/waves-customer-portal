@@ -1459,7 +1459,12 @@ Quick Move weather banner & SWFL reasons on `/api/reschedule/:token` (owner
 (`weather_rain`, `weather_lightning`, `weather_flood`, `weather_tropical`,
 `weather_hurricane`, `weather_wind`, `weather_heat`), no longer queries NWS for
 rain percentages, and returns `fromChance: null` / `toChance: null` so the
-customer banner never renders `% rain` chips. The companion staff-authenticated
+customer banner never renders `% rain` chips. Internal employee-health Quick
+Move logs (`tech_sick`, `tech_injury`, and their `_series` variants) are
+recognized on both `weatherMove` and `customerPick` and projected publicly to
+`tech_emergency` through `publicMoveReasonCode` (fail-closed allow-list), so
+health or injury status never leaves the server in unauthenticated JSON. The
+companion staff-authenticated
 `POST /api/admin/dispatch/:serviceId/rain-out/sms-preview` endpoint returns the
 masked `previewBody` and enforces `completionOwnershipError` (403 on another
 technician's visit), `techMoveRefusal` (403 when a technician's move switch is
@@ -10538,24 +10543,29 @@ mirror /api/public/mcp: GATE_A2A_PUBLIC (404 dark until flipped), per-client
 rate limit (60/15min via the shared /64-collapsing key), 64kb body cap
 ahead of the global parsers, GET 405. Treat the gate, the rate limit, and
 the static-reply-only surface as security-critical).
-`/api/estimates/:token/measurement-review` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the "does the lawn size
-look off?" challenge on a sent estimate — parks ONE `service_requests` row
-(`requested_service='lawn_area_review'`) + an admin bell; the estimate is
-NEVER mutated and the customer is NEVER auto-messaged (owner sends all
-comms). Guards: `GATE_ESTIMATE_MEASUREMENT_REVIEW` dark by default with a
-gate-aware limiter skip so dark-gate probes see the same generic 404 as
-unknown/malformed tokens; estimate token format gate; 5/hr rate limit on
-the shared IPv6-safe key; full customer-viewability + accepted/declined
-exclusion + priced-lawn-basis requirement, ALL re-validated on the LOCKED
-estimate row inside the write transaction; the durable call-side linkage
-verdict re-checked under the estimates → leads → call_log lock order and
-HELD through customer resolution and the insert; open-request dedupe on
-the `service_requests` partial unique index, pre-checked under the lock
-(a 23505 inside the transaction is a bug, not a race); `shownSqFt`/
-`shownSource` derived server-side from the authoritative measured basis —
-request-body figures are ignored. Treat the gate, the lock ordering, the
-generic-404 indistinguishability, and the no-comms contract as
-security-critical.)
+`/api/estimates/:token/measurement-review` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the "does this look
+off?" challenge on a sent estimate for `scope: 'lawn'` (default when omitted) or
+`scope: 'tree_shrub'` (owner 2026-12-15) — parks ONE `service_requests` row per
+scope (`requested_service='lawn_area_review'` or `'tree_shrub_area_review'`,
+`category='measurement_review'`) + an admin bell; the estimate is NEVER mutated
+and the customer is NEVER auto-messaged (owner sends all comms). Guards:
+`GATE_ESTIMATE_MEASUREMENT_REVIEW` dark by default with a gate-aware limiter
+skip so dark-gate probes see the same generic 404 as unknown/malformed tokens;
+estimate token format gate; strict `scope` allowlist (unknown/non-string scope
+= 404); 5/hr rate limit on the shared IPv6-safe key; full customer-viewability
++ accepted/declined exclusion + scope-specific priced-basis requirement, ALL
+re-validated on the LOCKED estimate row inside the write transaction; the
+durable call-side linkage verdict re-checked under the estimates → leads →
+call_log lock order and HELD through customer resolution and the insert;
+open-request dedupe on the `service_requests` partial unique index per
+`(estimate_id, requested_service)`, pre-checked under the lock (a 23505 inside
+the transaction is a bug, not a race); `shownSqFt` / `shownBedAreaSqFt` /
+`shownPalmCount` / `shownSource` derived server-side from the authoritative
+measured basis — request-body shown figures are ignored; optional
+`reportedPalmCount` (integer 0..200) is accepted only on `scope='tree_shrub'`
+and stored in `pricing_revision` without altering estimate pricing. Treat the
+gate, the lock ordering, the generic-404 indistinguishability, and the no-comms
+contract as security-critical.)
 `/api/estimates/:token/referral-link` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the referral card's "Send My
 Referral Link" tap on an ACCEPTED estimate, GATE_ESTIMATE_SUCCESS_REFERRAL.
 Same composer as the service report's tap — `services/referral-share.js`
@@ -11382,3 +11392,6 @@ Apple Pay & Google Pay card-saving on SetupIntent flows (`GATE_WALLET_CARD_SAVE`
 
 Offer-vs-commit arrival-grace parity & 409 anti-loop refresh (2026-12-14, `server/services/scheduling/travel-gap.js`, `server/services/scheduling/occupancy.js`, `server/services/scheduling/customer-route-check.js`, `server/services/estimate-slot-availability.js`, `server/routes/booking.js`, `server/routes/estimate-slots-public.js`, `client/src/pages/EstimateViewPage.jsx`, `client/src/components/estimate/SlotPicker.jsx`):
 - No new public routes, auth changes, or wire fields (internal non-JSON Symbol markers only). Updates the `Customer route check (GATE_CUSTOMER_ROUTE_CHECK)` contract above so hour/plan-mode grace-dependent slots require `placementAllowsGrace` parity on surfaced offer lists (while honoring service-line priority before grace preference), and confirmation rebuilds (omitting `surface`) certify only graced candidates in shadow mode without filtering strict-clear slots. `POST /api/public/estimates/:token/reserve` on `409 SLOT_UNAVAILABLE` invalidates the estimate's slot cache before refreshing `availableSlots` and strips the refused `(date, windowStart, techId)` from `primary`/`expander`/`calendarSlots`; `EstimateViewPage` / `SlotPicker` record the refused slot key in `excludedSlotKeys` and trigger a fresh offer-policy `GET /available-slots` so the refused slot cannot loop.
+
+Paper check deposit reconciliation & dark receipt gate (`GATE_CHECK_DEPOSIT_RECEIPTS`, owner 2026-12-15 `"do your picks"`, `server/config/feature-gates.js`, `server/services/check-deposit-reconciler.js`, `server/services/accounting/posting-rules.js`, `server/services/accounting/sync-bridge.js`, `server/services/plaid-sync.js`, `server/services/scheduler.js`):
+- `GATE_CHECK_DEPOSIT_RECEIPTS` (`checkDepositReceiptsMode()` in `server/config/feature-gates.js`, modes `off | shadow | true`, ships DARK by default, est. ~$0.07-$0.13/mo Twilio SMS once enabled): governs only whether the hourly Plaid bank-feed check-deposit reconciler enqueues paid self-pay invoice receipts via `receipt-delivery-queue` when a recorded check matches a posted Capital One Mobile Deposit (`off` and `shadow` enqueue zero customer receipts). No public routes added or modified.

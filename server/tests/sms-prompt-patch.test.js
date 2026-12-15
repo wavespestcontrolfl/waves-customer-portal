@@ -35,7 +35,7 @@ describe('mode reader', () => {
 });
 
 describe('version identity', () => {
-  const REAL = 'house_voice_v12_real_answers46_n';
+  const REAL = 'house_voice_v12_real_answers104n';
   // The longest identity in use without a patch: next-of-series base (32) + '+' + six one-character
   // tags (four hand-off categories b c l m, voice pin v, edit learning e) = 39 characters.
   const LONGEST = `${REAL}+bcelmv`;
@@ -162,8 +162,8 @@ describe('the drafter prompt and its identity', () => {
     setEnv('GATE_SMS_OFFERS_SCHEDULER', 'true');
     setEnv('GATE_SMS_VOICE_PROFILE_PIN', '4');
     const base = drafter.currentPromptVersionBase();
-    expect(base).toBe('house_voice_v12_real_answers98n+ev');
-    expect(base).toHaveLength(34);
+    expect(base).toBe('house_voice_v12_real_answers102n+ev');
+    expect(base).toHaveLength(35);
     patch.setActivePatchSnapshot(snapshot('C'));
     const live = drafter.currentPromptVersion();
     expect(live).toBe(`${base}C`);

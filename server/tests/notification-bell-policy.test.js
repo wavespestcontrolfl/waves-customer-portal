@@ -629,6 +629,19 @@ describe('bellAllowed decision order', () => {
     // A site-level bell:true still wins (the denylist sits below the explicit tag).
     await expect(bellPolicy.bellAllowed({ category: 'missed_call', triggerKey: 'repeat_caller', options: { bell: true } })).resolves.toBe(true);
   });
+
+  test('card_spend_alert and card_spend_daily_digest stay silent by default (owner ruling 2026-12-15) while regulatory_email_alert still rings', async () => {
+    mockTables({ notification_preferences: chainMock([]) });
+    await expect(bellPolicy.bellAllowed({ category: 'billing', triggerKey: 'card_spend_alert' })).resolves.toBe(false);
+    await expect(bellPolicy.bellAllowed({ category: 'billing', triggerKey: 'card_spend_daily_digest' })).resolves.toBe(false);
+    await expect(bellPolicy.bellAllowed({ category: 'email_alert', triggerKey: 'regulatory_email_alert' })).resolves.toBe(true);
+    expect(bellPolicy._private.TRIGGER_BELL_ALLOWLIST.has('card_spend_alert')).toBe(false);
+    expect(bellPolicy._private.TRIGGER_BELL_ALLOWLIST.has('card_spend_daily_digest')).toBe(false);
+    // Owner can still opt billing back in via Settings -> Push Settings.
+    bellPolicy.clearOverrideCache();
+    mockTables({ notification_preferences: chainMock([{ trigger_key: 'category:billing', bell_enabled: true }]) });
+    await expect(bellPolicy.bellAllowed({ category: 'billing', triggerKey: 'card_spend_alert' })).resolves.toBe(true);
+  });
 });
 
 describe('converted raw-insert sites (gate off = identical rows)', () => {
