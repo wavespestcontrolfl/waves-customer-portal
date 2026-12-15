@@ -816,6 +816,51 @@ function nightPassLockOptions() {
   return { recordHealth: false, waitForLockMs: NIGHT_PASS_LOCK_WAIT_MS };
 }
 
+async function runMorningEstimateSweeps() {
+  logger.info('Running: converted-customer estimate archive sweep');
+  try {
+    const { archiveConvertedOpenEstimates } = require('./estimate-conversion-guard');
+    await archiveConvertedOpenEstimates();
+  } catch (err) {
+    logger.error(`Converted-estimate archive sweep failed — skipping estimate expiration status flips this run: ${err.message}`);
+    // Skipping expiration must NOT skip the terminal-deposit refund sweep
+    // that runs inside it — that sweep is the only daily self-healing path
+    // for stranded deposit refunds, and an archive-sweep bug must never
+    // block customer money. Run it directly instead.
+    try {
+      const { sweepTerminalEstimateDeposits } = require('./estimate-deposits');
+      await sweepTerminalEstimateDeposits();
+    } catch (e) {
+      logger.error(`Terminal-estimate deposit sweep failed: ${e.message}`);
+    }
+    return;
+  }
+  // Expired estimates whose customer booked later count as won. Own
+  // try/catch: a failure here must not stop expiration.
+  try {
+    const { reclaimExpiredConvertedEstimates } = require('./estimate-conversion-guard');
+    await reclaimExpiredConvertedEstimates();
+  } catch (err) {
+    logger.error(`Expired-estimate booked-won reclaim failed: ${err.message}`);
+  }
+  // Narrow email decline auto-close (shadow by default behind
+  // GATE_ESTIMATE_REPLY_AUTO_CLOSE; owner ruling 2026-12-14). Runs before
+  // expiration so explicit declines close (or log shadow hits) cleanly.
+  try {
+    const { sweepEstimateReplyDeclines } = require('./estimate-reply-decline-sweep');
+    await sweepEstimateReplyDeclines();
+  } catch (err) {
+    logger.error(`Estimate reply-decline sweep failed: ${err.message}`);
+  }
+  logger.info('Running: Estimate expiration sweep');
+  try {
+    const { runEstimateExpiration } = require('./estimate-expiration');
+    await runEstimateExpiration();
+  } catch (err) {
+    logger.error(`Estimate expiration sweep failed: ${err.message}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -9560,41 +9605,7 @@ function initScheduledJobs() {
   // See estimate-conversion-guard.js for why the sweep never auto-flips
   // status to accepted.
   // =========================================================================
-  cron.schedule('0 6 * * *', async () => {
-    logger.info('Running: converted-customer estimate archive sweep');
-    try {
-      const { archiveConvertedOpenEstimates } = require('./estimate-conversion-guard');
-      await archiveConvertedOpenEstimates();
-    } catch (err) {
-      logger.error(`Converted-estimate archive sweep failed — skipping estimate expiration status flips this run: ${err.message}`);
-      // Skipping expiration must NOT skip the terminal-deposit refund sweep
-      // that runs inside it — that sweep is the only daily self-healing path
-      // for stranded deposit refunds, and an archive-sweep bug must never
-      // block customer money. Run it directly instead.
-      try {
-        const { sweepTerminalEstimateDeposits } = require('./estimate-deposits');
-        await sweepTerminalEstimateDeposits();
-      } catch (e) {
-        logger.error(`Terminal-estimate deposit sweep failed: ${e.message}`);
-      }
-      return;
-    }
-    // Expired estimates whose customer booked later count as won. Own
-    // try/catch: a failure here must not stop expiration.
-    try {
-      const { reclaimExpiredConvertedEstimates } = require('./estimate-conversion-guard');
-      await reclaimExpiredConvertedEstimates();
-    } catch (err) {
-      logger.error(`Expired-estimate booked-won reclaim failed: ${err.message}`);
-    }
-    logger.info('Running: Estimate expiration sweep');
-    try {
-      const { runEstimateExpiration } = require('./estimate-expiration');
-      await runEstimateExpiration();
-    } catch (err) {
-      logger.error(`Estimate expiration sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('0 6 * * *', runMorningEstimateSweeps, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 6:35AM ET — Lead staleness sweep

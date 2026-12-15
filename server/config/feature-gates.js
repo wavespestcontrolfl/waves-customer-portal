@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
  *   GATE_WALLET_CARD_SAVE=true (owner 2026-12-14 "ALL REC", $0/mo vendor spend, dark by default: enables Apple Pay and Google Pay Express Checkout card-saving under the Card tab on Estimate Auto Pay capture, Secure Appointment links, AutopayCard, and Customer Portal Add Payment Method with strict fail-closed consent enforcement, hidden hand-off mode for Book at the Table, Stripe Link disabled [link: 'never'], and SetupIntent off-session card saving without misleading $0/month Apple Pay recurring sheets. Read at call time via walletCardSaveLive(), strict 'true'. Off = server responses omit walletCardSave byte-identically and client renders nothing. Kill = unset.)
  *   GATE_NEWSLETTER_TURNSTILE=true (owner 2026-12-14 "ADD TUNSTILE", $0/mo existing free Cloudflare Turnstile tier, dark by default: enforces Cloudflare Turnstile token verification on POST /api/public/newsletter/subscribe across all public signup sources after honeypot/rate-limit/email-validation checks, using strict Origin/Referer header host extraction with zero raw body fields or PII in logs and fail-open on Turnstile network/5xx errors. Separate from GATE_LEAD_TURNSTILE so Astro newsletter forms deploy first before enforcement flips on, and acts as an instant kill switch. Read at call time via newsletterTurnstileLive(), strict 'true'. Off = shadow verification logs only, zero 403 blocks. Kill = unset.)
  *   GATE_CALL_REALTOR_BUYER_BOOKING=true (owner 2026-12-14 "build direct", est. ~$0.09/mo Twilio SMS / $0 extra AI, dark by default: when a real_estate_agent or lender calls about a new home and names one clear paying home_buyer with full name, valid NANP phone, and valid email — and no unrelated active customer already owns that property — creates/links the customer under the buyer at creation time [on both booked and held calls], places the realtor caller in Service Contact 1 [preserving caller's SMS consent] and any listing agent in Service Contact 2, routes confirmation & AutoPay directly to the buyer, and extends realtor/lender/home_buyer auto-booking to paid Rodent Inspection Service [inspection_only, confirmed time] only when Buyer-as-Customer is active. Read at call time via callRealtorBuyerBookingLive(), strict 'true'. Off = legacy caller-as-customer and WDO-only arranger booking byte-identical. Kill = unset.)
@@ -9500,3 +9501,14 @@ function callScreenVoiceKeyLive(env = process.env) {
 }
 // GATE_CALL_SCREEN_VOICE_KEY reader, on its own line so gate PRs never conflict.
 module.exports.callScreenVoiceKeyLive = callScreenVoiceKeyLive;
+
+// GATE_ESTIMATE_REPLY_AUTO_CLOSE read at CALL time (owner 2026-12-14 "BUILD SHAWDOWN", DARK by default).
+// Strict 'true'. Enables auto-closing residential estimates on strict-authenticated, short (<=40w),
+// unambiguous email replies to the final close-out email (`estimate.engage_expiring`) with zero
+// customer comms and zero refunds. Off = shadow mode (logs "would close" digest entries only).
+// $0/mo spend. Kill = unset.
+function estimateReplyAutoCloseLive(env = process.env) {
+  return env.GATE_ESTIMATE_REPLY_AUTO_CLOSE === 'true';
+}
+// GATE_ESTIMATE_REPLY_AUTO_CLOSE reader, on its own line so gate PRs never conflict.
+module.exports.estimateReplyAutoCloseLive = estimateReplyAutoCloseLive;
