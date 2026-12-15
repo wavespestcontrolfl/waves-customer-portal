@@ -704,7 +704,7 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(procSrc).toContain('selectSameCallConfirmationExtraContacts({');
     expect(procSrc).toContain('phoneReuseStillValidOnLockedRow(lockedLead, { phone: customerPhone, ...sameCallEligibility })');
     expect(procSrc).toContain("beehiivResult = { skipped: 'promoted_buyer_no_marketing' }");
-    expect(procSrc).toContain('!isMarinTranscriptOnlyCall && !buyerPromotedAsCustomer && !newsletterCandidate');
+    expect(procSrc).toContain('!isMarinTranscriptOnlyCall && !newsletterCandidate && !buyerPromotedAsCustomer');
     expect(procSrc).toContain('email: customerExtracted.email,');
     expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await resolveCallBillingPayer');
     expect(procSrc).toContain('confirmPromotedCallerServiceContactOptin(db,');

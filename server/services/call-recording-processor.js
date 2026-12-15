@@ -16124,10 +16124,12 @@ const CallRecordingProcessor = {
     if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; callSecondaryContacts = promotedBuyer.secondaryContacts; }
     if (promotedBuyer.conflict) v2RoutingBlocked = true;
     const familyCardReport = {};
-    if (!customerLinkOverride && !buyerPromotedAsCustomer) {
-      await require('./call-family-name-link').fileFamilyAccountCard({
-        call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, phone, isOutbound: isOutboundCall(call), contactLookupOpts, report: familyCardReport,
-      });
+    if (!customerLinkOverride) {
+      if (!buyerPromotedAsCustomer) {
+        await require('./call-family-name-link').fileFamilyAccountCard({
+          call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, phone, isOutbound: isOutboundCall(call), contactLookupOpts, report: familyCardReport,
+        });
+      }
     }
     const sharedPhoneAmbiguity = {};
     // True when an office callback's voicemail number is the primary
@@ -18021,18 +18023,9 @@ const CallRecordingProcessor = {
         const result = await persistSecondaryWithExplicitOptinHold({
           persistCallSecondaryContact, customerId, secondaryEntry, db,
           v2SmsConsentExplicit: explicitOptinEligibleForSecondary(v2SmsConsentExplicit, secondaryEntry), onSitePreAsk, v2DoNotContact, isOnSiteRole: onSiteOptinAskTrigger(secondaryEntry),
-          persistOpts: {
-            smsConsentExplicit: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent),
-            onSiteAskEligible: onSitePreAsk,
-            keepConsentStamp: onSiteBlockedBeforeWrite,
-            holdPhone: onSiteBlockedBeforeWrite && !onSiteAlreadyConfirmed,
-            callerPromotedArranger: secondaryEntry?.caller_own_consent === true,
-            blockContactLogin: buyerPromotedAsCustomer,
-          },
+          persistOpts: { smsConsentExplicit: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), onSiteAskEligible: onSitePreAsk, keepConsentStamp: onSiteBlockedBeforeWrite, holdPhone: onSiteBlockedBeforeWrite && !onSiteAlreadyConfirmed, callerPromotedArranger: secondaryEntry?.caller_own_consent === true, blockContactLogin: buyerPromotedAsCustomer },
         });
-        if (await confirmPromotedCallerServiceContactOptin(db, { customerId, secondaryEntry, persistResult: result, v2DoNotContact, canSmsCaller: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), logger })) {
-          promotedCallerConfirmedKey = lastTen(secondaryEntry.phone);
-        }
+        if (await confirmPromotedCallerServiceContactOptin(db, { customerId, secondaryEntry, persistResult: result, v2DoNotContact, canSmsCaller: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), logger })) promotedCallerConfirmedKey = lastTen(secondaryEntry.phone);
         logger.info(`[call-proc] secondary contact for ${maskSid(callSid)}: ${result}`);
         // Re-added phone that already confirmed its own opt-in here: restore
         // the account stamp a contact edit may have cleared (same coverage
@@ -25558,7 +25551,7 @@ const CallRecordingProcessor = {
     // unguarded timeline insert below is not idempotent — each replay
     // would duplicate the interaction entry, so the only throwing recovery
     // step sits ahead of it.
-    if (!isMarinTranscriptOnlyCall && !buyerPromotedAsCustomer && !newsletterCandidate && customerId && !createdCustomerFromCall
+    if (!isMarinTranscriptOnlyCall && !newsletterCandidate && !buyerPromotedAsCustomer && customerId && !createdCustomerFromCall
         && ['extraction_failed', 'processing'].includes(call.processing_status)) {
       try {
         // ACTUAL call-creation provenance, not timestamps (Codex #3084

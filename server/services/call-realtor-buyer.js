@@ -19,10 +19,7 @@ const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 const phoneKey10 = (v) => { const d = last10(v); return d.length === 10 ? d : ''; };
 
 function callRealtorBuyerBookingActive() {
-  const fg = require('../config/feature-gates');
-  return typeof fg.callRealtorBuyerBookingLive === 'function'
-    ? fg.callRealtorBuyerBookingLive() === true
-    : fg.isEnabled?.('callRealtorBuyerBooking') === true;
+  return require('../config/feature-gates').callRealtorBuyerBookingLive() === true;
 }
 
 const normalizeRodentServiceName = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -516,7 +513,10 @@ async function insertPromotedBuyerCustomer(opts, target) {
       if (lockResult.outcome !== 'insert') return;
       const ensured = await ensureFreshBuyerAccountInTrx(trx, buyer);
       if (ensured.conflict) throw Object.assign(new Error('buyer account conflict under lock'), { lockConflict: ensured.conflict });
-      [newCust] = await trx('customers').insert(buildPromotedBuyerInsertRow(opts, target, ensured.account)).returning('*');
+      [newCust] = await trx('customers').insert({
+        account_id: ensured.account.accountId,
+        ...buildPromotedBuyerInsertRow(opts, target, ensured.account),
+      }).returning('*');
       const linked = await trx('call_log').where({ id: call.id, processing_token: procToken }).update({
         customer_id: newCust.id,
         metadata: trx.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{created_customer_id}', ?::jsonb, true)", [JSON.stringify(String(newCust.id))]),
