@@ -658,6 +658,8 @@ async function sendCustomerMessageCore(input) {
   // validation and the handoff.
   const smsHandoffAllowed = (input.audience === 'lead' && input.purpose === 'conversational'
       && ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint))
+    || (input.audience === 'lead' && input.purpose === 'missed_call_followup'
+      && input.entryPoint === 'lead_call_missed_fallback')
     || (input.audience === 'customer' && input.purpose === 'service_completion'
       && input.metadata?.original_message_type === 'visit_summary'
       && ['visit_closeout_summary', 'scheduled_sms_cron'].includes(input.entryPoint))
@@ -1486,7 +1488,7 @@ async function sendCustomerMessageCore(input) {
     // The caller's handoff receives (trx, onProviderStart): the callback fires
     // immediately before the provider request, after the rechecks below, so a
     // caller can tell a failed recheck (nothing sent) from a failed request.
-    withSmsHandoff: activeSmsHandoff && (dispatch => activeSmsHandoff(async (trx, onProviderStart) => {
+    withSmsHandoff: activeSmsHandoff && ((dispatch, handoffCtx) => activeSmsHandoff(async (trx, onProviderStart) => {
       // Lock acquisition may wait past an opt-out commit. Reuse the canonical
       // validators with fresh state on that same connection, before the SDK.
       const currentState = await loadSuppressionState(sendInput, await loadContactState(sendInput, trx), trx);
@@ -1513,7 +1515,7 @@ async function sendCustomerMessageCore(input) {
       // connection while this one is still held.
       await dispatch(trx);
       return { ok: true };
-    })),
+    }, handoffCtx)),
     preSendCheck: providerPreparationCheck,
     // A separate caller predicate runs inside Twilio's final dispatch,
     // after its authoritative annual-offer guard. Keeping it distinct from

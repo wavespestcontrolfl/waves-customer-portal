@@ -1579,7 +1579,9 @@ const fallbackProvenanceStamp = (opts) => ({
       if (typeof options.withSmsHandoff === 'function') {
         let verdict;
         try {
-          verdict = await options.withSmsHandoff(dispatch);
+          verdict = await options.withSmsHandoff(dispatch, {
+            reservationId: providerHandoffReservation?.reservationId || null,
+          });
         } catch (err) {
           if (!acceptedMessage && dispatchStarted) throw err;
           if (err && err.annualOfferWithheld) {
