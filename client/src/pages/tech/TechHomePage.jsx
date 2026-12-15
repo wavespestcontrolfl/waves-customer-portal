@@ -51,7 +51,7 @@ import { useCustomerSms } from '../../components/admin/customer360/CustomerSmsPa
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
-import CalendarRemindersStrip from '../../components/schedule/CalendarRemindersStrip';
+import CalendarRemindersStrip, { EditReminderModal } from '../../components/schedule/CalendarRemindersStrip';
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
@@ -472,6 +472,7 @@ export default function TechHomePage({ section = 'today' }) {
   const [recapRecoveryRevision, setRecapRecoveryRevision] = useState(0);
   const [remindersRefreshKey, setRemindersRefreshKey] = useState(0);
   const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
+  const [editingReminder, setEditingReminder] = useState(null);
   const notifyRecapRecoveryChange = useCallback(() => setRecapRecoveryRevision((revision) => revision + 1), []);
   // Failed recap clips stay here while the visit sheet is closed: they hold
   // the reload of an out-of-date tab for as long as this page lives.
@@ -1226,12 +1227,12 @@ export default function TechHomePage({ section = 'today' }) {
       />
         <TechFieldHome
           section={section} stops={stops} nextStop={fieldNextStop} inlineReminders={techInlineReminders.inline}
-          onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
+          onReminderStatusChange={remindersState.onStatusChange} onEditReminder={setEditingReminder} reminderBusyId={remindersState.busyId}
           loading={loading} refreshing={refreshing} error={scheduleError} notice={[routeNotice, saved.readNotice].filter(Boolean).join(' ')} rainChance={rainChance}
           onRetry={refreshRoute} onOpen={openFieldVisit} busy={navigationBusy} tools={fieldTools} followThrough={<TechFollowThroughCards />}
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
-          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} request={sheetRequest} />}
+          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} request={sheetRequest} />}
           backgroundHolds={backgroundHoldsStrip} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
@@ -1277,6 +1278,7 @@ export default function TechHomePage({ section = 'today' }) {
           ) : null}
         />
         <DriveOffGuardModal {...drivewayBridge.guardProps} />
+        <EditReminderModal reminder={editingReminder} isAdmin={techRole === 'admin'} currentUserId={staff?.id} request={sheetRequest} onSaved={() => { setRemindersRefreshKey((k) => k + 1); refreshRoute(); }} onClose={() => setEditingReminder(null)} />
 
       {showCreateProject && (
         <CreateProjectModal

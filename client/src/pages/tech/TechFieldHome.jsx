@@ -112,7 +112,7 @@ function stopSortMinutes(stop) {
   return techStopMinutes(stop, stopWindow(stop));
 }
 
-function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderStatusChange = null, reminderBusyId = null, nextStop, completed, onOpen, busy, toolGaps }) {
+function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderStatusChange = null, onEditReminder = null, reminderBusyId = null, nextStop, completed, onOpen, busy, toolGaps }) {
   const stillOpen = loading || error ? [] : stillOpenStopsOf(stops, nextStop);
   const emptyTitle = stops.length === 0 ? 'No stops scheduled today' : completed === stops.length ? 'All stops completed' : 'No remaining stops';
   const routeEntries = interleaveWithReminders(stops, inlineReminders, stopSortMinutes);
@@ -134,6 +134,7 @@ function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderSt
                 reminder={entry.reminder}
                 busy={reminderBusyId === entry.reminder.id}
                 onStatusChange={onReminderStatusChange}
+                onEdit={onEditReminder}
               />
             ) : (
               <StopCard key={entry.item.key} stop={entry.item} index={entry.index} onOpen={onOpen} disabled={busy} gaps={toolGaps} />
@@ -158,7 +159,7 @@ function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, foll
   );
 }
 
-export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, onboarding, heldVisits, backgroundHolds = null, reminders = null }) {
+export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, onboarding, heldVisits, backgroundHolds = null, reminders = null }) {
   if (section === 'tools') return (
     <div className="tf-page">
       <div className="tf-page-heading"><div><h1>Tools</h1><p className="tf-muted">Field references and reporting</p></div><Wrench aria-hidden="true" /></div>
@@ -196,7 +197,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       {heldVisits}
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}
       <div className="tf-today-grid">
-        <RouteColumn loading={loading} error={error} stops={stops} inlineReminders={inlineReminders} onReminderStatusChange={onReminderStatusChange} reminderBusyId={reminderBusyId} nextStop={nextStop} completed={completed} onOpen={onOpen} busy={busy} toolGaps={toolGaps} />
+        <RouteColumn loading={loading} error={error} stops={stops} inlineReminders={inlineReminders} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} reminderBusyId={reminderBusyId} nextStop={nextStop} completed={completed} onOpen={onOpen} busy={busy} toolGaps={toolGaps} />
         <SideColumn handoffCards={handoffCards} scheduleChanges={scheduleChanges} truckCheck={truckCheck} timeClock={timeClock} followThrough={followThrough} />
       </div>
     </div>

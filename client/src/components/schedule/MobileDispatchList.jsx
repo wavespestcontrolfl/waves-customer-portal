@@ -210,11 +210,18 @@ function techInitials(name) {
   return parts.map((p) => p[0]).join('').slice(0, 3).toUpperCase() || '?';
 }
 
-// The day's drive, each leg counted once: "~2h 10m". Hidden when any leg
-// could not be measured: a partial sum would read as the whole day.
-function dayDriveLabel(services) {
-  if (services.some((s) => s.driveLegUnknown)) return null;
-  const total = services.reduce((sum, s) => (s.driveInShown && Number.isFinite(s.driveFromPrevMin) ? sum + s.driveFromPrevMin : sum), 0);
+// The day's drive, each leg counted once: "~2h 10m". Prefers the server's
+// unified `dayDriveMinutes` (which folds located calendar reminders into the
+// stop chain without double-counting); falls back to summing client legs.
+function dayDriveLabel(services, reminders = [], serverDayDriveMinutes = null) {
+  if (Number.isFinite(serverDayDriveMinutes) && serverDayDriveMinutes > 0) {
+    const h = Math.floor(serverDayDriveMinutes / 60);
+    const m = serverDayDriveMinutes % 60;
+    return h ? `~${h}h ${m}m` : `~${m}m`;
+  }
+  const all = [...(services || []), ...(reminders || [])];
+  if (all.some((s) => s.driveLegUnknown)) return null;
+  const total = all.reduce((sum, s) => (s.driveInShown && Number.isFinite(s.driveFromPrevMin) ? sum + s.driveFromPrevMin : sum), 0);
   if (total <= 0) return null;
   const h = Math.floor(total / 60);
   const m = total % 60;
@@ -617,15 +624,17 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
   if (entry.type === 'reminder') {
     return (
-      <RouteReminderRow
-        reminder={entry.reminder}
-        mobile
-        busy={reminderBusyId === entry.reminder.id}
-        onStatusChange={onReminderStatusChange}
-      />
+      <Fragment>
+        <DriveLine service={entry.reminder} statusById={statusById} />
+        <RouteReminderRow
+          reminder={entry.reminder} mobile busy={reminderBusyId === entry.reminder.id}
+          onStatusChange={onReminderStatusChange} onEdit={onEditReminder} onReassign={onReassignReminder}
+          technicians={technicians} canAssign={canAssign}
+        />
+      </Fragment>
     );
   }
   const { svc, hour } = entry.item;
@@ -650,7 +659,7 @@ function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminder
   );
 }
 
-function DaySegment({ dateStr, services, reminders, scheduleBlocks, onReminderStatusChange, reminderBusyId, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -693,7 +702,7 @@ function DaySegment({ dateStr, services, reminders, scheduleBlocks, onReminderSt
   const freeFor = (hour) => (working.length > 1
     ? (freeTechs.get(hour) || []).map((id) => working.find((t) => t.id === id)).filter(Boolean)
     : null);
-  const driveLabel = useMemo(() => dayDriveLabel(services || []), [services]);
+  const driveLabel = useMemo(() => dayDriveLabel(services || [], reminders || [], dayDriveMinutes), [services, reminders, dayDriveMinutes]);
   // The desktop summary bar's split (completed / still to run); a cancelled,
   // skipped or no-show visit is neither.
   const doneCount = sorted.filter((s) => s.status === 'completed').length;
@@ -736,7 +745,7 @@ function DaySegment({ dateStr, services, reminders, scheduleBlocks, onReminderSt
           <MobileDayEntry
             key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
             entry={entry} dateStr={dateStr} statusById={statusById}
-            reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange}
+            reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder}
             onEdit={onEdit} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
             onMessage={onMessage} owesCompletion={owesCompletion} technicians={technicians}
             canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
@@ -748,7 +757,7 @@ function DaySegment({ dateStr, services, reminders, scheduleBlocks, onReminderSt
   );
 }
 
-export default function MobileDispatchList({ mode, date, services, reminders, scheduleBlocks, onReminderStatusChange, reminderBusyId, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+export default function MobileDispatchList({ mode, date, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -803,7 +812,8 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
       <div className="bg-white [&_button]:appearance-none">
         <DaySegment
           dateStr={date} services={services || []}
-          reminders={reminders} scheduleBlocks={scheduleBlocks} onReminderStatusChange={onReminderStatusChange} reminderBusyId={reminderBusyId}
+          reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
+          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId}
           onEdit={onEdit}
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}
@@ -843,8 +853,8 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
           dateStr={d.date}
           weekDay
           rainChance={typeof d.rainChance === 'number' ? d.rainChance : null}
-          services={d.services || []} reminders={d.calendarReminders || []} scheduleBlocks={d.scheduleBlocks || []}
-          onEdit={onEdit}
+          services={d.services || []} reminders={d.calendarReminders || []} scheduleBlocks={d.scheduleBlocks || []} dayDriveMinutes={d.dayDriveMinutes ?? null}
+          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit}
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}
           onViewAudit={onViewAudit}

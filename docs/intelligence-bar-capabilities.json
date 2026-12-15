@@ -43966,7 +43966,8 @@
         "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
         "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
       }
-    }
+    },
+    {"id":"5028af92fff4a2c2eb80dcd7","module":"shared admin","ui":{"file":"client/src/components/schedule/CalendarRemindersStrip.jsx","line":535,"handler":"patchCalendarReminder"},"operation":{"method":"PATCH","endpoint":"/admin/schedule/reminders/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lfNuyn8zv5WKrHgS2pnsN9xWRx3OJy-Xb5ldaxkuvyw","evidence":["client/src/components/schedule/CalendarRemindersStrip.test.jsx","client/src/components/schedule/inlineReminders.test.jsx","server/tests/calendar-reminders.test.js"],"exception":{"review":"Consolidated PATCH /admin/schedule/reminders/:id helper shared by schedule card Done, Edit Reminder modal save/dismiss, and admin tech reassign.","reason":"Reuses existing calendar reminder PATCH endpoint for direct schedule UI edits and status changes; no customer comms or billing; Intelligence Bar parity not claimed."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {
