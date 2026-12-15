@@ -101,4 +101,23 @@ describe('stored customer document routes', () => {
     expect(await response.json()).toEqual({ error: 'This document does not have a downloadable file yet.' });
     expect(inserts.some(row => row.table === 'document_share_links')).toBe(false);
   });
+
+  test('never mints a public share token for an uploaded service_agreement document', async () => {
+    storedDocument = {
+      id: 'doc-4',
+      customer_id: 'cust-1',
+      document_type: 'service_agreement',
+      s3_key: 'documents/uploads/cust-1/uuid.pdf',
+      file_name: 'WaveGuard_Termite_Bond.pdf',
+    };
+
+    const response = await fetch(`${base}/api/documents/share/doc-4`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+
+    expect(response.status).toBe(404);
+    expect(inserts.some(row => row.table === 'document_share_links')).toBe(false);
+  });
 });

@@ -961,6 +961,7 @@ app.use('/api/admin/customers', require('./routes/admin-customer-turf-profile'))
 // Moving link routes: per-route requireAdmin, so technician paths on the shared prefix fall through.
 app.use('/api/admin/customers', require('./routes/admin-customer-moves'));
 app.use('/api/admin/customers/:customerId/consumer-notices', require('./routes/admin-consumer-notices'));
+app.use('/api/admin/customers/:customerId/documents', require('./routes/admin-customer-documents'));
 app.use('/api/admin/customers', adminCustomerRoutes);
 app.use('/api/admin/customer-duplicates', require('./routes/admin-customer-duplicates'));
 app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-access'));
