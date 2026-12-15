@@ -158,4 +158,29 @@ describe('TechNoticeFeed — tech line text card', () => {
     expect(screen.queryByTestId('tech-line-text')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/n-text/dismiss'))).toBe(true);
   });
+
+  it('renders on-site text card with Reply targeting replyToNoticeId and never falls back to raw phone digits', async () => {
+    const onsiteCard = {
+      id: 'n-onsite', type: 'tech_line_sms', message: 'Text from Sarah Agent · Listing agent: Gate is open', created_at: '2026-12-15T18:45:00Z',
+      payload: {
+        headline: 'On-site contact text', customer_name: 'Sarah Agent · Listing agent',
+        body: 'Gate is open', media_count: 0, reply_visit_id: 'svc-onsite', reply_target: 'onsite',
+      },
+    };
+    stubFeed([onsiteCard]);
+    const request = vi.fn(async () => ({ success: true }));
+    render(<TechNoticeFeed techLine={LINE} request={request} />);
+    await act(async () => { await Promise.resolve(); });
+    const card = await screen.findByTestId('tech-line-text');
+    expect(card).toHaveTextContent('On-site contact text');
+    expect(card).toHaveTextContent('Sarah Agent · Listing agent');
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(screen.getByTestId('line-text-compose')).toHaveTextContent('Reply to Sarah Agent · Listing agent from your line (941) 352-9161');
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'On my way in' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    expect(request).toHaveBeenCalledWith('/tech/line/sms', {
+      method: 'POST',
+      body: JSON.stringify({ scheduledServiceId: 'svc-onsite', body: 'On my way in', replyToNoticeId: 'n-onsite' }),
+    });
+  });
 });

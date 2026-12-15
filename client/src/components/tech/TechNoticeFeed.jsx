@@ -651,7 +651,7 @@ function TextCard({ n, onDismiss, techLine = null, request = null, onReplyState 
         💬 {p.headline || 'Text on your line'}
       </div>
       <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.text, marginBottom: 4 }}>
-        {p.customer_name || p.from || 'Unknown sender'}
+        {p.customer_name || (p.reply_target === 'onsite' ? 'On-site contact' : (p.from || 'Unknown sender'))}
       </div>
       <div style={{ fontSize: 14, color: COLORS.text, marginBottom: 12, lineHeight: 1.4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {p.body || (media > 0 ? `${media} photo${media === 1 ? '' : 's'}` : '(empty message)')}
@@ -686,6 +686,7 @@ function TextCardActions({ n, onDismiss, techLine, request, onReplyState }) {
         <div style={{ marginBottom: 12 }}>
           <LineTextCompose
             line={techLine.line}
+            heading={n.payload?.reply_target === 'onsite' ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : undefined}
             onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: visitId, body, replyToNoticeId: n.id }) })}
             onClose={() => setReplyOpen(false)}
             onBusyChange={setSending}
