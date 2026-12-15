@@ -264,22 +264,22 @@ const REVIEW_HOLD_ACTIONS = new Set([
 ]);
 const REVIEW_HOLD_LIST_SQL = "coalesce(auto_action, '') NOT IN ('invoice_detected:amount_mismatch', 'invoice_detected:possible_duplicate', 'invoice_detected:closed_period')";
 
-function reviewWindowDates(invoiceDate, receivedAt) {
-  const out = [invoiceDate];
+function reviewWindowDates(invoiceDate, dateFromInvoice, receivedAt) {
+  const out = dateFromInvoice ? [invoiceDate] : [];
   if (receivedAt) {
     const d = new Date(receivedAt);
     if (!Number.isNaN(d.getTime())) {
       const et = etDateString(d);
-      if (et !== invoiceDate) out.push(et);
+      if (!out.includes(et)) out.push(et);
     }
   }
-  return out;
+  return out.length ? out : [invoiceDate];
 }
 
-async function findOppositeBillingNotice(conn, email, amount, invoiceDate) {
+async function findOppositeBillingNotice(conn, email, amount, invoiceDate, dateFromInvoice) {
   const kind = billingNoticeKind(email.subject);
   if (!kind || !email.from_address) return null;
-  const centers = reviewWindowDates(invoiceDate, email.received_at);
+  const centers = reviewWindowDates(invoiceDate, dateFromInvoice, email.received_at);
   const oppositeKind = kind === 'payment_confirmation' ? 'invoice_notice' : 'payment_confirmation';
   const windowClauses = centers.map(
     () => "(x.expense_date BETWEEN (?::date - 7) AND (?::date + 7) OR (e.received_at IS NOT NULL AND DATE(e.received_at AT TIME ZONE 'America/New_York') BETWEEN (?::date - 7) AND (?::date + 7)))",
@@ -291,7 +291,7 @@ async function findOppositeBillingNotice(conn, email, amount, invoiceDate) {
     .whereRaw(`(${windowClauses})`, windowBinds)
     .whereRaw('lower(e.from_address) = lower(?)', [String(email.from_address)])
     .whereNot('e.id', email.id)
-    .orderByRaw('abs(x.expense_date - ?::date) asc, x.created_at asc', [invoiceDate])
+    .orderByRaw('abs(x.expense_date - ?::date) asc, x.created_at asc', [centers[0]])
     .select('x.id as expense_id', 'e.subject');
   if (!Array.isArray(rows) || !rows.length) return null;
   const hit = rows.find((r) => billingNoticeKind(r.subject) === oppositeKind);
@@ -311,14 +311,13 @@ function toRoundedCents(n) {
 }
 
 // A settled receipt (`amount_due === 0`) whose printed `amount_paid` differs
-// from the booked total (e.g. applied credits like Railway $42.94 -> $17.94,
-// a 100%-credited $0 receipt, or a final payment after an earlier deposit)
-// cannot be auto-booked safely without accounting context. Park for review.
+// from the booked total (credits, 100%-credited $0, negative/refunded payment,
+// or deposit-settled final bill) cannot be auto-booked safely. Park for review.
 function hasSettledAmountMismatch(parsedInvoice, bookedAmount) {
   if (!parsedInvoice) return false;
   const { amount_paid: paid, amount_due: due } = parsedInvoice;
   if (due !== 0) return false;
-  if (typeof paid !== 'number' || !Number.isFinite(paid) || paid < 0) return false;
+  if (typeof paid !== 'number' || !Number.isFinite(paid)) return false;
   const expected = parsedInvoice.total != null ? parsedInvoice.total : bookedAmount;
   if (typeof expected !== 'number' || !Number.isFinite(expected) || expected <= 0) return false;
   const paidCents = toRoundedCents(paid);
@@ -336,6 +335,18 @@ function readStoredAttachmentInvoice(pdfAttachment) {
   } catch {
     return null;
   }
+}
+
+// Preserve prior settled-mismatch evidence if a later PDF retry omits
+// amount_paid / amount_due (e.g. after reclassification cleared auto_action).
+function preservePriorMismatchFields(priorInvoice, freshInvoice) {
+  if (!freshInvoice) return priorInvoice;
+  if (!priorInvoice || !hasSettledAmountMismatch(priorInvoice, priorInvoice.total)) return freshInvoice;
+  return {
+    ...freshInvoice,
+    amount_paid: freshInvoice.amount_paid ?? priorInvoice.amount_paid,
+    amount_due: freshInvoice.amount_due ?? priorInvoice.amount_due,
+  };
 }
 
 async function findClosedPeriod(trx, invoiceDate) {
@@ -356,8 +367,8 @@ async function findExactDuplicateMatch(trx, { email, vendorName, invoiceNumber, 
   return findDuplicateExpense(trx, vendorName, invoiceNumber, amount, invoiceDate);
 }
 
-async function findReviewHoldReason(trx, { email, amount, invoiceDate }) {
-  const opposite = await findOppositeBillingNotice(trx, email, amount, invoiceDate);
+async function findReviewHoldReason(trx, { email, amount, invoiceDate, dateFromInvoice }) {
+  const opposite = await findOppositeBillingNotice(trx, email, amount, invoiceDate, dateFromInvoice);
   if (opposite) {
     return {
       autoAction: 'invoice_detected:possible_duplicate',
@@ -531,7 +542,7 @@ async function bookExpense(email, { vendorName, vendorSource, expenseCategory, p
         await trx('emails').where({ id: email.id }).update({ expense_id: matched.id, auto_action: `expense_duplicate:${amount}`, updated_at: new Date() });
         return { level: 'info', msg: `[invoice-processor] Email ${email.id} is a duplicate of expense ${matched.id}` };
       }
-      const hold = await findReviewHoldReason(trx, { email, amount, invoiceDate });
+      const hold = await findReviewHoldReason(trx, { email, amount, invoiceDate, dateFromInvoice });
       if (hold) {
         await trx('emails').where({ id: email.id }).update({ auto_action: hold.autoAction, ...clearStaleLink, updated_at: new Date() });
         return { level: 'warn', msg: hold.logMsg };
@@ -673,7 +684,7 @@ async function processVendorInvoice(email, classification) {
         const read = readParsedInvoice(rawInvoice);
         if (read.degraded) ledgerCallRejected(parseResponse, 'schema_invalid');
         if (read.invoice) {
-          parsedInvoice = read.invoice;
+          parsedInvoice = preservePriorMismatchFields(parsedInvoice, read.invoice);
           await db('email_attachments').where({ id: pdfAttachment.id }).update({
             extracted_data: JSON.stringify(parsedInvoice),
           });

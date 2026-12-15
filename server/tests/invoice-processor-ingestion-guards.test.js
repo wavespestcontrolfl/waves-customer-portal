@@ -305,30 +305,44 @@ describe('settled receipt amount-mismatch review guard', () => {
       { extracted: { payment_status: 'paid', invoice_amount: '$19.95' } },
     );
     expect(inserted()).toBeUndefined();
+    const undatedDateRaw = mockState.lastPairQuery.raws.find(([sql]) => /received_at AT TIME ZONE/.test(sql));
+    // Undated email with received_at searches ONLY its Eastern received_at date (2026-12-04), never today's processing date.
+    expect(new Set(undatedDateRaw[1])).toEqual(new Set(['2026-12-04']));
     expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
       auto_action: 'invoice_detected:possible_duplicate',
     })]);
   });
 
-  test('exact decimal cent rounding (matching Postgres round(numeric,2)) catches 1.005 vs 1.00 float drift', () => {
+  test('exact decimal cent rounding catches 1.005 float drift and negative settled amount_paid', () => {
     expect(toRoundedCents(1.005)).toBe(101n);
     expect(toRoundedCents(1.00)).toBe(100n);
     expect(hasSettledAmountMismatch({ total: 1.005, amount_paid: 1.00, amount_due: 0 }, 1.005)).toBe(true);
+    expect(hasSettledAmountMismatch({ total: 100, amount_paid: -60, amount_due: 0 }, 100)).toBe(true);
   });
 
-  test('reclassification that overwrote auto_action still preserves amount_mismatch via stored email_attachments.extracted_data on PDF failure', async () => {
+  test('reclassification that overwrote auto_action still preserves amount_mismatch across BOTH PDF failure AND incomplete PDF retry', async () => {
     mockState.vendors = [{ domain: 'cloud-host.example', vendor_name: 'Cloud Host', expense_category: 'Software & Technology' }];
     mockState.me = { expense_id: null, auto_action: 'vendor_tagged' };
     mockState.storedAttachmentData = JSON.stringify({ invoice_number: 'CH-10', invoice_date: '2026-12-03', total: 42.94, amount_paid: 17.94, amount_due: 0 });
+
+    // Failed PDF retry
     mockCreate.mockRejectedValue(new Error('transient PDF failure'));
     await processVendorInvoice(
-      { id: 'e-reclass-replay', gmail_id: 'g-re', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
+      { id: 'e-reclass-fail', gmail_id: 'g-re1', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
       { extracted: { payment_status: 'paid', invoice_amount: '$42.94', invoice_date: '2026-12-03' } },
     );
     expect(inserted()).toBeUndefined();
-    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
-      auto_action: 'invoice_detected:amount_mismatch',
-    })]);
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({ auto_action: 'invoice_detected:amount_mismatch' })]);
+
+    // Incomplete successful PDF retry omitting amount_paid and amount_due
+    mockWrites.length = 0;
+    extraction({ invoice_number: 'CH-10', invoice_date: '2026-12-03', total: 42.94 });
+    await processVendorInvoice(
+      { id: 'e-reclass-incomplete', gmail_id: 'g-re2', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
+      { extracted: {} },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({ auto_action: 'invoice_detected:amount_mismatch' })]);
   });
 
   test('holds settled receipts without a PDF total when amount_paid differs from classifier fallback in either direction (cent precision)', async () => {
