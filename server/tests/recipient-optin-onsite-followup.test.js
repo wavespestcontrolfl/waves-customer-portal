@@ -10,7 +10,7 @@ const OTHER = '5550100456';
 
 // A small stateful stand-in for the three tables the follow-up touches. Queries
 // are evaluated by the shape the service builds (claim / finish / demote marker).
-function load({ rows, customer, visitState = 'live', replay, prefsInsert, gateOn = true, demoteGateOn = true } = {}) {
+function load({ rows, customer, visitState = 'live', replay, prefsInsert, gateOn = true } = {}) {
   jest.resetModules();
   const state = {
     optin: rows.map((r) => ({ followup_claimed_at: null, followup_done_at: null, followup_armed_at: null, caller_demoted_at: null, caller_choice_at: null, fanout_confirmed_at: null, ...r })),
@@ -80,7 +80,7 @@ function load({ rows, customer, visitState = 'live', replay, prefsInsert, gateOn
     }),
   }));
   jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-  jest.doMock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => gateOn), onSiteCallerDemoteLive: jest.fn(() => demoteGateOn) }));
+  jest.doMock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => gateOn) }));
   jest.doMock('../services/street-level-hold', () => ({ isStreetLevelHoldVisit: jest.fn(async () => state.visitState === 'wait') }));
   const sendReplay = replay || jest.fn(async () => ({ sent: true }));
   jest.doMock('../services/appointment-reminders', () => ({
@@ -285,47 +285,6 @@ describe('on-site follow-up: caller demotion + confirmation replay', () => {
     const byPhone = Object.fromEntries(sendReplay.mock.calls.map(([a]) => [a.phone, a.inReplyToYes]));
     expect(byPhone).toEqual({ '+15550100123': true, '+15550100456': false });
   });
-
-  test('dark: the YES itself closes its visit-bound row, so a flip before the next sweep acts on nothing', async () => {
-    const { optin, state, sendReplay } = load({ rows: [row(), row({ phone_key: OTHER })], customer: spouse(), demoteGateOn: false });
-    await optin.onRecipientConfirmed(KEY);
-    expect(state.optin[0].followup_done_at).toBeInstanceOf(Date);
-    // Another phone's row is not this YES's to close.
-    expect(state.optin[1].followup_done_at).toBeNull();
-    expect(sendReplay).not.toHaveBeenCalled();
-    expect(state.prefs).toEqual([]);
-  });
-
-  test('GATE_ONSITE_CALLER_DEMOTE off (dark): a YES demotes nobody and replays nothing; the sweep closes the row so a later flip never acts on it', async () => {
-    const { optin, state, sendReplay } = load({ rows: [row(), row({ phone_key: OTHER, visit_id: null })], customer: spouse(), demoteGateOn: false });
-    expect(await optin.settleOnSiteFollowUps(['c1'], { replyPhoneKey: KEY })).toBe(0);
-    expect(await optin.rearmOnSiteFollowUp('c1', KEY, 'v1')).toBe('skipped');
-    expect(state.optin[0].followup_done_at).toBeNull();
-    expect(await optin.sweepOnSiteFollowUps()).toEqual({ settled: 0 });
-    expect(sendReplay).not.toHaveBeenCalled();
-    expect(state.prefs).toEqual([]);
-    expect(state.optin[0].caller_demoted_at).toBeNull();
-    // Closed: the visit-bound row only (a portal ask carries no visit and no obligation).
-    expect(state.optin[0].followup_done_at).toBeInstanceOf(Date);
-    expect(state.optin[1].followup_done_at).toBeNull();
-  });
-
-  test('the gate reader is strict: only GATE_ONSITE_CALLER_DEMOTE=true turns it on', () => {
-    jest.resetModules();
-    jest.dontMock('../config/feature-gates');
-    const { onSiteCallerDemoteLive } = require('../config/feature-gates');
-    const prior = process.env.GATE_ONSITE_CALLER_DEMOTE;
-    try {
-      delete process.env.GATE_ONSITE_CALLER_DEMOTE;
-      expect(onSiteCallerDemoteLive()).toBe(false);
-      process.env.GATE_ONSITE_CALLER_DEMOTE = '1';
-      expect(onSiteCallerDemoteLive()).toBe(false);
-      process.env.GATE_ONSITE_CALLER_DEMOTE = 'true';
-      expect(onSiteCallerDemoteLive()).toBe(true);
-    } finally {
-      if (prior === undefined) delete process.env.GATE_ONSITE_CALLER_DEMOTE; else process.env.GATE_ONSITE_CALLER_DEMOTE = prior;
-    }
-  });
 });
 
 describe('the YES drives the follow-up only AFTER it commits', () => {
@@ -446,7 +405,7 @@ describe('one sender at a time: the call fan-out takes the replay\'s row claim',
     const other = load({ rows: [row()], customer: spouse() });
     expect(await other.optin.claimFollowUpForFanOut('c1', '+15550100123', 'v9')).toBe('none');
     expect(await other.optin.claimFollowUpForFanOut('c1', '+15550100999', 'v1')).toBe('none');
-    const dark = load({ rows: [row()], customer: spouse(), demoteGateOn: false });
+    const dark = load({ rows: [row()], customer: spouse(), gateOn: false });
     expect(await dark.optin.claimFollowUpForFanOut('c1', '+15550100123', 'v1')).toBe('none');
     expect(dark.state.optin[0].followup_claimed_at).toBeNull();
   });
@@ -480,7 +439,7 @@ describe('the demoted contact stops being confirmed: the caller gets appointment
     expect(state.prefs).toEqual([{ customer_id: 'c1', appointment_notify_primary: true }]);
     expect(state.optin[0].caller_demoted_at).toBeNull();
 
-    const swept = load({ rows: [row({ status: 'declined', caller_demoted_at: new Date() })], customer: spouse(), demoteGateOn: false });
+    const swept = load({ rows: [row({ status: 'declined', caller_demoted_at: new Date() })], customer: spouse() });
     swept.state.prefs.push({ customer_id: 'c1', appointment_notify_primary: false });
     await swept.optin.sweepOnSiteFollowUps();
     expect(swept.state.prefs[0].appointment_notify_primary).toBe(true);

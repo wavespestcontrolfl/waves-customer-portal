@@ -602,7 +602,7 @@ describe('offer composition is opt-in, and only the render path opts in (PR r15 
   });
 });
 
-describe('planSummary opt-in ("Your plan" card, GATE_REPORT_PLAN_SUMMARY)', () => {
+describe('planSummary opt-in ("Your plan" card)', () => {
   // Same shape as composeOffers: the membership + year-history reads run
   // only for the /data render, the one caller that shows the card. The Q&A
   // endpoint builds in live mode for report context and never reads it.
