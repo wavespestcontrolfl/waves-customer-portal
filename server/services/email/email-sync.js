@@ -173,6 +173,10 @@ async function syncEmails() {
         .catch((err) => logger.warn(`[email-sync] regulatory alert sweep failed: ${err.message}`));
     }
     const result = state?.last_history_id ? await incrementalSync(state) : await fullSync(state);
+    if (!result?.error) {
+      await require('./unlinked-email-bell').sweepUnclaimedUnlinkedEmailBells()
+        .catch((err) => logger.warn(`[email-sync] unlinked bell sweep failed: ${err.message}`));
+    }
     const { sweepDeferredClassifications } = require('./email-classifier');
     setImmediate(() => sweepDeferredClassifications({ batchSize: 10 }).catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`)));
     return result;
@@ -743,7 +747,9 @@ async function bellClaimColumnExists() {
 
 async function sweepUnclaimedCustomerEmailBells() {
   if (!(await bellClaimColumnExists())) return 0;
-  const rows = await db('emails')
+  const { getActiveSpamRescuedGmailIds } = require('./unlinked-email-bell');
+  const spamRescuedIds = [...(await getActiveSpamRescuedGmailIds())];
+  let q = db('emails')
     .whereNull('customer_bell_settled_at')
     // Unclaimed, or a lease that went stale (process died mid-delivery) —
     // reclaimable, never permanently lost (hook P1).
@@ -751,12 +757,16 @@ async function sweepUnclaimedCustomerEmailBells() {
     .whereNotNull('customer_id')
     .where('received_at', '>', new Date(Date.now() - CUSTOMER_EMAIL_BELL_MAX_AGE_MS))
     .where({ is_archived: false })
+    // Never prematurely settle SPAM-foldered rows before rescueSpamFolder runs
+    // (COALESCE keeps NULL label_ids rows intact), and leave spam-rescued rows
+    // to unlinked-email-bell's 48h rescue recovery sweep.
+    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")
     // Terminal exclusions the DB can see (bulk class, List-Unsubscribe)
     // never occupy the page (hook P1 — starvation).
     .whereNull('list_unsubscribe')
-    .where((b) => b.whereNull('classification').orWhereNotIn('classification', [...NEVER_RING_CLASSES]))
-    .orderBy('received_at', 'asc')
-    .limit(50);
+    .where((b) => b.whereNull('classification').orWhereNotIn('classification', [...NEVER_RING_CLASSES]));
+  if (spamRescuedIds.length) q = q.whereNotIn('gmail_id', spamRescuedIds);
+  const rows = await q.orderBy('received_at', 'asc').limit(50);
   let rung = 0;
   for (const row of rows) {
     const parsed = { from_name: row.from_name, from_address: row.from_address, subject: row.subject, label_ids: row.label_ids || [] };
@@ -802,6 +812,11 @@ async function isControlMessage(row) {
  * two as handled; 'offered' means the claim was attempted).
  */
 async function recoverLostCustomerEmailBell(existing, { customerId, parsed, backfill }) {
+  // Spam-rescued rows own their own 48h bell recovery sweep; returning
+  // 'ineligible' lets upsertEmail still run normal safeguarded classification
+  // for unclassified rows while sweepUnclaimedCustomerEmailBells excludes them.
+  const { isSpamRescuedGmailId } = require('./unlinked-email-bell');
+  if (await isSpamRescuedGmailId(existing.gmail_id)) return 'ineligible';
   // A persisted NON-bulk classification (the crash window is after the
   // classifier wrote, before the bell) must not disqualify the row.
   const bulk = existing.classification && NEVER_RING_CLASSES.has(existing.classification);
@@ -903,30 +918,24 @@ async function ringCustomerEmailBell(email, { customerId, parsed, classified, le
     // notification with the same tag rather than stacking a second one —
     // settling before dispatch would instead turn that crash into a
     // permanent loss (hook P1).
-    if (reclaimed) {
-      const prior = await db('notifications').where({ recipient_type: 'admin', category: 'inbound_email' })
-        .whereRaw("metadata->'payload'->>'emailId' = ?", [String(email.id)]).first('id');
-      if (prior) { await settleCustomerEmailBell(email.id, lease); return; }
+    const { hasPriorBellForEmail, isBellDelivered, emailBellDedupeKey } = require('./unlinked-email-bell');
+    if (await hasPriorBellForEmail({ emailId: email.id, gmailId: email.gmail_id })) {
+      await settleCustomerEmailBell(email.id, lease);
+      return;
     }
     const { triggerNotification } = require('../notification-triggers');
+    const dedupeKey = emailBellDedupeKey(email);
     let stats = null;
     try {
       stats = await triggerNotification('customer_email_received', {
         fromName: parsed.from_name || parsed.from_address,
         subject: parsed.subject,
         emailId: email.id,
+        ...(email.gmail_id ? { gmailId: email.gmail_id } : {}),
         customerId,
-      });
+      }, dedupeKey ? { dedupeKey } : undefined);
     } finally {
-      // Settle only on a real outcome: a bell written, a push sent, or a
-      // deliberate suppression (prefs/policy). Any other no-delivery (prefs
-      // lookup failed, empty recipients, insert/push failure) releases the
-      // lease so the sweep can retry (hook P1). Both writes are fenced on
-      // the lease token. A crash here leaves the lease to go stale — the
-      // sweep reclaims it and the bell-row check above prevents a repeat.
-      const delivered = Boolean(stats && !stats.error
-        && (stats.bellWritten || Number(stats.push?.sent || 0) > 0 || stats.suppressed || stats.policySilenced));
-      if (delivered) {
+      if (isBellDelivered(stats)) {
         await settleCustomerEmailBell(email.id, lease).catch(() => {});
       } else {
         await db('emails').where({ id: email.id, customer_bell_claimed_at: lease })

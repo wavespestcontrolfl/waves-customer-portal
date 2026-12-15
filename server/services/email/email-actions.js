@@ -452,6 +452,16 @@ const AUTO_ACTION_HANDLERS = {
   vendor_invoice: handleVendorInvoice, vendor_communication: handleVendorComm, regulatory: handleRegulatoryEmail,
 };
 
+async function notifyPostActionUnlinkedBell(email, classification, now) {
+  if (!email || !email.id) return;
+  try {
+    const { maybeRingUnlinkedCustomerBell } = require('./unlinked-email-bell');
+    await maybeRingUnlinkedCustomerBell(email, classification, now ? { now } : undefined);
+  } catch (err) {
+    logger.warn(`[email-actions] unlinked bell check failed for ${email.id}: ${err.message}`);
+  }
+}
+
 async function executeAutoAction(email, classification, opts = {}) {
   try {
     const staleSkip = await maybeSkipStaleAutoAction(email, classification, opts);
@@ -480,6 +490,7 @@ async function executeAutoAction(email, classification, opts = {}) {
     }
     const handler = AUTO_ACTION_HANDLERS[classification.category];
     if (handler) await handler(email, classification);
+    await notifyPostActionUnlinkedBell(email, classification, opts?.now);
   } catch (err) {
     logger.error(`[email-actions] Auto-action failed for ${email.id} (${classification.category}): ${err.message}`);
     // Callers that clear recovery state on success (reclassify commit, the
@@ -1207,6 +1218,72 @@ async function findExistingOpenLeadForEmail(email, dedupEmailNormalized, leadPho
   return existingLead;
 }
 
+function buildNewLeadBellArgs(email, lead, classification, fullNameLabel, emailDraft) {
+  const drafted = emailDraft && emailDraft.created === true;
+  const estId = drafted ? emailDraft.estimateId : null;
+  const summary = classification.summary || email.subject;
+  const title = drafted ? `New lead from email: ${fullNameLabel} — draft estimate ready` : `New lead from email: ${fullNameLabel}`;
+  const body = drafted ? `${summary} Draft estimate created — review and send.` : summary;
+  const link = drafted ? (estId ? `/admin/estimates?estimateId=${estId}` : '/admin/estimates') : '/admin/email';
+  return {
+    title,
+    body,
+    opts: {
+      icon: '\uD83D\uDCE7',
+      link,
+      metadata: { emailId: email.id, leadId: lead.id, ...(estId ? { estimateId: estId } : {}) },
+      ...ringNewLeadEmailOpts(email.id, 'lead'),
+    },
+  };
+}
+
+async function notifyNewLeadEmailBell(email, lead, classification, fullNameLabel, emailDraft) {
+  const lease = new Date();
+  const { claimEmailBellLease, settleOrReleaseClaim } = require('./unlinked-email-bell');
+  let claimed = false;
+  try {
+    if (email && email.id) {
+      claimed = Boolean(await claimEmailBellLease(email.id, lease, false, lease.getTime()));
+      if (!claimed) return;
+    }
+    const { title, body, opts } = buildNewLeadBellArgs(email, lead, classification, fullNameLabel, emailDraft);
+    const bellResult = await require('../notification-service').notifyAdmin('new_lead', title, body, opts);
+    if (claimed) {
+      await settleOrReleaseClaim(email.id, lease, bellResult ? { customer_bell_settled_at: new Date() } : { customer_bell_claimed_at: null });
+    }
+  } catch (e) {
+    if (claimed) await settleOrReleaseClaim(email.id, lease, { customer_bell_claimed_at: null });
+  }
+}
+
+async function notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft) {
+  const lease = new Date();
+  const { claimEmailBellLease, settleOrReleaseClaim } = require('./unlinked-email-bell');
+  let claimed = false;
+  try {
+    if (email && email.id) {
+      claimed = Boolean(await claimEmailBellLease(email.id, lease, false, lease.getTime()));
+      if (!claimed) return;
+    }
+    const bellResult = await require('../notification-service').notifyAdmin(
+      'new_lead',
+      'Email follow-up completed a quote request — draft estimate ready',
+      classification.summary || email.subject,
+      {
+        icon: '📧',
+        link: followUpDraft.estimateId ? `/admin/estimates?estimateId=${followUpDraft.estimateId}` : '/admin/estimates',
+        metadata: { emailId: email.id, leadId: existingLead.id, estimateId: followUpDraft.estimateId },
+        ...ringNewLeadEmailOpts(email.id, 'draft'),
+      },
+    );
+    if (claimed) {
+      await settleOrReleaseClaim(email.id, lease, bellResult ? { customer_bell_settled_at: new Date() } : { customer_bell_claimed_at: null });
+    }
+  } catch (e) {
+    if (claimed) await settleOrReleaseClaim(email.id, lease, { customer_bell_claimed_at: null });
+  }
+}
+
 async function handleLeadInquiry(email, classification) {
   const extracted = classification.extracted || {};
 
@@ -1356,25 +1433,7 @@ async function handleLeadInquiry(email, classification) {
         logger.warn(`[email-actions] follow-up email draft failed (link stands): ${e.message}`);
       }
       if (followUpDraft?.created) {
-        try {
-          // Through NotificationService so the admin bell policy chokepoint
-          // covers this bell (was a raw insert).
-          await require('../notification-service').notifyAdmin(
-            'new_lead',
-            `Email follow-up completed a quote request — draft estimate ready`,
-            classification.summary || email.subject,
-            {
-              icon: '📧',
-              link: followUpDraft.estimateId ? `/admin/estimates?estimateId=${followUpDraft.estimateId}` : '/admin/estimates',
-              metadata: {
-                emailId: email.id,
-                leadId: existingLead.id,
-                estimateId: followUpDraft.estimateId,
-              },
-              ...ringNewLeadEmailOpts(email.id, 'draft'),
-            },
-          );
-        } catch (e) { /* non-critical */ }
+        await notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft);
       }
     }
     return {
@@ -1515,30 +1574,10 @@ async function handleLeadInquiry(email, classification) {
     }
   }
   const drafted = emailDraft?.created === true;
-
   // Notification — through NotificationService so the admin bell policy
-  // chokepoint covers this bell (was a raw insert).
-  try {
-    await require('../notification-service').notifyAdmin(
-      'new_lead',
-      drafted
-        ? `New lead from email: ${fullNameLabel} — draft estimate ready`
-        : `New lead from email: ${fullNameLabel}`,
-      drafted
-        ? `${classification.summary || email.subject} Draft estimate created — review and send.`
-        : (classification.summary || email.subject),
-      {
-        icon: '\uD83D\uDCE7',
-        link: drafted ? (emailDraft.estimateId ? `/admin/estimates?estimateId=${emailDraft.estimateId}` : '/admin/estimates') : '/admin/email',
-        metadata: {
-          emailId: email.id,
-          leadId: lead.id,
-          ...(drafted ? { estimateId: emailDraft.estimateId } : {}),
-        },
-        ...ringNewLeadEmailOpts(email.id, 'lead'),
-      },
-    );
-  } catch (e) { /* non-critical */ }
+  // chokepoint covers this bell, then stamp the bell claim so retries never
+  // double-ring inbound_email.
+  await notifyNewLeadEmailBell(email, lead, classification, fullNameLabel, emailDraft);
 
   // Owner 2026-11-25 (*drafts*, queue row 16): a new lead's email gets a Gmail draft reply for the office to review
   // and send, as customer requests already do (GATE_EMAIL_AUTO_DRAFTS). Never sent by itself. A relay sender
@@ -2704,23 +2743,9 @@ async function handleComplaint(email, classification) {
   // Complaints are always important in Gmail, matched or not.
   try { await gmailClient.modifyLabels(email.gmail_id, ['IMPORTANT', 'STARRED'], []); } catch (e) { /* non-critical */ }
   await draftReplyForEmail(email, { customer, tone: 'complaint' });
-
-  // Urgent notification
-  try {
-    // Through NotificationService so the admin bell policy chokepoint
-    // covers this bell (was a raw insert).
-    await require('../notification-service').notifyAdmin(
-      'email_alert',
-      `Complaint from ${email.from_name || email.from_address}`,
-      classification.summary || email.subject,
-      {
-        icon: '\u26A0\uFE0F',
-        link: '/admin/email',
-        metadata: { emailId: email.id, customerId: customer?.id },
-      },
-    );
-  } catch (e) { /* non-critical */ }
-
+  // Matched primary customers ring via email-sync; unlinked complaints ring
+  // once through unlinked-email-bell after executeAutoAction (replaces the
+  // muted raw email_alert call so toggling the bell policy never doubles bells).
   logger.warn(`[email-actions] COMPLAINT received (email ${email.id})`);
 }
 

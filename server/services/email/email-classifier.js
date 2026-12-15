@@ -283,24 +283,37 @@ async function persistClassificationUpdate(email, validated, stageRegulatoryPend
   return { ...email, extracted_data: storedExtracted, ...(nextAction !== undefined ? { auto_action: nextAction } : {}) };
 }
 
+async function notifyUnlinkedEmailBellSafe(email, validated, nowDate) {
+  if (!email?.id || email.auto_action === STALE_EMAIL_SKIPPED) return;
+  try {
+    const { maybeRingUnlinkedCustomerBell } = require('./unlinked-email-bell');
+    await maybeRingUnlinkedCustomerBell(email, validated, { now: nowDate });
+  } catch (err) { logger.warn(`[email-classifier] unlinked bell check failed for ${email?.id}: ${err.message}`); }
+}
+
 async function classifyEmail(email, { now = new Date() } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   try {
-    if (!(await preflightClassifyGuard(email, nowDate))) return null;
+    if (!(await preflightClassifyGuard(email, nowDate))) {
+      await notifyUnlinkedEmailBellSafe(email, null, nowDate);
+      return null;
+    }
     const result = await classifyEmailContent(email);
     const validated = result ? validateClassificationResult(result, email.id) : null;
     if (!validated) {
       if (isDeferredProcessing(email?.auto_action)) await markDeferredOrSkipped(email, nextFailureAction(email.auto_action), nowDate);
+      await notifyUnlinkedEmailBellSafe(email, null, nowDate);
       return null;
     }
     const emailActions = require('./email-actions');
     const actionEmail = await persistClassificationUpdate(email, validated, shouldStageRegulatoryPending(validated, email, emailActions), nowDate);
     if (!actionEmail) return null;
-    await emailActions.executeAutoAction(actionEmail, validated);
+    await emailActions.executeAutoAction(actionEmail, validated, { now: nowDate });
     logger.info(`[email-classifier] ${email.id}: ${validated.category} (${validated.confidence})`);
     return validated;
   } catch (err) {
     if (isDeferredProcessing(email?.auto_action)) await markDeferredOrSkipped(email, nextFailureAction(email.auto_action), nowDate).catch(() => {});
+    await notifyUnlinkedEmailBellSafe(email, null, nowDate);
     logger.error(`[email-classifier] Failed for ${email.id}: ${err.message}`);
     return null;
   }
