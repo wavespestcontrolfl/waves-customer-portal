@@ -519,7 +519,10 @@ describe('PR B1: 24h lead_auto_reply_biz and Lead Response Agent dedup after voi
     expect(longNote.payload.description).not.toContain('address confirmation text');
 
     resetState();
-    mockSendCustomerMessage.mockResolvedValueOnce({ sent: false, blocked: false, code: 'PROVIDER_FAILURE', deliveryOutcome: 'uncertain' });
+    mockSendCustomerMessage.mockResolvedValueOnce({
+      sent: false, blocked: false, retryable: true, nextAllowedAt: '2026-12-16T13:00:00Z',
+      code: 'PROVIDER_FAILURE', deliveryOutcome: 'uncertain',
+    });
     const unc = await sendVoicemailQuoteLink({
       leadId: LEAD_ID,
       extracted: { first_name: 'Sam', matched_service: 'Pest Control' },
@@ -528,7 +531,31 @@ describe('PR B1: 24h lead_auto_reply_biz and Lead Response Agent dedup after voi
       v2Result: v2Long,
     });
     expect(unc).toEqual({ sent: false, skipped: 'PROVIDER_FAILURE' });
+    expect(mockState.inserts.filter((i) => i.table === 'sms_log')).toHaveLength(0);
     expect(mockState.updates.some((u) => u.table === 'voicemail_sms_claims' && u.payload.outcome === 'uncertain')).toBe(true);
+
+    // Disclaimed caller ID never discloses street or mints bearer prefill token.
+    resetState();
+    mockSendCustomerMessage.mockClear();
+    mockMintLeadPrefillToken.mockClear();
+    const disclaimed = await sendVoicemailQuoteLink({
+      leadId: LEAD_ID,
+      extracted: { first_name: 'Sam', matched_service: 'Pest Control' },
+      call,
+      phone: PHONE,
+      callerIdDisclaimed: true,
+      v2Result: {
+        status: 'valid',
+        extraction: {
+          caller: { relationship_to_property: 'homeowner', caller_id_disclaimed: true },
+          property: { service_address: { street_line_1: '104 Oak Way' } },
+          service_request: { primary_service_category: 'pest_general', service_intent: 'new_service', secondary_categories: [], specific_service_name: null },
+        },
+      },
+    });
+    expect(disclaimed).toEqual({ sent: true });
+    expect(mockSendCustomerMessage.mock.calls[0][0].body).not.toContain('104 Oak Way');
+    expect(mockMintLeadPrefillToken).not.toHaveBeenCalled();
 
     resetState();
     mockState.bounceSmsRow = { id: 'sms-b1', to_phone: PHONE, metadata: {} };
@@ -536,6 +563,7 @@ describe('PR B1: 24h lead_auto_reply_biz and Lead Response Agent dedup after voi
     mockState.leadRow = { id: LEAD_ID, next_follow_up_at: null, extracted_data: { quote_link_sms_variant: 'wdo_inspection' } };
     const bounceRes = await handleUndeliveredQuoteLink({ sid: 'SMbounce1', status: 'undelivered', errorCode: '30006', to: PHONE });
     expect(bounceRes).toEqual({ handled: true, leadId: LEAD_ID });
+    expect(mockState.updates.some((u) => u.table === 'voicemail_sms_claims' && u.payload.outcome === 'undelivered')).toBe(true);
     const bounceNote = mockState.inserts.find((i) => i.table === 'lead_activities');
     expect(bounceNote.payload.description).toContain('Inspection follow-up text-back never arrived');
   });

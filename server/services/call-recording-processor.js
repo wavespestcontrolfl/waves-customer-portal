@@ -20066,7 +20066,7 @@ const CallRecordingProcessor = {
               leadId,
               extracted,
               call,
-              phone, v2Result, statedAddress: v2StatedServiceAddressRaw,
+              phone, v2Extraction: adoptedV2Extraction, v2Result, statedAddress: v2StatedServiceAddressRaw,
               // The voicemail itself asked not to be contacted — both DNC
               // shapes, as the clarify-ask gate below reads them: the V2
               // consent object and the legacy flat field (V2 off,

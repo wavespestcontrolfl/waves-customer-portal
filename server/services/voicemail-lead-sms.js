@@ -191,19 +191,35 @@ const V2_SERVICE_LABELS = Object.freeze({
 const STRICT_STREET_RE = /^\d{1,5}\s+(?:[NSEW]\s+)?(?:[A-Za-z][A-Za-z-]{1,18}\s+){1,3}(?:St|Street|Rd|Road|Ave|Avenue|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Cir|Circle|Way|Pl|Place|Pkwy|Parkway|Trl|Trail|Ter|Terrace|Loop|Pass|Run|Path|Cove|Cv|Hwy|Highway|Pike|Sq|Square)$/i;
 const FIXED_ADDRESS_FALLBACK = "Hi there, it's Waves. Got your message. Our office will follow up soon. Reply STOP to opt out.";
 
+function pickValidatedV2Extraction(opts) {
+  if (Object.prototype.hasOwnProperty.call(opts, 'v2Extraction')) return opts.v2Extraction || null;
+  const res = opts.v2Result;
+  return res && res.status === 'valid' ? res.extraction : null;
+}
+
+function isCallerIdDisclaimed(opts, validExt) {
+  const rawExt = (opts.v2Result && opts.v2Result.extraction) || validExt;
+  const caller = (rawExt && rawExt.caller) || {};
+  return Boolean(opts.callerIdDisclaimed === true
+    || (opts.extracted && opts.extracted.caller_id_disclaimed === true)
+    || caller.caller_id_disclaimed === true);
+}
+
 function validatedV2Signals(opts = {}) {
-  const validExt = opts.v2Result && opts.v2Result.status === 'valid' ? opts.v2Result.extraction : null;
-  if (!validExt) return { hasValidV2: false, callerRelationship: null, v2ServiceCategory: null, v2Street: null, serviceRequest: null };
+  const validExt = pickValidatedV2Extraction(opts);
+  const callerIdDisclaimed = isCallerIdDisclaimed(opts, validExt);
+  if (!validExt) return { hasValidV2: false, callerRelationship: null, v2ServiceCategory: null, v2Street: null, serviceRequest: null, callerIdDisclaimed };
   const caller = validExt.caller || {};
   const sr = validExt.service_request || {};
-  const hasExplicitStated = Object.prototype.hasOwnProperty.call(opts, 'statedAddress');
-  const statedAddr = hasExplicitStated ? (opts.statedAddress || {}) : ((validExt.property && validExt.property.service_address) || {});
+  const prop = validExt.property || {};
+  const statedAddr = (Object.prototype.hasOwnProperty.call(opts, 'statedAddress') ? opts.statedAddress : prop.service_address) || {};
   return {
     hasValidV2: true,
     callerRelationship: caller.relationship_to_property || null,
     v2ServiceCategory: sr.primary_service_category || null,
     v2Street: statedAddr.street_line_1 || null,
     serviceRequest: sr,
+    callerIdDisclaimed,
   };
 }
 
@@ -328,23 +344,20 @@ async function renderQuoteLinkVariant({ leadId, firstName, serviceLabel, quoteUr
 async function resolveVoicemailSmsCopy({ leadId, extracted, call, phone, callerOnly, v2Signals = {} }) {
   const { firstName, serviceLabel } = quoteTextWords(extracted, callerOnly);
   const wdoInspection = isOneTimeInspectionVoicemail(v2Signals);
-  // Require exact valid NANP caller ID match (preserving explicit country codes
-  // via utils/phone.js) before disclosing a spoken street or minting a bearer
-  // prefill token. Missing or mismatched caller ID always fails closed.
-  const verifiedCaller = recipientMatchesCallerId(phone, call);
+  // Require non-disclaimed valid NANP caller ID AND stored leads.phone match
+  // before disclosing a spoken street or minting a bearer prefill token.
+  const canPersonalize = v2Signals.callerIdDisclaimed !== true
+    && recipientMatchesCallerId(phone, call)
+    && await leadPhoneMatchesRecipient(leadId, phone);
   const v2RawStreet = v2Signals.hasValidV2 ? String(v2Signals.v2Street || '').trim() : '';
-  const street = verifiedCaller && v2RawStreet ? sanitizeSpokenStreet(v2RawStreet) : '';
-  if (wdoInspection || street || (v2RawStreet && !verifiedCaller)) {
+  const street = canPersonalize && v2RawStreet ? sanitizeSpokenStreet(v2RawStreet) : '';
+  if (wdoInspection || street || (v2RawStreet && !canPersonalize)) {
     return renderDirectVoicemailVariant({
       leadId, firstName, serviceLabel, v2ServiceCategory: v2Signals.v2ServiceCategory, wdoInspection, street,
     });
   }
 
-  // Verify both caller ID AND stored leads.phone match the recipient before
-  // minting a bearer prefill token (caller-only routing can override a spoken
-  // callback number that matched a different lead row).
-  const canPrefill = verifiedCaller && await leadPhoneMatchesRecipient(leadId, phone);
-  if (!canPrefill) {
+  if (!canPersonalize) {
     return renderQuoteLinkVariant({
       leadId, firstName, serviceLabel, quoteUrl: `${PORTAL_BASE_URL}/quote`, variant: 'quote_link_unprefilled',
     });
@@ -470,6 +483,15 @@ function holdOptions(call) {
     originCallId: call.id || null,
     excludeMessageTypes: [MESSAGE_TYPE],
   };
+}
+
+function terminalClaimOutcome(result) {
+  const deterministicNotSent = result.blocked === true || result.deliveryOutcome === 'not_sent' || result.terminal === true;
+  return deterministicNotSent ? (result.code || 'blocked') : 'uncertain';
+}
+
+function shouldRequeueResult(result) {
+  return Boolean(result.retryable && result.nextAllowedAt && result.deliveryOutcome !== 'uncertain');
 }
 
 // The provider-boundary hold refusal's code, read back off the send result.
@@ -713,9 +735,9 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
     return { sent: true };
   }
 
-  // Transient provider
-  // failure → re-queue onto the scheduled-SMS rail for the next allowed time.
-  if (result.retryable && result.nextAllowedAt) {
+  // Transient provably-unsent failure → re-queue onto the scheduled-SMS rail.
+  // Uncertain outcomes never re-queue (Twilio may have already accepted the SMS).
+  if (shouldRequeueResult(result)) {
     try {
       await db('sms_log').insert({
         customer_id: null,
@@ -771,9 +793,8 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
   // Terminal block or uncertain provider outcome: keep both claims.
   // Uncertain outcomes stay 'uncertain' so 24h lead auto-reply dedup treats
   // the voicemail text as possibly delivered until resolved or expired.
-  const deterministicNotSent = result.blocked === true || result.deliveryOutcome === 'not_sent' || result.terminal === true;
   await stampStatus(leadId, 'blocked');
-  await stampPhoneClaim(phone, deterministicNotSent ? (result.code || 'blocked') : 'uncertain');
+  await stampPhoneClaim(phone, terminalClaimOutcome(result));
   await logActivity(leadId, 'note', `${variantCopy.title} blocked: ${result.code || 'unknown'}`, {
     message_type: MESSAGE_TYPE,
     variant,
@@ -888,6 +909,7 @@ async function handleUndeliveredQuoteLink({ sid, status, errorCode, to } = {}) {
         ),
         updated_at: now,
       });
+      await trx('voicemail_sms_claims').where({ phone }).update({ outcome: 'undelivered' });
       const codeText = String(errorCode || '') === '30006'
         ? 'error 30006 — landline, this number cannot receive SMS'
         : `status ${status}${errorCode ? `, error ${errorCode}` : ''}`;
