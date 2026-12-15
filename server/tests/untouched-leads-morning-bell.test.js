@@ -290,7 +290,34 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
     expect(updates[0].created_at).toBeUndefined();
     const meta = JSON.parse(updates[0].metadata);
     expect(meta.untouched_lead_ids).toEqual(['l-viewed']);
+    expect(meta.tracked_untouched_lead_ids).toEqual(['l-called', 'l-viewed']);
     expect(meta.rungAt).toBe('2026-12-15T13:35:00Z');
+
+    // If staff reopen l-called on a later sweep, tracked_untouched_lead_ids rediscovers it and mixed lists use neutral staff-follow-up copy.
+    const reopenUpdates = [];
+    const reopenConn = makeFakeConn({
+      notifications: (op, _state, patch) => {
+        if (op === 'select') return [{ ...openBells[0], ...updates[0], metadata: meta }];
+        if (op === 'update') { reopenUpdates.push(patch); return 1; }
+        return [];
+      },
+      leads: () => [
+        { ...leadRows[0], status: 'new' },
+        { ...leadRows[1], first_name: 'deadbeef012345', last_name: '' },
+      ],
+      call_log: () => [],
+      scheduled_services: () => [],
+      estimates: () => [],
+    });
+    const reopenJudge = jest.fn(async () => new Map([
+      ['l-called', { skip: 'reopened_by_person' }],
+      ['l-viewed', { skip: 'no_contact_evidence' }],
+    ]));
+    const reopenRes = await settleUntouchedLeadsMorningBell({ now: NOW, conn: reopenConn, judgeLeadsFn: reopenJudge });
+    expect(reopenRes).toEqual({ checked: 1, closed: 0, refreshed: 1 });
+    expect(reopenUpdates[0].body).toMatch(/^No staff follow-up yet:/);
+    expect(reopenUpdates[0].body).toContain('Unnamed lead');
+    expect(JSON.parse(reopenUpdates[0].metadata).untouched_lead_ids).toEqual(['l-called', 'l-viewed']);
   });
 
   test('shared-customer callback fallback counts outbound callbacks carrying origin_lead_id while still excluding inbound origin calls and matching CallSid', async () => {

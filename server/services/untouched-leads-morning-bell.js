@@ -15,7 +15,7 @@ const NotificationService = require('./notification-service');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { isInternalTestCustomerId, INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-queue');
-const { composeAdminAlert, raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { composeAdminAlert, raiseAdminAlert, cutAtWord, breaksAlertRules, MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName, fitAction, listWords } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
@@ -46,10 +46,13 @@ const LEAD_COLS = Object.freeze([
 
 const asMs = (val) => { const ms = val ? new Date(val).getTime() : NaN; return Number.isFinite(ms) ? ms : NaN; };
 const inboundAtOf = (lead) => lead?.first_contact_at || lead?.created_at || null;
-const safeName = (raw, fallback) => stripEmoji(tidyName(raw))
-  .replace(/[!?[\]]+/g, ' ').replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
-  .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ')
-  .replace(/\s+/g, ' ').trim() || fallback;
+const safeName = (raw, fallback) => {
+  const cleaned = stripEmoji(tidyName(raw))
+    .replace(/[!?[\]]+/g, ' ').replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return cleaned && !breaksAlertRules(cleaned) ? cleaned : fallback;
+};
 const displayName = (lead) => safeName([lead?.first_name, lead?.last_name].filter(Boolean).join(' ').trim(), 'Unnamed lead');
 const channelLabel = (lead) => (String(lead?.lead_type || '').toLowerCase() === 'voicemail'
   ? 'voicemail' : (CHANNEL_LABELS[String(lead?.first_contact_channel || '').toLowerCase()] || 'lead'));
@@ -299,14 +302,15 @@ function untouchedWhyText(leads, listed, now) {
   const first = leads[0];
   const firstName = displayName(first);
   const allViewedWeb = leads.every(isViewedWebsiteQuoteLead);
+  const anyViewedWeb = allViewedWeb || leads.some(isViewedWebsiteQuoteLead);
   if (count === 1) {
     return allViewedWeb
       ? `${firstName} viewed a website quote; waited ${formatAgeDays(inboundAtOf(first), now)} with no staff follow-up`
       : `${firstName} (${channelLabel(first)}) waited ${formatAgeDays(inboundAtOf(first), now)} with no call, quote, or visit`;
   }
-  return allViewedWeb
-    ? `Website quotes viewed with no staff follow-up yet: ${listWords(listed, Math.max(0, count - listed.length))}`
-    : `No human reply, quote, or visit yet: ${listWords(listed, Math.max(0, count - listed.length))}`;
+  if (allViewedWeb) return `Website quotes viewed with no staff follow-up yet: ${listWords(listed, Math.max(0, count - listed.length))}`;
+  if (anyViewedWeb) return `No staff follow-up yet: ${listWords(listed, Math.max(0, count - listed.length))}`;
+  return `No human reply, quote, or visit yet: ${listWords(listed, Math.max(0, count - listed.length))}`;
 }
 
 function composeUntouchedLeadsAlert(leads, now = new Date()) {
@@ -360,9 +364,28 @@ function sameIdList(a, b) {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
-function buildQuietRefreshPatch(row, meta, remainingLeads, now) {
+function composeMorningQuiet(spec) {
+  try {
+    return composeAdminAlert(spec);
+  } catch (err) {
+    if (err.code !== 'ADMIN_ALERT_RULE') throw err;
+    return {
+      headline: cutAtWord([spec.area, spec.action].filter(Boolean).join(' — '), MAX_HEADLINE_CHARS),
+      why: spec.why,
+      link: spec.link,
+    };
+  }
+}
+
+const trackedMorningIds = (meta) => {
+  const tracked = Array.isArray(meta.tracked_untouched_lead_ids) && meta.tracked_untouched_lead_ids.length
+    ? meta.tracked_untouched_lead_ids : meta.untouched_lead_ids;
+  return Array.isArray(tracked) ? tracked.map(String) : [];
+};
+
+function buildQuietRefreshPatch(row, meta, remainingLeads, trackedIds, now) {
   const alert = composeUntouchedLeadsAlert(remainingLeads, now);
-  const composed = composeAdminAlert(alert.spec);
+  const composed = composeMorningQuiet(alert.spec);
   const stored = NotificationService.normalizeAdminText({
     category: 'alert', title: composed.headline, body: composed.why, detail: alert.detail,
   });
@@ -380,7 +403,7 @@ function buildQuietRefreshPatch(row, meta, remainingLeads, now) {
     body: stored.body,
     detail: nextDetail,
     link: composed.link,
-    metadata: JSON.stringify({ ...meta, untouched_lead_ids: nextIds }),
+    metadata: JSON.stringify({ ...meta, tracked_untouched_lead_ids: trackedIds, untouched_lead_ids: nextIds }),
   };
 }
 
@@ -388,14 +411,14 @@ async function settleUntouchedLeadsMorningBell({ now = new Date(), conn = db, ju
   const openRows = await NotificationService._private.openToCloser(conn('notifications').where({ recipient_type: 'admin' }), CLOSER_BY)
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${KEY_PREFIX}:%`]).select('id', 'title', 'body', 'detail', 'link', 'metadata', 'done_at');
   if (!Array.isArray(openRows) || !openRows.length) return { checked: 0, closed: 0 };
-  const allIds = [...new Set(openRows.flatMap((r) => { const ids = parseMeta(r.metadata).untouched_lead_ids; return Array.isArray(ids) ? ids.map(String) : []; }))];
+  const allIds = [...new Set(openRows.flatMap((r) => trackedMorningIds(parseMeta(r.metadata))))];
   const stillUntouchedLeads = await findStillUntouchedLeads(conn, allIds, { now, judgeLeadsFn });
   const stillById = new Map(stillUntouchedLeads.map((l) => [String(l.id), l]));
   let closed = 0;
   let refreshed = 0;
   for (const row of openRows) {
     const meta = parseMeta(row.metadata);
-    const listed = Array.isArray(meta.untouched_lead_ids) ? meta.untouched_lead_ids.map(String) : [];
+    const listed = trackedMorningIds(meta);
     if (!listed.length) continue;
     const remaining = listed.map((id) => stillById.get(id)).filter(Boolean);
     if (!remaining.length) {
@@ -405,7 +428,7 @@ async function settleUntouchedLeadsMorningBell({ now = new Date(), conn = db, ju
       continue;
     }
     if (row.done_at) continue;
-    const patch = buildQuietRefreshPatch(row, meta, remaining, now);
+    const patch = buildQuietRefreshPatch(row, meta, remaining, listed, now);
     if (!patch) continue;
     const updated = await conn('notifications').where({ id: row.id }).whereNull('done_at').update(patch);
     if (updated) refreshed += 1;

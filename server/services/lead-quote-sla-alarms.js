@@ -988,6 +988,10 @@ function sameStringList(a, b) {
 }
 
 const asIdList = (val) => (Array.isArray(val) ? val.map(String) : []);
+const trackedIdsOf = (meta, trackedField, activeField) => {
+  const tracked = asIdList(meta[trackedField]);
+  return tracked.length ? tracked : asIdList(meta[activeField]);
+};
 
 function eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds) {
   if (!sameStringList(asIdList(meta.unsent_draft_ids), nextDraftIds)) return false;
@@ -1002,7 +1006,7 @@ function eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds
   ].every(([a, b]) => a === b);
 }
 
-function buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls) {
+function buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls, trackedDraftIds, trackedCallIds) {
   const sortedDrafts = [...remainingDrafts].sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a)
     || asTime(a.created_at) - asTime(b.created_at));
   const alert = composeUnsentDraftsAlert(sortedDrafts, remainingCalls);
@@ -1013,6 +1017,8 @@ function buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls) {
   const nextCallIds = remainingCalls.map((c) => String(c.id));
   if (eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds)) return null;
   const nextMeta = { ...meta, unsent_draft_ids: nextDraftIds, total_dollars: alert.total };
+  if (trackedDraftIds.length) nextMeta.tracked_unsent_draft_ids = trackedDraftIds;
+  if (trackedCallIds.length) nextMeta.tracked_unquoted_call_lead_ids = trackedCallIds;
   if (nextCallIds.length) nextMeta.unquoted_call_lead_ids = nextCallIds;
   else delete nextMeta.unquoted_call_lead_ids;
   return {
@@ -1045,8 +1051,8 @@ async function settleOneEodBell(conn, row, ctx) {
     await closeOpenEodBell(conn, row.id, 'Replaced by a newer end-of-day draft quote summary', ctx.now);
     return 'closed';
   }
-  const listed = Array.isArray(meta.unsent_draft_ids) ? meta.unsent_draft_ids.map(String) : [];
-  const listedCalls = Array.isArray(meta.unquoted_call_lead_ids) ? meta.unquoted_call_lead_ids.map(String) : [];
+  const listed = trackedIdsOf(meta, 'tracked_unsent_draft_ids', 'unsent_draft_ids');
+  const listedCalls = trackedIdsOf(meta, 'tracked_unquoted_call_lead_ids', 'unquoted_call_lead_ids');
   if (!listed.length && !listedCalls.length) {
     if (await ctx.hasFallbackPending()) return 'open';
     await closeOpenEodBell(conn, row.id, settledEodResolution(listed, listedCalls), ctx.now);
@@ -1058,7 +1064,7 @@ async function settleOneEodBell(conn, row, ctx) {
     await closeOpenEodBell(conn, row.id, settledEodResolution(listed, listedCalls), ctx.now);
     return 'closed';
   }
-  const patch = buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls);
+  const patch = buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls, listed, listedCalls);
   if (!patch) return 'open';
   const updated = await conn('notifications').where({ id: row.id }).whereNull('done_at').update(patch);
   return updated ? 'refreshed' : 'open';
@@ -1076,13 +1082,10 @@ async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}
     .map((row) => String(parseMeta(row.metadata).dedupeKey || ''))
     .filter((key) => key.startsWith(`${UNSENT_DRAFTS_KEY_PREFIX}:`));
   const newestDatedKey = datedKeys.length > 1 ? [...datedKeys].sort().at(-1) : null;
-  const uniqueMetaIds = (field) => [...new Set(openRows.flatMap((row) => {
-    const ids = parseMeta(row.metadata)[field];
-    return Array.isArray(ids) ? ids.map(String) : [];
-  }))];
+  const uniqueTrackedIds = (trackedField, activeField) => [...new Set(openRows.flatMap((row) => trackedIdsOf(parseMeta(row.metadata), trackedField, activeField)))];
   const [stillUnsentDrafts, stillUnquotedCalls] = await Promise.all([
-    findStillUnsentListedDrafts(conn, uniqueMetaIds('unsent_draft_ids')),
-    findStillUnquotedListedCalls(conn, uniqueMetaIds('unquoted_call_lead_ids')),
+    findStillUnsentListedDrafts(conn, uniqueTrackedIds('tracked_unsent_draft_ids', 'unsent_draft_ids')),
+    findStillUnquotedListedCalls(conn, uniqueTrackedIds('tracked_unquoted_call_lead_ids', 'unquoted_call_lead_ids')),
   ]);
   let fallbackHasPending = null;
   const ctx = {

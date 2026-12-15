@@ -953,8 +953,34 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(patch.link).toBe('/admin/estimates?editEstimateId=est-open');
     const nextMeta = JSON.parse(patch.metadata);
     expect(nextMeta.unsent_draft_ids).toEqual(['est-open']);
+    expect(nextMeta.tracked_unsent_draft_ids).toEqual(['est-sent', 'est-open']);
     expect(nextMeta.total_dollars).toBe(868);
     expect(nextMeta.rungAt).toBe(rungAt);
+
+    // If a previously booked draft's booking is later cancelled, tracked_unsent_draft_ids rediscovers it on the next sweep.
+    const rediscoveredUpdates = [];
+    let estCallRe = 0;
+    const connRediscovered = makeFakeConn({
+      notifications: (op, _state, patchRe) => {
+        if (op === 'select') return [{ id: 'n-eod-partial', ...patch, metadata: nextMeta }];
+        if (op === 'update') { rediscoveredUpdates.push(patchRe); return 1; }
+        return [];
+      },
+      estimates: () => {
+        estCallRe += 1;
+        return estCallRe === 1
+          ? [
+            { id: 'est-sent', status: 'draft', customer_id: 'c-1', customer_name: 'Alex Sample', annual_total: 700, sent_at: null, archived_at: null, created_at: '2026-12-14T18:00:00Z' },
+            { id: 'est-open', status: 'draft', customer_id: 'c-2', customer_name: 'Jordan Example', service_interest: 'Lawn Care', annual_total: 868, sent_at: null, archived_at: null, created_at: '2026-12-14T19:00:00Z' },
+          ]
+          : [];
+      },
+      scheduled_services: () => [],
+    });
+    const resRediscovered = await settleUnsentDraftQuotesAlarm({ now, conn: connRediscovered });
+    expect(resRediscovered).toEqual({ checked: 1, closed: 0, refreshed: 1 });
+    expect(JSON.parse(rediscoveredUpdates[0].metadata).unsent_draft_ids).toEqual(['est-open', 'est-sent']);
+    expect(JSON.parse(rediscoveredUpdates[0].metadata).total_dollars).toBe(1568);
 
     // Same-count dollar edit refreshes text + total quietly too.
     const sameCountUpdates = [];
