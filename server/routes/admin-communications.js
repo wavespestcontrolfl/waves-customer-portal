@@ -2664,13 +2664,9 @@ router.get('/log', async (req, res, next) => {
       };
     }));
 
-    res.json({
-      messages,
-      page: requestedPage,
-      limit: effectiveLimit,
-      hasMore,
-      nextPage: hasMore ? requestedPage + 1 : null,
-    });
+    res.json(await require('../services/sms-household-link-admin').attachThreadHouseholdSuggestion(
+      db, { messages, page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null }, { req, contactFilter, anchorSid, messages },
+    ));
   } catch (err) { next(err); }
 });
 
@@ -4726,6 +4722,13 @@ router.delete('/spam-senders/:number', requireAdmin, async (req, res, next) => {
     next(err);
   }
 });
+
+// POST /api/admin/communications/household-link — admin-only 1-tap Link / Confirm / Unlink
+// for household SMS contacts ($0/mo, owner 2026-12-14). Never mutates conversations.customer_id,
+// service_contacts_consent_at, or login_attested_phone_keys.
+router.post('/household-link', requireAdmin, (req, res, next) => (
+  require('../services/sms-household-link-admin').handleHouseholdLinkRoute(db, req, res).catch(next)
+));
 
 // GET /api/admin/communications/compliance-export
 // Query: customerId?, phone?, days?, format=json|csv

@@ -15,7 +15,7 @@ const {
   listReminders,
   createReminder,
   approveReminder,
-  updateReminderStatus,
+  updateReminder,
 } = require('../services/calendar-reminders');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -85,9 +85,9 @@ router.post('/:id/approve', requireAdmin, async (req, res, next) => {
 
 router.patch('/:id', async (req, res, next) => {
   try {
-    const reminder = await updateReminderStatus({
+    const reminder = await updateReminder({
       reminderId: req.params.id,
-      status: req.body?.status,
+      patch: req.body || {},
       actor: actorFromReq(req),
     });
     res.json({ reminder });
