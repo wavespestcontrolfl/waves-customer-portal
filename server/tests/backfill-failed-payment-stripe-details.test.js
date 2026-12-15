@@ -3,6 +3,7 @@
 const {
   parseArgs,
   planAndBackfill,
+  resolveStripePiForRow,
   piMatchesFailedRow,
 } = require('../../ops/agents/backfill-failed-payment-stripe-details');
 
@@ -17,22 +18,55 @@ describe('backfill-failed-payment-stripe-details', () => {
     expect(() => parseArgs(['--days', '400'])).toThrow(/between 1 and 365/);
   });
 
-  test('piMatchesFailedRow rejects processing intents, missing errors, and mismatched attempt/PM ids', () => {
+  test('piMatchesFailedRow rejects processing/succeeded intents, missing identifiers, and mismatched invoice/attempt/PM ids', () => {
     const criteria = { targetCents: 5502, invoiceId: 'inv-1', attemptId: 'att-1', expectedPmId: 'pm_1' };
     expect(piMatchesFailedRow({
-      amount: 5502, status: 'processing', metadata: { saved_card_attempt_id: 'att-1' }, last_payment_error: { code: 'x' },
+      amount: 5502, status: 'processing', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' }, last_payment_error: { code: 'x' },
     }, criteria)).toBe(false);
     expect(piMatchesFailedRow({
-      amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-other' }, last_payment_error: { code: 'x' },
+      amount: 5502, status: 'succeeded', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' }, last_payment_error: { code: 'x' },
     }, criteria)).toBe(false);
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-other', waves_invoice_id: 'inv-1' }, last_payment_error: { code: 'x' },
+    }, criteria)).toBe(false);
+    // Missing waves_invoice_id on PI metadata when row has invoiceId must fail closed
     expect(piMatchesFailedRow({
       amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1' },
+      last_payment_error: { code: 'card_declined', payment_method: { id: 'pm_1' } },
+    }, criteria)).toBe(false);
+    // Missing PM id on PI when row has expectedPmId must fail closed
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' },
+      last_payment_error: { code: 'card_declined' },
+    }, criteria)).toBe(false);
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' },
       last_payment_error: { code: 'x', payment_method: { id: 'pm_other' } },
     }, criteria)).toBe(false);
+    // Amount-only match with zero identifying fields must fail closed
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'requires_payment_method', metadata: {},
+      last_payment_error: { code: 'card_declined' },
+    }, { targetCents: 5502, invoiceId: null, attemptId: null, expectedPmId: null })).toBe(false);
     expect(piMatchesFailedRow({
       amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' },
       last_payment_error: { code: 'card_declined', payment_method: { id: 'pm_1' } },
     }, criteria)).toBe(true);
+  });
+
+  test('resolveStripePiForRow rejects direct PI lookups that succeeded, are processing, or lack last_payment_error', async () => {
+    const baseRow = { id: 'pay-2', amount: '55.02', created_at: '2026-12-03T18:52:31.714Z', stripe_payment_intent_id: 'pi_direct_1' };
+    for (const payload of [
+      { id: 'pi_direct_1', status: 'succeeded', last_payment_error: { code: 'card_declined' } },
+      { id: 'pi_direct_1', status: 'processing', last_payment_error: { code: 'card_declined' } },
+      { id: 'pi_direct_1', status: 'requires_payment_method', last_payment_error: null },
+    ]) {
+      const fetchImpl = jest.fn(async () => ({ ok: true, json: async () => payload }));
+      await expect(resolveStripePiForRow(baseRow, {}, null, null, fetchImpl)).resolves.toBeNull();
+    }
+    const okPi = { id: 'pi_direct_1', status: 'requires_payment_method', last_payment_error: { code: 'card_declined', decline_code: 'expired_card' } };
+    const okFetch = jest.fn(async () => ({ ok: true, json: async () => okPi }));
+    await expect(resolveStripePiForRow(baseRow, {}, null, null, okFetch)).resolves.toEqual(okPi);
   });
 
   test('dry-run writes nothing, --execute respects actual affected-row count (including zero-row concurrent race)', async () => {

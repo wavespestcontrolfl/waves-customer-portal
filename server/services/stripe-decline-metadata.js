@@ -192,7 +192,12 @@ function buildPaymentFailedUpdate(db, paymentIntent, failureMessage, failureCode
   };
   const stripeDecline = extractStripeDeclineDetails(paymentIntent);
   if (stripeDecline) {
-    patch.metadata = db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ stripe_decline: stripeDecline })]);
+    // Non-destructive merge: strip nulls from incoming webhook payload so a sparse
+    // webhook event never erases richer network/card/wallet fields captured synchronously.
+    patch.metadata = db.raw(
+      "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{stripe_decline}', (CASE WHEN jsonb_typeof(metadata->'stripe_decline') = 'object' THEN metadata->'stripe_decline' ELSE '{}'::jsonb END) || jsonb_strip_nulls(?::jsonb), true)",
+      [JSON.stringify(stripeDecline)],
+    );
   }
   return patch;
 }

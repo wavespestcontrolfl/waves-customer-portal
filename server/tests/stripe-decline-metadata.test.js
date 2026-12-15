@@ -4,6 +4,7 @@ const {
   extractStripeDeclineDetails,
   parsePaymentMetadata,
   withStripeDeclineMetadata,
+  buildPaymentFailedUpdate,
 } = require('../services/stripe-decline-metadata');
 
 describe('stripe-decline-metadata', () => {
@@ -132,5 +133,24 @@ describe('stripe-decline-metadata', () => {
       stripe_decline: { decline_code: 'insufficient_funds' },
     });
     expect(parsePaymentMetadata('not-json')).toEqual({});
+  });
+
+  test('buildPaymentFailedUpdate uses non-destructive jsonb_set + jsonb_strip_nulls merge', () => {
+    const mockDb = { raw: (sql, bindings) => ({ sql, bindings }) };
+    const patch = buildPaymentFailedUpdate(
+      mockDb,
+      { id: 'pi_sparse_1', last_payment_error: { code: 'card_declined', decline_code: 'generic_decline' } },
+      'Card declined',
+      'generic_decline',
+    );
+    expect(patch.status).toBe('failed');
+    expect(patch.failure_reason).toBe('Card declined (generic_decline)');
+    expect(patch.metadata.sql).toContain('jsonb_set(');
+    expect(patch.metadata.sql).toContain('jsonb_strip_nulls(');
+    expect(patch.metadata.sql).toContain("jsonb_typeof(metadata->'stripe_decline') = 'object'");
+    expect(JSON.parse(patch.metadata.bindings[0])).toMatchObject({
+      payment_intent_id: 'pi_sparse_1',
+      decline_code: 'generic_decline',
+    });
   });
 });
