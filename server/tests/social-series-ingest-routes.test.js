@@ -442,6 +442,16 @@ describe('POST /posts storage', () => {
       { connected: false, companyId: '123456', orgVerified: true },
       { connected: true, companyId: null, orgVerified: true },
       { connected: true, companyId: '123456', orgVerified: false },
+      // Expired access token with no refresh token, or with an expired refresh token.
+      { connected: true, companyId: '123456', orgVerified: true, tokenExpiresAt: '2026-11-01T00:00:00Z', hasRefreshToken: false },
+      {
+        connected: true,
+        companyId: '123456',
+        orgVerified: true,
+        tokenExpiresAt: '2026-11-01T00:00:00Z',
+        hasRefreshToken: true,
+        refreshTokenExpiresAt: '2026-11-02T11:00:00Z',
+      },
     ]) {
       mockLinkedin.getStatus.mockResolvedValueOnce(badStatus);
       const res = await post(good({ platforms: ['linkedin'], gbpLocation: undefined }));
@@ -449,6 +459,18 @@ describe('POST /posts storage', () => {
       expect(res.json).toEqual({ ok: false, reason: 'platform_disabled', detail: 'linkedin' });
     }
     expect(mockInserts).toHaveLength(0);
+
+    // Expired access token WITH a valid refresh token is still publish-ready (refreshes at publish time).
+    mockLinkedin.getStatus.mockResolvedValueOnce({
+      connected: true,
+      companyId: '123456',
+      orgVerified: true,
+      tokenExpiresAt: '2026-11-01T00:00:00Z',
+      hasRefreshToken: true,
+      refreshTokenExpiresAt: '2026-12-01T00:00:00Z',
+    });
+    expect((await post(good({ id: 'li-refreshable', platforms: ['linkedin'], gbpLocation: undefined }))).status).toBe(201);
+    mockInserts.length = 0;
 
     // orgVerified: null (soft-verify skipped) does not block publishing.
     mockLinkedin.getStatus.mockResolvedValueOnce({ connected: true, companyId: '123456', orgVerified: null });

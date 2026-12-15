@@ -135,14 +135,24 @@ router.post('/media', darkUnlessConfigured, ingestAuth, async (req, res) => {
 // Channel -> its own SOCIAL_FLAGS switch (social-media.js).
 const CHANNEL_FLAGS = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled', linkedin: 'linkedinEnabled' };
 
-// Mirrors publishToAll's LinkedIn readiness check (services/social-media.js) so
-// /posts fails closed instead of storing a row the scheduler would silently skip.
+function hasUsableLinkedinToken(status, nowMs = Date.now()) {
+  if (!status || !status.connected) return false;
+  const accessExp = status.tokenExpiresAt ? Date.parse(status.tokenExpiresAt) : NaN;
+  if (!Number.isFinite(accessExp) || accessExp > nowMs) return true;
+  if (!status.hasRefreshToken) return false;
+  const refreshExp = status.refreshTokenExpiresAt ? Date.parse(status.refreshTokenExpiresAt) : NaN;
+  return !Number.isFinite(refreshExp) || refreshExp > nowMs;
+}
+
+// Mirrors publishToAll's LinkedIn readiness check (services/social-media.js)
+// and rejects known expired, unrefreshable OAuth tokens so /posts fails closed
+// instead of storing a row the scheduler would skip or fail to publish.
 async function linkedinPublishReady() {
   try {
     const linkedinSvc = require('../services/linkedin');
     if (!linkedinSvc.configured) return false;
     const status = await linkedinSvc.getStatus();
-    return !!(status && status.connected && status.companyId && status.orgVerified !== false);
+    return !!(hasUsableLinkedinToken(status) && status.companyId && status.orgVerified !== false);
   } catch {
     return false;
   }
