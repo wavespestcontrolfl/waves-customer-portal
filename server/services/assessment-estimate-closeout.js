@@ -36,7 +36,7 @@ const DEAD_STATUSES = ['cancelled', 'no_show', 'skipped', 'rescheduled'];
 
 // Refusals that only mean "the visit changed while it was being closed":
 // retried on the next tick, never rested.
-const RACE_CODES = ['visit_changed', 'service_reassigned', 'visit_identity_changed'];
+const RACE_CODES = ['visit_changed', 'service_reassigned', 'visit_identity_changed', 'onsite_treat_today_hold'];
 const AUDIT_CLOSED = 'visit.assessment_closed_on_estimate_sent';
 // The estimate ↔ assessment pairing, written INSIDE the completion's record
 // transaction by the locked guard, so it commits exactly when the close does.
@@ -326,6 +326,9 @@ async function liveRefusal(conn, visit) {
     const { openMembers } = require('./visit-groups');
     if ((await openMembers(conn, visit.visit_id)).length >= 2) return 'grouped_visit';
   }
+  if (await require('./onsite-assessment-treat-today').hasActiveTreatTodayHold(conn, visit)) {
+    return 'onsite_treat_today_hold';
+  }
   return null;
 }
 
@@ -479,6 +482,7 @@ module.exports = {
   estimateForAssessment,
   assessmentEstimateCloseRefusal,
   recheckLockedAssessment,
+  closeAssessment,
   closeAssessmentsWithSentEstimates,
   AUDIT_CLOSED,
   AUDIT_PAIRED,

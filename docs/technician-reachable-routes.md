@@ -256,6 +256,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/schedule/:id/home-note` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/home-note` | admin-schedule |
 | POST | `/api/admin/schedule/:id/invoice` | admin-schedule |
+| POST | `/api/admin/schedule/:id/onsite-treat-today` | admin-schedule |
 | GET | `/api/admin/schedule/:id/series-summary` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/status` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-brief` | admin-schedule |

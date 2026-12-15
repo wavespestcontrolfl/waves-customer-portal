@@ -558,6 +558,92 @@ describe('intelligence bar Stripe ops tools', () => {
     expect(result.payment_intents[0].cancellation_reason).toBe('abandoned');
   });
 
+  test('get_stripe_payment_intents filters by stripe_customer_id and surfaces network/wallet codes without last4', async () => {
+    process.env.STRIPE_SECRET_KEY = 'sk_test_1';
+    const created = Math.floor(Date.now() / 1000) - 3600;
+    global.fetch.mockResolvedValueOnce(jsonResponse({
+      has_more: false,
+      data: [{
+        id: 'pi_wallet_decline',
+        amount: 5502,
+        currency: 'usd',
+        status: 'requires_payment_method',
+        created,
+        customer: 'cus_Synthetic123',
+        description: 'Invoice WPC-2026-0999',
+        payment_method_types: ['card'],
+        last_payment_error: {
+          code: 'card_declined',
+          decline_code: 'invalid_account',
+          network_decline_code: '46',
+          advice_code: 'do_not_try_again',
+          network_advice_code: '03',
+          message: 'The card cannot be used.',
+          payment_method: {
+            type: 'card',
+            created: 1754500000,
+            card: { brand: 'visa', last4: '6412', funding: 'debit', wallet: { type: 'apple_pay', dynamic_last4: '5401' } },
+          },
+        },
+      }],
+    }));
+    global.fetch.mockResolvedValueOnce(jsonResponse({ has_more: false, data: [] }));
+
+    const result = await executeStripeOpsTool('get_stripe_payment_intents', { stripe_customer_id: 'cus_Synthetic123' });
+    expect(result.error).toBeUndefined();
+    expect(result.stripe_customer_filter).toBe('cus_Synthetic123');
+    expect(result.payment_intents[0].last_payment_error).toEqual({
+      code: 'card_declined',
+      decline_code: 'invalid_account',
+      message: 'The card cannot be used.',
+      payment_method_type: 'card',
+      network_decline_code: '46',
+      advice_code: 'do_not_try_again',
+      network_advice_code: '03',
+      card_brand: 'visa',
+      card_funding: 'debit',
+      wallet_type: 'apple_pay',
+      pm_created_at: new Date(1754500000 * 1000).toISOString(),
+    });
+    expect(JSON.stringify(result)).not.toContain('6412');
+    expect(JSON.stringify(result)).not.toContain('5401');
+    expect(String(global.fetch.mock.calls[0][0])).toContain('customer=cus_Synthetic123');
+
+    for (const invalid of ['not_a_cus', '', '   ', null, 12345]) {
+      global.fetch.mockClear();
+      const bad = await executeStripeOpsTool('get_stripe_payment_intents', { stripe_customer_id: invalid });
+      expect(bad.error).toBeUndefined();
+      expect(bad.payment_intents).toEqual([]);
+      expect(bad.note).toMatch(/cus_/);
+      expect(global.fetch).not.toHaveBeenCalled();
+    }
+
+    // Retry sweep must also re-check live PI customer after refetch (never leak cus_Other)
+    global.fetch.mockClear();
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse({ has_more: false, data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        has_more: false,
+        data: [{
+          id: 'evt_retry_reassigned',
+          type: 'payment_intent.payment_failed',
+          created,
+          data: { object: { id: 'pi_reassigned', customer: 'cus_Synthetic123', last_payment_error: { code: 'card_declined' } } },
+        }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        id: 'pi_reassigned',
+        amount: 5502,
+        currency: 'usd',
+        status: 'requires_payment_method',
+        created: created - 10000,
+        customer: 'cus_Other999',
+        payment_method_types: ['card'],
+      }));
+    const scoped = await executeStripeOpsTool('get_stripe_payment_intents', { stripe_customer_id: 'cus_Synthetic123' });
+    expect(scoped.payment_intents).toEqual([]);
+  });
+
   test('auth rejection surfaces as { error }, never a throw', async () => {
     process.env.STRIPE_SECRET_KEY = 'sk_bad';
     global.fetch.mockResolvedValueOnce(jsonResponse({}, 401));

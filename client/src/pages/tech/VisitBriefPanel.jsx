@@ -1114,6 +1114,54 @@ function ConsultationOutcomeAction({ service, onOutcome, style }) {
   return <button className="tf-button" onClick={() => onOutcome(service)} style={style}><ClipboardCheck aria-hidden="true" />Outcome</button>;
 }
 
+// Active On Site Waves Assessment (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT):
+// 1-tap default-OFF toggle so the tech can arm or disarm the 30-min "Treat today
+// as Visit 1" option directly from the job card without leaving the stop.
+function OnsiteTreatTodayAction({ service, style }) {
+  const offer = service?.onsiteTreatTodayOffer;
+  const [active, setActive] = useState(Boolean(offer?.active));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    setActive(Boolean(offer?.active));
+    setErr('');
+  }, [offer?.active, offer?.estimateId]);
+  if (!offer?.estimateId || service?.status !== 'on_site') return null;
+  const toggle = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const apiBase = import.meta.env.VITE_API_URL || '/api';
+      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('waves_admin_token') : null;
+      const res = await fetch(`${apiBase}/admin/schedule/${encodeURIComponent(service.id)}/onsite-treat-today`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ estimateId: offer.estimateId, enabled: !active }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setActive(Boolean(data.active));
+      } else {
+        setErr(data.error || 'Could not update Treat today switch.');
+      }
+    } catch {
+      setErr('Could not reach server. Try again.');
+    } finally { setBusy(false); }
+  };
+  const activeStyle = active
+    ? { ...style, background: '#ecfdf5', borderColor: '#059669', color: '#065f46' }
+    : style;
+  return (
+    <>
+      <button type="button" className="tf-button" aria-pressed={active} disabled={busy} onClick={toggle} style={activeStyle}>
+        {busy ? 'Updating…' : active ? 'Treat today: ON' : 'Offer treat today'}
+      </button>
+      {err ? <span role="alert" style={{ flexBasis: '100%', fontSize: 12, color: '#b91c1c' }}>{err}</span> : null}
+    </>
+  );
+}
+
 // Per-service actions keep terminal reports read-only and preserve the
 // trace-eligibility guard — one row per member service on a grouped stop.
 function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead, onOutcome, onEstimate = null }) {
@@ -1166,6 +1214,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
         {/* The technician estimate tool (GATE_TECH_ESTIMATES): present only when the tool's setup answered. */}
         {onEstimate && <button className="tf-button" onClick={() => onEstimate(service)} style={btn}><ClipboardList aria-hidden="true" />Estimate</button>}
         <ConsultationOutcomeAction service={service} onOutcome={onOutcome} style={btn} />
+        <OnsiteTreatTodayAction service={service} style={btn} />
       </div>
     </div>
   );

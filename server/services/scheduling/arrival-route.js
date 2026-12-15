@@ -25,6 +25,9 @@ const { SIM_META } = require('./block-rank');
 const warningDetail = require('./route-warning-detail');
 const { timeFallbackOrder } = require('./route-order-time-fallback');
 const { isBeyondRouteOrderHorizon } = require('./route-order-horizon');
+const {
+  loadDayBlocks, mergeDayBlocks, toSimBlock, normalizeScheduleBlock,
+} = require('./day-blocks');
 
 /** The customer's primary premise, aliased the way effectivePremise (and
  *  stampedAddressDiverges) expect. Every query that feeds the co-visit merge
@@ -59,13 +62,23 @@ function dateOnly(value) {
 }
 
 // A technician's unavailable time as the route simulation reads it: the day's
-// `tech_schedule_blocks` rows (anything but 'available') that apply to this
-// tech (a null technician_id is every tech's), as { startMin, endMin }. With
-// no techId the rows are taken as already filtered (the context's query).
+// `tech_schedule_blocks` rows (anything but 'available') plus active timed
+// `calendar_reminders` that apply to this tech, merged so paired intervals
+// never double-count minutes while preserving located reminder pins. Any
+// invalid span stays unmerged so simulateArrivalRoute still fails closed.
 function blockedIntervalsFor(blocks, techId = null) {
-  return (blocks || [])
-    .filter(block => techId == null || block.technician_id == null || String(block.technician_id) === String(techId))
-    .map(block => ({ startMin: minuteOfDay(block.start_time), endMin: minuteOfDay(block.end_time) }));
+  const matching = (blocks || [])
+    .filter((block) => {
+      if (block?.source === 'calendar_reminder') {
+        return techId == null || (block.technician_id != null && String(block.technician_id) === String(techId));
+      }
+      return techId == null || block.technician_id == null || String(block.technician_id) === String(techId);
+    })
+    .map((block) => (block?.source ? block : normalizeScheduleBlock(block)));
+  if (matching.some((b) => !Number.isFinite(b.startMin) || !Number.isFinite(b.endMin) || b.endMin <= b.startMin)) {
+    return matching.map((b) => ({ startMin: b.startMin, endMin: b.endMin }));
+  }
+  return mergeDayBlocks(matching).map(toSimBlock);
 }
 
 // Every tech's blocks for one day in ONE read (capacity mode only, as in
@@ -281,16 +294,13 @@ async function loadArrivalRouteContext({
       ...(markLapsedReservations ? [conn.raw('scheduled_services.reservation_expires_at <= NOW() AS reservation_lapsed')] : [])],
   }).where(includeClaimedReservations ? bookedVisitOrLiveHold : q => q.whereNull('scheduled_services.reservation_expires_at')
       .orWhereRaw('scheduled_services.reservation_expires_at > NOW()'));
-  const blocks = capacityEnabled() || preserveCapacity ? await conn('tech_schedule_blocks')
-    .where({ date }).whereNot('block_type', 'available')
-    .where(query => query.where('technician_id', techId).orWhereNull('technician_id'))
-    .select('id', 'start_time', 'end_time', 'updated_at') : [];
+  const capacity = capacityEnabled() || preserveCapacity;
+  const blocks = await loadDayBlocks(conn, { date, technicianId: techId, includeScheduleBlocks: capacity, includeReminders: Boolean(techId), keepInvalid: true });
   // A series mover's exclusion list names planned source rows, including
   // siblings it may already have placed on this destination. Count them in
   // live capacity. Prospective replacement callers still exclude their source.
   // Complete visit members are excluded below only when their
   // total work is represented by the moving group.
-  const capacity = capacityEnabled() || preserveCapacity;
   const excluded = new Set([serviceId, ...(capacity && !prospective ? [] : excludeServiceIds)].map(String));
   // Grouped work needs the unit mover's complete duration/placement. Do not
   // certify a partial group by excluding siblings from the simulated route.

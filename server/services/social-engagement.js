@@ -15,7 +15,8 @@ const logger = require('./logger');
 //   Facebook  /{post-id}/insights?metric=post_total_media_view_unique,post_media_view
 //             reach = post_total_media_view_unique, views = post_media_view
 //             (post_impressions* were removed by Meta in 2025). A Facebook
-//             Video node (mediaType 'video') does not support these: not measured.
+//             Video node (mediaType 'video') does not support post insights,
+//             so views are read from /{video-id}?fields=views (reach stays null).
 //   Instagram /{media-id}/insights?metric=reach,views
 //             (impressions / plays / video_views are deprecated).
 // Not measured is NULL, never zero: an unsupported metric, a missing scope
@@ -116,6 +117,20 @@ function parseFacebookReach(json = {}) {
   return { reach: insightValue(json, 'post_total_media_view_unique'), views: insightValue(json, 'post_media_view') };
 }
 
+function parseMetricCount(raw) {
+  if (raw == null || typeof raw === 'boolean') return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+
+// Facebook Video node (?fields=views) → { reach: null, views }.
+// Meta exposes total video plays on the Video object without read_insights;
+// unique reach is not exposed on Video nodes, so reach stays null.
+function parseFacebookVideoViews(json = {}) {
+  return { reach: null, views: parseMetricCount(json?.views) };
+}
+
 // Instagram media insights → { reach, views } (each null when absent).
 function parseInstagramReach(json = {}) {
   return { reach: insightValue(json, 'reach'), views: insightValue(json, 'views') };
@@ -165,9 +180,16 @@ function classifyInsightError(err) {
 // Never throws: every failure leaves both null ("not measured") and names the
 // kind so the sweep can warn once — a reach problem must not fail the target.
 async function fetchReachViews(target, { fetchFn }) {
-  if (target.platform === 'facebook' && target.mediaType === 'video') return { reach: null, views: null, reachUnavailable: null };
   const id = encodeURIComponent(target.platformPostId);
   const auth = `access_token=${encodeURIComponent(process.env.FACEBOOK_ACCESS_TOKEN)}`;
+  if (target.platform === 'facebook' && target.mediaType === 'video') {
+    try {
+      const json = await fetchGraph(`${GRAPH_BASE}/${id}?fields=views&${auth}`, fetchFn);
+      return { ...parseFacebookVideoViews(json), reachUnavailable: null };
+    } catch (err) {
+      return { reach: null, views: null, reachUnavailable: classifyInsightError(err) || 'error' };
+    }
+  }
   const facebook = target.platform === 'facebook';
   const metrics = facebook ? 'post_total_media_view_unique,post_media_view' : 'reach,views';
   try {
@@ -427,6 +449,7 @@ module.exports = {
   parseFacebookEngagement,
   parseInstagramEngagement,
   parseFacebookReach,
+  parseFacebookVideoViews,
   parseInstagramReach,
   parseInstagramShares,
   parseLinkedInEngagement,

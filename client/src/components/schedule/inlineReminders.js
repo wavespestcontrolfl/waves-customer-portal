@@ -1,16 +1,63 @@
 // Pure helpers for placing Calendar Reminders & Drive-Bys inline on the
 // schedule (TimeGridDay, RouteListDay, MobileDispatchList, TechFieldHome).
 //
-// Reminders stay separate from `scheduled_services`: they never affect stop
-// counts, route durations, open booking hours, or close-out requirements.
+// Reminders stay separate from `scheduled_services` (no customer SMS/emails,
+// invoices, or close-out), while timed items occupy 30-min default blocks and
+// tie into drive-time chains and open-hour availability.
+
+import { formatTimeWindow } from './timeWindow';
+import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ZIP5_RE = /\b(\d{5})(?:-\d{4})?\b/;
+export const DEFAULT_REMINDER_DURATION_MIN = 30;
 
 export function parseReminderMinutes(hhmm) {
   if (!hhmm || typeof hhmm !== 'string') return null;
   const m = hhmm.trim().match(HHMM_RE);
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+export function reminderDurationMinutes(item) {
+  const raw = Number(item?.durationMinutes);
+  return Number.isFinite(raw) && raw >= 15 && raw <= 480 ? Math.round(raw) : DEFAULT_REMINDER_DURATION_MIN;
+}
+
+function minsToHHMM(totalMin) {
+  const clamped = Math.max(0, Math.min(24 * 60, Math.round(totalMin)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatReminderWindow(item) {
+  const startMin = parseReminderMinutes(item?.reminderTime);
+  if (startMin == null) return '';
+  const dur = reminderDurationMinutes(item);
+  const windowStart = minsToHHMM(startMin);
+  const windowEnd = minsToHHMM(Math.min(24 * 60, startMin + dur));
+  const rawPlanned = item?.plannedArrivalMin;
+  if (rawPlanned != null && rawPlanned !== '' && Number.isFinite(Number(rawPlanned)) && Math.abs(Number(rawPlanned) - startMin) >= 5) {
+    const withPlanned = formatWindowWithPlanned({
+      windowStart,
+      windowEnd,
+      plannedArrivalMin: Number(rawPlanned),
+      compact: true,
+    });
+    if (withPlanned) return withPlanned;
+  }
+  return formatTimeWindow(windowStart, windowEnd) || formatReminderTime12(item.reminderTime);
+}
+
+/** Merge server-enriched schedule-feed fields (drive legs, plannedArrivalMin, lat/lng) onto strip reminders. */
+export function mergeScheduleFeedReminders(stripReminders = [], feedReminders = []) {
+  const byId = new Map((feedReminders || []).map((r) => [String(r.id), r]));
+  if (!stripReminders?.length) return (feedReminders || []).filter((r) => r.status === 'active');
+  return stripReminders.map((r) => {
+    const enriched = byId.get(String(r.id));
+    if (!enriched) return r;
+    return { ...enriched, ...r, driveFromPrevMin: enriched.driveFromPrevMin, driveToNextMin: enriched.driveToNextMin, driveInShown: enriched.driveInShown, drivePrevName: enriched.drivePrevName, driveLateMin: enriched.driveLateMin, driveLateWindowStart: enriched.driveLateWindowStart, driveLateWindowEnd: enriched.driveLateWindowEnd, driveLegUnknown: enriched.driveLegUnknown, plannedArrivalMin: enriched.plannedArrivalMin, plannedMinutes: enriched.plannedMinutes, lat: r.lat ?? enriched.lat ?? null, lng: r.lng ?? enriched.lng ?? null, geocodeAttemptedAt: r.geocodeAttemptedAt ?? enriched.geocodeAttemptedAt ?? null };
+  });
 }
 
 export function formatReminderTime12(hhmm) {
@@ -136,13 +183,11 @@ export function interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTi
   const { inline } = selectInlineReminders(reminders, {
     date: dateStr,
     items: sorted,
-    getItemMinutes: (svc) => (Number.isFinite(svc.plannedArrivalMin) ? svc.plannedArrivalMin : parseTime(svc.windowStart)),
+    getItemMinutes: (svc) => parseTime(svc.windowStart),
     getItemAddress: (svc) => svc.address || svc.customerAddress || '',
   });
   return interleaveWithReminders(rows, inline, (entry) => (
-    entry.svc
-      ? (Number.isFinite(entry.svc.plannedArrivalMin) ? entry.svc.plannedArrivalMin : parseTime(entry.svc.windowStart))
-      : entry.hour * 60
+    entry.svc ? parseTime(entry.svc.windowStart) : entry.hour * 60
   ));
 }
 
@@ -153,12 +198,14 @@ export function buildTimedGridReminders(reminders = [], { dayStartHour, dayEndHo
     const startMin = parseReminderMinutes(reminder.reminderTime);
     if (startMin == null || startMin >= dayEndHour * 60) continue;
     const dispStart = Math.max(startMin, dayStartHour * 60);
-    timed.push({ reminder, dispStart });
+    const durMin = Math.max(slotMin, reminderDurationMinutes(reminder));
+    const endMin = Math.min(dayEndHour * 60, dispStart + durMin);
+    timed.push({ reminder, dispStart, durationMin: Math.max(slotMin, endMin - dispStart) });
     laneItems.push({
       id: `rem:${reminder.id}`,
       windowStart: reminder.reminderTime,
-      windowEnd: minutesToHHMM(Math.min(dayEndHour * 60, dispStart + slotMin)),
-      estimatedDuration: slotMin,
+      windowEnd: minutesToHHMM(endMin),
+      estimatedDuration: Math.max(slotMin, endMin - dispStart),
     });
   }
   return { timed, laneItems };

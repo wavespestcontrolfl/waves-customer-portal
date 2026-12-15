@@ -153,45 +153,65 @@ describe('Inline reminder rendering across schedule views', () => {
     const numbers = screen.getAllByTestId('stop-number').map((el) => el.textContent);
     expect(numbers).toEqual(['1', '2']);
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
-    expect(screen.getByText('No close-out')).toBeInTheDocument();
+    expect(screen.getByText('Drive-by · 30 min')).toBeInTheDocument();
+    expect(screen.getByText('100 Oak St, Bradenton, FL 34211')).toBeInTheDocument();
+    expect(screen.getByText('Envelope by front door')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open Maps/i })).toBeInTheDocument();
+    expect(screen.queryByText('No close-out')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+    fireEvent.click(screen.getByRole('button', { name: /Dismiss Pick up check - Sample Home/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'dismissed');
   });
 
-  it('renders timed drive-by inline in MobileDispatchList day view with assignee name', () => {
+  it('renders timed drive-by as an appointment-style card in MobileDispatchList day view and hides occupied open hours', () => {
     const onStatus = vi.fn();
     render(
       <MobileDispatchList
         mode="day"
-        date="2026-12-09"
+        date="2099-12-09"
         services={SERVICES}
         technicians={[TECH_1]}
-        reminders={[REMINDER_TIMED]}
+        reminders={[{ ...REMINDER_TIMED, reminderDate: '2099-12-09', reminderTime: '11:00', durationMinutes: 30 }]}
         onReminderStatusChange={onStatus}
+        onCreateSlot={() => {}}
       />,
     );
     expect(screen.getByTestId('inline-reminder-row')).toBeInTheDocument();
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
-    expect(screen.getByText('For Alex Field')).toBeInTheDocument();
+    expect(screen.getByText('Drive-by · 30 min')).toBeInTheDocument();
+    expect(screen.getByText('11:00–11:30 AM')).toBeInTheDocument();
+    expect(screen.queryByText('11:00 AM–12:00 PM')).not.toBeInTheDocument();
+    expect(screen.queryByText('No close-out')).not.toBeInTheDocument();
+    expect(screen.queryByText('For Alex Field')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open 100 Oak St/i })).toHaveTextContent('Map');
     fireEvent.click(screen.getByRole('button', { name: /Done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+    fireEvent.click(screen.getByRole('button', { name: /Dismiss Pick up check - Sample Home/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'dismissed');
   });
 
-  it('renders timed drive-by inline in TimeGridDay tech column', () => {
+  it('renders timed drive-by inline in TimeGridDay with duration-scaled height, open-hour blocking, and Dismiss', () => {
     const onStatus = vi.fn();
     render(
       <TimeGridDay
-        date="2026-12-09"
+        date="2099-12-09"
         services={SERVICES}
         technicians={[TECH_1]}
-        reminders={[REMINDER_TIMED]}
+        reminders={[{ ...REMINDER_TIMED, reminderDate: '2099-12-09', reminderTime: '11:00', durationMinutes: 60 }]}
         onReminderStatusChange={onStatus}
+        onCreateSlot={() => {}}
       />,
     );
-    expect(screen.getByTestId('inline-reminder-block')).toBeInTheDocument();
+    const block = screen.getByTestId('inline-reminder-block');
+    expect(block).toBeInTheDocument();
+    expect(parseInt(block.style.height, 10)).toBeGreaterThanOrEqual(62);
+    expect(screen.queryByText('11 AM–12 PM')).not.toBeInTheDocument();
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Mark Pick up check - Sample Home done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+    fireEvent.click(screen.getByRole('button', { name: /Dismiss Pick up check - Sample Home/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'dismissed');
   });
 
   it('renders timed drive-by inline in TechFieldHome Your route list', () => {
@@ -219,6 +239,8 @@ describe('Inline reminder rendering across schedule views', () => {
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+    fireEvent.click(screen.getByRole('button', { name: /Dismiss Pick up check - Sample Home/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'dismissed');
   });
 
   it('orders TechFieldHome inline reminders by plannedArrivalMin and keeps reminders in strip when route cannot render', () => {
