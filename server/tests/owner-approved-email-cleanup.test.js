@@ -439,5 +439,36 @@ describe('Owner-approved exact-sender cleanup', () => {
       table: 'blocked_email_senders',
       patch: { reason: 'Manual block' },
     });
+
+    // 6. Already-trashed retry settles to terminal state from email_unsubscribe_log without repeating external calls
+    jest.clearAllMocks();
+    const stateAlreadyTrashed = setupDb({
+      first: {
+        blocked_email_senders: [approvedRow],
+        email_unsubscribe_log: [{ unsubscribe_method: 'list_header_one_click', status: 'confirmed' }],
+      },
+    });
+    gmailClient.getMessageLabels.mockResolvedValueOnce(['TRASH']);
+    const reconciled = await maybeHandleOwnerApprovedCleanup({
+      ...baseEmail,
+      gmail_thread_id: null,
+      is_archived: true,
+      label_ids: ['TRASH'],
+      auto_action: OWNER_APPROVED_UNSUB_PROCESSING,
+    }, { now: NOW });
+    expect(reconciled).toEqual({ matched: true, settled: true });
+    expect(autoUnsubscribe).not.toHaveBeenCalled();
+    expect(gmailClient.trashMessage).not.toHaveBeenCalled();
+    expect(stateAlreadyTrashed.updates[1].patch.auto_action).toBe(OWNER_APPROVED_UNSUB_CONFIRMED_TRASHED);
+
+    // 7. Transient Gmail label-read error on retry defers without overwriting retry marker with newsletter_kept
+    jest.clearAllMocks();
+    const stateLabelErr = setupDb({ first: { blocked_email_senders: [approvedRow] } });
+    gmailClient.getMessageLabels.mockRejectedValueOnce(new Error('Gmail API 503'));
+    await executeAutoAction({
+      ...baseEmail,
+      auto_action: OWNER_APPROVED_UNSUB_TRASH_FAILED,
+    }, { category: 'marketing_newsletter', confidence: 0.95 });
+    expect(stateLabelErr.updates.some((u) => u.patch.auto_action === 'newsletter_kept')).toBe(false);
   });
 });

@@ -60,21 +60,27 @@ function hasActiveCleanupLabels(rawLabels) {
   return hasActiveDeliveryLabel && !hasExcludedLabel;
 }
 
-async function isEligibleInboxStateForCleanup(email) {
-  if (email.skip_approved_cleanup === true) return false;
+async function resolveCleanupDeliveryState(email) {
+  if (email.skip_approved_cleanup === true) return 'ineligible';
   const action = String(email.auto_action || '');
-  if (action === 'spam_reclassifying') return true;
-  if (email.is_archived === true) return false;
+  if (action === 'spam_reclassifying') return 'eligible';
   if (APPROVED_CLEANUP_RETRY_ACTIONS.has(action)) {
     try {
-      const liveLabels = await gmailClient.getMessageLabels(email.gmail_id);
-      return hasActiveCleanupLabels(liveLabels);
+      const liveLabels = parseLabelIds(await gmailClient.getMessageLabels(email.gmail_id));
+      if (liveLabels && liveLabels.includes('TRASH')) return 'already_trashed';
+      return !email.is_archived && hasActiveCleanupLabels(liveLabels) ? 'eligible' : 'ineligible';
     } catch (err) {
       logger.warn(`[email-actions] Approved-sender retry label check failed (email ${email.id}, code=${safeErrCode(err)})`);
-      return false;
+      return 'defer';
     }
   }
-  return hasActiveCleanupLabels(email.label_ids);
+  return !email.is_archived && hasActiveCleanupLabels(email.label_ids) ? 'eligible' : 'ineligible';
+}
+
+async function readPriorUnsubscribeOutcome(emailId, database) {
+  const prior = await database('email_unsubscribe_log').where({ email_id: emailId }).first().catch(() => null);
+  if (!prior || prior.status === 'claimed') return { method: 'none', confirmed: false };
+  return { method: prior.unsubscribe_method || 'none', confirmed: prior.status === 'confirmed' };
 }
 
 function isProtectedRegulatoryDomain(domain) {
@@ -134,9 +140,9 @@ async function runApprovedUnsubscribeBestEffort(email) {
   }
 }
 
-async function trashAndSettleApprovedCleanup(email, approvedRow, unsubResult, database, now) {
+async function trashAndSettleApprovedCleanup(email, approvedRow, unsubResult, database, now, { skipTrash = false } = {}) {
   try {
-    await gmailClient.trashMessage(email.gmail_id);
+    if (!skipTrash) await gmailClient.trashMessage(email.gmail_id);
   } catch (err) {
     await database('emails')
       .where({ id: email.id, auto_action: OWNER_APPROVED_UNSUB_PROCESSING })
@@ -195,17 +201,26 @@ async function trashAndSettleApprovedCleanup(email, approvedRow, unsubResult, da
  * active claims, completed trashes, or retryable trash failures with
  * `newsletter_kept`.
  */
+const DELIVERY_EARLY_RETURN = {
+  defer: { matched: true, settled: false },
+  ineligible: { matched: false, settled: false },
+};
+
 async function maybeHandleOwnerApprovedCleanup(email, { database = db, now = new Date() } = {}) {
   if (!email?.id || !email?.gmail_id || !email?.from_address) return { matched: false, settled: false };
   if (APPROVED_CLEANUP_TERMINAL_ACTIONS.has(email.auto_action)) return { matched: true, settled: true };
-  if (!(await isEligibleInboxStateForCleanup(email))) return { matched: false, settled: false };
+  const deliveryState = await resolveCleanupDeliveryState(email);
+  if (DELIVERY_EARLY_RETURN[deliveryState]) return DELIVERY_EARLY_RETURN[deliveryState];
 
   const approvedRow = await findEligibleApprovedCleanupRow(email, database);
   if (!approvedRow) return { matched: false, settled: false };
   if (!(await claimApprovedCleanupRow(email, database, now))) return { matched: true, settled: false };
 
-  const unsubResult = await runApprovedUnsubscribeBestEffort(email);
-  return trashAndSettleApprovedCleanup(email, approvedRow, unsubResult, database, now);
+  const alreadyTrashed = deliveryState === 'already_trashed';
+  const unsubResult = alreadyTrashed
+    ? await readPriorUnsubscribeOutcome(email.id, database)
+    : await runApprovedUnsubscribeBestEffort(email);
+  return trashAndSettleApprovedCleanup(email, approvedRow, unsubResult, database, now, { skipTrash: alreadyTrashed });
 }
 
 module.exports = {
