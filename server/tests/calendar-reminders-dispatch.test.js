@@ -6,6 +6,7 @@ const { routeCost } = require('../services/auto-dispatch/route-model');
 const roadCheck = require('../services/auto-dispatch/road-check');
 const { planDay } = require('../services/day-replan/planner');
 const dayReplan = require('../services/day-replan/index');
+const findTime = require('../services/scheduling/find-time');
 const { makeDb, row } = require('./helpers/day-replan-db');
 
 const HQ = RouteOptimizer.HQ;
@@ -114,5 +115,73 @@ describe('auto-dispatch routeCost, road-check $0 spend guard, and day-replan int
     expect(plan.locatedBlockDowngraded).toBe(true);
     expect(plan.blocks.some(hasBlockCoords)).toBe(true);
     expect(plan.effectiveBlocks.some(hasBlockCoords)).toBe(false);
+  });
+
+  test('find-time keeps distinct location anchors when a located reminder touches an adjacent service', () => {
+    // 09:00-10:00 service at HQ followed immediately by 10:00-10:30 located
+    // reminder at FAR_SOUTH (~45 min away). A 45-min 08:00 candidate at HQ
+    // must evaluate travel into 09:00 against HQ (0 min drive -> fits),
+    // NOT against FAR_SOUTH (~45 min drive -> would fail).
+    const tech = { id: 'tech-1', name: 'Tech One', role: 'technician' };
+    const services = [{
+      id: 'svc-9',
+      technician_id: 'tech-1',
+      scheduled_date: '2026-12-18',
+      window_start: '09:00:00',
+      window_end: '10:00:00',
+      estimated_duration_minutes: 60,
+      status: 'confirmed',
+      lat: HQ.lat,
+      lng: HQ.lng,
+      customer_name: 'Stop A',
+      service_type: 'Pest Control',
+    }];
+    const scheduleBlocks = [{
+      id: 'rem-10',
+      reminderId: 'rem-10',
+      source: 'calendar_reminder',
+      technician_id: 'tech-1',
+      date: '2026-12-18',
+      startMin: 600,
+      endMin: 630,
+      durationMinutes: 30,
+      lat: FAR_SOUTH.lat,
+      lng: FAR_SOUTH.lng,
+      title: 'Far South Errand',
+      kind: 'drive_by',
+      status: 'active',
+    }];
+
+    const { candidates } = findTime._internals.candidatesForDay('2026-12-18', tech, {
+      services,
+      geo: {
+        newStop: HQ,
+        dateFrom: '2026-12-18',
+        stopBuffer: 0,
+        candidateExpectedMinutes: 45,
+        durationMinutes: 45,
+        dayOpen: 8 * 60,
+        earliestStartMin: 0,
+        startFloorByDate: null,
+        todayEt: '2026-12-15',
+        todayFloorMin: 0,
+      },
+      excludeSet: new Set(),
+      wantsPackedEnds: false,
+      wantsExpectedMinutesCredit: false,
+      slotStepMinutes: 15,
+      durationMinutes: 45,
+      dayOpen: 8 * 60,
+      dayClose: 17 * 60,
+      everyStepStart: true,
+      lastEndMin: 17 * 60,
+      scheduleBlocks,
+    });
+    expect(candidates.some((c) => c.start_time === '08:00')).toBe(true);
+    // 10:00-10:30 reminder still occupies 10:00 and anchors post-10:30 travel at FAR_SOUTH.
+    expect(candidates.some((c) => c.start_time === '10:00')).toBe(false);
+    const firstAfterErrand = candidates.find((c) => c.start_time >= '10:30');
+    expect(firstAfterErrand).toBeDefined();
+    expect(firstAfterErrand.drive_in_minutes).toBeGreaterThan(20);
   });
 });

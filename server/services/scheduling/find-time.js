@@ -1362,7 +1362,12 @@ function coalesceOccupiedStops(stops) {
   const merged = [];
   for (const stop of sorted) {
     const prev = merged[merged.length - 1];
-    if (!prev || stop.startMin > prev.endMin) {
+    // Keep a later-ending pinned stop as its own anchor when its pin differs from
+    // prev (or prev is unpinned), so gaps before prev measure travel to prev's pin
+    // and gaps after stop measure travel from stop's pin while endMin stays monotonic.
+    const keepsSeparatePin = prev && stop.endMin > prev.endMin && hasCoords(stop)
+      && (!hasCoords(prev) || Number(prev.lat) !== Number(stop.lat) || Number(prev.lng) !== Number(stop.lng));
+    if (!prev || stop.startMin > prev.endMin || keepsSeparatePin) {
       merged.push({ ...stop });
     } else if (stop.endMin > prev.endMin) {
       merged[merged.length - 1] = {
