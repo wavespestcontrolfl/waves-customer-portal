@@ -96,7 +96,7 @@ function carrySlotPreferenceArrays(loserPrefs, winnerPrefs, finalSlotKeys, winne
       const ck = e && e.phone_key ? phoneIdentityKey(String(e.phone_key)) : null;
       if (!ck || !finalCanon.has(ck)) return false;
       if (key === 'office_confirmed_slot_phones') return movedCanon.has(ck) && !winnerUnconfirmedAuto.has(ck) && !importedUnconfirmed.has(ck);
-      return true;
+      return movedCanon.has(ck) || loserUnconfirmedAuto.has(ck);
     });
     const rawExisting = Array.isArray(winnerPrefs[key]) ? winnerPrefs[key] : [];
     const existing = key === 'office_confirmed_slot_phones' && importedUnconfirmed.size

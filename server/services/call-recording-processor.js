@@ -5435,6 +5435,14 @@ function voiceEligiblePreferred(preferred, phone) {
   return Boolean(preferred && customerPhoneMatches(phone, preferred) && !isUnconfirmedSmsAutoLinkedOnly(preferred, phone));
 }
 
+function voiceEligibleNamedMatch(named, phone, extracted) {
+  return Boolean(named && !isUnconfirmedSmsAutoLinkedOnly(named, phone) && extractedNameMatchesCustomer(extracted, named));
+}
+
+function voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols) {
+  return Boolean(linked && identityPhoneCols.some((col) => samePhone(verifiableAni, linked[col])) && !isUnconfirmedSmsAutoLinkedOnly(linked, verifiableAni));
+}
+
 async function loadVoiceEligibleMatches(base, phone, opts = {}) {
   const rawMatches = await base().orderBy('updated_at', 'desc').limit(25);
   const matches = rawMatches.filter((c) => !isUnconfirmedSmsAutoLinkedOnly(c, phone));
@@ -5808,7 +5816,7 @@ async function findCustomerForCallContact(phone, extracted = {}, opts = {}) {
     // even a role-passing slot match must not outrank the number's sole
     // PRIMARY owner (cascade leg (a)) — defer it into the multi-match
     // branch so the owner check runs first (codex round-6 P2).
-    if (named && extractedNameMatchesCustomer(extracted, named)) {
+    if (voiceEligibleNamedMatch(named, phone, extracted)) {
       if (matchedViaPrimary(named)) return named;
       if (slotOnlyLinkAllowed(named, phone, extracted)) deferredSlotNamed = named;
     }
@@ -17383,8 +17391,8 @@ const CallRecordingProcessor = {
         // office to save a number the account already has (codex round-2 P2).
         const identityPhoneCols = [...CONTACT_MATCH_PHONE_COLS, 'secondary_phone'];
         const linked = await db('customers').where({ id: customerId })
-          .first(['first_name', 'last_name', ...identityPhoneCols]);
-        const phoneOnFile = !!linked && identityPhoneCols.some((col) => samePhone(verifiableAni, linked[col]));
+          .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
+        const phoneOnFile = voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask
         // (the text_number_differs card above covers the phones).
         if (linked && !phoneOnFile && !callAniCannotText) {

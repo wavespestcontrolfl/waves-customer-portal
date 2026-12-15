@@ -190,6 +190,19 @@ describe('SMS auto-linked household contact isolation guards (PR 2A)', () => {
       { service_contact_phone: HOUSEHOLD_PHONE },
     );
     expect(strippedWinnerStale.office_confirmed_slot_phones).toEqual([]);
+
+    // Confirmed loser auto-link for a number winner ALREADY owns normally must NOT hide winner's contact:
+    const sharedConfirmed = dedupeTest.carrySlotPreferenceArrays(
+      {
+        auto_linked_sms_slot_phones: [{ phone_key: '9415550142', source: 'sms_auto_link' }],
+        office_confirmed_slot_phones: [{ phone_key: '9415550142', by: 'admin-1', at: '2026-12-14T21:00:00Z' }],
+      },
+      {},
+      new Set(['9415550142']),
+      makeCustomer({ service_contact_phone: HOUSEHOLD_PHONE }),
+      {},
+    );
+    expect(sharedConfirmed.auto_linked_sms_slot_phones).toBeUndefined();
   });
 
   test('GUARD: merge undo blocks lifting 10-digit login/consent restrictions on a frozen international slot', () => {
