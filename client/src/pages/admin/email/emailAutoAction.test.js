@@ -58,6 +58,10 @@ describe("autoActionNote", () => {
       .toEqual({ text: "Owner alerted", needsReview: false });
     expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_alert_pending" }))
       .toEqual({ text: "Alert retrying", needsReview: true });
+    expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_alert_stale_skipped" }))
+      .toEqual({ text: "Older than 14d — no alert", needsReview: false });
+    expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_digest_only" }))
+      .toEqual({ text: "Weekly gov summary", needsReview: false });
     expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_alert_suppressed" })).toBeNull();
     expect(autoActionNote({ classification: "regulatory", auto_action: null })).toBeNull();
   });

@@ -2,6 +2,14 @@ const db = require('../../models/db');
 const gmailClient = require('./gmail-client');
 const logger = require('../logger');
 const { isOperationalDomain, isGovernmentDomain, domainFromAddress, domainMatches, normalizeAddress } = require('./spam-blocker');
+const {
+  REGULATORY_MAX_AGE_MS,
+  REGULATORY_ALERT_STALE_SKIPPED,
+  REGULATORY_DIGEST_ONLY,
+  REGULATORY_ALLOWLIST_DOMAINS,
+  isStaleRegulatoryEmail,
+  classifyRegulatoryDigestOnly,
+} = require('./regulatory-email-rules');
 const { whereLiveCustomer } = require('../customer-stages');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { emailSourceEvidence, ownMailboxAddress } = require('./email-source-tag');
@@ -491,6 +499,11 @@ async function executeAutoAction(email, classification) {
 const REGULATORY_ALERT_PENDING = 'regulatory_alert_pending';
 const REGULATORY_ALERTED = 'regulatory_alerted';
 const REGULATORY_ALERT_SUPPRESSED = 'regulatory_alert_suppressed';
+const REGULATORY_TERMINAL_ACTIONS = new Set([
+  REGULATORY_ALERTED,
+  REGULATORY_ALERT_SUPPRESSED,
+  REGULATORY_ALERT_STALE_SKIPPED,
+]);
 const REGULATORY_RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function persistRegulatoryAlertPending(email, database = db) {
@@ -499,9 +512,10 @@ async function persistRegulatoryAlertPending(email, database = db) {
   if (/^spam_/.test(email.auto_action || '')) return;
   let query = database('emails').where({ id: email.id });
   if (typeof query.whereRaw === 'function') {
-    query = query.whereRaw("COALESCE(auto_action, '') NOT IN (?, ?)", [
+    query = query.whereRaw("COALESCE(auto_action, '') NOT IN (?, ?, ?)", [
       REGULATORY_ALERTED,
       REGULATORY_ALERT_SUPPRESSED,
+      REGULATORY_ALERT_STALE_SKIPPED,
     ]);
   }
   await query.update({
@@ -609,9 +623,32 @@ function regulatoryAlertSuppressionReason(email, classification = {}) {
   return hit ? hit[1] : null;
 }
 
-async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
-  if (!email?.id) return;
-  if (email.auto_action === REGULATORY_ALERTED || email.auto_action === REGULATORY_ALERT_SUPPRESSED) return;
+function regulatoryDigestOnlyReason(email, classification = {}) {
+  const scrubbedBody = combinedEmailText(email).replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ').trim();
+  const haystack = emailRegulatoryHaystack(email, classification, scrubbedBody);
+  return classifyRegulatoryDigestOnly(email, {
+    haystack,
+    isUrgent: isUrgentClassification(classification),
+    realRegulatoryRe: REAL_REGULATORY_GUARD_RE,
+    everifyComplianceRe: EVERIFY_EXTRA_COMPLIANCE_GUARD_RE,
+  });
+}
+
+function shouldSkipRegulatoryEmail(email, classification) {
+  if (REGULATORY_TERMINAL_ACTIONS.has(email.auto_action)) return true;
+  return email.auto_action === REGULATORY_DIGEST_ONLY && !isUrgentClassification(classification);
+}
+
+async function handleRegulatoryEmail(email, classification = {}, { database = db, now = new Date() } = {}) {
+  if (!email?.id || shouldSkipRegulatoryEmail(email, classification)) return;
+  if (isStaleRegulatoryEmail(email, now)) {
+    await database('emails').where({ id: email.id }).update({
+      auto_action: REGULATORY_ALERT_STALE_SKIPPED,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Regulatory alert skipped (older than 14 days) for email ${email.id}`);
+    return;
+  }
   const suppressReason = regulatoryAlertSuppressionReason(email, classification);
   if (suppressReason) {
     await database('emails').where({ id: email.id }).update({
@@ -619,6 +656,21 @@ async function handleRegulatoryEmail(email, classification = {}, { database = db
       updated_at: new Date(),
     });
     logger.info(`[email-actions] Regulatory alert suppressed (${suppressReason}) for email ${email.id}`);
+    return;
+  }
+  const digestReason = regulatoryDigestOnlyReason(email, classification);
+  if (digestReason) {
+    const routedAt = now instanceof Date ? now : new Date(now);
+    const mergedExtracted = database.raw(
+      "COALESCE(extracted_data::jsonb, '{}'::jsonb) || jsonb_build_object('regulatory_digest_routed_at', COALESCE(NULLIF(extracted_data::jsonb->>'regulatory_digest_routed_at', ''), ?::text), 'regulatory_digest_reason', ?::text)",
+      [routedAt.toISOString(), digestReason],
+    );
+    await database('emails').where({ id: email.id }).update({
+      auto_action: REGULATORY_DIGEST_ONLY,
+      extracted_data: mergedExtracted,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Regulatory email routed to weekly summary (${digestReason}) for email ${email.id}`);
     return;
   }
   const { triggerNotification } = require('../notification-triggers');
@@ -671,13 +723,13 @@ async function sweepPendingRegulatoryAlerts({
     .where('updated_at', '>=', cutoff)
     .orderBy('updated_at', 'asc')
     .limit(limit)
-    .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'body_html', 'has_attachments', 'auto_action', 'extracted_data');
+    .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'body_html', 'has_attachments', 'received_at', 'list_unsubscribe', 'auto_action', 'extracted_data');
 
   let succeeded = 0;
   let failed = 0;
   for (const row of rows) {
     try {
-      await handleRegulatoryEmail(row, parseClassificationData(row.extracted_data), { database });
+      await handleRegulatoryEmail(row, parseClassificationData(row.extracted_data), { database, now });
       succeeded += 1;
     } catch (err) {
       failed += 1;
@@ -2647,10 +2699,16 @@ module.exports = {
   executeAutoAction,
   sweepPendingRegulatoryAlerts,
   handleRegulatoryEmail,
+  isStaleRegulatoryEmail,
+  REGULATORY_MAX_AGE_MS,
+  REGULATORY_ALLOWLIST_DOMAINS,
+  REGULATORY_ALERT_STALE_SKIPPED,
+  REGULATORY_DIGEST_ONLY,
   isMunicipalProcurementOutreach,
   isAutomatedGovBidPortalNotice,
   isGovTrainingWebinarPromo,
   regulatoryAlertSuppressionReason,
+  regulatoryDigestOnlyReason,
   // Exported for unit testing the operational-sender guard
   shouldSkipAutoAction,
   // Exported for unit testing the lead-creation guards
