@@ -205,9 +205,15 @@ function sameDestRoadSpecFor(finalChain, idA, idB, { date, startMinA, startMinB,
   };
 }
 
-function sharesStartHour(rows, startTime) {
+function sharesStartHour(rows, startTime, techId = null) {
   const start = String(startTime || '').slice(0, 5);
-  return Boolean(start) && (rows || []).some((r) => r && String(r.window_start || '').slice(0, 5) === start);
+  if (!start) return false;
+  return (rows || []).some((r) => (
+    r
+    && String(r.window_start || '').slice(0, 5) === start
+    && (techId == null || String(r.technician_id || '') === String(techId))
+    && !NOT_A_ROUTE_STOP_STATUSES.includes(String(r.status || ''))
+  ));
 }
 
 function samePhysicalOrder(rowsA, rowsB) {
@@ -234,7 +240,7 @@ function buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon = false } = 
   };
   if (Array.isArray(aCand.route_order_ids) && !routeOrderCovers(destStops, aCand.route_order_ids)) return null;
   const hasRouteOrder = Array.isArray(aCand.route_order_ids) && aCand.route_order_ids.length > 0;
-  if (beyondHorizon && (hasRouteOrder || sharesStartHour(destStops, aCand.start_time))) {
+  if (beyondHorizon && (hasRouteOrder || sharesStartHour(destStops, aCand.start_time, aCand.technician_id))) {
     const clearedDest = destStops.map((s) => (s && s.route_order != null ? { ...s, route_order: null } : s));
     if (!samePhysicalOrder(destStops, clearedDest)) return null;
     return [...clearedDest, placedA];
@@ -393,11 +399,17 @@ async function verifyExactTwoStopDay(dbc, entryA, entryB, { expectedOrder = null
 function stampRouteOrderWithA(rows, syntheticA, aRouteOrderIds, { beyondHorizon = false } = {}) {
   const withA = [...rows, syntheticA];
   const hasRouteOrder = Array.isArray(aRouteOrderIds) && aRouteOrderIds.length > 0;
+  const destTechId = syntheticA?.technician_id ?? null;
   // Match apply.js:1348 + rebooker.js:430: beyond the 14-day horizon,
-  // writeOrderNumbers runs (and clears route_order to NULL) whenever Leg A
-  // carries certified route_order_ids OR shares a start hour with an existing stop.
-  if (beyondHorizon && (hasRouteOrder || sharesStartHour(rows, syntheticA?.window_start))) {
-    return withA.map((r) => (r && r.route_order != null ? { ...r, route_order: null } : r));
+  // writeOrderNumbers runs (and clears route_order to NULL on the destination
+  // technician's rows) whenever Leg A carries certified route_order_ids OR
+  // shares a start hour with an existing eligible stop on that technician.
+  if (beyondHorizon && (hasRouteOrder || sharesStartHour(rows, syntheticA?.window_start, destTechId))) {
+    return withA.map((r) => (
+      r && r.route_order != null && (destTechId == null || String(r.technician_id || '') === String(destTechId))
+        ? { ...r, route_order: null }
+        : r
+    ));
   }
   if (!hasRouteOrder) return withA;
   const completedCount = rows.filter((r) => r && r.status === 'completed').length;

@@ -328,16 +328,15 @@ describe('comma-less full-address primary matching', () => {
     expect(matchesStructuredAddressFlat('200 Main St North Port FL 34287', {
       address_line1: '200 Main Street', city: 'North Port', state: 'FL', zip: '34287',
     })).toBe(true);
-    // Strict unit equality keeps linkage, admin-schedule WDO pricing, and completion-pricing aligned:
-    // a unitless comma-less quote never silently matches an apartment/unit, while an explicit unit does.
+    // Strict unit equality and hyphen-boundary preservation protect secondary properties and multi-unit IDs.
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
       ...primary, address_line2: 'Apt 4',
     })).toBe(false);
-    expect(estimateQuotesCustomerAddress('100 126th Terrace E Parrish FL 34219', {
-      ...primary, address_line2: 'Apt 4',
+    expect(matchesStructuredAddressFlat('100 Main St #1-23 Parrish FL 34219', {
+      address_line1: '100 Main Street', address_line2: 'Apt 12-3', city: 'Parrish', state: 'FL', zip: '34219',
     })).toBe(false);
-    expect(estimateQuotesCustomerAddress('100 126th Terrace E Apt 4 Parrish FL 34219', {
-      ...primary, address_line2: 'Apt 4',
+    expect(matchesStructuredAddressFlat('100 Main St #1-23 Parrish FL 34219', {
+      address_line1: '100 Main Street', address_line2: 'Apt 1-23', city: 'Parrish', state: 'FL', zip: '34219',
     })).toBe(true);
   });
 
@@ -368,9 +367,9 @@ describe('comma-less full-address primary matching', () => {
     })).toBe(false);
   });
 
-  test('estimateQuotesCustomerAddress recognizes comma-less primary without loosening different houses', () => {
-    expect(estimateQuotesCustomerAddress('100 126th Terrace E Parrish FL 34219', primary)).toBe(true);
-    expect(estimateQuotesCustomerAddress('101 126th Terrace E Parrish FL 34219', primary)).toBe(false);
+  test('estimateQuotesCustomerAddress stays unchanged on non-flat comma addresses', () => {
+    expect(estimateQuotesCustomerAddress('100 126th Terrace E, Parrish, FL 34219', primary)).toBe(true);
+    expect(estimateQuotesCustomerAddress('101 126th Terrace E, Parrish, FL 34219', primary)).toBe(false);
   });
 
   test('linkAcceptedEstimateProperty (gate off) leaves comma-less primary unstamped instead of clearing coordinates', async () => {

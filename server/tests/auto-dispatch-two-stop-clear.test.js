@@ -948,8 +948,8 @@ describe('beyond-14d horizon parity & shared-hour commit stability', () => {
   test('jointDestinationMetrics rejects >14d certified pair when clearing custom route_order would reorder existing stops, while non-certified leaves ranks intact', () => {
     const { jointDestinationMetrics, stampRouteOrderWithA } = require('../services/auto-dispatch/two-stop-clear')._internals;
     const customOrderedDest = [
-      { id: 'exist-late', scheduled_date: JAN_06, window_start: '13:00', window_end: '13:45', startMin: 780, minutes: 45, geo: NORTH_EXIST, route_order: 1 },
-      { id: 'exist-early', scheduled_date: JAN_06, window_start: '10:00', window_end: '10:45', startMin: 600, minutes: 45, geo: MID, route_order: 2 },
+      { id: 'exist-late', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, window_start: '13:00', window_end: '13:45', startMin: 780, minutes: 45, geo: NORTH_EXIST, route_order: 1 },
+      { id: 'exist-early', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, window_start: '10:00', window_end: '10:45', startMin: 600, minutes: 45, geo: MID, route_order: 2 },
     ];
     const stopA = { id: 'leg-a', scheduled_date: '2026-12-20', window_start: '09:00', startMin: 540, minutes: 45, geo: NORTH_A };
     const stopB = { id: 'leg-b', scheduled_date: '2026-12-20', window_start: '10:00', startMin: 600, minutes: 45, geo: NORTH_B };
@@ -969,12 +969,16 @@ describe('beyond-14d horizon parity & shared-hour commit stability', () => {
       beyondHorizon: true,
     });
     expect(metrics).toBeNull();
-    // Without route_order_ids and without a shared hour, apply.js:1348 skips writeOrderNumbers so existing ranks remain untouched even >14d out.
-    const uncertified = stampRouteOrderWithA(customOrderedDest, { ...stopA, window_start: '09:00', route_order: null }, null, { beyondHorizon: true });
+    // Without route_order_ids and without a same-tech shared hour, apply.js:1348 skips writeOrderNumbers so existing ranks remain untouched even >14d out.
+    const otherTechRow = { id: 'other-tech-09', technician_id: 'tech-2', status: 'pending', scheduled_date: JAN_06, window_start: '09:00', route_order: 1 };
+    const uncertified = stampRouteOrderWithA([...customOrderedDest, otherTechRow], { ...stopA, technician_id: 'tech-1', window_start: '09:00', route_order: null }, null, { beyondHorizon: true });
     expect(uncertified.find((r) => r.id === 'exist-late').route_order).toBe(1);
     expect(uncertified.find((r) => r.id === 'exist-early').route_order).toBe(2);
-    // Even without route_order_ids, sharing a destination hour triggers sharedRouteOrder in rebooker.js, which clears ranks >14d out.
-    const sharedHourUncertified = stampRouteOrderWithA(customOrderedDest, { ...stopA, window_start: '10:00', route_order: null }, null, { beyondHorizon: true });
-    expect(sharedHourUncertified.every((r) => r.route_order === null)).toBe(true);
+    expect(uncertified.find((r) => r.id === 'other-tech-09').route_order).toBe(1);
+    // Sharing a destination hour on the SAME technician triggers sharedRouteOrder in rebooker.js, which clears only that technician's ranks >14d out.
+    const sharedHourUncertified = stampRouteOrderWithA([...customOrderedDest, otherTechRow], { ...stopA, technician_id: 'tech-1', window_start: '10:00', route_order: null }, null, { beyondHorizon: true });
+    expect(sharedHourUncertified.find((r) => r.id === 'exist-late').route_order).toBeNull();
+    expect(sharedHourUncertified.find((r) => r.id === 'exist-early').route_order).toBeNull();
+    expect(sharedHourUncertified.find((r) => r.id === 'other-tech-09').route_order).toBe(1);
   });
 });

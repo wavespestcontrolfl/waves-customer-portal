@@ -68,14 +68,19 @@ function stripStructuredLocalitySuffix(rawLine, structured) {
   return match ? cleaned.slice(0, match.index).trim() : null;
 }
 
+function normFlatUnit(s) {
+  const { stripUnitDesignators } = require('./customer-property-address-keys');
+  return stripUnitDesignators(s).toLowerCase().replace(/[^a-z0-9-]+/g, ' ').replace(/\s*-\s*/g, '-').trim();
+}
+
 function splitFlatStreetAndUnit(line1, line2 = '') {
-  const { canonicalizeStreetWords, unitKey } = require('./customer-property-address-keys');
+  const { canonicalizeStreetWords } = require('./customer-property-address-keys');
   const norm = String(line1 || '').replace(/[.,]/g, ' ').replace(/#/g, ' #').replace(/\s+/g, ' ').trim();
   const inline = norm.match(FLAT_INLINE_UNIT_RE);
   const rawStreet = inline ? norm.slice(0, inline.index).trim() : norm;
-  const embedded = inline ? unitKey(inline[1]) : '';
-  const extra = unitKey(line2);
-  const unit = embedded && extra && embedded !== extra ? `${embedded}${extra}` : (embedded || extra);
+  const embedded = inline ? normFlatUnit(inline[1]) : '';
+  const extra = normFlatUnit(line2);
+  const unit = embedded && extra && embedded !== extra ? `${embedded} ${extra}` : (embedded || extra);
   return { street: canonicalizeStreetWords(rawStreet), unit };
 }
 
@@ -977,7 +982,6 @@ function estimateLocalityMatchesCustomer(parts, customerRow) {
 function estimateQuotesCustomerAddress(estimateAddressRaw, customerRow = {}) {
   const parts = parseEstimateAddress(estimateAddressRaw);
   if (!parts) return true; // no quoted address at all — nothing contradicts the customer record
-  if (parts.partial && matchesStructuredAddressFlat(estimateAddressRaw, customerRow)) return true;
   // A unitless estimate ("100 Main St", common on legacy/partial rows) still
   // quotes the customer's own property when the primary is "100 Main St" +
   // "Apt 4" (codex #3248 r3): the unit discriminates only when the ESTIMATE
