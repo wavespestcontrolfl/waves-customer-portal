@@ -96,6 +96,32 @@ async function lockVisitForTrace(conn, scheduledServiceId, expectedPropertyId, o
   if (openVisitOnly && visit.status === 'completed') throw visitCompletedError();
 }
 
+// Shared S3 guard (GATE_OUTLINE_REUSE): frozen reused outlines point to the
+// source visit's S3 snapshot/mask key ($0 Maps cost). Before deleting any
+// replaced or removed key from S3, verify zero treatment_zone_maps rows still
+// reference it — fail closed on DB lookup error so live reports never lose
+// their map image.
+async function deleteS3KeyIfUnreferenced(knex, key, label = 'image') {
+  if (!key || !config.s3?.bucket) return false;
+  try {
+    const stillUsed = await knex('treatment_zone_maps')
+      .where({ snapshot_s3_key: key })
+      .orWhere({ mask_s3_key: key })
+      .first('id');
+    if (stillUsed) return false;
+  } catch (err) {
+    logger.warn(`[treatment-zone] ref check failed for ${label}; keeping S3 object: ${err.message}`);
+    return false;
+  }
+  try {
+    await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: key }));
+    return true;
+  } catch (err) {
+    logger.warn(`[treatment-zone] stale ${label} delete failed: ${err.message}`);
+    return false;
+  }
+}
+
 // One visit's row: the keys it replaces, then the upsert.
 async function upsertZoneRow(conn, scheduledServiceId, buildRecord) {
   const existing = await conn('treatment_zone_maps')
@@ -241,25 +267,13 @@ async function saveTreatmentZoneMap({
   }
   const { row, existing, record } = saved;
 
-  // Replaced snapshot: drop the orphaned object, best effort only.
+  // Replaced snapshot: drop the orphaned object only if no other visit references it.
   if (snapshotKey && existing?.snapshot_s3_key && existing.snapshot_s3_key !== snapshotKey) {
-    try {
-      await s3.send(
-        new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: existing.snapshot_s3_key })
-      );
-    } catch (err) {
-      logger.warn(`[treatment-zone] stale snapshot delete failed: ${err.message}`);
-    }
+    await deleteS3KeyIfUnreferenced(knex, existing.snapshot_s3_key, 'snapshot');
   }
-  // Replaced or cleared mask: same best-effort cleanup.
+  // Replaced or cleared mask: same ref-counted cleanup.
   if (existing?.mask_s3_key && existing.mask_s3_key !== record.mask_s3_key) {
-    try {
-      await s3.send(
-        new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: existing.mask_s3_key })
-      );
-    } catch (err) {
-      logger.warn(`[treatment-zone] stale mask delete failed: ${err.message}`);
-    }
+    await deleteS3KeyIfUnreferenced(knex, existing.mask_s3_key, 'mask');
   }
 
   return row;
@@ -289,11 +303,7 @@ async function deleteTreatmentZoneMap({ scheduledServiceId, actor, expectedPrope
     return row || null;
   });
   for (const key of [removed?.snapshot_s3_key, removed?.mask_s3_key].filter(Boolean)) {
-    try {
-      await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: key }));
-    } catch (err) {
-      logger.warn(`[treatment-zone] removed trace image delete failed: ${err.message}`);
-    }
+    await deleteS3KeyIfUnreferenced(knex, key, 'removed trace image');
   }
   return removed;
 }
@@ -390,6 +400,7 @@ module.exports = {
   traceJudgedAllows,
   saveTreatmentZoneMap,
   deleteTreatmentZoneMap,
+  deleteS3KeyIfUnreferenced,
   getTreatmentZoneMapForScheduledService,
   treatmentZonePdfSignature,
   normalizePathPoints,
