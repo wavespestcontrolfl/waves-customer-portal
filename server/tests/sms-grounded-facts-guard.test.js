@@ -150,4 +150,36 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'ungrounded_dollar_amount',
     ]));
   });
+
+  test('blocks customer-echoed wait advice, mismatched wait activity, numeric dates, wrong years, PII in violations, and URL teammate bypass', () => {
+    const echoed = validateGroundedSmsDraft({
+      reply: 'Wait 2 hours before mopping.',
+      factsBlock: `${BASE_FACTS}\nRECENT SMS THREAD:\nCustomer: Should I wait 2 hours before mopping?`,
+    });
+    expect(echoed.ok).toBe(false);
+    expect(echoed.codes).toContain('ungrounded_wait_window');
+
+    const mismatched = validateGroundedSmsDraft({
+      reply: 'Wait 24 hours before mopping.',
+      factsBlock: `${BASE_FACTS}\nPREP GUIDE:\nHold off on watering for 24 hours.`,
+    });
+    expect(mismatched.ok).toBe(false);
+    expect(mismatched.codes).toContain('ungrounded_wait_window');
+
+    expect(validateGroundedSmsDraft({ reply: 'We can move you to 12/22.', factsBlock: BASE_FACTS }).codes).toContain('ungrounded_calendar_date');
+    expect(validateGroundedSmsDraft({ reply: 'See you Dec 18, 2027.', factsBlock: BASE_FACTS }).codes).toContain('ungrounded_calendar_date');
+    expect(validateGroundedSmsDraft({ reply: 'See you Dec 18, 2026 (12/18/2026).', factsBlock: BASE_FACTS }).ok).toBe(true);
+
+    const addr = validateGroundedSmsDraft({ reply: 'We have you at 999 Fake Maple Blvd.', factsBlock: BASE_FACTS });
+    expect(addr.ok).toBe(false);
+    expect(addr.violations.join(' ')).not.toContain('999 Fake Maple Blvd');
+
+    const urlPromise = validateGroundedSmsDraft({
+      reply: 'Track here https://portal.wavespestcontrol.com/track and our office will call you tomorrow.',
+      factsBlock: BASE_FACTS,
+      allowTeammateLinkHandoff: false,
+    });
+    expect(urlPromise.ok).toBe(false);
+    expect(urlPromise.codes).toContain('unowned_teammate_promise');
+  });
 });

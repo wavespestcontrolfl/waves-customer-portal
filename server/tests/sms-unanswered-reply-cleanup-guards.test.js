@@ -60,7 +60,17 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
     })).toBeNull();
   });
 
-  test('Dec 14 confirmation-link rule: confirmationLinkSentSinceInbound detects outbound portal confirmation links', async () => {
+  test('Dec 14 confirmation-link rule: compiles valid PostgreSQL bindings (no raw regex ? placeholders) and detects confirmation links', async () => {
+    const knex = require('knex');
+    const pgKnex = knex({ client: 'pg' });
+    const compiled = unanswered.confirmationLinkSinceInboundQuery(pgKnex, {
+      threadLast10: '2025550101', customerId: 'c1', smsLogId: 'sms-in-1',
+    }).toSQL().toNative();
+    const placeholders = compiled.sql.match(/\$\d+/g) || [];
+    const maxParam = Math.max(...placeholders.map((p) => Number(p.slice(1))));
+    expect(maxParam).toBe(compiled.bindings.length);
+    expect(compiled.bindings).toContain('https?://[^\\s]+/(?:appointment|reschedule)/');
+
     const dbHit = Object.assign(jest.fn(() => makeQuery({ id: 'sms-conf-1' })), { raw: jest.fn((sql) => sql) });
     expect(await unanswered.confirmationLinkSentSinceInbound(dbHit, {
       threadLast10: '2025550101', customerId: 'c1', smsLogId: 'sms-in-1',
@@ -188,6 +198,18 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
       row: baseRow, meta: { verify: { converged: true }, actions: [{ type: 'none' }] },
       snapshot: { comms_lint: [{ code: 'tone_flag' }] }, now, dueAt,
     })).toBe('lint_flagged');
+    expect(unanswered.shadowCandidateRefusal({
+      row: { ...baseRow, draft_flags: [{ type: 'comms_lint:length' }] },
+      meta: { verify: { converged: true }, actions: [{ type: 'none' }] }, snapshot: {}, now, dueAt,
+    })).toBe('lint_flagged');
+    expect(unanswered.shadowCandidateRefusal({
+      row: baseRow, meta: { draft_kind: 'ACK', verify: { converged: true }, actions: [{ type: 'none' }] },
+      snapshot: {}, now, dueAt,
+    })).toBe('draft_kind_not_answer');
+    expect(unanswered.shadowCandidateRefusal({
+      row: { ...baseRow, draft_trigger: 'post_visit_closeout' },
+      meta: { verify: { converged: true }, actions: [{ type: 'none' }] }, snapshot: {}, now, dueAt,
+    })).toBe('post_visit_revision');
 
     jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: 'v1', reason: null });
     jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v11']);

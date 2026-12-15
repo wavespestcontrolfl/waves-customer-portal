@@ -259,6 +259,7 @@ function candidatePage({ now, limit = SWEEP_LIMIT, after = null }) {
 
 function shadowCandidatePage({ now, limit = SWEEP_LIMIT, after = null }) {
   const { SUGGEST_WORKFLOW } = require('./sms-suggest-mode');
+  const { AUTOSEND_WORKFLOW } = require('./sms-auto-send');
   const linked = (col) => `(SELECT ad.${col} FROM agent_decisions ad WHERE ad.workflow = ? AND ad.entity_type = 'message_draft' AND ad.entity_id = md.id ORDER BY ad.created_at DESC LIMIT 1)`;
   return db('message_drafts as md')
     .join('sms_log as s', 's.id', 'md.sms_log_id')
@@ -267,8 +268,16 @@ function shadowCandidatePage({ now, limit = SWEEP_LIMIT, after = null }) {
     .where('s.created_at', '>=', new Date(now.getTime() - LOOKBACK_MS))
     .whereRaw("(s.created_at AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(now)])
     .where('s.created_at', '<=', new Date(now.getTime() - WAIT_OPEN_MINUTES * 60 * 1000))
+    .whereNotExists(function alreadyClaimed() {
+      this.select(db.raw('1')).from('agent_decisions as prior').whereRaw('prior.idempotency_key = ? || s.id::text', [`${AUTOSEND_WORKFLOW}:inbound:`]);
+    })
     .whereNotExists(function alreadyShadowed() {
       this.select(db.raw('1')).from('agent_decisions as sh').whereRaw('sh.idempotency_key = ? || s.id::text', [`${SHADOW_WORKFLOW}:inbound:`]);
+    })
+    .whereNotExists(function terminalSuggestion() {
+      this.select(db.raw('1')).from('agent_decisions as term')
+        .where('term.workflow', SUGGEST_WORKFLOW).whereNot('term.status', 'pending_review')
+        .where(function matchDraftOrInbound() { this.whereRaw('term.entity_id = md.id').orWhereRaw('term.sms_log_id = s.id'); });
     })
     .modify((q) => { if (after) q.whereRaw('(s.created_at, s.id) > (?, ?)', [after.createdAt, after.smsLogId]); })
     .orderBy('s.created_at', 'asc').orderBy('s.id', 'asc').orderBy('md.created_at', 'desc').limit(limit)
@@ -278,7 +287,7 @@ function shadowCandidatePage({ now, limit = SWEEP_LIMIT, after = null }) {
       db.raw(`COALESCE(${linked('input_snapshot')}, '{}'::jsonb) as input_snapshot`, [SUGGEST_WORKFLOW]),
       'md.intent_confidence as confidence', 'md.id as draft_id', 'md.draft_response', 'md.inbound_message',
       'md.intent as draft_intent', 'md.intended_actions', 'md.scheduling_intent', 'md.model', 'md.prompt_version',
-      'md.facts_block', 'md.created_at as draft_created_at',
+      'md.facts_block', 'md.flags as draft_flags', 'md.draft_trigger', 'md.supersedes_draft_id', 'md.created_at as draft_created_at',
       's.created_at as inbound_created_at', 's.from_phone as inbound_from_phone', 's.to_phone as inbound_to_phone', 's.metadata as inbound_metadata',
     );
 }
@@ -306,6 +315,14 @@ function tailCandidateChecks({ row, meta, reply, factsBlock, now, dueAt, sameDay
   ];
 }
 
+function hasCommsLintFlag(rawFlags) {
+  let list = rawFlags;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { return true; }
+  }
+  return Array.isArray(list) && list.some((f) => String(typeof f === 'string' ? f : f?.type || '').startsWith('comms_lint:'));
+}
+
 /** Pure shadow-mode candidate refusal (mirrors candidateRefusal using every available draft/snapshot check). */
 function shadowCandidateRefusal({ row, meta, snapshot = {}, now, dueAt }) {
   if (!meta) return 'unreadable_draft';
@@ -319,11 +336,13 @@ function shadowCandidateRefusal({ row, meta, snapshot = {}, now, dueAt }) {
       reply, customerId: row.customer_id, smsLogId: row.sms_log_id,
       intent: row.draft_intent, schedulingIntent: row.scheduling_intent === true,
     })],
+    ['draft_kind_not_answer', () => Boolean(meta.draft_kind && meta.draft_kind !== 'ANSWER')],
+    ['post_visit_revision', () => row.draft_trigger === 'post_visit_closeout' || Boolean(row.supersedes_draft_id)],
     ['intent_not_ordinary', () => !ORDINARY_INTENTS.includes(row.draft_intent)],
-    ['label_grounded', () => Boolean(snapshot?.label_facts_snapshot) || /\b(?:LABEL FACTS|PRODUCT LABEL)\b/i.test(String(row.facts_block || ''))],
+    ['label_grounded', () => Boolean(snapshot?.label_facts_snapshot || meta.label_facts_snapshot) || /\b(?:LABEL FACTS|PRODUCT LABEL)\b/i.test(String(row.facts_block || ''))],
     ['not_verified', () => jsonObject(meta.verify)?.converged !== true],
     ['review_required', () => stamp.require_review === true],
-    ['lint_flagged', () => stamp.lint_pass === false || lintFindings > 0],
+    ['lint_flagged', () => stamp.lint_pass === false || lintFindings > 0 || hasCommsLintFlag(row.draft_flags)],
     ['action_required', () => !require('./sms-auto-send').autoSendActionsSafe(meta.actions)],
     ...tailCandidateChecks({ row, meta, reply, factsBlock: row.facts_block || '', now, dueAt, sameDayAt }),
   ];
@@ -439,41 +458,30 @@ async function threadOwnerRefusal(dbh, { customerId, fromPhone, toPhone }) {
   return null;
 }
 
-/**
- * Owner 2026-12-14 standing rule: when a portal appointment confirmation or
- * reschedule link went out to this customer/thread after their inbound text,
- * do not send a redundant unanswered-text reply. Never matches invoice,
- * estimate, receipt, or review short links.
- */
+// Owner 2026-12-14: suppress unanswered-text replies once a portal appointment confirmation/reschedule link went out.
 function confirmationLinkSinceInboundQuery(dbh, { threadLast10, customerId, smsLogId }) {
   if (!smsLogId || (!threadLast10 && !customerId)) return null;
   return excludeUnresolvedSendReservations(dbh('sms_log'))
-    .where({ direction: 'outbound' })
-    .whereIn('status', ['sent', 'delivered', 'read', 'queued', 'sending'])
+    .where({ direction: 'outbound' }).whereIn('status', ['sent', 'delivered', 'read', 'queued', 'sending'])
     .whereRaw('created_at > (SELECT created_at FROM sms_log WHERE id = ?)', [smsLogId])
     .where(function thread() {
       if (customerId) this.where({ customer_id: customerId });
-      if (threadLast10) {
-        this.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [threadLast10]);
-      }
+      if (threadLast10) this.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [threadLast10]);
     })
     .where(function isConfirmationLink() {
       this.whereIn('message_type', CONFIRMATION_LINK_SMS_TYPES)
         .orWhereRaw("COALESCE(metadata->>'purpose', '') = 'appointment_confirmation'")
-        .orWhereRaw("COALESCE(message_body, '') ~* 'https?://[^\\s]+/(?:appointment|reschedule)/'")
+        .orWhereRaw("COALESCE(message_body, '') ~* ?", ['https?://[^\\s]+/(?:appointment|reschedule)/'])
         .orWhereExists(function hasAppointmentShortCode() {
-          this.select(dbh.raw('1'))
-            .from('short_codes')
-            .whereIn('short_codes.kind', ['appointment', 'reschedule'])
+          this.select(dbh.raw('1')).from('short_codes').whereIn('short_codes.kind', ['appointment', 'reschedule'])
             .whereRaw("sms_log.message_body LIKE '%/l/' || short_codes.code || '%'");
         });
     });
 }
 
-async function confirmationLinkSentSinceInbound(dbh, { threadLast10, customerId, smsLogId }) {
-  const q = confirmationLinkSinceInboundQuery(dbh, { threadLast10, customerId, smsLogId });
-  if (!q) return false;
-  return Boolean(await q.first('id'));
+async function confirmationLinkSentSinceInbound(dbh, opts) {
+  const q = confirmationLinkSinceInboundQuery(dbh, opts);
+  return q ? Boolean(await q.first('id')) : false;
 }
 
 // Every customer-keyed record the drafter's facts are read from
@@ -775,11 +783,11 @@ async function checkShadowThreadActivity(row) {
   return (await callSinceInbound(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id })) ? 'call_since_inbound' : null;
 }
 
-function unevaluableShadowChecks(meta, snapshot) {
+function unevaluableShadowChecks(meta, snapshot, row) {
   const stamp = jsonObject(meta?.unanswered) || {};
   const gaps = [];
   if (!stamp.facts_fingerprint) gaps.push('facts_fingerprint');
-  if (stamp.lint_pass !== true && !Array.isArray(snapshot?.comms_lint)) gaps.push('comms_lint');
+  if (stamp.lint_pass !== true && !Array.isArray(snapshot?.comms_lint) && row?.draft_flags == null) gaps.push('comms_lint');
   return gaps;
 }
 
@@ -790,7 +798,7 @@ async function recordShadowCandidate({ row, meta, snapshot = {} }) {
   const threadRefusal = await checkShadowThreadActivity(row);
   if (threadRefusal) return { recorded: false, reason: threadRefusal };
   const confidence = Number.isFinite(Number(row.confidence)) ? Number(row.confidence) : null;
-  const unevaluable = unevaluableShadowChecks(meta, snapshot);
+  const unevaluable = unevaluableShadowChecks(meta, snapshot, row);
   const inserted = await db('agent_decisions').insert({
     workflow: SHADOW_WORKFLOW, agent_name: 'Unanswered Reply Shadow', decision_version: STAMP_VERSION,
     mode: 'shadow', status: SHADOW_STATUS, entity_type: 'sms_log', entity_id: row.sms_log_id,
@@ -808,16 +816,11 @@ async function recordShadowCandidate({ row, meta, snapshot = {} }) {
   return { recorded: inserted?.length > 0, reason: 'already_shadowed' };
 }
 
-function sweepMode() {
-  if (unansweredReplyLive()) return 'live';
-  return unansweredReplyShadow() ? 'shadow' : null;
-}
-
+function sweepMode() { return unansweredReplyLive() ? 'live' : (unansweredReplyShadow() ? 'shadow' : null); }
 function sweepPreflightReason(mode, now) {
   if (!mode) return 'gate_off';
   if (!isWithinSendWindowET(now)) return 'outside_send_window';
-  if (mode === 'live' && !require('./sms-gratitude-context').gratitudeRolloutSettled()) return 'rollout_settling';
-  return null;
+  return (mode === 'live' && !require('./sms-gratitude-context').gratitudeRolloutSettled()) ? 'rollout_settling' : null;
 }
 
 /**
@@ -865,42 +868,28 @@ async function processUnansweredReplyCandidates({ now = new Date() } = {}) {
 }
 
 function safeDueAt(sla, createdAt, calendar) {
-  try {
-    return sla.followUpDueAt(createdAt, calendar, WAIT_OPEN_MINUTES);
-  } catch {
-    return null; // no open day found → not due
-  }
+  try { return sla.followUpDueAt(createdAt, calendar, WAIT_OPEN_MINUTES); } catch { return null; }
 }
 
 async function sweepRow({ row, mode, now, calendar, sla, refuse, totals }) {
   const meta = jsonObject(row.intended_actions);
   const snapshot = jsonObject(row.input_snapshot);
   const dueAt = safeDueAt(sla, row.inbound_created_at, calendar);
-  const refusal = mode === 'shadow'
-    ? shadowCandidateRefusal({ row, meta, snapshot, now, dueAt })
-    : candidateRefusal({ row, meta, snapshot, now, dueAt });
+  const refusal = mode === 'shadow' ? shadowCandidateRefusal({ row, meta, snapshot, now, dueAt }) : candidateRefusal({ row, meta, snapshot, now, dueAt });
   if (refusal) { refuse(refusal); return; }
   if (mode === 'shadow') {
     totals.attempted += 1;
     const sh = await recordShadowCandidate({ row, meta, snapshot });
-    if (sh.recorded) {
-      totals.shadowWouldSend += 1;
-      logger.info(`[sms-unanswered] SHADOW_WOULD_SEND customer=${row.customer_id} intent=${row.detected_intent} draft=${row.draft_id}`);
-    } else {
-      refuse(sh.reason || 'shadow_skipped');
-    }
+    if (sh.recorded) { totals.shadowWouldSend += 1; logger.info(`[sms-unanswered] SHADOW_WOULD_SEND customer=${row.customer_id} intent=${row.detected_intent} draft=${row.draft_id}`); }
+    else refuse(sh.reason || 'shadow_skipped');
     return;
   }
   const readiness = await readinessRefusal({ row, meta, snapshot });
   if (readiness.reason) { refuse(readiness.reason); return; }
   totals.attempted += 1;
   const result = await attemptCandidate({ row, meta, snapshot });
-  if (result.sent) {
-    totals.sent += 1;
-    logger.info(`[sms-unanswered] SENT customer=${row.customer_id} intent=${row.detected_intent} suggestion=${row.decision_id}`);
-  } else {
-    refuse(result.reason || 'not_sent');
-  }
+  if (result.sent) { totals.sent += 1; logger.info(`[sms-unanswered] SENT customer=${row.customer_id} intent=${row.detected_intent} suggestion=${row.decision_id}`); }
+  else refuse(result.reason || 'not_sent');
 }
 
 async function sweepPage({ rows, mode, now, calendar, sla, refuse, seenInbounds, totals }) {
@@ -937,6 +926,7 @@ module.exports = {
   shadowCandidateRefusal,
   readinessRefusal,
   callSinceInbound,
+  confirmationLinkSinceInboundQuery,
   confirmationLinkSentSinceInbound,
   recordShadowCandidate,
   accountChangedSince,
