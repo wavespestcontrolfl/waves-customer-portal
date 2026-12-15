@@ -1,6 +1,6 @@
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, tokenCustomerId, tokenContactKey } from '../hooks/useAuth';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
@@ -37,7 +37,7 @@ import SprinklerTimerCard from '../components/portal/SprinklerTimerCard';
 import MistingSystemCard from '../components/portal/MistingSystemCard';
 import YardWrappedCard from '../components/portal/YardWrappedCard';
 import PetNameAskCard from '../components/portal/PetNameAskCard';
-import PortalMessages, { MESSAGES_COPY, PortalChat, usePortalMessagesGate } from '../components/portal/PortalMessages';
+import PortalMessages, { usePortalMessagesGate } from '../components/portal/PortalMessages';
 import PestFrequencyChange, { usePestFrequency } from '../components/portal/PestFrequencyChange';
 import CustomerSelect from '../components/portal/CustomerSelect';
 import CancelledPlanPanel, { CancelledBanner } from '../components/portal/CancelledPlan';
@@ -337,93 +337,349 @@ const calendarLinkStillLive = (svc) => {
 };
 
 
-// ---------------------------------------------------------------------------
-// Waves AI bar — the wavespestcontrol.com "Ask Waves" intake, embedded on
-// every portal tab. Pills are screen-aware; asking opens the authenticated
-// Waves Assistant (ChatWidget) with the question pre-sent.
-const WAVES_AI_TABS = {
-  dashboard: {
-    placeholder: "Tell us what's bugging you…",
-    pills: ['Reschedule my visit', 'Explain my last charge', "I'm seeing ants again"],
-  },
-  plan: {
-    placeholder: 'Ask about your plan or coverage…',
-    pills: ["What's included in my plan?", 'Add mosquito protection', 'What does WaveGuard Gold add?'],
-  },
-  visits: {
-    placeholder: 'Ask about visits or scheduling…',
-    pills: ['When is my next visit?', 'What was done last visit?', 'How do I reschedule?'],
-  },
-  billing: {
-    placeholder: 'Ask about a charge or payment…',
-    pills: ['Explain my last charge', 'Set up Auto Pay', 'Update my card'],
-  },
-  refer: {
-    placeholder: 'Ask about referrals and rewards…',
-    pills: ['How do referral credits work?', 'Where is my referral reward?', 'How do I share my code?'],
-  },
-  documents: {
-    placeholder: 'Ask about your paperwork…',
-    pills: ['Find my termite paperwork', 'Where are my service reports?', 'Send me my agreement'],
-  },
-  property: {
-    placeholder: 'Ask about your property details…',
-    pills: ['Update my gate code', 'We got a new dog', 'Report a problem area'],
-  },
-  learn: {
-    placeholder: 'Ask about lawn or pest care…',
-    pills: ['Why is my lawn yellowing?', 'When is mosquito season?', 'What about pets after a treatment?'],
-  },
-};
+const PORTAL_ALLOWED_TABS = ['dashboard', 'plan', 'visits', 'billing', 'refer', 'documents', 'property', 'messages'];
 
-function WavesAiBar({ tab, onAsk }) {
-  const [question, setQuestion] = useState('');
-  const { placeholder, pills } = WAVES_AI_TABS[tab] || WAVES_AI_TABS.dashboard;
-  const submit = () => {
-    const q = question.trim();
-    if (!q) return;
-    setQuestion('');
-    onAsk(q);
+const PORTAL_SPA_ROUTE_RE = /^\/(?:reschedule|reservice|pay|report|track|receipt|contract|moving)\//;
+
+function resolveSameOriginSpaPath(href) {
+  if (!href || typeof href !== 'string' || /^(?:tel:|sms:|mailto:)/i.test(href)) return null;
+  try {
+    const u = new URL(href, window.location.origin);
+    if (u.origin !== window.location.origin || !PORTAL_SPA_ROUTE_RE.test(u.pathname)) return null;
+    return `${u.pathname}${u.search}${u.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+function PortalSpaLinkInner({ href, onClick, ...props }) {
+  const navigate = useNavigate();
+  const spaPath = resolveSameOriginSpaPath(href);
+  const handleClick = (e) => {
+    onClick?.(e);
+    if (e.defaultPrevented || !spaPath || props.target === '_blank') return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigate(spaPath);
   };
-  // The estimate's Ask Waves card (owner 2026-09-03/05): eyebrow, quiet
-  // 48px input + one gold Ask, and the suggestions as stacked rows — not a
-  // second row of gold bars competing with the page's real action.
+  return <a href={href} onClick={handleClick} {...props} />;
+}
+
+function PortalSpaLink(props) {
+  return useInRouterContext() ? <PortalSpaLinkInner {...props} /> : <a {...props} />;
+}
+
+function BiometricGuardedPortal({ locked, children }) {
+  if (locked || typeof document === 'undefined') return null;
+  return createPortal(children, document.body);
+}
+
+function useBiometricOverlayLocks(open, onClose) {
+  const locked = useBiometricLock();
+  const active = open && !locked;
+  useLockBodyScroll(active);
+  const dialogRef = useModalFocus(active, onClose);
+  return { locked, dialogRef };
+}
+
+function useRegisterPortalRefresh(refreshFn) {
+  const portal = usePortalRefresh();
+  const register = portal?.enabled ? portal.register : null;
+  const fnRef = useRef(refreshFn);
+  fnRef.current = refreshFn;
+  useEffect(() => {
+    if (typeof register !== 'function') return undefined;
+    return register(() => fnRef.current?.());
+  }, [register]);
+}
+
+const DASHBOARD_BILLING_LABELS = { per_application: 'Per application', per_visit: 'Per visit', one_time: 'Per visit' };
+
+function resolveReadyDashboardBillingTile(billingMode, monthlyRate, tierDiscountSub) {
+  if (billingMode == null && !(Number(monthlyRate) > 0)) {
+    return { label: 'Plan billing', value: 'Per application', sub: tierDiscountSub };
+  }
+  return { label: 'Monthly rate', value: monthlyRate ? fmtMoney(monthlyRate) : '—', sub: tierDiscountSub };
+}
+
+function resolveDashboardBillingTile({ annualPrepay, annualPrepayLine, billingMode, resolvedNonMonthly, billingModeStatus, monthlyRate, tierDiscountSub }) {
+  if (annualPrepay) {
+    return { label: 'Billing', value: annualPrepay.status === 'payment_pending' ? 'Pending' : 'Prepaid', sub: annualPrepayLine || tierDiscountSub };
+  }
+  const modeValue = DASHBOARD_BILLING_LABELS[billingMode] || (!billingMode && resolvedNonMonthly ? 'Per visit' : null);
+  if (modeValue) return { label: 'Billing', value: modeValue, sub: tierDiscountSub };
+  if (billingModeStatus !== 'ready') {
+    const isErr = billingModeStatus === 'error';
+    return { label: 'Billing', value: billingModeStatus === 'loading' ? '...' : '—', sub: isErr ? 'Unavailable right now' : tierDiscountSub };
+  }
+  return resolveReadyDashboardBillingTile(billingMode, monthlyRate, tierDiscountSub);
+}
+
+function resolveBillingPlanTile({ billingMode, perApplicationBilling, annualPrepayBilling, perVisitBilling, monthlyRate, money, activeTierName, tierName, customerTier }) {
+  const sub = activeTierName ? `WaveGuard ${tierName}` : (membershipTierKey(customerTier) === 'commercial' ? 'Commercial service plan' : 'No active plan');
+  const inferredPerApp = billingMode == null && !annualPrepayBilling && !perVisitBilling && !(Number(monthlyRate) > 0);
+  if (perApplicationBilling || inferredPerApp) return { label: 'Plan billing', value: 'Per application', sub };
+  if (annualPrepayBilling) return { label: 'Plan billing', value: 'Prepaid', sub };
+  if (perVisitBilling) return { label: 'Plan billing', value: 'Per visit', sub };
+  return { label: 'Monthly plan', value: money(monthlyRate), sub };
+}
+
+function openExternalVerifyUrl(url) {
+  if (!url || isNativeApp()) return false;
+  return Boolean(window.open(url, '_blank', 'noopener,noreferrer'));
+}
+
+function PendingBankVerifyAction({ card, verifyUrl, onResume }) {
+  if (!isBankMethod(card.methodType) || card.achStatus !== 'pending_verification') return null;
+  const phrases = microdepositSavedPhrases(null);
   return (
-    // The shared sheet owns the card's margin (a top-only shorthand), so the
-    // gap to the tab content below lives on this wrapper.
-    <div style={{ marginBottom: 16 }}>
-    <section className="waves-ask-card" data-portal-ask="" data-glass="card" aria-label="Ask Waves AI" style={PORTAL_CARD_STYLE}>
-      <details key={tab}>
-      <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', color: PORTAL_SHELL.text, fontSize: 16, fontWeight: 700 }}>
-        <Icon name="chat" size={18} />
-        <span style={{ flex: 1 }}>Ask Waves AI</span>
-        <Icon className="waves-ask-chevron" name="chevronDown" size={16} />
-      </summary>
-      <form className="waves-ask-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <input
-          type="text"
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder={placeholder}
-          aria-label="Ask Waves AI"
-          className="waves-focus-ring"
-        />
-        <button type="submit" disabled={!question.trim()} data-glass-accent="" style={{ opacity: question.trim() ? 1 : 0.6 }}>
-          Ask
+    <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy, marginTop: 2 }}>
+      Verification pending — watch for {phrases.deposits} from Stripe.{' '}
+      {verifyUrl ? (
+        <a
+          href={verifyUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ color: B.glassNavy, fontWeight: 700, textDecoration: 'underline', display: 'inline-block', padding: '4px 0' }}
+        >
+          Open bank verification
+        </a>
+      ) : (
+        <button
+          data-glass-accent=""
+          type="button"
+          onClick={() => onResume(card.id)}
+          style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontSize: 14, fontWeight: 700, color: B.glassNavy, textDecoration: 'underline' }}
+        >
+          {phrases.actionLabel}
         </button>
-      </form>
-      <div className="waves-ask-list" data-glass="soft" role="list">
-        {pills.map((pill, i) => (
-          <div role="listitem" key={pill}>
-            <button type="button" className="waves-ask-row" data-first={i === 0 ? '' : undefined} onClick={() => onAsk(pill)}>
-              <span>{pill}</span>
-              <span aria-hidden="true" className="waves-ask-go">Ask ›</span>
-            </button>
+      )}
+    </div>
+  );
+}
+
+function resolvePlanBillingSummary({ activeTierName, annualPrepay, annualPrepayLabel, annualPrepayLine, billingMode, resolvedNonMonthly, monthlyRate }) {
+  if (!activeTierName) return { label: 'No active plan', value: '—', sub: 'No WaveGuard plan on file' };
+  if (annualPrepay) {
+    return { label: annualPrepayLabel || 'Active plan', value: annualPrepay.status === 'payment_pending' ? 'Pending' : 'Prepaid', sub: annualPrepayLine };
+  }
+  if (billingMode === 'per_application') return { label: 'Active plan', value: 'Per application', sub: 'Charged per application' };
+  const perVisit = billingMode === 'per_visit' || billingMode === 'one_time' || (billingMode === null && resolvedNonMonthly);
+  if (perVisit) return { label: 'Active plan', value: 'Per visit', sub: 'Billed per completed visit' };
+  return { label: 'Active plan', value: formatPortalMoney(monthlyRate), sub: 'per month' };
+}
+
+function useTrackerPolling(trackerPhase, fetchTracker) {
+  const biometricLocked = useBiometricLock();
+  useEffect(() => {
+    if (biometricLocked || (trackerPhase !== 'none' && trackerPhase >= 7)) return undefined;
+    const tick = () => {
+      if (document.visibilityState === 'hidden') return;
+      void fetchTracker();
+    };
+    const interval = setInterval(tick, trackerPhase === 'none' ? 60000 : 15000);
+    return () => clearInterval(interval);
+  }, [trackerPhase, fetchTracker, biometricLocked]);
+}
+
+function useTrackerContext(hasTracker, profileFactsApply) {
+  const [weather, setWeather] = useState(null);
+  const [propertyPrefs, setPropertyPrefs] = useState(null);
+  useEffect(() => {
+    if (!hasTracker) return undefined;
+    let stale = false;
+    api.getWeather().then((d) => { if (!stale) setWeather(d); }).catch(() => {});
+    return () => { stale = true; };
+  }, [hasTracker]);
+  useEffect(() => {
+    if (!hasTracker || !profileFactsApply) { setPropertyPrefs(null); return undefined; }
+    let stale = false;
+    api.getPropertyPreferences().then((d) => { if (!stale) setPropertyPrefs(d.preferences); }).catch(() => {});
+    return () => { stale = true; };
+  }, [hasTracker, profileFactsApply]);
+  return { weather, propertyPrefs };
+}
+
+function copyAndOpenShareUrl(url, shareLink, flash) {
+  window.location.href = url;
+  if (!navigator.clipboard?.writeText) {
+    flash('Text message opened.');
+    return;
+  }
+  navigator.clipboard.writeText(shareLink)
+    .then(() => flash('Text message opened. Referral link copied as a backup.'))
+    .catch(() => flash('Text message opened.'));
+}
+
+function documentDate(docOrDate) {
+  const isDoc = docOrDate && typeof docOrDate === 'object';
+  const raw = isDoc ? (docOrDate.serviceDate || docOrDate.createdAt) : docOrDate;
+  if (!raw) return new Date(NaN);
+  return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? parseDate(raw) : new Date(raw);
+}
+
+function formatDocumentRelativeTime(docOrDate) {
+  const d = documentDate(docOrDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const diff = Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+  if (diff < 0) return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff < 30) return `${diff} days ago`;
+  if (diff < 365) return `${Math.floor(diff / 30)} months ago`;
+  return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+function useCancellableTimer(active) {
+  const ref = useRef(null);
+  const clear = useCallback(() => {
+    if (ref.current != null) { clearTimeout(ref.current); ref.current = null; }
+  }, []);
+  useEffect(() => {
+    if (!active) clear();
+    return clear;
+  }, [active, clear]);
+  return useCallback((fn, ms) => {
+    clear();
+    ref.current = setTimeout(() => { ref.current = null; fn(); }, ms);
+  }, [clear]);
+}
+
+function useOverlayLastService(open, currentEntry, savedScope, selectionNamed) {
+  const [state, setState] = useState({ status: 'loading', service: null });
+  const scopeRef = useRef({ currentEntry, savedScope, selectionNamed });
+  scopeRef.current = { currentEntry, savedScope, selectionNamed };
+  useEffect(() => {
+    if (!open) return undefined;
+    let stale = false;
+    setState({ status: 'loading', service: null });
+    api.getServices({ limit: 1, propertyScoped: 1 })
+      .then((d) => {
+        if (stale) return;
+        const { currentEntry: entry, savedScope: saved, selectionNamed: named } = scopeRef.current;
+        const matched = d?.services?.length && !scopeEchoMismatch(d.propertyScope, entry, saved, named) ? d.services[0] : null;
+        setState({ status: 'ready', service: matched });
+      })
+      .catch(() => { if (!stale) setState({ status: 'error', service: null }); });
+    return () => { stale = true; };
+  }, [open]);
+  return state;
+}
+
+function formatLastServiceLabel(lastServiceState) {
+  if (lastServiceState.service) return fmtDate(lastServiceState.service.date, { month: 'short', day: 'numeric' });
+  if (lastServiceState.status === 'loading') return 'Checking...';
+  if (lastServiceState.status === 'error') return 'Unavailable';
+  return 'No visits yet';
+}
+
+function isClosedHolderHistory(customer, activePropertyId, selectedProperty) {
+  if (selectedProperty?.closed !== true) return false;
+  if (selectedProperty.key != null || selectedProperty.propertyId != null) return false;
+  return String(selectedProperty.customerId || '') === String(customer?.id || '')
+    && String(activePropertyId || '') === String(customer?.id || '');
+}
+
+function resolveVisitsHistoryScope(customer, properties, activePropertyId, selectedProperty, showAllProperties) {
+  const entry = properties.find((p) => p.id === activePropertyId);
+  const historyPropertyId = selectedProperty?.propertyId || entry?.propertyId;
+  const holderCanRead = customer?.actor?.kind !== 'contact' && !customer?.cancelled;
+  const closedHolderHistory = holderCanRead && isClosedHolderHistory(customer, activePropertyId, selectedProperty);
+  const canFilterHistory = Boolean(historyPropertyId && holderCanRead);
+  const historyProperty = closedHolderHistory ? 'all' : (canFilterHistory ? (showAllProperties ? 'all' : historyPropertyId) : null);
+  return { entry, historyPropertyId, closedHolderHistory, canFilterHistory, historyProperty };
+}
+
+function planCalendarDate(date) {
+  const d = parseDate(date);
+  if (isNaN(d)) return 'Date pending';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function planClockLabel(value) {
+  if (!value) return '';
+  const raw = String(value);
+  const timeMatch = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (timeMatch) {
+    const d = new Date();
+    d.setHours(Number(timeMatch[1]), Number(timeMatch[2]), 0, 0);
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  const d = new Date(raw);
+  if (isNaN(d)) return '';
+  return d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+}
+
+function planCalendarTime(event = {}) {
+  const startRaw = event.windowStart || event.window_start;
+  const windowStart = planClockLabel(startRaw);
+  const windowEnd = planClockLabel(arrivalWindowEnd(startRaw));
+  if (windowStart && windowEnd) return `${windowStart} - ${windowEnd}`;
+  if (windowStart) return windowStart;
+  if (event.day_only && event.arrival_note) return event.arrival_note;
+  const checkIn = planClockLabel(event.checkInTime || event.check_in_time);
+  const checkOut = planClockLabel(event.checkOutTime || event.check_out_time);
+  if (checkIn && checkOut) return `${checkIn} - ${checkOut}`;
+  return checkIn || (event.source === 'completed' ? 'Completed visit' : 'Scheduling soon');
+}
+
+function openCompletedVisitReport(s, { reportTitle, fileName, openPagePreview, openPdfPreview, savePdf }) {
+  const authedUrl = api.getServiceReportUrl(s.id);
+  const pdfPath = s.isProjectCompletion ? null : s.reportPdfUrl;
+  if (isNativeApp()) {
+    if (s.reportUrl) { openPagePreview({ id: s.id, title: reportTitle, fileName, pdfUrl: pdfPath }, s.reportUrl); return; }
+    if (nativePlatform() !== 'android') { openPdfPreview({ id: s.id, title: reportTitle, fileName, pdfUrl: authedUrl }, authedUrl); return; }
+  }
+  if (s.reportUrl) { window.open(s.reportUrl, '_blank', 'noopener'); return; }
+  savePdf();
+}
+
+function CompletedVisitReportPanel({ s, reportPanelId, compact, subtle, detailCard, sectionTitle, muted, openPagePreview, openPdfPreview }) {
+  const reportTitle = `Visit Report — ${s.type}`;
+  const fileName = `Service_Report_${s.date}.pdf`;
+  const canDownload = s.isProjectCompletion ? Boolean(s.reportUrl) : s.reportAvailable !== false;
+  const canShare = Boolean(s.reportUrl);
+  const savePdf = () => {
+    downloadAuthedPdf(api.getServiceReportUrl(s.id), fileName).catch(() => {
+      showCustomerAlert('Could not download this report. Please try again.');
+    });
+  };
+  const viewReport = () => openCompletedVisitReport(s, { reportTitle, fileName, openPagePreview, openPdfPreview, savePdf });
+  const opensReport = Boolean(s.reportUrl) || (isNativeApp() && nativePlatform() !== 'android');
+  const showPdfButton = canDownload && !s.isProjectCompletion && !isNativeApp() && Boolean(s.reportUrl);
+  const actionStyle = { ...PORTAL_SECONDARY_ACTION, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, position: 'relative' };
+  const btnCount = [canShare, canDownload, showPdfButton].filter(Boolean).length;
+  return (
+    <div id={reportPanelId} style={{ borderTop: '1px solid #E7E2D7', padding: compact ? 14 : 18, background: subtle }}>
+      <div style={{ ...detailCard, padding: 0, overflow: 'hidden' }}>
+        <div style={{ padding: 16 }}>
+          <div data-glass="chip" style={sectionTitle}><Icon name="document" size={14} strokeWidth={2} />Service Report</div>
+          <div style={{ marginTop: 6, fontSize: 18, fontWeight: 700, color: B.glassNavy }}>{s.type}</div>
+          <div style={{ marginTop: 4, fontSize: 14, color: muted }}>
+            {parseDate(s.date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
           </div>
-        ))}
+          {s.notes && <div style={{ marginTop: 10, fontSize: 15, color: B.glassNavy, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{s.notes}</div>}
+        </div>
+        {btnCount > 0 && (
+          <div style={{ padding: 14, borderTop: '1px solid #E7E2D7', display: 'grid', gridTemplateColumns: `repeat(${btnCount}, minmax(0, 1fr))`, gap: 10 }}>
+            {canShare && (
+              <button type="button" data-glass-accent="" onClick={() => shareLink(s.reportUrl, reportTitle)} style={actionStyle}>
+                <Icon name="share" size={16} strokeWidth={2} /> Share
+              </button>
+            )}
+            {canDownload && (
+              <button type="button" data-glass-accent="" onClick={viewReport} style={actionStyle}>
+                <Icon name="document" size={16} strokeWidth={2} /> {opensReport ? 'View report' : 'Download'}
+              </button>
+            )}
+            {showPdfButton && (
+              <button type="button" data-glass-accent="" onClick={savePdf} style={actionStyle}>
+                <Icon name="download" size={16} strokeWidth={2} /> Download
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      </details>
-    </section>
     </div>
   );
 }
@@ -819,14 +1075,16 @@ function usePropertyRecommendations(enabled = true, reloadKey = 0) {
 // load just hides the card. `enabled` is false for a cancelled account,
 // whose session may not read it.
 // =========================================================================
-function usePlanOffers(enabled) {
+function usePlanOffers(enabled, reloadKey = 0) {
   const [data, setData] = useState(null);
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) { setData(null); return undefined; }
     let cancelled = false;
+    if (reloadKey > 0) setData(null);
     api.oneTapOffers()
       .then((d) => {
-        if (cancelled || !d?.offers?.length) return;
+        if (cancelled) return;
+        if (!d?.offers?.length) { setData(null); return; }
         setData({
           oneTap: true,
           cards: d.offers.map((offer) => ({
@@ -841,7 +1099,7 @@ function usePlanOffers(enabled) {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [enabled]);
+  }, [enabled, reloadKey]);
   return data;
 }
 
@@ -1519,7 +1777,6 @@ function oneTapDayLabel(date) {
 }
 
 function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved = null, onPurchased = null }) {
-  useLockBodyScroll(open);
   // Close is LOCKED while a confirmation is in flight (same guard as
   // "Change time"): unmounting races the in-flight /confirm — a commit
   // that lands after the close books the customer with no success screen
@@ -1531,7 +1788,7 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
   // (a late reserve) check it before acting on a dead overlay.
   const closedRef = useRef(false);
   const guardedClose = () => { if (confirmingRef.current) return; onClose(); };
-  const dialogRef = useModalFocus(open, guardedClose);
+  const { locked: biometricLocked, dialogRef } = useBiometricOverlayLocks(open, guardedClose);
   const compact = useIsMobile(760);
   const muted = PORTAL_SHELL.muted;
 
@@ -1896,8 +2153,10 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
   // Portaled to <body>: the launch button lives inside a data-glass card
   // whose backdrop-filter makes it the fixed-position containing block —
   // rendered in place, the overlay pins to the card instead of the viewport
-  // (on mobile the tab bar painted over the sheet).
-  return createPortal(
+  // (on mobile the tab bar painted over the sheet). Hidden while Face ID
+  // lock is active so no portaled payment/order DOM leaks behind BiometricGate.
+  return (
+    <BiometricGuardedPortal locked={biometricLocked}>
     <div data-glass-scrim={compact ? undefined : ''} style={{
       position: 'fixed', inset: 0, zIndex: 1000,
       background: compact ? PORTAL_SHELL.page : 'rgba(15,23,42,0.48)',
@@ -2156,8 +2415,8 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
           )}
         </div>
       </div>
-    </div>,
-    document.body
+    </div>
+    </BiometricGuardedPortal>
   );
 }
 
@@ -3157,11 +3416,11 @@ function renderDashboardNextVisitMeta(nextService, customer, muted) {
 function renderDashboardPickLink(nextService, customer, buttonStyle) {
   if (!nextService?.rescheduleUrl || isReadOnlyVisitCustomer(customer)) return null;
   return (
-    <a href={nextService.rescheduleUrl} data-glass-accent="" data-glass-size="primary" style={{
+    <PortalSpaLink href={nextService.rescheduleUrl} data-glass-accent="" data-glass-size="primary" style={{
       ...buttonStyle,
       textDecoration: 'none',
       position: 'relative',
-    }}>Pick a time</a>
+    }}>Pick a time</PortalSpaLink>
   );
 }
 
@@ -3182,7 +3441,7 @@ function renderDashboardPickBar(nextService, customer, primaryStyle, secondarySt
   );
 }
 
-function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, onOpenAccess, onRescheduleRequest, properties = [], activePropertyId, selectedProperty = null, onSavedScopeUnavailable, focusRequestId }) {
+function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanService, onOpenPets, onOpenAccess, onRescheduleRequest, properties = [], activePropertyId, selectedProperty = null, onSavedScopeUnavailable, focusRequestId }) {
   // Saved-property scope: the entry this tab shows, for the scope-echo check.
   const dashboardEntry = properties.find((p) => p.id === (activePropertyId || customer?.id)) || null;
   const dashboardSavedScope = properties.some((p) => p.key);
@@ -3255,15 +3514,9 @@ function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, on
   // One read for the first load and for "Tap to retry" on the Home balance tile.
   const loadBalance = useCallback(() => {
     setBalanceStatus('loading');
-    api.getBalance()
-      .then(d => {
-        setBalance(d);
-        setBalanceStatus('ready');
-      })
-      .catch(err => {
-        console.error(err);
-        setBalanceStatus('error');
-      });
+    return api.getBalance()
+      .then((d) => { setBalance(d); setBalanceStatus('ready'); })
+      .catch((err) => { console.error(err); setBalanceStatus('error'); });
   }, []);
   // The selected house's last visit (server-scoped; a no-op off the gate).
   const lastRead = usePortalRead('latest-service', () => api.getServices({ limit: 1, propertyScoped: 1 }));
@@ -3322,13 +3575,15 @@ function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, on
   // to a "Monthly rate" label before the mode resolves (false for
   // per-visit/per-application customers), nor forever when the load fails.
   const [billingModeStatus, setBillingModeStatus] = useState('loading');
-  useEffect(() => {
-    api.getAutopay().then(d => {
+  const loadAutopay = useCallback(() => api.getAutopay()
+    .then((d) => {
       setBillingMode(d?.billing_mode || null);
       setResolvedNonMonthly(d?.non_monthly_billing === true);
       setBillingModeStatus('ready');
-    }).catch(() => setBillingModeStatus('error'));
-  }, []);
+    })
+    .catch(() => setBillingModeStatus('error')), []);
+  useEffect(() => { void loadAutopay(); }, [loadAutopay]);
+  useRegisterPortalRefresh(() => Promise.allSettled([loadBalance(), loadAutopay()]));
   const [reviewCardDismissed, setReviewCardDismissed] = useState(false);
   // Home-page content rows (owner 2026-07-09) — Facebook and Instagram
   // (same public feed the wavespestcontrol.com Social Hub renders), the
@@ -3350,7 +3605,16 @@ function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, on
   // Unified Property Score (GATE_PROPERTY_SCORE) — null until the gate is on
   // and the load succeeds, so the card costs nothing while dark.
   const propertyScore = usePropertyScore();
-  const propertyRecommendations = usePropertyRecommendations();
+  const [offersReloadKey, setOffersReloadKey] = useState(0);
+  const propertyRecommendations = usePropertyRecommendations(true, offersReloadKey);
+  const handleOfferCardSaved = () => { void loadAutopay(); };
+  const handleOfferPurchased = () => {
+    if (typeof refreshCustomer === 'function') Promise.resolve(refreshCustomer()).catch(() => {});
+    setOffersReloadKey((k) => k + 1);
+    void nextRead.refresh();
+    void loadBalance();
+    void loadAutopay();
+  };
   const propertyAlerts = usePropertyAlerts();
   const tier = TIER[customer.tier];
   // 0% is not a perk — the At-a-Glance sub shows the plan name instead of
@@ -3649,11 +3913,11 @@ function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, on
               {/* Self-serve first: the visit's tokenized reschedule page
                   (same one the reminder texts link). SMS-to-office only for
                   legacy rows without a token. */}
-              <a href={nextService.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${nextService.serviceType || 'service'} visit.`} data-glass-accent="" style={{
+              <PortalSpaLink href={nextService.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${nextService.serviceType || 'service'} visit.`} data-glass-accent="" style={{
                 ...dashboardSecondaryButton,
                 textDecoration: 'none',
                 position: 'relative',
-              }}>Reschedule</a>
+              }}>Reschedule</PortalSpaLink>
               {/* Tokenized .ics from the public appointment page — drops the
                   visit (2-hour arrival window) into the phone's calendar.
                   Server nulls calendarUrl for every case the route would 404
@@ -3721,23 +3985,7 @@ function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, on
           <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Billing, visits, and membership in one place.</div>
           <div style={{ display: 'grid', gap: 12, marginTop: 14 }}>
             {[
-              annualPrepay
-                ? {
-                    label: 'Billing',
-                    value: annualPrepay.status === 'payment_pending' ? 'Pending' : 'Prepaid',
-                    sub: annualPrepayLine || tierDiscountSub,
-                  }
-                : billingMode === 'per_application'
-                  ? { label: 'Billing', value: 'Per application', sub: tierDiscountSub }
-                  : billingMode === 'per_visit' || billingMode === 'one_time' || (billingMode === null && resolvedNonMonthly)
-                    ? { label: 'Billing', value: 'Per visit', sub: tierDiscountSub }
-                    : billingModeStatus !== 'ready'
-                      ? {
-                          label: 'Billing',
-                          value: billingModeStatus === 'loading' ? '...' : '—',
-                          sub: billingModeStatus === 'error' ? 'Unavailable right now' : tierDiscountSub,
-                        }
-                      : { label: 'Monthly rate', value: customer.monthlyRate ? fmtMoney(customer.monthlyRate) : '—', sub: tierDiscountSub },
+              resolveDashboardBillingTile({ annualPrepay, annualPrepayLine, billingMode, resolvedNonMonthly, billingModeStatus, monthlyRate: customer.monthlyRate, tierDiscountSub }),
               {
                 label: 'Services YTD',
                 value: statsStatus === 'loading' ? '...' : stats?.servicesYTD ?? '—',
@@ -3802,7 +4050,7 @@ function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, on
         <PropertyScoreCard data={propertyScore} compact={compact} />
       )}
 
-      <RecommendationsCard data={propertyRecommendations} />
+      <RecommendationsCard data={propertyRecommendations} onCardSaved={handleOfferCardSaved} onPurchased={handleOfferPurchased} />
 
       {!dashboardSecondarySelection && <PropertyAlertsCard data={propertyAlerts} />}
 
@@ -3915,9 +4163,9 @@ function DashboardTab({ customer, onSwitchTab, onOpenPlanService, onOpenPets, on
                 View service report
               </button>
             ) : (
-              <a href={portalHomeReportUrl(lastService.reportUrl)} data-glass-accent="" style={{ ...dashboardPrimaryButton, display: 'inline-flex', marginTop: 14, textDecoration: 'none' }}>
+              <PortalSpaLink href={portalHomeReportUrl(lastService.reportUrl)} data-glass-accent="" style={{ ...dashboardPrimaryButton, display: 'inline-flex', marginTop: 14, textDecoration: 'none' }}>
                 View service report
-              </a>
+              </PortalSpaLink>
             )
           ) : lastService.reportAvailable !== false ? (
             <button
@@ -4205,7 +4453,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
   // open or leave.
   useLockBodyScroll(!!lightbox);
   const lightboxRef = useModalFocus(!!lightbox, () => setLightbox(null));
-  useLockBodyScroll(!!lightbox); // freeze the page behind the photo viewer
   // Each preview is bound to the row it opened from. A refresh that drops the
   // row, or returns it with reportAvailable false (a contact's report access
   // withdrawn), closes the preview and revokes its blob.
@@ -4597,101 +4844,19 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
                         Download. The old inline reproduction (notes, product
                         table, conditions, precautions, footer) duplicated
                         the report and read as clutter (owner 08-28). */}
-                    {expanded === s.id && (() => {
-                      const reportTitle = `Visit Report — ${s.type}`;
-                      const fileName = `Service_Report_${s.date}.pdf`;
-                      const pdfPath = s.isProjectCompletion ? null : s.reportPdfUrl;
-                      const canDownload = s.isProjectCompletion ? Boolean(s.reportUrl) : s.reportAvailable !== false;
-                      const canShare = Boolean(s.reportUrl);
-                      // ?mode=static: the report route skips report_viewed
-                      // tracking (and the page skips its analytics emit) for
-                      // every non-live mode — merely expanding the row must not
-                      // count as a view (GH codex P1).
-                      const previewSrc = (() => {
-                        // No reportUrl (legacy record) → local fallback card,
-                        // never new URL(null) → "/null" (pre-push P1). Project
-                        // reports too: /report/project/:token stamps
-                        // projects.report_viewed_at on every data fetch with no
-                        // non-tracking mode, so they get the local card, never
-                        // an iframe (GH codex r2 P1).
-                        if (!s.reportUrl || s.isProjectCompletion) return null;
-                        try { const u = new URL(s.reportUrl, window.location.origin); u.searchParams.set('mode', 'static'); return u.toString(); } catch { return null; }
-                      })();
-                      // Bearer-only fallback endpoint — a bare anchor opened
-                      // a raw 401 JSON page, so download through authed fetch.
-                      const savePdf = () => {
-                        downloadAuthedPdf(api.getServiceReportUrl(s.id), fileName).catch(() => {
-                          showCustomerAlert('Could not download this report. Please try again.');
-                        });
-                      };
-                      const viewReport = () => {
-                        const authedUrl = api.getServiceReportUrl(s.id);
-                        if (isNativeApp()) {
-                          // Capacitor shell: target=_blank strands the SPA
-                          // (F-017) — render in the in-app overlay; Android's
-                          // webview can't show PDFs inline, so it downloads.
-                          if (s.reportUrl) { openPagePreview({ id: s.id, title: reportTitle, fileName, pdfUrl: pdfPath }, s.reportUrl); return; }
-                          if (nativePlatform() !== 'android') { openPdfPreview({ id: s.id, title: reportTitle, fileName, pdfUrl: authedUrl }, authedUrl); return; }
-                        }
-                        if (s.reportUrl) { window.open(s.reportUrl, '_blank', 'noopener'); return; }
-                        savePdf();
-                      };
-                      // The primary button opens the full report (photos, recap, treatment
-                      // map). The app shows it in its own overlay; the web opens the report
-                      // page. A visit with no report page on the web can only save the PDF,
-                      // so that button keeps the "Download" label. A web visit with a page
-                      // gets both: View report, plus a PDF button.
-                      const opensReport = Boolean(s.reportUrl) || (isNativeApp() && nativePlatform() !== 'android');
-                      const showPdfButton = canDownload && !s.isProjectCompletion && !isNativeApp() && Boolean(s.reportUrl);
-                      const actionStyle = { ...PORTAL_SECONDARY_ACTION, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, position: 'relative' };
-                      return (
-                        <div id={reportPanelId} style={{ borderTop: '1px solid #E7E2D7', padding: compact ? 14 : 18, background: subtle }}>
-                          <div style={{ ...detailCard, padding: 0, overflow: 'hidden' }}>
-                            <div style={{ position: 'relative', height: 260, overflow: 'hidden', background: '#fff' }} aria-hidden="true">
-                              {previewSrc ? (
-                                <iframe
-                                  src={previewSrc}
-                                  title={reportTitle}
-                                  tabIndex={-1}
-                                  scrolling="no"
-                                  style={{ width: '200%', height: 520, border: 0, transform: 'scale(0.5)', transformOrigin: '0 0', pointerEvents: 'none', display: 'block' }}
-                                />
-                              ) : (
-                                <div style={{ padding: 18 }}>
-                                  <div data-glass="chip" style={sectionTitle}><Icon name="document" size={14} strokeWidth={2} />Service Report</div>
-                                  <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>{s.type}</div>
-                                  <div style={{ marginTop: 4, fontSize: 14, color: muted }}>
-                                    {parseDate(s.date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
-                                  </div>
-                                  {s.notes && <div style={{ marginTop: 12, fontSize: 15, color: B.glassNavy, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{s.notes}</div>}
-                                </div>
-                              )}
-                              <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 70, background: 'linear-gradient(180deg, rgba(255,255,255,0) 0%, #fff 100%)', pointerEvents: 'none' }} />
-                            </div>
-                            {(canShare || canDownload) && (
-                              <div style={{ padding: 14, borderTop: '1px solid #E7E2D7', display: 'grid', gridTemplateColumns: `repeat(${[canShare, canDownload, showPdfButton].filter(Boolean).length}, minmax(0, 1fr))`, gap: 10 }}>
-                                {canShare && (
-                                  <button type="button" data-glass-accent="" onClick={() => shareLink(s.reportUrl, reportTitle)} style={actionStyle}>
-                                    <Icon name="share" size={16} strokeWidth={2} /> Share
-                                  </button>
-                                )}
-                                {canDownload && (
-                                  <button type="button" data-glass-accent="" onClick={viewReport} style={actionStyle}>
-                                    {/* Project completion reports are HTML routes — no file to save (GH codex P2). */}
-                                    <Icon name="document" size={16} strokeWidth={2} /> {opensReport ? 'View report' : 'Download'}
-                                  </button>
-                                )}
-                                {showPdfButton && (
-                                  <button type="button" data-glass-accent="" onClick={savePdf} style={actionStyle}>
-                                    <Icon name="download" size={16} strokeWidth={2} /> Download
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    {expanded === s.id && (
+                      <CompletedVisitReportPanel
+                        s={s}
+                        reportPanelId={reportPanelId}
+                        compact={compact}
+                        subtle={subtle}
+                        detailCard={detailCard}
+                        sectionTitle={sectionTitle}
+                        muted={muted}
+                        openPagePreview={openPagePreview}
+                        openPdfPreview={openPdfPreview}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -5732,10 +5897,6 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // id). Falls back to the profile for callers that do not pass one.
   const activePropertyId = activePropertyIdProp || customer?.id;
   const currentEntry = properties.find((p) => p.id === activePropertyId) || null;
-  // A selection whose entry is not (yet) loaded is named neutrally — never
-  // the primary's label over another house's visits.
-  const scopedWithoutEntry = !currentEntry && !!activePropertyIdProp && activePropertyIdProp !== customer?.id;
-  const currentLabel = currentEntry?.profileLabel || (scopedWithoutEntry ? 'the selected property' : customer?.profileLabel) || 'this property';
   // Saved-property entries carry `key` (GET /auth/properties?scope=saved).
   const savedScope = properties.some((p) => p.key);
   const portalGlass = usePortalGlass();
@@ -6208,9 +6369,9 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           <CustomerPickDeadlineNote pickBy={s.customerPickBy} canPickNow={canPickNow} />
           {canPickNow && (
             <div style={{ marginTop: 8 }}>
-              <a href={s.rescheduleUrl} data-glass-accent="" style={{
+              <PortalSpaLink href={s.rescheduleUrl} data-glass-accent="" style={{
                 ...secondaryButton, padding: '9px 14px', textDecoration: 'none', fontSize: 14, display: 'inline-flex', alignItems: 'center',
-              }}>Pick a time</a>
+              }}>Pick a time</PortalSpaLink>
             </div>
           )}
         </div>
@@ -6369,10 +6530,10 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
             {renderConfirmBtn(s, false)}
             {!readOnlyVisits && (
-              <a href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} data-glass-accent="" style={{
+              <PortalSpaLink href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} data-glass-accent="" style={{
                 ...secondaryButton, padding: '10px 14px', flex: 1, textDecoration: 'none',
                 fontSize: 14, position: 'relative',
-              }}>Reschedule</a>
+              }}>Reschedule</PortalSpaLink>
             )}
           </div>
         </div>
@@ -6422,10 +6583,10 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           {renderConfirmBtn(s, true)}
           {/* C4: no Reschedule mutation control for a cancelled or contact session. */}
           {!readOnlyVisits && (
-            <a href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} data-glass-accent="" style={{
+            <PortalSpaLink href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} data-glass-accent="" style={{
               ...secondaryButton, padding: '9px 14px', textDecoration: 'none',
               fontSize: 14, position: 'relative',
-            }}>Reschedule</a>
+            }}>Reschedule</PortalSpaLink>
           )}
         </div>
       </div>
@@ -6436,68 +6597,45 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <style>{scheduleGlassCss}</style>
 
-      <section data-glass="card" style={{ ...card, padding: compact ? 20 : 24 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0, flex: compact ? '1 1 100%' : '1 1 auto' }}>
-            <div data-glass="chip" style={sectionTitle}><Icon name="calendar" size={14} strokeWidth={2} />Upcoming Visits</div>
-            <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
-              {upcomingOnly.length
-                ? `${upcomingOnly.length} ${upcomingOnly.length === 1 ? 'visit' : 'visits'} scheduled${multiProperty ? ` at ${currentLabel}` : ''}`
-                : multiProperty ? `Nothing scheduled at ${currentLabel}` : 'Schedule status'}
+      {(multiProperty || scopeStale) && (
+        <section data-glass="card" style={{ ...card, padding: compact ? 16 : 20 }}>
+          {scopeStale && (
+            <div style={{ fontSize: 14, color: B.grayDark, lineHeight: 1.5, marginBottom: multiProperty ? 12 : 0 }}>
+              Your property selection changed. Refreshing…
             </div>
-            <div style={{ marginTop: 5, fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
-              {scopeStale
-                ? 'Your property selection changed. Refreshing…'
-                : multiProperty
-                  ? 'Pick a property below to see its visits, reminders and text settings.'
-                  : 'Appointment timing, confirmation status, reminders, and reschedule options.'}
-            </div>
-          </div>
-          {/* Requests create work — a cancelled account (C4) passes no
-              handler and gets no button. */}
-          {onRequestVisit && (
-            <button type="button" onClick={onRequestVisit} data-glass-accent="" data-glass-size="primary" style={{ ...primaryButton, flexShrink: 0, ...(compact ? { width: '100%' } : {}) }}>
-              Request Visit
-            </button>
           )}
-        </div>
-        {/* More than one property on the account: the picker (the account-menu
-            Service Property switcher, surfaced here) and each property's next
-            visit. Choosing one re-scopes the whole portal to that property. */}
-        {multiProperty && (
-          <div style={{ marginTop: 18, display: 'grid', gap: 14 }}>
-            <div style={{ display: 'grid', gap: 6 }}>
-              <span data-gt="eyebrow" style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '0.11em' }}>You're viewing</span>
-              <PropertyScopeSelect
-                id="visits-property-scope"
-                properties={properties}
-                currentId={activePropertyId}
-                onSelect={onSelectProperty}
-                switchingId={switchingPropertyId}
-                nextById={nextById}
-                compact={compact}
-              />
+          {multiProperty && (
+            <div style={{ display: 'grid', gap: 14 }}>
+              <div style={{ display: 'grid', gap: 6 }}>
+                <span data-gt="eyebrow" style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '0.11em' }}>You're viewing</span>
+                <PropertyScopeSelect
+                  id="visits-property-scope"
+                  properties={properties}
+                  currentId={activePropertyId}
+                  onSelect={onSelectProperty}
+                  switchingId={switchingPropertyId}
+                  nextById={nextById}
+                  compact={compact}
+                />
+              </div>
+              {!contactSession && (
+                <NextVisitAtEachProperty
+                  properties={properties}
+                  activePropertyId={activePropertyId}
+                  nextById={nextById}
+                  accountNextFailed={accountNextFailed}
+                  onRetry={accountNextRead.refresh}
+                  switchingPropertyId={switchingPropertyId}
+                  onSelectProperty={onSelectProperty}
+                  compact={compact}
+                  muted={muted}
+                  subtle={subtle}
+                />
+              )}
             </div>
-            {/* A contact session reads no next-visit summary (its rows span
-                accounts; see accountNextRead), so the chips that would wait
-                on one forever are not rendered (codex #6364 r1 P2). */}
-            {!contactSession && (
-              <NextVisitAtEachProperty
-                properties={properties}
-                activePropertyId={activePropertyId}
-                nextById={nextById}
-                accountNextFailed={accountNextFailed}
-                onRetry={accountNextRead.refresh}
-                switchingPropertyId={switchingPropertyId}
-                onSelectProperty={onSelectProperty}
-                compact={compact}
-                muted={muted}
-                subtle={subtle}
-              />
-            )}
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      )}
 
       {/* Empty state — the schedule API is the only source of truth; never
           invent a next-treatment month or mosquito restart the customer's
@@ -6555,9 +6693,9 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                 re-service and we'll send a tech back out, no charge.
               </div>
             </div>
-            <a href={reservice.url} data-glass-accent="" style={{ ...secondaryButton, padding: '10px 14px', textDecoration: 'none', fontSize: 14, flexShrink: 0, textAlign: 'center' }}>
+            <PortalSpaLink href={reservice.url} data-glass-accent="" style={{ ...secondaryButton, padding: '10px 14px', textDecoration: 'none', fontSize: 14, flexShrink: 0, textAlign: 'center' }}>
               Book a free re-service
-            </a>
+            </PortalSpaLink>
           </div>
         </section>
       ) : null}
@@ -7316,6 +7454,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   const [savedWithoutAutopay, setSavedWithoutAutopay] = useState(false);
   const [bankPendingVerifyUrl, setBankPendingVerifyUrl] = useState('');
   const [bankPendingMicrodepositType, setBankPendingMicrodepositType] = useState(null);
+  const [resumeVerifyLinks, setResumeVerifyLinks] = useState({});
   // Set-default consent retry: the default role carries Auto Pay, and a
   // method with no enrollment-scoped consent row 409s. The retry must
   // present the REAL SaveCardConsent checkbox — the recorded snapshot's
@@ -7402,9 +7541,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     handleOfferCardSaved();
   };
 
-  const loadBilling = useCallback(() => {
+  const loadBilling = useCallback(({ silent = false } = {}) => {
     const cardsSeq = ++cardsSeqRef.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     setLoadError('');
     // /api/billing pages at ≤100 rows — follow the cursor to the end so the
     // year filters and paid totals below see the customer's full history.
@@ -7419,7 +7558,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
       }
       return { payments };
     };
-    Promise.all([
+    return Promise.all([
       loadAllPayments(),
       api.getBalance(),
       // C4: the cancelled tab hides Payment Methods and Billing
@@ -7473,8 +7612,12 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   }, [cancelledAccount]);
 
   useEffect(() => {
-    loadBilling();
+    void loadBilling();
   }, [loadBilling]);
+  useRegisterPortalRefresh(() => {
+    setAutopayRefreshKey((k) => k + 1);
+    return loadBilling({ silent: true });
+  });
 
   useEffect(() => {
     if (processedSetupReturnRef.current) return;
@@ -7660,9 +7803,11 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     try {
       const result = await api.getBankVerificationLink(cardId);
       if (result?.url) {
-        window.open(result.url, '_blank', 'noopener,noreferrer');
+        setResumeVerifyLinks((prev) => ({ ...prev, [cardId]: result.url }));
+        openExternalVerifyUrl(result.url);
         return;
       }
+      setResumeVerifyLinks((prev) => ({ ...prev, [cardId]: '' }));
       await refreshCards();
       if (result?.verified) setAutopayRefreshKey((k) => k + 1);
     } catch (err) {
@@ -8346,11 +8491,11 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
             </div>
             {primaryOpenInvoice && (
               <div id="billing-open-invoices" style={{ marginTop: 10, display: 'grid', gap: 8 }}>
-                <a href={primaryOpenInvoice.payUrl} style={{ ...payNowButtonStyle, width: '100%', boxSizing: 'border-box' }} data-glass-accent="">
+                <PortalSpaLink href={primaryOpenInvoice.payUrl} style={{ ...payNowButtonStyle, width: '100%', boxSizing: 'border-box' }} data-glass-accent="">
                   Pay {money(primaryOpenInvoice.amountDue)} now
-                </a>
+                </PortalSpaLink>
                 {openInvoices.slice(1).map((inv) => (
-                  <a
+                  <PortalSpaLink
                     key={inv.payUrl}
                     href={inv.payUrl}
                     style={{
@@ -8364,7 +8509,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                     }}
                   >
                     {inv.invoiceNumber ? `${inv.invoiceNumber} · ` : ''}Pay {money(inv.amountDue)}
-                  </a>
+                  </PortalSpaLink>
                 ))}
               </div>
             )}
@@ -8390,11 +8535,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               : [{ label: 'Default method', value: defaultMethodLabel, sub: cards.length ? `${cards.length} saved` : 'None saved' }]),
             // Billing-mode aware (codex 2642 r4): per-application / prepaid
             // customers never see a combined monthly total here either.
-            {
-              label: perApplicationBilling || annualPrepayBilling || perVisitBilling ? 'Plan billing' : 'Monthly plan',
-              value: perApplicationBilling ? 'Per application' : annualPrepayBilling ? 'Prepaid' : perVisitBilling ? 'Per visit' : money(monthlyRate),
-              sub: activeTierName ? `WaveGuard ${tierName}` : (membershipTierKey(customer?.tier) === 'commercial' ? 'Commercial service plan' : 'No active plan'),
-            },
+            resolveBillingPlanTile({ billingMode: autopay?.billing_mode, perApplicationBilling, annualPrepayBilling, perVisitBilling, monthlyRate, money, activeTierName, tierName, customerTier: customer?.tier }),
             { label: `${currentYear} paid`, value: money(ytdTotal), sub: `${ytdPayments.length} payment${ytdPayments.length === 1 ? '' : 's'}` },
           ].map((item) => (
             <div key={item.label} style={{
@@ -8450,9 +8591,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           </div>
           {bannerState === 'failed' && primaryOpenInvoice && (
             <div style={{ marginTop: 10 }}>
-              <a href={primaryOpenInvoice.payUrl} style={payNowButtonStyle} data-glass-accent="">
+              <PortalSpaLink href={primaryOpenInvoice.payUrl} style={payNowButtonStyle} data-glass-accent="">
                 Pay {money(primaryOpenInvoice.amountDue)} now
-              </a>
+              </PortalSpaLink>
             </div>
           )}
         </div>
@@ -8568,21 +8709,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                 </div>
               )}
               {isBankMethod(c.methodType) && c.bankName && <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>{c.bankName}</div>}
-              {isBankMethod(c.methodType) && c.achStatus === 'pending_verification' && (
-                <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy, marginTop: 2 }}>
-                  {/* The row doesn't say which verification Stripe chose, so
-                      this wording holds for one deposit or two. */}
-                  Verification pending — watch for {microdepositSavedPhrases(null).deposits} from Stripe.
-                  {' '}
-                  <button data-glass-accent=""
-                    type="button"
-                    onClick={() => handleResumeBankVerification(c.id)}
-                    style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontSize: 14, fontWeight: 700, color: B.glassNavy, textDecoration: 'underline' }}
-                  >
-                    {microdepositSavedPhrases(null).actionLabel}
-                  </button>
-                </div>
-              )}
+              <PendingBankVerifyAction card={c} verifyUrl={resumeVerifyLinks[c.id]} onResume={handleResumeBankVerification} />
               {isBankMethod(c.methodType) && c.achStatus === 'verification_failed' && (
                 <div style={{ fontSize: 14, fontWeight: 700, color: B.red, marginTop: 2 }}>
                   Verification failed — remove this account and add it again
@@ -8929,9 +9056,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                       offer a safe scroll to the open-invoices card instead; rows
                       whose invoice is already settled show no Pay action. */}
                   {p.payableInvoice?.payUrl ? (
-                    <a data-glass-accent="" href={p.payableInvoice.payUrl} style={{ ...payNowButtonStyle, minHeight: 44, fontSize: 14 }}>
+                    <PortalSpaLink data-glass-accent="" href={p.payableInvoice.payUrl} style={{ ...payNowButtonStyle, minHeight: 44, fontSize: 14 }}>
                       Pay {money(p.payableInvoice.amountDue)} now
-                    </a>
+                    </PortalSpaLink>
                   ) : (!p.invoiceLinked && primaryOpenInvoice) ? (
                     <button
                       type="button"
@@ -12943,7 +13070,8 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   // API client's retry traffic for data the cancelled panel never renders
   // (codex GH r17 P2).
   const lawnHealth = useLawnHealth(customer?.cancelled === true ? null : customer.id, { currentEntry, savedScope, selectedPropertyId: selectedProperty?.propertyId || null, onSavedScopeUnavailable });
-  const planOffers = usePlanOffers(customer?.cancelled !== true);
+  const [offersReloadKey, setOffersReloadKey] = useState(0);
+  const planOffers = usePlanOffers(customer?.cancelled !== true, offersReloadKey);
   // "Change how often we visit" (pest control): the server's read decides
   // whether the entry shows at all.
   const pestFrequency = usePestFrequency(customer?.cancelled !== true);
@@ -13000,9 +13128,9 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   const refreshStationMapsIfStale = useCallback(() => {
     if (Date.now() - stationMapsLoadedAt.current > STATION_MAP_STALE_MS) loadStationMaps();
   }, [loadStationMaps]);
-  const loadPlan = useCallback(() => {
-    setPlanStatus('loading');
-    Promise.all([
+  const loadPlan = useCallback(({ silent = false } = {}) => {
+    if (!silent) setPlanStatus('loading');
+    return Promise.all([
       // Coverage evidence is per CUSTOMER (WaveGuard covers every house):
       // never narrowed to the selected saved property.
       api.getNextService({ allProperties: true }),
@@ -13023,23 +13151,41 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
       setPlanStatus('ready');
     }).catch((err) => {
       console.error(err);
-      setPlanStatus('error');
+      if (!silent) setPlanStatus('error');
     });
   }, []);
+
+  const loadPlanAutopay = useCallback(() => api.getAutopay()
+    .then((d) => {
+      setBillingMode(d?.billing_mode || null);
+      setResolvedNonMonthly(d?.non_monthly_billing === true);
+    })
+    .catch(() => {}), []);
 
   // C4: a cancelled account renders the cancelled panel below — none of the
   // live-plan reads are needed (and the station map is not a cancelled read).
   const cancelledAccount = customer?.cancelled === true;
   useEffect(() => {
     if (cancelledAccount) return;
-    loadPlan();
-    api.getAutopay().then(d => {
-      setBillingMode(d?.billing_mode || null);
-      setResolvedNonMonthly(d?.non_monthly_billing === true);
-    }).catch(() => {});
+    void loadPlan();
+    void loadPlanAutopay();
     loadStationMaps();
     loadTermiteAnnualPlan();
-  }, [loadPlan, cancelledAccount, loadTermiteAnnualPlan, loadStationMaps]);
+  }, [loadPlan, loadPlanAutopay, cancelledAccount, loadTermiteAnnualPlan, loadStationMaps]);
+
+  useRegisterPortalRefresh(() => {
+    if (cancelledAccount) return Promise.resolve();
+    setOffersReloadKey((k) => k + 1);
+    return Promise.allSettled([loadPlan({ silent: true }), loadPlanAutopay()]);
+  });
+
+  const handleOfferCardSaved = () => { void loadPlanAutopay(); };
+  const handleOfferPurchased = () => {
+    if (typeof refreshCustomer === 'function') Promise.resolve(refreshCustomer()).catch(() => {});
+    setOffersReloadKey((k) => k + 1);
+    void loadPlan({ silent: true });
+    void loadPlanAutopay();
+  };
 
   const serviceMatches = (svcId, service = {}) => {
     // Server-resolved family wins when present (codex #3591 r58 P1):
@@ -13188,25 +13334,9 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   const annualPrepay = customer.annualPrepay || null;
   const annualPrepayLabel = annualPrepayStatusLabel(annualPrepay);
   const annualPrepayLine = annualPrepayTermLine(annualPrepay);
-  // No-plan customers (no active tier) must not be shown an "Active plan" success card
-  // with a $0.00 monthly rate — present a neutral no-plan state instead.
-  const planBillingLabel = !activeTierName
-    ? 'No active plan'
-    : (annualPrepayLabel || 'Active plan');
-  const perApplicationBilled = billingMode === 'per_application';
-  // Explicit per-visit lanes never show the monthly rate as their plan
-  // billing — the cron does not charge it (Codex r6). NULL modes the server
-  // resolved non-monthly read the same way (Codex r10).
-  const perVisitBilled = billingMode === 'per_visit' || billingMode === 'one_time'
-    || (billingMode === null && resolvedNonMonthly);
-  const planBillingValue = !activeTierName
-    ? '—'
-    : (annualPrepay
-      ? (annualPrepay.status === 'payment_pending' ? 'Pending' : 'Prepaid')
-      : (perApplicationBilled ? 'Per application' : perVisitBilled ? 'Per visit' : formatPortalMoney(monthlyRate)));
-  const planBillingSub = !activeTierName
-    ? 'No WaveGuard plan on file'
-    : (annualPrepay ? annualPrepayLine : (perApplicationBilled ? 'Charged per application' : perVisitBilled ? 'Billed per completed visit' : 'per month'));
+  const { label: planBillingLabel, value: planBillingValue, sub: planBillingSub } = resolvePlanBillingSummary({
+    activeTierName, annualPrepay, annualPrepayLabel, annualPrepayLine, billingMode, resolvedNonMonthly, monthlyRate,
+  });
 
   // Build bundled services one-liner
   const bundleSummary = includedServices.map(s => s.name.replace(/ Program| Barrier Treatment| Control/g, '').replace('Quarterly ', '')).join(' + ');
@@ -13230,42 +13360,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
       }
     });
     return completed;
-  };
-
-  const calendarDate = (date) => {
-    const d = parseDate(date);
-    if (isNaN(d)) return 'Date pending';
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  };
-
-  const clockLabel = (value) => {
-    if (!value) return '';
-    const raw = String(value);
-    const timeMatch = raw.match(/^(\d{1,2}):(\d{2})/);
-    if (timeMatch) {
-      const d = new Date();
-      d.setHours(Number(timeMatch[1]), Number(timeMatch[2]), 0, 0);
-      return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    }
-    const d = new Date(raw);
-    if (isNaN(d)) return '';
-    return d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
-  };
-
-  const calendarTime = (event = {}) => {
-    const windowStart = clockLabel(event.windowStart || event.window_start);
-    const windowEnd = clockLabel(arrivalWindowEnd(event.windowStart || event.window_start));
-    if (windowStart && windowEnd) return `${windowStart} - ${windowEnd}`;
-    if (windowStart) return windowStart;
-    // GATE_DAY_ONLY_PROMISE: the customer was told only the day; the server sends no hour.
-    if (event.day_only && event.arrival_note) return event.arrival_note;
-
-    const checkIn = clockLabel(event.checkInTime || event.check_in_time);
-    const checkOut = clockLabel(event.checkOutTime || event.check_out_time);
-    if (checkIn && checkOut) return `${checkIn} - ${checkOut}`;
-    if (checkIn) return checkIn;
-
-    return event.source === 'completed' ? 'Completed visit' : 'Scheduling soon';
   };
 
   const getCalendarEventsForMonth = (svcId, monthIndex) => {
@@ -13326,8 +13420,8 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
       };
     }
     return {
-      date: calendarDate(event.date),
-      time: calendarTime(event),
+      date: planCalendarDate(event.date),
+      time: planCalendarTime(event),
       type: event.serviceType || event.service_type || event.type || svc.name,
       status: event.source === 'completed' ? 'Completed' : event.status || statusLabel,
     };
@@ -13518,6 +13612,15 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
           ))}
         </div>
       </section>
+
+      <RecommendationsCard
+        key="plan-offers"
+        data={planOffers}
+        heading={ADD_SERVICE_HEADING}
+        surface="plan"
+        onCardSaved={handleOfferCardSaved}
+        onPurchased={handleOfferPurchased}
+      />
 
       <div style={{
         display: 'grid',
@@ -13759,8 +13862,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
               </section>
             )
           )}
-
-          <RecommendationsCard data={planOffers} heading={ADD_SERVICE_HEADING} />
 
           <WavesAiPricingPanel
             compact={compact}
@@ -14484,7 +14585,7 @@ function trackerReschedulePrefill(tracker) {
 function TrackerRescheduleButton({ tracker, onReschedule }) {
   const style = { ...PORTAL_PRIMARY_ACTION, width: '100%', minHeight: 48, marginTop: 16, boxSizing: 'border-box', textDecoration: 'none', textTransform: 'none' };
   if (tracker?.rescheduleUrl) {
-    return <a href={tracker.rescheduleUrl} data-glass-accent="" data-glass-size="primary" style={style}>Reschedule</a>;
+    return <PortalSpaLink href={tracker.rescheduleUrl} data-glass-accent="" data-glass-size="primary" style={style}>Reschedule</PortalSpaLink>;
   }
   if (typeof onReschedule !== 'function') return null;
   return <button type="button" onClick={() => onReschedule(trackerReschedulePrefill(tracker))} data-glass-accent="" data-glass-size="primary" style={style}>Reschedule</button>;
@@ -14503,11 +14604,6 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
     () => showCustomerAlert('Could not open this report. Please try again.'),
     homeReportKey(tracker?.id, tracker?.serviceSummary, selectedProperty || currentEntry?.id),
   );
-  const [propertyPrefs, setPropertyPrefs] = useState(null);
-  const [weather, setWeather] = useState(null);
-  // Monotonic sequence for tracker fetches: the 15s poll overlaps the initial
-  // load (and itself on a slow network), and an out-of-order response would
-  // overwrite fresher tracker state. Only the latest-issued request may write.
   const trackerSeqRef = useRef(0);
   // Saved-property scope (GATE_APP_PROPERTY_SCOPE): the tracker reads echo the
   // selection they were scoped to. A poll that comes back scoped to another
@@ -14556,34 +14652,13 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
     api.getTodayTracker()
       .then(d => { if (seq !== trackerSeqRef.current) return; adoptTracker(d); setLoading(false); })
       .catch(() => { if (seq === trackerSeqRef.current) fetchTracker(); });
-    api.getWeather().then(setWeather).catch(() => {});
   }, [fetchTracker, adoptTracker]);
-  // The profile facts are read whenever they START applying — not only on
-  // mount: /auth/me resolved the primary while /auth/properties failed, then
-  // the list recovered under the same selected key with this tracker still
-  // mounted (uncapped codex r2d P1). When they stop applying (a secondary
-  // house selected) the primary's rows are dropped, never shown stale.
-  useEffect(() => {
-    if (!profileFactsApply) { setPropertyPrefs(null); return undefined; }
-    let stale = false;
-    api.getPropertyPreferences().then(d => { if (!stale) setPropertyPrefs(d.preferences); }).catch(() => {});
-    return () => { stale = true; };
-  }, [profileFactsApply]);
+  const { weather, propertyPrefs } = useTrackerContext(Boolean(tracker), profileFactsApply);
 
   // 'none' | step number — derived so the interval effect keys on the PHASE,
   // not the tracker object identity (which changes on every poll).
   const trackerPhase = tracker ? tracker.currentStep : 'none';
-  useEffect(() => {
-    // Poll from step 1 (Scheduled) too — nothing else updates this
-    // component, so a portal left open before dispatch would otherwise stay
-    // stuck at Scheduled through confirmation and en-route. Only terminal
-    // states stop the refresh loop. A NULL tracker (no active visit yet)
-    // keeps polling at a relaxed cadence: with no interval at all, a visit
-    // going en-route after page load never appeared without a reload.
-    if (trackerPhase !== 'none' && trackerPhase >= 7) return;
-    const interval = setInterval(fetchTracker, trackerPhase === 'none' ? 60000 : 15000);
-    return () => clearInterval(interval);
-  }, [trackerPhase, fetchTracker]);
+  useTrackerPolling(trackerPhase, fetchTracker);
 
   const withdrawCompletionReport = useCallback((displayedTrackerId) => {
     setTracker(current => {
@@ -14993,7 +15068,7 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
             </div>
           )}
           {tracker.trackUrl && (
-            <a
+            <PortalSpaLink
               href={tracker.trackUrl}
               style={{
                 display: 'inline-flex', alignItems: 'center',
@@ -15002,7 +15077,7 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
               }}
             >
               Open live tracking page
-            </a>
+            </PortalSpaLink>
           )}
         </div>
 
@@ -15163,13 +15238,13 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
                 View today&apos;s report
               </button>
             ) : (
-              <a
+              <PortalSpaLink
                 href={portalHomeReportUrl(summary.reportUrl)}
                 data-glass-accent=""
                 style={{ ...PORTAL_PRIMARY_ACTION, display: 'flex', width: '100%', minHeight: 46, marginTop: 12, boxSizing: 'border-box', textDecoration: 'none' }}
               >
                 View today&apos;s report
-              </a>
+              </PortalSpaLink>
             )
           ) : summary.reportPdfUrl ? (
             <button
@@ -15495,13 +15570,8 @@ function ReferTab({ customer, onSwitchTab }) {
   const milestoneThreshold = Number(nextMilestone?.threshold || 0);
   const milestoneProgress = milestoneThreshold ? Math.min(100, Math.round((converted / milestoneThreshold) * 100)) : 100;
   const milestoneRemaining = Number(nextMilestone?.remaining ?? Math.max(0, milestoneThreshold - converted));
-  const openShareUrl = (url, backupText) => {
-    navigator.clipboard?.writeText(shareLink).catch(() => {});
-    window.location.href = url;
-    flash(backupText);
-  };
   const handleSmsShare = () => {
-    openShareUrl(`sms:?body=${encodeURIComponent(shareText)}`, 'Text message opened. Referral link copied as a backup.');
+    copyAndOpenShareUrl(`sms:?body=${encodeURIComponent(shareText)}`, shareLink, flash);
   };
   // Email now routes through the branded-glass server send (Email a friend
   // form below) instead of a plain mailto draft — focus that form.
@@ -16277,15 +16347,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
     ...categories.map(c => ({ value: c.id, label: c.label })),
   ];
 
-  const documentDate = (docOrDate) => {
-    const isDoc = docOrDate && typeof docOrDate === 'object';
-    const raw = isDoc ? (docOrDate.serviceDate || docOrDate.createdAt) : docOrDate;
-    if (!raw) return new Date(NaN);
-    return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)
-      ? parseDate(raw)
-      : new Date(raw);
-  };
-
   const docsForCategory = (category) => category.keys
     .flatMap(key => (docs[key] || []).map(doc => ({ ...doc, categoryId: category.id, categoryLabel: category.label })))
     .sort((a, b) => documentDate(b) - documentDate(a));
@@ -16326,16 +16387,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
     const d = documentDate(docOrDate);
     if (isNaN(d)) return 'Date unavailable';
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  };
-
-  const relativeTime = (docOrDate) => {
-    const d = documentDate(docOrDate);
-    const diff = Math.floor((Date.now() - d) / (1000 * 60 * 60 * 24));
-    if (diff === 0) return 'Today';
-    if (diff === 1) return 'Yesterday';
-    if (diff < 30) return `${diff} days ago`;
-    if (diff < 365) return `${Math.floor(diff / 30)} months ago`;
-    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
   };
 
   const formatSize = (bytes) => {
@@ -16539,7 +16590,7 @@ function DocumentsTab({ customer, onSwitchTab }) {
           shareStatus={shareStatus}
           getExpirationBadge={getExpirationBadge}
           formatDate={formatDate}
-          relativeTime={relativeTime}
+          relativeTime={formatDocumentRelativeTime}
           formatSize={formatSize}
           customer={customer}
           compact={compact}
@@ -17049,7 +17100,9 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   const [submitted, setSubmitted] = useState(false);
   const [submittedNote, setSubmittedNote] = useState('');
   const [submitError, setSubmitError] = useState('');
-  const [lastService, setLastService] = useState(null);
+  const lastServiceState = useOverlayLastService(open, currentEntry, savedScope, selectionNamed);
+  const lastService = lastServiceState.service;
+  const scheduleClose = useCancellableTimer(open);
   const [nextService, setNextService] = useState(null);
   // /api/schedule payload — carries the server-gated streamline handoff flag
   // (overlayHandoff), the re-service picker url/lanes, and the per-visit
@@ -17097,6 +17150,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
         setLocation('');
         setPhotos([]);
       }
+      setSubmitted(false);
+      setSubmittedNote('');
       setPhotoIdSource(null);
       seededByHandoffRef.current = false;
     }
@@ -17107,11 +17162,6 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
     if (!open) return undefined;
     let stale = false;
     setSubmitError('');
-    api.getServices({ limit: 1, propertyScoped: 1 }).then(d => {
-      // A last visit scoped to another house than this overlay names is not
-      // this house's (the callback-eligibility copy would be wrong).
-      if (!stale && d.services?.length && !scopeEchoMismatch(d.propertyScope, currentEntry, savedScope, selectionNamed)) setLastService(d.services[0]);
-    }).catch(() => {});
     // The "defer until your visit on …" advisory follows the house too: a
     // next visit echoed under another house than this overlay names is not
     // this house's (GitHub codex r13 P2).
@@ -17213,7 +17263,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
     return daysUntil >= 0 && daysUntil <= 3;
   })();
   const nextServiceDateStr = nextService ? fmtDate(nextService.date, { month: 'short', day: 'numeric' }) : '';
-  const lastServiceDateStr = lastService ? fmtDate(lastService.date, { month: 'short', day: 'numeric' }) : '';
+  const lastServiceDateStr = formatLastServiceLabel(lastServiceState);
   const descriptionLimit = 500;
   const photoLimit = 3;
   const canSubmit = !!category && !!description.trim() && !submitting && !scopeStale;
@@ -17405,7 +17455,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
         : '');
       setSubmitted(true);
       onSubmitted?.();
-      setTimeout(() => {
+      scheduleClose(() => {
         setSubmitted(false);
         setCategory(''); setDescription('');
         setUrgency('routine'); setLocation(''); setPhotos([]); setSubmitError('');
@@ -17584,7 +17634,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                       </div>
                       <div style={{ background: GLASS_SUBTLE, border: '1px solid rgba(255,255,255,0.65)', borderRadius: 8, padding: 10 }}>
                         <div data-glass="chip" style={sectionTitle}><Icon name="clock" size={14} strokeWidth={2} />Last service</div>
-                        <div style={{ marginTop: 4, fontSize: 14, color: PORTAL_SHELL.text, fontWeight: 700 }}>{lastServiceDateStr || 'Checking...'}</div>
+                        <div style={{ marginTop: 4, fontSize: 14, color: PORTAL_SHELL.text, fontWeight: 700 }}>{lastServiceDateStr}</div>
                       </div>
                     </div>
                   </div>
@@ -17658,7 +17708,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                           : 'Re-services are included with your plan.'}
                         {' '}Pick a time that works and tell us what you're seeing — it goes straight on the schedule, no office follow-up needed.
                       </div>
-                      <a href={pickerHandoffUrl} data-glass-accent="" style={{
+                      <PortalSpaLink href={pickerHandoffUrl} onClick={onClose} data-glass-accent="" style={{
                         ...secondaryAction,
                         marginTop: 12,
                         padding: '0 16px',
@@ -17668,7 +17718,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                         display: 'inline-flex',
                       }}>
                         Book a free re-service
-                      </a>
+                      </PortalSpaLink>
                     </div>
                   </div>
                 </section>
@@ -17685,9 +17735,9 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                           <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>{v.serviceType || 'Service visit'}</div>
                           <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>{fmtDate(v.date, { weekday: 'short', month: 'short', day: 'numeric' })}</div>
                         </div>
-                        <a href={v.rescheduleUrl} data-glass-accent="" style={{ ...secondaryAction, padding: '0 12px', flexShrink: 0 }}>
+                        <PortalSpaLink href={v.rescheduleUrl} onClick={onClose} data-glass-accent="" style={{ ...secondaryAction, padding: '0 12px', flexShrink: 0 }}>
                           Reschedule
-                        </a>
+                        </PortalSpaLink>
                       </div>
                     ))}
                   </div>
@@ -17880,7 +17930,6 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                   name="requestPhotos"
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
-                  capture="environment"
                   multiple
                   onChange={handlePhoto}
                   style={{ display: 'none' }}
@@ -18218,7 +18267,6 @@ const MORE_TABS = [
   { id: 'documents', label: 'Documents', icon: 'document', description: 'Reports, invoices, and agreements' },
   { id: 'property', label: 'My Property', icon: 'house', description: 'Property details and service notes' },
   { id: 'refer', label: 'Refer', icon: 'gift', description: 'Share Waves with friends and neighbors' },
-  { id: 'learn', label: 'Learn', icon: 'bulb', description: 'Local tips, articles, and FAQs' },
 ];
 // C4: the read-only surfaces a cancelled customer keeps — plan (cancelled
 // state + restart), visit history, billing (pay what is owed), documents.
@@ -18502,105 +18550,6 @@ function MoreSheet({ activeTab, onSelect, onClose, onRequest, onChat, onOpenPhot
   );
 }
 
-// Waves Chat pill (owner 2026-11-20: "it just needs to be chat"): the one
-// floating pill, bottom-right above the bottom nav. It opens the Waves Chat
-// sheet, the customer's thread with the office, ready to type into. A red
-// dot shows an unread answer. Photo ID stays under More and Learn.
-function WavesChatFab({ onOpen, hasBottomNav, hidden = false, unread = 0 }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      hidden={hidden}
-      aria-label={unread > 0 ? `${MESSAGES_COPY.chatTitle}, ${unreadLabel(unread)}` : MESSAGES_COPY.chatTitle}
-      data-glass-accent=""
-      style={{
-        position: 'fixed',
-        right: 'calc(14px + env(safe-area-inset-right, 0px))',
-        // The mobile nav includes the home-indicator inset in its height.
-        // Keep the whole button above that bar, including its bottom gap.
-        bottom: hasBottomNav
-          ? 'calc(var(--portal-bottom-nav-height, calc(70px + env(safe-area-inset-bottom, 0px))) + 20px)'
-          : 'calc(20px + env(safe-area-inset-bottom, 0px))',
-        zIndex: 97,
-        minHeight: 48,
-        padding: '0 18px 0 14px',
-        borderRadius: 999,
-        display: hidden ? 'none' : 'inline-flex',
-        alignItems: 'center',
-        gap: 8,
-        border: 'none',
-        cursor: 'pointer',
-        fontFamily: FONTS.body,
-        fontSize: 15,
-        fontWeight: 700,
-        boxShadow: '0 12px 30px rgba(15,23,42,0.24)',
-      }}
-    >
-      <Icon name="message" size={19} strokeWidth={2.25} />
-      {MESSAGES_COPY.chatTitle}
-      {unread > 0 && (
-        <span aria-hidden="true" data-help-unread-dot="" style={{
-          position: 'absolute', top: 2, right: 2, width: 12, height: 12, borderRadius: 999,
-          background: B.red, border: '2px solid #fff', boxSizing: 'border-box',
-        }} />
-      )}
-    </button>
-  );
-}
-
-// The Waves Chat sheet: the Messages thread in a sheet that fills the screen,
-// with the message box pinned above the keyboard (useSheetViewport).
-function WavesChatSheet({ onClose, onUnread, firstName }) {
-  // Rendered only while open — lock the page behind the sheet.
-  useLockBodyScroll(true);
-  const dialogRef = useModalFocus(true, onClose);
-  const compact = useIsMobile(760);
-  const viewport = useSheetViewport(true, dialogRef);
-  return (
-    <div
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      data-glass-scrim=""
-      style={{
-        position: 'fixed', inset: 0, zIndex: 150,
-        ...(compact && viewport ? { top: viewport.top, height: viewport.height, bottom: 'auto' } : {}),
-        background: 'rgba(15,23,42,0.42)',
-        backdropFilter: 'blur(5px)',
-        WebkitBackdropFilter: 'blur(5px)',
-        display: 'flex', flexDirection: 'column', justifyContent: compact ? 'flex-end' : 'center',
-        padding: compact ? 0 : 24,
-        boxSizing: 'border-box',
-      }}
-    >
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={MESSAGES_COPY.chatTitle} data-waves-chat-sheet="" data-glass="modal" style={{
-        background: PORTAL_SHELL.page,
-        borderRadius: compact ? '8px 8px 0 0' : 8,
-        position: 'relative',
-        boxSizing: 'border-box',
-        width: '100%',
-        maxWidth: 640,
-        margin: '0 auto',
-        // The sheet keeps its full height from the first frame, so the message
-        // box sits at the bottom whether the thread is empty or long.
-        height: compact ? 'calc(100% - 16px - env(safe-area-inset-top, 0px))' : `min(760px, calc(100${DVH} - 48px))`,
-        display: 'flex', flexDirection: 'column',
-        overflow: 'hidden',
-        boxShadow: compact ? '0 -8px 40px rgba(15,23,42,0.18)' : PORTAL_SHELL.shadow,
-        animation: 'wavesChatUp 0.25s ease',
-        border: `1px solid ${PORTAL_SHELL.border}`,
-        borderBottom: compact ? 'none' : `1px solid ${PORTAL_SHELL.border}`,
-        fontFamily: FONTS.body,
-      }}>
-        <style>{`@keyframes wavesChatUp { from { transform: translateY(${compact ? '100%' : '16px'}); } to { transform: translateY(0); } }
-@media (prefers-reduced-motion: reduce) {
-  [data-waves-chat-sheet] { animation: none !important; }
-}`}</style>
-        <PortalChat onUnread={onUnread} firstName={firstName} closeButton={<ShellCloseButton onClick={onClose} label="Close chat" />} />
-      </div>
-    </div>
-  );
-}
-
 // Wraps ScheduleTab (upcoming) + ServicesTab (completed) behind a single
 // "Visits" surface — a visit is one object moving from upcoming → completed,
 // so customers shouldn't have to know which tab holds which state.
@@ -18608,81 +18557,42 @@ function VisitsTab({ customer, properties = [], activePropertyId, selectedProper
   const compact = useIsMobile(760);
   const active = subTab === 'completed' ? 'completed' : 'upcoming';
   const [showAllProperties, setShowAllProperties] = useState(false);
-  const entry = properties.find(p => p.id === activePropertyId);
-  const historyPropertyId = selectedProperty?.propertyId || entry?.propertyId;
-  const holderCanReadPropertyHistory = customer?.actor?.kind !== 'contact' && !customer?.cancelled;
-  // Positive server-resolved signal only: every saved address on THIS holder
-  // profile retired. A missing selection by itself may be gate-off, contact,
-  // or legacy profile shape and must keep the unfiltered read.
-  const closedHolderHistory = holderCanReadPropertyHistory
-    && selectedProperty?.closed === true
-    && selectedProperty.key == null
-    && selectedProperty.propertyId == null
-    && String(selectedProperty.customerId || '') === String(customer?.id || '')
-    && String(activePropertyId || '') === String(customer?.id || '');
-  const canFilterHistory = Boolean(historyPropertyId && holderCanReadPropertyHistory);
-  const historyProperty = closedHolderHistory ? 'all' : (canFilterHistory ? (showAllProperties ? 'all' : historyPropertyId) : null);
-  const card = {
-    background: B.white,
-    border: '1px solid #E7E2D7',
-    borderRadius: 8,
-    boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-    position: 'relative',
-  };
+  const { entry, historyPropertyId, closedHolderHistory, canFilterHistory, historyProperty } = resolveVisitsHistoryScope(
+    customer, properties, activePropertyId, selectedProperty, showAllProperties,
+  );
+  const card = { background: B.white, border: '1px solid #E7E2D7', borderRadius: 8, boxShadow: '0 1px 2px rgba(15,23,42,0.04)', position: 'relative' };
   const muted = '#475569';
   const pill = (id, label) => {
     const isActive = active === id;
     return (
-      <button data-glass-accent={isActive ? '' : undefined}
-        type="button"
-        key={id}
-        onClick={() => onSubTabChange(id)}
-        style={{
-          flex: 1, padding: '9px 14px', borderRadius: 8, border: `1px solid ${isActive ? B.yellow : 'transparent'}`,
-          cursor: 'pointer', fontSize: 14, fontWeight: 700,
-          background: isActive ? '#F8FCFE' : 'transparent',
-          color: isActive ? B.glassNavy : muted,
-          minHeight: 44,
-        }}
-      >{label}</button>
+      <button data-glass-accent={isActive ? '' : undefined} type="button" key={id} onClick={() => onSubTabChange(id)} style={{
+        flex: 1, padding: '9px 14px', borderRadius: 8, border: `1px solid ${isActive ? B.yellow : 'transparent'}`,
+        cursor: 'pointer', fontSize: 14, fontWeight: 700, background: isActive ? '#F8FCFE' : 'transparent', color: isActive ? B.glassNavy : muted, minHeight: 44,
+      }}>{label}</button>
     );
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+      <section data-glass="card" style={{ ...card, padding: compact ? 16 : 24 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ minWidth: 0 }}>
-            <div data-gt="eyebrow" style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-            }}>
+            <div data-gt="eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
               <Icon name="calendar" size={14} strokeWidth={2} />
               Service Schedule
             </div>
-            <h1 style={{
-              margin: '12px 0 8px',
-              color: B.glassNavy,
-              fontSize: compact ? 28 : 34,
-              lineHeight: 1.1,
-              letterSpacing: 0,
-            }}>
-              Visits
-            </h1>
-            <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
-              Upcoming appointments, completed reports, reminders, and service notes.
-            </div>
+            <h1 style={{ margin: '8px 0 4px', color: B.glassNavy, fontSize: compact ? 26 : 32, lineHeight: 1.1, letterSpacing: 0 }}>Visits</h1>
           </div>
-          <div style={{
-            display: 'flex',
-            gap: 4,
-            background: GLASS_SUBTLE,
-            borderRadius: 8,
-            padding: 4,
-            border: '1px solid rgba(255,255,255,0.65)',
-            minWidth: compact ? '100%' : 260,
-          }}>
-            {pill('upcoming', 'Upcoming')}
-            {pill('completed', 'Completed')}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', width: compact ? '100%' : 'auto' }}>
+            <div style={{ display: 'flex', gap: 4, background: GLASS_SUBTLE, borderRadius: 8, padding: 4, border: '1px solid rgba(255,255,255,0.65)', flex: compact ? '1 1 100%' : '0 0 240px' }}>
+              {pill('upcoming', 'Upcoming')}
+              {pill('completed', 'Completed')}
+            </div>
+            {onRequestVisit && (
+              <button type="button" onClick={onRequestVisit} data-glass-accent="" data-glass-size="primary"
+                style={{ ...PORTAL_PRIMARY_ACTION, minHeight: 44, padding: '9px 16px', flexShrink: 0, ...(compact ? { width: '100%' } : {}) }}>
+                Request Visit
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -18776,7 +18686,7 @@ function ChatCards({ cards }) {
           {r.summary && <div style={{ marginTop: 6, lineHeight: 1.5 }}>{r.summary}</div>}
           {/* The report page is an in-app route: a same-tab link works in the
               browser and the native shell alike. */}
-          {r.reportUrl && <a href={r.reportUrl} style={CHAT_RECEIPT_LINK}>View report</a>}
+          {r.reportUrl && <PortalSpaLink href={r.reportUrl} style={CHAT_RECEIPT_LINK}>View report</PortalSpaLink>}
         </div>
       ))}
       {card.type === 'payments' && card.rows.map((r) => (
@@ -18839,7 +18749,7 @@ function ChatActions({ actions, onNavigate }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, marginTop: 8 }}>
       {actions.map((a) => (a.type === 'link' ? (
-        <a key={a.href} href={a.href} data-glass-accent="" style={{ ...CHAT_ACTION_BUTTON, textDecoration: 'none' }}>{a.label}</a>
+        <PortalSpaLink key={a.href} href={a.href} data-glass-accent="" style={{ ...CHAT_ACTION_BUTTON, textDecoration: 'none' }}>{a.label}</PortalSpaLink>
       ) : (
         <button key={a.tab} type="button" onClick={() => onNavigate?.(a.tab)} data-glass-accent="" style={CHAT_ACTION_BUTTON}>{a.label}</button>
       )))}
@@ -19195,8 +19105,7 @@ export default function PortalPage() {
       if (t === 'schedule') return ['visits', 'upcoming', false, null];
       if (t === 'services') return ['visits', 'completed', false, null];
       if (t === 'request') return ['dashboard', 'upcoming', true, null];
-      const allowed = ['dashboard', 'plan', 'visits', 'billing', 'refer', 'documents', 'property', 'learn', 'messages'];
-      const tab = t && allowed.includes(t) ? t : 'dashboard';
+      const tab = t && PORTAL_ALLOWED_TABS.includes(t) ? t : 'dashboard';
       const svc = params.get('service');
       const planService = tab === 'plan' && SERVICE_CATALOG.some(s => s.id === svc) ? svc : null;
       return [tab, 'upcoming', false, planService];
@@ -19213,9 +19122,8 @@ export default function PortalPage() {
   usePortalActivity(customerSaved ? null : activeTab, sessionKey);
   // Re-probe the Messages count when the customer changes tab (and for the first probe).
   // The open Waves Chat sheet reports the count itself, as the Messages page does.
-  const [showWavesChat, setShowWavesChat] = useState(false);
   const { probe: probeMessages } = messagesGate;
-  useEffect(() => { probeMessages(showWavesChat ? 'messages' : activeTab); }, [probeMessages, activeTab, showWavesChat, sessionEpoch]);
+  useEffect(() => { probeMessages(activeTab); }, [probeMessages, activeTab, sessionEpoch]);
   const resetTabScroll = useRef(false);
   const moreButtonRef = useRef(null);
   useEffect(() => {
@@ -19251,8 +19159,7 @@ export default function PortalPage() {
     const t = params.get('tab');
     if (t === 'schedule') return 'visits:upcoming';
     if (t === 'services') return 'visits:completed';
-    const allowed = ['dashboard', 'plan', 'visits', 'billing', 'refer', 'documents', 'property', 'learn', 'messages'];
-    const tab = t && allowed.includes(t) ? t : 'dashboard';
+    const tab = t && PORTAL_ALLOWED_TABS.includes(t) ? t : 'dashboard';
     return tab === 'visits' ? 'visits:upcoming' : tab;
   };
   // urlId is the deep-link token, which may be a LEGACY value ('schedule',
@@ -19270,13 +19177,12 @@ export default function PortalPage() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const t = params.get('tab');
-    const allowed = ['dashboard', 'plan', 'visits', 'billing', 'refer', 'documents', 'property', 'learn', 'messages'];
     let urlTab;
     if (t === 'schedule' || t === 'services') {
       urlTab = 'visits';
       setVisitsSubTab(t === 'schedule' ? 'upcoming' : 'completed');
     } else {
-      urlTab = t && allowed.includes(t) ? t : 'dashboard';
+      urlTab = t && PORTAL_ALLOWED_TABS.includes(t) ? t : 'dashboard';
       // Plain ?tab=visits means upcoming (the parser's default) — adopt it
       // so the URL and the rendered sub-tab can never disagree on refresh.
       if (urlTab === 'visits') setVisitsSubTab('upcoming');
@@ -19286,6 +19192,7 @@ export default function PortalPage() {
     // blocked tab and fires its 401'ing reads before the redirect effect
     // catches up (codex GH r8 P2).
     if (tabBlocked(urlTab)) urlTab = homeTab;
+    if (t === 'learn') navigate(homeTab === 'dashboard' ? '/' : `/?tab=${homeTab}`, { replace: true });
     const svc = params.get('service');
     setPlanFocusService(urlTab === 'plan' && SERVICE_CATALOG.some(s => s.id === svc) ? svc : null);
     setActiveTab(prev => (prev === urlTab ? prev : urlTab));
@@ -19365,8 +19272,6 @@ export default function PortalPage() {
     );
   };
   const [showChat, setShowChat] = useState(false);
-  // Question handed from the Waves AI bar into the assistant on open.
-  const [chatPrompt, setChatPrompt] = useState(null);
   const [showMoreSheet, setShowMoreSheet] = useState(false);
   // How More was opened. A keyboard-activated click has event.detail 0; the
   // sheet then skips its 0.25 s slide (motion audit 2026-11-02, owner pick 3A).
@@ -19398,9 +19303,6 @@ export default function PortalPage() {
     return () => { current = false; clearTimeout(timer); };
   }, [appRatingQuiet]);
   const photoIdAvailable = photoIdGate.status === 'available' && !cancelledAccount && !contactSession;
-  // Waves Chat pill: the Messages thread (never probed for a cancelled or
-  // contact session, so `enabled` is already false there).
-  const chatAvailable = messagesGate.enabled;
   // reportIssuePrefill lives here, above the keyed PortalReadProvider, so a
   // property/account switch (sessionEpoch — another tab, or this one) does
   // NOT clear it on its own. Left alone, a still-open Photo ID handoff would
@@ -19471,8 +19373,7 @@ export default function PortalPage() {
   // native back handler to minimize the app.
   useEffect(() => registerBackButtonHandler(() => {
     if (showReportIssue) { setShowReportIssue(false); setReportIssuePrefill(null); return true; }
-    if (showChat) { setShowChat(false); setChatPrompt(null); return true; }
-    if (showWavesChat) { setShowWavesChat(false); return true; }
+    if (showChat) { setShowChat(false); return true; }
     if (showPhotoId) { setShowPhotoId(false); return true; }
     if (showMoreSheet) { setShowMoreSheet(false); return true; }
     if (showMenu) { setShowMenu(false); return true; }
@@ -19488,7 +19389,7 @@ export default function PortalPage() {
     // to window.history.back(), which can ping-pong back to a previous tab.
     void minimizeOrExitAndroidApp();
     return true;
-  }), [showReportIssue, showChat, showWavesChat, showPhotoId, showMoreSheet, showMenu, activeTab, homeTab]);
+  }), [showReportIssue, showChat, showPhotoId, showMoreSheet, showMenu, activeTab, homeTab]);
 
   if (!customer) return null;
 
@@ -19606,7 +19507,6 @@ export default function PortalPage() {
     { icon: 'gift', label: 'Refer & Earn', sub: 'Share Waves with neighbors', tab: 'refer', action: () => switchTab('refer') },
     { icon: 'document', label: 'Documents', sub: 'Reports and agreements', tab: 'documents', action: () => switchTab('documents') },
     { icon: 'house', label: 'My Property', sub: 'Property profile and notes', tab: 'property', action: () => switchTab('property') },
-    { icon: 'bulb', label: 'Learn', sub: 'Tips, local alerts, and FAQ', tab: 'learn', action: () => switchTab('learn') },
   ]);
   const accountSupportActions = [
     { icon: 'phone', label: 'Call', href: 'tel:+19412975749' },
@@ -20128,11 +20028,9 @@ export default function PortalPage() {
           float) plus the iOS home-indicator inset — a flat 92px left the last
           card underneath the bar on notched phones. */}
       <main id="portal-main" tabIndex={-1} style={{
-        // The Waves Chat pill floats 20px above the nav (or the page bottom) and is
-        // 48px tall: with it on screen the last card ends above the pill.
         padding: isMobileShell
-          ? `24px calc(16px + env(safe-area-inset-right, 0px)) calc(var(--portal-bottom-nav-height, 78px) + ${chatAvailable ? 78 : 30}px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px))`
-          : `24px calc(16px + env(safe-area-inset-right, 0px)) ${chatAvailable ? 80 : 32}px calc(16px + env(safe-area-inset-left, 0px))`,
+          ? '24px calc(16px + env(safe-area-inset-right, 0px)) calc(var(--portal-bottom-nav-height, 78px) + 30px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px))'
+          : '24px calc(16px + env(safe-area-inset-right, 0px)) 32px calc(16px + env(safe-area-inset-left, 0px))',
         // shellMaxWidth is the content cap. Preserve the existing 760px
         // desktop content column now that safe-area padding is border-box.
         maxWidth: shellMaxWidth + 32,
@@ -20169,9 +20067,8 @@ export default function PortalPage() {
             {headerNavItems.map(headerNavButton)}
           </nav>
         )}
-        <PortalRefreshArea available={['dashboard', 'visits', 'documents'].includes(activeTab)}
-          onlineContent={!cancelledAccount && !contactSession && <WavesAiBar tab={activeTab} onAsk={(q) => { setChatPrompt(q); setShowChat(true); }} />}>
-        {activeTab === 'dashboard' && !cancelledAccount && <DashboardTab key={`dashboard-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} onOpenPlanService={openPlanService} onOpenPets={() => navigate('/?tab=property#pets')} onOpenAccess={() => navigate('/?tab=property#access')} onRescheduleRequest={(prefill) => { setReportIssuePrefill(prefill); setShowReportIssue(true); }} properties={portalProperties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties}  focusRequestId={new URLSearchParams(location.search).get('requestId')} />}
+        <PortalRefreshArea available={['dashboard', 'visits', 'billing', 'plan', 'documents'].includes(activeTab)}>
+        {activeTab === 'dashboard' && !cancelledAccount && <DashboardTab key={`dashboard-${propertyRenderKey}`} customer={customer} refreshCustomer={refreshCustomer} onSwitchTab={switchTab} onOpenPlanService={openPlanService} onOpenPets={() => navigate('/?tab=property#pets')} onOpenAccess={() => navigate('/?tab=property#access')} onRescheduleRequest={(prefill) => { setReportIssuePrefill(prefill); setShowReportIssue(true); }} properties={portalProperties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties}  focusRequestId={new URLSearchParams(location.search).get('requestId')} />}
         {activeTab === 'plan' && <MyPlanTab key={`plan-${propertyRenderKey}`} customer={customer} focusService={planFocusService} onOpenRequest={() => setShowReportIssue(true)} refreshCustomer={refreshCustomer} currentEntry={activeProperty} savedScope={portalProperties.some((p) => p.key)} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties} messagesEnabled={messagesGate.enabled} onSwitchTab={switchTab} />}
         {activeTab === 'visits' && <VisitsTab key={`visits-${propertyRenderKey}`} customer={customer} properties={portalProperties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties} subTab={visitsSubTab} onSubTabChange={(sub) => {
           setVisitsSubTab(sub);
@@ -20198,7 +20095,6 @@ export default function PortalPage() {
         )}
         {/* A deep link (a push tap) can land before the first probe answers: show the page unless the server said it is off. */}
         {activeTab === 'messages' && !messagesGate.off && <PortalMessages onUnread={messagesGate.setUnread} />}
-        {activeTab === 'learn' && <LearnTab key={`learn-${propertyRenderKey}`} customer={customer} onOpenPhotoId={photoIdAvailable ? () => setShowPhotoId(true) : null} scope={{ currentEntry: activeProperty, savedScope: portalProperties.some((p) => p.key), selectedPropertyId: selectedProperty?.propertyId || null, onSavedScopeUnavailable: refreshProperties }} />}
         </PortalRefreshArea>
       </main>
 
@@ -20229,24 +20125,6 @@ export default function PortalPage() {
         />
       )}
 
-      {/* Waves Chat pill + its sheet. Hidden while Photo ID or Ask Waves AI is
-          on screen, and on the Messages page (the same thread). Behind its own
-          sheet it stays mounted, so closing the sheet returns focus to it. */}
-      {chatAvailable && (
-        <WavesChatFab onOpen={() => setShowWavesChat(true)} hasBottomNav={isMobileShell} unread={messagesGate.unread}
-          hidden={showPhotoId || showChat || activeTab === 'messages'} />
-      )}
-      {showWavesChat && chatAvailable && (
-        <WavesChatSheet
-          // A session or property switch (another tab, or this one) reloads the
-          // thread and drops the draft: nothing typed under one account is
-          // sent into another's thread.
-          key={sessionEpoch}
-          onClose={() => setShowWavesChat(false)}
-          onUnread={messagesGate.setUnread}
-          firstName={[customer?.firstName, customer?.first_name].find(Boolean) || ''}
-        />
-      )}
       {/* Photo ID sheet (GATE_CUSTOMER_PHOTO_ID; unavailable on a 404 from
           GET /api/photo-id, see usePhotoIdGate). */}
       <PhotoIdSheet
@@ -20263,7 +20141,7 @@ export default function PortalPage() {
       />
 
       {/* AI Chat Widget */}
-      {showChat && <ChatWidget customer={customer} initialQuestion={chatPrompt} onClose={() => { setShowChat(false); setChatPrompt(null); }} onNavigate={(tab) => { setShowChat(false); setChatPrompt(null); switchTab(tab); }} />}
+      {showChat && <ChatWidget customer={customer} onClose={() => setShowChat(false)} onNavigate={(tab) => { setShowChat(false); switchTab(tab); }} />}
 
       {/* Report Issue Overlay */}
       <ReportIssueOverlay

@@ -150,15 +150,18 @@ describe('saved home screen in the portal', () => {
     for (const read of ['getBalance', 'getServiceStats', 'getAutopay', 'getReferrals']) expect(api[read]).toHaveBeenCalledTimes(1);
   });
 
-  it('offers the Waves Chat pill only once the account is fresh', async () => {
+  it('probes Messages only once the account is fresh and never renders the retired floating chat pill', async () => {
     api.getPortalMessagesUnread.mockResolvedValue({ count: 0 });
     const { rerender } = view();
     await screen.findByText(/hello pat/i);
+    expect(api.getPortalMessagesUnread).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /Waves Chat/ })).not.toBeInTheDocument();
     auth.saved = false;
     auth.customer = FRESH_CUSTOMER;
     rerender(<BrowserRouter><PortalPage /></BrowserRouter>);
-    expect(await screen.findByRole('button', { name: /Waves Chat/ })).toBeInTheDocument();
+    await waitFor(() => expect(api.getPortalMessagesUnread).toHaveBeenCalled());
+    expect(await screen.findByRole('button', { name: /^Messages$/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Waves Chat/ })).not.toBeInTheDocument();
   });
 
   it('paints the saved next and last visit cards from storage with no request', async () => {
