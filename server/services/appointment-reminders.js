@@ -881,6 +881,37 @@ async function closePreferenceSkippedConfirmation(record, { scheduledServiceId, 
   return false;
 }
 
+async function dispatchFencedAdminOnSiteReminder({ r, tier, apptTime, now, prefs, hoursFromBookingToAppt }) {
+  const vr = require('./call-visit-recipient');
+  if (!vr.onsiteAutoTextsGateLive() || !r.scheduled_service_id) return true;
+  if (tier === '72h') {
+    if (hoursFromBookingToAppt < 72) return true;
+    return (await withReminderSendFence(r, '72h', async () => {
+      const dayOnly = await dayOnlyForSend({ id: r.scheduled_service_id, startAt: apptTime, reminder24hEnabled: reminder24hWillSend(prefs) });
+      await dispatchAdminOnSiteOnlyLeg({ kind: '72h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, dayOnly });
+      return true;
+    })) !== null;
+  }
+  const apptDateET = etDateString(apptTime);
+  if (apptDateET !== etDateString(addETDays(now, 1))) return true;
+  if (reminderSendWindowHold('sms', { smsEnabled: true }) && etDateString(require('./messaging/send-window').nextSendWindowOpenET(now)) < apptDateET) {
+    const owed = await vr.contactsForVisit(r.scheduled_service_id, 'reminder_24h', { adminOnSiteOnly: true, readOnly: true, enforceRowGate: true }).catch(() => []);
+    if (owed.length > 0) return false;
+  }
+  return (await withReminderSendFence(r, '24h', async () => {
+    await dispatchAdminOnSiteOnlyLeg({ kind: '24h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id });
+    return true;
+  })) !== null;
+}
+
+async function handlePreferenceSkippedReminder({ r, tier, apptTime, now, prefs, hoursFromBookingToAppt, results }) {
+  if (!(await dispatchFencedAdminOnSiteReminder({ r, tier, apptTime, now, prefs, hoursFromBookingToAppt }))) return;
+  const patch = tier === '72h' ? { reminder_72h_sent: true, reminder_72h_sent_at: new Date() } : { reminder_24h_sent: true, reminder_24h_sent_at: new Date() };
+  const closed = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update(patch);
+  if (closed === 0) logger.info(`[appt-remind] ${tier} preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
+  else { logger.info(`[appt-remind] Skipping ${tier} reminder for ${r.scheduled_service_id} — disabled by customer preference`); results.skipped++; }
+}
+
 async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, eligible = true }) {
   const visitRecipients = require('./call-visit-recipient');
   const recipientKind = eligible && visitRecipients.onsiteAutoTextsGateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
@@ -5175,14 +5206,7 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!prefs.serviceReminder72h || (channel72 === 'sms' && !prefs.smsEnabled)) {
-            await dispatchAdminOnSiteOnlyLeg({ kind: '72h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, eligible: hoursFromBookingToAppt >= 72 });
-            const closed72 = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update({ reminder_72h_sent: true, reminder_72h_sent_at: new Date() });
-            if (closed72 === 0) {
-              logger.info(`[appt-remind] 72h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
-            } else {
-              logger.info(`[appt-remind] Skipping 72h reminder for ${r.scheduled_service_id} — disabled by customer preference`);
-              results.skipped++;
-            }
+            await handlePreferenceSkippedReminder({ r, tier: '72h', apptTime, now, prefs, hoursFromBookingToAppt, results });
             continue;
           }
 
@@ -5421,14 +5445,7 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!reminder24hWillSend(prefs)) {
-            await dispatchAdminOnSiteOnlyLeg({ kind: '24h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, eligible: etDateString(apptTime) === etDateString(addETDays(now, 1)) });
-            const closed24 = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update({ reminder_24h_sent: true, reminder_24h_sent_at: new Date() });
-            if (closed24 === 0) {
-              logger.info(`[appt-remind] 24h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
-            } else {
-              logger.info(`[appt-remind] Skipping 24h reminder for ${r.scheduled_service_id} — disabled by customer preference`);
-              results.skipped++;
-            }
+            await handlePreferenceSkippedReminder({ r, tier: '24h', apptTime, now, prefs, hoursFromBookingToAppt: null, results });
             continue;
           }
 

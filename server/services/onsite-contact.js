@@ -61,7 +61,10 @@ function mergeAutoTextInput(raw, topLevelAutoText) {
     return topLevelAutoText === true ? { autoText: true } : raw;
   }
   if (typeof raw !== 'object' || Array.isArray(raw)) return raw;
-  return { ...raw, autoText: raw.autoText !== undefined ? raw.autoText : topLevelAutoText };
+  const autoText = topLevelAutoText === false || raw.autoText === false
+    ? false
+    : (raw.autoText !== undefined ? raw.autoText : topLevelAutoText);
+  return { ...raw, autoText };
 }
 
 function checkAutoTextGate(autoText) {
@@ -116,12 +119,11 @@ async function findCustomerPhoneIdentity(conn, customerId, { lockShare = false }
   return phoneIdentityKey(customer?.phone);
 }
 
+const operationalErr = (status, code, msg) => Object.assign(new Error(msg), { status, code, isOperational: true });
+
 function splitContactName(fullName) {
   const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
-  return {
-    first_name: parts[0] ? parts[0].slice(0, 100) : null,
-    last_name: parts.length > 1 ? parts.slice(1).join(' ').slice(0, 100) : null,
-  };
+  return { first_name: parts[0] ? parts[0].slice(0, 100) : null, last_name: parts.length > 1 ? parts.slice(1).join(' ').slice(0, 100) : null };
 }
 
 async function revokeAdminOnSiteRecipients(trx, scheduledServiceId, keepPhoneKey) {
@@ -137,46 +139,29 @@ async function revokeAdminOnSiteRecipients(trx, scheduledServiceId, keepPhoneKey
 
 async function isAutoTextConsentBlocked(trx, { phoneE164, phoneKey, customerId }) {
   if (await isOnSiteSmsBlocked({ phoneE164, phoneKey, customerId, conn: trx, strict: true })) return true;
-  if (customerId) {
-    const pending = await trx('recipient_optin').where({ customer_id: customerId, phone_key: phoneKey, status: 'pending' }).first('status');
-    if (pending) return true;
-  }
-  const { disclaimedNumberHeld } = require('./disclaimed-number-holds');
-  return Boolean(await disclaimedNumberHeld(phoneE164, trx, { strict: true }));
+  if (customerId && await trx('recipient_optin').where({ customer_id: customerId, phone_key: phoneKey, status: 'pending' }).first('status')) return true;
+  return Boolean(await require('./disclaimed-number-holds').disclaimedNumberHeld(phoneE164, trx, { strict: true }));
 }
 
 async function buildPreclaimedDeliveries(trx, visit, mode) {
-  const date = dateOnlyString(visit.scheduled_date) || '';
-  const start = visit.window_start ? String(visit.window_start).slice(0, 5) : '';
-  const slot = `${date}T${start}`;
-  const rem = await trx('appointment_reminders')
-    .where({ scheduled_service_id: visit.id, cancelled: false })
-    .orderBy('created_at', 'desc')
-    .first('confirmation_sent', 'reminder_72h_sent', 'reminder_24h_sent')
-    .catch(() => null);
+  const slot = `${dateOnlyString(visit.scheduled_date) || ''}T${visit.window_start ? String(visit.window_start).slice(0, 5) : ''}`;
+  const rem = await trx('appointment_reminders').where({ scheduled_service_id: visit.id, cancelled: false })
+    .orderBy('created_at', 'desc').first('confirmation_sent', 'reminder_72h_sent', 'reminder_24h_sent').catch(() => null);
+  const deliveries = {};
   const flags = [
     ['confirmation', mode !== 'create' || Boolean(rem && rem.confirmation_sent)],
     ['reminder_72h', Boolean(rem && rem.reminder_72h_sent)],
     ['reminder_24h', Boolean(rem && rem.reminder_24h_sent)],
     ['en_route', Boolean(visit.en_route_at) || ENDED_EN_ROUTE_STATUSES.has(String(visit.status || ''))],
   ];
-  const deliveries = {};
-  for (const [kind, passed] of flags) {
-    if (passed) deliveries[`${kind}:${slot}`] = PRECLAIM_MARKER;
-  }
+  for (const [kind, passed] of flags) if (passed) deliveries[`${kind}:${slot}`] = PRECLAIM_MARKER;
   return deliveries;
 }
 
 async function assertAutoTextAllowedInTx(trx, contact, customerId) {
-  if (!autoTextsGateLive()) {
-    throw Object.assign(new Error('Automatic on-site appointment texts are currently turned off.'), {
-      status: 409, code: 'ONSITE_AUTO_TEXTS_GATE_OFF', isOperational: true,
-    });
-  }
+  if (!autoTextsGateLive()) throw operationalErr(409, 'ONSITE_AUTO_TEXTS_GATE_OFF', 'Automatic on-site appointment texts are currently turned off.');
   if (await isAutoTextConsentBlocked(trx, { phoneE164: contact.phone_e164, phoneKey: contact.phone_key, customerId })) {
-    throw Object.assign(new Error('This on-site contact is opted out of texts — uncheck automatic texts to save.'), {
-      status: 409, code: 'ONSITE_SMS_OPTED_OUT', isOperational: true,
-    });
+    throw operationalErr(409, 'ONSITE_SMS_OPTED_OUT', 'This on-site contact is opted out of texts — uncheck automatic texts to save.');
   }
 }
 
@@ -186,13 +171,9 @@ async function syncAdminOnSiteRecipientInTx(trx, { scheduledServiceId, visit, co
   if (!visit.customer_id) return false;
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['visit_text_recipient', String(scheduledServiceId)]);
   await revokeAdminOnSiteRecipients(trx, scheduledServiceId, contact.phone_key);
-  const existing = await trx(RECIPIENTS_TABLE)
-    .where({ scheduled_service_id: scheduledServiceId, phone_key: contact.phone_key })
-    .first('id', 'customer_id', 'source', 'deliveries');
+  const existing = await trx(RECIPIENTS_TABLE).where({ scheduled_service_id: scheduledServiceId, phone_key: contact.phone_key }).first('id', 'customer_id', 'source', 'deliveries');
   if (existing && existing.source !== ADMIN_ONSITE_SOURCE) {
-    throw Object.assign(new Error('This contact already has call-based visit text permissions on this appointment — uncheck automatic texts to keep that permission intact.'), {
-      status: 409, code: 'ONSITE_CALL_RECIPIENT_CONFLICT', isOperational: true,
-    });
+    throw operationalErr(409, 'ONSITE_CALL_RECIPIENT_CONFLICT', 'This contact already has call-based visit text permissions on this appointment — uncheck automatic texts to keep that permission intact.');
   }
   const { first_name, last_name } = splitContactName(contact.name);
   if (existing && String(existing.customer_id || '') === String(visit.customer_id)) {
@@ -202,21 +183,16 @@ async function syncAdminOnSiteRecipientInTx(trx, { scheduledServiceId, visit, co
   if (existing) await trx(RECIPIENTS_TABLE).where({ id: existing.id, source: ADMIN_ONSITE_SOURCE }).del();
   const preclaimed = await buildPreclaimedDeliveries(trx, visit, mode);
   await trx(RECIPIENTS_TABLE).insert({
-    scheduled_service_id: scheduledServiceId, customer_id: visit.customer_id, phone_key: contact.phone_key,
-    phone_e164: contact.phone_e164, first_name, last_name, role: contact.role,
-    source: ADMIN_ONSITE_SOURCE, consent_version: ADMIN_ONSITE_CONSENT_VERSION, call_log_id: null,
-    deliveries: JSON.stringify(preclaimed),
+    scheduled_service_id: scheduledServiceId, customer_id: visit.customer_id, phone_key: contact.phone_key, phone_e164: contact.phone_e164,
+    first_name, last_name, role: contact.role, source: ADMIN_ONSITE_SOURCE, consent_version: ADMIN_ONSITE_CONSENT_VERSION,
+    call_log_id: null, deliveries: JSON.stringify(preclaimed),
   });
   return true;
 }
 
 async function assertNotBuyerMainPhoneInTx(trx, customerId, phoneE164) {
   const customerIdKey = await findCustomerPhoneIdentity(trx, customerId, { lockShare: true });
-  if (customerIdKey && customerIdKey === phoneIdentityKey(phoneE164)) {
-    throw Object.assign(new Error("That is already the customer's main phone number."), {
-      status: 422, code: 'INVALID_ONSITE_CONTACT', isOperational: true,
-    });
-  }
+  if (customerIdKey && customerIdKey === phoneIdentityKey(phoneE164)) throw operationalErr(422, 'INVALID_ONSITE_CONTACT', "That is already the customer's main phone number.");
 }
 
 async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedBy, mode }) {

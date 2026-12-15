@@ -71,9 +71,7 @@ function smsHandoffContext(reservation) {
 async function buildVisitRecipientTrackUrl(origin, recipientToken) {
   try {
     const { shortUrl } = await require('./short-url').createShortCode(`${origin}/track/${recipientToken}`, {
-      kind: 'tracking',
-      entityType: 'visit_text_recipients',
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      kind: 'tracking', entityType: 'visit_text_recipients', expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     });
     return shortUrl || null;
   } catch (err) {
@@ -83,22 +81,14 @@ async function buildVisitRecipientTrackUrl(origin, recipientToken) {
 }
 
 async function dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive }) {
-  const visitRecipients = require('./call-visit-recipient');
-  if (!scheduledServiceId || !visitRecipients.onsiteAutoTextsGateLive()) return;
-  let held = callbackNumberHoldActive === true;
-  if (!held && callbackNumberHoldActive === undefined) {
-    const fn = require('./appointment-reminders').callbackNumberHoldActiveForVisit;
-    held = typeof fn === 'function' ? await fn(scheduledServiceId) : false;
-  }
-  if (held) return;
+  const vr = require('./call-visit-recipient');
+  if (!scheduledServiceId || !vr.onsiteAutoTextsGateLive()) return;
+  const holdFn = callbackNumberHoldActive === undefined ? require('./appointment-reminders').callbackNumberHoldActiveForVisit : null;
+  if (callbackNumberHoldActive === true || (typeof holdFn === 'function' && await holdFn(scheduledServiceId))) return;
   const origin = publicPortalUrl();
-  await visitRecipients.notifyVisitRecipients({
+  await vr.notifyVisitRecipients({
     scheduledServiceId, kind: 'en_route', customerId, excludePhones: [], adminOnSiteOnly: true,
-    context: {
-      techName: formatTechnicianForCustomer({ name: techName }),
-      etaMinutes,
-      trackUrlFor: (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken),
-    },
+    context: { techName: formatTechnicianForCustomer({ name: techName }), etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) },
   });
 }
 

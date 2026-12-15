@@ -419,4 +419,14 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
     expect(cvr.kindForNotice('72h')).toBe('reminder_72h');
     expect(cvr.kindForNotice('24h')).toBe('reminder_24h');
   });
+
+  test('explicit autoTextOnSiteContact:false overrides stale nested autoText:true on edit', () => {
+    process.env.GATE_ONSITE_CONTACT_AUTO_TEXTS = 'true';
+    const parsed = onsite.parseOnSiteContactInput(
+      { name: 'Sarah Agent', phone: ONSITE_E164, role: 'listing_agent', autoText: true },
+      { customerPhone: BUYER_E164, autoTextOnSiteContact: false },
+    );
+    expect(parsed).toMatchObject({ action: 'set', contact: { name: 'Sarah Agent', phone_e164: ONSITE_E164 } });
+    expect(parsed.contact.auto_text).toBeUndefined();
+  });
 });
