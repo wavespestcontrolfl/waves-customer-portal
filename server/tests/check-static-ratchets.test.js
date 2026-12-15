@@ -196,6 +196,51 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(divergedRes.failures.join('\n')).toContain('loaded scripts/lib/static-ratchet-matchers.js differs from committed');
   });
 
+  test('validates committed date helper exports when a date home changes (new sink, destructured overwrite, shadowing parameter)', () => {
+    const { dir } = makeFixtureRepo();
+    dirs.push(dir);
+    // Copy the real Waves date helper modules into the fixture repo so DATE_SINK_NAMES matches cleanly
+    for (const rel of ['server/utils/datetime-et.js', 'server/utils/staff-time-work-date.js', 'server/utils/date-only.js']) {
+      writeRel(dir, rel, fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
+    }
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'seed real date helpers']);
+    const realBase = git(dir, ['rev-parse', 'HEAD']);
+
+    // Shadowing parameter mutation inside a function body must NOT invalidate top-level helper
+    const realDatetime = fs.readFileSync(path.join(REPO_ROOT, 'server/utils/datetime-et.js'), 'utf8');
+    writeRel(dir, 'server/utils/datetime-et.js', `${realDatetime}\nfunction localShadow(formatETDate) { formatETDate = null; return formatETDate; }\n`);
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'shadowing parameter edit']);
+    const shadowHead = git(dir, ['rev-parse', 'HEAD']);
+    expect(runStaticRatchets({ cwd: dir, base: realBase, head: shadowHead })).toEqual({ ok: true, skipped: false, failures: [] });
+
+    // Adding a new exported formatLocalDay helper + day-ms-math caller must fail both sync check and day-ms-math
+    const withNewHelper = realDatetime.replace(
+      'module.exports = {',
+      'function formatLocalDay(d) { return String(d); }\nmodule.exports = {\n  formatLocalDay,',
+    );
+    writeRel(dir, 'server/utils/datetime-et.js', withNewHelper);
+    writeRel(dir, 'server/services/new-sink-caller.js', 'const x = formatLocalDay(new Date(Date.now() + 86400000));\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'add formatLocalDay and caller']);
+    const newSinkHead = git(dir, ['rev-parse', 'HEAD']);
+    const newSinkRes = runStaticRatchets({ cwd: dir, base: realBase, head: newSinkHead });
+    expect(newSinkRes.ok).toBe(false);
+    expect(newSinkRes.failures.join('\n')).toContain('new date helper export "formatLocalDay" not listed in DATE_SINK_NAMES');
+    expect(newSinkRes.failures.join('\n')).toContain('[date-arithmetic-home:day-ms-math] services/new-sink-caller.js');
+
+    // Top-level destructured overwrite (`[formatETDate] = [null]`) must invalidate formatETDate
+    writeRel(dir, 'server/utils/datetime-et.js', `${realDatetime}\n[formatETDate] = [null];\n`);
+    writeRel(dir, 'server/services/new-sink-caller.js', 'module.exports = { clean: true };\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'destructured overwrite of formatETDate']);
+    const destrHead = git(dir, ['rev-parse', 'HEAD']);
+    const destrRes = runStaticRatchets({ cwd: dir, base: realBase, head: destrHead });
+    expect(destrRes.ok).toBe(false);
+    expect(destrRes.failures.join('\n')).toContain('non-callable or dynamic date/day export "formatETDate"');
+  });
+
   test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {
     const { dir, baseSha } = makeFixtureRepo();
     dirs.push(dir);

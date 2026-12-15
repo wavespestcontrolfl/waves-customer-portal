@@ -55,6 +55,7 @@ const {
   DATE_SKIP_DIRS: SKIP_DIRS,
   DATE_HOMES: HOMES,
   DATE_SINK_NAMES,
+  DATE_NON_FN_EXPORTS,
   stripDateComments: codeLines,
   buildDateRules,
 } = require('../../scripts/lib/static-ratchet-matchers');
@@ -256,6 +257,11 @@ describe('matcher tables', () => {
     expect(SINK_NAMES).toEqual(expect.arrayContaining(['etDateString', 'formatETDate', 'addETDays', 'dateOnlyString', 'validDateOnly', 'staffWorkDate', 'addStaffWorkDays']));
     expect(SINK_NAMES).not.toContain('TZ');
     expect([...DATE_SINK_NAMES].sort()).toEqual([...SINK_NAMES].sort());
+    const runtimeNonFns = [...new Set(HOMES.flatMap((home) => {
+      const mod = require(path.join(SERVER_ROOT, home));
+      return Object.keys(mod).filter((name) => typeof mod[name] !== 'function');
+    }))].sort();
+    expect([...DATE_NON_FN_EXPORTS].sort()).toEqual(runtimeNonFns);
   });
 
   test('a line with two matches counts both', () => {
