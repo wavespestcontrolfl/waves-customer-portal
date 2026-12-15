@@ -173,23 +173,26 @@ async function replyVisitFor(technicianId, customer, from) {
 }
 
 async function onSiteReplyCandidatesFor(technicianId, from) {
-  const phoneKey = phoneKeyOf(from);
-  if (!phoneKey) return [];
+  const { isValidNanpNumber, phoneIdentityKey } = require('../utils/phone');
+  const e164 = isValidNanpNumber(from) ? toE164(from) : '';
+  const idKey = e164 ? phoneIdentityKey(e164) : '';
+  const phoneKey = phoneKeyOf(e164);
+  if (!e164 || !phoneKey || !idKey) return { rows: [], failed: false };
   try {
     const base = db('visit_onsite_contacts as oc');
-    if (typeof base?.join !== 'function') return [];
+    if (typeof base?.join !== 'function') return { rows: [], failed: false };
     const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
     const { etDateString } = require('../utils/datetime-et');
-    const q = base
-      .join('scheduled_services', 'scheduled_services.id', 'oc.scheduled_service_id')
-      .where('oc.phone_key', phoneKey);
+    const q = base.join('scheduled_services', 'scheduled_services.id', 'oc.scheduled_service_id')
+      .where('oc.phone_key', phoneKey).where('oc.phone_e164', e164);
     const rows = await technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, q)
       .orderByRaw('ABS(scheduled_services.scheduled_date - ?::date), scheduled_services.scheduled_date', [etDateString()])
-      .select('scheduled_services.id as visit_id', 'scheduled_services.scheduled_date', 'oc.name', 'oc.role');
-    return Array.isArray(rows) ? rows : [];
+      .select('scheduled_services.id as visit_id', 'scheduled_services.scheduled_date', 'oc.name', 'oc.role', 'oc.phone_e164');
+    const exact = Array.isArray(rows) ? rows.filter((r) => !r.phone_e164 || phoneIdentityKey(r.phone_e164) === idKey) : [];
+    return { rows: exact, failed: false };
   } catch (err) {
     logger.warn(`[tech-line] on-site reply lookup failed for technician ${technicianId} (${errorTag(err)})`);
-    return [];
+    return { rows: [], failed: true };
   }
 }
 
@@ -252,52 +255,60 @@ async function recentTechLineOutboundTarget(lineNumber, from) {
 function buildOnSiteCardMeta(match) {
   const safeName = redactFreeTextAccessCodes(String(match.name || '').trim()) || 'On-site contact';
   const roleLabel = formatRoleLabel(match.role);
-  const senderName = roleLabel ? `${safeName} · ${roleLabel}` : safeName;
   return {
-    headline: 'On-site contact text',
-    customerId: null,
-    senderName,
-    replyVisitId: match.visit_id,
-    replyTarget: 'onsite',
-    onSiteRoleLabel: roleLabel,
-    pushTag: `tech-line-onsite-${match.visit_id}`,
+    headline: 'On-site contact text', customerId: null, senderName: roleLabel ? `${safeName} · ${roleLabel}` : safeName,
+    replyVisitId: match.visit_id, replyTarget: 'onsite', onSiteRoleLabel: roleLabel, pushTag: `tech-line-onsite-${match.visit_id}`,
   };
 }
 
-async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from }) {
-  const onSiteMatches = await onSiteReplyCandidatesFor(tech.id, from);
-  const customer = await customerForCard(tech, matchedCustomer);
-  const customerReplyVisitId = await replyVisitFor(tech.id, customer, from);
-  if (onSiteMatches.length > 0) {
-    const recent = (customerReplyVisitId || onSiteMatches.length > 1)
-      ? await recentTechLineOutboundTarget(lineNumber, from)
-      : null;
-    const pickOnSite = !customerReplyVisitId || recent?.target === 'onsite';
-    if (pickOnSite) {
-      const matched = (recent?.visitId && onSiteMatches.find((m) => String(m.visit_id) === String(recent.visitId))) || onSiteMatches[0];
-      return buildOnSiteCardMeta(matched);
-    }
-  }
-  const senderName = customer
-    ? [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || displayPhone(from)
-    : displayPhone(from);
+function buildOpaquePrivacyCard({ from, standaloneReply }) {
+  const { _internals: { sha256 } } = require('./messaging/audit');
+  const hash = sha256(String(from || '')).slice(0, 12);
   return {
-    headline: 'Text on your line',
-    customerId: customer?.id || null,
-    senderName,
-    replyVisitId: customerReplyVisitId,
-    replyTarget: null,
-    onSiteRoleLabel: null,
+    headline: standaloneReply ? 'On-site contact text' : 'Text on your line', customerId: null,
+    senderName: standaloneReply ? 'On-site contact' : 'Unknown sender', replyVisitId: null,
+    replyTarget: standaloneReply ? 'onsite' : null, onSiteRoleLabel: null, pushTag: `tech-line-opaque-${hash}`,
+  };
+}
+
+async function pickOnSiteCard({ onSiteMatches, customerReplyVisitId, lineNumber, from, standaloneReply }) {
+  if (!onSiteMatches.length) return null;
+  const establishedId = standaloneReply?.scheduledServiceId;
+  if (establishedId) {
+    const exact = onSiteMatches.find((m) => String(m.visit_id) === String(establishedId));
+    return exact ? buildOnSiteCardMeta(exact) : null;
+  }
+  const recent = (customerReplyVisitId || onSiteMatches.length > 1) ? await recentTechLineOutboundTarget(lineNumber, from) : null;
+  if (customerReplyVisitId && recent?.target !== 'onsite') return null;
+  const matched = (recent?.visitId && onSiteMatches.find((m) => String(m.visit_id) === String(recent.visitId))) || onSiteMatches[0];
+  return buildOnSiteCardMeta(matched);
+}
+
+function fallbackCustomerCard({ customer, from, customerReplyVisitId }) {
+  const name = customer ? [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() : '';
+  return {
+    headline: 'Text on your line', customerId: customer?.id || null, senderName: name || displayPhone(from),
+    replyVisitId: customerReplyVisitId, replyTarget: null, onSiteRoleLabel: null,
     pushTag: `tech-line-${String(from || '').replace(/\D/g, '')}`,
   };
 }
 
+async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from, standaloneReply }) {
+  const { rows: onSiteMatches, failed: onSiteLookupFailed } = await onSiteReplyCandidatesFor(tech.id, from);
+  const customer = await customerForCard(tech, matchedCustomer);
+  const customerReplyVisitId = await replyVisitFor(tech.id, customer, from);
+  const onSiteCard = await pickOnSiteCard({ onSiteMatches, customerReplyVisitId, lineNumber, from, standaloneReply });
+  if (onSiteCard) return onSiteCard;
+  if (standaloneReply || (onSiteLookupFailed && !customer)) return buildOpaquePrivacyCard({ from, standaloneReply });
+  return fallbackCustomerCard({ customer, from, customerReplyVisitId });
+}
+
 // One tech_notifications card (kept until the tech taps "Got it") + one
 // best-effort push. Returns true when the card was written.
-async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0 }) {
+async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null }) {
   const tech = await technicianForLine(lineNumber);
   if (!tech) return false;
-  const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from });
+  const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from, standaloneReply });
   const text = String(body || '').trim();
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';

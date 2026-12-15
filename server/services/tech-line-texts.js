@@ -270,23 +270,26 @@ async function textFromLine({ actor, ctx, target, body, metadata }) {
   return { status: 200, json: { success: true, from: publicLine(ctx) } };
 }
 
-function buildTechOnSiteHandoff({ actor, scheduledServiceId, targetPhone }) {
+function buildTechOnSiteHandoff({ actor, scheduledServiceId, targetPhone, isSetText }) {
   return (dispatch) => db.transaction(async (trx) => {
     await lockSmsPhone(trx, targetPhone);
+    const lockedVisit = await trx('scheduled_services').where({ id: scheduledServiceId }).forUpdate().first('id');
+    if (!lockedVisit) return { ok: false, code: 'NOT_FOUND', reason: 'Visit not found', retryable: false };
     const live = await resolveVisitContact(trx, { scheduledServiceId, target: 'onsite', lockRow: true });
     if (live?.error) return { ok: false, code: live.code || 'ONSITE_TARGET_CHANGED', reason: live.error, retryable: false };
     if (!technicianVisitRowInScope(actor, live.visit)) return { ok: false, code: 'NOT_ASSIGNED', reason: 'Not assigned to this visit', retryable: false };
     if (live.phone !== targetPhone) return { ok: false, code: 'ONSITE_TARGET_CHANGED', reason: 'The on-site contact on this visit changed', retryable: false };
+    if (isSetText && !(await openSetTextVisit(trx, scheduledServiceId))) return { ok: false, code: 'VISIT_NOT_OPEN', reason: 'Quick texts only go out for today’s open visits', retryable: false };
     const blocked = await isOnSiteSmsBlocked({ phoneE164: live.phone, phoneKey: live.phoneKey, customerId: live.visit.customer_id, conn: trx, strict: true });
     if (blocked) return { ok: false, code: 'ONSITE_SMS_OPTED_OUT', reason: 'Opted out of texts — call only', retryable: false };
     return dispatch(trx);
   });
 }
 
-function buildNotDeliveredOutcome({ ctx, target, result }) {
+function buildNotDeliveredOutcome({ target, result }) {
   const ambiguous = isAmbiguousProviderOutcome(result);
   const code = result.code || (result.sent ? 'SMS_GATE_OFF' : 'NOT_SENT');
-  logger.info(`[tech-line] text from ${ctx.line.number} not sent for visit ${target.visit.id}: ${code}${ambiguous ? ' (ambiguous)' : ''}`);
+  logger.info(`[tech-line] on-site text not sent for visit ${target.visit.id}: ${code}${ambiguous ? ' (ambiguous)' : ''}`);
   return {
     status: 409,
     ambiguous,
@@ -312,7 +315,7 @@ async function sendOnSiteTextFromLine({ actor, ctx, target, body, metadata }) {
       to: target.to, body, channel: 'sms', audience: 'lead', purpose: 'conversational',
       customerId: undefined, standaloneContact: true, identityTrustLevel: 'phone_provided_unverified',
       entryPoint: 'tech_line_text', logInHandoff: true,
-      withSmsHandoff: buildTechOnSiteHandoff({ actor, scheduledServiceId: target.visit.id, targetPhone: target.to }),
+      withSmsHandoff: buildTechOnSiteHandoff({ actor, scheduledServiceId: target.visit.id, targetPhone: target.to, isSetText: Boolean(metadata?.set_text_kind) }),
       metadata: {
         ...metadata,
         original_message_type: 'manual', tech_line: true, onsite_contact: true, standalone_contact: true,

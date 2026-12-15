@@ -13,6 +13,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (_req, _res, next) => next(),
+  requireAdmin: (_req, _res, next) => next(),
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../services/tech-line', () => ({
@@ -72,9 +73,11 @@ const { stampFirstResponseByContact } = require('../services/lead-estimate-link'
 const { resolveVisitContact, isOnSiteSmsBlocked } = require('../services/onsite-contact');
 const { checkOnSiteSmsBodyPolicy } = require('../services/onsite-contact-comms');
 const { _internals: { sha256 } } = require('../services/messaging/audit');
+const { etDateString } = require('../utils/datetime-et');
 const techLineRouter = require('../routes/tech-line');
 const techNotificationsRouter = require('../routes/tech-notifications');
 
+const TODAY = etDateString();
 const VISIT = '11111111-1111-4111-8111-111111111111';
 const OTHER_VISIT = '22222222-2222-4222-8222-222222222222';
 const NOTICE = '33333333-3333-4333-8333-333333333333';
@@ -82,7 +85,7 @@ const LINE = { number: '+19413529161', formatted: '(941) 352-9161', label: 'Tech
 const CTX = { line: LINE, cell: '+19415550101', technicianName: 'Jordan' };
 const ONSITE_PHONE = '+19415558391';
 const CUSTOMER_PHONE = '+19415550100';
-const VISIT_ROW = { id: VISIT, customer_id: 'c1', technician_id: 'tech-1', status: 'confirmed', scheduled_date: '2026-12-15' };
+const VISIT_ROW = { id: VISIT, customer_id: 'c1', technician_id: 'tech-1', status: 'confirmed', scheduled_date: TODAY };
 const CUSTOMER_ROW = { id: 'c1', first_name: 'Pat', last_name: 'Buyer', phone: CUSTOMER_PHONE };
 const ONSITE_RESOLVED = {
   target: 'onsite', visit: VISIT_ROW, customer: null, phone: ONSITE_PHONE, phoneKey: '9415558391',
@@ -323,6 +326,8 @@ describe('POST /api/tech/line/call — standalone on-site bridge', () => {
         scheduledServiceId: VISIT,
         onSiteVisitId: VISIT,
         onsiteContact: true,
+        initiatingTechnicianId: 'tech-1',
+        initiatingTechRole: 'technician',
         customer_link_override: { customer_id: null, reason: 'visit_onsite_contact' },
       },
     });
@@ -338,7 +343,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     mockDb({
       _inserted: inserted,
       technicians: [HOLDER],
-      visit_onsite_contacts: [{ visit_id: VISIT, scheduled_date: '2026-12-15', name: 'Sarah Agent', role: 'listing_agent' }],
+      visit_onsite_contacts: [{ visit_id: VISIT, scheduled_date: TODAY, name: 'Sarah Agent', role: 'listing_agent' }],
       scheduled_services: [],
     });
     const ok = await techLine.notifyTechLineText({
@@ -370,7 +375,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     mockDb({
       _inserted: inserted,
       technicians: [HOLDER],
-      visit_onsite_contacts: [{ visit_id: VISIT, scheduled_date: '2026-12-15', name: 'Sarah Agent', role: 'property_manager' }],
+      visit_onsite_contacts: [{ visit_id: VISIT, scheduled_date: TODAY, name: 'Sarah Agent', role: 'property_manager' }],
       scheduled_services: [{ id: OTHER_VISIT }],
       messaging_audit_log: [{
         provider_message_id: mockAcceptedSid, blocked_code: null,
@@ -415,5 +420,178 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     const adminRes = await invoke(techNotificationsRouter, 'get', '/', { techRole: 'admin' });
     expect(adminRes.statusCode).toBe(200);
     expect(adminRes.body.notifications[0].payload.from).toBe(ONSITE_PHONE);
+  });
+
+  test('send-customer-message allows locked SMS handoff for standalone tech_line_text on-site sends', async () => {
+    const actualSender = jest.requireActual('../services/messaging/send-customer-message');
+    const handoffRan = jest.fn(async () => ({ ok: false, code: 'ONSITE_SMS_OPTED_OUT', reason: 'Opted out of texts — call only', retryable: false }));
+    mockDb({
+      sms_opt_outs: [],
+      sms_suppressions: [],
+      messaging_audit_log: [],
+      phone_line_types: [],
+    });
+    const out = await actualSender.sendCustomerMessage({
+      to: ONSITE_PHONE,
+      body: 'Hi Sarah, heading over for the inspection.',
+      channel: 'sms',
+      audience: 'lead',
+      purpose: 'conversational',
+      customerId: undefined,
+      standaloneContact: true,
+      identityTrustLevel: 'phone_provided_unverified',
+      entryPoint: 'tech_line_text',
+      logInHandoff: true,
+      withSmsHandoff: handoffRan,
+      metadata: {
+        original_message_type: 'manual',
+        tech_line: true,
+        onsite_contact: true,
+        standalone_contact: true,
+        contact_target: 'onsite',
+        scheduled_service_id: VISIT,
+        fromNumber: LINE.number,
+      },
+    });
+    expect(out.code).not.toBe('UNSUPPORTED_SMS_HANDOFF');
+  });
+
+  test('GET /api/tech/line/replies?target=onsite marks reply ambiguous when inbound row belongs to a customer or another visit', async () => {
+    const prevGate = process.env.GATE_TECH_SET_TEXTS;
+    process.env.GATE_TECH_SET_TEXTS = 'true';
+    try {
+      const sentAt = new Date(Date.now() - 60_000).toISOString();
+      mockDb({
+        scheduled_services: [VISIT_ROW],
+        visit_onsite_contacts: [{ scheduled_service_id: VISIT, phone_key: '9415558391' }],
+        messaging_audit_log: [{
+          customer_id: null,
+          sent_at: sentAt,
+          provider_message_id: mockAcceptedSid,
+          blocked_code: null,
+          metadata: { fromNumber: LINE.number, scheduled_service_id: VISIT, set_text_kind: 'gate', contact_target: 'onsite' },
+        }],
+        sms_log: [{
+          customer_id: 'c-other',
+          message_body: 'Wrong thread customer reply',
+          created_at: new Date().toISOString(),
+          metadata: {},
+        }],
+      });
+      const res = await invoke(techLineRouter, 'get', '/replies', { query: { scheduledServiceIds: VISIT, target: 'onsite' } });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.ambiguous).toBe(true);
+      expect(res.body.reply).toBeNull();
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_TECH_SET_TEXTS;
+      else process.env.GATE_TECH_SET_TEXTS = prevGate;
+    }
+  });
+
+  test('notifyTechLineText hides raw sender digits when standaloneReply is out of scope or on-site lookup throws', async () => {
+    const inserted = [];
+    mockDb({
+      _inserted: inserted,
+      technicians: [HOLDER],
+      visit_onsite_contacts: [],
+      scheduled_services: [],
+    });
+    await techLine.notifyTechLineText({
+      lineNumber: LINE.number,
+      from: ONSITE_PHONE,
+      body: 'Leaving the key in the lockbox',
+      customer: null,
+      mediaCount: 0,
+      standaloneReply: { visitId: OTHER_VISIT },
+    });
+    expect(inserted).toHaveLength(1);
+    const stored = inserted[0].row;
+    const payload = JSON.parse(stored.payload);
+    expect(stored.message).not.toContain('8391');
+    expect(payload.customer_name).toBe('On-site contact');
+    expect(payload.headline).toBe('On-site contact text');
+    const pushArg = PushService.sendToAdminUser.mock.calls[0][1];
+    expect(pushArg.title).toBe('Text from On-site contact');
+    expect(pushArg.tag).toMatch(/^tech-line-opaque-[a-f0-9]{12}$/);
+    expect(JSON.stringify(pushArg)).not.toContain('8391');
+
+    // Also test lookup error fallback (never leaks phone digits into message/title/tag)
+    inserted.length = 0;
+    PushService.sendToAdminUser.mockClear();
+    db.mockImplementation((table) => {
+      const name = String(table).split(/\s+/)[0];
+      if (name === 'visit_onsite_contacts') {
+        const fail = {};
+        for (const m of ['join', 'where', 'whereNull', 'whereNotNull', 'orderBy', 'orderByRaw']) fail[m] = jest.fn(() => fail);
+        fail.select = jest.fn(async () => { throw new Error('db down'); });
+        return fail;
+      }
+      if (name === 'tech_notifications') {
+        return { insert: jest.fn(async (row) => { inserted.push({ row }); return [1]; }) };
+      }
+      const chain = {};
+      for (const m of ['where', 'whereNull', 'whereNotNull', 'whereIn', 'orderBy', 'orderByRaw', 'limit']) chain[m] = jest.fn(() => chain);
+      chain.first = jest.fn(async () => (name === 'technicians' ? HOLDER : undefined));
+      chain.select = jest.fn(async () => []);
+      return chain;
+    });
+    await techLine.notifyTechLineText({
+      lineNumber: LINE.number,
+      from: ONSITE_PHONE,
+      body: 'Gate code 1234',
+      customer: null,
+      mediaCount: 0,
+    });
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].row.message).not.toContain('8391');
+    expect(JSON.parse(inserted[0].row.payload).customer_name).toBe('Unknown sender');
+    expect(JSON.stringify(PushService.sendToAdminUser.mock.calls[0][1])).not.toContain('8391');
+  });
+
+  test('notifyTechLineText requires exact standaloneReply.scheduledServiceId match and ignores international suffix collisions', async () => {
+    const inserted = [];
+    mockDb({
+      _inserted: inserted,
+      technicians: [HOLDER],
+      visit_onsite_contacts: [{ visit_id: VISIT, scheduled_date: TODAY, name: 'Sarah Agent', role: 'listing_agent', phone_e164: ONSITE_PHONE }],
+      scheduled_services: [],
+    });
+    // standaloneReply points to OTHER_VISIT (out of scope), even though VISIT shares the same phone -> opaque card, not VISIT!
+    await techLine.notifyTechLineText({
+      lineNumber: LINE.number, from: ONSITE_PHONE, body: 'Wrong visit', customer: null, mediaCount: 0,
+      standaloneReply: { scheduledServiceId: OTHER_VISIT },
+    });
+    const payload = JSON.parse(inserted[0].row.payload);
+    expect(payload.reply_visit_id).toBeNull();
+    expect(payload.customer_name).toBe('On-site contact');
+    expect(inserted[0].row.message).not.toContain('Sarah');
+
+    // International caller sharing last 10 digits does NOT match NANP on-site contact
+    inserted.length = 0;
+    await techLine.notifyTechLineText({
+      lineNumber: LINE.number, from: '+449415558391', body: 'Hello from UK', customer: null, mediaCount: 0,
+    });
+    expect(JSON.parse(inserted[0].row.payload).reply_target).toBeUndefined();
+    expect(inserted[0].row.message).not.toContain('Sarah');
+  });
+
+  test('customer setTextReply rejects standalone on-site inbound replies to prevent cross-visit leaks', async () => {
+    const { setTextReply } = require('../services/tech-set-texts');
+    const sentAt = new Date(Date.now() - 60_000);
+    mockDb({
+      messaging_audit_log: [{
+        sent_at: sentAt, provider_message_id: mockAcceptedSid, blocked_code: null,
+        metadata: { set_text_kind: 'gate_locked', scheduled_service_id: VISIT, fromNumber: LINE.number },
+      }],
+      sms_log: [{
+        customer_id: null, message_body: 'Standalone gate code 9999', created_at: new Date(),
+        metadata: { standalone_contact: true, onsite_contact: true, scheduled_service_id: OTHER_VISIT },
+      }],
+    });
+    const out = await setTextReply(db, {
+      customerId: 'c1', customerPhone: ONSITE_PHONE, lineNumber: LINE.number, visitIds: [VISIT],
+    });
+    expect(out.ambiguous).toBe(true);
+    expect(out.reply).toBeNull();
   });
 });

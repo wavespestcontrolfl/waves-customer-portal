@@ -134,25 +134,48 @@ async function setTextReply(conn, { customerId, customerPhone, lineNumber, visit
   if (sends.some((row) => !stopIds.has(metaOf(row).scheduled_service_id))) {
     return { setText, reply: null, ambiguous: true };
   }
-  // The shared reader guard: no unresolved send reservation (a synthetic
-  // 'sending' placeholder) is ever presented as a message.
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const { notStandaloneSmsSql, isStandaloneMessageRow } = require('../utils/call-link-override');
   const reply = await excludeUnresolvedSendReservations(conn('sms_log')
     .where({ direction: 'inbound', from_phone: customerPhone, to_phone: lineNumber })
+    .whereRaw(notStandaloneSmsSql())
     .where('created_at', '>', mine.sent_at))
     .orderBy('created_at', 'desc')
-    .first('message_body', 'created_at', 'metadata');
+    .first('customer_id', 'message_body', 'created_at', 'metadata');
   if (!reply) return { setText, reply: null, ambiguous: false };
-  const media = metaOf(reply).media;
+  const replyMeta = metaOf(reply);
+  if (isStandaloneMessageRow({ metadata: reply.metadata })
+    || (reply.customer_id && String(reply.customer_id) !== String(customerId))
+    || (replyMeta.scheduled_service_id && !stopIds.has(replyMeta.scheduled_service_id))) {
+    return { setText, reply: null, ambiguous: true };
+  }
+  const media = replyMeta.media;
   return {
     setText,
-    reply: {
-      body: String(reply.message_body || '').slice(0, REPLY_PREVIEW_CHARS),
-      receivedAt: reply.created_at,
-      mediaCount: Array.isArray(media) ? media.length : 0,
-    },
+    reply: { body: String(reply.message_body || '').slice(0, REPLY_PREVIEW_CHARS), receivedAt: reply.created_at, mediaCount: Array.isArray(media) ? media.length : 0 },
     ambiguous: false,
   };
+}
+
+const isOnSiteSetTextRow = (row) => row.customer_id == null
+  && metaOf(row).contact_target === 'onsite'
+  && Boolean(metaOf(row).set_text_kind);
+
+function hasConflictingOnSiteSend(sends, mine, stopIds) {
+  const mineMs = new Date(mine.sent_at).getTime();
+  return sends.some((row) => {
+    const meta = metaOf(row);
+    if (isOnSiteSetTextRow(row) && !stopIds.has(meta.scheduled_service_id)) return true;
+    const rowMs = new Date(row.sent_at).getTime();
+    if (!Number.isFinite(rowMs) || !Number.isFinite(mineMs) || rowMs <= mineMs) return false;
+    return row.customer_id != null || meta.contact_target !== 'onsite' || !stopIds.has(meta.scheduled_service_id);
+  });
+}
+
+function isConflictingOnSiteReply(reply, stopIds) {
+  if (reply.customer_id != null) return true;
+  const replyVisitId = metaOf(reply).scheduled_service_id;
+  return Boolean(replyVisitId && !stopIds.has(replyVisitId));
 }
 
 async function setTextReplyForOnSite(conn, { onsitePhone, lineNumber, visitIds, now = new Date() }) {
@@ -160,21 +183,18 @@ async function setTextReplyForOnSite(conn, { onsitePhone, lineNumber, visitIds, 
   const since = new Date(now.getTime() - REPLY_WINDOW_MS);
   const { _internals: { sha256 } } = require('./messaging/audit');
   const sends = (await conn('messaging_audit_log')
-    .whereNull('customer_id')
     .where({ to_hash: sha256(onsitePhone), entry_point: 'tech_line_text' })
     .whereNotNull('sent_at')
     .whereNotNull('provider_message_id')
     .where('sent_at', '>=', since)
-    .whereRaw("metadata->>'set_text_kind' IS NOT NULL")
-    .whereRaw("metadata->>'contact_target' = 'onsite'")
     .orderBy('sent_at', 'desc')
-    .select('sent_at', 'metadata', 'provider_message_id', 'blocked_code'))
+    .select('customer_id', 'sent_at', 'metadata', 'provider_message_id', 'blocked_code'))
     .filter((row) => metaOf(row).fromNumber === lineNumber && deliveredSetText(row));
-  const mine = sends.find((row) => stopIds.has(metaOf(row).scheduled_service_id));
+  const mine = sends.find((row) => isOnSiteSetTextRow(row) && stopIds.has(metaOf(row).scheduled_service_id));
   if (!mine) return { setText: null, reply: null, ambiguous: false };
   const kind = metaOf(mine).set_text_kind;
   const setText = { kind, label: setTextLabel(kind), sentAt: mine.sent_at };
-  if (sends.some((row) => !stopIds.has(metaOf(row).scheduled_service_id))) {
+  if (hasConflictingOnSiteSend(sends, mine, stopIds)) {
     return { setText, reply: null, ambiguous: true };
   }
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
@@ -182,8 +202,9 @@ async function setTextReplyForOnSite(conn, { onsitePhone, lineNumber, visitIds, 
     .where({ direction: 'inbound', from_phone: onsitePhone, to_phone: lineNumber })
     .where('created_at', '>', mine.sent_at))
     .orderBy('created_at', 'desc')
-    .first('message_body', 'created_at', 'metadata');
+    .first('customer_id', 'message_body', 'created_at', 'metadata');
   if (!reply) return { setText, reply: null, ambiguous: false };
+  if (isConflictingOnSiteReply(reply, stopIds)) return { setText, reply: null, ambiguous: true };
   const media = metaOf(reply).media;
   return {
     setText,

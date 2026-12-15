@@ -4293,7 +4293,13 @@ async function verifyOnSiteBridgeBeforeDial(callbackRow, customerNumber, ...flag
   try {
     const { resolveVisitContact } = require('../services/onsite-contact');
     const resolved = await resolveVisitContact(db, { scheduledServiceId: meta.onSiteVisitId, target: 'onsite' });
-    return !resolved.error && resolved.phone === customerNumber;
+    if (resolved.error || resolved.phone !== customerNumber) return false;
+    if (meta.initiatingTechnicianId) {
+      const { technicianVisitRowInScope } = require('../services/technician-visit-scope');
+      const actor = { technicianId: meta.initiatingTechnicianId, techRole: meta.initiatingTechRole || 'technician' };
+      if (!technicianVisitRowInScope(actor, resolved.visit)) return false;
+    }
+    return true;
   } catch {
     return false;
   }

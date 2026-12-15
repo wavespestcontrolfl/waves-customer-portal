@@ -91,18 +91,17 @@ router.get('/', async (req, res) => {
   }
 });
 
-function resolveSmsRouteTarget(req) {
-  if (req.body?.replyToNoticeId != null) {
-    return resolveReplyNoticeTarget(req, req.body.replyToNoticeId, req.body?.scheduledServiceId);
-  }
-  return visitTarget(req, req.body?.scheduledServiceId, req.body?.target);
-}
-
-function smsClaimKey(target, body) {
-  return target.target === 'onsite'
-    ? `tech-line-text:onsite:${target.visit.id}:${sentBodyHash(body)}`
-    : `tech-line-text:${target.customer.id}:${sentBodyHash(body)}`;
-}
+const resolveSmsRouteTarget = (req) => (req.body?.replyToNoticeId != null
+  ? resolveReplyNoticeTarget(req, req.body.replyToNoticeId, req.body?.scheduledServiceId)
+  : visitTarget(req, req.body?.scheduledServiceId, req.body?.target));
+const smsClaimKey = (target, body) => (target.target === 'onsite'
+  ? `tech-line-text:onsite:${target.visit.id}:${sentBodyHash(body)}`
+  : `tech-line-text:${target.customer.id}:${sentBodyHash(body)}`);
+const bridgeConflictQuery = (target, lineNumber) => (target.target === 'onsite'
+  ? { source: 'tech-click', toPhone: target.to, fromPhone: lineNumber }
+  : { source: 'tech-click', customerId: target.customer.id, fromPhone: lineNumber });
+const errorJson = (target) => (target.code ? { error: target.error, code: target.code } : { error: target.error });
+const callClaimError = (target) => `A call to this ${target.target === 'onsite' ? 'on-site contact' : 'customer'} was just started from your line — try again in a minute`;
 
 async function lookupOnSiteReplies(req, ids, lineNumber) {
   const visits = [];
@@ -113,41 +112,30 @@ async function lookupOnSiteReplies(req, ids, lineNumber) {
     if (!technicianVisitRowInScope(req, svc)) return { status: 403, json: { error: 'Not assigned to this visit' } };
     visits.push(svc);
   }
-  if (visits.some((v) => v.customer_id !== visits[0].customer_id)) {
-    return { status: 400, json: { error: "Those visits are not one customer's stop" } };
-  }
+  if (visits.some((v) => v.customer_id !== visits[0].customer_id)) return { status: 400, json: { error: "Those visits are not one customer's stop" } };
   const rows = await db('visit_onsite_contacts').whereIn('scheduled_service_id', ids).select('scheduled_service_id', 'phone_key');
   const primary = rows.find((r) => String(r.scheduled_service_id) === String(ids[0])) || rows[0];
   if (!primary) return { status: 200, json: { setText: null, reply: null, ambiguous: false } };
   const resolved = await resolveVisitContact(db, { scheduledServiceId: primary.scheduled_service_id, target: 'onsite' });
   if (resolved.error) return { status: 200, json: { setText: null, reply: null, ambiguous: false } };
   const matchingVisitIds = rows.filter((r) => r.phone_key === resolved.phoneKey).map((r) => String(r.scheduled_service_id));
-  const out = await setTextReplyForOnSite(db, { onsitePhone: resolved.phone, lineNumber, visitIds: matchingVisitIds });
-  return { status: 200, json: out };
-}
-
-function bridgeConflictQuery(target, lineNumber) {
-  if (target.target === 'onsite') return { source: 'tech-click', toPhone: target.to, fromPhone: lineNumber };
-  return { source: 'tech-click', customerId: target.customer.id, fromPhone: lineNumber };
+  return { status: 200, json: await setTextReplyForOnSite(db, { onsitePhone: resolved.phone, lineNumber, visitIds: matchingVisitIds }) };
 }
 
 function bridgeCallPayload({ req, ctx, target }) {
+  const base = { to: target.to, bridgePhone: ctx.cell, from: ctx.line.number, source: 'tech-click', adminUserId: req.technicianId };
   if (target.target === 'onsite') {
     return {
-      to: target.to, bridgePhone: ctx.cell, from: ctx.line.number, customer: null,
-      source: 'tech-click', adminUserId: req.technicianId, leadName: target.name,
+      ...base, customer: null, leadName: target.name,
       metadata: {
         scheduledServiceId: target.visit.id, onSiteVisitId: target.visit.id, onsiteContact: true,
+        initiatingTechnicianId: req.technicianId, initiatingTechRole: req.techRole || 'technician',
         customer_link_override: { customer_id: null, reason: 'visit_onsite_contact' },
       },
     };
   }
-  return {
-    to: target.to, bridgePhone: ctx.cell, from: ctx.line.number, customer: target.customer,
-    source: 'tech-click', adminUserId: req.technicianId,
-    metadata: { scheduledServiceId: target.visit.id },
-    leadName: [target.customer.first_name, target.customer.last_name].filter(Boolean).join(' ').trim(),
-  };
+  const leadName = [target.customer.first_name, target.customer.last_name].filter(Boolean).join(' ').trim();
+  return { ...base, customer: target.customer, leadName, metadata: { scheduledServiceId: target.visit.id } };
 }
 
 router.post('/sms', async (req, res, next) => {
@@ -181,16 +169,6 @@ router.post('/set-text', async (req, res, next) => {
 // changes as members finish, and a set text sent for any of them is the
 // stop's. Every id must be in the caller's scope and the same customer's.
 const MAX_STOP_VISITS = 6;
-function errorJson(target) {
-  return target.code ? { error: target.error, code: target.code } : { error: target.error };
-}
-
-function callClaimError(target) {
-  return target.target === 'onsite'
-    ? 'A call to this on-site contact was just started from your line — try again in a minute'
-    : 'A call to this customer was just started from your line — try again in a minute';
-}
-
 async function lookupCustomerReplies(req, ids, lineNumber) {
   const targets = [];
   for (const id of ids) {
@@ -198,13 +176,8 @@ async function lookupCustomerReplies(req, ids, lineNumber) {
     if (target.error) return { status: target.status, json: { error: target.error } };
     targets.push(target);
   }
-  if (targets.some((t) => t.customer.id !== targets[0].customer.id)) {
-    return { status: 400, json: { error: "Those visits are not one customer's stop" } };
-  }
-  const out = await setTextReply(db, {
-    customerId: targets[0].customer.id, customerPhone: targets[0].to, lineNumber, visitIds: ids,
-  });
-  return { status: 200, json: out };
+  if (targets.some((t) => t.customer.id !== targets[0].customer.id)) return { status: 400, json: { error: "Those visits are not one customer's stop" } };
+  return { status: 200, json: await setTextReply(db, { customerId: targets[0].customer.id, customerPhone: targets[0].to, lineNumber, visitIds: ids }) };
 }
 
 async function validateCallPrerequisites(req) {
