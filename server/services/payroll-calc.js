@@ -122,12 +122,8 @@ const TAX_YEARS = {
     simpleCompensationCapCents: 36000000,
   },
   2027: {
-    // DRAFT Pub. 15-T (2027): the IRS has posted only a draft (Nov 12 2026), and that draft's own note says its tables
-    // "illustrate what the 2027 tables would look like by using the 2026 tax parameters". So these schedules are
-    // built from the 2027 tax law instead: Rev. Proc. 2026-35 (tax rate tables + standard deductions) by Pub. 15-T's
-    // own construction, which rebuilds every 2026 cell above exactly (payroll-calc.test.js). Owner 2026-11-23 "merge
-    // now": the bell payroll-2027-tables rings when the final is out; replace with the final and drop this marker.
-    // Worksheet 1A line 1g: unchanged in the 2027 draft.
+    // IRS Pub. 15-T (2027), rev. Dec 2, 2026: Worksheet 1A line 1g and 2027 Percentage Method Tables for
+    // Automated Payroll Systems (verified cell-for-cell against the final PDF; matches Rev. Proc. 2026-35).
     noCheckboxAdjustment: { married_jointly: 12900, single: 8600, head_of_household: 8600 },
     standard: {
       married_jointly: [
