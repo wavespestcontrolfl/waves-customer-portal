@@ -250,13 +250,11 @@ function directQuoteMatchesLead(lead, directQuote, floorMs) {
 function hasPostInboundEvidence(lead, verdict, maps) {
   if (verdict && !verdict.skip) return true;
   const floorMs = effectiveFloorMs(lead, verdict);
-  const eid = lead.estimate_id ? String(lead.estimate_id) : null;
-  const lid = lead.id ? String(lead.id) : null;
-  const cid = lead.customer_id ? String(lead.customer_id) : null;
-  if (eid && directQuoteMatchesLead(lead, maps.directQuoteById.get(eid), floorMs)) return true;
-  if (lid && directQuoteMatchesLead(lead, maps.quoteByLeadId?.get(lid), floorMs)) return true;
-  if (cid && (maps.bookedByCustomer.get(cid) || 0) > floorMs) return true;
-  return Boolean(cid && (maps.customerQuotes.get(cid) || 0) > floorMs);
+  const directHit = directQuoteMatchesLead(lead, maps.directQuoteById.get(String(lead.estimate_id || '')), floorMs);
+  const leadHit = directQuoteMatchesLead(lead, maps.quoteByLeadId?.get(String(lead.id || '')), floorMs);
+  if (directHit || leadHit) return true;
+  const cid = String(lead.customer_id || '');
+  return Boolean(cid && ((maps.bookedByCustomer.get(cid) || 0) > floorMs || (maps.customerQuotes.get(cid) || 0) > floorMs));
 }
 
 async function findTouchedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}) {
