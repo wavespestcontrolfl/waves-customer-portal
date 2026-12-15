@@ -19,6 +19,7 @@ const mockMessage = jest.fn();
 const mockClaim = jest.fn();
 const mockResolveClaim = jest.fn();
 const mockClearIntake = jest.fn();
+const mockHasRecentVoicemail = jest.fn(async () => false);
 const mockPipeline = jest.fn();
 const mockBridge = jest.fn();
 
@@ -27,6 +28,7 @@ jest.mock('../services/lead-auto-reply', () => ({
   claimLeadFirstTouch: (...args) => mockClaim(...args),
   resolveLeadAutoReplyClaim: (...args) => mockResolveClaim(...args),
   clearServiceMenuIntakeState: (...args) => mockClearIntake(...args),
+  hasRecentVoicemailText: (...args) => mockHasRecentVoicemail(...args),
   isDeliveredSms: (result) => result?.sent === true && /^(SM|MM)/.test(String(result.providerMessageId || '')),
 }));
 jest.mock('../services/pipeline-manager', () => ({ onEvent: (...args) => mockPipeline(...args) }));
@@ -81,6 +83,7 @@ const context = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockHasRecentVoicemail.mockResolvedValue(false);
   mockState.lead = { id: context.leadId, customer_id: context.customerId, phone: '+19415550100', status: 'new' };
   mockState.customer = { id: context.customerId, phone: '+19415550100', first_name: 'Sam' };
   mockState.activity = null;
@@ -135,6 +138,26 @@ test('a blocked send still settles (releases) the first-touch claim', async () =
 
   expect(result).toMatchObject({ sent: false, blocked: true, code: 'SMS_OPTED_OUT' });
   expect(mockResolveClaim).toHaveBeenCalledWith('9415550100', { sent: false, blocked: true, code: 'SMS_OPTED_OUT' });
+});
+
+test('a concurrent voicemail text claimed during agent prep blocks inside withSmsHandoff before Twilio dispatch', async () => {
+  mockClaim.mockResolvedValue({ claimed: true, phoneDigits: '9415550100' });
+  mockHasRecentVoicemail.mockResolvedValue(true);
+  const dispatch = jest.fn(async () => ({ ok: true }));
+  mockMessage.mockImplementation(async (input) => {
+    const verdict = await input.withSmsHandoff(dispatch);
+    return verdict.ok
+      ? { sent: true, providerMessageId: 'SM_fixture', auditLogId: 'audit-1' }
+      : { sent: false, blocked: true, deliveryOutcome: 'not_sent', code: verdict.code, reason: verdict.reason };
+  });
+
+  const result = await executeLeadTool('send_lead_response', { message: 'Thanks for reaching out!' }, context);
+
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(mockHasRecentVoicemail).toHaveBeenCalledWith('+19415550100', mockDb);
+  expect(result).toMatchObject({ sent: false, blocked: true, code: 'RECENT_VOICEMAIL_TEXT' });
+  expect(mockResolveClaim).toHaveBeenCalledWith('9415550100', expect.objectContaining({ blocked: true, code: 'RECENT_VOICEMAIL_TEXT' }));
+  expect(mockClearIntake).not.toHaveBeenCalled();
 });
 
 test('a thrown provider send settles the claim on the fail-closed rules before rethrowing', async () => {

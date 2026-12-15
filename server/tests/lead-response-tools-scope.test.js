@@ -27,6 +27,7 @@ jest.mock('../services/lead-auto-reply', () => ({
   claimLeadFirstTouch: async (phone) => ({ claimed: true, phoneDigits: String(phone).slice(-10) }),
   resolveLeadAutoReplyClaim: async () => {},
   clearServiceMenuIntakeState: async () => {},
+  hasRecentVoicemailText: async () => false,
   isDeliveredSms: (result) => result?.sent === true && /^(SM|MM)/.test(String(result.providerMessageId || '')),
 }));
 const mockState = {};

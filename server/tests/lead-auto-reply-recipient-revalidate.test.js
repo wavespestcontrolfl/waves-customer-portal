@@ -35,6 +35,11 @@ jest.mock('../models/db', () => {
     return chain;
   };
   const db = jest.fn(tableChain);
+  db.transaction = jest.fn(async (fn) => {
+    const trx = jest.fn(tableChain);
+    trx.isTransaction = true;
+    return fn(trx);
+  });
   db.__tableChain = tableChain;
   return db;
 });
@@ -48,6 +53,7 @@ jest.mock('../utils/customer-comms-lock', () => ({
     const trx = jest.fn(db.__tableChain);
     return fn(trx);
   },
+  lockSmsPhone: jest.fn(async () => {}),
 }));
 jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: (...args) => mockSend(...args),
