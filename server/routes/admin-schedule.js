@@ -10416,13 +10416,16 @@ async function scheduleCreateHandler(req, res, next) {
     const zeroCallbackPrice = resolvedIsCallback && customerEligibleForFreeCallback(customer) && !explicitPriceProvided;
 
     // Re-service fold (GATE_RESERVICE_FOLD): after validation and pricing reads, before the first write. Only a FREE re-service
-    // with no add-on line folds: a priced re-service or an add-on carries a charge or line a moved plan visit would drop.
+    // with no add-on line and no on-site contact folds: a priced re-service, an add-on, or an on-site contact carries visit-specific
+    // details that moving an existing plan visit would drop or overwrite.
     // A moved plan visit is the whole answer (nothing is created); a refused move books the re-service as before, with the
     // reason in `warnings`.
     const reserviceFold = await officeReserviceFold({
       req, customerId, serviceKey: serviceRecord?.service_key, isRecurring, isCallback: resolvedIsCallback, scheduledDate, windowStart,
       customerAskedTime,
-      free: zeroCallbackPrice === true && (!serviceAddons || (Array.isArray(serviceAddons) && !serviceAddons.length)),
+      free: zeroCallbackPrice === true
+        && (!serviceAddons || (Array.isArray(serviceAddons) && !serviceAddons.length))
+        && parsedOnSiteContact.action !== 'set',
       // The office's technician choice: an explicit Unassigned = null (the moved visit is unassigned); no technician chosen
       // or found = undefined (the plan visit keeps its own).
       bookingProperty, technicianId: assignmentMode === 'unassigned' ? null : (resolvedTechId || undefined),
