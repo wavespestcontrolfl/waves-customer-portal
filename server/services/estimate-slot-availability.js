@@ -1793,7 +1793,8 @@ function firstDayAvailabilityForLead(bookable, rainTierOf = null) {
   const list = Array.isArray(bookable) ? bookable : [];
   if (list.some((s) => s?.date === raw.date && !isWetOutdoorSlot(s, rainTierOf))) return raw;
   const nonWet = list.filter((s) => !isWetOutdoorSlot(s, rainTierOf));
-  return nonWet.length ? firstDayAvailability(nonWet) : raw;
+  const lead = nonWet.length ? firstDayAvailability(nonWet) : null;
+  return lead ? { date: lead.date, openCount: list.filter((s) => s?.date === lead.date).length } : raw;
 }
 
 // Route-first ordering (GATE_GEO_SLOT_RANKING): the first card keeps the

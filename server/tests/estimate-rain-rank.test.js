@@ -85,6 +85,10 @@ describe('firstDayAvailabilityForLead and withMakeRoomSlot rain alignment', () =
   test('firstDayAvailabilityForLead advances to the lead dry day when all first-day slots are wet', () => {
     const allFirstWet = [slot(D1, '13:00'), slot(D1, '14:00'), slot(D2, '09:00'), slot(D2, '10:00')];
     expect(firstDayAvailabilityForLead(allFirstWet, wetTier)).toEqual({ date: D2, openCount: 2 });
+    // Promoted lead day counts all bookable windows on that day (dry + wet) so scarcity is never overstated.
+    const mixedPromotedTier = (s) => ((s.date === D1 || (s.date === D2 && s.windowStart >= '13:00')) ? 2 : 0);
+    const promotedMixed = [slot(D1, '13:00'), slot(D2, '09:00'), slot(D2, '13:00'), slot(D2, '14:00')];
+    expect(firstDayAvailabilityForLead(promotedMixed, mixedPromotedTier)).toEqual({ date: D2, openCount: 3 });
     // Partly dry first day stays on D1
     const mixed = [slot(D1, '09:00'), slot(D1, '14:00'), slot(D2, '09:00')];
     expect(firstDayAvailabilityForLead(mixed, wetTier)).toEqual({ date: D1, openCount: 2 });
