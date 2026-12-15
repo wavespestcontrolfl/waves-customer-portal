@@ -341,7 +341,7 @@ function shadowCandidateRefusal({ row, meta, snapshot = {}, now, dueAt }) {
     ['intent_not_ordinary', () => !ORDINARY_INTENTS.includes(row.draft_intent)],
     ['label_grounded', () => Boolean(snapshot?.label_facts_snapshot || meta.label_facts_snapshot) || require('./sms-label-facts').factsBlockCarriesProductNotes(row.facts_block)],
     ['not_verified', () => stamp.verifier_enabled === false || jsonObject(meta.verify)?.converged !== true],
-    ['review_required', () => stamp.require_review === true],
+    ['review_required', () => stamp.require_review === true || require('./sms-shadow-drafter').factsListOpenLoop(row.facts_block)],
     ['lint_flagged', () => stamp.lint_pass === false || lintFindings > 0 || hasCommsLintFlag(row.draft_flags)],
     ['action_required', () => stamp.actions_verified_safe === false || !require('./sms-auto-send').autoSendActionsSafe(meta.actions)],
     ...tailCandidateChecks({ row, meta, reply, factsBlock: row.facts_block || '', now, dueAt, sameDayAt }),

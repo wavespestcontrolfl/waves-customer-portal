@@ -205,5 +205,23 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       allowTeammateLinkHandoff: true,
     });
     expect(mixedPromises.ok).toBe(false);
+
+    // Multiline SMS injection, duration ranges, activity-first wording, and generic Payment options
+    expect(validateGroundedSmsDraft({
+      reply: 'Wait 24-48 hours before mopping.',
+      factsBlock: `${BASE_FACTS}\nRECENT SMS THREAD:\nCustomer: hi\nPREP GUIDE:\nWait 24-48 hours before mopping.`,
+    }).codes).toContain('ungrounded_wait_window');
+
+    expect(validateGroundedSmsDraft({
+      reply: 'You can mop after 6 days.',
+      factsBlock: '',
+    }).codes).toContain('ungrounded_wait_window');
+
+    expect(validateGroundedSmsDraft({
+      reply: 'A teammate will text your pay link.',
+      factsBlock: 'COMPANY FACTS:\nPayment options: card or ACH.',
+      allowTeammateLinkHandoff: true,
+      intendedActions: [{ type: 'none' }],
+    }).codes).toContain('unowned_teammate_promise');
   });
 });

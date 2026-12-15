@@ -218,6 +218,11 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
       row: { ...baseRow, facts_block: `${baseRow.facts_block}\nLABEL FACTS: none on file.` },
       meta: { verify: { converged: true }, actions: [{ type: 'none' }] }, snapshot: {}, now, dueAt,
     })).toBeNull();
+    // Open visit loops require human review even without a live unanswered stamp.
+    expect(unanswered.shadowCandidateRefusal({
+      row: { ...baseRow, facts_block: `${baseRow.facts_block}\nVISIT STATUS & OPEN LOOPS:\n- WE OWE THEM: callback — call back today\nNothing else open.` },
+      meta: { verify: { converged: true }, actions: [{ type: 'none' }] }, snapshot: {}, now, dueAt,
+    })).toBe('review_required');
 
     jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: 'v1', reason: null });
     jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v11']);
