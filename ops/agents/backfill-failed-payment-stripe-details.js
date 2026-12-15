@@ -157,28 +157,14 @@ async function resolveStripePiForRow(row, meta, cardRow, attemptRow, fetchImpl) 
   return candidates.length === 1 ? candidates[0] : null;
 }
 
-function pmCreatedIso(pm) {
-  const sec = Number(pm && pm.created);
-  return Number.isFinite(sec) && sec > 0 ? new Date(sec * 1000).toISOString() : null;
-}
-
 function mergePmIntoDecline(decline, pm) {
-  const pmCreated = decline.pm_created_at || pmCreatedIso(pm);
-  if (!pm || pm.type !== 'card') {
-    return { ...decline, payment_method_type: decline.payment_method_type || (pm && pm.type) || null, pm_created_at: pmCreated };
+  const filled = extractStripeDeclineDetails({ payment_method: pm, code: 'enrich' });
+  if (!filled) return decline;
+  const out = { ...decline };
+  for (const key of ['payment_method_type', 'wallet_type', 'card_brand', 'card_last4', 'card_funding', 'pm_created_at']) {
+    if (!out[key] && filled[key]) out[key] = filled[key];
   }
-  const card = pm.card || {};
-  const wallet = card.wallet && typeof card.wallet.type === 'string' ? card.wallet.type.trim().toLowerCase() : null;
-  // Preserve attempt-time card/wallet details; fill ONLY missing fields from the verified PM.
-  return {
-    ...decline,
-    payment_method_type: decline.payment_method_type || 'card',
-    wallet_type: decline.wallet_type || wallet,
-    card_brand: decline.card_brand || card.brand || null,
-    card_last4: decline.card_last4 || card.last4 || null,
-    card_funding: decline.card_funding || card.funding || null,
-    pm_created_at: pmCreated,
-  };
+  return out;
 }
 
 async function enrichFromPaymentMethod(decline, cardRow, pi, fetchImpl) {
