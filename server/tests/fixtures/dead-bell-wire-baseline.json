@@ -32,6 +32,9 @@
     "server/services/bell-banners.js": {
       "dynamic-trigger-key": 1
     },
+    "server/services/booking-funnel-canary.js": {
+      "silenced-needs-you-bell": 1
+    },
     "server/services/booking/new-caller-visit-bells.js": {
       "silenced-needs-you-bell": 1
     },
@@ -170,6 +173,9 @@
       "silenced-needs-you-bell": 1
     },
     "server/services/series-price-guards.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/sms-draft-canary.js": {
       "silenced-needs-you-bell": 1
     },
     "server/services/sms-operational-actions.js": {
