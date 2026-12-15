@@ -756,6 +756,12 @@ function sameEmailOrGmail(a, b) {
   return Boolean(ga && ga === gmailCanonicalMailbox(b));
 }
 
+function distinctCallerEmail(v2CallerEmail, secList) {
+  const clean = cleanValidEmailOrNull(v2CallerEmail);
+  if (!clean) return null;
+  return secList.some((sec) => sameEmailOrGmail(clean, sec)) ? null : clean;
+}
+
 /**
  * Deterministic check: does `email` belong to a secondary contact rather than
  * the caller? Covers exact/Gmail-dot matches plus small whole-address spelling
@@ -766,22 +772,21 @@ function emailBelongsToSecondaryContact({ email, v2CallerEmail = null, secondary
   const cand = cleanValidEmailOrNull(email);
   const secList = normalizeEmailList(secondaryEmails);
   if (!cand || !secList.length) return false;
-  const v2Caller = cleanValidEmailOrNull(v2CallerEmail);
-  if (v2Caller && sameEmailOrGmail(cand, v2Caller)) return false;
-
+  // Exact / Gmail-equivalent match to a secondary contact ALWAYS wins, even if
+  // V2 mistakenly duplicated the secondary email onto caller.email too.
   let minSecDist = SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1;
   for (const sec of secList) {
     if (sameEmailOrGmail(cand, sec)) return true;
     const dist = boundedEditDistance(cand, sec, SECONDARY_EMAIL_MAX_EDIT_DISTANCE);
     if (dist < minSecDist) minSecDist = dist;
   }
+  const caller = distinctCallerEmail(v2CallerEmail, secList);
+  if (caller && sameEmailOrGmail(cand, caller)) return false;
   if (minSecDist > SECONDARY_EMAIL_MAX_EDIT_DISTANCE) return false;
-  if (v2Caller) {
-    const callerDist = boundedEditDistance(cand, v2Caller, SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1);
-    return minSecDist < callerDist;
+  if (caller) {
+    return minSecDist < boundedEditDistance(cand, caller, SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1);
   }
-  const local = cand.split('@')[0] || '';
-  return local.length >= 4;
+  return cand.split('@')[0].length >= 4;
 }
 
 /**
@@ -791,12 +796,12 @@ function emailBelongsToSecondaryContact({ email, v2CallerEmail = null, secondary
  * no dictated email may be attributed to the caller at any edit distance.
  */
 function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {
-  const entries = (Array.isArray(dictation?.emails) ? dictation.emails : [])
-    .filter((e) => e && ((Array.isArray(e.candidates) && e.candidates.length > 0) || e.raw_spoken));
+  const rawEntries = Array.isArray(dictation?.emails) ? dictation.emails : [];
+  const entries = rawEntries.filter((e) => e && ((Array.isArray(e.candidates) && e.candidates.length > 0) || e.raw_spoken));
   if (!entries.length) return null;
   const secList = normalizeEmailList(secondaryEmails);
   if (!secList.length) return entries[0];
-  const v2Caller = cleanValidEmailOrNull(v2CallerEmail);
+  const v2Caller = distinctCallerEmail(v2CallerEmail, secList);
   if (!v2Caller && entries.length <= secList.length) return null;
 
   for (const entry of entries) {

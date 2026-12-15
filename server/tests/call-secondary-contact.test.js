@@ -1162,8 +1162,50 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
     });
     expect(skippedLead).toBe(false);
 
-    // ZIP-only lead + no estimate address still owes street clarify
-    db.mockImplementation((table) => makeChain(table === 'leads' ? { address: 'Parrish FL 34219' } : null));
+    // ZIP-only lead + directly linked leads.estimate_id with real street skips street clarify
+    const estWhereCalls = [];
+    db.mockImplementation((table) => {
+      const c = {
+        where: (arg) => {
+          if (table === 'estimates' && typeof arg === 'function') arg.call(c);
+          else if (table === 'estimates') estWhereCalls.push(arg);
+          return c;
+        },
+        whereNull: () => c,
+        whereNotIn: () => c,
+        whereRaw: () => c,
+        orWhereRaw: () => c,
+        orWhere: (arg) => {
+          if (table === 'estimates') estWhereCalls.push(arg);
+          return c;
+        },
+        orderBy: () => c,
+        first: async () => (table === 'leads'
+          ? { address: '34219 Parrish FL', estimate_id: 'est-linked-1' }
+          : { address: '12345 Florida Ave, Bradenton FL' }),
+      };
+      return c;
+    });
+    const skippedViaLeadEstimateFk = await resolveStreetClarifyOwed({
+      clarifyUnitOwed: false,
+      hasStreet: false,
+      customerId: null,
+      createdCustomerFromCall: false,
+      leadId: 'lead-fk',
+      callSid: 'CA-synthetic-guard-3b',
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      callAgreedPrice: null,
+      extracted: {},
+      v2CanonicalExtraction: null,
+      voicemailLeadPath: false,
+      v2DoNotContact: false,
+    });
+    expect(skippedViaLeadEstimateFk).toBe(false);
+    expect(estWhereCalls).toContainEqual({ id: 'est-linked-1' });
+
+    // Locality-only lead + no estimate address still owes street clarify
+    db.mockImplementation((table) => makeChain(table === 'leads' ? { address: '34219 Parrish FL', estimate_id: null } : null));
     const owedZipOnly = await resolveStreetClarifyOwed({
       clarifyUnitOwed: false,
       hasStreet: false,

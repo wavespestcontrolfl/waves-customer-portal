@@ -283,6 +283,17 @@ describe('emailBelongsToSecondaryContact & selectCallerEmailDictationEntry', () 
       email: 'ellena.reed@acne.biz',
       secondaryEmails: ['ellena.reed@acme.biz'],
     })).toBe(true);
+    // Exact / Gmail-equivalent match to secondary ALWAYS wins even if V2 duplicated it into caller.email
+    expect(emailBelongsToSecondaryContact({
+      email: 'ellena.reed@acme.biz',
+      v2CallerEmail: 'ellena.reed@acme.biz',
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    })).toBe(true);
+    expect(emailBelongsToSecondaryContact({
+      email: 'jane.doe@gmail.com',
+      v2CallerEmail: 'janedoe@gmail.com',
+      secondaryEmails: ['janedoe@gmail.com'],
+    })).toBe(true);
   });
 
   test('protects distinct caller emails at the same firm or spouse accounts when V2 extracted both', () => {

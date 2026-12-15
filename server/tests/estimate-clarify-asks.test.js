@@ -571,6 +571,28 @@ describe('recordClarifyAnswer', () => {
     expect(flags.copy_stale).toBe(true);
   });
 
+  test('recordClarifyAnswer refuses to retire a different lead/call ask when linkage mismatches', async () => {
+    mockState.existingDraft = {
+      id: 'pending-prop-b',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-B', call_log_id: 'call-B' }),
+    };
+    const mismatch = await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'], leadId: 'lead-A', callLogId: 'call-A' });
+    expect(mismatch).toEqual({ recorded: false });
+    expect(mockState.updates).toHaveLength(0);
+    expect(mockCloseAdminAlertKeys).not.toHaveBeenCalled();
+
+    const matched = await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'], leadId: 'lead-B', callLogId: 'call-B' });
+    expect(matched).toEqual({ recorded: true, items: ['street_address'] });
+    expect(mockCloseAdminAlertKeys).toHaveBeenCalledWith(
+      expect.anything(),
+      ['estimate-clarify:pending-prop-b'],
+      'clarify_answered',
+      expect.any(Object),
+    );
+  });
+
   test('irrelevant items or no awaiting ask record nothing', async () => {
     expect((await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'] })).recorded).toBe(false);
     mockState.existingDraft = {
@@ -598,8 +620,10 @@ describe('hasStreetHouseNumber & Florida numbered-street extractAddressReply', (
     expect(hasStreetHouseNumber('1420 118 Terrace E')).toBe(true);
     expect(hasStreetHouseNumber('1200 SR 70 E, Bradenton FL')).toBe(true);
     expect(hasStreetHouseNumber('410-B Oak Ave')).toBe(true);
+    expect(hasStreetHouseNumber('12345 Florida Ave, Bradenton FL')).toBe(true);
     expect(hasStreetHouseNumber('Parrish FL 34219')).toBe(false);
     expect(hasStreetHouseNumber('34219 FL')).toBe(false);
+    expect(hasStreetHouseNumber('34219 Parrish FL')).toBe(false);
     expect(hasStreetHouseNumber('34219-1234 Florida')).toBe(false);
     expect(hasStreetHouseNumber('Lakewood Ranch')).toBe(false);
     expect(hasStreetHouseNumber('')).toBe(false);
@@ -614,10 +638,13 @@ describe('hasStreetHouseNumber & Florida numbered-street extractAddressReply', (
     expect(extractAddressReply('1420 118TH TER E, Parrish FL 34219')).toBe('1420 118TH TER E, Parrish FL 34219');
     expect(extractAddressReply('1420 118 Terrace E')).toBe('1420 118 Terrace E');
     expect(extractAddressReply("It's 1420 118th Terrace E, Parrish FL 34219")).toBe('1420 118th Terrace E, Parrish FL 34219');
+    expect(extractAddressReply('12345 Florida Ave, Bradenton FL')).toBe('12345 Florida Ave, Bradenton FL');
+    expect(extractAddressReply("It's 12345 Florida Ave")).toBe('12345 Florida Ave');
     expect(extractAddressReply('1200 SR 70, Bradenton FL 34203')).toBe('1200 SR 70, Bradenton FL 34203');
     expect(extractAddressReply('5400 US 301 Ellenton FL')).toBe('5400 US 301 Ellenton FL');
     expect(extractAddressReply('2 dogs and pest control')).toBeNull();
     expect(extractAddressReply('34219 FL')).toBeNull();
+    expect(extractAddressReply('34219 Parrish FL')).toBeNull();
     expect(extractAddressReply('Parrish FL 34219')).toBeNull();
   });
 });

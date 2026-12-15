@@ -41,6 +41,33 @@ function resolveDictationSecondaryGuard({
   return { v2CallerEmail, secondaryEmails, callerEntry, emailDecision };
 }
 
+async function hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid }) {
+  const lead = leadId
+    ? await db('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'estimate_id').catch(() => null)
+    : null;
+  if (hasStreetHouseNumber(lead && lead.address)) {
+    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on lead`);
+    return true;
+  }
+  const leadEstimateId = lead ? lead.estimate_id : null;
+  const est = await db('estimates')
+    .whereNull('archived_at')
+    .whereNotIn('status', ['declined', 'expired', 'cancelled'])
+    .where(function matchLeadOrCustomer() {
+      if (leadEstimateId) this.orWhere({ id: leadEstimateId });
+      if (leadId) this.orWhereRaw("estimate_data->>'lead_id' = ?", [String(leadId)]);
+      if (customerId) this.orWhere({ customer_id: customerId });
+    })
+    .orderBy('created_at', 'desc')
+    .first('address')
+    .catch(() => null);
+  if (hasStreetHouseNumber(est && est.address)) {
+    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
+    return true;
+  }
+  return false;
+}
+
 async function resolveStreetClarifyOwed({
   db,
   clarifyUnitOwed,
@@ -83,31 +110,7 @@ async function resolveStreetClarifyOwed({
     return false;
   }
   if (!leadId && !customerId) return true;
-  const existingLeadRow = leadId
-    ? await db('leads').where({ id: leadId }).whereNull('deleted_at').first('address').catch(() => null)
-    : null;
-  if (hasStreetHouseNumber(existingLeadRow?.address)) {
-    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on lead`);
-    return false;
-  }
-  const existingEstRow = await db('estimates')
-    .whereNull('archived_at')
-    .whereNotIn('status', ['declined', 'expired', 'cancelled'])
-    .where(function matchLeadOrCustomer() {
-      if (leadId) this.whereRaw("estimate_data->>'lead_id' = ?", [String(leadId)]);
-      if (customerId) {
-        if (leadId) this.orWhere({ customer_id: customerId });
-        else this.where({ customer_id: customerId });
-      }
-    })
-    .orderBy('created_at', 'desc')
-    .first('address')
-    .catch(() => null);
-  if (hasStreetHouseNumber(existingEstRow?.address)) {
-    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
-    return false;
-  }
-  return true;
+  return !(await hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid }));
 }
 
 module.exports = {

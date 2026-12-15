@@ -1052,21 +1052,21 @@ function extractBedroomReply(body, { bareNumberOk = false } = {}) {
   return null;
 }
 
-const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
+const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|pass|run|trace|bend|cove|path|walk|xing|crossing|plz|plaza|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
 const STREET_HOUSE_NUMBER_START_RE = /^\s*\d{1,6}(?:-[A-Za-z0-9]+)?\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/i;
-const ZIP_ONLY_PREFIX_RE = /^\s*\d{5}(?:-\d{4})?\s+(?:fl|florida)\b/i;
 const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/gi;
 
 /**
  * True only when `address` starts with a real house number + street name
- * (including numbered streets like "1420 118th Terrace E" or "4810 92nd Cir E"),
- * rejecting ZIP-only strings like "Parrish FL 34219" or "34219 FL".
+ * (including numbered streets like "1420 118th Terrace E" or "4810 92nd Cir E",
+ * and five-digit house numbers like "12345 Florida Ave") AND carries street-type
+ * evidence, rejecting locality-only strings like "Parrish FL 34219", "34219 FL",
+ * or "34219 Parrish FL".
  */
 function hasStreetHouseNumber(address) {
   const text = String(address || '').trim();
   if (text.length < 5) return false;
-  if (ZIP_ONLY_PREFIX_RE.test(text)) return false;
-  return STREET_HOUSE_NUMBER_START_RE.test(text);
+  return STREET_HOUSE_NUMBER_START_RE.test(text) && CLARIFY_STREET_SUFFIX_RE.test(text);
 }
 
 function extractAddressReply(body) {
@@ -1074,11 +1074,11 @@ function extractAddressReply(body) {
   if (!text) return null;
   // Whole-body address reply ("123 Main St, Sarasota 34239" or numbered
   // Florida streets like "1420 118th Terrace E Parrish FL 34219").
-  if (STREET_HOUSE_NUMBER_START_RE.test(text) && !ZIP_ONLY_PREFIX_RE.test(text) && text.length <= 160) {
+  if (STREET_HOUSE_NUMBER_START_RE.test(text) && text.length <= 160) {
     const clause = text.split(/[.;!?\n]/)[0];
     const cut = clause.split(/\s+(?:for|about|regarding|because|since|need|want|please|thanks)\b/i)[0].trim();
     // Suffix required even on whole-body replies — "2 dogs and pest
-    // control" starts with digits but is not an address.
+    // control" or "34219 Parrish FL" must not look like an address.
     if (cut.length >= 6 && CLARIFY_STREET_SUFFIX_RE.test(cut)) return cut;
   }
   // Embedded ("it's 123 Main St, Sarasota") — suffix required, latest wins.
@@ -1088,7 +1088,7 @@ function extractAddressReply(body) {
     // for pest control") — connector words end the address.
     const clause = text.slice(match.index).split(/[.;!?\n]/)[0];
     const candidate = clause.split(/\s+(?:for|about|regarding|because|since|need|want|please|thanks)\b/i)[0].trim();
-    if (candidate.length >= 6 && candidate.length <= 160 && !ZIP_ONLY_PREFIX_RE.test(candidate) && CLARIFY_STREET_SUFFIX_RE.test(candidate)) {
+    if (candidate.length >= 6 && candidate.length <= 160 && CLARIFY_STREET_SUFFIX_RE.test(candidate)) {
       best = candidate;
     }
   }
@@ -1699,7 +1699,16 @@ function parseDraftFlags(raw) {
   }
 }
 
-async function recordClarifyAnswer({ phone, items = [] }) {
+function clarifyLinkageMatches(flags, ref) {
+  const leadId = ref.leadId ? String(ref.leadId) : '';
+  const callLogId = ref.callLogId ? String(ref.callLogId) : '';
+  const draftLead = flags.lead_id ? String(flags.lead_id) : '';
+  const draftCall = flags.call_log_id ? String(flags.call_log_id) : '';
+  if ((!leadId && !callLogId) || (!draftLead && !draftCall)) return true;
+  return (Boolean(leadId) && leadId === draftLead) || (Boolean(callLogId) && callLogId === draftCall);
+}
+
+async function recordClarifyAnswer({ phone, items = [], leadId = null, callLogId = null }) {
   try {
     if (!clarifyAsksEnabled() || !items.length) return { recorded: false };
     const allDigits = String(phone || '').replace(/\D/g, '');
@@ -1733,6 +1742,7 @@ async function recordClarifyAnswer({ phone, items = [] }) {
         .first();
       if (!awaiting) return { recorded: false };
       const flags = parseDraftFlags(awaiting.flags);
+      if (!clarifyLinkageMatches(flags, { leadId, callLogId })) return { recorded: false };
       const missing = Array.isArray(flags.missing) ? flags.missing : [];
       const recorded = missing.filter((item) => items.includes(item));
       if (!recorded.length) return { recorded: false };

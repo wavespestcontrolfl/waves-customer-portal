@@ -1864,7 +1864,12 @@ describe('post-draft street_address clarify retirement', () => {
     });
     expect(result.created).toBe(true);
     expect(mockRecordClarifyAnswer).toHaveBeenCalledTimes(1);
-    expect(mockRecordClarifyAnswer).toHaveBeenCalledWith({ phone: '+19415550142', items: ['street_address'] });
+    expect(mockRecordClarifyAnswer).toHaveBeenCalledWith({
+      phone: '+19415550142',
+      items: ['street_address'],
+      leadId: null,
+      callLogId: null,
+    });
   });
 
   test('does not retire a street_address clarify ask when merely inheriting an existing customer saved address', async () => {
@@ -1888,14 +1893,14 @@ describe('post-draft street_address clarify retirement', () => {
     expect(mockRecordClarifyAnswer).not.toHaveBeenCalled();
   });
 
-  test('retires a street_address clarify ask when an existing customer regathers a new address', async () => {
+  test('retires a street_address clarify ask when an existing customer supplies a second property (even without regather)', async () => {
     mockComposeIntent.mockResolvedValue({ intent: draftIntent('1420 118th Terrace E, Parrish, FL 34219'), model: 'test-model' });
     const result = await runDraftPipeline({
       context: {
-        call: { twilio_call_sid: 'CA-synthetic-4' },
+        call: { id: 'call-99', twilio_call_sid: 'CA-synthetic-4' },
         phone: '+19415550142',
-        lead: null,
-        leadIsForThisCall: false,
+        lead: { id: 'lead-99', address: '1420 118th Terrace E, Parrish, FL 34219' },
+        leadIsForThisCall: true,
         customer: { id: 'cust-1', address_line1: '900 Oak Ave', city: 'Bradenton', state: 'FL', zip: '34205' },
         customerPhoneAmbiguous: false,
         extraction: {},
@@ -1906,7 +1911,39 @@ describe('post-draft street_address clarify retirement', () => {
       quotePromised: true,
     });
     expect(result.created).toBe(true);
-    expect(mockRecordClarifyAnswer).toHaveBeenCalledWith({ phone: '+19415550142', items: ['street_address'] });
+    expect(mockRecordClarifyAnswer).toHaveBeenCalledWith({
+      phone: '+19415550142',
+      items: ['street_address'],
+      leadId: 'lead-99',
+      callLogId: 'call-99',
+    });
+  });
+
+  test('parks a street_address clarify fallback when composer schema validation fails on a promised call without an address', async () => {
+    mockComposeIntent.mockResolvedValue({ intent: null, errors: ['invalid schema'] });
+    const result = await runDraftPipeline({
+      context: {
+        call: { id: 'call-fail-1', twilio_call_sid: 'CA-synthetic-fail' },
+        phone: '+19415550142',
+        lead: { id: 'lead-fail-1', first_name: 'Pat' },
+        leadIsForThisCall: true,
+        customer: null,
+        customerPhoneAmbiguous: false,
+        extraction: {},
+        transcript: 'synthetic transcript',
+      },
+      origin: enginePrivate.CALL_ORIGIN,
+      result: { lane: null, created: false },
+      quotePromised: true,
+    });
+    expect(result.lane).toBe('red');
+    expect(mockParkClarify).toHaveBeenCalledWith(expect.objectContaining({
+      missing: ['street_address'],
+      phone: '+19415550142',
+      leadId: 'lead-fail-1',
+      callLogId: 'call-fail-1',
+      source: 'estimator_engine_fallback',
+    }));
   });
 
   test('dryRun never retires clarify asks', async () => {
