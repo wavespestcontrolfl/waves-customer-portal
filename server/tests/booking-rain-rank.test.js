@@ -9,7 +9,7 @@
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { rainFitFor, isWetWindow, rainTier, rainClassOf, withCatalogKeys, RAIN_OK_KEYS } = require('../services/scheduling/rain-fit');
+const { rainFitFor, rainAfterHoursFor, isWetWindow, rainTier, rainClassOf, withCatalogKeys, RAIN_OK_KEYS } = require('../services/scheduling/rain-fit');
 const { _test: traceRules } = require('../services/service-report/trace-eligibility');
 const { buildBestRows } = require('../services/scheduling/find-time-hints');
 
@@ -533,5 +533,31 @@ describe('best rows rank by rain fit', () => {
   test('no forecast: drive-only order (fail open)', async () => {
     const out = await run(['General Pest Control'], jest.fn(async () => null));
     expect(out.rows.day.map((c) => c.start_time)).toEqual(['14:00', '08:00', '09:00']);
+  });
+
+  test('rainAfterHoursFor and 4-hour lawn spray tail in isWetWindow and buildBestRows', async () => {
+    expect(rainAfterHoursFor(['Lawn Care'])).toBe(4);
+    expect(rainAfterHoursFor([{ name: 'Lawn Care Re-Service', serviceKey: 'lawn_re_service' }])).toBe(4);
+    expect(rainAfterHoursFor(['Tree & Shrub'])).toBe(3);
+    expect(rainAfterHoursFor(['General Pest Control'])).toBe(2);
+    expect(rainAfterHoursFor(['General Pest Control', 'Lawn Care'])).toBe(4);
+    expect(rainAfterHoursFor([{ name: 'Lawn Inspection', serviceKey: 'lawn_inspection' }])).toBe(2);
+    expect(rainAfterHoursFor([])).toBe(2);
+
+    // Storm at 14:00-16:00 on TODAY: 10:00-11:00 has rain 3 hours after visit end.
+    expect(isWetWindow(hourly, { date: TODAY, start_time: '10:00', end_time: '11:00' }, TODAY, 2)).toBe(false);
+    expect(isWetWindow(hourly, { date: TODAY, start_time: '10:00', end_time: '11:00' }, TODAY, 4)).toBe(true);
+    // 09:00-10:00 ends at 10:00 -> 4 hours later is 14:00 (not included since loop checks < 14:00): dry.
+    expect(isWetWindow(hourly, { date: TODAY, start_time: '09:00', end_time: '10:00' }, TODAY, 4)).toBe(false);
+
+    const dayWith10 = [{ date: TODAY, status: 'open', hours: [h(TODAY, '10:00', 2), h(TODAY, '08:00', 25)] }];
+    const runWith = (serviceTypes) => buildBestRows(dayWith10, {
+      pickedDate: TODAY, today: TODAY, lat: 1, lng: 2, serviceTypes,
+      deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: async () => hourly },
+    });
+    // Pest (2 h tail): 10:00 (drive 2) stays dry and wins ahead of 08:00 (drive 25).
+    expect((await runWith(['General Pest Control'])).rows.day.map((c) => c.start_time)).toEqual(['10:00', '08:00']);
+    // Lawn (4 h tail): 10:00 hits the 14:00 storm (3 h after end) so dry 08:00 wins first.
+    expect((await runWith(['Lawn Care'])).rows.day.map((c) => c.start_time)).toEqual(['08:00', '10:00']);
   });
 });

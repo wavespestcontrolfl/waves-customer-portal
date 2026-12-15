@@ -11,7 +11,7 @@
  * enforcer).
  */
 
-const { rainFitFor, rainTierOf, rankingNeedsForecast, boundedHourlyRain } = require('./rain-fit');
+const { rainFitFor, rainAfterHoursFor, rainTierOf, rankingNeedsForecast, boundedHourlyRain } = require('./rain-fit');
 const logger = require('../logger');
 const { loadOccupancy, conflictsForTarget } = require('../rain-out');
 const { checkArrivalPlacement } = require('./arrival-route');
@@ -654,7 +654,7 @@ async function buildBestRows(days, {
   const ranking = rankingNeedsForecast(fit, days, today, pickedDate);
   const forecast = days.some((day) => day.hours.length) || picked?.fits === true
     ? rainLookup(lat, lng, ranking).catch(() => null) : Promise.resolve(null);
-  const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan);
+  const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan, rainAfterHoursFor(serviceTypes));
   const rows = pickBestRows(days, { pickedDate, today, tierOf });
   // The picked hour's verdict gets the same treatment, so its sentence and
   // its own chip never disagree. Its window is the one scorePickedHour
@@ -807,7 +807,7 @@ async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSp
   const fit = rainFitFor(serviceTypes);
   const hourly = rankingNeedsForecast(fit, days, today, null)
     ? await (deps.hourlyRain || boundedHourlyRain)(lat, lng, true).catch(() => null) : null;
-  const tierOf = rainTierOf(fit, hourly, today, rainSpan);
+  const tierOf = rainTierOf(fit, hourly, today, rainSpan, rainAfterHoursFor(serviceTypes));
   return days.map((day) => ({
     ...day,
     hours: day.hours.map((h) => ({ ...h, rain_tier: tierOf ? tierOf({ ...h, date: day.date }) : null })),

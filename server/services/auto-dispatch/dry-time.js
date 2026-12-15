@@ -26,7 +26,7 @@
  * read error falls back to the service rule: this feeds soft scoring only.
  */
 const { labelRainRuleFor } = require('../../config/label-rain-rules');
-const { rainFreeHoursFor } = require('../service-sensitivity');
+const { classifyServiceSensitivity, rainFreeHoursFor } = require('../service-sensitivity');
 const { driveSavingMinutes } = require('./move-rules');
 const { _internals: { hhmmToMin } } = require('./scoring');
 
@@ -136,16 +136,29 @@ function maxDryHours(products, ruleHours) {
   return Math.max(...products.map((p) => productDryHours(p, ruleHours)));
 }
 
+// Seasonal rotating outdoor spray programs (every month of lawn-protocol-v13
+// carries foliar weed-spot or hose liquid work even after a granular spreader
+// month): a prior granular visit must never downgrade the next visit below the
+// service rule's dry time. Explicit lawn_granular and rain-OK services keep 0 h.
+const ROTATING_SPRAY_CLASSES = new Set(['lawn_spray', 'tree_shrub_spray']);
+
 // Dry hours for a visit: { hours, source }. Never throws.
 async function resolveDryHours(conn, { customerId, serviceType, serviceKey }) {
   const ruleHours = serviceRuleHours(serviceType, serviceKey);
+  const floorHours = ROTATING_SPRAY_CLASSES.has(classifyServiceSensitivity(serviceType, serviceKey)) ? ruleHours : 0;
   try {
     const { rainClassOf } = require('../scheduling/rain-fit');
     if (rainClassOf({ name: serviceType, serviceKey }) === 'ok') return { hours: 0, source: 'rain_ok_service' };
     const last = await guarded(conn, (c) => lastVisitProducts(c, { customerId, serviceType, serviceKey }));
-    if (last.length) return { hours: maxDryHours(last, ruleHours), source: 'last_visit_products' };
+    if (last.length) {
+      const hours = maxDryHours(last, ruleHours);
+      return hours < floorHours ? { hours: floorHours, source: 'service_rule' } : { hours, source: 'last_visit_products' };
+    }
     const mapped = await guarded(conn, (c) => catalogProducts(c, serviceType));
-    if (mapped.length) return { hours: maxDryHours(mapped, ruleHours), source: 'service_products' };
+    if (mapped.length) {
+      const hours = maxDryHours(mapped, ruleHours);
+      return hours < floorHours ? { hours: floorHours, source: 'service_rule' } : { hours, source: 'service_products' };
+    }
   } catch { /* soft scoring only: the service rule answers */ }
   return { hours: ruleHours, source: 'service_rule' };
 }

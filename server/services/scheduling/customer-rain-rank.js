@@ -15,7 +15,7 @@
  * at tier 0, the order it has today.
  */
 const logger = require('../logger');
-const { rainFitFor, rainTierOf, withCatalogKeys, boundedHourlyRain, inRainHorizon } = require('./rain-fit');
+const { rainFitFor, rainAfterHoursFor, rainTierOf, withCatalogKeys, boundedHourlyRain, inRainHorizon } = require('./rain-fit');
 const { etDateString } = require('../../utils/datetime-et');
 
 // What is being booked: an existing visit's own catalog identity when the
@@ -44,7 +44,7 @@ async function customerRainTierOf({
     // start a forecast lookup spends the budget (Codex #6126 r3).
     if (!forecastAllowed(lat, lng)) return null;
     const hourly = await (deps.hourlyRain || boundedHourlyRain)(lat, lng, true);
-    return rainTierOf(fit, hourly, etDateString(today || new Date()));
+    return rainTierOf(fit, hourly, etDateString(today || new Date()), null, rainAfterHoursFor(services));
   } catch (err) {
     logger.warn(`[customer-rain-rank] skipped (today's order kept): ${err.message}`);
     return null;

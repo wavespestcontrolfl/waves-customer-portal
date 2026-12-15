@@ -136,16 +136,16 @@ describe('auto-dispatch rain pass', () => {
   });
 
   test('a shared stop is judged across every service on it, each at its real length', async () => {
-    // Pest 11:00-12:00, then lawn stored 12:00-13:00 but two hours long.
+    // Pest 11:00-12:00, then lawn stored 12:00-13:00 but two hours long (4 h lawn drying).
     const d = deps([
       stop({ window_start: '11:00:00', window_end: '12:00:00', visit_id: 'stop-1' }),
       stop({ id: 'visit-2', service_type: 'Lawn Care', service_key_snapshot: 'lawn_care_monthly', window_start: '12:00:00', window_end: '13:00:00', estimated_duration_minutes: 120, visit_id: 'stop-1' }),
-    ]);
+    ], { hourlyRain: jest.fn(async () => hourlyFor([15, 16, 17])) });
     const rows = await planRainPass({ now: NOW, db: {}, deps: d });
     expect(rows).toHaveLength(1);
-    // 11:00-14:00 of work is in the 13:00 rain. Three hours of work and two
-    // of drying fit before 13:00 only from 08:00.
-    expect(rows[0]).toMatchObject({ wet: true, peak: 80, proposal: '08:00' });
+    // 11:00-14:00 of work + 4 h lawn drying hits the 15:00 rain. Three hours of work and four
+    // of drying fit before 15:00 only from 08:00.
+    expect(rows[0]).toMatchObject({ wet: true, peak: 80, proposal: '08:00', afterHours: 4 });
     expect(d.rainOut.conflictsForTarget.mock.calls[0][4]).toEqual({ excludeServiceIds: ['visit-1', 'visit-2'], technicianId: 'tech-1' });
   });
 
@@ -269,12 +269,27 @@ describe('auto-dispatch rain pass', () => {
 
   test('two rows of one customer at the same premise, point and window with no visit id are one stop, with no phantom hour', async () => {
     const premise = { visit_id: null, lat: '27.4', lng: '-82.4', service_address_line1: '1 Test St', service_address_zip: '34201', service_address_city: 'Bradenton', window_start: '09:00:00', window_end: '10:00:00' };
-    const d = deps([stop(premise), stop({ ...premise, id: 'visit-2', service_type: 'Lawn Care', service_key_snapshot: 'lawn_care_monthly' })]);
+    const d = deps(
+      [stop(premise), stop({ ...premise, id: 'visit-2', service_type: 'Lawn Care', service_key_snapshot: 'lawn_care_monthly' })],
+      { hourlyRain: jest.fn(async () => hourlyFor([14, 15, 16])) },
+    );
     const rows = await planRainPass({ now: NOW, db: {}, deps: d });
     expect(rows).toHaveLength(1);
-    // One hour of work from 09:00, drying to 12:00: dry. Two separate hours would have reached the 13:00 rain.
-    expect(rows[0]).toMatchObject({ wet: false, reason: 'not_wet' });
+    // One hour of work from 09:00, drying 4 h to 14:00: dry. Two separate hours would have reached the 14:00 rain.
+    expect(rows[0]).toMatchObject({ wet: false, reason: 'not_wet', afterHours: 4 });
     expect(rows[0].visit.memberIds).toEqual(['visit-1', 'visit-2']);
+  });
+
+  test('lawn sprays check 4 hours after visit end while pest keeps 2 hours', async () => {
+    // Rain at 13:00 (3 hours after a 09:00-10:00 visit ends): wet for lawn (4 h tail), dry for pest (2 h tail).
+    const lawn = stop({ id: 'v-lawn', service_type: 'Every 6 Weeks Lawn Care Service', service_key_snapshot: 'lawn_care_6wk', window_start: '09:00:00', window_end: '10:00:00' });
+    const pest = stop({ id: 'v-pest', service_type: 'Quarterly Pest Control', service_key_snapshot: 'pest_general_quarterly', window_start: '09:00:00', window_end: '10:00:00', technician_id: 'tech-2' });
+    const d = deps([lawn, pest], { hourlyRain: jest.fn(async () => hourlyFor([13, 14, 15])) });
+    const rows = await planRainPass({ now: NOW, db: {}, deps: d });
+    const lawnRow = rows.find((r) => r.visit.id === 'v-lawn');
+    const pestRow = rows.find((r) => r.visit.id === 'v-pest');
+    expect(lawnRow).toMatchObject({ wet: true, reason: 'wet', peak: 80, afterHours: 4, proposal: '08:00' });
+    expect(pestRow).toMatchObject({ wet: false, reason: 'not_wet', afterHours: 2 });
   });
 
   test('two co-visits of one customer at two properties in the same hour stay two stops with their own rows', () => {
