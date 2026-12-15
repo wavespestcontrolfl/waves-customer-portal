@@ -40,11 +40,11 @@ const logger = require('./logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const { levenshtein } = require('./intelligence-bar/name-match');
-const { extractEmailAddresses } = require('./email/email-customer-link');
+const { extractEmailAddresses, CUSTOMER_EMAIL_COLS, customerContactEmails } = require('./email/email-customer-link');
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
 const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, linesOfServiceName, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
-const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
+const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql } = require('./staff-contact');
 
 // A due time typed by the office arrives either as an ISO instant (the
 // panel converts its datetime-local value with the ET helper) or, from any
@@ -1880,7 +1880,7 @@ async function returnedOutboundCall(conn, { after, until = null, phone, customer
     .where("created_at", ">", after)
     .modify((b) => { if (until) b.where("created_at", "<=", until); })
     .whereRaw("metadata->>'relatedCommitmentId' IS NULL AND COALESCE(metadata->>'callback_policy', '') <> 'card'")
-    .whereRaw("COALESCE(duration_seconds, 0) >= 60")
+    .whereRaw(connectedOutboundCallSql())
     // A callback proves a kept promise only once SETTLED and not spam: a pass
     // still holding the row's token may yet write the spam verdict, and a
     // refresh that ran meanwhile would have recorded a solicitor call as the
@@ -2765,7 +2765,8 @@ function emailedServiceSummary(msg) {
   return null;
 }
 
-function vetRowForEmailHit(v, est, requireSendTimeService) {
+function vetRowForEmailHit(v, est, requireSendTimeService, { keepEstimateData = false } = {}) {
+  if (keepEstimateData) return { ...est, _hit: v, _uncertainService: false };
   const summary = emailedServiceSummary(v.msg);
   const hasSendTimeService = Boolean(summary && linesOfServiceName(summary).length > 0);
   if (hasSendTimeService) {
@@ -2774,38 +2775,60 @@ function vetRowForEmailHit(v, est, requireSendTimeService) {
   return { ...est, _hit: v, _uncertainService: Boolean(requireSendTimeService) };
 }
 
-function selectCoveringEmailHit(items, estById, accept, requireSendTimeService = false) {
+function selectCoveringEmailHit(items, estById, accept, requireSendTimeService = false, opts = {}) {
   const orderedRows = [];
   for (const v of items) {
     const est = estById.get(String(v.msg.estimate_id));
-    if (est) orderedRows.push(vetRowForEmailHit(v, est, requireSendTimeService));
+    if (est) orderedRows.push(vetRowForEmailHit(v, est, requireSendTimeService, opts));
   }
   if (!orderedRows.length) return null;
+  const siblingsByGroup = opts.siblingsByGroup || null;
+  const siblingsFor = (row) => (siblingsByGroup && row.estimate_group_id
+    ? (siblingsByGroup.get(String(row.estimate_group_id)) || []).filter((s) => String(s.id) !== String(row.id))
+    : []);
   const chosen = accept
-    ? (typeof accept === "function" ? orderedRows.find(accept) : accept.selectCovering(orderedRows))
+    ? (typeof accept === "function" ? orderedRows.find((r) => accept(r, siblingsFor(r))) : accept.selectCovering(orderedRows))
     : orderedRows[0];
   return chosen ? { id: chosen.id, at: chosen._hit.msg.sent_at } : null;
 }
 
+async function loadEstimateGroupSiblings(conn, estRows, after) {
+  const groupIds = [...new Set(estRows.map((r) => r.estimate_group_id).filter(Boolean))];
+  if (!groupIds.length) return null;
+  const siblingRows = await conn("estimates")
+    .whereIn("estimate_group_id", groupIds)
+    .whereNull("archived_at")
+    .select(...HANDOFF_COLS(conn), "estimate_group_id", "estimate_data", "created_at");
+  const byGroup = new Map();
+  for (const s of siblingRows) {
+    const w = witnessAt(s, after);
+    if (!w || !s.created_at || new Date(s.created_at) > w) continue;
+    const key = String(s.estimate_group_id);
+    byGroup.set(key, [...(byGroup.get(key) || []), s]);
+  }
+  return byGroup;
+}
+
 async function loadSharedCustomerMailboxes(conn, emails) {
-  const unique = [...new Set((emails || []).filter(Boolean))];
-  if (!unique.length) return new Set();
+  const unique = new Set((emails || []).filter(Boolean));
+  if (!unique.size) return new Set();
+  const haystackSql = `LOWER(CONCAT_WS(' ', ${CUSTOMER_EMAIL_COLS.join(', ')}, COALESCE(irrigation_email_contacts::text, '')))`;
   try {
     const rows = await conn("customers")
       .whereNull("deleted_at")
-      .whereNotNull("email")
       .where(function matchEmails() {
-        for (const e of unique) this.orWhereRaw("LOWER(TRIM(email)) = ?", [e]);
+        for (const e of unique) this.orWhereRaw(`strpos(${haystackSql}, ?) > 0`, [e]);
       })
-      .select("id", "email");
+      .select("id", ...CUSTOMER_EMAIL_COLS, "irrigation_email_contacts");
     const byEmail = new Map();
+    const recordOwner = (addr, id) => {
+      if (!unique.has(addr) || id == null) return;
+      const ids = byEmail.get(addr) || new Set();
+      ids.add(String(id));
+      byEmail.set(addr, ids);
+    };
     for (const r of rows || []) {
-      for (const addr of extractEmailAddresses(r.email)) {
-        if (!unique.includes(addr)) continue;
-        let ids = byEmail.get(addr);
-        if (!ids) { ids = new Set(); byEmail.set(addr, ids); }
-        if (r.id != null) ids.add(String(r.id));
-      }
+      for (const addr of customerContactEmails(r)) recordOwner(addr, r.id);
     }
     return new Set([...byEmail.entries()].filter(([, ids]) => ids.size > 1).map(([addr]) => addr));
   } catch (err) {
@@ -2827,7 +2850,7 @@ function isVerifiedExactEmailHit(v, est, { customerId, sharedMailboxes, requireS
 // Delivered estimate email (To or CC) matching the caller's email on file (including
 // a 1-char local-part typo on a corporate domain, returned as hint_only), vetted against
 // the promise's asked service lines at send time.
-async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null) {
+async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null, { keepEstimateData = false } = {}) {
   const { after, until } = associated;
   const callerEntries = await collectCallerEmails(conn, { customerId, call, leadIds });
   if (!callerEntries.length) return null;
@@ -2836,17 +2859,18 @@ async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, assoc
   const estIds = [...new Set(verified.map((v) => String(v.msg.estimate_id)))];
   const estRows = await conn("estimates")
     .whereIn("id", estIds)
-    .select(...HANDOFF_COLS(conn), "customer_id", "service_interest", "estimate_data");
+    .select(...HANDOFF_COLS(conn), "customer_id", "service_interest", "estimate_data", ...(keepEstimateData ? ["estimate_group_id"] : []));
   const estById = new Map(estRows.map((r) => [String(r.id), r]));
+  const siblingsByGroup = keepEstimateData ? await loadEstimateGroupSiblings(conn, estRows, new Date(after)) : null;
   const unownedExactEmails = verified
     .filter((v) => !v.hintOnly && estById.get(String(v.msg.estimate_id))?.customer_id == null)
     .map((v) => v.match.addr);
   const sharedMailboxes = await loadSharedCustomerMailboxes(conn, unownedExactEmails);
-  const requireSendTimeService = Boolean(accept);
+  const requireSendTimeService = Boolean(accept) && !keepEstimateData;
   const exactItems = verified.filter((v) => isVerifiedExactEmailHit(v, estById.get(String(v.msg.estimate_id)), { customerId, sharedMailboxes, requireSendTimeService }));
-  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService);
+  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService, { keepEstimateData, siblingsByGroup });
   if (exact) return { ...exact, hintOnly: false };
-  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService);
+  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService, { keepEstimateData, siblingsByGroup });
   return hinted ? { ...hinted, hintOnly: true } : null;
 }
 
@@ -3756,7 +3780,11 @@ async function listLapsedEvidenceClosedCallIds(conn) {
         AND COALESCE(ev.source, '') <> ?
         -- IS NOT TRUE, not NOT: a status NULL row with a recording waiting
         -- (adoption) makes the predicate NULL, and that row is unsettled too.
-        AND (${settledNonSpamCallbackSql("ev")}) IS NOT TRUE`,
+        -- Also recheck the connection / person-callback bar so a short human
+        -- callback whose AMD or extraction later changes reopens promptly.
+        AND ((${settledNonSpamCallbackSql("ev")}) IS NOT TRUE
+          OR (CASE WHEN ev.metadata->>'callback_policy' = 'card' THEN (${cardLegSql('ev')})
+            ELSE (${connectedOutboundCallSql('ev')} AND ${personCallBackSql('ev')}) END) IS NOT TRUE)`,
     [new Date(Date.now() - LAPSE_SCAN_DAYS * 24 * 60 * 60 * 1000), require("./voice-agent/relay-protocol").VOICE_RELAY_SANDBOX_SOURCE],
   );
   for (const r of direct?.rows || []) if (!ids.includes(r.call_log_id)) ids.push(r.call_log_id);
@@ -3835,7 +3863,7 @@ async function listLapsedAssociationCloses(conn) {
                     ELSE cl.created_at END + make_interval(days => ${ASSOCIATION_WINDOW_DAYS}))
                 OR ((cc.fulfillment ->> 'kind') = 'outbound_call' AND (ev.direction IS DISTINCT FROM 'outbound'
                   OR (CASE WHEN ev.metadata->>'callback_policy' = 'card' THEN (${cardLegSql('ev')})
-                    ELSE (COALESCE(ev.duration_seconds, 0) >= 60 AND ${personCallBackSql('ev')}) END) IS NOT TRUE))
+                    ELSE (${connectedOutboundCallSql('ev')} AND ${personCallBackSql('ev')}) END) IS NOT TRUE))
                 -- A model-judged close on a person's call back: it must still
                 -- be a call a person placed that reached the customer
                 -- (personCallBack, read from the same extraction fields).
@@ -4828,6 +4856,7 @@ module.exports = {
   listAutoClosedCommitments,
   deriveRelayCommitments,
   recordRelayCommitments,
+  estimateEmailDeliveredTo,
   matchesEmailAddressForQuote,
   parseEmailSnapshotAddresses,
 };
