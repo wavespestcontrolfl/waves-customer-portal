@@ -44,7 +44,7 @@ const { extractEmailAddresses } = require('./email/email-customer-link');
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
 const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, linesOfServiceName, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
-const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
+const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql } = require('./staff-contact');
 
 // A due time typed by the office arrives either as an ISO instant (the
 // panel converts its datetime-local value with the ET helper) or, from any
@@ -1880,7 +1880,7 @@ async function returnedOutboundCall(conn, { after, until = null, phone, customer
     .where("created_at", ">", after)
     .modify((b) => { if (until) b.where("created_at", "<=", until); })
     .whereRaw("metadata->>'relatedCommitmentId' IS NULL AND COALESCE(metadata->>'callback_policy', '') <> 'card'")
-    .whereRaw("COALESCE(duration_seconds, 0) >= 60")
+    .whereRaw(connectedOutboundCallSql())
     // A callback proves a kept promise only once SETTLED and not spam: a pass
     // still holding the row's token may yet write the spam verdict, and a
     // refresh that ran meanwhile would have recorded a solicitor call as the
@@ -2765,7 +2765,8 @@ function emailedServiceSummary(msg) {
   return null;
 }
 
-function vetRowForEmailHit(v, est, requireSendTimeService) {
+function vetRowForEmailHit(v, est, requireSendTimeService, { keepEstimateData = false } = {}) {
+  if (keepEstimateData) return { ...est, _hit: v, _uncertainService: false };
   const summary = emailedServiceSummary(v.msg);
   const hasSendTimeService = Boolean(summary && linesOfServiceName(summary).length > 0);
   if (hasSendTimeService) {
@@ -2774,11 +2775,11 @@ function vetRowForEmailHit(v, est, requireSendTimeService) {
   return { ...est, _hit: v, _uncertainService: Boolean(requireSendTimeService) };
 }
 
-function selectCoveringEmailHit(items, estById, accept, requireSendTimeService = false) {
+function selectCoveringEmailHit(items, estById, accept, requireSendTimeService = false, opts = {}) {
   const orderedRows = [];
   for (const v of items) {
     const est = estById.get(String(v.msg.estimate_id));
-    if (est) orderedRows.push(vetRowForEmailHit(v, est, requireSendTimeService));
+    if (est) orderedRows.push(vetRowForEmailHit(v, est, requireSendTimeService, opts));
   }
   if (!orderedRows.length) return null;
   const chosen = accept
@@ -2827,7 +2828,7 @@ function isVerifiedExactEmailHit(v, est, { customerId, sharedMailboxes, requireS
 // Delivered estimate email (To or CC) matching the caller's email on file (including
 // a 1-char local-part typo on a corporate domain, returned as hint_only), vetted against
 // the promise's asked service lines at send time.
-async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null) {
+async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null, { keepEstimateData = false } = {}) {
   const { after, until } = associated;
   const callerEntries = await collectCallerEmails(conn, { customerId, call, leadIds });
   if (!callerEntries.length) return null;
@@ -2842,11 +2843,11 @@ async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, assoc
     .filter((v) => !v.hintOnly && estById.get(String(v.msg.estimate_id))?.customer_id == null)
     .map((v) => v.match.addr);
   const sharedMailboxes = await loadSharedCustomerMailboxes(conn, unownedExactEmails);
-  const requireSendTimeService = Boolean(accept);
+  const requireSendTimeService = Boolean(accept) && !keepEstimateData;
   const exactItems = verified.filter((v) => isVerifiedExactEmailHit(v, estById.get(String(v.msg.estimate_id)), { customerId, sharedMailboxes, requireSendTimeService }));
-  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService);
+  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService, { keepEstimateData });
   if (exact) return { ...exact, hintOnly: false };
-  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService);
+  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService, { keepEstimateData });
   return hinted ? { ...hinted, hintOnly: true } : null;
 }
 
@@ -3835,7 +3836,7 @@ async function listLapsedAssociationCloses(conn) {
                     ELSE cl.created_at END + make_interval(days => ${ASSOCIATION_WINDOW_DAYS}))
                 OR ((cc.fulfillment ->> 'kind') = 'outbound_call' AND (ev.direction IS DISTINCT FROM 'outbound'
                   OR (CASE WHEN ev.metadata->>'callback_policy' = 'card' THEN (${cardLegSql('ev')})
-                    ELSE (COALESCE(ev.duration_seconds, 0) >= 60 AND ${personCallBackSql('ev')}) END) IS NOT TRUE))
+                    ELSE (${connectedOutboundCallSql('ev')} AND ${personCallBackSql('ev')}) END) IS NOT TRUE))
                 -- A model-judged close on a person's call back: it must still
                 -- be a call a person placed that reached the customer
                 -- (personCallBack, read from the same extraction fields).
@@ -4828,6 +4829,7 @@ module.exports = {
   listAutoClosedCommitments,
   deriveRelayCommitments,
   recordRelayCommitments,
+  estimateEmailDeliveredTo,
   matchesEmailAddressForQuote,
   parseEmailSnapshotAddresses,
 };

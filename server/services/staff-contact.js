@@ -38,6 +38,20 @@ function personCallBack(record) {
     || (record.customer_leg_status === 'completed' && Number(record.customer_leg_seconds) >= 60);
 }
 
+// A short (< 60 s) outbound callback still counts as connected when Twilio AMD
+// heard a live human answer and the recorded call lasted at least 20 seconds
+// (eliminates brief voicemail pickups, screeners, and hang-ups while catching
+// real sub-minute callbacks such as a 51 s conversation with a 39 s recording).
+// Never applies to callback-card calls, which keep their own 60 s customer_leg
+// bar (cardLegSql / personCallBack).
+const SHORT_HUMAN_RECORDING_MIN_SECONDS = 20;
+function connectedOutboundCall(record) {
+  if (Number(record?.duration_seconds) >= 60) return true;
+  if (record?.card_attempt || record?.is_card_callback || record?.callback_policy === 'card') return false;
+  return Number(record?.recording_duration_seconds) >= SHORT_HUMAN_RECORDING_MIN_SECONDS
+    && record?.amd_answered_by === 'human';
+}
+
 // A push-only send stays 'sent' forever: its proof is the provider
 // acceptance the routing layer stamps (push-channel-routing.js). Codex
 // #4816 r39: customers on the app confirmation channel get the notice as
@@ -74,6 +88,15 @@ const callContactSelects = (conn, table = 'call_log') => [
   conn.raw(`${table}.metadata->'customer_leg'->>'duration_seconds' as customer_leg_seconds`),
 ];
 
+// The call_log columns connectedOutboundCall reads in addition to duration_seconds.
+// Kept separate from callContactSelects so callers whose witness fingerprints
+// hash every returned call column only attach these fields on < 60 s human calls.
+const connectedCallSelects = (conn, table = 'call_log') => [
+  `${table}.recording_duration_seconds`,
+  conn.raw(`${table}.metadata->'amd'->>'answered_by' as amd_answered_by`),
+  conn.raw(`(COALESCE(${table}.metadata->>'callback_policy', '') = 'card' OR ${table}.metadata->>'relatedCommitmentId' IS NOT NULL) as is_card_callback`),
+];
+
 // The same three predicates as SQL conditions over a table alias, for a scan
 // that must ask "does this row STILL count" of many rows at once (the lapse
 // scan, call-commitments.js). Each mirrors its JS twin above exactly; the
@@ -90,8 +113,15 @@ const personCallBackSql = (table = 'call_log') => `(${table}.source IN (${STAFF_
       AND CASE WHEN ${table}.metadata->'customer_leg'->>'duration_seconds' ~ '^\\s*[0-9]+(\\.[0-9]+){0,1}\\s*$'
         THEN (${table}.metadata->'customer_leg'->>'duration_seconds')::numeric >= 60 ELSE FALSE END)))`;
 
+const connectedOutboundCallSql = (table = 'call_log') => `(COALESCE(${table}.duration_seconds, 0) >= 60
+  OR (COALESCE(${table}.recording_duration_seconds, 0) >= ${SHORT_HUMAN_RECORDING_MIN_SECONDS}
+    AND ${table}.metadata->'amd'->>'answered_by' = 'human'
+    AND COALESCE(${table}.metadata->>'callback_policy', '') <> 'card'
+    AND ${table}.metadata->>'relatedCommitmentId' IS NULL))`;
+
 module.exports = {
-  STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, operatorReply, personCallBack, smsDelivered,
-  operatorSentSql, smsContactSelects, callContactSelects,
-  operatorReplySql, smsDeliveredSql, personCallBackSql,
+  STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, SHORT_HUMAN_RECORDING_MIN_SECONDS,
+  operatorReply, personCallBack, connectedOutboundCall, smsDelivered,
+  operatorSentSql, smsContactSelects, callContactSelects, connectedCallSelects,
+  operatorReplySql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql,
 };

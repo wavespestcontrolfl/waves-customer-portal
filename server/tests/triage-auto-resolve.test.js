@@ -2489,3 +2489,63 @@ describe('bounced_email_replaced — a bounce card closes once its customer hold
     expect(verdict(bounceCard({ reason_code: 'email_unverified' }))).toBeNull();
   });
 });
+
+describe('Florida state highway normalization in addressKey and CC scopeHistory matching', () => {
+  const { addressKey, normalizeHighwayStreet, estimateCoversAsk } = require('../services/triage-auto-resolve');
+
+  test('equates Florida state road spellings while preserving directionals and non-highway streets', () => {
+    const canonical = addressKey('10106 SR 64 E, Bradenton, FL');
+    expect(canonical).toBeTruthy();
+    for (const variant of [
+      '10106 Florida 64 East',
+      '10106 State Road 64 E',
+      '10106 State Route 64 East',
+      '10106 S.R. 64 E',
+      '10106 FL-64 E',
+      '10106 Sr 64 East',
+    ]) {
+      expect(addressKey(variant)).toBe(canonical);
+    }
+    // Directionals stay strict: North never matches East.
+    expect(addressKey('10106 North State Route 64')).not.toBe(canonical);
+    expect(addressKey('10106 West Florida 64')).not.toBe(canonical);
+    // Non-highway streets and 5-digit ZIP codes stay untouched.
+    expect(normalizeHighwayStreet('10106 Florida Blvd')).toBe('10106 Florida Blvd');
+    expect(normalizeHighwayStreet('100 Oak St FL 34205')).toBe('100 Oak St FL 34205');
+    expect(normalizeHighwayStreet('100 Florida Ave Apt 64')).toBe('100 Florida Ave Apt 64');
+    expect(normalizeHighwayStreet('100 Florida 34205')).toBe('100 Florida 34205');
+    expect(normalizeHighwayStreet('10106 US 41')).toBe('10106 US 41');
+  });
+
+  test('estimateCoversAsk with sentAt only evaluates the scopeHistory revision matching that send', () => {
+    const card = {
+      created_at: '2026-12-01T10:00:00Z',
+      payload: {
+        on_file_address: { address_line1: '10106 Florida 64 East', city: 'Bradenton', zip: '34212' },
+        quote_scope: {
+          requested_service_categories: ['pest_control'],
+          requested_specific_service: null,
+          requested_service_intent: 'preventative_one_time',
+          requested_address: { street_line_1: null, street_line_2: null, city: null, postal_code: null, raw_text: null, additional_properties: 0 },
+        },
+      },
+    };
+    const est = {
+      estimate_data: {
+        sendSnapshot: {
+          scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Lawn Care'], oneTime: true, recurring: false }] },
+          scopeHistory: [
+            { deliveredAt: '2026-12-01T12:00:00Z', scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Pest Control'], oneTime: true, recurring: false }] } },
+            { deliveredAt: '2026-12-03T15:54:00Z', scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Lawn Care'], oneTime: true, recurring: false }] } },
+          ],
+        },
+      },
+    };
+    // Without sentAt, any post-card revision covers the pest ask.
+    expect(estimateCoversAsk(card, est, [])).toBe(true);
+    // With sentAt on Dec 3 (Lawn Care resend), must NOT borrow Dec 1's Pest revision.
+    expect(estimateCoversAsk(card, est, [], { sentAt: '2026-12-03T15:54:10Z' })).toBe(false);
+    // With sentAt matching Dec 1, covers the pest ask (and equates Florida 64 East == SR 64 E).
+    expect(estimateCoversAsk(card, est, [], { sentAt: '2026-12-01T12:00:05Z' })).toBe(true);
+  });
+});

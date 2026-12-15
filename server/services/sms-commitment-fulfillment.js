@@ -11,9 +11,9 @@ const { handedOffWithin, handoffOrder, HANDOFF_COLS, witnessAt, latestHandoffAt,
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 // Who counts as a person reaching the customer, shared with the call-promise
 // ledger's callback proof (staff-contact.js).
-const { operatorReply, personCallBack, smsDelivered, smsContactSelects, callContactSelects } = require('./staff-contact');
+const { operatorReply, personCallBack, connectedOutboundCall, smsDelivered, smsContactSelects, callContactSelects, connectedCallSelects } = require('./staff-contact');
 const { etDateString, dateOnlyString } = require('../utils/datetime-et');
-const { personSentFilter, emailCustomerLink } = require('./email/email-customer-link');
+const { personSentFilter, emailCustomerLink, extractEmailAddresses } = require('./email/email-customer-link');
 const { stripQuotedAndSignature, emailPlainText, ownSubjectsInThreads } = require('./email/email-strip');
 const { gateEnvValue, gateEnvTimestamp, promiseRecordEvidenceMode } = require('../config/feature-gates');
 
@@ -193,6 +193,11 @@ const customerAsk = (commitment) => commitment.kind === 'other' && commitment.sm
 // one does — besides a visit, money or a call back that reached the customer
 // (Codex #5248 r2 P1). The ask-only person-reply limits do not apply.
 const staffPromise = (commitment) => commitment.kind === 'other' && commitment.sms_context?.basis === 'promise';
+// A Waves callback promise (call-promise-ai-close.js / texted promise, basis
+// 'promise'): besides a live call back or field progress, Waves may also
+// satisfy the promised follow-up by sending an email reply, quote, or customer
+// email delivery — the model still judges whether that record actually kept it.
+const callbackPromise = (commitment) => commitment.kind === 'callback' && commitment.sms_context?.basis === 'promise';
 // A customer's TEXT asking for a call back (owner 2026-10-03, "we spoke to
 // her, why would we then text her"): answered once a person at Waves spoke
 // with them by phone after it, whoever dialed. Like a general ask (owner
@@ -368,6 +373,52 @@ const invoiceRecords = (conn, customerId, after, now, scopedProperty) => runQuer
   property_id: row.property_id || soleProperty,
   text: invoiceText({ ...row, line_items: lineItems, annual_prepay: annualPrepay }) })));
 
+// Only a call in carries its direction and who answered, only a card attempt
+// its mark, and only a short (< 60 s) human-answered outbound callback carries
+// recording_duration_seconds / amd_answered_by so cached >= 60 s hashes stay fixed.
+function cleanCallEvidenceRow(raw, callIn) {
+  const { recording_duration_seconds: recDur, amd_answered_by: amdBy, is_card_callback: _isCard, ...base } = raw;
+  const shortHuman = raw.direction !== 'inbound' && !(Number(raw.duration_seconds) >= 60) && connectedOutboundCall(raw)
+    ? { recording_duration_seconds: recDur, amd_answered_by: amdBy } : {};
+  if (!callIn) return { ...base, ...shortHuman };
+  const { direction, answered_by: answeredBy, card_attempt: card, ...row } = base;
+  return { ...row, ...shortHuman,
+    ...(direction === 'inbound' ? { direction, answered_by: answeredBy } : {}), ...(card ? { card_attempt: true } : {}) };
+}
+
+// Inbound customer emails (context only), including rows synced with
+// customer_id NULL before a customer's email typo was fixed — matched by
+// from_address only when this mailbox belongs solely to this active customer.
+async function loadCustomerEmails(conn, customerId, after, now) {
+  const linked = await conn('emails').where({ customer_id: customerId }).where('received_at', '>', after)
+    .where('received_at', '<=', now).orderBy('received_at', 'desc').limit(LIMIT + 1)
+    .select('id', 'label_ids', 'body_text', 'subject', 'has_attachments', 'received_at');
+  const [customer] = await conn('customers').where({ id: customerId }).whereNull('deleted_at').limit(1).select('email');
+  const customerEmail = customer?.email ? extractEmailAddresses(customer.email)[0] : null;
+  if (!customerEmail) return linked;
+  const shared = await conn('customers').whereNull('deleted_at').whereNot('id', customerId)
+    .whereNotNull('email').whereRaw('LOWER(TRIM(email)) = ?', [customerEmail]).limit(1).select('id');
+  if (shared.length) return linked;
+  const unlinkedRaw = await conn('emails').whereNull('customer_id')
+    .whereRaw(`NOT (${personSentFilter('emails')})`)
+    .where('received_at', '>', after).where('received_at', '<=', now)
+    .whereRaw("strpos(LOWER(COALESCE(from_address, '')), ?) > 0", [customerEmail])
+    .orderBy('received_at', 'desc').limit(LIMIT + 1)
+    .select('id', 'label_ids', 'body_text', 'subject', 'has_attachments', 'received_at', 'from_address');
+  const unlinked = unlinkedRaw
+    .filter((row) => { const addrs = extractEmailAddresses(row.from_address); return addrs.length === 1 && addrs[0] === customerEmail; })
+    .map(({ from_address: _from, ...rest }) => rest);
+  if (!unlinked.length) {
+    if (unlinkedRaw.length > LIMIT) linked.truncated = true;
+    return linked;
+  }
+  const seen = new Set(linked.map((r) => String(r.id)));
+  const merged = [...linked, ...unlinked.filter((r) => !seen.has(String(r.id)))]
+    .sort((a, b) => new Date(b.received_at) - new Date(a.received_at));
+  merged.truncated = linked.length > LIMIT || unlinkedRaw.length > LIMIT || merged.length > LIMIT;
+  return merged;
+}
+
 async function loadCustomerEvidence(conn, commitment, message, now) {
   const after = new Date(message.created_at);
   const customerId = message.customer_id;
@@ -430,7 +481,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // so the texting number is not required.
         .where('created_at', '>', after).where('created_at', '<=', now).orderBy('created_at', 'desc').limit(LIMIT + 1)
         // Who placed the call and whether it reached the customer (personCallBack).
-        .select('id', 'status', 'duration_seconds', 'transcription', 'created_at', ...callContactSelects(conn),
+        .select('id', 'status', 'duration_seconds', 'transcription', 'created_at', ...callContactSelects(conn), ...connectedCallSelects(conn),
           // A callback-card attempt (call-commitments.js cardLegSql) gets its
           // customer leg's result from a later webhook (personCallBackFor).
           ...(callIn ? ['direction', 'answered_by', conn.raw(`(COALESCE(call_log.metadata->>'callback_policy', '') = 'card'
@@ -438,14 +489,9 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // Last in the chain, after every call_log reference: the sandbox
         // census (voice-relay-sandbox-dry-run.test.js) reads each one forward.
         .modify((b) => require('./voice-agent/relay-protocol').whereNotSandboxCall(b));
-      // Only a call in carries its direction and who answered, and only a
-      // card attempt its mark: every other row keeps exactly its old fields.
-      return callIn ? rows.map(({ direction, answered_by: answeredBy, card_attempt: card, ...row }) => ({ ...row,
-        ...(direction === 'inbound' ? { direction, answered_by: answeredBy } : {}), ...(card ? { card_attempt: true } : {}) })) : rows;
+      return rows.map((raw) => cleanCallEvidenceRow(raw, callIn));
     },
-    email: () => conn('emails').where({ customer_id: customerId }).where('received_at', '>', after)
-      .where('received_at', '<=', now).orderBy('received_at', 'desc').limit(LIMIT + 1)
-      .select('id', 'label_ids', 'body_text', 'subject', 'has_attachments', 'received_at'),
+    email: () => loadCustomerEmails(conn, customerId, after, now),
     // A Gmail SENT row (a person's reply, never an automated send — see
     // email-customer-link.js) resolved to THIS customer: the D1 "a staff
     // email reply closes an SMS ask, and an SMS reply/call back closes an
@@ -1001,8 +1047,10 @@ function customerWitness(record, commitment, records = []) {
       if (textCallbackAsk(commitment)) {
         return record.card_attempt ? personCallBackFor(record) : Number(record.duration_seconds) >= 60 || personCallBack(record);
       }
-      // A general ask takes only a call back that reached the customer.
-      return Number(record.duration_seconds) >= 60 && (commitment.kind !== 'other' || personCallBack(record));
+      // A general ask takes only a call back that reached the customer; a short
+      // (< 60 s) live human outbound callback also counts when it reached them.
+      return (Number(record.duration_seconds) >= 60 && (commitment.kind !== 'other' || personCallBack(record)))
+        || (connectedOutboundCall(record) && personCallBack(record));
     },
     // The candidate query already restricts this to a person-sent Gmail row
     // (personSentFilter), after the request (received_at > after) and
@@ -1015,9 +1063,9 @@ function customerWitness(record, commitment, records = []) {
     // delivery event was lost.
     email_delivery: () => (['delivered', 'opened', 'clicked'].includes(record.status) || !!record.opened_at || !!record.clicked_at)
       && !!record.sent_at && !record.bounced_at
-      // A staff promise naming no address is delivered by an email to the
-      // customer's own account; one naming an address needs that address.
-      && (staffPromise(commitment) && !emails.size
+      // A staff or callback promise naming no address is delivered by an email
+      // to the customer's own account; one naming an address needs that address.
+      && ((staffPromise(commitment) || callbackPromise(commitment)) && !emails.size
         ? record.recipient_type === 'customer' && String(record.recipient_id) === String(commitment.sms_context?.customer_id)
         : emails.size === 1 && emails.has(normalized(record.recipient_email_snapshot)))
       && (!estimateDelivery || deliveredEstimate()),
@@ -1083,10 +1131,12 @@ function customerWitnessTypes(commitment) {
       ? ['visit', 'payment', 'sms', 'call', 'email_delivery', 'email_reply', ...(extendedEvidence(commitment) ? ['invoice'] : [])]
       : ['visit', 'payment', 'sms', 'call', 'email_reply'];
   }
-  // `callback` keeps its existing mix: a real call back, or the same visible
-  // field progress that answers an "other" ask (owner ruling 2026-09-24). A
-  // customer's text call-back ask also admits a call in that a person
-  // answered (owner 2026-10-03, textCallbackAsk), loaded as a `call` row.
+  // `callback` keeps its existing mix for customer asks: a real call back, or
+  // the same visible field progress that answers an "other" ask (owner ruling
+  // 2026-09-24). A Waves callback PROMISE (basis 'promise', judged by the
+  // model with verbatim quote grounding) also sees sent emails and estimates
+  // so a follow-up handled by email or quote is not invisible to the closer.
+  if (callbackPromise(commitment)) return [...REQUIRED_TYPES.callback, 'visit', 'email_reply', 'estimate', 'email_delivery'];
   if (commitment.kind === 'callback') return [...REQUIRED_TYPES.callback, 'visit'];
   // An EMPTY allowlist (reports, paperwork) is deliberate: no channel is a
   // witness until the artifact/recipient proof exists. Every other kind is
@@ -1252,7 +1302,8 @@ function fulfillmentFingerprint(commitment, evidence, { eventOnly = false } = {}
     // The witness policy changes which records are admissible, so a verdict
     // cached before it must not answer under it. Keep this key: removing it
     // would change every hash and re-judge every cached verdict.
-    witnessFix: true })) };
+    witnessFix: true,
+    ...(callbackPromise(commitment) ? { callbackEmailWitness: true } : {}) })) };
 }
 
 // An unowned commercial proposal belongs to the customer only through live
@@ -1447,6 +1498,7 @@ async function checkSmsFulfillment(commitment, evidence, { eventOnly = false, re
     // round 1 P1-B); only the structured `method` enum reaches `text`.
     const { message_body: _smsBody, transcription: _callBody, body_text: _emailBody,
       text_snapshot: _deliveryBody, from_phone: _fromPhone, push_channel: _pushChannel, provider_accepted: _accepted,
+      recording_duration_seconds: _recDur, amd_answered_by: _amdBy,
       ...record } = row;
     const appPush = row.type === 'sms' ? { app_push_accepted: smsDelivered(row) && row.status === 'sent' } : {};
     return { ...record, ...appPush, text: smsText.get(row.ref) ?? row.text };

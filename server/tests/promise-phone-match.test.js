@@ -154,6 +154,10 @@ describe('phone identity and the witness (call-promise-phone-evidence.js)', () =
     const { phoneWitness } = evidence();
     const out = (over = {}) => call({ direction: 'outbound', answered_by: null, source: 'admin-click', v2_extraction_status: 'valid', is_voicemail: 'false', ...over });
     expect(phoneWitness(out(), promise)).toBe(true);
+    expect(phoneWitness(out({ duration_seconds: 51, recording_duration_seconds: 39, amd_answered_by: 'human' }), promise)).toBe(true);
+    expect(phoneWitness(out({ duration_seconds: 51, recording_duration_seconds: 7, amd_answered_by: 'human' }), promise)).toBe(false);
+    expect(phoneWitness(out({ duration_seconds: 40, recording_duration_seconds: 25, amd_answered_by: 'unknown' }), promise)).toBe(false);
+    expect(phoneWitness(out({ duration_seconds: 51, recording_duration_seconds: 39, amd_answered_by: 'human', is_card_callback: true }), promise)).toBe(false);
     expect(phoneWitness(out({ is_voicemail: 'true' }), promise)).toBe(false);
     expect(phoneWitness(out({ source: 'collections_voice' }), promise)).toBe(false);
   });

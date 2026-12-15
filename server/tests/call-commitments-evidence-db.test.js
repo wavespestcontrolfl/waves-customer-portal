@@ -1106,6 +1106,41 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       }
     });
 
+    test('a short (< 60 s) live human outbound callback closes directly and stays out of the lapse scan; brief screeners, null AMD, and card calls do not', async () => {
+      // Negative short calls: brief recording, missing AMD, unknown AMD, card policy without 60 s customer leg.
+      for (const extra of [
+        { duration_seconds: 51, recording_duration_seconds: 7, metadata: JSON.stringify({ amd: { answered_by: 'human' } }) },
+        { duration_seconds: 33, recording_duration_seconds: 22, metadata: null },
+        { duration_seconds: 40, recording_duration_seconds: 25, metadata: JSON.stringify({ amd: { answered_by: 'unknown' } }) },
+        { duration_seconds: 51, recording_duration_seconds: 39, metadata: JSON.stringify({ callback_policy: 'card', amd: { answered_by: 'human' } }) },
+      ]) {
+        const { result, saved } = await closesWith((w) => outboundCall(w, extra));
+        expect(result).toMatchObject({ fulfilled: 0 });
+        expect(saved).toMatchObject({ status: 'open', fulfillment: null });
+      }
+      // Positive 51 s conversation (39 s recording, AMD human): closes directly.
+      const { w, record, result, saved } = await closesWith((worldRow) => outboundCall(worldRow, {
+        duration_seconds: 51,
+        recording_duration_seconds: 39,
+        metadata: JSON.stringify({ amd: { answered_by: 'human' } }),
+      }));
+      expect(result).toMatchObject({ fulfilled: 1 });
+      expect(saved).toMatchObject({ status: 'fulfilled', fulfillment: { record_id: record.id, strength: 'direct', basis: 'callback_returned_connected_outbound_call' } });
+      // Also verify the association close + lapse scan keeps a short human outbound close standing until AMD/recording lapses.
+      const assoc = await world({ kind: 'other', channel: 'call', description: 'Call them back with the gate code' });
+      const shortCall = await outboundCall(assoc, {
+        duration_seconds: 51,
+        recording_duration_seconds: 39,
+        metadata: JSON.stringify({ amd: { answered_by: 'human' } }),
+      });
+      expect(await cc.refreshFulfillment(db, assoc.call.id)).toMatchObject({ fulfilled: 1 });
+      expect(await row(assoc.commitment.id)).toMatchObject({ status: 'fulfilled', fulfillment: { kind: 'outbound_call', record_id: shortCall.id } });
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(assoc.call.id);
+      await db('call_log').where({ id: shortCall.id }).update({ metadata: JSON.stringify({ amd: { answered_by: 'machine_start' } }) });
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).toContain(assoc.call.id);
+      expect(w.call.id).toBeTruthy();
+    });
+
     test('a queued, unstamped or undelivered manual text is not a returned callback; a delivered composer text, a delivered staff-queue send and an accepted push notice are', async () => {
       const composer = JSON.stringify({ human_authored: true });
       for (const seed of [
