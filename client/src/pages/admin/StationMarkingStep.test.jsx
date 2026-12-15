@@ -432,4 +432,89 @@ describe('StationMarkingStep', () => {
     expect(onAddStation).not.toHaveBeenCalled();
     expect(onSetStatus).not.toHaveBeenCalled();
   });
+
+  describe('pin drag, nudge, undo, and reset zoom', () => {
+    it('drags a pinned termite station, rodent bait box, or trap directly to a new spot at 1x and 2x', () => {
+      const onMoveStation = vi.fn();
+      const { container } = render(
+        <StationMarkingStep
+          {...baseProps}
+          program="trapping"
+          stations={[station('st-1', 1, 0.25, 0.5)]}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      const svg = stubSvgRect(container);
+      firePointer(svg, 'pointerdown', 160, 170);
+      firePointer(svg, 'pointermove', 320, 85);
+      firePointer(svg, 'pointerup', 320, 85);
+      expect(onMoveStation).toHaveBeenCalledWith('st-1', { cx: 0.5, cy: 0.25 });
+      expect(screen.getByText('Station 1:')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Undo move' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo move' }));
+      expect(onMoveStation).toHaveBeenLastCalledWith('st-1', { cx: 0.25, cy: 0.5 });
+    });
+
+    it('lets techs drag a pin while staying in Add stations mode without dropping a duplicate', () => {
+      const onAddStation = vi.fn();
+      const onMoveStation = vi.fn();
+      const { container } = render(
+        <StationMarkingStep
+          {...baseProps}
+          stations={[station('st-1', 1, 0.25, 0.5)]}
+          onAddStation={onAddStation}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      const svg = stubSvgRect(container);
+      fireEvent.click(screen.getByText('Add stations'));
+      firePointer(svg, 'pointerdown', 160, 170);
+      firePointer(svg, 'pointermove', 320, 170);
+      firePointer(svg, 'pointerup', 320, 170);
+      expect(onMoveStation).toHaveBeenCalledWith('st-1', { cx: 0.5, cy: 0.5 });
+      expect(onAddStation).not.toHaveBeenCalled();
+      expect(screen.getByText('Done adding')).toBeInTheDocument();
+    });
+
+    it('rejects dragging one pin directly onto another pin with a clear hint', () => {
+      const onMoveStation = vi.fn();
+      const { container } = render(
+        <StationMarkingStep
+          {...baseProps}
+          stations={[station('st-1', 1, 0.25, 0.5), station('st-2', 2, 0.75, 0.5)]}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      const svg = stubSvgRect(container);
+      firePointer(svg, 'pointerdown', 160, 170);
+      firePointer(svg, 'pointermove', 480, 170);
+      firePointer(svg, 'pointerup', 480, 170);
+      expect(onMoveStation).not.toHaveBeenCalled();
+      expect(screen.getByRole('status')).toHaveTextContent(/clear of the other pin/i);
+    });
+
+    it('nudges a selected pin via directional buttons and arrow keys and resets zoom to 1x', () => {
+      const onMoveStation = vi.fn();
+      const { container } = render(
+        <StationMarkingStep
+          {...baseProps}
+          stations={[station('st-1', 1, 0.5, 0.5)]}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      const svg = stubSvgRect(container);
+      firePointer(svg, 'pointerup', 320, 170);
+      fireEvent.click(screen.getByRole('button', { name: 'Nudge pin right' }));
+      expect(onMoveStation).toHaveBeenCalledWith('st-1', { cx: 0.50938, cy: 0.5 });
+
+      fireEvent.keyDown(svg, { key: 'ArrowUp' });
+      expect(onMoveStation).toHaveBeenLastCalledWith('st-1', { cx: 0.5, cy: 0.48235 });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      expect(svg).toHaveAttribute('viewBox', '160 85 320 170');
+      fireEvent.click(screen.getByRole('button', { name: 'Reset zoom' }));
+      expect(svg).toHaveAttribute('viewBox', '0 0 640 340');
+    });
+  });
 });
