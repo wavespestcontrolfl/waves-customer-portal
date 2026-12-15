@@ -164,6 +164,7 @@ function resolveReservedCatalogKeyForFamily(deps, reservedFam, reservedSeedingPa
   }
   const mapByFamily = {
     lawn_care: deps.lawnCadenceCatalogKeys,
+    tree_shrub: deps.treeShrubCadenceCatalogKeys,
     pest_control: deps.pestCadenceCatalogKeys,
     mosquito: MOSQUITO_CADENCE_CATALOG_KEYS,
     rodent_bait: RODENT_BAIT_CADENCE_CATALOG_KEYS,

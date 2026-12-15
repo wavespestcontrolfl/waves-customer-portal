@@ -89,6 +89,8 @@ const CATALOG_SERVICES = [
   { id: 'svc-ot-rodent', service_key: 'rodent_general_one_time', name: 'Rodent Pest Control Service', default_duration_minutes: 60 },
   { id: 'svc-q-rodent', service_key: 'rodent_bait_quarterly', name: 'Quarterly Rodent Bait Station Service', default_duration_minutes: 60 },
   { id: 'svc-termite-bait', service_key: 'termite_bait', name: 'Termite Bait Station Service', default_duration_minutes: 60 },
+  { id: 'svc-q-ts', service_key: 'tree_shrub_quarterly', name: 'Quarterly Tree & Shrub Care Service', default_duration_minutes: 60 },
+  { id: 'svc-bm-ts', service_key: 'tree_shrub_program', name: 'Bi-Monthly Tree & Shrub Care Service', default_duration_minutes: 60 },
 ];
 
 const SCHEDULED_COLS = {
@@ -995,5 +997,89 @@ describe('convertEstimate end-to-end: on-site one-time visit adoption under sepa
     const recorded = await AnnualPrepayRenewals.recordMintVisitPrices.mock.results[0].value;
     expect(recorded.visitIds).toHaveLength(4);
     expect(recorded.visitIds).toContain('visit-prepay-adopted-1');
+  });
+
+  test('Tree & Shrub stale-cadence adoption (tree_shrub_quarterly on 6-visit bi-monthly plan) relinks parent to tree_shrub_bimonthly with zero duplicate and bi-monthly follow-ups', async () => {
+    const tsEstimate = {
+      id: 'est-ts-bm-upgrade',
+      customer_id: 'cust-jordan',
+      property_id: 'prop-jordan',
+      address: '410 Pinecrest Ln, Bradenton, FL 34211',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      accepted_frequency_key: 'bimonthly',
+      annual_total: 480,
+      monthly_total: 40,
+      estimate_data: {
+        customerSelection: { frequency: 'bimonthly' },
+        result: {
+          recurring: {
+            services: [
+              {
+                service: 'tree_shrub_program',
+                name: 'Tree & Shrub Care',
+                frequency: 'bimonthly',
+                visitsPerYear: 6,
+                annual: 480,
+                mo: 40,
+                perTreatment: 80,
+              },
+            ],
+          },
+        },
+      },
+    };
+    const db = makeStatefulConversionDb({
+      estimate: tsEstimate,
+      customer: baseCustomer(),
+      visits: [
+        {
+          id: 'visit-ts-adopted-1',
+          customer_id: 'cust-jordan',
+          technician_id: 'tech-1',
+          source_estimate_id: 'est-ts-bm-upgrade',
+          service_id: 'svc-q-ts',
+          service_key_snapshot: 'tree_shrub_quarterly',
+          service_type: 'Quarterly Tree & Shrub Care Service',
+          scheduled_date: '2026-12-22',
+          window_start: '11:00',
+          window_end: '12:00',
+          status: 'confirmed',
+          is_recurring: false,
+          recurring_parent_id: null,
+          reservation_expires_at: null,
+          estimated_price: 80,
+          payment_method_preference: 'pay_at_visit',
+        },
+      ],
+    });
+
+    await EstimateConverter.convertEstimate('est-ts-bm-upgrade', {
+      database: db,
+      billingTerm: 'standard',
+      separateFirstVisitServices: true,
+      skipAutoSchedule: true,
+      skipMembershipEmail: true,
+      deferFollowUpReminderRegistration: true,
+      deferCommercialScheduleNotification: true,
+      adoptedExistingAppointmentId: 'visit-ts-adopted-1',
+    });
+
+    // Exact 6 visits (1 adopted parent + 5 bi-monthly children), no same-day duplicate
+    expect(db.state.visits).toHaveLength(6);
+    expect(db.state.visits.filter((v) => v.scheduled_date === '2026-12-22')).toHaveLength(1);
+    const parent = db.state.visits.find((v) => v.id === 'visit-ts-adopted-1');
+    expect(parent).toMatchObject({
+      service_id: 'svc-bm-ts',
+      service_key_snapshot: 'tree_shrub_program',
+      is_recurring: true,
+      recurring_pattern: 'bimonthly',
+    });
+    const children = db.state.visits.filter((v) => v.recurring_parent_id === 'visit-ts-adopted-1');
+    expect(children).toHaveLength(5);
+    for (const child of children) {
+      expect(child.service_id).toBe('svc-bm-ts');
+      expect(child.recurring_pattern).toBe('bimonthly');
+    }
   });
 });
