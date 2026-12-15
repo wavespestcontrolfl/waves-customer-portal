@@ -14,12 +14,11 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { isInServiceAreaBox } = require('./service-area');
+const { isInServiceAreaBox, zipFromAddressText } = require('./service-area');
 const { countyLotPinForAddress } = require('./property-lookup/county-lot-pin');
 
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const DEFAULT_TIMEOUT_MS = 3000;
-const ZIP5_RE = /\b(\d{5})(?:-\d{4})?\b/;
 
 function cleanReminderAddressForGeocode(raw) {
   if (!raw || typeof raw !== 'string') return null;
@@ -31,8 +30,7 @@ function cleanReminderAddressForGeocode(raw) {
     .replace(/^[,\s-]+|[,\s-]+$/g, '')
     .trim();
   if (!stripped || stripped.length < 5) return null;
-  const zipMatch = stripped.match(ZIP5_RE);
-  const zip = zipMatch ? zipMatch[1] : null;
+  const zip = zipFromAddressText(stripped);
   const line1 = stripped.split(',')[0].trim();
   return { full: stripped, line1, zip };
 }
@@ -44,13 +42,23 @@ function validPin(lat, lng, zip = null) {
   return isInServiceAreaBox(nLat, nLng, zip ? { zip } : undefined);
 }
 
+function matchZip5(match) {
+  return String(match?.addressComponents?.zip || '').slice(0, 5) || null;
+}
+
 function parseCensusMatch(data, cleanedZip) {
   const matches = Array.isArray(data?.result?.addressMatches) ? data.result.addressMatches : [];
   if (!matches.length) return { pin: null, definitive: true };
-  const first = matches[0] || {};
+  // Require a unique, ZIP-consistent match so ambiguous multi-candidates or a
+  // contradicting ZIP never pin the wrong stop.
+  const candidates = cleanedZip
+    ? matches.filter((m) => matchZip5(m) === cleanedZip)
+    : matches;
+  if (candidates.length !== 1) return { pin: null, definitive: true };
+  const first = candidates[0] || {};
   const lat = Number(first.coordinates?.y);
   const lng = Number(first.coordinates?.x);
-  const matchedZip = String(first.addressComponents?.zip || cleanedZip || '').slice(0, 5) || null;
+  const matchedZip = matchZip5(first) || cleanedZip || null;
   if (!validPin(lat, lng, matchedZip)) return { pin: null, definitive: true };
   return {
     pin: { lat: Number(lat.toFixed(7)), lng: Number(lng.toFixed(7)), source: 'census' },
@@ -95,7 +103,7 @@ async function resolveReminderPin(rawAddress, deps = {}) {
   try {
     const census = await lookupCensusPin(cleaned, deps);
     if (census.pin) return census;
-    return { pin: null, definitive: census.definitive || county.checked };
+    return { pin: null, definitive: census.definitive };
   } catch (err) {
     logger.warn(`[calendar-reminders-geo] census lookup failed (${err.code || err.name || 'error'})`);
     return { pin: null, definitive: false };
@@ -104,7 +112,8 @@ async function resolveReminderPin(rawAddress, deps = {}) {
 
 /**
  * Resolve and persist a pin with an address-equality CAS guard so an older
- * lookup never clobbers a concurrent address edit.
+ * lookup never clobbers a concurrent address edit, and a slower no-match write
+ * never erases an already-resolved pin.
  */
 async function geocodeAndStoreReminderPin({ id, address, conn = db, resolver = resolveReminderPin } = {}) {
   if (!id || !address) return null;
@@ -114,9 +123,11 @@ async function geocodeAndStoreReminderPin({ id, address, conn = db, resolver = r
   const patch = result.pin
     ? { lat: result.pin.lat, lng: result.pin.lng, geocode_attempted_at: now, updated_at: now }
     : { lat: null, lng: null, geocode_attempted_at: now, updated_at: now };
-  const updated = await conn('calendar_reminders')
-    .where({ id, address })
-    .update(patch);
+  const query = conn('calendar_reminders').where({ id, address });
+  if (!result.pin && typeof query.whereNull === 'function') {
+    query.whereNull('lat').whereNull('lng');
+  }
+  const updated = await query.update(patch);
   return updated > 0 ? (result.pin || null) : null;
 }
 

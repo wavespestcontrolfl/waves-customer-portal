@@ -126,4 +126,71 @@ describe('calendar-reminders-geo ($0 free pin resolution + CAS guard)', () => {
       address: '904 301 Blvd W, Bradenton, FL 34205',
     }]);
   });
+
+  test('ignores leading 5-digit house numbers when extracting ZIP code', () => {
+    const cleaned = cleanReminderAddressForGeocode('12345 Main St, Bradenton, FL 34202');
+    expect(cleaned).toEqual({
+      full: '12345 Main St, Bradenton, FL 34202',
+      line1: '12345 Main St',
+      zip: '34202',
+    });
+  });
+
+  test('rejects ambiguous multiple Census matches and contradicting ZIPs', async () => {
+    const ambiguous = await resolveReminderPin('100 Oak St, Bradenton, FL 34205', {
+      countyLotPinForAddress: jest.fn(async () => null),
+      fetchImpl: jest.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          result: {
+            addressMatches: [
+              { coordinates: { y: 27.47, x: -82.56 }, addressComponents: { zip: '34205' } },
+              { coordinates: { y: 27.48, x: -82.57 }, addressComponents: { zip: '34205' } },
+            ],
+          },
+        }),
+      })),
+    });
+    expect(ambiguous).toEqual({ pin: null, definitive: true });
+
+    const wrongZip = await resolveReminderPin('100 Oak St, Bradenton, FL 34205', {
+      countyLotPinForAddress: jest.fn(async () => null),
+      fetchImpl: jest.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          result: {
+            addressMatches: [
+              { coordinates: { y: 27.38, x: -82.45 }, addressComponents: { zip: '34202' } },
+            ],
+          },
+        }),
+      })),
+    });
+    expect(wrongZip).toEqual({ pin: null, definitive: true });
+  });
+
+  test('preserves transient Census HTTP 503 after a county miss (never marks definitive)', async () => {
+    const res = await resolveReminderPin('904 301 Blvd W, Bradenton, FL 34205', {
+      countyLotPinForAddress: jest.fn(async () => null),
+      fetchImpl: jest.fn(async () => ({ ok: false, status: 503 })),
+    });
+    expect(res).toEqual({ pin: null, definitive: false });
+  });
+
+  test('no-match write guards whereNull(lat, lng) so an overlapping miss never erases a resolved pin', async () => {
+    const whereNullCols = [];
+    const fakeConn = () => ({
+      where() { return this; },
+      whereNull(col) { whereNullCols.push(col); return this; },
+      update: async () => 0,
+    });
+    const out = await geocodeAndStoreReminderPin({
+      id: '11111111-1111-4111-8111-111111111111',
+      address: '904 301 Blvd W, Bradenton, FL 34205',
+      conn: fakeConn,
+      resolver: async () => ({ pin: null, definitive: true }),
+    });
+    expect(out).toBeNull();
+    expect(whereNullCols).toEqual(['lat', 'lng']);
+  });
 });
