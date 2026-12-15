@@ -21,9 +21,9 @@ jest.mock('../services/payment-plans', () => ({
 const {
   CHECK_PHOTO_PREFIX,
   MAX_CHECK_PHOTO_BYTES,
+  normalizeCheckNumber,
   detectedPhotoMime,
   validateCheckPhoto,
-  cleanupUncommittedPhoto,
   resolveCheckSettlementAt,
   enrollReviewForCheckInvoice,
   recordCheckDeposit,
@@ -329,22 +329,37 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     });
   });
 
-  test('cleanupUncommittedPhoto preserves S3 evidence when deposit committed or verification fails, and deletes only on confirmed rollback', async () => {
-    const deletePhotoFn = jest.fn(async () => {});
-    // 1. Committed despite tx promise rejection -> MUST preserve photo.
-    const committedDb = makeDbStub({ check_deposits: [{ id: 'chk-committed' }] });
-    await expect(cleanupUncommittedPhoto(committedDb, 'chk-committed', 'check-photos/chk-committed/front.jpg', deletePhotoFn)).resolves.toBe(false);
-    expect(deletePhotoFn).not.toHaveBeenCalled();
+  test('preserves uploaded photo when COMMIT outcome is unknown, and deletes photo on confirmed pre-commit rollback', async () => {
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(16)]);
+    // 1. Transaction callback finishes, then COMMIT fails (lost ack -> outcome unknown) -> MUST preserve photo.
+    const deletePhotoUnknown = jest.fn(async () => {});
+    const dbUnknown = makeDbStub({
+      invoices: [{ id: 'inv-1', customer_id: 'cust-1', invoice_number: 'WPC-TEST-1001', status: 'sent', total: '120.00', credit_applied: '0', amount_paid: '0' }],
+    });
+    dbUnknown.transaction = async (cb) => {
+      await cb(dbUnknown);
+      throw new Error('connection terminated during COMMIT');
+    };
+    await expect(recordCheckDeposit({
+      invoiceIds: ['inv-1'], amountCents: 12000, photoFile: { buffer: jpeg, size: jpeg.length, originalname: 'front.jpg' },
+      database: dbUnknown, uploadPhotoFn: async (id) => ({ key: `check-photos/${id}/front.jpg`, mimeType: 'image/jpeg', fileName: 'front.jpg', sizeBytes: 20 }),
+      deletePhotoFn: deletePhotoUnknown, ...okDeps(),
+    })).rejects.toThrow(/COMMIT/i);
+    expect(deletePhotoUnknown).not.toHaveBeenCalled();
 
-    // 2. Fresh connection error (uncertain) -> MUST preserve photo.
-    const brokenDb = () => ({ where: () => ({ first: async () => { throw new Error('conn reset'); } }) });
-    await expect(cleanupUncommittedPhoto(brokenDb, 'chk-uncertain', 'check-photos/chk-uncertain/front.jpg', deletePhotoFn)).resolves.toBe(false);
-    expect(deletePhotoFn).not.toHaveBeenCalled();
-
-    // 3. Confirmed rolled back -> deletes orphan photo.
-    const rolledBackDb = makeDbStub({ check_deposits: [] });
-    await expect(cleanupUncommittedPhoto(rolledBackDb, 'chk-rolled', 'check-photos/chk-rolled/front.jpg', deletePhotoFn)).resolves.toBe(true);
-    expect(deletePhotoFn).toHaveBeenCalledWith('check-photos/chk-rolled/front.jpg');
+    // 2. Failure inside transaction body (before COMMIT -> confirmed rolled_back) -> deletes orphan photo.
+    const deletePhotoRollback = jest.fn(async () => {});
+    const dbRollback = makeDbStub({
+      invoices: [{ id: 'inv-1', customer_id: 'cust-1', invoice_number: 'WPC-TEST-1001', status: 'sent', total: '120.00', credit_applied: '0', amount_paid: '0' }],
+    });
+    const depsRollback = okDeps();
+    depsRollback.stripeSvc.assertNoInvoiceChargeReconciliationPending = jest.fn(async () => { throw Object.assign(new Error('Card charge in progress'), { code: 'STRIPE_CHARGE_IN_PROGRESS' }); });
+    await expect(recordCheckDeposit({
+      invoiceIds: ['inv-1'], amountCents: 12000, photoFile: { buffer: jpeg, size: jpeg.length, originalname: 'front.jpg' },
+      database: dbRollback, uploadPhotoFn: async (id) => ({ key: `check-photos/${id}/front.jpg`, mimeType: 'image/jpeg', fileName: 'front.jpg', sizeBytes: 20 }),
+      deletePhotoFn: deletePhotoRollback, ...depsRollback,
+    })).rejects.toThrow(/Card charge in progress/i);
+    expect(deletePhotoRollback).toHaveBeenCalledTimes(1);
   });
 
   test('preflights all open Stripe PIs before retiring any PI so a blocked second invoice never cancels the first', async () => {
@@ -423,10 +438,14 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     expect(db._state.payments).toHaveLength(0);
   });
 
-  test('blocks duplicate numbered check for same customer/amount/date unless allowDuplicateCheck is true', async () => {
+  test('normalizes numeric checkNumber, ignores voided deposits, populates payments.payer_id, and preflights duplicates before retiring Stripe PIs', async () => {
+    expect(normalizeCheckNumber(1042)).toBe('1042');
+    expect(() => normalizeCheckNumber({ bad: true })).toThrow(/text or a number/i);
+
+    // Existing received check blocks numeric 1042 BEFORE retiring Stripe PI.
     const db = makeDbStub({
       invoices: [
-        { id: 'inv-1', customer_id: 'cust-1', invoice_number: 'WPC-TEST-3001', status: 'sent', total: '120.00', credit_applied: '0', amount_paid: '0' },
+        { id: 'inv-1', customer_id: 'cust-1', payer_id: 77, invoice_number: 'WPC-TEST-3001', status: 'sent', total: '120.00', credit_applied: '0', amount_paid: '0', stripe_payment_intent_id: 'pi_keep_me' },
       ],
       check_deposits: [
         { id: 'chk-existing', customer_id: 'cust-1', check_number: '1042', amount_cents: 12000, received_date: '2026-12-14', status: 'received' },
@@ -434,15 +453,19 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     });
     const deps = okDeps();
     await expect(recordCheckDeposit({
-      invoiceIds: ['inv-1'], checkNumber: '1042', amountCents: 12000, receivedDate: '2026-12-14', database: db, ...deps,
+      invoiceIds: ['inv-1'], checkNumber: 1042, amountCents: 12000, receivedDate: '2026-12-14', database: db, ...deps,
     })).rejects.toThrow(/already recorded/i);
+    expect(deps.retirePiFn).not.toHaveBeenCalled();
     expect(db._state.invoices[0].status).toBe('sent');
 
-    const allowed = await recordCheckDeposit({
-      invoiceIds: ['inv-1'], checkNumber: '1042', amountCents: 12000, receivedDate: '2026-12-14', allowDuplicateCheck: true, database: db, ...deps,
+    // Voided prior deposit MUST NOT block replacement entry, and payer-funded invoice populates payments.payer_id column.
+    db._state.check_deposits[0].status = 'voided';
+    const replaced = await recordCheckDeposit({
+      invoiceIds: ['inv-1'], checkNumber: 1042, amountCents: 12000, receivedDate: '2026-12-14', database: db, ...deps,
     });
-    expect(allowed.amount_cents).toBe(12000);
-    expect(db._state.invoices[0].status).toBe('paid');
+    expect(replaced.check_number).toBe('1042');
+    expect(db._state.payments[0].payer_id).toBe(77);
+    expect(JSON.parse(db._state.payments[0].metadata).payer_id).toBe(77);
   });
 
   test('uploads photo before retiring Stripe PIs so S3 failure cancels zero sessions, and cleans photo on PI retire failure', async () => {
