@@ -629,6 +629,32 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
       event_id: `ev-cc-c5-${now}`, message_id: grpProviderId, email: grpEmail, event_type: 'delivered', occurred_at: grpSentAt,
     });
 
+    // 6. Unowned CC estimate to a mailbox shared via another customer's service_contact_email stays open.
+    const sharedContact = await seedStaffCall(SID.replace(/e2$/, 'c6'), {
+      reason: 'quote_promised',
+      cardAges: [90],
+      onFile: { address_line1: '10106 Florida 64 East', address_line2: null, city: 'Bradenton', zip: '34212' },
+    });
+    const sharedCcEmail = 'shared-cc-c6@corp-shared.invalid';
+    await db('customers').where({ id: sharedContact.customerId }).update({ email: sharedCcEmail });
+    const [otherHolder] = await db('customers').insert({
+      first_name: 'Other', last_name: 'Holder', phone: '+15555550199',
+      email: 'other-holder-c6@corp-shared.invalid', service_contact_email: `Contact <${sharedCcEmail}>`,
+      pipeline_stage: 'active_customer', created_at: new Date(now - 30 * 86400000),
+    }).returning('id');
+    ids.customers.push(otherHolder.id);
+    const sharedProviderId = `sg-cc-c6-${now}`;
+    ids.webhookMessageIds.push(sharedProviderId);
+    const [sharedMsg] = await db('email_messages').insert({
+      template_key: 'estimate.delivery', estimate_id: ccEst.id, status: 'delivered', provider_message_id: sharedProviderId,
+      recipient_email_snapshot: 'colleague-c6@corp-shared.invalid', cc_email_snapshot: JSON.stringify([sharedCcEmail]),
+      sent_at: ccSentAt, delivered_at: ccSentAt,
+    }).returning('id');
+    ids.emails.push(sharedMsg.id);
+    await db('sendgrid_webhook_events').insert({
+      event_id: `ev-cc-c6-${now}`, message_id: sharedProviderId, email: sharedCcEmail, event_type: 'delivered', occurred_at: ccSentAt,
+    });
+
     await sweep.runTriageAutoResolve({ now: new Date() });
 
     expect((await cardRow(mixed.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
@@ -639,6 +665,7 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
     expect((await cardRow(ccCase.calls[2].cardId)).status).toBe('open');
     expect((await cardRow(fuzzy.calls[0].cardId)).status).toBe('open');
     expect((await cardRow(grouped.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
+    expect((await cardRow(sharedContact.calls[0].cardId)).status).toBe('open');
   });
 
   test('not_confirmed closes on a hand-made booking that ANSWERS the card\'s ask — not another service or cadence, not two cards, not another call\'s or a cancelled booking', async () => {

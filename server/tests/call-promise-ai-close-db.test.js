@@ -248,6 +248,34 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
           service_contact_email: `Contact <${sharedEmail}>`,
         }).returning('id');
         made.customerIds.push(sharedOther.id);
+        const sharedIrr = await world({ kind: 'callback' });
+        const irrEmail = `irr-shared-${sharedIrr.n}@example.invalid`;
+        await db('customers').where({ id: sharedIrr.customerId }).update({ email: irrEmail });
+        const [irrOther] = await db('customers').insert({
+          first_name: 'IrrOther', phone: `+1555998${sharedIrr.n.slice(-4)}`,
+          email: `irr-other-${sharedIrr.n}@example.invalid`,
+          irrigation_email_contacts: JSON.stringify([irrEmail]),
+        }).returning('id');
+        made.customerIds.push(irrOther.id);
+        const [irrInbound] = await db('emails').insert({
+          gmail_id: `gm-irr-${sharedIrr.n}`,
+          gmail_thread_id: `gt-irr-${sharedIrr.n}`,
+          customer_id: null,
+          from_address: irrEmail,
+          to_address: 'contact@wavespestcontrol.com',
+          cc_address: '',
+          bcc_address: '',
+          subject: 'Irrigation reply',
+          body_text: 'Should not leak across irrigation_email_contacts.',
+          label_ids: JSON.stringify(['INBOX']),
+          received_at: later(30),
+        }).returning('id');
+        made.emailIds.push(irrInbound.id);
+        const irrEv = await loadSmsFulfillmentEvidence(db,
+          { id: sharedIrr.commitment.id, party: 'waves', kind: 'callback', sms_context: { basis: 'promise', customer_id: sharedIrr.customerId, source_at: later(0).toISOString() } },
+          { customer_id: sharedIrr.customerId, created_at: later(0), any_customer_phone: true },
+          new Date());
+        expect(irrEv.records.some((r) => r.id === irrInbound.id)).toBe(false);
         const [sharedInbound] = await db('emails').insert({
           gmail_id: `gm-sh-${sharedA.n}`,
           gmail_thread_id: `gt-sh-${sharedA.n}`,
@@ -284,8 +312,25 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
         expect(await run(byEstimate)).toMatchObject({ closed: 1 });
         expect((await row(byEstimate.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'estimate', record_id: est.id });
 
-        // 4. Customer email_delivery closes a Waves callback promise.
+        // 4. Customer email_delivery sent AFTER the promise closes a callback promise;
+        //    a pre-promise send delivered later must NOT fulfill it.
         const byDelivery = await world({ kind: 'callback' });
+        const preSent = new Date(new Date(byDelivery.call.created_at).getTime() - 60 * 60 * 1000);
+        const [preMsg] = await db('email_messages').insert({
+          recipient_type: 'customer',
+          recipient_id: byDelivery.customerId,
+          recipient_email_snapshot: `promise${byDelivery.n}@example.invalid`,
+          template_key: 'estimate_delivery',
+          status: 'delivered',
+          subject_snapshot: 'Old Quote',
+          text_snapshot: 'Older email sent before the call.',
+          sent_at: preSent,
+          delivered_at: later(20),
+        }).returning('id');
+        made.emailMessageIds.push(preMsg.id);
+        const preCbCommitment = { id: byDelivery.commitment.id, party: 'waves', kind: 'callback', sms_context: { basis: 'promise', customer_id: byDelivery.customerId, source_at: later(0).toISOString() } };
+        const preEv = await loadSmsFulfillmentEvidence(db, preCbCommitment, { customer_id: byDelivery.customerId, created_at: later(0), any_customer_phone: true }, new Date());
+        expect(admissibleWitness(preEv.records.find((r) => r.id === preMsg.id), preCbCommitment, preEv.records)).toBe(false);
         const [msg] = await db('email_messages').insert({
           recipient_type: 'customer',
           recipient_id: byDelivery.customerId,

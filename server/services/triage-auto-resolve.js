@@ -2506,17 +2506,17 @@ function deliveredScopesOf(row, after, { sentAt = null } = {}) {
   if (sentAt !== null && sentAt !== undefined) {
     const sentDate = toDate(sentAt);
     if (!sentDate || !rawHistory.length) return [];
-    // Require a single revision uniquely attributable to this verified email
-    // send: two sends within the tolerance window or a missing history stay
+    // Require a single revision in the tolerance window BEFORE filtering by
+    // card creation time: two sends straddling card creation are still
     // ambiguous and fail closed.
-    const matching = rawHistory
+    const inWindow = rawHistory
       .filter((h) => {
-        if (!h || typeof h !== 'object' || !valid(h.scope) || !strictlyAfter(h.deliveredAt, after)) return false;
+        if (!h || typeof h !== 'object' || !valid(h.scope)) return false;
         const d = toDate(h.deliveredAt);
         return Boolean(d && Math.abs(d.getTime() - sentDate.getTime()) <= CC_SCOPE_MATCH_TOLERANCE_MS);
       })
       .map((h) => ({ deliveredAt: h.deliveredAt, scope: h.scope }));
-    return matching.length === 1 ? matching : [];
+    return inWindow.length === 1 && strictlyAfter(inWindow[0].deliveredAt, after) ? inWindow : [];
   }
   const revisions = rawHistory
     .filter((h) => h && typeof h === 'object' && valid(h.scope) && strictlyAfter(h.deliveredAt, after))

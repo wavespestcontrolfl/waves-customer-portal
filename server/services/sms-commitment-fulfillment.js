@@ -13,7 +13,7 @@ const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-re
 // ledger's callback proof (staff-contact.js).
 const { operatorReply, personCallBack, connectedOutboundCall, smsDelivered, smsContactSelects, callContactSelects, connectedCallSelects } = require('./staff-contact');
 const { etDateString, dateOnlyString } = require('../utils/datetime-et');
-const { personSentFilter, emailCustomerLink, extractEmailAddresses } = require('./email/email-customer-link');
+const { personSentFilter, emailCustomerLink, extractEmailAddresses, CUSTOMER_EMAIL_COLS, customerContactEmails } = require('./email/email-customer-link');
 const { stripQuotedAndSignature, emailPlainText, ownSubjectsInThreads } = require('./email/email-strip');
 const { gateEnvValue, gateEnvTimestamp, promiseRecordEvidenceMode } = require('../config/feature-gates');
 
@@ -386,15 +386,6 @@ function cleanCallEvidenceRow(raw, callIn) {
     ...(direction === 'inbound' ? { direction, answered_by: answeredBy } : {}), ...(card ? { card_attempt: true } : {}) };
 }
 
-const OTHER_CUSTOMER_EMAIL_COLS = ['email', 'service_contact_email', 'service_contact2_email', 'service_contact3_email'];
-function customerRowOwnsMailbox(row, targetEmail) {
-  if (OTHER_CUSTOMER_EMAIL_COLS.some((col) => extractEmailAddresses(row[col]).includes(targetEmail))) return true;
-  if (!row.irrigation_email_contacts) return false;
-  const raw = typeof row.irrigation_email_contacts === 'string'
-    ? row.irrigation_email_contacts : JSON.stringify(row.irrigation_email_contacts);
-  return extractEmailAddresses(raw).includes(targetEmail);
-}
-
 // Inbound customer emails (context only), including rows synced with
 // customer_id NULL before a customer's email typo was fixed — matched by
 // from_address only when no other active customer owns that mailbox in any
@@ -409,11 +400,11 @@ async function loadCustomerEmails(conn, customerId, after, now) {
   if (!customerEmail) return linked;
   const otherRows = await conn('customers').whereNull('deleted_at').whereNot('id', customerId)
     .whereRaw(
-      `strpos(LOWER(CONCAT_WS(' ', ${OTHER_CUSTOMER_EMAIL_COLS.join(', ')}, COALESCE(irrigation_email_contacts::text, ''))), ?) > 0`,
+      `strpos(LOWER(CONCAT_WS(' ', ${CUSTOMER_EMAIL_COLS.join(', ')}, COALESCE(irrigation_email_contacts::text, ''))), ?) > 0`,
       [customerEmail],
     )
-    .select(...OTHER_CUSTOMER_EMAIL_COLS, 'irrigation_email_contacts');
-  if (otherRows.some((r) => customerRowOwnsMailbox(r, customerEmail))) return linked;
+    .select(...CUSTOMER_EMAIL_COLS, 'irrigation_email_contacts');
+  if (otherRows.some((r) => customerContactEmails(r).includes(customerEmail))) return linked;
   const unlinkedRaw = await conn('emails').whereNull('customer_id')
     .whereRaw(`NOT (${personSentFilter('emails')})`)
     .where('received_at', '>', after).where('received_at', '<=', now)
@@ -1019,6 +1010,11 @@ function scopedToProperty(record, commitment) {
   return !!propertyId && witnessProperty === propertyId;
 }
 
+// The SendGrid writer records an open or click as a timestamp without moving
+// status past 'sent'; engagement proves receipt even when the delivery event was lost.
+const emailDeliveryReceived = (record) => (['delivered', 'opened', 'clicked'].includes(record.status) || !!record.opened_at || !!record.clicked_at)
+  && !!record.sent_at && !record.bounced_at;
+
 function customerWitness(record, commitment, records = []) {
   // Deliverables and completed work need their actual records. A staff
   // text/call saying "sent" or "done" is only an association hint.
@@ -1073,11 +1069,8 @@ function customerWitness(record, commitment, records = []) {
     // to check here, for either a customer's ask (person replied) or a
     // staff promise (the model may cite it as the delivered item).
     email_reply: () => true,
-    // The SendGrid writer records an open or click as a timestamp without
-    // moving status past 'sent'; engagement proves receipt even when the
-    // delivery event was lost.
-    email_delivery: () => (['delivered', 'opened', 'clicked'].includes(record.status) || !!record.opened_at || !!record.clicked_at)
-      && !!record.sent_at && !record.bounced_at
+    email_delivery: () => emailDeliveryReceived(record)
+      && (!callbackPromise(commitment) || new Date(record.sent_at) > after)
       // A staff or callback promise naming no address is delivered by an email
       // to the customer's own account; one naming an address needs that address.
       && ((staffPromise(commitment) || callbackPromise(commitment)) && !emails.size

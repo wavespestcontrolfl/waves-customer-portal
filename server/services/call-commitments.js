@@ -40,7 +40,7 @@ const logger = require('./logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const { levenshtein } = require('./intelligence-bar/name-match');
-const { extractEmailAddresses } = require('./email/email-customer-link');
+const { extractEmailAddresses, CUSTOMER_EMAIL_COLS, customerContactEmails } = require('./email/email-customer-link');
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
 const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, linesOfServiceName, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
@@ -2810,24 +2810,25 @@ async function loadEstimateGroupSiblings(conn, estRows, after) {
 }
 
 async function loadSharedCustomerMailboxes(conn, emails) {
-  const unique = [...new Set((emails || []).filter(Boolean))];
-  if (!unique.length) return new Set();
+  const unique = new Set((emails || []).filter(Boolean));
+  if (!unique.size) return new Set();
+  const haystackSql = `LOWER(CONCAT_WS(' ', ${CUSTOMER_EMAIL_COLS.join(', ')}, COALESCE(irrigation_email_contacts::text, '')))`;
   try {
     const rows = await conn("customers")
       .whereNull("deleted_at")
-      .whereNotNull("email")
       .where(function matchEmails() {
-        for (const e of unique) this.orWhereRaw("LOWER(TRIM(email)) = ?", [e]);
+        for (const e of unique) this.orWhereRaw(`strpos(${haystackSql}, ?) > 0`, [e]);
       })
-      .select("id", "email");
+      .select("id", ...CUSTOMER_EMAIL_COLS, "irrigation_email_contacts");
     const byEmail = new Map();
+    const recordOwner = (addr, id) => {
+      if (!unique.has(addr) || id == null) return;
+      const ids = byEmail.get(addr) || new Set();
+      ids.add(String(id));
+      byEmail.set(addr, ids);
+    };
     for (const r of rows || []) {
-      for (const addr of extractEmailAddresses(r.email)) {
-        if (!unique.includes(addr)) continue;
-        let ids = byEmail.get(addr);
-        if (!ids) { ids = new Set(); byEmail.set(addr, ids); }
-        if (r.id != null) ids.add(String(r.id));
-      }
+      for (const addr of customerContactEmails(r)) recordOwner(addr, r.id);
     }
     return new Set([...byEmail.entries()].filter(([, ids]) => ids.size > 1).map(([addr]) => addr));
   } catch (err) {

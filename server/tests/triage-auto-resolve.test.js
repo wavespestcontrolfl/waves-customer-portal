@@ -2560,6 +2560,20 @@ describe('Florida state highway normalization in addressKey and CC scopeHistory 
       },
     };
     expect(estimateCoversAsk(card, ambiguous, [], { sentAt: '2026-12-03T15:53:00Z' })).toBe(false);
+    // Two sends straddling card creation are also ambiguous: fail closed.
+    const straddlingCard = { ...card, created_at: '2026-12-03T15:53:00Z' };
+    const straddling = {
+      estimate_data: {
+        sendSnapshot: {
+          scope: est.estimate_data.sendSnapshot.scope,
+          scopeHistory: [
+            { deliveredAt: '2026-12-03T15:52:00Z', scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Lawn Care'], oneTime: true, recurring: false }] } },
+            { deliveredAt: '2026-12-03T15:54:00Z', scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Pest Control'], oneTime: true, recurring: false }] } },
+          ],
+        },
+      },
+    };
+    expect(estimateCoversAsk(straddlingCard, straddling, [], { sentAt: '2026-12-03T15:53:30Z' })).toBe(false);
     // Missing scopeHistory cannot uniquely attribute a CC email to a revision: fail closed.
     const noHistory = {
       estimate_data: {
