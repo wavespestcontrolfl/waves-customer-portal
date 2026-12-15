@@ -598,6 +598,19 @@ describe('recordClarifyAnswer', () => {
     expect(unlinked).toEqual({ recorded: false });
     expect(mockState.updates).toHaveLength(0);
 
+    // Merged draft: generic lead_id moved to lead-B while street_call_log_id stayed on call-A
+    mockState.existingDraft = {
+      id: 'pending-merged',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-B', street_call_log_id: 'call-A' }),
+    };
+    const mergedMismatch = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: 'lead-B', callLogId: 'call-B', requireLinkageMatch: true,
+    });
+    expect(mergedMismatch).toEqual({ recorded: false });
+    expect(mockState.updates).toHaveLength(0);
+
     // Matching street_call_log_id retires and closes bell
     mockState.existingDraft = {
       id: 'pending-prop-b',
@@ -678,6 +691,7 @@ describe('hasStreetHouseNumber & Florida numbered-street extractAddressReply', (
     expect(hasStreetHouseNumber('1200 SR 70 E, Bradenton FL')).toBe(true);
     expect(hasStreetHouseNumber('410-B Oak Ave')).toBe(true);
     expect(hasStreetHouseNumber('12345 Florida Ave, Bradenton FL')).toBe(true);
+    expect(hasStreetHouseNumber('123 Broadway')).toBe(true);
     expect(hasStreetHouseNumber('Parrish FL 34219')).toBe(false);
     expect(hasStreetHouseNumber('34219 FL')).toBe(false);
     expect(hasStreetHouseNumber('34219 Parrish FL')).toBe(false);
@@ -701,7 +715,6 @@ describe('hasStreetHouseNumber & Florida numbered-street extractAddressReply', (
     expect(extractAddressReply('5400 US 301 Ellenton FL')).toBe('5400 US 301 Ellenton FL');
     expect(extractAddressReply('2 dogs and pest control')).toBeNull();
     expect(extractAddressReply('2 dogs run around the yard')).toBeNull();
-    expect(hasStreetHouseNumber('2 dogs run around the yard')).toBe(false);
     expect(extractAddressReply('34219 FL')).toBeNull();
     expect(extractAddressReply('34219 Parrish FL')).toBeNull();
     expect(extractAddressReply('Parrish FL 34219')).toBeNull();

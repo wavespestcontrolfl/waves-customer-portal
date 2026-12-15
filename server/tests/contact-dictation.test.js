@@ -251,14 +251,24 @@ describe('applyEmailDictationPolicy', () => {
     expect(out.payload.email_candidates).toEqual([{ value: 'pat.reed@example.com', confidence: 0.88 }]);
   });
 
-  test('secondary dictation does not demote an already-extracted caller email', () => {
-    const out = applyEmailDictationPolicy({
+  test('secondary dictation does not demote a distinct caller email, but DOES hold a misspelled secondary email in extracted.email', () => {
+    const kept = applyEmailDictationPolicy({
       extracted: { email: 'pat.caller@example.com' },
       dictation: dictationWith([{ value: 'elena.reed@acme.biz', confidence: 0.9, basis: [], risks: [] }]),
       v2CallerEmail: 'pat.caller@example.com',
       secondaryEmails: ['ellena.reed@acme.biz'],
     });
-    expect(out).toEqual({ adopt: null, hold: false, payload: null });
+    expect(kept).toEqual({ adopt: null, hold: false, payload: null });
+
+    // If V1 already placed a misspelled secondary email into extracted.email, rejecting
+    // secondary dictation holds it for quarantine rather than letting it ship unguarded.
+    const held = applyEmailDictationPolicy({
+      extracted: { email: 'elena.reed@acme.biz' },
+      dictation: dictationWith([{ value: 'elena.reed@acme.biz', confidence: 0.9, basis: [], risks: [] }]),
+      v2CallerEmail: null,
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    });
+    expect(held).toEqual({ adopt: null, hold: true, payload: null });
   });
 });
 

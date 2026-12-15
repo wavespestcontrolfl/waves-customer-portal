@@ -813,9 +813,19 @@ function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = nul
   return null;
 }
 
+function shouldHoldRejectedSecondaryEmail({ extracted, dictation, v2CallerEmail, secondaryEmails }) {
+  const hadDictatedEmail = Array.isArray(dictation?.emails) && dictation.emails.length > 0;
+  return Boolean(hadDictatedEmail && extracted.email && emailBelongsToSecondaryContact({
+    email: extracted.email, v2CallerEmail, secondaryEmails,
+  }));
+}
+
 function applyEmailDictationPolicy({ extracted = {}, dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {
   const entry = selectCallerEmailDictationEntry({ dictation, v2CallerEmail, secondaryEmails });
-  if (!entry || (!entry.candidates.length && !entry.raw_spoken)) return { adopt: null, hold: false, payload: null };
+  if (!entry || (!entry.candidates.length && !entry.raw_spoken)) {
+    const hold = shouldHoldRejectedSecondaryEmail({ extracted, dictation, v2CallerEmail, secondaryEmails });
+    return { adopt: null, hold, payload: null };
+  }
 
   const payload = {
     email_as_heard: entry.raw_spoken || null,

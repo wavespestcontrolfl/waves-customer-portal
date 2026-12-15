@@ -99,7 +99,63 @@ async function resolveStreetClarifyOwed({
   return { owed: !hasCrm, deferredToEstimator: false };
 }
 
+function clarifyPartyIds(context) {
+  const lead = context.lead || {};
+  const customer = context.customer || {};
+  return {
+    firstName: lead.first_name || customer.first_name || null,
+    customerId: context.customerPhoneAmbiguous ? null : (customer.id || null),
+    leadId: context.leadIsForThisCall ? (lead.id || null) : null,
+    callLogId: (context.call && context.call.id) || null,
+  };
+}
+
+async function retirePendingStreetClarifyAfterDraft({ dryRun, context, addressRegathered, intentAddress, sameStreetAddress }) {
+  if (dryRun || !context || !context.phone) return;
+  const savedStreet = context.customer ? context.customer.address_line1 : null;
+  if (savedStreet && !addressRegathered && sameStreetAddress(intentAddress, savedStreet)) return;
+  try {
+    const { hasStreetHouseNumber: hasHouseNum, recordClarifyAnswer } = require('./estimate-clarify-asks');
+    if (!hasHouseNum(intentAddress)) return;
+    const { leadId, callLogId } = clarifyPartyIds(context);
+    await recordClarifyAnswer({ phone: context.phone, items: ['street_address'], leadId, callLogId, requireLinkageMatch: true });
+  } catch (retireErr) {
+    logger.warn(`[estimator-engine] clarify street retire failed (non-blocking): ${retireErr.message}`);
+  }
+}
+
+async function callGenerationStillValidForFallback(db, callLogId, ownerProcGeneration) {
+  if (ownerProcGeneration == null || !callLogId) return true;
+  const row = await db('call_log').where({ id: callLogId }).first('processing_generation', 'status');
+  if (!row || ['spam', 'ignored'].includes(String(row.status || '').toLowerCase())) return false;
+  return row.processing_generation == null || Number(row.processing_generation) === Number(ownerProcGeneration);
+}
+
+async function parkStreetClarifyFallbackOnEstimatorFailure({
+  db, dryRun, quotePromised, origin, context, gatheredAddress, deferredStreetClarifyPhone, callLogId, ownerProcGeneration,
+}) {
+  if (dryRun || !quotePromised || !deferredStreetClarifyPhone || origin?.channel !== 'call') return;
+  try {
+    const { hasStreetHouseNumber: hasHouseNum, parkClarifyAsk } = require('./estimate-clarify-asks');
+    if (hasHouseNum(gatheredAddress)) return;
+    const effectiveCallId = callLogId || context?.call?.id || null;
+    if (!(await callGenerationStillValidForFallback(db, effectiveCallId, ownerProcGeneration))) return;
+    await parkClarifyAsk({
+      missing: ['street_address'],
+      phone: deferredStreetClarifyPhone,
+      ...clarifyPartyIds(context || {}),
+      ...(effectiveCallId ? { callLogId: effectiveCallId } : {}),
+      source: 'call_estimator_fallback',
+      channelProvenance: 'voice',
+    });
+  } catch (fallbackErr) {
+    logger.warn(`[estimator-engine] clarify fallback failed (non-blocking): ${fallbackErr.message}`);
+  }
+}
+
 module.exports = {
   resolveDictationSecondaryGuard,
   resolveStreetClarifyOwed,
+  retirePendingStreetClarifyAfterDraft,
+  parkStreetClarifyFallbackOnEstimatorFailure,
 };

@@ -1060,19 +1060,21 @@ function extractBedroomReply(body, { bareNumberOk = false } = {}) {
 
 const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|plz|plaza|xing|crossing|cove|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
 const STREET_HOUSE_NUMBER_START_RE = /^\s*\d{1,6}(?:-[A-Za-z0-9]+)?\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/i;
+const ZIP_LOCALITY_ONLY_RE = /^\s*\d{5}(?:-\d{4})?\s+(?:[A-Za-z]+(?:\s+[A-Za-z]+){0,2},?\s+)?(?:fl|florida)\s*$/i;
 const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/gi;
 
 /**
- * True only when `address` starts with a real house number + street name
- * (including numbered streets like "1420 118th Terrace E" or "4810 92nd Cir E",
- * and five-digit house numbers like "12345 Florida Ave") AND carries street-type
- * evidence, rejecting locality-only strings like "Parrish FL 34219", "34219 FL",
- * or "34219 Parrish FL".
+ * True when a saved CRM address starts with a real house number + street name
+ * (including named streets without suffixes like "123 Broadway", numbered
+ * Florida streets like "1420 118th Terrace E", and five-digit house numbers
+ * like "12345 Florida Ave"), rejecting locality-only strings like "Parrish FL
+ * 34219", "34219 FL", or "34219 Parrish FL".
  */
 function hasStreetHouseNumber(address) {
   const text = String(address || '').trim();
-  if (text.length < 5) return false;
-  return STREET_HOUSE_NUMBER_START_RE.test(text) && CLARIFY_STREET_SUFFIX_RE.test(text);
+  if (text.length < 5 || !STREET_HOUSE_NUMBER_START_RE.test(text)) return false;
+  if (ZIP_LOCALITY_ONLY_RE.test(text) && !CLARIFY_STREET_SUFFIX_RE.test(text)) return false;
+  return true;
 }
 
 function extractAddressReply(body) {
@@ -1708,10 +1710,12 @@ function parseDraftFlags(raw) {
 function clarifyLinkageMatches(flags, ref) {
   const leadId = ref.leadId ? String(ref.leadId) : '';
   const callLogId = ref.callLogId ? String(ref.callLogId) : '';
+  const draftStreetCall = flags.street_call_log_id ? String(flags.street_call_log_id) : '';
   const draftLead = flags.lead_id ? String(flags.lead_id) : '';
-  const draftCall = String(flags.street_call_log_id || flags.call_log_id || '');
   if (!ref.requireLinkageMatch && !leadId && !callLogId) return true;
-  if (!draftLead && !draftCall) return !ref.requireLinkageMatch;
+  if (draftStreetCall) return Boolean(callLogId) && callLogId === draftStreetCall;
+  if (!draftLead && !flags.call_log_id) return !ref.requireLinkageMatch;
+  const draftCall = flags.call_log_id ? String(flags.call_log_id) : '';
   return (Boolean(leadId) && leadId === draftLead) || (Boolean(callLogId) && callLogId === draftCall);
 }
 
