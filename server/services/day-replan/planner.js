@@ -290,10 +290,12 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     lng: Number(b.lng),
     legIdx: stops.length + 1 + i,
   }));
+  const unlocatedBlocks = blocks.filter((b) => !hasBlockCoords(b));
   return {
     stops,
     n: stops.length,
     locatedBlocks,
+    unlocatedBlocks,
     leg: buildLegs(stops, origin, locatedBlocks, legMin),
     departureMin,
     opts,
@@ -363,9 +365,20 @@ function pickHour(ctx, stop, t, used1, used2, minSlot) {
   return null;
 }
 
+function drivePastUnlocatedBlocks(unlocatedBlocks, departMin, driveMin) {
+  let depart = departMin;
+  for (let attempt = 0; attempt <= unlocatedBlocks.length; attempt += 1) {
+    const blocked = unlocatedBlocks.find((u) => depart < u.endMin && depart + driveMin > u.startMin);
+    if (!blocked) break;
+    depart = blocked.endMin;
+  }
+  return depart;
+}
+
 function advancePlannerLocatedBlock(ctx, state, block, { allowLate = false } = {}) {
   const d = ctx.leg[state.prev][block.legIdx];
-  const arrive = state.t + d;
+  const depart = drivePastUnlocatedBlocks(ctx.unlocatedBlocks, state.t, d);
+  const arrive = depart + d;
   const targetStart = Number.isFinite(block.reminderStartMin) ? block.reminderStartMin : block.startMin;
   if (!allowLate && arrive > targetStart + LOCATED_BLOCK_ARRIVAL_GRACE_MIN) return null;
   const startAt = Math.max(arrive, targetStart);
@@ -411,7 +424,8 @@ function step(ctx, state, idx) {
   const cur = advanceBeforeStop(ctx, state, idx, stop);
   if (!cur) return null;
   const d = ctx.leg[cur.prev][idx];
-  let t = cur.t + d;
+  const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
+  let t = depart + d;
   let { used1, used2 } = cur;
   let slot;
   if (stop.movable) {
@@ -491,7 +505,8 @@ function finish(ctx, state, order, slots) {
     if (!cur) return null;
   }
   const returnLeg = ctx.leg[cur.prev][ctx.n];
-  const returnAtMin = cur.t + returnLeg;
+  const retDepart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, returnLeg) : cur.t;
+  const returnAtMin = retDepart + returnLeg;
   if (ctx.maxReturnAtMin != null && returnAtMin > ctx.maxReturnAtMin) return null;
   const plan = {
     driveMin: cur.drive + returnLeg,
@@ -769,8 +784,9 @@ function simulateCurrent(ctx, order) {
       cur = advancePlannerLocatedBlock(ctx, cur, b, { allowLate: true });
     }
     const d = ctx.leg[cur.prev][idx];
+    const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
     cur.drive += d;
-    cur.t += d;
+    cur.t = depart + d;
     const over = cur.t - (stop.slotStartMin + ctx.bound);
     if (over > 0) late.push({ id: stop.id, lateMin: over });
     if (cur.t < stop.slotStartMin) cur.t = stop.slotStartMin;
@@ -781,10 +797,11 @@ function simulateCurrent(ctx, order) {
     cur = advancePlannerLocatedBlock(ctx, cur, ctx.locatedBlocks[cur.locIdx], { allowLate: true });
   }
   const returnLeg = ctx.leg[cur.prev][ctx.n];
+  const retDepart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, returnLeg) : cur.t;
   return {
     driveMin: cur.drive + returnLeg,
     endMin: cur.t,
-    returnAtMin: cur.t + returnLeg,
+    returnAtMin: retDepart + returnLeg,
     order: order.map((i) => ctx.stops[i].id),
     slots: Object.fromEntries(ctx.stops.map((s) => [s.id, s.slotStartMin])),
     late,

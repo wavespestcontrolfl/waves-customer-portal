@@ -6,7 +6,10 @@ const { routeCost } = require('../services/auto-dispatch/route-model');
 const roadCheck = require('../services/auto-dispatch/road-check');
 const { planDay } = require('../services/day-replan/planner');
 const dayReplan = require('../services/day-replan/index');
+const { appSimCheck } = require('../services/day-replan/app-sim');
+const fullDayRepack = require('../services/auto-dispatch/full-day-repack');
 const findTime = require('../services/scheduling/find-time');
+const { priceChipsOnRoads } = require('../services/scheduling/hint-road-times');
 const { makeDb, row } = require('./helpers/day-replan-db');
 
 const HQ = RouteOptimizer.HQ;
@@ -183,5 +186,138 @@ describe('auto-dispatch routeCost, road-check $0 spend guard, and day-replan int
     const firstAfterErrand = candidates.find((c) => c.start_time >= '10:30');
     expect(firstAfterErrand).toBeDefined();
     expect(firstAfterErrand.drive_in_minutes).toBeGreaterThan(20);
+  });
+
+  test('spend guard: hint-road-times makes ZERO paid Google calls for gap chips bordering a located calendar reminder', async () => {
+    const prevGate = process.env.GATE_BEST_TIMES_ROAD_TIMES;
+    process.env.GATE_BEST_TIMES_ROAD_TIMES = 'true';
+    try {
+      const tech = { id: 'tech-1', name: 'Tech One', role: 'technician' };
+      const scheduleBlocks = [{
+        id: 'rem-spend', reminderId: 'rem-spend', source: 'calendar_reminder',
+        technician_id: 'tech-1', date: '2026-12-18', startMin: 600, endMin: 630, durationMinutes: 30,
+        lat: ERRAND_PIN.lat, lng: ERRAND_PIN.lng, title: 'Errand Stop', kind: 'drive_by', status: 'active',
+      }];
+      const { candidates } = findTime._internals.candidatesForDay('2026-12-18', tech, {
+        services: [],
+        geo: {
+          newStop: SOUTH_STOP, dateFrom: '2026-12-18', stopBuffer: 0,
+          candidateExpectedMinutes: 60, durationMinutes: 60, dayOpen: 8 * 60,
+          earliestStartMin: 0, startFloorByDate: null, todayEt: '2026-12-15', todayFloorMin: 0,
+        },
+        excludeSet: new Set(), wantsPackedEnds: false, wantsExpectedMinutesCredit: false,
+        slotStepMinutes: 60, durationMinutes: 60, dayOpen: 8 * 60, dayClose: 17 * 60,
+        everyStepStart: true, lastEndMin: 17 * 60, scheduleBlocks,
+      });
+      expect(candidates.length).toBeGreaterThan(0);
+      const travelFactory = jest.fn(() => { throw new Error('must not allocate paid Google travel client for reminder legs'); });
+      const priced = await priceChipsOnRoads(candidates, { travelFactory, paid: true, spender: 'test-staff' });
+      expect(travelFactory).not.toHaveBeenCalled();
+      expect(priced.every((c) => c.drive_source === 'estimate')).toBe(true);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_BEST_TIMES_ROAD_TIMES;
+      else process.env.GATE_BEST_TIMES_ROAD_TIMES = prevGate;
+    }
+  });
+
+  test('day-replan respects unlocated blocks during reminder travel, enforces strict reminder grace in appSimCheck, preserves reachable reminders on partial fallback, and prices single-stop repack baselines with located reminders', async () => {
+    const legMin = (a, b) => RouteOptimizer.fallbackLegMetrics(
+      RouteOptimizer.haversine(a.lat, a.lng, b.lat, b.lng),
+    ).minutes;
+
+    // 1) 10:00-11:00 unlocated block prevents driving during 10:00-11:00 to reach an 11:00 located reminder far away.
+    const blockedDrivePlan = planDay({
+      stops: [
+        { id: 's1', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng, slotStartMin: 540, slotWidthMin: 60, workMin: 45, movable: false, pref: null },
+        { id: 's2', lat: SOUTH_STOP.lat, lng: SOUTH_STOP.lng, slotStartMin: 780, slotWidthMin: 60, workMin: 30, movable: true, pref: null },
+      ],
+      origin: HQ,
+      departureMin: 480,
+      legMin,
+      options: {
+        blocks: [
+          { startMin: 600, endMin: 660 },
+          { startMin: 660, endMin: 690, lat: FAR_SOUTH.lat, lng: FAR_SOUTH.lng },
+        ],
+        firstHour: 8,
+        closeMin: 17 * 60,
+        minSavingMin: 0,
+      },
+    });
+    expect(blockedDrivePlan.best).toBeNull();
+
+    // 2) appSimCheck strictly rejects a proposed route that arrives late to a located reminder.
+    const lateRow = row('s1', 0.01, 10, {
+      scheduled_date: '2026-12-18', lat: FAR_SOUTH.lat, lng: FAR_SOUTH.lng,
+      raw_lat: FAR_SOUTH.lat, raw_lng: FAR_SOUTH.lng,
+      estimated_duration_minutes: 55, window_start: '10:00:00', window_end: '11:00:00',
+    });
+    const simCheck = appSimCheck({
+      groups: [[lateRow]],
+      baselineOrder: ['s1'],
+      best: { order: ['s1'], slots: { s1: 600 } },
+      origin: HQ,
+      departureMin: 480,
+      marginMin: 15,
+      locatedBlocks: [{ startMin: 660, endMin: 690, lat: NORTH_STOP.lat, lng: NORTH_STOP.lng }],
+    });
+    expect(simCheck.planned).toBeNull();
+
+    // 3) Partial located fallback preserves a reachable reminder while downgrading only the infeasible one.
+    const partialRows = [
+      row('p1', 0.01, 10, {
+        scheduled_date: '2026-12-18', lat: FAR_SOUTH.lat, lng: FAR_SOUTH.lng,
+        raw_lat: FAR_SOUTH.lat, raw_lng: FAR_SOUTH.lng, auto_dispatch_locked: true,
+        estimated_duration_minutes: 55, window_start: '10:00:00', window_end: '11:00:00',
+      }),
+      row('p2', 0.02, 14, {
+        scheduled_date: '2026-12-18', lat: SOUTH_STOP.lat, lng: SOUTH_STOP.lng,
+        raw_lat: SOUTH_STOP.lat, raw_lng: SOUTH_STOP.lng,
+        estimated_duration_minutes: 30, window_start: '14:00:00', window_end: '15:00:00',
+      }),
+      row('p3', 0.03, 15, {
+        scheduled_date: '2026-12-18', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng,
+        raw_lat: NORTH_STOP.lat, raw_lng: NORTH_STOP.lng,
+        estimated_duration_minutes: 30, window_start: '15:00:00', window_end: '16:00:00',
+      }),
+    ];
+    const partialDb = makeDb({
+      rows: partialRows,
+      calendarReminders: [
+        { id: 'rem-bad', kind: 'drive_by', title: 'Unreachable Errand', reminder_date: '2026-12-18', reminder_time: '11:00', duration_minutes: 30, lat: NORTH_STOP.lat, lng: NORTH_STOP.lng, assigned_to_id: 'tech-1', status: 'active' },
+        { id: 'rem-ok', kind: 'drive_by', title: 'Reachable Errand', reminder_date: '2026-12-18', reminder_time: '13:00', duration_minutes: 30, lat: ERRAND_PIN.lat, lng: ERRAND_PIN.lng, assigned_to_id: 'tech-1', status: 'active' },
+      ],
+    });
+    const partialPlan = await dayReplan._internals.computeTechDay(partialDb.conn, {
+      departureMin: 480, openMin: 480, closeMin: 17 * 60, techBlind: false, maxPerHour: 1,
+      techHomes: new Map([['tech-1', HQ]]),
+    }, {
+      dateStr: '2026-12-18', techId: 'tech-1', rows: partialRows,
+      dayContext: {
+        dateStr: '2026-12-18', now: new Date('2026-12-15T12:00:00Z'), allRows: partialRows,
+        visitCounts: new Map(), customerCounts: new Map(), sent24: new Set(),
+        reminder24hOff: new Set(), manualSmsLocked: new Set(),
+        told: new Set(), dayTold: new Set(), toldStart: new Map(), toldCap: new Map(),
+        personPlaced: new Set(), toldLock: true, unifiedNightLocks: true,
+      },
+    });
+    expect(partialPlan.locatedBlockDowngraded).toBe(true);
+    expect(partialPlan.effectiveBlocks.filter(hasBlockCoords).map((b) => b.id)).toEqual(['rem-ok']);
+
+    // 4) Single-stop full-day-repack baseline includes located reminder detour.
+    const singleStop = {
+      id: 'only-1', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng,
+      slotStartMin: 540, slotWidthMin: 60, workMin: 30, movable: true, pref: null,
+    };
+    const noRem = fullDayRepack._internals.solveSingleStopDay(singleStop, {
+      home: HQ, departureMin: 480, firstHour: 8, closeMin: 17 * 60, blocks: [], blockedHours: [], returnByMin: null,
+    });
+    const withRem = fullDayRepack._internals.solveSingleStopDay(singleStop, {
+      home: HQ, departureMin: 480, firstHour: 8, closeMin: 17 * 60,
+      blocks: [{ startMin: 720, endMin: 750, lat: FAR_SOUTH.lat, lng: FAR_SOUTH.lng }],
+      blockedHours: [], returnByMin: null,
+    });
+    expect(withRem.feasible).toBe(true);
+    expect(withRem.driveMin).toBeGreaterThan(noRem.driveMin + 20);
   });
 });

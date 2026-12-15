@@ -1289,6 +1289,8 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
       [GAP_LEGS]: {
         prev: hasCoords(prev) ? { lat: Number(prev.lat), lng: Number(prev.lng) } : null,
         next: hasCoords(next) ? { lat: Number(next.lat), lng: Number(next.lng) } : null,
+        ...(prev.isLocatedBlock ? { prevIsLocatedBlock: true } : {}),
+        ...(next.isLocatedBlock ? { nextIsLocatedBlock: true } : {}),
         prevEndMin: prev.endMin,
         prevIsHome: !prevIsStop,
         // For a home-base baseline: when the van would leave home to reach
@@ -1390,6 +1392,7 @@ function mergeScheduleBlockStops(dayStops, scheduleBlocks, date, techId) {
       id: b.source === 'calendar_reminder' ? `calendar_reminder:${b.id || idx}` : `schedule_block:${b.id || idx}`,
       lat: hasBlockCoords(b) ? Number(b.lat) : null,
       lng: hasBlockCoords(b) ? Number(b.lng) : null,
+      ...(b.source === 'calendar_reminder' && hasBlockCoords(b) ? { isLocatedBlock: true } : {}),
       startMin: b.startMin,
       endMin: b.endMin,
       customer: b.title || 'Schedule block',

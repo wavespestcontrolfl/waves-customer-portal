@@ -743,22 +743,51 @@ function outsideShift(row, shift) {
   return startMin == null || startMin < shift.startMin || endMin > shift.endMin ? 'outside_shift' : null;
 }
 
+function stripOneLocatedBlock(blocks, targetIdx) {
+  return blocks.map((b, idx) => (idx === targetIdx ? { startMin: b.startMin, endMin: b.endMin } : b));
+}
+
 function planWithLocatedFallback(env, { rows, entries, blocks, origin, techId, dayContext }) {
-  let effectiveBlocks = blocks;
-  let locatedBlockDowngraded = false;
-  let planned = planEntries(env, { rows, entries, blocks: effectiveBlocks, origin, techId, dayContext });
-  if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && effectiveBlocks.some(hasBlockCoords)) {
-    // If a late-added or cross-town located reminder makes the whole day infeasible,
-    // downgrade located blocks to plain time blocks so the day still optimizes safely.
-    const downgraded = stripLocatedBlockCoords(effectiveBlocks);
-    const retry = planEntries(env, { rows, entries, blocks: downgraded, origin, techId, dayContext });
+  const locatedIndices = blocks.reduce((acc, b, idx) => (hasBlockCoords(b) ? [...acc, idx] : acc), []);
+  if (locatedIndices.length > 1) {
+    let bestPick = null;
+    for (const idx of locatedIndices) {
+      const candidateBlocks = stripOneLocatedBlock(blocks, idx);
+      const retry = planEntries(env, { rows, entries, blocks: candidateBlocks, origin, techId, dayContext });
+      if (retry.result.best && (!bestPick || retry.result.best.driveMin < bestPick.planned.result.best.driveMin)) {
+        bestPick = { planned: retry, effectiveBlocks: candidateBlocks, locatedBlockDowngraded: true };
+      }
+    }
+    if (bestPick) return bestPick;
+  }
+  const downgraded = stripLocatedBlockCoords(blocks);
+  const retry = planEntries(env, { rows, entries, blocks: downgraded, origin, techId, dayContext });
+  if (retry.result.best) {
+    return { planned: retry, effectiveBlocks: downgraded, locatedBlockDowngraded: true };
+  }
+  return null;
+}
+
+function planWithFallbacks(env, { rows, entries, blocks, origin, techId, dayContext }) {
+  const base = planEntries(env, { rows, entries, blocks, origin, techId, dayContext });
+  if (base.result.best || base.result.reason === 'search_budget_exceeded') {
+    return { planned: base, effectiveEntries: entries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
+  }
+  const hasSoftDry = entries.some((e) => e.prefSource === 'dry_time');
+  const relaxedEntries = hasSoftDry ? relaxDryTimeEntries(entries, dayContext) : null;
+  if (relaxedEntries) {
+    const retry = planEntries(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
     if (retry.result.best) {
-      effectiveBlocks = downgraded;
-      locatedBlockDowngraded = true;
-      planned = retry;
+      return { planned: retry, effectiveEntries: relaxedEntries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
     }
   }
-  return { planned, effectiveBlocks, locatedBlockDowngraded };
+  if (blocks.some(hasBlockCoords)) {
+    const first = planWithLocatedFallback(env, { rows, entries, blocks, origin, techId, dayContext });
+    if (first) return { ...first, effectiveEntries: entries };
+    const second = relaxedEntries && planWithLocatedFallback(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
+    if (second) return { ...second, effectiveEntries: relaxedEntries };
+  }
+  return { planned: base, effectiveEntries: entries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
 }
 
 async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext }) {
@@ -772,16 +801,9 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
-  let effectiveEntries = entries;
-  let { planned, effectiveBlocks, locatedBlockDowngraded } = planWithLocatedFallback(env, { rows, entries: effectiveEntries, blocks, origin, techId, dayContext });
-  if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && entries.some((e) => e.prefSource === 'dry_time')) {
-    const relaxedEntries = relaxDryTimeEntries(entries, dayContext);
-    const retry = planEntries(env, { rows, entries: relaxedEntries, blocks: effectiveBlocks, origin, techId, dayContext });
-    if (retry.result.best) {
-      effectiveEntries = relaxedEntries;
-      planned = retry;
-    }
-  }
+  const { planned, effectiveEntries, effectiveBlocks, locatedBlockDowngraded } = planWithFallbacks(env, {
+    rows, entries, blocks, origin, techId, dayContext,
+  });
   const plan = {
     entries: effectiveEntries,
     blocks,
@@ -870,11 +892,11 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
     },
   });
   // The app's own simulator has the last word on the planner's best plan.
-  const locatedBlocks = (blocks || []).filter(hasBlockCoords);
+  const hasLocated = (blocks || []).some(hasBlockCoords);
   const check = appSimCheck({
     groups: rowGroups, baselineOrder: result.current.order, best: result.best, origin,
     departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
-    ...(locatedBlocks.length ? { locatedBlocks } : {}),
+    ...(hasLocated ? { locatedBlocks: blocks } : {}),
     ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
   });
   let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin, {
