@@ -206,6 +206,36 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     expect(plansAfterBroken.has('rem-mid')).toBe(false);
   });
 
+  test('attachDriveLegs matches mergeDayBlocks order for unequal-duration equal-start reminders and splits visit-group stops across intervening reminders', () => {
+    const services = [
+      { id: 'svc-am', customerName: 'Stop A', windowStart: '08:00:00', windowEnd: '10:00:00', estimatedDuration: 30, status: 'confirmed', lat: HQ.lat, lng: HQ.lng },
+    ];
+    const shortA = { id: 'rem-a', kind: 'drive_by', title: 'Short A', reminderTime: '11:00', durationMinutes: 15, lat: NORTH_STOP.lat, lng: NORTH_STOP.lng, status: 'active' };
+    const longB = { id: 'rem-b', kind: 'drive_by', title: 'Long B', reminderTime: '11:00', durationMinutes: 60, lat: SOUTH_STOP.lat, lng: SOUTH_STOP.lng, status: 'active' };
+    attachDriveLegs(services, { now: null, locatedReminders: [shortA, longB] });
+    expect(longB.drivePrevName).toBe('Stop A');
+    expect(shortA.drivePrevName).toBe('Long B');
+
+    const groupedServices = [
+      { id: 'vg-1', visitId: 'visit-split', customerName: 'Grouped Site', windowStart: '09:00:00', windowEnd: '10:00:00', estimatedDuration: 30, status: 'confirmed', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng },
+      { id: 'vg-2', visitId: 'visit-split', customerName: 'Grouped Site', windowStart: '13:00:00', windowEnd: '14:00:00', estimatedDuration: 30, status: 'confirmed', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng },
+    ];
+    const midReminder = { id: 'rem-11', kind: 'drive_by', title: 'Midday Errand', reminderTime: '11:00', durationMinutes: 30, lat: ERRAND_PIN.lat, lng: ERRAND_PIN.lng, status: 'active' };
+    const summary = attachDriveLegs(groupedServices, { now: null, locatedReminders: [midReminder] });
+    expect(midReminder.drivePrevName).toBe('Grouped Site');
+    expect(midReminder.driveLateMin).toBeNull();
+    expect(groupedServices[1].drivePrevName).toBe('Midday Errand');
+    expect(groupedServices[1].driveFromPrevMin).toBe(midReminder.driveFromPrevMin);
+    expect(summary.dayDriveMinutes).toBe(midReminder.driveFromPrevMin * 2);
+
+    attachPlannedBlocks(groupedServices, {
+      departureMin: 480,
+      home: HQ,
+      blockedIntervals: [{ id: 'rem-11', reminderId: 'rem-11', source: 'calendar_reminder', startMin: 660, endMin: 690, reminderStartMin: 660, durationMinutes: 30, lat: ERRAND_PIN.lat, lng: ERRAND_PIN.lng }],
+    });
+    expect(groupedServices[0].plannedStopKey).not.toBe(groupedServices[1].plannedStopKey);
+  });
+
   test('attachDriveLegs preserves outbound and return legs when two same-address visits surround a located reminder', () => {
     const services = [
       {

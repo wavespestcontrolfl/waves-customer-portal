@@ -384,13 +384,17 @@ function stopOrder(a, b) {
 // member's card would otherwise claim legs that point backwards. Then
 // back-to-back stops at the same pin merge too (two services at one address
 // without a group).
-function buildStopUnits(rows) {
+function buildStopUnits(rows, reminderMins = []) {
   const units = [];
   const groups = new Map();
   for (const s of [...rows].sort(stopOrder)) {
     if (!s.visitId) { units.push({ anchor: s, members: [s], legs: [s] }); continue; }
-    if (!groups.has(s.visitId)) {
-      const unit = { anchor: s, members: [], legs: [s] };
+    const prev = groups.get(s.visitId);
+    const prevMin = prev ? minutesOf(prev.members[prev.members.length - 1].windowStart) : Infinity;
+    const split = prev && reminderMins.some((rm) => rm > prevMin && rm <= minutesOf(s.windowStart));
+    if (!prev || split) {
+      const anchor = prev && !hasGeo(s) && hasGeo(prev.anchor) ? { ...s, lat: prev.anchor.lat, lng: prev.anchor.lng } : s;
+      const unit = { anchor, members: [], legs: [s] };
       groups.set(s.visitId, unit);
       units.push(unit);
     }
@@ -447,8 +451,8 @@ function clearDriveFields(item) {
 function reminderToWaypoint(r) {
   const startMin = minutesOf(r.reminderTime);
   if (!Number.isFinite(startMin) || !hasGeo(r)) return null;
-  const dur = Number.isFinite(Number(r.durationMinutes)) && Number(r.durationMinutes) > 0
-    ? Number(r.durationMinutes) : DEFAULT_REMINDER_DURATION_MIN;
+  const rawDur = Number(r.durationMinutes);
+  const dur = Number.isFinite(rawDur) && rawDur >= 15 && rawDur <= 480 ? Math.round(rawDur) : DEFAULT_REMINDER_DURATION_MIN;
   const row = {
     id: `rem-waypoint:${r.id}`,
     _reminderRef: r,
@@ -484,7 +488,9 @@ function stopSortAnchorMin(stop) {
 
 function mergeLocatedWaypoints(serviceUnits, locatedReminders) {
   const waypoints = (locatedReminders || []).map(reminderToWaypoint).filter(Boolean)
-    .sort((a, b) => minutesOf(a.windowStart) - minutesOf(b.windowStart) || String(a.id).localeCompare(String(b.id)));
+    .sort((a, b) => minutesOf(a.windowStart) - minutesOf(b.windowStart)
+      || minutesOf(b.windowEnd) - minutesOf(a.windowEnd)
+      || String(a._reminderRef?.id || a.id).localeCompare(String(b._reminderRef?.id || b.id)));
   if (!waypoints.length) return { stops: collapseSamePinStops(serviceUnits), waypoints: [] };
   const merged = [...serviceUnits];
   for (const wp of waypoints) {
@@ -567,7 +573,8 @@ function attachDriveLegs(services, { now = null, locatedReminders = [], unlocate
   const rows = (services || []).filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart)));
   (services || []).forEach(clearDriveFields);
   (locatedReminders || []).forEach(clearDriveFields);
-  const { stops, waypoints } = mergeLocatedWaypoints(buildStopUnits(rows), locatedReminders);
+  const reminderMins = (locatedReminders || []).filter(hasGeo).map((r) => minutesOf(r.reminderTime)).filter(Number.isFinite);
+  const { stops, waypoints } = mergeLocatedWaypoints(buildStopUnits(rows, reminderMins), locatedReminders);
   if (stops.length) {
     stops[0].legs.forEach((s) => { s.firstStop = true; });
     stops[stops.length - 1].legs.forEach((s) => { s.lastStop = true; });

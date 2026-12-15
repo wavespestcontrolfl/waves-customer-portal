@@ -67,8 +67,9 @@ function samePhysicalPin(a, b) {
 }
 
 function physicalStops(services, blockedIntervals = []) {
-  const units = buildStopUnits(services.filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart))));
   const located = (blockedIntervals || []).filter(hasBlockCoords);
+  const locatedMins = located.map((b) => (Number.isFinite(b.reminderStartMin) ? b.reminderStartMin : b.startMin)).filter(Number.isFinite);
+  const units = buildStopUnits(services.filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart))), locatedMins);
   const stops = [];
   for (const unit of units) {
     const last = stops[stops.length - 1];
