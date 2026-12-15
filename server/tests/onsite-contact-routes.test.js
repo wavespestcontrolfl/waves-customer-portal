@@ -1,0 +1,269 @@
+'use strict';
+
+/**
+ * Route-level guard tests for PR 1a on-site contact admin Call/Text isolation
+ * (POST /api/admin/communications/sms and POST /api/admin/communications/call).
+ */
+const http = require('node:http');
+const express = require('express');
+
+const VISIT_ID = '11111111-1111-4111-8111-111111111111';
+const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
+const ADMIN_ID = '44444444-4444-4444-8444-444444444444';
+const ONSITE_PHONE = '+19415558391';
+const ONSITE_KEY = '9415558391';
+
+let mockRole = 'admin';
+const mockSendCustomerMessage = jest.fn();
+const mockPlaceBridgeCall = jest.fn();
+const mockResolveVisitContact = jest.fn();
+const mockIsOnSiteSmsBlocked = jest.fn();
+const mockCustomersLookup = jest.fn();
+
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: (req, _res, next) => {
+    req.technicianId = ADMIN_ID;
+    req.techRole = mockRole;
+    req.technician = { id: ADMIN_ID, role: mockRole, name: 'Admin' };
+    next();
+  },
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
+  requireTechOrAdmin: (_req, _res, next) => next(),
+}));
+
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+  debug: jest.fn(),
+}));
+
+jest.mock('../services/messaging/send-customer-message', () => ({
+  sendCustomerMessage: (...args) => mockSendCustomerMessage(...args),
+  classifyDeliveryCertainty: () => 'sent',
+}));
+
+jest.mock('../services/call-bridge', () => ({
+  placeBridgeCall: (...args) => mockPlaceBridgeCall(...args),
+  activeBridgeCall: jest.fn(async () => false),
+}));
+
+jest.mock('../services/onsite-contact', () => {
+  const actual = jest.requireActual('../services/onsite-contact');
+  return {
+    ...actual,
+    resolveVisitContact: (...args) => mockResolveVisitContact(...args),
+    isOnSiteSmsBlocked: (...args) => mockIsOnSiteSmsBlocked(...args),
+  };
+});
+
+jest.mock('../services/home-line', () => ({
+  homeLineCallerId: () => '+19412975749',
+  staffTextSender: jest.fn(async () => ({ fromNumber: '+19412975749' })),
+}));
+
+jest.mock('../services/sms-suggest-mode', () => ({
+  lockSuggestThread: jest.fn(async () => {}),
+  parkThreadSuggestions: jest.fn(async () => []),
+  reopenParkedSuggestions: jest.fn(async () => {}),
+  resolveParkedSuggestions: jest.fn(async () => {}),
+  createReplyHoldingReservation: jest.fn(async () => null),
+  settleReplyHoldingReservation: jest.fn(async () => {}),
+  markOutboundReplied: jest.fn(async () => {}),
+  sweepStaleSuggestionsAfterReply: jest.fn(async () => {}),
+  newestInboundIdForThread: jest.fn(async () => null),
+}));
+
+jest.mock('../services/sms-gratitude-context', () => ({
+  gratitudeClaimsPossible: () => false,
+}));
+
+jest.mock('../services/sms-unanswered-reply', () => ({
+  unansweredClaimsPossible: () => false,
+}));
+
+jest.mock('../services/lead-estimate-link', () => ({
+  stampFirstResponseByContact: jest.fn(async () => {}),
+}));
+
+jest.mock('../utils/recruiting-thread-scope', () => ({
+  hideRecruitingThreadsFromNonAdmin: (q) => q,
+  isRecruitingPhone: jest.fn(async () => false),
+  isRecruitingMessageType: () => false,
+}));
+
+jest.mock('../utils/customer-comms-lock', () => ({
+  lockSmsPhone: jest.fn(async () => {}),
+}));
+
+jest.mock('../services/twilio', () => ({
+  deriveOutboundNumber: () => '+19412975749',
+}));
+
+jest.mock('../models/db', () => {
+  const fn = jest.fn((table) => {
+    if (table === 'customers') mockCustomersLookup();
+    const chain = {
+      where: () => chain,
+      whereIn: () => chain,
+      whereNull: () => chain,
+      whereNotNull: () => chain,
+      whereRaw: () => chain,
+      orderBy: () => chain,
+      limit: () => chain,
+      first: () => Promise.resolve(null),
+      select: () => Promise.resolve([]),
+      update: () => Promise.resolve(0),
+      insert: () => ({ returning: () => Promise.resolve([]) }),
+    };
+    return chain;
+  });
+  fn.transaction = async (cb) => cb(fn);
+  fn.raw = (sql) => sql;
+  return fn;
+});
+
+const commsRouter = require('../routes/admin-communications');
+
+let server;
+let baseUrl;
+
+async function postJson(path, body) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+beforeAll(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/admin/communications', commsRouter);
+  app.use((err, _req, res, _next) => res.status(500).json({ error: err.message, stack: err.stack }));
+  server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterAll(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
+});
+
+describe('admin-communications standalone on-site contact Call & Text guards', () => {
+  const prevVoice = process.env.GATE_TWILIO_VOICE;
+  const prevHomeLine = process.env.GATE_HOME_LINE;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env.GATE_TWILIO_VOICE = 'true';
+    process.env.GATE_HOME_LINE = 'false';
+    mockRole = 'admin';
+    mockIsOnSiteSmsBlocked.mockResolvedValue(false);
+    mockResolveVisitContact.mockResolvedValue({
+      target: 'onsite',
+      visit: { id: VISIT_ID, customer_id: CUSTOMER_ID },
+      customer: null,
+      phone: ONSITE_PHONE,
+      phoneKey: ONSITE_KEY,
+      name: 'Chris Carter',
+      role: 'listing_agent',
+      roleLabel: 'Listing agent',
+      logCustomerId: null,
+      consentSubject: ONSITE_PHONE,
+    });
+    mockSendCustomerMessage.mockResolvedValue({
+      sent: true,
+      deliveryOutcome: 'accepted',
+      providerMessageId: 'SM1234567890',
+    });
+    mockPlaceBridgeCall.mockResolvedValue({
+      callSid: 'CA1234567890',
+      callLogId: '55555555-5555-4555-8555-555555555555',
+    });
+  });
+
+  afterAll(() => {
+    if (prevVoice === undefined) delete process.env.GATE_TWILIO_VOICE;
+    else process.env.GATE_TWILIO_VOICE = prevVoice;
+    if (prevHomeLine === undefined) delete process.env.GATE_HOME_LINE;
+    else process.env.GATE_HOME_LINE = prevHomeLine;
+  });
+
+  test('POST /sms with onSiteVisitId sends standalone text with customerId=undefined and standaloneContact=true', async () => {
+    const res = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE, body: 'Tech is 10 minutes out.', onSiteVisitId: VISIT_ID,
+    });
+
+    expect(res.status).toBe(200);
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+    const sendArg = mockSendCustomerMessage.mock.calls[0][0];
+    expect(sendArg.to).toBe(ONSITE_PHONE);
+    expect(sendArg.audience).toBe('lead');
+    expect(sendArg.customerId).toBeUndefined();
+    expect(sendArg.standaloneContact).toBe(true);
+    expect(sendArg.metadata).toMatchObject({
+      scheduled_service_id: VISIT_ID,
+      onsite_contact: true,
+    });
+    expect(mockCustomersLookup).not.toHaveBeenCalled();
+  });
+
+  test('POST /sms refuses 409 ONSITE_SMS_OPTED_OUT when single opt-out authority blocks phone', async () => {
+    mockIsOnSiteSmsBlocked.mockResolvedValue(true);
+    const res = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE, body: 'Tech is 10 minutes out.', onSiteVisitId: VISIT_ID,
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('ONSITE_SMS_OPTED_OUT');
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('POST /sms refuses review-ask text to an on-site contact without customer phone auto-linking', async () => {
+    const res = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE,
+      body: 'Please leave us a Google review here: https://g.page/r/test/review',
+      onSiteVisitId: VISIT_ID,
+    });
+
+    expect(res.status).toBe(409);
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mockCustomersLookup).not.toHaveBeenCalled();
+  });
+
+  test('POST /sms refuses mismatched phone, customerId pairing, or non-admin role', async () => {
+    const mismatch = await postJson('/api/admin/communications/sms', {
+      to: '+19415559999', body: 'Hi', onSiteVisitId: VISIT_ID,
+    });
+    expect(mismatch.status).toBe(400);
+
+    const paired = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE, body: 'Hi', customerId: CUSTOMER_ID, onSiteVisitId: VISIT_ID,
+    });
+    expect(paired.status).toBe(400);
+
+    mockRole = 'technician';
+    const tech = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE, body: 'Hi', onSiteVisitId: VISIT_ID,
+    });
+    expect(tech.status).toBe(403);
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('POST /call with onSiteVisitId dials on-site contact with customer=null and skips findSingleCustomerForPhone', async () => {
+    const res = await postJson('/api/admin/communications/call', {
+      to: ONSITE_PHONE, onSiteVisitId: VISIT_ID,
+    });
+
+    expect(res.status).toBe(200);
+    expect(mockPlaceBridgeCall).toHaveBeenCalledTimes(1);
+    const callArg = mockPlaceBridgeCall.mock.calls[0][0];
+    expect(callArg.to).toBe(ONSITE_PHONE);
+    expect(callArg.customer).toBeNull();
+    expect(callArg.leadName).toBe('Chris Carter');
+    expect(callArg.metadata).toMatchObject({ onSiteVisitId: VISIT_ID, onsiteContact: true });
+    expect(mockCustomersLookup).not.toHaveBeenCalled();
+  });
+});

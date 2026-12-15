@@ -1,0 +1,300 @@
+/**
+ * Single-visit on-site contact authority (owner 2026-12-15, "build onsite").
+ *
+ * Owns validation, storage (`visit_onsite_contacts`), allowlisted read projection
+ * (only `admin` sees phone + opt-out state; technicians and all other roles see name + role
+ * only), unified SMS opt-out/suppression checks, and visit-target resolution.
+ */
+const db = require('../models/db');
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const { toE164, isValidNanpNumber, isLikelyE164 } = require('../utils/phone');
+
+const TABLE = 'visit_onsite_contacts';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const ONSITE_CONTACT_ROLES = Object.freeze({
+  listing_agent: 'Listing agent',
+  buyers_agent: "Buyer's agent",
+  property_manager: 'Property manager',
+  tenant: 'Tenant',
+  relative: 'Relative / family',
+  house_sitter: 'House sitter',
+  contractor: 'Contractor',
+  other: 'Other',
+});
+
+const ONSITE_ROLE_KEYS = Object.freeze(Object.keys(ONSITE_CONTACT_ROLES));
+const ADMIN_PHONE_ROLES = new Set(['admin']);
+
+function phoneKeyOf(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
+function digitCount(value) {
+  return String(value || '').replace(/\D/g, '').length;
+}
+
+function formatRoleLabel(role) {
+  return ONSITE_CONTACT_ROLES[String(role || '').trim().toLowerCase()] || null;
+}
+
+function formatDisplayPhone(e164) {
+  const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(String(e164 || ''));
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : String(e164 || '');
+}
+
+function allowAdminPhone(req) {
+  return ADMIN_PHONE_ROLES.has(String(req?.techRole || '').toLowerCase());
+}
+
+function isMissingTableError(err) {
+  return Boolean(err && (err.code === '42P01' || /relation .* does not exist/i.test(err.message || '')));
+}
+
+function validationError(error, code = 'INVALID_ONSITE_CONTACT') {
+  return { action: 'error', status: 422, code, error };
+}
+
+function validateOnSiteName(name) {
+  if (!name) return validationError('Enter a name for the on-site contact.');
+  if (name.length > 120) return validationError('On-site contact name must be 120 characters or fewer.');
+  if (digitCount(name) >= 7) return validationError('Do not put a phone number in the on-site contact name.');
+  return null;
+}
+
+function validateOnSitePhone(rawPhone, customerPhone) {
+  if (!rawPhone || !isValidNanpNumber(rawPhone)) {
+    return { err: validationError('Enter a valid 10-digit phone number for the on-site contact.') };
+  }
+  const phoneE164 = toE164(rawPhone);
+  const phoneKey = phoneKeyOf(phoneE164);
+  if (!phoneE164 || !isLikelyE164(phoneE164) || !phoneKey) {
+    return { err: validationError('Enter a valid 10-digit phone number for the on-site contact.') };
+  }
+  if (TWILIO_NUMBERS.isInternalNumber(phoneE164)) {
+    return { err: validationError('On-site contact phone cannot be a Waves number.') };
+  }
+  const customerKey = phoneKeyOf(customerPhone);
+  if (customerKey && phoneKey === customerKey) {
+    return { err: validationError("That is already the customer's main phone number.") };
+  }
+  return { phoneE164, phoneKey };
+}
+
+function trimText(value) {
+  return value == null ? '' : String(value).trim();
+}
+
+function validateOnSiteRole(rawRole) {
+  if (!rawRole) return { role: null };
+  if (!Object.prototype.hasOwnProperty.call(ONSITE_CONTACT_ROLES, rawRole)) {
+    return { err: validationError('Choose a valid on-site contact role.') };
+  }
+  return { role: rawRole };
+}
+
+function parseOnSiteContactInput(raw, { customerPhone = null } = {}) {
+  if (raw === undefined) return { action: 'omit' };
+  if (raw === null) return { action: 'clear' };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return validationError('On-site contact must be an object or null.');
+  }
+  const name = trimText(raw.name);
+  const rawPhone = trimText(raw.phone);
+  const rawRole = trimText(raw.role).toLowerCase();
+  if (!name && !rawPhone && !rawRole) return { action: 'clear' };
+
+  const nameErr = validateOnSiteName(name);
+  if (nameErr) return nameErr;
+  const phoneRes = validateOnSitePhone(rawPhone, customerPhone);
+  if (phoneRes.err) return phoneRes.err;
+  const roleRes = validateOnSiteRole(rawRole);
+  if (roleRes.err) return roleRes.err;
+  return { action: 'set', contact: { name, phone_e164: phoneRes.phoneE164, phone_key: phoneRes.phoneKey, role: roleRes.role } };
+}
+
+async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedBy = null }) {
+  if (!scheduledServiceId || !parsed || parsed.action === 'omit') return { changed: false, action: 'omit' };
+  if (parsed.action === 'clear') {
+    const deleted = await trx(TABLE).where({ scheduled_service_id: scheduledServiceId }).del();
+    return { changed: deleted > 0, action: 'clear' };
+  }
+  const c = parsed.contact;
+  const now = trx.fn.now();
+  await trx(TABLE)
+    .insert({
+      scheduled_service_id: scheduledServiceId,
+      name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
+      updated_by: updatedBy || null, created_at: now, updated_at: now,
+    })
+    .onConflict('scheduled_service_id')
+    .merge({
+      name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
+      updated_by: updatedBy || null, updated_at: now,
+    });
+  return { changed: true, action: 'set' };
+}
+
+async function copyOnSiteContactForReplacement(trx, { fromVisitId, toVisitId, updatedBy = null }) {
+  if (!fromVisitId || !toVisitId || String(fromVisitId) === String(toVisitId)) return false;
+  const row = await trx(TABLE).where({ scheduled_service_id: fromVisitId }).first();
+  if (!row) return false;
+  const now = trx.fn.now();
+  await trx(TABLE)
+    .insert({
+      scheduled_service_id: toVisitId,
+      name: row.name, phone_e164: row.phone_e164, phone_key: row.phone_key, role: row.role,
+      updated_by: updatedBy || row.updated_by || null, created_at: now, updated_at: now,
+    })
+    .onConflict('scheduled_service_id')
+    .ignore();
+  return true;
+}
+
+async function queryBlockedKeys(conn, phoneKeys, customerIds, { strict = false } = {}) {
+  const suppressedKeys = new Set();
+  const customerBlocked = new Set();
+  const handleErr = (err) => {
+    if (strict || !isMissingTableError(err)) throw err;
+  };
+  try {
+    const suppRows = await conn('messaging_suppression')
+      .where('active', true)
+      .whereRaw(`right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) IN (${phoneKeys.map(() => '?').join(', ')})`, phoneKeys)
+      .select('phone');
+    for (const r of suppRows) { const k = phoneKeyOf(r.phone); if (k) suppressedKeys.add(k); }
+  } catch (err) { handleErr(err); }
+
+  if (customerIds.length) {
+    try {
+      const optins = await conn('recipient_optin')
+        .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys).where({ status: 'declined' })
+        .select('customer_id', 'phone_key');
+      for (const r of optins) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
+    } catch (err) { handleErr(err); }
+    try {
+      const stops = await conn('customer_reminder_contacts')
+        .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys).whereNotNull('texts_stopped_at')
+        .select('customer_id', 'phone_key');
+      for (const r of stops) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
+    } catch (err) { handleErr(err); }
+  }
+  return { suppressedKeys, customerBlocked };
+}
+
+/**
+ * Single SMS opt-out/suppression authority shared by the Dispatch warning badge
+ * and server-side send refusal (`isOnSiteSmsBlocked`).
+ */
+async function loadBlockedVisitIds(entries, conn = db, { strict = false } = {}) {
+  const blocked = new Set();
+  if (!entries.length) return blocked;
+  const phoneKeys = [...new Set(entries.map((e) => e.phone_key).filter(Boolean))];
+  if (!phoneKeys.length) return blocked;
+  const customerIds = [...new Set(entries.map((e) => e.customer_id).filter(Boolean))];
+  const { suppressedKeys, customerBlocked } = await queryBlockedKeys(conn, phoneKeys, customerIds, { strict });
+  for (const e of entries) {
+    if (suppressedKeys.has(e.phone_key) || (e.customer_id && customerBlocked.has(`${e.customer_id}:${e.phone_key}`))) {
+      blocked.add(String(e.scheduled_service_id));
+    }
+  }
+  return blocked;
+}
+
+async function isOnSiteSmsBlocked({ phoneE164, phoneKey, customerId = null, conn = db, strict = false }) {
+  const key = phoneKey || phoneKeyOf(phoneE164);
+  if (!key) return false;
+  const blocked = await loadBlockedVisitIds(
+    [{ scheduled_service_id: 'single', customer_id: customerId, phone_key: key }],
+    conn,
+    { strict },
+  );
+  return blocked.has('single');
+}
+
+function projectOnSiteContact(row, { includePhone = false, smsOptedOut = false } = {}) {
+  if (!row) return null;
+  const base = { name: row.name, role: row.role || null, roleLabel: formatRoleLabel(row.role) };
+  if (!includePhone) return base;
+  return { ...base, phone: row.phone_e164, formattedPhone: formatDisplayPhone(row.phone_e164), smsOptedOut: Boolean(smsOptedOut) };
+}
+
+async function loadOnSiteContactsByVisitIds(conn, visits, { includePhone = false } = {}) {
+  const byId = new Map();
+  const list = Array.isArray(visits) ? visits.filter((v) => v && v.id) : [];
+  if (!list.length) return byId;
+  const ids = [...new Set(list.map((v) => v.id))];
+  let rows;
+  try {
+    rows = await conn(TABLE).whereIn('scheduled_service_id', ids).select('scheduled_service_id', 'name', 'phone_e164', 'phone_key', 'role');
+  } catch (err) {
+    if (isMissingTableError(err)) return byId;
+    throw err;
+  }
+  if (!rows.length) return byId;
+  const customerByVisit = new Map(list.map((v) => [String(v.id), v.customer_id || v.customerId || null]));
+  const blockedIds = includePhone
+    ? await loadBlockedVisitIds(rows.map((r) => ({
+      scheduled_service_id: r.scheduled_service_id,
+      customer_id: customerByVisit.get(String(r.scheduled_service_id)) || null,
+      phone_key: r.phone_key,
+    })), conn)
+    : new Set();
+  for (const row of rows) {
+    const id = String(row.scheduled_service_id);
+    byId.set(id, projectOnSiteContact(row, { includePhone, smsOptedOut: blockedIds.has(id) }));
+  }
+  return byId;
+}
+
+async function resolveOnSiteVisitTarget(conn, visit) {
+  const onsite = await conn(TABLE).where({ scheduled_service_id: visit.id }).first();
+  if (!onsite) return { error: 'No on-site contact on this visit', status: 404, code: 'ONSITE_CONTACT_NOT_FOUND' };
+  const phone = toE164(onsite.phone_e164);
+  if (!phone || !isLikelyE164(phone)) return { error: 'On-site contact phone is invalid', status: 409, code: 'INVALID_ONSITE_PHONE' };
+  if (TWILIO_NUMBERS.isInternalNumber(phone)) {
+    return { error: 'On-site contact phone is a Waves number — fix it before contacting them', status: 409, code: 'INTERNAL_PHONE' };
+  }
+  return {
+    target: 'onsite', visit, customer: null, phone, phoneKey: onsite.phone_key || phoneKeyOf(phone),
+    name: onsite.name, role: onsite.role || null, roleLabel: formatRoleLabel(onsite.role),
+    logCustomerId: null, consentSubject: phone,
+  };
+}
+
+async function resolveCustomerVisitTarget(conn, visit) {
+  const customer = visit.customer_id
+    ? await conn('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first()
+    : null;
+  if (!customer) return { error: 'Customer not found', status: 404, code: 'CUSTOMER_NOT_FOUND' };
+  const phone = toE164(customer.phone);
+  if (!phone || !isLikelyE164(phone)) return { error: 'This customer has no phone on file', status: 409, code: 'NO_CUSTOMER_PHONE' };
+  if (TWILIO_NUMBERS.isInternalNumber(phone)) {
+    return { error: "This customer's phone on file is a Waves number — fix it before contacting them", status: 409, code: 'INTERNAL_PHONE' };
+  }
+  const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'Customer';
+  return {
+    target: 'customer', visit, customer, phone, phoneKey: phoneKeyOf(phone),
+    name, role: null, roleLabel: null, logCustomerId: customer.id, consentSubject: phone,
+  };
+}
+
+async function resolveVisitContact(conn, { scheduledServiceId, target = 'customer' }) {
+  if (!UUID_RE.test(String(scheduledServiceId || ''))) {
+    return { error: 'Invalid visit id', status: 400, code: 'INVALID_VISIT_ID' };
+  }
+  const visit = await conn('scheduled_services')
+    .where({ id: scheduledServiceId })
+    .first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
+  if (!visit) return { error: 'Visit not found', status: 404, code: 'VISIT_NOT_FOUND' };
+  return target === 'onsite' ? resolveOnSiteVisitTarget(conn, visit) : resolveCustomerVisitTarget(conn, visit);
+}
+
+module.exports = {
+  TABLE, ONSITE_CONTACT_ROLES, ONSITE_ROLE_KEYS,
+  phoneKeyOf, formatRoleLabel, formatDisplayPhone, allowAdminPhone,
+  parseOnSiteContactInput, saveOnSiteContactInTx, copyOnSiteContactForReplacement,
+  isOnSiteSmsBlocked, loadBlockedVisitIds, projectOnSiteContact,
+  loadOnSiteContactsByVisitIds, resolveVisitContact,
+};

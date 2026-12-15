@@ -379,7 +379,9 @@ async function loadContactState(input, dbh = db) {
 
   // Fall back to phone match if no customerId. Important for inbound-reply
   // flows where the wrapper is invoked with only `to` set.
-  if (!state.customer && input.to) {
+  // Standalone on-site contact texts set `standaloneContact: true` so a shared
+  // property-manager or realtor phone never silently attaches to another account's prefs.
+  if (!state.customer && input.to && input.standaloneContact !== true) {
     try {
       const cust = await dbh('customers').where({ phone: input.to }).first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'city');
       if (cust) {

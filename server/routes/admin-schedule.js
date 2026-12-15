@@ -7585,6 +7585,9 @@ router.get('/', async (req, res, next) => {
     // every candidate id this membership query found (not just today's
     // `services` ids), so a hidden member's own photos are found too.
     const prepPhotosLive = visitPrepPhotosLive();
+    const onSiteContactsByVisitId = await require('../services/onsite-contact').loadOnSiteContactsByVisitIds(
+      db, services, { includePhone: require('../services/onsite-contact').allowAdminPhone(req) },
+    );
     const customerSentPhotosByServiceId = new Map();
     if (prepPhotosLive) {
       const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
@@ -7976,6 +7979,7 @@ router.get('/', async (req, res, next) => {
         autopayEnabled: s.autopay_enabled !== false,
         ...newCallerRowFields(s),
         customerId: s.customer_id,
+        onSiteContact: onSiteContactsByVisitId.get(String(s.id)) || null,
         // propertyId, address, city, state, lat, lng, customerPhone and
         // checkInTime: shared with the week feed (visitPremiseFields).
         ...visitPremiseFields(s),
@@ -8352,6 +8356,9 @@ router.get('/week', async (req, res, next) => {
       const zones = {};
       services.forEach(s => { const z = s.zone || 'unknown'; zones[z] = (zones[z] || 0) + 1; });
       const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
+      const onSiteContactsByVisitId = await require('../services/onsite-contact').loadOnSiteContactsByVisitIds(
+        db, services, { includePhone: require('../services/onsite-contact').allowAdminPhone(req) },
+      );
       const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
       // Same trace-eligibility flag the day feed carries (codex P2 r2):
       // the mobile Week view opens the shared CompletionPanel straight off
@@ -8548,6 +8555,7 @@ router.get('/week', async (req, res, next) => {
         return {
           id: s.id,
           customerId: s.customer_id,
+          onSiteContact: onSiteContactsByVisitId.get(String(s.id)) || null,
           ...newCallerRowFields(s),
           // propertyId and the rest of the premise the day feed carries: the
           // Fast Complete rules and sheets read them off this row too.
@@ -9712,6 +9720,17 @@ async function scheduleCreateHandler(req, res, next) {
 
     const customer = await db('customers').where({ id: customerId }).first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    const onSiteContactMod = require('../services/onsite-contact');
+    const parsedOnSiteContact = onSiteContactMod.parseOnSiteContactInput(req.body.onSiteContact, {
+      customerPhone: customer.phone,
+    });
+    if (parsedOnSiteContact.action === 'error') {
+      return res.status(parsedOnSiteContact.status).json({
+        error: parsedOnSiteContact.error,
+        code: parsedOnSiteContact.code,
+      });
+    }
 
     // Lawn 9x rounds: decided ONCE, before the prepay
     // preflight, the date plan and every insert, so the parent and all of its
@@ -10942,6 +10961,13 @@ async function scheduleCreateHandler(req, res, next) {
       });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
       approvalRows.push(svc);
+      if (parsedOnSiteContact.action === 'set') {
+        await onSiteContactMod.saveOnSiteContactInTx(trx, {
+          scheduledServiceId: svc.id,
+          parsed: parsedOnSiteContact,
+          updatedBy: req.technicianId,
+        });
+      }
       if (separateProgram) {
         await trx('activity_log').insert({
           admin_user_id: req.technicianId || null,
@@ -10959,6 +10985,15 @@ async function scheduleCreateHandler(req, res, next) {
         stampPricingRegimeMarker, stampTermiteBaitPctExclusion,
         discountStackingEnabled: discountStackingLive(),
       });
+      if (parsedOnSiteContact.action === 'set' && splitAppointments.length) {
+        for (const splitRow of splitAppointments) {
+          await onSiteContactMod.saveOnSiteContactInTx(trx, {
+            scheduledServiceId: splitRow.id,
+            parsed: parsedOnSiteContact,
+            updatedBy: req.technicianId,
+          });
+        }
+      }
       // The sold area (scope) of the linked estimate's area add-ons, rebuilt from the estimate on the server (never from the
       // posted lines) and written by the same writer the customer's accept uses: without it the job card withholds the rate.
       await require('../services/area-addon-visit-rows').writeStaffBookedAreaAddOnScopes(trx, {
@@ -15488,6 +15523,22 @@ async function sendMakeRecurringWelcome({ customerId, spawned, serviceId, recurr
   }
 }
 
+async function parseEditOnSiteContact(conn, serviceId, raw) {
+  if (raw === undefined) return { action: 'omit' };
+  const visit = await conn('scheduled_services as s')
+    .leftJoin('customers as c', 'c.id', 's.customer_id')
+    .where('s.id', serviceId)
+    .first('s.id', 'c.phone as customer_phone');
+  if (!visit) throw httpError(404, 'Service not found');
+  const parsed = require('../services/onsite-contact').parseOnSiteContactInput(raw, {
+    customerPhone: visit.customer_phone,
+  });
+  if (parsed.action === 'error') {
+    throw Object.assign(httpError(parsed.status, parsed.error), { code: parsed.code });
+  }
+  return parsed;
+}
+
 router.put('/:id/update-details', requireAdmin, scheduleUpdateDetailsHandler);
 async function scheduleUpdateDetailsHandler(req, res, next) {
   try {
@@ -16185,6 +16236,8 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     }
     const addonsReplaced = Array.isArray(replaceAddons);
     const detailsChanged = Object.keys(updates).length > 0;
+    const parsedEditOnSiteContact = await parseEditOnSiteContact(db, req.params.id, req.body.onSiteContact);
+    let onSiteContactChanged = false;
     // Set by the series-scope propagation block below when a 'following'
     // save actually rewrote sibling visits — reported back so the modal can
     // say what moved.
@@ -18963,6 +19016,15 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       if (useArrivalWindows && (scheduleMoveForNotice || assignmentNeedsChange) && !routeNumberTyped) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
+      // Single-visit on-site contact save (never propagates to recurring children or triggers buyer SMS).
+      if (parsedEditOnSiteContact.action !== 'omit') {
+        const saved = await require('../services/onsite-contact').saveOnSiteContactInTx(trx, {
+          scheduledServiceId: req.params.id,
+          parsed: parsedEditOnSiteContact,
+          updatedBy: req.technicianId,
+        });
+        onSiteContactChanged = saved.changed;
+      }
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).
       if (applySessionRelease) await applySessionRelease();
@@ -19172,7 +19234,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     // alone) adds or cancels occurrences without touching assignment,
     // details, add-ons or addresses, and those dates need the refresh too
     // (codex #4295 r3 P2).
-    if (assignmentChanged || detailsChanged || addonsReplaced || addressUpdatedIds.length || recurringUpdatedJobIds.length) {
+    if (assignmentChanged || detailsChanged || addonsReplaced || addressUpdatedIds.length || recurringUpdatedJobIds.length || onSiteContactChanged) {
       // One refresh for the whole edit: a cadence resize broadcasts every
       // updated child and booster, and refreshing per broadcast would run
       // that many near-duplicate route passes concurrently (codex #4295 r1 P2).
@@ -19180,7 +19242,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         .flatMap((row) => [row.previousDate, row.date]).filter(Boolean));
       try {
         qualityPreviousDates.set(req.params.id, callFollowUpShiftFrom);
-        const broadcastJobIds = new Set((detailsChanged || addonsReplaced) ? [req.params.id] : []);
+        const broadcastJobIds = new Set((detailsChanged || addonsReplaced || onSiteContactChanged) ? [req.params.id] : []);
         for (const id of addressUpdatedIds) broadcastJobIds.add(id);
         for (const id of assignmentUpdatedJobIds) broadcastJobIds.add(id);
         for (const id of recurringUpdatedJobIds) broadcastJobIds.add(id);

@@ -1,0 +1,334 @@
+'use strict';
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+  debug: jest.fn(),
+}));
+
+const db = require('../models/db');
+const onsite = require('../services/onsite-contact');
+const consent = require('../services/messaging/validators/consent');
+const migration = require('../models/migrations/20261215153000_visit_onsite_contacts');
+
+const VISIT_ID = '11111111-1111-4111-8111-111111111111';
+const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
+const OTHER_CUSTOMER_ID = '33333333-3333-4333-8333-333333333333';
+const CANARY_E164 = '+19415558391';
+const CANARY_KEY = '9415558391';
+
+function makeFakeConn(tables = {}) {
+  const calls = [];
+  const conn = jest.fn((table) => {
+    const rows = Array.isArray(tables[table]) ? tables[table] : [];
+    const state = { filters: [], whereIns: [], notNulls: [], rawBindings: [] };
+    const matches = () => rows.filter((row) => {
+      for (const f of state.filters) {
+        for (const [k, v] of Object.entries(f)) {
+          if (row[k] !== v) return false;
+        }
+      }
+      for (const [k, vals] of state.whereIns) {
+        if (!vals.includes(row[k])) return false;
+      }
+      for (const k of state.notNulls) {
+        if (row[k] == null) return false;
+      }
+      if (table === 'messaging_suppression' && state.rawBindings.length) {
+        const key = String(row.phone || '').replace(/\D/g, '').slice(-10);
+        if (!state.rawBindings.includes(key)) return false;
+      }
+      return true;
+    });
+    const chain = {
+      where(arg1, arg2) {
+        if (typeof arg1 === 'object' && arg1 !== null) state.filters.push(arg1);
+        else if (typeof arg1 === 'string') state.filters.push({ [arg1]: arg2 });
+        return chain;
+      },
+      whereIn(col, vals) { state.whereIns.push([col, vals]); return chain; },
+      whereNotNull(col) { state.notNulls.push(col); return chain; },
+      whereNull(col) { state.filters.push({ [col]: null }); return chain; },
+      whereRaw(_sql, bindings = []) { state.rawBindings.push(...bindings); return chain; },
+      select() { calls.push({ table, op: 'select' }); return Promise.resolve(matches()); },
+      first() { calls.push({ table, op: 'first' }); return Promise.resolve(matches()[0] || null); },
+      del() { calls.push({ table, op: 'del', filters: state.filters }); return Promise.resolve(1); },
+      insert(payload) {
+        calls.push({ table, op: 'insert', payload });
+        return {
+          onConflict() {
+            return {
+              merge(mergePayload) { calls.push({ table, op: 'merge', mergePayload }); return Promise.resolve(); },
+              ignore() { calls.push({ table, op: 'ignore' }); return Promise.resolve(); },
+            };
+          },
+        };
+      },
+    };
+    return chain;
+  });
+  conn.fn = { now: () => 'NOW()' };
+  conn._calls = calls;
+  return conn;
+}
+
+describe('onsite-contact service', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('parseOnSiteContactInput', () => {
+    test('omits when undefined and clears when null or all blank', () => {
+      expect(onsite.parseOnSiteContactInput(undefined)).toEqual({ action: 'omit' });
+      expect(onsite.parseOnSiteContactInput(null)).toEqual({ action: 'clear' });
+      expect(onsite.parseOnSiteContactInput({ name: '  ', phone: '', role: '' })).toEqual({ action: 'clear' });
+    });
+
+    test('validates and normalizes valid on-site contact', () => {
+      const res = onsite.parseOnSiteContactInput(
+        { name: 'Chris Carter', phone: '(941) 555-8391', role: 'listing_agent' },
+        { customerPhone: '+19415550001' },
+      );
+      expect(res).toEqual({
+        action: 'set',
+        contact: {
+          name: 'Chris Carter',
+          phone_e164: CANARY_E164,
+          phone_key: CANARY_KEY,
+          role: 'listing_agent',
+        },
+      });
+    });
+
+    test('rejects missing name, digits smuggled in name, Waves internal number, customer own phone, and invalid role', () => {
+      expect(onsite.parseOnSiteContactInput({ name: '', phone: '9415558391' })).toMatchObject({ action: 'error', status: 422 });
+      // Guard: prevents staff typing raw phone digits into name and leaking them on Tech Today
+      expect(onsite.parseOnSiteContactInput({ name: 'Chris 941-555-8391', phone: '9415558391' })).toMatchObject({ action: 'error', status: 422 });
+      expect(onsite.parseOnSiteContactInput({ name: 'Chris 5558391', phone: '9415558391' })).toMatchObject({ action: 'error', status: 422 });
+      // Waves internal office number rejected
+      expect(onsite.parseOnSiteContactInput({ name: 'Chris', phone: '+19412975749' })).toMatchObject({ action: 'error', status: 422 });
+      // Matching paying customer phone rejected
+      expect(onsite.parseOnSiteContactInput(
+        { name: 'Chris', phone: '(941) 555-0001' },
+        { customerPhone: '+19415550001' },
+      )).toMatchObject({ action: 'error', status: 422 });
+      // Unknown role rejected (fixed allowlist)
+      expect(onsite.parseOnSiteContactInput({ name: 'Chris', phone: '9415558391', role: 'neighbor_9415551234' })).toMatchObject({ action: 'error', status: 422 });
+    });
+  });
+
+  describe('allowlisted projection & tech phone-leak canary', () => {
+    test('allowAdminPhone only allows admin role and fails closed for technician or unknown roles', () => {
+      expect(onsite.allowAdminPhone({ techRole: 'admin' })).toBe(true);
+      expect(onsite.allowAdminPhone({ techRole: 'technician' })).toBe(false);
+      expect(onsite.allowAdminPhone({ techRole: 'office_read' })).toBe(false);
+      expect(onsite.allowAdminPhone({ techRole: '' })).toBe(false);
+      expect(onsite.allowAdminPhone(null)).toBe(false);
+    });
+
+    test('canary phone digits NEVER appear in non-admin projection', async () => {
+      const conn = makeFakeConn({
+        visit_onsite_contacts: [{
+          scheduled_service_id: VISIT_ID,
+          name: 'Chris Carter',
+          phone_e164: CANARY_E164,
+          phone_key: CANARY_KEY,
+          role: 'listing_agent',
+        }],
+      });
+      const techMap = await onsite.loadOnSiteContactsByVisitIds(
+        conn,
+        [{ id: VISIT_ID, customer_id: CUSTOMER_ID }],
+        { includePhone: onsite.allowAdminPhone({ techRole: 'technician' }) },
+      );
+      const projected = techMap.get(VISIT_ID);
+      expect(projected).toEqual({
+        name: 'Chris Carter',
+        role: 'listing_agent',
+        roleLabel: 'Listing agent',
+      });
+      const serialized = JSON.stringify(projected);
+      expect(serialized).not.toContain('9415558391');
+      expect(serialized).not.toContain('5558391');
+      expect(serialized).not.toContain('8391');
+      expect(serialized).not.toContain('phone');
+    });
+
+    test('admin projection includes formatted phone and unified opt-out flag', async () => {
+      const conn = makeFakeConn({
+        visit_onsite_contacts: [{
+          scheduled_service_id: VISIT_ID,
+          name: 'Chris Carter',
+          phone_e164: CANARY_E164,
+          phone_key: CANARY_KEY,
+          role: 'listing_agent',
+        }],
+        messaging_suppression: [{ phone: CANARY_E164, active: true }],
+      });
+      const adminMap = await onsite.loadOnSiteContactsByVisitIds(
+        conn,
+        [{ id: VISIT_ID, customer_id: CUSTOMER_ID }],
+        { includePhone: onsite.allowAdminPhone({ techRole: 'admin' }) },
+      );
+      expect(adminMap.get(VISIT_ID)).toEqual({
+        name: 'Chris Carter',
+        role: 'listing_agent',
+        roleLabel: 'Listing agent',
+        phone: CANARY_E164,
+        formattedPhone: '(941) 555-8391',
+        smsOptedOut: true,
+      });
+    });
+  });
+
+  describe('single opt-out authority matches badge and server refusal', () => {
+    test('blocks on global messaging_suppression, customer-scoped recipient_optin decline, and reminder stop', async () => {
+      const connSupp = makeFakeConn({ messaging_suppression: [{ phone: CANARY_E164, active: true }] });
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connSupp })).toBe(true);
+
+      const connDecline = makeFakeConn({
+        recipient_optin: [{ customer_id: CUSTOMER_ID, phone_key: CANARY_KEY, status: 'declined' }],
+      });
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connDecline })).toBe(true);
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: OTHER_CUSTOMER_ID, conn: connDecline })).toBe(false);
+
+      const connStopped = makeFakeConn({
+        customer_reminder_contacts: [{ customer_id: CUSTOMER_ID, phone_key: CANARY_KEY, texts_stopped_at: new Date().toISOString() }],
+      });
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connStopped })).toBe(true);
+
+      const connClean = makeFakeConn({});
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connClean })).toBe(false);
+    });
+  });
+
+  describe('resolveVisitContact', () => {
+    test('resolves onsite contact with logCustomerId=null and customer=null', async () => {
+      const conn = makeFakeConn({
+        scheduled_services: [{ id: VISIT_ID, customer_id: CUSTOMER_ID, technician_id: null, status: 'pending', scheduled_date: '2026-12-20' }],
+        visit_onsite_contacts: [{ scheduled_service_id: VISIT_ID, name: 'Chris Carter', phone_e164: CANARY_E164, phone_key: CANARY_KEY, role: 'listing_agent' }],
+      });
+      const resolved = await onsite.resolveVisitContact(conn, { scheduledServiceId: VISIT_ID, target: 'onsite' });
+      expect(resolved).toMatchObject({
+        target: 'onsite',
+        phone: CANARY_E164,
+        phoneKey: CANARY_KEY,
+        name: 'Chris Carter',
+        role: 'listing_agent',
+        roleLabel: 'Listing agent',
+        customer: null,
+        logCustomerId: null,
+        consentSubject: CANARY_E164,
+      });
+    });
+
+    test('refuses Waves internal phone stored on onsite row', async () => {
+      const conn = makeFakeConn({
+        scheduled_services: [{ id: VISIT_ID, customer_id: CUSTOMER_ID, technician_id: null, status: 'pending', scheduled_date: '2026-12-20' }],
+        visit_onsite_contacts: [{ scheduled_service_id: VISIT_ID, name: 'Bad Row', phone_e164: '+19412975749', phone_key: '9412975749', role: 'other' }],
+      });
+      const resolved = await onsite.resolveVisitContact(conn, { scheduledServiceId: VISIT_ID, target: 'onsite' });
+      expect(resolved).toMatchObject({ status: 409, code: 'INTERNAL_PHONE' });
+    });
+  });
+
+  describe('consent.loadContactState standaloneContact isolation', () => {
+    test('skips customers phone fallback when standaloneContact=true so shared phone never loads another customer prefs', async () => {
+      const conn = makeFakeConn({
+        customers: [{ id: OTHER_CUSTOMER_ID, first_name: 'Chris', last_name: 'Realtor', phone: CANARY_E164 }],
+        notification_prefs: [{ customer_id: OTHER_CUSTOMER_ID, sms_enabled: false }],
+      });
+      const state = await consent.loadContactState(
+        { to: CANARY_E164, audience: 'lead', purpose: 'conversational', standaloneContact: true },
+        conn,
+      );
+      expect(state.customer).toBeNull();
+      expect(state.prefs).toBeNull();
+      expect(conn._calls.some((c) => c.table === 'customers')).toBe(false);
+    });
+
+    test('still queries customers phone fallback when standaloneContact is not set', async () => {
+      const conn = makeFakeConn({
+        customers: [{ id: OTHER_CUSTOMER_ID, first_name: 'Chris', last_name: 'Realtor', phone: CANARY_E164 }],
+        notification_prefs: [{ customer_id: OTHER_CUSTOMER_ID, sms_enabled: false }],
+      });
+      const state = await consent.loadContactState(
+        { to: CANARY_E164, audience: 'lead', purpose: 'conversational' },
+        conn,
+      );
+      expect(state.customer?.id).toBe(OTHER_CUSTOMER_ID);
+      expect(state.prefs?.sms_enabled).toBe(false);
+    });
+  });
+
+  describe('migration 20261215153000_visit_onsite_contacts', () => {
+    test('creates visit_onsite_contacts table with cascade FK and phone_key index and drops cleanly on down', async () => {
+      const cols = [];
+      const indexes = [];
+      let createdName = null;
+      let droppedName = null;
+      const fakeKnex = {
+        fn: { now: () => 'NOW()' },
+        schema: {
+          hasTable: jest.fn(async () => false),
+          createTable: jest.fn(async (name, cb) => {
+            createdName = name;
+            const colBuilder = () => {
+              const b = {
+                primary: () => b,
+                notNullable: () => b,
+                references: () => b,
+                inTable: () => b,
+                onDelete: () => b,
+                defaultTo: () => b,
+              };
+              return b;
+            };
+            cb({
+              uuid: (c) => { cols.push(c); return colBuilder(); },
+              string: (c) => { cols.push(c); return colBuilder(); },
+              timestamp: (c) => { cols.push(c); return colBuilder(); },
+              index: (fields, idxName) => indexes.push({ fields, idxName }),
+            });
+          }),
+          dropTableIfExists: jest.fn(async (name) => { droppedName = name; }),
+        },
+      };
+
+      await migration.up(fakeKnex);
+      expect(createdName).toBe('visit_onsite_contacts');
+      expect(cols).toEqual([
+        'scheduled_service_id', 'name', 'phone_e164', 'phone_key', 'role', 'updated_by', 'created_at', 'updated_at',
+      ]);
+      expect(indexes).toEqual([{ fields: ['phone_key'], idxName: 'idx_visit_onsite_contacts_phone_key' }]);
+
+      await migration.down(fakeKnex);
+      expect(droppedName).toBe('visit_onsite_contacts');
+    });
+  });
+
+  describe('saveOnSiteContactInTx', () => {
+    test('omits without DB write, clears with DELETE, sets with upsert', async () => {
+      const trx = makeFakeConn({});
+      expect(await onsite.saveOnSiteContactInTx(trx, { scheduledServiceId: VISIT_ID, parsed: { action: 'omit' } }))
+        .toEqual({ changed: false, action: 'omit' });
+      expect(trx._calls).toHaveLength(0);
+
+      expect(await onsite.saveOnSiteContactInTx(trx, { scheduledServiceId: VISIT_ID, parsed: { action: 'clear' } }))
+        .toEqual({ changed: true, action: 'clear' });
+      expect(trx._calls[0]).toMatchObject({ table: 'visit_onsite_contacts', op: 'del' });
+
+      const parsed = onsite.parseOnSiteContactInput({ name: 'Chris Carter', phone: '9415558391', role: 'tenant' });
+      expect(await onsite.saveOnSiteContactInTx(trx, { scheduledServiceId: VISIT_ID, parsed, updatedBy: 'admin-1' }))
+        .toEqual({ changed: true, action: 'set' });
+      expect(trx._calls.some((c) => c.op === 'insert' && c.payload.phone_e164 === CANARY_E164)).toBe(true);
+      expect(trx._calls.some((c) => c.op === 'merge' && c.mergePayload.name === 'Chris Carter')).toBe(true);
+    });
+  });
+
+  test('unused db mock sanity', () => {
+    expect(db).toBeDefined();
+  });
+});
