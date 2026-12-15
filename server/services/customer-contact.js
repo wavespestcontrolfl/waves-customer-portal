@@ -302,17 +302,20 @@ function serviceReportEmailOptedOut(prefs) {
 }
 
 // Service contacts who never get the visit's findings (reports, report
-// links): a contact recorded as a tenant, and every on-site contact on a
-// property-manager account unless that contact is recorded as a manager or
-// landlord. A manager reports findings to the owner, not the occupant
-// (property-manager vendor agreements require it). Slots added by hand carry
-// no role, so on a manager account they count as occupants; a manager-side
-// copy goes through the billing recipient instead. Appointment texts are
-// unchanged: an occupant still needs to know when the tech arrives. A
-// profile's own account holder always gets their own reports (owner
+// links): a contact recorded as a tenant, a real estate agent / listing agent,
+// or a home seller (owner 2026-12-15 "fix" — keeps seller/transaction agents
+// out of a buyer's paid inspection and service reports), and every on-site
+// contact on a property-manager account unless that contact is recorded as a
+// manager or landlord. A manager reports findings to the owner, not the
+// occupant (property-manager vendor agreements require it). Slots added by
+// hand carry no role, so on a manager account they count as occupants; a
+// manager-side copy goes through the billing recipient instead. Appointment
+// texts are unchanged: an occupant still needs to know when the tech arrives.
+// A profile's own account holder always gets their own reports (owner
 // 2026-10-05): to keep a tenant out, list them as an on-site contact under
 // the manager's or owner's profile, never as a profile's holder.
 const REPORT_ALLOWED_ROLES_ON_MANAGED_ACCOUNT = new Set(['property_manager', 'landlord']);
+const REPORT_WITHHELD_SLOT_ROLES = new Set(['tenant', 'real_estate_agent', 'realtor', 'listing_agent', 'home_seller']);
 
 // The account-level role. A primary (or unlinked) profile's own contact_role
 // is the account's. A property profile's contact_role describes that
@@ -332,7 +335,7 @@ function managedAccount(customer) {
 
 function slotWithheldFromReports(customer, slot) {
   const role = String(slot?.contactRole || '').trim().toLowerCase();
-  if (role === 'tenant') return true;
+  if (REPORT_WITHHELD_SLOT_ROLES.has(role)) return true;
   return managedAccount(customer) && !REPORT_ALLOWED_ROLES_ON_MANAGED_ACCOUNT.has(role);
 }
 

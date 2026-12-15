@@ -102,17 +102,26 @@ const messageTypeFor = (kind) => KINDS[kind].messageType;
  * on_site alone (a person who will be at the property) never qualify. The merged V1/V2 contact is never
  * used, so one person's flag cannot move onto another person's number. Pure.
  */
+// Transaction-only parties (realtors, listing agents, home sellers) never join
+// the customer's permanent every-visit reminder list (owner 2026-12-15 "fix"):
+// when a caller asks to text them, they get map-only texts for THIS visit only.
+const VISIT_ONLY_TRANSACTION_ROLES = new Set(['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']);
+const isVisitOnlyEntry = (rawEntry, mapped) => (
+  appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit'
+  || VISIT_ONLY_TRANSACTION_ROLES.has(String(mapped?.role || '').trim().toLowerCase())
+);
+
 function eligibleEntries(v2Extraction, { excludePhones = [] } = {}) {
   const taken = new Set(excludePhones.map(lastTen).filter(Boolean));
   const raw = [v2Extraction?.secondary_contact, ...(Array.isArray(v2Extraction?.secondary_contacts) ? v2Extraction.secondary_contacts : [])];
-  // A "this_visit" limit or a "tenant" role on ANY copy of a number (the singleton and its array mirror, in either order) wins for that number.
+  // A "this_visit" limit, a transaction-only role, or a "tenant" role on ANY copy of a number (the singleton and its array mirror, in either order) wins for that number.
   const visitOnlyKeys = new Set();
   const tenantKeys = new Set();
   for (const rawEntry of raw) {
     const mapped = mapSecondaryContactToLegacy(rawEntry);
     const key = mapped ? lastTen(mapped.phone) : '';
     if (!key) continue;
-    if (appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit') visitOnlyKeys.add(key);
+    if (isVisitOnlyEntry(rawEntry, mapped)) visitOnlyKeys.add(key);
     if (isTenantRole(mapped.role)) tenantKeys.add(key);
   }
   const out = [];

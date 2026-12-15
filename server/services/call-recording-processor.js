@@ -45,6 +45,12 @@ const {
   effectiveSecondarySmsConsent,
   explicitOptinEligibleForSecondary,
   maybeQueueExplicitOptinAsk,
+  resolveSecondarySlotPrecheck,
+  backfillExcludedSlotRoles,
+  finalizeCallSecondaryContacts,
+  buildExcludedAccessContactsNote,
+  buildAttachedCallInternalNote,
+  appendExcludedAccessNoteOnReusedRow,
 } = require('./call-realtor-buyer');
 const {
   resolveCallerEmailsForPayerCheck,
@@ -4602,7 +4608,7 @@ async function persistCallSecondaryContact(customerId, contact, { smsConsentExpl
   const onSiteOnly = !!contact && contact.wants_notifications !== true && onSiteAskEligible && onSiteOptinAskTrigger(contact);
   // operatorAttach: the office chose to file this person on the account (the family-account card's Attach as
   // contact). It is the intent the caller's own words otherwise supply; every guard below still applies.
-  if (!customerId || !contact || (contact.wants_notifications !== true && !onSiteOnly && !operatorAttach)) return 'skipped_no_intent';
+  const precheckSkip = await resolveSecondarySlotPrecheck({ conn, customerId, contact, onSiteOnly, operatorAttach }); if (precheckSkip) return precheckSkip;
   // Nobody asked for this person to get notifications: their opt-in covers
   // appointment TEXTS only, so their email is not filed (service-report
   // emails fan out to every slot email).
@@ -16214,9 +16220,9 @@ const CallRecordingProcessor = {
     // card could not be written retries the call instead of finalizing it (callbackSpokenNumberSuggested).
     const promotedBuyer = await createOrLinkPromotedBuyerCustomer({ db, call, procToken, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, contactPhone: phone, customerId, explicitUnlink, customerLinkOverride, v2NonCustomerCallNature, withoutAnsweringStaffName, backfillLinkedCustomerFromExtraction, resolveLocation, twilioNumbers: TWILIO_NUMBERS, applyContactNormalization, capitalizeName, logger });
     if (promotedBuyer.claimLost) return abandonToPeer('promoted buyer creation');
-    const buyerPromotedAsCustomer = promotedBuyer.promoted;
+    const buyerPromotedAsCustomer = promotedBuyer.promoted; if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; }
     const { contactExtracted: customerExtracted, contactPhone: customerPhone } = projectBuyerContact(promotedBuyer, extracted, phone);
-    if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; callSecondaryContacts = promotedBuyer.secondaryContacts; }
+    const { callSecondaryContacts: keptSecondaryContacts, excludedAccessContacts: excludedSellerAccessContacts } = finalizeCallSecondaryContacts({ buyerPromotedAsCustomer, promotedBuyer, callSecondaryContacts, extracted, v2Extraction: v2CanonicalExtraction, call, withoutAnsweringStaffName }); callSecondaryContacts = keptSecondaryContacts;
     if (promotedBuyer.conflict) v2RoutingBlocked = true;
     const crmAddrLink = await runCallCrmAddressLink({ conn: db, call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, buyerPromotedAsCustomer, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText });
     if (crmAddrLink.claimLost) return abandonToPeer('CRM address auto-link');
@@ -18199,6 +18205,7 @@ const CallRecordingProcessor = {
       }
       }
     }
+    await backfillExcludedSlotRoles({ enabled: process.env.GATE_CALL_SECONDARY_CONTACT === 'true', conn: db, customerId: pendingCrmLink.verifiedCustomerId, excludedContacts: excludedSellerAccessContacts, logger, callSid: maskSid(callSid) });
 
     // Durable tenant marker (owner 2026-11-27): even when a call does not book a visit (or SMS is blocked), record
     // any caller-named tenant on this customer's durable marker list and existing contact slots before Step 5 exits.
@@ -22514,6 +22521,7 @@ const CallRecordingProcessor = {
                       v2Extraction: v2ApprovedExtraction || v2CanonicalExtraction,
                     },
                   });
+                  primaryRow = await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped });
                   if (!primaryRowSkipped && (!isFreeReServiceBookingRow(primaryRow) || callQuotePromised)) {
                     await convertCallLeadOnPhoneBooking(trx, {
                       leadId,
@@ -22726,7 +22734,6 @@ const CallRecordingProcessor = {
                   };
                 }
                 if (attachMatch) {
-                  const attachNote = `Attached from phone call — Call SID: ${callSid}.`;
                   // Claim-based attach (Codex #2771): two concurrent calls
                   // can both read this row while source_call_log_id is still
                   // NULL — the guarded update lets exactly one win; the
@@ -22739,9 +22746,7 @@ const CallRecordingProcessor = {
                       source_call_log_id: call.id,
                       // JobDrawer-only: notes is customer-visible verbatim
                       // (GET /api/schedule), so the linkage cue stays out of it.
-                      internal_notes: attachable.row.internal_notes
-                        ? `${attachable.row.internal_notes} ${attachNote}`
-                        : attachNote,
+                      internal_notes: buildAttachedCallInternalNote(attachable.row.internal_notes, callSid, excludedSellerAccessContacts),
                       updated_at: new Date(),
                     })
                     .returning('*');
@@ -23265,7 +23270,7 @@ const CallRecordingProcessor = {
                       isReServiceBooking,
                       v2ApprovedExtraction,
                     }),
-                    require('./call-flex-time-booking').buildFlexTimeNote(flexBookedSlot),
+                    require('./call-flex-time-booking').buildFlexTimeNote(flexBookedSlot), buildExcludedAccessContactsNote(excludedSellerAccessContacts),
                   ].filter(Boolean).join(' ') || null,
                   booking_source: 'phone_call',
                   source_call_log_id: call.id,
@@ -23538,7 +23543,7 @@ const CallRecordingProcessor = {
                   }
                   await stampCallbackNumberHoldForCall();
                   await commitBillingHoldInTrx(existingByKey);
-                  return existingByKey;
+                  return appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped });
                 }
                 throw new Error('Idempotency conflict but no existing row found by key — unexpected state');
               });

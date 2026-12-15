@@ -7,6 +7,9 @@ const { mapSecondaryContactToLegacy, mapSecondaryContactsToLegacy } = require('.
 
 const REALTOR_LENDER_ROLES = new Set(['real_estate_agent', 'lender']);
 const INSPECTION_ARRANGER_ROLES = new Set(['real_estate_agent', 'lender', 'home_buyer']);
+const TRANSACTION_EXCLUDED_PROFILE_ROLES = new Set(['home_seller', 'listing_agent', 'real_estate_agent', 'realtor']);
+const EXCLUDED_ACCESS_NOTE_PREFIX = 'On-site access contact (not saved on customer profile):';
+const TERMINAL_BOOKING_STATUSES = new Set(['cancelled', 'completed', 'skipped', 'rescheduled']);
 const RODENT_INSPECTION_NAME_RE = /^(?:rodent|rat|mouse|mice) inspection(?: service| report)?$/;
 const CALLER_REALTOR_OPTIN_SOURCE = 'call_realtor_caller';
 const BUYER_PROPERTY_CONFLICT_FLAG = 'buyer_property_owner_conflict';
@@ -254,17 +257,262 @@ function buildCallerAsServiceContact({ call, extracted, v2Extraction, contactPho
     phone,
     email: resolveDistinctCallerEmail(extracted, v2Caller, buyerEmail),
     role: String(v2Caller.relationship_to_property || '').trim().toLowerCase() || 'real_estate_agent',
-    wants_notifications: true, is_billing_party: false, caller_own_consent: isVerifiedInboundCallerLeg(call, phone),
+    wants_notifications: true, is_billing_party: false, is_promoted_caller: true, caller_own_consent: isVerifiedInboundCallerLeg(call, phone),
   };
 }
 
-function buildPromotedSecondaryContacts(secondaryContacts, buyerCandidate, callerContact) {
+// Owner ruling 2026-12-15 ("fix"): non-caller transaction agents (real estate
+// agents, listing agents) and home sellers must NEVER be auto-saved onto a
+// customer's permanent Service Contact profile slots (where replying YES would
+// hand them permanent buyer reschedule/tracker links). Keep them out of
+// permanent slots, backfill existing unlabeled slots protectively, and surface
+// access details in staff-only internal_notes.
+function excludedRoleOf(contact) {
+  for (const candidate of [contact?.role, contact?.on_site_role]) {
+    const role = String(candidate || '').trim().toLowerCase();
+    if (TRANSACTION_EXCLUDED_PROFILE_ROLES.has(role)) return role;
+  }
+  return null;
+}
+
+function rawSourceMatchesContact(src, contact) {
+  if (!src || !contact) return false;
+  const [sp, cp] = [phoneKey10(src.phone), phoneKey10(contact.phone)];
+  if (sp && cp) return sp === cp;
+  const [se, ce] = [normEmail(src.email), normEmail(contact.email)];
+  if (se && ce) return se === ce;
+  return sharesContactAnchor(src, contact) && !contactsConflictOnIdentity(src, contact);
+}
+
+function collectRawSecondarySources({ extracted, v2Extraction, call, withoutAnsweringStaffName } = {}) {
+  const raw = [];
+  if (extracted?.secondary_contact && typeof extracted.secondary_contact === 'object') {
+    raw.push(extracted.secondary_contact);
+  }
+  if (v2Extraction) {
+    const v2Single = mapSecondaryContactToLegacy(v2Extraction.secondary_contact);
+    if (v2Single) raw.push(v2Single);
+    const v2Arr = Array.isArray(v2Extraction.secondary_contacts)
+      ? v2Extraction.secondary_contacts.map(mapSecondaryContactToLegacy).filter(Boolean)
+      : [];
+    raw.push(...v2Arr);
+  }
+  return typeof withoutAnsweringStaffName === 'function' ? withoutAnsweringStaffName(raw, call || {}) : raw;
+}
+
+function resolveExcludedTransactionRole(contact, rawSources = []) {
+  if (!contact || typeof contact !== 'object') return null;
+  if (contact.is_promoted_caller === true || contact.caller_own_consent === true || contact.is_billing_party === true) return null;
+  const direct = excludedRoleOf(contact);
+  if (direct) return direct;
+  for (const src of (Array.isArray(rawSources) ? rawSources : [])) {
+    const srcRole = excludedRoleOf(src);
+    if (srcRole && rawSourceMatchesContact(src, contact)) return srcRole;
+  }
+  return null;
+}
+
+function isExcludedSellerSideProfileContact(contact, { rawSources = [] } = {}) {
+  return Boolean(resolveExcludedTransactionRole(contact, rawSources));
+}
+
+function partitionExcludedSellerSideContacts(contacts, { rawSources = [] } = {}) {
+  const kept = [];
+  const excluded = [];
+  for (const c of (Array.isArray(contacts) ? contacts : [])) {
+    if (!c) continue;
+    const excludedRole = resolveExcludedTransactionRole(c, rawSources);
+    if (excludedRole) excluded.push({ ...c, role: excludedRole });
+    else kept.push(c);
+  }
+  return { kept, excluded };
+}
+
+function formatExcludedAccessContact(contact) {
+  const name = [trimOrNull(contact?.first_name), trimOrNull(contact?.last_name)].filter(Boolean).join(' ');
+  const phone = trimOrNull(contact?.phone);
+  const email = trimOrNull(contact?.email);
+  const role = trimOrNull(contact?.role);
+  const detail = [phone, email, role && role !== 'unknown' ? role : null].filter(Boolean).join(', ');
+  if (!name && !detail) return null;
+  return name && detail ? `${name} (${detail})` : (name || detail);
+}
+
+function secondarySlotPrecheckReason({ customerId, contact, onSiteOnly, operatorAttach }) {
+  if (!customerId || !contact) return 'skipped_no_intent';
+  if (contact.wants_notifications !== true && !onSiteOnly && !operatorAttach) return 'skipped_no_intent';
+  if (!operatorAttach && isExcludedSellerSideProfileContact(contact)) return 'skipped_seller_side_contact';
+  return null;
+}
+
+function sanitizedExcludedLookup(contact) {
+  const roleToRecord = excludedRoleOf(contact);
+  if (!roleToRecord) return null;
+  const safePhone = contact?.phone && !isImpossibleNanpPhone(contact.phone) ? contact.phone : null;
+  const [cPhone, cEmail] = [phoneKey10(safePhone), normEmail(contact?.email)];
+  return (cPhone || cEmail) ? { roleToRecord: roleToRecord.slice(0, 30), cPhone, cEmail } : null;
+}
+
+function slotMatchesExcludedContact(customer, slot, cPhone, cEmail) {
+  const sPhone = phoneKey10(customer[slot.phone]);
+  if (cPhone && sPhone) return cPhone === sPhone;
+  const sEmail = normEmail(customer[slot.email]);
+  return Boolean(cEmail && sEmail && cEmail === sEmail);
+}
+
+async function writeSlotRoleIfEmpty({ conn, customerId, customer, slot, roleToRecord, defaultDb }) {
+  const wrote = await conn('customers')
+    .where({ id: customerId })
+    .where((q) => q.whereNull(slot.roleCol).orWhere(slot.roleCol, ''))
+    .whereRaw('?? IS NOT DISTINCT FROM ?', [slot.name, customer[slot.name] ?? null])
+    .whereRaw('?? IS NOT DISTINCT FROM ?', [slot.phone, customer[slot.phone] ?? null])
+    .whereRaw('?? IS NOT DISTINCT FROM ?', [slot.email, customer[slot.email] ?? null])
+    .update({ [slot.roleCol]: roleToRecord });
+  if (!wrote) return null;
+  const after = { ...customer, [slot.roleCol]: roleToRecord };
+  await require('./service-contact-events').recordServiceContactChanges({
+    customerId, before: customer, after, source: 'call', occurredAt: new Date(),
+    ...(conn !== defaultDb ? { conn } : {}),
+  });
+  return after;
+}
+
+async function backfillExcludedSlotRole({ conn, customerId, contact }) {
+  const lookup = conn && customerId ? sanitizedExcludedLookup(contact) : null;
+  if (!lookup) return false;
+  const customer = await conn('customers').where({ id: customerId }).first();
+  if (!customer || (lookup.cPhone && phoneKey10(customer.phone) === lookup.cPhone)) return false;
+  const { SERVICE_CONTACT_SLOTS } = require('./customer-contact');
+  const defaultDb = require('../models/db');
+  let snap = customer;
+  let anyWrote = false;
+  for (const slot of SERVICE_CONTACT_SLOTS) {
+    if (String(snap[slot.roleCol] || '').trim() || !slotMatchesExcludedContact(snap, slot, lookup.cPhone, lookup.cEmail)) continue;
+    const next = await writeSlotRoleIfEmpty({ conn, customerId, customer: snap, slot, roleToRecord: lookup.roleToRecord, defaultDb });
+    if (next) { snap = next; anyWrote = true; }
+  }
+  return anyWrote;
+}
+
+async function backfillExcludedSlotRoles({ enabled = true, conn, customerId, excludedContacts, logger, callSid }) {
+  if (!enabled || !conn || !customerId || !Array.isArray(excludedContacts) || !excludedContacts.length) return 0;
+  let count = 0;
+  for (const contact of excludedContacts) {
+    try {
+      if (await backfillExcludedSlotRole({ conn, customerId, contact })) count += 1;
+    } catch (err) {
+      if (logger) logger.warn(`[call-proc] excluded contact role backfill skipped for ${callSid || 'call'}: ${err.code || err.name || 'db_error'}`);
+    }
+  }
+  return count;
+}
+
+async function resolveSecondarySlotPrecheck({ conn, customerId, contact, onSiteOnly, operatorAttach }) {
+  const reason = secondarySlotPrecheckReason({ customerId, contact, onSiteOnly, operatorAttach });
+  if (reason !== 'skipped_seller_side_contact') return reason;
+  return (await backfillExcludedSlotRole({ conn, customerId, contact }))
+    ? 'skipped_seller_side_contact_role_backfilled'
+    : reason;
+}
+
+function accessContactDedupeKey(contact) {
+  const phoneKey = phoneKey10(contact?.phone);
+  if (phoneKey) return `p:${phoneKey}`;
+  const email = normEmail(contact?.email);
+  if (email) return `e:${email}`;
+  const name = `${normName(contact?.first_name)}|${normName(contact?.last_name)}`;
+  return name === '|' ? '' : `n:${name}`;
+}
+
+function buildExcludedAccessContactsNote(excludedContacts) {
+  const list = Array.isArray(excludedContacts) ? excludedContacts : [];
+  const seen = new Set();
+  const parts = [];
+  for (const contact of list) {
+    const key = accessContactDedupeKey(contact);
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    const formatted = formatExcludedAccessContact(contact);
+    if (formatted) parts.push(formatted);
+  }
+  return parts.length ? `${EXCLUDED_ACCESS_NOTE_PREFIX} ${parts.join('; ')}.` : null;
+}
+
+function extractNotedSection(notes) {
+  const idx = notes.indexOf(EXCLUDED_ACCESS_NOTE_PREFIX);
+  if (idx < 0) return { hasPrefix: false, sectionLower: '', phoneKeys: new Set() };
+  const section = notes.slice(idx);
+  const matches = section.match(/\d[\d\s().-]{8,}\d/g) || [];
+  return { hasPrefix: true, sectionLower: section.toLowerCase(), phoneKeys: new Set(matches.map(phoneKey10).filter(Boolean)) };
+}
+
+function isContactAlreadyNoted(contact, notes, noted) {
+  const formatted = formatExcludedAccessContact(contact);
+  if (!formatted || notes.includes(formatted)) return true;
+  if (!noted.hasPrefix) return false;
+  const pKey = phoneKey10(contact?.phone);
+  if (pKey && noted.phoneKeys.has(pKey)) return true;
+  const email = normEmail(contact?.email);
+  return Boolean(email && noted.sectionLower.includes(email));
+}
+
+function filterUnnotedAccessContacts(existingNotes, excludedContacts) {
+  const list = Array.isArray(excludedContacts) ? excludedContacts : [];
+  if (!list.length) return [];
+  const notes = String(existingNotes || '');
+  const noted = extractNotedSection(notes);
+  return list.filter((c) => c && !isContactAlreadyNoted(c, notes, noted));
+}
+
+function buildAttachedCallInternalNote(existingNotes, callSid, excludedContacts) {
+  const base = trimOrNull(existingNotes);
+  const attachMarker = `Attached from phone call — Call SID: ${callSid}.`;
+  const accessNote = buildExcludedAccessContactsNote(filterUnnotedAccessContacts(base, excludedContacts));
+  return [base, (!base || !base.includes(attachMarker)) ? attachMarker : null, accessNote].filter(Boolean).join(' ');
+}
+
+async function appendExcludedAccessNoteOnReusedRow(trx, row, excludedContacts, { callId = null, skip = false } = {}) {
+  if (skip || !row?.id || TERMINAL_BOOKING_STATUSES.has(String(row.status || ''))) return row;
+  if (callId && row.source_call_log_id && String(row.source_call_log_id) !== String(callId)) return row;
+  const accessNote = buildExcludedAccessContactsNote(filterUnnotedAccessContacts(row.internal_notes, excludedContacts));
+  if (!accessNote) return row;
+  const updated = await trx('scheduled_services')
+    .where({ id: row.id })
+    .whereRaw("position(? in COALESCE(internal_notes, '')) = 0", [accessNote])
+    .update({
+      internal_notes: trx.raw(
+        "CASE WHEN COALESCE(BTRIM(internal_notes), '') = '' THEN ? ELSE internal_notes || ' ' || ? END",
+        [accessNote, accessNote],
+      ),
+      updated_at: new Date(),
+    })
+    .returning('*');
+  return (Array.isArray(updated) && updated[0]) || row;
+}
+
+function buildPromotedSecondaryContacts(secondaryContacts, buyerCandidate, callerContact, rawSources = []) {
   const others = (Array.isArray(secondaryContacts) ? secondaryContacts : []).filter((c) => {
     if (!c) return false;
     if (buyerCandidate.phoneKey && phoneKey10(c.phone) === buyerCandidate.phoneKey) return false;
     return !(buyerCandidate.email && normEmail(c.email) === buyerCandidate.email);
   });
-  return callerContact.phone || callerContact.email ? [callerContact, ...others] : others;
+  const { kept, excluded } = partitionExcludedSellerSideContacts(others, { rawSources });
+  return {
+    secondaryContacts: callerContact.phone || callerContact.email ? [callerContact, ...kept] : kept,
+    excludedAccessContacts: excluded,
+  };
+}
+
+function finalizeCallSecondaryContacts({ buyerPromotedAsCustomer, promotedBuyer, callSecondaryContacts, extracted, v2Extraction, call, withoutAnsweringStaffName }) {
+  if (buyerPromotedAsCustomer) {
+    return {
+      callSecondaryContacts: promotedBuyer?.secondaryContacts || [],
+      excludedAccessContacts: promotedBuyer?.excludedAccessContacts || [],
+    };
+  }
+  const rawSources = collectRawSecondarySources({ extracted, v2Extraction, call, withoutAnsweringStaffName });
+  const { kept, excluded } = partitionExcludedSellerSideContacts(callSecondaryContacts, { rawSources });
+  return { callSecondaryContacts: kept, excludedAccessContacts: excluded };
 }
 
 async function fileBuyerPropertyConflictCard(db, { call, v2Extraction, conflictCustomerIds, buyerCandidate, logger }) {
@@ -367,9 +615,12 @@ async function lookupAndVerifyBuyerTarget(opts, candidate) {
     return { promoted: false, conflict: true, reason: ownerCheck.reason || 'existing_property_owner_conflict', conflictCustomerIds: ownerCheck.conflictCustomerIds };
   }
   const callerContact = buildCallerAsServiceContact({ call: opts.call, extracted: opts.extracted, v2Extraction: opts.v2Extraction, contactPhone: opts.contactPhone, buyerEmail: candidate.email });
+  const rawSources = collectRawSecondarySources(opts);
+  const promotedContacts = buildPromotedSecondaryContacts(opts.secondaryContacts, candidate, callerContact, rawSources);
   return {
     promoted: true, conflict: false, buyer: candidate, existingBuyerCustomer, callerContact,
-    secondaryContacts: buildPromotedSecondaryContacts(opts.secondaryContacts, candidate, callerContact),
+    secondaryContacts: promotedContacts.secondaryContacts,
+    excludedAccessContacts: promotedContacts.excludedAccessContacts,
   };
 }
 
@@ -699,5 +950,8 @@ module.exports = {
   rodentArrangerBookingBlocked, resolveEffectiveRoutingBlocked, canAttachConfirmationEstimateLink,
   projectBuyerContact, buildSecondarySlotServicePrefsPatch, selectSameCallConfirmationExtraContacts,
   shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent, explicitOptinEligibleForSecondary,
-  maybeQueueExplicitOptinAsk,
+  maybeQueueExplicitOptinAsk, isExcludedSellerSideProfileContact, partitionExcludedSellerSideContacts,
+  secondarySlotPrecheckReason, resolveSecondarySlotPrecheck, backfillExcludedSlotRole, backfillExcludedSlotRoles,
+  buildExcludedAccessContactsNote, buildAttachedCallInternalNote, appendExcludedAccessNoteOnReusedRow,
+  finalizeCallSecondaryContacts, collectRawSecondarySources, resolveExcludedTransactionRole,
 };

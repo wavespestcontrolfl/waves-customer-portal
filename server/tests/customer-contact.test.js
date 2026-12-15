@@ -373,6 +373,19 @@ describe('customer contact recipient routing', () => {
     expect(getServiceReportEmailRecipients(dup, {}).map((r) => r.email)).toEqual(['lana@example.com']);
   });
 
+  test('real estate agent, realtor, listing agent, and home seller slots never get service report emails (owner 2026-12-15)', () => {
+    for (const role of ['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      const slot = { ...customer, service_contact_role: role };
+      expect(getServiceReportEmailRecipients(slot, {}).map((r) => r.email)).toEqual(['lana@example.com']);
+      // Deny wins even if another slot repeats the agent's email under an allowed role.
+      const dup = { ...slot, service_contact2_name: 'Dup', service_contact2_email: 'TERRY@example.com', service_contact2_role: 'home_buyer' };
+      expect(getServiceReportEmailRecipients(dup, {}).map((r) => r.email)).toEqual(['lana@example.com']);
+    }
+    // Non-agent household contacts still receive reports.
+    expect(getServiceReportEmailRecipients({ ...customer, service_contact_role: 'spouse_partner' }, {}).map((r) => r.email))
+      .toEqual(['terry@example.com', 'lana@example.com']);
+  });
+
   test('a property profile whose account role is unknown withholds every unlabeled contact', () => {
     const unresolved = { ...customer, account_id: 'acct-1', is_primary_profile: false };
     expect(getServiceReportEmailRecipients(unresolved, {}).map((r) => r.email)).toEqual(['lana@example.com']);

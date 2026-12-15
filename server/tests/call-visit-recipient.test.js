@@ -113,6 +113,14 @@ describe('eligibleEntries: one rule, judged on the V2 entry alone', () => {
     expect(eligible({ secondary_contact: entry(), secondary_contacts: [entry({ appointment_texts_scope: 'ongoing' })] })[0].thisVisitOnly).toBe(false);
   });
 
+  test('transaction-only roles (real estate agent, listing agent, home seller) stay thisVisitOnly even when ongoing is stated (owner 2026-12-15)', () => {
+    for (const role of ['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      expect(eligible({ secondary_contacts: [entry({ role, appointment_texts_scope: 'ongoing' })] })[0].thisVisitOnly).toBe(true);
+      // Role on either copy of the same number wins.
+      expect(eligible({ secondary_contact: entry({ role }), secondary_contacts: [entry({ role: 'other', appointment_texts_scope: 'ongoing' })] })[0].thisVisitOnly).toBe(true);
+    }
+  });
+
   test('a report-only request (wants_notifications) or a presence-only flag (on_site) is NOT a request to text them', () => {
     expect(eligible({ secondary_contacts: [entry({ wants_appointment_texts: false, wants_notifications: true })] })).toEqual([]);
     expect(eligible({ secondary_contacts: [entry({ wants_appointment_texts: false, on_site: true })] })).toEqual([]);

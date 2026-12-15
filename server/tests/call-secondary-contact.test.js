@@ -603,6 +603,22 @@ describe('persistCallSecondaryContact', () => {
     expect(writes.prefsMerges).toHaveLength(0);
   });
 
+  test('non-caller transaction agents and home sellers are refused by call persistence unless explicitly attached, while existing unlabeled slots still get protective role backfill (owner 2026-12-15)', async () => {
+    const writes = makeDb({ customer: bareCustomer });
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'home_seller', is_billing_party: false, wants_notifications: true })).toBe('skipped_seller_side_contact');
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'real_estate_agent', notes: 'access contact', is_billing_party: false, wants_notifications: true })).toBe('skipped_seller_side_contact');
+    expect(writes.updates).toHaveLength(0);
+    // Matching existing unlabeled slot gets a role-only backfill (never creates a new contact or touches prefs).
+    const backfillWrites = makeDb({ customer: { ...bareCustomer, service_contact2_phone: buyer.phone, service_contact2_role: null } });
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'real_estate_agent', notes: 'access contact', is_billing_party: false, wants_notifications: true })).toBe('skipped_seller_side_contact_role_backfilled');
+    expect(backfillWrites.updates).toEqual([{ service_contact2_role: 'real_estate_agent' }]);
+    expect(backfillWrites.prefsMerges).toHaveLength(0);
+    // Explicit staff attach still works if office consciously chooses it.
+    const attachWrites = makeDb({ customer: bareCustomer });
+    expect(await persistCallSecondaryContact('cust-1', { ...buyer, role: 'real_estate_agent', notes: 'Listing agent', wants_notifications: false }, { operatorAttach: true })).toBe('written');
+    expect(attachWrites.updates).toHaveLength(1);
+  });
+
   test('a phone already on the record (primary or slot, any format) is a no-op', async () => {
     const writes = makeDb({ customer: { ...bareCustomer, phone: '9542901693' } });
     expect(await persistCallSecondaryContact('cust-1', buyer)).toBe('skipped_phone_on_record');

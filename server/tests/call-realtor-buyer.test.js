@@ -24,6 +24,12 @@ const {
   selectSameCallConfirmationExtraContacts,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
+  isExcludedSellerSideProfileContact,
+  buildExcludedAccessContactsNote,
+  buildAttachedCallInternalNote,
+  appendExcludedAccessNoteOnReusedRow,
+  backfillExcludedSlotRoles,
+  finalizeCallSecondaryContacts,
 } = require('../services/call-realtor-buyer');
 const { canAutoRoute, deriveCallReviewBridge } = require('../services/call-triage-flags');
 const { contactSlotMayLogIn } = require('../services/customer-contact');
@@ -552,11 +558,20 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(lockCalls[0].bindings).toEqual(['+15550199999']);
     expect(lockCalls[1].bindings[0]).toBe('100samplelane34232');
     expect(insertedCustomers[0]).toMatchObject({ first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com' });
-    expect(JSON.parse(insertedCustomers[0].service_preferences)).toEqual({ no_login_slot_phone_keys: ['5550111111', '5550177777'] });
+    // Owner 2026-12-15 ("fix"): seller's listing agent is NEVER saved onto the buyer's permanent Service Contact slots or no_login_slot_phone_keys.
+    expect(JSON.parse(insertedCustomers[0].service_preferences)).toEqual({ no_login_slot_phone_keys: ['5550111111'] });
     expect(prefUpdates[0]).toMatchObject({ w: { customer_id: 'buyer-new-1' }, p: expect.objectContaining({ appointment_notify_primary: true, service_report_notify_primary: true }) });
-    expect(res.secondaryContacts).toHaveLength(2);
-    expect(res.secondaryContacts[0]).toMatchObject({ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', caller_own_consent: true, is_billing_party: false });
-    expect(res.secondaryContacts[1]).toMatchObject({ first_name: 'Listing', last_name: 'Agent', phone: '+15550177777' });
+    expect(res.secondaryContacts).toHaveLength(1);
+    expect(res.secondaryContacts[0]).toMatchObject({ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', caller_own_consent: true, is_promoted_caller: true, is_billing_party: false });
+    expect(res.excludedAccessContacts).toHaveLength(1);
+    expect(res.excludedAccessContacts[0]).toMatchObject({ first_name: 'Listing', last_name: 'Agent', phone: '+15550177777', role: 'real_estate_agent' });
+
+    // Co-buyer/spouse on the same promoted call IS still kept alongside the calling realtor, while listing agent stays excluded.
+    const withSpouseOpts = baseOpts();
+    withSpouseOpts.secondaryContacts.push({ first_name: 'Buyer', last_name: 'Spouse', phone: '+15550166666', email: 'spouse@example.com', role: 'spouse_partner', is_billing_party: false, wants_notifications: true });
+    const withSpouseRes = await createOrLinkPromotedBuyerCustomer(withSpouseOpts);
+    expect(withSpouseRes.secondaryContacts.map((c) => c.phone)).toEqual(['+15550111111', '+15550166666']);
+    expect(withSpouseRes.excludedAccessContacts.map((c) => c.phone)).toEqual(['+15550177777']);
 
     // Real ensureCustomerAccount with matchEmail:true rejects an existing email paired with a different phone (409 EMAIL_MATCH_CONFIRM).
     const realAdminCustomers = jest.requireActual('../routes/admin-customers');
@@ -709,5 +724,171 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await resolveCallBillingPayer');
     expect(procSrc).toContain('confirmPromotedCallerServiceContactOptin(db,');
     expect(procSrc).toContain('resolveImpliedSmsRouting({');
+    expect(procSrc).toContain('resolveSecondarySlotPrecheck({ conn, customerId, contact, onSiteOnly, operatorAttach })');
+    expect(procSrc).toContain('finalizeCallSecondaryContacts({ buyerPromotedAsCustomer, promotedBuyer, callSecondaryContacts, extracted, v2Extraction: v2CanonicalExtraction, call, withoutAnsweringStaffName })');
+    expect(procSrc).toContain('backfillExcludedSlotRoles({ enabled: process.env.GATE_CALL_SECONDARY_CONTACT === \'true\', conn: db, customerId: pendingCrmLink.verifiedCustomerId, excludedContacts: excludedSellerAccessContacts');
+    expect(procSrc).toContain('buildExcludedAccessContactsNote(excludedSellerAccessContacts)');
+    expect(procSrc).toContain('buildAttachedCallInternalNote(attachable.row.internal_notes, callSid, excludedSellerAccessContacts)');
+    expect(procSrc).toContain('appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts');
+    expect(procSrc).toContain('appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts');
+  });
+
+  test('non-caller transaction agents and home sellers stay off permanent profiles on promoted, direct, and merged-role calls', () => {
+    // Promoted caller realtor with dictated callback (caller_own_consent: false) is NEVER excluded.
+    expect(isExcludedSellerSideProfileContact({ role: 'real_estate_agent', is_promoted_caller: true, caller_own_consent: false })).toBe(false);
+    // Non-caller real estate agent on promoted OR direct call IS excluded even with generic notes and wants_notifications=true.
+    expect(isExcludedSellerSideProfileContact({ first_name: 'Listing', last_name: 'Agent', phone: '+15550177777', role: 'real_estate_agent', notes: 'access contact', wants_notifications: true })).toBe(true);
+    expect(isExcludedSellerSideProfileContact({ role: 'realtor', wants_notifications: true })).toBe(true);
+    // Home seller and listing_agent role are ALWAYS excluded when not the billing party.
+    expect(isExcludedSellerSideProfileContact({ role: 'home_seller', is_billing_party: false })).toBe(true);
+    expect(isExcludedSellerSideProfileContact({ role: 'listing_agent', is_billing_party: false })).toBe(true);
+    // Paying home seller (is_billing_party: true, e.g. pre-listing WDO) is NOT excluded so billing payer routing still works.
+    expect(isExcludedSellerSideProfileContact({ role: 'home_seller', is_billing_party: true })).toBe(false);
+    // Direct buyer call naming real_estate_agent with generic notes ("access contact") IS excluded; spouse is kept.
+    const direct = finalizeCallSecondaryContacts({
+      buyerPromotedAsCustomer: false,
+      promotedBuyer: { promoted: false },
+      callSecondaryContacts: [
+        { first_name: 'Alex', last_name: 'Agent', phone: '+15550177777', role: 'real_estate_agent', notes: 'access contact', wants_notifications: true },
+        { first_name: 'Pat', last_name: 'Spouse', phone: '+15550188888', role: 'spouse_partner', notes: 'Lives at property' },
+      ],
+    });
+    expect(direct.callSecondaryContacts.map((c) => c.phone)).toEqual(['+15550188888']);
+    expect(direct.excludedAccessContacts.map((c) => c.phone)).toEqual(['+15550177777']);
+    expect(buildExcludedAccessContactsNote([
+      ...direct.excludedAccessContacts,
+      ...direct.excludedAccessContacts,
+    ])).toBe('On-site access contact (not saved on customer profile): Alex Agent (+15550177777, real_estate_agent).');
+    expect(buildExcludedAccessContactsNote([])).toBeNull();
+
+    // Merged contact whose resolved role degraded to 'other' while a V2 array mirror with the same phone says 'home_seller'
+    // must STILL be excluded and recover the true seller role; a conflicting-phone V2 entry must NOT poison an unrelated V1 spouse.
+    const mergedOverride = finalizeCallSecondaryContacts({
+      buyerPromotedAsCustomer: false,
+      promotedBuyer: { promoted: false },
+      callSecondaryContacts: [
+        { first_name: 'Sam', last_name: 'Seller', phone: '+15550166666', role: 'other', wants_notifications: true },
+        { first_name: 'Pat', last_name: 'Spouse', phone: '+15550188888', role: 'spouse_partner', wants_notifications: true },
+      ],
+      v2Extraction: {
+        secondary_contact: { name_full: 'Sam Seller', first_name: 'Sam', last_name: 'Seller', phone_e164: '+15550166666', role: 'other', wants_notifications: true },
+        secondary_contacts: [
+          { name_full: 'Sam Seller', first_name: 'Sam', last_name: 'Seller', phone_e164: '+15550166666', role: 'home_seller', wants_notifications: true },
+          { name_full: 'Pat Spouse', first_name: 'Pat', last_name: 'Spouse', phone_e164: '+15550199999', role: 'home_seller', wants_notifications: false },
+        ],
+      },
+    });
+    expect(mergedOverride.callSecondaryContacts.map((c) => c.phone)).toEqual(['+15550188888']);
+    expect(mergedOverride.excludedAccessContacts).toEqual([
+      expect.objectContaining({ phone: '+15550166666', role: 'home_seller' }),
+    ]);
+  });
+
+  test('protective role-only backfill labels existing unlabeled seller/agent slots without touching labeled slots or primary phone', async () => {
+    const updates = [];
+    const customerRow = {
+      id: 'cust-1',
+      phone: '+15550100001',
+      service_contact_name: 'Existing Spouse',
+      service_contact_phone: '+15550188888',
+      service_contact_email: null,
+      service_contact_role: 'spouse_partner',
+      service_contact2_name: 'Chris Listing',
+      service_contact2_phone: '+15550177777',
+      service_contact2_email: 'chris@brokerage.example',
+      service_contact2_role: null,
+      service_contact3_name: null,
+      service_contact3_phone: null,
+      service_contact3_email: null,
+      service_contact3_role: null,
+    };
+    const fakeConn = (table) => {
+      if (table !== 'customers') throw new Error(`unexpected table ${table}`);
+      const q = {
+        where: jest.fn((arg) => {
+          if (typeof arg === 'function') {
+            const sub = { whereNull: jest.fn(() => sub), orWhere: jest.fn(() => sub) };
+            arg(sub);
+          }
+          return q;
+        }),
+        whereRaw: jest.fn(() => q),
+        first: jest.fn(async () => customerRow),
+        update: jest.fn(async (payload) => { updates.push(payload); return 1; }),
+      };
+      return q;
+    };
+    // Unverified CRM link (customerId: null) or disabled gate must do nothing.
+    expect(await backfillExcludedSlotRoles({
+      enabled: true, conn: fakeConn, customerId: null,
+      excludedContacts: [{ phone: '+15550177777', role: 'real_estate_agent', wants_notifications: false }],
+    })).toBe(0);
+    expect(updates).toHaveLength(0);
+
+    // Verified customer with unlabeled slot 2 gets protective role backfill even when wants_notifications=false;
+    // primary phone and already-labeled slot 1 stay untouched.
+    const count = await backfillExcludedSlotRoles({
+      enabled: true, conn: fakeConn, customerId: 'cust-1',
+      excludedContacts: [
+        { phone: '+15550177777', role: 'real_estate_agent', wants_notifications: false },
+        { phone: '+15550100001', role: 'home_seller', wants_notifications: false },
+        { phone: '+15550188888', role: 'home_seller', wants_notifications: false },
+      ],
+    });
+    expect(count).toBe(1);
+    expect(updates).toEqual([{ service_contact2_role: 'real_estate_agent' }]);
+  });
+
+  test('attachment and reused-booking paths preserve excluded access notes with retry deduplication', async () => {
+    const agent = { first_name: 'Chris', last_name: 'Carter', phone: '+15550177777', role: 'real_estate_agent' };
+    const attachedOnce = buildAttachedCallInternalNote('Gate code 1234', 'CA123', [agent]);
+    expect(attachedOnce).toBe(
+      'Gate code 1234 Attached from phone call — Call SID: CA123. On-site access contact (not saved on customer profile): Chris Carter (+15550177777, real_estate_agent).',
+    );
+    // Retrying attachment with the same agent (or drifted role label on the same phone) does NOT duplicate either marker.
+    expect(buildAttachedCallInternalNote(attachedOnce, 'CA123', [{ ...agent, role: 'listing_agent' }])).toBe(attachedOnce);
+
+    // Reused row helper appends once on a confirmed row and skips retries, terminal rows, and other-call rows.
+    const updates = [];
+    const makeTrx = () => {
+      const trx = (table) => {
+        if (table !== 'scheduled_services') throw new Error(`unexpected table ${table}`);
+        const q = {
+          where: jest.fn(() => q),
+          whereRaw: jest.fn(() => q),
+          update: jest.fn((payload) => {
+            updates.push(payload);
+            return {
+              returning: jest.fn(async () => [{
+                id: 'svc-1', status: 'confirmed', source_call_log_id: 'call-1',
+                internal_notes: 'Existing note On-site access contact (not saved on customer profile): Chris Carter (+15550177777, real_estate_agent).',
+              }]),
+            };
+          }),
+        };
+        return q;
+      };
+      trx.raw = jest.fn((sql, binds) => ({ sql, binds }));
+      return trx;
+    };
+    const trx = makeTrx();
+    const updated = await appendExcludedAccessNoteOnReusedRow(
+      trx,
+      { id: 'svc-1', status: 'confirmed', source_call_log_id: 'call-1', internal_notes: 'Existing note' },
+      [agent],
+      { callId: 'call-1' },
+    );
+    expect(updates).toHaveLength(1);
+    expect(updated.internal_notes).toContain('Chris Carter (+15550177777, real_estate_agent)');
+
+    // Retry on the updated row (even with drifted role label on the same phone) is a 0-write no-op.
+    const retried = await appendExcludedAccessNoteOnReusedRow(trx, updated, [{ ...agent, role: 'listing_agent' }], { callId: 'call-1' });
+    expect(retried).toBe(updated);
+    expect(updates).toHaveLength(1);
+
+    // Terminal statuses and rows belonging to another call are never mutated.
+    await appendExcludedAccessNoteOnReusedRow(trx, { id: 'svc-2', status: 'cancelled', source_call_log_id: 'call-1', internal_notes: null }, [agent], { callId: 'call-1' });
+    await appendExcludedAccessNoteOnReusedRow(trx, { id: 'svc-3', status: 'confirmed', source_call_log_id: 'call-other', internal_notes: null }, [agent], { callId: 'call-1' });
+    expect(updates).toHaveLength(1);
   });
 });

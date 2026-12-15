@@ -291,10 +291,14 @@ describe('resolveProjectEmailRecipient: the tenant report rule', () => {
     expect(ProjectEmail.resolveProjectEmailRecipient(base, { applyReportRule: true }).email).toBe('riley@example.com');
   });
 
-  test('a tenant, or an occupant on a manager account, never gets it: the account holder does', () => {
+  test('a tenant, real estate agent, home seller, or an occupant on a manager account, never gets it: the account holder does', () => {
     const rule = { applyReportRule: true };
     expect(ProjectEmail.resolveProjectEmailRecipient({ ...base, service_contact_role: 'tenant' }, rule))
       .toMatchObject({ email: 'dana@example.com', role: 'primary' });
+    for (const role of ['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      expect(ProjectEmail.resolveProjectEmailRecipient({ ...base, service_contact_role: role }, rule))
+        .toMatchObject({ email: 'dana@example.com', role: 'primary' });
+    }
     expect(ProjectEmail.resolveProjectEmailRecipient({ ...base, contact_role: 'property_manager' }, rule).email).toBe('dana@example.com');
     // A manager listed as the slot-1 contact still gets it.
     expect(ProjectEmail.resolveProjectEmailRecipient({ ...base, contact_role: 'property_manager', service_contact_role: 'property_manager' }, rule).email)
