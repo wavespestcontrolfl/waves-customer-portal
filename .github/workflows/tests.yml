@@ -95,10 +95,10 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        # pgvector/pgvector = official postgres:16 + the vector extension,
+        # pgvector/pgvector = official postgres:18 + the vector extension,
         # required by the knowledge_embeddings migration (Railway prod
         # Postgres already ships pgvector).
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -114,7 +114,7 @@ jobs:
       # "Lanes" below). Separate servers, not extra databases on one
       # server: 167 suites refuse any database not named waves_test.
       postgres-b:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -127,7 +127,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       postgres-c:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -419,10 +419,10 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        # pgvector/pgvector = official postgres:16 + the vector extension,
+        # pgvector/pgvector = official postgres:18 + the vector extension,
         # required by the knowledge_embeddings migration (Railway prod
         # Postgres already ships pgvector).
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -439,7 +439,7 @@ jobs:
       # databases on one server: 167 suites refuse any database not named
       # waves_test.
       postgres-b:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -452,7 +452,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       postgres-c:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -831,7 +831,7 @@ jobs:
             second: 6
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -844,7 +844,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       postgres-b:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
@@ -1090,7 +1090,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_USER: waves
           POSTGRES_PASSWORD: waves
