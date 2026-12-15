@@ -455,4 +455,58 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
     expect(anchored.blocked).toBe(true);
     expect(anchored.code).toBe('MESSAGE_NOT_FOUND');
   });
+
+  test('standalone inbox triage cleanup unpins and marks read only the standalone thread, leaving a matching customer thread pinned and unread', async () => {
+    const { clearThreadAfterHumanReply } = require('../services/sms-inbox-triage');
+    const past = new Date(Date.now() - 10 * 60_000);
+    const standaloneRec = await conversations.recordTouchpoint({
+      customerId: null,
+      channel: 'sms',
+      ourEndpointId: ENDPOINT,
+      contactPhone: SHARED_PHONE,
+      direction: 'inbound',
+      body: 'Gate code 4821 for buyer inspection',
+      authorType: 'customer',
+      isRead: false,
+      standaloneContact: true,
+      metadata: { standalone_contact: true, onsite_contact: true },
+    });
+    const customerRec = await conversations.recordTouchpoint({
+      customerId: sharedCustomerId,
+      channel: 'sms',
+      ourEndpointId: ENDPOINT,
+      contactPhone: SHARED_PHONE,
+      direction: 'inbound',
+      body: 'Can we move my own quarterly spray to Thursday?',
+      authorType: 'customer',
+      isRead: false,
+    });
+    createdConvIds.push(standaloneRec.thread.id, customerRec.thread.id);
+    await db('conversations').whereIn('id', [standaloneRec.thread.id, customerRec.thread.id])
+      .update({ inbox_pinned_at: past });
+
+    const res = await clearThreadAfterHumanReply({
+      source: 'admin_communications_manual_sms',
+      phone: SHARED_PHONE,
+      sendStartedAt: new Date(Date.now() + 60_000),
+      standaloneOnly: true,
+      adminUserId: null,
+      role: 'admin',
+      db,
+    });
+    expect(res.cleared).toBe(true);
+
+    const [stConv, cuConv] = await Promise.all([
+      db('conversations').where({ id: standaloneRec.thread.id }).first('inbox_pinned_at'),
+      db('conversations').where({ id: customerRec.thread.id }).first('inbox_pinned_at'),
+    ]);
+    const [stMsg, cuMsg] = await Promise.all([
+      db('messages').where({ id: standaloneRec.message.id }).first('is_read'),
+      db('messages').where({ id: customerRec.message.id }).first('is_read'),
+    ]);
+    expect(stConv.inbox_pinned_at).toBeNull();
+    expect(stMsg.is_read).toBe(true);
+    expect(cuConv.inbox_pinned_at).not.toBeNull();
+    expect(cuMsg.is_read).toBe(false);
+  });
 });

@@ -43,6 +43,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { isStandaloneMessageRow } = require('../utils/call-link-override');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { websiteLineRefusal, WEBSITE_LINE_REFUSAL } = require('./website-line-contact');
 const { normalizePhone } = require('../utils/phone');
@@ -152,6 +153,17 @@ const DRAFT_HANDLED_REFUSAL = 'This Agent Review draft was just handled elsewher
 // { status, error }.
 // `c` is the request context: the input fields, the hooks, and what earlier checks learned (trusted, sendAt,
 // chosenFrom, agentDecision). Comments on why each fence exists are in the header of this file.
+const SCHEDULE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function isStandaloneScheduledAnchor(c) {
+  if (c.onSiteVisitId) return true;
+  if (!SCHEDULE_UUID_RE.test(String(c.replyToMessageId || ''))) return false;
+  const row = await db('messages').leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
+    .where('messages.id', c.replyToMessageId)
+    .first('messages.metadata', 'conversations.customer_id', 'conversations.metadata as conv_metadata');
+  return isStandaloneMessageRow(row);
+}
+
 const SCHEDULE_GUARDS = [
   // A reply taken from the translation card answers the customer's latest text as of now; nothing re-checks
   // it when a queued send fires, so it is sent now or not at all.
@@ -167,6 +179,12 @@ const SCHEDULE_GUARDS = [
       if (ctx.conflict) return { status: 409, error: ctx.error, extra: { code: 'RECRUITING_PHONE_MISMATCH' } };
       return { status: 409, error: APPLICANT_REFUSAL };
     },
+  },
+  {
+    check: (c) => isStandaloneScheduledAnchor(c),
+    status: 409,
+    error: 'Scheduled texts are not supported for standalone on-site contacts. Send immediately from the appointment card.',
+    extra: { code: 'ONSITE_SCHEDULE_UNSUPPORTED' },
   },
   // Explicit customer context is validated FIRST (Codex r28 P2): a customerId the operator selected, whose phone
   // matches `to`, is a customer text even when an open application shares the phone (Codex r16 P1). The
@@ -262,10 +280,10 @@ async function scheduleCustomerSms(input, actor, hooks = {}) {
   // lookup or insert, with the staff default-deny gate on or off.
   // (The route's technicianCustomerGuard only ever acts on a technician, who cannot pass this line.)
   if (actor?.techRole !== 'admin') return fail(403, 'Admin access required');
-  const { to, body, scheduledFor, customerId, fromNumber, from, messageType, agentDecisionId, agentDraft, replyToMessageId, translationTrialId } = input || {};
+  const { to, body, scheduledFor, customerId, fromNumber, from, messageType, agentDecisionId, agentDraft, replyToMessageId, translationTrialId, onSiteVisitId } = input || {};
   const scheduledLinkedVisitIds = linkedVisitIdsFrom(input?.linkedVisitIds);
   const c = {
-    to, body, scheduledFor, customerId, fromNumber, from, messageType, agentDecisionId, agentDraft, replyToMessageId, translationTrialId,
+    to, body, scheduledFor, customerId, fromNumber, from, messageType, agentDecisionId, agentDraft, replyToMessageId, translationTrialId, onSiteVisitId,
     hooks, cleanBody: typeof body === 'string' ? body.trim() : '', linkedVisitIds: scheduledLinkedVisitIds,
   };
   const refused = await firstRefusal(SCHEDULE_GUARDS, c);

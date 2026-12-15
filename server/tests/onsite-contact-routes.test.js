@@ -571,4 +571,57 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     });
     expect(linkRes.status).toBe(409);
   });
+
+  test('POST /sms clears standalone inbox triage after confirmed provider send', async () => {
+    const triage = require('../services/sms-inbox-triage');
+    const clearSpy = jest.spyOn(triage, 'maybeClearInboxAfterRouteSend').mockResolvedValue({ cleared: true });
+    try {
+      const res = await postJson('/api/admin/communications/sms', {
+        to: ONSITE_PHONE,
+        body: 'Tech is pulling up now.',
+        onSiteVisitId: VISIT_ID,
+        replyToCreatedAt: '2026-12-15T20:00:00.000Z',
+      });
+      expect(res.status).toBe(200);
+      expect(clearSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          realProviderSend: true,
+          to: ONSITE_PHONE,
+          customerId: null,
+          standaloneOnly: true,
+        }),
+      );
+    } finally {
+      clearSpy.mockRestore();
+    }
+  });
+
+  test('POST /schedule-sms rejects standalone replyToMessageId anchors and onSiteVisitId with 409', async () => {
+    const futureIso = new Date(Date.now() + 3600_000).toISOString();
+    mockRecruitingMessageRow = {
+      customer_id: null,
+      metadata: JSON.stringify({ standalone_contact: true, onsite_contact: true, scheduled_service_id: VISIT_ID }),
+      conv_metadata: JSON.stringify({ standalone_contact: true }),
+    };
+    const byAnchor = await postJson('/api/admin/communications/schedule-sms', {
+      to: ONSITE_PHONE,
+      body: 'Following up tomorrow.',
+      scheduledFor: futureIso,
+      replyToMessageId: '88888888-8888-4888-8888-888888888888',
+    });
+    expect(byAnchor.status).toBe(409);
+    expect(byAnchor.body.code).toBe('ONSITE_SCHEDULE_UNSUPPORTED');
+    expect(mockCustomersLookup).not.toHaveBeenCalled();
+
+    mockRecruitingMessageRow = null;
+    const byVisit = await postJson('/api/admin/communications/schedule-sms', {
+      to: ONSITE_PHONE,
+      body: 'Following up tomorrow.',
+      scheduledFor: futureIso,
+      onSiteVisitId: VISIT_ID,
+    });
+    expect(byVisit.status).toBe(409);
+    expect(byVisit.body.code).toBe('ONSITE_SCHEDULE_UNSUPPORTED');
+  });
 });

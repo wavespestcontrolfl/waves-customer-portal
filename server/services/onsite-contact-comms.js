@@ -112,6 +112,7 @@ async function handleOnSiteSmsSend(req, res, next, anchorVisitId = null) {
     const policyErr = await checkOnSiteSmsBodyPolicy(env.cleanBody, target.phone);
     if (policyErr) return sendError(res, policyErr.status, policyErr.error);
 
+    const sendStartedAt = new Date();
     const { sendCustomerMessage } = require('./messaging/send-customer-message');
     const result = await sendCustomerMessage({
       to: target.phone, body: env.cleanBody, channel: 'sms', audience: 'lead', purpose: 'conversational',
@@ -122,6 +123,11 @@ async function handleOnSiteSmsSend(req, res, next, anchorVisitId = null) {
         original_message_type: 'manual', scheduled_service_id: target.visit.id, onsite_contact: true,
         adminUserId: req.technicianId, humanAuthored: true, fromNumber: env.fromNumber,
       },
+    });
+    const realProviderSend = result?.sent === true && Boolean(result?.providerMessageId) && result?.suppressed !== true;
+    await require('./sms-inbox-triage').maybeClearInboxAfterRouteSend(req, {
+      realProviderSend, to: target.phone, customerId: null, sendStartedAt,
+      isTechnician: false, standaloneOnly: true, logger: require('./logger'),
     });
     return respondOnSiteSmsOutcome(res, result);
   } catch (err) {
