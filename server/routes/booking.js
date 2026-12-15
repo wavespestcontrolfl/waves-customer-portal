@@ -1860,13 +1860,15 @@ async function applyRouteCheckWithFunnelFallback({
 }) {
   let effectiveFunneled = funneledCandidates;
   let routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, routeCheckOpts);
-  if (offerFunnel && routeCandidates.length === 0 && effectiveFunneled.length < stampedCandidates.length) {
-    const failed = new Set(effectiveFunneled);
-    const remaining = stampedCandidates.filter((c) => !failed.has(c));
-    if (remaining.length) {
-      effectiveFunneled = await funnelOfferPool(remaining, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
-      routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, routeCheckOpts);
-    }
+  const excluded = new Set();
+  while (offerFunnel && routeCandidates.length === 0 && effectiveFunneled.length > 0 && excluded.size < stampedCandidates.length) {
+    effectiveFunneled.forEach((c) => excluded.add(c));
+    const remaining = stampedCandidates.filter((c) => !excluded.has(c));
+    if (!remaining.length) break;
+    const next = await funnelOfferPool(remaining, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
+    if (!next.length) break;
+    effectiveFunneled = next;
+    routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, routeCheckOpts);
   }
   return { routeCandidates, effectiveFunneled };
 }

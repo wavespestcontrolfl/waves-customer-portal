@@ -269,4 +269,31 @@ describe('confirmation rebuild preservation & alternate-tech fallback', () => {
 
     expect(collapseSameStartSlots([homeGraced, homeStrict])).toEqual([homeStrict]);
   });
+
+  test('routeCheckWithFunnelFallback keeps re-funneling past 2+ failed graced seed days to a strict day', async () => {
+    const { routeCheckWithFunnelFallback } = require('../services/estimate-slot-availability')._internals;
+    const d1 = addDays(TODAY, 2);
+    const d2 = addDays(TODAY, 3);
+    const d3 = addDays(TODAY, 4);
+    const day1Bad = mkSlot(d1, '13:00', 'tech-1', true);
+    const day2Bad = mkSlot(d2, '13:00', 'tech-1', true);
+    const day3Strict = mkSlot(d3, '13:00', 'tech-1', false);
+
+    arrivalRoute.evaluateArrivalPlacement.mockReturnValue({
+      feasible: false,
+      reason: 'arrival_window',
+      lateness: { targetLate: false, newlyLateStopIds: [], baselineLateStopIds: ['s1'], dayEndExceeded: true },
+    });
+
+    const out = await routeCheckWithFunnelFallback({
+      allBookable: [day1Bad, day2Bad, day3Strict],
+      funnelDays: new Set(),
+      preferredSeedDates: [d1, d2, d3],
+      funneledEligible: [day1Bad],
+      funnel: { mode: 'seed', seedDate: d1 },
+      checkOpts: { coords: { lat: 27.54, lng: -82.41 }, estimateId: 'est-1', durationMinutes: 60, mode: 'on' },
+    });
+    expect(out.routeChecked).toEqual([day3Strict]);
+    expect(out.funnel?.seedDate).toBe(d3);
+  });
 });

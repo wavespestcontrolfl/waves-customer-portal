@@ -2497,15 +2497,21 @@ async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mod
   }
 }
 async function routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible, funnel, checkOpts }) {
-  const routeChecked = await routeCheckedPool(funneledEligible, checkOpts);
-  if (!funnel || routeChecked.length > 0 || funneledEligible.length >= allBookable.length) {
-    return { routeChecked, funneledEligible, funnel };
+  let currentFunneled = funneledEligible;
+  let currentFunnel = funnel;
+  let routeChecked = await routeCheckedPool(currentFunneled, checkOpts);
+  const excluded = new Set();
+  while (currentFunnel && routeChecked.length === 0 && currentFunneled.length > 0 && excluded.size < allBookable.length) {
+    currentFunneled.forEach((s) => excluded.add(s));
+    const remaining = allBookable.filter((s) => !excluded.has(s));
+    if (!remaining.length) break;
+    const next = applyZoneDayFunnel(remaining, funnelDays, { preferredSeedDates });
+    if (!next.slots.length) break;
+    currentFunneled = next.slots;
+    currentFunnel = next.funnel;
+    routeChecked = await routeCheckedPool(currentFunneled, checkOpts);
   }
-  const failed = new Set(funneledEligible);
-  const remaining = allBookable.filter((s) => !failed.has(s));
-  if (!remaining.length) return { routeChecked, funneledEligible, funnel };
-  const refunneled = applyZoneDayFunnel(remaining, funnelDays, { preferredSeedDates });
-  return { routeChecked: await routeCheckedPool(refunneled.slots, checkOpts), funneledEligible: refunneled.slots, funnel: refunneled.funnel };
+  return { routeChecked, funneledEligible: currentFunneled, funnel: currentFunnel };
 }
 
 // Make room at booking (GATE_BOOKING_MAKE_ROOM, scheduling/booking-make-room.js). OFFER LISTS ONLY, like the route
@@ -3536,6 +3542,7 @@ module.exports = {
     compareCustomerFacingSlots,
     resolveEstimateSlotProfile,
     addMinutesToHHMM,
+    routeCheckWithFunnelFallback,
     slotWindowFitsDay,
     signCustomerFacingSlots,
     filterCollidingSlots,
