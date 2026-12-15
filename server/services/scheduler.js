@@ -5733,11 +5733,9 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   cron.schedule('17 8 * * *', async () => {
-    const mode = require('../config/feature-gates').unifiedCardAddTriggerMode();
-    if (mode === 'off') return;
     try {
-      await runExclusive('unified-card-add-monitor', () => require('./unified-card-add-sweep').runCardAddMissMonitor(), mode === 'shadow' ? { recordHealth: false } : undefined);
-    } catch (err) { logger.error(`[unified-card-add-monitor] failed: ${err.message}`); }
+      await require('./wdo-onetime-coverage-check').runDailyCardMonitors(runExclusive);
+    } catch (err) { logger.error(`[daily-card-monitors] failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
