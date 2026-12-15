@@ -176,53 +176,63 @@ function collectCallableDateBindings(body, mutatedTop) {
   return fns;
 }
 
-function readLiteralExportSinks(rhs, rel, callable, errors) {
+function readLiteralExportInfo(rhs, rel, callable, errors) {
   const exportMap = new Map();
   for (const prop of rhs.properties) {
-    if (prop.type !== 'Property' || prop.kind !== 'init') { errors.push(`[date-arithmetic-home] ${rel}: unsupported spread or accessor in module.exports`); return new Set(); }
+    if (prop.type !== 'Property' || prop.kind !== 'init') { errors.push(`[date-arithmetic-home] ${rel}: unsupported spread or accessor in module.exports`); return { sinks: new Set(), nonFns: new Set() }; }
     const k = propKey(prop.key, prop.computed);
-    if (!k) { errors.push(`[date-arithmetic-home] ${rel}: unsupported computed key in module.exports`); return new Set(); }
+    if (!k) { errors.push(`[date-arithmetic-home] ${rel}: unsupported computed key in module.exports`); return { sinks: new Set(), nonFns: new Set() }; }
     const v = prop.value;
     const isFn = prop.method || v.type === 'FunctionExpression' || v.type === 'ArrowFunctionExpression' || (v.type === 'Identifier' && callable.has(v.name));
     exportMap.set(k, isFn);
-    if (!isFn && /date|day/i.test(k) && !DATE_NON_FN_EXPORTS.has(k)) errors.push(`[date-arithmetic-home] ${rel}: non-callable or dynamic date/day export "${k}" is not in DATE_NON_FN_EXPORTS`);
   }
   const sinks = new Set();
-  exportMap.forEach((isFn, k) => { if (isFn && /date|day/i.test(k)) sinks.add(k); });
-  return sinks;
+  const nonFns = new Set();
+  exportMap.forEach((isFn, k) => {
+    if (isFn && /date|day/i.test(k)) sinks.add(k);
+    else if (!isFn) nonFns.add(k);
+  });
+  return { sinks, nonFns };
 }
 
 function readDateHomeExports(rel, src, errors) {
   let ast;
   try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true }); } catch (err) {
     errors.push(`[date-arithmetic-home] failed to parse ${rel}: ${err.message}`);
-    return new Set();
+    return { sinks: new Set(), nonFns: new Set() };
   }
   const exportsList = ast.body.filter((s) => s.type === 'ExpressionStatement' && s.expression.type === 'AssignmentExpression' && s.expression.operator === '=' && isModExports(s.expression.left)).map((s) => s.expression);
   const rhs = exportsList.length === 1 ? (isObjWrapper(exportsList[0].right) ? exportsList[0].right.arguments[0] : exportsList[0].right) : null;
-  if (!rhs || rhs.type !== 'ObjectExpression') { errors.push(`[date-arithmetic-home] ${rel}: unsupported export form — use a single top-level module.exports = { ... } literal`); return new Set(); }
+  if (!rhs || rhs.type !== 'ObjectExpression') { errors.push(`[date-arithmetic-home] ${rel}: unsupported export form — use a single top-level module.exports = { ... } literal`); return { sinks: new Set(), nonFns: new Set() }; }
   const { mutatedTop, badExport } = auditDateHomeAst(ast, rel, exportsList[0].left.object, errors);
-  return badExport ? new Set() : readLiteralExportSinks(rhs, rel, collectCallableDateBindings(ast.body, mutatedTop), errors);
+  return badExport ? { sinks: new Set(), nonFns: new Set() } : readLiteralExportInfo(rhs, rel, collectCallableDateBindings(ast.body, mutatedTop), errors);
+}
+
+function compareExportSet(found, expected, label, errors) {
+  for (const name of found) {
+    if (!expected.has(name)) errors.push(`[date-arithmetic-home] unexpected ${label} "${name}" — update scripts/lib/static-ratchet-matchers.js`);
+  }
+  for (const name of expected) {
+    if (!found.has(name)) errors.push(`[date-arithmetic-home] missing ${label} "${name}" from committed date helpers`);
+  }
 }
 
 function verifyCommittedDateHomes(blobs, errors) {
   const foundSinks = new Set();
+  const foundNonFns = new Set();
   for (const rel of DATE_HOME_RELS) {
     const src = blobs.get(rel);
     if (src == null) continue;
-    const modSinks = readDateHomeExports(rel, src, errors);
+    const { sinks, nonFns } = readDateHomeExports(rel, src, errors);
     for (const reqName of REQUIRED_DATE_EXPORTS[rel] || []) {
-      if (!modSinks.has(reqName)) errors.push(`[date-arithmetic-home] ${rel}: missing required export ${reqName}`);
+      if (!sinks.has(reqName)) errors.push(`[date-arithmetic-home] ${rel}: missing required export ${reqName}`);
     }
-    modSinks.forEach((s) => foundSinks.add(s));
+    sinks.forEach((s) => foundSinks.add(s));
+    nonFns.forEach((n) => foundNonFns.add(n));
   }
-  if (errors.length > 0) return buildDateRules([...new Set([...DATE_SINK_NAMES, ...foundSinks])]);
-  const expected = new Set(DATE_SINK_NAMES);
-  for (const name of foundSinks) {
-    if (!expected.has(name)) errors.push(`[date-arithmetic-home] new date helper export "${name}" not listed in DATE_SINK_NAMES (scripts/lib/static-ratchet-matchers.js)`);
-  }
-  for (const name of expected) {
-    if (!foundSinks.has(name)) errors.push(`[date-arithmetic-home] DATE_SINK_NAMES entry "${name}" missing from committed date helpers`);
+  if (errors.length === 0) {
+    compareExportSet(foundSinks, new Set(DATE_SINK_NAMES), 'date helper export', errors);
+    compareExportSet(foundNonFns, DATE_NON_FN_EXPORTS, 'non-function export', errors);
   }
   return buildDateRules([...new Set([...DATE_SINK_NAMES, ...foundSinks])]);
 }

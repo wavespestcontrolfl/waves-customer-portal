@@ -7,7 +7,11 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { runStaticRatchets } = require('../../scripts/check-static-ratchets');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const CLEAN_GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+const CLEAN_GIT_ENV = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+};
 
 function git(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: CLEAN_GIT_ENV }).trim();
@@ -22,6 +26,7 @@ function writeRel(root, rel, content) {
 function makeFixtureRepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-static-ratchets-'));
   git(dir, ['init', '-b', 'main']);
+  git(dir, ['config', 'core.autocrlf', 'false']);
   git(dir, ['config', 'user.email', 'test@waves.invalid']);
   git(dir, ['config', 'user.name', 'Test']);
 
@@ -249,7 +254,7 @@ describe('scripts/check-static-ratchets.js', () => {
     const newSinkHead = git(dir, ['rev-parse', 'HEAD']);
     const newSinkRes = runStaticRatchets({ cwd: dir, base: realBase, head: newSinkHead });
     expect(newSinkRes.ok).toBe(false);
-    expect(newSinkRes.failures.join('\n')).toContain('new date helper export "formatLocalDay" not listed in DATE_SINK_NAMES');
+    expect(newSinkRes.failures.join('\n')).toContain('unexpected date helper export "formatLocalDay"');
     expect(newSinkRes.failures.join('\n')).toContain('[date-arithmetic-home:day-ms-math] services/new-sink-caller.js');
 
     // Top-level destructured overwrite (`[formatETDate] = [null]`) must invalidate formatETDate
@@ -260,7 +265,18 @@ describe('scripts/check-static-ratchets.js', () => {
     const destrHead = git(dir, ['rev-parse', 'HEAD']);
     const destrRes = runStaticRatchets({ cwd: dir, base: realBase, head: destrHead });
     expect(destrRes.ok).toBe(false);
-    expect(destrRes.failures.join('\n')).toContain('non-callable or dynamic date/day export "formatETDate"');
+    expect(destrRes.failures.join('\n')).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export formatETDate');
+
+    // Non-function export drift (adding HOURS_PER_WEEK or dropping TZ) must fail parity with DATE_NON_FN_EXPORTS
+    const badNonFns = realDatetime.replace('  TZ, ', '  HOURS_PER_WEEK: 168, ');
+    writeRel(dir, 'server/utils/datetime-et.js', badNonFns);
+    git(dir, ['add', 'server/utils/datetime-et.js']);
+    git(dir, ['commit', '-m', 'drift non-function exports']);
+    const nonFnHead = git(dir, ['rev-parse', 'HEAD']);
+    const nonFnRes = runStaticRatchets({ cwd: dir, base: realBase, head: nonFnHead });
+    expect(nonFnRes.ok).toBe(false);
+    expect(nonFnRes.failures.join('\n')).toContain('unexpected non-function export "HOURS_PER_WEEK"');
+    expect(nonFnRes.failures.join('\n')).toContain('missing non-function export "TZ"');
   });
 
   test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {
