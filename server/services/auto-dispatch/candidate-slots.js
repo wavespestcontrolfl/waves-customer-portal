@@ -70,7 +70,7 @@ const {
 } = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
 const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
-const { loadStoredAddonsForIds, resolveCatalogFamilyLabel } = require('../scheduling/family-tie-break');
+const { loadStoredAddonsForIds, resolveCatalogFamilyLabel, attachStopCatalogFamilies } = require('../scheduling/family-tie-break');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
 const territory = require('../territory');
@@ -1079,7 +1079,10 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     loadSharedTechContext(ctx.db, techIds, ctx, dates),
     loadStoredAddonsForIds(ctx.db, excludeIds),
   ]);
-  const unitFamilyTarget = await resolveCatalogFamilyLabel(ctx.db, [service, ...siblings, ...unitAddons]);
+  const [unitFamilyTarget] = await Promise.all([
+    resolveCatalogFamilyLabel(ctx.db, [service, ...siblings, ...unitAddons]),
+    attachStopCatalogFamilies(ctx.db, dayStops),
+  ]);
   await loadStartPoints(ctx, techIds);
   await loadRampMinutes(ctx, techIds);
   const stopsByTechDay = new Map();

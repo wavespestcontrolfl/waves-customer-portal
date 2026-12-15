@@ -29,7 +29,7 @@ const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
 const {
   STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacitySlotFamilyFields, gapFamilyTie,
-  requestedServiceEntries, optsWithStoredAddons, optsWithCapacityFamily, resolveStaffFamilyTarget,
+  requestedServiceEntries, optsWithStoredAddons, optsWithCapacityFamily, resolveStaffFamilyContext,
 } = require('./family-tie-break');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
@@ -1103,6 +1103,7 @@ function buildDayStops(services, {
         customer: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Unknown',
         city: s.city,
         service_type: s.service_type,
+        ...(s.service_family ? { service_family: s.service_family } : {}),
         estimated_duration_minutes: s.estimated_duration_minutes,
         ...(isHoldStop(s) ? { hold: true } : {}),
         // Expected-minutes padding credit (owner ruling 2026-09-23) — only
@@ -1233,7 +1234,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
 
   // Day delay penalty (0.5 min/day) minus bounded staff-only <=3 min family tie-break.
   const daysOut = Math.max(0, (new Date(date + 'T12:00:00') - new Date(dateFrom + 'T12:00:00')) / (1000 * 60 * 60 * 24));
-  const familyTie = gapFamilyTie(dayStops, geo.staffFamilyServiceType, prevIsStop ? prev : null, nextIsStop ? next : null);
+  const familyTie = gapFamilyTie(dayStops, geo.staffFamilyServiceType, prevIsStop ? prev : null, nextIsStop ? next : null, geo.staffFamilyExcludeIds);
   const score = extraDrive + daysOut * 0.5 - familyTie;
 
   const effectiveOpenMin = Math.max(dayOpen, startFloorFor(date, earliestStartMin, startFloorByDate), date === todayEt ? todayFloorMin : 0);
@@ -1589,6 +1590,7 @@ const FIND_TIME_SERVICE_COLUMNS = [
   'scheduled_services.window_start',
   'scheduled_services.window_end',
   'scheduled_services.service_type',
+  'scheduled_services.service_id',
   'scheduled_services.service_key_snapshot',
   'scheduled_services.estimated_duration_minutes',
   'scheduled_services.is_recurring',
@@ -1768,10 +1770,10 @@ async function findAvailableSlots(opts) {
   });
   // Invariants every gap's geometry (evaluateGap) needs, bundled once so the
   // per-gap call site stays a single readable line.
+  const staffFamily = await resolveStaffFamilyContext(db, opts, wantsPackedEnds, services);
   const geo = {
-    newStop, dateFrom, stopBuffer, candidateExpectedMinutes, durationMinutes, dayOpen, earliestStartMin, startFloorByDate,
-    todayEt, todayFloorMin, arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0,
-    staffFamilyServiceType: await resolveStaffFamilyTarget(db, opts, wantsPackedEnds),
+    newStop, dateFrom, stopBuffer, candidateExpectedMinutes, durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
+    arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0, staffFamilyServiceType: staffFamily.target, staffFamilyExcludeIds: staffFamily.excludeIds,
   };
 
   const dayParams = {

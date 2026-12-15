@@ -294,13 +294,16 @@ async function techsLackingServices(techIds, { serviceType, serviceTypes, servic
   return new Set(inactive.map((row) => String(row.technician_id)));
 }
 
-function forwardedServiceLists(bookingServices, moveAlone = false) {
-  const aloneField = moveAlone ? { moveAlone: true } : {};
+function forwardedServiceLists(bookingServices, moveAlone = false, isTech = false, techId = null, serviceId = null) {
+  const extra = {
+    ...(moveAlone ? { moveAlone: true } : {}),
+    ...(isTech ? { familyScopedToTech: techId, familyAuthorizedServiceId: serviceId || null } : {}),
+  };
   if (!Array.isArray(bookingServices.serviceTypes)) {
     const keys = Array.isArray(bookingServices.serviceKeys)
       ? bookingServices.serviceKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean)
       : [];
-    return keys.length ? { serviceKeys: keys, ...aloneField } : aloneField;
+    return keys.length ? { serviceKeys: keys, ...extra } : extra;
   }
   const rawKeys = Array.isArray(bookingServices.serviceKeys) ? bookingServices.serviceKeys : [];
   const serviceTypes = [];
@@ -314,7 +317,7 @@ function forwardedServiceLists(bookingServices, moveAlone = false) {
   return {
     ...(serviceTypes.length ? { serviceTypes } : {}),
     ...(serviceKeys.some(Boolean) ? { serviceKeys } : {}),
-    ...aloneField,
+    ...extra,
   };
 }
 
@@ -494,7 +497,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
       lng: target.lng,
       durationMinutes: Math.max(15, parseInt(durationMinutes, 10) || 60),
       serviceType: bookingServices.serviceType, serviceKey: bookingServices.serviceKey,
-      ...forwardedServiceLists(bookingServices, moveAlone),
+      ...forwardedServiceLists(bookingServices, moveAlone, isTech, req.technicianId, serviceId),
       serviceAddons: bookingServices.serviceAddons,
       dateFrom: plan.from,
       dateTo: plan.to,

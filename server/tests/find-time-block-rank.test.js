@@ -568,6 +568,44 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
       excludeServiceIds: ['own-lawn'],
       moveAlone: true,
     }, false)).resolves.toBe('Lawn Care');
+
+    // ADMIN-BUG-R07: technician-scoped request without authorized serviceId NEVER queries arbitrary excludeServiceIds.
+    const { resolveStaffFamilyContext, attachStopCatalogFamilies } = require('../services/scheduling/family-tie-break');
+    const spyDb = jest.fn(() => ({ whereIn: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), select: jest.fn(async () => []) }));
+    const techCtx = await resolveStaffFamilyContext(spyDb, {
+      serviceType: 'Lawn Care',
+      excludeServiceIds: ['other-tech-secret-visit'],
+      familyScopedToTech: 'tech-1',
+      familyAuthorizedServiceId: null,
+    }, false);
+    expect(techCtx).toEqual({ target: 'Lawn Care', excludeIds: [] });
+    expect(spyDb).not.toHaveBeenCalled();
+
+    // Gap mode returns all moving sibling IDs in excludeIds so moving siblings never self-score as existing work.
+    const sameFamGapDb = (table) => {
+      let notIn = [];
+      const chain = {
+        whereIn() { return chain; },
+        whereNotIn(_c, v) { notIn = v; return chain; },
+        where() { return chain; },
+        select: async () => (table === 'scheduled_services'
+          ? (notIn.length
+            ? [{ id: 'sib-lawn', visit_id: 'v2', service_type: 'Tree & Shrub' }]
+            : [{ id: 'own-lawn', visit_id: 'v2', service_type: 'Lawn Care' }])
+          : []),
+      };
+      return chain;
+    };
+    const gapCtx = await resolveStaffFamilyContext(sameFamGapDb, { excludeServiceIds: ['own-lawn'] }, false);
+    expect(gapCtx.target).toBe('Lawn Care');
+    expect(gapCtx.excludeIds).toEqual(['own-lawn', 'sib-lawn']);
+
+    // Existing route stops resolve catalog families (Top Dress -> lawn) for dominance scoring.
+    const existingStop = { id: 'td-stop', service_type: 'Top Dress', service_key_snapshot: 'top_dressing', estimated_duration_minutes: 60 };
+    await attachStopCatalogFamilies(topDressDb, [existingStop]);
+    expect(existingStop.service_family).toBe('lawn');
+    const { serviceFamilyTieBreak } = require('../services/auto-dispatch/service-category');
+    expect(serviceFamilyTieBreak([existingStop], 'Lawn Care')).toBe(1.5);
   });
 
   test('resolveCapacityRequestedServices preserves positional catalog keys when serviceTypes is forwarded', async () => {

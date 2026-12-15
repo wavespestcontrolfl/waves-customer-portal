@@ -214,12 +214,17 @@ function combineServiceTypes(items) {
   return parts.length ? parts.join(' + ') : null;
 }
 
+function rowFamily(row) {
+  if (row?.service_family === 'lawn' || row?.service_family === 'pest') return row.service_family;
+  return serviceFamily(row?.service_type);
+}
+
 function familyWorkDominance(rows, family, excludeId, excludeIds) {
   const work = { lawn: 0, pest: 0 };
   const skip = normalizeExcludeIds(excludeId, excludeIds);
   for (const row of rows || []) {
     if (skip.size && row?.id != null && skip.has(String(row.id))) continue;
-    const key = serviceFamily(row?.service_type);
+    const key = rowFamily(row);
     if (key) work[key] += Math.max(0, Number(row.estimated_duration_minutes) || 60);
   }
   const total = work.lawn + work.pest;
@@ -229,8 +234,8 @@ function familyWorkDominance(rows, family, excludeId, excludeIds) {
 }
 
 function familyNeighborSwitches(family, before, after) {
-  const previous = serviceFamily(before?.service_type);
-  const next = serviceFamily(after?.service_type);
+  const previous = rowFamily(before);
+  const next = rowFamily(after);
   const prevDiff = previous && previous !== family ? 1 : 0;
   const nextDiff = next && next !== family ? 1 : 0;
   const split = previous && next && previous !== next ? 1 : 0;
