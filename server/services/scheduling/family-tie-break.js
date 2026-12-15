@@ -195,18 +195,17 @@ async function optsWithStoredAddons(db, opts, routes) {
   return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
 }
 
-async function optsWithCapacityFamily(db, opts, candidates = [], requestedServices = null) {
+async function optsWithCapacityFamily(db, opts, candidates, requestedServices) {
   if (!opts || isCustomerOpts(opts)) return opts;
-  const list = Array.isArray(candidates) ? candidates : [];
+  const list = candidates || [];
   await attachStopCatalogFamilies(db, list.flatMap((c) => c?.context?.rows || []));
-  const firstCtx = list[0]?.context;
-  if (firstCtx && !isProspectiveContext(firstCtx, opts) && storedTargetServices(firstCtx.target).length) {
-    return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, await arrivalUnitItems(db, opts, firstCtx.target, false)) };
-  }
-  const trustReq = !pendingServiceTypes(opts).length && !(opts.familyScopedToTech && !opts.familyAuthorizedServiceId);
-  const items = trustReq && requestedServices?.length
+  const firstCtx = list[0] ? list[0].context : null;
+  const target = firstCtx ? firstCtx.target : null;
+  const prospective = isProspectiveContext(firstCtx, opts) || !storedTargetServices(target).length;
+  const items = prospective && requestedServices && requestedServices.length
+    && !pendingServiceTypes(opts).length && (!opts.familyScopedToTech || opts.familyAuthorizedServiceId)
     ? requestedServices
-    : [...requestedServiceEntries(opts), ...(explicitAddons(opts) || [])];
+    : await arrivalUnitItems(db, opts, target, prospective);
   return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
 }
 
