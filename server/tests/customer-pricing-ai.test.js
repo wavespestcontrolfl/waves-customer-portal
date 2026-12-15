@@ -2468,15 +2468,16 @@ describe('GATE_CAGE_TWO_SIZES keeps the manual-quote hold in the customer price 
     propertySeed,
   })).propertyInput.features;
 
-  test('gate on: a trusted Medium cage whose four-size answer is Large is held', async () => {
+  test('gate on: confirmed lookup-backed Medium and Large cages price cleanly without poolCageReview', async () => {
     process.env[TWO_SIZES] = 'true';
     const f = await features({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
-    expect(f).toMatchObject({ poolCage: true, poolCageSize: 'medium', poolCageReview: true });
-    // The county area is the first evidence: 750 sq ft is Large in four sizes.
+    expect(f).toMatchObject({ poolCage: true, poolCageSize: 'medium' });
+    expect(f.poolCageReview).toBeUndefined();
     const byArea = await features({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' });
-    expect(byArea.poolCageReview).toBe(true);
-    const oversized = await features({ poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' });
-    expect(oversized).toMatchObject({ poolCageSize: 'large', poolCageReview: true });
+    expect(byArea.poolCageReview).toBeUndefined();
+    const large = await features({ poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' });
+    expect(large).toMatchObject({ poolCageSize: 'large' });
+    expect(large.poolCageReview).toBeUndefined();
   });
 
   test('gate on: a four-size answer of Medium or less, or no answer, is not held', async () => {
@@ -2513,12 +2514,14 @@ describe('GATE_CAGE_TWO_SIZES keeps the manual-quote hold in the customer price 
     homeSqFt: 2200, lotSqFt: 8000, stories: 1, storiesSource: 'lookup', features: seedFeatures,
   });
 
-  test('gate on: a current lookup-backed Medium cage removes a stale seeded flag, and the offer is priced', async () => {
+  test('gate on: a current lookup-backed Medium or Large cage removes a stale seeded flag, and the offer is priced', async () => {
     process.env[TWO_SIZES] = 'true';
     const seed = seedWith({ poolCage: true, poolCageSize: 'large', poolCageReview: true });
     const f = await features({ poolCageSqft: 500, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' }, seed);
     expect(f).toMatchObject({ poolCage: true, poolCageSize: 'medium' });
     expect(f.poolCageReview).toBeUndefined();
+    const f750 = await features({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' }, seed);
+    expect(f750.poolCageReview).toBeUndefined();
     const offer = await buildCustomerPricingResponse({
       db: null,
       propertyLookup: lookupWith({ poolCageSqft: 500, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' }),
@@ -2527,13 +2530,6 @@ describe('GATE_CAGE_TWO_SIZES keeps the manual-quote hold in the customer price 
       propertySeed: seed,
     });
     expect(offer.options[0].manualReview).toBe(false);
-  });
-
-  test('gate on: a lookup-backed held cage sets the flag whether or not the seed carried one', async () => {
-    process.env[TWO_SIZES] = 'true';
-    const held = { poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' };
-    expect((await features(held, seedWith({ poolCage: true, poolCageSize: 'large' }))).poolCageReview).toBe(true);
-    expect((await features(held, seedWith({ poolCage: true, poolCageSize: 'medium', poolCageReview: true }))).poolCageReview).toBe(true);
   });
 
   test('a seed-backed size keeps the seed\'s own flag (the lookup did not decide the size)', async () => {
@@ -2546,7 +2542,7 @@ describe('GATE_CAGE_TWO_SIZES keeps the manual-quote hold in the customer price 
     expect(noFlag.poolCageReview).toBe(true);
   });
 
-  // A seeded size is held on the seed's OWN cage evidence (a lawn-only estimate never priced the cage).
+  // A seeded size is held only when cage evidence is missing or conflicts with saved Large/Oversized.
   describe('a seeded cage on a lookup miss', () => {
     const seedFeaturesFor = async (cageEvidence, size = 'medium') => (await _private.resolvePropertyContext({
       customer: propertyCustomer({ id: 'cust-cage-seed-evidence' }),
@@ -2559,16 +2555,30 @@ describe('GATE_CAGE_TWO_SIZES keeps the manual-quote hold in the customer price 
       },
     })).propertyInput.features;
 
-    test('gate on: a seeded Medium with a stored area of 750 sq ft, or a stored four-size Large, is held', async () => {
-      process.env[TWO_SIZES] = 'true';
-      expect((await seedFeaturesFor({ poolCageSqft: 750 })).poolCageReview).toBe(true);
-      expect((await seedFeaturesFor({ poolCageLegacySize: 'OVERSIZED' })).poolCageReview).toBe(true);
-    });
-
-    test('gate on: a stored area of 500 sq ft is not held; no evidence at all is held', async () => {
+    test('gate on: confirmed 500/750 sf Medium and 1,200 sf Large seeds are not held', async () => {
       process.env[TWO_SIZES] = 'true';
       expect((await seedFeaturesFor({ poolCageSqft: 500 })).poolCageReview).toBeUndefined();
+      expect((await seedFeaturesFor({ poolCageSqft: 750 })).poolCageReview).toBeUndefined();
+      expect((await seedFeaturesFor({ poolCageSqft: 1200 }, 'large')).poolCageReview).toBeUndefined();
+    });
+
+    test('gate on: missing evidence or conflicting saved Oversized/Large stays held and marks manualReview', async () => {
+      process.env[TWO_SIZES] = 'true';
       expect((await seedFeaturesFor(null)).poolCageReview).toBe(true);
+      expect((await seedFeaturesFor({ poolCageSqft: 500 }, 'oversized')).poolCageReview).toBe(true);
+      expect((await seedFeaturesFor({ poolCageSqft: 500 }, 'large')).poolCageReview).toBe(true);
+      const conflictOffer = await buildCustomerPricingResponse({
+        db: null,
+        propertyLookup: async () => null,
+        prompt: 'I am interested in adding pest control',
+        customer: propertyCustomer({ id: 'cust-cage-conflict-seed' }),
+        propertySeed: {
+          homeSqFt: 2200, lotSqFt: 8000, stories: 1, storiesSource: 'lookup',
+          features: { poolCage: true, poolCageSize: 'oversized' },
+          cageEvidence: { poolCageSqft: 500 },
+        },
+      });
+      expect(conflictOffer.options[0].manualReview).toBe(true);
     });
 
     test('gate off: the same evidence gives no flag', async () => {
@@ -2590,7 +2600,7 @@ describe('GATE_CAGE_TWO_SIZES keeps the manual-quote hold in the customer price 
     });
   });
 
-  test('gate on: the flag reaches the pest option as manual review', async () => {
+  test('gate on: measured Medium and Large cages price cleanly without manual review (2026-12-15 ruling)', async () => {
     process.env[TWO_SIZES] = 'true';
     const run = (cage) => buildCustomerPricingResponse({
       db: null,
@@ -2598,11 +2608,14 @@ describe('GATE_CAGE_TWO_SIZES keeps the manual-quote hold in the customer price 
       prompt: 'I am interested in adding pest control',
       customer: propertyCustomer({ id: 'cust-cage-hold-opt' }),
     });
-    const held = await run({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
+    const medLegacyLarge = await run({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
     const plain = await run({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' });
-    expect(held.options[0].manualReview).toBe(true);
+    const large = await run({ poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' });
+    expect(medLegacyLarge.options[0].manualReview).toBe(false);
     expect(plain.options[0].manualReview).toBe(false);
-    expect(held.options[0].perVisit).toBe(plain.options[0].perVisit);
+    expect(medLegacyLarge.options[0].perVisit).toBe(plain.options[0].perVisit);
+    expect(large.options[0].manualReview).toBe(false);
+    expect(large.options[0].perVisit).toBeGreaterThan(plain.options[0].perVisit);
     delete process.env[TWO_SIZES];
     const off = await run({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
     expect(off.options[0].manualReview).toBe(false);
@@ -2978,17 +2991,48 @@ describe('strictPriceSettings', () => {
       propertyRecord: {},
     });
 
-    test('the real engine holds a pool cage whose two sizes disagree: strict returns no option, the default returns it marked', async () => {
-      process.env[CAGE_GATE] = 'true';
-      const held = cageLookup({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
-      const plain = cageLookup({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' });
-      const marked = await price({ propertyLookup: held });
+    test('the real engine holds an oversized or unmeasured pool cage: strict returns no option, default returns it marked; measured Large prices cleanly', async () => {
+      delete process.env[CAGE_GATE];
+      const heldOversized = cageLookup({ poolCageSize: 'OVERSIZED' });
+      const plain = cageLookup({ poolCageSize: 'MEDIUM' });
+      const marked = await price({ propertyLookup: heldOversized });
       expectPriced(marked);
       expect(marked.options[0].manualReview).toBe(true);
-      const withheld = await strict({ propertyLookup: held });
+      const withheld = await strict({ propertyLookup: heldOversized });
       expect(withheld).toMatchObject({ ok: true, options: [] });
-      // The same home with sizes that agree is priced.
+      // Measured Medium and Large cages price cleanly under strict settings (2026-12-15 ruling).
       expectPriced(await strict({ propertyLookup: plain }));
+      process.env[CAGE_GATE] = 'true';
+      expectPriced(await strict({ propertyLookup: cageLookup({ poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' }) }));
+      // Conflicting saved Oversized seed with older 500 sf evidence AND conflicting saved Medium seed with
+      // stale 1,200 sf evidence MUST both be withheld under strict settings (gate on), and rollback with
+      // saved Large + 1,200 sf evidence MUST reconstruct to oversized and withhold (gate off).
+      const conflictingOversized = {
+        homeSqFt: 2200, lotSqFt: 8000, stories: 1, storiesSource: 'lookup',
+        features: { poolCage: true, poolCageSize: 'oversized' },
+        cageEvidence: { poolCageSqft: 500 },
+      };
+      const conflictingMedium = {
+        homeSqFt: 2200, lotSqFt: 8000, stories: 1, storiesSource: 'lookup',
+        features: { poolCage: true, poolCageSize: 'medium' },
+        cageEvidence: { poolCageSqft: 1200 },
+      };
+      expect(await strict({ propertyLookup: async () => null, propertySeed: conflictingOversized }))
+        .toMatchObject({ ok: true, options: [] });
+      expect(await strict({ propertyLookup: async () => null, propertySeed: conflictingMedium }))
+        .toMatchObject({ ok: true, options: [] });
+      // Inferred lookup cage size (poolCageSizeInferred: true) also withholds under strict settings.
+      expect(await strict({
+        propertyLookup: cageLookup({ poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageLegacySize: 'MEDIUM', poolCageSqft: null }),
+      })).toMatchObject({ ok: true, options: [] });
+      delete process.env[CAGE_GATE];
+      const rollbackSavedLarge = {
+        homeSqFt: 2200, lotSqFt: 8000, stories: 1, storiesSource: 'lookup',
+        features: { poolCage: true, poolCageSize: 'large' },
+        cageEvidence: { poolCageSqft: 1200, poolCageLegacySize: 'OVERSIZED' },
+      };
+      expect(await strict({ propertyLookup: async () => null, propertySeed: rollbackSavedLarge }))
+        .toMatchObject({ ok: true, options: [] });
     });
 
     test('the real engine marks a home whose story count is not known: strict returns no option, the default returns it marked', async () => {

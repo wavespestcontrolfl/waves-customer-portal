@@ -356,11 +356,10 @@ function countyCagePayload(countyFeatures) {
 function bodyCagePayload(bodySize) {
   const twoSizesOn = require('../config/feature-gates').cageTwoSizesLive?.() === true;
   if (!twoSizesOn) return { poolCage: true, poolCageSize: bodySize };
-  const held = bodySize === 'large' || bodySize === 'oversized';
+  if (bodySize === 'oversized') return { poolCage: true, poolCageSize: 'large', poolCageReview: true };
   return {
     poolCage: true,
-    poolCageSize: bodySize === 'oversized' ? 'large' : 'medium',
-    ...(held ? { poolCageReview: true } : {}),
+    poolCageSize: bodySize === 'large' ? 'large' : 'medium',
   };
 }
 

@@ -42,7 +42,7 @@ const CAGE_START_MAX_SQFT = 2000;
 const twoSizesLive = () => require('../../config/feature-gates').cageTwoSizesLive?.() === true;
 
 const {
-  fourSizeOf, twoSizeOf, isHeldFourSize, hasLegacyKey,
+  fourSizeOf, twoSizeOf, hasLegacyKey, isInferredCage,
 } = require('./cage-sizes');
 
 const up = (value) => String(value || '').toUpperCase();
@@ -56,42 +56,63 @@ function officeCageStartSize(enriched) {
   return sqft > CAGE_START_ABOVE_SQFT && sqft <= CAGE_START_MAX_SQFT ? 'MEDIUM' : null;
 }
 
-// True when an AUTOMATIC customer price must still hold this cage for a person
-// to quote: GATE_CAGE_TWO_SIZES is on and the profile's four-size answer is
-// Large or Oversized. That answer comes from the best evidence (cage-sizes.js
-// fourSizeOf): the county area first, then poolCageLegacySize, then a four-size
-// profile's own size. False with the gate off.
-function customerCageHold(enriched) {
-  return twoSizesLive() && isHeldFourSize(fourSizeOf(enriched));
+// Owner ruling 2026-12-15: confirmed measured Medium (<= 1,000 sq ft) and Large
+// (> 1,000 sq ft) pool cages price automatically under GATE_CAGE_TWO_SIZES without
+// forcing a manual-quote hold. Conflicting or missing saved seed evidence still
+// holds via seededCageFeatures below.
+function customerCageHold(_enriched) {
+  return false;
 }
 
 // The features to price for a SEEDED cage (an accepted estimate's saved features replayed on a lookup
 // miss), under THIS call's gate. `evidence` is the seed's own cage evidence (county area, the four-size
 // answer, and the presence of the legacy key), or null. Pure apart from the gate read. A seed's
-// poolCageReview is never removed here, and neither is the hold of a SAVED Large or Oversized: the
-// stored evidence can be older than the saved size (a website quote stores the visitor's profile,
-// while its saved size came from the server's re-read), and a saved Large or Oversized is held in
-// every era (four sizes: over 600 sq ft; two sizes: Large is over 1,000 sq ft).
-//  - Gate on: the size reads as two sizes and the cage is held for a person to quote when its four-size
-//    answer is Large or Oversized, when the saved size is, or when there is no evidence at all: a
-//    two-size Medium may be 601 to 1,000 sq ft, which today's four sizes call Large.
-//  - Gate off (rollback): a saved Large or Oversized prices as saved (the engine holds it). Otherwise a
-//    seed written under two sizes (legacy key with a four-size answer) prices that four-size answer,
-//    and the engine holds Large and Oversized itself. Anything else is main's behavior.
+// poolCageReview is never removed here:
+//  - Gate on: confirmed matching two-size evidence prices Medium or Large cleanly without manual
+//    review (owner 2026-12-15). Missing/inferred evidence (!four / !two), a saved Oversized cage,
+//    or any conflict in EITHER direction between the saved size and evidence (saved Large vs Medium
+//    evidence, OR saved Medium/Small vs Large evidence) keeps poolCageReview: true so the engine
+//    holds it for staff review.
+//  - Gate off (rollback): saved Oversized stays held; any seed whose four-size evidence is Oversized
+//    (including a two-size saved Large with 1,200+ sq ft evidence) reconstructs to 'oversized' so the
+//    engine holds it. Otherwise a saved Large keeps its size, and a two-size seed (legacy key) prices
+//    its four-size answer.
+function expectedTwoSizeForSaved(savedSize) {
+  if (savedSize === 'LARGE') return 'LARGE';
+  if (savedSize === 'SMALL' || savedSize === 'MEDIUM') return 'MEDIUM';
+  return null;
+}
+
+function seededCageTwoSizes(features, evidence, savedSize, four) {
+  const two = twoSizeOf(evidence);
+  const expectedTwo = expectedTwoSizeForSaved(savedSize);
+  const conflictingOrMissing = !four || !two || savedSize === 'OVERSIZED' || !expectedTwo || expectedTwo !== two;
+  return {
+    ...features,
+    poolCageSize: two ? two.toLowerCase() : features.poolCageSize,
+    ...(conflictingOrMissing ? { poolCageReview: true } : {}),
+  };
+}
+
+function seededCageFourSizes(features, evidence, savedSize, four) {
+  if (savedSize === 'OVERSIZED') return features;
+  if (isInferredCage(evidence)) return { ...features, poolCageReview: true };
+  if (four === 'OVERSIZED' && (hasLegacyKey(evidence) || savedSize === 'LARGE')) {
+    return { ...features, poolCageSize: 'oversized' };
+  }
+  if (savedSize === 'LARGE') {
+    return four === 'LARGE' ? features : { ...features, poolCageReview: true };
+  }
+  return hasLegacyKey(evidence) && four ? { ...features, poolCageSize: four.toLowerCase() } : features;
+}
+
 function seededCageFeatures(features, evidence) {
   if (!features || features.poolCage !== true || !features.poolCageSize) return features;
   const four = fourSizeOf(evidence);
-  const savedHeld = isHeldFourSize(up(features.poolCageSize));
-  if (twoSizesLive()) {
-    const two = twoSizeOf(evidence);
-    return {
-      ...features,
-      poolCageSize: two ? two.toLowerCase() : features.poolCageSize,
-      ...(!four || isHeldFourSize(four) || savedHeld ? { poolCageReview: true } : {}),
-    };
-  }
-  if (savedHeld) return features;
-  return hasLegacyKey(evidence) && four ? { ...features, poolCageSize: four.toLowerCase() } : features;
+  const savedSize = up(features.poolCageSize);
+  return twoSizesLive()
+    ? seededCageTwoSizes(features, evidence, savedSize, four)
+    : seededCageFourSizes(features, evidence, savedSize, four);
 }
 
 // The lookup profile as the call-agent draft prices it. When nothing changes,

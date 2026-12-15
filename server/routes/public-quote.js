@@ -364,43 +364,51 @@ function websiteCageFeatures(ep, trustedTurf) {
     : fourSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage, noPoolPorch });
 }
 
+function cageSizeIsInferred(ep, trusted) {
+  const { isInferredCage } = require('../services/property-lookup/cage-sizes');
+  // Only a decided YES server re-read owns the cage size; a server NO lets the
+  // client's explicit YES supply the size, so its inferred marker must stay enforced.
+  const trustedYes = String(trusted?.poolCage).toUpperCase() === 'YES' ? trusted : null;
+  return isInferredCage(trustedYes) || (!trustedYes && isInferredCage(ep));
+}
+
+function explicitFourCageSize(ep, noPoolPorch, inferred) {
+  if (noPoolPorch || inferred) return undefined;
+  const own = String(ep.poolCageSize || '').toLowerCase();
+  return ['small', 'medium', 'large', 'oversized'].includes(own) ? own : undefined;
+}
+
 // Gate off. A profile with its own poolCageLegacySize key is a two-size profile from
 // before a rollback: price its four-size answer, the re-read first, and inherit the
-// re-read's cage when the client has no decided answer. Any other profile is today's code exactly.
+// re-read's cage when the client has no decided answer. An inferred lookup size
+// (poolCageSizeInferred: true with no county area) stays undefined so the engine holds it.
 function fourSizeCageFeatures(ep, trusted, { pool, clientCage, noPoolPorch = false }) {
   const { fourSizeOf } = require('../services/property-lookup/cage-sizes');
+  const inferred = cageSizeIsInferred(ep, trusted);
   if (Object.prototype.hasOwnProperty.call(ep, 'poolCageLegacySize')) {
-    const four = fourSizeOf(trusted) || fourSizeOf(ep);
+    const four = inferred ? null : (fourSizeOf(trusted) || fourSizeOf(ep));
     // A client with no decided answer inherits the re-read's decided cage, as the gate-on path does.
     const trustedCage = clientCageUndecided(ep, clientCage) && String(trusted?.poolCage).toUpperCase() === 'YES';
     const poolCage = clientCage || trustedCage;
-    // No cage, no size: the engine reads a Large size as a hold even without a cage.
+    // No cage, no size: the engine reads a Large/Oversized size as a hold even without a cage.
     return { pool: pool || trustedCage, poolCage, poolCageSize: poolCage && four ? four.toLowerCase() : undefined };
   }
-  const own = String(ep.poolCageSize || '').toLowerCase();
-  return {
-    pool,
-    poolCage: clientCage,
-    poolCageSize: !noPoolPorch && ['small', 'medium', 'large', 'oversized'].includes(own) ? String(ep.poolCageSize).toLowerCase() : undefined,
-  };
+  return { pool, poolCage: clientCage, poolCageSize: explicitFourCageSize(ep, noPoolPorch, inferred) };
 }
 
-// Gate on: price the two-size answer, hold the four-size answer's Large and
-// Oversized. A client with no decided poolCage takes the re-read's cage answer, so it
-// prices like an explicit YES (a held cage is held, a Medium one is charged); a YES or
-// an explicit negative from the client stands.
+// Gate on: price the confirmed two-size answer (Medium <= 1,000 sq ft, Large > 1,000 sq ft;
+// owner ruling 2026-12-15 removed the manual hold for confirmed measured Medium/Large cages
+// while keeping unmeasured/inferred cages held via pool_cage_size_inferred). A client with no
+// decided poolCage takes the re-read's cage answer; a YES or explicit negative stands.
 function twoSizeCageFeatures(ep, trusted, { pool, clientCage }) {
-  const { fourSizeOf, twoSizeOf, isHeldFourSize } = require('../services/property-lookup/cage-sizes');
-  const four = fourSizeOf(trusted) || fourSizeOf(ep);
+  const { twoSizeOf } = require('../services/property-lookup/cage-sizes');
   const trustedCage = clientCageUndecided(ep, clientCage) && String(trusted?.poolCage).toUpperCase() === 'YES';
   const poolCage = clientCage || trustedCage;
-  const size = twoSizeOf(trusted) ?? twoSizeOf(ep);
+  const size = cageSizeIsInferred(ep, trusted) ? null : (twoSizeOf(trusted) ?? twoSizeOf(ep));
   return {
     pool: pool || trustedCage,
     poolCage,
-    // No cage, no size: the engine reads a Large size as a hold even without a cage.
     poolCageSize: poolCage && size ? size.toLowerCase() : undefined,
-    ...(poolCage && isHeldFourSize(four) ? { poolCageReview: true } : {}),
   };
 }
 

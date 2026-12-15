@@ -480,18 +480,22 @@ function pestPhotoFactsFor(p, lookup) {
   return Object.keys(facts).length ? facts : undefined;
 }
 
+const fieldObserved = (src, obs, key) => Boolean(obs ? obs[key] : src[key]);
+
 function lookupPoolFlags(p, obs) {
-  const hasPool = String(p?.pool || '').toUpperCase() === 'YES';
-  const rawCage = String(p?.poolCage ?? '').trim().toUpperCase();
-  const cageDecided = rawCage === 'YES' || rawCage === 'NO';
+  const { isInferredCage } = require('./property-lookup/cage-sizes');
+  const src = p || {};
+  const hasPool = String(src.pool || '').toUpperCase() === 'YES';
+  const rawCage = String(src.poolCage ?? '').trim().toUpperCase();
   const adoptCage = hasPool && rawCage === 'YES';
-  const noPoolPorch = rawCage === 'YES' && !hasPool;
+  const cageTrusted = rawCage === 'NO' || adoptCage;
+  const inferred = isInferredCage(src);
   return {
     hasPool,
     adoptCage,
-    cageBacked: (obs ? !!obs.poolCage : !!p?.poolCage) && cageDecided && !noPoolPorch,
-    cageSizeBacked: (obs ? !!obs.poolCageSize : !!p?.poolCageSize) && cageDecided && !noPoolPorch,
-    cageSize: adoptCage ? String(p?.poolCageSize || '').toLowerCase() : undefined,
+    cageBacked: fieldObserved(src, obs, 'poolCage') && cageTrusted,
+    cageSizeBacked: fieldObserved(src, obs, 'poolCageSize') && cageTrusted && !inferred,
+    cageSize: adoptCage && !inferred ? String(src.poolCageSize || '').toLowerCase() : undefined,
   };
 }
 

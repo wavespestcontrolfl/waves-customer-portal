@@ -522,6 +522,7 @@ function seedCageEvidence(estData) {
     // The key's PRESENCE marks a profile written under two sizes (cage-sizes.js reads it that
     // way), so it is copied even when its value is null or not a size.
     if (hasLegacyKey(profile)) evidence.poolCageLegacySize = validFour(profile.poolCageLegacySize);
+    if (profile.poolCageSizeInferred === true) evidence.poolCageSizeInferred = true;
     if (Object.keys(evidence).length > 0) return evidence;
   }
   return null;

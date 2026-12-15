@@ -580,8 +580,9 @@ describe('estimate v2 service toggle adapter', () => {
     const estimate = generateEstimate(input);
     const pest = estimate.lineItems.find((line) => line.service === 'pest_control');
     expect(pest.productionDiagnostics.poolCageSize).toBe('large');
-    expect(pest.productionDiagnostics.reviewReasons).toContain('large_pool_cage');
+    expect(pest.productionDiagnostics.reviewReasons).not.toContain('large_pool_cage');
     expect(pest.productionDiagnostics.reviewReasons).not.toContain('pool_cage_size_inferred');
+    expect(pest.requiresManualReview).toBe(false);
   });
 
   test('maps RODENT_GUARANTEE with all eligibility flags into a priced renewable warranty line', () => {

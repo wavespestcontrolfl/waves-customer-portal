@@ -261,7 +261,7 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), heldWebDraft: new Set(), heldWebDraftReplaced: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false });
 
 function canonicalPhoneKey(raw) {
   const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
@@ -931,6 +931,40 @@ async function loadBounceRecords(rows, data, conn) {
 }
 
 // A bounced-email alert's subject: its ref and the owner's live record (undefined = gone), else null.
+function webDraftIdForRow(row, data) {
+  if (classify(row)?.key !== 'new_lead') return null;
+  const refs = refsFromRow(row);
+  const lead = refs.leadId ? data.leads.get(refs.leadId) : null;
+  return idTextOrNull(refs.meta.payload?.draftEstimateId || refs.meta.draftEstimateId)
+    || (lead?.estimate_id ? String(lead.estimate_id) : null);
+}
+
+// Held website quote drafts on open new_lead bells must not be retired by a
+// suppressed send or a quote for another property before draft-review-reminder
+// runs — apply the same delivery-witness and same-property checks.
+async function loadHeldWebDraftReplacements(rows, data, conn) {
+  const {
+    isLeadWebhookDraftHeld, loadSentEstimatesByCustomer, hasCompetingSentEstimate, earliestCreatedAt,
+  } = require('./draft-review-reminder')._private;
+  const held = [];
+  for (const row of rows) {
+    const estId = webDraftIdForRow(row, data);
+    const est = estId ? data.estimates.get(estId) : null;
+    if (!isLeadWebhookDraftHeld(est)) continue;
+    data.heldWebDraft.add(String(row.id));
+    const lead = data.leads.get(refsFromRow(row).leadId);
+    held.push({ row, est, custId: uuidOrNull(est.customer_id || lead?.customer_id) });
+  }
+  if (!held.length) return;
+  const customerIds = [...new Set(held.map((h) => h.custId).filter(Boolean))];
+  const sentByCustomer = await loadSentEstimatesByCustomer(customerIds, earliestCreatedAt(held.map((h) => h.est)), conn);
+  for (const { row, est, custId } of held) {
+    if (custId && hasCompetingSentEstimate(est, sentByCustomer.get(custId), bellEventAt(row))) {
+      data.heldWebDraftReplaced.add(String(row.id));
+    }
+  }
+}
+
 function bounceSubject(meta, data) {
   const ref = bounceRefOf(meta);
   return ref ? { ref, record: data.bounceRecords.get(ref.key) } : null;
@@ -1008,11 +1042,15 @@ async function loadSubjects(rows, conn = db) {
     keepLatestPerCustomer(data.contacts, texts, 'latest_created_at');
   }
   const resolved = rows.map((row) => resolveRefs(row, data));
-  const estimateIds = [...new Set(resolved.flatMap((r) => [r.refs.estimateId, r.lead?.estimate_id && String(r.lead.estimate_id)]).filter(Boolean))];
+  const estimateIds = [...new Set([
+    ...resolved.flatMap((r) => [r.refs.estimateId, r.lead?.estimate_id && String(r.lead.estimate_id)]),
+    ...rows.map((row) => webDraftIdForRow(row, data)),
+  ].filter(Boolean))];
   const leadCustomerIds = [...new Set([...[...data.leads.values()].map((l) => l.customer_id && String(l.customer_id)), ...contactCustomerIds].filter(Boolean))];
   if (estimateIds.length) {
-    data.estimates = byId(await conn('estimates').whereIn('id', estimateIds).select('id', 'sent_at', 'status', 'accepted_at', 'archived_at', 'expires_at', 'last_viewed_at', 'viewed_at'));
+    data.estimates = byId(await conn('estimates').whereIn('id', estimateIds).select('id', 'sent_at', 'status', 'accepted_at', 'archived_at', 'expires_at', 'last_viewed_at', 'viewed_at', 'source', 'customer_id', 'property_id', 'address', 'created_at', 'estimate_data'));
   }
+  await loadHeldWebDraftReplacements(rows, data, conn);
   if (leadCustomerIds.length) {
     data.leadVisits = await bookedVisitsByCustomer(conn, leadCustomerIds);
     // Every quote sent to the lead's customer, not only the one the lead
@@ -1054,6 +1092,8 @@ function subjectFor(row, data, todayET) {
     // An estimate was handed off to the bell's customer after the bell
     // (loaded for add-a-service portal chat bells, repeat-form alerts and lead_contacted bells only).
     quoteHandedOff: data.quoteHandedOff.has(String(row.id)),
+    heldWebDraft: data.heldWebDraft.has(String(row.id)),
+    heldWebDraftReplaced: data.heldWebDraftReplaced.has(String(row.id)),
     // Why an estimator call bell's quote is out or a visit is booked, after the call started (those bells only), else null.
     callQuoteReason: data.callQuoteMovedOn.get(String(row.id)) || null,
     callQuoteUnknown: data.callQuoteFailed,
@@ -1140,7 +1180,11 @@ function newLeadMovedOn(s) {
   // before the bell is even written, which no time comparison could see. A lead
   // reopened since is not 'handled', so it reads relevant again.
   if (lead.status === 'handled') return 'Request was handled';
-  if (after(s.estimate?.sent_at) || after(s.leadQuotedAt) || after(s.leadPhoneQuotedAt)) return 'Estimate was sent';
+  if (s.heldWebDraft) {
+    if (s.heldWebDraftReplaced) return 'Estimate was sent';
+  } else if (after(s.estimate?.sent_at) || after(s.leadQuotedAt) || after(s.leadPhoneQuotedAt)) {
+    return 'Estimate was sent';
+  }
   if (after(s.leadBookedAt)) return 'A visit was booked';
   return null;
 }
@@ -2167,9 +2211,10 @@ async function voicemailCallbackReminderPass(now, clock) {
   }
 }
 
-// Held AI call quote draft 30-min reminder (draft-review-reminder.js; owner 2026-12-14): an open estimator_engine
-// draft bell whose estimate is still an unsent draft after 30 business minutes (Mon-Sat 8 AM-6 PM ET) sends ONE
-// admin-only phone banner. After the closes above, so a bell this run just closed sends nothing.
+// Held quote draft 30-min reminder (draft-review-reminder.js; owners 2026-12-14 & 2026-12-15): an open
+// estimator_engine draft bell or an open new_lead bell with a held/blocked lead_webhook draft still unsent
+// after 30 business minutes (Mon-Sat 8 AM-6 PM ET) sends ONE admin-only phone banner. After the closes
+// above, so a bell this run just closed sends nothing.
 async function draftReviewReminderPass(now, clock) {
   try {
     return (await require('./draft-review-reminder').runDraftReviewReminder({ now, ...(clock ? { clock } : {}) })).reminded || null;

@@ -117,26 +117,56 @@ describe('POST /api/public/quote/calculate: pool cage manual-quote hold', () => 
   // A held cage answers quote_required: true; a priced one leaves it out.
   const held = async (cage) => (await quote(cage)).quote_required === true;
 
-  test('gate on: a 750 and a 1,200 sq ft county cage are still held, a 500 sq ft cage is priced', async () => {
+  test('gate on: measured 500, 750 (Medium +$8) and 1,200 sq ft (Large +$12) county cages all price cleanly (2026-12-15 ruling)', async () => {
     process.env[TWO_SIZES] = 'true';
-    expect(await held({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' })).toBe(true);
-    expect(await held({ poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' })).toBe(true);
-    const priced = await quote({ poolCageSqft: 500, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' });
-    expect(priced.quote_required).toBeUndefined();
-    expect(priced.monthly_total).toBeGreaterThan(0);
+    const small500 = await quote({ poolCageSqft: 500, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' });
+    const med750 = await quote({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
+    const big1200 = await quote({ poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' });
+    expect(small500.quote_required).toBeUndefined();
+    expect(med750.quote_required).toBeUndefined();
+    expect(big1200.quote_required).toBeUndefined();
+    expect(med750.monthly_total).toBe(small500.monthly_total);
+    expect(big1200.monthly_total).toBeGreaterThan(small500.monthly_total);
   });
 
-  test('gate off: four sizes as today (Large and Oversized held, Medium priced)', async () => {
-    expect(await held({ poolCageSqft: 750, poolCageSize: 'LARGE' })).toBe(true);
+  test('gate on and gate off: an unmeasured/inferred lookup payload (defaulted MEDIUM + poolCageSizeInferred: true) still holds for manual quote', async () => {
+    process.env[TWO_SIZES] = 'true';
+    expect(await held({ poolCageSize: undefined })).toBe(true);
+    // Real property-lookup-v2 payload for a vision cage with unknown size: defaulted MEDIUM + poolCageSizeInferred: true.
+    expect(await held({ poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageLegacySize: 'MEDIUM', poolCageSqft: null })).toBe(true);
+    // Server re-read carrying poolCageSizeInferred: true still holds even if client strips the flag.
+    mockServerLookup = {
+      enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageLegacySize: 'MEDIUM', poolCageSqft: null },
+      propertyRecord: {},
+    };
+    expect(await held({ poolCageSize: 'MEDIUM' })).toBe(true);
+
+    // Gate off: both legacy-key and plain inferred lookup payloads still hold.
+    delete process.env[TWO_SIZES];
+    expect(await held({ poolCageSize: 'MEDIUM' })).toBe(true);
+    mockServerLookup = null;
+    expect(await held({ poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageLegacySize: 'MEDIUM', poolCageSqft: null })).toBe(true);
+    expect(await held({ poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageSqft: null })).toBe(true);
+
+    // A negative server re-read (poolCage: NO) must never clear a client's inferred-size hold in either gate state.
+    mockServerLookup = { enriched: { pool: 'NO', poolCage: 'NO', poolCageSize: 'NONE' }, propertyRecord: {} };
+    expect(await held({ poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageSqft: null })).toBe(true);
+    expect(await held({ poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageLegacySize: 'MEDIUM', poolCageSqft: null })).toBe(true);
+    process.env[TWO_SIZES] = 'true';
+    expect(await held({ poolCageSize: 'MEDIUM', poolCageSizeInferred: true, poolCageLegacySize: 'MEDIUM', poolCageSqft: null })).toBe(true);
+  });
+
+  test('gate off: Oversized still holds, measured Medium and Large price cleanly', async () => {
     expect(await held({ poolCageSqft: 1200, poolCageSize: 'OVERSIZED' })).toBe(true);
+    expect(await held({ poolCageSqft: 750, poolCageSize: 'LARGE' })).toBe(false);
     expect(await held({ poolCageSqft: 500, poolCageSize: 'MEDIUM' })).toBe(false);
   });
 
-  // The gate can flip between the lookup and /calculate. /calculate prices from the gate
-  // state of THIS request, so a two-size profile from before a rollback prices its four-size answer.
-  test('rollback: gate off, a two-size profile (Medium, legacy Large) prices its four-size answer and is held', async () => {
-    expect(await held({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' })).toBe(true);
+  test('rollback: gate off, a two-size profile whose four-size answer is Oversized still holds; Medium/Large price cleanly', async () => {
     expect(await held({ poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' })).toBe(true);
+    const med = await quote({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
+    expect(med.quote_required).toBeUndefined();
+    expect(med.monthly_total).toBeGreaterThan(0);
   });
 
   test('rollback: gate off, a two-size profile whose four-size answer is Medium is priced', async () => {
@@ -145,51 +175,53 @@ describe('POST /api/public/quote/calculate: pool cage manual-quote hold', () => 
     expect(priced.monthly_total).toBeGreaterThan(0);
   });
 
-  test('gate on: a four-size profile from before the flip (no legacy key) with Large is held', async () => {
+  test('gate on: a four-size profile from before the flip (no legacy key) with measured Large prices cleanly', async () => {
     process.env[TWO_SIZES] = 'true';
-    expect(await held({ poolCageSqft: 750, poolCageSize: 'LARGE' })).toBe(true);
+    expect(await held({ poolCageSqft: 750, poolCageSize: 'LARGE' })).toBe(false);
     expect(await held({ poolCageSqft: 500, poolCageSize: 'MEDIUM' })).toBe(false);
   });
 
-  // /calculate is a public API: a caller can send a partial `enriched` with no
-  // four-size answer. The server's own cache-only re-read still carries it.
-  test('a partial client profile cannot drop the hold: the server re-read carries the four-size answer', async () => {
+  // /calculate is a public API: server re-read still owns the cage size even on a partial client payload.
+  test('a partial client profile cannot downgrade a 1,200 sq ft server Large cage to Medium', async () => {
     mockServerLookup = {
-      enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE', poolCageSqft: 750 },
+      enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED', poolCageSqft: 1200 },
       propertyRecord: {},
     };
-    const partial = { poolCageSize: 'MEDIUM' };
     process.env[TWO_SIZES] = 'true';
-    expect(await held(partial)).toBe(true);
-    delete process.env[TWO_SIZES];
-    expect(await held(partial)).toBe(false);
+    const partial = await quote({ poolCageSize: 'MEDIUM' });
+    expect(partial.quote_required).toBeUndefined();
+    mockServerLookup = null;
+    const realLarge = await quote({ poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' });
+    const realMed = await quote({ poolCageSqft: 500, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' });
+    expect(partial.monthly_total).toBe(realLarge.monthly_total);
+    expect(partial.monthly_total).toBeGreaterThan(realMed.monthly_total);
   });
 
   test('a visitor who says no cage is never held, even when the re-read has a cage', async () => {
     mockServerLookup = {
-      enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' },
+      enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED', poolCageSqft: 1200 },
       propertyRecord: {},
     };
     process.env[TWO_SIZES] = 'true';
     expect(await held({ poolCage: 'NO', poolCageSize: 'NONE' })).toBe(false);
   });
 
-  // A partial client profile can omit poolCage. The engine only holds a cage that is
-  // present, so the server re-read supplies it; an explicit NO stays no cage.
+  // A partial client profile can omit poolCage. The server re-read supplies it; an explicit NO stays no cage.
   describe('a client that omits poolCage', () => {
-    const trustedHeldCage = () => {
+    const trustedLargeCage = () => {
       mockServerLookup = {
-        enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE', poolCageSqft: 750 },
+        enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED', poolCageSqft: 1200 },
         propertyRecord: {},
       };
     };
 
-    test('gate on: omitted poolCage with a trusted held cage is held', async () => {
-      trustedHeldCage();
+    test('gate on: omitted poolCage with a trusted 1,200 sq ft cage prices at Large, not no-cage', async () => {
+      trustedLargeCage();
       process.env[TWO_SIZES] = 'true';
-      expect(await held({ poolCage: undefined, poolCageSize: 'MEDIUM' })).toBe(true);
-      expect(await held({ poolCage: null, pool: undefined })).toBe(true);
-      expect(await held({ poolCage: '' })).toBe(true);
+      const omitted = await quote({ poolCage: undefined, poolCageSize: 'MEDIUM' });
+      const noCage = await quote({ poolCage: 'NO', poolCageSize: 'NONE' });
+      expect(omitted.quote_required).toBeUndefined();
+      expect(omitted.monthly_total).toBeGreaterThan(noCage.monthly_total);
     });
 
     test('gate on: omitted poolCage with a trusted 500 sq ft cage is charged like an explicit YES', async () => {
@@ -206,8 +238,8 @@ describe('POST /api/public/quote/calculate: pool cage manual-quote hold', () => 
       expect(omitted.monthly_total).toBeGreaterThan(noCage.monthly_total);
     });
 
-    test('gate on: an explicit NO (string in any case, or boolean) with a trusted held cage is priced', async () => {
-      trustedHeldCage();
+    test('gate on: an explicit NO (string in any case, or boolean) with a trusted large cage prices without cage', async () => {
+      trustedLargeCage();
       process.env[TWO_SIZES] = 'true';
       expect(await held({ poolCage: 'NO', poolCageSize: 'NONE' })).toBe(false);
       expect(await held({ poolCage: false, poolCageSize: 'NONE' })).toBe(false);
@@ -215,38 +247,40 @@ describe('POST /api/public/quote/calculate: pool cage manual-quote hold', () => 
     });
 
     // The lookup can answer POSSIBLE or UNKNOWN, and the website echoes it: not a decided answer.
-    test('gate on: an undecided client answer (POSSIBLE, UNKNOWN, a lowercase yes) takes the re-read\'s held cage', async () => {
-      trustedHeldCage();
+    test('gate on: an undecided client answer (POSSIBLE, UNKNOWN, lowercase yes) takes the re-read\'s Large cage price', async () => {
+      trustedLargeCage();
       process.env[TWO_SIZES] = 'true';
-      expect(await held({ poolCage: 'POSSIBLE', poolCageSize: 'MEDIUM' })).toBe(true);
-      expect(await held({ poolCage: 'UNKNOWN', poolCageSize: 'NONE' })).toBe(true);
-      expect(await held({ poolCage: 'yes' })).toBe(true);
+      const noCage = await quote({ poolCage: 'NO', poolCageSize: 'NONE' });
+      for (const payload of [
+        { poolCage: 'POSSIBLE', poolCageSize: 'MEDIUM' },
+        { poolCage: 'UNKNOWN', poolCageSize: 'NONE' },
+        { poolCage: 'yes' },
+      ]) {
+        const res = await quote(payload);
+        expect(res.quote_required).toBeUndefined();
+        expect(res.monthly_total).toBeGreaterThan(noCage.monthly_total);
+      }
     });
 
     test('an explicit NO is never held, even when the re-read has a cage over 1,000 sq ft', async () => {
-      mockServerLookup = {
-        enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED', poolCageSqft: 1200 },
-        propertyRecord: {},
-      };
+      trustedLargeCage();
       process.env[TWO_SIZES] = 'true';
       expect(await held({ poolCage: 'NO', poolCageSize: 'NONE' })).toBe(false);
       expect(await held({ poolCage: false })).toBe(false);
-      // Gate off, a two-size profile from before a rollback (it carries the legacy key).
       delete process.env[TWO_SIZES];
       expect(await held({ poolCage: 'NO', poolCageSize: 'NONE', poolCageLegacySize: 'NONE' })).toBe(false);
     });
 
-    test('gate off: both cases are as today (a cage the client omits is not priced, not held)', async () => {
-      trustedHeldCage();
+    test('gate off: a cage the client omits with no legacy key is not priced and not held', async () => {
+      trustedLargeCage();
       expect(await held({ poolCage: undefined, poolCageSize: 'MEDIUM' })).toBe(false);
       expect(await held({ poolCage: 'NO', poolCageSize: 'NONE' })).toBe(false);
-      // A profile with no legacy key is today's code: an undecided answer is no cage.
       expect(await held({ poolCage: 'POSSIBLE', poolCageSize: 'MEDIUM' })).toBe(false);
     });
   });
 
-  // One invariant: the cage size and the hold come from the best evidence under THIS
-  // request's gate state; the server's re-read beats the client's hand-built profile.
+  // One invariant: the cage size comes from the best evidence under THIS request's gate state;
+  // the server's re-read beats the client's hand-built profile.
   describe('best evidence per request', () => {
     const serverSays = (cage) => {
       mockServerLookup = { enriched: { pool: 'YES', poolCage: 'YES', ...cage }, propertyRecord: {} };
@@ -257,10 +291,11 @@ describe('POST /api/public/quote/calculate: pool cage manual-quote hold', () => 
       return answer.monthly_total;
     };
 
-    test('gate on: the server area 750 beats a client claiming Small: held', async () => {
+    test('gate on: the server area 1,200 beats a client claiming Small and prices Large', async () => {
       process.env[TWO_SIZES] = 'true';
-      serverSays({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' });
-      expect(await held({ poolCageSize: 'SMALL' })).toBe(true);
+      const large = await priced({ poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' });
+      serverSays({ poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' });
+      expect(await priced({ poolCageSize: 'SMALL' })).toBe(large);
     });
 
     test('gate on: the server area prices Medium, not the client\'s Small', async () => {
@@ -270,57 +305,52 @@ describe('POST /api/public/quote/calculate: pool cage manual-quote hold', () => 
       expect(await priced({ poolCageSize: 'SMALL' })).toBe(medium);
     });
 
-    test('gate on: a re-read miss with a client area of 750 and no legacy key is held', async () => {
-      process.env[TWO_SIZES] = 'true';
-      expect(await held({ poolCageSqft: 750, poolCageSize: 'MEDIUM' })).toBe(true);
-    });
-
     test('gate on: a re-read miss with client legacy Small and no area prices Medium', async () => {
       process.env[TWO_SIZES] = 'true';
       const medium = await priced({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' });
       expect(await priced({ poolCageSize: 'SMALL', poolCageLegacySize: 'SMALL' })).toBe(medium);
-      // The fixture can tell the two apart: with the gate off a Small cage prices Small.
       delete process.env[TWO_SIZES];
       expect(await priced({ poolCageSize: 'SMALL' })).not.toBe(medium);
     });
 
-    test('gate off: a two-size client (legacy key) is held when the server re-read says Large, even with client legacy Medium', async () => {
-      serverSays({ poolCageSqft: 750, poolCageSize: 'LARGE' });
+    test('gate off: a two-size client (legacy key) is still held when the server re-read says Oversized', async () => {
+      serverSays({ poolCageSqft: 1200, poolCageSize: 'OVERSIZED' });
       expect(await held({ poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' })).toBe(true);
     });
 
-    test('gate off: a profile with no legacy key is today\'s code (the client size, the re-read ignored)', async () => {
-      serverSays({ poolCageSqft: 750, poolCageSize: 'LARGE' });
+    test('gate off: a profile with no legacy key uses client size (Oversized held, Medium/Large priced)', async () => {
+      serverSays({ poolCageSqft: 1200, poolCageSize: 'OVERSIZED' });
       expect(await held({ poolCageSize: 'MEDIUM' })).toBe(false);
-      expect(await held({ poolCageSize: 'LARGE' })).toBe(true);
+      expect(await held({ poolCageSize: 'LARGE' })).toBe(false);
+      expect(await held({ poolCageSize: 'OVERSIZED' })).toBe(true);
     });
   });
 
   // Rollback branch (gate off, a profile with its own poolCageLegacySize key): an omitted poolCage
-  // inherits the re-read's decided cage, as the gate-on path does. An explicit NO stays no cage.
+  // inherits the re-read's decided Oversized cage hold. An explicit NO stays no cage.
   describe('rollback: a legacy-key profile that omits poolCage', () => {
-    const serverSaysCage = () => {
+    const serverSaysOversizedCage = () => {
       mockServerLookup = {
-        enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'LARGE', poolCageSqft: 750 },
+        enriched: { pool: 'YES', poolCage: 'YES', poolCageSize: 'OVERSIZED', poolCageSqft: 1200 },
         propertyRecord: {},
       };
     };
 
-    test('gate off: omitted poolCage with the re-read saying YES and area 750 is held', async () => {
-      serverSaysCage();
+    test('gate off: omitted poolCage with the re-read saying Oversized (1,200 sq ft) is held', async () => {
+      serverSaysOversizedCage();
       expect(await held({ poolCage: undefined, pool: undefined, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' })).toBe(true);
       expect(await held({ poolCage: null, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' })).toBe(true);
       expect(await held({ poolCage: '', poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' })).toBe(true);
     });
 
-    test('gate off: an undecided client answer (POSSIBLE, UNKNOWN) with the re-read saying YES and area 750 is held', async () => {
-      serverSaysCage();
+    test('gate off: an undecided client answer (POSSIBLE, UNKNOWN) with the re-read saying Oversized is held', async () => {
+      serverSaysOversizedCage();
       expect(await held({ poolCage: 'POSSIBLE', poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' })).toBe(true);
       expect(await held({ poolCage: 'UNKNOWN', poolCageSize: 'NONE', poolCageLegacySize: 'MEDIUM' })).toBe(true);
     });
 
-    test('gate off: an explicit NO with the re-read saying YES is not held', async () => {
-      serverSaysCage();
+    test('gate off: an explicit NO with the re-read saying Oversized is not held', async () => {
+      serverSaysOversizedCage();
       expect(await held({ poolCage: 'NO', poolCageSize: 'NONE', poolCageLegacySize: 'NONE' })).toBe(false);
       expect(await held({ poolCage: false, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' })).toBe(false);
     });

@@ -4,6 +4,8 @@
 process.env.GATE_CALL_COMMITMENTS = 'true';
 
 const mockEstimates = new Map();
+const mockLeads = new Map();
+let mockSentCustomerEstimates = [];
 let mockCommitments = [];
 let mockCallLogs = [];
 let mockPriorOutboundSms = { id: 'sms-out-1', created_at: '2026-12-14T15:05:00Z' };
@@ -19,20 +21,36 @@ const mockTriggerNotification = jest.fn(async () => ({ bellWritten: true, push: 
 function makeQuery(table) {
   let idFilter = null;
   let idsFilter = null;
+  let custIdsFilter = null;
   const q = {
     where(arg, op, val) {
+      if (typeof arg === 'function') { arg.call(q, q); return q; }
       if (arg && typeof arg === 'object' && arg.id) idFilter = String(arg.id).toLowerCase();
       if ((table === 'sms_log' || table === 'call_log') && typeof arg === 'string' && op) {
         mockSmsWhereCalls.push({ table, col: arg, op, val });
       }
       return q;
     },
+    orWhere(arg) {
+      if (typeof arg === 'function') arg.call(q, q);
+      return q;
+    },
     whereIn(col, vals) {
       if (col === 'id') idsFilter = vals.map((v) => String(v).toLowerCase());
+      if (col === 'customer_id') custIdsFilter = vals.map((v) => String(v).toLowerCase());
       return q;
     },
     whereNotIn() { return q; },
-    whereRaw() { return q; },
+    whereNotNull() { return q; },
+    orWhereNotNull() { return q; },
+    whereRaw(_sql, binds) {
+      if (table === 'estimates' && Array.isArray(binds) && binds.length === 5 && binds.every((b) => b === binds[0])) {
+        custIdsFilter = custIdsFilter || [];
+        custIdsFilter.push(String(binds[0]).toLowerCase());
+      }
+      return q;
+    },
+    orWhereRaw() { return q; },
     whereNull() { return q; },
     modify(fn) { fn(q); return q; },
     orderBy() { return q; },
@@ -42,9 +60,18 @@ function makeQuery(table) {
     },
     select() {
       if (table === 'estimates') {
+        if (custIdsFilter) {
+          return Promise.resolve(mockSentCustomerEstimates.filter((r) => custIdsFilter.includes(String(r.owner_customer_id || r.customer_id || '').toLowerCase())));
+        }
         const list = idsFilter
           ? idsFilter.map((id) => mockEstimates.get(id)).filter(Boolean)
           : [...mockEstimates.values()];
+        return Promise.resolve(list);
+      }
+      if (table === 'leads') {
+        const list = idsFilter
+          ? idsFilter.map((id) => mockLeads.get(id)).filter(Boolean)
+          : [...mockLeads.values()];
         return Promise.resolve(list);
       }
       if (table.startsWith('call_commitments')) return Promise.resolve(mockCommitments);
@@ -489,6 +516,224 @@ describe('PR A: Held draft 30-min reminder', () => {
     expect(sun).toEqual({ skipped: true, reason: 'quiet_hours' });
     const evening = await draftReminder.runDraftReviewReminder({ now: new Date('2026-12-15T00:00:00Z') });
     expect(evening).toEqual({ skipped: true, reason: 'quiet_hours' });
+  });
+
+  test('widened 30-min reminder catches held/blocked lead_webhook web drafts and skips clean, won, or superseded leads', async () => {
+    const now = new Date('2026-12-14T16:00:00Z');
+    const LEAD_HELD = '00000000-0000-4000-8000-0000000000d1';
+    const LEAD_BLOCKED = '00000000-0000-4000-8000-0000000000d2';
+    const LEAD_CLEAN = '00000000-0000-4000-8000-0000000000d3';
+    const LEAD_WON = '00000000-0000-4000-8000-0000000000d4';
+    const LEAD_SUPERSEDED = '00000000-0000-4000-8000-0000000000d5';
+    const EST_HELD = '00000000-0000-4000-8000-0000000000e1';
+    const EST_BLOCKED = '00000000-0000-4000-8000-0000000000e2';
+    const EST_CLEAN = '00000000-0000-4000-8000-0000000000e3';
+    const EST_WON = '00000000-0000-4000-8000-0000000000e4';
+    const EST_SUPERSEDED = '00000000-0000-4000-8000-0000000000e5';
+    const CUST_SUPERSEDED = '00000000-0000-4000-8000-0000000000f5';
+
+    const bell = (id, leadId) => ({
+      id,
+      category: 'new_lead',
+      created_at: new Date('2026-12-14T15:00:00Z'),
+      metadata: { triggerKey: 'new_lead', payload: { leadId } },
+    });
+    const due = draftReminder._private.dueItems([
+      bell('00000000-0000-4000-8000-000000000011', LEAD_HELD),
+      bell('00000000-0000-4000-8000-000000000012', LEAD_BLOCKED),
+      bell('00000000-0000-4000-8000-000000000013', LEAD_CLEAN),
+      bell('00000000-0000-4000-8000-000000000014', LEAD_WON),
+      bell('00000000-0000-4000-8000-000000000015', LEAD_SUPERSEDED),
+    ], now);
+    expect(due).toHaveLength(5);
+
+    mockLeads.clear();
+    mockEstimates.clear();
+    mockSentCustomerEstimates = [];
+    mockLeads.set(LEAD_HELD, { id: LEAD_HELD, status: 'new', converted_at: null, estimate_id: EST_HELD, customer_id: null });
+    mockLeads.set(LEAD_BLOCKED, { id: LEAD_BLOCKED, status: 'new', converted_at: null, estimate_id: EST_BLOCKED, customer_id: null });
+    mockLeads.set(LEAD_CLEAN, { id: LEAD_CLEAN, status: 'new', converted_at: null, estimate_id: EST_CLEAN, customer_id: null });
+    mockLeads.set(LEAD_WON, { id: LEAD_WON, status: 'won', converted_at: null, estimate_id: EST_WON, customer_id: null });
+    mockLeads.set(LEAD_SUPERSEDED, { id: LEAD_SUPERSEDED, status: 'contacted', converted_at: null, estimate_id: EST_SUPERSEDED, customer_id: CUST_SUPERSEDED });
+
+    const webEst = (id, estimate_data, extra = {}) => ({
+      id,
+      source: 'lead_webhook',
+      status: 'draft',
+      sent_at: null,
+      archived_at: null,
+      accepted_at: null,
+      declined_at: null,
+      customer_id: null,
+      created_at: new Date('2026-12-14T15:00:00Z'),
+      estimate_data,
+      ...extra,
+    });
+    mockEstimates.set(EST_HELD, webEst(EST_HELD, { automation: { draftEstimateAutomation: { status: 'manual_review_required', quoteRequired: true } } }));
+    mockEstimates.set(EST_BLOCKED, webEst(EST_BLOCKED, { automation: { draftEstimateAutomation: { status: 'generated', quoteRequired: false }, autoSend: { blockedAt: '2026-12-14T15:30:00Z', blockedReason: 'disallowed_review_reasons' } } }));
+    mockEstimates.set(EST_CLEAN, webEst(EST_CLEAN, { automation: { draftEstimateAutomation: { status: 'generated', quoteRequired: false } } }));
+    mockEstimates.set(EST_WON, webEst(EST_WON, { automation: { autoSend: { blockedAt: '2026-12-14T15:30:00Z', blockedReason: 'disallowed_review_reasons' } } }));
+    mockEstimates.set(EST_SUPERSEDED, webEst(EST_SUPERSEDED, { automation: { draftEstimateAutomation: { status: 'manual_review_required', quoteRequired: true } } }, {
+      customer_id: CUST_SUPERSEDED,
+      property_id: '00000000-0000-4000-8000-0000000000aa',
+      address: '100 Main St, Parrish, FL 34219',
+    }));
+    mockSentCustomerEstimates = [{
+      id: '00000000-0000-4000-8000-0000000000e9',
+      customer_id: CUST_SUPERSEDED,
+      owner_customer_id: CUST_SUPERSEDED,
+      property_id: '00000000-0000-4000-8000-0000000000aa',
+      address: '100 Main St, Parrish, FL 34219',
+      created_at: new Date('2026-12-14T15:10:00Z'),
+      sent_at: new Date('2026-12-14T15:11:00Z'),
+      handed_off_at: new Date('2026-12-14T15:11:00Z'),
+      accepted_at: null,
+    }];
+
+    const waiting = await draftReminder._private.stillWaiting(due, now);
+    expect(waiting.map((w) => w.leadId)).toEqual([LEAD_HELD, LEAD_BLOCKED]);
+
+    // A suppressed send (sent_at with NO delivery/acceptance witness) or a delivered quote for a DIFFERENT
+    // property must NOT suppress the held-draft reminder.
+    mockSentCustomerEstimates = [
+      {
+        id: '00000000-0000-4000-8000-0000000000ea',
+        customer_id: CUST_SUPERSEDED,
+        owner_customer_id: CUST_SUPERSEDED,
+        property_id: '00000000-0000-4000-8000-0000000000aa',
+        address: '100 Main St, Parrish, FL 34219',
+        sent_at: new Date('2026-12-14T15:11:00Z'),
+        handed_off_at: null,
+        first_handed_off_at: null,
+        delivered_at_history: [],
+        anchor_handed_off_at: null,
+        accept_witness_at: null,
+      },
+      {
+        id: '00000000-0000-4000-8000-0000000000eb',
+        customer_id: CUST_SUPERSEDED,
+        owner_customer_id: CUST_SUPERSEDED,
+        property_id: '00000000-0000-4000-8000-0000000000bb',
+        address: '999 Other Rd, Sarasota, FL 34236',
+        sent_at: new Date('2026-12-14T15:12:00Z'),
+        handed_off_at: new Date('2026-12-14T15:12:00Z'),
+      },
+    ];
+    const notSuppressed = await draftReminder._private.stillWaiting(due, now);
+    expect(notSuppressed.map((w) => w.leadId)).toEqual([LEAD_HELD, LEAD_BLOCKED, LEAD_SUPERSEDED]);
+
+    // A same-property quote delivered AFTER the inherited draft's created_at (15:00Z) but BEFORE a newer
+    // inquiry's bell (15:20Z) must NOT suppress the newer inquiry's 30-min reminder.
+    const laterInquiryBell = {
+      id: '00000000-0000-4000-8000-000000000016',
+      category: 'new_lead',
+      created_at: new Date('2026-12-14T15:20:00Z'),
+      metadata: { triggerKey: 'new_lead', payload: { leadId: LEAD_SUPERSEDED } },
+    };
+    mockSentCustomerEstimates = [{
+      id: '00000000-0000-4000-8000-0000000000ec',
+      customer_id: CUST_SUPERSEDED,
+      owner_customer_id: CUST_SUPERSEDED,
+      property_id: '00000000-0000-4000-8000-0000000000aa',
+      address: '100 Main St, Parrish, FL 34219',
+      sent_at: new Date('2026-12-14T15:11:00Z'),
+      handed_off_at: new Date('2026-12-14T15:11:00Z'),
+    }];
+    const dueLater = draftReminder._private.dueItems([laterInquiryBell], now);
+    const keptLater = await draftReminder._private.stillWaiting(dueLater, now);
+    expect(keptLater.map((w) => w.leadId)).toEqual([LEAD_SUPERSEDED]);
+  });
+
+  test('catches unlinked blocked/generation_failed web shells via draftEstimateId, anchors timing to est.created_at, and dedupes per estimate', async () => {
+    const now = new Date('2026-12-14T16:00:00Z'); // Mon 11:00 AM ET
+    const LEAD_SHELL = '00000000-0000-4000-8000-0000000000d6';
+    const LEAD_ATTACHED = '00000000-0000-4000-8000-0000000000d7';
+    const EST_SHELL = '00000000-0000-4000-8000-0000000000e6';
+    const EST_RECENT = '00000000-0000-4000-8000-0000000000e7';
+
+    mockLeads.clear();
+    mockEstimates.clear();
+    mockSentCustomerEstimates = [];
+    // Unlinked shell: lead.estimate_id is null, bell carries draftEstimateId.
+    mockLeads.set(LEAD_SHELL, { id: LEAD_SHELL, status: 'new', converted_at: null, estimate_id: null, customer_id: null });
+    // Attached call lead: older call bell (10:00 AM ET) plus newer web draft (10:45 AM ET -> only 15m old at 11:00 AM).
+    mockLeads.set(LEAD_ATTACHED, { id: LEAD_ATTACHED, status: 'new', converted_at: null, estimate_id: EST_RECENT, customer_id: null });
+
+    mockEstimates.set(EST_SHELL, {
+      id: EST_SHELL,
+      source: 'lead_webhook',
+      status: 'draft',
+      sent_at: null,
+      archived_at: null,
+      accepted_at: null,
+      declined_at: null,
+      customer_id: null,
+      created_at: new Date('2026-12-14T15:00:00Z'), // 10:00 AM ET (60m old)
+      estimate_data: { automation: { draftEstimateAutomation: { status: 'generation_failed' } } },
+    });
+    mockEstimates.set(EST_RECENT, {
+      id: EST_RECENT,
+      source: 'lead_webhook',
+      status: 'draft',
+      sent_at: null,
+      archived_at: null,
+      accepted_at: null,
+      declined_at: null,
+      customer_id: null,
+      created_at: new Date('2026-12-14T15:45:00Z'), // 10:45 AM ET (only 15m old at 11:00 AM!)
+      estimate_data: { automation: { draftEstimateAutomation: { status: 'manual_review_required', quoteRequired: true } } },
+    });
+
+    const shellBell = {
+      id: '00000000-0000-4000-8000-000000000021',
+      category: 'new_lead',
+      created_at: new Date('2026-12-14T15:00:00Z'),
+      metadata: { triggerKey: 'new_lead', payload: { leadId: LEAD_SHELL, draftEstimateId: EST_SHELL } },
+    };
+    const oldAttachedBell = {
+      id: '00000000-0000-4000-8000-000000000022',
+      category: 'new_lead',
+      created_at: new Date('2026-12-14T15:00:00Z'),
+      metadata: { triggerKey: 'new_lead', payload: { leadId: LEAD_ATTACHED } },
+    };
+    const due = draftReminder._private.dueItems([shellBell, oldAttachedBell], now);
+    expect(due).toHaveLength(2);
+
+    // At 11:00 AM ET: unlinked shell (60m old) IS caught; attached call bell whose draft is only 15m old is NOT triggered early.
+    const waitingAt11 = await draftReminder._private.stillWaiting(due, now);
+    expect(waitingAt11.map((w) => w.estimateId)).toEqual([EST_SHELL]);
+
+    // At 11:20 AM ET (35m after EST_RECENT created_at): both old bell and newer web bell resolve to EST_RECENT,
+    // preferredBellFirst puts the web bell with matching draftEstimateId first, and draftClaim dedupes per estimate.
+    const at1120 = new Date('2026-12-14T16:20:00Z');
+    const webAttachedBell = {
+      id: '00000000-0000-4000-8000-000000000023',
+      category: 'new_lead',
+      created_at: new Date('2026-12-14T15:45:00Z'),
+      metadata: { triggerKey: 'new_lead', payload: { leadId: LEAD_ATTACHED, draftEstimateId: EST_RECENT } },
+    };
+    const dueAt1120 = draftReminder._private.dueItems([oldAttachedBell, webAttachedBell], at1120);
+    const waitingAt1120 = await draftReminder._private.stillWaiting(dueAt1120, at1120);
+    expect(waitingAt1120).toHaveLength(2);
+    waitingAt1120.sort(draftReminder._private.preferredBellFirst);
+    expect(waitingAt1120[0].row.id).toBe(webAttachedBell.id);
+
+    const claim = draftReminder._private.draftClaim(waitingAt1120[0]);
+    expect(claim.key).toBe(`draft-review-reminder:est:${EST_RECENT}`);
+    expect(claim.record(at1120)).toEqual({
+      [draftReminder._private.DRAFT_STAMPS]: { [EST_RECENT]: at1120.toISOString() },
+    });
+    const fakeConn = (foundRows) => {
+      const chain = {
+        where: () => chain,
+        whereRaw: () => chain,
+        select: () => chain,
+        limit: async () => foundRows,
+      };
+      return () => chain;
+    };
+    expect(await claim.taken(fakeConn([]), at1120)).toBe(false);
+    expect(await claim.taken(fakeConn([{ id: webAttachedBell.id }]), at1120)).toBe(true);
   });
 });
 

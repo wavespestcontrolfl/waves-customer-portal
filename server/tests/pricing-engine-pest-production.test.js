@@ -177,35 +177,43 @@ describe('pest production burden pricing inputs', () => {
     expect(line.productionDiagnostics.reviewReasons).not.toContain('estimated_service_time_60_plus');
   });
 
-  // GATE_CAGE_TWO_SIZES website hold: the engine reads no gate. The public quote
-  // sets features.poolCageReview when today's four sizes call the cage Large or
-  // Oversized; the engine then holds it the way a Large cage is held.
-  describe('poolCageReview (two-size website hold)', () => {
+  // Owner ruling 2026-12-15: confirmed measured Large pool cages (+$12) no longer
+  // force manual review; legacy Oversized, unmeasured/inferred cages, and
+  // conflicting/missing saved seeds (poolCageReview: true) still stay held.
+  describe('measured large pool cage & poolCageReview (2026-12-15 ruling)', () => {
     const cageHome = (features) => pestLine({
       homeSqFt: 2500,
       lotSqFt: 10000,
       features: { pool: true, poolCage: true, shrubs: 'moderate', trees: 'moderate', complexity: 'moderate', ...features },
     });
 
-    test('a Medium cage flagged for review is held and keeps the Medium price', () => {
+    test('confirmed measured Medium and Large cages price cleanly without large_pool_cage review', () => {
       const plain = cageHome({ poolCageSize: 'medium' });
-      const flagged = cageHome({ poolCageSize: 'medium', poolCageReview: true });
+      const large = cageHome({ poolCageSize: 'large' });
       expect(plain.productionDiagnostics.reviewReasons).not.toContain('large_pool_cage');
-      expect(flagged.productionDiagnostics.reviewReasons).toContain('large_pool_cage');
-      expect(flagged.manualReviewReasons).toContain('pest_large_or_oversized_pool_cage');
-      expect(flagged.additionalAdj).toBe(plain.additionalAdj);
-      expect(flagged.productionDiagnostics.poolCageSize).toBe('medium');
+      expect(plain.requiresManualReview).toBe(false);
+      expect(large.productionDiagnostics.reviewReasons).not.toContain('large_pool_cage');
+      expect(large.manualReviewReasons).not.toContain('pest_large_or_oversized_pool_cage');
+      expect(large.requiresManualReview).toBe(false);
+      expect(large.additionalAdj).toBeGreaterThan(plain.additionalAdj);
     });
 
-    test('a large or oversized cage keeps its own reason, never doubled', () => {
-      const large = cageHome({ poolCageSize: 'large', poolCageReview: true });
-      expect(large.productionDiagnostics.reviewReasons.filter((r) => r === 'large_pool_cage')).toHaveLength(1);
+    test('poolCageReview (conflicting/missing saved seed), oversized, and unmeasured/inferred cages still hold', () => {
+      const flagged = cageHome({ poolCageSize: 'medium', poolCageReview: true });
+      expect(flagged.productionDiagnostics.reviewReasons).toContain('large_pool_cage');
+      expect(flagged.requiresManualReview).toBe(true);
+
       const oversized = cageHome({ poolCageSize: 'oversized', poolCageReview: true });
       expect(oversized.productionDiagnostics.reviewReasons).toContain('oversized_pool_cage');
       expect(oversized.productionDiagnostics.reviewReasons).not.toContain('large_pool_cage');
+      expect(oversized.requiresManualReview).toBe(true);
+
+      const inferred = cageHome({ poolCageSize: undefined });
+      expect(inferred.productionDiagnostics.reviewReasons).toContain('pool_cage_size_inferred');
+      expect(inferred.requiresManualReview).toBe(true);
     });
 
-    test('the flag does nothing without a cage, or unset', () => {
+    test('no cage or small cage has no cage review reason', () => {
       const noCage = pestLine({
         homeSqFt: 2500, lotSqFt: 10000,
         features: { pool: true, poolCage: false, poolCageReview: true, shrubs: 'moderate', trees: 'moderate', complexity: 'moderate' },
