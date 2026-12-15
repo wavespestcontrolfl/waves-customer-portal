@@ -124,7 +124,7 @@ const COMPANY_FACTS = Object.freeze([
   // Owner ruling 2026-12-15 ("ok make sure this bug is fixed", Fable 5.2 advised): manual ACH bank entry fallback on the payment
   // page (Stripe PaymentElement verification_method='automatic' with descriptor_code SM code or micro-deposit amounts; payment
   // begins only after verification). Follows checkFactText rules (<=3 sentences, <=400 chars, zero digits/number words).
-  'Bank account (ACH) payments: if bank sign-in does not work on the payment page, choose Bank account, tap Enter bank details manually, enter your routing and account number, and press Pay. Stripe sends a small test deposit to that account in a few business days. Open Stripe\'s verification email to enter the SM code or amounts from your bank statement; payment starts only after that step.',
+  'Bank account (ACH) payments: if bank sign-in does not work on the payment page, choose Bank account, tap Enter bank details manually, enter your routing and account number, and press Pay. Stripe sends a small test deposit or small deposits in a few business days. Open Stripe\'s verification email to enter the SM code or amounts from your bank statement; payment starts only after that step.',
 ]);
 
 // The fixed money policy lines (paying, ACH manual entry, prepay refund): the payment-status contract treats a verbatim copy of one of their

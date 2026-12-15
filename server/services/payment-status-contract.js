@@ -1019,17 +1019,32 @@ const PAYING_QUESTION_RE = /\b(?:how\s+(?:do|can|should|would)\s+(?:i|we)\s+pay|
 // and "cancel my service for tomorrow's visit" cannot be told apart by a pattern (Codex #6447 r11-r15), and a miss only holds
 // the reply for a person.
 const REFUND_QUESTION_RE = /\b(?:refund\w*|money\s+back|reimburs\w*)\b/i;
-const PAY_LINK_REMINDER_CLAUSE_RE = /^(?:(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:use|open|click|tap|follow|try|check|visit|go\s+to|log\s+in\s+(?:at|to)|sign\s+in\s+(?:at|to))\s+(?:the\s+|your\s+)?(?:(?:personal\s+)?pay(?:ment)?\s+link(?:\s+(?:we\s+sent(?:\s+earlier)?|already\s+(?:sent|in\s+this\s+(?:text\s+)?thread)|in\s+this\s+(?:text\s+)?thread|above|earlier(?:\s+in\s+this\s+(?:text\s+)?thread)?))?(?:\s+in\s+this\s+(?:text\s+)?thread)?|portal\.wavespestcontrol\.com)|a\s+teammate\s+will\s+text\s+your\s+pay(?:ment)?\s+link)$/i;
-function isPayLinkReminderClause(raw) {
+const GENERIC_PORTAL_REMINDER_CLAUSE_RE = /^(?:(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:visit|go\s+to|log\s+in\s+(?:at|to)|sign\s+in\s+(?:at|to))\s+portal\.wavespestcontrol\.com|a\s+teammate\s+will\s+text\s+your\s+pay(?:ment)?\s+link)$/i;
+const PRIOR_LINK_REMINDER_CLAUSE_RE = /^(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:use|open|click|tap|follow|try|check)\s+(?:the\s+|your\s+)?(?:personal\s+)?pay(?:ment)?\s+link(?:\s+(?:we\s+sent(?:\s+earlier)?|that\s+(?:we\s+)?sent(?:\s+earlier)?|already\s+(?:sent|in\s+this\s+(?:text\s+)?thread)|in\s+this\s+(?:text\s+)?thread|above|earlier(?:\s+in\s+this\s+(?:text\s+)?thread)?))?(?:\s+in\s+this\s+(?:text\s+)?thread)?$/i;
+const PRIOR_LINK_CLAIM_RE = /\b(?:pay(?:ment)?\s+link\s+(?:we\s+sent|that\s+(?:we\s+)?sent|already\s+(?:sent|in\s+this)|in\s+this\s+(?:text\s+)?thread|above|earlier)|(?:earlier|previous|above|existing)\s+pay(?:ment)?\s+link)\b/i;
+function hasPriorPayLinkClaim(text) {
+  return PRIOR_LINK_CLAIM_RE.test(String(text || '').replace(/[’‘]/g, "'"));
+}
+function isPayLinkReminderClause(raw, allowPriorPayLinkReminder = false) {
   const clause = String(raw || '').replace(/[’‘]/g, "'").replace(/^[.!?;,\s]+|[.!?;,\s]+$/g, '').replace(/\s+/g, ' ').trim();
   if (!clause || MONEY_FIGURE_RE.test(clause) || ZELLE_WORD_RE.test(clause) || statusHit(clause)) return false;
-  return PAY_LINK_REMINDER_CLAUSE_RE.test(clause);
+  if (GENERIC_PORTAL_REMINDER_CLAUSE_RE.test(clause)) return true;
+  return Boolean(allowPriorPayLinkReminder) && PRIOR_LINK_REMINDER_CLAUSE_RE.test(clause);
 }
-function remainderIsInertOrPayLinkReminder(text) {
+function remainderIsInertOrPayLinkReminder(text, allowPriorPayLinkReminder = false) {
   const cleaned = String(text ?? '').replace(/[’‘]/g, "'").trim();
   if (!cleaned) return true;
   const clauses = cleaned.split(INERT_CLAUSE_BREAK_RE).map((c) => c.trim()).filter(Boolean);
-  return clauses.length > 0 && clauses.every((c) => isInertClause(c) || isPayLinkReminderClause(c));
+  return clauses.length > 0 && clauses.every((c) => isInertClause(c) || isPayLinkReminderClause(c, allowPriorPayLinkReminder));
+}
+function factsBlockHasVerifiedRecentPayLink(factsBlock) {
+  const raw = String(factsBlock || '');
+  const billingIdx = raw.indexOf('\nBILLING:\n');
+  if (billingIdx < 0) return false;
+  const afterBilling = raw.slice(billingIdx + '\nBILLING:\n'.length);
+  const nextSection = afterBilling.search(/\n[A-Z][A-Z0-9 &/()-]*:\n/);
+  const billingBody = nextSection < 0 ? afterBilling : afterBilling.slice(0, nextSection);
+  return billingBody.split('\n').some((line) => line.startsWith('- Recent pay link: '));
 }
 let companyPolicySentenceCache = null;
 function companyPolicySentences() {
@@ -1051,7 +1066,7 @@ function companyPolicySentences() {
 }
 // `remainder` (copies already removed) with the policy copies that answer `inboundText` removed too, when what is left is inert
 // (or, for paying / ACH how-to-pay copies only, inert plus a plain pay-link / portal reminder with zero status/money claims); else unchanged.
-function withoutCompanyPolicyCopies(remainder, inboundText = null) {
+function withoutCompanyPolicyCopies(remainder, inboundText = null, { allowPriorPayLinkReminder = false } = {}) {
   const inbound = String(inboundText ?? '');
   const matched = inbound ? companyPolicySentences().filter(([, meta]) => meta.question.test(inbound)) : [];
   if (!matched.length) return remainder;
@@ -1061,15 +1076,21 @@ function withoutCompanyPolicyCopies(remainder, inboundText = null) {
   if (remainderIsInert(stripped)) return stripped;
   const copiedEntries = matched.filter(([text]) => copiesSentence(remainder, text));
   const payingOnly = copiedEntries.length > 0 && copiedEntries.every(([, meta]) => meta.isPaying);
-  return payingOnly && remainderIsInertOrPayLinkReminder(stripped) ? stripped : remainder;
+  return payingOnly && remainderIsInertOrPayLinkReminder(stripped, allowPriorPayLinkReminder) ? stripped : remainder;
 }
 
-function checkPaymentStatusReply({ reply, sentences, inboundText = null, scopeTexts = [], scoped = false }) {
+function checkPaymentStatusReply({ reply, sentences, inboundText = null, scopeTexts = [], scoped = false, allowPriorPayLinkReminder = false }) {
   const texts = (sentences || []).map((s) => (typeof s === 'string' ? s : s.text));
   const text = String(reply ?? '');
   if (text.length > MAX_REPLY_CHARS) return { ok: false, copied: [], remainder: canonText(text) };
+  if (require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(text)) {
+    return { ok: false, copied: [], remainder: canonText(text) };
+  }
   const copied = copiedSentences(text, texts);
-  const remainder = withoutCompanyPolicyCopies(withoutCopies(text, copied), inboundText);
+  const remainder = withoutCompanyPolicyCopies(withoutCopies(text, copied), inboundText, { allowPriorPayLinkReminder });
+  if (hasPriorPayLinkClaim(remainder) && !allowPriorPayLinkReminder) {
+    return { ok: false, copied, remainder };
+  }
   const ok = !copiesOffTarget(copied, inboundText) && !estimateTermsCopyNotAlone(copied, remainder) && !remainderHasMoney(remainder, inboundText)
     && !assertsPaymentStatus(remainder, { inboundText, scopeTexts, scoped });
   return { ok, copied, remainder };
@@ -1115,6 +1136,7 @@ function withoutSnapshotCopies(reply, snapshot) {
   return withoutCopies(text, copiedSentences(text, asTexts(snapshot?.sentences)).filter((t) => sentenceFamily(t) != null));
 }
 function autoSendScopeBlock({ reply, inboundText = null, snapshot = null }) {
+  if (require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(reply)) return 'sensitive_payment_solicitation';
   const sentences = asTexts(snapshot?.sentences);
   const scoped = isPaymentScoped({ reply, inboundText, scoped: snapshot?.scoped === true || sentences.length > 0 });
   if (!scoped) return null;
@@ -1227,7 +1249,8 @@ function copiesAmbiguousFamily(copied, snapshot) {
  * What a decision persists (input_snapshot.payment_status_snapshot): the sentences its final reply copies, and whether the draft was
  * payment-scoped (the reply, the customer's message or the thread it was written from touches money). null when it is neither.
  */
-function paymentStatusSnapshotFor({ customerId = null, sentences, reply, inboundText = null, scopeTexts = [], zelleInvoiceId = null, billing = null }) {
+const recentPayLinkField = (recentPayLink) => (recentPayLink?.verified === true ? { recent_pay_link: recentPayLink } : {});
+function paymentStatusSnapshotFor({ customerId = null, sentences, reply, inboundText = null, scopeTexts = [], zelleInvoiceId = null, billing = null, recentPayLink }) {
   const copied = copiedSentences(reply, (sentences || []).map((s) => (typeof s === 'string' ? s : s.text)));
   // (a snapshot that copied a sentence is payment-scoped by that alone; `scoped` marks the draft that copied none)
   const scoped = !copied.length && isPaymentScoped({ reply, inboundText, scopeTexts });
@@ -1238,12 +1261,15 @@ function paymentStatusSnapshotFor({ customerId = null, sentences, reply, inbound
   const counts = copied.some((t) => sentenceFamily(t)) ? candidateFamilyCounts((sentences || []).map((s) => (typeof s === 'string' ? s : s.text)), billing) : null;
   return {
     customer_id: customerId ?? null, sentences: copied, ...(scoped ? { scoped: true } : {}), ...(zelle ? { zelle } : {}), ...(counts ? { family_counts: counts } : {}),
+    ...recentPayLinkField(recentPayLink),
   };
 }
 
 module.exports = {
   isReceiptRow,
   withoutCompanyPolicyCopies,
+  factsBlockHasVerifiedRecentPayLink,
+  hasPriorPayLinkClaim,
   sentenceFamily,
   familyCounts,
   copiesOffTarget,

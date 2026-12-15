@@ -497,12 +497,14 @@ const DRAFT_WORDING = Object.freeze({
   true: Object.freeze({
     techLocationUnknown: 'say nothing about where the tech is and promise no check or reply (answer what the facts do cover, or ABSTAIN)',
     detailNotDecided: 'leave it out and promise no confirmation',
+    payLinkSendException: " (unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread and they are not asking to resend, find, or replace a broken link; see below)",
     kindRules: DRAFT_KIND_RULES,
     kindSchema: '\n  "kind": "ANSWER, ACK or ABSTAIN (see DRAFT KINDS)",',
   }),
   false: Object.freeze({
     techLocationUnknown: "say you'll check with the office and get right back to them",
     detailNotDecided: "say you'll confirm it",
+    payLinkSendException: '',
     kindRules: '',
     kindSchema: '',
   }),
@@ -4456,6 +4458,7 @@ function replyQuotesUngroundedAmount(reply, context, opts = {}) {
     sentences: paymentStatus.renderPaymentStatusSentences(context),
     inboundText: opts.inboundMessage == null ? null : String(opts.inboundMessage),
     scopeTexts: paymentThreadTexts(context),
+    allowPriorPayLinkReminder: paymentStatus.factsBlockHasVerifiedRecentPayLink(opts.factsBlock),
   });
   return !verdict.ok;
 }
@@ -4467,6 +4470,7 @@ function validatePaymentStatus({ reply, factsBlock, inboundMessage, context = nu
   const verdict = paymentStatus.checkPaymentStatusReply({
     reply, sentences: paymentStatus.sentencesFromFactsBlock(factsBlock), inboundText: inboundMessage == null ? null : String(inboundMessage),
     scopeTexts: paymentThreadTexts(context),
+    allowPriorPayLinkReminder: paymentStatus.factsBlockHasVerifiedRecentPayLink(factsBlock),
   });
   return verdict.ok ? { ok: true, violations: [] } : { ok: false, violations: [PAYMENT_STATUS_VIOLATION] };
 }
@@ -4476,12 +4480,23 @@ const PAYMENT_STATUS_VIOLATION = 'the reply states a payment, invoice, refund or
 // data (sms-amount-recheck.paymentStatusSendBlockReason). null when the reply copies none.
 // Also records whether the draft was payment-scoped (its reply, the customer's message or the recent thread touches money), so every
 // send path judges the final body as payment-scoped even when the words it carries do not say so. Gate off: always null.
-function computePaymentStatusSnapshot({ customerId, reply, factsBlock, inboundMessage = null, context = null }) {
+function recentPayLinkSnapshotFor(factsBlock, { inboundPhone, inboundToPhone, smsLogId } = {}) {
+  if (!paymentStatus.factsBlockHasVerifiedRecentPayLink(factsBlock)) return null;
+  return {
+    verified: true,
+    inbound_phone: inboundPhone || null,
+    inbound_to_phone: inboundToPhone || null,
+    sms_log_id: smsLogId ?? null,
+  };
+}
+
+function computePaymentStatusSnapshot({ customerId, reply, factsBlock, inboundMessage = null, context = null, inboundPhone, inboundToPhone, smsLogId }) {
   if (!reply || !gateEnvValue('GATE_SMS_REAL_ANSWERS')) return null;
   return paymentStatus.paymentStatusSnapshotFor({
     customerId, sentences: paymentStatus.sentencesFromFactsBlock(factsBlock), reply,
     inboundText: inboundMessage == null ? null : String(inboundMessage), scopeTexts: paymentThreadTexts(context),
     zelleInvoiceId: context?.billing?.zelleFacts?.invoiceId || null, billing: context?.billing || null,
+    recentPayLink: recentPayLinkSnapshotFor(factsBlock, { inboundPhone, inboundToPhone, smsLogId }),
   });
 }
 // The recent thread messages the draft was written from (the newest few of the facts window, either direction): a reply to a thread
@@ -4732,7 +4747,7 @@ async function fetchVoiceProfileForDrafter({ dbi = db } = {}) {
 }
 
 const PAYMENT_MONEY_EXTRA_RULES = `
-- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. When money is due, add {"type":"send_payment_link"} so a teammate texts the pay link too — except when BILLING's Recent pay link line says a live pay link covering their open balance was already delivered in this thread and they are not asking to send or resend it, cannot find it, or report that the link itself will not open (point them to the pay link already in the thread or portal.wavespestcontrol.com instead, and do NOT say a teammate will text a pay link).
+- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. When money is due, add {"type":"send_payment_link"} so a teammate texts the pay link too — unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread; in that case, point them to the pay link already in this thread or portal.wavespestcontrol.com and omit {"type":"send_payment_link"} (and do NOT say a teammate will text a pay link), EXCEPT still add {"type":"send_payment_link"} if the customer asks to send or resend the link, says they cannot find it, or says the link itself will not open.
 - Never ask the customer to text or share full card numbers, bank routing or account numbers, or Stripe verification codes — those go on the payment page only.
 - MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about. Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`;
 
@@ -4861,7 +4876,7 @@ FACT DISCIPLINE — the single most important rule. A fabricated detail is the w
 
 BILLING & MONEY RULES:
 - Real amounts shown in BILLING or PENDING ESTIMATE are facts you MAY state, exactly as written ("your balance is $120.00"). Never round, never estimate, never compute a new total, and never state a figure the facts don't show — an invented or derived amount is the worst kind of fabrication. A figure the CUSTOMER mentions ("I think my balance is $50") is a question to answer from BILLING, never a fact to confirm.
-- When the customer needs to act on an amount: point them to portal.wavespestcontrol.com (the one URL you may write), or say ${smsPromptB1Live() ? 'a teammate will text their pay link (no time)' : "we'll text their pay link"} — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it. NEVER invent or guess any other URL.${paymentMoneyExtra}
+- When the customer needs to act on an amount: point them to portal.wavespestcontrol.com (the one URL you may write), or say ${smsPromptB1Live() ? 'a teammate will text their pay link (no time)' : "we'll text their pay link"} — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it${wording.payLinkSendException}. NEVER invent or guess any other URL.${paymentMoneyExtra}
 - If the open invoice is BILLED TO A THIRD-PARTY PAYER, never ask the customer to pay it.
 - Autopay and card questions: answer from the Autopay and Card-on-file lines (brand + last-4 only — a full card number never exists here).
 
@@ -6298,12 +6313,12 @@ function draftPaymentStatusCheck({ realAnswersApplied, parsed, factsBlock, inbou
 // quoted a window a REVISION dropped, or vice versa; only what is actually about to be sent matters): the OPEN TIMES windows it quotes,
 // the payment-status sentences it copies (null = none; re-rendered from live data before any send), and the LABEL FACTS source (only
 // when the reply copies a label sentence).
-function draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, askedTexts, labelFacts, realAnswersApplied, openTimesBlock, city, pricingEstimateId, serviceType, schedulerOffer }) {
+function draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, inboundPhone, inboundToPhone, smsLogId, askedTexts, labelFacts, realAnswersApplied, openTimesBlock, city, pricingEstimateId, serviceType, schedulerOffer }) {
   return {
     openTimesSnapshot: computeOpenTimesSnapshot({
       openTimesBlock, offeredTimes: parsed?.offered_times, city, customerId: context?.customer?.id || null, estimateId: pricingEstimateId, serviceType, schedulerOffer,
     }),
-    paymentStatusSnapshot: computePaymentStatusSnapshot({ customerId: context?.customer?.id || null, reply: parsed?.reply, factsBlock, inboundMessage, context }),
+    paymentStatusSnapshot: computePaymentStatusSnapshot({ customerId: context?.customer?.id || null, reply: parsed?.reply, factsBlock, inboundMessage, context, inboundPhone, inboundToPhone, smsLogId }),
     labelFactsSnapshot: computeLabelFactsSnapshot({ labelFacts, reply: parsed?.reply, factsBlock, inboundMessage: askedTexts, realAnswers: realAnswersApplied, bankAt }),
   };
 }
@@ -6700,7 +6715,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     }
     return {
       parsed, passes: 1, converged: true, model, servedModel, voiceProfileVersion, verifierModels: [], factsBlock, factsGeneratedAt: factsAt, promptVersion, zelleInvoiceId, reserviceBooked, openTimesStamp,
-      ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
+      ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, inboundPhone, inboundToPhone, smsLogId, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
     };
   }
 
@@ -7228,7 +7243,7 @@ async function draftShadowReply({
     // inbound wording through so a confirmation binds to the tender/date the
     // customer actually asked about, not just what the drafted reply itself
     // restates.
-    const replyHasUngroundedAmount = replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage });
+    const replyHasUngroundedAmount = replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage, factsBlock: factsForDraft });
     if (replyHasUngroundedAmount) {
       logger.warn(`[sms-shadow] draft quotes an amount absent from the facts block — kept shadow (customer=${customer?.id || 'unknown'} intent=${intentName})`);
     }

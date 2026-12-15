@@ -6,14 +6,14 @@
 // delivered via SMS on the exact same Waves SMS thread (matching both customer
 // phone and Waves line via phoneIdentityKey) within 7 days.
 
-const { invoiceAmountDue, OWN_COLLECTIBLE_INVOICE_STATUSES } = require('./invoice-helpers');
+const { invoiceAmountDue, hasCollectibleAmountDue } = require('./invoice-helpers');
 const { isLegacyShortCode } = require('./short-url');
 const { shortlinkLegacyExpireLive } = require('../config/feature-gates');
 const { phoneIdentityKey } = require('../utils/phone');
 
 const RECENT_PAY_LINK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DELIVERED_SMS_STATUSES = Object.freeze(new Set(['delivered', 'read']));
-const OWN_COLLECTIBLE_STATUS_SET = Object.freeze(new Set(OWN_COLLECTIBLE_INVOICE_STATUSES));
+const IN_FLIGHT_PI_STATUSES = Object.freeze(new Set(['processing', 'succeeded', 'requires_capture']));
 const SHORT_LINK_CODE_RE = /(?:https?:\/\/)?portal\.wavespestcontrol\.com\/l\/([a-z0-9-]{3,80})\b/gi;
 const MAX_SHORT_CODES_LOOKUP = 20;
 
@@ -114,9 +114,8 @@ function liveInvoicesCoverAllOpen(openInvoices, liveRows, codesByInvoiceId) {
     const idKey = String(inv.id);
     const live = liveById.get(idKey);
     const shortRows = codesByInvoiceId.get(idKey);
-    if (!live || !shortRows?.length) return false;
-    if (live.payer_id != null || live.payer_statement_id != null || !live.token) return false;
-    if (!OWN_COLLECTIBLE_STATUS_SET.has(String(live.status || '').toLowerCase())) return false;
+    if (!live || !shortRows?.length || !live.token) return false;
+    if (!hasCollectibleAmountDue(live)) return false;
     if (toCents(invoiceAmountDue(live)) !== toCents(inv.amountDue)) return false;
     if (!shortRows.some((sc) => targetUrlMatchesInvoiceToken(sc.target_url, live.token))) return false;
   }
@@ -134,13 +133,19 @@ function groupShortCodesByInvoice(shortRows) {
   return map;
 }
 
-async function anyInvoiceAwaitingMicrodeposits(liveRows, stripeService) {
+function paymentIntentIsInFlight(pi) {
+  if (!pi) return true;
+  if (IN_FLIGHT_PI_STATUSES.has(pi.status)) return true;
+  return pi.status === 'requires_action' && pi.next_action?.type === 'verify_with_microdeposits';
+}
+
+async function anyInvoicePaymentInFlight(liveRows, stripeService) {
   const withPi = (liveRows || []).filter((row) => row?.stripe_payment_intent_id);
   if (!withPi.length) return false;
   const stripe = stripeService || require('./stripe');
   for (const inv of withPi) {
-    const pending = await stripe.isInvoiceAwaitingMicrodepositVerification(inv, { throwOnError: true });
-    if (pending) return true;
+    const pi = await stripe.retrievePaymentIntent(inv.stripe_payment_intent_id);
+    if (paymentIntentIsInFlight(pi)) return true;
   }
   return false;
 }
@@ -159,9 +164,9 @@ async function verifyDeliveredShortCodesInDb({ database, stripeService, customer
   const liveRows = await database('invoices')
     .whereIn('id', openInvoices.map((inv) => inv.id))
     .where({ customer_id: customerId })
-    .select('id', 'status', 'total', 'credit_applied', 'amount_paid', 'payer_id', 'payer_statement_id', 'token', 'stripe_payment_intent_id');
+    .select('id', 'status', 'total', 'credit_applied', 'amount_paid', 'payer_id', 'payer_statement_id', 'scheduled_send_error', 'token', 'stripe_payment_intent_id');
   if (!liveInvoicesCoverAllOpen(openInvoices, liveRows, codesByInvoiceId)) return false;
-  if (await anyInvoiceAwaitingMicrodeposits(liveRows, stripeService)) return false;
+  if (await anyInvoicePaymentInFlight(liveRows, stripeService)) return false;
   return true;
 }
 

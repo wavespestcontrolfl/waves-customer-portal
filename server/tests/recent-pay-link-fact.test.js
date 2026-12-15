@@ -9,8 +9,13 @@ const {
 const {
   buildFactsBlock,
   buildSystemPrompt,
+  replyQuotesUngroundedAmount,
+  computePaymentStatusSnapshot,
 } = require('../services/sms-shadow-drafter');
-const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
+const { validateGroundedSmsDraft, solicitsSensitivePaymentDetails } = require('../services/sms-grounded-facts-guard');
+const paymentStatus = require('../services/payment-status-contract');
+const { paymentStatusVerdict } = require('../services/sms-amount-recheck');
+const { COMPANY_FACTS } = require('../services/sms-company-facts');
 
 const NOW = new Date('2026-12-15T15:00:00Z');
 const SIX_HOURS_AGO = new Date('2026-12-15T09:00:00Z').toISOString();
@@ -77,11 +82,11 @@ function makeMockDb({ shortCodes = [], invoices = [], smsLog = [], throwOn = nul
   return db;
 }
 
-function makeStripeService({ awaitingIds = new Set(), throwErr = null } = {}) {
+function makeStripeService({ piById = {}, throwErr = null } = {}) {
   return {
-    isInvoiceAwaitingMicrodepositVerification: jest.fn(async (inv) => {
+    retrievePaymentIntent: jest.fn(async (piId) => {
       if (throwErr) throw throwErr;
-      return awaitingIds.has(inv.id);
+      return Object.prototype.hasOwnProperty.call(piById, piId) ? piById[piId] : { id: piId, status: 'requires_payment_method' };
     }),
   };
 }
@@ -150,6 +155,7 @@ function baseDb(overrides = {}) {
         amount_paid: 0,
         payer_id: null,
         payer_statement_id: null,
+        scheduled_send_error: null,
         token: 'tok_live_inv1',
         stripe_payment_intent_id: null,
       },
@@ -338,35 +344,74 @@ describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', ()
     })).toEqual({ covered: false });
   });
 
-  test('fails closed when open invoice PaymentIntent is awaiting ACH micro-deposit verification or Stripe lookup errors', async () => {
+  test.each([
+    ['verify_with_microdeposits', { id: 'pi_1', status: 'requires_action', next_action: { type: 'verify_with_microdeposits' } }],
+    ['processing', { id: 'pi_1', status: 'processing' }],
+    ['succeeded', { id: 'pi_1', status: 'succeeded' }],
+    ['requires_capture', { id: 'pi_1', status: 'requires_capture' }],
+    ['unavailable_null', null],
+  ])('fails closed when open invoice PaymentIntent is in flight (%s) or Stripe lookup errors', async (_label, pi) => {
     const dbWithPi = baseDb({
       invoices: [{
         id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0,
-        payer_id: null, payer_statement_id: null, token: 'tok_live_inv1', stripe_payment_intent_id: 'pi_pending_md_1',
+        payer_id: null, payer_statement_id: null, scheduled_send_error: null, token: 'tok_live_inv1', stripe_payment_intent_id: 'pi_1',
       }],
     });
-    const awaitingStripe = makeStripeService({ awaitingIds: new Set(['inv-1']) });
+    const stripe = makeStripeService({ piById: { pi_1: pi } });
     expect(await resolveRecentPayLinkFact({
       context: baseContext(),
       inboundPhone: CUSTOMER_PHONE,
       inboundToPhone: WAVES_LINE_A,
       now: NOW,
       db: dbWithPi,
-      stripeService: awaitingStripe,
+      stripeService: stripe,
     })).toEqual({ covered: false });
-    expect(awaitingStripe.isInvoiceAwaitingMicrodepositVerification).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'inv-1', stripe_payment_intent_id: 'pi_pending_md_1' }),
-      { throwOnError: true },
-    );
+    expect(stripe.retrievePaymentIntent).toHaveBeenCalledWith('pi_1');
+  });
 
-    const errStripe = makeStripeService({ throwErr: new Error('stripe timeout') });
+  test('fails closed on Stripe PI retrieve error, and allows abandoned requires_payment_method PI', async () => {
+    const dbWithPi = baseDb({
+      invoices: [{
+        id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0,
+        payer_id: null, payer_statement_id: null, scheduled_send_error: null, token: 'tok_live_inv1', stripe_payment_intent_id: 'pi_open_1',
+      }],
+    });
     expect(await resolveRecentPayLinkFact({
       context: baseContext(),
       inboundPhone: CUSTOMER_PHONE,
       inboundToPhone: WAVES_LINE_A,
       now: NOW,
       db: dbWithPi,
-      stripeService: errStripe,
+      stripeService: makeStripeService({ throwErr: new Error('stripe timeout') }),
+    })).toEqual({ covered: false });
+
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db: dbWithPi,
+      stripeService: makeStripeService({ piById: { pi_open_1: { id: 'pi_open_1', status: 'requires_payment_method' } } }),
+    })).toEqual({ covered: true, invoiceCount: 1 });
+  });
+
+  test.each([
+    'payer_billed:packet-123',
+    'chemical_addon_review:awaiting-approval',
+  ])('fails closed when live invoice carries scheduled_send_error hold (%s)', async (holdErr) => {
+    const heldDb = baseDb({
+      invoices: [{
+        id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0,
+        payer_id: null, payer_statement_id: null, scheduled_send_error: holdErr, token: 'tok_live_inv1', stripe_payment_intent_id: null,
+      }],
+    });
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db: heldDb,
+      stripeService: makeStripeService(),
     })).toEqual({ covered: false });
   });
 
@@ -493,5 +538,96 @@ describe('recentPayLinkFactLine, prompt rules, and teammate-promise guard', () =
       intendedActions: [{ type: 'none' }],
     });
     expect(safeThreadPointer.ok).toBe(true);
+  });
+
+  test('deterministic sensitive-payment guard rejects direct and channel-qualified credential requests (including autoSendScopeBlock on ambiguous inbound) while allowing payment-page instructions', () => {
+    for (const bad of [
+      'Can you send your CVV?',
+      'Please send your SM code.',
+      'Send your micro-deposit amounts.',
+      'Please share the small deposit amounts.',
+      'What is your routing number?',
+      'Please text me your routing and account number so we can process it.',
+      'Reply with the SM code when it arrives.',
+      'Send us your Stripe verification code here.',
+      'You can text your card number and CVV in this thread.',
+      'Share your bank account number here or enter it on the payment page.',
+    ]) {
+      expect(solicitsSensitivePaymentDetails(bad)).toBe(true);
+      const grounded = validateGroundedSmsDraft({ reply: bad, factsBlock: 'BILLING:\n' });
+      expect(grounded.ok).toBe(false);
+      expect(grounded.codes).toContain('sensitive_payment_solicitation');
+      expect(paymentStatus.checkPaymentStatusReply({ reply: bad, sentences: [], inboundText: 'What do you need?' }).ok).toBe(false);
+      expect(paymentStatus.autoSendScopeBlock({ reply: bad, inboundText: 'What do you need?', snapshot: null })).toBe('sensitive_payment_solicitation');
+    }
+
+    // Legitimate payment-page / Stripe verification email instructions stay allowed
+    expect(solicitsSensitivePaymentDetails(COMPANY_FACTS[37])).toBe(false);
+    expect(validateGroundedSmsDraft({ reply: COMPANY_FACTS[37], factsBlock: `COMPANY FACTS:\n- ${COMPANY_FACTS[37]}\nBILLING:\n` }).ok).toBe(true);
+  });
+
+  test('standalone prior-link claims fail without verified delivery, while verified ACH + prior-link reminders pass publication and live send revalidation', async () => {
+    process.env.GATE_SMS_REAL_ANSWERS = 'true';
+    const achInbound = 'Tried doing the ACH option, bank sign-in will not work and I want to enter my routing and account number manually.';
+    const reminder = 'You can use the pay link we sent earlier in this text thread, or visit portal.wavespestcontrol.com.';
+    const ctx = baseContext();
+    const factsWithLink = buildFactsBlock(ctx, { now: NOW, recentPayLink: { covered: true, invoiceCount: 1 } });
+    const factsWithoutLink = buildFactsBlock(ctx, { now: NOW, recentPayLink: { covered: false } });
+
+    // Standalone prior-link claim is blocked without verified delivery evidence, while generic portal direction is allowed
+    expect(paymentStatus.checkPaymentStatusReply({ reply: 'Use the pay link we sent earlier.', sentences: [], inboundText: achInbound }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({ reply: 'Visit portal.wavespestcontrol.com.', sentences: [], inboundText: achInbound }).ok).toBe(true);
+    expect(await paymentStatusVerdict({ customerId: 'cust-100', body: 'Use the pay link we sent earlier.', snapshot: null, inboundMessage: achInbound, ctx })).toEqual({ reason: 'payment_status_unauthorized', zelle: null });
+
+    // Verified ACH instructions + prior-link reminder pass publication (replyQuotesUngroundedAmount) ONLY when factsBlock carries verified delivery
+    const combinedReply = `${COMPANY_FACTS[37]} ${reminder}`;
+    expect(replyQuotesUngroundedAmount(combinedReply, ctx, { inboundMessage: achInbound, factsBlock: factsWithoutLink })).toBe(true);
+    expect(replyQuotesUngroundedAmount(combinedReply, ctx, { inboundMessage: achInbound, factsBlock: factsWithLink })).toBe(false);
+
+    // Snapshot persists recent_pay_link verification and paymentStatusVerdict revalidates it live before sending
+    const snapshot = computePaymentStatusSnapshot({
+      customerId: 'cust-100',
+      reply: combinedReply,
+      factsBlock: factsWithLink,
+      inboundMessage: achInbound,
+      context: ctx,
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      smsLogId: 'sms-in-1',
+    });
+    expect(snapshot?.recent_pay_link).toEqual({
+      verified: true,
+      inbound_phone: CUSTOMER_PHONE,
+      inbound_to_phone: WAVES_LINE_A,
+      sms_log_id: 'sms-in-1',
+    });
+
+    // Live send revalidation passes when link still covers all open invoices, and fails closed if a second invoice opens or link expires
+    const freshCtx = baseContext({
+      smsHistory: [
+        { direction: 'outbound', status: 'delivered', fromPhone: WAVES_LINE_A, toPhone: CUSTOMER_PHONE, date: new Date().toISOString(), body: 'Invoice: portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' },
+      ],
+    });
+    const livePass = await paymentStatusVerdict({
+      customerId: 'cust-100',
+      body: combinedReply,
+      snapshot,
+      inboundMessage: achInbound,
+      ctx: freshCtx,
+      dbh: baseDb({ shortCodes: [{ code: 'wpc-2026-9001-1215-abc123def4', kind: 'invoice', entity_type: 'invoices', entity_id: 'inv-1', customer_id: 'cust-100', target_url: 'https://portal.wavespestcontrol.com/pay/tok_live_inv1', expires_at: null }] }),
+      stripeService: makeStripeService(),
+    });
+    expect(livePass).toEqual({ reason: null, zelle: null });
+
+    const staleChanged = await paymentStatusVerdict({
+      customerId: 'cust-100',
+      body: combinedReply,
+      snapshot,
+      inboundMessage: achInbound,
+      ctx: baseContext({ billing: { hasProcessingPayment: true } }),
+      dbh: baseDb(),
+      stripeService: makeStripeService(),
+    });
+    expect(staleChanged).toEqual({ reason: 'payment_status_changed', zelle: null });
   });
 });
