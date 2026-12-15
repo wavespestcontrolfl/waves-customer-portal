@@ -140,7 +140,7 @@ async function staffTexts(dbi, peers, since) {
 // (callEndedAtSql) counts for nothing. The call that created a lead (its
 // metadata lead_id / relay_lead_id, or the lead's own twilio_call_sid) is
 // never its evidence.
-async function connectedCalls(dbi, peers, since, { includeAgentCalls = true } = {}) {
+async function connectedCalls(dbi, peers, since, { includeAgentCalls = true, inboundOnlyOrigins = false } = {}) {
   const ended = callEndedAtSql('cl');
   const started = callStartedAtSql('cl');
   const peerSql = `(CASE WHEN cl.direction = 'inbound' THEN ${phoneIdentitySql('cl.from_phone')} ELSE ${phoneIdentitySql('cl.to_phone')} END)`;
@@ -169,14 +169,18 @@ async function connectedCalls(dbi, peers, since, { includeAgentCalls = true } = 
     .orderByRaw(`${started} asc`)
     .limit(ROW_CAP)
     .select(
-      'cl.id', 'cl.customer_id', 'cl.twilio_call_sid',
+      'cl.id', 'cl.customer_id', 'cl.twilio_call_sid', 'cl.direction',
       dbi.raw(`${started} as at`), dbi.raw(`${peerSql} as peer`),
       dbi.raw("cl.metadata->>'lead_id' as origin_lead_id"),
       dbi.raw("cl.metadata->>'relay_lead_id' as relay_lead_id"),
     );
-  return rows.map((row) => witness('live_conversation', 'phone', row.peer, row, {
-    originOf: [row.origin_lead_id, row.relay_lead_id, row.twilio_call_sid].filter(Boolean).map(String),
-  }));
+  return rows.map((row) => {
+    const isInbound = String(row.direction || '').toLowerCase() === 'inbound';
+    const originOf = inboundOnlyOrigins && !isInbound
+      ? [row.twilio_call_sid].filter(Boolean).map(String)
+      : [row.origin_lead_id, row.relay_lead_id, row.twilio_call_sid].filter(Boolean).map(String);
+    return witness('live_conversation', 'phone', row.peer, row, { originOf });
+  });
 }
 
 // Gmail SENT rows whose To/Cc/Bcc text carries one of the lead addresses.
@@ -311,7 +315,7 @@ function judgeLeadEvidence(ident, { byKey, owners, reopened, allowPostReopenCont
  * ({ evidenceType, evidenceId, at }) or { skip: reason }. Each lead is judged
  * only on contact after its OWN first_contact_at.
  */
-async function judgeLeads(dbi, leads, { humanOnlyCalls = false, allowPostReopenContact = false } = {}) {
+async function judgeLeads(dbi, leads, { humanOnlyCalls = false, allowPostReopenContact = false, inboundOnlyOrigins = false } = {}) {
   const verdicts = new Map();
   if (!leads.length) return verdicts;
   const since = new Date(Math.min(...leads.map((l) => ms(l.first_contact_at))));
@@ -327,7 +331,7 @@ async function judgeLeads(dbi, leads, { humanOnlyCalls = false, allowPostReopenC
 
   const [texts, calls, mails, visits, owners, reopened] = await Promise.all([
     staffTexts(dbi, peers, since),
-    connectedCalls(dbi, peers, since, { includeAgentCalls: !humanOnlyCalls }),
+    connectedCalls(dbi, peers, since, { includeAgentCalls: !humanOnlyCalls, inboundOnlyOrigins }),
     staffEmails(dbi, emails, since),
     bookedVisits(dbi, customerIds, since),
     openLeadIdentities(dbi, { peers, emails, customerIds }),

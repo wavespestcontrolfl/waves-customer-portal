@@ -15,7 +15,7 @@ const NotificationService = require('./notification-service');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { isInternalTestCustomerId, INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-queue');
-const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { composeAdminAlert, raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName, fitAction, listWords } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
@@ -192,7 +192,10 @@ function indexSharedContacts(calls, texts, mails) {
   const add = (cid, item) => { const k = String(cid); byCust.set(k, [...(byCust.get(k) || []), item]); };
   for (const c of calls || []) {
     const ms = asMs(c.at);
-    if (Number.isFinite(ms) && c.customer_id) add(c.customer_id, { ms, origins: [c.origin_lead_id, c.relay_lead_id, c.twilio_call_sid].filter(Boolean).map(String) });
+    const origins = String(c.direction || '').toLowerCase() === 'outbound'
+      ? [c.twilio_call_sid].filter(Boolean).map(String)
+      : [c.origin_lead_id, c.relay_lead_id, c.twilio_call_sid].filter(Boolean).map(String);
+    if (Number.isFinite(ms) && c.customer_id) add(c.customer_id, { ms, origins });
   }
   for (const t of texts || []) {
     const ms = asMs(t.at);
@@ -217,7 +220,7 @@ async function addSharedCustomerContacts(conn, sharedLeads, touched) {
       .whereRaw(`${callStartedAtSql('cl')} > ?`, [earliest]).whereRaw(`${callEndedAtSql('cl')} IS NOT NULL`)
       .where((c) => c.where((p) => p.where('cl.direction', 'outbound').whereRaw(personCallBackSql('cl')))
         .orWhere((a) => a.where('cl.direction', 'inbound').where('cl.answered_by', 'human')))
-      .select('cl.customer_id', 'cl.twilio_call_sid', conn.raw(`${callStartedAtSql('cl')} as at`),
+      .select('cl.customer_id', 'cl.direction', 'cl.twilio_call_sid', conn.raw(`${callStartedAtSql('cl')} as at`),
         conn.raw("cl.metadata->>'lead_id' as origin_lead_id"), conn.raw("cl.metadata->>'relay_lead_id' as relay_lead_id")),
     excludeUnresolvedSendReservations(conn('sms_log as os').where('os.direction', 'outbound'), 'os')
       .whereIn('os.customer_id', customerIds).whereRaw(operatorReplySql('os')).whereRaw(smsDeliveredSql('os'))
@@ -263,7 +266,7 @@ async function findTouchedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}
   const normalized = candidates.map((l) => ({ ...l, first_contact_at: inboundAtOf(l) }));
   const judge = judgeLeadsFn || require('./lead-contact-sync').judgeLeads;
   const [verdicts, maps] = await Promise.all([
-    judge(conn, normalized, { humanOnlyCalls: true, allowPostReopenContact: true }),
+    judge(conn, normalized, { humanOnlyCalls: true, allowPostReopenContact: true, inboundOnlyOrigins: true }),
     loadCustomerBookingsAndQuotes(conn, normalized),
   ]);
   const sharedCustomerLeads = [];
@@ -288,6 +291,24 @@ function selectUntouchedLeads(rows, { now = new Date(), callLogBySid = null, tou
     .filter((lead) => { const k = waitingPersonKey(lead); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
+const isViewedWebsiteQuoteLead = (lead) => String(lead?.status || '').toLowerCase() === 'estimate_viewed'
+  && String(lead?.first_contact_channel || '').toLowerCase() === 'website_quote';
+
+function untouchedWhyText(leads, listed, now) {
+  const count = leads.length;
+  const first = leads[0];
+  const firstName = displayName(first);
+  const allViewedWeb = leads.every(isViewedWebsiteQuoteLead);
+  if (count === 1) {
+    return allViewedWeb
+      ? `${firstName} viewed a website quote; waited ${formatAgeDays(inboundAtOf(first), now)} with no staff follow-up`
+      : `${firstName} (${channelLabel(first)}) waited ${formatAgeDays(inboundAtOf(first), now)} with no call, quote, or visit`;
+  }
+  return allViewedWeb
+    ? `Website quotes viewed with no staff follow-up yet: ${listWords(listed, Math.max(0, count - listed.length))}`
+    : `No human reply, quote, or visit yet: ${listWords(listed, Math.max(0, count - listed.length))}`;
+}
+
 function composeUntouchedLeadsAlert(leads, now = new Date()) {
   const count = leads.length;
   const first = leads[0];
@@ -296,9 +317,7 @@ function composeUntouchedLeadsAlert(leads, now = new Date()) {
     ? fitAction('Leads', firstName, [(who) => `Follow up with ${who}`, (who) => `Call ${who}`])
     : `${count} leads waiting over 24h with no reply`;
   const listed = leads.slice(0, 3).map((l) => `${displayName(l)} (${formatAgeDays(inboundAtOf(l), now)})`);
-  const rawWhy = count === 1
-    ? `${firstName} (${channelLabel(first)}) waited ${formatAgeDays(inboundAtOf(first), now)} with no call, quote, or visit`
-    : `No human reply, quote, or visit yet: ${listWords(listed, Math.max(0, count - listed.length))}`;
+  const rawWhy = untouchedWhyText(leads, listed, now);
   const spec = {
     area: 'Leads', action: cutAtWord(action, 48), why: cutAtWord(rawWhy, MAX_WHY_CHARS),
     severity: 'needs-you', who: 'person', subject: { type: 'check', id: KEY_PREFIX }, doneWhen: 'count_zero',
@@ -306,7 +325,8 @@ function composeUntouchedLeadsAlert(leads, now = new Date()) {
   };
   const detail = leads.map((l) => {
     const svc = safeName(String(l.service_interest || '').replace(/_/g, ' '), '').slice(0, 40);
-    return `- ${displayName(l)} · ${channelLabel(l)}${svc ? ` · ${svc}` : ''} · waiting ${formatAgeDays(inboundAtOf(l), now)}`;
+    const label = isViewedWebsiteQuoteLead(l) ? 'website quote (viewed, no follow-up)' : channelLabel(l);
+    return `- ${displayName(l)} · ${label}${svc ? ` · ${svc}` : ''} · waiting ${formatAgeDays(inboundAtOf(l), now)}`;
   }).join('\n');
   return { spec, detail };
 }
@@ -326,31 +346,71 @@ async function resolveDayCalendar(conn, today, calendar) {
 
 const parseMeta = (raw) => { if (!raw) return {}; if (typeof raw === 'object') return raw; try { return JSON.parse(raw); } catch { return {}; } };
 
-async function findStillUntouchedIds(conn, leadIds, { now, judgeLeadsFn }) {
-  if (!leadIds.length) return new Set();
+async function findStillUntouchedLeads(conn, leadIds, { now, judgeLeadsFn }) {
+  if (!leadIds.length) return [];
   const rows = await excludeInternalTestLeads(conn('leads').whereIn('id', leadIds), conn).select(LEAD_COLS);
-  if (!rows.length) return new Set();
+  if (!rows.length) return [];
   const callLogBySid = await loadCallLogDispositions(conn, rows);
   const eligible = rows.filter((lead) => isCandidateRow(lead, callLogBySid, now));
   const touchedIds = await findTouchedLeadIds(conn, eligible, { judgeLeadsFn });
-  return new Set(selectUntouchedLeads(eligible, { now, callLogBySid, touchedIds }).map((l) => String(l.id)));
+  return selectUntouchedLeads(eligible, { now, callLogBySid, touchedIds });
+}
+
+function sameIdList(a, b) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function buildQuietRefreshPatch(row, meta, remainingLeads, now) {
+  const alert = composeUntouchedLeadsAlert(remainingLeads, now);
+  const composed = composeAdminAlert(alert.spec);
+  const stored = NotificationService.normalizeAdminText({
+    category: 'alert', title: composed.headline, body: composed.why, detail: alert.detail,
+  });
+  const nextIds = remainingLeads.map((l) => String(l.id));
+  const prevIds = Array.isArray(meta.untouched_lead_ids) ? meta.untouched_lead_ids.map(String) : [];
+  const nextDetail = stored.detail ?? null;
+  const hasDisplay = row.title != null || row.body != null;
+  const sameDisplay = !hasDisplay || (row.title === stored.title
+    && row.body === stored.body
+    && (row.detail ?? null) === nextDetail
+    && (row.link ?? null) === (composed.link ?? null));
+  if (sameDisplay && sameIdList(prevIds, nextIds)) return null;
+  return {
+    title: stored.title,
+    body: stored.body,
+    detail: nextDetail,
+    link: composed.link,
+    metadata: JSON.stringify({ ...meta, untouched_lead_ids: nextIds }),
+  };
 }
 
 async function settleUntouchedLeadsMorningBell({ now = new Date(), conn = db, judgeLeadsFn = null } = {}) {
   const openRows = await NotificationService._private.openToCloser(conn('notifications').where({ recipient_type: 'admin' }), CLOSER_BY)
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${KEY_PREFIX}:%`]).select('id', 'metadata');
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${KEY_PREFIX}:%`]).select('id', 'title', 'body', 'detail', 'link', 'metadata', 'done_at');
   if (!Array.isArray(openRows) || !openRows.length) return { checked: 0, closed: 0 };
   const allIds = [...new Set(openRows.flatMap((r) => { const ids = parseMeta(r.metadata).untouched_lead_ids; return Array.isArray(ids) ? ids.map(String) : []; }))];
-  const stillUntouched = await findStillUntouchedIds(conn, allIds, { now, judgeLeadsFn });
+  const stillUntouchedLeads = await findStillUntouchedLeads(conn, allIds, { now, judgeLeadsFn });
+  const stillById = new Map(stillUntouchedLeads.map((l) => [String(l.id), l]));
   let closed = 0;
+  let refreshed = 0;
   for (const row of openRows) {
-    const listed = parseMeta(row.metadata).untouched_lead_ids;
-    if (!Array.isArray(listed) || !listed.length || listed.some((id) => stillUntouched.has(String(id)))) continue;
-    await NotificationService._private.openToCloser(conn('notifications').where({ id: row.id }), CLOSER_BY)
-      .update(NotificationService._private.doneColumns({ by: CLOSER_BY, resolution: 'No listed leads remain untouched in the 1-14 day window', at: now, keepExisting: true, conn }));
-    closed += 1;
+    const meta = parseMeta(row.metadata);
+    const listed = Array.isArray(meta.untouched_lead_ids) ? meta.untouched_lead_ids.map(String) : [];
+    if (!listed.length) continue;
+    const remaining = listed.map((id) => stillById.get(id)).filter(Boolean);
+    if (!remaining.length) {
+      await NotificationService._private.openToCloser(conn('notifications').where({ id: row.id }), CLOSER_BY)
+        .update(NotificationService._private.doneColumns({ by: CLOSER_BY, resolution: 'No listed leads remain untouched in the 1-14 day window', at: now, keepExisting: true, conn }));
+      closed += 1;
+      continue;
+    }
+    if (row.done_at) continue;
+    const patch = buildQuietRefreshPatch(row, meta, remaining, now);
+    if (!patch) continue;
+    const updated = await conn('notifications').where({ id: row.id }).whereNull('done_at').update(patch);
+    if (updated) refreshed += 1;
   }
-  return { checked: openRows.length, closed };
+  return { checked: openRows.length, closed, ...(refreshed ? { refreshed } : {}) };
 }
 
 async function runUntouchedLeadsMorningBell({ now = new Date(), conn = db, calendar = null, judgeLeadsFn = null } = {}) {
@@ -373,7 +433,7 @@ async function runUntouchedLeadsMorningBell({ now = new Date(), conn = db, calen
   const alert = composeUntouchedLeadsAlert(untouched, now);
   const dedupeKey = `${KEY_PREFIX}:${today}`;
   const notif = await raiseAdminAlert('alert', alert.spec, {
-    dedupeKey, bell: true, refreshOnDedupe: true, ringOnRefresh: false,
+    dedupeKey, bell: true, refreshOnDedupe: true, ringOnRefresh: () => false,
     detail: alert.detail, metadata: { untouched_lead_ids: untouched.map((l) => String(l.id)) },
   });
   const alerted = Boolean(notif?.id && !notif.suppressed);
