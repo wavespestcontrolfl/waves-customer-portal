@@ -845,7 +845,10 @@ router.post('/:token/ask', askLimiter, (req, res, next) => {
 function parseRefusedSlot(refusedSlotId) {
   const parse = slotReservation._internals?.parseSlotId;
   const parsed = typeof parse === 'function' ? parse(refusedSlotId) : null;
-  return parsed ? { date: parsed.date, windowStart: String(parsed.windowStart || '').slice(0, 5), techId: parsed.techId || null } : null;
+  return parsed ? {
+    date: parsed.date, windowStart: String(parsed.windowStart || '').slice(0, 5),
+    techId: parsed.techId || null, offerExp: parsed.offerExp ?? null,
+  } : null;
 }
 function slotMatchesRefused(slot, refusedSlotId, parsed) {
   if (!slot) return false;
@@ -869,14 +872,16 @@ function stripRefusedSlotFromRefresh(fresh, refusedSlotId, estimateId) {
 
 async function refreshSlotsAfterConflict(estimate, slotOpts, refusedSlotId) {
   if (typeof invalidateEstimate === 'function') invalidateEstimate(estimate.id);
+  const parsed = parseRefusedSlot(refusedSlotId);
+  const offerExpired = Number.isFinite(parsed?.offerExp) && parsed.offerExp <= Date.now();
   let fresh = null;
   try {
     fresh = await getAvailableSlots(estimate.id, slotOpts);
-    fresh = stripRefusedSlotFromRefresh(fresh, refusedSlotId, estimate.id);
+    if (!offerExpired) fresh = stripRefusedSlotFromRefresh(fresh, refusedSlotId, estimate.id);
   } catch (freshErr) {
     logger.warn(`[estimate-slots-public] fresh slots lookup failed: ${freshErr.message}`);
   }
-  return { fresh, nextBest: fresh?.primary?.[0] || fresh?.expander?.[0] || null };
+  return { fresh, offerExpired, nextBest: fresh?.primary?.[0] || fresh?.expander?.[0] || null };
 }
 
 // POST /:token/reserve — create a 15-min hold on a slot
@@ -993,10 +998,11 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         return respondNoBookingRefusal(res, estimate, svcErr.response);
       }
       if (svcErr.code === 'SLOT_UNAVAILABLE') {
-        const { fresh, nextBest } = await refreshSlotsAfterConflict(estimate, slotOpts, svcErr.slotId || slotId);
+        const { fresh, nextBest, offerExpired } = await refreshSlotsAfterConflict(estimate, slotOpts, svcErr.slotId || slotId);
         return res.status(409).json({
           error: 'slot no longer available',
           slotId: svcErr.slotId,
+          ...(offerExpired ? { offerExpired: true } : {}),
           nextBest,
           availableSlots: fresh,
         });

@@ -2498,7 +2498,7 @@ async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mod
 }
 async function routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible, funnel, checkOpts }) {
   const routeChecked = await routeCheckedPool(funneledEligible, checkOpts);
-  if (!funnel?.active || routeChecked.length > 0 || funneledEligible.length >= allBookable.length) {
+  if (!funnel || routeChecked.length > 0 || funneledEligible.length >= allBookable.length) {
     return { routeChecked, funneledEligible, funnel };
   }
   const failed = new Set(funneledEligible);

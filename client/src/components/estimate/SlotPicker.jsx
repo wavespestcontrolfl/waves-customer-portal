@@ -247,7 +247,7 @@ function reconcileFirstDayMetadata(metadata, remaining) {
   const firstDate = remaining[0]?.date || null;
   if (!firstDate) return { ...metadata, firstDayAvailability: null };
   const sameDayCount = remaining.filter((s) => s.date === firstDate).length;
-  return { ...metadata, firstDayAvailability: { ...metadata.firstDayAvailability, date: firstDate, count: sameDayCount } };
+  return { ...metadata, firstDayAvailability: { ...metadata.firstDayAvailability, date: firstDate, openCount: sameDayCount } };
 }
 
 function promoteExpanderIfEmptied(primary, expander) {

@@ -1807,18 +1807,16 @@ function travelGapMirrorVerdict({ graceBuild, slot, slotGrace, candidateEntity, 
 // VERIFIED_CHECK_BUDGET_MS, and takes no list the check kept unchecked
 // (applyRouteCheck throws).
 const VERIFIED_CHECK_BUDGET_MS = 15000;
-function routeCheckProspective({ lat, lng, duration, serviceIdentity, serviceLabels, serviceKey, surface }) {
+function routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId = null }) {
+  if (routeCheckServiceId) return { serviceId: routeCheckServiceId, excludeServiceIds };
   const serviceType = serviceIdentity?.serviceType || serviceLabels?.[0] || serviceKey || null;
-  return {
-    lat, lng, estimated_duration_minutes: duration,
-    ...(serviceType ? { service_type: serviceType } : {}),
-    ...(surface === 'reservice' ? { is_callback: true } : {}),
-  };
+  const prospective = { lat, lng, estimated_duration_minutes: duration, ...(serviceType ? { service_type: serviceType } : {}), ...(surface === 'reservice' ? { is_callback: true } : {}) };
+  return { prospective, excludeServiceIds };
 }
 
 function routeCheckPlan({
   surface, lat, lng, duration, excludeServiceIds, today, floor = true, verifiedOnly = false,
-  serviceIdentity = null, serviceLabels = null, serviceKey = null,
+  serviceIdentity = null, serviceLabels = null, serviceKey = null, routeCheckServiceId = null,
 }) {
   if (!surface) return null;
   try {
@@ -1829,10 +1827,7 @@ function routeCheckPlan({
       routeCheck, surface, voice: surface === 'voice', today,
       mode: surface === 'voice' ? 'shadow' : mode,
       durationMinutes: duration,
-      target: {
-        prospective: routeCheckProspective({ lat, lng, duration, serviceIdentity, serviceLabels, serviceKey, surface }),
-        excludeServiceIds,
-      },
+      target: routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId }),
       floor, verifiedOnly,
       ...(verifiedOnly ? { budgetMs: VERIFIED_CHECK_BUDGET_MS } : {}),
     };
@@ -1850,7 +1845,7 @@ async function certifyConfirmationGraced(candidates, targetOpts) {
     const routeCheck = require('../services/scheduling/customer-route-check');
     const { slots } = await routeCheck.filterOfferedSlots({
       surface: 'confirm_grace', mode: 'shadow', slots: gracedOnly,
-      target: { prospective: routeCheckProspective(targetOpts), excludeServiceIds: targetOpts.excludeServiceIds },
+      target: routeCheckTargetSpec(targetOpts),
       durationMinutes: targetOpts.duration, today: targetOpts.today, floor: false,
     });
     const certified = new Set(Array.isArray(slots) ? slots : []);
@@ -1863,16 +1858,17 @@ async function certifyConfirmationGraced(candidates, targetOpts) {
 async function applyRouteCheckWithFunnelFallback({
   routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, routeCheckOpts,
 }) {
-  let routeCandidates = await applyRouteCheck(routeCheck, funneledCandidates, routeCheckOpts);
-  if (offerFunnel && routeCandidates.length === 0 && funneledCandidates.length < stampedCandidates.length) {
-    const failed = new Set(funneledCandidates);
+  let effectiveFunneled = funneledCandidates;
+  let routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, routeCheckOpts);
+  if (offerFunnel && routeCandidates.length === 0 && effectiveFunneled.length < stampedCandidates.length) {
+    const failed = new Set(effectiveFunneled);
     const remaining = stampedCandidates.filter((c) => !failed.has(c));
     if (remaining.length) {
-      const refunneled = await funnelOfferPool(remaining, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
-      routeCandidates = await applyRouteCheck(routeCheck, refunneled, routeCheckOpts);
+      effectiveFunneled = await funnelOfferPool(remaining, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
+      routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, routeCheckOpts);
     }
   }
-  return routeCandidates;
+  return { routeCandidates, effectiveFunneled };
 }
 
 function fallbackRouteCandidates(candidates, stripUncertified) {
@@ -2436,7 +2432,7 @@ function routeCheckSurfaceFor(surface, noCustomerReads) {
   return noCustomerReads ? null : surface;
 }
 
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], routeCheckServiceId = null, serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -2872,18 +2868,18 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // GATE_CUSTOMER_ROUTE_CHECK (customer-route-check.js): null with the gate
   // off or no surface named, and nothing below runs.
   const routeCheckSurface = routeCheckSurfaceFor(surface, noCustomerReads);
-  const routeCheck = routeCheckPlan({ surface: routeCheckSurface, lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly, serviceIdentity, serviceLabels, serviceKey });
+  const routeCheck = routeCheckPlan({ surface: routeCheckSurface, lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly, serviceIdentity, serviceLabels, serviceKey, routeCheckServiceId });
   // South-zone day funnel (GATE_SOUTH_ZONE_DAY_FUNNEL), opt-in per caller with the address text
   // (the lead assessment link): the pool narrows BEFORE the customer route check, as on the estimate page.
   const funneledCandidates = await funnelOfferPool(stampedCandidates, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
   // Practice line (noCustomerReads=true) must never read customers via route check: drop uncertified graced slots.
-  const confirmTarget = !routeCheckSurface && !noCustomerReads ? { lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface } : null;
-  const routeCandidates = await applyRouteCheckWithFunnelFallback({
+  const confirmTarget = !routeCheckSurface && !noCustomerReads ? { lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId } : null;
+  const { routeCandidates, effectiveFunneled } = await applyRouteCheckWithFunnelFallback({
     routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates,
     routeCheckOpts: { stripUncertified: Boolean(routeCheckSurface) || Boolean(noCustomerReads), confirmTarget },
   });
   const mrMap = dedupeBestByStart(routeCandidates);
-  const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates);
+  const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, effectiveFunneled);
   await maybeAddBookingMakeRoomSlot({
     allowMakeRoom, makeRoomTargetStart, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds,
     candidateMap: mrMap, offerFunnel, funnelSeedDate, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,

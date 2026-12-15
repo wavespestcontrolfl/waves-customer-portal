@@ -8441,7 +8441,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           // record the refused slot key so it can never reappear on refresh.
           setDeadHoldNote(null);
           setCtaPhase('slot_conflict');
-          const refusedKey = String(body.slotId || selectedSlotId || '').split('.')[0];
+          const refusedKey = body.offerExpired ? '' : String(body.slotId || selectedSlotId || '').split('.')[0];
           if (refusedKey) setExcludedSlotKeys((prev) => (prev.includes(refusedKey) ? prev : [...prev, refusedKey]));
           setSlotsRefreshSignal((v) => v + 1);
         } else if (/estimate is no longer active/i.test(message)) {

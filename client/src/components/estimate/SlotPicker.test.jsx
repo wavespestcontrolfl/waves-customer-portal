@@ -1204,7 +1204,7 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
       return Promise.resolve(jsonResponse({
         primary: [slot('2099-06-01_13-00_tech-1.111.120.sig1', '2099-06-01', { windowStart: '13:00', routeOptimal: true })],
         expander: [],
-        metadata: { firstDayAvailability: { date: '2099-06-01', count: 1 } },
+        metadata: { firstDayAvailability: { date: '2099-06-01', openCount: 1 } },
       }));
     });
     vi.stubGlobal('fetch', fetchMock);

@@ -371,35 +371,26 @@ async function resolveStopCoords(db, scheduledServiceId) {
 }
 
 const CANDIDATE_LINE_RANK = Symbol('candidateLineRank');
-
 function dropUngraced(slots) {
-  return Array.isArray(slots) && slots.some(slotNeedsArrivalGrace)
-    ? slots.filter((s) => !slotNeedsArrivalGrace(s))
-    : slots;
+  return Array.isArray(slots) && slots.some(slotNeedsArrivalGrace) ? slots.filter((s) => !slotNeedsArrivalGrace(s)) : slots;
 }
-
 function tagGracedCandidate(candidate, usedGrace, lineRank = 0) {
   candidate[CANDIDATE_LINE_RANK] = lineRank;
   return usedGrace ? markNeedsArrivalGrace(candidate) : candidate;
 }
-
 function candidateSlotKey(slot, startTime, usedGrace) {
   return usedGrace ? `${slot.date}|${startTime}|g:${slot.technician?.id || ''}` : `${slot.date}|${startTime}`;
 }
-
 function outranksSameStartCandidate(incoming, existing) {
   const inRank = incoming[CANDIDATE_LINE_RANK] ?? 0;
   const exRank = existing[CANDIDATE_LINE_RANK] ?? 0;
-  if (inRank !== exRank) return inRank < exRank;
-  return slotNeedsArrivalGrace(existing) && !slotNeedsArrivalGrace(incoming);
+  return inRank !== exRank ? inRank < exRank : (slotNeedsArrivalGrace(existing) && !slotNeedsArrivalGrace(incoming));
 }
-
 function dedupeBestByStart(candidates) {
   const map = new Map();
   for (const c of candidates) {
     const k = `${c.date}|${c.start_time}`;
-    const existing = map.get(k);
-    if (!existing || outranksSameStartCandidate(c, existing)) map.set(k, c);
+    if (!map.has(k) || outranksSameStartCandidate(c, map.get(k))) map.set(k, c);
   }
   return map;
 }
