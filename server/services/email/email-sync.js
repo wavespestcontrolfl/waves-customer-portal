@@ -6,31 +6,16 @@ const { isInternalEmailRecipient } = require('../../utils/internal-email-recipie
 const { STALE_EMAIL_MAX_AGE_MS, STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
 
 const RECOVERY_LOOKBACK_BUFFER_MS = 2 * 24 * 60 * 60 * 1000;
-
-function isHistoryExpiredError(err) {
-  if (!err) return false;
-  return Number(err.code) === 404
-    || Number(err.status) === 404
-    || Number(err.response?.status) === 404
-    || err.code === 'HISTORY_BACKLOG_EXCEEDED';
-}
-
-// Expired-cursor recovery scans only recent mail (since last_sync_at - 2d,
-// capped at 14d max lookback and at least 2d back) instead of re-listing the
-// entire multi-year mailbox on every deploy.
+const isHistoryExpiredError = (err) => Boolean(err)
+  && (Number(err.code) === 404 || Number(err.status) === 404 || Number(err.response?.status) === 404 || err.code === 'HISTORY_BACKLOG_EXCEEDED');
 function buildRecoveryPlan(state, now = new Date()) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
   const maxLookbackMs = nowMs - STALE_EMAIL_MAX_AGE_MS;
-  const lastSyncMs = state?.last_sync_at ? new Date(state.last_sync_at).getTime() : NaN;
+  const lastSyncMs = (!state?.errors && state?.last_sync_at) ? new Date(state.last_sync_at).getTime() : NaN;
   const rawStartMs = Number.isFinite(lastSyncMs) ? Math.max(lastSyncMs - RECOVERY_LOOKBACK_BUFFER_MS, maxLookbackMs) : maxLookbackMs;
   const safeStartMs = Math.min(rawStartMs, nowMs - RECOVERY_LOOKBACK_BUFFER_MS);
   const gapTruncated = Number.isFinite(lastSyncMs) && lastSyncMs < maxLookbackMs;
-  return {
-    query: `after:${Math.floor(safeStartMs / 1000)}`,
-    gapTruncated,
-    gapStartAt: gapTruncated ? new Date(lastSyncMs) : null,
-    windowStartAt: new Date(safeStartMs),
-  };
+  return { query: `after:${Math.floor(safeStartMs / 1000)}`, gapTruncated, gapStartAt: gapTruncated ? new Date(lastSyncMs) : null, windowStartAt: new Date(safeStartMs) };
 }
 const buildRecoveryListQuery = (state, now = new Date()) => buildRecoveryPlan(state, now).query;
 function fullSyncListPlan(state, initialConnect) {
@@ -44,10 +29,8 @@ async function reportRecoveryGapIfTruncated(plan) {
   logger.warn(`[email-sync] Recovery window capped at 14d — skipped gap ${plan.gapStartAt.toISOString()}..${plan.windowStartAt.toISOString()}`);
   try {
     await require('../admin-alert-compose').raiseAdminAlert('system', {
-      area: 'System', action: 'review skipped Gmail archive gap',
-      why: 'Gmail sync was offline over two weeks, so older mail was not backfilled.',
-      severity: 'needs-you', link: '/admin/communications#tab=email',
-      subject: { type: 'check', id: `email-sync-gap:${gapDay}` }, doneWhen: 'office_checked', who: 'person',
+      area: 'System', action: 'review skipped Gmail archive gap', why: 'Gmail sync was offline over two weeks, so older mail was not backfilled.',
+      severity: 'needs-you', link: '/admin/communications#tab=email', subject: { type: 'check', id: `email-sync-gap:${gapDay}` }, doneWhen: 'office_checked', who: 'person',
     }, {
       bell: true, dedupeKey: `email-sync-gap:${gapDay}`,
       detail: `Recovery scanned from ${plan.windowStartAt.toISOString()}; messages between ${plan.gapStartAt.toISOString()} and ${plan.windowStartAt.toISOString()} were not backfilled.`,
@@ -55,22 +38,19 @@ async function reportRecoveryGapIfTruncated(plan) {
     });
   } catch (err) { logger.error(`[email-sync] recovery-gap alert failed: ${err.message}`); }
 }
-
-function isFullSyncBackfillMessage(parsed, initialConnect, scanBoundary) {
+const isFullSyncBackfillMessage = (parsed, initialConnect, scanBoundary) => {
   const receivedTs = parsed.received_at ? new Date(parsed.received_at).getTime() : 0;
   return (initialConnect && Boolean(scanBoundary) && receivedTs < scanBoundary.getTime()) || isStaleInboundEmail(parsed);
-}
-async function applySkipLiveAutomationFields(emailData, backfill) {
+};
+async function applySkipLiveAutomationFields(emailData, parsed, backfill) {
+  const labelIds = parsed.label_ids || [];
+  emailData.is_archived = !labelIds.includes('INBOX') || labelIds.includes('TRASH');
   emailData.auto_action = backfill ? 'backfill_skipped' : STALE_EMAIL_SKIPPED;
   if (await bellClaimColumnExists()) emailData.customer_bell_settled_at = new Date();
 }
 async function maybeTrashBlockedInbound(parsed, emailData, skipLiveAutomation, approvalControlEarly) {
   if (skipLiveAutomation || approvalControlEarly) return null;
-  const blocked = await isBlocked(parsed.from_address, {
-    gmailId: parsed.gmail_id, gmailThreadId: parsed.gmail_thread_id,
-    authResults: parsed.authentication_results, receivedAt: parsed.received_at,
-  });
-  if (!blocked) return null;
+  if (!(await isBlocked(parsed.from_address, { gmailId: parsed.gmail_id, gmailThreadId: parsed.gmail_thread_id, authResults: parsed.authentication_results, receivedAt: parsed.received_at }))) return null;
   try { await gmailClient.trashMessage(parsed.gmail_id); } catch { /* non-critical */ }
   Object.assign(emailData, { is_archived: true, classification: 'spam', auto_action: 'blocked_sender_trashed' });
   const blockedInsert = await db('emails').insert(emailData).onConflict('gmail_id').ignore().returning('id');
@@ -190,14 +170,10 @@ async function syncEmails() {
       await emailActions.sweepPendingRegulatoryAlerts()
         .catch((err) => logger.warn(`[email-sync] regulatory alert sweep failed: ${err.message}`));
     }
-    await require('./email-classifier').sweepDeferredClassifications()
-      .catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`));
-
-    if (state?.last_history_id) {
-      return incrementalSync(state);
-    } else {
-      return fullSync(state);
-    }
+    const result = state?.last_history_id ? await incrementalSync(state) : await fullSync(state);
+    const { sweepDeferredClassifications } = require('./email-classifier');
+    setImmediate(() => sweepDeferredClassifications({ batchSize: 10 }).catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`)));
+    return result;
   })().finally(() => { SYNC_IN_FLIGHT = null; });
   return SYNC_IN_FLIGHT;
 }
@@ -636,7 +612,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
 
   // Historical / backfill mail is pre-settled at insert so it never burns AI
   // classifier spend, auto-restocks old Amazon receipts, or rings bells.
-  if (skipLiveAutomation) await applySkipLiveAutomationFields(emailData, backfill);
+  if (skipLiveAutomation) await applySkipLiveAutomationFields(emailData, parsed, backfill);
   // The row and its attachment rows commit together: a failed attachment
   // insert rolls the email back as well, so the message fails and the sync
   // retries it whole. A row committed alone would take the existing-row path
@@ -987,14 +963,6 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
 }
 
 module.exports = {
-  syncEmails,
-  upsertEmail,
-  replyToInvalidOnInsert,
-  resolveReplyToFields,
-  customerEmailBellEligible,
-  sweepUnclaimedCustomerEmailBells,
-  NEVER_RING_CLASSES,
-  isHistoryExpiredError,
-  buildRecoveryPlan,
-  buildRecoveryListQuery,
+  syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible,
+  sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES, isHistoryExpiredError, buildRecoveryPlan, buildRecoveryListQuery,
 };

@@ -301,6 +301,9 @@ describe('Gmail expired-cursor detection and bounded recovery sync', () => {
 
     const futureSkew = emailSync.buildRecoveryListQuery({ last_sync_at: new Date(NOW.getTime() + 3 * DAY_MS) }, NOW);
     expect(futureSkew).toBe(`after:${Math.floor((NOW.getTime() - 2 * DAY_MS) / 1000)}`);
+
+    const legacyError = emailSync.buildRecoveryListQuery({ last_sync_at: new Date(NOW.getTime() - 10 * 60 * 1000), errors: 'previous failure' }, NOW);
+    expect(legacyError).toBe(`after:${Math.floor((NOW.getTime() - 14 * DAY_MS) / 1000)}`);
   });
 
   test('recovery fullSync passes bounded after: query instead of unbounded empty query and skips automation on stale mail', async () => {
@@ -365,6 +368,16 @@ describe('Gmail expired-cursor detection and bounded recovery sync', () => {
     expect(gmail.trashMessage).not.toHaveBeenCalled();
     expect(dispatchWithFallback).not.toHaveBeenCalled();
     expect(tables.emails[0].auto_action).toBe('backfill_skipped');
+    expect(tables.emails[0].is_archived).toBe(false);
+
+    // Archived historical mail (no INBOX label) is stored archived, never cluttering the active inbox
+    await emailSync.upsertEmail({
+      gmail_id: 'bf-arch', gmail_thread_id: 't-bf-arch', from_address: 'old@example.invalid',
+      from_name: 'Old', to_address: 'contact@wavespestcontrol.com', subject: 'Archived',
+      body_text: 'Archived', label_ids: ['CATEGORY_UPDATES'], received_at: new Date(Date.now() - 90 * DAY_MS),
+      is_read: true, is_starred: false, has_attachments: false, attachments: [],
+    }, { backfill: true });
+    expect(tables.emails[1].is_archived).toBe(true);
   });
   test('recovery fullSync raises a deduplicated gap alert when outage exceeded 14 days', async () => {
     installDb({

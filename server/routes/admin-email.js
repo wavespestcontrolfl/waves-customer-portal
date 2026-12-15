@@ -891,6 +891,9 @@ router.post('/message/:id/reclassify', async (req, res) => {
     // fires, so an off-vocabulary verdict truthfully leaves every state
     // unchanged. Only after validation does the route persist the category
     // and run the auto-action exactly once.
+    if (/^classify_cap_/.test(email.auto_action || '')) {
+      await db('emails').where({ id: email.id }).where('auto_action', 'like', 'classify_cap_%').update({ auto_action: null, updated_at: new Date() });
+    }
     const { EMAIL_CATEGORIES, classifyEmailContent } = require('../services/email/email-classifier');
     let classification;
     let aiVerdict = null;
@@ -916,7 +919,6 @@ router.post('/message/:id/reclassify', async (req, res) => {
       classification: classification.category,
       classification_confidence: classification.confidence,
       extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, { ...classification, manual_reclassified: true })),
-      ...(/^classify_cap_/.test(email.auto_action || '') ? { auto_action: null } : {}),
       updated_at: new Date(),
     });
     if (staffPick) {

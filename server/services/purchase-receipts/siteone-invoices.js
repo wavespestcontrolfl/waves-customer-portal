@@ -53,6 +53,7 @@ function findSiteOneInvoiceEmails(floor, conn = db) {
       .where((store) => store.whereRaw('LOWER(from_address) LIKE ?', [`%${STORE_DOMAIN}`]).whereRaw('subject ILIKE ?', ['SiteOne Confirmation%Invoice%']))
       .orWhere((billing) => billing.whereRaw('LOWER(from_address) = ?', [BILLING_FROM]).whereRaw('subject ILIKE ?', ['%Your Invoice From SiteOne%'])))
     .where('received_at', '>=', floor)
+    .whereRaw("COALESCE(auto_action, '') NOT IN ('backfill_skipped', 'stale_email_skipped')")
     .orderBy('received_at', 'asc');
 }
 

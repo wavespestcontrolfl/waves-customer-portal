@@ -131,6 +131,7 @@ const DEFERRED_RETRY_MS = 10 * 60 * 1000;
 const MAX_DEFERRED_FAILURES = 3;
 let lastCapAlertHour = null;
 let capAlertInFlightHour = null;
+let deferredSweepInFlight = false;
 let testFallbackBucket = { bucket: null, count: 0 };
 const hourBucketFor = (nowMs) => new Date(nowMs).toISOString().slice(0, 13);
 const getHourlyClassifyCap = () => {
@@ -240,34 +241,31 @@ async function preflightClassifyGuard(email, nowDate) {
   }
   return true;
 }
-const RETRY_OR_LEASE_ACTIONS = [
-  CLASSIFY_CAP_PROCESSING,
-  ...Array.from({ length: MAX_DEFERRED_FAILURES - 1 }, (_, i) => `${CLASSIFY_CAP_DEFERRED}:${i + 1}`),
-  ...Array.from({ length: MAX_DEFERRED_FAILURES - 1 }, (_, i) => `${CLASSIFY_CAP_PROCESSING}:${i + 1}`),
-];
-const whereDeferredEligible = (q, nowMs) => q
-  .where({ is_archived: false })
+const RETRY_OR_LEASE_ACTIONS = [CLASSIFY_CAP_PROCESSING, ...[1, 2].flatMap((n) => [`${CLASSIFY_CAP_DEFERRED}:${n}`, `${CLASSIFY_CAP_PROCESSING}:${n}`])];
+const whereDeferredEligible = (q, nowMs) => q.where({ is_archived: false })
   .where((c) => c.whereNull('classification').orWhere('classification', 'vendor'))
-  .where((s) => s.where({ auto_action: CLASSIFY_CAP_DEFERRED })
-    .orWhere((r) => r.whereIn('auto_action', RETRY_OR_LEASE_ACTIONS).where('updated_at', '<', new Date(nowMs - DEFERRED_RETRY_MS))));
+  .where((s) => s.where({ auto_action: CLASSIFY_CAP_DEFERRED }).orWhere((r) => r.whereIn('auto_action', RETRY_OR_LEASE_ACTIONS).where('updated_at', '<', new Date(nowMs - DEFERRED_RETRY_MS))));
 async function sweepDeferredClassifications({ now, batchSize = 25 } = {}) {
-  const getNow = () => (now ? (now instanceof Date ? now : new Date(now)) : new Date());
-  const startDate = getNow();
-  if (!(await hasHourlyClassifyCapacity(startDate.getTime()))) return 0;
-  const rows = await db('emails').where((q) => whereDeferredEligible(q, startDate.getTime()))
-    .where('received_at', '>=', new Date(startDate.getTime() - STALE_EMAIL_MAX_AGE_MS)).orderBy('received_at', 'asc').limit(batchSize);
-  let processed = 0;
-  for (const row of rows) {
-    const tickNow = getNow();
-    if (!(await hasHourlyClassifyCapacity(tickNow.getTime()))) break;
-    const attempts = deferredAttemptsOf(row.auto_action);
-    const procAction = attempts ? `${CLASSIFY_CAP_PROCESSING}:${attempts}` : CLASSIFY_CAP_PROCESSING;
-    const claimed = await db('emails').where({ id: row.id }).where((q) => whereDeferredEligible(q, tickNow.getTime()))
-      .update({ auto_action: procAction, updated_at: tickNow });
-    if (!claimed) continue;
-    if (await classifyEmail({ ...row, auto_action: procAction }, { now: tickNow })) processed += 1;
-  }
-  return processed;
+  if (deferredSweepInFlight) return 0;
+  deferredSweepInFlight = true;
+  try {
+    const getNow = () => (now ? (now instanceof Date ? now : new Date(now)) : new Date());
+    const startDate = getNow();
+    if (!(await hasHourlyClassifyCapacity(startDate.getTime()))) return 0;
+    const rows = await db('emails').where((q) => whereDeferredEligible(q, startDate.getTime()))
+      .where('received_at', '>=', new Date(startDate.getTime() - STALE_EMAIL_MAX_AGE_MS)).orderBy('received_at', 'asc').limit(batchSize);
+    let processed = 0;
+    for (const row of rows) {
+      const tickNow = getNow();
+      if (!(await hasHourlyClassifyCapacity(tickNow.getTime()))) break;
+      const attempts = deferredAttemptsOf(row.auto_action);
+      const procAction = attempts ? `${CLASSIFY_CAP_PROCESSING}:${attempts}` : CLASSIFY_CAP_PROCESSING;
+      const claimed = await db('emails').where({ id: row.id }).where((q) => whereDeferredEligible(q, tickNow.getTime()))
+        .update({ auto_action: procAction, updated_at: tickNow });
+      if (claimed && await classifyEmail({ ...row, auto_action: procAction }, { now: tickNow })) processed += 1;
+    }
+    return processed;
+  } finally { deferredSweepInFlight = false; }
 }
 function validateClassificationResult(result, emailId) {
   const validCategory = typeof result.category === 'string' && EMAIL_CATEGORIES.includes(result.category);
