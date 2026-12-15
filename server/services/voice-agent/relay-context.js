@@ -33,6 +33,7 @@
 const logger = require('../logger');
 const { maskPhone } = require('./relay-protocol');
 const { DAY_ONLY_ARRIVAL_NOTE } = require('../day-only-ai-context');
+const { phoneIdentityKey } = require('../../utils/phone');
 
 // Fail-closed gate. Mirrors isRelayEnabled's style in relay-protocol.js but is
 // deliberately INDEPENDENT of VOICE_RELAY_ENABLED.
@@ -592,6 +593,20 @@ function lastTenDigits(value) {
  * and the disclosure `tier` that follows from it: 'full' ONLY on
  * customers.phone, 'redacted' for every contact-slot hit.
  */
+function isUnconfirmedAutoLinkedSlot(row, phone) {
+  let prefs = row?.service_preferences;
+  if (typeof prefs === 'string') {
+    try { prefs = JSON.parse(prefs); } catch { prefs = null; }
+  }
+  if (!prefs || typeof prefs !== 'object') return false;
+  const canonKey = phoneIdentityKey(String(phone || ''));
+  if (!canonKey) return false;
+  const autoList = Array.isArray(prefs.auto_linked_sms_slot_phones) ? prefs.auto_linked_sms_slot_phones : [];
+  if (!autoList.some((e) => e && phoneIdentityKey(String(e.phone_key || '')) === canonKey)) return false;
+  const confList = Array.isArray(prefs.office_confirmed_slot_phones) ? prefs.office_confirmed_slot_phones : [];
+  return !confList.some((e) => e && phoneIdentityKey(String(e.phone_key || '')) === canonKey && Boolean(e.by && e.at));
+}
+
 async function findUniqueCustomerByAni(phone) {
   const key = aniDigitKey(phone);
   if (!key) return null;
@@ -605,7 +620,7 @@ async function findUniqueCustomerByAni(phone) {
         this.orWhereRaw(`RIGHT(regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10) = ?`, [key]);
       }
     })
-    .select('id', 'first_name', 'member_since', 'pipeline_stage', ...CONTACT_MATCH_PHONE_COLS)
+    .select('id', 'first_name', 'member_since', 'pipeline_stage', 'service_preferences', ...CONTACT_MATCH_PHONE_COLS)
     .limit(2);
   if (rows.length !== 1) {
     if (rows.length > 1) {
@@ -621,6 +636,15 @@ async function findUniqueCustomerByAni(phone) {
     .slice()
     .sort((a, b) => (a === AUTHENTICATING_PHONE_COL ? -1 : b === AUTHENTICATING_PHONE_COL ? 1 : 0))
     .find((col) => lastTenDigits(row[col]) === key) || null;
+  // Unconfirmed auto-linked slots (SMS or call CRM address link) must NEVER leak
+  // customer context into the voice relay until staff confirm them.
+  if (matchedColumn !== AUTHENTICATING_PHONE_COL && isUnconfirmedAutoLinkedSlot(row, phone)) {
+    logger.info(
+      `[voice-relay-context] ${maskPhone(phone)} matched customer ${row.id} on an unconfirmed auto-linked slot `
+      + `(${matchedColumn || 'unattributable'}) — treating as unknown`
+    );
+    return null;
+  }
   // Fail closed: a column set the SQL matched but JS could not attribute (a
   // column the SELECT did not return, an odd stored format) is NOT the
   // account holder's own line.
