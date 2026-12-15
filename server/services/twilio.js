@@ -13,7 +13,11 @@ const { lockSmsPhone } = require("../utils/customer-comms-lock");
 
 function standaloneMetadataPatch(options) {
   if (!options?.standaloneContact && !options?.onsiteContact) return {};
-  return { standalone_contact: true, ...(options.onsiteContact ? { onsite_contact: true } : {}) };
+  return {
+    standalone_contact: true,
+    ...(options.onsiteContact ? { onsite_contact: true } : {}),
+    ...(options.onSiteVisitId ? { scheduled_service_id: options.onSiteVisitId } : {}),
+  };
 }
 
 function touchpointMetadataPatch(options, sentToKnownOwnerPhone) {

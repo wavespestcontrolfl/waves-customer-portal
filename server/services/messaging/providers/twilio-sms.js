@@ -124,9 +124,11 @@ async function sendViaTwilio(input, hooks = {}) {
 }
 
 function standaloneSendOptions(input) {
+  const visitId = input?.metadata?.scheduled_service_id || null;
   return {
     standaloneContact: input?.standaloneContact === true,
     onsiteContact: Boolean(input?.metadata && input.metadata.onsite_contact === true),
+    ...(visitId ? { onSiteVisitId: visitId } : {}),
   };
 }
 

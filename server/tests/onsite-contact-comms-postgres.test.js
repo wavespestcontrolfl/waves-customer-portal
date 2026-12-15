@@ -290,7 +290,19 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
         message_type: 'manual',
         metadata: JSON.stringify({ standalone_contact: true, onsite_contact: true, scheduled_service_id: visitId }),
       }).returning('id');
-      createdSmsLogIds.push(outSms.id);
+      // A future unsent scheduled customer row must NOT override the sent standalone outbound text.
+      const [scheduledRow] = await db('sms_log').insert({
+        customer_id: sharedCustomerId,
+        direction: 'outbound',
+        from_phone: ENDPOINT,
+        to_phone: SHARED_PHONE,
+        message_body: 'Queued future reminder',
+        status: 'scheduled',
+        message_type: 'reminder',
+        metadata: JSON.stringify({}),
+        created_at: new Date(Date.now() + 60_000),
+      }).returning('id');
+      createdSmsLogIds.push(outSms.id, scheduledRow.id);
 
       const res = Object.assign(new EventEmitter(), {
         statusCode: 200,
@@ -329,6 +341,34 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
       const customerConvs = await db('conversations').where({ customer_id: sharedCustomerId }).select('id');
       expect(customerConvs).toEqual([]);
     } finally {
+      if (prevWebhooks === undefined) delete process.env.GATE_TWILIO_WEBHOOKS;
+      else process.env.GATE_TWILIO_WEBHOOKS = prevWebhooks;
+    }
+  });
+
+  test('inbound webhook returns 503 and releases dedupe claim when standalone lookup fails before persistence', async () => {
+    const prevWebhooks = process.env.GATE_TWILIO_WEBHOOKS;
+    process.env.GATE_TWILIO_WEBHOOKS = 'true';
+    const retrySid = `SMonsite503${runDigits}${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    createdWebhookSids.push(retrySid);
+    const onSiteComms = require('../services/onsite-contact-comms');
+    const spy = jest.spyOn(onSiteComms, 'resolveInboundCustomerOrStandalone').mockRejectedValueOnce(new Error('transient db outage'));
+    try {
+      const res = Object.assign(new EventEmitter(), {
+        statusCode: 200,
+        status(code) { this.statusCode = code; return this; },
+        type() { return this; },
+        send(body) { this.body = body; this.emit('finish'); return this; },
+      });
+      await inboundSmsHandler({
+        body: { From: SHARED_PHONE, To: ENDPOINT, Body: 'Gate code 9911', MessageSid: retrySid, NumMedia: '0' },
+        headers: {},
+      }, res);
+      expect(res.statusCode).toBe(503);
+      const claim = await db('inbound_webhook_events').where({ twilio_sid: retrySid }).first();
+      expect(claim).toBeUndefined();
+    } finally {
+      spy.mockRestore();
       if (prevWebhooks === undefined) delete process.env.GATE_TWILIO_WEBHOOKS;
       else process.env.GATE_TWILIO_WEBHOOKS = prevWebhooks;
     }

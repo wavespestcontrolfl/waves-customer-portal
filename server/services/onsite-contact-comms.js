@@ -48,50 +48,33 @@ async function resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocke
   const resolved = await resolveVisitContact(conn, { scheduledServiceId: onSiteVisitId, target: 'onsite', lockRow });
   if (resolved.error) return resolved;
   const normalizedTo = toE164(to);
-  if (!normalizedTo || normalizedTo !== resolved.phone) {
-    return { error: 'to must match the visit on-site contact phone', status: 400 };
-  }
+  if (!normalizedTo || normalizedTo !== resolved.phone) return { error: 'to must match the visit on-site contact phone', status: 400 };
   if (checkSmsBlocked) {
-    const blocked = await isOnSiteSmsBlocked({
-      phoneE164: resolved.phone, phoneKey: resolved.phoneKey, customerId: resolved.visit.customer_id, conn, strict: true,
-    });
+    const blocked = await isOnSiteSmsBlocked({ phoneE164: resolved.phone, phoneKey: resolved.phoneKey, customerId: resolved.visit.customer_id, conn, strict: true });
     if (blocked) return { error: 'Opted out of texts — call only', status: 409, code: 'ONSITE_SMS_OPTED_OUT' };
   }
   return resolved;
 }
 
-const bearerCheckHasCustomerBoundLink = (b) => Boolean(
-  b && (b.customerId || b.contracts || b.cards || b.projectReports || b.statements
-    || b.preps || b.moves || b.consultationLeadId || b.estimateLeadId),
-);
+const bearerCheckHasCustomerBoundLink = (b) => Boolean(b && (b.customerId || b.contracts || b.cards || b.projectReports || b.statements || b.preps || b.moves || b.consultationLeadId || b.estimateLeadId));
 
 async function hasDisallowedOnSitePortalLink(ccl, cleanBody, conn) {
-  if (ccl.linkTextUnstable(cleanBody) || ccl.nestedOwnedLinkRuns(cleanBody).length > 0 || ccl.ownedPortalLinkSpans(cleanBody).length > 0) {
-    return true;
-  }
-  const presence = await ccl.composerOnlyLinkPresence(cleanBody, { includeVerifyOnly: true }, conn);
-  if (presence.present) return true;
+  if (ccl.linkTextUnstable(cleanBody) || ccl.nestedOwnedLinkRuns(cleanBody).length > 0 || ccl.ownedPortalLinkSpans(cleanBody).length > 0) return true;
+  if ((await ccl.composerOnlyLinkPresence(cleanBody, { includeVerifyOnly: true }, conn)).present) return true;
   const { owners, unresolved } = await ccl.linkOwnersInBody(cleanBody, conn);
   return owners.length > 0 || unresolved.length > 0;
 }
 
 async function checkOnSiteSmsBodyPolicy(cleanBody, targetPhone, conn = db) {
-  if (require('./review-ask-history').looksLikeReviewAsk(cleanBody)) {
-    return { status: 409, error: 'Review requests cannot be sent to a visit on-site contact.' };
-  }
+  if (require('./review-ask-history').looksLikeReviewAsk(cleanBody)) return { status: 409, error: 'Review requests cannot be sent to a visit on-site contact.' };
   const ccl = require('./composer-customer-links');
   const toLast10 = phoneKeyOf(targetPhone);
   try {
-    const autopay = await ccl.autopayLinkSendCheck(cleanBody, toLast10, { trustedCustomerId: null });
-    if (autopay.present) return { status: 409, error: 'Auto Pay links cannot be sent to a visit on-site contact.' };
-    if (await hasDisallowedOnSitePortalLink(ccl, cleanBody, conn)) {
-      return { status: 409, error: 'Customer or portal links cannot be sent to a visit on-site contact.' };
-    }
+    if ((await ccl.autopayLinkSendCheck(cleanBody, toLast10, { trustedCustomerId: null })).present) return { status: 409, error: 'Auto Pay links cannot be sent to a visit on-site contact.' };
+    if (await hasDisallowedOnSitePortalLink(ccl, cleanBody, conn)) return { status: 409, error: 'Customer or portal links cannot be sent to a visit on-site contact.' };
     const bearer = await ccl.bearerLinkSendCheck(cleanBody, toLast10, { trustedCustomerId: null, usDestination: true });
     if (!bearer.ok) return { status: 409, error: bearer.error };
-    if (bearerCheckHasCustomerBoundLink(bearer)) {
-      return { status: 409, error: 'Customer-bound links cannot be sent to a visit on-site contact.' };
-    }
+    if (bearerCheckHasCustomerBoundLink(bearer)) return { status: 409, error: 'Customer-bound links cannot be sent to a visit on-site contact.' };
   } catch {
     return { status: 503, error: 'Could not verify links in this message — try again in a moment.' };
   }
@@ -101,12 +84,8 @@ async function checkOnSiteSmsBodyPolicy(cleanBody, targetPhone, conn = db) {
 function buildOnSiteSmsHandoff({ req, onSiteVisitId, targetPhone }) {
   return (dispatch) => db.transaction(async (trx) => {
     await lockSmsPhone(trx, targetPhone);
-    const live = await resolveAdminOnSiteTarget({
-      req, onSiteVisitId, to: targetPhone, checkSmsBlocked: true, conn: trx, lockRow: true,
-    });
-    if (live?.error) {
-      return { ok: false, code: live.code || 'ONSITE_TARGET_CHANGED', reason: live.error, retryable: false };
-    }
+    const live = await resolveAdminOnSiteTarget({ req, onSiteVisitId, to: targetPhone, checkSmsBlocked: true, conn: trx, lockRow: true });
+    if (live?.error) return { ok: false, code: live.code || 'ONSITE_TARGET_CHANGED', reason: live.error, retryable: false };
     return dispatch(trx);
   });
 }
@@ -202,7 +181,7 @@ async function matchStandaloneOnSiteReply(conn, { fromPhone, toPhone }) {
   const cutoff = new Date(Date.now() - STANDALONE_REPLY_WINDOW_HOURS * 3600 * 1000);
   const latestOutbound = await excludeUnresolvedSendReservations(conn('sms_log'))
     .where({ direction: 'outbound' }).where('created_at', '>=', cutoff)
-    .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered', 'blocked')")
+    .whereRaw("status IN ('queued', 'sent', 'delivered', 'accepted', 'sending')")
     .whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [fromVars])
     .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVars])
     .orderBy('created_at', 'desc').orderBy('id', 'desc').first('id', 'customer_id', 'metadata');

@@ -455,7 +455,8 @@ router.post('/sms', async (req, res) => {
       || await isAffirmativeReactionToAutomatedText(Body, From, To));
     const isAiNumber = ['18559260203', '8559260203'].includes((To || '').replace(/\D/g, ''));
     const onSiteComms = require('../services/onsite-contact-comms');
-    const { customer, standaloneReply } = await onSiteComms.resolveInboundCustomerOrStandalone(db, { fromPhone: From, toPhone: To, body: Body, findCustomer: findSingleCustomerByPhone });
+    const { customer, standaloneReply } = await onSiteComms.resolveInboundCustomerOrStandalone(db, { fromPhone: From, toPhone: To, body: Body, findCustomer: findSingleCustomerByPhone })
+      .catch((err) => { sourcePersistenceFailed = true; throw err; });
 
     // Event-driven health rescore on a hot inbound signal (competitor mention,
     // cancellation, price complaint). Fire-and-forget so it never delays the
@@ -1180,7 +1181,7 @@ router.post('/sms', async (req, res) => {
     // Keep both source rows, then stop before lead creation, quoting,
     // notifications or any auto-reply. This also covers tracking/tech lines.
     if (solicitationEnforced && !tagReleased) return res.type('text/xml').send('<Response></Response>');
-    if (standaloneReply) { res.type('text/xml').send('<Response></Response>'); void ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, skipLeadDraft: true }); return; }
+    if (standaloneReply) { res.type('text/xml').send('<Response></Response>'); void ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, skipLeadDraft: true, skipHouseholdLink: true, allowTrackingLines: true }); return; }
 
     // Test answer in the customer's language (GATE_SMS_ANY_LANGUAGE_TRIAL, read inside; its own
     // gate): registered here, right after the source row is kept and before any consuming branch
@@ -2220,7 +2221,7 @@ async function ringInboundNotifications(ctx) {
   try {
     let knownInboundNotified = await require('../services/sms-reply-alert-delivery').ringUnknownOfficeText({
       customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-      To, From, MessageSid, message: Body, mediaCount,
+      To, From, MessageSid, message: Body, mediaCount, skipHouseholdLink: ctx.skipHouseholdLink, allowTrackingLines: ctx.allowTrackingLines,
     });
     if (customer && ringable && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
       knownInboundNotified = await ringKnownCustomerBell({

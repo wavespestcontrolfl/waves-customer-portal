@@ -486,4 +486,62 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     expect(ordinary.recipientCustomerId).toBe(CUSTOMER_ID);
     expect(ordinary.customerName).toBe('Chris Carter');
   });
+
+  test('twilio-sms provider forwards scheduled_service_id alongside standaloneContact/onsiteContact', async () => {
+    const twilioSvc = require('../services/twilio');
+    const sendSpy = jest.fn(async () => ({ sid: 'SM_prov_1', status: 'queued' }));
+    twilioSvc.sendSMS = sendSpy;
+    const provider = require('../services/messaging/providers/twilio-sms');
+    await provider.sendViaTwilio({
+      to: ONSITE_PHONE,
+      body: 'Tech is 5 minutes out.',
+      channel: 'sms',
+      audience: 'lead',
+      purpose: 'conversational',
+      customerId: undefined,
+      standaloneContact: true,
+      metadata: { original_message_type: 'manual', onsite_contact: true, scheduled_service_id: VISIT_ID },
+    });
+    expect(sendSpy).toHaveBeenCalledWith(
+      ONSITE_PHONE,
+      'Tech is 5 minutes out.',
+      expect.objectContaining({
+        customerId: null,
+        standaloneContact: true,
+        onsiteContact: true,
+        onSiteVisitId: VISIT_ID,
+      }),
+    );
+  });
+
+  test('ringUnknownOfficeText with skipHouseholdLink and allowTrackingLines rings tracking lines without running household auto-link', async () => {
+    const hhSvc = require('../services/sms-household-link');
+    const hhSpy = jest.spyOn(hhSvc, 'resolveOrAutoLinkHouseholdForInbound').mockResolvedValue({ displayLabel: 'Leaked Household' });
+    const notifTriggers = require('../services/notification-triggers');
+    const triggerSpy = jest.spyOn(notifTriggers, 'triggerNotification').mockResolvedValue({ bellWritten: true });
+    try {
+      const { ringUnknownOfficeText } = require('../services/sms-reply-alert-delivery');
+      const delivered = await ringUnknownOfficeText({
+        customer: null,
+        staffSender: false,
+        smsReaction: false,
+        courtesyOnly: false,
+        isAiNumber: false,
+        numberConfig: { type: 'domain_tracking', label: 'Website', domain: 'example-pest.com' },
+        To: '+19412975749',
+        From: ONSITE_PHONE,
+        MessageSid: 'SM_track_standalone_1',
+        message: 'Gate code 4821 for buyer inspection',
+        mediaCount: 0,
+        skipHouseholdLink: true,
+        allowTrackingLines: true,
+      });
+      expect(delivered).toBe(true);
+      expect(hhSpy).not.toHaveBeenCalled();
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({ name: null, phone: ONSITE_PHONE }), expect.anything());
+    } finally {
+      hhSpy.mockRestore();
+      triggerSpy.mockRestore();
+    }
+  });
 });
