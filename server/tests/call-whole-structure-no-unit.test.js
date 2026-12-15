@@ -857,13 +857,13 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(slab.status).toBe('validated_accept');
     expect(slab.wholeStructureUnitWaived.service).toBe('termite_slab_pretreat');
 
-    // Residential street names containing "Bay" (e.g. "100 Bay Rd") MUST still waive cleanly.
+    // Residential street names containing "Bay" or words beginning with "ste" ("steps", "Sterling") MUST still waive cleanly.
     const bayStreet = wholeStructureUnitWaiverForCall({
       addressValidation: AV_UNIT_MISSING,
       extracted: baseExtracted,
       preAdoptionExtracted: { ...baseExtracted },
       services: CATALOG,
-      transcription: 'Caller: We need a WDO inspection at 100 Bay Rd.',
+      transcription: 'Caller: What are the next steps for our WDO inspection at 100 Bay Rd in Sterling?',
       v2Extraction: baseV2({
         property: {
           property_type: 'multi_family',

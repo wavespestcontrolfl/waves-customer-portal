@@ -1457,8 +1457,8 @@ describe('codex #6046 round 11', () => {
           specific_service_name: 'Waves Assessment',
           price_discussed: true,
           quoted_price_usd: null,
-          price_offered_by_staff: true,
-          price_accepted_by_caller: false,
+          price_offered_by_staff: null,
+          price_accepted_by_caller: null,
           price_is_final: null,
           quote_requested: true,
           quote_promised: false,
@@ -1566,11 +1566,14 @@ describe('codex #6046 round 11', () => {
         }), badTranscript, [baseSynth])).toBe(false);
       }
 
-      // Unrelated "No gate code", negated objection ("$350 is not too much"), cross-sentence question ("No gate code. Was that $350?"), and later acceptance MUST fail closed.
+      // Unrelated "No gate code", unrelated "too much", negated objection, cross-sentence question, same-turn reversal, and cross-turn condition MUST fail closed.
       for (const badDeclineLine of [
         'Caller: No gate code, just pull up front.',
+        'Caller: There is too much activity in the kitchen.',
+        'Caller: No gate code, $350 works for us.',
         'Caller: $350 is not too much.',
         'Caller: No gate code. Was that $350?',
+        'Caller: No, $350 is too much. Actually, $350 is fine.',
       ]) {
         const badDeclineTranscript = DECLINED_TRANSCRIPT.replace(
           'Caller: No, $350 is too much right now. Can someone just take a look first?',
@@ -1578,6 +1581,10 @@ describe('codex #6046 round 11', () => {
         );
         expect(declinedQuoteFreeAssessment(baseV2, badDeclineTranscript, [baseSynth])).toBe(false);
       }
+
+      // Cross-turn condition ("Only if you sign up for service") in a separate Agent turn MUST fail closed.
+      const crossTurnCondition = `${DECLINED_TRANSCRIPT}\nAgent: Only if you sign up for service.`;
+      expect(declinedQuoteFreeAssessment(baseV2, crossTurnCondition, [baseSynth])).toBe(false);
 
       for (const lateAcceptLine of [
         "Caller: Actually, I'll take it for $350.",
