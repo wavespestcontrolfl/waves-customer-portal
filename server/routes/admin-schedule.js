@@ -18985,14 +18985,14 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // (the assignment's scope, the cadence rewrite, the hours it copies, the visits it adds). The office is
       // told about the plan's OTHER visits from the rows the save leaves: the day-off line, or the shift line,
       // of each one it added or left on another day, technician or block. The edited visit was told above.
-      editWarnings.push(...(await require('../services/scheduling/plan-office-lines').planOfficeLines(trx, req.params.id, planBefore))
-        .filter((line) => !editWarnings.includes(line)));
+      editWarnings.push(...(await require('../services/scheduling/plan-office-lines').planOfficeLines(trx, req.params.id, planBefore)).filter((line) => !editWarnings.includes(line)));
       // Staff route insertion:
       // an edit that moved this visit (another day, start or technician)
       // numbers its technician's day in the order the save check certified,
       // unless the office typed a new route number (the form sends the stored
       // one back on every save).
-      const routeNumberTyped = Number.isInteger(updates.route_order) && updates.route_order !== (commsPeek?.route_order ?? null);
+      const routeNumberTyped = Number.isInteger(updates.route_order)
+        && updates.route_order !== (commsPeek?.route_order ?? null);
       if (useArrivalWindows && (scheduleMoveForNotice || assignmentNeedsChange) && !routeNumberTyped) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
