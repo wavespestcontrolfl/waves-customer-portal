@@ -39,7 +39,7 @@ let decisions;
 
 function chain(overrides = {}) {
   const q = {};
-  for (const method of ['where', 'whereRaw', 'leftJoin', 'insert', 'onConflict', 'ignore']) q[method] = jest.fn(() => q);
+  for (const method of ['where', 'whereRaw', 'whereNull', 'whereNotNull', 'leftJoin', 'insert', 'onConflict', 'ignore']) q[method] = jest.fn(() => q);
   q.first = jest.fn(async () => null);
   q.returning = jest.fn(async () => [{ id: 'claim-1' }]);
   q.update = jest.fn(async () => 1);

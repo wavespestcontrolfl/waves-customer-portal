@@ -4,12 +4,15 @@
  * Open Card Dispute AI Kill-Switch Guard.
  *
  * Blocks automated AI SMS sending and unanswered-reply auto-sending whenever
- * a customer has ANY open billing dispute across Waves' three canonical
- * dispute sources:
- *   1. `payments.status = 'disputed'`
+ * a customer has ANY currently open billing dispute across Waves' four
+ * canonical dispute sources:
+ *   1. Open `payments.status = 'disputed'` rows (excluding closed lost
+ *      disputes stamped `metadata->>'dispute_final' IS NOT NULL`)
  *   2. Active dispute `collection_hold` flag in `collections_flags`
  *      (via canonical `customerHasActiveCollectionHold`)
  *   3. `annual_prepay_terms.dispute_suspended_at IS NOT NULL`
+ *   4. Unresolved partial combined-payment disputes in `stripe_orphan_charges`
+ *      (`resolved = false` and `stripe_payment_intent_id LIKE '%:partial-dispute:%'`)
  *
  * Fail-closed: any database error or missing customerId returns
  * `{ open: true, reasons: ['lookup_failed'] }` so automated AI messaging never
@@ -19,19 +22,55 @@
 const db = require('../models/db');
 const { customerHasActiveCollectionHold } = require('./collections/collection-hold');
 
+const RAW_OPEN_DISPUTE_SQL = `
+  SELECT (
+    EXISTS (
+      SELECT 1 FROM payments
+      WHERE customer_id = ? AND status = 'disputed'
+        AND (metadata IS NULL OR metadata->>'dispute_final' IS NULL)
+    )
+    OR EXISTS (
+      SELECT 1 FROM collections_flags
+      WHERE customer_id = ? AND flag_type = 'collection_hold'
+        AND released_at IS NULL
+        AND LOWER(COALESCE(reason, '')) LIKE 'dispute%'
+    )
+    OR EXISTS (
+      SELECT 1 FROM annual_prepay_terms
+      WHERE customer_id = ? AND dispute_suspended_at IS NOT NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM stripe_orphan_charges
+      WHERE customer_id = ? AND COALESCE(resolved, false) = false
+        AND stripe_payment_intent_id LIKE '%:partial-dispute:%'
+    )
+  ) AS open_dispute
+`;
+
 async function hasOpenCustomerDispute(customerId, conn = db) {
   if (!customerId) {
     return { open: true, reasons: ['missing_customer_id'] };
   }
   try {
-    const [disputedPayment, collectionHold, prepaySuspended] = await Promise.all([
+    if (typeof conn !== 'function' && conn && typeof conn.raw === 'function') {
+      const res = await conn.raw(RAW_OPEN_DISPUTE_SQL, [customerId, customerId, customerId, customerId]);
+      const open = res?.rows?.[0]?.open_dispute === true;
+      return { open, reasons: open ? ['open_dispute_raw'] : [] };
+    }
+    const [disputedPayment, collectionHold, prepaySuspended, partialDispute] = await Promise.all([
       conn('payments')
         .where({ customer_id: customerId, status: 'disputed' })
+        .whereRaw("(metadata IS NULL OR metadata->>'dispute_final' IS NULL)")
         .first('id'),
       customerHasActiveCollectionHold(customerId, conn),
       conn('annual_prepay_terms')
         .where({ customer_id: customerId })
         .whereNotNull('dispute_suspended_at')
+        .first('id'),
+      conn('stripe_orphan_charges')
+        .where({ customer_id: customerId })
+        .whereRaw('COALESCE(resolved, false) = false')
+        .whereRaw("stripe_payment_intent_id LIKE '%:partial-dispute:%'")
         .first('id'),
     ]);
 
@@ -39,12 +78,22 @@ async function hasOpenCustomerDispute(customerId, conn = db) {
     if (disputedPayment) reasons.push('disputed_payment');
     if (collectionHold) reasons.push('collection_dispute_hold');
     if (prepaySuspended) reasons.push('annual_prepay_dispute_suspended');
+    if (partialDispute) reasons.push('partial_combined_dispute');
     return { open: reasons.length > 0, reasons };
   } catch {
     return { open: true, reasons: ['lookup_failed'] };
   }
 }
 
+function openDisputeProviderPreSendCheck({ customerId }) {
+  return async (handoffArg = {}) => {
+    const conn = typeof handoffArg === 'function' ? handoffArg : (handoffArg && handoffArg.dbi) || db;
+    const state = await hasOpenCustomerDispute(customerId, conn);
+    return state.open ? { ok: false, code: 'open_dispute_hold', reason: 'open_dispute_hold' } : { ok: true };
+  };
+}
+
 module.exports = {
   hasOpenCustomerDispute,
+  openDisputeProviderPreSendCheck,
 };

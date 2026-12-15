@@ -41,6 +41,13 @@ describe('still-seeing-bugs-triage', () => {
       verdict: 'watch',
       includeReserviceLink: false,
     });
+    // Missing or blank daysSinceService must NEVER coerce to 0 (same-day normal)
+    for (const missing of [null, undefined, '', '   ']) {
+      expect(triageStillSeeingBugs({ pestFamily: 'ants', daysSinceService: missing })).toMatchObject({
+        verdict: 'watch',
+        includeReserviceLink: false,
+      });
+    }
   });
 
   test('every triage explanation passes customerCopyViolations and never mentions brand names or mix rates', () => {

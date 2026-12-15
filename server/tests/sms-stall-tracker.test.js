@@ -62,6 +62,7 @@ describe('sms-stall-tracker', () => {
         expect.objectContaining({
           customerId: 'c-1',
           dedupeKey: 'sms-stall-overdue:sms-overdue',
+          link: '/admin/communications?thread=c-1',
           metadata: expect.objectContaining({ smsLogId: 'sms-overdue', promise: true }),
         }),
       );

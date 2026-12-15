@@ -46,8 +46,15 @@ function unknownResult(reason) {
 async function verifyWindowsDry({ windows, fromMs, nowMs, latitude, longitude, fetchForecast, fetchQuarterHours }) {
   for (const w of windows) {
     const toMs = fromMs + w.minutes * 60000;
-    const args = { latitude, longitude, from: new Date(fromMs), to: new Date(toMs), timeoutMs: 2500 };
-    const result = w.minutes < QUARTER_HOUR_BELOW_MINUTES
+    const isShort = w.minutes < QUARTER_HOUR_BELOW_MINUTES;
+    const slotMs = isShort ? 15 * 60000 : HOUR_MS;
+    // Align to enclosing full slot boundaries so [encFrom, encTo] is a superset
+    // of [fromMs, toMs]: only when the full enclosing upper bound is < 0.25 in
+    // can we honestly confirm the window stayed dry without missing edge minutes.
+    const encFrom = Math.floor(fromMs / slotMs) * slotMs;
+    const encTo = Math.ceil(toMs / slotMs) * slotMs;
+    const args = { latitude, longitude, from: new Date(encFrom), to: new Date(encTo), timeoutMs: 2500 };
+    const result = isShort
       ? (typeof fetchQuarterHours === 'function' ? await fetchQuarterHours(args).catch(() => null) : null)
       : await fetchForecast({ ...args, now: new Date(nowMs), exactTotal: true }).catch(() => null);
     if (!result || result.status !== 'ok') return false;

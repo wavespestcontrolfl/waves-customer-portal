@@ -17,9 +17,18 @@ const { followUpDueAt, loadSlaCalendar } = require('./followup-sla-watcher');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { phoneIdentityKey } = require('../utils/phone');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const {
+  operatorReplySql,
+  smsDeliveredSql,
+  personCallBackSql,
+  connectedOutboundCallSql,
+  STAFF_CALL_SOURCES,
+} = require('./staff-contact');
 
 const DEFAULT_OPEN_MINUTES = 30;
-const LOOKBACK_HOURS = 48;
+// 7-day lookback covers multi-day holiday/weekend closures so stalls sent before
+// consecutive closed days never age out before 30 open minutes elapse.
+const LOOKBACK_HOURS = 7 * 24;
 const STALL_MAX_CHARS = 180;
 const STALL_RE = /\b(checking (?:on (?:it|that|this)|with (?:the |my |our )?(?:tech|office|team|billing|him|her))|let me check|i(?:'ll| will) check|looking into (?:it|that|this)|look into (?:it|that|this)|check with (?:the |my |our )?(?:tech|office|team|billing|him|her)|get(?:ting)? back to you|take a look|one moment|bear with me|still checking|still looking)\b/i;
 const SUBSTANTIVE_RE = /\b(confirmed|scheduled|booked|rescheduled|all set|paid|refunded|credited|updated|canceled|cancelled|on the way|en route|arriving)\b/i;
@@ -67,8 +76,8 @@ async function findOverdueStallThreads({
   const outbounds = await excludeUnresolvedSendReservations(
     conn('sms_log')
       .where({ direction: 'outbound' })
-      .whereIn('message_type', ['manual', 'ai_approved', 'ai_revised'])
-      .whereIn('status', ['queued', 'sent', 'delivered'])
+      .whereRaw(operatorReplySql('sms_log'))
+      .whereRaw(smsDeliveredSql('sms_log'))
       .whereNotNull('customer_id')
       .where('created_at', '>=', since),
   )
@@ -84,6 +93,7 @@ async function findOverdueStallThreads({
     .whereIn('customer_id', customerIds)
     .where('created_at', '>=', since)
     .modify((q) => whereNotSandboxCall(q))
+    .whereRaw(`(${personCallBackSql('call_log')} OR (call_log.source IN (${STAFF_CALL_SOURCES.map((s) => `'${s}'`).join(', ')}) AND ${connectedOutboundCallSql('call_log')}))`)
     .select('id', 'customer_id', 'created_at');
 
   const overdue = [];
@@ -126,7 +136,7 @@ async function notifyOverdueStallThreads({
           promise: true,
           subject: { type: 'customer', id: String(item.customerId) },
           doneWhen: 'staff_replied',
-          link: `/admin/messages?customerId=${encodeURIComponent(String(item.customerId))}`,
+          link: `/admin/communications?thread=${encodeURIComponent(String(item.customerId))}`,
         },
         {
           customerId: item.customerId,

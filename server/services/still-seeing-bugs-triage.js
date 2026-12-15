@@ -148,7 +148,9 @@ function triageSpecialty(days, categoryNote) {
 
 function triageStillSeeingBugs({ pestFamily, productCategory = null, daysSinceService } = {}) {
   const canonicalPest = PEST_ALIASES[normalizeKey(pestFamily)] || null;
-  const days = Number(daysSinceService);
+  const blankDays = daysSinceService == null
+    || (typeof daysSinceService === 'string' && !daysSinceService.trim());
+  const days = blankDays ? NaN : Number(daysSinceService);
   const categoryKey = normalizeKey(productCategory);
   const categoryNote = CATEGORY_NOTES[categoryKey] || null;
 

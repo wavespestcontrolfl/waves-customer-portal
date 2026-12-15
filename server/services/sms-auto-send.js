@@ -932,6 +932,9 @@ function autoSendMessage({ claim, gratitudeLane, reply, customerId, checkHandoff
         billingFingerprint !== undefined && !claim.unanswered
           ? require('./billing-fingerprint').billingUnchangedProviderPreSendCheck({ customerId, fingerprint: billingFingerprint, zelle })
           : undefined,
+        // Open card dispute kill-switch recheck at provider boundary so disputes opened
+        // between claim and Twilio handoff still block autonomous SMS.
+        require('./open-dispute-guard').openDisputeProviderPreSendCheck({ customerId }),
         laneFields.providerPreSendCheck,
         // unanswered-text lane, the final STATE read before the provider (only the single billing fingerprint query follows it):
         // the customer texted again, someone called, a visit moved, the phone changed hands

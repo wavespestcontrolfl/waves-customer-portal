@@ -32,7 +32,7 @@ describe('rain-after-treatment-proof', () => {
     expect(res.customerNote).not.toMatch(/free|re-?treat|return visit/i);
   });
 
-  test('returns cured_before_rain when settled weather confirms < 0.25 in during rainfast window', async () => {
+  test('returns cured_before_rain only when enclosing full slot window confirms < 0.25 in; off-hour edge rain fails closed to unknown', async () => {
     const fetchForecast = jest.fn(async () => ({
       status: 'ok',
       precipitationInTotalExact: 0.05,
@@ -42,6 +42,25 @@ describe('rain-after-treatment-proof', () => {
     expect(res).toMatchObject({
       status: 'cured_before_rain',
       needsOfficeReview: false,
+      promiseFreeRetreat: false,
+    });
+
+    // Off-hour visit 12:30-15:30: inner whole hours 13:00-15:00 had 0.10 in (no breach),
+    // but enclosing full slots 12:00-16:00 had 0.35 in -> cannot prove dry -> unknown + office review
+    const offHourFetch = jest.fn(async ({ from, to }) => ({
+      status: 'ok',
+      precipitationInTotalExact: (to.getTime() - from.getTime()) > 3 * 3600000 ? 0.35 : 0.1,
+      fetchedAt: '2026-12-10T19:00:00.000Z',
+    }));
+    const uncertain = await evaluateRainAfterTreatment({
+      ...baseArgs,
+      completedAt: '2026-12-10T12:30:00.000Z',
+      fetchForecast: offHourFetch,
+    });
+    expect(uncertain).toMatchObject({
+      status: 'unknown',
+      reason: 'weather_unreadable',
+      needsOfficeReview: true,
       promiseFreeRetreat: false,
     });
   });

@@ -5,45 +5,72 @@ jest.mock('../services/collections/collection-hold', () => ({
 }));
 
 const { customerHasActiveCollectionHold } = require('../services/collections/collection-hold');
-const { hasOpenCustomerDispute } = require('../services/open-dispute-guard');
+const { hasOpenCustomerDispute, openDisputeProviderPreSendCheck } = require('../services/open-dispute-guard');
 
-function makeMockDb({ disputedPayment = null, prepaySuspended = null, throwErr = null } = {}) {
-  return jest.fn((table) => {
+function makeMockDb({ disputedPayment = null, prepaySuspended = null, partialDispute = null, throwErr = null } = {}) {
+  const calls = [];
+  const fn = jest.fn((table) => {
     const chain = {
-      where: () => chain,
-      whereNotNull: () => chain,
+      where: (...a) => { calls.push({ table, m: 'where', a }); return chain; },
+      whereRaw: (...a) => { calls.push({ table, m: 'whereRaw', a }); return chain; },
+      whereNotNull: (...a) => { calls.push({ table, m: 'whereNotNull', a }); return chain; },
       first: async () => {
         if (throwErr) throw throwErr;
         if (table === 'payments') return disputedPayment;
         if (table === 'annual_prepay_terms') return prepaySuspended;
+        if (table === 'stripe_orphan_charges') return partialDispute;
         return null;
       },
     };
     return chain;
   });
+  fn._calls = calls;
+  return fn;
 }
 
 describe('open-dispute-guard (AI kill-switch)', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  test('returns open: false when no disputed payment, dispute hold, or prepay dispute suspension exists', async () => {
+  test('returns open: false when no open disputed payment, hold, prepay suspension, or partial dispute exists', async () => {
     customerHasActiveCollectionHold.mockResolvedValue(false);
-    const res = await hasOpenCustomerDispute('cust-clean', makeMockDb());
+    const mockDb = makeMockDb();
+    const res = await hasOpenCustomerDispute('cust-clean', mockDb);
     expect(res).toEqual({ open: false, reasons: [] });
+    // Excludes closed lost disputes (metadata.dispute_final IS NULL)
+    expect(mockDb._calls.some((c) => c.table === 'payments' && c.m === 'whereRaw' && String(c.a[0]).includes('dispute_final'))).toBe(true);
   });
 
-  test('blocks when payments.status = disputed, collection dispute hold, or annual_prepay_terms.dispute_suspended_at is set', async () => {
+  test('blocks on open disputed payment, collection dispute hold, prepay suspension, or unresolved partial combined dispute', async () => {
     customerHasActiveCollectionHold.mockResolvedValue(false);
-    const fromPayment = await hasOpenCustomerDispute('cust-1', makeMockDb({ disputedPayment: { id: 'p-1' } }));
-    expect(fromPayment).toEqual({ open: true, reasons: ['disputed_payment'] });
+    expect(await hasOpenCustomerDispute('cust-1', makeMockDb({ disputedPayment: { id: 'p-1' } }))).toEqual({
+      open: true, reasons: ['disputed_payment'],
+    });
 
     customerHasActiveCollectionHold.mockResolvedValue(true);
-    const fromHold = await hasOpenCustomerDispute('cust-2', makeMockDb());
-    expect(fromHold).toEqual({ open: true, reasons: ['collection_dispute_hold'] });
+    expect(await hasOpenCustomerDispute('cust-2', makeMockDb())).toEqual({
+      open: true, reasons: ['collection_dispute_hold'],
+    });
 
     customerHasActiveCollectionHold.mockResolvedValue(false);
-    const fromPrepay = await hasOpenCustomerDispute('cust-3', makeMockDb({ prepaySuspended: { id: 't-1' } }));
-    expect(fromPrepay).toEqual({ open: true, reasons: ['annual_prepay_dispute_suspended'] });
+    expect(await hasOpenCustomerDispute('cust-3', makeMockDb({ prepaySuspended: { id: 't-1' } }))).toEqual({
+      open: true, reasons: ['annual_prepay_dispute_suspended'],
+    });
+
+    expect(await hasOpenCustomerDispute('cust-4', makeMockDb({ partialDispute: { id: 'o-1' } }))).toEqual({
+      open: true, reasons: ['partial_combined_dispute'],
+    });
+  });
+
+  test('providerPreSendCheck rechecks disputes on the handoff connection ({ dbi }) and fails closed on error', async () => {
+    customerHasActiveCollectionHold.mockResolvedValue(false);
+    const check = openDisputeProviderPreSendCheck({ customerId: 'cust-1' });
+    expect(await check({ dbi: makeMockDb() })).toEqual({ ok: true });
+    expect(await check({ dbi: makeMockDb({ disputedPayment: { id: 'p-1' } }) })).toEqual({
+      ok: false, code: 'open_dispute_hold', reason: 'open_dispute_hold',
+    });
+    expect(await check({ dbi: makeMockDb({ throwErr: new Error('db down') }) })).toEqual({
+      ok: false, code: 'open_dispute_hold', reason: 'open_dispute_hold',
+    });
   });
 
   test('fails closed on missing customerId or DB lookup failure', async () => {
