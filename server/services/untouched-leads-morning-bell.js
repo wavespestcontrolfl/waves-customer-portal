@@ -32,7 +32,9 @@ const CANDIDATE_STATUSES = OPEN_LEAD_STATUSES;
 const EXCLUDED_CALL_DISPOSITIONS = new Set([
   'spam_discarded', 'spam', 'wrong_number_closed', 'no_action_needed', 'booked', 'new_lead_booked',
 ]);
-const SHARED_IDENTITY_SKIPS = new Set(['shared_phone', 'shared_email', 'multiple_open_leads_for_customer']);
+const SHARED_IDENTITY_SKIPS = new Set([
+  'shared_phone', 'shared_email', 'multiple_open_leads_for_customer', 'reopened_by_person',
+]);
 const CHANNEL_LABELS = Object.freeze({
   website_quote: 'website quote', form: 'web form', call: 'call', voicemail: 'voicemail', email: 'email', sms: 'text',
 });
@@ -120,14 +122,15 @@ function maxMsByKey(rows, keyFn, msFn) {
 async function loadCustomerBookingsAndQuotes(conn, leads) {
   const customerIds = [...new Set(leads.map((l) => l.customer_id).filter(Boolean).map(String))];
   const estimateIds = [...new Set(leads.map((l) => l.estimate_id).filter(Boolean).map(String))];
+  const leadIds = [...new Set(leads.map((l) => l.id).filter(Boolean).map(String))];
   const earliestMs = Math.min(...leads.map((l) => asMs(inboundAtOf(l))).filter(Number.isFinite));
-  if (!Number.isFinite(earliestMs)) return { bookedByCustomer: new Map(), directQuoteById: new Map(), customerQuotes: new Map() };
+  if (!Number.isFinite(earliestMs)) return { bookedByCustomer: new Map(), directQuoteById: new Map(), quoteByLeadId: new Map(), customerQuotes: new Map() };
   const earliest = new Date(earliestMs);
   const { whereLiveBooking } = require('./admin-alert-relevance');
   const { handedOffWithin, whereEstimateOwnedByAny, ESTIMATE_OWNER_SQL, HANDOFF_COLS, latestHandoffAt } = require('./call-commitments');
   const handoffMs = (row) => latestHandoffAt(row)?.getTime() || 0;
 
-  const [visits, directQuotes, ownedQuotes] = await Promise.all([
+  const [visits, directQuotes, leadQuotes, ownedQuotes] = await Promise.all([
     customerIds.length
       ? whereLiveBooking(conn('scheduled_services').whereIn('customer_id', customerIds))
         .where('created_at', '>', earliest).select('customer_id', 'created_at')
@@ -136,6 +139,10 @@ async function loadCustomerBookingsAndQuotes(conn, leads) {
       ? handedOffWithin(conn('estimates').whereIn('estimates.id', estimateIds), earliest)
         .select(...HANDOFF_COLS(conn), conn.raw(`${ESTIMATE_OWNER_SQL} as owner_customer_id`))
       : [],
+    leadIds.length
+      ? handedOffWithin(conn('estimates').whereRaw("estimates.estimate_data->>'lead_id' = ANY(?)", [leadIds]), earliest)
+        .select(...HANDOFF_COLS(conn), conn.raw("estimates.estimate_data->>'lead_id' as linked_lead_id"), conn.raw(`${ESTIMATE_OWNER_SQL} as owner_customer_id`))
+      : [],
     customerIds.length
       ? whereEstimateOwnedByAny(
         handedOffWithin(conn('estimates'), earliest),
@@ -143,18 +150,21 @@ async function loadCustomerBookingsAndQuotes(conn, leads) {
       ).select(...HANDOFF_COLS(conn), conn.raw(`${ESTIMATE_OWNER_SQL} as owner_customer_id`))
       : [],
   ]);
-  const directQuoteById = new Map();
-  for (const q of directQuotes || []) {
-    const ms = handoffMs(q);
-    if (!q?.id || ms <= 0) continue;
-    const prev = directQuoteById.get(String(q.id));
-    if (!prev || ms > prev.ms) {
-      directQuoteById.set(String(q.id), { ms, ownerCustomerId: q.owner_customer_id ? String(q.owner_customer_id) : null });
+  const indexOwned = (rows, keyFn) => {
+    const out = new Map();
+    for (const q of rows || []) {
+      const key = keyFn(q);
+      const ms = handoffMs(q);
+      if (!key || ms <= 0) continue;
+      const prev = out.get(key);
+      if (!prev || ms > prev.ms) out.set(key, { ms, ownerCustomerId: q.owner_customer_id ? String(q.owner_customer_id) : null });
     }
-  }
+    return out;
+  };
   return {
     bookedByCustomer: maxMsByKey(visits, (v) => (v.customer_id ? String(v.customer_id) : null), (v) => asMs(v.created_at)),
-    directQuoteById,
+    directQuoteById: indexOwned(directQuotes, (q) => (q?.id ? String(q.id) : null)),
+    quoteByLeadId: indexOwned(leadQuotes, (q) => (q?.linked_lead_id ? String(q.linked_lead_id) : null)),
     customerQuotes: maxMsByKey(ownedQuotes, (q) => (q?.owner_customer_id ? String(q.owner_customer_id) : null), handoffMs),
   };
 }
@@ -166,7 +176,7 @@ async function loadSharedCustomerEmails(conn, sharedLeads, earliest) {
   const recipientText = "LOWER(CONCAT_WS(',', er.to_address, er.cc_address, er.bcc_address))";
   const rows = await conn('emails as er').whereRaw(personSentFilter('er')).where('er.received_at', '>', earliest)
     .whereRaw(`EXISTS (SELECT 1 FROM unnest(?::text[]) AS a(addr) WHERE strpos(${recipientText}, a.addr) > 0)`, [addrs])
-    .select('er.id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at');
+    .select('er.id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at');
   const out = [];
   for (const row of rows || []) {
     const ms = asMs(row.received_at);
@@ -241,8 +251,10 @@ function hasPostInboundEvidence(lead, verdict, maps) {
   if (verdict && !verdict.skip) return true;
   const floorMs = effectiveFloorMs(lead, verdict);
   const eid = lead.estimate_id ? String(lead.estimate_id) : null;
+  const lid = lead.id ? String(lead.id) : null;
   const cid = lead.customer_id ? String(lead.customer_id) : null;
   if (eid && directQuoteMatchesLead(lead, maps.directQuoteById.get(eid), floorMs)) return true;
+  if (lid && directQuoteMatchesLead(lead, maps.quoteByLeadId?.get(lid), floorMs)) return true;
   if (cid && (maps.bookedByCustomer.get(cid) || 0) > floorMs) return true;
   return Boolean(cid && (maps.customerQuotes.get(cid) || 0) > floorMs);
 }
