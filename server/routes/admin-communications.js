@@ -2647,7 +2647,9 @@ router.get('/log', async (req, res, next) => {
         // service-contact numbers (customerId above is the REPLY recipient and
         // stays null then). Call actions send it as a soft customerIdHint,
         // which /call re-validates against that customer's known numbers.
-        linkedCustomerId: m.customer_id || fallbackCustomer?.id || null,
+        // Display-only household attribution stays out of linkedCustomerId (carried
+        // on householdContact.customerId instead) so /call customerIdHint is unchanged.
+        linkedCustomerId: m.customer_id || (householdContact ? null : (fallbackCustomer?.id || null)),
         ...(householdContact ? { householdContact } : {}),
         createdAt: m.effective_created_at || m.created_at,
         isRead: !!m.is_read,

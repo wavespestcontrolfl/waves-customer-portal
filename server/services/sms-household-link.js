@@ -126,10 +126,11 @@ async function resolveSavedHouseholdSmsContactsBatch(dbLike, phones) {
   const allDigits = [];
   for (const raw of phones || []) {
     const key = phoneIdentityKey(raw);
-    if (!key) continue;
+    const variants = key ? phoneMatchDigits(raw) : [];
+    if (!key || !variants.length) continue;
     if (!wantedKeys.has(key)) {
       wantedKeys.add(key);
-      allDigits.push(...phoneMatchDigits(raw));
+      allDigits.push(...variants);
     }
   }
   if (!wantedKeys.size || !allDigits.length) return new Map();

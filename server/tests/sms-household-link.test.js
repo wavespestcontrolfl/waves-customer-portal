@@ -153,6 +153,17 @@ describe('sms-household-link Part 1: saved household attribution (display-only)'
     expect(batch.has('9415550122')).toBe(false);
     expect(batch.has('9415550101')).toBe(false);
 
+    // Mixed batch with an invalid/short phone key must skip keys that have no phoneMatchDigits variants.
+    const dbMixed = makeFakeDb({
+      customers: [
+        makeCustomer({ id: CUST_ID, service_contact_phone: HOUSEHOLD_PHONE, service_contact2_phone: '12345' }),
+        makeCustomer({ id: OTHER_CUST_ID, phone: ALT_PHONE, service_contact_phone: '12345' }),
+      ],
+    });
+    const mixedBatch = await resolveSavedHouseholdSmsContactsBatch(dbMixed, [HOUSEHOLD_PHONE, '12345']);
+    expect(mixedBatch.has('9415550142')).toBe(true);
+    expect(mixedBatch.has('12345')).toBe(false);
+
     expect(await listUniqueHouseholdPhonesForCustomer(db, CUST_ID)).toEqual([HOUSEHOLD_PHONE, SECOND_HH_PHONE]);
   });
 
