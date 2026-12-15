@@ -220,6 +220,7 @@ async function hasWavesOutboundToSenderInThread({
   emailId = null,
   receivedAt = null,
   authResults = null,
+  failClosed,
 } = {}) {
   if (!gmailThreadId || !fromAddress) return false;
   const { senderMailbox } = require('./vendor-sender');
@@ -230,7 +231,7 @@ async function hasWavesOutboundToSenderInThread({
   if (!hasAlignedAuth(authResults, senderDomain)) return false;
 
   const sharedDomain = isProtectedDomain(senderDomain);
-  const senderOrg = psl.get(senderDomain) || null;
+  const senderOrg = psl.get(senderDomain);
   try {
     const q = db('emails')
       .where('gmail_thread_id', gmailThreadId)
@@ -243,11 +244,11 @@ async function hasWavesOutboundToSenderInThread({
     return (sentRows || []).some((row) => recipientMatchesSender(row, mailbox, senderDomain, senderOrg, sharedDomain));
   } catch (err) {
     logger.warn(`[spam-blocker] outbound thread lookup failed: ${err.message}`);
-    return false;
+    return Boolean(failClosed);
   }
 }
 
-async function isProtectedFromAutoBlock(email, fromAddress, domain) {
+async function isProtectedFromAutoBlock(email, fromAddress, domain, { failClosed = false } = {}) {
   // Never let an automatic classifier decision suppress Waves-owned or
   // critical platform mail. These senders carry customer replies, account
   // security notices, GBP, GSC, calendar, and infrastructure alerts.
@@ -271,6 +272,7 @@ async function isProtectedFromAutoBlock(email, fromAddress, domain) {
     emailId: email.id,
     receivedAt: email.received_at,
     authResults: email.authentication_results,
+    failClosed,
   })) return true;
   // Don't block known good domains
   if (await db('vendor_email_domains').where('domain', domain).first()) return true;
@@ -406,6 +408,15 @@ function buildRepairBlockPatch(existing, filterId, reason) {
   return patch;
 }
 
+async function convertApprovedRowWithoutFilter(existing, reason) {
+  if (existing.reason !== OWNER_APPROVED_UNSUB_REASON) return existing;
+  const [converted] = await db('blocked_email_senders')
+    .where({ id: existing.id, reason: OWNER_APPROVED_UNSUB_REASON })
+    .update({ reason: reason || 'Manual block' })
+    .returning('*');
+  return converted || await db('blocked_email_senders').where({ id: existing.id }).first() || existing;
+}
+
 async function manualBlockSender({ email_address, domain, reason } = {}) {
   const scope = validateManualBlockScope({ email_address, domain, reason });
   if (scope.error) return { error: scope.error };
@@ -492,7 +503,7 @@ async function manualBlockSender({ email_address, domain, reason } = {}) {
         await rollbackFilter('cas-lost');
         entry = await db('blocked_email_senders').where({ id: existing.id }).first() || existing;
       }
-    }
+    } else entry = await convertApprovedRowWithoutFilter(existing, reason);
     logger.info(`[spam-blocker] Manual re-block ${filterId ? 'repaired the missing Gmail filter for' : 'found no Gmail filter and could not create one for'} ${blockEmail ? `sender ${redactEmail(blockEmail)}` : `domain @${blockDomain}`}`);
     return {
       success: true,
@@ -868,18 +879,19 @@ async function isBlocked(fromAddress, { gmailId = null, gmailThreadId = null, au
   const exactBlocked = await db('blocked_email_senders')
     .where('email_address', normalized)
     .first();
+  let activeExact = exactBlocked;
   if (exactBlocked && exactBlocked.reason === OWNER_APPROVED_UNSUB_REASON) {
     await stripStrayCleanupFilter(exactBlocked);
-    return false;
+    activeExact = null;
   }
 
   const governmentSender = isGovernmentDomain(domain);
   if (await isProtectedIdentity(normalized, domain, governmentSender)) {
-    return resolveProtectedIdentityBlock(exactBlocked, { normalized, domain, governmentSender, gmailId });
+    return resolveProtectedIdentityBlock(activeExact, { normalized, domain, governmentSender, gmailId });
   }
 
   const threadCtx = { gmailThreadId, normalized, authResults, receivedAt, gmailId };
-  if (exactBlocked) return resolveExactBlock(exactBlocked, domain, threadCtx);
+  if (activeExact) return resolveExactBlock(activeExact, domain, threadCtx);
 
   const isVendor = await db('vendor_email_domains').where('domain', domain).first();
   if (isVendor || isProtectedDomain(domain)) return false;

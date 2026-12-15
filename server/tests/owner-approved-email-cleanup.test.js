@@ -84,9 +84,12 @@ function setupDb({ first = {}, select = {}, raw = [], updateResults = [] } = {})
       const q = firstQ[table];
       return q && q.length ? q.shift() : null;
     });
-    b.update = jest.fn(async (patch) => {
+    b.update = jest.fn((patch) => {
       state.updates.push({ table, patch });
-      return updQ.length ? updQ.shift() : 1;
+      const res = updQ.length ? updQ.shift() : 1;
+      const promise = res instanceof Error ? Promise.reject(res) : Promise.resolve(res);
+      promise.returning = jest.fn(async () => (Array.isArray(res) ? res : [{ id: 'blk-converted', ...patch }]));
+      return promise;
     });
     b.increment = jest.fn(async (col, amt) => {
       state.increments.push({ table, col, amt });
@@ -359,5 +362,82 @@ describe('Owner-approved exact-sender cleanup', () => {
 
     setupDb({ select: { emails: [[{ c: '0' }]] } });
     expect(await collectApprovedCleanupSummary(tuesdayMorning)).toEqual({ total: 0, items: [] });
+  });
+
+  test('hardening: retry checks live Gmail labels, claim allowlists prior states, settlement failure stays matched, outbound error fails closed, manual domain block still applies, and manual block converts approved row offline', async () => {
+    const approvedRow = { id: 'blk-1', email_address: 'digest@example-news.com', domain: null, reason: OWNER_APPROVED_UNSUB_REASON };
+    const baseEmail = {
+      id: 'em-hard-1',
+      gmail_id: 'g-hard-1',
+      gmail_thread_id: 'th-hard-1',
+      from_address: 'digest@example-news.com',
+      authentication_results: AUTH_FOR('example-news.com'),
+      is_archived: false,
+      label_ids: ['INBOX'],
+    };
+
+    // 1. Retry checks live Gmail labels and refuses if operator archived it
+    setupDb({ first: { blocked_email_senders: [approvedRow] } });
+    gmailClient.getMessageLabels.mockResolvedValueOnce(['CATEGORY_UPDATES']);
+    const archivedRetry = await maybeHandleOwnerApprovedCleanup({
+      ...baseEmail,
+      auto_action: OWNER_APPROVED_UNSUB_TRASH_FAILED,
+    });
+    expect(archivedRetry).toEqual({ matched: false, settled: false });
+    expect(gmailClient.getMessageLabels).toHaveBeenCalledWith('g-hard-1');
+    expect(gmailClient.trashMessage).not.toHaveBeenCalled();
+
+    // 2. Claim SQL uses explicit allowlist (never overwrites regulatory/quarantined) and post-trash settlement DB error still returns matched:true without throwing
+    jest.clearAllMocks();
+    const stateSettleErr = setupDb({
+      first: { blocked_email_senders: [approvedRow] },
+      updateResults: [1, new Error('db timeout')],
+    });
+    const postTrashFail = await maybeHandleOwnerApprovedCleanup({ ...baseEmail, gmail_thread_id: null }, { now: NOW });
+    expect(postTrashFail).toEqual({ matched: true, settled: false });
+    expect(stateSettleErr.rawWheres.some(
+      (w) => w.table === 'emails' && w.sql.includes("COALESCE(auto_action, '') IN (?, ?, ?, ?)"),
+    )).toBe(true);
+
+    // 3. Outbound-thread DB lookup error fails closed during approved cleanup
+    jest.clearAllMocks();
+    const origImpl = db.getMockImplementation();
+    setupDb({ first: { blocked_email_senders: [approvedRow] } });
+    const baseImpl = db.getMockImplementation();
+    db.mockImplementation((table) => {
+      const builder = baseImpl(table);
+      if (table === 'emails') {
+        builder.then = (_resolve, reject) => Promise.reject(new Error('pg read error')).then(_resolve, reject);
+      }
+      return builder;
+    });
+    const failClosedRes = await maybeHandleOwnerApprovedCleanup(baseEmail, { now: NOW });
+    expect(failClosedRes).toEqual({ matched: false, settled: false });
+    expect(gmailClient.trashMessage).not.toHaveBeenCalled();
+    if (origImpl) db.mockImplementation(origImpl);
+
+    // 4. Independent manual domain block still applies even when exact row is owner_approved_unsub
+    jest.clearAllMocks();
+    setupDb({
+      first: {
+        blocked_email_senders: [
+          approvedRow,
+          { id: 'blk-dom-manual', email_address: null, domain: 'example-news.com', reason: 'Manual block' },
+        ],
+      },
+    });
+    expect(await isBlocked('digest@example-news.com')).toBe(true);
+
+    // 5. Manual block converts existing owner_approved_unsub row to Manual block even when Gmail auth is unavailable
+    jest.clearAllMocks();
+    const stateManualOffline = setupDb({
+      first: { blocked_email_senders: [approvedRow] },
+    });
+    const manualRes = await manualBlockSender({ email_address: 'digest@example-news.com', reason: 'Manual block' });
+    expect(manualRes.success).toBe(true);
+    expect(stateManualOffline.updates).toContainEqual({
+      table: 'blocked_email_senders',
+      patch: { reason: 'Manual block' },
+    });
   });
 });

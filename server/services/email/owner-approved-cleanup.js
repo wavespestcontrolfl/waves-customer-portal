@@ -26,11 +26,16 @@ const APPROVED_CLEANUP_TERMINAL_ACTIONS = new Set([
   OWNER_APPROVED_UNSUB_TRASHED,
   OWNER_APPROVED_UNSUB_CONFIRMED_TRASHED,
 ]);
-const RECOVERABLE_OR_RECLASS_ACTIONS = new Set([
-  'spam_reclassifying',
+const APPROVED_CLEANUP_RETRY_ACTIONS = new Set([
   OWNER_APPROVED_UNSUB_PROCESSING,
   OWNER_APPROVED_UNSUB_TRASH_FAILED,
 ]);
+const CLAIMABLE_PRIOR_ACTIONS = [
+  '',
+  'newsletter_kept',
+  'spam_reclassifying',
+  OWNER_APPROVED_UNSUB_TRASH_FAILED,
+];
 
 function safeErrCode(err) {
   return err?.code || err?.name || 'unknown_error';
@@ -47,15 +52,29 @@ function parseLabelIds(raw) {
   }
 }
 
-function isEligibleInboxStateForCleanup(email) {
-  if (email.skip_approved_cleanup === true) return false;
-  if (RECOVERABLE_OR_RECLASS_ACTIONS.has(String(email.auto_action || ''))) return true;
-  if (email.is_archived === true) return false;
-  const labels = parseLabelIds(email.label_ids);
+function hasActiveCleanupLabels(rawLabels) {
+  const labels = parseLabelIds(rawLabels);
   if (!labels) return false;
   const hasActiveDeliveryLabel = labels.includes('INBOX') || labels.includes('SPAM');
   const hasExcludedLabel = labels.includes('TRASH') || labels.includes('SENT') || labels.includes('DRAFT');
   return hasActiveDeliveryLabel && !hasExcludedLabel;
+}
+
+async function isEligibleInboxStateForCleanup(email) {
+  if (email.skip_approved_cleanup === true) return false;
+  const action = String(email.auto_action || '');
+  if (action === 'spam_reclassifying') return true;
+  if (email.is_archived === true) return false;
+  if (APPROVED_CLEANUP_RETRY_ACTIONS.has(action)) {
+    try {
+      const liveLabels = await gmailClient.getMessageLabels(email.gmail_id);
+      return hasActiveCleanupLabels(liveLabels);
+    } catch (err) {
+      logger.warn(`[email-actions] Approved-sender retry label check failed (email ${email.id}, code=${safeErrCode(err)})`);
+      return false;
+    }
+  }
+  return hasActiveCleanupLabels(email.label_ids);
 }
 
 function isProtectedRegulatoryDomain(domain) {
@@ -83,7 +102,7 @@ async function findEligibleApprovedCleanupRow(email, database) {
   if (isInternalEmailRecipient(fromAddress)
     || isProtectedRegulatoryDomain(domain)
     || await isVendorWeUse(email)
-    || await isProtectedFromAutoBlock(email, fromAddress, domain)) {
+    || await isProtectedFromAutoBlock(email, fromAddress, domain, { failClosed: true })) {
     logger.warn(`[email-actions] Approved-sender cleanup refused for protected sender (email ${email.id})`);
     return null;
   }
@@ -95,15 +114,8 @@ async function claimApprovedCleanupRow(email, database, now) {
   const claimed = await database('emails')
     .where({ id: email.id })
     .whereRaw(
-      "(COALESCE(auto_action, '') NOT IN (?, ?, ?, ?) OR (auto_action = ? AND updated_at < ?))",
-      [
-        OWNER_APPROVED_UNSUB_PROCESSING,
-        OWNER_APPROVED_UNSUB_TRASHED,
-        OWNER_APPROVED_UNSUB_CONFIRMED_TRASHED,
-        'blocked_sender_trashed',
-        OWNER_APPROVED_UNSUB_PROCESSING,
-        staleCutoff,
-      ],
+      "(COALESCE(auto_action, '') IN (?, ?, ?, ?) OR (auto_action = ? AND updated_at < ?))",
+      [...CLAIMABLE_PRIOR_ACTIONS, OWNER_APPROVED_UNSUB_PROCESSING, staleCutoff],
     )
     .update({
       auto_action: OWNER_APPROVED_UNSUB_PROCESSING,
@@ -145,17 +157,28 @@ async function trashAndSettleApprovedCleanup(email, approvedRow, unsubResult, da
   const preservedClassification = database.raw(
     "COALESCE(NULLIF(classification, ''), 'marketing_newsletter')",
   );
-  await database('emails').where({ id: email.id }).update({
-    is_archived: true,
-    classification: preservedClassification,
-    auto_action: finalAction,
-    extracted_data: mergedExtracted,
-    updated_at: settledAt,
-  });
-  await database('blocked_email_senders')
-    .where({ id: approvedRow.id })
-    .increment('blocked_count', 1)
-    .catch(() => {});
+  try {
+    const settledCount = await database('emails')
+      .where({ id: email.id, auto_action: OWNER_APPROVED_UNSUB_PROCESSING })
+      .update({
+        is_archived: true,
+        classification: preservedClassification,
+        auto_action: finalAction,
+        extracted_data: mergedExtracted,
+        updated_at: settledAt,
+      });
+    if (Number(settledCount) === 0) {
+      logger.warn(`[email-actions] Approved-sender settlement skipped: claim ownership lost (email ${email.id})`);
+      return { matched: true, settled: false };
+    }
+    await database('blocked_email_senders')
+      .where({ id: approvedRow.id })
+      .increment('blocked_count', 1)
+      .catch(() => {});
+  } catch (err) {
+    logger.error(`[email-actions] Approved-sender settlement DB update failed after Trash (email ${email.id}, code=${safeErrCode(err)})`);
+    return { matched: true, settled: false };
+  }
 
   logger.info(
     `[email-actions] Approved-sender cleanup settled ${finalAction} for email ${email.id} (gmail_id=${email.gmail_id}, unsub=${unsubResult.method || 'none'})`,
@@ -175,7 +198,7 @@ async function trashAndSettleApprovedCleanup(email, approvedRow, unsubResult, da
 async function maybeHandleOwnerApprovedCleanup(email, { database = db, now = new Date() } = {}) {
   if (!email?.id || !email?.gmail_id || !email?.from_address) return { matched: false, settled: false };
   if (APPROVED_CLEANUP_TERMINAL_ACTIONS.has(email.auto_action)) return { matched: true, settled: true };
-  if (!isEligibleInboxStateForCleanup(email)) return { matched: false, settled: false };
+  if (!(await isEligibleInboxStateForCleanup(email))) return { matched: false, settled: false };
 
   const approvedRow = await findEligibleApprovedCleanupRow(email, database);
   if (!approvedRow) return { matched: false, settled: false };
