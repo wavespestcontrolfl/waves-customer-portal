@@ -42,6 +42,8 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { isRealProviderSend } = require('./sms-auto-send');
 const { renderSmsTemplate } = require('./sms-template-renderer');
+const { normalizeGsmPunctuation, gsmSafeName } = require('./messaging/gsm-normalize');
+const { countSegments } = require('./messaging/segment-counter');
 const { readCachedLineType, cacheLineType, lookupLineType, NON_SMS_LINE_TYPES } = require('./messaging/validators/line-type');
 const { mintLeadPrefillToken } = require('../utils/lead-prefill-token');
 // createShortCode (NOT shortenOrPassthrough): the prefill link carries a
@@ -49,6 +51,9 @@ const { mintLeadPrefillToken } = require('../utils/lead-prefill-token');
 // putting the long tokenized URL in an SMS body. See the call site.
 const { createShortCode } = require('./short-url');
 const { autoTextHoldReason } = require('./messaging/auto-text-holds');
+const { lockSmsPhone } = require('../utils/customer-comms-lock');
+const { toE164, nanpNationalDigits, isValidNanpNumber } = require('../utils/phone');
+const { isWdoInspectionRequest } = require('./call-triage-flags');
 
 const MESSAGE_TYPE = 'voicemail_quote_link';
 const PORTAL_BASE_URL = 'https://portal.wavespestcontrol.com';
@@ -58,19 +63,23 @@ function maskPhone(value) {
   return digits ? `***${digits.slice(-4)}` : 'unknown';
 }
 
-// Same normalization sendCustomerMessage applies to its recipient
-// (normalizeRecipient) — the caller can hand us Twilio's E.164 caller ID or
-// an AI-extracted 10-digit/formatted callback, and the one-shot claim key,
-// the sms_log history check, and the pipeline-written sms_log rows must all
-// agree on ONE shape or the same prospect can be claimed twice.
+// Strict NANP E.164 normalization without truncating overlong unprefixed
+// international numbers: nanpNationalDigits accepts only exact 10-digit,
+// 1+10-digit, or +1+10-digit NANP shapes (rejecting e.g. 00449415550101 or
+// +6595550100). Non-NANP '+' strings retain their explicit country code via toE164.
+function strictNanpE164(raw) {
+  if (!isValidNanpNumber(raw)) return null;
+  const ten = nanpNationalDigits(raw);
+  return ten ? `+1${ten}` : null;
+}
+
 function normalizePhoneE164(raw) {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return null;
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.length === 10) return `+1${digits}`;
-  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
-  if (trimmed.startsWith('+')) return trimmed;
-  return trimmed;
+  const nanp = strictNanpE164(trimmed);
+  if (nanp) return nanp;
+  if (trimmed.startsWith('+')) return toE164(trimmed);
+  return null;
 }
 
 function capitalizeName(name) {
@@ -92,7 +101,7 @@ function capitalizeName(name) {
 // of our own / a staff forward number (a forwarding artifact, never a prospect).
 function callerOnlyRecipient(call = {}) {
   if (String(call.direction || '').toLowerCase().startsWith('outbound')) return null;
-  const phone = normalizePhoneE164(call.from_phone);
+  const phone = strictNanpE164(call.from_phone);
   if (!phone || !/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(phone)) return null;
   if (TWILIO_NUMBERS.isInternalNumber(phone)) return null;
   return phone;
@@ -163,6 +172,192 @@ function quoteTextWords(extracted, callerOnly) {
     firstName: plainFirstName(extracted.first_name),
     serviceLabel: allowListedServiceLabel(extracted) || 'pest control',
   };
+}
+
+const MAX_VOICEMAIL_SMS_CHARS = 155;
+const REAL_ESTATE_ROLES = new Set(['real_estate_agent', 'lender']);
+const V2_SERVICE_LABELS = Object.freeze({
+  pest_general: 'pest control',
+  termite: 'termite',
+  rodent: 'rodent control',
+  mosquito: 'mosquito control',
+  stinging_insect: 'pest control',
+  lawn_care: 'lawn care',
+  palm_injection: 'tree & shrub',
+  bed_bug: 'pest control',
+  wdo: 'inspection',
+  exclusion: 'pest control',
+  inspection_only: 'inspection',
+  bundled_waveguard: 'pest and lawn',
+  other: 'pest control',
+});
+// Strict US street-line grammar: house number + optional directional + 1-3 pure
+// alphabetic street words + standard USPS suffix. Rejects domains/URLs of any
+// TLD (no dots allowed) and rejects trailing access instructions ("Gate 1234").
+const STRICT_STREET_RE = /^\d{1,5}\s+(?:[NSEW]\s+)?(?:[A-Za-z][A-Za-z-]{1,18}\s+){1,3}(?:St|Street|Rd|Road|Ave|Avenue|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Cir|Circle|Way|Pl|Place|Pkwy|Parkway|Trl|Trail|Ter|Terrace|Loop|Pass|Run|Path|Cove|Cv|Hwy|Highway|Pike|Sq|Square)$/i;
+const FIXED_ADDRESS_FALLBACK = "Hi there, it's Waves. Got your message. Our office will follow up soon. Reply STOP to opt out.";
+
+function validatedV2Signals(opts = {}) {
+  const validExt = opts.v2Result && opts.v2Result.status === 'valid' ? opts.v2Result.extraction : null;
+  if (!validExt) return { hasValidV2: false, callerRelationship: null, v2ServiceCategory: null, v2Street: null, serviceRequest: null };
+  const caller = validExt.caller || {};
+  const sr = validExt.service_request || {};
+  const hasExplicitStated = Object.prototype.hasOwnProperty.call(opts, 'statedAddress');
+  const statedAddr = hasExplicitStated ? (opts.statedAddress || {}) : ((validExt.property && validExt.property.service_address) || {});
+  return {
+    hasValidV2: true,
+    callerRelationship: caller.relationship_to_property || null,
+    v2ServiceCategory: sr.primary_service_category || null,
+    v2Street: statedAddr.street_line_1 || null,
+    serviceRequest: sr,
+  };
+}
+
+function isOneTimeInspectionVoicemail(v2Signals = {}) {
+  if (!v2Signals.hasValidV2 || !v2Signals.serviceRequest) return false;
+  if (isWdoInspectionRequest(v2Signals.serviceRequest)) return true;
+  const role = String(v2Signals.callerRelationship || '').trim().toLowerCase();
+  return REAL_ESTATE_ROLES.has(role) && v2Signals.serviceRequest.service_intent === 'inspection_only';
+}
+
+function sanitizeSpokenStreet(raw) {
+  const head = String(raw || '').split(',')[0];
+  const clean = normalizeGsmPunctuation(head).replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length > 48 || !STRICT_STREET_RE.test(clean)) return '';
+  return countSegments(clean).encoding === 'GSM_7' ? clean : '';
+}
+
+function recipientMatchesCallerId(rawPhone, call) {
+  const caller = callerOnlyRecipient(call);
+  const normPhone = strictNanpE164(rawPhone);
+  return Boolean(caller && normPhone && normPhone === caller);
+}
+
+function fitOneSegmentSms(candidates, guaranteedFallback) {
+  for (const raw of candidates) {
+    const body = normalizeGsmPunctuation(raw).replace(/\s+/g, ' ').trim();
+    if (body.length <= MAX_VOICEMAIL_SMS_CHARS && countSegments(body).segmentCount <= 1) return body;
+  }
+  return guaranteedFallback;
+}
+
+function v2ServiceLabel(v2ServiceCategory) {
+  const key = String(v2ServiceCategory || '').trim().toLowerCase();
+  return V2_SERVICE_LABELS[key] || 'pest control';
+}
+
+function variantTimelineCopy(variant) {
+  if (variant === 'wdo_inspection') return { sent: 'inspection follow-up text', title: 'Inspection follow-up text-back' };
+  if (variant === 'address_heard') return { sent: 'address confirmation text', title: 'Address confirmation text-back' };
+  if (variant === 'office_followup_unverified') return { sent: 'office follow-up text', title: 'Office follow-up text-back' };
+  return { sent: 'quote link', title: 'Quote-link text-back' };
+}
+
+function buildInspectionVoicemailSms({ firstName, street }) {
+  const name = gsmSafeName(firstName, 'there');
+  if (street) {
+    const fallback = "Hi there, it's Waves. Got your inspection message. Reply with your preferred day, and our office will confirm a time. Reply STOP to opt out.";
+    return fitOneSegmentSms([
+      `Hi ${name}, it's Waves. Got your inspection message for ${street}. Reply with your preferred day, and our office will confirm a time. Reply STOP to opt out.`,
+      `Hi there, it's Waves. Got your inspection message for ${street}. Reply with your preferred day, and our office will confirm a time. Reply STOP to opt out.`,
+      `Hi ${name}, it's Waves. Got your inspection message. Reply with your preferred day, and our office will confirm a time. Reply STOP to opt out.`,
+    ], fallback);
+  }
+  const fallback = "Hi there, it's Waves. Got your inspection message. Reply with the address and preferred day, and our office will confirm a time. Reply STOP to opt out.";
+  return fitOneSegmentSms([
+    `Hi ${name}, it's Waves. Got your inspection message. Reply with the address and preferred day, and our office will confirm a time. Reply STOP to opt out.`,
+  ], fallback);
+}
+
+function buildAddressHeardVoicemailSms({ firstName, v2ServiceCategory, street }) {
+  const name = gsmSafeName(firstName, 'there');
+  const svc = v2ServiceLabel(v2ServiceCategory);
+  const candidates = [
+    `Hi ${name}, it's Waves. Got your ${svc} message for ${street} (reply if wrong). Our office will follow up soon. Reply STOP to opt out.`,
+    `Hi there, it's Waves. Got your ${svc} message for ${street} (reply if wrong). Our office will follow up soon. Reply STOP to opt out.`,
+    `Hi there, it's Waves. Got your ${svc} message. Our office will follow up soon. Reply STOP to opt out.`,
+  ];
+  return fitOneSegmentSms(candidates, FIXED_ADDRESS_FALLBACK);
+}
+
+function buildGenericOfficeFollowupSms({ firstName, v2ServiceCategory }) {
+  const name = gsmSafeName(firstName, 'there');
+  const svc = v2ServiceLabel(v2ServiceCategory);
+  return fitOneSegmentSms([
+    `Hi ${name}, it's Waves. Got your ${svc} message. Our office will follow up soon. Reply STOP to opt out.`,
+    `Hi there, it's Waves. Got your ${svc} message. Our office will follow up soon. Reply STOP to opt out.`,
+  ], FIXED_ADDRESS_FALLBACK);
+}
+
+async function renderDirectVoicemailVariant({ leadId, firstName, serviceLabel, v2ServiceCategory, wdoInspection, street }) {
+  const templateActive = await renderSmsTemplate(MESSAGE_TYPE, {
+    first_name: firstName || 'there',
+    service_label: serviceLabel,
+    quote_url: PORTAL_BASE_URL,
+  }, { workflow: MESSAGE_TYPE, entity_type: 'lead', entity_id: leadId });
+  if (!templateActive) return { skipped: 'template_disabled' };
+  if (wdoInspection) return { body: buildInspectionVoicemailSms({ firstName, street }), quoteUrl: null, variant: 'wdo_inspection' };
+  if (street) return { body: buildAddressHeardVoicemailSms({ firstName, v2ServiceCategory, street }), quoteUrl: null, variant: 'address_heard' };
+  return { body: buildGenericOfficeFollowupSms({ firstName, v2ServiceCategory }), quoteUrl: null, variant: 'office_followup_unverified' };
+}
+
+async function renderQuoteLinkVariant({ leadId, firstName, serviceLabel, quoteUrl, variant }) {
+  const body = await renderSmsTemplate(MESSAGE_TYPE, {
+    first_name: firstName || 'there',
+    service_label: serviceLabel,
+    quote_url: quoteUrl,
+  }, { workflow: MESSAGE_TYPE, entity_type: 'lead', entity_id: leadId });
+  if (!body) {
+    logger.info(`[voicemail-sms] Template ${MESSAGE_TYPE} missing/disabled — text-back skipped for lead ${leadId}`);
+    return { skipped: 'template_disabled' };
+  }
+  return { body, quoteUrl, variant };
+}
+
+async function resolveVoicemailSmsCopy({ leadId, extracted, call, phone, callerOnly, v2Signals = {} }) {
+  const { firstName, serviceLabel } = quoteTextWords(extracted, callerOnly);
+  const wdoInspection = isOneTimeInspectionVoicemail(v2Signals);
+  // Require exact valid NANP caller ID match (preserving explicit country codes
+  // via utils/phone.js) before disclosing a spoken street or minting a bearer
+  // prefill token. Missing or mismatched caller ID always fails closed.
+  const verifiedCaller = recipientMatchesCallerId(phone, call);
+  const v2RawStreet = v2Signals.hasValidV2 ? String(v2Signals.v2Street || '').trim() : '';
+  const street = verifiedCaller && v2RawStreet ? sanitizeSpokenStreet(v2RawStreet) : '';
+  if (wdoInspection || street || (v2RawStreet && !verifiedCaller)) {
+    return renderDirectVoicemailVariant({
+      leadId, firstName, serviceLabel, v2ServiceCategory: v2Signals.v2ServiceCategory, wdoInspection, street,
+    });
+  }
+
+  if (!verifiedCaller) {
+    return renderQuoteLinkVariant({
+      leadId, firstName, serviceLabel, quoteUrl: `${PORTAL_BASE_URL}/quote`, variant: 'quote_link_unprefilled',
+    });
+  }
+
+  // Prefill link. No secret configured → no token → no link worth sending.
+  const token = mintLeadPrefillToken(leadId);
+  if (!token) {
+    logger.warn('[voicemail-sms] No prefill token secret configured — skipping (fail closed)');
+    return { skipped: 'no_token_secret' };
+  }
+  const longUrl = `${PORTAL_BASE_URL}/quote#vlead=${encodeURIComponent(leadId)}&vt=${encodeURIComponent(token)}`;
+  let quoteUrl;
+  try {
+    ({ shortUrl: quoteUrl } = await createShortCode(longUrl, {
+      kind: 'quote_prefill',
+      entityType: 'leads',
+      entityId: leadId,
+      leadId,
+      channel: 'sms',
+      purpose: 'voicemail_quote',
+    }));
+  } catch (shortErr) {
+    logger.error(`[voicemail-sms] Short-code creation failed — text-back skipped for lead ${leadId} (bearer URL never falls back into an SMS): ${shortErr.message}`);
+    return { skipped: 'short_link_failed' };
+  }
+
+  return renderQuoteLinkVariant({ leadId, firstName, serviceLabel, quoteUrl, variant: 'quote_link' });
 }
 
 // Stamp the one-shot status onto the lead's extracted_data jsonb. Best-effort
@@ -264,7 +459,44 @@ function holdOptions(call) {
 // The provider-boundary hold refusal's code, read back off the send result.
 const HELD_AT_BOUNDARY = 'VOICEMAIL_TEXT_HELD';
 
-async function sendVoicemailQuoteLink({ leadId, extracted = {}, call = {}, phone: rawPhone, doNotContactRequested = false } = {}) {
+const LEAD_REPLY_COORDINATION_MS = 24 * 60 * 60 * 1000;
+
+// Acquire the per-phone voicemail claim while coordinating on the shared
+// per-phone SMS advisory lock (`lockSmsPhone`, phone-only so it never inverts
+// customer-comms -> phone order) with lead_auto_reply_sends / Lead Response
+// Agent sends. Commits before releasing the phone lock so any concurrent
+// lead-auto-reply or agent handoff sees voicemail_sms_claims immediately.
+async function acquireCoordinatedVoicemailClaim(phone, leadId) {
+  const insertClaim = async (conn) => {
+    const inserted = await conn('voicemail_sms_claims')
+      .insert({ phone, lead_id: leadId, outcome: 'claimed' })
+      .onConflict('phone')
+      .ignore()
+      .returning('phone');
+    return Array.isArray(inserted) ? inserted.length > 0 : !!inserted;
+  };
+  if (typeof db.transaction !== 'function') {
+    const ok = await insertClaim(db);
+    return ok ? { claimed: true } : { claimed: false, skipped: 'already_sent_to_phone' };
+  }
+  return db.transaction(async (trx) => {
+    await lockSmsPhone(trx, phone);
+    const digits = String(phone || '').replace(/\D/g, '').slice(-10);
+    if (digits.length === 10) {
+      const since = new Date(Date.now() - LEAD_REPLY_COORDINATION_MS);
+      const recentLeadClaim = await trx('lead_auto_reply_sends')
+        .where({ phone_digits: digits })
+        .where('sent_at', '>=', since)
+        .first('phone_digits');
+      if (recentLeadClaim) return { claimed: false, skipped: 'already_greeted_by_lead_reply' };
+    }
+    const ok = await insertClaim(trx);
+    return ok ? { claimed: true } : { claimed: false, skipped: 'already_sent_to_phone' };
+  });
+}
+
+async function sendVoicemailQuoteLink(opts = {}) {
+  const { leadId, extracted = {}, call = {}, phone: rawPhone, doNotContactRequested = false } = opts;
   if (!isEnabled('voicemailLeadSms')) {
     logger.info(`[voicemail-sms] Gate off — text-back skipped for lead ${leadId || 'unknown'}`);
     return { sent: false, skipped: 'gate_off' };
@@ -317,28 +549,21 @@ async function sendVoicemailQuoteLink({ leadId, extracted = {}, call = {}, phone
     return { sent: false, skipped: 'hold_check_failed' };
   }
 
-  // One text per phone number, EVER — DB-atomic: phone is the PRIMARY KEY of
-  // voicemail_sms_claims, so of two concurrently-processed voicemails from
-  // the same phone (two calls → two lead rows) exactly one insert wins.
-  // Fails closed: if the claim can't be taken (conflict OR error), no text.
-  let phoneClaimed = false;
+  // One text per phone number, EVER — DB-atomic and serialized per phone via
+  // lockSmsPhone so voicemail_sms_claims and lead first-touch sends cannot race.
+  let claimOutcome;
   try {
-    const inserted = await db('voicemail_sms_claims')
-      .insert({ phone, lead_id: leadId, outcome: 'claimed' })
-      .onConflict('phone')
-      .ignore()
-      .returning('phone');
-    phoneClaimed = Array.isArray(inserted) ? inserted.length > 0 : !!inserted;
+    claimOutcome = await acquireCoordinatedVoicemailClaim(phone, leadId);
   } catch (e) {
     logger.warn(`[voicemail-sms] phone claim insert failed — skipping (fail closed): ${e.message}`);
     return { sent: false, skipped: 'claim_insert_failed' };
   }
-  if (!phoneClaimed) {
-    return { sent: false, skipped: 'already_sent_to_phone' };
+  if (!claimOutcome.claimed) {
+    return { sent: false, skipped: claimOutcome.skipped };
   }
 
   try {
-    return await sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, callerOnly });
+    return await sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, callerOnly, v2Signals: validatedV2Signals(opts) });
   } catch (err) {
     // An unexpected throw never consumed the one-shot — release BOTH claims
     // so a later voicemail can retry — then rethrow into the caller's
@@ -351,7 +576,7 @@ async function sendVoicemailQuoteLink({ leadId, extracted = {}, call = {}, phone
 
 // Runs with the per-phone claim held. Every return path must either keep the
 // claim (one-shot consumed) or release it (config/transient failure).
-async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, callerOnly = false }) {
+async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, callerOnly = false, v2Signals = {} }) {
   // Atomic per-lead claim: same-lead idempotency (re-processing, admin
   // Reprocess). Losing it means THIS lead already ran; keep the phone claim.
   const claimed = await db('leads')
@@ -404,63 +629,14 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
     logger.warn(`[voicemail-sms] line-type pre-check failed (continuing): ${e.message}`);
   }
 
-  // Prefill link. No secret configured → no token → no link worth sending.
-  const token = mintLeadPrefillToken(leadId);
-  if (!token) {
-    // Config failure — never consumed the one-shot: release BOTH claims so a
-    // later voicemail (usually reusing this same lead row) can retry.
+  const copy = await resolveVoicemailSmsCopy({ leadId, extracted, call, phone, callerOnly, v2Signals });
+  if (copy.skipped) {
     await clearLeadClaim(leadId);
     await releasePhoneClaim(phone);
-    logger.warn('[voicemail-sms] No prefill token secret configured — skipping (fail closed)');
-    return { sent: false, skipped: 'no_token_secret' };
+    return { sent: false, skipped: copy.skipped };
   }
-  // The token rides in the URL FRAGMENT: fragments are never sent to the
-  // server (no morgan/Railway log line, no Referer leak) and survive the
-  // short-link 302 because the Location target carries them verbatim.
-  const longUrl = `${PORTAL_BASE_URL}/quote#vlead=${encodeURIComponent(leadId)}&vt=${encodeURIComponent(token)}`;
-  // Fail CLOSED if the shortener can't mint a code — shortenOrPassthrough's
-  // long-URL fallback is unsafe for THIS link: the fallback body would carry
-  // the 14-day bearer token, and the send path persists rendered bodies in
-  // plaintext (sms_log, messaging-audit previews) besides handing them to
-  // Twilio. Only the opaque short code may leave this function. A shortener
-  // failure is transient (DB insert) and never consumed the one-shot, so
-  // release BOTH claims for a later retry.
-  let quoteUrl;
-  try {
-    ({ shortUrl: quoteUrl } = await createShortCode(longUrl, {
-      kind: 'quote_prefill',
-      entityType: 'leads',
-      entityId: leadId,
-      leadId,
-      channel: 'sms',
-      purpose: 'voicemail_quote',
-    }));
-  } catch (shortErr) {
-    await clearLeadClaim(leadId);
-    await releasePhoneClaim(phone);
-    logger.error(`[voicemail-sms] Short-code creation failed — text-back skipped for lead ${leadId} (bearer URL never falls back into an SMS): ${shortErr.message}`);
-    return { sent: false, skipped: 'short_link_failed' };
-  }
-
-  const { firstName, serviceLabel } = quoteTextWords(extracted, callerOnly);
-  const body = await renderSmsTemplate(MESSAGE_TYPE, {
-    first_name: firstName || 'there',
-    service_label: serviceLabel,
-    quote_url: quoteUrl,
-  }, {
-    workflow: MESSAGE_TYPE,
-    entity_type: 'lead',
-    entity_id: leadId,
-  });
-  if (!body) {
-    // Template missing or admin-disabled — respect the kill switch. Release
-    // BOTH claims: re-enabling the template should let a LATER voicemail from
-    // this prospect (usually reusing this same lead row) get its text.
-    await clearLeadClaim(leadId);
-    await releasePhoneClaim(phone);
-    logger.info(`[voicemail-sms] Template ${MESSAGE_TYPE} missing/disabled — text-back skipped for lead ${leadId}`);
-    return { sent: false, skipped: 'template_disabled' };
-  }
+  const { body, quoteUrl, variant } = copy;
+  const variantCopy = variantTimelineCopy(variant);
 
   // Recheck the holds at the provider boundary — Twilio runs this after
   // every other await, immediately before its request: the claims, the
@@ -493,6 +669,7 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
     metadata: {
       original_message_type: MESSAGE_TYPE,
       call_sid: call.twilio_call_sid || null,
+      voicemail_sms_variant: variant,
     },
   });
 
@@ -517,12 +694,13 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
   if (result.sent) {
     await stampStatus(leadId, 'sent');
     await stampPhoneClaim(phone, 'sent');
-    await logActivity(leadId, 'sms_sent', `Auto-texted quote link after voicemail to ${maskPhone(phone)}`, {
+    await logActivity(leadId, 'sms_sent', `Auto-texted ${variantCopy.sent} after voicemail to ${maskPhone(phone)}`, {
       message_type: MESSAGE_TYPE,
+      variant,
       quote_url: quoteUrl,
       call_sid: call.twilio_call_sid || null,
     });
-    logger.info(`[voicemail-sms] Quote link texted to ${maskPhone(phone)} for lead ${leadId}`);
+    logger.info(`[voicemail-sms] ${variantCopy.title} sent to ${maskPhone(phone)} for lead ${leadId}`);
     return { sent: true };
   }
 
@@ -547,6 +725,7 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
           // repeat caller can re-arm. The phone already lives in the
           // row's to_phone column — this copy just reaches the hooks.
           voicemail_phone: phone,
+          voicemail_sms_variant: variant,
           // Queued by the caller-only sender (GATE_VOICEMAIL_TEXT_CALLER_ONLY):
           // the replay refuses rows queued while the gate was off.
           caller_only: callerOnly === true,
@@ -567,9 +746,9 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
       await stampStatus(leadId, 'scheduled');
       await stampPhoneClaim(phone, 'scheduled');
       await logActivity(leadId, 'note',
-        `Quote-link text-back queued for ${new Date(result.nextAllowedAt).toISOString()} (${result.code || 'hold'})`,
-        { message_type: MESSAGE_TYPE, code: result.code || null });
-      logger.info(`[voicemail-sms] Text-back for lead ${leadId} deferred to ${result.nextAllowedAt} (${result.code || 'hold'})`);
+        `${variantCopy.title} queued for ${new Date(result.nextAllowedAt).toISOString()} (${result.code || 'hold'})`,
+        { message_type: MESSAGE_TYPE, variant, code: result.code || null });
+      logger.info(`[voicemail-sms] ${variantCopy.title} for lead ${leadId} deferred to ${result.nextAllowedAt} (${result.code || 'hold'})`);
       return { sent: false, scheduled: true, nextAllowedAt: result.nextAllowedAt };
     } catch (queueErr) {
       logger.error(`[voicemail-sms] Re-queue failed for lead ${leadId}: ${queueErr.message}`);
@@ -584,8 +763,9 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
   // Keep both claims — a blocked prospect must not be retried.
   await stampStatus(leadId, 'blocked');
   await stampPhoneClaim(phone, result.code || 'blocked');
-  await logActivity(leadId, 'note', `Quote-link text-back blocked: ${result.code || 'unknown'}`, {
+  await logActivity(leadId, 'note', `${variantCopy.title} blocked: ${result.code || 'unknown'}`, {
     message_type: MESSAGE_TYPE,
+    variant,
     code: result.code || null,
     reason: result.reason || null,
   });
@@ -603,13 +783,23 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
  * timeline. Best-effort by contract: never throws, touches only a still-new
  * lead, and only pulls next_follow_up_at EARLIER (never pushes one out).
  */
+function bounceVariantInfo(metadata) {
+  let parsed = {};
+  if (metadata && typeof metadata === 'object') parsed = metadata;
+  else { try { parsed = JSON.parse(metadata || '{}') || {}; } catch { parsed = {}; } }
+  const variant = parsed.voicemail_sms_variant || null;
+  const copy = variant ? variantTimelineCopy(variant) : { title: 'Voicemail text-back' };
+  return { variant: variant || 'quote_link', title: copy.title };
+}
+
 async function handleUndeliveredQuoteLink({ sid, status, errorCode, to } = {}) {
   try {
     if (!sid) return { handled: false, reason: 'no_sid' };
     const row = await db('sms_log')
       .where({ twilio_sid: sid, message_type: MESSAGE_TYPE, direction: 'outbound' })
-      .first('id', 'to_phone');
+      .first('id', 'to_phone', 'metadata');
     if (!row) return { handled: false, reason: 'not_quote_link' };
+    const bounce = bounceVariantInfo(row.metadata);
     const phone = normalizePhoneE164(to || row.to_phone);
     if (!phone) return { handled: false, reason: 'no_phone' };
 
@@ -692,9 +882,14 @@ async function handleUndeliveredQuoteLink({ sid, status, errorCode, to } = {}) {
       await trx('lead_activities').insert({
         lead_id: lead.id,
         activity_type: 'note',
-        description: `Quote-link text-back never arrived (${codeText}). Call the lead instead.`,
+        description: `${bounce.title} never arrived (${codeText}). Call the lead instead.`,
         performed_by: 'AI Call Processor',
-        metadata: JSON.stringify({ message_type: MESSAGE_TYPE, delivery_status: status || null, error_code: errorCode || null }),
+        metadata: JSON.stringify({
+          message_type: MESSAGE_TYPE,
+          variant: bounce.variant,
+          delivery_status: status || null,
+          error_code: errorCode || null,
+        }),
       });
       logger.info(`[voicemail-sms] Undelivered quote link for lead ${lead.id} (${maskPhone(phone)}) — follow-up pulled to now`);
       return { handled: true, leadId: lead.id };

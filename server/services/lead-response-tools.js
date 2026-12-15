@@ -38,6 +38,27 @@ const {
   verifyLeadSmsQuotedPrices,
 } = require('./lead-estimate-pricing');
 
+async function verifyLeadSmsHandoff({ input, context, customer, preflightPriceCheck, message, trx, dispatch }) {
+  const { hasRecentVoicemailText } = require('./lead-auto-reply');
+  const current = await resolveLeadSubject(input, context, trx, 'send');
+  if (current.error || current.customer.phone !== customer.phone) {
+    return { ok: false, code: 'LEAD_SUBJECT_CHANGED', reason: 'Assigned lead or contact changed before dispatch' };
+  }
+  if (await hasRecentVoicemailText(customer.phone, trx)) {
+    return { ok: false, code: 'RECENT_VOICEMAIL_TEXT', reason: 'Voicemail text-back already sent or claimed within 24h' };
+  }
+  if (preflightPriceCheck.hasPrice) {
+    const livePriceCheck = await verifyLeadSmsQuotedPrices(message, trx, current, {
+      estimateDeliverableUnderGate,
+      lockQuotedEstimate: true,
+    });
+    if (!livePriceCheck.ok) {
+      return { ok: false, code: 'PRICE_CHANGED_BEFORE_DISPATCH', reason: `Quoted price failed send-time verification (${livePriceCheck.reason})` };
+    }
+  }
+  return dispatch(trx);
+}
+
 // Authority comes from the server's assigned session, never model arguments.
 async function resolveLeadSubject(input, context, conn = db, lock = false) {
   if (!context?.leadId || !context?.customerId) return { error: 'Missing assigned lead context', validationError: true };
@@ -481,22 +502,9 @@ async function executeLeadTool(toolName, input, context) {
         leadId: context.leadId,
         entryPoint: 'lead_response_auto_reply',
         metadata: { original_message_type: 'lead_response' },
-        withSmsHandoff: dispatch => withSmsConsentLock(db, { phone: customer.phone, customerId: context.customerId }, async trx => {
-          const current = await resolveLeadSubject(input, context, trx, 'send');
-          if (current.error || current.customer.phone !== customer.phone) {
-            return { ok: false, code: 'LEAD_SUBJECT_CHANGED', reason: 'Assigned lead or contact changed before dispatch' };
-          }
-          if (preflightPriceCheck.hasPrice) {
-            const livePriceCheck = await verifyLeadSmsQuotedPrices(message, trx, current, {
-              estimateDeliverableUnderGate,
-              lockQuotedEstimate: true,
-            });
-            if (!livePriceCheck.ok) {
-              return { ok: false, code: 'PRICE_CHANGED_BEFORE_DISPATCH', reason: `Quoted price failed send-time verification (${livePriceCheck.reason})` };
-            }
-          }
-          return dispatch(trx);
-        }),
+        withSmsHandoff: dispatch => withSmsConsentLock(db, { phone: customer.phone, customerId: context.customerId }, trx => (
+          verifyLeadSmsHandoff({ input, context, customer, preflightPriceCheck, message, trx, dispatch })
+        )),
       }).catch(async (err) => {
         if (!err.providerOutcome?.sent) {
           // Settle (keep/release) the first-touch claim on the SAME

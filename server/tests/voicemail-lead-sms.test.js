@@ -128,7 +128,7 @@ function args(overrides = {}) {
   return {
     leadId: LEAD_ID,
     extracted: { first_name: 'dana', matched_service: 'termite' },
-    call: { twilio_call_sid: 'CA-test-1' },
+    call: { twilio_call_sid: 'CA-test-1', direction: 'inbound', from_phone: PHONE },
     phone: PHONE,
     ...overrides,
   };

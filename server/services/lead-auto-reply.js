@@ -20,8 +20,9 @@ const { sendCustomerMessage, normalizeRecipient, classifyDeliveryCertainty } = r
 const { renderSmsTemplate } = require('./sms-template-renderer');
 const { gsmSafeName } = require('./messaging/gsm-normalize');
 const { countSegments } = require('./messaging/segment-counter');
-const { withSmsConsentLock } = require('../utils/customer-comms-lock');
+const { withSmsConsentLock, lockSmsPhone } = require('../utils/customer-comms-lock');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { isValidNanpNumber } = require('../utils/phone');
 const { etParts } = require('../utils/datetime-et');
 
@@ -296,6 +297,64 @@ async function renderLeadAutoReply(firstName, customerId, { templateKey = 'lead_
   return render('there');
 }
 
+const VOICEMAIL_TEXT_DEDUP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ACTIVE_VOICEMAIL_CLAIM_OUTCOMES = ['claimed', 'sent', 'scheduled'];
+
+// Prevent a conflicting lead_auto_reply_biz or Lead Response Agent first-touch
+// text within 24 hours of a voicemail text-back OR an active in-flight
+// voicemail_sms_claims phone claim (owner 2026-12-14 "ok do your rec"). Fails
+// closed on read error and never logs bound phone digits.
+async function hasRecentVoicemailText(phoneFormatted, dbc = db, now = new Date()) {
+  const digits = String(phoneFormatted || '').replace(/\D/g, '').slice(-10);
+  if (digits.length !== 10) return false;
+  try {
+    const since = new Date(now.getTime() - VOICEMAIL_TEXT_DEDUP_WINDOW_MS);
+    const claimHit = await dbc('voicemail_sms_claims')
+      .where({ phone: `+1${digits}` })
+      .where('created_at', '>=', since)
+      .whereIn('outcome', ACTIVE_VOICEMAIL_CLAIM_OUTCOMES)
+      .first('phone');
+    if (claimHit) return true;
+
+    const hit = await excludeUnresolvedSendReservations(
+      dbc('sms_log')
+        .where({ direction: 'outbound', message_type: 'voicemail_quote_link' })
+        .where('created_at', '>=', since)
+        .whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+        .whereRaw("COALESCE(twilio_sid, '') ~ '^(SM|MM)'")
+        .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered', 'canceled')"),
+    ).first('id');
+    return !!hit;
+  } catch (err) {
+    logger.warn(`[lead-auto-reply] recent voicemail text check failed — skipping send (fail closed): ${String(err?.code || err?.name || 'error')}`);
+    return true;
+  }
+}
+
+// Atomically coordinate lead_auto_reply_sends claim acquisition with
+// voicemail_sms_claims on the shared per-phone SMS lock (`lockSmsPhone`,
+// phone-only so it never inverts customer-comms -> phone lock order).
+async function acquireLeadFirstTouchClaim({ phoneFormatted, phoneDigits, customerId, dbc = db }) {
+  const run = async (conn) => {
+    if (await hasRecentVoicemailText(phoneFormatted, conn)) {
+      return { claimed: false, reason: 'recent_voicemail_text' };
+    }
+    const claim = await conn('lead_auto_reply_sends')
+      .insert({ phone_digits: phoneDigits, customer_id: customerId, twilio_sid: null })
+      .onConflict('phone_digits')
+      .ignore()
+      .returning('phone_digits');
+    return { claimed: claim.length > 0, reason: claim.length > 0 ? null : 'already_claimed' };
+  };
+  if (typeof dbc.transaction === 'function' && !dbc.isTransaction) {
+    return dbc.transaction(async (trx) => {
+      await lockSmsPhone(trx, phoneFormatted);
+      return run(trx);
+    });
+  }
+  return run(dbc);
+}
+
 async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, location, leadSource, revalidateRecipient = false, leadReceivedAt = null }) {
   if (!isValidNanpNumber(phoneFormatted)) {
     logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: non-US or invalid NANP phone`);
@@ -305,28 +364,24 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
     logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: already sent once to this phone`);
     return;
   }
+  if (await hasRecentVoicemailText(phoneFormatted)) {
+    logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: voicemail text-back already sent within 24h`);
+    await clearServiceMenuIntakeState(customer.id);
+    return;
+  }
 
   // Render BEFORE claiming: a template failure claims nothing and the
   // phone stays re-armed.
   const replyMsg = await renderLeadAutoReply(firstName, customer.id);
 
-  // CLAIM-BEFORE-SEND, committed (autocommit) before the Twilio call: from
-  // this point there is no instant where the customer can have received
-  // the menu without durable evidence — a crash anywhere after Twilio's
-  // accept leaves the claim in place and the guard stays fail-closed.
-  // RETURNING distinguishes winning the claim ([row]) from losing to a
-  // concurrent request or an existing row ([]). An unresolved claim
-  // (twilio_sid null) suppresses future sends by design — delete the
-  // lead_auto_reply_sends row to re-arm that phone.
+  // CLAIM-BEFORE-SEND, serialized on lockSmsPhone against voicemail_sms_claims
+  // and committed before the Twilio call: two competing first-touch lanes
+  // cannot both win for the same phone.
   const phoneDigits = String(phoneFormatted).slice(-10);
-  const claim = await db('lead_auto_reply_sends')
-    .insert({ phone_digits: phoneDigits, customer_id: customer.id, twilio_sid: null })
-    .onConflict('phone_digits')
-    .ignore()
-    .returning('phone_digits');
-
-  if (claim.length === 0) {
-    logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: claim already held for this phone`);
+  const claimResult = await acquireLeadFirstTouchClaim({ phoneFormatted, phoneDigits, customerId: customer.id });
+  if (!claimResult.claimed) {
+    logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: ${claimResult.reason || 'claim already held'} for this phone`);
+    if (claimResult.reason === 'recent_voicemail_text') await clearServiceMenuIntakeState(customer.id);
     return;
   }
 
@@ -342,6 +397,9 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
     customerId: customer.id,
     identityTrustLevel: 'phone_matches_customer',
     entryPoint: 'lead_webhook_auto_reply',
+    providerPreSendCheck: async ({ dbi } = {}) => ((await hasRecentVoicemailText(phoneFormatted, dbi || db))
+      ? { ok: false, code: 'RECENT_VOICEMAIL_TEXT', reason: 'Voicemail text-back already sent or claimed within 24h' }
+      : { ok: true }),
     // The delayed fallback (after the Lead Response agent) goes out up to a
     // minute after the form. Like the agent's own send, it dispatches inside
     // the customer's comms lock with the customer row locked, after
@@ -350,6 +408,9 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
     // which releases the claim below) or waits until Twilio has the request.
     ...(revalidateRecipient ? {
       withSmsHandoff: dispatch => withSmsConsentLock(db, { phone: phoneFormatted, customerId: customer.id }, async (trx) => {
+        if (await hasRecentVoicemailText(phoneFormatted, trx)) {
+          return { ok: false, code: 'RECENT_VOICEMAIL_TEXT', reason: 'Voicemail text-back already sent or claimed within 24h' };
+        }
         const current = await delayedLeadReplyStillEligible(customer.id, phoneDigits, trx, { since: leadReceivedAt });
         return current.ok ? dispatch(trx) : current;
       }),
@@ -366,6 +427,7 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
   });
   if (!smsResult.sent) {
     logger.warn(`[lead-auto-reply] Auto-reply blocked/failed for customer ${customer.id}: ${smsResult.code || smsResult.reason || 'unknown'}`);
+    if (smsResult.code === 'RECENT_VOICEMAIL_TEXT') await clearServiceMenuIntakeState(customer.id);
   }
   // No quiet-hours requeue: lead_webhook_auto_reply is a customer-action
   // entry point (owner ruling 2026-08-29) — the menu answers the
@@ -490,12 +552,8 @@ async function claimLeadFirstTouch(phone, customerId, dbc = db) {
     if (await hasPriorLeadAutoReply(phoneFormatted, dbc)) {
       return { claimed: false, phoneDigits };
     }
-    const claim = await dbc('lead_auto_reply_sends')
-      .insert({ phone_digits: phoneDigits, customer_id: customerId, twilio_sid: null })
-      .onConflict('phone_digits')
-      .ignore()
-      .returning('phone_digits');
-    return { claimed: claim.length > 0, phoneDigits };
+    const res = await acquireLeadFirstTouchClaim({ phoneFormatted, phoneDigits, customerId, dbc });
+    return { claimed: res.claimed, phoneDigits };
   } catch (err) {
     logger.warn(`[lead-auto-reply] claimLeadFirstTouch failed — fail closed (claimed:false): ${err.message}`);
     return { claimed: false, phoneDigits };
@@ -529,6 +587,7 @@ module.exports = {
   clearServiceMenuIntakeState,
   LEAD_AUTO_REPLY_AUDIT_CUTOVER,
   hasPriorLeadAutoReply,
+  hasRecentVoicemailText,
   resolveLeadAutoReplyClaim,
   sendLeadAutoReplyOnce,
   renderLeadAutoReply,
