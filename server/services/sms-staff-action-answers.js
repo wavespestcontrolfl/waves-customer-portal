@@ -84,15 +84,7 @@ function assessmentIntakeBookingSql(alias, { afterSql = null, peerSql = null, en
   if (peerSql) convClauses.push(`AND ${phoneIdentitySql('intake_sms.to_phone')} = ${peerSql}`);
   if (endpointSql) convClauses.push(`AND ${phoneIdentitySql('intake_sms.from_phone')} = ${endpointSql}`);
   const convSql = convClauses.length ? `\n        ${convClauses.join('\n        ')}` : '';
-  const ownerClause = peerSql && endpointSql
-    ? `(intake_sms.customer_id = ${alias}.customer_id OR intake_sms.customer_id IS NULL)`
-    : `(intake_sms.customer_id = ${alias}.customer_id
-        OR (intake_sms.customer_id IS NULL AND EXISTS (
-          SELECT 1 FROM leads intake_sms_lead
-          WHERE intake_sms_lead.customer_id = ${alias}.customer_id
-            AND intake_sms_lead.deleted_at IS NULL
-            AND ${phoneIdentitySql('intake_sms.to_phone')} = ${phoneIdentitySql('intake_sms_lead.phone')}
-        )))`;
+  const ownerClause = `(intake_sms.customer_id = ${alias}.customer_id OR intake_sms.customer_id IS NULL)`;
   return `(${alias}.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)})
     AND ${alias}.service_type = '${ASSESSMENT_SERVICE_TYPE}'
     AND EXISTS (

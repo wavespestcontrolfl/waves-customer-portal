@@ -611,13 +611,15 @@ function joinPropertyUnits(cpLine1, cpLine2) {
 
 function visitDisplayAddress(visit) {
   if (!visit) return '';
-  const { premiseUnitKey } = require('../utils/address-normalizer');
+  const { premiseUnitKey, splitStreetLineUnit } = require('../utils/address-normalizer');
   const hasVisitUnit = Boolean(premiseUnitKey(visit.service_address_line1, visit.service_address_line2));
+  const visitLine1 = cleanStr(visit.service_address_line1);
+  const baseLine1 = visitLine1 || (splitStreetLineUnit(cleanStr(visit.cp_address_line1)).street || visit.cp_address_line1);
   const hydratedUnit = hasVisitUnit
     ? cleanStr(visit.service_address_line2)
     : joinPropertyUnits(visit.cp_address_line1, visit.cp_address_line2);
   const merged = formatAddressParts(
-    cleanStr(visit.service_address_line1) || visit.cp_address_line1,
+    baseLine1,
     hydratedUnit,
     cleanStr(visit.service_address_city) || visit.cp_city,
     cleanStr(visit.service_address_state) || visit.cp_state,

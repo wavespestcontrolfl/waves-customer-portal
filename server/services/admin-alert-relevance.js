@@ -540,14 +540,15 @@ async function quoteAnswered(conn, { meta, customerId, bellAt }) {
 // query per bell, and only for these bells. Needs the batch's leads loaded.
 async function quoteWizardLeadHandedOff(conn, lead, customerId, bellAt) {
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const ownScope = (q) => (customerId ? whereEstimateCustomerOwnership(q, customerId) : q);
   if (lead?.estimate_id) {
-    if (await handedOffWithin(conn('estimates').where({ id: lead.estimate_id }), bellAt).first('estimates.id')) return true;
+    if (await ownScope(handedOffWithin(conn('estimates').where({ id: lead.estimate_id }), bellAt)).first('estimates.id')) return true;
   }
   if (lead?.id) {
-    const byLead = await handedOffWithin(
+    const byLead = await ownScope(handedOffWithin(
       conn('estimates').whereRaw("estimates.estimate_data->>'lead_id' = ?", [String(lead.id)]),
       bellAt,
-    ).first('estimates.id');
+    )).first('estimates.id');
     if (byLead) return true;
   }
   if (!customerId) return false;

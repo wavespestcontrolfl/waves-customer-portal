@@ -191,10 +191,13 @@ describe('Fix 1: bookingMatchesDraft matches null-property_id drafts against cus
         { id: 'prop-bldg', address_line1: '100 Main St Bldg 2', address_line2: 'Apt 4', city: 'Sarasota', state: 'FL', zip: '34236' },
       ],
     });
-    const [bldgVisit] = await attachVisitPropertyAddresses(bldgConn, [
+    const [bldgVisit, bldgNullVisit] = await attachVisitPropertyAddresses(bldgConn, [
       { id: 'v-bldg', customer_id: 'cust-u', property_id: 'prop-bldg', service_address_line1: '100 Main St', service_address_line2: null, created_at: '2026-12-11T18:00:00Z' },
+      { id: 'v-bldg-null', customer_id: 'cust-u', property_id: 'prop-bldg', service_address_line1: null, service_address_line2: null, created_at: '2026-12-11T18:00:00Z' },
     ]);
     expect(visitDisplayAddress(bldgVisit)).toBe('100 Main St Bldg 2 Apt 4, Sarasota, FL 34236');
+    expect(visitDisplayAddress(bldgNullVisit)).toBe('100 Main St Bldg 2 Apt 4, Sarasota, FL 34236');
+    expect(bookingMatchesDraft(bldgNullVisit, { id: 'd-bldg', customer_id: 'cust-u', property_id: null, address: '100 Main St Bldg 2 Apt 4, Sarasota, FL 34236' })).toBe(true);
     expect(bookingMatchesDraft(bldgVisit, { id: 'd-bldg', customer_id: 'cust-u', property_id: null, address: '100 Main St Bldg 2 Apt 4, Sarasota, FL 34236' })).toBe(true);
     expect(bookingMatchesDraft(bldgVisit, { id: 'd-apt-only', customer_id: 'cust-u', property_id: null, address: '100 Main St Apt 4, Sarasota, FL 34236' })).toBe(false);
   });
