@@ -427,10 +427,11 @@ function standingRowChanged(existing, { versionChanged, nextTitle, nextBody, nex
 }
 
 // notifyAdmin's refreshOnDedupe branch (admin-alerts-ring scope 2026-09-28):
-// omitted `ringOnRefresh` defaults to true — byte-identical to the
-// pre-existing "any content change re-bells" behavior.
+// omitted `ringOnRefresh` (null/undefined) defaults to true — byte-identical to the
+// pre-existing "any content change re-bells" behavior — while explicit `false` stays quiet.
 async function resolveRingOnRefresh(ringOnRefresh, existing, existingMeta) {
-  return typeof ringOnRefresh === 'function' ? ringOnRefresh(existing, existingMeta) : true;
+  if (typeof ringOnRefresh === 'function') return ringOnRefresh(existing, existingMeta);
+  return ringOnRefresh !== false;
 }
 
 // Not ringing: keep the row's current bell visibility — `feed`/`quiet` are

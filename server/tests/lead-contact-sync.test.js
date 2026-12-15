@@ -14,7 +14,7 @@ jest.mock('../services/email/email-customer-link', () => ({
 
 const { markLeadContactedFromEvidence } = require('../services/lead-estimate-link');
 const { emailCustomerLink } = require('../services/email/email-customer-link');
-const { runLeadContactSync, _test } = require('../services/lead-contact-sync');
+const { runLeadContactSync, judgeLeads, _test } = require('../services/lead-contact-sync');
 
 const T = (minutes) => new Date(Date.UTC(2026, 10, 4, 14, minutes, 0));
 const FIRST = T(0);
@@ -109,6 +109,30 @@ describe('lead contact sync: what does not count', () => {
   test('the call that created the lead is never its own evidence', async () => {
     const result = await run({ leads: [[lead()], []], call_log: [call({ origin_lead_id: 'lead-1' }), call({ id: 'call-2', relay_lead_id: 'lead-1' })] });
     expect(result.moved).toBe(0);
+  });
+
+  test('inboundOnlyOrigins counts outbound admin-click callbacks stamped with the lead id while still excluding inbound origin calls', async () => {
+    const outboundCallback = call({ id: 'call-out', direction: 'outbound', origin_lead_id: 'lead-1', at: T(15) });
+    const inboundOrigin = call({ id: 'call-in', direction: 'inbound', origin_lead_id: 'lead-1', at: T(15) });
+    const ownSidOutbound = call({ id: 'call-own', direction: 'outbound', twilio_call_sid: 'CA-origin', at: T(15) });
+
+    // Default inboundOnlyOrigins: false keeps origin_lead_id excluded for syncContactedLeads writes.
+    const defaultVerdicts = await judgeLeads(fakeDb({ leads: [[]], call_log: [outboundCallback] }), [lead()]);
+    expect(defaultVerdicts.get('lead-1')).toEqual({ skip: 'no_contact_evidence' });
+
+    // Opt-in inboundOnlyOrigins: true lets outbound callbacks count, while inbound origin calls and matching twilio_call_sid stay excluded.
+    const outboundVerdicts = await judgeLeads(fakeDb({ leads: [[]], call_log: [outboundCallback] }), [lead()], { inboundOnlyOrigins: true });
+    expect(outboundVerdicts.get('lead-1')).toMatchObject({ evidenceType: 'live_conversation', evidenceId: 'call-out' });
+
+    const inboundVerdicts = await judgeLeads(fakeDb({ leads: [[]], call_log: [inboundOrigin] }), [lead()], { inboundOnlyOrigins: true });
+    expect(inboundVerdicts.get('lead-1')).toEqual({ skip: 'no_contact_evidence' });
+
+    const ownSidVerdicts = await judgeLeads(
+      fakeDb({ leads: [[]], call_log: [ownSidOutbound] }),
+      [lead({ twilio_call_sid: 'CA-origin' })],
+      { inboundOnlyOrigins: true },
+    );
+    expect(ownSidVerdicts.get('lead-1')).toEqual({ skip: 'no_contact_evidence' });
   });
 
   test('a call that started before first contact does not count', async () => {

@@ -123,7 +123,9 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
     });
 
     const touched = await findTouchedLeadIds(conn, leads, { judgeLeadsFn });
-    expect(judgeLeadsFn).toHaveBeenCalledWith(conn, expect.any(Array), { humanOnlyCalls: true, allowPostReopenContact: true });
+    expect(judgeLeadsFn).toHaveBeenCalledWith(conn, expect.any(Array), {
+      humanOnlyCalls: true, allowPostReopenContact: true, inboundOnlyOrigins: true,
+    });
     expect(touched.has('l-emailed')).toBe(true);
     expect(touched.has('l-shared-quoted')).toBe(true);
     expect(touched.has('l-shared-uncontacted')).toBe(false);
@@ -166,6 +168,9 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
       expect.objectContaining({ link: '/admin/leads?lead=00000000-0000-4000-8000-000000009999' }),
       expect.objectContaining({ metadata: { untouched_lead_ids: ['00000000-0000-4000-8000-000000009999'] } }),
     );
+    expect(raiseAdminAlert.mock.calls[0][2].standingRefresh({}, { untouched_lead_ids: ['l-earlier'] })).toEqual({
+      metadata: { tracked_untouched_lead_ids: ['l-earlier', '00000000-0000-4000-8000-000000009999'] },
+    });
   });
 
   test('runUntouchedLeadsMorningBell raises dated bell and retires prior open morning bells', async () => {
@@ -241,5 +246,110 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
     expect(directRes).toEqual({ checked: 2, closed: 1 });
     expect(closedIds).toEqual(['bell-done']);
     expect(raiseAdminAlert).not.toHaveBeenCalled();
+  });
+
+  test('settleUntouchedLeadsMorningBell quietly refreshes partially-worked morning bell and clarifies viewed website quote wording', async () => {
+    const updates = [];
+    const openBells = [{
+      id: 'bell-partial',
+      title: 'Leads — 2 leads waiting over 24h with no reply',
+      body: 'No human reply, quote, or visit yet: Pat Sample (12d) and Taylor Example (13d)',
+      detail: '- Pat Sample · call · waiting 12d\n- Taylor Example · website quote · waiting 13d',
+      link: '/admin/leads',
+      metadata: {
+        dedupeKey: `${KEY_PREFIX}:2026-12-15`,
+        untouched_lead_ids: ['l-called', 'l-viewed'],
+        rungAt: '2026-12-15T13:35:00Z',
+      },
+    }];
+    const leadRows = [
+      { id: 'l-called', first_name: 'Pat', last_name: 'Sample', phone: '9415550191', customer_id: 'c-1', lead_type: 'inbound_call', first_contact_channel: 'call', status: 'contacted', first_contact_at: '2026-12-02T15:51:00Z' },
+      { id: 'l-viewed', first_name: 'Taylor', last_name: 'Example', phone: '9415550192', customer_id: 'c-2', lead_type: 'quote_wizard', first_contact_channel: 'website_quote', status: 'estimate_viewed', service_interest: 'Quarterly Pest Control', first_contact_at: '2026-12-01T21:23:00Z' },
+    ];
+    const judgeLeadsFn = jest.fn(async () => new Map([
+      ['l-called', { evidenceType: 'live_conversation', evidenceId: 'call-1', at: new Date('2026-12-02T16:22:00Z') }],
+      ['l-viewed', { skip: 'no_contact_evidence' }],
+    ]));
+    const conn = makeFakeConn({
+      notifications: (op, state, patch) => {
+        if (op === 'select') return openBells;
+        if (op === 'update') { updates.push(patch); return 1; }
+        return [];
+      },
+      leads: () => leadRows,
+      call_log: () => [],
+      scheduled_services: () => [],
+      estimates: () => [],
+    });
+
+    const res = await settleUntouchedLeadsMorningBell({ now: NOW, conn, judgeLeadsFn });
+    expect(res).toEqual({ checked: 1, closed: 0, refreshed: 1 });
+    expect(updates).toHaveLength(1);
+    expect(updates[0].title).toBe('Leads — Follow up with Taylor Example');
+    expect(updates[0].body).toContain('viewed a website quote; waited ');
+    expect(updates[0].detail).toContain('website quote (viewed, no follow-up)');
+    expect(updates[0].read_at).toBeUndefined();
+    expect(updates[0].done_at).toBeUndefined();
+    expect(updates[0].created_at).toBeUndefined();
+    expect(updates[0].metadata.sql).toContain("COALESCE(metadata, '{}'::jsonb) || ?::jsonb");
+    const metaPatch = JSON.parse(updates[0].metadata.binds[0]);
+    expect(metaPatch).toEqual({
+      tracked_untouched_lead_ids: ['l-called', 'l-viewed'],
+      untouched_lead_ids: ['l-viewed'],
+    });
+    const mergedMeta = { ...openBells[0].metadata, ...metaPatch };
+
+    // If staff reopen l-called on a later sweep, tracked_untouched_lead_ids rediscovers it and mixed lists use neutral staff-follow-up copy.
+    const reopenUpdates = [];
+    const reopenConn = makeFakeConn({
+      notifications: (op, _state, patch) => {
+        if (op === 'select') return [{ ...openBells[0], ...updates[0], metadata: mergedMeta }];
+        if (op === 'update') { reopenUpdates.push(patch); return 1; }
+        return [];
+      },
+      leads: () => [
+        { ...leadRows[0], status: 'new' },
+        { ...leadRows[1], first_name: 'deadbeef012345', last_name: '' },
+      ],
+      call_log: () => [],
+      scheduled_services: () => [],
+      estimates: () => [],
+    });
+    const reopenJudge = jest.fn(async () => new Map([
+      ['l-called', { skip: 'reopened_by_person' }],
+      ['l-viewed', { skip: 'no_contact_evidence' }],
+    ]));
+    const reopenRes = await settleUntouchedLeadsMorningBell({ now: NOW, conn: reopenConn, judgeLeadsFn: reopenJudge });
+    expect(reopenRes).toEqual({ checked: 1, closed: 0, refreshed: 1 });
+    expect(reopenUpdates[0].body).toMatch(/^No staff follow-up yet:/);
+    expect(reopenUpdates[0].body).toContain('Unnamed lead');
+    expect(JSON.parse(reopenUpdates[0].metadata.binds[0]).untouched_lead_ids).toEqual(['l-called', 'l-viewed']);
+  });
+
+  test('shared-customer callback fallback counts outbound callbacks carrying origin_lead_id while still excluding inbound origin calls and matching CallSid', async () => {
+    const leadA = { id: 'l-shared-1', customer_id: 'cust-shared', first_contact_at: '2026-12-13T15:00:00Z', twilio_call_sid: 'CA-origin' };
+    const judgeLeadsFn = jest.fn(async () => new Map([['l-shared-1', { skip: 'shared_phone' }]]));
+    const makeConnWithCalls = (calls) => makeFakeConn({
+      'call_log as cl': () => calls,
+      'sms_log as os': () => [],
+      'emails as er': () => [],
+      estimates: () => [],
+      scheduled_services: () => [],
+    });
+
+    const touchedOutbound = await findTouchedLeadIds(makeConnWithCalls([
+      { customer_id: 'cust-shared', direction: 'outbound', twilio_call_sid: 'CA-cb', at: '2026-12-13T16:00:00Z', origin_lead_id: 'l-shared-1', relay_lead_id: null },
+    ]), [leadA], { judgeLeadsFn });
+    expect(touchedOutbound.has('l-shared-1')).toBe(true);
+
+    const touchedInbound = await findTouchedLeadIds(makeConnWithCalls([
+      { customer_id: 'cust-shared', direction: 'inbound', twilio_call_sid: 'CA-in', at: '2026-12-13T16:00:00Z', origin_lead_id: 'l-shared-1', relay_lead_id: null },
+    ]), [leadA], { judgeLeadsFn });
+    expect(touchedInbound.has('l-shared-1')).toBe(false);
+
+    const touchedOwnSid = await findTouchedLeadIds(makeConnWithCalls([
+      { customer_id: 'cust-shared', direction: 'outbound', twilio_call_sid: 'CA-origin', at: '2026-12-13T16:00:00Z', origin_lead_id: null, relay_lead_id: null },
+    ]), [leadA], { judgeLeadsFn });
+    expect(touchedOwnSid.has('l-shared-1')).toBe(false);
   });
 });
