@@ -50,6 +50,7 @@ const techStartPoint = require('../scheduling/tech-start-point');
 const departureTime = require('../scheduling/departure-time');
 const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const blackoutDates = require('../scheduling/blackout-dates');
+const rainTerm = require('./rain-term');
 const { canShareHour, packingPolicyForTech } = require('../scheduling/shared-arrival-windows');
 const { normalizeRampMinutes, rampFromMap } = require('../scheduling/tech-ramp');
 const techEligibility = require('../technician-eligibility');
@@ -612,19 +613,31 @@ async function checkBlackoutCached(dateStr, cache) {
   return cache.get(dateStr);
 }
 
+function passesPrefsDestDate(service, prefs, destDate) {
+  if (!prefs) return true;
+  if (inBlackout(destDate, prefs.blackout)) return false;
+  if (violatesPreferredDay(destDate, prefs)) return false;
+  if (mowingDays.isLawnCareService(service.service_type) && mowingDays.blocksDay(destDate, prefs.mowing)) return false;
+  return true;
+}
+
+async function isRainBlockedDest(run, service, destDate) {
+  if (!run || !run.rainTerm) return false;
+  return rainTerm.isForecastWetDestination(run.rainTerm, service, destDate, run.today || run.nowDate);
+}
+
 async function passesDestDateFilters({ entry, destDate, origDate, southRule, env, run, blackoutCache }) {
   const { service, prefs, ctx } = entry;
   if (destDate === origDate) return false;
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, destDate)) return false;
   if (!checkHardDateBounds(service, destDate).ok) return false;
-  if (env.unavailableTechDays && env.unavailableTechDays.has(`${service.technician_id}:${destDate}`)) return false;
+  if (env.unavailableTechDays?.has(`${service.technician_id}:${destDate}`)) return false;
   if (!sundayAllowed(service, destDate, run)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, destDate)) return false;
-  if (service.skip_weekends === true && cs().isWeekendDay && cs().isWeekendDay(destDate)) return false;
+  if (service.skip_weekends === true && cs().isWeekendDay?.(destDate)) return false;
   if (southDayKept.blocks(destDate, southRule, service.technician_id)) return false;
-  if (prefs && inBlackout(destDate, prefs.blackout)) return false;
-  if (prefs && violatesPreferredDay(destDate, prefs)) return false;
-  if (prefs && mowingDays.isLawnCareService(service.service_type) && mowingDays.blocksDay(destDate, prefs.mowing)) return false;
+  if (!passesPrefsDestDate(service, prefs, destDate)) return false;
+  if (await isRainBlockedDest(run, service, destDate)) return false;
   return !(await checkBlackoutCached(destDate, blackoutCache));
 }
 
@@ -822,16 +835,22 @@ function buildRepackEval(candidate, road, run, helpers) {
     current, currentScore, candidate: targetSlot, candidateScore: candScore,
     service, prefs, lockBoundary: run.lockBoundary, ctx, threshold,
   });
+  const hasGoogleRoad = Boolean(road && road.source === 'google' && Number.isFinite(road.savingMinutes));
   const repackMeta = {
     from_date: origDate,
     to_date: destDate,
     origin_saving_minutes: candidate.originSaving,
     dest_added_minutes: candidate.destAdded,
     net_saving_minutes: candidate.netSaving,
-    road_saving_minutes: road ? road.savingMinutes : null,
+    road_saving_minutes: hasGoogleRoad ? road.savingMinutes : null,
     road_source: road ? road.source : 'shadow',
     shifted_neighbors_count: candidate.neighborMoves.length,
     shifted_neighbor_ids: candidate.neighborMoves.map((m) => m.id),
+  };
+  const routeMetrics = {
+    ...(built.routeMetrics || {}),
+    drive_saving_minutes: candidate.netSaving,
+    ...(hasGoogleRoad ? { road: { source: 'google', saving_minutes: road.savingMinutes } } : {}),
   };
   return {
     kind: 'move',
@@ -845,7 +864,7 @@ function buildRepackEval(candidate, road, run, helpers) {
       newPlacement: built.newPlacement,
       scores: built.scores,
       prefsSnapshot: prefs && prefs.raw_snapshot,
-      routeMetrics: built.routeMetrics,
+      routeMetrics,
       constraints: { ...built.constraints, full_day_repack: repackMeta },
     },
   };
@@ -1016,6 +1035,7 @@ module.exports = {
     confirmRepackOnRoads,
     rankRepackCandidates,
     hasSameTechCoVisitOnOrig,
+    passesDestDateFilters,
     buildRepackEval,
     executeLiveRepackCandidate,
   },

@@ -505,6 +505,27 @@ describe('llm-dispatch-metrics', () => {
       expect(out[0].detail).toMatch(/silent for \d\+ days/);
     });
 
+    it('gives estimateVision and fastStructuredInteractive the quiet-days grace on days with no triggers', () => {
+      // Sat 2026-12-12 ET had 0 property lookups/quotes, 0 completed visits, and 0 unknown-sender SMS,
+      // so both event-driven policies made zero calls after a busy prior week.
+      const { detectExceptions, EVENT_DRIVEN_POLICIES, DAILY_CADENCE_MIN_DAYS } = load();
+      expect(EVENT_DRIVEN_POLICIES.has('estimateVision')).toBe(true);
+      expect(EVENT_DRIVEN_POLICIES.has('fastStructuredInteractive')).toBe(true);
+      const live = [{ policy: 'report', total: 30, fallbacks: 0, failed: 0 }];
+      const priorWeek = [
+        { policy: 'estimateVision', total: 49, activeDays: DAILY_CADENCE_MIN_DAYS + 1 },
+        { policy: 'fastStructuredInteractive', total: 43, activeDays: DAILY_CADENCE_MIN_DAYS + 1 },
+        { policy: 'report', total: 200, activeDays: 7 },
+      ];
+      expect(detectExceptions(live, priorWeek, null, true, new Set(['estimateVision', 'fastStructuredInteractive', 'report']))).toEqual([]);
+      const out = detectExceptions(live, priorWeek, null, true, new Set(['report']));
+      expect(out.map((e) => e.policy).sort()).toEqual(['estimateVision', 'fastStructuredInteractive']);
+      for (const e of out) {
+        expect(e.kind).toBe('gone_silent');
+        expect(e.detail).toMatch(/silent for \d\+ days/);
+      }
+    });
+
     it('never flags a retired policy as gone silent — its provider call was removed on purpose', () => {
       const { detectExceptions, RETIRED_POLICIES, DAILY_CADENCE_MIN_DAYS } = load();
       expect([...RETIRED_POLICIES]).toEqual(expect.arrayContaining(['visitBrief', 'jobCardParagraph']));

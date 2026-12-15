@@ -172,6 +172,13 @@ const callButtonAlert = (ids) => {
   const buttons = require('./alert-call-button').callButtons(ids);
   return buttons ? { alert: { buttons } } : {};
 };
+const voicemailCallButtons = (p) => callButtonAlert({
+  callLogId: p.callLogId,
+  close: 'called_back',
+  junk: p.customerId === null && !p.savePhoneCustomerId && p.reason !== 'sandy_provider_failure',
+  savePhoneCustomerId: p.savePhoneCustomerId || (p.unlistedCustomerPhone && p.customerId ? p.customerId : null),
+  savePhoneCustomerName: p.savePhoneCustomerName || (p.customerId ? p.name : null),
+});
 // A US number the way the office writes it, "(941) 544-1363" (owner 2026-10-21 for the promise chaser,
 // 2026-11-04 for a voicemail's callback number); anything else as it came. Still the whole real number.
 function shownPhone(phone) {
@@ -764,8 +771,8 @@ const TRIGGER_REGISTRY = {
         // Voicemail recordings render under the Calls tab (hash-routed);
         // ?thread= would open the SMS view instead.
         link: callLink(p),
-        // Call + one-tap Called back (owner 2026-12-08: personal-cell callbacks stop reminders cleanly).
-        ...callButtonAlert({ callLogId: p.callLogId, close: 'called_back' }),
+        // Call + one-tap Called back + optional Save phone (unlisted customer phone) or Junk (unknown caller).
+        ...voicemailCallButtons(p),
       };
     },
   },
@@ -807,8 +814,9 @@ const TRIGGER_REGISTRY = {
       // SMS conversation instead (same destination as the voicemail bell).
       link: callLink(p),
       // Call: the Call Log's own "Call back" for this call (alert-call-button.js, GATE_ALERT_CALL_BUTTON). Called back:
-      // the bell's own Done with that note (admin-alert-buttons.js); it places no call.
-      alert: { buttons: require('./alert-call-button').callButtons({ callLogId: p.callLogId, close: 'called_back' }) },
+      // the bell's own Done with that note (admin-alert-buttons.js); it places no call. Junk: 90-day no-ring voicemail
+      // for unknown callers only (never attached to known customer rows).
+      alert: { buttons: require('./alert-call-button').callButtons({ callLogId: p.callLogId, close: 'called_back', junk: p.customerId === null }) },
     }),
   },
   // A lead calls back while a Waves promise from an earlier unbooked call

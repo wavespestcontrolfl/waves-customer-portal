@@ -47,7 +47,7 @@ const { fitAction, tidyName, shortDateET, redactedWords, listWords, nameOnFileFo
 const { stripEmoji } = require('../utils/strip-emoji');
 const {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, operatorReply, personCallBack, smsDelivered,
-  operatorSentSql, smsContactSelects, callContactSelects,
+  operatorSentSql, smsContactSelects, callContactSelects, connectedOutboundCallSql,
 } = require('./staff-contact');
 
 // Same trigger as the overdue watchdog: registered tech-visible, so the
@@ -318,7 +318,7 @@ async function staffCalls(conn, contact, floor) {
           .whereRaw("ai_extraction_enriched->'meta'->>'is_voicemail' = 'false'");
       }).orWhere(function ordinary() {
         this.whereRaw("metadata->>'relatedCommitmentId' IS NULL AND COALESCE(metadata->>'callback_policy', '') <> 'card'")
-          .whereRaw('COALESCE(duration_seconds, 0) >= 60');
+          .whereRaw(connectedOutboundCallSql());
       });
     })
     .select('id', 'customer_id', 'to_phone', 'created_at', ...callContactSelects(conn))).filter(personCallBack);

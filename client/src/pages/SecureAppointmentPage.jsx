@@ -140,6 +140,16 @@ export default function SecureAppointmentPage() {
   return <SecureAppointmentPageInner key={token} token={token} />;
 }
 
+async function confirmSecureCapture({ recordTerms, captureRef, setError }) {
+  if (!(await recordTerms())) return null;
+  const confirmed = await captureRef.current?.confirmSetup();
+  if (!confirmed?.ok) {
+    setError(confirmed?.error || 'That card could not be saved. Try again.');
+    return null;
+  }
+  return confirmed.setupIntentId;
+}
+
 function SecureAppointmentPageInner({ token }) {
   const [searchParams, setSearchParams] = useSearchParams();
   useGlassSurface(true);
@@ -412,7 +422,7 @@ function SecureAppointmentPageInner({ token }) {
         clientSecret: body.clientSecret,
         setupIntentId: body.setupIntentId,
         paymentMethodTypes: body.paymentMethodTypes,
-        capturedMethodType: body.capturedMethodType || null,
+        capturedMethodType: body.capturedMethodType || null, walletCardSave: Boolean(body.walletCardSave),
         publishableKey: body.publishableKey || d.publishableKey,
       } : d));
       return true;
@@ -471,21 +481,19 @@ function SecureAppointmentPageInner({ token }) {
     setError(message || 'Please accept the estimate terms first.');
   }, [refresh]);
 
-  const handleSave = useCallback(async () => {
-    if (busy || replacingRef.current || termsBlocking || !captureRef.current?.isReady()) return;
+  const handleSave = useCallback(async (walletIntentId) => {
+    const fromWallet = typeof walletIntentId === 'string' && walletIntentId ? walletIntentId : null;
+    if (!fromWallet && (busy || replacingRef.current || termsBlocking || !captureRef.current?.isReady())) return;
     setBusy(true);
     setError(null);
     // Hoisted so the completion_in_progress retry below can re-POST the
     // SAME SetupIntent — the server pins the webhook-first echo to it.
-    let confirmedIntentId = null;
+    let confirmedIntentId = fromWallet;
     try {
-      if (!(await recordTerms())) return;
-      const confirmed = await captureRef.current.confirmSetup();
-      if (!confirmed.ok) {
-        setError(confirmed.error || 'That card could not be saved. Try again.');
-        return;
+      if (!confirmedIntentId) {
+        confirmedIntentId = await confirmSecureCapture({ recordTerms, captureRef, setError });
+        if (!confirmedIntentId) return;
       }
-      confirmedIntentId = confirmed.setupIntentId;
       await complete(confirmedIntentId);
       // Re-pull the payload so the secured confirmation renders the FROZEN
       // row terms, never this render's pre-completion disclosure (Codex
@@ -903,10 +911,11 @@ function SecureAppointmentPageInner({ token }) {
   // Recurring plan pages hold the card form back until a plan is picked;
   // everything else (one-time, gate off) shows it immediately as today.
   const showCapture = !planRecurring || selectedPlan === 'per_application';
-  const saveDisabled = busy || !(captureState.ready && captureState.agreed) || termsBlocking || termsChanged;
+  const termsPending = termsBlocking || termsChanged;
+  const saveDisabled = busy || !(captureState.ready && captureState.agreed) || termsPending;
   // The tap is card-only: a ticked bank authorization is not consent to save a card.
   const tapOffered = tapSaveOn && !standalone && appCapabilities.includes(SAVE_CARD_CAPABILITY);
-  const tapDisabled = busy || !captureState.agreed || captureState.methodType === 'us_bank_account' || termsBlocking || termsChanged;
+  const tapDisabled = busy || !captureState.agreed || captureState.methodType === 'us_bank_account' || termsPending;
 
   return (
     <Shell locked={handoffMode}>
@@ -984,7 +993,7 @@ function SecureAppointmentPageInner({ token }) {
               // consent still ticked (GH Codex P1).
               key={data.clientSecret}
               ref={captureRef}
-              intent={{ clientSecret: data.clientSecret, setupIntentId: data.setupIntentId || null, publishableKey: data.publishableKey, paymentMethodTypes: data.paymentMethodTypes, capturedMethodType: data.capturedMethodType || null }}
+              intent={{ clientSecret: data.clientSecret, setupIntentId: data.setupIntentId || null, publishableKey: data.publishableKey, paymentMethodTypes: data.paymentMethodTypes, capturedMethodType: data.capturedMethodType || null, walletCardSave: Boolean(data.walletCardSave) }}
               loadStripeSdk={loadStripeSdk}
               busy={busy}
               onStateChange={setCaptureState}
@@ -993,7 +1002,8 @@ function SecureAppointmentPageInner({ token }) {
               // one-time visit has no plan.
               savedFor={standalone ? 'Auto Pay' : (planRecurring ? 'this plan' : 'this visit')}
               // Hand-off mode: the owner's own Apple Pay / Google Pay is never offered.
-              hideWallets={handoffMode}
+              hideWallets={handoffMode} walletBlocked={termsPending}
+              onBeforeWalletConfirm={recordTerms} onWalletSaved={(si) => handleSave(si.id)} onWalletBusyChange={setBusy}
             />
             {error ? (
               <div role="alert" style={{ color: '#C8312F', fontSize: 14, lineHeight: 1.5, marginTop: 12 }}>{error}</div>

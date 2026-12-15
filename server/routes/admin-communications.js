@@ -4656,17 +4656,13 @@ router.post('/blocked-numbers', requireAdmin, async (req, res, next) => {
       });
     }
 
-    const existing = await db('blocked_numbers').where({ number }).first();
-    if (existing) return res.json({ success: true, alreadyBlocked: true });
-
-    await db('blocked_numbers').insert({
+    const outcome = await require('../middleware/spam-block').upsertHardBlockNumber({
       number,
-      block_type: blockType || 'hard_block',
-      blocked_by: req.technicianId,
+      blockType: blockType || 'hard_block',
+      blockedBy: req.technicianId,
       reason: reason || null,
-      auto_blocked: false,
     });
-    res.json({ success: true });
+    res.json({ success: true, ...(outcome.alreadyBlocked ? { alreadyBlocked: true } : {}), ...(outcome.upgraded ? { upgraded: true } : {}) });
   } catch (err) { next(err); }
 });
 

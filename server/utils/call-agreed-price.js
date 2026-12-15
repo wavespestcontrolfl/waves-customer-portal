@@ -288,10 +288,53 @@ function shouldSuppressDraftForAgreedPrice({
   return quotePromised !== true;
 }
 
+function isCleanRangeEntry(term) {
+  if (!term || term.stated_by !== 'agent') return false;
+  if (term.caller_response !== 'accepted' && term.caller_response !== 'no_response') return false;
+  if (term.unit !== 'one_time' || term.tier_mentioned || term.prepay_term === 'annual') return false;
+  if (!positiveAmount(term.amount_usd) || !positiveAmount(term.amount_max_usd)) return false;
+  if (term.amount_max_usd <= term.amount_usd || term.amount_max_usd > term.amount_usd * 2) return false;
+  return typeof term.evidence_quote === 'string' && term.evidence_quote.trim().length > 0;
+}
+
+function isSingleCommercialRangeRequest(sr, v2Extraction) {
+  if (!sr || typeof sr !== 'object' || sr.quoted_price_usd != null) return false;
+  if (sr.price_discussed === false || sr.quote_promised === true) return false;
+  if (sr.service_intent === 'recurring_membership_inquiry' || sr.billing_choice || sr.waveguard_tier_mentioned) return false;
+  if (Array.isArray(sr.secondary_categories) && sr.secondary_categories.length > 0) return false;
+  return !(Array.isArray(v2Extraction?.property?.additional_properties) && v2Extraction.property.additional_properties.length > 0);
+}
+
+/**
+ * Staff-stated one-time price range for an inbound commercial booking
+ * (owner ruling 2026-12-08: let staff-dictated commercial range bookings go
+ * through at the higher end of the quoted range). Dependency-free; callers
+ * verify bookable bounds via sanitizeQuotedCallPrice and ground the verbatim
+ * evidence quote in an Agent turn.
+ */
+function resolveCommercialRangeHighPrice(v2Extraction = null) {
+  const sr = v2Extraction?.service_request;
+  if (!isSingleCommercialRangeRequest(sr, v2Extraction)) return null;
+  const terms = statedPriceTerms(sr);
+  const notCallers = terms.filter((entry) => entry.stated_by !== 'caller');
+  const acceptedCallers = terms.filter((entry) => entry.stated_by === 'caller' && entry.accepted === true);
+  if (notCallers.length !== 1 || acceptedCallers.length > 0) return null;
+  const term = notCallers[0];
+  if (!isCleanRangeEntry(term)) return null;
+  return {
+    low: term.amount_usd,
+    high: term.amount_max_usd,
+    unit: term.unit,
+    evidenceQuote: term.evidence_quote.trim(),
+    entry: term,
+  };
+}
+
 module.exports = {
   resolveCallAgreedPrice,
   resolveStatedOneTimeCallPrice,
   resolveConfirmedCallStatedPrice,
+  resolveCommercialRangeHighPrice,
   resolveAgreedOneTimeJobPrice,
   agreedOneTimeJobPriceStatedBy,
   formatAgreedPriceLabel,

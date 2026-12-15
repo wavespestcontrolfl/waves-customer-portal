@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   TreatmentAddonsSection,
   appendTreatmentAddonsToNote,
+  treatmentAddonsFromService,
   treatmentAddonsHoldReason,
   useTreatmentAddonsCheck,
 } from './TreatmentAddonsCheck';
@@ -132,5 +133,18 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
     expect(raw.technicianNotes).toBe('Perimeter done.\nTermite Bait Station: 12 stations checked');
     expect(quick).toEqual({ aiReportUsed: false, technicianNotes: 'Quick.' });
     expect(aiInput).toBe('Base notes.\nTermite Bait Station: 12 stations checked');
+  });
+
+  it('excludes WaveGuard Initial Setup & Membership while keeping Termite and Rodent physical setup installs', () => {
+    const filtered = treatmentAddonsFromService({
+      serviceAddons: [
+        { id: 'w1', serviceKey: 'waveguard_initial_setup', serviceName: 'WaveGuard Initial Setup Service' },
+        { id: 'w2', serviceKey: null, serviceName: 'WaveGuard Initial Setup Service' },
+        { id: 'w3', serviceKey: 'waveguard_membership', serviceName: 'WaveGuard Membership' },
+        { id: 't1', serviceKey: 'termite_installation_setup', serviceName: 'Termite Installation Setup' },
+        { id: 'r1', serviceKey: 'rodent_bait_setup', serviceName: 'Rodent Bait Setup' },
+      ],
+    });
+    expect(filtered.map((a) => a.id)).toEqual(['t1', 'r1']);
   });
 });

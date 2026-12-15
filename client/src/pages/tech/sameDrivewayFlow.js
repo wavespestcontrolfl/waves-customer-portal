@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_STATUSES } from './routeStops';
 import { CUSTOMER_HOME_CHOICES } from '../../components/tech/FastCompleteReport';
-import { deleteFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
+import { deleteFastCompletionAttempt, getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
+import { genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
 
 export const VALID_CUSTOMER_HOME = new Set(CUSTOMER_HOME_CHOICES.map((c) => c.value));
 
@@ -75,6 +76,63 @@ function holdRowFromPoll(prev, next) {
   return { ...prev, status: next.status || prev.status, sendAfter: next.sendAfter || prev.sendAfter };
 }
 
+const ACTIVE_HOLD_STATUSES = new Set(['pending', 'committing', 'failed']);
+
+function buildHydratedHoldEntry(svc, hold, existing) {
+  return {
+    serviceId: String(svc.id),
+    serviceName: serviceLabelOf(svc),
+    stageId: hold.id,
+    idempotencyKey: hold.idempotencyKey || (existing && existing.idempotencyKey) || null,
+    sendAfter: hold.sendAfter || null,
+    status: hold.status,
+    error: hold.lastError || '',
+    serviceRow: svc,
+  };
+}
+
+function holdMatchesEntry(existing, entry) {
+  return Boolean(
+    existing
+    && existing.stageId === entry.stageId
+    && existing.status === entry.status
+    && existing.sendAfter === entry.sendAfter
+    && (existing.error || '') === entry.error,
+  );
+}
+
+const STAGE_RANK = { pending: 0, committing: 1, failed: 2 };
+const isStaleStageSnapshot = (cur, hold) => Boolean(
+  cur && cur.stageId === hold.id && (STAGE_RANK[cur.status] ?? 0) > (STAGE_RANK[hold.status] ?? 0),
+);
+
+function mergeServerActiveHolds(prev, stops) {
+  if (!Array.isArray(stops) || !stops.length) return { next: prev, droppedCompleted: [] };
+  const services = stops.flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
+  let changed = false;
+  const next = { ...prev };
+  const droppedCompleted = [];
+  for (const svc of services) {
+    if (!svc || !svc.id) continue;
+    const id = String(svc.id);
+    if (TERMINAL_STATUSES.has(svc.status)) {
+      const prevHold = next[id];
+      if (!prevHold) continue;
+      if (svc.status === 'completed') droppedCompleted.push(prevHold);
+      delete next[id];
+      changed = true;
+      continue;
+    }
+    const hold = svc.activeStagedHold;
+    if (!hold || !hold.id || !ACTIVE_HOLD_STATUSES.has(hold.status) || isStaleStageSnapshot(next[id], hold)) continue;
+    const entry = buildHydratedHoldEntry(svc, hold, next[id]);
+    if (holdMatchesEntry(next[id], entry)) continue;
+    next[id] = entry;
+    changed = true;
+  }
+  return { next: changed ? next : prev, droppedCompleted };
+}
+
 export function useBackgroundStagedHolds({ request, onCommitted, stops = [], operatorId = null }) {
   const [holdsById, setHoldsById] = useState(() => readStoredHolds(operatorId));
   const holdsRef = useRef(holdsById);
@@ -86,6 +144,26 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     if (loadedOpRef.current !== operatorId) { loadedOpRef.current = operatorId; setHoldsById(readStoredHolds(operatorId)); return; }
     writeStoredHolds(operatorId, holdsById);
   }, [operatorId, holdsById]);
+
+  // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch).
+  // Verify the specific stage actually committed before clearing its local IndexedDB draft so a
+  // failed or still-committing hold is never discarded just because another submission completed the row.
+  useEffect(() => {
+    const { droppedCompleted } = mergeServerActiveHolds(holdsRef.current, stops);
+    setHoldsById((prev) => mergeServerActiveHolds(prev, stops).next);
+    if (!operatorId || !droppedCompleted.length || typeof request !== 'function') return;
+    droppedCompleted.forEach((hold) => {
+      if (!hold.stageId) return;
+      void request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`)
+        .then((res) => {
+          if (res?.staged?.status === 'committed') {
+            return clearSettledBackgroundAttempt(hold.serviceId, operatorId, res.staged.idempotencyKey || hold.idempotencyKey);
+          }
+          return null;
+        })
+        .catch(() => {});
+    });
+  }, [stops, operatorId, request]);
 
   const trackHold = useCallback((serviceRow, staged) => {
     if (!serviceRow?.id || !staged?.id) return;
@@ -140,6 +218,105 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   return { holdsById, holds, trackHold, clearHold };
 }
 
+async function persistCancelledDraft({ hold, operatorId, rawBody, expectedBody = null, idempotencyKey = null, allowKeyRotation = false }) {
+  if (!operatorId || !rawBody || typeof rawBody !== 'object') return null;
+  const restored = { ...rawBody, idempotencyKey: idempotencyKey || genIdempotencyKey() };
+  const ok = await putFastCompletionAttempt(hold.serviceId, operatorId, {
+    body: restored,
+    summary: hold.serviceName || '',
+    expectedBody,
+    allowKeyRotation,
+    sheet: hold.serviceLine || hold.serviceRow?.serviceLine || null,
+  });
+  return ok ? restored : null;
+}
+
+async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
+  // P0 #2: Never cancel a server-held closeout before operatorId is loaded;
+  // without an operator scope we cannot verify or persist a durable local copy.
+  if (!operatorId) return { ok: false, preserved: false, wrotePreCancel: false, expectedBody: null };
+  const current = await getFastCompletionAttempt(hold.serviceId, operatorId);
+  if (!current?.available) return { ok: false, preserved: false, wrotePreCancel: false, expectedBody: null };
+  const localBody = current.attempt?.body || null;
+  if (localBody) {
+    // Never treat a local draft with a DIFFERENT idempotency key as covering
+    // another device's held submission — abort cancel and reopen the sheet.
+    const matches = Boolean(hold.idempotencyKey && localBody.idempotencyKey === hold.idempotencyKey);
+    return { ok: matches, preserved: matches, wrotePreCancel: false, expectedBody: localBody };
+  }
+  const statusRes = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`);
+  const serverBody = statusRes?.staged?.submittedBody || null;
+  if (!serverBody) return { ok: true, preserved: false, wrotePreCancel: false, expectedBody: null };
+  // Keep cross-device pre-cancel copy tied to the stage's idempotencyKey until
+  // /cancel succeeds so a commit race cleanly reconciles and deletes it.
+  const preKey = hold.idempotencyKey || serverBody.idempotencyKey || null;
+  const stored = await persistCancelledDraft({ hold, operatorId, rawBody: serverBody, expectedBody: null, idempotencyKey: preKey });
+  return { ok: Boolean(stored), preserved: Boolean(stored), wrotePreCancel: Boolean(stored), expectedBody: stored };
+}
+
+async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport }) {
+  const reopen = (restoredFromUndo = null) => {
+    if (!hold.serviceRow?.id) return;
+    openServiceReport(restoredFromUndo ? { ...hold.serviceRow, restoredFromUndo } : hold.serviceRow);
+  };
+  let pre = null;
+  try {
+    pre = await ensureDurableDraftBeforeCancel({ hold, operatorId, request });
+    if (!pre.ok) { reopen(); return false; }
+    const res = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ stageId: hold.stageId }),
+    });
+    const cancelledBody = res?.staged?.submittedBody || pre.expectedBody || null;
+    let reopenedDraft = null;
+    if (cancelledBody) {
+      reopenedDraft = await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody, allowKeyRotation: Boolean(pre.expectedBody) });
+    }
+    clearHold(hold.serviceId);
+    fetchSchedule({ background: true });
+    reopen(reopenedDraft);
+    return true;
+  } catch (err) {
+    if (err?.code === 'already_committed') {
+      if (pre?.expectedBody && operatorId) {
+        await deleteFastCompletionAttempt(hold.serviceId, operatorId, { expectedBody: pre.expectedBody }).catch(() => {});
+      }
+      clearHold(hold.serviceId);
+      fetchSchedule({ background: true });
+    } else reopen();
+    return false;
+  }
+}
+
+function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule }) {
+  const onOneTapStaged = (staged) => {
+    const ch = extractCustomerHomeFromStage(staged);
+    if (ch && progress) customerHomeByStopRef.current.set(progress.stopKey, ch);
+    trackHold(serviceRow, staged);
+    clearActiveSheets();
+    if (progress?.nextService) openServiceReport(progress.nextService);
+  };
+  const baseCallbacks = {
+    onStaged: (staged) => trackHold(serviceRow, staged),
+    onOneTapStaged,
+    onUndoCancelled: () => clearHold(serviceRow.id),
+  };
+  if (!progress) return { driveway: baseCallbacks };
+  return {
+    initialCustomerHome: customerHomeByStopRef.current.get(progress.stopKey) || undefined,
+    driveway: {
+      ...baseCallbacks,
+      position: progress.position, total: progress.total, nextLabel: progress.nextLabel,
+      onCustomerHomeChange: (val) => { if (VALID_CUSTOMER_HOME.has(val)) customerHomeByStopRef.current.set(progress.stopKey, val); },
+      onOpenNext: onOneTapStaged,
+      onOpenNextAfterSave: () => {
+        clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });
+        if (progress.nextService) openServiceReport(progress.nextService);
+      },
+    },
+  };
+}
+
 export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
     request, stops, operatorId, onCommitted: () => fetchSchedule({ background: true }),
@@ -149,6 +326,7 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   const [guard, setGuard] = useState(null);
   const [guardBusy, setGuardBusy] = useState(false);
   const [guardError, setGuardError] = useState('');
+  const [cancellingId, setCancellingId] = useState(null);
 
   const handleEnRoute = useCallback((serviceId) => {
     const incomplete = findEarlierIncompleteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current);
@@ -172,32 +350,27 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
     } catch (err) { setGuardError(err?.message || 'Could not notify office — try again.'); } finally { setGuardBusy(false); }
   }, [guardBusy, guard?.openServices, guard?.stop?.key, guard?.targetServiceId, request, rawHandleEnRoute]);
 
+  const cancelHold = useCallback(async (hold) => {
+    if (!hold?.serviceId || !hold?.stageId || typeof request !== 'function') return false;
+    setCancellingId(hold.serviceId);
+    try {
+      return await cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport });
+    } finally {
+      setCancellingId((cur) => (cur === hold.serviceId ? null : cur));
+    }
+  }, [operatorId, request, clearHold, fetchSchedule, openServiceReport]);
+
   const fieldsFor = useCallback((serviceRow) => {
-    const progress = findDrivewayProgress(stops, serviceRow?.id, holdsById);
-    if (!progress) return {};
+    if (!serviceRow?.id) return {};
+    const progress = findDrivewayProgress(stops, serviceRow.id, holdsById);
     return {
-      initialCustomerHome: customerHomeByStopRef.current.get(progress.stopKey) || undefined,
-      driveway: {
-        position: progress.position, total: progress.total, nextLabel: progress.nextLabel,
-        onCustomerHomeChange: (val) => { if (VALID_CUSTOMER_HOME.has(val)) customerHomeByStopRef.current.set(progress.stopKey, val); },
-        onOpenNext: (staged) => {
-          const ch = extractCustomerHomeFromStage(staged);
-          if (ch) customerHomeByStopRef.current.set(progress.stopKey, ch);
-          trackHold(serviceRow, staged); clearActiveSheets();
-          if (progress.nextService) openServiceReport(progress.nextService);
-        },
-        onOpenNextAfterSave: () => {
-          clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });
-          if (progress.nextService) openServiceReport(progress.nextService);
-        },
-        onStaged: (staged) => trackHold(serviceRow, staged),
-        onUndoCancelled: () => clearHold(serviceRow.id),
-      },
+      ...buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule }),
+      ...(serviceRow.restoredFromUndo ? { restoredFromUndo: serviceRow.restoredFromUndo } : {}),
     };
   }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule]);
 
   return {
-    holds, clearHold, fieldsFor, handleEnRoute,
+    holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor, handleEnRoute,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
     guardProps: {
       guard, busy: guardBusy, error: guardError,

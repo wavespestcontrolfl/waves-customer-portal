@@ -857,7 +857,8 @@ test('an ordinary connected outbound call (no callback card, 60 s+) counts as fo
   await runFollowUpSlaWatcher({ now: NOW });
   const raws = argsOf('call_log', 'whereRaw').map(([sql]) => sql).join(' ');
   expect(raws).toMatch(/relatedCommitmentId' IS NULL/);
-  expect(raws).toMatch(/COALESCE\(duration_seconds, 0\) >= 60/);
+  expect(raws).toMatch(/COALESCE\(call_log\.duration_seconds, 0\) >= 60/);
+  expect(raws).toMatch(/recording_duration_seconds, 0\) >= 20/);
 });
 
 test('evidence for a floor promise counts only from its stated time — earlier activity does not keep it', async () => {

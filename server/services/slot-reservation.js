@@ -507,6 +507,16 @@ function cadenceCatalogKeyForProfile(primary, isOneTime) {
   return null;
 }
 
+function exactCatalogKeyForLookup(primary, isOneTime, engineKey, identityText) {
+  const cadenceKey = cadenceCatalogKeyForProfile(primary, isOneTime);
+  if (cadenceKey) return cadenceKey;
+  const isStinging = engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2';
+  if (isStinging && (/honey\s*bee/i.test(identityText) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE')) {
+    return 'honey_bee_removal';
+  }
+  return null;
+}
+
 async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapacity = false, strictAllowanceRead = false, validateAllowance = false } = {}) {
   // CATALOG SERIALIZATION under capacity: a `services` table SHARE lock
   // (scheduling/catalog-lock.js), taken as the FIRST statement of the
@@ -598,7 +608,7 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
     return validatedLink(byKey);
   }
   const isOneTime = serviceProfile?.serviceMode === 'one_time';
-  const cadenceKey = cadenceCatalogKeyForProfile(primary, isOneTime);
+  const cadenceKey = exactCatalogKeyForLookup(primary, isOneTime, engineKey, commercialIdentity);
   // The four cadence-family category keys intentionally span MULTIPLE
   // catalog rows, so containment can never name one row for them. When no
   // exact cadence key resolves (off-catalog visit count, commercial,
@@ -1187,9 +1197,29 @@ async function moveMakeRoomStops(client, { row, estimate, serviceProfile, effect
 // Seasonal (Feb–Oct) redemption & commit guard: the slot list is season-filtered
 // for a seasonal mosquito selection, but the offer HMAC does not bind the
 // frequency (and /accept can post seasonal9 on a reservation made under
-// monthly12). Both reserveSlot and commitReservation call this so a prohibited
-// Nov–Jan visit never reserves or commits under a seasonal program.
-function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null) {
+const createdAtOrNow = (row) => (row?.created_at ? new Date(row.created_at) : new Date());
+
+function assertServiceBookingPolicy(serviceProfile, date, startTime = null, slotId = null, { enforcePrepLead = false, now = new Date() } = {}) {
+  if (!serviceProfile || !date) return;
+  const list = Array.isArray(serviceProfile.services) ? serviceProfile.services : [];
+  const serviceKeys = list.map((s) => s && (s.catalogServiceKey || s.engineKey || s.service)).filter(Boolean);
+  const serviceLabels = [serviceProfile.serviceLabel, ...list.map((s) => s && (s.label || s.name))].filter(Boolean);
+  if (!serviceKeys.length && !serviceLabels.length) return;
+  const verdict = require('./scheduling/service-booking-policy').evaluateBookingSlotPolicy({
+    serviceKeys, serviceLabels, date, startTime, enforcePrepLead, now,
+  });
+  if (verdict.ok) return;
+  const err = new Error(verdict.reason);
+  err.code = 'SLOT_UNAVAILABLE';
+  err.policyCode = verdict.code;
+  if (slotId != null) err.slotId = slotId;
+  throw err;
+}
+
+// Both reserveSlot and commitReservation call this so a prohibited
+// Nov–Jan visit never reserves or commits under a seasonal program,
+// and lawn-renovation season, May–Oct attic morning, and prep-lead rules match.
+function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null, { startTime = null, enforcePrepLead = false, now = new Date() } = {}) {
   const seasonalSelection = !!serviceProfile
     && typeof estimateSlotAvailability.seasonalSelectionProfile === 'function'
     && estimateSlotAvailability.seasonalSelectionProfile(serviceProfile);
@@ -1201,6 +1231,7 @@ function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null) {
     if (slotId != null) err.slotId = slotId;
     throw err;
   }
+  assertServiceBookingPolicy(serviceProfile, date, startTime, slotId, { enforcePrepLead, now });
   return seasonalSelection;
 }
 
@@ -1619,7 +1650,7 @@ async function reserveSlot({
           firstVisitService,
           durationMinutes,
         }, trx);
-      const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId);
+      const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId, { startTime: windowStart, enforcePrepLead: true });
       // Deferred horizon adjudication (see the pre-txn note): standard callers
       // keep the 90-day ceiling; a seasonal selection may reach the extended
       // winter-gap horizon its slot list was generated with.
@@ -2516,8 +2547,8 @@ async function commitReservation({
       );
     }
     const scheduledDate = dateOnly(row.scheduled_date);
-    assertSeasonalSelectionInSeason(serviceProfile, scheduledDate);
     const windowStart = row.window_start;
+    assertSeasonalSelectionInSeason(serviceProfile, scheduledDate, null, { startTime: windowStart, enforcePrepLead: true, now: createdAtOrNow(row) });
     const windowEnd = effectiveDurationMinutes && scheduledDate && windowStart
       ? addMinutesToTime(windowStart, effectiveDurationMinutes)
       : null;

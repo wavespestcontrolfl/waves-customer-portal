@@ -98,4 +98,30 @@ describe('AutopayCard add-method modal — bank first', () => {
     expect(screen.queryByRole('button', { name: 'Save bank account' })).toBeNull();
     expect(text(document.body)).toContain(text({ textContent: getConsentText('card') }));
   });
+
+  it('wallet card save enabled: consent starts unchecked and wallet button stays hidden until checked', async () => {
+    mockGetAutopay.mockResolvedValue(base);
+    mockCreateSetupIntent.mockResolvedValue({ publishableKey: 'pk_test_1', clientSecret: 'seti_secret', paymentMethodTypes: ['card'], walletCardSave: true });
+    const expressHandlers = {};
+    getStripe.mockResolvedValue({
+      elements: vi.fn(() => ({
+        create: (type) => ({
+          on: vi.fn((evt, cb) => { if (type === 'expressCheckout') expressHandlers[evt] = cb; }),
+          mount: vi.fn(),
+          destroy: vi.fn(),
+        }),
+      })),
+    });
+    render(<AutopayCard customer={{}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on Auto Pay' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add payment method' }));
+    const checkbox = await screen.findByRole('checkbox');
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox).not.toBeDisabled();
+    await act(async () => { expressHandlers.ready?.({ availablePaymentMethods: { applePay: true, googlePay: false } }); });
+    expect(screen.getByTestId('wallet-card-save-mount')).toHaveStyle({ display: 'none' });
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(screen.getByTestId('wallet-card-save-mount')).toHaveStyle({ display: 'block' });
+  });
 });

@@ -777,9 +777,21 @@ function inMosquitoSeason(dateStr) {
   return month >= 2 && month <= 10;
 }
 
-function filterSeasonalSlots(slots = [], serviceProfile) {
-  if (!seasonalSelectionProfile(serviceProfile)) return slots;
-  return slots.filter((slot) => inMosquitoSeason(slot.date));
+function profilePolicyContext(serviceProfile = {}) {
+  const list = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  const serviceKeys = list.map((s) => s?.catalogServiceKey || s?.engineKey || s?.service).filter(Boolean);
+  const serviceLabels = [serviceProfile?.serviceLabel, ...list.map((s) => s?.label || s?.name)].filter(Boolean);
+  return { serviceKeys, serviceLabels };
+}
+
+function filterSeasonalSlots(slots = [], serviceProfile, now = new Date()) {
+  const afterMosquito = seasonalSelectionProfile(serviceProfile)
+    ? slots.filter((slot) => inMosquitoSeason(slot.date))
+    : slots;
+  const ctx = profilePolicyContext(serviceProfile);
+  if (!ctx.serviceKeys.length && !ctx.serviceLabels.length) return afterMosquito;
+  const { filterSlotsByServicePolicy } = require('./scheduling/service-booking-policy');
+  return filterSlotsByServicePolicy(afterMosquito, { ...ctx, now });
 }
 
 // First day of the mosquito season on/after the given ET date string: an

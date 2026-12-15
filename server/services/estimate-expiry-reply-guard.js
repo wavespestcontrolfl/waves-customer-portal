@@ -11,6 +11,7 @@ const { planOfferOf } = require('./plan-offer-estimate');
 const { hasFixedBidValidity, FIXED_BID_VALIDITY_ABSENT_SQL } = require('./proposal-bid');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
 const { personSentFilter, extractEmailAddresses } = require('./email/email-customer-link');
+const { isDeclineOrNoHoldReply } = require('./estimate-reply-decline');
 
 const EMAIL_PAGE_SIZE = 50;
 const THREAD_SCAN_LIMIT = 50;
@@ -101,30 +102,89 @@ function canExtendExplicitExpiry(est, now) {
   return extended !== null && extended.getTime() > now.getTime();
 }
 
-async function hasInboundSmsReply(conn, est, cutoff) {
+function applyCustomerSmsMatch(qb, customerId, phones) {
+  const list = Array.isArray(phones) ? phones : [phones];
+  const infos = list.map((p) => phoneMatchInfo(p));
+  const forms = [...new Set(infos.flatMap((i) => i.forms))];
+  const nanpTens = [...new Set(infos.map((i) => i.nanpTen).filter(Boolean))];
+  const intlList = [...new Set(infos.map((i) => i.intlDigits).filter(Boolean))];
+  if (!customerId && !forms.length) return false;
+  qb.andWhere(function () {
+    if (customerId) this.where('conversations.customer_id', customerId);
+    for (const phone of forms) this.orWhere('conversations.contact_phone', phone);
+    for (const nanpTen of nanpTens) {
+      this.orWhereRaw(
+        "(COALESCE(conversations.contact_phone, '') NOT LIKE '+%' OR conversations.contact_phone LIKE '+1%') "
+          + "AND regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') IN (?, ?)",
+        [nanpTen, `1${nanpTen}`],
+      );
+    }
+    for (const intlDigits of intlList) {
+      this.orWhereRaw("regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
+    }
+  });
+  return true;
+}
+
+const ESTIMATE_SUBJECT_RE = /\b(?:estimate|quote)\b/i;
+const ANY_SLUG_RE = /\bEST-\d{4}-\d+\b/i;
+
+async function customerHasOtherOpenEstimate(conn, est, emailAddresses = []) {
+  if (!est?.id) return true;
   const { forms, nanpTen, intlDigits } = phoneMatchInfo(est.customer_phone);
-  if (!est.customer_id && !forms.length) return false;
-  const row = await conn('messages')
-    .join('conversations', 'messages.conversation_id', 'conversations.id')
-    .where('messages.direction', 'inbound')
-    .where('messages.channel', 'sms')
-    .where((q) => { q.whereNull('messages.message_type').orWhere('messages.message_type', 'not like', 'job\\_%'); })
-    .where('messages.created_at', '>=', cutoff)
+  const addrs = [...new Set([est.customer_email, ...emailAddresses].map((a) => String(a || '').trim().toLowerCase()).filter(Boolean))];
+  if (!est.customer_id && !forms.length && !addrs.length) return true;
+  const q = conn('estimates');
+  if (!q || typeof q.whereNot !== 'function' || typeof q.first !== 'function') return false;
+  const other = await q.whereNot({ id: est.id }).whereNull('archived_at').whereIn('status', ['sent', 'viewed'])
     .andWhere(function () {
-      if (est.customer_id) this.where('conversations.customer_id', est.customer_id);
-      for (const phone of forms) this.orWhere('conversations.contact_phone', phone);
-      if (nanpTen) {
-        this.orWhereRaw(
-          "(COALESCE(conversations.contact_phone, '') NOT LIKE '+%' OR conversations.contact_phone LIKE '+1%') "
-            + "AND regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') IN (?, ?)",
-          [nanpTen, `1${nanpTen}`],
-        );
-      } else if (intlDigits) {
-        this.orWhereRaw("regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
-      }
-    })
-    .first('messages.id');
-  return Boolean(row);
+      if (est.customer_id) this.orWhere('customer_id', est.customer_id);
+      if (addrs.length) this.orWhereRaw('LOWER(customer_email) = ANY(?)', [addrs]);
+      for (const p of forms) this.orWhere('customer_phone', p);
+      if (nanpTen) this.orWhereRaw("(COALESCE(customer_phone, '') NOT LIKE '+%' OR customer_phone LIKE '+1%') AND regexp_replace(COALESCE(customer_phone, ''), '[^0-9]', '', 'g') IN (?, ?)", [nanpTen, `1${nanpTen}`]);
+      else if (intlDigits) this.orWhereRaw("regexp_replace(COALESCE(customer_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
+    }).first('id');
+  return Boolean(other);
+}
+
+function smsCandidatePage(conn, est, cutoff, cursor) {
+  const q = conn('messages').join('conversations', 'messages.conversation_id', 'conversations.id')
+    .where('messages.direction', 'inbound').where('messages.channel', 'sms')
+    .where((sub) => { sub.whereNull('messages.message_type').orWhere('messages.message_type', 'not like', 'job\\_%'); })
+    .where('messages.created_at', '>=', cutoff);
+  if (!applyCustomerSmsMatch(q, est.customer_id, est.customer_phone)) return null;
+  if (cursor) q.whereRaw('(messages.created_at, messages.id) < (?, ?)', [cursor.createdAt, cursor.id]);
+  return q.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
+}
+
+async function fetchSmsPageRows(ordered) {
+  if (typeof ordered.select === 'function') return ordered.limit(20).select('messages.id', 'messages.body', 'messages.created_at');
+  const first = await ordered.first('messages.id', 'messages.body', 'messages.created_at');
+  return first ? [first] : [];
+}
+
+function nextSmsCursor(ordered, rows) {
+  if (typeof ordered.select !== 'function' || rows.length < 20) return null;
+  const last = rows[rows.length - 1];
+  return last?.id && last?.created_at ? { createdAt: last.created_at, id: last.id } : null;
+}
+
+async function latestInboundSmsReply(conn, est, cutoff) {
+  let cursor = null;
+  let otherOpen = null;
+  for (;;) {
+    const ordered = smsCandidatePage(conn, est, cutoff, cursor);
+    if (!ordered) return null;
+    const rows = await fetchSmsPageRows(ordered);
+    if (!rows.length) return null;
+    for (const row of rows) {
+      if (!(row?.body && isDeclineOrNoHoldReply({ channel: 'sms', bodyText: row.body }))) return { at: validMs(row.created_at) ?? 0, active: true };
+      if (otherOpen === null) otherOpen = await customerHasOtherOpenEstimate(conn, est);
+      if (!otherOpen) return { at: validMs(row.created_at) ?? 0, active: false };
+    }
+    cursor = nextSmsCursor(ordered, rows);
+    if (!cursor) return null;
+  }
 }
 
 async function expectedEmails(conn, est) {
@@ -182,26 +242,59 @@ function buildEmailCandidatePage(conn, { cutoff, addresses, slug, cursor }) {
   return q.select(
     'emails.id', 'emails.gmail_thread_id', 'emails.received_at',
     'emails.from_address', 'emails.subject', 'emails.authentication_results',
+    'emails.body_text', 'emails.body_html', 'emails.snippet', 'emails.classification',
   );
 }
 
-async function hasInboundEmailReply(conn, est, cutoff) {
+function emailReplyResult(row) {
+  const hasFullBody = Boolean(String(row.body_text || '').trim() || String(row.body_html || '').trim());
+  if (!hasFullBody) return { at: validMs(row.received_at) ?? 0, active: true };
+  const isNoHold = isDeclineOrNoHoldReply({
+    channel: 'email', bodyText: row.body_text || '', bodyHtml: row.body_html || '',
+    subject: row.subject || '', classifierCategory: row.classification || null,
+  });
+  return { at: validMs(row.received_at) ?? 0, active: !isNoHold };
+}
+
+function nextEmailCursor(rows) {
+  if (rows.length < EMAIL_PAGE_SIZE) return null;
+  const last = rows[rows.length - 1];
+  return last?.id && last?.received_at ? { receivedAt: last.received_at, id: last.id } : null;
+}
+
+function isEstimateSubjectWithoutOtherSlug(subject) {
+  const s = String(subject || '');
+  return !ANY_SLUG_RE.test(s) && ESTIMATE_SUBJECT_RE.test(s);
+}
+
+async function latestInboundEmailReply(conn, est, cutoff) {
   const addresses = await expectedEmails(conn, est);
   const rawSlug = String(est.estimate_slug || '').trim();
   const slug = SLUG_RE.test(rawSlug) ? rawSlug : '';
-  if (!addresses.length) return false;
+  if (!addresses.length) return null;
 
   let cursor = null;
+  let otherOpen = null;
   for (;;) {
     const rows = (await buildEmailCandidatePage(conn, { cutoff, addresses, slug, cursor })) || [];
     for (const row of rows) {
-      if (await qualifiesEmailReply(conn, row, addresses, slug)) return true;
+      if (!(await qualifiesEmailReply(conn, row, addresses, slug))) continue;
+      const res = emailReplyResult(row);
+      if (res.active || subjectMentionsSlug(row.subject, slug)) return res;
+      if (!isEstimateSubjectWithoutOtherSlug(row.subject)) continue;
+      if (otherOpen === null) otherOpen = await customerHasOtherOpenEstimate(conn, est, addresses);
+      if (!otherOpen) return res;
     }
-    if (rows.length < EMAIL_PAGE_SIZE) return false;
-    const last = rows[rows.length - 1];
-    if (!last?.id || !last?.received_at) return false;
-    cursor = { receivedAt: last.received_at, id: last.id };
+    cursor = nextEmailCursor(rows);
+    if (!cursor) return null;
   }
+}
+
+function newestReplyActive(sms, email) {
+  if (!sms && !email) return false;
+  if (!email) return sms.active;
+  if (!sms) return email.active;
+  return email.at >= sms.at ? email.active : sms.active;
 }
 
 async function estimateHasInboundReply(conn, est, { now = new Date() } = {}) {
@@ -211,8 +304,11 @@ async function estimateHasInboundReply(conn, est, { now = new Date() } = {}) {
   if (await hasReceivedEstimateDeposit(conn, est.id)) return false;
   const cutoff = replyAnchorDate(est);
   if (!cutoff) return false;
-  if (await hasInboundSmsReply(conn, est, cutoff)) return true;
-  return hasInboundEmailReply(conn, est, cutoff);
+  const [sms, email] = await Promise.all([
+    latestInboundSmsReply(conn, est, cutoff),
+    latestInboundEmailReply(conn, est, cutoff),
+  ]);
+  return newestReplyActive(sms, email);
 }
 
 async function runIsolatedCheck(conn, fn) {
@@ -246,6 +342,7 @@ module.exports = {
   subjectMentionsSlug,
   canExtendExplicitExpiry,
   hasBindingOfferDeadline,
+  applyCustomerSmsMatch,
   estimateHasInboundReply,
   evaluateReplyExpiryPause,
   shouldPauseEstimateExpiry,

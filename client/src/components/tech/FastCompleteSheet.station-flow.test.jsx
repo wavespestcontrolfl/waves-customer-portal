@@ -508,7 +508,7 @@ describe('the typed read and the station read are independent: all four combinat
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
     expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
     expect(within(stationsCard()).getByRole('button', { name: 'Station 2: Activity' })).toBeTruthy();
-    const recordCard = screen.getByRole('region', { name: 'Termite Bait Station Inspection record heard from you' });
+    const recordCard = screen.getByRole('region', { name: 'Termite Bait Station Inspection details' });
     if (expected.typedFilled) {
       expect(within(recordCard).getByText('Previous feeding noted')).toBeTruthy();
       const body = await send(request);

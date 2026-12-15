@@ -6419,6 +6419,11 @@ async function loadProjectCompletionContextByServiceId(services) {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
     });
+  // Active 60s Undo Send / one-tap staged closeouts so TechHomePage hydrates quiet
+  // "Sending in Xs · Undo" pills across page reloads and iOS app switches.
+  const activeStagedHolds = await require('../services/staged-service-completion')
+    .loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id))
+    .catch(() => new Map());
   const entries = await Promise.all(rows.map(async (service) => {
     let completionProfileLookupFailed = false;
     const completionProfile = await resolveCompletionProfileForScheduledService(service)
@@ -6521,6 +6526,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // A Dispatch bundle loaded before that change shows the badge only when this second flag is true as well. It carries the
       // same hold, so a tab that has not reloaded keeps its badge. No current client reads it: it goes when the gate is removed.
       reportAfterPayEnabled: heldForReport.has(String(service.id)),
+      activeStagedHold: activeStagedHolds.get(String(service.id)) || null,
       // An OUTAGE is not "no profile" (codex P2 r27): the trace verdict
       // fails open on this flag — the write path catches the same
       // failure and fails open, so the feed must not hide the mapper.
@@ -7950,7 +7956,7 @@ router.get('/', async (req, res, next) => {
         // GATE_FAST_COMPLETE_RECAP — see loadProjectCompletionContextByServiceId.
         fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
         // GATE_FAST_COMPLETE_REPORT — see loadProjectCompletionContextByServiceId.
-        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true,
+        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
         noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
         laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -8655,7 +8661,7 @@ router.get('/week', async (req, res, next) => {
           reportAfterPayEnabled: projectCompletionContext.reportAfterPayEnabled === true,
           reportAfterPayHeld: projectCompletionContext.reportAfterPayHeld === true,
           fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
-          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true,
+          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
           noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -28484,6 +28490,17 @@ function reportCopyRejection(report) {
   return banned.length ? `banned:${banned.join(',')}` : null;
 }
 
+// Owner 2026-11-04 (D1 A), amended 2026-12-08 behind GATE_TECH_REPORT_CALL_COMMS:
+// technician drafts drop calls unless writer rules AND the call-comms kill switch are live,
+// and when live they read strictly structured v2 call concerns only (never legacy call_summary).
+function reportCommsOptions(req, writerRulesOn) {
+  const isTech = isTechnicianRequest(req);
+  if (!isTech) return { excludeCalls: false };
+  if (!writerRulesOn) return { excludeCalls: true };
+  const allowTechCalls = require('../config/feature-gates').techReportCallCommsLive?.() === true;
+  return { excludeCalls: !allowTechCalls, ...(allowTechCalls ? { structuredCallsOnly: true } : {}) };
+}
+
 // Completed-service report failover chain. OpenAI Sol is the primary writer;
 // Claude Opus is the independent backup. Each provider gets
 // one retry only when it returned copy that was empty or failed the customer-copy
@@ -29973,14 +29990,10 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
     if (includeCustomerComms === true && groundingCustomerId) {
       try {
         const { buildCompletionCommsContext, buildCustomerWordsContext } = require('../services/completion-comms-context');
-        // Under the writer rules only the customer's own words, labeled and
-        // scrubbed (buildCustomerWordsContext); otherwise the mixed log.
         const comms = await (writerRulesOn ? buildCustomerWordsContext : buildCompletionCommsContext)({
           customerId: groundingCustomerId,
           scheduledServiceId,
-          // Owner 2026-11-04 (D1 A): a technician's draft uses no call
-          // summaries or transcripts; texts and emails stay.
-          excludeCalls: isTechnicianRequest(req),
+          ...reportCommsOptions(req, writerRulesOn),
         });
         if (comms.text) {
           commsBlock = writerRulesOn
@@ -30337,6 +30350,12 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
     });
   }
 });
+
+// Expose the exact POST /generate-report route handler for staged-auto-report.js
+// without duplicating prompt, grounding, comms allowlist, or safety-screen logic.
+router.handleGenerateReport = router.stack
+  .find((layer) => layer.route?.path === '/generate-report' && layer.route.methods?.post)
+  ?.route?.stack?.at(-1)?.handle || null;
 
 // GET /api/admin/schedule/services-dropdown — service list for appointment modal
 router.get('/services-dropdown', async (req, res, next) => {

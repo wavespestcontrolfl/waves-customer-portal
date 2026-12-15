@@ -270,15 +270,30 @@ function wholeHomeFallbackMinutes(line = {}, context = {}) {
   return Math.max(90, Math.round(homeSqFt / 20));
 }
 
+// Owner sliding scale (2026-12-08): 30m 1st point, +20m pts 2-4, +15m pts 5-8, +12m pts 9+.
+function exclusionSlidingPointMinutes(count) {
+  const n = nonNegativeNumber(count);
+  if (n <= 0) return 0;
+  return Math.min(1, n) * 30
+    + Math.min(3, Math.max(0, n - 1)) * 20
+    + Math.min(4, Math.max(0, n - 4)) * 15
+    + Math.max(0, n - 8) * 12;
+}
+
+function scaledExclusionPointsMinutes(stdPts, advPts, highAccessMult) {
+  const totalPts = stdPts + advPts;
+  const basePtsMin = exclusionSlidingPointMinutes(totalPts);
+  if (!(totalPts > 0 && advPts > 0 && highAccessMult > 1)) return basePtsMin;
+  return basePtsMin * (1 + (advPts / totalPts) * (highAccessMult - 1));
+}
+
 function rodentExclusionV2Minutes(line = {}, context = {}) {
   const c = extractExclusionV2Counts(line);
   const totalWork = c.stdPts + c.advPts + c.birdBoxes + c.softLF + c.hardLF + c.barrelEaveFt;
   if (totalWork > 0) {
     const highAccessMult = exclusionHighAccessMultiplier(line, context);
-    return Math.round(
-      20 + c.stdPts * 20 + c.advPts * 20 * highAccessMult
-      + c.birdBoxes * 25 + c.softLF * 2 + c.hardLF * 3 + c.barrelEaveFt * 1.5,
-    );
+    const ptsMin = scaledExclusionPointsMinutes(c.stdPts, c.advPts, highAccessMult);
+    return Math.round(ptsMin + c.birdBoxes * 25 + c.softLF * 2 + c.hardLF * 3 + c.barrelEaveFt * 1.5);
   }
   if (line.sealScope === 'whole_home' || line.component === 'whole_home_minimum') {
     return wholeHomeFallbackMinutes(line, context);
@@ -289,12 +304,10 @@ function rodentExclusionV2Minutes(line = {}, context = {}) {
 function rodentExclusionLegacyMinutes(line = {}, context = {}) {
   const p = line.points && typeof line.points === 'object' ? line.points : null;
   if (!p) return null;
-  const std = nonNegativeNumber(p.simple);
-  const mod = nonNegativeNumber(p.moderate);
+  const std = nonNegativeNumber(p.simple) + nonNegativeNumber(p.moderate);
   const adv = nonNegativeNumber(p.advanced) + nonNegativeNumber(p.specialty);
-  if (std + mod + adv > 0) {
-    const highAccessMult = exclusionHighAccessMultiplier(line, context);
-    return Math.round(20 + std * 20 + mod * 20 + adv * 20 * highAccessMult);
+  if (std + adv > 0) {
+    return Math.round(scaledExclusionPointsMinutes(std, adv, exclusionHighAccessMultiplier(line, context)));
   }
   return wholeHomeFallbackMinutes(line, context);
 }
@@ -331,7 +344,8 @@ function bedBugOnSiteMinutes(line = {}) {
   if (explicitRooms == null && stamped) return Math.round(stamped);
   const rooms = explicitRooms ?? 1;
   const method = String(line.method || 'CHEMICAL').trim().toUpperCase();
-  const chemMinutes = Math.round(37.5 + Math.max(0, rooms - 1) * 30);
+  // Owner locked 2026-12-08: 60m base (1 room) + 15m per extra room (scheduling only).
+  const chemMinutes = Math.round(60 + Math.max(0, rooms - 1) * 15);
   if (method === 'CHEMICAL' || !method) return chemMinutes;
   return Math.max(240, chemMinutes);
 }
@@ -366,7 +380,8 @@ function foamOnSiteMinutes(line = {}) {
 function preSlabOnSiteMinutes(line = {}) {
   const slabSqFt = positiveNumber(line.slabSqFt) ?? positiveNumber(line.measurements?.slabSqFt?.value);
   if (slabSqFt) {
-    return Math.min(300, Math.round(15 + (slabSqFt / 100) * 2.0 + Math.floor(slabSqFt / 2000) * 10));
+    // Owner locked 2026-12-08: 30m <=250 sq ft + sliding +5m per 250 sq ft (cap 300m).
+    return Math.min(300, 30 + Math.ceil(Math.max(0, slabSqFt - 250) / 250) * 5);
   }
   const direct = positiveNumber(line.estimatedOnSiteMinutes);
   if (direct) return Math.round(direct);
@@ -375,10 +390,23 @@ function preSlabOnSiteMinutes(line = {}) {
 }
 
 function boraCareOnSiteMinutes(line = {}) {
+  // Owner locked 2026-12-08: 15m spray + 10m mix = 25m/gal + 20m setup midpoint (15-30m range; 7 gal = 195m <= 3.5h).
+  const gallons = positiveNumber(line.gallons);
+  if (gallons) return Math.round(20 + gallons * 25);
   const direct = positiveNumber(line.estimatedOnSiteMinutes);
   if (direct) return Math.round(direct);
   const hours = positiveNumber(line.laborHrs) ?? positiveNumber(line.laborHours);
   return hours ? Math.round(hours * 60) : null;
+}
+
+function fixedOrExplicitMinutes(fallbackMin) {
+  return (line = {}) => explicitLineMinutes(line) ?? fallbackMin;
+}
+
+function palmInjectionOnSiteMinutes(line = {}) {
+  const palms = positiveNumber(line.palmCount) ?? positiveNumber(line.palms) ?? positiveNumber(line.quantity);
+  if (palms) return Math.round(15 + Math.max(0, palms - 1) * 9);
+  return explicitLineMinutes(line) ?? 30;
 }
 
 function dethatchingOnSiteMinutes(line = {}) {
@@ -450,6 +478,25 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   plugging: (line) => pluggingOnSiteMinutes(line),
   foam_drill: (line) => foamOnSiteMinutes(line),
   foam_recurring: (line) => foamOnSiteMinutes(line),
+  cockroach_control: fixedOrExplicitMinutes(45),
+  pest_initial_roach: fixedOrExplicitMinutes(45),
+  german_roach: fixedOrExplicitMinutes(45),
+  vehicle_german_roach: fixedOrExplicitMinutes(30),
+  flea_tick: fixedOrExplicitMinutes(45),
+  flea_package: fixedOrExplicitMinutes(45),
+  tick_control: fixedOrExplicitMinutes(45),
+  wdo_inspection: fixedOrExplicitMinutes(60),
+  honey_bee_removal: fixedOrExplicitMinutes(45),
+  bee_wasp_removal: fixedOrExplicitMinutes(30),
+  mud_dauber_removal: fixedOrExplicitMinutes(30),
+  rodent_dead_animal_removal: fixedOrExplicitMinutes(45),
+  area_addon_web_sweep: fixedOrExplicitMinutes(20),
+  area_addon_fire_ant_yard: fixedOrExplicitMinutes(30),
+  fire_ant: fixedOrExplicitMinutes(30),
+  lawn_pest_knockdown: fixedOrExplicitMinutes(30),
+  palm_injection: (line) => palmInjectionOnSiteMinutes(line),
+  mosquito_misting_service: fixedOrExplicitMinutes(40),
+  mosquito_misting_refill: fixedOrExplicitMinutes(20),
 });
 
 function estimateLineOnSiteMinutes(line = {}, context = {}) {
@@ -1186,8 +1233,8 @@ function bedBugPackageDurationInputs(item, firstVisitMinutes, driveMinutes, mate
   const includedVisits = Math.max(1, Math.round(Number(item.includedVisits ?? item.extra?.includedVisits) || 1));
   const rooms = Math.max(1, Number(item.rooms) || 1);
   const hasPostInspection = (item.includePostInspection ?? item.extra?.includePostInspection) === true;
-  const followUpVisitMinutes = BED_BUG.chemical.visitMinutes.visit2.followUpBase
-    + Math.max(0, rooms - 1) * BED_BUG.chemical.visitMinutes.visit2.perExtraRoom;
+  // Owner locked 2026-12-08: 30m chemical bed bug follow-up (scheduling/reporting only; pricing constants untouched).
+  const followUpVisitMinutes = 30;
   const totalOnSite = firstVisitMinutes
     + Math.max(0, includedVisits - 1) * followUpVisitMinutes
     + (hasPostInspection ? 30 : 0);

@@ -517,4 +517,48 @@ describe('ceo-brief service and route', () => {
     expect(brief.bellCount).toEqual({ date: '2026-12-01', total: 3, open: 2 });
     expect(brief.detailText).toContain('Yesterday phone bells: 3 (2 still open).');
   });
+
+  test('postMorningCeoBrief supersedes older open ceo-brief bells once today persists, and skips close when suppressed', async () => {
+    jest.resetModules();
+    const fakeDb = Object.assign(jest.fn(() => makeChain([])), { raw: jest.fn((sql) => sql) });
+    const raiseAdminAlert = jest.fn()
+      .mockResolvedValueOnce({ id: 'brief-today', deduped: false })
+      .mockResolvedValueOnce({ id: 'brief-replay', deduped: true })
+      .mockResolvedValueOnce({ id: null, suppressed: true });
+    const openAdminAlertKeys = jest.fn(async () => [
+      'ceo-brief:2026-12-07',
+      'ceo-brief:2026-12-08',
+      'ceo-brief:2026-12-09',
+      'ceo-brief:2026-12-10',
+    ]);
+    const closeAdminAlertKeys = jest.fn(async () => 2);
+
+    jest.doMock('../services/admin-alert-compose', () => ({ raiseAdminAlert }));
+    jest.doMock('../services/admin-alert-episodes', () => ({ openAdminAlertKeys, closeAdminAlertKeys }));
+
+    const { postMorningCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-09T12:10:00Z');
+    await postMorningCeoBrief({ database: fakeDb, now });
+
+    expect(openAdminAlertKeys).toHaveBeenCalledWith(fakeDb, 'ceo-brief:');
+    expect(closeAdminAlertKeys).toHaveBeenCalledWith(
+      fakeDb,
+      ['ceo-brief:2026-12-07', 'ceo-brief:2026-12-08'],
+      'next_morning_replaces',
+      { now, resolution: "A newer morning's CEO brief replaced it." },
+    );
+
+    // Replaying an earlier date must leave newer briefs open.
+    openAdminAlertKeys.mockClear();
+    closeAdminAlertKeys.mockClear();
+    openAdminAlertKeys.mockResolvedValueOnce(['ceo-brief:2026-12-08', 'ceo-brief:2026-12-09']);
+    await postMorningCeoBrief({ database: fakeDb, now: new Date('2026-12-08T12:10:00Z') });
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
+
+    openAdminAlertKeys.mockClear();
+    closeAdminAlertKeys.mockClear();
+    await postMorningCeoBrief({ database: fakeDb, now });
+    expect(openAdminAlertKeys).not.toHaveBeenCalled();
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
+  });
 });

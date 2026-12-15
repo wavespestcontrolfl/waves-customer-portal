@@ -514,7 +514,7 @@ const ADDON_PROGRAMS = Object.freeze({
     any: ['bed_bug', 'flea', 'bee_wasp'],
     fallback: null,
     nonChemical: ['mud_dauber_removal', 'wildlife_trapping', 'waveguard_membership'],
-    keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp' },
+    keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp', honey_bee_removal: 'bee_wasp' },
   },
 });
 // Rodent trap, check, exclusion, sanitation, dead-animal, and bird-box work stays nonChemical above (no rodenticide lines or tank

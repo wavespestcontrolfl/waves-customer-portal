@@ -3867,6 +3867,12 @@ router.get('/:serviceId/completion-status', async (req, res) => {
 
 router.post('/:serviceId/complete', async (req, res, next) => {
   try {
+    if (req.body?.autoGenerateReport === true) {
+      return res.status(400).json({
+        error: 'Preview and generate the service report before completing this visit.',
+        code: 'auto_report_requires_preview',
+      });
+    }
     const result = await completeScheduledService({
       serviceId: req.params.serviceId,
       body: req.body,
@@ -4098,6 +4104,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
+      ...await require('../services/topchoice-yearly-count').autofillContextFields(ctx),
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
       ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),

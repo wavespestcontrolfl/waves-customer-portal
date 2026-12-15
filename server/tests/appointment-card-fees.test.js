@@ -22,6 +22,7 @@ jest.mock('../models/db', () => {
       return Promise.resolve(handlers.insert ? handlers.insert(chain, row) : [1]);
     };
     chain.first = (...args) => Promise.resolve(handlers.first ? handlers.first(chain, ...args) : null);
+    chain.select = (...args) => Promise.resolve(handlers.select ? handlers.select(chain, ...args) : []);
     chain.update = (patch) => {
       chain.calls.push(['update', patch]);
       return Promise.resolve(handlers.update ? handlers.update(chain, patch) : 1);

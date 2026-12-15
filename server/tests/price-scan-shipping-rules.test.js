@@ -212,6 +212,52 @@ describe('shippingFor — spoofed hosts never inherit a rule', () => {
   });
 });
 
+describe('shippingFor — Walmart Business seller policy (always estimated)', () => {
+  test('Walmart.com seller at $35+ estimates $0 shipping, never firm', () => {
+    const r = shippingFor({
+      vendor: { source_url: 'https://business.walmart.com/ip/584986458', seller_name: 'Walmart.com' },
+      price: 39.97,
+      quantity: '10 lb',
+    });
+    expect(r).toMatchObject({ amount: 0, basis: 'estimated' });
+    expect(shippingLabel(r)).toBe('incl. ~$0.00 est. shipping');
+    expect(shippingProofText(r)).toBe('shipping estimated ~$0.00 (not a quote)');
+    expect(shippingProofText(r)).not.toMatch(/firm/);
+  });
+
+  test('Walmart.com seller under $35, 40 lb+ bulk, or special freight uses the estimated allowance', () => {
+    expect(shippingFor({ vendorHost: 'www.walmart.com', sellerName: 'Walmart.com', price: 34.99, quantity: '10 lb' }))
+      .toMatchObject({ amount: 15, basis: 'estimated' });
+    expect(shippingFor({ vendorHost: 'business.walmart.com', sellerName: 'Walmart.com', price: 50, quantity: '40 lb' }))
+      .toMatchObject({ amount: 40, basis: 'estimated' });
+    expect(shippingFor({ vendorHost: 'business.walmart.com', sellerName: 'Walmart.com', price: 80, quantity: '1 gal', specialFreight: true }))
+      .toMatchObject({ amount: 15, basis: 'estimated' });
+  });
+
+  test('marketplace sellers and unknown sellers keep the flat estimate and never become free/firm', () => {
+    const mkt = shippingFor({
+      vendor: { source_url: 'https://business.walmart.com/ip/284082140', seller_name: 'USA Supply' },
+      price: 84.29,
+      quantity: '1 gal',
+      freeShipping: true,
+    });
+    expect(mkt).toMatchObject({ amount: 15, basis: 'estimated' });
+    expect(mkt.note).toMatch(/marketplace seller: USA Supply/);
+
+    const unknown = shippingFor({ vendorHost: 'business.walmart.com', price: 100, quantity: '1 gal' });
+    expect(unknown).toMatchObject({ amount: 15, basis: 'estimated' });
+    expect(unknown.note).toMatch(/seller unknown/);
+  });
+
+  test('spoofed and non-US Walmart hosts do not inherit the Walmart rule', () => {
+    for (const host of ['walmart.com.mx', 'walmart.ca', 'notwalmart.com', 'walmart.com.evil.com']) {
+      const r = shippingFor({ vendorHost: host, sellerName: 'Walmart.com', price: 100, quantity: '1 gal' });
+      expect(r).toMatchObject({ amount: 15, basis: 'estimated' });
+      expect(r.note).toMatch(/unknown vendor/);
+    }
+  });
+});
+
 describe('labels', () => {
   test('shippingLabel is short and marks estimates', () => {
     expect(shippingLabel({ amount: 0, basis: 'free' })).toBe('free shipping');

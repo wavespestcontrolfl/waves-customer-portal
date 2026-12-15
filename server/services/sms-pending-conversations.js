@@ -215,7 +215,7 @@ async function loadPendingSmsConversations({
       WHERE s.peer <> '' AND s.endpoint <> ''
         AND s.message_type <> ALL(CAST(:ignoredInboundTypes AS text[]))
         AND s.message_type NOT LIKE 'job\\_%'
-        AND NOT EXISTS (SELECT 1 FROM blocked_numbers b WHERE ${blockedPeer} = s.peer)
+        AND NOT EXISTS (SELECT 1 FROM blocked_numbers b WHERE ${blockedPeer} = s.peer AND b.block_type IS DISTINCT FROM 'silent_voicemail')
       ORDER BY s.peer, s.endpoint, s.created_at DESC, (s.source = 'canonical') DESC, s.id DESC
     ), enriched_inbound AS MATERIALIZED (
       SELECT li.*, li.metadata || COALESCE(audit.metadata, '{}'::jsonb) AS enriched_metadata

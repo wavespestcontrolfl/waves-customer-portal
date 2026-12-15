@@ -136,7 +136,21 @@ describe('resolveBookingDuration — server-derived, never trusted raw', () => {
       tree_shrub: 60,
       termite: 90,
       rodent: 60,
-      bora_care: 90,
+      bora_care: 120,
+      cockroach_control: 45,
+      german_roach: 45,
+      vehicle_german_roach: 30,
+      flea_tick: 45,
+      tick_control: 45,
+      wdo_inspection: 90,
+      mud_dauber_removal: 30,
+      rodent_dead_animal_removal: 90,
+      area_addon_web_sweep: 30,
+      area_addon_fire_ant_yard: 60,
+      lawn_pest_knockdown: 30,
+      rodent_inspection: 45,
+      mosquito_misting_service: 45,
+      mosquito_misting_refill: 30,
     });
     for (const [key, minutes] of Object.entries(BOOKING_FUNNEL_SERVICE_DURATIONS)) {
       // Whatever the caller asks for — in-range, out-of-range, garbage — the
@@ -152,7 +166,9 @@ describe('resolveBookingDuration — server-derived, never trusted raw', () => {
     expect(normalizeBookingServiceKey('Pest Control')).toBe('pest_control');
     expect(normalizeBookingServiceKey('  Mosquito Control ')).toBe('mosquito');
     expect(normalizeBookingServiceKey('Termite Inspection')).toBe('termite');
-    expect(normalizeBookingServiceKey('German Roach Cleanout')).toBe('');
+    expect(normalizeBookingServiceKey('Cockroach Treatment Service')).toBe('cockroach_control');
+    expect(normalizeBookingServiceKey('German Roach Cleanout Service')).toBe('german_roach');
+    expect(normalizeBookingServiceKey('Pantry Moth Cleanout')).toBe('');
     expect(normalizeBookingServiceKey('')).toBe('');
     expect(normalizeBookingServiceKey(null)).toBe('');
   });
@@ -164,7 +180,7 @@ describe('resolveBookingDuration — server-derived, never trusted raw', () => {
     expect(normalizeBookingServiceKey('Pest Control + Mosquito Control')).toBe('mosquito+pest_control');
     expect(normalizeBookingServiceKey('pest_control+pest_control')).toBe('pest_control');
     // One unknown part invalidates the whole value; >3 services invalid.
-    expect(normalizeBookingServiceKey('pest_control+german_roach')).toBe('');
+    expect(normalizeBookingServiceKey('pest_control+unknown_specialty')).toBe('');
     expect(normalizeBookingServiceKey('pest_control+mosquito+lawn_care+termite')).toBe('');
     // Duration = catalog sum, client minutes still ignored.
     for (const requested of [45, 600, 'abc', null]) {

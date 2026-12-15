@@ -530,7 +530,7 @@ function depositEntry(deposit) {
 }
 
 async function getEstimateDetail({ estimate_id, customer_id, limit } = {}) {
-  if (!estimate_id && !customer_id) return { error: 'Provide estimate_id or customer_id' };
+  if (!estimate_id && !customer_id) return { error: 'Provide estimate_id or customer_id', code: 'selector_required' };
   // The public composer and reconciler need the whole persisted row.
   let query = db('estimates').select('*').orderBy('created_at', 'desc');
   if (estimate_id) query = query.where('id', estimate_id).limit(1);
@@ -539,8 +539,10 @@ async function getEstimateDetail({ estimate_id, customer_id, limit } = {}) {
     query = query.where('customer_id', customer_id).whereNull('archived_at').limit(count);
   }
   const rows = await query;
-  if (!rows.length) return { count: 0, estimates: [], error: estimate_id
-    ? 'No estimate matches that id' : 'No estimates on file for that customer' };
+  if (!rows.length) {
+    if (estimate_id) return { count: 0, estimates: [], error: 'No estimate matches that id', code: 'record_unavailable' };
+    return { count: 0, estimates: [], note: 'No estimates on file for that customer' };
+  }
   const estimates = [];
   for (const row of rows) estimates.push(await shapeEstimate(row));
   const readable = estimates.filter((estimate) => estimate.withheld !== 'provenance_blocked');

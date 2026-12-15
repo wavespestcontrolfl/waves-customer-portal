@@ -160,7 +160,8 @@ async function askAndRecord({ packageId, question, baseline, state, smsLogId, su
 async function shadowUnknownSenderSms({ smsLogId, body, verdict = null, fromPhone, toPhone, receivedAt } = {}) {
   const out = { asked: 0, recorded: 0, failed: 0 };
   if (!typedDecisionsLive()) return { ...out, skipped: 'gate_off' };
-  const text = typeof body === 'string' ? body.replace(/\s+/g, ' ').trim() : '';
+  const raw = typeof body === 'string' ? body.trim() : '';
+  const text = raw.replace(/\s+/g, ' ');
   if (!smsLogId || !text) return { ...out, skipped: 'no_body' };
   const { detectSmsOptCommand, detectHelp } = require('../messaging/opt-out-detector');
   if (detectHelp(text).help) return { ...out, skipped: 'help' };
@@ -173,10 +174,13 @@ async function shadowUnknownSenderSms({ smsLogId, body, verdict = null, fromPhon
     : null;
   const { smsSubjectHash, smsCustomerText } = require('./subject-hash');
   const { isSolicitationPitch } = require('../sms-solicitation-detector');
-  const raw = typeof body === 'string' ? body.trim() : '';
   const state = { previous_waves_text: previous || null, customer_text: smsCustomerText(raw) };
   const baseline = { rules: isSolicitationPitch(text) };
-  if (verdict && verdict.method === 'model' && typeof verdict.solicitation === 'boolean') baseline.production = verdict.solicitation;
+  // sms_solicitation.v1 specifically measures B2B pitches to Waves; exclude
+  // consumer_blast verdicts from its B2B production baseline.
+  if (verdict?.method === 'model' && typeof verdict.solicitation === 'boolean') {
+    baseline.production = verdict.solicitation && verdict.kind !== 'consumer_blast';
+  }
   const providers = typedDecisionsClefLive() ? ['typesafe', 'cloudflare'] : ['typesafe'];
   await askAndRecord({
     packageId: 'sms_solicitation.v1', question: 'is_solicitation', baseline, state, smsLogId,

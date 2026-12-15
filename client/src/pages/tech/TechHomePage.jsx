@@ -1161,7 +1161,7 @@ export default function TechHomePage({ section = 'today' }) {
     fetchSchedule,
   });
   const backgroundHoldsStrip = (
-    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} />
+    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
   );
   const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {
@@ -1509,7 +1509,7 @@ export default function TechHomePage({ section = 'today' }) {
             // What the Wrap-up reads: billing facts, the customer, the check-in time.
             ...wrapUpSheetFields(lawnReserviceFastService),
             // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(lawnReserviceFastService),
+            ...accessSheetFields(lawnReserviceFastService), ...drivewayBridge.fieldsFor(lawnReserviceFastService),
             id: lawnReserviceFastService.id,
             customerName: lawnReserviceFastService.customer_name || lawnReserviceFastService.customerName,
             serviceType: lawnReserviceFastService.service_type || lawnReserviceFastService.serviceType,
@@ -1532,7 +1532,7 @@ export default function TechHomePage({ section = 'today' }) {
             setLawnReserviceFastService(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { setLawnReserviceFastService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.clearHold(lawnReserviceFastService.id); setLawnReserviceFastService(null); fetchSchedule(); }}
           // "Full form" and "+ Other product" with no catalog go to the full
           // completion screen (the Dispatch typed-completion deep link).
           onFullForm={() => {

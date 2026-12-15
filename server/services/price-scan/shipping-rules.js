@@ -63,6 +63,10 @@ const LIQUID_LB_PER_GAL = 9;
 // The site banner (same page): "FREE SHIPPING on $149+ orders. Use code FS149 at checkout.
 // See Terms & Conditions for exclusions".
 const GEMPLERS_FREE_OVER_USD = 149;
+// Walmart Business published free-shipping threshold for Walmart.com-sold parcel
+// orders ($35+); third-party marketplace sellers vary and keep the flat estimate.
+// Always emitted with basis: 'estimated' (never firm).
+const WALMART_FREE_OVER_USD = 35;
 const GEMPLERS_WEIGHT_TABLE = [
   { upToLb: 5, usd: 10.99 },
   { upToLb: 10, usd: 11.99 },
@@ -107,6 +111,7 @@ const RULES = [
   { id: 'seedworldusa', type: 'estimated', hosts: ['seedworldusa.com'], names: [/seed\s*world/i] },
   { id: 'forestrydistributing', type: 'estimated', hosts: ['forestrydistributing.com'], names: [/forestry\s*distributing/i] },
   { id: 'keystone', type: 'estimated', hosts: ['keystonepestsolutions.com'], names: [/keystone/i] },
+  { id: 'walmart', type: 'walmart_policy', hosts: ['walmart.com'], names: [/walmart/i], threshold: WALMART_FREE_OVER_USD },
 ];
 
 // The parsed, lowercased hostname of a location string (full URL or scheme-less host), or
@@ -221,11 +226,38 @@ function freeOverRule(rule, input, w) {
   return { amount: round2(floor + allowance), basis: 'estimated', note: notes.join('; ') };
 }
 
+function walmartEstimateReason(seller, isWalmartSeller, isBulk, special, threshold) {
+  if (!seller) return 'seller unknown';
+  if (!isWalmartSeller) return `marketplace seller: ${seller}`;
+  if (special) return 'special freight';
+  if (isBulk) return `${BULK_FREIGHT_MIN_LB} lb+ freight`;
+  return `under ${usd(threshold)}`;
+}
+
+// Walmart Business seller-based policy rule (never firm — stays 'estimated' end
+// to end). Walmart.com-sold parcel items at/over $35 estimate $0 shipping; third-party
+// marketplace sellers, sub-$35 orders, 40 lb+ bulk items, and special-freight items
+// fall back to the standard estimated allowance.
+function walmartPolicyRule(rule, input, w) {
+  const sellerRaw = input.sellerName != null
+    ? input.sellerName
+    : (input.vendor && input.vendor.seller_name);
+  const seller = String(sellerRaw || '').trim();
+  const isWalmartSeller = /^walmart(?:\.com)?$/i.test(seller);
+  const isBulk = w.lb != null && w.lb >= BULK_FREIGHT_MIN_LB;
+  const special = input.specialFreight === true;
+  if (isWalmartSeller && Number(input.price) >= rule.threshold && !isBulk && !special) {
+    return { amount: 0, basis: 'estimated', note: `Walmart.com ${usd(rule.threshold)}+ free-shipping policy (estimated)` };
+  }
+  return estimated(w.lb, walmartEstimateReason(seller, isWalmartSeller, isBulk, special, rule.threshold));
+}
+
 // Rule type -> how the shipping for one item is worked out. An unknown type is 'estimated'.
 const RULE_TYPES = {
   free: (rule) => ({ amount: 0, basis: 'free', note: rule.note || 'free shipping' }),
   flat: (rule) => ({ amount: round2(rule.amount), basis: 'flat', note: rule.note || `flat ${usd(rule.amount)} shipping` }),
   free_over: freeOverRule,
+  walmart_policy: walmartPolicyRule,
   estimated: (rule, input, w) => estimated(w.lb, rule.note),
 };
 
@@ -283,6 +315,7 @@ module.exports = {
   RULES,
   GEMPLERS_WEIGHT_TABLE,
   GEMPLERS_FREE_OVER_USD,
+  WALMART_FREE_OVER_USD,
   BULK_FREIGHT_MIN_LB,
   LIQUID_LB_PER_GAL,
   DEFAULT_SHIPPING_USD,

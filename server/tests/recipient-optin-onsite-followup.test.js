@@ -459,7 +459,7 @@ describe('one sender at a time: the call fan-out takes the replay\'s row claim',
     expect(src.indexOf('confirmationLoggedForVisitPhone({')).toBeGreaterThan(src.indexOf('claimFollowUpForFanOut(customerId, contact.phone, scheduledServiceId)'));
     // Re-arming is idempotent per visit and never clears an in-flight claim.
     const optinSrc = require('fs').readFileSync(require.resolve('../services/recipient-optin.js'), 'utf8');
-    expect(optinSrc).toContain(".whereRaw('visit_id IS DISTINCT FROM ?', [visitId])\n      .update({ visit_id: visitId, followup_armed_at: new Date(), followup_done_at: null, fanout_confirmed_at: null });");
+    expect(optinSrc).toContain(".whereRaw('visit_id IS DISTINCT FROM ?', [visitId])\n      .update({ visit_id: visitId, requested_by: 'call_pipeline', followup_armed_at: new Date(), followup_done_at: null, fanout_confirmed_at: null });");
     expect(src).toContain('async (result) => { await releaseFollowUpClaim(result); return result; },');
     expect(src).toContain('async (sendErr) => { await releaseFollowUpClaim(sendErr && sendErr.providerOutcome); throw sendErr; },');
     expect(src).toContain("|| (certainty === 'unknown' && (result.sent === true || result.deliveryOutcome === 'uncertain'));");
@@ -680,7 +680,7 @@ describe('wiring', () => {
   });
   test('the replay claim is atomic on the row (one UPDATE ... RETURNING), never a read-then-write', () => {
     const src = read('../services/recipient-optin.js');
-    expect(src).toContain(".update({ followup_claimed_at: claimedAt })\n    .returning(['phone_key', 'visit_id', 'confirmed_at', 'dispatched_at', 'followup_armed_at', 'caller_demoted_at', 'fanout_confirmed_at']);");
+    expect(src).toContain(".update({ followup_claimed_at: claimedAt })\n    .returning(['phone_key', 'visit_id', 'requested_by', 'confirmed_at', 'dispatched_at', 'followup_armed_at', 'caller_demoted_at', 'fanout_confirmed_at']);");
     expect(src).toContain(".whereNull('caller_demoted_at')");
   });
 });

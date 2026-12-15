@@ -365,7 +365,7 @@ function wizardDraftSelfServeBookable(row) {
   const recurringAnnual = Number(summary.recurringAnnualAfterDiscount ?? summary.recurringAnnual ?? data.annual ?? 0);
   if (engineSummaryHasMixedBilling(summary, data)) return false;
   const lineItems = data.engineResult?.lineItems || [];
-  if (lineItems.some((l) => l && l.service === 'bed_bug')) return false;
+  if (require('./scheduling/service-booking-policy').hasOfficeOnlyWizardQuote(lineItems, row.service_interest)) return false;
   // A recurring draft must contain at least one funnel-mappable recurring
   // line; one-time-only drafts route via bookingServiceFor instead and are
   // not held to this. Fail closed on a recurring draft with no line items.

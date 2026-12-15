@@ -16,6 +16,17 @@ const ONE_TIME_ADDON_SERVICE_KEY_LIST = Object.freeze([
   'rodent_bait_setup',
 ]);
 const ONE_TIME_ADDON_SERVICE_KEYS = new Set(ONE_TIME_ADDON_SERVICE_KEY_LIST);
+// Whether a one-time setup/membership add-on represents physical field treatment
+// requiring a tech completion note (true for installs, false for enrollment fees).
+const ONE_TIME_ADDON_REQUIRES_TREATMENT_NOTE = Object.freeze({
+  waveguard_membership: false,
+  waveguard_initial_setup: false,
+  termite_installation_setup: true,
+  rodent_bait_setup: true,
+});
+const isNonTreatmentOneTimeAddonKey = (serviceKey) => Boolean(serviceKey)
+  && Object.prototype.hasOwnProperty.call(ONE_TIME_ADDON_REQUIRES_TREATMENT_NOTE, serviceKey)
+  && ONE_TIME_ADDON_REQUIRES_TREATMENT_NOTE[serviceKey] === false;
 const isOneTimeOnlyAddonKey = (serviceKey) => ONE_TIME_ADDON_SERVICE_KEYS.has(serviceKey)
   || isAreaAddOnCatalogKey(serviceKey)
   || serviceKey === 'mosquito_misting_refill';
@@ -58,5 +69,6 @@ function overlayRecurringTemplateOverrides(parent, cols) {
 }
 
 module.exports = { PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
-  ONE_TIME_ADDON_SERVICE_KEY_LIST, ONE_TIME_ADDON_SERVICE_KEYS, isOneTimeOnlyAddonKey, defaultAddonRecurringPattern,
+  ONE_TIME_ADDON_SERVICE_KEY_LIST, ONE_TIME_ADDON_SERVICE_KEYS, ONE_TIME_ADDON_REQUIRES_TREATMENT_NOTE,
+  isNonTreatmentOneTimeAddonKey, isOneTimeOnlyAddonKey, defaultAddonRecurringPattern,
   parseTemplateOverrides, overlayRecurringTemplateOverrides };

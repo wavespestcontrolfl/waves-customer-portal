@@ -59,7 +59,7 @@ describe('planning minutes table', () => {
     ['Lawn Assessment', {}, 25],
     ['Waves Assessment', {}, 25],
     ['Termite Inspection', {}, 25],
-    ['WDO Inspection Service', {}, 40],
+    ['WDO Inspection Service', {}, 60],
     ['Rodent Control', {}, 30],
     ['Rodent Trapping Service', {}, 45],
     ['Rodent Trapping Follow-Up Visit Service', {}, 20],
@@ -67,10 +67,10 @@ describe('planning minutes table', () => {
     ['Standard Trap-Only Retainer Service', {}, 20],
     ['Termite Bait Station Service', {}, 30],
     ['Termite Spot Treatment Service', {}, 45],
-    ['Cockroach Treatment Service', {}, 35],
-    ['Cockroach Treatment Service', { notes: 'Treatment 2 of 2 — included follow-up' }, 15],
+    ['Cockroach Treatment Service', {}, 45],
+    ['Cockroach Treatment Service', { notes: 'Treatment 2 of 2 — included follow-up' }, 30],
     ['German Roach Cleanout Service', {}, 45],
-    ['German Roach Cleanout Service', { followup_included: true }, 20],
+    ['German Roach Cleanout Service', { followup_included: true }, 30],
     ['German Cockroach Treatment', {}, 45],
     ['Vehicle German Roach Treatment (2 Visits)', {}, 30],
     ['Vehicle Roach Add-On', {}, 30],
@@ -81,12 +81,12 @@ describe('planning minutes table', () => {
     ['Rodent Trapping Follow Up', {}, 20],
     ['Rodent Trapping Follow Up', { is_callback: true }, 20],
     ['Trap-Only Monitoring', {}, 20],
-    ['Palmetto Roach Knockdown', {}, 35],
+    ['Palmetto Roach Knockdown', {}, 45],
     ['Pest Control Every Other Month', {}, 25],
     ['Pest Control Every 2 Months', {}, 25],
     ['Semiannual Palm Injection Service', {}, 25],
-    ['Flea Control Service', {}, 30],
-    ['Flea Control Service', { notes: 'Visit 2 follow-up spray' }, 15],
+    ['Flea Control Service', {}, 45],
+    ['Flea Control Service', { notes: 'Visit 2 follow-up spray' }, 30],
     ['Mosquito', {}, 30],
     ['Monthly Mosquito Control Service', {}, 30],
     ['Tree & Shrub Care', {}, 25],
@@ -172,13 +172,13 @@ describe('planning minutes table', () => {
       'followup_included', 'notes', 'estimated_duration_minutes', 'window_start', 'window_end']));
   });
 
-  test('followup_included package child plans cockroach 2nd stop at 15m even with initial service name', () => {
+  test('followup_included package child plans cockroach 2nd stop at 30m even with initial service name', () => {
     const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
     expect(plannedWorkMinutes({
       service_type: 'Cockroach Control Service',
       followup_included: true,
       preserveCapacity: true,
-    })).toBe(15);
+    })).toBe(30);
   });
 
   test('existing recurring stops open room a 60-minute charge would not', () => {
@@ -512,22 +512,22 @@ describe('auto-dispatch stop adapters preserve 2-stop follow-up inputs (PR #9121
     ...extra,
   });
 
-  test('German Cockroach included follow-up keeps 20 planned minutes across direct, rowToDayStop, and serviceToRouteStop', () => {
+  test('German Cockroach included follow-up keeps 30 planned minutes across direct, rowToDayStop, and serviceToRouteStop', () => {
     const byFlag = baseRow('German Cockroach Treatment', { followup_included: true });
-    expect(plannedWorkMinutes(byFlag)).toBe(20);
-    expect(stopPlanningMinutes(rowToDayStop(byFlag))).toBe(20);
-    expect(stopPlanningMinutes(serviceToRouteStop(byFlag, geo, 540))).toBe(20);
+    expect(plannedWorkMinutes(byFlag)).toBe(30);
+    expect(stopPlanningMinutes(rowToDayStop(byFlag))).toBe(30);
+    expect(stopPlanningMinutes(serviceToRouteStop(byFlag, geo, 540))).toBe(30);
 
     const byNote = baseRow('German Cockroach Treatment', { notes: 'Visit 2 of 2' });
-    expect(plannedWorkMinutes(byNote)).toBe(20);
-    expect(stopPlanningMinutes(rowToDayStop(byNote))).toBe(20);
-    expect(stopPlanningMinutes(serviceToRouteStop(byNote, geo, 540))).toBe(20);
+    expect(plannedWorkMinutes(byNote)).toBe(30);
+    expect(stopPlanningMinutes(rowToDayStop(byNote))).toBe(30);
+    expect(stopPlanningMinutes(serviceToRouteStop(byNote, geo, 540))).toBe(30);
   });
 
-  test('Flea/Tick included follow-up keeps 15 planned minutes (not 30) across both adapters', () => {
+  test('Flea/Tick included follow-up keeps 30 planned minutes (not 45) across both adapters', () => {
     const flea = baseRow('Flea & Tick Treatment', { followup_included: true });
-    expect(plannedWorkMinutes(flea)).toBe(15);
-    expect(stopPlanningMinutes(rowToDayStop(flea))).toBe(15);
-    expect(stopPlanningMinutes(serviceToRouteStop(flea, geo, 540))).toBe(15);
+    expect(plannedWorkMinutes(flea)).toBe(30);
+    expect(stopPlanningMinutes(rowToDayStop(flea))).toBe(30);
+    expect(stopPlanningMinutes(serviceToRouteStop(flea, geo, 540))).toBe(30);
   });
 });

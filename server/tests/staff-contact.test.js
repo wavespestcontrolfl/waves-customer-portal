@@ -45,14 +45,31 @@ describe('staff-contact is the one definition both callers use', () => {
     expect(staff.smsDelivered({ status: 'sent' })).toBe(false);
     expect(staff.smsDelivered({ status: 'sent', provider_accepted: true, from_phone: 'push' })).toBe(true);
     expect(staff.smsDelivered({ status: 'queued', provider_accepted: true, push_channel: true })).toBe(false);
+    // Short (< 60 s) outbound calls count only with a >= 20 s recording and
+    // Twilio AMD 'human' on a non-card call; >= 60 s keeps existing behavior.
+    expect(staff.connectedOutboundCall({ duration_seconds: 60 })).toBe(true);
+    expect(staff.connectedOutboundCall({ duration_seconds: 51, recording_duration_seconds: 39, amd_answered_by: 'human' })).toBe(true);
+    expect(staff.connectedOutboundCall({ duration_seconds: 51, recording_duration_seconds: 20, amd_answered_by: 'human' })).toBe(true);
+    expect(staff.connectedOutboundCall({ duration_seconds: 51, recording_duration_seconds: 19, amd_answered_by: 'human' })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 45, recording_duration_seconds: null, amd_answered_by: null })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 37, recording_duration_seconds: 5, amd_answered_by: 'human' })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 33, recording_duration_seconds: 22, amd_answered_by: null })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 40, recording_duration_seconds: 25, amd_answered_by: 'unknown' })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 40, recording_duration_seconds: 25, amd_answered_by: 'machine_start' })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 51, recording_duration_seconds: 39, amd_answered_by: 'human', is_card_callback: true })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 51, recording_duration_seconds: 39, amd_answered_by: 'human', card_attempt: true })).toBe(false);
+    expect(staff.connectedOutboundCall({ duration_seconds: 51, recording_duration_seconds: 39, amd_answered_by: 'human', callback_policy: 'card' })).toBe(false);
   });
 
   test('the SQL twins are aliased per query and carry no bare question mark (a knex raw would read it as a binding)', () => {
-    for (const sql of [staff.operatorReplySql('os'), staff.smsDeliveredSql('os'), staff.personCallBackSql('ev')]) expect(sql).not.toMatch(/\?/);
+    for (const sql of [staff.operatorReplySql('os'), staff.smsDeliveredSql('os'), staff.personCallBackSql('ev'), staff.connectedOutboundCallSql('ev')]) expect(sql).not.toMatch(/\?/);
     expect(staff.operatorReplySql('os')).toContain("os.message_type IN ('ai_approved', 'ai_revised')");
     expect(staff.smsDeliveredSql('os')).toContain("os.status = 'delivered'");
     expect(staff.personCallBackSql('ev')).toContain("ev.source IN ('admin-click', 'admin-callback', 'tech-click', 'lead-call-reply-ring')");
     expect(staff.personCallBackSql()).toContain('call_log.v2_extraction_status');
+    expect(staff.connectedOutboundCallSql('ev')).toContain('ev.recording_duration_seconds');
+    expect(staff.connectedOutboundCallSql('ev')).toContain("ev.metadata->'amd'->>'answered_by' = 'human'");
+    expect(staff.connectedOutboundCallSql('ev')).toContain("ev.metadata->>'callback_policy'");
   });
 
   test('the SQL helpers build the fields the predicates read, aliased per query', () => {
@@ -65,5 +82,7 @@ describe('staff-contact is the one definition both callers use', () => {
     expect(sms).toMatch(/as operator_sent/);
     const call = staff.callContactSelects(conn).map((r) => (typeof r === 'string' ? r : r.sql)).join('\n');
     for (const field of ['source', 'v2_extraction_status', 'is_voicemail', 'customer_leg_status', 'customer_leg_seconds']) expect(call).toContain(field);
+    const connected = staff.connectedCallSelects(conn, 'cl').map((r) => (typeof r === 'string' ? r : r.sql)).join('\n');
+    for (const field of ['cl.recording_duration_seconds', 'as amd_answered_by', 'as is_card_callback']) expect(connected).toContain(field);
   });
 });

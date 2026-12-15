@@ -1223,13 +1223,12 @@ router.put('/calls/:id/disposition', requireAdmin, async (req, res, next) => {
         });
       }
       if (call.from_phone) {
-        await db('blocked_numbers').insert({
+        await require('../middleware/spam-block').upsertHardBlockNumber({
           number: call.from_phone,
-          block_type: 'hard_block',
-          blocked_by: req.technicianId || null,
+          blockType: 'hard_block',
+          blockedBy: req.technicianId || null,
           reason: 'Tagged spam from call disposition',
-          auto_blocked: false,
-        }).onConflict('number').ignore();
+        });
         logger.info(`[calls] Blocked spam number ending ${maskLast4(call.from_phone)} (call ${call.id})`);
       }
       // Soft-mark the call row as spam rather than hard-deleting it so #8592

@@ -4,6 +4,7 @@ const { looksGarbledTranscriptEmail } = require('../utils/intake-normalize');
 const { sameGmailInbox } = require('../utils/email-equivalence');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity } = require('./excluded-localities');
 const { parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, normalizeStreetLine, normalizeState, normalizeUnitLine, unitLineValueKey, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../utils/address-normalizer');
+const { isAuthorizedRodentInspectionArrangerBooking } = require('./call-realtor-buyer');
 
 // Owner ruling 2026-09-30: DeSoto County (Arcadia) is NOT served; owner ruling
 // 2026-10-22: the city of Punta Gorda (inside Charlotte County) is NOT served, and
@@ -346,26 +347,11 @@ function isExplicitlyNonOwner(relationship) {
 // caller_not_authorized is only as good as the relationship it rests on:
 // when the caller is not explicitly a third party, drop it so the merge
 // cannot reintroduce the block the deterministic pass no longer raises.
-function suppressUnsupportedModelFlags(modelFlags, extraction) {
+function suppressUnsupportedModelFlags(modelFlags, extraction, opts = {}) {
   const flags = Array.isArray(modelFlags) ? modelFlags : [];
   if (!flags.includes('caller_not_authorized')) return flags;
   if (isExplicitlyNonOwner(extraction?.caller?.relationship_to_property)) {
-    // A real_estate_agent/lender/home_buyer WDO caller with a confirmed time
-    // on the call is authorized (see isAuthorizedWdoArrangerBooking) — the model
-    // emits caller_not_authorized on these calls itself (it sees the same
-    // third-party relationship), so its copy needs the same demotion the
-    // deterministic derivation gets below, or the merge would reintroduce
-    // the block from the model side alone (live miss, call 17ed9362,
-    // 2026-09-24: a lender ordering a refinance WDO inspection, confirmed
-    // for 10am Monday, blocked with routing.reason "triage_flags" even
-    // though the deterministic pass never raised it — the MODEL's own
-    // triage_flags entry survived the merge unfiltered).
-    // A family_member caller with a confirmed time on the call is authorized
-    // too (owner ruling 2026-09-28, isAuthorizedFamilyMemberBooking) — ANY
-    // service type, not just WDO — and needs the same demotion of the
-    // model's own copy of the flag, or the merge would reintroduce the block
-    // from the model side alone exactly as the WDO-arranger live miss did.
-    if (isAuthorizedWdoArrangerBooking(extraction) || isAuthorizedFamilyMemberBooking(extraction)) {
+    if (isAuthorizedThirdPartyBooking(extraction, opts)) {
       return flags.filter((f) => f !== 'caller_not_authorized');
     }
     return flags;
@@ -501,6 +487,12 @@ function isAuthorizedFamilyMemberBooking(extraction) {
   if (relationship !== 'family_member') return false;
   const scheduling = extraction?.scheduling || {};
   return scheduling.status === 'confirmed' && !!scheduling.confirmed_start_at;
+}
+
+function isAuthorizedThirdPartyBooking(extraction, opts = {}) {
+  return isAuthorizedWdoArrangerBooking(extraction)
+    || isAuthorizedFamilyMemberBooking(extraction)
+    || isAuthorizedRodentInspectionArrangerBooking(extraction, opts);
 }
 
 function computeDeterministicTriageFlags(extraction, opts = {}) {
@@ -672,7 +664,7 @@ function computeDeterministicTriageFlags(extraction, opts = {}) {
   }
 
   if (caller.on_site_authorization === false && isExplicitlyNonOwner(caller.relationship_to_property)
-      && !isAuthorizedWdoArrangerBooking(extraction) && !isAuthorizedFamilyMemberBooking(extraction)) {
+      && !isAuthorizedThirdPartyBooking(extraction, opts)) {
     flags.push('caller_not_authorized');
   }
 
@@ -2553,6 +2545,24 @@ function unclearServiceAssessmentApplies(extraction, opts, avPositivelyValidated
   return avPositivelyValidated || dispatchesToOnFileAddress(extraction, opts);
 }
 
+function resolveCommercialDictatedDemotion(extraction, opts, {
+  confirmedWithStart, commitStartOnTheHour, appointmentBlockingFlags, unclearServiceDemotedFlags,
+}) {
+  if (!(opts.commercialDictatedBooking === true || opts.commercialAssessmentBooking === true)) return null;
+  if (opts.transcriptLabelsTrusted !== true || !confirmedWithStart || !commitStartOnTheHour) return null;
+  if (!appointmentBlockingFlags.includes('commercial_requires_quote')) return null;
+  if (unclearServiceDemotedFlags.includes('ambiguous_pest_or_service')) return null;
+  const res = require('./call-commercial-dictated-booking').commercialDictatedBookingGrounded({
+    v2: extraction, transcript: opts.transcript, callStartedAt: opts.callStartedAt,
+    quoteBookable: opts.commercialQuoteBookable,
+    ...(opts.commercialAssessmentBooking === true ? {
+      pricedPath: opts.commercialDictatedBooking === true,
+      assessmentBooking: { bookable: opts.commercialAssessmentBookable, outbound: opts.commercialOutbound === true, v1Views: opts.commercialAssessmentV1Views, priceRecordMissing: opts.commercialAssessmentPriceRecordMissing === true },
+    } : {}),
+  });
+  return res.ok ? res : null;
+}
+
 function canAutoRoute(extraction, opts = {}) {
   const out = {};
   const result = canAutoRouteDecision(extraction, opts, out);
@@ -2563,7 +2573,7 @@ function canAutoRoute(extraction, opts = {}) {
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   if (!extraction) return { allowed: false, reason: 'no_extraction' };
 
-  const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(extraction.triage_flags, extraction), opts.addressValidation);
+  const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(extraction.triage_flags, extraction, opts), opts.addressValidation);
   const deterministicFlags = computeDeterministicTriageFlags(extraction, opts);
   const mergedFlags = mergeTriageFlags(modelFlags, deterministicFlags);
   // Unconfirmed calls only — EVERY confirmed status keeps the fail-open
@@ -2773,30 +2783,18 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   // discussed, outbound calls included: the processor passes the catalog check
   // (commercialAssessmentBookable) and whether the call is outbound (commercialOutbound,
   // which adds the staff-identity proof). The priced path stays exactly opts.commercialDictatedBooking.
-  if ((opts.commercialDictatedBooking === true || opts.commercialAssessmentBooking === true)
-      && opts.transcriptLabelsTrusted === true
-      && confirmedWithStart
-      && commitStartOnTheHour
-      && appointmentBlockingFlags.includes('commercial_requires_quote')
-      // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT waived ambiguous_pest_or_service
-      // above, so the booking is FORCED to the Waves Assessment row and its
-      // treatment price is cleared (forcedAssessmentBooking): a quote validated
-      // against the originally resolved service would never reach the visit.
-      // Fail closed — the call holds on commercial_requires_quote for the office
-      // (codex #5377 r10 P1).
-      && !unclearServiceDemotedFlags.includes('ambiguous_pest_or_service')
-      && require('./call-commercial-dictated-booking').commercialDictatedBookingGrounded({
-        v2: extraction, transcript: opts.transcript, callStartedAt: opts.callStartedAt,
-        quoteBookable: opts.commercialQuoteBookable,
-        ...(opts.commercialAssessmentBooking === true ? {
-          pricedPath: opts.commercialDictatedBooking === true,
-          assessmentBooking: { bookable: opts.commercialAssessmentBookable, outbound: opts.commercialOutbound === true, v1Views: opts.commercialAssessmentV1Views, priceRecordMissing: opts.commercialAssessmentPriceRecordMissing === true },
-        } : {}),
-      }).ok) {
+  const commercialDemotion = resolveCommercialDictatedDemotion(extraction, opts, {
+    confirmedWithStart, commitStartOnTheHour, appointmentBlockingFlags, unclearServiceDemotedFlags,
+  });
+  let commercialRangePrice = null;
+  if (commercialDemotion) {
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
       if (f === 'commercial_requires_quote') { failedOpenFlags.push(f); gateDemotedFlags.push(f); return false; }
       return true;
     });
+    if (commercialDemotion.priceRange) {
+      commercialRangePrice = { ...commercialDemotion.priceRange, amount: commercialDemotion.bookedPrice };
+    }
   }
 
   if (appointmentBlockingFlags.length > 0) {
@@ -2919,6 +2917,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // field happened to pick (the flag said the service is unclear), and the
     // resolver's unsupported-call veto must read the full transcript.
     ...(gateDemotedFlags.length ? { gateDemotedFlags } : {}),
+    ...(commercialRangePrice ? { commercialRangePrice } : {}),
     ...(unclearServiceDemotedFlags.length ? {
       // Set whenever this gate admitted the call by waiving EITHER flag: the
       // processor's full-transcript unsupported-call veto rides this signal, not
@@ -2972,7 +2971,7 @@ function streetCompareKey(s) {
  * still confirms it before anyone drives there.
  * Pure: no side effects. The caller mutates `extracted` and persists the reasons.
  */
-function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null } = {}) {
+function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFlags = [], callerRelationship = null, addressRecovery = null, v2Extraction = null, realtorBuyerBooking, contactPhone } = {}) {
   const av = addressValidation || null;
   const status = av && av.status ? av.status : null;
   const hadStreet = !!String(extracted.address_line1 || '').trim();
@@ -3058,8 +3057,7 @@ function deriveCallReviewBridge({ addressValidation, extracted = {}, v2TriageFla
   // live call site (call-recording-processor.js) passes the full V2
   // extraction so the predicate can see service_request/scheduling.
   if (flags.includes('caller_not_authorized') && isExplicitlyNonOwner(callerRelationship)
-      && !isAuthorizedWdoArrangerBooking(v2Extraction)
-      && !isAuthorizedFamilyMemberBooking(v2Extraction)) needsConfirmation.push('caller_not_authorized');
+      && !isAuthorizedThirdPartyBooking(v2Extraction, { realtorBuyerBooking, contactPhone })) needsConfirmation.push('caller_not_authorized');
   // Finding #4 (round 4 P1, PR #4807): callback_number_needed reaches this
   // function inside bridgeTriageFlags (the processor already merges
   // computeDeterministicTriageFlags's output in before calling this), but

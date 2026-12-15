@@ -551,7 +551,7 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
   }
   if (ctx.blockedReason) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{ctx.blockedReason}</ActionFeedback>;
   return (
-    <StagedSheetBody submission={submission}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <LawnForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );

@@ -8,6 +8,7 @@ import {
   findDrivewayProgress,
   findEarlierIncompleteStop,
   useBackgroundStagedHolds,
+  useDrivewaySheetBridge,
 } from './sameDrivewayFlow';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
 import { DrivewayProgressStrip, StagedSheetBody, UndoSendCountdownBar } from '../../components/tech/FastCompleteSpeedParts';
@@ -153,22 +154,25 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(onOpenNext).toHaveBeenCalledWith(staged);
     });
 
-    it('renders slim pending Undo pill and turns red on background failure without blocking work', () => {
+    it('renders slim pending Undo pill with direct 1-tap Undo and turns red on background failure without blocking work', () => {
       const onOpenService = vi.fn();
+      const onCancelHold = vi.fn();
       const svcRow = { id: 'svc-1', serviceType: 'Termite Foam' };
+      const pendingHold = { serviceId: 'svc-1', stageId: 'stg-1', serviceName: 'Termite Foam', status: 'pending', sendAfter: new Date(Date.now() + 40000).toISOString(), serviceRow: svcRow };
+      const failedHold = { serviceId: 'svc-2', stageId: 'stg-2', serviceName: 'Bee / Wasp Removal', status: 'failed', error: 'Card check timed out', serviceRow: { id: 'svc-2' } };
       render(
         <BackgroundHoldStrip
-          holds={[
-            { serviceId: 'svc-1', serviceName: 'Termite Foam', status: 'pending', sendAfter: new Date(Date.now() + 40000).toISOString(), serviceRow: svcRow },
-            { serviceId: 'svc-2', serviceName: 'Bee / Wasp Removal', status: 'failed', error: 'Card check timed out', serviceRow: { id: 'svc-2' } },
-          ]}
+          holds={[pendingHold, failedHold]}
           onOpenService={onOpenService}
+          onCancelHold={onCancelHold}
         />,
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /Termite Foam held/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Sending Termite Foam in/i }));
       expect(onOpenService).toHaveBeenCalledWith(svcRow);
-      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent — tap to fix/i })).toHaveClass('tf-error');
+      fireEvent.click(screen.getByRole('button', { name: 'Undo Termite Foam' }));
+      expect(onCancelHold).toHaveBeenCalledWith(pendingHold);
+      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent — tap to fix/i }).closest('.tf-hold-pill')).toHaveClass('tf-error');
     });
 
     it('DriveOffGuardModal offers Close now, Not done today — tell office (with optional note), and Head anyway', () => {
@@ -195,6 +199,86 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Head to next stop anyway' }));
       expect(onProceedAnyway).toHaveBeenCalledTimes(1);
+    });
+
+    it('background Undo persists server submittedBody into IndexedDB BEFORE cancelling (cross-device safe) and aborts cancel if storage write fails', async () => {
+      const submittedBody = {
+        visitOutcome: 'completed',
+        technicianNotes: 'Treated kitchen and garage perimeter for ants.',
+        products: [{ productId: 'p1', totalAmount: 1.6 }],
+      };
+      const calls = [];
+      const request = vi.fn(async (url) => {
+        calls.push(url);
+        if (url.includes('/stage-complete/status')) return { staged: { id: 'stg-x', status: 'pending', submittedBody } };
+        if (url.includes('/stage-complete/cancel')) return { cancelled: true, staged: { id: 'stg-x', status: 'cancelled', submittedBody } };
+        return {};
+      });
+      const getSpy = vi.spyOn(resumeStore, 'getFastCompletionAttempt').mockResolvedValue({ available: true, attempt: null });
+      const putSpy = vi.spyOn(resumeStore, 'putFastCompletionAttempt').mockResolvedValue(true);
+      const openServiceReport = vi.fn();
+      const fetchSchedule = vi.fn();
+
+      const stopWithHold = {
+        key: 'row:svc-x',
+        isVisit: false,
+        services: [{
+          id: 'svc-x',
+          serviceType: 'Quarterly Pest Control',
+          status: 'on_site',
+          activeStagedHold: { id: 'stg-x', status: 'pending', serviceLine: 'pest', sendAfter: new Date(Date.now() + 45000).toISOString() },
+        }],
+      };
+
+      let bridgeRef = null;
+      function Harness() {
+        const bridge = useDrivewaySheetBridge({
+          stops: [stopWithHold],
+          operatorId: 'tech-1',
+          request,
+          rawHandleEnRoute: vi.fn(),
+          openServiceReport,
+          clearActiveSheets: vi.fn(),
+          fetchSchedule,
+        });
+        bridgeRef = bridge;
+        return <div>{bridge.holds.length}</div>;
+      }
+
+      render(<Harness />);
+      await waitFor(() => expect(bridgeRef.holds).toHaveLength(1));
+
+      const ok = await bridgeRef.cancelHold(bridgeRef.holds[0]);
+      expect(ok).toBe(true);
+      expect(getSpy).toHaveBeenCalledWith('svc-x', 'tech-1');
+      // Call 0 writes stage-keyed copy before /cancel; call 1 rotates to a fresh idempotencyKey via atomic CAS after /cancel succeeds.
+      expect(putSpy).toHaveBeenCalledTimes(2);
+      expect(putSpy.mock.calls[0][2].body.technicianNotes).toBe('Treated kitchen and garage perimeter for ants.');
+      expect(putSpy.mock.calls[1][2].allowKeyRotation).toBe(true);
+      expect(calls[0]).toContain('/stage-complete/status');
+      expect(calls[1]).toContain('/stage-complete/cancel');
+      expect(openServiceReport).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'svc-x',
+        restoredFromUndo: expect.objectContaining({ technicianNotes: 'Treated kitchen and garage perimeter for ants.' }),
+      }));
+
+      // If IndexedDB cannot persist the server draft, abort cancel so the only copy is NOT deleted on the server.
+      calls.length = 0;
+      putSpy.mockResolvedValueOnce(false);
+      const okFail = await bridgeRef.cancelHold({
+        serviceId: 'svc-x', stageId: 'stg-x', serviceName: 'Quarterly Pest Control', serviceRow: { id: 'svc-x' },
+      });
+      expect(okFail).toBe(false);
+      expect(calls.some((u) => u.includes('/stage-complete/cancel'))).toBe(false);
+
+      // P0 #2: If local IndexedDB holds a DIFFERENT submission (mismatched idempotencyKey), abort cancel so neither draft is lost.
+      calls.length = 0;
+      getSpy.mockResolvedValueOnce({ available: true, attempt: { body: { idempotencyKey: 'local-different-key', technicianNotes: 'Local draft' } } });
+      const okConflict = await bridgeRef.cancelHold({
+        serviceId: 'svc-x', stageId: 'stg-x', idempotencyKey: 'remote-hold-key', serviceName: 'Quarterly Pest Control', serviceRow: { id: 'svc-x' },
+      });
+      expect(okConflict).toBe(false);
+      expect(calls.some((u) => u.includes('/stage-complete/cancel'))).toBe(false);
     });
   });
 });

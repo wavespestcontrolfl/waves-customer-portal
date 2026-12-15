@@ -339,6 +339,58 @@ function verifiedOverridesOfRow(row) {
   return Object.keys(overrides).length ? overrides : null;
 }
 
+const MULTI_UNIT_TYPE_RE = /condo|hoa|multi|apartment|townhome_assoc/i;
+
+function isMultiUnitOrCommercialLookup(snap, record) {
+  const unitCount = Number(record?.unitCount || snap?.unitCount || 0);
+  if (unitCount > 1) return true;
+  if (snap?.isMultiUnit === true || snap?.aggregateParcel === true) return true;
+  const propType = String(snap?.propertyType || record?.propertyType || '').trim();
+  return Boolean(propType && MULTI_UNIT_TYPE_RE.test(propType));
+}
+
+function positiveDim(...vals) {
+  for (const val of vals) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function isCountySnapshotSafe(snap, record) {
+  if (!snap || typeof snap !== 'object' || !record || typeof record !== 'object') return false;
+  if (snap.unassessedVacantParcel || hasUnconfirmedCountyEvidence(record)) return false;
+  if (isPreMarkerParkRecord(record) || !hasCountyEvidence(record)) return false;
+  return !isMultiUnitOrCommercialLookup(snap, record);
+}
+
+function extractStoredDimensions(row) {
+  if (!row) return null;
+  const overrides = row.verified_overrides || {};
+  const allowSnapshot = !isCacheDisabled() && isCountySnapshotSafe(row.enriched_snapshot, row.property_record);
+  const safe = allowSnapshot ? row.enriched_snapshot : {};
+  const homeSqFt = positiveDim(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
+  const lotSqFt = positiveDim(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
+  const footprintSqFt = positiveDim(safe.footprintSqFt, safe.footprint);
+  return (homeSqFt || lotSqFt || footprintSqFt) ? { homeSqFt, lotSqFt, footprintSqFt } : null;
+}
+
+// Read-only $0 fallback for closeout dosage sizing when the 180-day Estimator
+// vision TTL expired (or a newer tech override invalidated vision cache).
+async function getStoredPropertyDimensions(address) {
+  if (!address) return null;
+  try {
+    const { hash } = addressKey(address);
+    const row = await db('property_lookups')
+      .where({ address_hash: hash })
+      .first('enriched_snapshot', 'property_record', 'verified_overrides');
+    return extractStoredDimensions(row);
+  } catch (err) {
+    logger.warn('[lookup-cache] stored dimensions read failed', { code: err?.code || 'none' });
+    return null;
+  }
+}
+
 // Backfill patch for rows cached BEFORE the FEMA NFHL provider shipped:
 // their stored property_record has no _floodZone key and the default TTL
 // keeps them for 180 days. Attaches the evidence to the stored JSON via an
@@ -745,6 +797,7 @@ module.exports = {
   addressKey,
   applyVerifiedOverrides,
   getCachedLookup,
+  getStoredPropertyDimensions,
   hasVerifiedOverrides,
   getVerifiedOverrides,
   verifiedOverridesOfRow,

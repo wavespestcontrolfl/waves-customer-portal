@@ -70,7 +70,68 @@ const ERROR_COPY = {
   PREFERRED_TIME_INVALID: 'Please pick at least one day that works for you, and whether mornings or afternoons are better.',
 };
 
-export default function FirstVisitRequest({ token, pending = null, disabled = false, onSent = null }) {
+const REQUEST_COPY = {
+  standard: {
+    offerLabel: 'None of these times work? Tell us when suits you.',
+    offerStyle: linkButton,
+    heading: 'Tell us when suits you, and we will set up your first visit with you.',
+    pendingBody: 'Our office will call or text you to set your first visit and finish your approval. You can also pick a time above whenever you like.',
+    cancelLabel: 'Back to times',
+  },
+  multiHour: {
+    offerLabel: 'Pick your preferred days & time of day',
+    offerStyle: secondaryButton,
+    heading: 'Tell us which days work best for your visit.',
+    pendingBody: 'Our office will call or text you to lock in your dedicated time block.',
+    cancelLabel: 'Cancel',
+  },
+};
+
+function FirstVisitRequestForm({ copy, days, windowKey, note, error, ready, disabled, sending, onToggleDay, onSelectWindow, onChangeNote, onSend, onCancel }) {
+  const canSend = ready && !disabled;
+  return (
+    <div style={estimateCard({ marginTop: 12, marginBottom: 0 })} data-testid="first-visit-request-form">
+      <p style={{ ...bodyText, color: W.navy, fontWeight: 700, fontSize: 18 }}>{copy.heading}</p>
+      <p style={{ ...bodyText, marginTop: 6 }}>This is a request. Nothing is booked or charged until our office confirms with you.</p>
+      <fieldset style={{ border: 'none', padding: 0, margin: '16px 0 0' }}>
+        <legend style={{ fontSize: 16, fontWeight: 600, color: W.navy, padding: 0, marginBottom: 8 }}>Which days work best?</legend>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {REQUEST_DAYS.map((d) => (
+            <button key={d.key} type="button" aria-pressed={days.includes(d.key)} onClick={() => onToggleDay(d.key)} style={chipStyle(days.includes(d.key))}>{d.label}</button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset style={{ border: 'none', padding: 0, margin: '16px 0 0' }}>
+        <legend style={{ fontSize: 16, fontWeight: 600, color: W.navy, padding: 0, marginBottom: 8 }}>Morning or afternoon?</legend>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {REQUEST_WINDOWS.map((w) => (
+            <button key={w.key} type="button" aria-pressed={windowKey === w.key} onClick={() => onSelectWindow(w.key)} style={chipStyle(windowKey === w.key)}>{w.label}</button>
+          ))}
+        </div>
+      </fieldset>
+      <label style={{ display: 'block', marginTop: 16 }}>
+        <span style={{ display: 'block', fontSize: 16, fontWeight: 600, color: W.navy, marginBottom: 6 }}>Anything we should know? (optional)</span>
+        <textarea
+          value={note}
+          maxLength={REQUEST_NOTE_MAX}
+          rows={3}
+          onChange={(e) => onChangeNote(e.target.value)}
+          style={{ width: '100%', boxSizing: 'border-box', padding: 12, borderRadius: 10, border: '1px solid #C9C3B3', fontSize: 16, fontFamily: 'inherit', color: W.navy }}
+        />
+      </label>
+      {error ? <p role="alert" style={{ ...bodyText, color: '#C8312F', marginTop: 12 }}>{error}</p> : null}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 16 }}>
+        <button type="button" disabled={!canSend} onClick={onSend} style={canSend ? primaryButton : { ...primaryButton, opacity: 0.5, cursor: 'default' }}>
+          {sending ? 'Sending…' : 'Send my request'}
+        </button>
+        <button type="button" disabled={sending} onClick={onCancel} style={secondaryButton}>{copy.cancelLabel}</button>
+      </div>
+    </div>
+  );
+}
+
+export default function FirstVisitRequest({ token, pending = null, disabled = false, multiHour = false, onSent = null }) {
+  const copy = multiHour ? REQUEST_COPY.multiHour : REQUEST_COPY.standard;
   const [open, setOpen] = useState(false);
   const [days, setDays] = useState([]);
   const [windowKey, setWindowKey] = useState('');
@@ -109,8 +170,7 @@ export default function FirstVisitRequest({ token, pending = null, disabled = fa
       <div style={estimateCard({ marginTop: 12, marginBottom: 0 })} data-testid="first-visit-request-pending">
         <p style={{ ...bodyText, color: W.navy, fontWeight: 700 }}>We have your request.</p>
         <p style={{ ...bodyText, marginTop: 6 }}>
-          Your days: {firstVisitRequestSummary(pending)}. Our office will call or text you to set your first visit and finish your approval.
-          You can also pick a time above whenever you like.
+          Your days: {firstVisitRequestSummary(pending)}. {copy.pendingBody}
         </p>
       </div>
     );
@@ -119,50 +179,28 @@ export default function FirstVisitRequest({ token, pending = null, disabled = fa
   if (!open) {
     return (
       <div style={{ marginTop: 8 }} data-testid="first-visit-request-offer">
-        <button type="button" disabled={disabled} onClick={() => setOpen(true)} style={linkButton}>
-          None of these times work? Tell us when suits you.
+        <button type="button" disabled={disabled} onClick={() => setOpen(true)} style={copy.offerStyle}>
+          {copy.offerLabel}
         </button>
       </div>
     );
   }
 
   return (
-    <div style={estimateCard({ marginTop: 12, marginBottom: 0 })} data-testid="first-visit-request-form">
-      <p style={{ ...bodyText, color: W.navy, fontWeight: 700, fontSize: 18 }}>Tell us when suits you, and we will set up your first visit with you.</p>
-      <p style={{ ...bodyText, marginTop: 6 }}>This is a request. Nothing is booked or charged until our office confirms with you.</p>
-      <fieldset style={{ border: 'none', padding: 0, margin: '16px 0 0' }}>
-        <legend style={{ fontSize: 16, fontWeight: 600, color: W.navy, padding: 0, marginBottom: 8 }}>Which days work best?</legend>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {REQUEST_DAYS.map((d) => (
-            <button key={d.key} type="button" aria-pressed={days.includes(d.key)} onClick={() => toggleDay(d.key)} style={chipStyle(days.includes(d.key))}>{d.label}</button>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset style={{ border: 'none', padding: 0, margin: '16px 0 0' }}>
-        <legend style={{ fontSize: 16, fontWeight: 600, color: W.navy, padding: 0, marginBottom: 8 }}>Morning or afternoon?</legend>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {REQUEST_WINDOWS.map((w) => (
-            <button key={w.key} type="button" aria-pressed={windowKey === w.key} onClick={() => setWindowKey(w.key)} style={chipStyle(windowKey === w.key)}>{w.label}</button>
-          ))}
-        </div>
-      </fieldset>
-      <label style={{ display: 'block', marginTop: 16 }}>
-        <span style={{ display: 'block', fontSize: 16, fontWeight: 600, color: W.navy, marginBottom: 6 }}>Anything we should know? (optional)</span>
-        <textarea
-          value={note}
-          maxLength={REQUEST_NOTE_MAX}
-          rows={3}
-          onChange={(e) => setNote(e.target.value)}
-          style={{ width: '100%', boxSizing: 'border-box', padding: 12, borderRadius: 10, border: '1px solid #C9C3B3', fontSize: 16, fontFamily: 'inherit', color: W.navy }}
-        />
-      </label>
-      {error ? <p role="alert" style={{ ...bodyText, color: '#C8312F', marginTop: 12 }}>{error}</p> : null}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 16 }}>
-        <button type="button" disabled={!ready || disabled} onClick={send} style={ready && !disabled ? primaryButton : { ...primaryButton, opacity: 0.5, cursor: 'default' }}>
-          {sending ? 'Sending…' : 'Send my request'}
-        </button>
-        <button type="button" disabled={sending} onClick={() => setOpen(false)} style={secondaryButton}>Back to times</button>
-      </div>
-    </div>
+    <FirstVisitRequestForm
+      copy={copy}
+      days={days}
+      windowKey={windowKey}
+      note={note}
+      error={error}
+      ready={ready}
+      disabled={disabled}
+      sending={sending}
+      onToggleDay={toggleDay}
+      onSelectWindow={setWindowKey}
+      onChangeNote={setNote}
+      onSend={send}
+      onCancel={() => setOpen(false)}
+    />
   );
 }

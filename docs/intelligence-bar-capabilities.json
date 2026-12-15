@@ -6907,6 +6907,33 @@
       }
     },
     {
+      "id": "6f2525a987671ccb5ddfb518",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 197,
+        "handler": "cancelStagedHoldRequest"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/:param/stage-complete/cancel",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Uay5WdlNRbgXrlb8T6UU1-q7ij4I5oTeJUKJg6ZF16Q",
+      "evidence": [
+        "client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx",
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "server/tests/staged-auto-report.test.js"
+      ],
+      "exception": {
+        "review": "PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): direct 1-tap Undo button on the tech mobile route pill calls existing POST /admin/dispatch/:id/stage-complete/cancel to cancel a technician-owned 60s held closeout before any AI report, SMS, or Stripe charge runs, then reopens the closeout sheet for edits; covered by FastCompleteSheet.one-tap-send.test.jsx, sameDrivewayFlow.test.jsx, and staged-auto-report.test.js.",
+        "reason": "Field-only ephemeral closeout hold cancellation bound to a single technician-owned stageId inside the 60-second Undo Send window (never an office Intelligence Bar workflow); no customer communication or billing occurs. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {"id":"62c2d003669beda75cfe644c","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":152,"handler":"useBackgroundStagedHolds"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only check of existing GET /admin/dispatch/:id/stage-complete/status when a schedule row turns completed so the local IndexedDB draft is only cleared once the specific stage is confirmed committed.","reason":"Read-only stage status confirmation on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
+    {"id":"7eff908efb6a2db98ffa7324","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":242,"handler":"ensureDurableDraftBeforeCancel"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only fetch of existing GET /admin/dispatch/:id/stage-complete/status before cross-device Undo cancel so submittedBody is persisted durably in IndexedDB before calling /cancel.","reason":"Read-only pre-cancel draft read on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
+    {
       "id": "8abb39a38cf2eeccbef7c2f4",
       "module": "shared admin",
       "ui": {
