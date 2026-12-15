@@ -250,6 +250,30 @@ async function inspectExistingPhoneOwnership(conn, callerAni) {
 }
 const isCallLinkedByCrmAddressMeta = (call, customerId) => Boolean(call && customerId && parseJsonObject(call.metadata).crm_address_link?.linked === true && !parseJsonObject(call.metadata).customer_link_override);
 const isCallLinkedByCrmAddress = (call, customerId, linkedThisPass = false) => Boolean(linkedThisPass || isCallLinkedByCrmAddressMeta(call, customerId));
+const effectiveLinkedCustomerId = (res, current) => (res?.linked ? res.customerId : current);
+const shouldCheckFamilyCard = (buyerPromotedAsCustomer, crmAddrLink) => !buyerPromotedAsCustomer && !crmAddrLink?.linked;
+function resolveBookingGateForPending(pending, { v2SmsBlocked, v2EmailBlocked, genericBookingUnbookable, inboundCanCreate, outboundCanCreate, isOutbound, serviceResolution }) {
+  const fallbackReason = isOutbound ? 'outbound_call' : (genericBookingUnbookable ? 'generic_service_fallback_unavailable' : serviceResolution.reason);
+  return {
+    v2SmsBlocked: pending || v2SmsBlocked,
+    v2EmailBlocked: pending || v2EmailBlocked,
+    canCreate: !genericBookingUnbookable && !pending && (inboundCanCreate || outboundCanCreate),
+    skippedReason: pending ? 'pending_crm_address_link' : fallbackReason,
+  };
+}
+function resolvePendingCrmLinkState({ call, customerId, linkedThisPass = false, callerPhoneUnverified = false, callSecondaryContacts = [] }) {
+  const pending = isCallLinkedByCrmAddress(call, customerId, linkedThisPass);
+  return {
+    pending,
+    verifiedCustomerId: pending ? null : customerId,
+    callerPhoneUnverified: pending ? true : Boolean(callerPhoneUnverified),
+    callSecondaryContacts: pending ? [] : callSecondaryContacts,
+    verifiedProcToken: (token) => (pending ? null : token),
+    applyCommsHold: (sms, email) => (pending ? { v2SmsBlocked: true, v2EmailBlocked: true } : { v2SmsBlocked: sms, v2EmailBlocked: email }),
+    resolveBookingGate: (args) => resolveBookingGateForPending(pending, args),
+    shouldFileSkippedBookingCard: (v2RoutingBlocked) => Boolean(pending && !v2RoutingBlocked),
+  };
+}
 function buildPendingCallContactPrefs(rawPrefs, { e164, key, extracted, decision, callId }) {
   const prefs = { ...parseJsonObject(rawPrefs) };
   const existing = autoLinkedContactsOf(prefs);
@@ -335,7 +359,7 @@ async function executeCallCrmAddressLink(ctx) {
 module.exports = {
   AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses,
   findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink,
-  isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress,
+  isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
   _test: {
     BUYER_OR_MOVE_IN_RE, EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES,
     corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly,
