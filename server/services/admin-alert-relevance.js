@@ -538,6 +538,31 @@ async function quoteAnswered(conn, { meta, customerId, bellAt }) {
 // lead_contacted bell's lead after the bell? The promise lane's own witness again (a real
 // delivery or the customer's acceptance, never sent_at), by the lead's customer. One small
 // query per bell, and only for these bells. Needs the batch's leads loaded.
+async function quoteWizardLeadHandedOff(conn, lead, customerId, bellAt) {
+  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  if (lead?.estimate_id) {
+    if (await handedOffWithin(conn('estimates').where({ id: lead.estimate_id }), bellAt).first('estimates.id')) return true;
+  }
+  if (lead?.id) {
+    const byLead = await handedOffWithin(
+      conn('estimates').whereRaw("estimates.estimate_data->>'lead_id' = ?", [String(lead.id)]),
+      bellAt,
+    ).first('estimates.id');
+    if (byLead) return true;
+  }
+  if (!customerId) return false;
+  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+  const sibling = await conn('leads')
+    .where({ customer_id: customerId })
+    .whereNull('deleted_at')
+    .whereNull('converted_at')
+    .whereIn('status', OPEN_LEAD_STATUSES)
+    .whereNot({ id: lead.id })
+    .first('id');
+  if (sibling) return false;
+  return Boolean(await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId).first('estimates.id'));
+}
+
 async function loadLeadHandoffs(rows, data, conn) {
   for (const row of rows) {
     const cls = classify(row);
@@ -545,7 +570,12 @@ async function loadLeadHandoffs(rows, data, conn) {
     const lead = data.leads.get(refsFromRow(row).leadId);
     const customerId = lead?.customer_id ? uuidOrNull(String(lead.customer_id)) : null;
     const bellAt = bellEventAt(row);
-    if (!customerId || !bellAt) continue;
+    if (!bellAt) continue;
+    if (cls.key === 'quote_wizard_new_lead') {
+      if (await quoteWizardLeadHandedOff(conn, lead, customerId, bellAt)) data.quoteHandedOff.add(String(row.id));
+      continue;
+    }
+    if (!customerId) continue;
     const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
     if (await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId).first('estimates.id')) data.quoteHandedOff.add(String(row.id));
   }

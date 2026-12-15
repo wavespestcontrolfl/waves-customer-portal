@@ -18,6 +18,7 @@ const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-q
 const { raiseAdminAlert, composeAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName, fitAction, listWords } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 
 const KEY_PREFIX = 'untouched-leads-morning';
 const CLOSER_BY = 'untouched-leads-morning';
@@ -27,7 +28,7 @@ const PAGE_SIZE = 200;
 const MAX_PAGES = 25;
 const MORNING_WINDOW_START_MINUTES = 8 * 60 + 35;
 const MORNING_WINDOW_END_MINUTES = 10 * 60;
-const CANDIDATE_STATUSES = Object.freeze(['new', 'contacted']);
+const CANDIDATE_STATUSES = OPEN_LEAD_STATUSES;
 const EXCLUDED_CALL_DISPOSITIONS = new Set(['spam_discarded', 'wrong_number_closed', 'no_action_needed', 'booked']);
 const SHARED_IDENTITY_SKIPS = new Set(['shared_phone', 'shared_email', 'multiple_open_leads_for_customer']);
 const CHANNEL_LABELS = Object.freeze({
@@ -147,14 +148,20 @@ async function loadCustomerBookingsAndQuotes(conn, leads) {
   };
 }
 
+function effectiveFloorMs(lead, verdict) {
+  const inboundMs = asMs(lead.first_contact_at);
+  const reopenMs = verdict?.reopenedAt != null ? asMs(verdict.reopenedAt) : NaN;
+  return Number.isFinite(reopenMs) ? Math.max(inboundMs, reopenMs) : inboundMs;
+}
+
 function hasPostInboundEvidence(lead, verdict, maps) {
   if (verdict && !verdict.skip) return true;
-  const inboundMs = asMs(lead.first_contact_at);
+  const floorMs = effectiveFloorMs(lead, verdict);
   const eid = lead.estimate_id ? String(lead.estimate_id) : null;
   const cid = lead.customer_id ? String(lead.customer_id) : null;
-  if (eid && (maps.directQuoteById.get(eid) || 0) > inboundMs) return true;
-  if (cid && (maps.bookedByCustomer.get(cid) || 0) > inboundMs) return true;
-  return Boolean(cid && (maps.customerQuotes.get(cid) || 0) > inboundMs);
+  if (eid && (maps.directQuoteById.get(eid) || 0) > floorMs) return true;
+  if (cid && (maps.bookedByCustomer.get(cid) || 0) > floorMs) return true;
+  return Boolean(cid && (maps.customerQuotes.get(cid) || 0) > floorMs);
 }
 
 async function findTouchedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}) {
@@ -171,7 +178,10 @@ async function findTouchedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}
     const id = String(lead.id);
     const verdict = verdicts.get(id);
     if (hasPostInboundEvidence(lead, verdict, maps)) { touched.add(id); continue; }
-    if (lead.customer_id && verdict && SHARED_IDENTITY_SKIPS.has(verdict.skip)) sharedCustomerLeads.push(lead);
+    if (lead.customer_id && verdict && SHARED_IDENTITY_SKIPS.has(verdict.skip)) {
+      const floorMs = effectiveFloorMs(lead, verdict);
+      sharedCustomerLeads.push({ ...lead, first_contact_at: new Date(floorMs).toISOString() });
+    }
   }
   if (sharedCustomerLeads.length) {
     const { addSharedIdentityCustomerContacts } = require('./lead-quote-sla-alarms')._private;

@@ -119,7 +119,7 @@ async function loadPendingSmsConversations({
       SELECT li.id AS inbound_id
       FROM enriched_inbound li
       WHERE li.customer_id IS NOT NULL
-        AND ${staffActionExistsSql('li.customer_id', 'li.created_at')}
+        AND ${staffActionExistsSql('li.customer_id', 'li.created_at', { peerSql: 'li.peer', endpointSql: 'li.endpoint' })}
     )`;
   const staffActionJoin = '\n    LEFT JOIN staff_action_inbound staff_action ON staff_action.inbound_id = li.id';
   const staffActionFilter = '\n      AND staff_action.inbound_id IS NULL';

@@ -149,6 +149,30 @@ describe('Fix 1: bookingMatchesDraft matches null-property_id drafts against cus
     expect(bookingMatchesDraft(hydratedDisagree, draft)).toBe(false);
   });
 
+  test('normalizes bare unit numbers in address_line2 and deduplicates inline unit when matching drafts', async () => {
+    const draft = {
+      id: 'est-unit',
+      customer_id: 'cust-u',
+      property_id: null,
+      address: '100 Main St Unit 204, Sarasota, FL 34236',
+      created_at: '2026-12-11T17:00:00Z',
+    };
+    const conn = makeFakeConn({
+      customer_properties: () => [
+        { id: 'prop-u1', address_line1: '100 Main St', address_line2: '204', city: 'Sarasota', state: 'FL', zip: '34236' },
+        { id: 'prop-u2', address_line1: '100 Main St Apt 204', address_line2: '204', city: 'Sarasota', state: 'FL', zip: '34236' },
+      ],
+    });
+    const [vBare, vDup] = await attachVisitPropertyAddresses(conn, [
+      { id: 'v-u1', customer_id: 'cust-u', property_id: 'prop-u1', service_address_line1: null, created_at: '2026-12-11T18:00:00Z' },
+      { id: 'v-u2', customer_id: 'cust-u', property_id: 'prop-u2', service_address_line1: null, created_at: '2026-12-11T18:00:00Z' },
+    ]);
+    expect(visitDisplayAddress(vBare)).toBe('100 Main St Unit 204, Sarasota, FL 34236');
+    expect(visitDisplayAddress(vDup)).toBe('100 Main St Unit 204, Sarasota, FL 34236');
+    expect(bookingMatchesDraft(vBare, draft)).toBe(true);
+    expect(bookingMatchesDraft(vDup, draft)).toBe(true);
+  });
+
   test('runUnsentDraftQuotesAlarm excludes draft when self-booked Waves Assessment matches via customer_properties', async () => {
     const now = new Date('2026-12-12T22:30:00Z');
     let estCalls = 0;
@@ -222,8 +246,11 @@ describe('Fix 2: inspection_link self-booked Waves Assessment resolves prior int
     expect(predicate).toContain('intake_lead.converted_at IS NULL');
     expect(predicate).toContain("intake_sms.message_type IN ('auto_reply', 'voicemail_quote_link', 'missed_call')");
 
-    const sql = staffActionExistsSql('li.customer_id', 'li.created_at');
-    expect(sql).toContain(predicate);
+    const sql = staffActionExistsSql('li.customer_id', 'li.created_at', { peerSql: 'li.peer', endpointSql: 'li.endpoint' });
+    expect(sql).toContain("intake_sms.status = 'delivered'");
+    expect(sql).toContain('intake_sms.created_at <= li.created_at');
+    expect(sql).toContain('li.peer');
+    expect(sql).toContain('li.endpoint');
     expect(sql).toContain("staff_visit.source_action IN ('admin_manual', 'admin_ib', 'admin_new_caller')");
     expect(sql).not.toContain("'self_booked'");
 
@@ -313,6 +340,8 @@ describe('Fix 4: untouched-leads-morning-bell catches 24h–14d leads with zero 
       { id: 'l-fresh', first_name: 'Fresh', last_name: 'Lead', phone: '9415550106', customer_id: 'c-fresh', lead_type: 'form_submission', first_contact_channel: 'form', status: 'new', first_contact_at: '2026-12-15T01:00:00Z' },
       // Spam call disposition -> excluded
       { id: 'l-spam', first_name: 'Spam', last_name: 'Bot', phone: '9415550107', twilio_call_sid: 'CA-spam', lead_type: 'inbound_call', first_contact_channel: 'call', status: 'new', first_contact_at: '2026-12-12T12:00:00Z' },
+      // Viewed self-service website quote with zero human contact -> MUST BE INCLUDED
+      { id: 'l-viewed', first_name: 'Casey', last_name: 'Viewed', phone: '9415550109', customer_id: 'c-viewed', lead_type: 'quote_wizard', first_contact_channel: 'website_quote', status: 'estimate_viewed', service_interest: 'Quarterly Pest Control', first_contact_at: '2026-12-09T12:00:00Z' },
       // Completed human-answered origin call -> already spoke with a person, excluded
       { id: 'l-answered', first_name: 'Spoke', last_name: 'Caller', phone: '9415550108', twilio_call_sid: 'CA-human', lead_type: 'inbound_call', first_contact_channel: 'call', status: 'contacted', first_contact_at: '2026-12-12T12:00:00Z' },
     ];
@@ -323,12 +352,27 @@ describe('Fix 4: untouched-leads-morning-bell catches 24h–14d leads with zero 
     const touchedIds = new Set(['l-booked', 'l-replied']);
 
     const picked = selectUntouchedLeads(leads, { now: NOW, callLogBySid, touchedIds });
-    expect(picked.map((l) => l.id)).toEqual(['l-qw', 'l-auto', 'l-vm']);
+    expect(picked.map((l) => l.id)).toEqual(['l-qw', 'l-viewed', 'l-auto', 'l-vm']);
 
     const alert = composeUntouchedLeadsAlert(picked, NOW);
-    expect(alert.spec.action).toBe('3 leads waiting over 24h with no reply');
+    expect(alert.spec.action).toBe('4 leads waiting over 24h with no reply');
     expect(alert.detail).toContain('Sam Lawn · website quote');
     expect(alert.detail).toContain('Pat Caller · voicemail');
+  });
+
+  test('findTouchedLeadIds respects reopenedAt floor so pre-reopen bookings and quotes do not suppress reopened leads', async () => {
+    const leads = [
+      { id: 'l-reopen', customer_id: 'c-reopen', estimate_id: 'est-old', phone: '9415550301', first_contact_at: '2026-12-08T12:00:00Z' },
+    ];
+    const judgeLeadsFn = jest.fn(async () => new Map([
+      ['l-reopen', { skip: 'reopened_by_person', reopenedAt: new Date('2026-12-12T12:00:00Z').getTime() }],
+    ]));
+    const conn = makeFakeConn({
+      scheduled_services: () => [{ customer_id: 'c-reopen', created_at: '2026-12-10T12:00:00Z' }],
+      estimates: () => [{ id: 'est-old', owner_customer_id: 'c-reopen', sent_at: '2026-12-09T12:00:00Z', handed_off_at: '2026-12-09T12:00:00Z' }],
+    });
+    const touched = await findTouchedLeadIds(conn, leads, { judgeLeadsFn });
+    expect(touched.has('l-reopen')).toBe(false);
   });
 
   test('findTouchedLeadIds respects verified staff email replies and enforces customer-scoped ownership on shared phones', async () => {

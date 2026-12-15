@@ -21,6 +21,8 @@
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES } = require('./customer-stages');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { smsDeliveredSql } = require('./staff-contact');
+const { phoneIdentitySql } = require('./sms-response-policy');
 
 const STAFF_ACTION_WINDOW_HOURS = 24;
 const ASSESSMENT_INTAKE_LOOKBACK_DAYS = 14;
@@ -73,7 +75,15 @@ const literal = (list) => list.map((value) => `'${String(value).replace(/'/g, "'
 
 // Shared SQL predicate for a server-verified lead-intake Waves Assessment self-booking.
 // Used identically by visitFilter (Knex) and staffActionExistsSql (raw SQL).
-function assessmentIntakeBookingSql(alias) {
+// Requires delivered/provider-accepted outbound intake SMS (never failed/pending sends);
+// when conversation bounds (afterSql / peerSql / endpointSql) are passed, ties that intake
+// SMS strictly to the same phone conversation before the inbound text.
+function assessmentIntakeBookingSql(alias, { afterSql = null, peerSql = null, endpointSql = null } = {}) {
+  const convClauses = [];
+  if (afterSql) convClauses.push(`AND intake_sms.created_at <= ${afterSql}`);
+  if (peerSql) convClauses.push(`AND ${phoneIdentitySql('intake_sms.to_phone')} = ${peerSql}`);
+  if (endpointSql) convClauses.push(`AND ${phoneIdentitySql('intake_sms.from_phone')} = ${endpointSql}`);
+  const convSql = convClauses.length ? `\n        ${convClauses.join('\n        ')}` : '';
   return `(${alias}.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)})
     AND ${alias}.service_type = '${ASSESSMENT_SERVICE_TYPE}'
     AND EXISTS (
@@ -94,8 +104,9 @@ function assessmentIntakeBookingSql(alias) {
       WHERE intake_sms.customer_id = ${alias}.customer_id
         AND intake_sms.direction = 'outbound'
         AND intake_sms.message_type IN (${literal(ASSESSMENT_INTAKE_SMS_TYPES)})
+        AND ${smsDeliveredSql('intake_sms')}
         AND intake_sms.created_at <= ${alias}.created_at
-        AND intake_sms.created_at >= ${alias}.created_at - INTERVAL '${ASSESSMENT_INTAKE_LOOKBACK_DAYS} days'
+        AND intake_sms.created_at >= ${alias}.created_at - INTERVAL '${ASSESSMENT_INTAKE_LOOKBACK_DAYS} days'${convSql}
     ))`;
 }
 
@@ -122,14 +133,19 @@ function paymentFilter(query) {
 // SQL for the Messages reader: is there a staff action for `customerSql` in the
 // 24 hours after `afterSql` (an inbound text's created_at)? No "?" and no
 // ":word" in the text, so db.raw reads no binding in it.
-function staffActionExistsSql(customerSql, afterSql) {
+function staffActionExistsSql(customerSql, afterSql, conversation = {}) {
   const within = (column) => `${column} > ${afterSql} AND ${column} <= ${afterSql} + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours'`;
+  const assessmentPred = assessmentIntakeBookingSql('staff_visit', {
+    afterSql,
+    peerSql: conversation.peerSql || null,
+    endpointSql: conversation.endpointSql || null,
+  });
   return `(EXISTS (
       SELECT 1 FROM scheduled_services staff_visit
       WHERE staff_visit.customer_id = ${customerSql}
         AND ${within('staff_visit.created_at')}
         AND staff_visit.recurring_parent_id IS NULL
-        AND (staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) OR ${assessmentIntakeBookingSql('staff_visit')})
+        AND (staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) OR ${assessmentPred})
         AND (staff_visit.status IS NULL OR staff_visit.status NOT IN (${literal(VISIT_NEVER_RAN_STATUSES)}))
     ) OR EXISTS (
       SELECT 1 FROM invoices staff_payment
@@ -142,6 +158,8 @@ function staffActionExistsSql(customerSql, afterSql) {
 
 module.exports = {
   STAFF_ACTION_WINDOW_HOURS,
+  ASSESSMENT_INTAKE_LOOKBACK_DAYS,
+  ASSESSMENT_INTAKE_SMS_TYPES,
   STAFF_VISIT_SOURCE_ACTIONS,
   SELF_BOOKED_ASSESSMENT_SOURCES,
   SYSTEM_PAYMENT_RECORDERS,

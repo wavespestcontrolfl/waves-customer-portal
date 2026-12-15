@@ -560,7 +560,18 @@ const normText = (v) => cleanStr(v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').tr
 const zip5 = (v) => (cleanStr(v).match(/\d{5}/) || [''])[0];
 
 function formatAddressParts(line1, line2, city, state, zip) {
-  const street = [line1, line2].map(cleanStr).filter(Boolean).join(' ');
+  const { normalizeUnitLine, splitStreetLineUnit, unitLineValueKey } = require('../utils/address-normalizer');
+  let street1 = cleanStr(line1);
+  let unit = normalizeUnitLine(line2);
+  if (street1 && unit) {
+    const inline = splitStreetLineUnit(street1);
+    if (inline.unit && unitLineValueKey(normalizeUnitLine(inline.unit)) === unitLineValueKey(unit)) {
+      street1 = inline.street;
+    } else if (street1.toLowerCase().includes(unit.toLowerCase())) {
+      unit = '';
+    }
+  }
+  const street = [street1, unit].filter(Boolean).join(' ');
   const stateZip = [state, zip].map(cleanStr).filter(Boolean).join(' ');
   return [street, cleanStr(city), stateZip].filter(Boolean).join(', ');
 }
