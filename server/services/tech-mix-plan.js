@@ -50,7 +50,7 @@ const EMERGENCY_CONTACTS = Object.freeze({
   poisonControl: '1-800-222-1222',
   flStateWatch: '1-800-320-0519',
   fdacsLicense: 'JB351547',
-  eyeFlushSource: '65-gal fresh-water tank (never a chemical mix tank)',
+  eyeFlushSource: 'Truck eyewash bottles + fresh-water tank/wash supply (never a chemical mix tank)',
 });
 
 const BED_GRANULAR_PRODUCTS = Object.freeze({
@@ -466,6 +466,7 @@ async function buildSdsIndex(conn) {
   return {
     generatedAt: new Date().toISOString(),
     count: products.length,
+    missingSdsCount: products.filter((p) => !p.sdsUrl).length,
     emergency: EMERGENCY_CONTACTS,
     products,
   };

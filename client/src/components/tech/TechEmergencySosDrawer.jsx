@@ -9,7 +9,7 @@ const SOS_TILES = [
     id: 'chemical_exposure',
     title: '1. Chemical Exposure / Eye Splash',
     steps: [
-      'Shut valve; flush skin or eyes 15–20 min with the 65-gal fresh-water tank.',
+      'Shut valve; flush skin or eyes 15–20 min with truck eyewash bottles and fresh-water supply (never a mix tank).',
       'Look up active tank chemical below for EPA Reg #, Signal Word & SDS.',
       'Call Poison Control (1-800-222-1222) or 911; alert Adam.',
     ],
@@ -208,7 +208,7 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
         <div className="tf-drawer-head tf-drawer-head-sos">
           <div>
             <strong>Emergency SOS &amp; Chemical Index</strong>
-            <div className="tf-muted">FDACS License JB351547 · Eye flush: 65-gal fresh-water tank</div>
+            <div className="tf-muted">FDACS License JB351547 · Eye flush: truck eyewash + fresh-water supply</div>
           </div>
           <button type="button" className="tf-button" onClick={onClose}>Close</button>
         </div>
@@ -277,9 +277,9 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
                       {item.activeIngredient ? ` · ${item.activeIngredient}` : ''}
                     </div>
                   </div>
-                  {item.sdsUrl && (
-                    <a className="tf-button" href={item.sdsUrl} target="_blank" rel="noopener noreferrer">SDS</a>
-                  )}
+                  {item.sdsUrl
+                    ? <a className="tf-button" href={item.sdsUrl} target="_blank" rel="noopener noreferrer">SDS</a>
+                    : <span className="tf-muted">No SDS link — use truck binder</span>}
                 </div>
               ))}
               {!filteredSds.length && <p className="tf-muted">No matching products cached yet.</p>}
