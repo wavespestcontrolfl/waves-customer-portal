@@ -368,9 +368,9 @@ customer's message by this rule.
    (`server/services/auto-dispatch/check-down-notice.js`) rings once per outage and is never
    held back by the allowance; it counts toward it. A tool that has stopped moving visits is
    the notice that must reach a person.
-   Exception (owner ruling 2026-11-19, decision page "Same-time visit check", option A): a new
-   same-start pair for tomorrow (`server/services/same-start-visits-check.js`, the schedule
-   watchdog's last class) always rings, even when the run's allowance is spent, and it counts
+   Exception (owner ruling 2026-11-19, decision page "Same-time visit check", option A; updated 2026-12-15 "30 DAYS" + "KEEP PAIRS"): a new
+   same-start pair within the next 30 days (`server/services/same-start-visits-check.js`, the schedule
+   watchdog's last class) alerts unless it is a proven intentional same-home, same-tech co-visit pair (distinct services, no 3rd visit on the slot); conflicts beyond 30 days stay silent until they enter the 30-day window. A new pair for tomorrow always rings, even when the run's allowance is spent, and it counts
    toward it; so does a new pair later today whose start is still ahead. By the next run the
    pair may be under way. At most one bell per customer.
    Far double bookings (owner audit 2026-10-22, decision D1):
@@ -425,7 +425,7 @@ customer's message by this rule.
    2026-12-04 `"fast path"`) are also excluded from `quiet-72h` so they stay open until answered, closed by a
    person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
    bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). Also kept:
-   Activity-only rows, Claude-queue rows, and the rows of an emitter that raises a fresh row by itself while its
+   Activity-only rows, non-ops Claude-queue rows (`claudeQueue` other than `'ops-job'`, plus `sentToClaude`; owner 2026-12-15 `"OPS 72"`: main-bell `ops-job` dev/ops reminders expire after 72 quiet hours), and the rows of an emitter that raises a fresh row by itself while its
    condition holds (the row's first `RERING` match is `periodic`: held, never closed). Recently done offers Reopen for a
    `quiet-72h` row; the Reopen stamps `metadata.quietHoldFrom`, so the row gets 72 more hours (a relevance re-arm
    stamps it too, and a quiet refresh keeps the row's own stamp). A new emission with changed content rings a

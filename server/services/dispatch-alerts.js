@@ -574,20 +574,33 @@ function isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now = ne
   return Number.isFinite(dueMs) && dueMs > now.getTime();
 }
 
-// Resolve open schedule-based overdue alerts (tech_late + unassigned_overdue) with auto: true when a
-// visit moves to a future date or future window today (owner ruling 2026-12-06). Runs inside a savepoint
-// (same pattern as not-closed-out.js) so a missing table or DB error never aborts the caller's move.
-async function autoResolveOverdueAlertsForReschedule({ jobId, newDate, newWindowStart, newWindowEnd, resolvedBy, trx, now = new Date() } = {}) {
+const shouldIncludeNoShow = ({ includeNoShow, resolvedBy, initiatedBy }) => (
+  includeNoShow !== undefined ? Boolean(includeNoShow) : (Boolean(resolvedBy) || initiatedBy === 'admin')
+);
+
+// Resolve open overdue alerts (tech_late + unassigned_overdue) when a visit moves to a future
+// date or future window today (owner ruling 2026-12-06; admin no_show_detector parity 2026-12-15).
+// Automated/system moves keep excluding promise-based no_show_detector rows so uncommunicated
+// internal moves never hide a missed customer promise. Explicit human admin reschedules
+// (resolvedBy set, initiatedBy === 'admin', or includeNoShow: true) also resolve no_show_detector
+// rows with auto: false (human action), clearing both dispatch_alerts and the linked admin bell
+// without letting the detector recreate the old window's alert. Runs inside a savepoint so a
+// missing table or DB error never aborts the caller's move.
+async function autoResolveOverdueAlertsForReschedule({
+  jobId, newDate, newWindowStart, newWindowEnd, resolvedBy, initiatedBy, includeNoShow, trx, now = new Date(),
+} = {}) {
   if (!jobId || !isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now })) return { resolved: 0 };
+  const includeNoShowAlerts = shouldIncludeNoShow({ includeNoShow, resolvedBy, initiatedBy });
   try {
     let resolved = 0;
     await (trx || db).transaction(async (sp) => {
-      const openAlerts = await sp('dispatch_alerts')
-        .whereIn('type', OVERDUE_ALERT_TYPES).where({ job_id: jobId }).whereNull('resolved_at')
-        .whereRaw("COALESCE(payload->>'source', '') <> 'no_show_detector'")
-        .select('id');
-      for (const { id } of openAlerts) {
-        if (await resolveAlert({ id, resolvedBy, trx: sp, auto: true })) resolved += 1;
+      const query = sp('dispatch_alerts')
+        .whereIn('type', OVERDUE_ALERT_TYPES).where({ job_id: jobId }).whereNull('resolved_at');
+      if (!includeNoShowAlerts) query.whereRaw("COALESCE(payload->>'source', '') <> 'no_show_detector'");
+      const openAlerts = await query.select('id', 'payload');
+      for (const alert of openAlerts) {
+        const isNoShow = alert.payload?.source === 'no_show_detector';
+        if (await resolveAlert({ id: alert.id, resolvedBy, trx: sp, auto: !isNoShow })) resolved += 1;
       }
     });
     return { resolved };
@@ -597,14 +610,16 @@ async function autoResolveOverdueAlertsForReschedule({ jobId, newDate, newWindow
   }
 }
 
-async function autoResolveOverdueAlertsForReschedules({ moves = [], resolvedBy, trx, now = new Date() } = {}) {
+async function autoResolveOverdueAlertsForReschedules({ moves = [], resolvedBy, initiatedBy, includeNoShow, trx, now = new Date() } = {}) {
   const { slotChanged } = require('./not-closed-out');
   const slotOf = (r) => ({ date: r?.scheduled_date, start: r?.window_start, end: r?.window_end });
   let resolved = 0;
   for (const move of moves) {
-    if (move?.before && !slotChanged(slotOf(move.before), slotOf(move.after))) continue;
+    if (!move || (move.before && !slotChanged(slotOf(move.before), slotOf(move.after)))) continue;
+    const after = move.after || {};
     const out = await autoResolveOverdueAlertsForReschedule({
-      jobId: move?.id, newDate: move?.after?.scheduled_date, newWindowStart: move?.after?.window_start, newWindowEnd: move?.after?.window_end, resolvedBy, trx, now,
+      jobId: move.id, newDate: after.scheduled_date, newWindowStart: after.window_start, newWindowEnd: after.window_end,
+      resolvedBy, initiatedBy, includeNoShow, trx, now,
     });
     resolved += out.resolved;
   }
