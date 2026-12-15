@@ -35,10 +35,11 @@ function requiredFor(templateKey) {
 }
 
 /** Renders one day row, or null when it is missing, disabled or did not render (the caller then sends today's copy). */
-async function renderDayRow(templateKey, vars, context) {
+async function renderDayRow(templateKey, vars, context, renderOpts = {}) {
   try {
     const required = requiredFor(templateKey);
-    const body = await renderSmsTemplate(templateKey, vars, context, required ? { requiredVars: required } : {});
+    const opts = { ...(required ? { requiredVars: required } : {}), ...renderOpts };
+    const body = await renderSmsTemplate(templateKey, vars, context, opts);
     if (body) return body;
   } catch { /* fall through */ }
   logger.warn(`[day-only-move] ${templateKey} is missing, disabled or did not render - sending the window copy`);

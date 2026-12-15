@@ -902,7 +902,7 @@ async function renderDayRainBody({ firstName, serviceType, date, reasonClause, r
     new_option: displayDate(date),
     reason_clause: reasonClause != null ? reasonClause : composeReasonClause({ reasonCode }),
     link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly: true }),
-  }, { workflow: 'tech_rain_out', entity_type: 'scheduled_service', entity_id: serviceId });
+  }, { workflow: 'tech_rain_out', entity_type: 'scheduled_service', entity_id: serviceId }, { noVariants: true });
 }
 
 // Normalize a suggested start to an on-the-hour 1-hour block. The rebooker's

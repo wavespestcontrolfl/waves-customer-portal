@@ -42,6 +42,7 @@ const { detectEncoding, countSegments } = require('../services/messaging/segment
 const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
 const { normalizeGsmPunctuation } = require('../services/messaging/gsm-normalize');
 const { REQUIRED_TEMPLATE_PLACEHOLDERS } = require('../routes/admin-sms-templates');
+const { renderSmsTemplate } = require('../services/sms-template-renderer');
 const { NON_HUMAN_REPLY_MESSAGE_TYPES } = require('../services/reply-training-capture');
 const { textVerdict } = require('../services/tech-visit-texts');
 const migration = require('../models/migrations/20261215090000_quick_move_concise_sms_templates');
@@ -66,12 +67,15 @@ const EXTRA_REASONS = [
 const ALL_PRESET_REASONS = [...SWFL_WEATHER_REASONS, ...EXTRA_REASONS];
 const SHORT_URL = 'https://portal.wavespestcontrol.com/l/k3j9m2x7qp';
 
-function renderBody(templateKey, vars) {
-  let out = TEMPLATES[templateKey].body;
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.split(`{${k}}`).join(v == null ? '' : String(v));
-  }
-  return normalizeGsmPunctuation(stripSmsUrlScheme(out));
+async function renderBody(templateKey, vars) {
+  db.schema = { hasTable: jest.fn(async () => true) };
+  const body = await renderSmsTemplate(templateKey, vars, {}, {
+    noVariants: true,
+    requiredVars: REQUIRED_TEMPLATE_PLACEHOLDERS[templateKey],
+    templateBody: TEMPLATES[templateKey].body,
+  });
+  expect(body).toEqual(expect.any(String));
+  return normalizeGsmPunctuation(stripSmsUrlScheme(body));
 }
 
 function assertCleanQuickMoveSms(body, { expectGsm7 = true } = {}) {
@@ -179,13 +183,13 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
     formatCustomLead,
   } = RainOut._test;
 
-  test.each(ALL_PRESET_REASONS)('windowed v4 move (%s) passes every SMS contract rule (linked and no-link)', (reasonCode) => {
+  test.each(ALL_PRESET_REASONS)('windowed v4 move (%s) passes every SMS contract rule (linked and no-link)', async (reasonCode) => {
     const reasonClause = composeReasonClause({ reasonCode });
     const serviceLabel = formatQuickMoveServiceLabel('Quarterly Pest Control Service (Monthly)');
     expect(serviceLabel).toBe('Quarterly Pest Control Service');
 
     for (const url of [SHORT_URL, null]) {
-      const body = renderBody('rain_out_moved_v4', {
+      const body = await renderBody('rain_out_moved_v4', {
         first_name: 'Maria',
         service_type: serviceLabel,
         new_option: 'Fri, Jun 12, 10:00 AM - 12:00 PM',
@@ -202,10 +206,10 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
     }
   });
 
-  test.each(SWFL_WEATHER_REASONS)('day-before batch move (%s) never says "today" and keeps zero percentages', (reasonCode) => {
+  test.each(SWFL_WEATHER_REASONS)('day-before batch move (%s) never says "today" and keeps zero percentages', async (reasonCode) => {
     for (const [sourceDate, expectedWord] of [['2026-06-12', 'tomorrow'], ['2026-06-13', 'Saturday']]) {
       const reasonClause = composeReasonClause({ reasonCode, isDayBefore: true, sourceDate, todayStr: '2026-06-11' });
-      const body = renderBody('rain_out_moved_v4', {
+      const body = await renderBody('rain_out_moved_v4', {
         first_name: 'Maria',
         service_type: formatQuickMoveServiceLabel('Quarterly Pest Control Service'),
         new_option: 'Mon, Jun 15, 10:00 AM - 12:00 PM',
@@ -218,9 +222,9 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
     }
   });
 
-  test.each(ALL_PRESET_REASONS)('day-only v2 move (%s) uses Change day / Need another day and stays <= 2 segments', (reasonCode) => {
+  test.each(ALL_PRESET_REASONS)('day-only v2 move (%s) uses Change day / Need another day and stays <= 2 segments', async (reasonCode) => {
     for (const url of [SHORT_URL, null]) {
-      const body = renderBody('rain_out_moved_day_v2', {
+      const body = await renderBody('rain_out_moved_day_v2', {
         first_name: 'Maria',
         service_type: formatQuickMoveServiceLabel('Quarterly Pest Control Service'),
         new_option: 'Thu, Jun 18',
@@ -233,8 +237,8 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
     }
   });
 
-  test.each(ALL_PRESET_REASONS)('pick-a-day v2 hand-off (%s) puts Waves up front and stays <= 2 segments', (reasonCode) => {
-    const body = renderBody('rain_out_customer_pick_v2', {
+  test.each(ALL_PRESET_REASONS)('pick-a-day v2 hand-off (%s) puts Waves up front and stays <= 2 segments', async (reasonCode) => {
+    const body = await renderBody('rain_out_customer_pick_v2', {
       first_name: 'Maria',
       service_type: formatQuickMoveServiceLabel('Quarterly Pest Control Service'),
       reason_clause: composeReasonClause({ reasonCode }),
@@ -245,8 +249,8 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
     expect(body).toContain('Pick a time by Wed 9 AM: portal.wavespestcontrol.com/l/k3j9m2x7qp');
   });
 
-  test('custom v2 handles blank note (no filler), typed note, smart quotes, and Waves Assessment without collision', () => {
-    const blank = renderBody('rain_out_moved_custom_v2', {
+  test('custom v2 handles blank note (no filler), typed note, smart quotes, and Waves Assessment brand dedupe via real renderer', async () => {
+    const blank = await renderBody('rain_out_moved_custom_v2', {
       first_name: 'Maria',
       custom_lead: formatCustomLead(''),
       service_type: formatQuickMoveServiceLabel('Waves Assessment'),
@@ -254,9 +258,10 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
       link_clause: buildMoveLinkClause({ reasonCode: 'custom', rescheduleUrl: SHORT_URL }),
     });
     assertCleanQuickMoveSms(blank);
-    expect(blank).toBe('Hi Maria, Waves moved your Waves Assessment to Fri, Jun 12, 1:00 PM - 3:00 PM. Change time: portal.wavespestcontrol.com/l/k3j9m2x7qp');
+    // Real production renderer dedupes leading "Waves " in {service_type} when the template already names "Waves".
+    expect(blank).toBe('Hi Maria, Waves moved your Assessment to Fri, Jun 12, 1:00 PM - 3:00 PM. Change time: portal.wavespestcontrol.com/l/k3j9m2x7qp');
 
-    const typed = renderBody('rain_out_moved_custom_v2', {
+    const typed = await renderBody('rain_out_moved_custom_v2', {
       first_name: 'Maria',
       custom_lead: formatCustomLead('We’re clearing the driveway — back tomorrow.'),
       service_type: formatQuickMoveServiceLabel('Quarterly Pest Control Service'),
@@ -266,7 +271,7 @@ describe('Quick Move concise SMS rendered copy invariants', () => {
     assertCleanQuickMoveSms(typed);
     expect(typed).toContain("Hi Maria, We're clearing the driveway - back tomorrow.\n\nWaves moved your");
 
-    const accented = renderBody('rain_out_moved_v4', {
+    const accented = await renderBody('rain_out_moved_v4', {
       first_name: 'José',
       service_type: formatQuickMoveServiceLabel('Quarterly Pest Control Service'),
       new_option: 'Fri, Jun 12, 1:00 PM - 3:00 PM',
