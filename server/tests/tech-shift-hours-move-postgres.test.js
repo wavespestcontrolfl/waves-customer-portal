@@ -57,7 +57,7 @@ describeDb('technician shift hours at a move (PostgreSQL)', () => {
 
   beforeAll(async () => {
     for (const table of ['time_entries', 'reschedule_log', 'job_status_history', 'appointment_reminders', 'scheduled_service_addons']) {
-      await f.db.raw('CREATE TABLE ?? (LIKE public.?? INCLUDING ALL)', [table, table]);
+      await f.db.raw('CREATE TABLE IF NOT EXISTS ?? (LIKE public.?? INCLUDING ALL)', [table, table]);
     }
   });
   beforeEach(async () => {

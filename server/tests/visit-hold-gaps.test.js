@@ -165,21 +165,46 @@ describe('GATE_VISIT_HOLD gaps (Phase 2B-1)', () => {
     expect(firstMock.mock.calls[0]).toContain('held_at');
 
     const whereCalls = [];
-    const writeTrx = jest.fn((table) => {
-      if (table === 'reschedule_log') return { insert: jest.fn().mockResolvedValue([]) };
-      return {
-        whereIn: jest.fn().mockReturnThis(),
-        select: jest.fn().mockResolvedValue([{
-          id: 'svc-1', customer_id: 'c-1', visit_id: null, scheduled_date: '2027-05-10',
-          window_start: '09:00', window_end: '10:00', status: 'confirmed', technician_id: 'tech-1',
-          service_type: 'Pest Control', service_id: 's-1', property_id: null,
-        }]),
-        where: jest.fn((cond) => {
-          whereCalls.push(cond);
-          return { update: jest.fn().mockResolvedValue(1) };
-        }),
+    const emptyQuery = () => {
+      const q = {
+        join: jest.fn(() => q),
+        leftJoin: jest.fn(() => q),
+        where: jest.fn(() => q),
+        whereIn: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereNotNull: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        andWhere: jest.fn(() => q),
+        orWhere: jest.fn(() => q),
+        orderBy: jest.fn(() => q),
+        select: jest.fn().mockResolvedValue([]),
+        first: jest.fn().mockResolvedValue(null),
+        insert: jest.fn().mockResolvedValue([]),
       };
+      return q;
+    };
+    const writeTrx = jest.fn((table) => {
+      if (table === 'scheduled_services') {
+        return {
+          whereIn: jest.fn().mockReturnThis(),
+          select: jest.fn().mockResolvedValue([{
+            id: 'svc-1', customer_id: 'c-1', visit_id: null, scheduled_date: '2027-05-10',
+            window_start: '09:00', window_end: '10:00', status: 'confirmed', technician_id: 'tech-1',
+            service_type: 'Pest Control', service_id: 's-1', property_id: null,
+            is_recurring: true, recurring_parent_id: 'parent-1',
+          }]),
+          where: jest.fn((cond) => {
+            whereCalls.push(cond);
+            return { update: jest.fn().mockResolvedValue(1) };
+          }),
+        };
+      }
+      return emptyQuery();
     });
+    writeTrx.isTransaction = true;
+    writeTrx.raw = jest.fn((sql) => (String(sql).includes('pg_try_advisory_xact_lock')
+      ? Promise.resolve({ rows: [{ locked: true }] })
+      : sql));
     await _internals.writeMoves(writeTrx, { trackTokenExpiry: () => null }, {
       dateStr: '2027-05-10',
       moves: [{ id: 'svc-1', toStart: 600, widthMin: 60, openEnd: false }],
