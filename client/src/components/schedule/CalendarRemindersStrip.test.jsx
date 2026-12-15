@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import CalendarRemindersStrip, { ReminderModalPanel } from './CalendarRemindersStrip';
+import CalendarRemindersStrip, { EditReminderModal, ReminderModalPanel } from './CalendarRemindersStrip';
 
 afterEach(cleanup);
 
@@ -326,6 +326,7 @@ describe('CalendarRemindersStrip', () => {
       ],
     }));
 
+    const onEdit = vi.fn();
     render(
       <CalendarRemindersStrip
         date="2026-12-04"
@@ -333,12 +334,15 @@ describe('CalendarRemindersStrip', () => {
         currentUserId="admin-1"
         allowCreate={false}
         hideWhenEmpty
+        onEdit={onEdit}
         request={request}
       />
     );
 
     expect(await screen.findByText('Pick up ant gel')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Add Reminder/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Edit Pick up ant gel/i }));
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 'r4', title: 'Pick up ant gel' }));
   });
 
   it('ReminderModalPanel pre-fills time and teammate and posts a reminder', async () => {
@@ -391,6 +395,7 @@ describe('CalendarRemindersStrip', () => {
             title: 'Check Lakewood Ranch lawn',
             reminderDate: '2026-12-04',
             reminderTime: '08:00',
+            durationMinutes: 30,
             address: null,
             notes: null,
             assignedToId: 't2',
@@ -399,5 +404,78 @@ describe('CalendarRemindersStrip', () => {
       );
     });
     expect(onCreated).toHaveBeenCalledWith({ id: 'r5', status: 'active' });
+  });
+
+  it('EditReminderModal updates duration/title via PATCH, supports Dismiss, and hides teammate reassign for techs', async () => {
+    const onSaved = vi.fn();
+    const onClose = vi.fn();
+    const request = vi.fn(async () => ({ reminder: { id: 'r9', durationMinutes: 45 } }));
+    const reminder = {
+      id: 'r9',
+      kind: 'drive_by',
+      title: 'Manatee Tax Collector',
+      reminderDate: '2026-12-15',
+      reminderTime: '11:00',
+      durationMinutes: 30,
+      address: '904 301 Blvd W, Bradenton, FL 34205',
+      notes: 'Bring registration',
+      assignedToId: 't1',
+      status: 'active',
+    };
+
+    const { rerender } = render(
+      <EditReminderModal
+        reminder={reminder}
+        isAdmin={false}
+        currentUserId="t1"
+        technicians={[{ id: 't1', name: 'Adam' }, { id: 't2', name: 'Sam' }]}
+        request={request}
+        onSaved={onSaved}
+        onClose={onClose}
+      />,
+    );
+
+    expect(screen.queryByLabelText(/For teammate/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Duration/i), { target: { value: '45' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(request).toHaveBeenCalledWith(
+        '/admin/schedule/reminders/r9',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({
+            kind: 'drive_by',
+            title: 'Manatee Tax Collector',
+            reminderDate: '2026-12-15',
+            reminderTime: '11:00',
+            durationMinutes: 45,
+            address: '904 301 Blvd W, Bradenton, FL 34205',
+            notes: 'Bring registration',
+          }),
+        }),
+      );
+    });
+    expect(onSaved).toHaveBeenCalled();
+
+    rerender(
+      <EditReminderModal
+        reminder={reminder}
+        isAdmin
+        currentUserId="t1"
+        technicians={[{ id: 't1', name: 'Adam' }, { id: 't2', name: 'Sam' }]}
+        request={request}
+        onSaved={onSaved}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByLabelText(/For teammate/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Dismiss/i }));
+    await waitFor(() => {
+      expect(request).toHaveBeenCalledWith(
+        '/admin/schedule/reminders/r9',
+        expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ status: 'dismissed' }) }),
+      );
+    });
   });
 });

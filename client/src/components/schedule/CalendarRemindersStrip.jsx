@@ -60,14 +60,14 @@ function ReminderMetaLine({ item, selectedDate }) {
   );
 }
 
-function ReminderCard({
-  item,
-  selectedDate,
-  isAdmin,
-  busyId,
-  onApprove,
-  onStatusChange,
-}) {
+function ReminderEditButton({ item, isBusy, onEdit }) {
+  if (!onEdit) return null;
+  return (
+    <button type="button" disabled={isBusy} onClick={() => onEdit(item)} aria-label={`Edit ${item.title}`} className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">Edit</button>
+  );
+}
+
+function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatusChange, onEdit }) {
   const isBusy = busyId === item.id;
   const isDriveBy = item.kind === "drive_by";
   const isPending = item.status === "pending_approval";
@@ -128,7 +128,6 @@ function ReminderCard({
           )}
           {item.notes && <p className="mt-1 text-[14px] text-zinc-600">{item.notes}</p>}
         </div>
-
         <div className="flex flex-wrap items-center gap-1.5">
           {isPending && isAdmin && (
             <>
@@ -164,6 +163,7 @@ function ReminderCard({
           )}
           {!isPending && !isCompleted && (
             <>
+              <ReminderEditButton item={item} isBusy={isBusy} onEdit={onEdit} />
               <button
                 type="button"
                 disabled={isBusy}
@@ -207,191 +207,164 @@ function normalizeTimeInput(value) {
   return match ? match[1] : "";
 }
 
+const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
+
+function buildInitialReminderState(initialValues, { date, defaultTime, defaultAssignedToId, currentUserId }) {
+  const src = initialValues || {};
+  const rawTime = src.reminderTime !== undefined ? src.reminderTime : defaultTime;
+  const dur = Number(src.durationMinutes);
+  return {
+    kind: src.kind || "reminder",
+    title: src.title || "",
+    reminderDate: src.reminderDate || date,
+    reminderTime: normalizeTimeInput(rawTime),
+    durationMinutes: Number.isFinite(dur) && dur >= 15 ? dur : 30,
+    address: src.address || "",
+    notes: src.notes || "",
+    assignedToId: src.assignedToId || defaultAssignedToId || currentUserId || "",
+  };
+}
+
+function ReminderKindButtons({ kind, onChange }) {
+  const btnCls = (active, activeCls) =>
+    `inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-2 text-[14px] font-medium ${active ? activeCls : "border-zinc-300 bg-white text-zinc-700"}`;
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={() => onChange("reminder")} className={btnCls(kind === "reminder", "border-zinc-900 bg-zinc-900 text-white")}>
+        <Bell className="h-4 w-4" aria-hidden="true" />
+        Reminder
+      </button>
+      <button type="button" onClick={() => onChange("drive_by")} className={btnCls(kind === "drive_by", "border-sky-700 bg-sky-700 text-white")}>
+        <MapPin className="h-4 w-4" aria-hidden="true" />
+        Drive-by
+      </button>
+    </div>
+  );
+}
+
+function ReminderFormFields({ state, setField, allowReassign, teammates }) {
+  const { kind, title, reminderDate, reminderTime, durationMinutes, address, notes, assignedToId } = state;
+  const durationOpts = DURATION_OPTIONS.includes(durationMinutes)
+    ? DURATION_OPTIONS
+    : [...DURATION_OPTIONS, durationMinutes].sort((a, b) => a - b);
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <label className="col-span-2 block text-[14px] font-medium text-zinc-800">
+        What is the reminder?
+        <input
+          type="text" required maxLength={160} value={title} onChange={(e) => setField("title", e.target.value)}
+          placeholder={kind === "drive_by" ? "Drive-by address check or yard look" : "Call or supply reminder"}
+          className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
+        />
+      </label>
+      <label className="block text-[14px] font-medium text-zinc-800">
+        Date
+        <input
+          type="date" required value={reminderDate} onChange={(e) => setField("reminderDate", e.target.value)}
+          className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2.5 text-[15px] text-zinc-900"
+        />
+      </label>
+      <label className="block text-[14px] font-medium text-zinc-800">
+        Time (optional)
+        <input
+          type="time" value={reminderTime} onChange={(e) => setField("reminderTime", e.target.value)}
+          className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2.5 text-[15px] text-zinc-900"
+        />
+      </label>
+      <label className="block text-[14px] font-medium text-zinc-800">
+        Duration
+        <select
+          value={durationMinutes} onChange={(e) => setField("durationMinutes", Number(e.target.value))}
+          className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2.5 text-[15px] text-zinc-900"
+        >
+          {durationOpts.map((mins) => <option key={mins} value={mins}>{mins} min</option>)}
+        </select>
+      </label>
+      {allowReassign && teammates.length > 0 && (
+        <label className="block text-[14px] font-medium text-zinc-800">
+          For teammate
+          <select
+            value={assignedToId} onChange={(e) => setField("assignedToId", e.target.value)}
+            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2.5 text-[15px] text-zinc-900"
+          >
+            {teammates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="col-span-2 block text-[14px] font-medium text-zinc-800">
+        Address {kind === "drive_by" ? "(recommended for Maps)" : "(optional)"}
+        <input
+          type="text" maxLength={240} value={address} onChange={(e) => setField("address", e.target.value)}
+          placeholder="Street address for Maps link"
+          className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
+        />
+      </label>
+      <label className="col-span-2 block text-[14px] font-medium text-zinc-800">
+        Notes (optional)
+        <input
+          type="text" maxLength={500} value={notes} onChange={(e) => setField("notes", e.target.value)}
+          placeholder="Helpful context — never texted to customers"
+          className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
+        />
+      </label>
+    </div>
+  );
+}
+
 function AddReminderForm({
   date,
   defaultTime = "",
   defaultAssignedToId = "",
+  initialValues = null,
+  allowReassign = true,
+  submitLabel = null,
   isAdmin,
   currentUserId,
   teammates,
   submitting,
   error,
   onSubmit,
+  onDismiss = null,
   onCancel,
 }) {
-  const [kind, setKind] = useState("reminder");
-  const [title, setTitle] = useState("");
-  const [reminderDate, setReminderDate] = useState(date);
-  const [reminderTime, setReminderTime] = useState(() => normalizeTimeInput(defaultTime));
-  const [address, setAddress] = useState("");
-  const [notes, setNotes] = useState("");
-  const [assignedToId, setAssignedToId] = useState(defaultAssignedToId || currentUserId || "");
+  const [form, setForm] = useState(() => buildInitialReminderState(initialValues, { date, defaultTime, defaultAssignedToId, currentUserId }));
+  const setField = useCallback((key, val) => setForm((prev) => ({ ...prev, [key]: val })), []);
 
   useEffect(() => {
-    setReminderDate(date);
-  }, [date]);
+    if (!initialValues) setField("reminderDate", date);
+  }, [date, initialValues, setField]);
 
   useEffect(() => {
-    if (!assignedToId && teammates.length > 0) {
+    if (!form.assignedToId && teammates.length > 0) {
       const own = teammates.find((t) => String(t.id) === String(currentUserId));
-      setAssignedToId(own?.id || teammates[0].id);
+      setField("assignedToId", own?.id || teammates[0].id);
     }
-  }, [assignedToId, currentUserId, teammates]);
+  }, [form.assignedToId, currentUserId, teammates, setField]);
 
-  const needsApproval =
-    !isAdmin &&
-    Boolean(assignedToId) &&
-    Boolean(currentUserId) &&
-    String(assignedToId) !== String(currentUserId);
+  const needsApproval = Boolean(!initialValues && !isAdmin && form.assignedToId && currentUserId && String(form.assignedToId) !== String(currentUserId));
+  const submitText = submitLabel || (needsApproval ? "Send for Approval" : "Save Reminder");
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    const trimmedTitle = form.title.trim();
+    if (!trimmedTitle) return;
     onSubmit({
-      kind,
-      title: title.trim(),
-      reminderDate,
-      reminderTime: reminderTime || null,
-      address: address.trim() || null,
-      notes: notes.trim() || null,
-      assignedToId: assignedToId || currentUserId,
+      kind: form.kind, title: trimmedTitle, reminderDate: form.reminderDate, reminderTime: form.reminderTime || null,
+      durationMinutes: Number(form.durationMinutes) || 30, address: form.address.trim() || null, notes: form.notes.trim() || null,
+      ...(allowReassign ? { assignedToId: form.assignedToId || currentUserId } : {}),
     });
   };
 
   return (
     <form onSubmit={handleFormSubmit} className="mt-3 space-y-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => setKind("reminder")}
-          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-2 text-[14px] font-medium ${
-            kind === "reminder"
-              ? "border-zinc-900 bg-zinc-900 text-white"
-              : "border-zinc-300 bg-white text-zinc-700"
-          }`}
-        >
-          <Bell className="h-4 w-4" aria-hidden="true" />
-          Reminder
-        </button>
-        <button
-          type="button"
-          onClick={() => setKind("drive_by")}
-          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-2 text-[14px] font-medium ${
-            kind === "drive_by"
-              ? "border-sky-700 bg-sky-700 text-white"
-              : "border-zinc-300 bg-white text-zinc-700"
-          }`}
-        >
-          <MapPin className="h-4 w-4" aria-hidden="true" />
-          Drive-by
-        </button>
-      </div>
-
-      <div className="grid gap-3 md:grid-cols-2">
-        <label className="block text-[14px] font-medium text-zinc-800 md:col-span-2">
-          What is the reminder?
-          <input
-            type="text"
-            required
-            maxLength={160}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={kind === "drive_by" ? "Drive-by address check or yard look" : "Call or supply reminder"}
-            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
-          />
-        </label>
-
-        <label className="block text-[14px] font-medium text-zinc-800">
-          Date
-          <input
-            type="date"
-            required
-            value={reminderDate}
-            onChange={(e) => setReminderDate(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
-          />
-        </label>
-
-        <label className="block text-[14px] font-medium text-zinc-800">
-          Time (optional)
-          <input
-            type="time"
-            value={reminderTime}
-            onChange={(e) => setReminderTime(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
-          />
-        </label>
-
-        {teammates.length > 0 && (
-          <label className="block text-[14px] font-medium text-zinc-800">
-            For teammate
-            <select
-              value={assignedToId}
-              onChange={(e) => setAssignedToId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
-            >
-              {teammates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        <label className="block text-[14px] font-medium text-zinc-800">
-          Address {kind === "drive_by" ? "(recommended for Maps)" : "(optional)"}
-          <input
-            type="text"
-            maxLength={240}
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder="Street address for Maps link"
-            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
-          />
-        </label>
-
-        <label className="block text-[14px] font-medium text-zinc-800 md:col-span-2">
-          Notes (optional)
-          <input
-            type="text"
-            maxLength={500}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Helpful context — never texted to customers"
-            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-[15px] text-zinc-900"
-          />
-        </label>
-      </div>
-
-      {needsApproval && (
-        <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-amber-950">
-          Assigning to a teammate sends this to the office bell for approval first.
-        </div>
-      )}
-
-      {error && (
-        <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[14px] text-rose-900">
-          {error}
-        </div>
-      )}
-
+      <ReminderKindButtons kind={form.kind} onChange={(k) => setField("kind", k)} />
+      <ReminderFormFields state={form} setField={setField} allowReassign={allowReassign} teammates={teammates} />
+      {needsApproval && <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-amber-950">Assigning to a teammate sends this to the office bell for approval first.</div>}
+      {error && <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[14px] text-rose-900">{error}</div>}
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="submit"
-          disabled={submitting || !title.trim()}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[14px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-        >
-          {needsApproval ? "Send for Approval" : "Save Reminder"}
-        </button>
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={onCancel}
-          className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-100"
-        >
-          Cancel
-        </button>
+        <button type="submit" disabled={submitting || !form.title.trim()} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[14px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50">{submitText}</button>
+        <button type="button" disabled={submitting} onClick={onCancel} className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-100">Cancel</button>
+        {onDismiss && <button type="button" disabled={submitting} onClick={onDismiss} className="ml-auto inline-flex min-h-[44px] items-center rounded-lg border border-rose-300 bg-white px-3.5 py-2 text-[14px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">Dismiss</button>}
       </div>
     </form>
   );
@@ -408,6 +381,7 @@ function ReminderSectionList({
   busyId,
   onApprove,
   onStatusChange,
+  onEdit = null,
 }) {
   const openItems = [...pending, ...active];
   return (
@@ -423,6 +397,7 @@ function ReminderSectionList({
               busyId={busyId}
               onApprove={onApprove}
               onStatusChange={onStatusChange}
+              onEdit={onEdit}
             />
           ))}
         </div>
@@ -511,7 +486,7 @@ export function ReminderModalPanel({
   return (
     <div className="space-y-2">
       <p className="text-[14px] text-zinc-600">
-        Non-blocking · no customer texts · no service report
+        30 min on schedule · timed stops reserve their slot · no customer texts
       </p>
       <AddReminderForm
         date={date}
@@ -525,6 +500,94 @@ export function ReminderModalPanel({
         onSubmit={handleSubmit}
         onCancel={onCancel}
       />
+    </div>
+  );
+}
+
+export function patchCalendarReminder(request, id, patch) {
+  return request(`/admin/schedule/reminders/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function EditReminderModal({
+  reminder,
+  isAdmin = false,
+  currentUserId = null,
+  technicians = [],
+  request,
+  onSaved,
+  onClose,
+}) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => { setError(null); }, [reminder?.id]);
+  useEffect(() => {
+    if (!reminder || !onClose) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reminder, onClose]);
+  if (!reminder) return null;
+
+  const runPatch = async (patch, failMsg) => {
+    if (!request) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const data = await patchCalendarReminder(request, reminder.id, patch);
+      onSaved?.(data?.reminder || data);
+      onClose?.();
+    } catch (err) {
+      setError(err?.message || failMsg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Edit reminder"
+      className="fixed inset-0 z-[120] flex items-start justify-center overflow-y-auto bg-black/40 px-3 pt-8 pb-44"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg rounded-xl border border-zinc-200 bg-white p-4 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[16px] font-bold text-zinc-900">Edit Reminder</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close edit reminder"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+        <p className="mt-1 text-[14px] text-zinc-600">
+          Timed stops reserve their slot · no customer texts
+        </p>
+        <AddReminderForm
+          key={reminder.id}
+          date={reminder.reminderDate}
+          initialValues={reminder}
+          allowReassign={isAdmin}
+          submitLabel="Save Changes"
+          isAdmin={isAdmin}
+          currentUserId={currentUserId}
+          teammates={technicians}
+          submitting={submitting}
+          error={error}
+          onSubmit={(payload) => runPatch(payload, "Could not update reminder.")}
+          onDismiss={() => runPatch({ status: "dismissed" }, "Could not dismiss reminder.")}
+          onCancel={onClose}
+        />
+      </div>
     </div>
   );
 }
@@ -551,7 +614,7 @@ function RemindersStripHeader({
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[15px] font-semibold text-zinc-900">Reminders &amp; Drive-Bys</h2>
-        <span className="text-[14px] text-zinc-500">Non-blocking · no texts</span>
+        <span className="text-[14px] text-zinc-500">30 min on schedule · no texts</span>
         {pendingCount > 0 && (
           <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[14px] font-medium text-amber-900">
             {pendingCount} pending
@@ -588,6 +651,8 @@ export default function CalendarRemindersStrip({
   hideWhenEmpty = false,
   inlineIds,
   onRemindersChange,
+  onMutate,
+  onEdit,
   request,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
@@ -660,6 +725,7 @@ export default function CalendarRemindersStrip({
       });
       setShowForm(false);
       await loadReminders({ targetDate: activeDateRef.current });
+      onMutate?.();
     } catch (err) {
       setError(err?.message || "Could not save reminder.");
     } finally {
@@ -677,6 +743,7 @@ export default function CalendarRemindersStrip({
         body: JSON.stringify({ decision }),
       });
       await loadReminders({ targetDate: activeDateRef.current });
+      onMutate?.();
     } catch (err) {
       setError(err?.message || "Could not update reminder approval.");
     } finally {
@@ -688,17 +755,9 @@ export default function CalendarRemindersStrip({
     if (!request) return;
     setBusyId(id);
     setError(null);
-    try {
-      await request(`/admin/schedule/reminders/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
-      });
-      await loadReminders({ targetDate: activeDateRef.current });
-    } catch (err) {
-      setError(err?.message || "Could not update reminder.");
-    } finally {
-      setBusyId(null);
-    }
+    try { await patchCalendarReminder(request, id, { status }); await loadReminders({ targetDate: activeDateRef.current }); onMutate?.(); }
+    catch (err) { setError(err?.message || "Could not update reminder."); }
+    finally { setBusyId(null); }
   };
   const statusChangeRef = useRef(handleStatusChange);
   statusChangeRef.current = handleStatusChange;
@@ -764,6 +823,7 @@ export default function CalendarRemindersStrip({
         busyId={busyId}
         onApprove={handleApprove}
         onStatusChange={handleStatusChange}
+        onEdit={onEdit}
       />
     </section>
   );

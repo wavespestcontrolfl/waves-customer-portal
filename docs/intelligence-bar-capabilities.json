@@ -44037,7 +44037,8 @@
         "review": "On-site Waves Assessment Treat-Today Switch (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT, owner 2026-12-14): POST /api/admin/schedule/:id/onsite-treat-today lets the assigned field tech toggle the 30-min same-day Visit 1 offer directly on an active On Site Waves Assessment job card; sends nothing to customers.",
         "reason": "Field-technician live visit-card toggle for an active On Site assessment; tech portal IB is read-only by rule and no office IB write tool is needed."
       }
-    }
+    },
+    {"id":"5028af92fff4a2c2eb80dcd7","module":"shared admin","ui":{"file":"client/src/components/schedule/CalendarRemindersStrip.jsx","line":506,"handler":"patchCalendarReminder"},"operation":{"method":"PATCH","endpoint":"/admin/schedule/reminders/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lfNuyn8zv5WKrHgS2pnsN9xWRx3OJy-Xb5ldaxkuvyw","evidence":["client/src/components/schedule/CalendarRemindersStrip.test.jsx","client/src/components/schedule/inlineReminders.test.jsx","server/tests/calendar-reminders.test.js"],"exception":{"review":"Consolidated PATCH /admin/schedule/reminders/:id helper shared by schedule card Done, Edit Reminder modal save/dismiss, and admin tech reassign.","reason":"Reuses existing calendar reminder PATCH endpoint for direct schedule UI edits and status changes; no customer comms or billing; Intelligence Bar parity not claimed."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

@@ -79,8 +79,8 @@ import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import OnHoldStrip from "./OnHoldStrip";
-import CalendarRemindersStrip from "../../components/schedule/CalendarRemindersStrip";
-import { computeDispatchInlineIds } from "../../components/schedule/inlineReminders";
+import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
+import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
 import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -434,6 +434,34 @@ function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   );
 }
 
+function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, onReassignError }) {
+  const active = mergeScheduleFeedReminders(remindersState.active, safeData.calendarReminders || []);
+  const inlineReminderIds = computeDispatchInlineIds({ active, date, isMobile, dayLayout, technicians, services });
+  const refreshAll = () => { setScheduleRefreshKey((k) => k + 1); fetchSchedule(date); };
+  const onReminderStatusChange = remindersState.onStatusChange || (async (id, status) => {
+    try { await patchCalendarReminder(adminFetch, id, { status }); refreshAll(); }
+    catch (err) { onReassignError?.(err instanceof Error ? err : new Error(err?.message || "Could not update reminder.")); }
+  });
+  const onReassignReminder = verifiedRole === "admin" ? async (id, assignedToId) => {
+    try { await patchCalendarReminder(adminFetch, id, { assignedToId }); refreshAll(); }
+    catch (err) { onReassignError?.(err instanceof Error ? err : new Error(err?.message || "Could not reassign reminder.")); }
+  } : undefined;
+  return {
+    inlineReminderIds,
+    refreshAll,
+    viewProps: {
+      reminders: active,
+      scheduleBlocks: safeData.scheduleBlocks || [],
+      dayDriveMinutes: safeData.dayDriveMinutes ?? null,
+      onReminderStatusChange,
+      onEditReminder: setEditingReminder,
+      onReassignReminder,
+      reminderBusyId: remindersState.busyId,
+    },
+    modalProps: { isAdmin: isAdminRole, technicians, request: adminFetch, onSaved: refreshAll },
+  };
+}
+
 export default function DispatchPageV2({
   activeTab: controlledActiveTab,
   setOpenCreateHandler,
@@ -462,6 +490,7 @@ export default function DispatchPageV2({
   // Day view layout: Grid (time grid) or Route (stop list per technician).
   const [dayLayout, setDayLayout] = useDayLayout();
   const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
+  const [editingReminder, setEditingReminder] = useState(null);
   // Default desktop to Week (multi-day grid); phones still open on Day,
   // which is what techs and Virginia want when triaging in the field.
   const [viewMode, setViewMode] = useState(() => {
@@ -1431,7 +1460,8 @@ export default function DispatchPageV2({
   const services = dayServices;
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
-  const inlineReminderIds = computeDispatchInlineIds({ active: remindersState.active, date, isMobile, dayLayout, technicians, services });
+  const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, onReassignError: setError });
+  const { inlineReminderIds } = reminderCtx;
   const zoneColors = safeData.zoneColors || {};
   const zoneLabels = safeData.zoneLabels || {};
 
@@ -1833,6 +1863,7 @@ export default function DispatchPageV2({
         technicians={technicians}
         apiUrl={API_BASE}
       />
+      <EditReminderModal reminder={editingReminder} currentUserId={fastCompleteOperatorId} {...reminderCtx.modalProps} onClose={() => setEditingReminder(null)} />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
@@ -1840,9 +1871,8 @@ export default function DispatchPageV2({
           mode="week"
           date={date}
           refreshKey={scheduleRefreshKey}
-          technicians={technicians}
-          canAssign={verifiedRole === "admin"}
-          owesCompletion={completionResumeMarked}
+          technicians={technicians} canAssign={verifiedRole === "admin"} owesCompletion={completionResumeMarked}
+          onReminderStatusChange={reminderCtx.viewProps.onReminderStatusChange} onEditReminder={reminderCtx.viewProps.onEditReminder} onReassignReminder={reminderCtx.viewProps.onReassignReminder} reminderBusyId={reminderCtx.viewProps.reminderBusyId}
           onRefresh={() => setScheduleRefreshKey((key) => key + 1)}
           onEdit={(svc) => {
             if (shouldOpenMobileCompletion(svc)) {
@@ -2155,7 +2185,7 @@ export default function DispatchPageV2({
           <CalendarRemindersStrip
             date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
             refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}
-            inlineIds={inlineReminderIds} onRemindersChange={setRemindersState}
+            inlineIds={inlineReminderIds} onRemindersChange={setRemindersState} onMutate={reminderCtx.refreshAll} onEdit={setEditingReminder}
           />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
               so dispatchers can drag jobs between tech lanes and create a
@@ -2173,14 +2203,12 @@ export default function DispatchPageV2({
             </div>
             {dayLayout === "route" ? (
               <RouteListDay
-                date={date} services={services} technicians={technicians}
-                reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
+                date={date} services={services} technicians={technicians} {...reminderCtx.viewProps}
                 owesCompletion={completionResumeMarked} onEdit={editBoardVisit} onViewCustomer={openCustomerSidebar}
               />
             ) : (
             <TimeGridDay
-              date={date} services={services} technicians={technicians}
-              reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
+              date={date} services={services} technicians={technicians} {...reminderCtx.viewProps}
               owesCompletion={completionResumeMarked}
               onEdit={editBoardVisit}
               onProtocol={(svc) => setProtocolService(svc)}
@@ -2217,8 +2245,7 @@ export default function DispatchPageV2({
                 setNewApptDefaults({ date: slotDate, windowStart, techId });
                 setShowNewAppt(true);
               } : undefined}
-              services={services} technicians={technicians} owesCompletion={completionResumeMarked}
-              reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
+              services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
               onRefresh={() => fetchSchedule(date)}
               onEdit={(svc) => {
                 if (shouldOpenMobileCompletion(svc)) {
