@@ -1653,17 +1653,25 @@ function companyFactsSystemEntry() {
   return `${renderCompanyFactsSection().replace(/\n$/, '')}${bank ? `\n${bank}` : ''}\nUse only the lines that answer what the customer asked. They promise no visit, date, price, or contact; the rules above still apply.`;
 }
 
+// Only treat an email as asking WHY a payment failed when it mentions a decline/failure/problem
+// AND asks why / what happened / says there must be an error (never routine "please charge my card").
+const DECLINE_PROBLEM_RE = /\b(declin\w*|fail(?:ed|ing)?|didn'?t go through|did not go through|not go through|went through|rejected|bounced|error|wrong with|problem with|issue with)\b/i;
+const DECLINE_WHY_RE = /\b(why|what happened|how come|reason|explain|must be something wrong|enough in the account|money in the account)\b|\?/i;
+
+function emailAsksWhyPaymentFailed(email) {
+  const emailText = `${email?.subject || ''} ${email?.body_text || email?.snippet || ''}`;
+  return DECLINE_PROBLEM_RE.test(emailText) && DECLINE_WHY_RE.test(emailText);
+}
+
 async function draftFactsSystemEntries(email, customer) {
   const company = companyFactsSystemEntry();
   if (!customer || !senderOwnsCustomerFacts(email, customer)) return [company];
-  const emailText = `${email.subject || ''} ${email.body_text || email.snippet || ''}`;
-  const customerAskedWhy = /\b(why|declin\w*|failed|didn'?t go through|not go through|wrong with|card|payment|charge)\b/i.test(emailText);
   const facts = await require('./email-draft-facts').buildEmailDraftFacts({
     customer,
     receivedAt: email.received_at,
     spfDkimPass: true,
     senderMatchesPayer: true,
-    customerAskedWhy,
+    customerAskedWhy: emailAsksWhyPaymentFailed(email),
   });
   if (!facts) return [company];
   const { formatETDay, formatETDate, formatETTime } = require('../../utils/datetime-et');
@@ -2747,6 +2755,7 @@ module.exports = {
   emailAutoDraftsEnabled,
   draftReplyForEmail,
   senderOwnsCustomerFacts,
+  emailAsksWhyPaymentFailed,
   findUniqueLiveCustomerByEmail,
   // Exported for unit testing
   __test: { companyFactsSystemEntry, formatEmailVoiceProfileBlock, buildExemplarQueryText, scrubEmailExemplar, emailExemplarCandidateFilter },

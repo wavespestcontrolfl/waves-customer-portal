@@ -292,6 +292,13 @@ describe('buildEmailDraftFacts', () => {
         expect.any(String),
         expect.objectContaining({ dedupeKey: 'stripe-class-c-decline:pay-class-c' }),
       );
+
+      // Routine payment/card emails must NOT set customerAskedWhy=true (protecting insufficient_funds)
+      const { emailAsksWhyPaymentFailed } = require('../services/email/email-actions');
+      expect(emailAsksWhyPaymentFailed({ subject: 'Billing', body_text: 'Please charge my card on file.' })).toBe(false);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Payment', body_text: 'Thanks for processing my payment!' })).toBe(false);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Card question', body_text: 'Why did my payment fail?' })).toBe(true);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Declined card', body_text: 'There must be something wrong with your system, it declined my debit card.' })).toBe(true);
     } finally {
       linkageSpy.mockRestore();
       alertSpy.mockRestore();
