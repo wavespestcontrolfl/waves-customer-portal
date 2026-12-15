@@ -1,6 +1,9 @@
 {
   "_note": "Shrink-only baseline for Rule 21 (no-direct-visit-move). Counts of legacy direct/dynamic/raw-SQL scheduled_services slot updates across runtime server/ files (canonical writers included). Numbers may only decrease; growth fails check-ai-fences.js.",
   "files": {
+    "server/routes/admin-data-hygiene.js": {
+      "dynamic-slot-payload": 1
+    },
     "server/routes/admin-dispatch.js": {
       "dynamic-slot-payload": 2
     },
@@ -21,7 +24,7 @@
       "dynamic-slot-payload": 1
     },
     "server/services/annual-prepay-renewals.js": {
-      "dynamic-slot-payload": 5
+      "dynamic-slot-payload": 8
     },
     "server/services/appointment-address.js": {
       "dynamic-slot-payload": 1
@@ -84,19 +87,16 @@
       "dynamic-slot-payload": 1
     },
     "server/services/reservice-fold.js": {
-      "dynamic-slot-payload": 1
+      "dynamic-slot-payload": 2
     },
     "server/services/slot-reservation.js": {
       "dynamic-slot-payload": 2
-    },
-    "server/services/stops-ahead.js": {
-      "raw-sql-slot-update": 1
     },
     "server/services/time-promise.js": {
       "dynamic-slot-payload": 1
     },
     "server/services/track-transitions.js": {
-      "dynamic-slot-payload": 5
+      "dynamic-slot-payload": 7
     },
     "server/services/visit-groups.js": {
       "dynamic-slot-payload": 2

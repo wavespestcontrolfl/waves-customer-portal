@@ -36,7 +36,9 @@ const SLOT_COLUMNS = new Set([
   'estimated_arrival',
 ]);
 const TABLE_NAME_RX = /^(?:public\.)?scheduled_services(?:\s+as\s+\w+|\s+\w+)?$/i;
-const RAW_SQL_SLOT_RX = /\bUPDATE\s+(?:public\.)?"?scheduled_services"?(?:\s+(?:AS\s+)?[a-z_]\w*)?\s+SET\b[\s\S]*?\b(?:scheduled_date|window_start|window_end|time_window|window_display|estimated_arrival)\b/i;
+const RAW_SQL_UPDATE_RX = /\bUPDATE\s+(?:public\.)?"?scheduled_services"?(?:\s+(?:AS\s+)?[a-z_]\w*)?\s+SET\b([\s\S]*?)(?:\b(?:WHERE|FROM|RETURNING)\b|;|$)/gi;
+const RAW_SQL_SLOT_ASSIGN_RX = /(?:\b(?:scheduled_date|window_start|window_end|time_window|window_display|estimated_arrival)"?\s*=|\([^)]*\b(?:scheduled_date|window_start|window_end|time_window|window_display|estimated_arrival)\b[^)]*\)\s*=)/i;
+const QUERY_TARGET = Symbol('scheduled_services_query');
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'leadingComments', 'trailingComments', 'innerComments', 'tokens', 'comments']);
 const SCOPE_TYPES = new Set([
   'Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression',
@@ -96,7 +98,11 @@ function resolveConstString(node, scopes, depth = 0, loose = false) {
     const right = resolveConstString(node.right, scopes, depth + 1, loose);
     return left != null && right != null ? left + right : null;
   }
-  return node.type === 'Identifier' ? lookupConst(node.name, scopes) : null;
+  if (node.type === 'Identifier') {
+    const val = lookupConst(node.name, scopes);
+    return typeof val === 'string' ? val : null;
+  }
+  return null;
 }
 
 function buildScopeMap(scopeNode, parentScopes) {
@@ -106,7 +112,9 @@ function buildScopeMap(scopeNode, parentScopes) {
     if (stmt.type !== 'VariableDeclaration') continue;
     for (const decl of stmt.declarations || []) {
       if (decl.id?.type !== 'Identifier') continue;
-      map.set(decl.id.name, stmt.kind === 'const' ? resolveConstString(decl.init, [...parentScopes, map]) : null);
+      const nextScopes = [...parentScopes, map];
+      const str = stmt.kind === 'const' ? resolveConstString(decl.init, nextScopes) : null;
+      map.set(decl.id.name, str ?? (chainTargetsScheduledServices(decl.init, nextScopes) ? QUERY_TARGET : null));
     }
   }
   return map;
@@ -115,6 +123,7 @@ function buildScopeMap(scopeNode, parentScopes) {
 function chainTargetsScheduledServices(expr, scopes, depth = 0) {
   let cur = expr;
   for (let hops = 0; cur && hops < 25 && depth < 8; hops += 1) {
+    if (cur.type === 'Identifier') return lookupConst(cur.name, scopes) === QUERY_TARGET;
     if (cur.type === 'CallExpression') {
       const first = resolveConstString(cur.arguments?.[0], scopes);
       if (first && TABLE_NAME_RX.test(first.trim())) return true;
@@ -194,6 +203,16 @@ function isStringLikeExpr(node) {
     || (node.type === 'BinaryExpression' && node.operator === '+');
 }
 
+function hasRawSqlSlotAssignment(text) {
+  RAW_SQL_UPDATE_RX.lastIndex = 0;
+  let match = RAW_SQL_UPDATE_RX.exec(text);
+  while (match) {
+    if (RAW_SQL_SLOT_ASSIGN_RX.test(match[1])) return true;
+    match = RAW_SQL_UPDATE_RX.exec(text);
+  }
+  return false;
+}
+
 function checkNode(node, scopes, emit) {
   if (node.type === 'CallExpression' && isKnexWriteMethod(node.callee) && chainTargetsScheduledServices(node.callee.object, scopes)) {
     const isArglessMerge = node.callee.property?.name === 'merge' && !node.arguments?.[0];
@@ -209,7 +228,7 @@ function checkNode(node, scopes, emit) {
   }
   if (isStringLikeExpr(node)) {
     const text = resolveConstString(node, scopes, 0, true);
-    if (text && RAW_SQL_SLOT_RX.test(text)) {
+    if (text && hasRawSqlSlotAssignment(text)) {
       emit('raw-sql-slot-update', node, 'Raw SQL UPDATE scheduled_services touching date/window columns bypasses the visit-move promise chokepoint.');
       return false;
     }
