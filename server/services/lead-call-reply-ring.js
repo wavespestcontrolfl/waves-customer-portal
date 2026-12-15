@@ -176,20 +176,23 @@ async function leadTextBlocker({ customer, digits, now }, conn = db) {
 }
 
 async function hasCompetingOutboundCall(digits, now, conn, { excludeCallLogId = null } = {}) {
-  const q = conn('call_log')
+  const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+  const hit = await conn('call_log')
     .where({ direction: 'outbound' })
     .where('created_at', '>=', new Date(now.getTime() - RECENT_CALL_WINDOW_MS))
+    .modify((qb) => whereNotSandboxCall(qb))
     .where(function toThisPhone() {
       this.whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
         .orWhereRaw("RIGHT(regexp_replace(COALESCE(metadata->>'leadPhone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
-    });
-  if (excludeCallLogId) {
-    q.whereNot({ id: excludeCallLogId });
-    q.where(function activeOrBridged() {
-      this.whereNotNull('bridged_at').orWhereRaw("COALESCE(status, '') NOT IN ('failed', 'canceled', 'no-answer', 'busy')");
-    });
-  }
-  return !!(await q.first('id'));
+    })
+    .modify((qb) => {
+      if (!excludeCallLogId) return;
+      qb.whereNot({ id: excludeCallLogId }).where(function activeOrBridged() {
+        this.whereNotNull('bridged_at').orWhereRaw("COALESCE(status, '') NOT IN ('failed', 'canceled', 'no-answer', 'busy')");
+      });
+    })
+    .first('id');
+  return !!hit;
 }
 
 async function ringBlocker({ customer, digits, now }, conn) {
