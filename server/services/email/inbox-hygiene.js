@@ -269,7 +269,7 @@ async function sweepQuarantine(now = new Date()) {
             // clearing the quarantine over an action that never ran would
             // strip this sweep of its only retry marker. The refreshed
             // claim re-ages past the grace window for the next sweep.
-            const outcome = await executeAutoAction(fullRow || row, classification);
+            const outcome = await executeAutoAction({ ...(fullRow || row), allow_stale_action: true }, classification);
             if (!outcome?.ok) {
               logger.warn(`[inbox-hygiene] stale-reclass action replay failed (email ${row.id}) — claim retained for retry: ${outcome?.error || 'unknown'}`);
               continue;
@@ -1192,7 +1192,7 @@ async function reconcilePendingDrafts(now = new Date()) {
   for (const row of staleNewsletters) {
     try {
       const { executeAutoAction } = require('./email-actions');
-      const outcome = await executeAutoAction(row, { category: 'marketing_newsletter' });
+      const outcome = await executeAutoAction({ ...row, allow_stale_action: true }, { category: 'marketing_newsletter' });
       // Count only real recoveries — a failed handler leaves the stale
       // claim for the next reconcile pass.
       if (outcome?.ok) counts.newslettersRecovered = (counts.newslettersRecovered || 0) + 1;

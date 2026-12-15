@@ -1698,9 +1698,8 @@ function initScheduledJobs() {
         // artifact (the admin feed row) failed to persist on the live call.
         await require('./lead-from-extraction').sweepUnsurfacedContactInstructions();
       });
-    } catch (err) {
-      logger.error(`[voice-reservice-alert-sweep] hourly sweep failed: ${err.message}`);
-    }
+    } catch (err) { logger.error(`[voice-reservice-alert-sweep] hourly sweep failed: ${err.message}`); }
+    await require('./email/email-sync-health').runEmailSyncHealthTick(runExclusive);
   }, { timezone: 'America/New_York' });
 
   // Bounced call emails: a later call looks again (GATE_CALL_BOUNCE_SELF_FIX,

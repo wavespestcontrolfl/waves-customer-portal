@@ -3,6 +3,76 @@ const gmailClient = require('./gmail-client');
 const logger = require('../logger');
 const { isBlocked } = require('./spam-blocker');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
+const { STALE_EMAIL_MAX_AGE_MS, STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
+
+const RECOVERY_LOOKBACK_BUFFER_MS = 2 * 24 * 60 * 60 * 1000;
+
+function isHistoryExpiredError(err) {
+  if (!err) return false;
+  return Number(err.code) === 404
+    || Number(err.status) === 404
+    || Number(err.response?.status) === 404
+    || err.code === 'HISTORY_BACKLOG_EXCEEDED';
+}
+
+// Expired-cursor recovery scans only recent mail (since last_sync_at - 2d,
+// capped at 14d max lookback and at least 2d back) instead of re-listing the
+// entire multi-year mailbox on every deploy.
+function buildRecoveryListQuery(state, now = new Date()) {
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const maxLookbackMs = nowMs - STALE_EMAIL_MAX_AGE_MS;
+  const minLookbackMs = nowMs - RECOVERY_LOOKBACK_BUFFER_MS;
+  const lastSyncMs = state?.last_sync_at ? new Date(state.last_sync_at).getTime() : NaN;
+  const rawStartMs = Number.isFinite(lastSyncMs)
+    ? Math.max(lastSyncMs - RECOVERY_LOOKBACK_BUFFER_MS, maxLookbackMs)
+    : maxLookbackMs;
+  const safeStartMs = Math.min(rawStartMs, minLookbackMs);
+  return `after:${Math.floor(safeStartMs / 1000)}`;
+}
+
+function fullSyncListPlan(state, initialConnect) {
+  const query = initialConnect ? '' : buildRecoveryListQuery(state);
+  const label = initialConnect ? 'initial' : `recovery ${query}`;
+  return { query, label };
+}
+
+function isFullSyncBackfillMessage(parsed, initialConnect, scanBoundary) {
+  const receivedTs = parsed.received_at ? new Date(parsed.received_at).getTime() : 0;
+  const preConnect = initialConnect && Boolean(scanBoundary) && receivedTs < scanBoundary.getTime();
+  return preConnect || isStaleInboundEmail(parsed);
+}
+
+async function applySkipLiveAutomationFields(emailData, backfill) {
+  emailData.auto_action = backfill ? 'backfill_skipped' : STALE_EMAIL_SKIPPED;
+  if (await bellClaimColumnExists()) emailData.customer_bell_settled_at = new Date();
+}
+
+async function maybeTrashBlockedInbound(parsed, emailData, skipLiveAutomation, approvalControlEarly) {
+  if (skipLiveAutomation || approvalControlEarly) return null;
+  const blocked = await isBlocked(parsed.from_address, {
+    gmailId: parsed.gmail_id,
+    gmailThreadId: parsed.gmail_thread_id,
+    authResults: parsed.authentication_results,
+    receivedAt: parsed.received_at,
+  });
+  if (!blocked) return null;
+  try { await gmailClient.trashMessage(parsed.gmail_id); } catch { /* non-critical */ }
+  emailData.is_archived = true;
+  emailData.classification = 'spam';
+  emailData.auto_action = 'blocked_sender_trashed';
+  const blockedInsert = await db('emails').insert(emailData).onConflict('gmail_id').ignore().returning('id');
+  return blockedInsert.length > 0;
+}
+
+async function persistEmailWithAttachments(emailData, attachments) {
+  return db.transaction(async (trx) => {
+    const rows = await trx('emails').insert(emailData).onConflict('gmail_id').ignore().returning('*');
+    if (rows.length && attachments?.length > 0) {
+      await trx('email_attachments').insert(attachments.map((att) => attachmentRow(rows[0].id, att)));
+    }
+    return rows;
+  });
+}
 
 // Prevent concurrent syncs from racing on email_sync_state counters.
 let SYNC_IN_FLIGHT = null;
@@ -148,26 +218,19 @@ async function fullSync(state) {
       const fresh = await db('email_sync_state').where('id', state.id).first('initial_scan_started_at');
       if (fresh?.initial_scan_started_at) scanBoundary = new Date(fresh.initial_scan_started_at); // another pod may have won
     }
-    const messages = await gmailClient.listMessages('', Number.isFinite(fullSyncLimit) ? fullSyncLimit : null);
-    logger.info(`[email-sync] Full sync: fetching ${messages.length} messages`);
+    const { query: listQuery, label: syncMode } = fullSyncListPlan(state, initialConnect);
+    const messages = await gmailClient.listMessages(listQuery, Number.isFinite(fullSyncLimit) ? fullSyncLimit : null);
+    logger.info(`[email-sync] Full sync (${syncMode}): fetching ${messages.length} messages`);
     // fullSync serves two cases: first connect (mailbox HISTORY, never
-    // notify) and expired-history-cursor recovery (genuinely new arrivals
-    // are among these, so the 24h age guard decides, as for an incremental
-    // sync). Decided from the sync-state row read BEFORE the remote scan —
-    // durable across pods: a pod that has never completed a sync has no
-    // last_sync_at, so two concurrent first syncs both see "initial" (both
-    // stay silent); recovery has a completed prior sync (hook P1).
-    // initial_sync_completed_at is written exactly once, when a full sync
-    // COMPLETES (failed/incomplete runs also stamp last_sync_at, so that
-    // cannot be the signal — codex P1). Null ⇒ this IS the first connect.
-
+    // notify) and expired-history-cursor recovery (bounded to recent mail).
+    // initial_sync_completed_at is written once when a full sync COMPLETES.
     let succeededMessages = 0;
     const failed = [];
     for (const msg of messages) {
       try {
         const parsed = await gmailClient.getMessage(msg.id);
-        const receivedTs = parsed.received_at ? new Date(parsed.received_at).getTime() : 0;
-        const inserted = await upsertEmail(parsed, { backfill: initialConnect && Boolean(scanBoundary) && receivedTs < scanBoundary.getTime() });
+        const backfill = isFullSyncBackfillMessage(parsed, initialConnect, scanBoundary);
+        const inserted = await upsertEmail(parsed, { backfill });
         forgetMessage(msg.id);
         succeededMessages += 1;
         if (inserted) newEmails++;
@@ -199,7 +262,6 @@ async function fullSync(state) {
         : 'no current history anchor (getProfile failed)';
       await db('email_sync_state').where('id', state.id).update({
         errors: `full sync incomplete: ${why} — retrying next run`,
-        last_sync_at: new Date(),
       });
       if (newEmails > 0) {
         await db('email_sync_state').where('id', state.id).increment('emails_synced', newEmails);
@@ -229,7 +291,6 @@ async function fullSync(state) {
     logger.error(`[email-sync] Full sync failed: ${err.message}`);
     await db('email_sync_state').where('id', state.id).update({
       errors: err.message,
-      last_sync_at: new Date(),
     });
     return { newEmails: 0, error: err.message };
   }
@@ -312,7 +373,7 @@ async function incrementalSync(state) {
 
     await db('email_sync_state').where('id', state.id).update({
       last_history_id: held ? state.last_history_id : latestHistoryId,
-      last_sync_at: new Date(),
+      ...(held ? {} : { last_sync_at: new Date() }),
       errors: held ? `incremental sync incomplete: ${held} message(s) failed — cursor withheld, retrying next run` : null,
     });
     // The cursor moved past every failed message: none is listed again.
@@ -323,9 +384,9 @@ async function incrementalSync(state) {
     }
     return { newEmails };
   } catch (err) {
-    // If historyId is expired, do a full re-sync
-    if (err.message?.includes('historyId') || err.code === 404) {
-      logger.warn('[email-sync] History ID expired, resetting for full sync');
+    // If historyId is expired (404) or history backlog overflowed 50 pages, reset for bounded recovery
+    if (isHistoryExpiredError(err)) {
+      logger.warn('[email-sync] History ID expired, resetting for bounded recovery sync');
       await db('email_sync_state').where('id', state.id).update({
         last_history_id: null,
         errors: 'History expired, will full sync next run',
@@ -335,7 +396,6 @@ async function incrementalSync(state) {
     logger.error(`[email-sync] Incremental sync failed: ${err.message}`);
     await db('email_sync_state').where('id', state.id).update({
       errors: err.message,
-      last_sync_at: new Date(),
     });
     return { newEmails: 0, error: err.message };
   }
@@ -398,6 +458,7 @@ function resolveReplyToFields(existing, parsed) {
 }
 
 async function upsertEmail(parsed, { backfill = false } = {}) {
+  const skipLiveAutomation = backfill || isStaleInboundEmail(parsed);
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
 
   // Match sender to customer — never when the sender is one of OUR OWN
@@ -517,7 +578,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // classification here using the refreshed row (including updated auth
     // headers) and guarded by scheduleBackgroundClassify.
     const refreshedExisting = { ...existing, ...refreshedFields };
-    if (!backfill && !isArchived && !existing.auto_action
+    if (!skipLiveAutomation && !isArchived && !existing.auto_action
       && (!existing.classification || existing.classification === 'vendor')
       && bellRecovery === 'ineligible'
       && !(await isControlMessage(refreshedExisting))) {
@@ -555,41 +616,21 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     approvalControlEarly = await isApprovalControlMessage({ subject: parsed.subject, from_address: parsed.from_address });
   } catch { /* module unavailable — fall through to normal handling */ }
 
-  // Check blocklist before inserting — skip blocked senders
-  if (!approvalControlEarly && await isBlocked(parsed.from_address, {
-    gmailId: parsed.gmail_id,
-    gmailThreadId: parsed.gmail_thread_id,
-    authResults: parsed.authentication_results,
-    receivedAt: parsed.received_at,
-  })) {
-    // Auto-trash without wasting a Sonnet call
-    try { await gmailClient.trashMessage(parsed.gmail_id); } catch (e) { /* non-critical */ }
-    emailData.is_archived = true;
-    emailData.classification = 'spam';
-    emailData.auto_action = 'blocked_sender_trashed';
-    const blockedInsert = await db('emails').insert(emailData).onConflict('gmail_id').ignore().returning('id');
-    return blockedInsert.length > 0; // true only if this sync actually inserted it (else a concurrent sync won)
-  }
+  // Check blocklist before inserting — skip blocked senders on live mail only
+  // (backfill / >14d historical mail is stored quietly without trashing Gmail).
+  const blockedResult = await maybeTrashBlockedInbound(parsed, emailData, skipLiveAutomation, approvalControlEarly);
+  if (blockedResult !== null) return blockedResult;
 
-  // First-connect history is pre-claimed at insert so the retry sweep can
-  // never re-offer it (hook P1). Column guard: the migration runs prebuild,
-  // but a sync racing an older pod must not fail the insert.
-  if (backfill && await bellClaimColumnExists()) emailData.customer_bell_settled_at = new Date();
+  // Historical / backfill mail is pre-settled at insert so it never burns AI
+  // classifier spend, auto-restocks old Amazon receipts, or rings bells.
+  if (skipLiveAutomation) await applySkipLiveAutomationFields(emailData, backfill);
   // The row and its attachment rows commit together: a failed attachment
   // insert rolls the email back as well, so the message fails and the sync
   // retries it whole. A row committed alone would take the existing-row path
   // on the retry, which never stored the rest.
-  const inserted = await db.transaction(async (trx) => {
-    const rows = await trx('emails').insert(emailData).onConflict('gmail_id').ignore().returning('*');
-    if (rows.length && parsed.attachments?.length > 0) {
-      await trx('email_attachments').insert(parsed.attachments.map((att) => attachmentRow(rows[0].id, att)));
-    }
-    return rows;
-  });
-  if (!inserted.length) {
-    // Lost the insert race with a concurrent sync — already stored.
-    return false;
-  }
+  const inserted = await persistEmailWithAttachments(emailData, parsed.attachments);
+  if (!inserted.length) return false;
+  if (skipLiveAutomation) return true;
   // A new inbound email from someone on the customer list rings the admin
   // bell like a text does (owner ruling 2026-08-28) — but only AFTER the
   // async classifier has had its say (spam / marketing_newsletter arrive
@@ -932,4 +973,14 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
   return hasAlignedAuth(authenticationResults, domainFromAddress(fromAddress));
 }
 
-module.exports = { syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
+module.exports = {
+  syncEmails,
+  upsertEmail,
+  replyToInvalidOnInsert,
+  resolveReplyToFields,
+  customerEmailBellEligible,
+  sweepUnclaimedCustomerEmailBells,
+  NEVER_RING_CLASSES,
+  isHistoryExpiredError,
+  buildRecoveryListQuery,
+};

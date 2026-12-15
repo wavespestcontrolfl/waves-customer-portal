@@ -369,7 +369,9 @@ async function getHistory(startHistoryId) {
     if (!pageToken) break;
   }
   if (pageToken) {
-    throw new Error('historyId backlog exceeds 50 pages — full resync required');
+    const err = new Error('historyId backlog exceeds 50 pages — full resync required');
+    err.code = 'HISTORY_BACKLOG_EXCEEDED';
+    throw err;
   }
   return { history: history.length ? history : undefined, historyId: latestHistoryId };
 }

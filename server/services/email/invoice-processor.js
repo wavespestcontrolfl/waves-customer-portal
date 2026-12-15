@@ -451,7 +451,7 @@ function inColumnRange(n) {
 // - A date taxPeriodFor cannot place (e.g. year 0012) falls back to today,
 //   date and tax period together, instead of throwing before the email
 //   outcome is recorded (Codex r20 on #4884).
-function receiptDate(parsedInvoice, classifierDate) {
+function receiptDate(parsedInvoice, classifierDate, emailReceivedAt = null) {
   // The classifier is asked for YYYY-MM-DD; anything else (a number, a
   // written date new Date() would roll over) counts as no date.
   const usableClassifierDate = typeof classifierDate === 'string'
@@ -460,9 +460,13 @@ function receiptDate(parsedInvoice, classifierDate) {
   const raw = parsedInvoice?.invoice_date || usableClassifierDate;
   const parsed = raw ? new Date(raw) : null;
   const candidate = parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString().split('T')[0] : null;
-  return candidate && taxPeriodFor(candidate)
-    ? { invoiceDate: candidate, dateFromInvoice: true }
-    : { invoiceDate: etDateString(), dateFromInvoice: false };
+  if (candidate && taxPeriodFor(candidate)) {
+    return { invoiceDate: candidate, dateFromInvoice: true };
+  }
+  const received = emailReceivedAt ? new Date(emailReceivedAt) : null;
+  const receivedDate = received && !Number.isNaN(received.getTime()) ? etDateString(received) : null;
+  const fallbackDate = receivedDate && taxPeriodFor(receivedDate) ? receivedDate : etDateString();
+  return { invoiceDate: fallbackDate, dateFromInvoice: false };
 }
 
 // The classifier returns the amount as printed ("$10.06", "1,234.50 USD").
@@ -715,7 +719,7 @@ async function processVendorInvoice(email, classification) {
   // total also falls back to the classifier.
   const amountFromClassifier = parsedInvoice?.total == null;
   const invoiceNumber = parsedInvoice?.invoice_number || classification.extracted?.invoice_number;
-  const { invoiceDate, dateFromInvoice } = receiptDate(parsedInvoice, classification.extracted?.invoice_date);
+  const { invoiceDate, dateFromInvoice } = receiptDate(parsedInvoice, classification.extracted?.invoice_date, email.received_at);
   const { tax_year: taxYear, quarter } = taxPeriodFor(invoiceDate);
 
   const paymentStatus = classification.extracted?.payment_status;
@@ -747,4 +751,5 @@ module.exports = {
   billingNoticeKind,
   hasSettledAmountMismatch,
   toRoundedCents,
+  receiptDate,
 };
