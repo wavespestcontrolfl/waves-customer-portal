@@ -8815,18 +8815,22 @@ function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, pr
       coarseServiceLabel: coarse.ok ? coarse.service : null,
       v2Extraction,
     });
+    const addr = prop.service_address || {};
+    const line2 = addr.street_line_2 || view.address_line2 || '';
     const waived = applyWholeStructureUnitWaiver(addressValidation, {
       serviceKey: row?.service_key || null,
       propertyType: prop.property_type,
       commercial: prop.property_type === 'commercial' || prop.hoa_common_area_service === true,
       partialOccupancy: prop.whole_building_occupancy === false || prop.whole_building_occupancy_final === false,
+      hasUnitLine: Boolean(String(line2).trim()),
       text: [
         transcription,
         view.call_summary,
         view.requested_service,
         v2Extraction?.meta?.call_summary,
-        prop.service_address?.raw_text,
-        prop.service_address?.street_line_1,
+        addr.raw_text,
+        addr.street_line_1,
+        line2,
       ].filter(Boolean).join(' '),
     });
     return { waived, service: row?.service_key || null };

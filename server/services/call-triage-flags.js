@@ -1252,7 +1252,7 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?)\b/i;
+const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste|units?|bays?|strip (?:mall|center|centre)|plaza|shopping (?:center|centre)|multi-tenant|tenant space|space\s*#?\s*\d+)\b|#\s*\d+/i;
 
 function isWholeStructureService({ serviceKey = null } = {}) {
   return !!serviceKey && WHOLE_STRUCTURE_SERVICE_KEYS.has(String(serviceKey));
@@ -1271,7 +1271,7 @@ function isWholeStructureService({ serviceKey = null } = {}) {
  *     corrected street/ZIP on this shape was never adopted, so it is not
  *     waived either);
  *   - the property is not commercial/HOA and not typed or worded as a
- *     condo/apartment (unit-level work).
+ *     condo/apartment/unit-level job.
  * The waived copy keeps the original evidence under
  * `wholeStructureUnitWaived` and clears missingComponents so nothing downstream
  * re-raises the unit ask. Persisted ai_address_validation keeps the ORIGINAL.
@@ -1280,7 +1280,7 @@ function applyWholeStructureUnitWaiver(av, opts = {}) {
   if (!isWholeStructureService(opts)) return av;
   if (!isMissingUnitNumber(av)) return av;
   if (av.inServiceArea !== true || av.hasUnconfirmed || av.hasReplaced) return av;
-  if (opts.commercial === true || opts.partialOccupancy === true) return av;
+  if (opts.commercial === true || opts.partialOccupancy === true || opts.hasUnitLine === true) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
   if (UNIT_LEVEL_WORDING_RE.test(String(opts.text || ''))) return av;
   return {

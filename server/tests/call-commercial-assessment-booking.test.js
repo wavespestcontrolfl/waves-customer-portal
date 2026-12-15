@@ -1546,18 +1546,41 @@ describe('codex #6046 round 11', () => {
         ],
       }), deniedFreeOffer, [baseSynth])).toBe(false);
 
-      // Conditional free offer ("free assessment only if you sign up") MUST fail closed.
-      const conditionalFree = DECLINED_TRANSCRIPT.replace(
-        DECLINED_PROPOSAL,
+      // Conditional free offer ("free assessment only if you sign up" / "with a signed contract") and "no-obligation assessment" MUST fail closed.
+      for (const badProposal of [
         'It is a free assessment only if you sign up — how does Thursday at two in the afternoon sound?',
+        'We can do a free assessment with a signed contract — how does Thursday at two in the afternoon sound?',
+        'We can do a no-obligation assessment — how does Thursday at two in the afternoon sound?',
+      ]) {
+        const badTranscript = DECLINED_TRANSCRIPT.replace(DECLINED_PROPOSAL, badProposal);
+        expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
+          evidence: [
+            quote('/scheduling/confirmed_start_at', 'agent', badProposal),
+            quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+            quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+          ],
+        }), badTranscript, [baseSynth])).toBe(false);
+      }
+
+      // Unrelated "No gate code" MUST NOT qualify as a price decline, and later caller price acceptance MUST fail closed.
+      const unrelatedNo = DECLINED_TRANSCRIPT.replace(
+        'Caller: No, $350 is too much right now. Can someone just take a look first?',
+        'Caller: No gate code, just pull up front.',
       );
-      expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
-        evidence: [
-          quote('/scheduling/confirmed_start_at', 'agent', 'It is a free assessment only if you sign up — how does Thursday at two in the afternoon sound?'),
-          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
-          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
-        ],
-      }), conditionalFree, [baseSynth])).toBe(false);
+      expect(declinedQuoteFreeAssessment(baseV2, unrelatedNo, [baseSynth])).toBe(false);
+
+      const laterAcceptance = `${DECLINED_TRANSCRIPT}\nCaller: Actually, I'll take it for $350.`;
+      expect(declinedQuoteFreeAssessment(baseV2, laterAcceptance, [baseSynth])).toBe(false);
+
+      const laterTreatmentAcceptance = `${DECLINED_TRANSCRIPT}\nCaller: Actually, go ahead with the treatment.`;
+      expect(declinedQuoteFreeAssessment(baseV2, laterTreatmentAcceptance, [baseSynth])).toBe(false);
+
+      // Additional bare staff fee before decline ("$350, plus 75 for an inspection") MUST fail closed.
+      const plus75Fee = DECLINED_TRANSCRIPT.replace(
+        'Agent: Our two-visit cockroach treatment is $350.',
+        'Agent: Our two-visit cockroach treatment is $350, plus 75 for an inspection.',
+      );
+      expect(declinedQuoteFreeAssessment(baseV2, plus75Fee, [baseSynth])).toBe(false);
 
       // Caller rejection AFTER booking (or missing entirely) MUST fail closed.
       const lateRejection = [
