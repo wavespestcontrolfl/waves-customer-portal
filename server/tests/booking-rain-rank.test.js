@@ -9,7 +9,10 @@
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { rainFitFor, rainAfterHoursFor, isWetWindow, rainTier, rainClassOf, withCatalogKeys, RAIN_OK_KEYS } = require('../services/scheduling/rain-fit');
+const {
+  rainFitFor, rainAfterHoursFor, isLawn24hService, rainBookingWindowFor,
+  isWetWindow, rainTier, rainClassOf, RAIN_OK_KEYS,
+} = require('../services/scheduling/rain-fit');
 const { _test: traceRules } = require('../services/service-report/trace-eligibility');
 const { buildBestRows } = require('../services/scheduling/find-time-hints');
 
@@ -559,5 +562,61 @@ describe('best rows rank by rain fit', () => {
     expect((await runWith(['General Pest Control'])).rows.day.map((c) => c.start_time)).toEqual(['10:00', '08:00']);
     // Lawn (4 h tail): 10:00 hits the 14:00 storm (3 h after end) so dry 08:00 wins first.
     expect((await runWith(['Lawn Care'])).rows.day.map((c) => c.start_time)).toEqual(['08:00', '10:00']);
+  });
+
+  test('isLawn24hService, rainBookingWindowFor, and 24h midnight-crossing / prior-24h isWetWindow policy', () => {
+    for (const key of [
+      'lawn_care_6week', 'lawn_care_monthly', 'lawn_care_one_time', 'lawn_care_recurring',
+      'lawn_care_quarterly', 'lawn_re_service', 'lawn_care', 'lawn_pest_knockdown',
+      'area_addon_lawn_insect_spot', 'area_addon_lawn_insect_preventive', 'area_addon_hardscape_weed',
+      'lawn_care_6wk',
+    ]) {
+      expect(isLawn24hService({ name: 'Service', serviceKey: key })).toBe(true);
+    }
+    for (const key of [
+      'lawn_inspection', 'lawn_soil_test', 'lawn_granular', 'dethatching',
+      'plugging', 'top_dressing', 'area_addon_fire_ant_yard', 'area_addon_bed_pre_emergent',
+    ]) {
+      expect(isLawn24hService({ name: 'Lawn Service', serviceKey: key })).toBe(false);
+    }
+    expect(isLawn24hService('One-Time Lawn Weed Treatment')).toBe(true);
+    expect(isLawn24hService('One-Time Weed Control')).toBe(true);
+    expect(isLawn24hService('Lawn Granular Fertilization')).toBe(false);
+    expect(isLawn24hService('Bed Pre-Emergent Weed Control')).toBe(false);
+    expect(rainBookingWindowFor(['General Pest Control', { name: 'Lawn Insect Spot Treatment', serviceKey: 'area_addon_lawn_insect_spot' }])).toEqual({
+      beforeHours: 24, afterHours: 24, isLawn24h: true,
+    });
+    expect(rainBookingWindowFor(['General Pest Control'])).toEqual({
+      beforeHours: 0, afterHours: 2, isLawn24h: false,
+    });
+
+    // 24h booking window crosses midnight and checks prior 24h (10-08 08:00 is 16h after 10-07 16:00 storm).
+    expect(isWetWindow(hourly, { date: TODAY, start_time: '08:00', end_time: '09:00' }, TODAY, 24, { beforeHours: 24 })).toBe(true);
+    expect(isWetWindow(hourly, { date: '2026-10-08', start_time: '08:00', end_time: '09:00' }, TODAY, 24, { beforeHours: 24 })).toBe(true);
+
+    // Day 3 (2026-10-09 15:00) storm is caught by Day 4 morning (2026-10-10 09:00) via beforeHours=24,
+    // while Day 3 afternoon ignores Day 4 hours (never trusts hour 72-96).
+    const fourDayHourly = [];
+    for (const d of ['2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10']) {
+      for (let hr = 0; hr < 24; hr += 1) {
+        const hh = String(hr).padStart(2, '0');
+        const rainChance = (d === '2026-10-09' && hr === 15) ? 80 : (d === '2026-10-10' && hr === 10 ? 95 : 10);
+        fourDayHourly.push({ startTime: `${d}T${hh}:00:00-04:00`, rainChance });
+      }
+    }
+    expect(isWetWindow(fourDayHourly, { date: '2026-10-10', start_time: '09:00', end_time: '10:00' }, TODAY, 24, { beforeHours: 24 })).toBe(true);
+    const day3Dry = fourDayHourly.map((row) => (row.startTime.startsWith('2026-10-09') ? { ...row, rainChance: 10 } : row));
+    expect(isWetWindow(day3Dry, { date: '2026-10-09', start_time: '14:00', end_time: '15:00' }, TODAY, 24, { beforeHours: 24 })).toBe(false);
+
+    // Fall-back DST (2026-11-01): when the second 01:00 (-05:00) is missing, never reuse 01:00 (-04:00) as dry!
+    const fallMissingSecond1Am = [
+      { startTime: '2026-10-31T23:00:00-04:00', rainChance: 10 },
+      { startTime: '2026-11-01T00:00:00-04:00', rainChance: 10 },
+      { startTime: '2026-11-01T01:00:00-04:00', rainChance: 10 },
+      // 2026-11-01T01:00:00-05:00 intentionally omitted
+      { startTime: '2026-11-01T02:00:00-05:00', rainChance: 10 },
+      { startTime: '2026-11-01T03:00:00-05:00', rainChance: 10 },
+    ];
+    expect(isWetWindow(fallMissingSecond1Am, { date: '2026-11-01', start_time: '00:00', end_time: '01:00' }, '2026-11-01', 2)).toBeNull();
   });
 });
