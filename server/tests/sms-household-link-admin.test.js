@@ -319,6 +319,20 @@ describe('sms-household-link-admin Part 3A: operator link, confirm/promote, and 
     expect(afterEmail.service_contact_role).toBe('spouse_partner');
     expect(pruneContactNotificationPrefs).toHaveBeenCalledWith(expect.anything(), CUST_ID, [{ phone: null, email: 'jordan@example.invalid' }]);
     expect(revokeRemovedContactRefreshSessions).toHaveBeenCalledWith(expect.anything(), CUST_ID, []);
+
+    // Saved international household contact (e.g. UK +44...) can be unlinked cleanly:
+    const ukPhone = '+442079460958';
+    const dbIntl = makeFakeDb({
+      customers: [makeCustomer({
+        service_contact_name: 'UK Relative', service_contact_phone: ukPhone, service_contact_role: 'family_member',
+        service_preferences: { unconsented_slot_phone_keys: ['2079460958'], no_login_slot_phone_keys: ['2079460958'] },
+      })],
+    });
+    expect(await operatorUnlinkHouseholdContact(dbIntl, { phone: ukPhone, customerId: CUST_ID, actorId: 'admin-1' }))
+      .toEqual({ ok: true, status: 200, removed: true });
+    expect(dbIntl._state.customers[0].service_contact_phone).toBeNull();
+    expect(dbIntl._state.customers[0].service_preferences.unconsented_slot_phone_keys).toBeUndefined();
+    expect(dbIntl._state.customers[0].service_preferences.no_login_slot_phone_keys).toBeUndefined();
   });
 
   test('confirm promotes auto_linked_sms_contacts honoring durable tenantPhoneKeys; unlink removes ALL duplicate slots + revokes sessions/prefs + removes unconfirmed entries', async () => {

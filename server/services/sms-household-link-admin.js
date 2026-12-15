@@ -7,7 +7,7 @@
 // - Never mutates service_contacts_consent_at, login_attested_phone_keys, or
 //   conversations.customer_id; honors durable tenantPhoneKeys under lock (deny wins).
 
-const { phoneIdentityKey, phoneMatchDigits } = require('../utils/phone');
+const { phoneIdentityKey, phoneMatchDigits, toE164 } = require('../utils/phone');
 const { customerPhoneLookupKey } = require('../utils/known-caller-phone');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const {
@@ -167,11 +167,11 @@ function removePhoneFromSlots(cust, matchSet, patch) {
 }
 
 async function operatorUnlinkHouseholdContact(conn, { phone, customerId, actorId = 'admin' }) {
-  const e164 = hhLink._shared.usAutoLinkE164(phone);
-  if (!e164 || !customerId) return { ok: false, status: 400, error: 'Valid US phone and customerId required' };
-  const key = customerPhoneLookupKey(e164);
+  const key = phoneMatchDigits(phone).length ? phoneIdentityKey(phone) : null;
+  if (!key || !customerId) return { ok: false, status: 400, error: 'Valid phone and customerId required' };
+  const lockTarget = toE164(phone);
   return conn.transaction(async (trx) => {
-    await lockSmsPhone(trx, e164);
+    await lockSmsPhone(trx, lockTarget);
     const cust = await trx('customers').where({ id: customerId }).whereNull('deleted_at').forUpdate().first(hhLink._shared.CUSTOMER_LINK_COLS);
     if (!cust) return { ok: false, status: 404, error: 'Customer not found' };
     const matchingIdxs = findSlotIndicesByKey(cust, key);
@@ -182,13 +182,14 @@ async function operatorUnlinkHouseholdContact(conn, { phone, customerId, actorId
     const matchSet = new Set(matchingIdxs);
     const keptSlotPhones = SERVICE_CONTACT_SLOTS.filter((_, idx) => !matchSet.has(idx)).map((s) => cust[s.phone]).filter(Boolean);
     const surviving10Keys = new Set(keptSlotPhones.map((p) => phoneKeyOf(p)).filter((k) => k.length >= 10));
-    const key10 = phoneKeyOf(e164);
-    if (matchingIdxs.length && surviving10Keys.has(key10)) {
+    const key10 = phoneKeyOf(lockTarget);
+    const collides10 = key10.length >= 10 && surviving10Keys.has(key10);
+    if (matchingIdxs.length && collides10) {
       return { ok: false, status: 409, error: 'Another contact slot shares these last 10 digits — edit contacts in Customer 360' };
     }
     const patch = { updated_at: trx.fn.now() };
     const survivingSlots = matchingIdxs.length ? removePhoneFromSlots(cust, matchSet, patch) : null;
-    if (!surviving10Keys.has(key10)) {
+    if (key10.length >= 10 && !collides10) {
       for (const k of ['unconsented_slot_phone_keys', 'no_login_slot_phone_keys', 'login_attested_phone_keys']) {
         prunePrefKey(prefs, k, (v) => phoneKeyOf(v) !== key10);
       }
