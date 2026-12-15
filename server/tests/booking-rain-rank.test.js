@@ -554,65 +554,44 @@ describe('best rows rank by rain fit', () => {
     expect(isWetWindow(hourly, { date: TODAY, start_time: '09:00', end_time: '10:00' }, TODAY, 4)).toBe(false);
 
     // Admin buildBestRows: pest keeps 2h tail (10:00 beats 08:00 on TODAY);
-    // lawn uses 24h before/after so clear Day 3 beats wet TODAY and Day 2.
-    const dryOn3 = [
-      ...hourly,
-      ...Array.from({ length: 24 }, (_, hr) => ({
-        startTime: `2026-10-09T${String(hr).padStart(2, '0')}:00:00-04:00`, rainChance: 5,
-      })),
-    ];
+    // lawn uses 24h AFTER visit end (owner 2026-12-15: rain stopping before a visit
+    // does not matter, so dry 2026-10-08 09:00 leads week rows ahead of 2026-10-09
+    // even though TODAY had a 14:00-16:00 storm, while TODAY is still demoted).
+    const dryOn3 = ['2026-10-07', '2026-10-08', '2026-10-09'].flatMap((d) => Array.from({ length: 24 }, (_, hr) => ({
+      startTime: `${d}T${String(hr).padStart(2, '0')}:00:00-04:00`,
+      rainChance: (d === TODAY && hr >= 14 && hr <= 16) ? 80 : 5,
+    })));
     const multiDay = [
       { date: TODAY, status: 'open', hours: [h(TODAY, '10:00', 2), h(TODAY, '08:00', 25)] },
       { date: '2026-10-08', status: 'open', hours: [h('2026-10-08', '09:00', 4)] },
       { date: '2026-10-09', status: 'open', hours: [h('2026-10-09', '09:00', 30)] },
     ];
-    const runWith = (serviceTypes) => buildBestRows(multiDay, {
+    const runWith = (serviceTypes, forecast = dryOn3) => buildBestRows(multiDay, {
       pickedDate: TODAY, today: TODAY, lat: 27.34, lng: -82.53, serviceTypes,
-      deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: async () => dryOn3, recentObservedRain: async () => null },
+      deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: async () => forecast },
     });
     // Pest (2 h tail): 10:00 (drive 2) stays dry and wins ahead of 08:00 (drive 25).
     expect((await runWith(['General Pest Control'])).rows.day.map((c) => c.start_time)).toEqual(['10:00', '08:00']);
-    // Lawn (24 h before/after): TODAY and 2026-10-08 09:00 are within 24 h of TODAY's 14:00-16:00 storm,
-    // so dry 2026-10-09 leads week rows ahead of 2026-10-08.
-    expect((await runWith(['Lawn Care'])).rows.week.map((c) => c.date)[0]).toBe('2026-10-09');
+    // Lawn (24 h AFTER only): TODAY's 14:00-16:00 storm stopped before 2026-10-08 09:00,
+    // so dry 2026-10-08 (drive 4) leads week rows ahead of 2026-10-09 (drive 30) and wet TODAY.
+    expect((await runWith(['Lawn Care'])).rows.week.map((c) => c.date)[0]).toBe('2026-10-08');
+    // Storm on 2026-10-09 02:00 (16 h AFTER 2026-10-08 09:00-10:00) DOES demote 2026-10-08 behind dry 2026-10-09 09:00.
+    const stormNextMorning = dryOn3.map((row) => (row.startTime.startsWith('2026-10-09T02') ? { ...row, rainChance: 85 } : row));
+    expect((await runWith(['Lawn Care'], stormNextMorning)).rows.week.map((c) => c.date)[0]).toBe('2026-10-09');
 
-    // Day-4-only lawn hint search reads free NWS only (never widens paid Open-Meteo fallback).
+    // Day-4-only lawn hint search does NOT need forecast ranking (past trusted 3-day horizon).
     const day4Lookup = jest.fn(async () => dryOn3);
     await buildBestRows(
       [{ date: '2026-10-10', status: 'open', hours: [h('2026-10-10', '09:00', 5)] }],
       {
         pickedDate: '2026-10-10', today: TODAY, lat: 27.34, lng: -82.53, serviceTypes: ['Lawn Care'],
-        deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: day4Lookup, recentObservedRain: async () => null },
+        deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: day4Lookup },
       },
     );
-    expect(day4Lookup).toHaveBeenCalledWith(27.34, -82.53, true, { nwsOnly: true });
-
-    // Live ET string today passes current instant so expired past forecast hours do not mark clear lawn slots wet.
-    const { etDateString, addETDays } = require('../utils/datetime-et');
-    const liveToday = etDateString(new Date());
-    const liveTomorrow = etDateString(addETDays(new Date(), 1));
-    const hourMs = Math.floor(Date.now() / 3600000) * 3600000;
-    const expiredStormHourly = [
-      { startTime: new Date(hourMs - 2 * 3600000).toISOString(), rainChance: 95 },
-      { startTime: new Date(hourMs - 1 * 3600000).toISOString(), rainChance: 5 },
-      ...Array.from({ length: 60 }, (_, i) => ({
-        startTime: new Date(hourMs + i * 3600000).toISOString(), rainChance: 5,
-      })),
-    ];
-    const liveOut = await buildBestRows(
-      [
-        { date: liveTomorrow, status: 'open', hours: [h(liveTomorrow, '09:00', 2)] },
-        { date: etDateString(addETDays(new Date(), 5)), status: 'open', hours: [h(etDateString(addETDays(new Date(), 5)), '09:00', 25)] },
-      ],
-      {
-        pickedDate: liveToday, today: liveToday, lat: 27.34, lng: -82.53, serviceTypes: ['Lawn Care'],
-        deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: async () => expiredStormHourly, recentObservedRain: async () => null },
-      },
-    );
-    expect(liveOut.rows.week[0].date).toBe(liveTomorrow);
+    expect(day4Lookup).toHaveBeenCalledWith(27.34, -82.53, false);
   });
 
-  test('isLawn24hService, rainBookingWindowFor, and 24h midnight-crossing / prior-24h isWetWindow policy', () => {
+  test('isLawn24hService, rainBookingWindowFor, and post-visit-only 24h isWetWindow policy', () => {
     for (const key of [
       'lawn_care_6week', 'lawn_care_monthly', 'lawn_care_one_time', 'lawn_care_recurring',
       'lawn_care_quarterly', 'lawn_re_service', 'lawn_care', 'lawn_pest_knockdown',
@@ -632,29 +611,44 @@ describe('best rows rank by rain fit', () => {
     expect(isLawn24hService('Lawn Granular Fertilization')).toBe(false);
     expect(isLawn24hService('Bed Pre-Emergent Weed Control')).toBe(false);
     expect(rainBookingWindowFor(['General Pest Control', { name: 'Lawn Insect Spot Treatment', serviceKey: 'area_addon_lawn_insect_spot' }])).toEqual({
-      beforeHours: 24, afterHours: 24, isLawn24h: true,
+      afterHours: 24, isLawn24h: true,
     });
     expect(rainBookingWindowFor(['General Pest Control'])).toEqual({
-      beforeHours: 0, afterHours: 2, isLawn24h: false,
+      afterHours: 2, isLawn24h: false,
     });
 
-    // 24h booking window crosses midnight and checks prior 24h (10-08 08:00 is 16h after 10-07 16:00 storm).
-    expect(isWetWindow(hourly, { date: TODAY, start_time: '08:00', end_time: '09:00' }, TODAY, 24, { beforeHours: 24 })).toBe(true);
-    expect(isWetWindow(hourly, { date: '2026-10-08', start_time: '08:00', end_time: '09:00' }, TODAY, 24, { beforeHours: 24 })).toBe(true);
+    // Post-visit 24h checks rain during & AFTER visit end (08:00-09:00 catches 14:00 storm 5h later),
+    // while rain stopping BEFORE visit start never marks a dry slot wet (10-08 08:00 is dry despite 10-07 14:00-16:00 storm).
+    const full3Day = ['2026-10-07', '2026-10-08', '2026-10-09'].flatMap((d) => Array.from({ length: 24 }, (_, hr) => ({
+      startTime: `${d}T${String(hr).padStart(2, '0')}:00:00-04:00`,
+      rainChance: (d === TODAY && hr >= 14 && hr <= 16) ? 80 : 10,
+    })));
+    expect(isWetWindow(full3Day, { date: TODAY, start_time: '08:00', end_time: '09:00' }, TODAY, 24)).toBe(true);
+    expect(isWetWindow(full3Day, { date: '2026-10-08', start_time: '08:00', end_time: '09:00' }, TODAY, 24)).toBe(false);
 
-    // Day 3 (2026-10-09 15:00) storm is caught by Day 4 morning (2026-10-10 09:00) via beforeHours=24,
-    // while Day 3 afternoon ignores Day 4 hours (never trusts hour 72-96).
+    // Exact hour-bucket boundary: rain in 09:00-10:00 bucket does NOT mark 10:00-11:00 wet; rain in 10:00-11:00 DOES.
+    const makeDayDry = (wetHour) => Array.from({ length: 48 }, (_, idx) => {
+      const d = idx < 24 ? TODAY : '2026-10-08';
+      const hr = idx % 24;
+      const rainChance = (idx === wetHour) ? 90 : 5;
+      return { startTime: `${d}T${String(hr).padStart(2, '0')}:00:00-04:00`, rainChance };
+    });
+    expect(isWetWindow(makeDayDry(9), { date: TODAY, start_time: '10:00', end_time: '11:00' }, TODAY, 24)).toBe(false);
+    expect(isWetWindow(makeDayDry(10), { date: TODAY, start_time: '10:00', end_time: '11:00' }, TODAY, 24)).toBe(true);
+    // Rain 14 hours AFTER visit end (crossing midnight: 10-08 01:00, idx 25) IS caught by 24h post-visit window.
+    expect(isWetWindow(makeDayDry(25), { date: TODAY, start_time: '10:00', end_time: '11:00' }, TODAY, 24)).toBe(true);
+
+    // Trusted 3-day horizon cap: Day 4 (2026-10-10) is past horizon (null), and Day 3 ignores Day 4 hours (never trusts hour 72-96).
     const fourDayHourly = [];
     for (const d of ['2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10']) {
       for (let hr = 0; hr < 24; hr += 1) {
         const hh = String(hr).padStart(2, '0');
-        const rainChance = (d === '2026-10-09' && hr === 15) ? 80 : (d === '2026-10-10' && hr === 10 ? 95 : 10);
+        const rainChance = (d === '2026-10-10' && hr === 10) ? 95 : 10;
         fourDayHourly.push({ startTime: `${d}T${hh}:00:00-04:00`, rainChance });
       }
     }
-    expect(isWetWindow(fourDayHourly, { date: '2026-10-10', start_time: '09:00', end_time: '10:00' }, TODAY, 24, { beforeHours: 24 })).toBe(true);
-    const day3Dry = fourDayHourly.map((row) => (row.startTime.startsWith('2026-10-09') ? { ...row, rainChance: 10 } : row));
-    expect(isWetWindow(day3Dry, { date: '2026-10-09', start_time: '14:00', end_time: '15:00' }, TODAY, 24, { beforeHours: 24 })).toBe(false);
+    expect(isWetWindow(fourDayHourly, { date: '2026-10-10', start_time: '09:00', end_time: '10:00' }, TODAY, 24)).toBeNull();
+    expect(isWetWindow(fourDayHourly, { date: '2026-10-09', start_time: '14:00', end_time: '15:00' }, TODAY, 24)).toBe(false);
 
     // Fall-back DST (2026-11-01): when the second 01:00 (-05:00) is missing, never reuse 01:00 (-04:00) as dry!
     const fallMissingSecond1Am = [

@@ -242,66 +242,29 @@ describe('slotRainPlan', () => {
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
-  test('slotRainPlan detects observed 24h rain for one-time lawn weed estimates and keeps forecast demote-only', async () => {
-    const { filterObservedWetSlots } = require('../services/scheduling/recent-observed-rain');
+  test('slotRainPlan demotes one-time lawn weed slots for rain within 24h AFTER visit and ignores rain ending before visit', async () => {
     const now = new Date('2026-12-14T22:00:00Z');
-    const obsSnapshot = {
-      updatedAt: now.toISOString(),
-      days: { '2026-12-14': { SRQ: { 15: 0.35 } } },
-    };
-    const dryHourly = [];
+    const hourly = [];
     for (const d of ['2026-12-14', '2026-12-15', '2026-12-16']) {
-      for (let h = 0; h < 24; h += 1) dryHourly.push({ startTime: `${d}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance: 5 });
+      for (let h = 0; h < 24; h += 1) {
+        // Heavy rain Dec 14 21:00 (ended BEFORE Dec 15 09:00) + storm Dec 15 22:00 (12h AFTER Dec 15 09:00, BEFORE Dec 16 09:00).
+        const rainChance = ((d === '2026-12-14' && h === 21) || (d === '2026-12-15' && h === 22)) ? 90 : 5;
+        hourly.push({ startTime: `${d}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance });
+      }
     }
     const estSlots = [
-      { date: '2026-12-15', windowStart: '09:00', windowEnd: '10:00' },
-      { date: '2026-12-16', windowStart: '09:00', windowEnd: '10:00' },
+      { date: '2026-12-15', windowStart: '09:00', windowEnd: '10:00' }, // storm 12h AFTER -> demoted (tier 2)
+      { date: '2026-12-16', windowStart: '09:00', windowEnd: '10:00' }, // storm ended 11h BEFORE, dry after -> clear (tier 0)
     ];
     const plan = await slotRainPlan(estSlots, {
       services: [{ label: 'One-Time Lawn Weed Treatment', service: 'lawn_care' }],
       point: { lat: 27.3364, lng: -82.5307 },
       today: now,
-      deps: { hourlyRain: async () => dryHourly, recentObservedRain: async () => obsSnapshot },
+      deps: { hourlyRain: async () => hourly },
     });
     expect(plan.isLawn24h).toBe(true);
-    expect(plan.isObservedWet(estSlots[0])).toBe(true);
-    expect(plan.isObservedWet(estSlots[1])).toBe(false);
-    expect(filterObservedWetSlots(estSlots, plan.isObservedWet, { allowHide: true }).map((s) => s.date)).toEqual(['2026-12-16']);
-    // If all slots are observed wet, never empty the estimate picker.
-    expect(filterObservedWetSlots([estSlots[0]], plan.isObservedWet, { allowHide: true })).toHaveLength(1);
     expect(plan.rainTierOf(estSlots[0])).toBe(2);
     expect(plan.rainTierOf(estSlots[1])).toBe(0);
-
-    // resolveEstimateRainPlan: dry makeRoomSlot lets observed-wet free slots hide (and vice versa).
-    const { resolveEstimateRainPlan } = require('../services/estimate-slot-availability')._internals;
-    const profile = { serviceMode: 'one_time', services: [{ label: 'One-Time Lawn Weed Treatment', service: 'lawn_care' }] };
-    const dryMrSurvives = await resolveEstimateRainPlan({
-      funneledBookable: [estSlots[0]],
-      countedBookable: [estSlots[0]],
-      makeRoomSlot: estSlots[1],
-      serviceProfile: profile,
-      coords: { lat: 27.3364, lng: -82.5307 },
-      dateFrom: '2026-12-15',
-      dateTo: '2026-12-28',
-      today: now,
-      deps: { hourlyRain: async () => dryHourly, recentObservedRain: async () => obsSnapshot },
-    });
-    expect(dryMrSurvives.funneledBookable).toEqual([]);
-    expect(dryMrSurvives.makeRoomSlot).toEqual(estSlots[1]);
-
-    const wetMrDropped = await resolveEstimateRainPlan({
-      funneledBookable: [estSlots[1]],
-      countedBookable: [estSlots[1]],
-      makeRoomSlot: estSlots[0],
-      serviceProfile: profile,
-      coords: { lat: 27.3364, lng: -82.5307 },
-      dateFrom: '2026-12-15',
-      dateTo: '2026-12-28',
-      today: now,
-      deps: { hourlyRain: async () => dryHourly, recentObservedRain: async () => obsSnapshot },
-    });
-    expect(wetMrDropped.funneledBookable).toEqual([estSlots[1]]);
-    expect(wetMrDropped.makeRoomSlot).toBeNull();
   });
 });
 

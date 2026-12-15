@@ -266,9 +266,6 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
     today: new Date(),
     // Offer lists only (GATE_CUSTOMER_ROUTE_CHECK); every confirmation rebuild omits `offer`.
     ...(offer ? { surface: 'reservice' } : {}),
-    // Multi-day customer browse and SLOT_TAKEN refreshes hide observed-wet lawn slots;
-    // single-day commit rebuilds (rangeFrom === rangeTo) stay unfiltered automatically.
-    allowRainHide: true,
     // Self-serve surface — enforce the notice window (owner ruling 2026-09-23).
     selfServeNotice: true,
     // Re-service rank profile (owner ruling 2026-09-24): passed unconditionally

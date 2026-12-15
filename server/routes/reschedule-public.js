@@ -266,20 +266,9 @@ async function fullRangeForLimit(svc, limit, range, config) {
 }
 
 // { availability, payload } for a list this page returns: the days the limit
-// drops are removed FIRST on the unfiltered availability (matching fullRangeForLimit
-// and confirmation MOVE_LIMIT), then deferred observed-rain lawn hiding runs on the
-// surviving post-limit calendar (never emptying it).
+// drops are removed and `payload` carries `moveLimit` (or nothing).
 function applyMoveLimit(limit, full, shown, range) {
-  const { applyDeferredObservedWetHide } = require('../services/scheduling/customer-rain-rank');
-  const limited = moveLimits.applyLimit(limit, full, shown, { rangeTo: range.rangeTo });
-  const availability = applyDeferredObservedWetHide(limited.availability, shown);
-  if (!limited.payload?.moveLimit || !full) return { ...limited, availability };
-  const fullKept = limited.payload.moveLimit.laterByOffice ? moveLimits.withinLimit(full, limit.lastDate) : full;
-  const fullVisible = applyDeferredObservedWetHide(fullKept, full);
-  return {
-    availability,
-    payload: { moveLimit: { ...limited.payload.moveLimit, noTimeSoon: moveLimits.noTimeSoon(fullVisible) } },
-  };
+  return moveLimits.applyLimit(limit, full, shown, { rangeTo: range.rangeTo });
 }
 
 // True when the visit is not on the date, start, status and plan cadence this
@@ -969,11 +958,9 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     ...pickSlotCount(svc),
     // The visit's own technician, else the line and territory ranking.
     ...(await offerTechnicianScope(svc)),
-    ...(eligibleDate ? { eligibleDate } : {}),
     mintSignedOffers: false,
   });
-  // Seasonal (Feb–Oct) and lawn_rounds_9 visits only offer dates the commit path accepts
-  // (codex r10 P1; also passed as eligibleDate above so observed-rain hiding never empties the round).
+  // Seasonal (Feb–Oct) and lawn_rounds_9 visits only offer dates the commit path accepts (codex r10 P1).
   if (availability && eligibleDate) {
     availability.days = (availability.days || []).filter((day) => eligibleDate(day.date));
     availability.slots = (availability.slots || []).filter((slot) => eligibleDate(slot.date || slot.day));
