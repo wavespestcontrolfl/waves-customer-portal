@@ -262,6 +262,16 @@ describe('onsite-contact service', () => {
       });
     });
 
+    test('refuses stored on-site phone if buyer main phone later matches it', async () => {
+      const conn = makeFakeConn({
+        scheduled_services: [{ id: VISIT_ID, customer_id: CUSTOMER_ID, technician_id: null, status: 'pending', scheduled_date: '2026-12-20' }],
+        customers: [{ id: CUSTOMER_ID, phone: CANARY_E164, deleted_at: null }],
+        visit_onsite_contacts: [{ scheduled_service_id: VISIT_ID, name: 'Chris Carter', phone_e164: CANARY_E164, phone_key: CANARY_KEY, role: 'listing_agent' }],
+      });
+      const resolved = await onsite.resolveVisitContact(conn, { scheduledServiceId: VISIT_ID, target: 'onsite' });
+      expect(resolved).toMatchObject({ status: 409, code: 'MATCHES_CUSTOMER_PHONE' });
+    });
+
     test('refuses Waves internal phone stored on onsite row', async () => {
       const conn = makeFakeConn({
         scheduled_services: [{ id: VISIT_ID, customer_id: CUSTOMER_ID, technician_id: null, status: 'pending', scheduled_date: '2026-12-20' }],
@@ -378,7 +388,7 @@ describe('onsite-contact service', () => {
       // Re-validates against the live locked customer phone inside the transaction
       const matchingTrx = makeFakeConn({
         scheduled_services: [{ id: VISIT_ID, customer_id: CUSTOMER_ID }],
-        customers: [{ id: CUSTOMER_ID, phone: CANARY_E164 }],
+        customers: [{ id: CUSTOMER_ID, phone: CANARY_E164, deleted_at: null }],
       });
       await expect(onsite.saveOnSiteContactInTx(matchingTrx, { scheduledServiceId: VISIT_ID, parsed }))
         .rejects.toMatchObject({ status: 422, code: 'INVALID_ONSITE_CONTACT', isOperational: true });

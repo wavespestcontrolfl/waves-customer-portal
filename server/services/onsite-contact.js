@@ -69,8 +69,17 @@ function sanitizeDbError(err, op) {
   return out;
 }
 
+async function findCustomerPhoneKey(conn, customerId, { lockShare = false } = {}) {
+  if (!customerId) return '';
+  const q = conn('customers').where({ id: customerId }).whereNull('deleted_at');
+  if (lockShare && typeof q.forShare === 'function') q.forShare();
+  const customer = await q.first('phone');
+  return phoneKeyOf(customer?.phone);
+}
+
 async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedBy = null }) {
   if (!scheduledServiceId || !parsed || parsed.action === 'omit') return { changed: false, action: 'omit' };
+  const actor = updatedBy || null;
   try {
     if (parsed.action === 'clear') {
       const deleted = await trx(TABLE).where({ scheduled_service_id: scheduledServiceId }).del();
@@ -78,30 +87,26 @@ async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedB
     }
     const c = parsed.contact;
     const visit = await trx('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
-    if (visit?.customer_id) {
-      const custQ = trx('customers').where({ id: visit.customer_id });
-      if (typeof custQ.forShare === 'function') custQ.forShare();
-      const customer = await custQ.first('phone');
-      if (customer?.phone && phoneKeyOf(customer.phone) === c.phone_key) {
-        throw Object.assign(new Error("That is already the customer's main phone number."), {
-          status: 422, code: 'INVALID_ONSITE_CONTACT', isOperational: true,
-        });
-      }
+    const customerKey = await findCustomerPhoneKey(trx, visit?.customer_id, { lockShare: true });
+    if (customerKey && customerKey === c.phone_key) {
+      throw Object.assign(new Error("That is already the customer's main phone number."), {
+        status: 422, code: 'INVALID_ONSITE_CONTACT', isOperational: true,
+      });
     }
     const now = trx.fn.now();
     await trx(TABLE)
       .insert({
         scheduled_service_id: scheduledServiceId, name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key,
-        role: c.role, updated_by: updatedBy || null, created_at: now, updated_at: now,
+        role: c.role, updated_by: actor, created_at: now, updated_at: now,
       })
       .onConflict('scheduled_service_id')
       .merge({
         name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
-        updated_by: updatedBy || null, updated_at: now,
+        updated_by: actor, updated_at: now,
       });
     return { changed: true, action: 'set' };
   } catch (err) {
-    if (err?.isOperational && err?.status) throw err;
+    if (err?.isOperational) throw err;
     throw sanitizeDbError(err, 'save');
   }
 }
@@ -126,6 +131,25 @@ function rethrowIfUnexpectedBlockErr(err, strict, op) {
   if (strict || !isMissingTableError(err)) throw sanitizeDbError(err, op);
 }
 
+async function addBatchedReminderStops(conn, entries, customerBlocked, strict) {
+  const seenPairs = new Set();
+  const pairs = [];
+  for (const e of entries) {
+    if (!e.customer_id || !e.phone_key) continue;
+    const pairKey = `${e.customer_id}:${e.phone_key}`;
+    if (customerBlocked.has(pairKey) || seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+    pairs.push([e.customer_id, e.phone_key]);
+  }
+  if (!pairs.length) return;
+  try {
+    const placeholders = pairs.map(() => '(?::uuid, ?::text)').join(', ');
+    const sql = `SELECT pairs.customer_id, pairs.phone_key FROM (VALUES ${placeholders}) AS pairs(customer_id, phone_key) WHERE ${stoppedSql('pairs.customer_id', 'pairs.phone_key')}`;
+    const res = await conn.raw(sql, pairs.flat());
+    for (const r of (res?.rows || [])) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
+  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'reminder_stop_lookup'); }
+}
+
 async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, strict) {
   const customerBlocked = new Set();
   if (!customerIds.length) return customerBlocked;
@@ -143,23 +167,7 @@ async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, 
       if (!contactAllows(r, null, 'sms')) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
     }
   } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'contact_prefs_lookup'); }
-  const seenPairs = new Set();
-  const pairs = [];
-  for (const e of entries) {
-    if (!e.customer_id || !e.phone_key) continue;
-    const pairKey = `${e.customer_id}:${e.phone_key}`;
-    if (customerBlocked.has(pairKey) || seenPairs.has(pairKey)) continue;
-    seenPairs.add(pairKey);
-    pairs.push([e.customer_id, e.phone_key]);
-  }
-  if (pairs.length) {
-    try {
-      const placeholders = pairs.map(() => '(?::uuid, ?::text)').join(', ');
-      const sql = `SELECT pairs.customer_id, pairs.phone_key FROM (VALUES ${placeholders}) AS pairs(customer_id, phone_key) WHERE ${stoppedSql('pairs.customer_id', 'pairs.phone_key')}`;
-      const res = await conn.raw(sql, pairs.flat());
-      for (const r of (res?.rows || [])) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
-    } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'reminder_stop_lookup'); }
-  }
+  await addBatchedReminderStops(conn, entries, customerBlocked, strict);
   return customerBlocked;
 }
 
@@ -241,21 +249,33 @@ async function loadOnSiteContactsByVisitIds(conn, visits, { includePhone = false
   return byId;
 }
 
-async function resolveOnSiteVisitTarget(conn, visit, { lockRow = false } = {}) {
-  let onsite;
-  try {
-    const query = conn(TABLE).where({ scheduled_service_id: visit.id });
-    if (lockRow && typeof query.forUpdate === 'function') query.forUpdate();
-    onsite = await query.first();
-  } catch (err) { throw sanitizeDbError(err, 'resolve_onsite'); }
-  if (!onsite) return { error: 'No on-site contact on this visit', status: 404, code: 'ONSITE_CONTACT_NOT_FOUND' };
-  const phone = toE164(onsite.phone_e164);
+function validateStoredOnSitePhone(phone, resolvedKey, customerKey) {
   if (!phone || !isLikelyE164(phone)) return { error: 'On-site contact phone is invalid', status: 409, code: 'INVALID_ONSITE_PHONE' };
   if (TWILIO_NUMBERS.isInternalNumber(phone)) {
     return { error: 'On-site contact phone is a Waves number — fix it before contacting them', status: 409, code: 'INTERNAL_PHONE' };
   }
+  if (customerKey && resolvedKey === customerKey) {
+    return { error: "On-site contact phone matches the customer's main phone — contact the customer instead", status: 409, code: 'MATCHES_CUSTOMER_PHONE' };
+  }
+  return null;
+}
+
+async function resolveOnSiteVisitTarget(conn, visit, { lockRow = false } = {}) {
+  let onsite;
+  let customerKey = '';
+  try {
+    const query = conn(TABLE).where({ scheduled_service_id: visit.id });
+    if (lockRow && typeof query.forUpdate === 'function') query.forUpdate();
+    onsite = await query.first();
+    if (onsite && visit.customer_id) customerKey = await findCustomerPhoneKey(conn, visit.customer_id);
+  } catch (err) { throw sanitizeDbError(err, 'resolve_onsite'); }
+  if (!onsite) return { error: 'No on-site contact on this visit', status: 404, code: 'ONSITE_CONTACT_NOT_FOUND' };
+  const phone = toE164(onsite.phone_e164);
+  const resolvedKey = onsite.phone_key || phoneKeyOf(phone);
+  const phoneErr = validateStoredOnSitePhone(phone, resolvedKey, customerKey);
+  if (phoneErr) return phoneErr;
   return {
-    target: 'onsite', visit, customer: null, phone, phoneKey: onsite.phone_key || phoneKeyOf(phone),
+    target: 'onsite', visit, customer: null, phone, phoneKey: resolvedKey,
     name: onsite.name, role: onsite.role || null, roleLabel: formatRoleLabel(onsite.role),
     logCustomerId: null, consentSubject: phone,
   };

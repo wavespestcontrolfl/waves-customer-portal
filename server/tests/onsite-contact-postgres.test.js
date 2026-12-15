@@ -47,7 +47,6 @@ const { etDateString } = require('../utils/datetime-et');
 const runDigits = String(Math.floor(10000 + Math.random() * 89999));
 const CANARY_KEY = `941${runDigits}74`;
 const CANARY_E164 = `+1${CANARY_KEY}`;
-const CANARY_LAST4 = `${runDigits.slice(-2)}74`;
 const CUSTOMER_PHONE = `+1941${runDigits}11`;
 const VISIT_DATE = etDateString(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
 
@@ -254,28 +253,39 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
     });
 
     // Technician role across every tech-reachable feed
+    const expectedTechContact = {
+      name: 'Chris Carter',
+      role: 'listing_agent',
+      roleLabel: 'Listing agent',
+    };
     mockAuthUser = { technicianId: techId, techRole: 'technician' };
     const dayTech = await reqJson('GET', `/api/admin/schedule?date=${VISIT_DATE}`);
     expect(dayTech.status).toBe(200);
     const dayTechJson = JSON.stringify(dayTech.body);
     expect(dayTechJson).not.toContain(CANARY_KEY);
-    expect(dayTechJson).not.toContain(CANARY_LAST4);
+    expect(dayTechJson).not.toContain(CANARY_E164);
     const dayRow = (dayTech.body.services || []).find((s) => s.id === visit.id);
-    expect(dayRow?.onSiteContact).toEqual({
-      name: 'Chris Carter',
-      role: 'listing_agent',
-      roleLabel: 'Listing agent',
-    });
+    expect(dayRow?.onSiteContact).toEqual(expectedTechContact);
+    expect(Object.keys(dayRow?.onSiteContact || {}).sort()).toEqual(['name', 'role', 'roleLabel']);
 
     const weekTech = await reqJson('GET', `/api/admin/schedule/week?start=${VISIT_DATE}`);
     expect(weekTech.status).toBe(200);
-    expect(JSON.stringify(weekTech.body)).not.toContain(CANARY_KEY);
-    expect(JSON.stringify(weekTech.body)).not.toContain(CANARY_LAST4);
+    const weekTechJson = JSON.stringify(weekTech.body);
+    expect(weekTechJson).not.toContain(CANARY_KEY);
+    expect(weekTechJson).not.toContain(CANARY_E164);
+    const weekRows = (weekTech.body.days || []).flatMap((d) => d.services || []);
+    const weekRow = weekRows.find((s) => s && s.id === visit.id);
+    expect(weekRow?.onSiteContact).toEqual(expectedTechContact);
+    expect(Object.keys(weekRow?.onSiteContact || {}).sort()).toEqual(['name', 'role', 'roleLabel']);
 
     const dispatchTech = await reqJson('GET', `/api/admin/dispatch/${VISIT_DATE}`);
     expect(dispatchTech.status).toBe(200);
-    expect(JSON.stringify(dispatchTech.body)).not.toContain(CANARY_KEY);
-    expect(JSON.stringify(dispatchTech.body)).not.toContain(CANARY_LAST4);
+    const dispatchTechJson = JSON.stringify(dispatchTech.body);
+    expect(dispatchTechJson).not.toContain(CANARY_KEY);
+    expect(dispatchTechJson).not.toContain(CANARY_E164);
+    const dispatchRow = (dispatchTech.body.services || []).find((j) => j && j.id === visit.id);
+    expect(dispatchRow?.onSiteContact).toEqual(expectedTechContact);
+    expect(Object.keys(dispatchRow?.onSiteContact || {}).sort()).toEqual(['name', 'role', 'roleLabel']);
 
     // Admin role sees full phone + opt-out state across day feed and JobDrawer hydration
     mockAuthUser = { technicianId: techId, techRole: 'admin' };

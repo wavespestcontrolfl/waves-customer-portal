@@ -19234,7 +19234,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     // alone) adds or cancels occurrences without touching assignment,
     // details, add-ons or addresses, and those dates need the refresh too
     // (codex #4295 r3 P2).
-    if (assignmentChanged || detailsChanged || addonsReplaced || addressUpdatedIds.length || recurringUpdatedJobIds.length || onSiteContactChanged) {
+    if (assignmentChanged || detailsChanged || addonsReplaced || addressUpdatedIds.length || recurringUpdatedJobIds.length) {
       // One refresh for the whole edit: a cadence resize broadcasts every
       // updated child and booster, and refreshing per broadcast would run
       // that many near-duplicate route passes concurrently (codex #4295 r1 P2).
@@ -19242,7 +19242,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         .flatMap((row) => [row.previousDate, row.date]).filter(Boolean));
       try {
         qualityPreviousDates.set(req.params.id, callFollowUpShiftFrom);
-        const broadcastJobIds = new Set((detailsChanged || addonsReplaced || onSiteContactChanged) ? [req.params.id] : []);
+        const broadcastJobIds = new Set((detailsChanged || addonsReplaced) ? [req.params.id] : []);
         for (const id of addressUpdatedIds) broadcastJobIds.add(id);
         for (const id of assignmentUpdatedJobIds) broadcastJobIds.add(id);
         for (const id of recurringUpdatedJobIds) broadcastJobIds.add(id);
@@ -19264,6 +19264,13 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await flushDispatchQualityDates(qualityDates);
       } catch (e) {
         logger.error(`[schedule/update-details] route quality refresh failed: ${e.message}`);
+      }
+    } else if (onSiteContactChanged) {
+      try {
+        // Broadcast contact-only change without triggering route-quality repair.
+        await emitDispatchJobUpdate({ jobId: req.params.id, actorId: req.technicianId, qualityDates: new Set() });
+      } catch (e) {
+        logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`);
       }
     }
 
