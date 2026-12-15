@@ -422,38 +422,76 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     expect(adminRes.body.notifications[0].payload.from).toBe(ONSITE_PHONE);
   });
 
-  test('send-customer-message allows locked SMS handoff for standalone tech_line_text on-site sends', async () => {
+  test('send-customer-message invokes locked SMS handoff for standalone tech_line_text on-site sends and blocks dispatch on drift', async () => {
     const actualSender = jest.requireActual('../services/messaging/send-customer-message');
+    const TwilioService = require('../services/twilio');
+    const slh = require('../services/street-level-hold');
+    const slhSpy = jest.spyOn(slh, 'isStreetLevelHoldVisit').mockResolvedValue(false);
+    const smsSpy = jest.spyOn(TwilioService, 'sendSMS').mockImplementation(async (_to, _body, opts) => {
+      const verdict = await opts.withSmsHandoff(async () => ({ success: true, sid: mockAcceptedSid }));
+      if (verdict && verdict.ok === false) return { success: false, preSendBlocked: true, code: verdict.code, error: verdict.reason };
+      return verdict;
+    });
     const handoffRan = jest.fn(async () => ({ ok: false, code: 'ONSITE_SMS_OPTED_OUT', reason: 'Opted out of texts — call only', retryable: false }));
     mockDb({
-      sms_opt_outs: [],
-      sms_suppressions: [],
+      scheduled_services: [VISIT_ROW],
+      messaging_suppression: [],
       messaging_audit_log: [],
       phone_line_types: [],
+      customers: [],
+      notification_prefs: [],
     });
-    const out = await actualSender.sendCustomerMessage({
-      to: ONSITE_PHONE,
-      body: 'Hi Sarah, heading over for the inspection.',
-      channel: 'sms',
-      audience: 'lead',
-      purpose: 'conversational',
-      customerId: undefined,
-      standaloneContact: true,
-      identityTrustLevel: 'phone_provided_unverified',
-      entryPoint: 'tech_line_text',
-      logInHandoff: true,
-      withSmsHandoff: handoffRan,
-      metadata: {
-        original_message_type: 'manual',
-        tech_line: true,
-        onsite_contact: true,
-        standalone_contact: true,
-        contact_target: 'onsite',
-        scheduled_service_id: VISIT,
-        fromNumber: LINE.number,
-      },
+    let out;
+    try {
+      out = await actualSender.sendCustomerMessage({
+        to: ONSITE_PHONE,
+        body: 'Hi Sarah, heading over for the inspection.',
+        channel: 'sms',
+        audience: 'lead',
+        purpose: 'conversational',
+        customerId: undefined,
+        standaloneContact: true,
+        identityTrustLevel: 'phone_provided_unverified',
+        entryPoint: 'tech_line_text',
+        logInHandoff: true,
+        withSmsHandoff: handoffRan,
+        metadata: {
+          original_message_type: 'manual',
+          tech_line: true,
+          onsite_contact: true,
+          standalone_contact: true,
+          contact_target: 'onsite',
+          scheduled_service_id: VISIT,
+          fromNumber: LINE.number,
+        },
+      });
+    } finally {
+      slhSpy.mockRestore();
+      smsSpy.mockRestore();
+    }
+    expect(out).toMatchObject({ sent: false, code: 'ONSITE_SMS_OPTED_OUT' });
+    expect(handoffRan).toHaveBeenCalledTimes(1);
+
+    // Exercise the actual buildTechOnSiteHandoff captured via POST /sms:
+    // reassignment, changed phone, and opt-out under lock must all block dispatch.
+    mockDb({ scheduled_services: [VISIT_ROW] });
+    await invoke(techLineRouter, 'post', '/sms', {
+      body: { scheduledServiceId: VISIT, body: 'Arriving soon', target: 'onsite' },
     });
-    expect(out.code).not.toBe('UNSUPPORTED_SMS_HANDOFF');
+    const capturedHandoff = sendCustomerMessage.mock.calls[0][0].withSmsHandoff;
+    const dispatch = jest.fn(async () => ({ sent: true }));
+
+    // 1) Visit reassigned to another technician under lock
+    resolveVisitContact.mockResolvedValueOnce({ ...ONSITE_RESOLVED, visit: { ...VISIT_ROW, technician_id: 'other-tech' } });
+    expect(await capturedHandoff(dispatch)).toMatchObject({ ok: false, code: 'NOT_ASSIGNED' });
+    // 2) On-site phone changed under lock
+    resolveVisitContact.mockResolvedValueOnce({ ...ONSITE_RESOLVED, phone: '+19415559999' });
+    expect(await capturedHandoff(dispatch)).toMatchObject({ ok: false, code: 'ONSITE_TARGET_CHANGED' });
+    // 3) Contact opted out under lock
+    resolveVisitContact.mockResolvedValueOnce(ONSITE_RESOLVED);
+    isOnSiteSmsBlocked.mockResolvedValueOnce(true);
+    expect(await capturedHandoff(dispatch)).toMatchObject({ ok: false, code: 'ONSITE_SMS_OPTED_OUT' });
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   test('GET /api/tech/line/replies?target=onsite marks reply ambiguous when inbound row belongs to a customer or another visit', async () => {

@@ -290,18 +290,10 @@ function buildNotDeliveredOutcome({ target, result }) {
   const ambiguous = isAmbiguousProviderOutcome(result);
   const code = result.code || (result.sent ? 'SMS_GATE_OFF' : 'NOT_SENT');
   logger.info(`[tech-line] on-site text not sent for visit ${target.visit.id}: ${code}${ambiguous ? ' (ambiguous)' : ''}`);
-  return {
-    status: 409,
-    ambiguous,
-    json: {
-      error: ambiguous
-        ? 'The carrier did not confirm this text — it may still go out. Check the thread before sending it again.'
-        : (result.reason || (result.sent ? 'Texting is switched off right now' : 'Message was not sent')),
-      code,
-      deferred: Boolean(result.deferred),
-      ...(ambiguous ? { mayHaveSent: true } : {}),
-    },
-  };
+  const error = ambiguous
+    ? 'The carrier did not confirm this text — it may still go out. Check the thread before sending it again.'
+    : (result.reason || (result.sent ? 'Texting is switched off right now' : 'Message was not sent'));
+  return { status: 409, ambiguous, json: { error, code, deferred: Boolean(result.deferred), ...(ambiguous ? { mayHaveSent: true } : {}) } };
 }
 
 async function sendOnSiteTextFromLine({ actor, ctx, target, body, metadata }) {
@@ -312,13 +304,11 @@ async function sendOnSiteTextFromLine({ actor, ctx, target, body, metadata }) {
   let result;
   try {
     result = await sendCustomerMessage({
-      to: target.to, body, channel: 'sms', audience: 'lead', purpose: 'conversational',
-      customerId: undefined, standaloneContact: true, identityTrustLevel: 'phone_provided_unverified',
-      entryPoint: 'tech_line_text', logInHandoff: true,
+      to: target.to, body, channel: 'sms', audience: 'lead', purpose: 'conversational', customerId: undefined,
+      standaloneContact: true, identityTrustLevel: 'phone_provided_unverified', entryPoint: 'tech_line_text', logInHandoff: true,
       withSmsHandoff: buildTechOnSiteHandoff({ actor, scheduledServiceId: target.visit.id, targetPhone: target.to, isSetText: Boolean(metadata?.set_text_kind) }),
       metadata: {
-        ...metadata,
-        original_message_type: 'manual', tech_line: true, onsite_contact: true, standalone_contact: true,
+        ...metadata, original_message_type: 'manual', tech_line: true, onsite_contact: true, standalone_contact: true,
         contact_target: 'onsite', scheduled_service_id: target.visit.id, adminUserId: actor.technicianId, fromNumber: ctx.line.number,
       },
     });
@@ -327,8 +317,7 @@ async function sendOnSiteTextFromLine({ actor, ctx, target, body, metadata }) {
     logger.error(`[tech-line] on-site text accepted but audit write failed (${String(err.code || err.name || 'error')}) for visit ${target.visit.id}`);
     return { status: 200, json: { success: true, from: publicLine(ctx) } };
   }
-  if (!(result.sent && isRealProviderSend(result))) return buildNotDeliveredOutcome({ ctx, target, result });
-  return { status: 200, json: { success: true, from: publicLine(ctx) } };
+  return (result.sent && isRealProviderSend(result)) ? { status: 200, json: { success: true, from: publicLine(ctx) } } : buildNotDeliveredOutcome({ ctx, target, result });
 }
 
 // One text under its durable claim: the claim is taken BEFORE the send and

@@ -209,14 +209,14 @@ async function recentAuditOutboundTarget(lineNumber, e164, since) {
       .where('sent_at', '>=', since)
       .orderBy('sent_at', 'desc')
       .limit(10)
-      .select('metadata', 'provider_message_id', 'blocked_code');
+      .select('sent_at', 'metadata', 'provider_message_id', 'blocked_code');
     if (!Array.isArray(rows)) return null;
     const hit = rows.find((r) => r.blocked_code == null
       && isRealProviderSend({ sent: true, providerMessageId: r.provider_message_id })
       && parseMetaObj(r.metadata).fromNumber === lineNumber);
     if (!hit) return null;
     const meta = parseMetaObj(hit.metadata);
-    return { visitId: meta.scheduled_service_id || null, target: meta.contact_target === 'onsite' ? 'onsite' : 'customer' };
+    return { visitId: meta.scheduled_service_id || null, target: meta.contact_target === 'onsite' ? 'onsite' : 'customer', ts: new Date(hit.sent_at || 0).getTime() };
   } catch (err) {
     logger.warn(`[tech-line] outbound audit tie-break failed (${errorTag(err)})`);
     return null;
@@ -233,11 +233,11 @@ async function recentSmsLogOutboundTarget(lineNumber, e164, since) {
       .whereRaw("status IN ('queued', 'sent', 'delivered', 'accepted') AND NULLIF(TRIM(COALESCE(twilio_sid, '')), '') IS NOT NULL")
       .where('created_at', '>=', since)
       .orderBy('created_at', 'desc')
-      .first('customer_id', 'metadata');
+      .first('customer_id', 'created_at', 'metadata');
     if (!row) return null;
     const meta = parseMetaObj(row.metadata);
     const isOnSite = !row.customer_id && (meta.onsite_contact === true || meta.standalone_contact === true);
-    return { visitId: meta.scheduled_service_id || null, target: isOnSite ? 'onsite' : 'customer' };
+    return { visitId: meta.scheduled_service_id || null, target: isOnSite ? 'onsite' : 'customer', ts: new Date(row.created_at || 0).getTime() };
   } catch (err) {
     logger.warn(`[tech-line] outbound sms tie-break failed (${errorTag(err)})`);
     return null;
@@ -248,8 +248,10 @@ async function recentTechLineOutboundTarget(lineNumber, from) {
   const e164 = toE164(from || '');
   if (!e164) return null;
   const since = new Date(Date.now() - REPLY_WINDOW_MS);
-  const fromAudit = await recentAuditOutboundTarget(lineNumber, e164, since);
-  return fromAudit || recentSmsLogOutboundTarget(lineNumber, e164, since);
+  const [fromAudit, fromSms] = await Promise.all([recentAuditOutboundTarget(lineNumber, e164, since), recentSmsLogOutboundTarget(lineNumber, e164, since)]);
+  if (!fromAudit) return fromSms;
+  if (!fromSms) return fromAudit;
+  return fromSms.ts > fromAudit.ts ? fromSms : fromAudit;
 }
 
 function buildOnSiteCardMeta(match) {
@@ -280,8 +282,11 @@ async function pickOnSiteCard({ onSiteMatches, customerReplyVisitId, lineNumber,
   }
   const recent = (customerReplyVisitId || onSiteMatches.length > 1) ? await recentTechLineOutboundTarget(lineNumber, from) : null;
   if (customerReplyVisitId && recent?.target !== 'onsite') return null;
-  const matched = (recent?.visitId && onSiteMatches.find((m) => String(m.visit_id) === String(recent.visitId))) || onSiteMatches[0];
-  return buildOnSiteCardMeta(matched);
+  if (onSiteMatches.length > 1) {
+    const exact = recent?.visitId ? onSiteMatches.find((m) => String(m.visit_id) === String(recent.visitId)) : null;
+    return exact ? buildOnSiteCardMeta(exact) : null;
+  }
+  return buildOnSiteCardMeta(onSiteMatches[0]);
 }
 
 function fallbackCustomerCard({ customer, from, customerReplyVisitId }) {
@@ -299,7 +304,10 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
   const customerReplyVisitId = await replyVisitFor(tech.id, customer, from);
   const onSiteCard = await pickOnSiteCard({ onSiteMatches, customerReplyVisitId, lineNumber, from, standaloneReply });
   if (onSiteCard) return onSiteCard;
-  if (standaloneReply || (onSiteLookupFailed && !customer)) return buildOpaquePrivacyCard({ from, standaloneReply });
+  const ambiguousOnSite = onSiteMatches.length > 1 && !customerReplyVisitId;
+  if (standaloneReply || ambiguousOnSite || (onSiteLookupFailed && !customer)) {
+    return buildOpaquePrivacyCard({ from, standaloneReply: standaloneReply || (ambiguousOnSite ? { standalone: true } : null) });
+  }
   return fallbackCustomerCard({ customer, from, customerReplyVisitId });
 }
 

@@ -135,10 +135,11 @@ async function setTextReply(conn, { customerId, customerPhone, lineNumber, visit
     return { setText, reply: null, ambiguous: true };
   }
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-  const { notStandaloneSmsSql, isStandaloneMessageRow } = require('../utils/call-link-override');
+  const { isStandaloneMessageRow } = require('../utils/call-link-override');
+  // Select the true newest inbound first (no SQL standalone filter) so a newer
+  // standalone reply marks the thread ambiguous instead of falling back to an older customer text.
   const reply = await excludeUnresolvedSendReservations(conn('sms_log')
     .where({ direction: 'inbound', from_phone: customerPhone, to_phone: lineNumber })
-    .whereRaw(notStandaloneSmsSql())
     .where('created_at', '>', mine.sent_at))
     .orderBy('created_at', 'desc')
     .first('customer_id', 'message_body', 'created_at', 'metadata');
