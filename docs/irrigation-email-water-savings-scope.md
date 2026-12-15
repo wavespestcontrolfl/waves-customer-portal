@@ -5,12 +5,12 @@ two days a week, about 20 minutes a zone, even in weeks when rain already covere
 the lawn. When the Monday email tells them to skip, how much water and money does
 that skip actually represent, and is it worth putting the number in the email?
 
-Status: phase 1 (gallons only) MERGED 2026-10-23 (#6498) and `GATE_IRRIGATION_WATER_SAVINGS`
-is ON in production since 2026-10-23. Phase 2 (water source + dollars) is BUILT behind
-`GATE_IRRIGATION_WATER_DOLLARS`, dark (owner "ok go" 2026-10-23): the portal's Irrigation
-section asks Water Source (County water / Reclaimed / Private well), and a County-water
-customer's sentence carries the dollar range from the county table in
-`server/services/irrigation-water-saved.js`. Contract: `docs/gates-and-env.md`.
+Status: phase 1 (gallons only) MERGED 2026-10-23 (#6498) and phase 2 (water source + dollars)
+MERGED 2026-10-23 (#6542); both are standing behavior (gates removed after holding
+in production since 2026-10-23): the portal's Irrigation section asks Water Source
+(County water / Reclaimed / Private well), and a County-water customer's sentence
+carries the dollar range from the county table in
+`server/services/irrigation-water-saved.js`.
 
 ## What the email already knows
 
@@ -132,9 +132,8 @@ Sources: [Manatee rates effective June 1, 2026](https://www.mymanatee.org/connec
    per-county table (Manatee, Sarasota, Charlotte; house-meter vs irrigation
    meter is unknowable from here, so quote the irrigation-meter tier as the low
    end and house-meter as the high end). Any other value prints gallons only.
-3. **Gate.** `GATE_IRRIGATION_WATER_SAVINGS`, strict `=== 'true'`, dark by default.
-   Off = email and app plan byte-identical. Documented in `docs/gates-and-env.md`
-   and `npm run gates:index`.
+3. **Standing behavior.** Always active when `lawn_sqft` is on file (dollars when
+   `irrigation_water_source === 'county'`); no runtime gate.
 4. **Freeze.** The gallons figure is computed at decision time and stored in the
    snapshot's `decisionInputs` beside `rateTable`, so a stored plan replays the
    same number; renderers never recompute.

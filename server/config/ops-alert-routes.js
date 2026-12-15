@@ -71,12 +71,18 @@ const OWNER_ROUTES = [
 // Engineering audience: broken plumbing & hygiene digests, Activity feed only — never the bell.
 const ENGINEERING_ROUTES = [
   { id: 'c01-job-health', area: 'Jobs' },
+  // Owner 2026-12-04 ("ok go"): recurring-anomalies summary carries no body line and
+  // duplicates schedule-integrity-watchdog's per-customer alerts — keep in Activity.
+  { id: 'c03-recurring-anomalies', area: 'Recurring anomalies' },
   { id: 'c19-prefs-reconciler', area: 'Preferences' },
   { id: 'c32-gate-drift', area: 'Gates' },
   { id: 'c35-error-signatures', area: 'Errors' },
   { id: 'd14-sms-delivery', area: 'SMS delivery' },
   { id: 'd17-duplicate-sends', area: 'Sends' },
   { id: 'd18-suppression-sync', area: 'Suppression sync' },
+  // Owner 2026-12-06 ("ok do your picks"): stale-draft lifecycle telemetry carries no bell
+  // summary and duplicates the 5:30 PM unsent-draft-quotes alarm — keep in Activity.
+  { id: 'e26-estimate-lifecycle', area: 'Estimate lifecycle' },
   // Owner 2026-12-03 ("cut both"): routine data-hygiene summaries stay in Activity, off the owner bell.
   // Regex matches mid-key counters ("..._sweep_1_fixed_63_exceptions_0_new_"); keeps headline/counts/alertClass.
   { id: /^local:data-hygiene/i, area: 'Data hygiene', link: null, headline: dataHygieneHeadline, counts: dataHygieneCounts, alertClass: 'data-hygiene' },

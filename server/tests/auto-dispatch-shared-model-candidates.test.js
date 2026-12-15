@@ -879,7 +879,7 @@ test('a reservation_policy_version 2 day stop keeps its planning minutes with th
   const service = { id: 's1', estimated_duration_minutes: 60 };
   const [v2] = await filterAndScoreSharedModelCandidates(service, { lat: 27.4, lng: -82.5 }, cand, { db: dbWith([pest(2)]) }, {});
   const [v1] = await filterAndScoreSharedModelCandidates(service, { lat: 27.4, lng: -82.5 }, cand, { db: dbWith([pest(1)]) }, {});
-  expect(v1.route_minutes - v2.route_minutes).toBeCloseTo(60 - 35, 5); // v2 plans at the table's 35 (owner 2026-10-30), v1 at its 60 estimate
+  expect(v1.route_minutes - v2.route_minutes).toBeCloseTo(60 - 25, 5); // v2 plans at the table's 25 (owner 2026-12-04), v1 at its 60 estimate
 });
 
 // Codex pre-push P1: group siblings are excluded from the day's stops because
@@ -889,11 +889,11 @@ test('a grouped visit charges its siblings\' planning minutes on both the curren
   process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = 'true';
   const sibling = { id: 'sib1', window_start: '10:00', window_end: '10:45', estimated_duration_minutes: 45, service_type: 'Lawn', is_recurring: false, is_callback: false };
   let siblingSelect = null;
-  const db = () => {
+  const db = (table) => {
     const c = {};
     ['where', 'whereIn', 'whereNot', 'whereNotIn', 'whereNotNull', 'leftJoin'].forEach((m) => { c[m] = () => c; });
     c.select = async (...cols) => {
-      if (cols[0] === 'id') { siblingSelect = cols; return [sibling]; }
+      if (table === 'scheduled_services' && cols[0] === 'id') { siblingSelect = cols; return [sibling]; }
       return [];
     };
     return c;
@@ -970,7 +970,7 @@ test('route_minutes charges the owner planning table: a planning-table change mo
     const [legacy] = await filterAndScoreSharedModelCandidates(service, { lat: 27.4, lng: -82.5 }, cand, { db }, {});
     process.env.GATE_SCHEDULING_CAPACITY = 'true';
     const [planned] = await filterAndScoreSharedModelCandidates(service, { lat: 27.4, lng: -82.5 }, cand, { db }, {});
-    expect(legacy.route_minutes - planned.route_minutes).toBeCloseTo(60 - 35, 5); // recurring pest plans at 35 (owner 2026-10-30), not its 60-min estimate
+    expect(legacy.route_minutes - planned.route_minutes).toBeCloseTo(60 - 25, 5); // recurring pest plans at 25 (owner 2026-12-04), not its 60-min estimate
     expect(legacy.detour_minutes).toBeCloseTo(planned.detour_minutes, 5);
   } finally {
     if (ORIGINAL_CAPACITY === undefined) delete process.env.GATE_SCHEDULING_CAPACITY; else process.env.GATE_SCHEDULING_CAPACITY = ORIGINAL_CAPACITY;

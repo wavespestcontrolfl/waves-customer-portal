@@ -22,9 +22,9 @@ describe('round 3 (pure)', () => {
     expect(recipe).not.toMatch(/irrigation for [0-9] hours after/);
     expect(recipe).toMatch(/Celsius \+ Certainty and Blindside: no rain or irrigation for 24 hours after/);
     expect(recipe).toMatch(/bermuda actively growing, no rain or irrigation for 24 hours after/);
-    expect(recipe).toMatch(/Dismiss: use up the jug on green kyllinga under 85°F, no rain or irrigation for 24 hours after/);
-    // No Dismiss sentence is left without the hold.
-    for (const m of recipe.matchAll(/Dismiss: use up the jug[^"]*/g)) expect(m[0]).toMatch(/24 hours after/);
+    expect(recipe).toMatch(/Dismiss 64 oz \(sulfentrazone, pure Group 14\):.*under 85°F, no rain or irrigation for 24 hours after/);
+    // No Dismiss safety-rule sentence is left without the hold.
+    for (const m of recipe.matchAll(/Dismiss 64 oz \(sulfentrazone, pure Group 14\):[^"]*/g)) expect(m[0]).toMatch(/24 hours after/);
   });
 });
 

@@ -4,7 +4,7 @@
 // this PR's client coverage stays self-contained.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 
@@ -424,5 +424,51 @@ describe('VisitBriefPanel — Customer flagged section', () => {
     const request = vi.fn(async () => ({ photos: [] }));
     renderPanel({ customerFlagged: null, request });
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('preserves distinct customer-flagged notes and thumbnail fetches for every member of a same-driveway stop', async () => {
+    const svcA = { id: 'svc-a', customerId: 'c1', propertyId: 'p1', status: 'on_site', serviceType: 'Termite Foam' };
+    const svcB = { id: 'svc-b', customerId: 'c1', propertyId: 'p1', status: 'on_site', serviceType: 'Bee / Wasp Removal' };
+    const drivewayStop = {
+      key: 'driveway:c1:p1:2026-12-04:360',
+      isVisit: true,
+      isDrivewayGroup: true,
+      primary: svcA,
+      services: [svcA, svcB],
+      liveCount: 2,
+    };
+    const request = vi.fn(async () => ({ photos: [] }));
+    render(
+      <VisitBriefPanel
+        stop={drivewayStop}
+        detail={{
+          loading: false,
+          failed: false,
+          byService: {
+            'svc-a': {
+              estimate: null,
+              brief: { brief: null, facts: { access: null, last_visit: null, customerFlagged: [{ ...CUSTOMER_FLAGGED[0], id: 'sub-a', note: 'Swarmers near kitchen sill', photoIds: ['ph-a'] }] } },
+            },
+            'svc-b': {
+              estimate: null,
+              brief: { brief: null, facts: { access: null, last_visit: null, customerFlagged: [{ ...CUSTOMER_FLAGGED[0], id: 'sub-b', note: 'Yellow jackets under soffit', photoIds: ['ph-b'] }] } },
+            },
+          },
+        }}
+        request={request}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('Customer flagged')).toHaveLength(1);
+    expect(screen.getByText(/Swarmers near kitchen sill/)).toBeInTheDocument();
+    expect(screen.getByText(/Yellow jackets under soffit/)).toBeInTheDocument();
+    expect(screen.getAllByText('Termite Foam').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Bee / Wasp Removal').length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => {
+      const urls = request.mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes('/svc-a/visit-prep-photos'))).toBe(true);
+      expect(urls.some((u) => u.includes('/svc-b/visit-prep-photos'))).toBe(true);
+    });
   });
 });

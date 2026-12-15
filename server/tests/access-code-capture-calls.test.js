@@ -247,11 +247,12 @@ describe('verifyCallItems', () => {
     });
   });
 
-  test('a pass keeps directions with no code; any other item with no code is dropped', () => {
+  test('items with no code are dropped on calls unless they carry a real pass link', () => {
     const transcript = 'Caller: Show the guard the QR code from the email. It has your name.';
-    expect(verify(transcript, [item({ kind: 'pass', code: null, instructions: 'Show the guard the QR code from the email.', quote: 'Show the guard the QR code from the email.' })], { direction: 'inbound' })).toHaveLength(1);
+    expect(verify(transcript, [item({ kind: 'pass', code: null, instructions: 'Show the guard the QR code from the email.', quote: 'Show the guard the QR code from the email.' })], { direction: 'inbound' })).toEqual([]);
     expect(verify(transcript, [item({ kind: 'door', code: null, instructions: 'Show the guard the QR code from the email.', quote: 'Show the guard the QR code from the email.' })], { direction: 'inbound' })).toEqual([]);
-    expect(verify(transcript, [item({ kind: 'pass', code: null, instructions: 'Wave at the guard.', quote: 'Show the guard the QR code from the email.' })], { direction: 'inbound' })).toEqual([]);
+    const guardList = "Caller: When you pull up to the gate, I'll make sure your name is on the list.";
+    expect(verify(guardList, [item({ kind: 'pass', code: null, instructions: "I'll make sure your name is on the list.", quote: "I'll make sure your name is on the list." })], { direction: 'inbound' })).toEqual([]);
   });
 
   test('empty or over-long transcripts, and a non-array answer, keep nothing', () => {

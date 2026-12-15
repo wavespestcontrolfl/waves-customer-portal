@@ -37,6 +37,7 @@
 const logger = require('./logger');
 const { properCase } = require('../utils/name-case');
 const { cleanValidEmailOrNull, looksGarbledTranscriptEmail } = require('../utils/intake-normalize');
+const { gmailCanonicalMailbox } = require('../utils/email-equivalence');
 
 const ENABLED = () => process.env.CONTACT_DICTATION_ENABLED !== 'false';
 // Literal default (NOT chained to GEMINI_EXTRACTION_MODEL): the extraction
@@ -714,9 +715,105 @@ function nameSpellingCardText({ spelled_value: spelled, saved_value: saved }) {
  *   payload — attached to the email triage item so the reviewer sees the
  *     candidates and the exact question to ask.
  */
-function applyEmailDictationPolicy({ extracted = {}, dictation = null } = {}) {
-  const entry = dictation?.emails?.[0];
-  if (!entry || (!entry.candidates.length && !entry.raw_spoken)) return { adopt: null, hold: false, payload: null };
+const SECONDARY_EMAIL_MAX_EDIT_DISTANCE = 2;
+
+/**
+ * Bounded Levenshtein distance over two lowercase strings. Returns maxDist + 1
+ * as soon as the strings cannot be within maxDist edits.
+ */
+function boundedEditDistance(a, b, maxDist = SECONDARY_EMAIL_MAX_EDIT_DISTANCE) {
+  if (a === b) return 0;
+  if (!a || !b || Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const curr = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr.push(val);
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+function normalizeEmailList(values) {
+  const seen = new Set();
+  for (const raw of Array.isArray(values) ? values : []) {
+    const clean = cleanValidEmailOrNull(raw);
+    if (clean) seen.add(clean);
+  }
+  return [...seen];
+}
+
+function sameEmailOrGmail(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ga = gmailCanonicalMailbox(a);
+  return Boolean(ga && ga === gmailCanonicalMailbox(b));
+}
+
+function distinctCallerEmail(v2CallerEmail, secList) {
+  const clean = cleanValidEmailOrNull(v2CallerEmail);
+  if (!clean) return null;
+  return secList.some((sec) => sameEmailOrGmail(clean, sec)) ? null : clean;
+}
+
+// Deterministic guard: exact/Gmail match to a secondary contact always wins; optional fuzzy <=2 edits protects distinct caller emails.
+function emailBelongsToSecondaryContact({ email, v2CallerEmail = null, secondaryEmails = [], allowFuzzy = true } = {}) {
+  const cand = cleanValidEmailOrNull(email);
+  const secList = normalizeEmailList(secondaryEmails);
+  if (!cand || !secList.length) return false;
+  if (secList.some((sec) => sameEmailOrGmail(cand, sec))) return true;
+  if (!allowFuzzy) return false;
+  const caller = distinctCallerEmail(v2CallerEmail, secList);
+  if (caller && sameEmailOrGmail(cand, caller)) return false;
+  const minSecDist = Math.min(...secList.map((sec) => boundedEditDistance(cand, sec, SECONDARY_EMAIL_MAX_EDIT_DISTANCE)));
+  if (minSecDist > SECONDARY_EMAIL_MAX_EDIT_DISTANCE) return false;
+  if (caller) return minSecDist < boundedEditDistance(cand, caller, SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1);
+  return cand.split('@')[0].length >= 4;
+}
+
+function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {
+  const rawEntries = Array.isArray(dictation?.emails) ? dictation.emails : [];
+  const entries = rawEntries.filter((e) => e && ((Array.isArray(e.candidates) && e.candidates.length > 0) || e.raw_spoken));
+  if (!entries.length) return null;
+  const secList = normalizeEmailList(secondaryEmails);
+  if (!secList.length) return entries[0];
+  const v2Caller = distinctCallerEmail(v2CallerEmail, secList);
+  if (!v2Caller && entries.length <= secList.length) return null;
+  const eligible = entries.filter((entry) => !(Array.isArray(entry.candidates) ? entry.candidates : []).some((c) => emailBelongsToSecondaryContact({
+    email: c?.value, v2CallerEmail: v2Caller, secondaryEmails: secList,
+  })));
+  if (!eligible.length) return null;
+  if (v2Caller) {
+    const exactMatch = eligible.find((entry) => (Array.isArray(entry.candidates) ? entry.candidates : [])
+      .some((c) => sameEmailOrGmail(cleanValidEmailOrNull(c?.value), v2Caller)));
+    if (exactMatch) return exactMatch;
+  }
+  return eligible[0];
+}
+
+function shouldHoldRejectedSecondaryEmail({ extracted, dictation, v2CallerEmail, secondaryEmails }) {
+  const existing = cleanValidEmailOrNull(extracted?.email);
+  const rawEntries = Array.isArray(dictation?.emails) ? dictation.emails : [];
+  if (!existing || !rawEntries.length) return false;
+  if (emailBelongsToSecondaryContact({ email: existing, v2CallerEmail, secondaryEmails })) return true;
+  const secList = normalizeEmailList(secondaryEmails);
+  if (distinctCallerEmail(v2CallerEmail, secList)) return false;
+  return rawEntries.some((e) => (Array.isArray(e?.candidates) ? e.candidates : [])
+    .some((c) => sameEmailOrGmail(existing, cleanValidEmailOrNull(c?.value))));
+}
+
+function applyEmailDictationPolicy({ extracted = {}, dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {
+  const entry = selectCallerEmailDictationEntry({ dictation, v2CallerEmail, secondaryEmails });
+  if (!entry || (!entry.candidates.length && !entry.raw_spoken)) {
+    const hold = shouldHoldRejectedSecondaryEmail({ extracted, dictation, v2CallerEmail, secondaryEmails });
+    return { adopt: null, hold, payload: null };
+  }
 
   const payload = {
     email_as_heard: entry.raw_spoken || null,
@@ -743,6 +840,9 @@ module.exports = {
   spellingCollapseSignals,
   decodeDictatedContacts,
   applyEmailDictationPolicy,
+  boundedEditDistance,
+  emailBelongsToSecondaryContact,
+  selectCallerEmailDictationEntry,
   nameSpellingDifferences,
   nameSpellingCardDecision,
   spouseCallerIsNotAccountHolder,

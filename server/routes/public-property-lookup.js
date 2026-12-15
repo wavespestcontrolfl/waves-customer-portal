@@ -59,6 +59,57 @@ const PRIVACY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
+function buildTokenAttachPatch(args) {
+  const { wizardHeardAbout } = args;
+  const patch = {
+    first_name: args.firstName,
+    last_name: args.lastName,
+    email: String(args.email).toLowerCase().trim(),
+    phone: args.normPhone,
+    address: args.lookupAddress,
+    city: args.normalizedAddress.city || zipToCity(args.normalizedAddress.zip) || null,
+    zip: args.normalizedAddress.zip || null,
+    ...heardAboutFillIfEmpty(db, wizardHeardAbout),
+    status: db.raw("CASE WHEN status = 'unresponsive' THEN 'new' ELSE status END"),
+    extracted_data: db.raw(CALL_ATTACH_EXTRACTED_SQL, [JSON.stringify(args.startedStage)]),
+    updated_at: new Date(),
+  };
+  if (args.serviceInterest) {
+    patch.service_interest = db.raw('CASE WHEN service_key IS NULL THEN ? ELSE service_interest END', [args.serviceInterest]);
+  }
+  if (args.declaredUrgency) patch.urgency = args.declaredUrgency;
+  if (args.anonId) patch.anon_id = args.anonId;
+  return patch;
+}
+
+// Public-route write authority: ONLY a valid signed lead-prefill or quiz-attach
+// token may update an existing lead row. Missing, expired, or refused tokens
+// always fall through to inserting a fresh quote_wizard lead.
+async function attachByPrefillOrQuizToken(args) {
+  const prefillLeadId = firstNonEmpty(args.body.prefill_lead_id, args.body.prefillLeadId);
+  const prefillToken = firstNonEmpty(args.body.prefill_token, args.body.prefillToken);
+  const tokenPair = Boolean(prefillLeadId && prefillToken && UUID_RE.test(prefillLeadId));
+  const voicemailAttach = tokenPair && verifyLeadPrefillToken(prefillLeadId, prefillToken);
+  const quizAttach = tokenPair && !voicemailAttach && verifyLeadAttachToken(prefillLeadId, prefillToken);
+  if (!voicemailAttach && !quizAttach) return null;
+  try {
+    const updated = await db('leads')
+      .where({ id: prefillLeadId })
+      .modify((attachable) => {
+        if (quizAttach) applyQuizHandoffLeadPredicate(attachable);
+        else attachable.whereNotIn('status', ['won', 'lost', 'disqualified', 'duplicate', 'handled']).whereNull('converted_at');
+      })
+      .update(buildTokenAttachPatch(args));
+    if (!updated) return null;
+    logger.info(`[public-property-lookup] wizard attached to existing lead ${prefillLeadId} via ${quizAttach ? 'quiz hand-off' : 'prefill'} token`);
+    return { id: prefillLeadId };
+  } catch (attachErr) {
+    const errCode = attachErr?.code || attachErr?.name || 'error';
+    logger.warn(`[public-property-lookup] prefill attach failed — falling back to new lead (${errCode})`);
+    return null;
+  }
+}
+
 function normalizePhone(raw) {
   const digits = String(raw || '').replace(/\D/g, '');
   if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
@@ -431,63 +482,11 @@ router.post('/property-lookup', lookupLimiter, async (req, res) => {
     // token's two hours is not continued; that visitor files a fresh
     // quote_wizard lead. The price calculation keeps the same rule on its own
     // write (routes/public-quote.js).
-    let lead = null;
-    let attachedToExistingLead = false;
-    const prefillLeadId = firstNonEmpty(req.body.prefill_lead_id, req.body.prefillLeadId);
-    const prefillToken = firstNonEmpty(req.body.prefill_token, req.body.prefillToken);
-    const tokenPair = !!(prefillLeadId && prefillToken && UUID_RE.test(prefillLeadId));
-    const voicemailAttach = tokenPair && verifyLeadPrefillToken(prefillLeadId, prefillToken);
-    const quizAttach = tokenPair && !voicemailAttach && verifyLeadAttachToken(prefillLeadId, prefillToken);
-    if (voicemailAttach || quizAttach) {
-      try {
-        const updated = await db('leads')
-          .where({ id: prefillLeadId })
-          .modify((attachable) => {
-            if (quizAttach) {
-              applyQuizHandoffLeadPredicate(attachable);
-            } else {
-              attachable.whereNotIn('status', ['won', 'lost', 'disqualified', 'duplicate', 'handled']).whereNull('converted_at');
-            }
-          })
-          .update({
-            first_name: firstName,
-            last_name: lastName,
-            email: String(email).toLowerCase().trim(),
-            phone: normPhone,
-            address: lookupAddress,
-            city: normalizedAddress.city || zipToCity(normalizedAddress.zip) || null,
-            zip: normalizedAddress.zip || null,
-            // A keyed lead's label is its catalog name: the price calculation
-            // writes the two together. A lookup that arrives again on the same
-            // token leaves that label alone, so key and label never disagree.
-            // (The site's price page drops the token after one lookup; this
-            // holds for any other client too.)
-            ...(serviceInterest
-              ? { service_interest: db.raw('CASE WHEN service_key IS NULL THEN ? ELSE service_interest END', [serviceInterest]) }
-              : {}),
-            ...(declaredUrgency ? { urgency: declaredUrgency } : {}),
-            ...(anonId ? { anon_id: anonId } : {}),
-            // Fills an EMPTY answer only; a recorded one is never replaced.
-            ...heardAboutFillIfEmpty(db, wizardHeardAbout),
-            // A lead the office parked as 'unresponsive' just responded — the
-            // admin UI buckets that status as closed, so reopen it or the
-            // re-engaged prospect stays hidden. Other statuses are untouched.
-            status: db.raw("CASE WHEN status = 'unresponsive' THEN 'new' ELSE status END"),
-            extracted_data: db.raw(
-              CALL_ATTACH_EXTRACTED_SQL,
-              [JSON.stringify(startedStage)]
-            ),
-            updated_at: new Date(),
-          });
-        if (updated) {
-          lead = { id: prefillLeadId };
-          attachedToExistingLead = true;
-          logger.info(`[public-property-lookup] wizard attached to existing lead ${prefillLeadId} via ${quizAttach ? 'quiz hand-off' : 'prefill'} token`);
-        }
-      } catch (attachErr) {
-        logger.warn(`[public-property-lookup] prefill attach failed — falling back to new lead: ${attachErr.message}`);
-      }
-    }
+    let lead = await attachByPrefillOrQuizToken({
+      body: req.body, normPhone, firstName, lastName, email, lookupAddress, normalizedAddress,
+      serviceInterest, declaredUrgency, anonId, wizardHeardAbout, startedStage,
+    });
+    const attachedToExistingLead = Boolean(lead);
 
     // Capture the lead BEFORE firing the expensive API chain. Abuse-protection
     // + marketing attribution + recovery if the user bails mid-flow.
@@ -822,4 +821,5 @@ module.exports._test = {
   formatServiceInterestForFrequency,
   CALL_ATTACH_EXTRACTED_SQL,
   PROPERTY_COMPLETE_EXTRACTED_SQL,
+  attachByPrefillOrQuizToken,
 };

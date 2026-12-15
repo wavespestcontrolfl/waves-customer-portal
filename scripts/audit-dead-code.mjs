@@ -8,7 +8,7 @@
  * template-literal loaders — with zero network or LLM calls ($0).
  *
  * Usage:
- *   node scripts/audit-dead-code.mjs [--json] [--root <dir>]
+ *   node scripts/audit-dead-code.mjs [--json] [--live-only] [--root <dir>]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -126,21 +126,37 @@ function extractPathJoinTargets(rel, txt, relSet) {
   return targets;
 }
 
-function extractDynamicDirs(rel, txt) {
-  const dirs = [];
-  if (isTestFile(rel)) return dirs;
-  for (const tm of txt.matchAll(/\b(?:require|import)\s*\(\s*`([^`$]+)\$\{/g)) {
+function findFiniteRegistryStrings(txt, varName) {
+  const loopRx = new RegExp(`(?:for\\s*\\([^)]*\\b${varName}\\b[^)]*\\bof\\s+|\\b([A-Za-z_$][\\w$]*)\\s*\\.(?:map|forEach)\\s*\\(\\s*\\(?\\s*(?:\\[\\s*)?${varName}\\b)([A-Za-z_$][\\w$]*)?`);
+  const lm = loopRx.exec(txt);
+  const arrName = lm && (lm[1] || lm[2]);
+  if (!arrName) return null;
+  const decl = new RegExp(`\\b(?:const|let|var)\\s+${arrName}\\s*=\\s*\\[([\\s\\S]*?)\\n\\s*\\]`).exec(txt)
+    || new RegExp(`\\b(?:const|let|var)\\s+${arrName}\\s*=\\s*\\[([^\\]]*)\\]`).exec(txt);
+  return decl ? [...decl[1].matchAll(/['"]([A-Za-z0-9_./-]+)['"]/g)].map((m) => m[1]) : null;
+}
+
+function extractDynamicEdges(rel, txt, relSet) {
+  const resolved = new Set();
+  const wildcardDirs = [];
+  if (isTestFile(rel)) return { resolved, wildcardDirs };
+  for (const tm of txt.matchAll(/\b(?:require|import)\s*\(\s*`([^`$]+)\$\{([^}]+)\}/g)) {
     const prefix = tm[1];
-    if (prefix.startsWith('.')) {
-      const base = prefix.endsWith('/') ? prefix : path.dirname(prefix);
-      dirs.push(path.normalize(path.join(path.dirname(rel), base)).replace(/\/$/, ''));
-    }
+    if (!prefix.startsWith('.')) continue;
+    const base = prefix.endsWith('/') ? prefix : path.dirname(prefix);
+    const dir = path.normalize(path.join(path.dirname(rel), base)).replace(/\/$/, '');
+    const expr = tm[2].trim();
+    const names = /^[A-Za-z_$][\w$]*$/.test(expr) ? findFiniteRegistryStrings(txt, expr) : null;
+    const explicit = (names || []).map((s) => resolveCandidate(path.normalize(path.join(dir, s)), relSet)).filter((h) => h && h !== rel && !isTestFile(h));
+    if (names && explicit.length) explicit.forEach((h) => resolved.add(h));
+    else wildcardDirs.push(dir);
   }
-  return dirs;
+  return { resolved, wildcardDirs };
 }
 
 function buildGraph(rootDir, codeFiles, relSet, viteAliases) {
   const edges = new Map();
+  const wildcardEdges = new Map();
   const revEdges = new Map();
   const dynamicDirs = new Set();
   const texts = new Map();
@@ -165,28 +181,38 @@ function buildGraph(rootDir, codeFiles, relSet, viteAliases) {
         if (hit) out.add(hit);
       }
     }
-    for (const d of extractDynamicDirs(rel, txt)) dynamicDirs.add(d);
+    const { resolved: dynResolved, wildcardDirs } = extractDynamicEdges(rel, txt, relSet);
+    for (const hit of dynResolved) out.add(hit);
+    const wildOut = new Set(out);
+    for (const d of wildcardDirs) {
+      dynamicDirs.add(d);
+      for (const target of relSet) {
+        if (target.startsWith(`${d}/`) && !isTestFile(target)) wildOut.add(target);
+      }
+    }
 
     edges.set(rel, out);
+    wildcardEdges.set(rel, wildOut);
     for (const target of out) {
       if (!revEdges.has(target)) revEdges.set(target, new Set());
       revEdges.get(target).add(rel);
     }
   }
-  return { edges, revEdges, dynamicDirs, texts };
+  return { edges, wildcardEdges, revEdges, dynamicDirs, texts };
 }
 
-function collectRuntimeRoots(rootDir, relSet, dynamicDirs) {
+function collectRuntimeRoots(rootDir, relSet, liveOnly = false) {
   const roots = new Set([
     'server/index.js',
     'server/instrument.js',
     'server/knexfile.js',
+    'server/scripts/run-seo-pipeline-worker.js',
     'client/src/main.jsx',
     'client/src/App.jsx',
     'client/vite.config.js',
     'client/src/tech-capture-preview-entry.jsx',
   ]);
-  // Include package.json script targets, ops/, scripts/, migrations, seeds, and dynamic loader dirs
+  if (liveOnly) return roots;
   const pkgPath = path.join(rootDir, 'package.json');
   if (fs.existsSync(pkgPath)) {
     const pkgTxt = fs.readFileSync(pkgPath, 'utf8');
@@ -203,9 +229,6 @@ function collectRuntimeRoots(rootDir, relSet, dynamicDirs) {
       || rel.startsWith('server/models/seeds/')
     ) {
       if (!isTestFile(rel)) roots.add(rel);
-    }
-    for (const d of dynamicDirs) {
-      if (rel.startsWith(`${d}/`)) roots.add(rel);
     }
   }
   return roots;
@@ -227,20 +250,34 @@ function bfsReachable(roots, edges, relSet) {
   return visited;
 }
 
-function classifyPrefix(prefix, relSet, reached, revEdges, texts) {
+function classifyPrefix(prefix, relSet, reached, confirmedLive, liveReached, revEdges, texts) {
   const zeroCallers = [];
   const testOnly = [];
+  const scriptOnly = [];
+  const dynamicUncertain = [];
   let total = 0;
   let reachedCount = 0;
+  let liveReachedCount = 0;
 
   for (const rel of relSet) {
     if (!rel.startsWith(prefix) || !CODE_EXTS.includes(path.extname(rel)) || isTestFile(rel)) continue;
     total++;
-    if (reached.has(rel)) {
+    const lines = (texts.get(rel) || '').split('\n').length;
+    if (confirmedLive.has(rel)) {
+      liveReachedCount++;
       reachedCount++;
       continue;
     }
-    const lines = (texts.get(rel) || '').split('\n').length;
+    if (liveReached.has(rel)) {
+      reachedCount++;
+      dynamicUncertain.push({ file: rel, lines });
+      continue;
+    }
+    if (reached.has(rel)) {
+      reachedCount++;
+      scriptOnly.push({ file: rel, lines });
+      continue;
+    }
     const callers = [...(revEdges.get(rel) || [])];
     const tests = callers.filter(isTestFile);
     if (tests.length > 0) testOnly.push({ file: rel, lines, test_callers: tests.slice(0, 5) });
@@ -248,7 +285,9 @@ function classifyPrefix(prefix, relSet, reached, revEdges, texts) {
   }
   zeroCallers.sort((a, b) => b.lines - a.lines);
   testOnly.sort((a, b) => b.lines - a.lines);
-  return { total, reached: reachedCount, zero_callers: zeroCallers, test_only: testOnly };
+  scriptOnly.sort((a, b) => b.lines - a.lines);
+  dynamicUncertain.sort((a, b) => b.lines - a.lines);
+  return { total, reached: reachedCount, live_reached: liveReachedCount, dynamic_uncertain: dynamicUncertain, script_only: scriptOnly, zero_callers: zeroCallers, test_only: testOnly };
 }
 
 function findDuplicateExports(relSet, reached, texts) {
@@ -286,38 +325,44 @@ function findLegacyModules(relSet, reached, texts) {
   return out;
 }
 
-export function auditDeadCode(rootDir) {
+export function auditDeadCode(rootDir, opts = {}) {
   const allFiles = walkRepo(rootDir);
   const relSet = new Set(allFiles.map((f) => path.relative(rootDir, f)));
   const codeFiles = allFiles.filter((f) => CODE_EXTS.includes(path.extname(f)));
   const viteAliases = loadViteAliases(rootDir);
-  const { edges, revEdges, dynamicDirs, texts } = buildGraph(rootDir, codeFiles, relSet, viteAliases);
-  const roots = collectRuntimeRoots(rootDir, relSet, dynamicDirs);
-  const reached = bfsReachable(roots, edges, relSet);
+  const { edges, wildcardEdges, revEdges, dynamicDirs, texts } = buildGraph(rootDir, codeFiles, relSet, viteAliases);
+  const liveRoots = collectRuntimeRoots(rootDir, relSet, true);
+  const confirmedLive = bfsReachable(liveRoots, edges, relSet);
+  const liveReached = bfsReachable(liveRoots, wildcardEdges, relSet);
+  const allRoots = collectRuntimeRoots(rootDir, relSet, false);
+  const allReached = bfsReachable(allRoots, wildcardEdges, relSet);
+  const scopeReached = opts.liveOnly ? liveReached : allReached;
 
   const scopes = {
-    server_services: classifyPrefix('server/services/', relSet, reached, revEdges, texts),
-    server_routes: classifyPrefix('server/routes/', relSet, reached, revEdges, texts),
-    server_utils: classifyPrefix('server/utils/', relSet, reached, revEdges, texts),
-    client_pages: classifyPrefix('client/src/pages/', relSet, reached, revEdges, texts),
-    client_components: classifyPrefix('client/src/components/', relSet, reached, revEdges, texts),
+    server_services: classifyPrefix('server/services/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    server_routes: classifyPrefix('server/routes/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    server_utils: classifyPrefix('server/utils/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    client_pages: classifyPrefix('client/src/pages/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    client_components: classifyPrefix('client/src/components/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
   };
 
   return {
     root: rootDir,
+    live_only: Boolean(opts.liveOnly),
     dynamic_loader_dirs: [...dynamicDirs].sort(),
     scopes,
-    duplicate_exports: findDuplicateExports(relSet, reached, texts),
-    legacy_modules: findLegacyModules(relSet, reached, texts),
+    duplicate_exports: findDuplicateExports(relSet, scopeReached, texts),
+    legacy_modules: findLegacyModules(relSet, scopeReached, texts),
   };
 }
 
 function formatSummary(report) {
-  const lines = ['Waves Portal Dead-Code & Duplicate Engine Audit ($0 deterministic)', ''];
+  const lines = [`Waves Portal Dead-Code & Duplicate Engine Audit ($0 deterministic${report.live_only ? ', --live-only' : ''})`, ''];
   for (const [name, s] of Object.entries(report.scopes)) {
-    lines.push(`${name}: total=${s.total} reached=${s.reached} zero_callers=${s.zero_callers.length} test_only=${s.test_only.length}`);
+    lines.push(`${name}: total=${s.total} live_reached=${s.live_reached} reached=${s.reached} script_only=${s.script_only.length} zero_callers=${s.zero_callers.length} test_only=${s.test_only.length}`);
     for (const z of s.zero_callers.slice(0, 10)) lines.push(`  [ZERO] ${z.lines}L ${z.file}`);
     for (const t of s.test_only.slice(0, 10)) lines.push(`  [TEST-ONLY] ${t.lines}L ${t.file} (${t.test_callers.map((x) => path.basename(x)).join(', ')})`);
+    for (const sc of s.script_only.slice(0, report.live_only ? 20 : 5)) lines.push(`  [SCRIPT-ONLY] ${sc.lines}L ${sc.file}`);
   }
   lines.push('', `Duplicate exported symbols (top ${Math.min(10, report.duplicate_exports.length)}):`);
   for (const d of report.duplicate_exports.slice(0, 10)) {
@@ -328,11 +373,12 @@ function formatSummary(report) {
 
 function main(argv) {
   const json = argv.includes('--json');
+  const liveOnly = argv.includes('--live-only');
   const rootIdx = argv.indexOf('--root');
   const rootDir = rootIdx >= 0 && argv[rootIdx + 1]
     ? path.resolve(argv[rootIdx + 1])
     : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const report = auditDeadCode(rootDir);
+  const report = auditDeadCode(rootDir, { liveOnly });
   console.log(json ? JSON.stringify(report, null, 2) : formatSummary(report));
 }
 

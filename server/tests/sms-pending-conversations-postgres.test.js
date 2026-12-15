@@ -440,8 +440,12 @@ postgres('pending SMS conversation query (PostgreSQL)', () => {
     await expect(countPendingSmsConversations({ customerId: owned.customerId })).resolves.toEqual({ conversations: 1, messages: 1 });
     await mockTrx('blocked_numbers').insert({ id: randomUUID(), number: '(941) 555-0100' });
     await expect(countPendingSmsConversations({ customerId: owned.customerId })).resolves.toEqual({ conversations: 0, messages: 0 });
-    await mockTrx('blocked_numbers').insert({ id: randomUUID(), number: '+12079460958' });
+    await mockTrx('blocked_numbers').insert({ id: randomUUID(), number: '+12079460958', block_type: 'hard_block' });
     await expect(countPendingSmsConversations({ excludePhones: ['+19415550101'] })).resolves.toEqual({ conversations: 1, messages: 1 });
+    // Voice-only silent_voicemail entries must NEVER hide inbound SMS threads.
+    await seed({ phone: '+19415550177' });
+    await mockTrx('blocked_numbers').insert({ id: randomUUID(), number: '+19415550177', block_type: 'silent_voicemail' });
+    await expect(countPendingSmsConversations({ excludePhones: ['+19415550101'] })).resolves.toEqual({ conversations: 2, messages: 2 });
   });
 
   test('names the one live customer on the number; a shared number names nobody', async () => {

@@ -44,6 +44,7 @@ const {
   normalizeOccupancyAnswer,
   assertScopeAnswered,
 } = require('../services/property-lookup/business-scope');
+const { applyLiveManateePixelTurf, startManateePixelTurfPrefetch, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
 const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
@@ -914,10 +915,8 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   // Tech-verified corrections beat every remote source — applied before the
   // satellite/vision steps so prompts see the corrected facts, and the
   // stories fallback skips entirely when a tech verified the story count.
-  if (verifiedOverrides && result.propertyRecord) {
-    applyVerifiedOverrides(result.propertyRecord, verifiedOverrides);
-  }
-
+  if (verifiedOverrides && result.propertyRecord) applyVerifiedOverrides(result.propertyRecord, verifiedOverrides);
+  const pixelTurfPrefetch = startManateePixelTurfPrefetch(result.propertyRecord);
   // ── STEP 2: Satellite Images ──
   let lat, lng;
   if (geo) try {
@@ -1206,7 +1205,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
     delete result.satellite._wideB64;
   }
 
-  result.meta.lookupMs = Date.now() - t0;
+  await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
   if (persist) await saveLookup(address, result, attemptId);
@@ -1367,6 +1366,7 @@ async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, 
       cachedAt: row.data_saved_at || row.updated_at || null,
     },
   };
+  reapplyStoredManateePixelTurf(result);
   return result;
 }
 
@@ -4045,7 +4045,10 @@ function commercialSignalText(rc = {}, ai = {}) {
     ...structuredAiSignals,
   ]
     .filter(Boolean)
-    .join(' ')
+    // Separate fields so adjacent tokens cannot fuse across field boundaries
+    // (e.g. propertyUse "COMMERCIAL" + commercialUseType "HOA_COMMON_AREA"
+    // must not match /commercial\s*hoa/ as a business park).
+    .join(' | ')
     .toLowerCase();
 }
 
@@ -4235,6 +4238,32 @@ function visionCommercialUseSignal(ai) {
   return hasStructuredCommercialAiSignal(ai);
 }
 
+// One dwelling resolved out of a stacked county association (paired villa,
+// townhome, or per-unit condo folio on a shared association polygon): the
+// geocoded pin often lands on the community clubhouse/pool, so satellite
+// vision reports HOA_COMMON_AREA or MULTIFAMILY_COMMON_AREA for the shared
+// parcel rather than this home. Only county-attested small residential unit
+// records (trusted record, not aggregated, <=4 units) qualify; genuine
+// commercial vision uses (OFFICE_RETAIL, WAREHOUSE_LIGHT, MIXED, bare
+// COMMERCIAL, etc.) and any commercial text/count on the record itself keep
+// their COMMERCIAL verdict.
+function isResolvedAssociationUnitRecord(rc) {
+  if (!rc || rc._parcel?.aggregated === true) return false;
+  if (!(Number(rc._parcel?.association?.residentialUnits) > 1)) return false;
+  if (!hasCountyEvidence(rc) || !recordCommercialSignalTrusted(rc)) return false;
+  const verifiedUnits = verifiedUnitCountOf(rc);
+  if (verifiedUnits != null) return verifiedUnits <= 4;
+  if (Number(trustedUnitCount(rc)) > 4) return false;
+  return countyAttestedSmallResidential(rc);
+}
+
+function effectiveVisionForCategory(rc, ai = {}) {
+  if (!ai || typeof ai !== 'object') return ai;
+  if (!isResolvedAssociationUnitRecord(rc)) return ai;
+  if (visionCommercialUseSignal(ai) || !hasStructuredCommercialAiSignal(ai)) return ai;
+  return { ...ai, propertyUse: 'RESIDENTIAL', commercialUseType: 'NONE' };
+}
+
 function recordCommercialUseSignal(rc) {
   return COMMERCIAL_USE_VETO_RE.test(commercialSignalText(commercialSignalRecord(rc), {}));
 }
@@ -4242,7 +4271,8 @@ function recordCommercialUseSignal(rc) {
 function detectCategory(rc, ai = {}) {
   if (!rc && !ai) return 'RESIDENTIAL';
   const signalRc = commercialSignalRecord(rc);
-  const text = commercialSignalText(signalRc, ai);
+  const effectiveAi = effectiveVisionForCategory(rc, ai);
+  const text = commercialSignalText(signalRc, effectiveAi);
   if (COMMERCIAL_USE_RE.test(text)) return 'COMMERCIAL';
   // Common-area parcels are association-owned regardless of unit count; the
   // multifamily-flavored strings alone defer to a county-attested small
@@ -4255,7 +4285,7 @@ function detectCategory(rc, ai = {}) {
   if (/(hoa\s*common|common\s*area)/.test(text)) return 'COMMERCIAL';
   if (/(apartment|apartments|multi\s*family|multifamily)/.test(text)
     && !(unitScopeGuardrailsEnabled() && countyAttestedSmallResidential(signalRc))) return 'COMMERCIAL';
-  if (hasStructuredCommercialAiSignal(ai)) return 'COMMERCIAL';
+  if (hasStructuredCommercialAiSignal(effectiveAi)) return 'COMMERCIAL';
   if (signalRc?.unitCount && signalRc.unitCount > 4)
     return 'COMMERCIAL';
   return 'RESIDENTIAL';
@@ -4269,7 +4299,8 @@ function hasCommercialSignalText(rc = {}, ai = {}) {
 }
 
 function resolveCommercialSubtype(rc = {}, ai = {}) {
-  const text = commercialSignalText(commercialSignalRecord(rc), ai);
+  const effectiveAi = effectiveVisionForCategory(rc, ai);
+  const text = commercialSignalText(commercialSignalRecord(rc), effectiveAi);
   if (/warehouse|light\s*industrial/.test(text)) return 'warehouse_light';
   if (/restaurant|food\s*service|commercial\s*kitchen/.test(text)) return 'restaurant_food_service';
   if (/medical|clinic/.test(text)) return 'medical_office';
@@ -4285,10 +4316,11 @@ function resolveCommercialSubtype(rc = {}, ai = {}) {
 
 function resolveCommercialDetectionSource(rc = {}, ai = {}) {
   const signalRc = commercialSignalRecord(rc);
+  const effectiveAi = effectiveVisionForCategory(rc, ai);
   if (signalRc?.propertyType && normalizePricingPropertyType(signalRc.propertyType) === 'commercial') return 'property_record_property_type';
   if (signalRc?.unitCount && signalRc.unitCount > 4) return 'property_record_unit_count';
   if (hasCommercialSignalText(signalRc || {}, {})) return 'property_record_commercial_signal';
-  if (hasStructuredCommercialAiSignal(ai)) return 'satellite_ai_property_use';
+  if (hasStructuredCommercialAiSignal(effectiveAi)) return 'satellite_ai_property_use';
   return 'commercial_signal';
 }
 
@@ -6278,12 +6310,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     ...(p.turfObservation === 'unobservable' && confirmedOutdoorAreaSf(p) > 0
       ? { mosquitoTreatableSqFt: confirmedOutdoorAreaSf(p) }
       : {}),
-    estimatedTurfSf: p.estimatedTurfSf,
-    // Turf provenance — a county-prior seed or a parcel-clamped vision number
-    // must stay distinguishable from a real satellite measurement all the way
-    // into the engine, so computeTurfArea can grade it (LOW + field-verify)
-    // instead of treating every estimatedTurfSf as vision-measured.
-    turfSource: p.turfSource || null,
+    ...resolvePixelTurfFieldsForEngine(p, lotSqFt),
     countyTurfPriorSf: p.countyTurfPriorSf ?? null,
     // The ceiling is only forwarded when the request's dimensions still match
     // the county dimensions it was computed from (codex #3224 P1): both
@@ -6399,13 +6426,15 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
 // Same shared resolver as admin-estimate-persistence, fed the same signals
 // the save body carries (address + group anchor) — never a client key list.
 async function resolveCalculateQualifyingEvidence(options = {}, resolver = null) {
-  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [] };
-  const customerId = options?.existingCustomerId;
-  if (customerId == null || String(customerId).trim() === '') return empty;
+  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [], recurringCustomer: false };
+  const customerId = String(options?.existingCustomerId ?? '').trim();
+  if (!customerId) return empty;
   const resolve = resolver || (async (id, scope) => {
     const db = require('../models/db');
-    const { resolveCustomerQualifyingEvidence } = require('../services/waveguard-existing-services');
-    return resolveCustomerQualifyingEvidence(db, { customerId: id, ...scope, logger });
+    const { resolveCustomerQualifyingEvidence, isActivePlanCustomer } = require('../services/waveguard-existing-services');
+    const res = await resolveCustomerQualifyingEvidence(db, { customerId: id, ...scope, logger });
+    const recurringCustomer = await isActivePlanCustomer(db, id, { strict: true });
+    return { ...res, recurringCustomer };
   });
   const evidence = await resolve(String(customerId), {
     address: typeof options.address === 'string' && options.address.trim() ? options.address.trim() : null,
@@ -6415,6 +6444,7 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   return {
     priorQualifyingServices: clean(evidence?.tierKeys),
     setupWaiverPriorQualifyingServices: clean(evidence?.setupWaiverKeys),
+    recurringCustomer: evidence?.recurringCustomer === true,
     // The property scope the save's membership snapshot uses — the tick
     // list below must list exactly the rows a save would freeze.
     groupedEstimate: evidence?.groupedEstimate === true,
@@ -6510,6 +6540,7 @@ router.post('/calculate-estimate', async (req, res) => {
       evidence = await resolveCalculateQualifyingEvidence(options || {});
       v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
       v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+      require('../services/estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, evidence);
       if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
         const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');
         v1Input.verifiedActiveMonthlyCommercialPestPlan = await hasActiveMonthlyCommercialPestPlan(

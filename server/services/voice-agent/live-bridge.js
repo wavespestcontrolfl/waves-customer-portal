@@ -863,40 +863,10 @@ class LiveBridge {
     this.onHandoffOutputAudio(t, last >= 0);
   }
 
-  // Adaptive LUT gain targeting -16 dBFS voiced RMS with soft-clip protection.
-  // Silence-only chunks and already-loud chunks (>= -16 dBFS) pass through
-  // byte-identically with zero extra allocation.
   optimizeOutboundAudio(slice, rawDelta) {
-    let voicedSqSum = 0;
-    let voicedCount = 0;
-    for (let i = 0; i < slice.length; i += 1) {
-      const b = slice[i];
-      if (VOICED_BYTE[b]) {
-        voicedSqSum += MULAW_SQUARE[b];
-        voicedCount += 1;
-      }
-    }
-    if (voicedCount === 0) return rawDelta !== null ? rawDelta : slice.toString('base64');
-    const rms = Math.sqrt(voicedSqSum / voicedCount);
-    // Already at or above -16 dBFS: immediately reset gain to 0 dB and pass
-    // through byte-identically (no residual boost after a quiet chunk).
-    if (rms >= OUTBOUND_TARGET_RMS) {
-      this.outboundGainDb = 0;
-      return rawDelta !== null ? rawDelta : slice.toString('base64');
-    }
-    const desiredDb = Math.min(OUTBOUND_MAX_GAIN_DB, 20 * Math.log10(OUTBOUND_TARGET_RMS / rms));
-    if (this.outboundGainDb === null) {
-      this.outboundGainDb = desiredDb;
-    } else {
-      const alpha = desiredDb < this.outboundGainDb ? OUTBOUND_GAIN_ATTACK : OUTBOUND_GAIN_RELEASE;
-      this.outboundGainDb += alpha * (desiredDb - this.outboundGainDb);
-    }
-    const step = Math.max(0, Math.min(OUTBOUND_GAIN_LUTS.length - 1, Math.round(this.outboundGainDb / OUTBOUND_GAIN_STEP_DB)));
-    if (step === 0) return rawDelta !== null ? rawDelta : slice.toString('base64');
-    const lut = OUTBOUND_GAIN_LUTS[step];
-    const out = Buffer.allocUnsafe(slice.length);
-    for (let i = 0; i < slice.length; i += 1) out[i] = lut[slice[i]];
-    return out.toString('base64');
+    const res = optimizeOutboundAudioFrame(slice, rawDelta, this.outboundGainDb);
+    this.outboundGainDb = res.gainDb;
+    return res.payload;
   }
 
   // A reply's delay runs from the caller's last speech to the reply's first
@@ -1987,6 +1957,28 @@ class LiveBridge {
   }
 }
 
+function optimizeOutboundAudioFrame(slice, rawDelta = null, gainDb = null) {
+  let voicedSqSum = 0;
+  let voicedCount = 0;
+  for (let i = 0; i < slice.length; i += 1) {
+    const b = slice[i];
+    if (!VOICED_BYTE[b]) continue;
+    voicedSqSum += MULAW_SQUARE[b];
+    voicedCount += 1;
+  }
+  if (voicedCount === 0) return { payload: rawDelta !== null ? rawDelta : slice.toString('base64'), gainDb };
+  const rms = Math.sqrt(voicedSqSum / voicedCount);
+  if (rms >= OUTBOUND_TARGET_RMS) return { payload: rawDelta !== null ? rawDelta : slice.toString('base64'), gainDb: 0 };
+  const desiredDb = Math.min(OUTBOUND_MAX_GAIN_DB, 20 * Math.log10(OUTBOUND_TARGET_RMS / rms));
+  const nextGain = gainDb === null ? desiredDb : gainDb + (desiredDb < gainDb ? OUTBOUND_GAIN_ATTACK : OUTBOUND_GAIN_RELEASE) * (desiredDb - gainDb);
+  const step = Math.max(0, Math.min(OUTBOUND_GAIN_LUTS.length - 1, Math.round(nextGain / OUTBOUND_GAIN_STEP_DB)));
+  if (step === 0) return { payload: rawDelta !== null ? rawDelta : slice.toString('base64'), gainDb: nextGain };
+  const lut = OUTBOUND_GAIN_LUTS[step];
+  const out = Buffer.allocUnsafe(slice.length);
+  for (let i = 0; i < slice.length; i += 1) out[i] = lut[slice[i]];
+  return { payload: out.toString('base64'), gainDb: nextGain };
+}
+
 function runLiveBridge(twilioWs, params, deps) {
   return new LiveBridge(twilioWs, params, deps).start();
 }
@@ -1994,6 +1986,7 @@ function runLiveBridge(twilioWs, params, deps) {
 module.exports = {
   runLiveBridge,
   LiveBridge,
+  optimizeOutboundAudioFrame,
   buildLiveInstructions,
   buildSessionStart,
   admitReservation,

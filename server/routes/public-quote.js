@@ -12,6 +12,7 @@ const { stampLeadFunnelRow, bridgeLeadFunnelStage, LEAD_STATUS_TO_FUNNEL_STAGE }
 const WIZARD_LEAD_REUSE_DAYS = 30;
 
 const { firstSourceEvidenceObjectSql, sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
+const { applyTrustedTurfToPublicEngineInput } = require('../services/property-lookup/manatee-pixel-turf');
 const QUOTE_FIRST_SOURCE_EVIDENCE_SQL = firstSourceEvidenceObjectSql({ incomingDataSql: 'source_stage.incoming' });
 const QUOTE_CARRIED_KEYS_SQL = "jsonb_strip_nulls(jsonb_build_object('additional_properties', COALESCE(extracted_data, '{}'::jsonb)->'additional_properties', 'timeline', COALESCE(extracted_data, '{}'::jsonb)->'timeline', 'duplicate_of_lead_id', COALESCE(extracted_data, '{}'::jsonb)->'duplicate_of_lead_id', 'won_estimate_id', COALESCE(extracted_data, '{}'::jsonb)->'won_estimate_id', 'address_unverified', COALESCE(extracted_data, '{}'::jsonb)->'address_unverified', 'address_verdict', COALESCE(extracted_data, '{}'::jsonb)->'address_verdict'))";
 const QUOTE_SNAPSHOT_CARRIED_KEYS_SQL = "jsonb_strip_nulls(jsonb_build_object('additional_properties', COALESCE(extracted_data, '{}'::jsonb)->'additional_properties', 'timeline', COALESCE(extracted_data, '{}'::jsonb)->'timeline', 'won_estimate_id', COALESCE(extracted_data, '{}'::jsonb)->'won_estimate_id', 'address_unverified', COALESCE(extracted_data, '{}'::jsonb)->'address_unverified', 'address_verdict', COALESCE(extracted_data, '{}'::jsonb)->'address_verdict'))";
@@ -1075,31 +1076,9 @@ function estimateBlocksBookingHandoff(estimate) {
   return engineSummaryHasMixedBilling(estimate?.summary || {}, { lineItems: estimate?.lineItems || [] });
 }
 
-// Services with no self-bookable slot shape: bed bug treatment is multi-visit
-// with prep coordination, and bookingServiceFor('Bed Bug Treatment') falls
-// through to the generic 60-minute pest_control slot — undersized and
-// mis-labeled. These quotes show the price but the office schedules them.
-const NO_SELF_BOOK_LINE_SERVICES = new Set([
-  'bed_bug',
-  // Cataloged booking_enabled=false (300–360 min visits): instant price,
-  // never a self-book slot (GH codex #3585).
-  'plugging',
-  'top_dressing',
-  // Standalone cockroach package (catalog cockroach_control): the self-book
-  // funnel collapses the product to the generic pest_control key and persists
-  // a visit with no catalog service_id, so completion could never resolve the
-  // two-treatment profile that schedules the included second visit. Same
-  // rule as bed_bug, the other TWO_TREATMENT_PACKAGE_KEYS member: instant
-  // price, the owner books the first visit (codex #3842 r1 P1).
-  'pest_initial_roach',
-  // Fire Ant Yard Treatment & Area Add-Ons (GATE_TURF_PRICING_V2): instant quote only; office schedules.
-  'area_addon_fire_ant_yard',
-  'area_addon',
-]);
-function estimateBlocksSelfBookLink(estimate) {
-  return estimateBlocksBookingHandoff(estimate)
-    || (estimate?.lineItems || []).some((l) => l && NO_SELF_BOOK_LINE_SERVICES.has(l.service));
-}
+// Office-only quote shapes (bed bug, seasonal lawn renovations, honey bee) share one predicate with booking-pay-at-visit.js.
+const isKeyedOrOfficeOnlyQuote = ({ keyedService, serviceInterest, services }) => Boolean((keyedService && keyedService.booking_enabled === false) || /honey\s*bee/i.test(String(serviceInterest || '')) || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE');
+const estimateBlocksSelfBookLink = (estimate) => estimateBlocksBookingHandoff(estimate) || require('../services/scheduling/service-booking-policy').hasOfficeOnlyWizardQuote(estimate?.lineItems || []);
 
 function compactServiceInterestPart(value) {
   const text = String(value || '').trim();
@@ -1397,6 +1376,26 @@ function isResidentialVerificationHold(reason, manualQuoteLine) {
   if (String(manualQuoteLine?.service || '').startsWith('commercial_')) return false;
   const reasons = Array.isArray(manualQuoteLine?.manualReviewReasons) ? manualQuoteLine.manualReviewReasons : [];
   return OPEN_PARCEL_BASIS_REASONS.has(reason) || reasons.some((r) => OPEN_PARCEL_BASIS_REASONS.has(r));
+}
+// Plain-English labels for admin Bell notifications so internal snake_case
+// hold keys never surface in the owner's feed (owner ruling 2026-12-07).
+const RESIDENTIAL_VERIFICATION_LABELS = Object.freeze({
+  low_confidence_turf_requires_field_verification: 'needs yard size check',
+  lot_size_requires_verification: 'needs lot size check',
+  home_size_above_public_limit: 'home size above calculator limit',
+  flea_home_over_4000_sqft_review: 'home over 4,000 sq ft',
+  stories_estimated: 'story count needs check',
+  mosquito_treatable_area_unverified: 'needs outdoor area check',
+  unit_in_multi_unit_building: 'condo or multi-unit home',
+  unknown_grass_type_priced_st_augustine: 'grass type needs check',
+  lawn_v13_bahia_no_program: 'Bahia grass needs manual review',
+  open_parcel_basis_unconfirmed_footprint: 'needs home footprint check',
+  open_parcel_basis_footprint_over_half_lot: 'needs planting-bed area check',
+});
+function residentialVerificationLabel(reason) {
+  const key = String(reason || '').trim();
+  if (!key) return 'needs property check';
+  return RESIDENTIAL_VERIFICATION_LABELS[key] || key.replace(/_/g, ' ');
 }
 
 const PUBLIC_QUOTE_SERVICE_KEYS = [
@@ -2098,23 +2097,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // estimate; dropping it lands on the lot fallback → LOW → review
     // (GH codex P1 on 5b23b152d). An uncapped estimate is lot-independent
     // and forwards regardless.
-    const parcelCapStale = trustedTurf.turfCappedToParcel === true
-      && Number(trustedTurf.lotSqFt) > 0
-      && Math.abs(Number(lot) - Number(trustedTurf.lotSqFt)) > 1;
-    // A flagged condo profile's vision turf measures the SHARED
-    // development's grounds — condo records deliberately skip the parcel
-    // turf cap — so it must not forward even after the customer confirms a
-    // corrected lot (the confirmation fixes the LOT, not the turf scope;
-    // the engine would still prefer the shared-grounds turf — GH codex P1
-    // on 91b9c656a). Lawn then falls to the corrected lot's fallback → LOW
-    // → the #3622 review gate, until an explicit turf area is supplied.
-    // measuredTurfSf above is a real measurement of the serviced area and
-    // forwards regardless.
-    if (!parcelCapStale && !condoScopeLotFlag) {
-      engineInput.estimatedTurfSf = num(trustedTurf.estimatedTurfSf);
-      if (trustedTurf.turfSource) engineInput.turfSource = trustedTurf.turfSource;
-      if (trustedTurf.turfCappedToParcel === true) engineInput.turfCappedToParcel = true;
-    }
+    applyTrustedTurfToPublicEngineInput(engineInput, trustedTurf, lot, condoScopeLotFlag, num);
     if (num(trustedTurf.countyTurfPriorSf) !== undefined) engineInput.countyTurfPriorSf = num(trustedTurf.countyTurfPriorSf);
     // The county-derived ceiling clamps a vision estimate that exceeds the
     // trusted county geometry (computeTurfArea's plausible-max path) — the
@@ -4092,7 +4075,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             : quoteRequiredReason === 'mosquito_lot_above_2_acres'
               ? `${serviceInterest} · ${manualQuoteLine?.mosquitoLotAtRecordCap === true ? MOSQUITO_LOT_AT_RECORD_CAP_TEXT : 'Lot above 2 acres: set the mosquito price by hand'} · ${quoteFullAddress}`
             : isResidentialVerificationHold(quoteRequiredReason, manualQuoteLine)
-              ? `${serviceInterest} · needs property confirmation (${quoteRequiredReason}) · ${quoteFullAddress}`
+              ? `${serviceInterest} · needs property confirmation (${residentialVerificationLabel(quoteRequiredReason)}) · ${quoteFullAddress}`
               : `${serviceInterest} · commercial manual quote · ${quoteFullAddress}`)
           : isOneTimeOnly
             ? `${serviceInterest} · $${Math.round(oneTimeTotal)} one-time · ${quoteFullAddress}`
@@ -4121,7 +4104,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // one-time add-on) and bed bug (no right-sized bookable slot).
     // A keyed product the Service Library has set booking_enabled=false
     // prices instantly but never mints a self-book slot (GH codex #3585).
-    const keyedNotBookable = !!(keyedService && keyedService.booking_enabled === false);
+    const keyedNotBookable = isKeyedOrOfficeOnlyQuote({ keyedService, serviceInterest, services });
     // A house number the county roll could not vouch for gets NO self-book
     // link and no website publication: the price still shows, but the
     // visitor must not book (or publish) the bad address before the
@@ -4228,7 +4211,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         let recurringServiceLabelParam = null;
         if (isOneTimeOnly) {
           const { bookingServiceFor } = require('./estimate-public');
-          const bookingService = bookingServiceFor(serviceInterest);
+          const bookingService = bookingServiceFor(serviceInterest, keyedService);
           bookingServiceId = bookingService.id;
           bookingServiceLabel = serviceInterest || bookingService.label;
         } else {
@@ -4997,6 +4980,7 @@ module.exports._internals = {
   quoteOnRequestEstimate,
   isPricedByTeamReason,
   isManualQuoteLine,
+  residentialVerificationLabel,
   buildExistingCustomerPublicQuoteUpdates,
   findExistingCustomerByContact,
   setupFeeQuoteBasisForEstimate,

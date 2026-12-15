@@ -36,8 +36,8 @@ function heldTouchSkipReason(heldTouch) {
   return heldTouch?.kind === "friction" ? "ask_held_friction" : "ask_held_repeat";
 }
 
-async function precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
-  if (!recipientIsAccountHolder || !techVoice || fixedDay0) return false;
+async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
+  if (actualChannel !== "sms" || noLinkSend || sequenceId == null || !customer?.id) return false;
   const Drafter = require("./review-ask-drafter");
   if (typeof Drafter.holdIfRecentFriction !== "function") return false;
   return Drafter.holdIfRecentFriction({
@@ -85,14 +85,14 @@ const TECH_FALLBACK_SMS = "Your tech";
 // Legacy (non-cadence) post-service ask: a separate text this long after
 // completion when the operator picks no timing.
 const LEGACY_REVIEW_DELAY_MINUTES = 120;
-// GATE_REVIEW_ASK_AFTER_REPORT (owner 2026-10-22): the Automatic Day-0 ask is
-// due this many minutes after enrollment (the report text, or the payment
-// that lifts the unpaid-invoice hold), for every service line.
+// The Automatic Day-0 ask is due this many minutes after enrollment (the
+// report text, or the payment that lifts the unpaid-invoice hold), for every
+// service line.
 const REVIEW_AFTER_REPORT_DELAY_MINUTES = 10;
 
 /**
- * GATE_REVIEW_ASK_AFTER_REPORT: when is the Automatic Day-0 ask due, given what
- * is known about the report text? `anchor` = { status, at }:
+ * When is the Automatic Day-0 ask due, given what is known about the report
+ * text? `anchor` = { status, at }:
  *   sent  the completion text went out at `at` (default now)   -> max(now, at) + 10 min
  *   paid  enrolled at payment; that text went out long before  -> now + 10 min
  * Anything else (no anchor) returns null: the caller keeps the smart send
@@ -124,9 +124,6 @@ function reportTextAnchorFromNotes(notes, { atPayment = false } = {}) {
 function structuredNotesObject(raw) {
   if (typeof raw !== "string") return raw || {};
   try { return JSON.parse(raw); } catch { return {}; }
-}
-function reviewAskAfterReportOn() {
-  return require("../config/feature-gates").reviewAskAfterReportLive();
 }
 
 // GATE_REVIEW_ASK_RESULTS_VISIT (owner 2026-11-20, Tech Rewards Plan D6 R2): lawn and
@@ -862,18 +859,16 @@ function calculateReviewSendPlan(completedAt, serviceType, { jitter: withJitter 
   return { at, kind, bucket, earliestAt, latestAt };
 }
 
-// processReviewSequences runs at :14 and :44 (scheduler.js — kept in step by
-// review-sequences.test.js). A cadence row's next_run_at is when it becomes
-// ELIGIBLE; the text goes out at the first tick on or after it. The Reviews
-// page shows that tick, not the eligibility instant (codex #4140 r4 P2).
-const REVIEW_CADENCE_TICK_MINUTES = [14, 44];
-// GATE_REVIEW_SENDER_EVERY_5_MIN: the same job on every fifth minute of its
-// own offset (scheduler.js registers these minutes and runs only on the live table).
+// processReviewSequences runs every 5 minutes on its own offset (:04 ... :59;
+// scheduler.js — kept in step by review-sequences.test.js). A cadence row's
+// next_run_at is when it becomes ELIGIBLE; the text goes out at the first tick
+// on or after it. The Reviews page shows that tick, not the eligibility
+// instant (codex #4140 r4 P2).
 const REVIEW_EVERY_5_TICK_MINUTES = [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59];
-// The minutes processReviewSequences runs on now: one table for the cron
+// The minutes processReviewSequences runs on: one table for the cron
 // filter, the Reviews page ticks and the completion panel preview.
 function reviewCadenceTickMinutes() {
-  return require("../config/feature-gates").isEnabled("reviewSenderEvery5Min") ? REVIEW_EVERY_5_TICK_MINUTES : REVIEW_CADENCE_TICK_MINUTES;
+  return REVIEW_EVERY_5_TICK_MINUTES;
 }
 // The legacy (cadences-off) path: processScheduled runs on the scheduler's
 // `*/15` cron (kept in step by review-sequences.test.js), and a legacy row's
@@ -1171,7 +1166,55 @@ async function reviewAskDeliveryEvidenceFor(requests) {
 // (delete this request's reservation once nothing usable stands behind it)
 // is likewise the seam's releaseUnsent, called by requestId below.
 
+function parseFutureClampedDate(raw) {
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(Math.max(parsed.getTime(), Date.now()));
+}
+
+function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType }) {
+  const overrideAt = parseFutureClampedDate(firstTouchAtOverride);
+  if (overrideAt) return { firstTouchAt: overrideAt, timingReason: "operator_timing" };
+  const explicitDelay = Number(delayMinutes);
+  if (delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay)) {
+    return { firstTouchAt: new Date(Date.now() + Math.max(0, explicitDelay) * 60000), timingReason: "operator_timing" };
+  }
+  const reportDueAt = afterReportDueAt(reportTextAnchor);
+  if (reportDueAt !== null) return { firstTouchAt: reportDueAt, timingReason: "after_report" };
+  if (customReviewDelayDays === 0) return { firstTouchAt: new Date(), timingReason: "smart_window" };
+  const baseAt = completedAt ? new Date(completedAt) : new Date();
+  return { firstTouchAt: calculateReviewSendPlan(baseAt, svcType).at, timingReason: "smart_window" };
+}
+
 // ══════════════════════════════════════════════════════════════
+// Owner ruling 2026-12-07 ("do ll 4"): defer an unsent post-service review ask
+// while the customer has an unpaid failed-payment invoice, WITHOUT advancing
+// the sequence step so it sends automatically once payment settles.
+const PAYMENT_FAILED_DEFER_WINDOW_MS = 72 * 3600000;
+const PAYMENT_FAILED_RECHECK_MS = 15 * 60000;
+async function paymentFailedDeferUntil(seq) {
+  if (!seq?.customer_id || seq.started_by !== "post_service" || Number(seq.touches_sent || 0) !== 0 || seq.customer_requested) return null;
+  if (Date.now() - new Date(seq.started_at || 0).getTime() > PAYMENT_FAILED_DEFER_WINDOW_MS) return null;
+  const cutoff = new Date(Date.now() - PAYMENT_FAILED_DEFER_WINDOW_MS);
+  const hit = await require("./review-ask-drafter").recentUnpaidPaymentFailureFriction(seq.customer_id, cutoff);
+  return hit ? new Date(Date.now() + PAYMENT_FAILED_RECHECK_MS) : null;
+}
+
+function isHeldReportCandidate(seq) {
+  return Boolean(seq.service_record_id) && seq.started_by === "post_service"
+    && Number(seq.current_step || 0) === 0 && Number(seq.touches_sent || 0) === 0
+    && !seq.customer_requested && parseDecision(seq.decision)?.reason === "smart_window"
+    && Date.now() - new Date(seq.started_at || 0).getTime() <= 24 * 3600000;
+}
+
+function preSendSuppressionReason(request, customer) {
+  if (request.template_key === "yearly_ask") return "yearly_removed";
+  if (customer && customer.deleted_at) return "customer-deleted";
+  if (customer && customer.has_left_google_review) return "already-reviewed-flag";
+  return null;
+}
+
 const ReviewService = {
   completionReviewDelay(notes = {}) {
     // The completion panel's explicit timing selection (Now / Tomorrow 8 AM
@@ -1780,13 +1823,11 @@ const ReviewService = {
         const isFollowUpChild = !visitDeclaredInitial && !!(svc.parent_service_id || svc.followup_source_service_id);
 
         if (liveChild) {
-          // Another treatment in this series is still on the books. An
-          // unlinked earlier line visit already carried the first ask
-          // (codex #3243 r3 P1) — a linked child alone doesn't make this
-          // the series opener.
+          // Owner ruling 2026-12-04: multi-treatment / two-visit jobs wait
+          // until after the final treatment (no Visit-1 review ask).
           return isFollowUpChild || trapPrior
             ? { skip: "multi_treatment_middle" }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (anyChild) {
           // Only COMPLETED children remain: the series moved past this visit
@@ -1898,7 +1939,7 @@ const ReviewService = {
           }
           return trapPrior
             ? { plan: OUTREACH.DEFAULT_SEQUENCE_PLAN, seriesFinal: true }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (TWO_TREATMENT_PACKAGE_KEYS.has(svc.service_key)) {
           // Named two-treatment package with no child linkage — position in
@@ -1925,7 +1966,7 @@ const ReviewService = {
             .first();
           return prior
             ? { plan: OUTREACH.DEFAULT_SEQUENCE_PLAN, seriesFinal: true }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (svc.is_recurring === true) {
           return { plan: OUTREACH.RECURRING_SEQUENCE_PLAN };
@@ -2004,9 +2045,9 @@ const ReviewService = {
     // Completion panel "Customer asked for the link": { by, at, source }.
     // Recorded on the sequence; the ask still goes at the next cadence tick.
     customerRequested = null,
-    // GATE_REVIEW_ASK_AFTER_REPORT: what happened to the report text
-    // ({ status: 'sent'|'paid', at }). Gate off: ignored.
+    // What happened to the report text ({ status: 'sent'|'paid', at }).
     reportTextAnchor = null,
+    askContext, firstTouchAtOverride, customReviewDelayDays,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
@@ -2037,14 +2078,12 @@ const ReviewService = {
           return { started: false, reason: resultsSkip };
         }
       }
-      // GATE_REVIEW_ASK_AFTER_REPORT is cadence mode only: this legacy path
-      // ignores it (no anchor, no +10), exactly as before.
+      // Cadence mode only: this legacy path uses delayMinutes / legacyDelayMinutes.
       return this.create({
         customerId,
         serviceRecordId,
         triggeredBy,
-        // GATE_REVIEW_ASK_AFTER_REPORT: a caller's historical default (120)
-        // gives way to the 10-minute rule; an explicit operator delay stays.
+        // A caller's historical default (120) or an explicit operator delay.
         delayMinutes: delayMinutes !== undefined && delayMinutes !== null ? delayMinutes : legacyDelayMinutes,
         techName,
         serviceType,
@@ -2085,27 +2124,9 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${resolved.skip})`);
         return { started: false, reason: resolved.skip };
       }
-      // An explicit timing choice (completion panel "Now"/"Tomorrow 8 AM"/
-      // custom, invoice scheduled minutes) wins over the smart send window —
-      // the operator's selection must not be silently ignored in cadence
-      // mode (Codex P2, r2). 0 = "Now" → first cron tick.
-      const explicitDelay = Number(delayMinutes);
-      const explicitTiming = delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay);
-      // GATE_REVIEW_ASK_AFTER_REPORT: Automatic = 10 minutes after the report
-      // text for every service line (afterReportDueAt): sent -> after its send,
-      // paid -> after payment. Any other report (held for the morning, the App,
-      // failed, blocked, unknown) keeps the smart window. Explicit timing above
-      // still wins.
-      const reportDueAt = !explicitTiming && reviewAskAfterReportOn() ? afterReportDueAt(reportTextAnchor) : null;
-      const afterReport = reportDueAt !== null;
-      const firstTouchAt = explicitTiming
-        ? new Date(Date.now() + Math.max(0, explicitDelay) * 60000)
-        : afterReport
-          ? reportDueAt
-          : calculateReviewSendPlan(
-            completedAt ? new Date(completedAt) : new Date(),
-            svcType,
-          ).at;
+      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({
+        delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType,
+      });
       const result = await this.startReviewSequence({
         customerId,
         serviceRecordId,
@@ -2117,8 +2138,9 @@ const ReviewService = {
         plan: resolved.plan,
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
+        askContext,
         decision: sequenceDecision({
-          reason: customerRequested ? "customer_requested" : explicitTiming ? "operator_timing" : afterReport ? "after_report" : "smart_window",
+          reason: customerRequested ? "customer_requested" : timingReason,
           plannedAt: firstTouchAt,
           nextEvalAt: firstTouchAt,
         }),
@@ -2139,11 +2161,11 @@ const ReviewService = {
     }
   },
 
-  // GATE_REVIEW_ASK_AFTER_REPORT anchor for the completion enrollment: what
-  // became of the record's report text. Null when the gate is off, on a failed
-  // lookup, or when no confirmable text left (the smart window then applies).
+  // Anchor for the completion enrollment: what became of the record's report
+  // text. Null on a failed lookup or when no confirmable text left (the smart
+  // window then applies).
   async reportTextAnchorForRecord(serviceRecordId) {
-    if (!serviceRecordId || !reviewAskAfterReportOn()) return null;
+    if (!serviceRecordId) return null;
     try {
       const row = await db("service_records").where({ id: serviceRecordId }).first("structured_notes");
       return reportTextAnchorFromNotes(structuredNotesObject(row?.structured_notes));
@@ -2153,32 +2175,32 @@ const ReviewService = {
     }
   },
 
-  // GATE_REVIEW_ASK_AFTER_REPORT for a report the send window held for the
-  // morning: enrollment kept the smart window (no confirmable text yet). When
-  // the held report's replay is accepted as a TEXT, the untouched Day-0 ask
-  // still planned on that window is re-planned to 10 minutes from now, in one
-  // conditional write: earlier when its window was later, later when its window
-  // was sooner (the 10-minute floor after a delayed replay). A row the runner
-  // has claimed (next_run_at NULL) is skipped; a re-run (finalize-only retry)
-  // finds the row already 'after_report' and does nothing. The channel is the
-  // replay's own (first pass) or read from the accepted provider id (a Twilio
-  // SMS/MMS SID; an App push has none), so crash recovery still applies it.
-  // Anything unconfirmed — the App, no provider proof, cadences off, an
-  // explicit or customer-requested timing, a decision another deferral
-  // rewrote — leaves the smart window. Never throws.
-  // GATE_REVIEW_ASK_AFTER_REPORT: when an untouched Day-0 post-service
-  // smart-window ask may go, given its own held report: still queued
-  // (completionSmsStatus 'deferred') -> re-check in 5 minutes; delivered under
-  // 10 minutes ago (completionSmsDeferredDeliveredAt, stamped by the replay's
-  // finalize) -> 10 minutes after that delivery. This is the 10-minute floor
-  // from the runner's side, so it holds even before (or without) the replay's
+  // For a report the send window held for the morning: enrollment kept the
+  // smart window (no confirmable text yet). When the held report's replay is
+  // accepted as a TEXT, the untouched Day-0 ask still planned on that window
+  // is re-planned to 10 minutes from now, in one conditional write: earlier
+  // when its window was later, later when its window was sooner (the
+  // 10-minute floor after a delayed replay). A row the runner has claimed
+  // (next_run_at NULL) is skipped; a re-run (finalize-only retry) finds the
+  // row already 'after_report' and does nothing. The channel is the replay's
+  // own (first pass) or read from the accepted provider id (a Twilio SMS/MMS
+  // SID; an App push has none), so crash recovery still applies it. Anything
+  // unconfirmed — the App, no provider proof, cadences off, an explicit or
+  // customer-requested timing, a decision another deferral rewrote — leaves
+  // the smart window. Never throws.
+  // When an untouched Day-0 post-service smart-window ask may go, given its
+  // own held report: still queued (completionSmsStatus 'deferred') -> re-check
+  // in 5 minutes; delivered under 10 minutes ago
+  // (completionSmsDeferredDeliveredAt, stamped by the replay's finalize) ->
+  // 10 minutes after that delivery. This is the 10-minute floor from the
+  // runner's side, so it holds even before (or without) the replay's
   // pullAskAfterHeldReport. Null otherwise. Bounded at 24 hours from
   // enrollment; a failed read never holds (the ask keeps today's behavior).
   async _heldReportQueuedRetryAt(seq) {
-    if (!seq.service_record_id || seq.started_by !== "post_service" || Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return null;
-    if (seq.customer_requested || parseDecision(seq.decision)?.reason !== "smart_window" || Date.now() - new Date(seq.started_at || 0).getTime() > 24 * 3600000) return null;
+    const payFailUntil = await paymentFailedDeferUntil(seq);
+    if (payFailUntil) return payFailUntil;
+    if (!isHeldReportCandidate(seq)) return null;
     try {
-      if (!reviewAskAfterReportOn()) return null;
       const row = await db("service_records").where({ id: seq.service_record_id }).first("structured_notes");
       const notes = structuredNotesObject(row?.structured_notes);
       if (notes.completionSmsStatus === "deferred") return new Date(Date.now() + 5 * 60000);
@@ -2204,7 +2226,7 @@ const ReviewService = {
   async pullAskAfterHeldReport(serviceRecordId, { channel = null, deliveredAt = Date.now() } = {}) {
     if (!serviceRecordId || !["sms", "mms"].includes(channel)) return { pulled: 0 };
     try {
-      if (!reviewAskAfterReportOn() || !require("../config/feature-gates").isEnabled("reviewSequences")) return { pulled: 0 };
+      if (!require("../config/feature-gates").isEnabled("reviewSequences")) return { pulled: 0 };
       const pending = () => db("review_sequences")
         .where({ service_record_id: serviceRecordId, status: "active", current_step: 0, touches_sent: 0, started_by: "post_service" })
         .whereNull("customer_requested")
@@ -2235,7 +2257,7 @@ const ReviewService = {
   // are sent or suppressed, so a 'sent' effect anchors the ask to that text; a
   // suppressed or missing one keeps the smart window.
   async reportTextAnchorForVisit(visitId, database = db) {
-    if (!visitId || !reviewAskAfterReportOn()) return null;
+    if (!visitId) return null;
     try {
       // A summary held by quiet hours counts too: its 8 AM replay is a plain
       // text (deferSummarySms queues SMS, no App routing), and this enrollment
@@ -2299,9 +2321,9 @@ const ReviewService = {
         return { enrolled: false, reason: "visit_outcome" };
       }
       const delayMinutes = this.completionReviewDelay(notes);
-      // GATE_REVIEW_ASK_AFTER_REPORT: a report text that went out at completion
-      // went long before this payment, so the ask is due 10 minutes after it;
-      // any other report keeps the smart window from the payment.
+      // A report text that went out at completion went long before this payment,
+      // so the ask is due 10 minutes after it; any other report keeps the smart
+      // window from the payment.
       const reportTextAnchor = reportTextAnchorFromNotes(notes, { atPayment: true });
       // Legacy create() dedupes by service_record_id; the cadence path
       // dedupes per service record too (startReviewSequence) on top of the
@@ -2313,10 +2335,11 @@ const ReviewService = {
         triggeredBy: "auto",
         delayMinutes,
         legacyDelayMinutes: LEGACY_REVIEW_DELAY_MINUTES,
-        ...(reviewAskAfterReportOn() && reportTextAnchor ? { reportTextAnchor } : {}),
+        ...(reportTextAnchor ? { reportTextAnchor } : {}),
         customerRequested: notes.customerRequestedReview && typeof notes.customerRequestedReview === "object"
           ? notes.customerRequestedReview
           : null,
+        ...require('./post-visit-followup').reviewEnrollOverrides(notes),
       });
       // Honest outcome (codex #3235 r11 P1): the paid webhook is one-shot,
       // so a swallowed plan_resolution_failed here would silently lose the
@@ -2444,27 +2467,17 @@ const ReviewService = {
     const customer = await db("customers")
       .where({ id: request.customer_id })
       .first();
-    // Soft-deleted customers get no outbound asks.
-    if (customer && customer.deleted_at) {
+    // Suppress retired yearly asks, soft-deleted customers, and already-reviewed flags before sending.
+    const suppressReason = preSendSuppressionReason(request, customer);
+    if (suppressReason) {
       await db("review_requests").where({ id: requestId }).update({
         status: "suppressed",
       });
       // PII: ID-only per AGENTS.md.
       logger.info(
-        `[review] Suppressed request (customerId=${customer.id} requestId=${requestId} reason=customer-deleted)`,
+        `[review] Suppressed request (customerId=${request.customer_id} requestId=${requestId} reason=${suppressReason})`,
       );
-      return;
-    }
-    // Skip customers a CSR has flagged as already-reviewed (Customer 360 toggle).
-    if (customer && customer.has_left_google_review) {
-      await db("review_requests").where({ id: requestId }).update({
-        status: "suppressed",
-      });
-      // PII: ID-only per AGENTS.md.
-      logger.info(
-        `[review] Suppressed request (customerId=${customer.id} requestId=${requestId} reason=already-reviewed-flag)`,
-      );
-      return;
+      return suppressReason === "yearly_removed" ? { refused: "yearly_removed" } : undefined;
     }
     // Send-time guard (services/review-click-guard.js): the customer already
     // tapped a tracked review link since this ask's visit (or since it was
@@ -4907,14 +4920,12 @@ const ReviewService = {
     // the channel, so an unavailable channel is a refusal, never a swap to
     // the other one. Default false keeps the cadence's cross-channel fallback.
     strictChannel = false,
-    // The yearly review ask (started_by 'yearly') goes by text only: no email leg, no swap to
-    // email when the phone is missing, suppressed or opted out. Those end the cadence instead.
-    smsOnly = false,
     // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
-    staffComposer,
+    staffComposer, askContext,
   }) {
+    if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
     if (customer.has_left_google_review) {
@@ -5014,18 +5025,7 @@ const ReviewService = {
     const { getServiceContact } = require("./customer-contact");
     // The SMS identity also waits for a contact's own YES (recipient-optin.js).
     const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
-    // A yearly (SMS-only) send resolves strictly: a failed recipient read retries the step
-    // instead of texting the account holder on a fallback. Other sends keep the fallback.
-    let contact;
-    try {
-      contact = await resolveServiceContactSmsRecipient(customer, { failClosed: smsOnly });
-    } catch (err) {
-      if (!smsOnly) throw err;
-      logger.warn(`[review] yearly recipient lookup failed (customerId=${customer.id}): ${err.code || "error"}`);
-      return manageRetryVia === "sequence"
-        ? { ok: false, retryable: true, reason: "recipient_unavailable" }
-        : { ok: false, terminal: true, reason: "recipient_unavailable" };
-    }
+    const contact = await resolveServiceContactSmsRecipient(customer);
     const emailContact = getServiceContact(customer);
 
     // Load consent prefs once. Channel resolution is OPT-OUT-AWARE and honors
@@ -5068,10 +5068,7 @@ const ReviewService = {
     // consent gate, so it fails CLOSED: it requires an existing prefs row with
     // review + email enabled (parity with SMS's NO_CONSENT_RECORD on a missing
     // row) and a clean prefs read.
-    // An SMS-only (yearly) ask texts a valid US / Canada number only, the same rule the picker
-    // applied (the dispatch normalizer reads any ten digits as +1).
-    const nanpOk = !smsOnly || require("../utils/phone").isValidNanpNumber(contact.phone);
-    const canSms = !!contact.phone && !smsBlocked && !phoneSuppressed && nanpOk;
+    const canSms = !!contact.phone && !smsBlocked && !phoneSuppressed;
     const canEmail = !!emailContact.email && !!prefs && !emailBlocked && !prefsLookupFailed;
 
     // A no-link private check-in (resolution_check / satisfaction_confirm) must
@@ -5088,10 +5085,9 @@ const ReviewService = {
     // step working. 'both' / unset allow either with fallback.
     const prefChannel = prefs && prefs.review_request_channel;
     const allowSms = canSms && (noLinkSend || prefChannel !== "email");
-    const allowEmail = canEmail && !noLinkSend && !smsOnly;
+    const allowEmail = canEmail && !noLinkSend;
     let intended = noLinkSend ? "sms" : channel === "email" ? "email" : "sms";
     if (!noLinkSend && prefChannel === "email") intended = "email";
-    if (smsOnly) intended = "sms";
 
     // The intended channel when allowed; else the other one unless the
     // operator chose the channel (strictChannel — Quick Links Email-only,
@@ -5210,11 +5206,8 @@ const ReviewService = {
       : day0Template
         ? OUTREACH.DAY0_ASK_TEMPLATE_KEY
         : templateId || (customBody && customBody.trim() ? null : "friendly_ask");
-    let recordedTemplateKey = actualChannel === "email"
-      ? "review_request_email"
-      // Canonical asks record a NULL template_key (ASK_TOUCH_SQL's canonical
-      // shape, matching create()-minted rows) — never 'custom'.
-      : canonicalTemplate ? null : smsTemplateId || "custom";
+    // Canonical asks record a NULL template_key (ASK_TOUCH_SQL's canonical shape, matching create()-minted rows) — never 'custom'.
+    let recordedTemplateKey = actualChannel === "email" ? "review_request_email" : (canonicalTemplate ? null : smsTemplateId || "custom");
 
     // Personalized ask body (GATE_REVIEW_ASK_PERSONALIZED): CADENCE SMS ask
     // touches only (sequenceId required — a CSR's one-off send keeps exactly
@@ -5224,7 +5217,15 @@ const ReviewService = {
     // A null draft (gate off, no grounding, model down, failed verification,
     // or a recipient who isn't the account holder) falls through to the
     // template.
-    if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled && templateId !== "yearly_ask") {
+    // Always check recent cancellation / complaint / billing friction right
+    // before ANY automated cadence SMS ask (fixed Day-0, day0Controlled,
+    // follow-up, or retry) so a cancel text never gets a review
+    // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
+    const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
+
+    persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, voiceVisit, voiceTechName, techName });
+
+    if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled) {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service
       // contact. The account's call/SMS history only belongs to the account
       // holder — when the recipient is someone else (tenant, buyer, realtor),
@@ -5239,10 +5240,7 @@ const ReviewService = {
       // customBody — reuse the draft already persisted for this exact step so
       // one touch can never send two different drafts (Codex P2, r1).
       // Step 0 is the fixed line (never reused) unless GATE_REVIEW_ASK_DAY0_COMMS is on.
-      // Check recent friction BEFORE reusing any saved draft so a complaint or
-      // billing dispute arriving after the initial draft holds the retry.
       const fixedDay0 = isFixedDay0CadenceStep(techVoice, sequenceStep);
-      const frictionChecked = await precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
       if (recipientIsAccountHolder && !fixedDay0) {
         try {
           const prior = await db("review_requests")
@@ -6859,7 +6857,7 @@ const ReviewService = {
 
 
   async startReviewSequence(options, captureRetries = 1) {
-    const { customerId, plan, startedBy, locationId, serviceType, techName, serviceRecordId, scheduledServiceId = null, firstTouchAt = null, seriesFinal = false, customerRequested = null, decision = null } = options;
+    const { customerId, plan, startedBy, locationId, serviceType, techName, serviceRecordId, scheduledServiceId = null, firstTouchAt = null, seriesFinal = false, customerRequested = null, askContext, decision = null } = options;
     const retryEnrollment = () => {
       // Re-run caps and visit dedupe too: the settled winner may have sent.
       // Persistent contention must fail visibly, never claim a lost capture.
@@ -7108,9 +7106,9 @@ const ReviewService = {
           scheduled_service_id: scheduledServiceId || null,
           tech_name: tName,
           service_type: svcType,
-          started_by: startedBy || null,
-          started_at: new Date(),
+          started_by: startedBy || null, started_at: new Date(),
           customer_requested: customerRequested ? JSON.stringify(customerRequested) : null,
+          ...require("./post-visit-followup").askContextInsertColumn(askContext),
           decision: decision || sequenceDecision({
             reason: customerRequested ? "customer_requested" : firstTouchAt ? "operator_timing" : "immediate",
             plannedAt: firstTouchAt || new Date(),
@@ -7525,13 +7523,8 @@ const ReviewService = {
 
     if (manualAskRecent) return stop("manual_ask_recent");
 
-    // Yearly review ask: its gate is a live kill (off retires the row) and the 180-day tap pause
-    // applies at dispatch too (services/review-yearly-ask.js dispatchStopReason).
-    if (seq.started_by === "yearly") {
-      const yearlyStop = await require("./review-yearly-ask").dispatchStopReason(seq);
-      if (yearlyStop === "lookup_failed") askLookupFailed = true;
-      else if (yearlyStop) return stop(yearlyStop);
-    }
+    // Yearly review ask was removed (owner 2026-12-14); retire any historical active row without sending.
+    if (seq.started_by === "yearly") return stop("yearly_removed");
 
     // Tap pause (owner 2026-11-02, D3): an automatic cadence stands down when the customer
     // tapped a tracked review link in the last 180 days (a tap on this cadence stopped it above). A
@@ -7634,7 +7627,7 @@ const ReviewService = {
         sequenceStep: seq.current_step,
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
-        smsOnly: seq.started_by === "yearly",
+        askContext: seq.ask_context,
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
@@ -8659,38 +8652,17 @@ const ReviewService = {
 // aborting that transaction.
 // Hard suppression (DNC / wrong-number) on a phone. messaging_suppression.phone is E.164 (written by
 // the Twilio path), so normalize before matching or a formatted "(941)…" number misses the DNC row.
-// failClosed: a failed read throws instead of reading as "not suppressed" (the yearly picker).
-async function phoneIsSuppressed(phone, { failClosed = false } = {}) {
+async function phoneIsSuppressed(phone) {
   if (!phone) return false;
   try {
     const e164 = toE164(phone) || phone;
     return !!(await db("messaging_suppression").where({ phone: e164, active: true }).first());
-  } catch (err) {
-    // Knex puts bound values (the phone) in its error message: rethrow without them.
-    if (failClosed) throw Object.assign(new Error(`suppression lookup failed (${err.code || "error"})`), { code: err.code });
+  } catch {
     return false; // table may not exist → treat as not suppressed
   }
 }
 
-// The dispatcher's own SMS recipient and suppression checks, for a caller that must know before it
-// enrolls whether a text could reach the customer. { reachable, reason }.
-async function smsRecipientReachable(customer) {
-  const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
-  // failClosed: a failed opt-in read throws (the picker skips this customer) instead of a primary fallback.
-  const contact = await resolveServiceContactSmsRecipient(customer, { failClosed: true });
-  if (!contact || !contact.phone) return { reachable: false, reason: "no_phone" };
-  // US / Canada numbers only: the dispatch normalizer reads any ten digits as +1, so a non-NANP
-  // number could be checked here and texted at a different destination. Not NANP = no yearly ask.
-  if (!require("../utils/phone").isValidNanpNumber(contact.phone)) return { reachable: false, reason: "invalid_phone" };
-  if (await phoneIsSuppressed(contact.phone, { failClosed: true })) return { reachable: false, reason: "phone_suppressed" };
-  // A number the line-type cache already marks non-SMS (landline / fixed VoIP) is rejected at send.
-  const { cachedLineTypeBlocks } = require("./messaging/validators/line-type");
-  if (await cachedLineTypeBlocks(contact.phone)) return { reachable: false, reason: "non_sms_line_type" };
-  return { reachable: true, reason: null };
-}
-
-// The one linked-review predicate: ANY google_reviews row linked to the customer (the cadence runner
-// stops on it, and the yearly picker selects on it). A read failure throws.
+// The one linked-review predicate: ANY google_reviews row linked to the customer.
 async function customerHasLinkedGoogleReview(customerId, database = db) {
   return Boolean(await database("google_reviews").where({ customer_id: customerId }).first("id"));
 }
@@ -8793,7 +8765,6 @@ ReviewService.__private = {
   isExplicitlyUncertainOutcome,
   calculateReviewSendPlan,
   nextCadenceTickAt,
-  REVIEW_CADENCE_TICK_MINUTES,
   REVIEW_EVERY_5_TICK_MINUTES,
   reviewCadenceTickMinutes,
   reportTextAnchorFromNotes,
@@ -8815,7 +8786,6 @@ ReviewService.LEGACY_REVIEW_DELAY_MINUTES = LEGACY_REVIEW_DELAY_MINUTES;
 ReviewService.REVIEW_AFTER_REPORT_DELAY_MINUTES = REVIEW_AFTER_REPORT_DELAY_MINUTES;
 ReviewService.supersedeQueuedAsks = supersedeQueuedAsks;
 ReviewService.customerNeverAskedForReview = customerNeverAskedForReview;
-ReviewService.smsRecipientReachable = smsRecipientReachable;
 ReviewService.customerHasLinkedGoogleReview = customerHasLinkedGoogleReview;
 ReviewService.firstAskLockVisit = firstAskLockVisit;
 ReviewService.firstAskLockChoice = firstAskLockChoice;

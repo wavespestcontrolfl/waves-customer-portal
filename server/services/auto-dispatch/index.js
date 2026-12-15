@@ -53,6 +53,7 @@ const rainTerm = require('./rain-term');
 const twoStopClear = require('./two-stop-clear');
 const twoWaySwap = require('./two-way-swap');
 const fullDayRepack = require('./full-day-repack');
+const packageFollowupGuard = require('./package-followup-guard');
 const { applyAutoDispatchFullDayRepack } = require('./full-day-repack-apply');
 
 // Self-heal MISSING_GEO: geocode the customer (fills customers.latitude/longitude
@@ -1388,14 +1389,16 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
   return { elig: res.recheck, planCheck };
 }
 
+const SECONDARY_SKIP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
+
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
-  const pairKept = Boolean(noChange && (noChange.reason_code === 'SAME_TECH_CO_VISIT_KEPT' || noChange.reason_code === 'NEARBY_MULTI_PROPERTY_PAIR_KEPT'));
-  const pairOk = !pairKept && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const skipSecondary = Boolean(ctx?.packageFollowup || SECONDARY_SKIP_REASONS.has(noChange?.reason_code));
+  const pairOk = !skipSecondary && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
-  const swapOk = !pairKept && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
-  const repackOk = !pairKept && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
+  const swapOk = !skipSecondary && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  const repackOk = !skipSecondary && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
   if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
   if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
   if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });
@@ -1404,6 +1407,18 @@ function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   return audit.logDecision(run.runId, {
     action: 'no_change', service, reason_code: noChange.reason_code, reason_description: noChange.reason_description, ...evalResult.audit,
   });
+}
+
+// Reminders-off lock + package follow-up guard (owner 2026-12-04): kept
+// together so evaluateServiceForRun stays within the complexity budget.
+async function checkPreDayMoveGuards(service, run) {
+  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
+  if (offSkip) return { skip: offSkip, packageFollowup: null };
+  const pkgGuard = await packageFollowupGuard.checkPackageFollowupGuard(service, db);
+  const packageFollowup = pkgGuard.dateBounds || pkgGuard.halfDayWindow
+    ? { dateBounds: pkgGuard.dateBounds, halfDayWindow: pkgGuard.halfDayWindow }
+    : null;
+  return { skip: pkgGuard.skip, packageFollowup };
 }
 
 // Pass 1 for one visit: eligibility (with the geo self-heal), the day-move
@@ -1417,9 +1432,8 @@ async function evaluateServiceForRun(service, run) {
   if (gate.skip) return logLapsedPlanSkip(run, service, gate.skip);
   notePinOk(run, service, gate.elig);
   if (!gate.elig.eligible) return logIneligible(run, service, gate.elig, gate.planCheck);
-  // REMINDERS-OFF LOCK: a visit whose 24-hour reminder will not go out never moves (reminder-off.js).
-  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
-  if (offSkip) return logSkip(run, service, offSkip);
+  const preGuard = await checkPreDayMoveGuards(service, run);
+  if (preGuard.skip) return logSkip(run, service, preGuard.skip);
 
   // ── Day-move guard (only when a guard mode is active) ──
   const guard = dayMoveGuarded(guardMode, service)
@@ -1435,7 +1449,7 @@ async function evaluateServiceForRun(service, run) {
   if (personPlaced.degraded) run.guardReadDegraded = true;
   if (personPlaced.placed) return logSkip(run, service, personPlaced);
 
-  const prefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
+  const prefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot, propertyId: service.property_id || null });
   if (config.requirePortalPreferences && !prefs.has_explicit_prefs) {
     return logSkip(run, service, { reason_code: 'NO_PORTAL_PREFERENCES', reason_description: 'Customer has no explicit scheduling preferences' });
   }
@@ -1482,6 +1496,9 @@ async function evaluateServiceForRun(service, run) {
     // ROUTE-TIERS: pre-intersected candidate window (null/absent when the
     // gate is off — candidate-slots then runs its legacy window math).
     ...(guard.window ? { tierWindow: guard.window, tierMeta: guard.meta } : {}),
+    // PACKAGE FOLLOW-UP GUARD: date bounds + half-day lock passed separately
+    // so raw customer prefs stay untouched for preferencesChanged checks.
+    packageFollowup: preGuard.packageFollowup,
   };
   // At most N automatic day moves per visit: decided before any candidate search.
   const limited = await moveLimitGate(service, ctx, run, run.moveCounts);
@@ -1805,7 +1822,7 @@ async function recordApplyFailure(pm, fresh, applyErr, run) {
 // The customer's scheduling preferences as they stand now differ from the
 // ones this move was scored on. A read error throws: the move fails closed.
 async function preferencesChanged(pm, conn = db) {
-  const now = await getCustomerSchedulingPreferences(pm.service.customer_id, pm.service.service_type, conn, { serviceId: pm.service.service_id, serviceKey: pm.service.service_key_snapshot });
+  const now = await getCustomerSchedulingPreferences(pm.service.customer_id, pm.service.service_type, conn, { serviceId: pm.service.service_id, serviceKey: pm.service.service_key_snapshot, propertyId: pm.service.property_id || null });
   return moveCheck.preferencesPrint(now) !== moveCheck.preferencesPrint(pm.prefs);
 }
 
@@ -2188,6 +2205,7 @@ async function logCommittedSwapLeg(entry, evalResult, checked, result, run) {
   const note = swapMeta
     ? `Swapped with visit ${swapMeta.partner_id} (${swapMeta.from_date} -> ${swapMeta.to_date}, -${swapMeta.net_saving_minutes} min drive)`
     : movedDescription(appliedAudit);
+  const evalMetrics = (evalResult.audit && evalResult.audit.routeMetrics) || {};
   await audit.logDecision(runId, {
     action: 'changed',
     service: entry.service,
@@ -2203,7 +2221,12 @@ async function logCommittedSwapLeg(entry, evalResult, checked, result, run) {
     newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
     scores: appliedAudit.scores,
     prefsSnapshot: evalResult.audit.prefsSnapshot,
-    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    routeMetrics: {
+      ...appliedAudit.routeMetrics,
+      ...(evalMetrics.pair_saving_minutes != null ? { pair_saving_minutes: evalMetrics.pair_saving_minutes } : {}),
+      ...(evalMetrics.road ? { road: evalMetrics.road } : {}),
+      attempts: appliedAudit.attempts,
+    },
     constraints: {
       ...appliedAudit.constraints,
       ...(swapMeta ? { two_way_swap: swapMeta } : {}),
@@ -2267,7 +2290,7 @@ function twoWaySwapHelpers() {
 function repackMoveRefusal(attempt, err) {
   const base = pairMoveRefusal(attempt, err);
   if (base) return base;
-  if (err && ['CHANGED_SINCE_PLAN', 'NOT_MOVABLE', 'ROUTE_CHANGED', 'ROUTE_ORDER_MISMATCH', 'RECURRING_DUE_DATE_LIMIT'].includes(err.code)) {
+  if (err && ['CHANGED_SINCE_PLAN', 'NOT_MOVABLE', 'ROUTE_CHANGED', 'ROUTE_ORDER_MISMATCH', 'RECURRING_DUE_DATE_LIMIT', 'WET_DESTINATION'].includes(err.code)) {
     return { reason_code: err.code, reason_description: err.message || 'Full-day repack target changed before commit' };
   }
   return null;
@@ -2280,6 +2303,7 @@ async function logCommittedRepackMove(entry, evalResult, checked, result, run) {
   const note = repackMeta
     ? `Full-day repack ${repackMeta.from_date} -> ${repackMeta.to_date} (-${repackMeta.road_saving_minutes ?? repackMeta.net_saving_minutes} min drive, ${repackMeta.shifted_neighbors_count} shifted)`
     : movedDescription(appliedAudit);
+  const evalMetrics = (evalResult.audit && evalResult.audit.routeMetrics) || {};
   await audit.logDecision(runId, {
     action: 'changed',
     service: entry.service,
@@ -2295,7 +2319,11 @@ async function logCommittedRepackMove(entry, evalResult, checked, result, run) {
     newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
     scores: appliedAudit.scores,
     prefsSnapshot: evalResult.audit.prefsSnapshot,
-    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    routeMetrics: {
+      ...appliedAudit.routeMetrics,
+      ...(evalMetrics.road ? { road: evalMetrics.road } : {}),
+      attempts: appliedAudit.attempts,
+    },
     constraints: {
       ...appliedAudit.constraints,
       ...(repackMeta ? { full_day_repack: repackMeta } : {}),
@@ -2336,6 +2364,7 @@ async function commitFullDayRepack({ entry, evalResult, checked, candidate, env,
       runId,
       runNow: run.nowDate,
       env,
+      rainTermState: run.rainTerm || null,
     });
   } catch (applyErr) {
     const attempt = { fresh: evalResult, checked };
@@ -2558,4 +2587,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, recordPassOneNoChange, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, recordPassOneNoChange, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason, logCommittedSwapLeg, logCommittedRepackMove } };

@@ -1,7 +1,7 @@
 'use strict';
 
 // A customer who unsubscribed from our emails can get them back without staff
-// (GATE_PORTAL_EMAIL_RESUBSCRIBE, owner 2026-11-04, gap #18). Customers sign in
+// (owner 2026-11-04, gap #18). Customers sign in
 // with a phone code only, so nothing in the app proves they own the mailbox.
 // So the app never releases a block itself. It asks for one email, "Turn Waves
 // emails back on?", sent to the holder's own address on file. Only a click from

@@ -1779,13 +1779,17 @@ async function enrollVisitCompletionReviewOnce(packetId, database = db, { delive
     return { enrolled: true, resumed };
   }
   const first = members[0];
+  const composerOverrides = require('./post-visit-followup').reviewEnrollOverrides(
+    require('./post-visit-followup').packetComposerNotes(members),
+  );
   const result = await require('./review-request').enrollPostService({
-    // GATE_REVIEW_ASK_AFTER_REPORT: the combined summary text anchors the ask.
+    // The combined summary text anchors the review ask.
     reportTextAnchor: await require('./review-request').reportTextAnchorForVisit(packet.visit_id, database),
     customerId: visit.customer_id, serviceRecordId: first.record_id, scheduledServiceId: first.id,
     serviceType: first.service_type, technicianId: visit.technician_id,
     completedAt: visit.completion_submitted_at, triggeredBy: 'auto',
     delayMinutes: require('./review-request').completionReviewDelay(first.structured_notes), legacyDelayMinutes: 120,
+    ...composerOverrides,
   }).catch(() => ({ started: false, reason: 'error' }));
   if (result.started === false && ['plan_resolution_failed', 'error'].includes(result.reason)) {
     // A paid webhook can reach a packet already closed while awaiting

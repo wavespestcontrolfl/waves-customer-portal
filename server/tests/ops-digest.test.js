@@ -105,12 +105,13 @@ describe('deliverOpsDigest', () => {
     });
     expect(sendEmail).not.toHaveBeenCalled();
     // No headline/summary supplied: the bell title falls back to the
-    // subject with its ACT:/FIX:/etc. prefix stripped, and the body stays
-    // null (never the whole email) — the full text rides in `detail`.
+    // Owner-facing Main Bell digests with summary: null synthesize a 1-line
+    // body preview from the first line of `detail` (owner ruling 2026-12-07),
+    // while the full text still rides in `detail`.
     expect(mockNotifyAdmin).toHaveBeenCalledWith(
       CATEGORY,
       '3 promised quotes never went out',
-      null,
+      'Hello there',
       expect.objectContaining({
         link: '/admin/pipeline', bell: true, detail: 'Hello there\nSecond',
         metadata: expect.objectContaining({ opsKey: 'promised-estimate', kind: 'ACT', audience: 'owner', feed: null }),

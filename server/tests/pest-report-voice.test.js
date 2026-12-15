@@ -174,7 +174,8 @@ describe('the one-voice prompt', () => {
 // and the prompt never claims a talk or says what the customer did not say.
 describe('the quiet-visit rules', () => {
   test('the prompt carries the two quiet-visit rules and the v2 version', () => {
-    expect(PEST_REPORT_VOICE_PROMPT).toContain('# pest_report_voice_v2');
+    expect(PEST_REPORT_VOICE_PROMPT).toContain('# pest_report_voice_v3');
+    expect(PEST_REPORT_VOICE_PROMPT).toContain('Give primary weight to the technician\'s dictated visit note');
     expect(PEST_REPORT_VOICE_PROMPT).toContain('- Never say we talked with, spoke with or met the customer unless the note says so, and never say what the customer did not mention, report or ask about.');
     expect(PEST_REPORT_VOICE_PROMPT).toContain('When the customer told us nothing, start with what we saw today or with where we worked, never with what they did not say. ');
   });

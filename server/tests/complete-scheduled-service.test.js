@@ -1217,18 +1217,20 @@ describe('unverified chemical add-on billing hold (P0-1)', () => {
 
   test('completionInvoiceGateInput wires unrecordedChemicalAddOnHold resume-safely, holds unpaid existing & pre-minted invoices BEFORE exposure, routes annual-prepay to office review, and fails closed if billing alert cannot be saved (P0-1 + P0-2 + P1-1)', () => {
     const source = require('fs').readFileSync(require.resolve('../services/complete-scheduled-service'), 'utf8');
-    const holdDeclAt = source.indexOf('const unrecordedChemicalAddOnHold = (lawnWarningFindings.length ? lawnWarningFindings : savedLawnWarningFindings(record))');
+    const handoffSource = require('fs').readFileSync(require.resolve('../services/closeout-handoff'), 'utf8');
+    const holdDeclAt = source.indexOf("const addonBillingReview = await require('../services/closeout-handoff').evaluateAddOnBillingReview(");
     const existingAssignAt = source.indexOf('if (existingCompletionInvoice) {');
     const existingHoldAt = source.indexOf('if (holdExistingUnpaid && !recapReviewOnly) {', existingAssignAt);
     const existingHoldBlock = source.slice(existingHoldAt, existingHoldAt + 700);
     expect(holdDeclAt).toBeGreaterThan(-1);
+    expect(source).toContain('const unrecordedChemicalAddOnHold = addonBillingReview.hold;');
     expect(existingAssignAt).toBeGreaterThan(holdDeclAt);
     expect(existingHoldAt).toBeGreaterThan(existingAssignAt);
     expect(existingHoldBlock).toContain('invoice = null;');
     expect(existingHoldBlock).toContain('payUrl = null;');
     expect(existingHoldBlock).toContain('invoiceCreated = false;');
 
-    expect(source).toContain('dedupeKey: `unrecorded_chemical_addon_billing:${svc.id}`');
+    expect(handoffSource).toContain('dedupeKey: `unrecorded_chemical_addon_billing:${svc.id}`');
     expect(source).toContain("code: 'chemical_addon_billing_alert_failed'");
     expect(source).toContain('if (unpaidPreMintedOnChemicalHold) {');
     const preMintAt = source.indexOf('} else if (preMintedInvoice) {');

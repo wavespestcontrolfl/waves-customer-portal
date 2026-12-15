@@ -20,6 +20,7 @@ const { buildEnrichedProfile } = require('../routes/property-lookup-v2');
 
 const {
   lookupCountyParcelByPoint,
+  lookupCountyParcelsByAddress,
   countyUseDescToPropertyType,
   dorMajorCategory,
   normalizeCountyName,
@@ -173,6 +174,7 @@ describe('lookupCountyParcelByPoint', () => {
       subneighborhood: 'BURNT STORE',
     });
     const parcel = await lookupCountyParcelByPoint(PT.lat, PT.lng, { county: 'Charlotte' });
+    expect(global.fetch.mock.calls[0][0]).toContain('agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17');
     expect(parcel.county).toBe('Charlotte');
     expect(parcel.lotSqft).toBeGreaterThan(0); // from polygon, not a roll field
     expect(parcel.lotSqft).toBe(parcel.polygonAreaSqft);
@@ -211,6 +213,19 @@ describe('lookupCountyParcelByPoint', () => {
   test('fails open to null on a network error', async () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('boom'));
     expect(await lookupCountyParcelByPoint(PT.lat, PT.lng, { county: 'Sarasota' })).toBeNull();
+  });
+
+  test('treats ArcGIS Web Adaptor HTTP-200 status=error JSON as an error', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: 'error', messages: ['Could not access any server machines.'] }),
+    });
+    const diag = {};
+    await expect(lookupCountyParcelByPoint(PT.lat, PT.lng, { county: 'Charlotte', diag })).resolves.toBeNull();
+    expect(diag.errors).toEqual([{ county: 'Charlotte', error: 'Charlotte parcel GIS error: Could not access any server machines.', aborted: false }]);
+
+    await expect(lookupCountyParcelsByAddress('Charlotte', { houseNumber: '100', streetWord: 'EXAMPLE' }))
+      .rejects.toThrow('Charlotte address GIS error: Could not access any server machines.');
   });
 
   test('shared deadline: a budget too small to query returns null without a fetch (codex P1)', async () => {

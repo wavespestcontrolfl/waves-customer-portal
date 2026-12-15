@@ -201,7 +201,7 @@ describe('gate on: the prompt and the tools', () => {
   test('the tool list adds request_quote and request_move before escalate, and escalate gains say', () => {
     const names = (flags) => portalToolsFor(flags).map((t) => t.name);
     expect(names({ open: true }).slice(-3)).toEqual(['request_quote', 'request_move', 'escalate']);
-    expect(names({})).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'request_email_change', 'escalate']);
+    expect(names({})).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'escalate']);
     const escalate = portalToolsFor({ open: true }).at(-1);
     expect(escalate.input_schema.properties.say.type).toBe('string');
     expect(escalate.input_schema.required).toEqual(['reason', 'topic']);

@@ -48,7 +48,7 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/tree-shrub/fast-context (404 {enabled:false} when the
 // gate is off: this visit then needs the full form).
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import { bedFeedCountyLimitLine, bedFeedRatePer1000 } from '../../lib/bed-feed-rate';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -57,6 +57,8 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
+import { clearGuidedPhotoQueue, removeGuidedSlot, saveGuidedPhoto } from '../../lib/photo-local-queue';
+import GuidedPhotoCapture from './GuidedPhotoCapture';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
@@ -71,7 +73,8 @@ import {
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
@@ -409,6 +412,7 @@ function contextFrom(data, service) {
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
     undoSend: undoSendFromContext(data),
+    ...treatmentAddonsContextFrom(data),
     lastPalms: lastPalmsFrom(data),
     lastVisitPhotos: lastPhotosFrom(data?.lastVisitPhotos),
     warnings: normalizedContextWarnings(data),
@@ -750,15 +754,35 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   return (
     <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} {...frameProps}>
       <SheetHeader titleId={titleId} title={done ? 'Tree & shrub complete' : 'Complete tree & shrub'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} />
-      <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+      <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
 }
 
-function SheetBody({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+const VisitPhotoIdentityContext = createContext(null);
+
+function buildVisitPhotoIdentity(service, ctx, operatorId) {
+  return {
+    customerId: String(ctx?.visit?.customerId || service?.customerId || '').trim(),
+    propertyId: String(ctx?.visit?.propertyId || service?.propertyId || '').trim(),
+    operatorId: String(operatorId || '').trim(),
+  };
+}
+
+function GuidedQueueClearer({ serviceId, response }) {
+  useEffect(() => {
+    if (Number(response?.completionPhotoUpload?.failed) > 0) return;
+    clearGuidedPhotoQueue(serviceId).catch(() => {});
+  }, [serviceId, response]);
+  return null;
+}
+
+function SheetBody({ service, operatorId, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+  const visitIdentity = useMemo(() => buildVisitPhotoIdentity(service, ctx, operatorId), [service, ctx, operatorId]);
   if (submission.done) {
     return (
       <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+        <GuidedQueueClearer serviceId={service?.id} response={submission.done.response} />
         {collectOnSheet && <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />}
       </SavedView>
     );
@@ -781,9 +805,12 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
   }
   if (stop) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   return (
-    <StagedSheetBody submission={submission}>
-      <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
-    </StagedSheetBody>
+    <VisitPhotoIdentityContext.Provider value={visitIdentity}>
+      <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
+        <DrivewayProgressStrip driveway={service?.driveway} />
+        <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
+      </StagedSheetBody>
+    </VisitPhotoIdentityContext.Provider>
   );
 }
 
@@ -817,7 +844,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     sprayGallons: '',
     // Optional palm facts: counts as typed digits, chips as sets.
     palmCount: '', palmLarge: '', palmTypes: new Set(), palmSymptoms: new Set(),
-    customerHome: DEFAULT_CUSTOMER_HOME,
+    customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
   }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
@@ -848,7 +875,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   // Yearly neonicotinoid cap: no ctx.neonicCap (not loaded, or the read failed) = no line and no warning. Warning only — /complete does not refuse.
   const neonicCap = useMemo(() => evaluateNeonicCap(ctx.neonicCap, rows), [ctx.neonicCap, rows]);
   const previewGuard = usePreviewGuardCheck(ctx, locked);
-  const missingReason = previewGuard.missingReason(missingRequirement({ form, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending }));
+  const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ form, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
   const advisoryWarnings = closeoutWarnings({ form, rows, slots: photos.slots, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
@@ -871,7 +899,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
     submission.submit(
-      () => withPestCheck(completionBody({ form, rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, watchChoices, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), pestCheck.payload),
+      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, watchChoices, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), pestCheck.payload), ...addonCheck.notDoneField() }),
       `${names || 'Inspection'} · ${inOptionOrder(PLANT_GROUP_OPTIONS, form.plantGroups)}`,
     );
   };
@@ -963,21 +991,20 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
             ))}
           </ChoiceSection>
           <LandscapeConditionSlot show={!phase1} condition={form.condition} suggested={suggested} locked={locked} onSelect={(label) => setField('condition', label)} />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
-          <CollapsibleExtras enabled={phase1} title="Tip for the customer" summary="Optional tip" activeValues={[form.tipId, form.customTip]} locked={locked} busy={dictationPending}>
-            {tipsAvailable && (
-              <TipSection
-                quiet
-                library={tips}
-                tipId={form.tipId}
-                customTip={form.customTip}
-                locked={locked}
-                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-                onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-                mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
-              />
-            )}
-          </CollapsibleExtras>
+          <TreatmentAddonsSection check={addonCheck} locked={locked} />
+          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
+          {tipsAvailable && (
+            <TipSection
+              quiet
+              library={tips}
+              tipId={form.tipId}
+              customTip={form.customTip}
+              locked={locked}
+              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
+              onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
+              mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
+            />
+          )}
           <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
         </fieldset>
         {advisoryWarnings.length > 0 && (
@@ -1008,10 +1035,17 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   );
 }
 
+function parseDispatchServiceId(base) {
+  const parts = String(base || '').split('/');
+  return parts[1] === 'admin' && parts[2] === 'dispatch' && parts[3] && parts[3] !== 'undefined' ? parts[3] : '';
+}
+
 // The five photo slots, the Analyze read, and what it flagged. `slots` is
 // slot key -> prepared photo; `list` is the photos in slot order, the order
 // the server scores and records them.
 function usePhotoSlots({ base, request, watchList = false }) {
+  const serviceId = parseDispatchServiceId(base);
+  const visitIdentity = useContext(VisitPhotoIdentityContext);
   const [slots, setSlots] = useState({});
   const [busyKeys, setBusyKeys] = useState(() => new Set());
   const [errors, setErrors] = useState({});
@@ -1041,20 +1075,28 @@ function usePhotoSlots({ base, request, watchList = false }) {
       return next;
     });
   }, [photosChanged]);
+  const setSlotBusy = useCallback((key, isBusy) => {
+    setBusyKeys((prev) => {
+      const next = new Set(prev);
+      if (isBusy) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
   const addPhoto = useCallback(async (key, file) => {
     setErrors((prev) => ({ ...prev, [key]: '' }));
-    setBusyKeys((prev) => new Set(prev).add(key));
+    setSlotBusy(key, true);
     try {
-      setPhoto(key, await prepareCompletionPhoto(file));
+      const prepared = await prepareCompletionPhoto(file);
+      setPhoto(key, prepared);
+      if (serviceId) {
+        await saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity).catch(() => {});
+      }
     } catch (err) {
       setErrors((prev) => ({ ...prev, [key]: err?.message || 'Could not prepare that photo.' }));
     }
-    setBusyKeys((prev) => {
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
-  }, [setPhoto]);
+    setSlotBusy(key, false);
+  }, [setPhoto, setSlotBusy, serviceId, visitIdentity]);
 
   const analyze = useCallback(async () => {
     const analyzed = list.map((photo) => photo.data);
@@ -1085,10 +1127,22 @@ function usePhotoSlots({ base, request, watchList = false }) {
   const toggleRejected = useCallback((key) => {
     setPreview((prev) => (prev ? { ...prev, rejected: toggleInSet(prev.rejected, key) } : prev));
   }, []);
-  return { slots, list, busy: busyKeys.size > 0, busyKeys, errors, preview, analysis, setPhoto, addPhoto, analyze, toggleRejected };
+  const clearPhoto = useCallback((key) => {
+    setPhoto(key, null);
+    if (serviceId) removeGuidedSlot(serviceId, key, visitIdentity).catch(() => {});
+  }, [setPhoto, serviceId, visitIdentity]);
+  return { serviceId, visitIdentity, slots, list, busy: busyKeys.size > 0, busyKeys, errors, preview, analysis, setPhoto, setSlotBusy, addPhoto, clearPhoto, analyze, toggleRejected };
+}
+
+function restoreSavedSlotPhotos(saved, photos) {
+  for (const p of saved || []) {
+    if (!SLOT_KEYS.has(p.slot) || photos.slots[p.slot] || !p.data) continue;
+    photos.setPhoto(p.slot, { data: p.data, name: p.name || `${p.slot}.jpg`, capturedAt: p.capturedAt || null });
+  }
 }
 
 function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
+  const { serviceId, visitIdentity } = photos;
   const count = photos.list.length;
   const result = previewCurrent ? photos.preview.result : null;
   return (
@@ -1097,6 +1151,19 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
         <h3 className="tech-visit-section-title">Photos</h3>
         <span className="tech-visit-muted">{`${count} added`}</span>
       </div>
+      {serviceId && (
+        <GuidedPhotoCapture
+          serviceId={serviceId}
+          visitIdentity={visitIdentity}
+          mode="tree_shrub"
+          disabled={locked}
+          externalSlots={photos.slots}
+          onBusyChange={(slotKey, isBusy) => photos.setSlotBusy(slotKey, isBusy)}
+          onCapturePrepared={(slotKey, prepared) => photos.setPhoto(slotKey, prepared)}
+          onRemoveSlot={(slotKey) => photos.clearPhoto(slotKey)}
+          onRestorePhotos={(saved) => restoreSavedSlotPhotos(saved, photos)}
+        />
+      )}
       <div className="tech-ts-slots">
         {PHOTO_SLOTS.map((slot) => (
           <PhotoSlot
@@ -1108,7 +1175,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
             error={photos.errors[slot.key]}
             locked={locked}
             onFile={(file) => photos.addPhoto(slot.key, file)}
-            onClear={() => photos.setPhoto(slot.key, null)}
+            onClear={() => photos.clearPhoto(slot.key)}
           />
         ))}
       </div>

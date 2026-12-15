@@ -2,6 +2,13 @@ import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentC
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
+import { CompletionReviewTimingSlot, useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
+import {
+  composerHasCustomReviewDays, composerMetaFrom, composerReplacesReviewTiming,
+  composerSubmitPrecheck, composerSubmitReviewFields, restoreComposerTimingDraft,
+  visitComposerDraftPayload, visitComposerHasDraft,
+} from "../../lib/visit-followup-composer";
+import { TreatmentAddonsSection, treatmentAddonsFromService, useTreatmentAddonsCheck } from "../../components/tech/TreatmentAddonsCheck";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 // client/src/pages/admin/SchedulePage.jsx
@@ -205,7 +212,7 @@ import SlotConflictNotice from "../../components/schedule/SlotConflictNotice";
 import { useSlotConflicts } from "../../components/schedule/useSlotConflicts";
 import { appointmentHistory as buildAppointmentHistory } from "../../components/schedule/customerAppointments";
 
-import AvailabilityStrip, { availabilityVerdict, stripCoversRouteWarning } from "../../components/schedule/AvailabilityStrip";
+import AvailabilityStrip, { stripCoversRouteWarning } from "../../components/schedule/AvailabilityStrip";
 import IntelligenceBarShell from "../../components/admin/IntelligenceBarShell";
 import { useBestTimes } from "../../components/schedule/useBestTimes";
 import SeriesMoveNotice from "../../components/schedule/SeriesMoveNotice";
@@ -1343,6 +1350,7 @@ export const COMPLETION_RESUME_OWED_CODES = new Set([
   "proposal_terms_unread",               // an invoice-mode commercial proposal's Net terms could not be read; the resume re-reads them and mints
   "held_payment_lookup_failed",          // GATE_REPORT_AFTER_PAY: the payment holding the visit could not be read; the resume re-reads it before any invoice is linked
   "chemical_addon_billing_alert_failed", // unrecorded chemical add-on billing review alert failed to save; the resume retries saving the alert
+  "skipped_addon_alert_failed",          // skipped/unconfirmed add-on office follow-up alert failed to save; the resume retries saving the alert
 ]);
 export function completionResumeOwedError(error) {
   // The 503 is part of the contract: a reused code on any other status is
@@ -2214,29 +2222,15 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     durationEdit: true,
     technicianId: form.technicianId || undefined,
     excludeServiceIds: [service.id],
-    // The picked verdict prices ONE technician's route; with the visit set
-    // to Unassigned the gap-mode fallback would name and quote whichever
-    // technician's gap matches, and saving keeps the visit unassigned. Chips
-    // stay (picking one adopts its technician); no verdict (Codex #4120 r6 P2).
-    pickedStart: form.technicianId ? form.windowStart : undefined,
-    pickedEnd: form.windowEnd,
     // A re-picked Service address is where the save sends the visit —
     // score there, and re-score when the selection changes (Codex r7 P2).
     propertyId: selectedPropertyId || undefined,
-    // The same two best-times rows as New Appointment (owner 2026-10-08),
-    // ranked for what the save will book: the form's primary service (it can
-    // be re-picked here) and its add-on lines, in the same order as their
-    // catalog keys. The server adds a shared stop's other services when they
-    // move with it (moveScope).
+    // The open-times box: this form can change the
+    // technician, so the list ranks every technician's route.
     serviceTypes: editServices.map((item) => item.name),
     serviceKeys: editServices.map((item) => item.key || ""),
-    bestRows: true,
-    // The open-times box (GATE_OPEN_TIMES_BOX): this form can change the
-    // technician, so the list ranks every technician's route.
-    openTimes: true,
     techPick: true,
   });
-  const stripCurrent = { currentDate: form.scheduledDate, currentStart: form.windowStart };
   // A stop shared by two or more services (lawn + pest). update-details
   // writes ONE row, so a date, time or technician change on it would leave
   // the other services behind. The operator chooses here (owner rulings
@@ -2302,9 +2296,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // regroups by family), which "together" cannot then honour. The server
   // refuses a different address itself.
   const comboRegroupingEdit = form.serviceType !== comboOpened.serviceType || form.serviceKey !== comboOpened.serviceKey;
-  // A VERIFIED miss only (never "could not check"): Save stays enabled —
-  // the strip is advisory — but says what it is about to do.
-  const routeMissVerdict = slotEdited && availabilityVerdict(availability, stripCurrent)?.tone === "miss";
   // Estimate provenance: if this appointment was scheduled from an accepted
   // estimate, surface the same quote/deposit/charge card the New Appointment
   // modal and the appointment detail sheet show. The endpoint resolves the
@@ -5092,7 +5083,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   whiteSpace: "nowrap",
                 }}
               >
-                {saving ? "Saving..." : (routeMissVerdict ? "Save & take payment anyway" : "Save & take payment")}
+                {saving ? "Saving..." : "Save & take payment"}
               </button>{" "}
               <button
                 onClick={() => handleSave()}
@@ -5110,7 +5101,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   whiteSpace: "nowrap",
                 }}
               >
-                {saving ? "Saving..." : (routeMissVerdict ? "Save anyway" : "Save")}
+                {saving ? "Saving..." : "Save"}
               </button>{" "}
               <button
                 onClick={closeEditor}
@@ -6133,9 +6124,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 />
               )}{" "}
               <SlotConflictNotice
-                // The strip states the route problem itself; the
+                // The open-times box covers the route warning; the
                 // double-booking notice (no `warning`) always stays.
-                conflicts={stripCoversRouteWarning(availability, stripCurrent)
+                conflicts={stripCoversRouteWarning(availability)
                   ? slotConflicts.filter((conflict) => !conflict.warning)
                   : slotConflicts}
                 shiftWarning={slotShiftWarning}
@@ -6191,7 +6182,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     </div>
                   )}
                   <AvailabilityStrip
-                    bestRows
                     techPick
                     availability={availability}
                     currentDate={form.scheduledDate}
@@ -6923,7 +6913,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
             >
-              {saving ? "Saving..." : (routeMissVerdict ? "Save & take payment anyway" : "Save & take payment")}
+              {saving ? "Saving..." : "Save & take payment"}
             </button>
             <button
               type="button"
@@ -6942,7 +6932,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
             >
-              {saving ? "Saving..." : (routeMissVerdict ? "Save anyway" : "Save")}
+              {saving ? "Saving..." : "Save"}
             </button>
           </div>
         )}
@@ -9356,13 +9346,12 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     excludeServiceIds: [service.id],
     enabled: showManual && !!manualDate,
   });
-  // Advisory availability strip for the picked day — a chip only sets the
+  // Advisory open-times box for the picked day — a row only sets the
   // date and start select, never submits the reschedule.
   const { availability: manualAvailability } = useBestTimes({
     // Same route check as the manual save and the edit form: under
-    // GATE_ADMIN_ARRIVAL_WINDOWS the verdict and the chips must not endorse
-    // an hour the save would refuse for another customer's window
-    // (Codex #4120 r5 P1).
+    // GATE_ADMIN_ARRIVAL_WINDOWS the list must not endorse an hour the
+    // save would refuse for another customer's window (Codex #4120 r5 P1).
     arrivalWindows: true,
     date: manualDate,
     serviceId: service.id,
@@ -9373,12 +9362,6 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // The reschedule submit can't change assignment, so an unassigned
     // visit's all-tech detours would be unactionable — no tech, no hint.
     enabled: showManual && !!manualDate && !!(service.technicianId || service.technician_id),
-    pickedStart: manualTime,
-    // The same two best-times rows as New Appointment (owner 2026-10-08).
-    // The server reads what the visit books from its own rows (serviceId).
-    bestRows: true,
-    // The open-times box (GATE_OPEN_TIMES_BOX), on this visit's own route.
-    openTimes: true,
   });
 
   // One POST path for the suggested and custom pickers. A 409
@@ -12759,6 +12742,8 @@ export function CompletionPanel({
   // Server preview of the "Automatic" send time + whether cadence mode owns
   // the ask (separate text) or the legacy path bundles it.
   const [reviewSendPreview, setReviewSendPreview] = useState(null);
+  const [visitComposerMeta, setVisitComposerMeta] = useState(null);
+  const visitComposer = useVisitFollowUpComposerState();
   const [oneTimeRecapOnly, setOneTimeRecapOnly] = useState(false);
   // Backdated closeout ("backfill") of a past-dated visit: the server records
   // the completion to the visit's scheduled day, sends NO customer messages
@@ -12775,6 +12760,13 @@ export function CompletionPanel({
     try { return JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role === "admin"; }
     catch { return false; }
   })();
+  const composerOwnsReviewTiming = composerReplacesReviewTiming(panelIsAdmin ? visitComposerMeta : null);
+  useEffect(() => {
+    if (composerOwnsReviewTiming && (reviewTiming !== REVIEW_TIMING_DEFAULT || reviewCustomAt)) {
+      setReviewTiming(REVIEW_TIMING_DEFAULT);
+      setReviewCustomAt("");
+    }
+  }, [composerOwnsReviewTiming, reviewTiming, reviewCustomAt]);
   const backfillScheduledDate = String(
     service.scheduledDate || service.scheduled_date || service.date || "",
   ).split("T")[0];
@@ -12902,6 +12894,7 @@ export function CompletionPanel({
   const [tracedLinearFt, setTracedLinearFt] = useState(null);
   const [customerInteraction, setCustomerInteraction] = useState(DEFAULT_CUSTOMER_INTERACTION);
   const [customerConcern, setCustomerConcern] = useState("");
+  const addonCheck = useTreatmentAddonsCheck(treatmentAddonsFromService(service));
 
   // Bait station map (station-map-v1). Only station-typed completions
   // (termite or rodent, primary or companion) surface the station step — the
@@ -14658,6 +14651,7 @@ export function CompletionPanel({
           if (data) {
             setReviewAlreadyReviewed(alreadyReviewedFrom(data));
             setReviewFirstAskReasons(firstAskReasonsFrom(data));
+            setVisitComposerMeta(composerMetaFrom(data));
           }
           // A failed read never keeps the late-close ask: fewer texts.
           setReviewLateCloseAskKept(lateCloseAskKeptFrom(data));
@@ -14674,6 +14668,7 @@ export function CompletionPanel({
       if (data) {
         setReviewAlreadyReviewed(alreadyReviewedFrom(data));
         setReviewFirstAskReasons(firstAskReasonsFrom(data));
+        setVisitComposerMeta(composerMetaFrom(data));
       }
       if (cancelled) return;
       // Only the active request sets it, and a failed read clears it (null reads false).
@@ -15690,6 +15685,7 @@ export function CompletionPanel({
       oneTimeRecapOnly ||
       reviewTiming !== REVIEW_TIMING_DEFAULT ||
       reviewCustomAt.trim() ||
+      visitComposerHasDraft(visitComposer) ||
       JSON.stringify(treeShrubCloseout) !== JSON.stringify(defaultTreeShrubCloseout()) ||
       Object.keys(findingsValues).length ||
       typedActivityScore != null ||
@@ -15779,6 +15775,7 @@ export function CompletionPanel({
         clientPestRatingTouched: clientPestRatingSetByTechRef.current,
         reviewTiming,
         reviewCustomAt,
+        ...visitComposerDraftPayload(visitComposer),
         oneTimeRecapOnly,
         // The inspection-credit opt-out survives the detour too — a cleared
         // box restoring to the default-ON state would promise a credit the
@@ -15926,6 +15923,9 @@ export function CompletionPanel({
     clientPestRatingDefault,
     reviewTiming,
     reviewCustomAt,
+    visitComposer.reviewCustomNote,
+    visitComposer.reviewDelayDays,
+    visitComposer.followups,
     oneTimeRecapOnly,
     offerInspectionCredit,
     backfillCloseout,
@@ -16105,8 +16105,7 @@ export function CompletionPanel({
     } else if (draftRating != null && firstVisitGateRef.current !== false) {
       setClientPestRating(draftRating);
     }
-    setReviewTiming(normalizeReviewTiming(savedDraft.reviewTiming));
-    setReviewCustomAt(savedDraft.reviewCustomAt || "");
+    restoreComposerTimingDraft(savedDraft, { composerOwnsReviewTiming, defaultTiming: REVIEW_TIMING_DEFAULT, normalizeReviewTiming, setReviewTiming, setReviewCustomAt, visitComposer });
     // Bed bug hides the recap-only control (typed-era billing parity) — a
     // pre-migration draft must not restore the flag into invisible state
     // where the server's recap_only_not_allowed 409 becomes unclearable
@@ -17344,7 +17343,7 @@ export function CompletionPanel({
             timeZone: "America/New_York",
           })
         : "",
-      serviceNotes: groundingNotes(),
+      serviceNotes: addonCheck.appendTo(groundingNotes()),
       productsApplied,
       areasServiced: completionAreasServiced,
       actionsCompleted,
@@ -18414,6 +18413,7 @@ export function CompletionPanel({
       return;
     }
     const specialtyPrecheckAlert = [
+      addonCheck.completionPanelHold({ quickComplete, isIncompleteVisit: visitOutcome === "incomplete" }),
       exclusiveProtocolProductConflict(
         activeSelectedLabels(selectedProtocolActionLabels),
         specialtyProtocolActions,
@@ -18752,7 +18752,8 @@ export function CompletionPanel({
         return;
       }
     }
-    if (!sideEffectsCommittedRef.current && !oneTimeRecapOnly && willReview && (reviewTiming === "auto" || !schedulerStateKnown || lateCloseShown)) {
+    const activeComposerMeta = panelIsAdmin ? visitComposerMeta : null;
+    if (!sideEffectsCommittedRef.current && !oneTimeRecapOnly && !composerHasCustomReviewDays(activeComposerMeta, visitComposer.reviewDelayDays) && willReview && (reviewTiming === "auto" || !schedulerStateKnown || lateCloseShown)) {
       if (previewRecheckRef.current) return;
       previewRecheckRef.current = true;
       let fresh;
@@ -18796,18 +18797,11 @@ export function CompletionPanel({
     // custom review time mid-poll must not strand the poll behind this
     // alert with the button stuck on submitting (codex P2 #3187 r7). All
     // other gates are pure over form state the poll never changes.
-    if (
-      !sideEffectsCommittedRef.current &&
-      !oneTimeRecapOnly &&
-      willReview &&
-      reviewTiming === "custom"
-    ) {
-      const reviewTimeProblem = customReviewTimeProblem(reviewCustomAt);
-      if (reviewTimeProblem) {
-        alert(reviewTimeProblem);
-        return;
-      }
-    }
+    const reviewTimeProblem = composerSubmitPrecheck({
+      sideEffectsCommitted: sideEffectsCommittedRef.current, panelIsAdmin, composerMeta: visitComposerMeta,
+      willReview, oneTimeRecapOnly, backfillQuietCloseout, visitComposer, reviewTiming, reviewCustomAt, customReviewTimeProblem,
+    });
+    if (reviewTimeProblem) { alert(reviewTimeProblem); return; }
     // An incomplete visit skips the ordinary row checks, but a submitted add-on row still needs its actuals (the server refuses it).
     // The feed could not say whether this visit carries add-on treatments: a completed visit is not submitted blind.
     if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {
@@ -18992,11 +18986,10 @@ export function CompletionPanel({
           : (isInspectionVisit ? offerInspectionCredit : true),
         requestReview: oneTimeRecapOnly ? !reviewSuppressionReason : willReview,
         ...reviewOptOutFields({ firstAsk: reviewFirstAsk, willReview, reviewOptOutReason }),
-        reviewTiming: oneTimeRecapOnly ? "now" : reviewTiming,
-        reviewDelayMinutes: selectedReviewDelayMinutes,
-        reviewScheduledFor: oneTimeRecapOnly
-          ? null
-          : selectedReviewScheduledFor,
+        ...composerSubmitReviewFields({
+          composerMeta: visitComposerMeta, panelIsAdmin, willReview, oneTimeRecapOnly, backfillQuietCloseout,
+          visitComposer, reviewTiming, selectedReviewDelayMinutes, selectedReviewScheduledFor, defaultTiming: REVIEW_TIMING_DEFAULT,
+        }),
         // Backfill: never the auto-elapsed (it spans the stale gap) — only
         // what the operator typed, or nothing. Live: an admin-typed number
         // overrides the running timer. See completionTimeOnSiteBody.
@@ -19222,6 +19215,7 @@ export function CompletionPanel({
       // The invoice fields of the body: the Fast Complete sheets build theirs
       // with the same helper (lib/completion-invoice-fields.js).
       Object.assign(body, completionInvoiceFields(service));
+      addonCheck.applyToCompletionBody(body, { quickComplete, isIncompleteVisit: visitOutcome === "incomplete" });
       // Once the completion is KNOWN COMMITTED, every submit — automatic
       // retry or the manual one after give-up — replays the committed body
       // byte-for-byte through replayCommittedCompletion above; a fresh build
@@ -19690,6 +19684,8 @@ export function CompletionPanel({
       effectivePromiseSignature,
       // a late no-card answer drops the card actions the report may already describe
       noCardConfirmed,
+      // changing an add-on from Done to Not done (or editing its done note) changes what the report may describe
+      addonCheck.answers,
     ]);
   }
   useEffect(() => {
@@ -19710,7 +19706,7 @@ export function CompletionPanel({
   }, [areasServiced, observationsText, recommendationsText,
     customerInteraction, customerConcern, clientPestRating,
     servicePhotos, typedPhotoSummary, generating, lawnAssessmentId, lawnAssessmentRevision,
-    aiReportIncludeComms, selectedProducts, serviceTypeForArea, effectivePromiseSignature, noCardConfirmed]);
+    aiReportIncludeComms, selectedProducts, serviceTypeForArea, effectivePromiseSignature, noCardConfirmed, addonCheck.answers]);
   // The installed report was written with promise marks that no longer
   // hold (a restored draft whose promise was reworded since, which the
   // restore's fresh watcher baseline cannot see): an untouched report clears
@@ -21932,7 +21928,9 @@ export function CompletionPanel({
                 — no manual "Customer recap" box or SMS preview here. */}
             {/* Customer interaction */}
             {!quickComplete && (
-              <Field label="Customer interaction">
+              <>
+                <TreatmentAddonsSection check={addonCheck} locked={submitting} />
+                <Field label="Customer interaction">
                 {" "}
                 {/* Single-choice → native select, same no-pills directive. */}
                 <ProjectFindingFieldInput
@@ -21958,6 +21956,7 @@ export function CompletionPanel({
                   />
                 )}
               </Field>
+              </>
             )}
             {/* Tech-side Pest Pressure rating — companion to the
                 customer-side capture; either source feeds the engine's
@@ -22493,40 +22492,14 @@ export function CompletionPanel({
                   {reviewBoxText}
                 </span>{" "}
               </label>{" "}
-              {willReview && !oneTimeRecapOnly && (
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-                    gap: 8,
-                    margin: "0 0 8px 30px",
-                  }}
-                >
-                  <select
-                    value={reviewTiming}
-                    onChange={(e) => setReviewTiming(e.target.value)}
-                    style={mInput}
-                  >
-                    {REVIEW_TIMING_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>{o.label}</option>
-                    ))}
-                  </select>
-                  {reviewTiming === "custom" ? (
-                    <input
-                      type="datetime-local"
-                      value={reviewCustomAt}
-                      max={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`}
-                      onChange={(e) => setReviewCustomAt(e.target.value)}
-                      style={mInput}
-                    />
-                  ) : (
-                    <div />
-                  )}
-                  <div style={{ gridColumn: "1 / -1", fontFamily: font, fontSize: 14, color: M.ink3 }}>
-                    {reviewTimingHintText}
-                  </div>
-                </div>
-              )}
+              <CompletionReviewTimingSlot
+                willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} panelIsAdmin={panelIsAdmin}
+                composerMeta={visitComposerMeta} composerState={visitComposer} backfillQuietCloseout={backfillQuietCloseout}
+                reviewTiming={reviewTiming} setReviewTiming={setReviewTiming} reviewCustomAt={reviewCustomAt} setReviewCustomAt={setReviewCustomAt}
+                reviewTimingOptions={REVIEW_TIMING_OPTIONS} reviewTimingHintText={reviewTimingHintText} isMobile={isMobile}
+                inputStyle={mInput} hintStyle={{ gridColumn: "1 / -1", fontFamily: font, fontSize: 14, color: M.ink3 }}
+                margin="0 0 8px 30px" maxCustomAt={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`}
+              />
             </Field>
             {/* Next visit */}
             {nextVisit && (
@@ -24431,7 +24404,9 @@ export function CompletionPanel({
               (CompletionRecap.generateRecap). Kept in lockstep with the mobile layout. */}
           {/* Customer Interaction */}
           {!quickComplete && (
-            <div style={{ marginBottom: 20 }}>
+            <>
+              <TreatmentAddonsSection check={addonCheck} locked={submitting} />
+              <div style={{ marginBottom: 20 }}>
               {" "}
               <label style={labelStyle}>Customer Interaction</label>{" "}
               {/* Single-choice \u2192 native select, same no-pills directive. */}
@@ -24458,6 +24433,7 @@ export function CompletionPanel({
                 />
               )}
             </div>
+            </>
           )}
           {/* Tech-side Pest Pressure rating — desktop variant. Mirrors the
               mobile picker at line ~7392. Same `techRatingAllowed`
@@ -24811,39 +24787,14 @@ export function CompletionPanel({
             />{" "}
             <span>{reviewBoxText}</span>{" "}
           </label>
-          {willReview && !oneTimeRecapOnly && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-                gap: 8,
-                margin: "-4px 0 12px 30px",
-              }}
-            >
-              <select
-                value={reviewTiming}
-                onChange={(e) => setReviewTiming(e.target.value)}
-                style={inputStyle}
-              >
-                {REVIEW_TIMING_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
-              {reviewTiming === "custom" ? (
-                <input
-                  type="datetime-local"
-                  value={reviewCustomAt}
-                  onChange={(e) => setReviewCustomAt(e.target.value)}
-                  style={inputStyle}
-                />
-              ) : (
-                <div />
-              )}
-              <div style={{ gridColumn: "1 / -1", fontSize: 14, color: D.muted }}>
-                {reviewTimingHintText}
-              </div>
-            </div>
-          )}
+          <CompletionReviewTimingSlot
+            willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} panelIsAdmin={panelIsAdmin}
+            composerMeta={visitComposerMeta} composerState={visitComposer} backfillQuietCloseout={backfillQuietCloseout}
+            reviewTiming={reviewTiming} setReviewTiming={setReviewTiming} reviewCustomAt={reviewCustomAt} setReviewCustomAt={setReviewCustomAt}
+            reviewTimingOptions={REVIEW_TIMING_OPTIONS} reviewTimingHintText={reviewTimingHintText} isMobile={isMobile}
+            inputStyle={inputStyle} hintStyle={{ gridColumn: "1 / -1", fontSize: 14, color: D.muted }}
+            margin="-4px 0 12px 30px"
+          />
           {/* Next Visit Prompt */}
           {nextVisit && (
             <div

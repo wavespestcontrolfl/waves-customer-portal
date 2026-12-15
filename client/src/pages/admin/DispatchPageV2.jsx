@@ -55,8 +55,7 @@ import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
-import { customerMessageHref } from "../../components/schedule/customerMessageHref";
-import { stopSubtitle } from "../../components/schedule/timeWindow";
+import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
 import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
@@ -81,6 +80,8 @@ import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBa
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip from "../../components/schedule/CalendarRemindersStrip";
+import { computeDispatchInlineIds } from "../../components/schedule/inlineReminders";
+import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
@@ -378,6 +379,15 @@ function useDispatchVisitStepReloadHold(values) {
   }, [open]);
 }
 
+function ScheduleBlockButton({ verifiedRole, onClick }) {
+  if (verifiedRole !== "admin") return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={onClick}>
+      Block Time
+    </Button>
+  );
+}
+
 function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
   if (verifiedRole !== "admin" || enabled !== true || activeTab !== "board" || viewMode !== "day") return null;
   return (
@@ -400,26 +410,7 @@ function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose
   );
 }
 
-function firstTrimmed(values) {
-  for (const v of values) {
-    const s = String(v ?? "").trim();
-    if (s) return s;
-  }
-  return "";
-}
-
-export function buildScheduleMessageTarget(svc, isAdminRole) {
-  if (!svc || !customerMessageHref(svc, { requireCustomerId: !isAdminRole })) return null;
-  const id = firstTrimmed([svc.customerId, svc.customer_id]) || null;
-  const phone = firstTrimmed([svc.customerPhone, svc.customer_phone, svc.phone]);
-  const firstName = firstTrimmed([svc.customerName, svc.customer_name]);
-  const greetingFirstName = id ? (firstTrimmed([svc.customerFirstName]) || null) : null;
-  return {
-    customer: { id, firstName, lastName: "", phone },
-    greetingFirstName,
-    subtitle: stopSubtitle(svc),
-  };
-}
+export { buildScheduleMessageTarget };
 
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   const quickReplies = useMemo(
@@ -470,6 +461,7 @@ export default function DispatchPageV2({
   }, [isControlled, isMobile, activeTab]);
   // Day view layout: Grid (time grid) or Route (stop list per technician).
   const [dayLayout, setDayLayout] = useDayLayout();
+  const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
   // Default desktop to Week (multi-day grid); phones still open on Day,
   // which is what techs and Virginia want when triaging in the field.
   const [viewMode, setViewMode] = useState(() => {
@@ -652,7 +644,7 @@ export default function DispatchPageV2({
     setStopMenuService(null);
     setMessageTarget(target);
   }, []);
-  const { pending: linkPending, error: linkError, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
+  const { pending: linkPending, error: linkError, notice: linkNotice, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
   const closeStopMenu = useCallback(() => {
     resetQuickLinks();
     setStopMenuService(null);
@@ -769,6 +761,7 @@ export default function DispatchPageV2({
   });
   const [showNewAppt, setShowNewAppt] = useState(false);
   const [showBatchRainOut, setShowBatchRainOut] = useState(false);
+  const [showBlockModal, setShowBlockModal] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
   const bookLinkSeqRef = useRef(0);
   const [heldVisits, setHeldVisits] = useState([]);
@@ -1438,6 +1431,7 @@ export default function DispatchPageV2({
   const services = dayServices;
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
+  const inlineReminderIds = computeDispatchInlineIds({ active: remindersState.active, date, isMobile, dayLayout, technicians, services });
   const zoneColors = safeData.zoneColors || {};
   const zoneLabels = safeData.zoneLabels || {};
 
@@ -1711,6 +1705,7 @@ export default function DispatchPageV2({
           viewMode={viewMode}
           onClick={() => setShowBatchRainOut(true)}
         />
+        <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />
       </div>
       {/* Client search — find a customer's upcoming appointments from any
           view and jump to that day. Board tab only. */}
@@ -1830,6 +1825,13 @@ export default function DispatchPageV2({
           fetchSchedule(displayedDateRef.current, { silent: true });
           setScheduleRefreshKey((k) => k + 1);
         }}
+      />
+      <ScheduleBlockModal
+        open={showBlockModal}
+        onClose={() => setShowBlockModal(false)}
+        defaultDate={date}
+        technicians={technicians}
+        apiUrl={API_BASE}
       />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
@@ -2151,13 +2153,9 @@ export default function DispatchPageV2({
             })} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
           <CalendarRemindersStrip
-            date={date}
-            isAdmin={isAdminRole}
-            currentUserId={fastCompleteOperatorId}
-            request={adminFetch}
-            refreshKey={scheduleRefreshKey}
-            allowCreate={!isAdminRole}
-            hideWhenEmpty={isAdminRole}
+            date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
+            refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}
+            inlineIds={inlineReminderIds} onRemindersChange={setRemindersState}
           />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
               so dispatchers can drag jobs between tech lanes and create a
@@ -2175,17 +2173,14 @@ export default function DispatchPageV2({
             </div>
             {dayLayout === "route" ? (
               <RouteListDay
-                services={services}
-                technicians={technicians}
-                owesCompletion={completionResumeMarked}
-                onEdit={editBoardVisit}
-                onViewCustomer={openCustomerSidebar}
+                date={date} services={services} technicians={technicians}
+                reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
+                owesCompletion={completionResumeMarked} onEdit={editBoardVisit} onViewCustomer={openCustomerSidebar}
               />
             ) : (
             <TimeGridDay
-              date={date}
-              services={services}
-              technicians={technicians}
+              date={date} services={services} technicians={technicians}
+              reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
               owesCompletion={completionResumeMarked}
               onEdit={editBoardVisit}
               onProtocol={(svc) => setProtocolService(svc)}
@@ -2222,9 +2217,8 @@ export default function DispatchPageV2({
                 setNewApptDefaults({ date: slotDate, windowStart, techId });
                 setShowNewAppt(true);
               } : undefined}
-              services={services}
-              technicians={technicians}
-              owesCompletion={completionResumeMarked}
+              services={services} technicians={technicians} owesCompletion={completionResumeMarked}
+              reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
               onRefresh={() => fetchSchedule(date)}
               onEdit={(svc) => {
                 if (shouldOpenMobileCompletion(svc)) {
@@ -3193,9 +3187,10 @@ export default function DispatchPageV2({
         service={stopMenuService}
         office={isAdminRole}
         onMessage={openCustomerMessages}
-        onQuickLink={(svc, kind) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind)}
+        onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}
         linkPending={linkPending}
         linkError={linkError}
+        linkNotice={linkNotice}
         onReschedule={setRescheduleService}
         onCancel={(svc) => {
           setCancelPanelFor(svc);

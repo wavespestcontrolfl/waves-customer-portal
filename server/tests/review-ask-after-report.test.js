@@ -1,7 +1,7 @@
 /**
- * GATE_REVIEW_ASK_AFTER_REPORT (owner 2026-10-22): the completion panel's
- * send-time preview names the new Automatic timing, and the review sender keeps
- * its :14/:44 schedule.
+ * Completion panel send-time preview: Automatic timing in cadence mode is
+ * 10 minutes after the report text, and the review cadence sender runs every
+ * 5 minutes (:04 ... :59).
  * The enrollment arithmetic lives in review-sequences.test.js.
  */
 jest.mock('../models/db', () => {
@@ -42,12 +42,12 @@ jest.mock('../services/intelligence-bar/threads', () => ({ purgeExpiredThreads: 
 jest.mock('../services/intelligence-bar/tasks', () => ({ purgeExpiredTasks: jest.fn().mockResolvedValue(1) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const ENV_KEYS = ['GATE_REVIEW_ASK_AFTER_REPORT', 'GATE_REVIEW_SEQUENCES', 'GATE_CRON_JOBS', 'GATE_SMS_SEND_WINDOW'];
+const ENV_KEYS = ['GATE_REVIEW_SEQUENCES', 'GATE_CRON_JOBS', 'GATE_SMS_SEND_WINDOW'];
 const saved = {};
 beforeEach(() => { ENV_KEYS.forEach((k) => { saved[k] = process.env[k]; delete process.env[k]; }); });
 afterEach(() => { ENV_KEYS.forEach((k) => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }); });
 
-describe('GET /admin/reviews/send-time-preview with GATE_REVIEW_ASK_AFTER_REPORT', () => {
+describe('GET /admin/reviews/send-time-preview', () => {
   function load() {
     const router = require('../routes/admin-reviews');
     return router.stack.find((layer) => layer.route?.path === '/send-time-preview').route.stack.at(-1).handle;
@@ -61,8 +61,7 @@ describe('GET /admin/reviews/send-time-preview with GATE_REVIEW_ASK_AFTER_REPORT
     return res.json.mock.calls[0][0];
   }
 
-  test('gate on: the preview is now + 10 minutes with a stable after_report bucket, for any service line', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
+  test('cadences on: the preview is now + 10 minutes with a stable after_report bucket, for any service line', async () => {
     process.env.GATE_REVIEW_SEQUENCES = 'true';
     process.env.GATE_CRON_JOBS = 'true';
     const before = Date.now();
@@ -75,34 +74,17 @@ describe('GET /admin/reviews/send-time-preview with GATE_REVIEW_ASK_AFTER_REPORT
     expect(delta).toBeLessThan(10 * 60000 + 5000);
     expect(lawn.earliestAt).toBe(lawn.at);
     expect(lawn.latestAt).toBe(lawn.at);
-    // The ask goes at the :14/:44 sends; the panel names them.
-    expect(lawn.cadenceTickMinutesOfHour).toEqual([14, 44]);
+    // The ask goes at the 5-minute sends; the panel names them.
+    expect(lawn.cadenceTickMinutesOfHour).toEqual([4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59]);
     expect(lawn).not.toHaveProperty('afterReportTickMinutesOfHour');
   });
 
-  test('gate on with cadences off: the legacy path ignores the gate (120 minutes, no after-report preview)', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
+  test('cadences off: the legacy path keeps its 120-minute delay (no after-report preview)', async () => {
     process.env.GATE_CRON_JOBS = 'true';
     const out = await preview();
     expect(out).toMatchObject({ afterReport: false, afterReportMinutes: null, reviewSequencesEnabled: false, bucket: 'legacy:+120m', earliestAt: null, latestAt: null });
+    expect(out.cadenceTickMinutesOfHour).toEqual([4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59]);
   });
-
-  test('gate off: the smart window (or the legacy 120 minutes) exactly as before', async () => {
-    process.env.GATE_REVIEW_SEQUENCES = 'true';
-    process.env.GATE_CRON_JOBS = 'true';
-    const smart = await preview();
-    expect(smart).toMatchObject({ afterReport: false, afterReportMinutes: null, reviewSequencesEnabled: true });
-    expect(smart.bucket).toMatch(/^(anchored|relative):/);
-    expect(smart.cadenceTickMinutesOfHour).toEqual([14, 44]);
-    delete process.env.GATE_REVIEW_SEQUENCES;
-    const legacy = await preview();
-    expect(legacy).toMatchObject({ afterReport: false, bucket: 'legacy:+120m', earliestAt: null, latestAt: null });
-  });
-});
-
-test('the review sender keeps its one :14/:44 registration (no extra tick for this gate)', () => {
-  const src = require('fs').readFileSync(require('path').join(__dirname, '../services/scheduler.js'), 'utf8');
-  expect(src).not.toMatch(/reviewAskAfterReportLive/);
 });
 
 describe('the report text anchor (completion enrollment + paid invoice share one reader)', () => {
@@ -143,14 +125,12 @@ describe('the combined-visit anchor (reportTextAnchorForVisit)', () => {
   const ReviewService = require('../services/review-request');
   const fakeDatabase = (effect) => jest.fn(() => ({ where() { return this; }, first: async () => (effect instanceof Error ? Promise.reject(effect) : effect) }));
 
-  test('gate on, summary text sent: anchors to the effect send time', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
+  test('summary text sent: anchors to the effect send time', async () => {
     const sentAt = new Date('2026-10-20T13:05:00.000Z');
     expect(await ReviewService.reportTextAnchorForVisit('v-1', fakeDatabase({ status: 'sent', sent_at: sentAt }))).toEqual({ status: 'sent', at: sentAt });
   });
 
   test('a summary held by quiet hours and sent at 8 AM anchors to that text (codex #6471 r1 P2)', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
     const sentAt = new Date('2026-10-20T12:01:00Z');
     expect(await ReviewService.reportTextAnchorForVisit('v-1', fakeDatabase({ status: 'sent', sent_at: sentAt, scheduled_at: new Date('2026-10-20T12:00:00Z') }))).toEqual({ status: 'sent', at: sentAt });
   });
@@ -160,14 +140,13 @@ describe('the combined-visit anchor (reportTextAnchorForVisit)', () => {
     ['missing', null],
     ['failed', { status: 'failed', sent_at: null }],
     ['unreadable', new Error('db down')],
-  ])('gate on, summary text %s: no anchor (smart window)', async (_label, effect) => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
+  ])('summary text %s: no anchor (smart window)', async (_label, effect) => {
     expect(await ReviewService.reportTextAnchorForVisit('v-1', fakeDatabase(effect))).toBeNull();
   });
 
-  test('gate off: no anchor and no read', async () => {
+  test('missing visit id: no anchor and no read', async () => {
     const database = fakeDatabase({ status: 'sent', sent_at: new Date() });
-    expect(await ReviewService.reportTextAnchorForVisit('v-1', database)).toBeNull();
+    expect(await ReviewService.reportTextAnchorForVisit(null, database)).toBeNull();
     expect(database).not.toHaveBeenCalled();
   });
 });
@@ -191,8 +170,7 @@ describe('a report held for the morning pulls its review ask when it goes out as
   beforeEach(() => { restore = db.getMockImplementation(); jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-10-21T12:03:00Z').getTime()); });
   afterEach(() => { db.mockImplementation(restore); Date.now.mockRestore(); });
 
-  test('gates on, sent as SMS/MMS (or proved by a Twilio SID): one conditional write re-plans an untouched smart-window Day-0 ask to 10 minutes from now', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
+  test('sent as SMS/MMS (or proved by a Twilio SID): one conditional write re-plans an untouched smart-window Day-0 ask to 10 minutes from now', async () => {
     process.env.GATE_REVIEW_SEQUENCES = 'true';
     for (const proof of [{ channel: 'sms' }, { channel: 'mms' }]) {
       const { q, calls } = chain();
@@ -218,7 +196,6 @@ describe('a report held for the morning pulls its review ask when it goes out as
     ['an unknown channel', {}],
     ['email', { channel: 'email' }],
   ])('%s: nothing moves, no write', async (_label, proof) => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
     process.env.GATE_REVIEW_SEQUENCES = 'true';
     const { q, calls } = chain();
     db.mockImplementation(() => q);
@@ -226,12 +203,9 @@ describe('a report held for the morning pulls its review ask when it goes out as
     expect(calls.update).toBeNull();
   });
 
-  test('gate off, cadences off (codex #6471 r1 P2), or no record: nothing moves', async () => {
+  test('cadences off (codex #6471 r1 P2) or no record: nothing moves', async () => {
     const { q, calls } = chain();
     db.mockImplementation(() => q);
-    process.env.GATE_REVIEW_SEQUENCES = 'true';
-    expect(await ReviewService.pullAskAfterHeldReport('sr-1', { channel: 'sms' })).toEqual({ pulled: 0 });
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
     delete process.env.GATE_REVIEW_SEQUENCES;
     expect(await ReviewService.pullAskAfterHeldReport('sr-1', { channel: 'sms' })).toEqual({ pulled: 0 });
     process.env.GATE_REVIEW_SEQUENCES = 'true';
@@ -240,7 +214,6 @@ describe('a report held for the morning pulls its review ask when it goes out as
   });
 
   test('a failed write never throws', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
     process.env.GATE_REVIEW_SEQUENCES = 'true';
     const { q } = chain();
     q.update = async () => { throw new Error('db down'); };
@@ -267,7 +240,6 @@ describe('a report held for the morning pulls its review ask when it goes out as
   });
 
   test('a recovered finalize plans from the stored delivery time, never in the past (codex #6471 r6 P2)', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
     process.env.GATE_REVIEW_SEQUENCES = 'true';
     const recent = chain();
     db.mockImplementation(() => recent.q);
@@ -282,7 +254,6 @@ describe('a report held for the morning pulls its review ask when it goes out as
   });
 
   test('a held send lock (that ask is being sent right now) is left alone', async () => {
-    process.env.GATE_REVIEW_ASK_AFTER_REPORT = 'true';
     process.env.GATE_REVIEW_SEQUENCES = 'true';
     require('../utils/cron-lock').runExclusive.mockImplementationOnce(async () => ({ skipped: true, reason: 'locked' }));
     const { q, calls } = chain();

@@ -88,6 +88,7 @@ const ENGINE_LIMITS = {
   maxSendAttempts: 5,
   retryDelayMinutes: 30,
   deferDelayMinutes: 15,
+  upcomingAssessmentDeferHours: 6,
   jobBatchSize: 50,
   // Wall-clock a batch may spend on gone-quiet consultation-offer slot
   // probes while it holds the follow-up lock. A probe starts only if the
@@ -530,6 +531,35 @@ async function markJob(jobId, status, reason, extra = {}) {
     .update({ status, outcome_reason: reason || null, updated_at: db.fn.now(), ...extra });
 }
 
+async function resolveConvertedJob(live, job, conv, nowMs, deferOrShadow) {
+  if (conv.reason === 'guard-error') {
+    // A transient lookup failure fails CLOSED for this tick, not
+    // forever (codex 2736 r13): a terminal skip here would drop the
+    // durable job over a DB hiccup — retry like any plumbing error,
+    // BOUNDED like every other retry (codex 2736 r14: a persistent
+    // guard failure must fail closed, not defer indefinitely).
+    if ((job.attempts || 0) + 1 >= ENGINE_LIMITS.maxSendAttempts) {
+      await markJob(job.id, 'failed', 'conversion-unverifiable', { attempts: db.raw('attempts + 1') });
+    } else {
+      await deferOrShadow(live, job, new Date(nowMs + ENGINE_LIMITS.retryDelayMinutes * 60000), 'conversion-unverifiable', { countAttempt: true });
+    }
+    return;
+  }
+  if (conv.reason === 'upcoming-assessment') {
+    // Free Waves Assessment is still scheduled ahead: pause without
+    // permanently consuming the job so follow-ups resume once the
+    // consultation finishes (owner 2026-12-04).
+    await deferOrShadow(
+      live,
+      job,
+      new Date(nowMs + ENGINE_LIMITS.upcomingAssessmentDeferHours * 3600000),
+      'upcoming-assessment',
+    );
+    return;
+  }
+  await markJob(job.id, 'skipped', `converted:${conv.reason}`);
+}
+
 async function deferJob(jobId, dueAt, { countAttempt = false } = {}) {
   await db('estimate_followup_jobs')
     .where({ id: jobId })
@@ -713,24 +743,11 @@ async function processDueBatch(now = new Date()) {
         const leadId = await leadIdForEstimate(est);
         if (leadId) conv = await gate.leadConvertedSince(leadId, est);
         if (!conv.converted && est.customer_phone) {
-          conv = await gate.phoneConvertedSince(est.customer_phone, est.created_at);
+          conv = await gate.phoneConvertedSince(est.customer_phone, est.created_at, est);
         }
       }
       if (conv.converted) {
-        if (conv.reason === 'guard-error') {
-          // A transient lookup failure fails CLOSED for this tick, not
-          // forever (codex 2736 r13): a terminal skip here would drop the
-          // durable job over a DB hiccup — retry like any plumbing error,
-          // BOUNDED like every other retry (codex 2736 r14: a persistent
-          // guard failure must fail closed, not defer indefinitely).
-          if ((job.attempts || 0) + 1 >= ENGINE_LIMITS.maxSendAttempts) {
-            await markJob(job.id, 'failed', 'conversion-unverifiable', { attempts: db.raw('attempts + 1') });
-          } else {
-            await deferOrShadow(live, job, new Date(nowMs + ENGINE_LIMITS.retryDelayMinutes * 60000), 'conversion-unverifiable', { countAttempt: true });
-          }
-          continue;
-        }
-        await markJob(job.id, 'skipped', `converted:${conv.reason}`);
+        await resolveConvertedJob(live, job, conv, nowMs, deferOrShadow);
         continue;
       }
       if (await followupShared.hasRepliedRecently(est, 14, { sinceEstimate: true })) {

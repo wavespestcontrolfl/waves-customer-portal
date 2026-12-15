@@ -160,6 +160,8 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
       { id: 'd-weekend', status: 'draft', source: 'lead_webhook', customer_id: 'c-6', property_id: 'prop-wk', customer_name: 'Maya L.', annual_total: 420, created_at: '2026-11-26T18:00:00Z' },
       // Superseded by a later REALLY DELIVERED quote for same phone AND same address
       { id: 'd-superseded', status: 'draft', customer_id: null, customer_phone: '941-555-0144', address: '410 Oakwood Ln, Bradenton, FL 34202', customer_name: 'Already Sent', annual_total: 900, created_at: '2026-12-01T16:00:00Z' },
+      // Superseded by a later ACCEPTED manual quote whose state is abbreviated ("FL") vs AI draft's spelled-out ("Florida") and property_id populated vs null
+      { id: 'd-state-spelled', status: 'draft', customer_id: 'c-state', property_id: null, customer_phone: '941-555-0188', address: '1200 Cypress Ridge Rd, Parrish, Florida 34219', customer_name: 'State Spelled', annual_total: 400, created_at: '2026-12-01T16:00:00Z' },
       // Same owner + same property, but later quote was a SUPPRESSED send (sent_at only, no delivery handoff) -> MUST stay unsent!
       { id: 'd-suppressed-later', status: 'draft', customer_id: 'c-5', property_id: 'prop-sup', customer_name: 'Suppressed Send', onetime_total: 150, created_at: '2026-12-01T16:30:00Z' },
       // Older than 7d -> excluded
@@ -168,6 +170,8 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
     const laterSent = [
       // Same address (St/Lane normalization) with real delivery handoff -> supersedes d-superseded
       { id: 's-1', status: 'sent', customer_id: null, customer_phone: '+19415550144', address: '410 Oakwood Lane, Bradenton, FL 34202', sent_at: '2026-12-01T17:00:00Z', handed_off_at: '2026-12-01T17:00:00Z', created_at: '2026-12-01T16:30:00Z' },
+      // Same address with abbreviated "FL" and populated property_id -> supersedes d-state-spelled ("Florida", property_id null)
+      { id: 's-state', status: 'accepted', customer_id: 'c-state', property_id: 'prop-state-1', customer_phone: '+19415550188', address: '1200 Cypress Ridge Rd, Parrish, FL 34219', sent_at: '2026-12-01T17:15:00Z', handed_off_at: '2026-12-01T17:15:00Z', created_at: '2026-12-01T17:00:00Z' },
       // Same customer c-2, DIFFERENT property_id -> must NOT supersede d-small!
       { id: 's-2', status: 'sent', customer_id: 'c-2', property_id: 'prop-b', address: '999 Rental Way, Bradenton, FL 34202', sent_at: '2026-12-01T20:00:00Z', handed_off_at: '2026-12-01T20:00:00Z', created_at: '2026-12-01T19:30:00Z' },
       // Suppressed send on c-5 / prop-sup (sent_at stamped, NO handed_off_at / accept_witness_at) -> must NOT supersede d-suppressed-later!
@@ -888,6 +892,12 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
       scheduled_services: () => [],
     });
     const settled = await settleUnsentDraftQuotesAlarm({ now: new Date('2026-12-03T23:30:00Z'), conn: connDelivered });
+    const { parseDisplayAddress, samePremiseDisplay } = require('../services/lead-address-unverified');
+    expect(parseDisplayAddress('123 Main St, Florida, NY 10921')).toMatchObject({ city: 'Florida', state: 'NY', zip: '10921' });
+    expect(parseDisplayAddress('123 Main St, New York, NY 10001')).toMatchObject({ city: 'New York', state: 'NY', zip: '10001' });
+    expect(parseDisplayAddress('1260 Example St, Parrish, Florida 34219')).toMatchObject({ city: 'Parrish', state: 'FL', zip: '34219' });
+    expect(parseDisplayAddress('1260 Example St, Parrish, FL 34219, U.S.A.')).toMatchObject({ city: 'Parrish', state: 'FL', zip: '34219' });
+    expect(samePremiseDisplay('1260 Example St, Parrish, Florida 34219, U.S.A.', '1260 Example St, Parrish, FL 34219', { requireLocality: true })).toBe(true);
     expect(settled).toEqual({ checked: 1, closed: 1 });
     expect(settleEstimateState.created_at).toBeUndefined();
     expect(closedUpdates[0].resolution.binds[0]).toBe('All listed unquoted calls were quoted or closed');

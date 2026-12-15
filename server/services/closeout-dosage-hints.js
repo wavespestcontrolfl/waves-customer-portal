@@ -114,13 +114,49 @@ async function loadScopedEstimateDims(db, svc, scope) {
   return merged;
 }
 
+const MULTI_UNIT_LOOKUP_RE = /condo|hoa|multi|apartment|townhome_assoc/i;
+
+function isUnsafeAggregateLookup(snap, record) {
+  if (!snap || snap.unassessedVacantParcel) return true;
+  if (Number(record?.unitCount || snap.unitCount || 0) > 1) return true;
+  if (snap.isMultiUnit === true || snap.aggregateParcel === true) return true;
+  const propType = String(snap.propertyType || record?.propertyType || '').trim();
+  return Boolean(propType && MULTI_UNIT_LOOKUP_RE.test(propType));
+}
+
+function dimsFromCachedRow(cached) {
+  if (!cached) return null;
+  const overrides = parseJson(cached.verified_overrides) || {};
+  const snap = parseJson(cached.enriched_snapshot);
+  const record = parseJson(cached.property_record);
+  const safe = isUnsafeAggregateLookup(snap, record) ? {} : snap;
+  const homeSqFt = firstPos(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
+  const lotSqFt = firstPos(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
+  const footprintSqFt = firstPos(safe.footprintSqFt, safe.footprint);
+  return (homeSqFt || lotSqFt || footprintSqFt) ? { homeSqFt, lotSqFt, footprintSqFt } : null;
+}
+
 async function loadLookupDims(address, deps) {
   if (!address) return {};
   try {
-    const cached = await (deps.getCachedLookup || require('./property-lookup/lookup-cache').getCachedLookup)(address);
-    const snap = parseJson(cached?.enriched_snapshot);
-    if (!snap || snap.unassessedVacantParcel) return {};
-    return { homeSqFt: firstPos(snap.homeSqFt, snap.livingAreaSqFt), lotSqFt: firstPos(snap.lotSqFt, snap.lotSizeSqFt), footprintSqFt: firstPos(snap.footprintSqFt, snap.footprint) };
+    const cacheMod = require('./property-lookup/lookup-cache');
+    const cached = await (deps.getCachedLookup || cacheMod.getCachedLookup)(address);
+    const autofillLive = require('../config/feature-gates').propertySizedProductAutofillLive();
+    if (!autofillLive) {
+      const snap = parseJson(cached?.enriched_snapshot);
+      if (!snap || snap.unassessedVacantParcel) return {};
+      return { homeSqFt: firstPos(snap.homeSqFt, snap.livingAreaSqFt), lotSqFt: firstPos(snap.lotSqFt, snap.lotSizeSqFt), footprintSqFt: firstPos(snap.footprintSqFt, snap.footprint) };
+    }
+    const fromCache = dimsFromCachedRow(cached);
+    if (fromCache) return fromCache;
+    const storedFn = deps.getStoredPropertyDimensions || (!deps.getCachedLookup ? cacheMod.getStoredPropertyDimensions : null);
+    const stored = storedFn ? await storedFn(address) : null;
+    if (!stored) return {};
+    return {
+      homeSqFt: firstPos(stored.homeSqFt, stored.livingAreaSqFt),
+      lotSqFt: firstPos(stored.lotSqFt, stored.lotSizeSqFt),
+      footprintSqFt: firstPos(stored.footprintSqFt, stored.footprint),
+    };
   } catch { return {}; }
 }
 

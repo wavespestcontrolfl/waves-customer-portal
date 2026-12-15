@@ -21,7 +21,8 @@ const GENERIC_BY_PRODUCT = new Map([
   ["barricade 4fl", "Quali-Pro Prodiamine 4L"],
   ["artavia 2 sc (azoxy)", "Azoxy 2SC Select"],
   ["gravex 20 ew", "Myclobutanil 20EW T&O"],
-  ["headway fungicide", "AzProp Select"],
+  // Headway Fungicide intentionally has no generic tag here: AzProp Select (EPA 89442-41, 2025-11-10 label)
+  // caps handheld landscape-turf foliar sprays at 0.6 fl oz/acre, so backpack substitution is blocked under FIFRA.
   ["certainty turf herbicide", "Atticus Sertay"],
   ["fusilade ii post emergent liquid herbicide", "Atticus Vendra II"],
   ["dismiss 64 oz", "Albaugh Sulfentrazone 4SC Select"],

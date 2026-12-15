@@ -22,8 +22,13 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
   let cc;
   let close;
   let seq = 0;
-  const made = { callIds: [], customerIds: [], smsIds: [], commitmentIds: [], visitIds: [], invoiceIds: [] };
-  const saved = { close: process.env.PROMISE_EVIDENCE_CLOSE, recordEvidence: process.env.GATE_PROMISE_RECORD_EVIDENCE };
+  const made = { callIds: [], customerIds: [], smsIds: [], commitmentIds: [], visitIds: [], invoiceIds: [], emailIds: [], emailMessageIds: [], estimateIds: [] };
+  const saved = {
+    close: process.env.PROMISE_EVIDENCE_CLOSE,
+    recordEvidence: process.env.GATE_PROMISE_RECORD_EVIDENCE,
+    emailOps: process.env.GATE_EMAIL_OPERATIONAL_ACTIONS,
+    emailOpsSince: process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE,
+  };
   // What the mocked provider answers, by the promise's description; anything
   // else (a stray row in a shared scratch database) is answered "open".
   const scenario = new Map();
@@ -41,8 +46,12 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
   afterAll(async () => {
     if (saved.close === undefined) delete process.env.PROMISE_EVIDENCE_CLOSE; else process.env.PROMISE_EVIDENCE_CLOSE = saved.close;
     if (saved.recordEvidence === undefined) delete process.env.GATE_PROMISE_RECORD_EVIDENCE; else process.env.GATE_PROMISE_RECORD_EVIDENCE = saved.recordEvidence;
+    if (saved.emailOps === undefined) delete process.env.GATE_EMAIL_OPERATIONAL_ACTIONS; else process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = saved.emailOps;
+    if (saved.emailOpsSince === undefined) delete process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE; else process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE = saved.emailOpsSince;
     const del = async (table, ids, column = 'id') => { if (ids.length) await db(table).whereIn(column, ids).del(); };
     await db('audit_log').whereIn('resource_id', made.commitmentIds).del();
+    await del('emails', made.emailIds);
+    await del('email_messages', made.emailMessageIds);
     await del('invoices', made.invoiceIds);
     await del('job_status_history', made.visitIds, 'job_id');
     await del('reschedule_log', made.visitIds, 'scheduled_service_id');
@@ -182,6 +191,189 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       const result = await run(w);
       expect(result).toMatchObject({ model_calls: 1, closed: 1 });
       expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', check: 'thread_confirmation', witness: 'customer', record_type: 'sms_log', record_id: reply });
+    });
+
+    test('a callback promise sees sent Gmail replies, estimates, customer email deliveries, short human callbacks, and unlinked unique-mailbox inbound replies', async () => {
+      const { loadSmsFulfillmentEvidence, admissibleWitness } = require('../services/sms-commitment-fulfillment');
+      process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = 'true';
+      process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE = new Date(Date.now() - 30 * DAY).toISOString();
+      try {
+        // 1. Sent Gmail reply closes a Waves callback promise and survives refreshFulfillment.
+        const byReply = await world({ kind: 'callback', description: `Call back about pre-slab schedule ${Date.now()}` });
+        const custEmail = `promise${byReply.n}@example.invalid`;
+        const [sentEmail] = await db('emails').insert({
+          gmail_id: `gm-cb-${byReply.n}`,
+          gmail_thread_id: `gt-cb-${byReply.n}`,
+          from_address: 'contact@wavespestcontrol.com',
+          to_address: `Customer <${custEmail}>`,
+          cc_address: '',
+          bcc_address: '',
+          subject: 'Pre-slab schedule confirmed',
+          body_text: 'We sent over the quote and have you down for early January.',
+          label_ids: JSON.stringify(['SENT']),
+          received_at: later(30),
+        }).returning('id');
+        made.emailIds.push(sentEmail.id);
+        // Also an unlinked inbound customer email synced before a spelling fix: appears as context.
+        const [unlinkedInbound] = await db('emails').insert({
+          gmail_id: `gm-in-${byReply.n}`,
+          gmail_thread_id: `gt-cb-${byReply.n}`,
+          customer_id: null,
+          from_address: `Buyer <${custEmail}>`,
+          to_address: 'contact@wavespestcontrol.com',
+          cc_address: '',
+          bcc_address: '',
+          subject: 'Re: Pre-slab schedule confirmed',
+          body_text: 'Sounds good, proceed for January.',
+          label_ids: JSON.stringify(['INBOX']),
+          received_at: later(40),
+        }).returning('id');
+        made.emailIds.push(unlinkedInbound.id);
+        say(byReply, (payload) => {
+          expect(payload.text).toContain('Sounds good, proceed for January.');
+          return fulfilledBy(`email_reply:${sentEmail.id}`, 'sent over the quote and have you down for early January');
+        });
+        expect(await run(byReply)).toMatchObject({ closed: 1 });
+        expect((await row(byReply.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'email', record_id: sentEmail.id });
+        await cc.refreshFulfillment(db, byReply.call.id);
+        expect((await row(byReply.commitment.id)).status).toBe('fulfilled');
+
+        // 2. Shared mailbox (primary OR service-contact / display-name field on another customer) never pulls unlinked inbound emails.
+        const sharedA = await world({ kind: 'callback' });
+        const sharedEmail = `shared-${sharedA.n}@example.invalid`;
+        await db('customers').where({ id: sharedA.customerId }).update({ email: sharedEmail });
+        const [sharedOther] = await db('customers').insert({
+          first_name: 'SharedOther', phone: `+1555999${sharedA.n.slice(-4)}`,
+          email: `other-primary-${sharedA.n}@example.invalid`,
+          service_contact_email: `Contact <${sharedEmail}>`,
+        }).returning('id');
+        made.customerIds.push(sharedOther.id);
+        const sharedIrr = await world({ kind: 'callback' });
+        const irrEmail = `irr-shared-${sharedIrr.n}@example.invalid`;
+        await db('customers').where({ id: sharedIrr.customerId }).update({ email: irrEmail });
+        const [irrOther] = await db('customers').insert({
+          first_name: 'IrrOther', phone: `+1555998${sharedIrr.n.slice(-4)}`,
+          email: `irr-other-${sharedIrr.n}@example.invalid`,
+          irrigation_email_contacts: JSON.stringify([irrEmail]),
+        }).returning('id');
+        made.customerIds.push(irrOther.id);
+        const [irrInbound] = await db('emails').insert({
+          gmail_id: `gm-irr-${sharedIrr.n}`,
+          gmail_thread_id: `gt-irr-${sharedIrr.n}`,
+          customer_id: null,
+          from_address: irrEmail,
+          to_address: 'contact@wavespestcontrol.com',
+          cc_address: '',
+          bcc_address: '',
+          subject: 'Irrigation reply',
+          body_text: 'Should not leak across irrigation_email_contacts.',
+          label_ids: JSON.stringify(['INBOX']),
+          received_at: later(30),
+        }).returning('id');
+        made.emailIds.push(irrInbound.id);
+        const irrEv = await loadSmsFulfillmentEvidence(db,
+          { id: sharedIrr.commitment.id, party: 'waves', kind: 'callback', sms_context: { basis: 'promise', customer_id: sharedIrr.customerId, source_at: later(0).toISOString() } },
+          { customer_id: sharedIrr.customerId, created_at: later(0), any_customer_phone: true },
+          new Date());
+        expect(irrEv.records.some((r) => r.id === irrInbound.id)).toBe(false);
+        const [sharedInbound] = await db('emails').insert({
+          gmail_id: `gm-sh-${sharedA.n}`,
+          gmail_thread_id: `gt-sh-${sharedA.n}`,
+          customer_id: null,
+          from_address: sharedEmail,
+          to_address: 'contact@wavespestcontrol.com',
+          cc_address: '',
+          bcc_address: '',
+          subject: 'Private reply',
+          body_text: 'Should not leak across shared customers.',
+          label_ids: JSON.stringify(['INBOX']),
+          received_at: later(30),
+        }).returning('id');
+        made.emailIds.push(sharedInbound.id);
+        const sharedEv = await loadSmsFulfillmentEvidence(db,
+          { id: sharedA.commitment.id, party: 'waves', kind: 'callback', sms_context: { basis: 'promise', customer_id: sharedA.customerId, source_at: later(0).toISOString() } },
+          { customer_id: sharedA.customerId, created_at: later(0), any_customer_phone: true },
+          new Date());
+        expect(sharedEv.records.some((r) => r.id === sharedInbound.id)).toBe(false);
+
+        // 3. Sent customer estimate closes a Waves callback promise.
+        const byEstimate = await world({ kind: 'callback' });
+        const [est] = await db('estimates').insert({
+          customer_id: byEstimate.customerId,
+          property_id: byEstimate.propertyId,
+          status: 'sent',
+          service_interest: 'Pre-Slab Termite Treatment',
+          address: `${byEstimate.n} Example Lane, Sarasota, FL 34236`,
+          sent_at: later(25),
+          estimate_data: JSON.stringify({ deliveryState: { firstDeliveredAt: later(25).toISOString(), lastDeliveredAt: later(25).toISOString() } }),
+        }).returning('id');
+        made.estimateIds.push(est.id);
+        say(byEstimate, fulfilledBy(`estimate:${est.id}`, 'Pre-Slab Termite Treatment'));
+        expect(await run(byEstimate)).toMatchObject({ closed: 1 });
+        expect((await row(byEstimate.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'estimate', record_id: est.id });
+
+        // 4. Customer email_delivery sent AFTER the promise closes a callback promise;
+        //    a pre-promise send delivered later must NOT fulfill it.
+        const byDelivery = await world({ kind: 'callback' });
+        const preSent = new Date(new Date(byDelivery.call.created_at).getTime() - 60 * 60 * 1000);
+        const [preMsg] = await db('email_messages').insert({
+          recipient_type: 'customer',
+          recipient_id: byDelivery.customerId,
+          recipient_email_snapshot: `promise${byDelivery.n}@example.invalid`,
+          template_key: 'estimate_delivery',
+          status: 'delivered',
+          subject_snapshot: 'Old Quote',
+          text_snapshot: 'Older email sent before the call.',
+          sent_at: preSent,
+          delivered_at: later(20),
+        }).returning('id');
+        made.emailMessageIds.push(preMsg.id);
+        const preCbCommitment = { id: byDelivery.commitment.id, party: 'waves', kind: 'callback', sms_context: { basis: 'promise', customer_id: byDelivery.customerId, source_at: later(0).toISOString() } };
+        const preEv = await loadSmsFulfillmentEvidence(db, preCbCommitment, { customer_id: byDelivery.customerId, created_at: later(0), any_customer_phone: true }, new Date());
+        expect(admissibleWitness(preEv.records.find((r) => r.id === preMsg.id), preCbCommitment, preEv.records)).toBe(false);
+        const [msg] = await db('email_messages').insert({
+          recipient_type: 'customer',
+          recipient_id: byDelivery.customerId,
+          recipient_email_snapshot: `promise${byDelivery.n}@example.invalid`,
+          template_key: 'estimate_delivery',
+          status: 'delivered',
+          subject_snapshot: 'Your Waves Quote',
+          text_snapshot: 'Attached is your requested quote for the property.',
+          sent_at: later(25),
+          delivered_at: later(26),
+        }).returning('id');
+        made.emailMessageIds.push(msg.id);
+        say(byDelivery, fulfilledBy(`email_delivery:${msg.id}`, 'Attached is your requested quote'));
+        expect(await run(byDelivery)).toMatchObject({ closed: 1 });
+        expect((await row(byDelivery.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'email_message', record_id: msg.id });
+
+        // 5. Short (< 60 s) human-answered outbound callback is an admissible witness; unknown AMD is not.
+        const byShortCall = await world({ kind: 'callback' });
+        const shortHumanId = await addCall(byShortCall, {
+          duration_seconds: 51,
+          recording_duration_seconds: 39,
+          metadata: JSON.stringify({ amd: { answered_by: 'human' } }),
+          transcription: 'Agent: Following up with your quote details now.\nCustomer: Got it, thanks.',
+        });
+        const shortUnknownId = await addCall(byShortCall, {
+          duration_seconds: 40,
+          recording_duration_seconds: 25,
+          metadata: JSON.stringify({ amd: { answered_by: 'unknown' } }),
+          transcription: 'Agent: Hi, leaving a quick message.',
+        });
+        const cbCommitment = { id: byShortCall.commitment.id, party: 'waves', kind: 'callback', sms_context: { basis: 'promise', customer_id: byShortCall.customerId, source_at: later(0).toISOString() } };
+        const shortEv = await loadSmsFulfillmentEvidence(db, cbCommitment, { customer_id: byShortCall.customerId, created_at: later(0), any_customer_phone: true }, new Date());
+        const humanRec = shortEv.records.find((r) => r.id === shortHumanId);
+        const unknownRec = shortEv.records.find((r) => r.id === shortUnknownId);
+        expect(admissibleWitness(humanRec, cbCommitment, shortEv.records)).toBe(true);
+        expect(admissibleWitness(unknownRec, cbCommitment, shortEv.records)).toBe(false);
+        say(byShortCall, fulfilledBy(`call:${shortHumanId}`, 'Following up with your quote details now'));
+        expect(await run(byShortCall)).toMatchObject({ closed: 1 });
+        expect((await row(byShortCall.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'call_log', record_id: shortHumanId });
+      } finally {
+        if (saved.emailOps === undefined) delete process.env.GATE_EMAIL_OPERATIONAL_ACTIONS; else process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = saved.emailOps;
+        if (saved.emailOpsSince === undefined) delete process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE; else process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE = saved.emailOpsSince;
+      }
     });
 
     test('an invoice sent after the call closes a staff promise under GATE_PROMISE_RECORD_EVIDENCE, survives payment, and reopens if voided', async () => {

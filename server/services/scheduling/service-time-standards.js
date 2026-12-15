@@ -1,27 +1,28 @@
 'use strict';
 
 /**
- * Canonical service on-site duration standards (owner 2026-12-02 GPS calibration).
+ * Canonical service on-site duration standards (owner 2026-12-02 GPS calibration;
+ * unified 25m recurring pest / 20m recurring lawn base plan times 2026-12-04).
  *
  * Single source of truth for BOTH:
- *   - planMinutes: owner/dispatcher route planning (includes customer conversation buffer)
- *   - workMinutes: pure hands-on job costing & internal quote margin models (no talk buffer)
+ *   - planMinutes: owner/dispatcher route planning
+ *   - workMinutes: pure hands-on job costing & internal quote margin models
  *
  * Strictly internal planning & profit reporting: never mutates customer prices
  * or 1-hour arrival windows.
  */
 
 const SERVICE_TIME_STANDARDS = Object.freeze({
-  quarterlyPest: Object.freeze({ planMinutes: 35, workMinutes: 25 }),
-  biMonthlyPest: Object.freeze({ planMinutes: 30, workMinutes: 25 }),
-  monthlyPest: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
+  quarterlyPest: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
+  biMonthlyPest: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
+  monthlyPest: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
   semiannualPest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
   oneTimePest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
-  pestReService: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
+  pestReService: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
-  recurringLawn: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
+  recurringLawn: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
   monthlyLawn: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
-  lawnRound: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
+  lawnRound: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
   lawnSpot: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
   treeShrub: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
@@ -30,12 +31,14 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   mistingServicePlan: Object.freeze({ planMinutes: 30, workMinutes: 25 }),
   mistingRefill: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
 
-  fleaTick: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
-  fleaTickFollowUp: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
-  cockroach: Object.freeze({ planMinutes: 35, workMinutes: 30 }),
-  cockroachFollowUp: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
+  fleaTick: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
+  fleaTickFollowUp: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  cockroach: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
+  cockroachFollowUp: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
   germanRoach: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
-  germanRoachFollowUp: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
+  germanRoachFollowUp: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  vehicleRoach: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  vehicleRoachFollowUp: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
 
   rodentTrapping: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   rodentCheck: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
@@ -43,8 +46,9 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   termiteTreatment: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
 
   stingingInsect: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  honeyBee: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   assessment: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
-  wdoInspection: Object.freeze({ planMinutes: 40, workMinutes: 35 }),
+  wdoInspection: Object.freeze({ planMinutes: 60, workMinutes: 55 }),
   deadAnimal: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   smallPestJob: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
 });
@@ -71,8 +75,11 @@ const PLANNING_MINUTES = Object.freeze({
   cockroachFollowUp: SERVICE_TIME_STANDARDS.cockroachFollowUp.planMinutes,
   germanRoach: SERVICE_TIME_STANDARDS.germanRoach.planMinutes,
   germanRoachFollowUp: SERVICE_TIME_STANDARDS.germanRoachFollowUp.planMinutes,
+  vehicleRoach: SERVICE_TIME_STANDARDS.vehicleRoach.planMinutes,
+  vehicleRoachFollowUp: SERVICE_TIME_STANDARDS.vehicleRoachFollowUp.planMinutes,
   smallPestJob: SERVICE_TIME_STANDARDS.smallPestJob.planMinutes,
   stingingInsect: SERVICE_TIME_STANDARDS.stingingInsect.planMinutes,
+  honeyBee: SERVICE_TIME_STANDARDS.honeyBee.planMinutes,
   fleaTick: SERVICE_TIME_STANDARDS.fleaTick.planMinutes,
   fleaTickFollowUp: SERVICE_TIME_STANDARDS.fleaTickFollowUp.planMinutes,
   mosquito: SERVICE_TIME_STANDARDS.mosquito.planMinutes,
@@ -122,10 +129,105 @@ function isBigJobDefaultDuration(serviceType, durationMinutes) {
   return BIG_JOB_WARNING_PATTERN.test(name);
 }
 
+function positiveMeasure(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+const PEST_TALK_OFFSET = Object.freeze({
+  quarterlyPest: SERVICE_TIME_STANDARDS.quarterlyPest.planMinutes - SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes,
+  biMonthlyPest: SERVICE_TIME_STANDARDS.biMonthlyPest.planMinutes - SERVICE_TIME_STANDARDS.biMonthlyPest.workMinutes,
+  monthlyPest: SERVICE_TIME_STANDARDS.monthlyPest.planMinutes - SERVICE_TIME_STANDARDS.monthlyPest.workMinutes,
+  semiannualPest: SERVICE_TIME_STANDARDS.semiannualPest.planMinutes - SERVICE_TIME_STANDARDS.semiannualPest.workMinutes,
+  oneTimePest: SERVICE_TIME_STANDARDS.oneTimePest.planMinutes - SERVICE_TIME_STANDARDS.oneTimePest.workMinutes,
+});
+
+function sizedPestMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
+  const homeSqFt = positiveMeasure(measurements.homeSqFt);
+  if (!homeSqFt) return null;
+  const baseWork = !newVisit && kind === 'monthlyPest'
+    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
+    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes;
+  const work = baseWork + Math.max(0, homeSqFt - 2500) / 1000 * 5;
+  if (newVisit) return Math.round(work + 10);
+  const offset = plan ? (PEST_TALK_OFFSET[kind] ?? PEST_TALK_OFFSET.quarterlyPest) : 0;
+  return Math.round(work + offset);
+}
+
+function sizedLawnMinutes(measurements, { newVisit = false } = {}) {
+  const turfSqFt = positiveMeasure(measurements.turfSqFt);
+  if (!turfSqFt) return null;
+  const under20k = Math.min(20000, turfSqFt);
+  const over20k = Math.max(0, turfSqFt - 20000);
+  const base = 12 + (under20k / 1000) * 2.5 + (over20k / 1000) * 1.25;
+  return Math.max(20, Math.round(base + (newVisit ? 5 : 0)));
+}
+
+function sizedAtticMinutes(kind, measurements) {
+  if (kind === 'wdoInspection') {
+    const homeSqFt = positiveMeasure(measurements.homeSqFt);
+    if (homeSqFt) return homeSqFt < 1500 ? 45 : (homeSqFt <= 2500 ? 60 : 90);
+    const atticSqFt = positiveMeasure(measurements.atticSqFt);
+    return atticSqFt ? Math.max(45, Math.round(35 + (atticSqFt / 1000) * 12)) : null;
+  }
+  const atticSqFt = positiveMeasure(measurements.atticSqFt);
+  if (!atticSqFt) return null;
+  const walk = 20 + (atticSqFt / 1000) * 5;
+  if (kind === 'rodentTrapping') return Math.max(30, Math.round(walk));
+  return Math.round(walk);
+}
+
+function sizedTreeShrubMinutes(measurements) {
+  const bedSqFt = positiveMeasure(measurements.bedSqFt) || 0;
+  const treeCount = positiveMeasure(measurements.treeCount) || 0;
+  return bedSqFt > 0 || treeCount > 0 ? Math.max(15, Math.round(15 + bedSqFt / 500 + treeCount * 1.5)) : null;
+}
+
+function sizedPalmMinutes(measurements) {
+  const palmCount = positiveMeasure(measurements.palmTreatmentCount) ?? positiveMeasure(measurements.palmCount);
+  return palmCount ? Math.max(15, Math.round(10 + palmCount * 5)) : null;
+}
+
+function sizedMosquitoMinutes(measurements) {
+  const mosquitoSqFt = positiveMeasure(measurements.mosquitoSqFt);
+  return mosquitoSqFt ? Math.max(15, Math.round(15 + (mosquitoSqFt / 1000) * 1.5)) : null;
+}
+
+const SIZED_HANDLERS = Object.freeze({
+  treeShrub: sizedTreeShrubMinutes,
+  palm: sizedPalmMinutes,
+  mosquito: sizedMosquitoMinutes,
+});
+
+const LAWN_KINDS = new Set(['recurringLawn', 'monthlyLawn', 'lawnRound', 'lawn']);
+const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'wdoInspection', 'attic']);
+
+/**
+ * Property-sized route planning minutes for routine services when property
+ * measurements exist. Returns null when no applicable measurement is present
+ * so callers fall back to SERVICE_TIME_STANDARDS / PLANNING_MINUTES.
+ */
+function sizedServiceMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
+  if (!measurements || typeof measurements !== 'object') return null;
+  if (kind === 'reService' || kind === 'pestReService' || kind === 'lawnSpot') return 15;
+  let minutes = null;
+  if (Object.hasOwn(PEST_TALK_OFFSET, kind) || kind === 'pest') {
+    minutes = sizedPestMinutes(kind, measurements, { plan, newVisit });
+  } else if (LAWN_KINDS.has(kind)) {
+    minutes = sizedLawnMinutes(measurements, { newVisit });
+  } else if (ATTIC_KINDS.has(kind)) {
+    minutes = sizedAtticMinutes(kind, measurements);
+  } else if (Object.hasOwn(SIZED_HANDLERS, kind)) {
+    minutes = SIZED_HANDLERS[kind](measurements);
+  }
+  return minutes == null ? null : Math.max(15, Math.min(180, minutes));
+}
+
 module.exports = {
   SERVICE_TIME_STANDARDS,
   PLANNING_MINUTES,
   BIG_JOB_WARNING_PATTERN,
   isSecondStopFollowUp,
   isBigJobDefaultDuration,
+  sizedServiceMinutes,
 };

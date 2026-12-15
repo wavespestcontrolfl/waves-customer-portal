@@ -59,7 +59,7 @@ const { dispatchWithFallback } = require('./llm/call');
 const shotList = require('./lawn-photo-shots');
 const { photoIsUsable } = require('./service-report/lawn-progress');
 const { recordPairedRecheck } = require('./service-report/lawn-visit-memory');
-const { lawnPairedRecheckLive, gateEnvValue } = require('../config/feature-gates');
+const { lawnPairedRecheckLive, fieldAiSpotMixLive, gateEnvValue } = require('../config/feature-gates');
 const lighting = require('./lawn-lighting');
 
 const PROMPT_VERSION = 'lawn-paired-recheck-v2';
@@ -182,7 +182,33 @@ const sameId = (a, b) => a != null && b != null && String(a) === String(b);
  * provably the same customer and property.
  * @returns {Array<{zone:string, label:string, before:object, after:object}>}
  */
-function formPairs({ current, prior, currentPhotos, priorPhotos } = {}) {
+function troubleAreaIdOf(row) {
+  const exif = parseJson(row?.capture_exif);
+  const id = exif && typeof exif === 'object' ? String(exif.troubleAreaId || '').trim() : '';
+  return id || null;
+}
+
+// Pairs usable trouble-spot close-ups explicitly anchored to the exact same troubleAreaId (Wave 1 PR 2; gated behind GATE_FIELD_AI_SPOT_MIX).
+function anchoredTroublePairs(priorPhotos, currentPhotos, enabled = false) {
+  if (!enabled) return [];
+  const isUsableTrouble = (r) => r && String(r.zone || '').trim().toLowerCase() === 'trouble'
+    && r.s3_key && !String(r.s3_key).startsWith('pending/') && photoIsUsable(r) && troubleAreaIdOf(r);
+  const byId = new Map();
+  for (const p of (priorPhotos || []).filter(isUsableTrouble)) {
+    const tid = troubleAreaIdOf(p);
+    if (!byId.has(tid) || qualityRank(p) > qualityRank(byId.get(tid))) byId.set(tid, p);
+  }
+  const sortedCurrent = (currentPhotos || [])
+    .filter(isUsableTrouble)
+    .sort((a, b) => qualityRank(b) - qualityRank(a) || (Number(a.photo_order) || 0) - (Number(b.photo_order) || 0));
+  for (const c of sortedCurrent) {
+    const before = byId.get(troubleAreaIdOf(c));
+    if (before) return [{ zone: 'trouble', label: shotLabel('trouble'), before, after: c }];
+  }
+  return [];
+}
+
+function formPairs({ current, prior, currentPhotos, priorPhotos, includeAnchoredTrouble = false } = {}) {
   if (!current || !prior || sameId(current.id, prior.id)) return [];
   if (!sameId(current.customer_id, prior.customer_id)) return [];
   // The recorded property is the premises proof. Missing on either side proves
@@ -199,7 +225,7 @@ function formPairs({ current, prior, currentPhotos, priorPhotos } = {}) {
     if (before && after) pairs.push({ zone, label: shotLabel(zone), before, after });
     if (pairs.length >= MAX_PAIRS) break;
   }
-  return pairs;
+  return [...pairs, ...anchoredTroublePairs(priorPhotos, currentPhotos, includeAnchoredTrouble)];
 }
 
 /** The carried watch topics a read can speak to: known names, no recheck yet. */
@@ -359,7 +385,7 @@ async function loadInputs({ knex, assessmentId, priorAssessmentId }) {
   const assessments = await knex('lawn_assessments').whereIn('id', ids).select('id', 'customer_id', 'property_id', 'photos');
   const photos = await knex('lawn_assessment_photos').whereIn('assessment_id', ids).select(
     'id', 'assessment_id', 'zone', 's3_key', 'mime_type', 'quality_score', 'quality_gate_passed',
-    'turf_density', 'weed_coverage', 'color_health', 'photo_order',
+    'turf_density', 'weed_coverage', 'color_health', 'photo_order', 'capture_exif',
   );
   const find = (id) => assessments.find((row) => sameId(row.id, id)) || null;
   const photosOf = (id) => photos.filter((row) => sameId(row.assessment_id, id));
@@ -482,7 +508,7 @@ async function runPairedRecheck(ctx = {}, deps = {}) {
     const lightingOn = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
     const inputs = await loadInputs({ knex, assessmentId, priorAssessmentId });
     const lightByPhotoId = lightingOn ? await loadPhotoLights({ knex, assessmentId, priorAssessmentId }) : null;
-    const formed = formPairs(inputs).map((pair) => (lightByPhotoId ? markPairLight(pair, lightByPhotoId) : pair));
+    const formed = formPairs({ ...inputs, includeAnchoredTrouble: fieldAiSpotMixLive() }).map((pair) => (lightByPhotoId ? markPairLight(pair, lightByPhotoId) : pair));
     const loaded = formed.length ? await loadPairImages(formed, deps.photoService || require('./photos'), assessmentId) : [];
     if (!loaded.length) {
       logger.info(`[lawn-paired-recheck] no pair for ${assessmentId} (prior ${priorAssessmentId})`);

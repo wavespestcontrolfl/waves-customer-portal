@@ -652,6 +652,20 @@ const REGISTRY = {
     durableFinalize: true,
   },
 
+  post_visit_followup: {
+    recheck: (meta) => require('../post-visit-followup').recheckPostVisitFollowup(meta),
+    async dispatch(meta, defaultDispatch) {
+      const overrides = meta?.recipient_role === 'service_contact' ? { identityTrustLevel: 'service_contact_authorized' } : undefined;
+      const res = await defaultDispatch(overrides);
+      return res && res.deliveryOutcome === 'uncertain' ? { ...res, retryable: false } : res;
+    },
+    providerPreSendCheck: (meta) => async () => {
+      const verdict = await require('../post-visit-followup').recheckPostVisitFollowup(meta);
+      if (!verdict || verdict.eligible !== false) return { ok: true };
+      return { ok: false, retryable: verdict.retryable === true, code: 'POST_VISIT_FOLLOWUP_STALE', reason: verdict.reason || 'stale', ...(verdict.retryAt ? { nextAllowedAt: verdict.retryAt } : {}) };
+    },
+  },
+
   dispatch_completion_deferred: {
     async recheck(meta) {
       // Most completion replays carry no pay link at all (report-only,
@@ -766,9 +780,9 @@ const REGISTRY = {
       // stored (sms_log.created_at); the first pass runs at delivery.
       const deliveredAt = ctx.deliveredAt || undefined;
       const result = await finalizeDeferredCompletionSend(meta, { retry: ctx.retry === true, channel, deliveredAt });
-      // GATE_REVIEW_ASK_AFTER_REPORT: when the held report went out as a TEXT,
-      // its review ask is re-planned to 10 minutes after it. Idempotent; never
-      // throws, never changes this finalize's outcome.
+      // When the held report went out as a TEXT, its review ask is re-planned
+      // to 10 minutes after it. Idempotent; never throws, never changes this
+      // finalize's outcome.
       await ReviewService.pullAskAfterHeldReport(meta.service_record_id, { channel, deliveredAt });
       return result;
     },

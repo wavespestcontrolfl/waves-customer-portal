@@ -47,28 +47,28 @@ function reviewTimingHintDetails({ reviewTiming, reviewCustomAt, preview, bundle
   }
   return timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled, reportTextExpected });
 }
-// GATE_REVIEW_ASK_AFTER_REPORT: with no completion text to follow (texting off,
-// no phone, email only) the server passes no anchor and keeps the smart window.
-// Null when the server did not name the after-report rule (the smart window wording applies).
+// With no completion text to follow (texting off, no phone, email only) the
+// server passes no anchor and keeps the smart window. Null when the server did
+// not name the after-report rule (e.g. legacy mode).
 function afterReportHint(preview, reportTextExpected) {
   if (preview?.afterReport !== true) return null;
   const lead = "Review text goes out separately";
   if (reportTextExpected === false) return `${lead} at the smart send window, because no report text goes out to follow.`;
   // The ask is eligible 10 minutes after the report text and goes at the next
-  // :14/:44 review send; a target outside the 8 AM–8 PM window waits for the morning. A report
-  // held for the morning pulls the ask to 10 minutes after its replay goes out as a text
-  // (pullAskAfterHeldReport); the Waves app, opted-out and failed reports keep the smart window,
-  // which the panel cannot know ahead of time.
+  // cadence review send; a target outside the 8 AM–8 PM window waits for the
+  // morning. A report held for the morning pulls the ask to 10 minutes after
+  // its replay goes out as a text (pullAskAfterHeldReport); the Waves app,
+  // opted-out and failed reports keep the smart window, which the panel cannot
+  // know ahead of time.
   const tickList = preview.cadenceTickMinutesOfHour || [14, 44];
-  // GATE_REVIEW_SENDER_EVERY_5_MIN names twelve minutes; say it in words.
+  // Twelve ticks render as "every 5 minutes".
   const ticks = tickList.length > 2 ? "every 5 minutes" : `${tickList.map((m) => `:${String(m).padStart(2, "0")}`).join(" and ")} each hour`;
   const windowNote = preview.smsSendWindowEnabled ? " A target after 8 PM waits for the next morning." : "";
   const held = " If the report is held for the morning, it goes about 10 minutes after that report text goes out.";
   return `${lead} at the first review send (${ticks}) at least ${afterReportMinutes(preview)} minutes after the report text.${windowNote}${held} If the report goes by the Waves app, or texts are turned off for this customer, it goes at the smart send window.`;
 }
 export function timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled, reportTextExpected }) {
-  // GATE_REVIEW_ASK_AFTER_REPORT: the server names the rule; the panel
-  // words it, never a client-side approximation of either rule.
+  // The server names the rule; the panel words it, never approximating it.
   if (reviewTiming === "auto") return afterReportHint(preview, reportTextExpected) || smartWindowReviewHint(preview);
   if (reviewTiming === "customer_requested") {
     // `bundled` is the panel's own bundling condition (legacy path, completion

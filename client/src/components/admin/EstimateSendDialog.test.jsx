@@ -530,4 +530,47 @@ describe('saved estimate send confirmation',()=>{
   expect(bodies[1]).not.toHaveProperty('attachServiceGuideKey');
   expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
  });
+
+ it('lets staff edit the estimate SMS, blocks removing the estimate link, and resets cleanly to default',async()=>{
+  const previewWithUrl={
+   ...preview,
+   customerUrl:'https://portal.wavespestcontrol.com/estimate/trish-123',
+   messages:{
+    ...preview.messages,
+    sms:'Hi Trish, your Waves estimate is ready: portal.wavespestcontrol.com/estimate/trish-123\n\nReply STOP to opt out.',
+   },
+  };
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'
+   ? json({sent:true,channels:{sms:{ok:true,real:true}}})
+   : json(previewWithUrl));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
+  const smsBox=screen.getByRole('textbox',{name:'Text message'});
+  expect(smsBox).toHaveValue(previewWithUrl.messages.sms);
+
+  // Removing the estimate link blocks before any POST
+  fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay!\n\nReply STOP to opt out.'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Keep the estimate link in the text message');
+  expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
+
+  // Removing the opt-out disclosure blocks before any POST
+  fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay! portal.wavespestcontrol.com/estimate/trish-123'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reply STOP to opt out.');
+  expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
+
+  // Reset restores default and omits customSmsText
+  fireEvent.click(screen.getByRole('button',{name:'Reset to default'}));
+  expect(smsBox).toHaveValue(previewWithUrl.messages.sms);
+
+  // Editing while keeping the link sends customSmsText
+  const customBody='Hi Trish, sorry for the delay! Here is your quote: portal.wavespestcontrol.com/estimate/trish-123\n\nReply STOP to opt out.';
+  fireEvent.change(smsBox,{target:{value:customBody}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.customSmsText).toBe(customBody);
+ });
 });

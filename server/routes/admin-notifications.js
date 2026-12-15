@@ -619,6 +619,36 @@ router.post('/:id/actions/:actionId', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /api/admin/notifications/:id/button-tap — record a client-only bell button tap
+// (e.g., focused Reply jump or Voicemail Listen) in audit_log with zero customer PII.
+// Admin only, strict allowlist, fails closed on unknown or hidden rows.
+const CLIENT_BELL_BUTTON_ACTIONS = new Set(['reply_open', 'voicemail_listen']);
+router.post('/:id/button-tap', requireAdmin, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
+    const actionId = typeof req.body?.actionId === 'string' ? req.body.actionId.trim() : '';
+    if (!CLIENT_BELL_BUTTON_ACTIONS.has(actionId)) {
+      return res.status(400).json({ error: 'Invalid actionId' });
+    }
+    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
+    const row = await db('notifications').where({ id, recipient_type: 'admin' }).first('id', 'category');
+    if (!row) return res.status(404).json({ error: 'not_found' });
+    const { auditBellButtonTap, ipFromReq, uaFromReq } = require('../services/audit-log');
+    await auditBellButtonTap({
+      actorId: req.technicianId,
+      notificationId: row.id,
+      category: row.category || null,
+      buttonKind: 'client_nav',
+      actionId,
+      outcome: 'tapped',
+      ipAddress: ipFromReq(req),
+      userAgent: uaFromReq(req),
+    });
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
 // Strips any stored explainer column and attaches the customer each admin alert names (a DB read, no AI call).
 async function withCustomerLines(rows, { role } = {}) {
   const list = Array.isArray(rows) ? rows : [];

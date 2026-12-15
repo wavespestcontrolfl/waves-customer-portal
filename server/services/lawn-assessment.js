@@ -720,8 +720,73 @@ async function linkAssessmentServiceRecord({ assessment, serviceRecordId, onlyIf
   });
 }
 
+function parseJsonField(value) {
+  if (!value) return null;
+  if (typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTechScoredAssessment(row, runRow) {
+  if (runRow?.status === 'tech_scored') return true;
+  const rec = parseJsonField(runRow?.reconciliation);
+  if (rec?.score_source === 'tech' || rec?.confirmation?.score_source === 'tech') return true;
+  return parseJsonField(row?.composite_scores)?.score_source === 'tech';
+}
+
+async function loadRunsForAssessments(assessmentIds, knex) {
+  if (!assessmentIds.length) return new Map();
+  try {
+    const rows = await knex.transaction((savepoint) => savepoint('lawn_assessment_runs')
+      .whereIn('assessment_id', assessmentIds)
+      .select('assessment_id', 'status', 'reconciliation'));
+    return new Map(rows.map((row) => [row.assessment_id, row]));
+  } catch (err) {
+    if (err && err.code === '42P01') return new Map();
+    throw err;
+  }
+}
+
+// Owner ruling 2026-12-04 ("reset all 45, after their visit occurs"):
+// Keep pre-tech-scoring AI baselines visible until a property's next tech-scored
+// visit confirms; then insert one property-scoped reset so that first tech-scored
+// visit becomes Baseline #1 without affecting older reports or future Visit #2+.
+async function maybeAutoResetPreTechBaseline({ customerId, assessmentId, visit, scope, propertyId, scale }, locked) {
+  if (!propertyId || !visit?.visitDate) return null;
+  const history = require('./lawn-assessment-history');
+  const { etDateString } = require('../utils/datetime-et');
+  const today = etDateString();
+  const throughDate = visit.visitDate > today ? visit.visitDate : today;
+  const currentReset = await history.applicableReset({ customerId, propertyId, throughVisitDate: throughDate }, locked);
+  const activePrior = (await history.propertyHistory({
+    customerId, scope, throughVisitDate: throughDate, reset: currentReset, scoreScale: scale,
+  }, locked)).filter((row) => row.id !== assessmentId && row.visit_identity !== visit.identity);
+
+  if (!activePrior.length) return null;
+  if (activePrior.some((row) => row.visit_date > visit.visitDate)) return null;
+
+  const runsByAssessmentId = await loadRunsForAssessments(activePrior.map((row) => row.id), locked);
+  if (activePrior.some((row) => isTechScoredAssessment(row, runsByAssessmentId.get(row.id)))) return null;
+
+  const [inserted] = await locked('lawn_baseline_resets').insert({
+    customer_id: customerId,
+    property_id: propertyId,
+    old_baseline_id: activePrior[0].id,
+    new_baseline_id: assessmentId,
+    reset_by: history.TECH_SCORING_AUTO_RESET_BY,
+    reason: 'Auto-reset pre-tech-scoring AI baseline on first tech-scored visit (owner 2026-12-04)',
+    created_at: locked.raw('clock_timestamp()'),
+  }).returning(['id', 'created_at']);
+  return inserted || null;
+}
+
 /** Confirm and baseline installation commit together; no model or comms here. */
-async function installConfirmedBaseline({ assessmentId, updateData }, { knex = db } = {}) {
+async function installConfirmedBaseline({ assessmentId, updateData, autoResetPreTechBaseline = false }, { knex = db } = {}) {
   const history = require('./lawn-assessment-history');
   return knex.transaction(async (trx) => {
     const original = await trx('lawn_assessments').where({ id: assessmentId }).first('customer_id');
@@ -736,9 +801,22 @@ async function installConfirmedBaseline({ assessmentId, updateData }, { knex = d
       if (visit.conflict || visit.invalidLink) throw Object.assign(new Error('Assessment visit link is inconsistent'), { statusCode: 409 });
       const scope = await history.scopeForAssessment(before, locked);
       const propertyId = history.isEligible(before, scope) ? scope.propertyId : null;
+      const autoReset = !before.confirmed_by_tech && autoResetPreTechBaseline && propertyId
+        ? await maybeAutoResetPreTechBaseline({
+          customerId,
+          assessmentId,
+          visit,
+          scope,
+          propertyId,
+          scale: history.scoreScaleOf({ ...before, ...updateData }),
+        }, locked)
+        : null;
+      const confirmedAt = autoReset?.created_at
+        ? locked.raw("GREATEST(clock_timestamp(), ?::timestamptz + interval '1 microsecond')", [autoReset.created_at])
+        : locked.raw('clock_timestamp()');
       await locked('lawn_assessments').where({ id: assessmentId, customer_id: customerId }).update({
         ...updateData, property_id: propertyId, confirmed_by_tech: true,
-        confirmed_at: locked.raw('clock_timestamp()'), updated_at: locked.raw('clock_timestamp()'),
+        confirmed_at: confirmedAt, updated_at: locked.raw('clock_timestamp()'),
         // An invalidated fallback must not remain a baseline for the new lawn.
         ...(propertyId ? {} : { is_baseline: false }),
       });

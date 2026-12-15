@@ -13,31 +13,97 @@ export const TERMINAL_STATUSES = new Set(['completed', 'skipped', 'cancelled', '
 // longer the technician's to read on the server. A completed visit still is. Keep the two in sync.
 export const DEAD_ASSIGNMENT_STATUSES = new Set(['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show']);
 
+const MAX_DRIVEWAY_GAP_MIN = 120;
+
+function parseClockMinutes(value) {
+  if (!value) return null;
+  const m = String(value).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+function dayKeyOf(service) {
+  const raw = service?.scheduledDate || service?.scheduled_date;
+  if (!raw) return '';
+  return String(raw).slice(0, 10);
+}
+
+function samePresentId(a, b) {
+  return Boolean(a && b) && String(a) === String(b);
+}
+
+function sameOptionalDay(a, b) {
+  const dayA = dayKeyOf(a);
+  const dayB = dayKeyOf(b);
+  return !dayA || !dayB || dayA === dayB;
+}
+
+function canShareDrivewayStop(a, b) {
+  if (!a || !b || a.visit?.id || b.visit?.id) return false;
+  // Require both customerId and propertyId (never match on customer alone:
+  // multi-property owners like vacation rentals have distinct homes on one day).
+  if (!samePresentId(a.customerId, b.customerId) || !samePresentId(a.propertyId, b.propertyId)) return false;
+  if (String(a.technicianId || '') !== String(b.technicianId || '')) return false;
+  if (!sameOptionalDay(a, b)) return false;
+  const minA = parseClockMinutes(a.windowStart);
+  const minB = parseClockMinutes(b.windowStart);
+  return minA != null && minB != null && Math.abs(minA - minB) <= MAX_DRIVEWAY_GAP_MIN;
+}
+
 function stopKeyOf(service) {
   return service && service.visit && service.visit.id ? `visit:${service.visit.id}` : `row:${service.id}`;
 }
 
 /**
  * Group a tech's services into stops, preserving the feed order of first
- * appearance. Each stop: { key, isVisit, services, primary, liveCount }.
+ * appearance. Each stop: { key, isVisit, isDrivewayGroup, services, primary, liveCount }.
+ * Rows carrying a legacy `visit.id` group by visit id; independent appointments
+ * sharing customerId + propertyId (non-null) + technicianId + day within 2h
+ * group at read time into one driveway stop card (zero stored DB groups).
  * `primary` = the first non-terminal member (the row the En Route / On Site
- * taps act on; the server fans out to the siblings), else the first member.
+ * taps act on; the server fans out / syncs siblings), else the first member.
  */
 export function groupServicesIntoStops(services) {
-  const order = [];
-  const byKey = new Map();
+  const buckets = [];
+  const byVisitKey = new Map();
   (services || []).forEach((s) => {
     if (!s || !s.id) return;
-    const key = stopKeyOf(s);
-    if (!byKey.has(key)) { byKey.set(key, []); order.push(key); }
-    byKey.get(key).push(s);
+    if (s.visit && s.visit.id) {
+      const key = `visit:${s.visit.id}`;
+      if (!byVisitKey.has(key)) {
+        const bucket = { key, visitScoped: true, members: [] };
+        byVisitKey.set(key, bucket);
+        buckets.push(bucket);
+      }
+      byVisitKey.get(key).members.push(s);
+      return;
+    }
+    const existing = buckets.find((b) => !b.visitScoped && b.members.every((m) => canShareDrivewayStop(m, s)));
+    if (existing) {
+      existing.members.push(s);
+      return;
+    }
+    buckets.push({ key: stopKeyOf(s), visitScoped: false, members: [s] });
   });
-  return order.map((key) => {
-    const members = byKey.get(key);
+  return buckets.map((bucket) => {
+    const members = bucket.members;
     const live = members.filter((m) => !TERMINAL_STATUSES.has(m.status));
+    const isDrivewayGroup = !bucket.visitScoped && members.length > 1;
+    const earliestMin = members
+      .map((m) => parseClockMinutes(m.windowStart))
+      .filter((n) => n != null)
+      .sort((a, b) => a - b)[0];
+    const dayTag = dayKeyOf(members[0]);
+    const key = isDrivewayGroup
+      ? `driveway:${members[0].customerId}:${members[0].propertyId}:${dayTag}:${earliestMin ?? ''}`
+      : bucket.key;
     return {
       key,
-      isVisit: key.startsWith('visit:') && members.length > 1,
+      isVisit: members.length > 1,
+      isDrivewayGroup,
       services: members,
       primary: live[0] || members[0],
       liveCount: live.length,

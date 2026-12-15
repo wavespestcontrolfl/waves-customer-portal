@@ -21,6 +21,7 @@ import DictationButton from './DictationButton';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
+import SawSomethingButton from './SawSomethingButton';
 import '../../styles/tech-workflow.css';
 
 // Tips shown before the tech searches or opens the whole list.
@@ -343,8 +344,9 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
       </div>
       {/* Details and Full form share one group that wraps (stacks) on a narrow
           phone, so neither is clipped beside the title and the close button. */}
-      {!done && (onViewDetails || fullFormOffered) && (
+      {!done && (
         <div className="tech-visit-header-actions">
+          <SawSomethingButton service={service} disabled={locked} />
           {onViewDetails && (
             <Button variant="ghost" className="tech-visit-action" onClick={() => onViewDetails()} disabled={locked || dictationPending}>Details</Button>
           )}
@@ -380,6 +382,11 @@ export function SavedView({ service, summary, notice, response, onCompleted, chi
         {children}
       </div>
       <div className="tech-visit-actions">
+        {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
+          <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => service.driveway.onOpenNextAfterSave()}>
+            {`Next: ${service.driveway.nextLabel} →`}
+          </Button>
+        )}
         <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => onCompleted?.()}>Next stop</Button>
       </div>
     </div>

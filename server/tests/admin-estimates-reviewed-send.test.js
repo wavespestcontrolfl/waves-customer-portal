@@ -2932,8 +2932,7 @@ describe('delivery email "no visit needed" line: a reviewed or scheduled send ke
   });
 });
 
-describe('a corrected estimate says it is updated (GATE_ESTIMATE_UPDATED_WORDING)', () => {
-  const gates = require('../config/feature-gates');
+describe('a corrected estimate says it is updated', () => {
   const { deliveredEstimateScope } = require('../services/triage-auto-resolve');
   const smsTemplates = require('../routes/admin-sms-templates');
   const { smtpFallbackAllowed } = require('../services/email-fallback-gate');
@@ -2945,7 +2944,6 @@ describe('a corrected estimate says it is updated (GATE_ESTIMATE_UPDATED_WORDING
   let liveScope;
 
   beforeEach(() => {
-    gates.estimateUpdatedWordingLive = jest.fn(() => true);
     liveScope = CORRECTED_SCOPE;
     deliveredEstimateScope.mockImplementation(() => structuredClone(liveScope));
     smsTemplates.getTemplate.mockImplementation(async (key, vars) => (key === 'estimate_updated'
@@ -2957,7 +2955,6 @@ describe('a corrected estimate says it is updated (GATE_ESTIMATE_UPDATED_WORDING
     });
   });
   afterEach(() => {
-    delete gates.estimateUpdatedWordingLive;
     deliveredEstimateScope.mockImplementation(() => ({ lines: [] }));
     smsTemplates.getTemplate.mockImplementation(baseSms);
     smtpFallbackAllowed.mockReturnValue(false);
@@ -3008,7 +3005,6 @@ describe('a corrected estimate says it is updated (GATE_ESTIMATE_UPDATED_WORDING
     ['a delivery stamped before prices existed, same scope, new totals', (r) => {
       liveScope = DELIVERED_SCOPE; r.annual_total = '999'; r.estimate_data = { sendSnapshot: { scope: DELIVERED_SCOPE } }; return r;
     }],
-    ['the gate off', (r) => { gates.estimateUpdatedWordingLive.mockReturnValue(false); return r; }],
   ])('%s keeps the normal text and email', async (_name, arrange) => {
     arrange(row);
     const preview = await invoke('/:id/send-preview', 'get');
@@ -3019,13 +3015,10 @@ describe('a corrected estimate says it is updated (GATE_ESTIMATE_UPDATED_WORDING
     expect(smsKeys()).not.toContain('estimate_updated');
   });
 
-  test.each([
-    ['the updated text is turned off', () => smsTemplates.getTemplate.mockImplementation(async (key, vars) => (key === 'estimate_updated' ? null : baseSms(key, vars)))],
-    ['the gate is switched off', () => gates.estimateUpdatedWordingLive.mockReturnValue(false)],
-  ])('a reviewed update whose wording is no longer allowed (%s) is refused before any channel', async (_name, afterReview) => {
+  test('a reviewed update whose updated text was turned off after the review is refused before any channel', async () => {
     const preview = await invoke('/:id/send-preview', 'get');
     expect(preview.body.messages.smsTemplate).toBe('estimate_updated');
-    afterReview();
+    smsTemplates.getTemplate.mockImplementation(async (key, vars) => (key === 'estimate_updated' ? null : baseSms(key, vars)));
     const response = await invoke('/:id/send', 'post', {
       sendMethod: 'both', expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
     });
@@ -3046,16 +3039,6 @@ describe('a corrected estimate says it is updated (GATE_ESTIMATE_UPDATED_WORDING
     });
     expect(response.statusCode).toBe(409);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
-    expect(email.sendTemplate).not.toHaveBeenCalled();
-  });
-
-  test('an email-only reviewed update is refused when the gate is switched off', async () => {
-    const preview = await invoke('/:id/send-preview', 'get');
-    gates.estimateUpdatedWordingLive.mockReturnValue(false);
-    const emailOnly = await invoke('/:id/send', 'post', {
-      sendMethod: 'email', expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
-    });
-    expect(emailOnly.statusCode).toBe(409);
     expect(email.sendTemplate).not.toHaveBeenCalled();
   });
 
@@ -3129,6 +3112,7 @@ describe('a corrected estimate says it is updated (GATE_ESTIMATE_UPDATED_WORDING
   });
 
   describe('an app-made move estimate (GATE_MOVING_AUTO_SEND)', () => {
+    const gates = require('../config/feature-gates');
     const MOVE = { move: { moveId: 'synthetic-move' }, automation: { moveAutoEstimate: { moveId: 'synthetic-move', planName: 'Synthetic Plan' } } };
     const updatedTextOff = () => smsTemplates.getTemplate.mockImplementation(async (key, vars) => (key === 'estimate_updated' ? null : baseSms(key, vars)));
     beforeEach(() => {

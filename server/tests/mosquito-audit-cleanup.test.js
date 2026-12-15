@@ -18,11 +18,12 @@ describe('mosquito & misting audit cleanup', () => {
     expect(res.missingAreaData).toBe(true);
   });
 
-  test('priceMosquito exposes calibrated diagnostic labor/margin above 15k sq ft without mutating costs or manualReviewReasons', () => {
+  test('priceMosquito exposes size-scaled diagnostic labor/margin without mutating costs or manualReviewReasons', () => {
     const small = priceMosquito({ lotSqFt: 8000, homeSqFt: 1800 });
-    expect(small.diagnosticEstimatedMinutes).toBe(30);
-    expect(small.diagnosticLaborPerVisit).toBe(small.costs.laborPerVisit);
-    expect(small.diagnosticMargin).toBe(small.margin);
+    expect(small.costs.laborPerVisit).toBe(round2(laborCost(30)));
+    expect(small.diagnosticEstimatedMinutes).toBe(27);
+    expect(small.diagnosticLaborPerVisit).toBe(round2(laborCost(27)));
+    expect(small.diagnosticMargin).toBeGreaterThan(small.margin);
 
     const large = priceMosquito({ lotSqFt: 87120, homeSqFt: 3000 });
     expect(large.costs.laborPerVisit).toBe(round2(laborCost(30)));

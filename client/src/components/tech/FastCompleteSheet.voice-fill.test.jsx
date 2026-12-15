@@ -131,7 +131,7 @@ describe('FastCompleteSheet voice fill, gate off', () => {
     const [body] = completeBodies(request);
     expect(Object.keys(body).sort()).toEqual([
       'areasServiced', 'clientPestRating', 'expectedVisit', 'idempotencyKey', 'includePayLink', 'products', 'requestReview',
-      'sendCompletionSms', 'techTips', 'technicianNotes', 'visitOutcome',
+      'sendCompletionSms', 'techTips', 'technicianNotes', 'treatmentAddonCheckEnforced', 'visitOutcome',
     ]);
     expect(voiceFillCalls(request)).toHaveLength(0);
   });

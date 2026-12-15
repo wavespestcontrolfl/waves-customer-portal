@@ -45,11 +45,14 @@ import { useFieldPortalClass } from '../../components/tech/fieldPortal';
 import { createPortal } from 'react-dom';
 import { io } from 'socket.io-client';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
-import { navigateToCustomerMessages } from '../../components/schedule/customerMessageHref';
+import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
+import { buildScheduleQuickReplies } from '../../lib/scheduleQuickReplies';
+import { useCustomerSms } from '../../components/admin/customer360/CustomerSmsPanel';
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
 import CalendarRemindersStrip from '../../components/schedule/CalendarRemindersStrip';
+import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
@@ -61,6 +64,8 @@ import FastCompleteTreeShrubSheet from '../../components/tech/FastCompleteTreeSh
 import FastCompleteLawnReserviceSheet from '../../components/tech/FastCompleteLawnReserviceSheet';
 import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
+import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
+import { useDrivewaySheetBridge } from './sameDrivewayFlow';
 import {
   fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed,
 } from '../../lib/dispatchCompletionRouting';
@@ -436,9 +441,20 @@ function truckCheckTool(kit, onClick) {
   return [{ label: 'Truck check', description: 'Confirm what is on your truck', icon: 'truck', onClick }];
 }
 
+function openStopMessagesSheet(openMessages, svc, isAdminRole) {
+  const target = buildScheduleMessageTarget(svc, isAdminRole);
+  if (!target) return;
+  openMessages?.(target.customer, {
+    layout: 'sheet',
+    subtitle: target.subtitle,
+    quickReplies: buildScheduleQuickReplies(target.greetingFirstName),
+  });
+}
+
 export default function TechHomePage({ section = 'today' }) {
   const fieldPortalClass = useFieldPortalClass();
   const navigate = useNavigate();
+  const openMessages = useCustomerSms();
   const base = useTechBasePath();
   const { documentsAvailable = false, setNavigationBusy, staffProfile = null, techRole = null } = useOutletContext() || {};
   // Identity comes from the profile the shell verified; the stored copy is
@@ -455,6 +471,7 @@ export default function TechHomePage({ section = 'today' }) {
   const [recapRecoveryStore] = useState(() => ({ failedDrafts: new Map(), latestAttempts: new Map(), inFlightAttempts: new Map(), discardedMedia: new Set(), refreshServices: new Set(), nextAttempt: 0 }));
   const [recapRecoveryRevision, setRecapRecoveryRevision] = useState(0);
   const [remindersRefreshKey, setRemindersRefreshKey] = useState(0);
+  const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
   const notifyRecapRecoveryChange = useCallback(() => setRecapRecoveryRevision((revision) => revision + 1), []);
   // Failed recap clips stay here while the visit sheet is closed: they hold
   // the reload of an out-of-date tab for as long as this page lives.
@@ -548,13 +565,13 @@ export default function TechHomePage({ section = 'today' }) {
   // A fast sheet left mounted (suspended) behind the details sheet; plain
   // Close returns to it, a change to the visit closes it (owner 2026-10-09).
   const fastSheetBehindDetails = !!detailService && fastSheets.some(Boolean);
-  const closeFastSheetsBehindDetails = () => {
+  const closeFastSheetsBehindDetails = useCallback(() => {
     setFastCompleteService(null);
     setTreeShrubFastService(null);
     setLawnReserviceFastService(null);
     setLawnFast(null);
     setAssessmentRecovery(null);
-  };
+  }, []);
   const [enRouteState, setEnRouteState] = useState({ pendingId: null, message: '', isError: false });
   const [onSiteState, setOnSiteState] = useState({ pendingId: null, message: '', isError: false });
   const [rainOutService, setRainOutService] = useState(null); // service object → sheet open
@@ -1134,6 +1151,18 @@ export default function TechHomePage({ section = 'today' }) {
     else if (isPestControlService(service)) openPestCompletion(service);
     else openUntypedVisit(service);
   }, [resolveTap, openLawnSheet, openTypedVisit, openPestCompletion, openUntypedVisit]);
+  const drivewayBridge = useDrivewaySheetBridge({
+    stops,
+    operatorId: staffIdForDevice,
+    request: sheetRequest,
+    rawHandleEnRoute: handleEnRoute,
+    openServiceReport,
+    clearActiveSheets: closeFastSheetsBehindDetails,
+    fetchSchedule,
+  });
+  const backgroundHoldsStrip = (
+    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
+  );
   const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {
     rescanIfUnread();
@@ -1164,6 +1193,8 @@ export default function TechHomePage({ section = 'today' }) {
     ...(currentRole === 'admin' ? [{ label: 'Field Estimator', description: 'Create an estimate in the office pipeline', icon: 'estimate', onClick: () => navigate(`${base}/estimate`) }] : []),
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
+  const todayET = etDateString();
+  const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
   return (
     <div style={{ margin: '0 auto' }}>
       <TechNoticeFeed
@@ -1194,18 +1225,16 @@ export default function TechHomePage({ section = 'today' }) {
         }}
       />
         <TechFieldHome
-          section={section} stops={stops} nextStop={fieldNextStop}
+          section={section} stops={stops} nextStop={fieldNextStop} inlineReminders={techInlineReminders.inline}
+          onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
           loading={loading} refreshing={refreshing} error={scheduleError} notice={[routeNotice, saved.readNotice].filter(Boolean).join(' ')} rainChance={rainChance}
-          onRetry={refreshRoute} onOpen={openFieldVisit} busy={navigationBusy}
-          tools={fieldTools}
-          followThrough={<TechFollowThroughCards />}
+          onRetry={refreshRoute} onOpen={openFieldVisit} busy={navigationBusy} tools={fieldTools} followThrough={<TechFollowThroughCards />}
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
-          reminders={<CalendarRemindersStrip date={etDateString()} role={techRole} staff={staff} refreshKey={remindersRefreshKey} request={sheetRequest} />}
-          heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
+          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} request={sheetRequest} />}
+          backgroundHolds={backgroundHoldsStrip} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
-          truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />}
-          toolGaps={toolGapsOf(truckKit.data)}
+          truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
           timekeeping={<>
             <div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>
@@ -1218,9 +1247,10 @@ export default function TechHomePage({ section = 'today' }) {
               stop={selectedVisit} loading={loading} error={scheduleError}
               onBack={closeFieldVisit} onRetry={refreshRoute} busy={navigationBusy}
               enRouteState={enRouteState} onSiteState={onSiteState}
-              onEnRoute={handleEnRoute} onSite={handleOnSite} onSync={handleSyncStop}
+              onEnRoute={drivewayBridge.handleEnRoute} onSite={handleOnSite} onSync={handleSyncStop}
               onMove={setRainOutService}
               onJobCard={setJobCardService}
+              backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]}
@@ -1246,6 +1276,7 @@ export default function TechHomePage({ section = 'today' }) {
             </TechFieldVisit>
           ) : null}
         />
+        <DriveOffGuardModal {...drivewayBridge.guardProps} />
 
       {showCreateProject && (
         <CreateProjectModal
@@ -1353,6 +1384,7 @@ export default function TechHomePage({ section = 'today' }) {
             ...wrapUpSheetFields(fastCompleteService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(fastCompleteService),
+            ...drivewayBridge.fieldsFor(fastCompleteService),
             id: fastCompleteService.id,
             customerName: fastCompleteService.customer_name || fastCompleteService.customerName,
             serviceType: fastCompleteService.service_type || fastCompleteService.serviceType,
@@ -1403,7 +1435,7 @@ export default function TechHomePage({ section = 'today' }) {
             // routes from the live schedule instead of the same old row.
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { setFastCompleteService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.clearHold(fastCompleteService.id); setFastCompleteService(null); fetchSchedule(); }}
           // "Full form" and "+ Other product" go to the full completion screen
           // (the Dispatch CompletionPanel deep link typed jobs already use): it
           // loads the live visit and records every product's method, amount,
@@ -1438,6 +1470,7 @@ export default function TechHomePage({ section = 'today' }) {
             ...completionBillingFacts(treeShrubFastService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(treeShrubFastService),
+            ...drivewayBridge.fieldsFor(treeShrubFastService),
             // The visit the tech tapped, checked against the live context
             // (same fields the pest sheet routes with).
             routedCustomerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
@@ -1451,7 +1484,7 @@ export default function TechHomePage({ section = 'today' }) {
             setTreeShrubFastService(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { setTreeShrubFastService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.clearHold(treeShrubFastService.id); setTreeShrubFastService(null); fetchSchedule(); }}
           // Take payment now on the saved view, as the report sheet offers it:
           // this page opens no payment prompt of its own (Dispatch does).
           collectOnSheet
@@ -1476,7 +1509,7 @@ export default function TechHomePage({ section = 'today' }) {
             // What the Wrap-up reads: billing facts, the customer, the check-in time.
             ...wrapUpSheetFields(lawnReserviceFastService),
             // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(lawnReserviceFastService),
+            ...accessSheetFields(lawnReserviceFastService), ...drivewayBridge.fieldsFor(lawnReserviceFastService),
             id: lawnReserviceFastService.id,
             customerName: lawnReserviceFastService.customer_name || lawnReserviceFastService.customerName,
             serviceType: lawnReserviceFastService.service_type || lawnReserviceFastService.serviceType,
@@ -1499,7 +1532,7 @@ export default function TechHomePage({ section = 'today' }) {
             setLawnReserviceFastService(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { setLawnReserviceFastService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.clearHold(lawnReserviceFastService.id); setLawnReserviceFastService(null); fetchSchedule(); }}
           // "Full form" and "+ Other product" with no catalog go to the full
           // completion screen (the Dispatch typed-completion deep link).
           onFullForm={() => {
@@ -1517,7 +1550,7 @@ export default function TechHomePage({ section = 'today' }) {
       {lawnFastService && (
         <FastCompleteLawnSheet
           key={lawnFastService.id}
-          service={lawnSheetService(lawnFastService)}
+          service={{ ...lawnSheetService(lawnFastService), ...drivewayBridge.fieldsFor(lawnFastService) }}
           request={sheetRequest}
           operatorId={staffIdForDevice}
           catalog={lawnFast.catalog}
@@ -1528,7 +1561,7 @@ export default function TechHomePage({ section = 'today' }) {
             setLawnFast(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { setLawnFast(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.clearHold(lawnFastService.id); setLawnFast(null); fetchSchedule(); }}
           // "Full form" and "+ Other product" with no catalog go to the full
           // completion screen (the Dispatch completion deep link).
           onFullForm={() => {
@@ -1595,7 +1628,7 @@ export default function TechHomePage({ section = 'today' }) {
           onEdit={openDispatchDetails}
           onMessage={(svc) => {
             closeFastSheetsBehindDetails();
-            navigateToCustomerMessages(navigate, svc);
+            openStopMessagesSheet(openMessages, svc, (staffProfile?.role || techRole) === 'admin');
           }}
           onReviewCheckout={openDispatchDetails}
           onTreatmentPlan={openDispatchDetails}

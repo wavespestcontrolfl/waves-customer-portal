@@ -132,7 +132,8 @@ function waitingDrafts(q) {
   let out = q.where('ad.source_channel', 'sms').where('ad.status', 'pending_review')
     .whereNotNull('ad.suggested_message').whereRaw("NULLIF(TRIM(ad.suggested_message), '') IS NOT NULL");
   if (!require('../../config/feature-gates').isEnabled('smsSuggestMode')) out = out.whereNot('ad.workflow', suggest().SUGGEST_WORKFLOW);
-  return suggest().excludeGatedSchedulingSuggestions(out, 'ad');
+  out = suggest().excludeGatedSchedulingSuggestions(out, 'ad');
+  return require('../sms-rich-lead-drafter').excludeGatedRichLeadDrafts(out, 'ad');
 }
 
 async function listAgentReviewDrafts(input = {}) {
@@ -195,6 +196,9 @@ async function loadPlannableDecision(input) {
   if (d.source_channel !== 'sms' || !norm(d.suggested_message)) return refusal('This is not a text-reply draft. Handle it from the Communications page.', 'not_a_reply_draft');
   if (!require('../../config/feature-gates').isEnabled('smsSuggestMode') && d.workflow === suggest().SUGGEST_WORKFLOW) {
     return refusal('Suggested replies are switched off in the portal, so this draft is not offered.', 'not_a_reply_draft');
+  }
+  if (!require('../../config/feature-gates').smsRichLeadDraftsLive() && d.workflow === 'sms_rich_lead_draft') {
+    return refusal('Rich lead drafts are switched off in the portal, so this draft is not offered.', 'not_a_reply_draft');
   }
   if (await suggest().decisionIsGatedSchedulingSuggestion({ decisionId: d.id })) return refusal('This scheduling draft is not offered right now.', 'not_a_reply_draft');
   return { decision: d };

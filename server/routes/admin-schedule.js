@@ -27,7 +27,15 @@ const { lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = r
 const { isReserviceVisit } = require('../services/reservice-asks');
 const { percentageDiscountDollars, stackGroupConflict: discountStackGroupConflict } = require('../services/discount-stack');
 const { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } = require('../../shared/legacy-visit-money-submission.cjs');
-const { completeScheduledServiceInsert } = require('../services/booking/create-scheduled-service');
+const { completeScheduledServiceInsert, createScheduledService } = require('../services/booking/create-scheduled-service');
+const {
+  resolveMultiServiceSplitDecision,
+  guardSplitAgainstInspectionCreditInTx,
+  applySplitBookingPrimaryIfActive,
+  writeAddonsOrSplitSiblingsInTx,
+  registerSplitReminders,
+  splitAppointmentsResponseField,
+} = require('../services/multi-service-booking-split');
 const { collectiveMoveGateOn, movesAsSeries, singleMoveStamp } = require('../services/rebooker');
 const { stampedDivergesSql, stampedLine2Sql } = require('../services/stamped-address');
 const { dayStopsQuery, guardedCoordSelects } = require('../services/scheduling/day-stops');
@@ -51,12 +59,20 @@ const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
+const {
+  PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
+  ONE_TIME_ADDON_SERVICE_KEYS, isOneTimeOnlyAddonKey, defaultAddonRecurringPattern,
+  parseTemplateOverrides, overlayRecurringTemplateOverrides,
+} = require('../services/recurring-template-overrides');
+const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 
-// An area add-on (GATE_AREA_ADDONS) is generic one-time work: its completion
-// profile is lawn care or pest control by family, but it is never the lawn
-// Fast Complete sheet or the pest report flow.
+// An area add-on (GATE_AREA_ADDONS) is generic one-time work, and non-chemical
+// mechanical/soil-test lawn jobs (dethatching, plugging, top dressing, soil
+// test) stay on the full form rather than the chemical lawn Fast Complete sheet.
 function lawnFastCompleteOffered(completionProfile) {
-  return lawnFastCompleteLive() && !isAreaAddOnCatalogKey(completionProfile?.serviceKey);
+  return lawnFastCompleteLive()
+    && !isAreaAddOnCatalogKey(completionProfile?.serviceKey)
+    && !NON_CHEMICAL_LAWN_SERVICE_KEYS.has(String(completionProfile?.serviceKey || ''));
 }
 // A visit that carries an attached area add-on row (a same-trip add-on rides a normal
 // pest or lawn visit as a scheduled_service_addons row) has work the lightweight flows
@@ -507,7 +523,7 @@ const BILLING_FEED_ALERT_TYPES = new Set(['no_card_on_file', 'unbilled_visit']);
 
 async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, byTech, unassigned, date = null }) {
   const droppedIds = await recheckTechFeedAccessRows(conn, req, candidates, (c, { lostWindow, lostPrimary }) => {
-    const knownCodes = collectStoredAccessCodes(c.prefs, c.visit);
+    const knownCodes = c.knownCodes || collectStoredAccessCodes(c.prefs, c.visit);
     const preservedBilling = Array.isArray(c.row.propertyAlerts)
       ? c.row.propertyAlerts.filter((a) => a && BILLING_FEED_ALERT_TYPES.has(a.type))
       : [];
@@ -4088,62 +4104,70 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
 // insert, which needs no restack) leaves every addon row exactly as before
 // this parameter existed — including every EDIT-route caller of this
 // function, which never passes it.
+const ADDON_INT_COL_MAP = [
+  ['estimated_duration_minutes', 'estimatedDuration'],
+  ['recurring_interval_days', 'recurringIntervalDays'],
+  ['recurring_nth', 'recurringNth'],
+  ['recurring_weekday', 'recurringWeekday'],
+];
+
+function assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey) {
+  const storedPattern = defaultAddonRecurringPattern(addonServiceKey, addon.recurringPattern);
+  if (addonCols.recurring_pattern && storedPattern) addonData.recurring_pattern = storedPattern;
+  for (const [col, prop] of ADDON_INT_COL_MAP) {
+    if (!addonCols[col]) continue;
+    const num = parseInt(addon[prop], 10);
+    if (addon[prop] !== '' && addon[prop] != null && !Number.isNaN(num)) addonData[col] = num;
+  }
+  if (addonCols.skip_weekends && addon.skipWeekends !== undefined) addonData.skip_weekends = !!addon.skipWeekends;
+  if (addonCols.weekend_shift && addon.weekendShift) addonData.weekend_shift = addon.weekendShift === 'back' ? 'back' : 'forward';
+}
+
+function assignAddonDiscountCols(addonData, discount, addonCols, restack) {
+  if (discount) {
+    if (addonCols.discount_id && discount.discountId) addonData.discount_id = discount.discountId;
+    if (addonCols.discount_name && discount.discountName) addonData.discount_name = String(discount.discountName).slice(0, 200);
+    if (addonCols.discount_type && discount.discountType) addonData.discount_type = String(discount.discountType).slice(0, 30);
+    if (addonCols.discount_amount && discount.discountAmount != null) addonData.discount_amount = Number(discount.discountAmount);
+    if (addonCols.discount_dollars && discount.discountDollars != null) addonData.discount_dollars = Number(discount.discountDollars);
+  }
+  if (restack) {
+    if (addonCols.discount_dollars) addonData.discount_dollars = restack.discountDollars;
+    if (addonCols.estimated_price) addonData.estimated_price = restack.netPrice;
+  }
+}
+
+function assignAddonIdentityCols(addonData, addon, addonCols, addonServiceKey) {
+  if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
+  if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addonServiceKey;
+  if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
+}
+
 async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines, addonCols, restackedAddonDollars = null) {
   if (!Array.isArray(addonLines) || addonLines.length === 0) return;
   for (let addonIdx = 0; addonIdx < addonLines.length; addonIdx++) {
     const addon = addonLines[addonIdx];
+    const addonServiceKey = addon.serviceKey || addon.service_key_snapshot || null;
     const addonData = {
       scheduled_service_id: scheduledServiceId,
       service_id: addon.serviceId || null,
       service_name: addon.serviceName,
       estimated_price: addon.price != null ? addon.price : null,
     };
-    if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
-    if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addon.serviceKey || addon.service_key_snapshot || null;
-    if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
-    if (addonCols.estimated_duration_minutes && addon.estimatedDuration != null && addon.estimatedDuration !== '' && !isNaN(parseInt(addon.estimatedDuration, 10))) {
-      addonData.estimated_duration_minutes = parseInt(addon.estimatedDuration, 10);
-    }
-    if (addonCols.recurring_pattern && addon.recurringPattern) addonData.recurring_pattern = addon.recurringPattern;
-    if (addonCols.recurring_interval_days && addon.recurringIntervalDays != null && addon.recurringIntervalDays !== '') addonData.recurring_interval_days = parseInt(addon.recurringIntervalDays, 10);
-    if (addonCols.recurring_nth && addon.recurringNth != null && addon.recurringNth !== '') addonData.recurring_nth = parseInt(addon.recurringNth, 10);
-    if (addonCols.recurring_weekday && addon.recurringWeekday != null && addon.recurringWeekday !== '') addonData.recurring_weekday = parseInt(addon.recurringWeekday, 10);
-    if (addonCols.skip_weekends && addon.skipWeekends !== undefined) addonData.skip_weekends = !!addon.skipWeekends;
-    if (addonCols.weekend_shift && addon.weekendShift) addonData.weekend_shift = addon.weekendShift === 'back' ? 'back' : 'forward';
-    const discount = addon.discount;
-    if (discount && addonCols.discount_id && discount.discountId) addonData.discount_id = discount.discountId;
-    if (discount && addonCols.discount_name && discount.discountName) addonData.discount_name = String(discount.discountName).slice(0, 200);
-    if (discount && addonCols.discount_type && discount.discountType) addonData.discount_type = String(discount.discountType).slice(0, 30);
-    if (discount && addonCols.discount_amount && discount.discountAmount != null) addonData.discount_amount = Number(discount.discountAmount);
-    if (discount && addonCols.discount_dollars && discount.discountDollars != null) addonData.discount_dollars = Number(discount.discountDollars);
-    const restack = restackedAddonDollars ? restackedAddonDollars[addonIdx] : null;
-    if (restack) {
-      if (addonCols.discount_dollars) addonData.discount_dollars = restack.discountDollars;
-      if (addonCols.estimated_price) addonData.estimated_price = restack.netPrice;
-    }
+    assignAddonIdentityCols(addonData, addon, addonCols, addonServiceKey);
+    assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey);
+    assignAddonDiscountCols(addonData, addon.discount, addonCols, restackedAddonDollars ? restackedAddonDollars[addonIdx] : null);
     await trx('scheduled_service_addons').insert(addonData);
   }
 }
 
 // Service keys that are ALWAYS a one-time line regardless of what their
-// `recurring_pattern` column actually holds. waveguard_membership is the
-// $99 one-time WaveGuard signup fee (owner-confirmed) — its add-on rows
-// were created with recurring_pattern NULL, which this function otherwise
-// reads as "due on every occurrence", so the nightly top-up
-// (GATE_RECURRING_SERIES_TOPUP) and completion auto-extend both copied the
-// fee onto later visits of the series instead of only the one it was sold
-// on (2026-09-25: six new visits across five customers). The live rows
-// were hand-repaired (recurring_pattern set to 'one_time'), but
-// any row that still has NULL — a stale row, a future one-off insert bug,
-// a restore — must stay safe, so the check lives here rather than at each
-// of the many call sites below.
-const ONE_TIME_ADDON_SERVICE_KEYS = new Set(['waveguard_membership']);
-// An area add-on treatment (area_addon_<key>) is one application, sold and limited from one estimate: it is due only on the visit it
-// was sold on, whatever its stored `recurring_pattern` holds (a staff-built line leaves it NULL, which would ride the parent cadence).
-// A misting refill (mosquito_misting_refill) is one refill application, due once on the visit it was added to: a staff-built line leaves its
-// recurring_pattern NULL, which would copy the charge onto every later monthly visit of the plan series (misting PR 2a).
-const isOneTimeOnlyAddonKey = (serviceKey) => ONE_TIME_ADDON_SERVICE_KEYS.has(serviceKey) || isAreaAddOnCatalogKey(serviceKey)
-  || serviceKey === 'mosquito_misting_refill';
+// `recurring_pattern` column actually holds live in recurring-template-overrides.js
+// (ONE_TIME_ADDON_SERVICE_KEYS / isOneTimeOnlyAddonKey): waveguard_membership,
+// waveguard_initial_setup, termite_installation_setup, rodent_bait_setup,
+// area_addon_* and mosquito_misting_refill. Leaving recurring_pattern NULL on
+// staff-booked lines must never let child spawning, nightly top-up, or
+// auto-extend copy a one-time setup fee onto later recurring visits.
 
 // `blackoutDates` must be the same layers the visit-date generator used:
 // a visit nudged off a closure (Oct 15 → Oct 16) still owes the add-ons due
@@ -5806,8 +5830,7 @@ async function resolveSeriesCreateInvoiceOnComplete(conn, parentId, parent) {
 // below are the whole contract: nothing outside them is ever propagated or
 // overlaid, so a corrupted jsonb value can't rewrite dates, status, or
 // ownership on spawned rows.
-const { PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
-  parseTemplateOverrides, overlayRecurringTemplateOverrides } = require('../services/recurring-template-overrides');
+// Allowlists imported at top from ../services/recurring-template-overrides.
 
 function normalizePriceServiceScope(scope) {
   return scope === 'following' ? 'following' : 'this_only';
@@ -6396,6 +6419,11 @@ async function loadProjectCompletionContextByServiceId(services) {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
     });
+  // Active 60s Undo Send / one-tap staged closeouts so TechHomePage hydrates quiet
+  // "Sending in Xs · Undo" pills across page reloads and iOS app switches.
+  const activeStagedHolds = await require('../services/staged-service-completion')
+    .loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id))
+    .catch(() => new Map());
   const entries = await Promise.all(rows.map(async (service) => {
     let completionProfileLookupFailed = false;
     const completionProfile = await resolveCompletionProfileForScheduledService(service)
@@ -6498,6 +6526,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // A Dispatch bundle loaded before that change shows the badge only when this second flag is true as well. It carries the
       // same hold, so a tab that has not reloaded keeps its badge. No current client reads it: it goes when the gate is removed.
       reportAfterPayEnabled: heldForReport.has(String(service.id)),
+      activeStagedHold: activeStagedHolds.get(String(service.id)) || null,
       // An OUTAGE is not "no profile" (codex P2 r27): the trace verdict
       // fails open on this flag — the write path catches the same
       // failure and fails open, so the feed must not hide the mapper.
@@ -7605,8 +7634,17 @@ router.get('/', async (req, res, next) => {
     const activeHomesByCustomer = await loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id));
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
+    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
+    const PropertyPrefsStore = require('../services/property-preferences-store');
     const enriched = await Promise.all(services.map(async (s) => {
-      const prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+      let prefs = null;
+      let effectivePrefs = null;
+      if (s.property_id) {
+        effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
+        prefs = effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null;
+      } else {
+        prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+      }
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
       // pest visit never shows the customer's lawn notes (multi-service
@@ -7658,15 +7696,36 @@ router.get('/', async (req, res, next) => {
       // eligibility AND a primary-home match; neighborhoodGateByVisit is
       // already scoped to the visit's own property_id so secondary homes keep
       // their own neighborhood gate entry while inside the visit window.
-      const knownCodes = isTechnicianRequest(req) ? collectStoredAccessCodes(prefs, s) : null;
+      let knownCodes = null;
+      if (isTechnicianRequest(req)) {
+        const redactionSet = new Set(collectStoredAccessCodes(prefs, s));
+        const allCodeSources = await PropertyPrefsStore.readAllCustomerAccessCodeSources(db, s.customer_id);
+        for (const src of allCodeSources) {
+          for (const code of collectStoredAccessCodes(src, null)) redactionSet.add(code);
+        }
+        knownCodes = [...redactionSet];
+      }
       const allowTechVisitWindow = technicianMayReadVisitAccessCodes(req, s);
       const allowTechPrimaryPrefs = !isTechnicianRequest(req) || (allowTechVisitWindow && techPrimaryAllowedIds.has(s.id));
       const allowTechNeighborhood = !isTechnicianRequest(req)
         || (allowTechVisitWindow && (visitHasDirectPremiseStamp(s) || !s.source_estimate_id || allowTechPrimaryPrefs));
       const rowNeighborhoodGate = allowTechNeighborhood ? (neighborhoodGateByVisit.get(s.id) || null) : null;
       const rowNeighborhoodActions = allowTechNeighborhood && gateActionVisits.has(s.id);
+      let alertPrefs = allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes);
+      if (!allowTechPrimaryPrefs && allowTechVisitWindow && effectivePrefs?.isSecondary && effectivePrefs.explicitOverrides && alertPrefs) {
+        const secondaryAccessFields = [
+          'neighborhood_gate_code', 'property_gate_code', 'garage_code', 'lockbox_code',
+          'side_gate_access', 'parking_notes', 'access_notes', 'special_instructions',
+        ];
+        alertPrefs = { ...alertPrefs };
+        for (const field of secondaryAccessFields) {
+          if (Object.prototype.hasOwnProperty.call(effectivePrefs.explicitOverrides, field)) {
+            alertPrefs[field] = effectivePrefs.explicitOverrides[field];
+          }
+        }
+      }
       const alerts = compilePropertyAlerts({
-        prefs: allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes),
+        prefs: alertPrefs,
         notes: redactTechFeedText(allowTechVisitWindow, cleanedNotes, knownCodes),
         genuinelyNew,
         servicePreferences: s.service_preferences,
@@ -7897,7 +7956,7 @@ router.get('/', async (req, res, next) => {
         // GATE_FAST_COMPLETE_RECAP — see loadProjectCompletionContextByServiceId.
         fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
         // GATE_FAST_COMPLETE_REPORT — see loadProjectCompletionContextByServiceId.
-        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true,
+        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
         noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
         laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -7945,6 +8004,8 @@ router.get('/', async (req, res, next) => {
         // The stored estimate before the 60 fill: the drive-line late check
         // sums real estimates only (stop-drive-legs.js).
         rawEstimateMinutes: s.estimated_duration_minutes ?? null,
+        ...(s.property_sizing ? { propertySizing: s.property_sizing } : {}),
+        ...(s.is_new_visit === true ? { isNewVisit: true } : {}),
         ...withRampField(s.tech_ramp_extra_minutes),
         // The effective service premise, for the late check's co-visit
         // rule (premiseStampConflicts reads these canonically).
@@ -7994,7 +8055,7 @@ router.get('/', async (req, res, next) => {
       };
       if (isTechnicianRequest(req)) {
         techRecheckCandidates.push({
-          visit: s, row, prefs, cleanedNotes, genuinelyNew, normalizedType,
+          visit: s, row, prefs, knownCodes, cleanedNotes, genuinelyNew, normalizedType,
           neighborhoodGate: rowNeighborhoodGate, neighborhoodActions: rowNeighborhoodActions,
           hadWindow: allowTechVisitWindow, hadPrimary: allowTechPrimaryPrefs,
         });
@@ -8600,7 +8661,7 @@ router.get('/week', async (req, res, next) => {
           reportAfterPayEnabled: projectCompletionContext.reportAfterPayEnabled === true,
           reportAfterPayHeld: projectCompletionContext.reportAfterPayHeld === true,
           fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
-          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true,
+          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
           noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -10369,9 +10430,21 @@ async function scheduleCreateHandler(req, res, next) {
     const appointmentDiscountType = pricing.appointmentDiscount?.discountType || null;
     const appointmentDiscountAmount = pricing.appointmentDiscount?.discountAmount ?? null;
     const createdAppointments = [];
+    const splitAppointments = [];
     // Every row this booking inserts (parent, children, boosters), for assertApprovedBooking.
     const approvalRows = [];
     let svc;
+    let multiServiceSplit = await resolveMultiServiceSplitDecision({
+      db, customerId, pricing, isRecurring, memberSeriesCovered, zeroCallbackPrice, approvedBooking,
+      prepaid: req.body.prepaid, linkedEstimateId, resolvedIsCallback, boosterMonths,
+      serviceRecord, primaryServiceKey: pricing.primaryServiceKey, reqBody: req.body,
+      windowStart,
+      bookedDurationMinutes: duration,
+      discountStackingEnabled: discountStackingLive(),
+      isPercentExcluded: lineExcludedFromPercentDiscount,
+      isWdoInspectionService,
+      addonRecursAfterAnchor,
+    });
 
     const cols = await db('scheduled_services').columnInfo();
     const addonCols = pricing.addonLines.length > 0
@@ -10556,6 +10629,7 @@ async function scheduleCreateHandler(req, res, next) {
           throw approvedBookingChanged('An inspection-credit offer is now open for this customer.');
         }
       }
+      multiServiceSplit = await guardSplitAgainstInspectionCreditInTx(trx, customerId, multiServiceSplit);
       // Phone-agent double-booking backstop: the call pipeline inserts its
       // booking under this same customer lock, so re-checking here — not
       // only in the preflight above, before the slow pricing reads — sees
@@ -10872,6 +10946,9 @@ async function scheduleCreateHandler(req, res, next) {
       // (legacyCatalogName cadence map → serviceNameCandidates → unique
       // live row); a stamped identity is never overridden. Pricing, locks,
       // comms and children stay here.
+      multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
+        stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
+      });
       const adminCreateInsert = await completeScheduledServiceInsert(insertData, {
         trx, cols, source: { sourceAction: 'admin_manual' },
       });
@@ -10885,7 +10962,15 @@ async function scheduleCreateHandler(req, res, next) {
           description: `Series ${svc.id}; reviewed series ${separateProgram.existingSeriesIds.join(', ')}. Reason: ${separateProgram.reason.trim()}`,
         });
       }
-      await insertScheduledServiceAddons(trx, svc.id, pricing.addonLines, addonCols);
+      if (multiServiceSplit.action !== 'split') {
+        await insertScheduledServiceAddons(trx, svc.id, pricing.addonLines, addonCols);
+      } else await writeAddonsOrSplitSiblingsInTx({
+        trx, svc, splitDecision: multiServiceSplit, pricing, addonCols, cols, insertData,
+        reqAdminUserId: req.technicianId, scheduledDate, splitAppointments,
+        insertScheduledServiceAddons, createScheduledService, copyStampedServiceAddressFields,
+        stampPricingRegimeMarker, stampTermiteBaitPctExclusion,
+        discountStackingEnabled: discountStackingLive(),
+      });
       // The sold area (scope) of the linked estimate's area add-ons, rebuilt from the estimate on the server (never from the
       // posted lines) and written by the same writer the customer's accept uses: without it the job card withholds the rate.
       await require('../services/area-addon-visit-rows').writeStaffBookedAreaAddOnScopes(trx, {
@@ -11649,6 +11734,7 @@ async function scheduleCreateHandler(req, res, next) {
           logger.error(`Appointment reminder registration failed for ${appt.id}: ${e.message}`);
         }
       }
+      await registerSplitReminders(AppointmentReminders, { splitAppointments, customerId, windowStart });
     } catch (e) { logger.error(`Appointment reminder registration failed: ${e.message}`); }
 
     // Inspection credit (dark behind GATE_INSPECTION_CREDIT). The durable
@@ -11693,6 +11779,7 @@ async function scheduleCreateHandler(req, res, next) {
       annualPrepay: annualPrepayResult,
       warnings: bookingWarnings,
       ...(autoAssign ? { autoAssign } : {}),
+      ...splitAppointmentsResponseField(splitAppointments),
     });
 
     // ── Post-commit side-effects (fire-and-forget; never fail the request) ──
@@ -11986,9 +12073,15 @@ router.get('/list', async (req, res, next) => {
     // Search (customer name, phone, address, service type, and add-ons — token-AND)
     if (search) {
       q = applyListSearch(q, search, {
+        nameExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+        ],
         textExprs: [
           'customers.first_name',
           'customers.last_name',
+          'customers.company_name',
           "CONCAT_WS(' ', customers.first_name, customers.last_name)",
           'scheduled_services.service_type',
           'COALESCE(scheduled_services.service_address_line1, customers.address_line1)',
@@ -12063,7 +12156,11 @@ router.get('/list', async (req, res, next) => {
     const customerSearchFuzzy = req.query.suggest === '1';
     let approximateServices = [];
     // All exact rows on this page, so no exact match also comes back as a suggestion (Codex r3).
-    if (customerSearchFuzzy && page === 1 && exactServices.length >= total && shouldSearchSoundAlike(search, total, exactServices)) {
+    // Gate sound-alike on distinct exact customers (not raw appointment count):
+    // a single recurring customer with 4+ upcoming visits should still allow
+    // "Did you mean" suggestions when searching a close spelling.
+    const exactCustomerCount = new Set(exactServices.map((s) => s.customer_id).filter(Boolean)).size;
+    if (customerSearchFuzzy && page === 1 && exactServices.length >= total && shouldSearchSoundAlike(search, exactCustomerCount, exactServices)) {
       const ranked = await findSoundAlikeCustomers(db, search, {
         // Projects the id only (every consumer clears and re-selects its own columns).
         scopeQuery: db('customers').select('customers.id').whereNull('customers.deleted_at').whereIn(
@@ -12631,6 +12728,9 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                   previous: { date: prevDate, windowStart: svc.window_start, windowEnd: svc.window_end },
                   snapshot: { date: bulkTargetDate, windowStart: nextStartRaw || null, windowEnd: nextEndRaw || null },
                 } : null;
+                await require('../services/dispatch-alerts').autoResolveOverdueAlertsForReschedule({
+                  jobId: id, newDate: bulkTargetDate, newWindowStart: nextStartRaw, newWindowEnd: nextEndRaw, resolvedBy: req.technicianId, trx,
+                });
               }
               // Rebooker-parity side effects of the live → confirmed flip.
               // ONLY the job_status_history audit row belongs on the trx (it
@@ -28390,6 +28490,17 @@ function reportCopyRejection(report) {
   return banned.length ? `banned:${banned.join(',')}` : null;
 }
 
+// Owner 2026-11-04 (D1 A), amended 2026-12-08 behind GATE_TECH_REPORT_CALL_COMMS:
+// technician drafts drop calls unless writer rules AND the call-comms kill switch are live,
+// and when live they read strictly structured v2 call concerns only (never legacy call_summary).
+function reportCommsOptions(req, writerRulesOn) {
+  const isTech = isTechnicianRequest(req);
+  if (!isTech) return { excludeCalls: false };
+  if (!writerRulesOn) return { excludeCalls: true };
+  const allowTechCalls = require('../config/feature-gates').techReportCallCommsLive?.() === true;
+  return { excludeCalls: !allowTechCalls, ...(allowTechCalls ? { structuredCallsOnly: true } : {}) };
+}
+
 // Completed-service report failover chain. OpenAI Sol is the primary writer;
 // Claude Opus is the independent backup. Each provider gets
 // one retry only when it returned copy that was empty or failed the customer-copy
@@ -29879,14 +29990,10 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
     if (includeCustomerComms === true && groundingCustomerId) {
       try {
         const { buildCompletionCommsContext, buildCustomerWordsContext } = require('../services/completion-comms-context');
-        // Under the writer rules only the customer's own words, labeled and
-        // scrubbed (buildCustomerWordsContext); otherwise the mixed log.
         const comms = await (writerRulesOn ? buildCustomerWordsContext : buildCompletionCommsContext)({
           customerId: groundingCustomerId,
           scheduledServiceId,
-          // Owner 2026-11-04 (D1 A): a technician's draft uses no call
-          // summaries or transcripts; texts and emails stay.
-          excludeCalls: isTechnicianRequest(req),
+          ...reportCommsOptions(req, writerRulesOn),
         });
         if (comms.text) {
           commsBlock = writerRulesOn
@@ -30243,6 +30350,12 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
     });
   }
 });
+
+// Expose the exact POST /generate-report route handler for staged-auto-report.js
+// without duplicating prompt, grounding, comms allowlist, or safety-screen logic.
+router.handleGenerateReport = router.stack
+  .find((layer) => layer.route?.path === '/generate-report' && layer.route.methods?.post)
+  ?.route?.stack?.at(-1)?.handle || null;
 
 // GET /api/admin/schedule/services-dropdown — service list for appointment modal
 router.get('/services-dropdown', async (req, res, next) => {

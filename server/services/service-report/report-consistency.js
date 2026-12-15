@@ -604,6 +604,26 @@ function replaceDroughtHypothesis(text, protect) {
  *   line is a no-op.
  * @returns {{ todaysResult: string|null, reentry: object|null, followUp: object|null, warnings: object[] } | null}
  */
+function reconcileTodaysResult({ hasIssue, followUp, summary, dataSummary, reportV2, warnings }) {
+  if (!hasIssue && !followUp) return null;
+  const rawSummaryLead = leadSentence(
+    String(summary || dataSummary || '').replace(/^Thanks for having us out today\.\s*/i, '').trim()
+  );
+  const v6AppliedLead = leadSentence(
+    String(reportV2.copyV6?.whatWeDid || reportV2.lead?.applied || '').trim()
+  );
+  const todaysResult = rawSummaryLead || v6AppliedLead || 'Routine service completed.';
+  if (hasIssue && !v6AppliedLead) {
+    warnings.push({
+      severity: 'warning',
+      code: 'todays_result_overclaims_clear',
+      message: 'Legacy "no high-priority issues were noted" contradicts the watch items / follow-up on this report.',
+      suggestedFix: todaysResult,
+    });
+  }
+  return todaysResult;
+}
+
 function reconcileLawnReport({ data = {}, reportV2 = null, serviceLine = 'lawn' } = {}) {
   if (!reportV2) return null;
   const reentryWording = REENTRY_REWRITES[serviceLine] || null;
@@ -729,32 +749,14 @@ function reconcileLawnReport({ data = {}, reportV2 = null, serviceLine = 'lawn' 
   }
 
   // ── Today's result reconciliation ─────────────────────────────────────────
-  let todaysResult = null;
-  if (hasIssue || followUp) {
-    // Lead with THIS visit's story, not one fixed sentence for every
-    // customer (owner feedback 2026-08-03). The summary's first sentence is
-    // already vetted customer copy — it renders verbatim in Visit Summary —
-    // so it can't introduce a new claim. Only a COMPLETE sentence qualifies
-    // (leadSentence returns '' for fragments and over-cap text); anything
-    // else keeps the neutral lead. The greeting strip mirrors the client's
-    // cleanVisitSummary so the hero never opens with a thank-you line.
-    const summaryLead = leadSentence(
-      String(summary || data.summary || '').replace(/^Thanks for having us out today\.\s*/i, '').trim()
-    );
-    // No follow-up clause here (owner directive 2026-08-03): the follow-up
-    // card below carries that promise; the hero states only today's outcome.
-    // No appended "No urgent homeowner action is needed today." either (owner
-    // 2026-08-04): it rendered on EVERY reconciled report — redundant next to
-    // the follow-up card's "no action" line and contradictory when the
-    // snapshot carries a real "Your next step".
-    todaysResult = summaryLead || 'Routine service completed.';
-    warnings.push({
-      severity: 'warning',
-      code: 'todays_result_overclaims_clear',
-      message: 'Legacy "no high-priority issues were noted" contradicts the watch items / follow-up on this report.',
-      suggestedFix: todaysResult,
-    });
-  }
+  const todaysResult = reconcileTodaysResult({
+    hasIssue,
+    followUp,
+    summary,
+    dataSummary: data.summary,
+    reportV2,
+    warnings,
+  });
 
   // ── Re-entry reconciliation ───────────────────────────────────────────────
   // "Ready now" must not sit next to "keep pets off until dry". If the readiness

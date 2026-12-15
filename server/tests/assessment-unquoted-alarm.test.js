@@ -334,4 +334,35 @@ describe('assessment-unquoted-alarm', () => {
       estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T14:00:00-0500' } },
     })).toBe(expected);
   });
+
+  test('attaches Call button only for a single customer and explicitly clears buttons when 2+ customers are unquoted', async () => {
+    const CUST_A = '00000000-0000-4000-8000-0000000000f1';
+    const CUST_B = '00000000-0000-4000-8000-0000000000f2';
+    const singleDb = fakeDb({
+      scheduled: [
+        { id: 'v1', customer_id: CUST_A, scheduled_date: '2026-12-01', service_type: 'Waves Assessment', status: 'completed', first_name: 'Pat', last_name: 'One' },
+      ],
+      estimates: [],
+    });
+    await runAssessmentUnquotedAlarm({ database: singleDb, now: new Date('2026-12-01T22:00:00Z') });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][1].buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: CUST_A } })],
+    });
+    expect(raiseAdminAlert.mock.calls[0][2].metadata.buttons).toBeUndefined();
+
+    raiseAdminAlert.mockClear();
+    const multiDb = fakeDb({
+      scheduled: [
+        { id: 'v1', customer_id: CUST_A, scheduled_date: '2026-12-01', service_type: 'Waves Assessment', status: 'completed', first_name: 'Pat', last_name: 'One' },
+        { id: 'v2', customer_id: CUST_B, scheduled_date: '2026-12-01', service_type: 'Waves Assessment', status: 'completed', first_name: 'Sam', last_name: 'Two' },
+      ],
+      estimates: [],
+    });
+    await runAssessmentUnquotedAlarm({ database: multiDb, now: new Date('2026-12-01T22:00:00Z') });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][1].buttons).toBeUndefined();
+    expect(raiseAdminAlert.mock.calls[0][2].metadata.buttons).toBeNull();
+  });
 });

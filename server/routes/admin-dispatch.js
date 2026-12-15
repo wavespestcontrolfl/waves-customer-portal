@@ -2931,6 +2931,7 @@ async function serviceStatusHandler(req, res, next) {
         // reverse. Best-effort — never fail the idempotent success.
         try {
           await require('../services/invoice').voidOpenInvoicesForCancelledService(svc.id);
+          await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_no_show');
         } catch (e) { logger.error(`[admin-dispatch] no-show replay money seam failed for ${svc.id}: ${e.message}`); }
         return res.json({ success: true, alreadyNoShow: true });
       }
@@ -3444,11 +3445,11 @@ async function serviceStatusHandler(req, res, next) {
       // inside a 9-application plan adds one back at the end of the series.
       // Only this single-visit branch — the 'following' / 'series' scope
       // above stops the plan. Gated, failure-isolated, post-commit.
-      await require('../services/recurring-series-cancel-reseed').runPostCancelSeriesReseed({
-        db, serviceId: svc.id, source: 'admin-dispatch-status-cancel',
-      });
+      await require('../services/recurring-series-cancel-reseed').runPostCancelSeriesReseed({ db, serviceId: svc.id, source: 'admin-dispatch-status-cancel' });
+      await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_cancelled');
     } else if (toStatus === 'skipped') {
       notifyTechOfSkippedVisit({ req, svc, transition, fromStatus });
+      await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_skipped');
     } else if (toStatus === 'no_show') {
       // Free the tech on the dispatch roster. A no-show marked after the
       // job already went en_route/on_site leaves tech_status.current_job_id
@@ -3459,11 +3460,7 @@ async function serviceStatusHandler(req, res, next) {
       if (svc.technician_id) {
         try {
           const { clearTechCurrentJob } = require('../services/tech-status');
-          await clearTechCurrentJob({
-            tech_id: svc.technician_id,
-            current_job_id: svc.id,
-            status: 'idle',
-          });
+          await clearTechCurrentJob({ tech_id: svc.technician_id, current_job_id: svc.id, status: 'idle' });
         } catch (e) { logger.error(`[admin-dispatch] no-show tech_status clear failed: ${e.message}`); }
       }
 
@@ -3477,6 +3474,7 @@ async function serviceStatusHandler(req, res, next) {
         // Inspection-credit reversal runs inside the void helper (after the
         // voids restore any applied credit) — shared hook, can't be forgotten.
         await InvoiceService.voidOpenInvoicesForCancelledService(svc.id);
+        await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_no_show');
       } catch (e) { logger.error(`[admin-dispatch] no-show invoice void sweep failed: ${e.message}`); }
 
       // One-time card-on-file hold: a no-show triggers the flat fee against the
@@ -3869,6 +3867,12 @@ router.get('/:serviceId/completion-status', async (req, res) => {
 
 router.post('/:serviceId/complete', async (req, res, next) => {
   try {
+    if (req.body?.autoGenerateReport === true) {
+      return res.status(400).json({
+        error: 'Preview and generate the service report before completing this visit.',
+        code: 'auto_report_requires_preview',
+      });
+    }
     const result = await completeScheduledService({
       serviceId: req.params.serviceId,
       body: req.body,
@@ -4100,8 +4104,10 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
+      ...await require('../services/topchoice-yearly-count').autofillContextFields(ctx),
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
+      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
@@ -5152,6 +5158,7 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub'),
+      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'tree_shrub'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
@@ -5176,10 +5183,13 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
       return res.status(status).json({ error: ctx.reason, code: ctx.reason });
     }
     const { ok, ...body } = ctx;
+    const handoff = await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn');
     res.json({
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
+      ...(handoff.lastTechHandoff ? { lastTechHandoff: handoff.lastTechHandoff } : {}),
+      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
     });
   } catch (err) { next(err); }
 });
@@ -5262,6 +5272,11 @@ function tetrinoScoutRequest(req) {
   return { tetrinoTarget: target, tetrinoCurrentObservations: observations, tetrinoPressure: pressure, grubTimingEvidence };
 }
 
+function confirmedChinchNymphsRequest(req) {
+  const raw = String(req.query?.confirmedChinchNymphs || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
 // GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/context
 // What the regular lawn Fast Complete sheet opens with (owner 2026-10-03: every
 // lawn visit type is eligible, recurring program visits first): the eligibility
@@ -5279,7 +5294,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
     const tetrinoScout = tetrinoScoutRequest(req);
     if (tetrinoScout === null) return res.status(400).json({ error: 'Check the May scouting fields and try again.', code: 'tetrino_scout_invalid' });
     // The new-sod holds go only to a sheet that sends `sodAware=1` (it understands `newSod`).
-    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(productIds ? { productIds } : {}), ...(tetrinoScout ? { tetrinoScout } : {}) });
+    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(productIds ? { productIds } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason, code: ctx.reason });
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
@@ -5289,6 +5304,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn'),
+      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
@@ -5331,7 +5347,7 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
     const productIds = lawnFastProductIds(req);
-    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(productIds ? { productIds } : {}) });
+    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!result.ok) {
       const status = TREATMENT_GUIDE_STATUS[result.reason] || recapStatusForReason(result.reason);
       return res.status(status).json({ error: result.reason, code: result.reason });
@@ -7635,10 +7651,10 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
       technicianId: techId,
       excludeStatuses: ['cancelled', 'rescheduled', 'skipped', 'no_show'],
       select: [
-        'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.visit_id',
+        'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.visit_id',
         'scheduled_services.status', 'scheduled_services.route_order', 'scheduled_services.window_start',
         'scheduled_services.window_end', 'scheduled_services.estimated_duration_minutes',
-        'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+        'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.recurring_parent_id', 'scheduled_services.is_callback',
         'scheduled_services.followup_included', 'scheduled_services.notes',
         'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
         'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
@@ -7650,6 +7666,7 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
       .where(bookedVisitOrLiveHold)
       .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
     if (!rows.length) return out;
+    await require('../services/property-sizing-sync').attachPropertySizing(db, rows);
     const services = rows.map((r) => ({
       id: r.id,
       customerId: r.customer_id,
@@ -7666,6 +7683,8 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
       isCallback: r.is_callback === true,
       followupIncluded: Boolean(r.followup_included),
       notes: r.notes || null,
+      ...(r.property_sizing ? { propertySizing: r.property_sizing } : {}),
+      ...(r.is_new_visit === true ? { isNewVisit: true } : {}),
       lat: r.lat == null ? null : Number(r.lat),
       lng: r.lng == null ? null : Number(r.lng),
       premise: {

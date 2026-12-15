@@ -1,5 +1,5 @@
 /**
- * GATE_PORTAL_EMAIL_RESUBSCRIBE on real PostgreSQL: which email_suppressions
+ * Email resubscribe on real PostgreSQL: which email_suppressions
  * rows the "Turn Waves emails back on?" link may release (the SQL, including
  * the Gmail-spelling match), the stamps the release writes, and the
  * email_resubscribe_requests table (24 h limit, hashed token, expiry, the click).

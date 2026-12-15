@@ -51,11 +51,16 @@ const APPROVED_STATES = ['approved', 'auto_approved'];
 // if it's price_scraping_enabled AND resolves to one of these; everything else falls to the
 // generic adapter (direct URL, no search), so it's not driven autonomously. Veseris is a
 // LOGIN adapter — it additionally needs decrypted credentials attached (see LOGIN_ADAPTER_KEYS).
-const SCRAPABLE_ADAPTER_KEYS = ['domyown', 'solutions', 'keystone', 'veseris', 'shopify', 'amazon', 'diypest', 'forestry'];
+const SCRAPABLE_ADAPTER_KEYS = ['domyown', 'solutions', 'keystone', 'veseris', 'shopify', 'amazon', 'diypest', 'forestry', 'walmart'];
 
 // Adapters that authenticate before scraping (account pricing). For these, the weekly scan
 // decrypts the vendor's stored credentials and attaches them to the scan spec.
 const LOGIN_ADAPTER_KEYS = new Set(['veseris']);
+
+// Adapters that only run on curated product URLs (no keyword search). Exclude them
+// from product specs lacking a curated URL so they never emit synthetic no_candidate
+// skips that would mask real fetch_error outages in fetchFailureOf().
+const CURATED_URL_ONLY_ADAPTER_KEYS = new Set(['walmart']);
 
 const hostOf = (url) => {
   try { return new URL(String(url)).hostname.toLowerCase(); } catch { return null; }
@@ -162,12 +167,19 @@ function toScanSpec(row, vendors = [], urlByVendorId = null, spend = 0) {
       quantity: siteonePack || quantity,
     },
   };
-  const vlist = (vendors || []).map((v) => ({
-    vendor_id: v.id,
-    name: v.name,
-    website: v.website || null, // storefront base — the generic Shopify adapter needs it
-    url: (urlByVendorId && urlByVendorId.get && urlByVendorId.get(v.id)) || null,
-  }));
+  const vlist = (vendors || [])
+    .map((v) => ({
+      vendor_id: v.id,
+      name: v.name,
+      website: v.website || null, // storefront base — the generic Shopify adapter needs it
+      url: (urlByVendorId && urlByVendorId.get && urlByVendorId.get(v.id)) || null,
+    }))
+    .filter((v) => {
+      const key = selectAdapterKey({ name: v.name, website: v.website });
+      if (!CURATED_URL_ONLY_ADAPTER_KEYS.has(key)) return true;
+      const adapter = getAdapter(key);
+      return typeof adapter.hasUsableUrl === 'function' ? adapter.hasUsableUrl(v.url) : Boolean(v.url);
+    });
   return { product, vendors: vlist, spend: Number(spend) || 0 };
 }
 
@@ -231,9 +243,11 @@ function assembleScanSpecs(baselineRows, urlByProduct, { limit = DEFAULT_LIMIT, 
     spendOf(b) - spendOf(a)
     || (Number(b.siteone_price) || 0) - (Number(a.siteone_price) || 0)
   ));
-  return ranked.slice(0, Math.max(0, limit)).map((r) => toScanSpec(
+  const specs = ranked.map((r) => toScanSpec(
     r, vendors, urlByProduct && urlByProduct.get ? urlByProduct.get(r.id) : null, spendOf(r),
   ));
+  const eligible = vendors.length ? specs.filter((s) => s.vendors.length > 0) : specs;
+  return eligible.slice(0, Math.max(0, limit));
 }
 
 // Fetch the products that have an APPROVED SiteOne baseline, their booked spend + each
@@ -310,6 +324,7 @@ function opportunityToMatch(product, scan) {
       // basis stays labelled all the way to the email line.
       shipping: best.shipping || null,
       landedPrice: best.landedPrice != null ? Number(best.landedPrice) : null,
+      ...(best.seller_name ? { seller_name: best.seller_name } : {}),
     },
   };
 }
@@ -348,7 +363,7 @@ function isBrowserUnavailable(err) {
 //   unverified    a price came back but failed the name / EPA / size gate
 //   non_usd       a price came back in another currency
 //   no_proof_url  a price came back without a product URL
-const FETCH_CLASS_SKIP_REASONS = Object.freeze(['fetch_error']);
+const FETCH_CLASS_SKIP_REASONS = Object.freeze(['fetch_error', 'shape_changed']);
 
 // A run is degraded when at least this share of the evaluated products got no
 // usable vendor answer because of fetch / browser failures.

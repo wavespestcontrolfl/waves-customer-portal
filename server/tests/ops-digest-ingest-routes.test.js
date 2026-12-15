@@ -53,11 +53,17 @@ function lane(on) {
   process.env.GATE_AGENT_ACTIVITY = on ? 'true' : '';
 }
 
-function appServer() {
+function listenLocalhost(app) {
+  return new Promise((resolve) => {
+    const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
+
+async function appServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
   app.use('/api/ops/digest', router);
-  const server = app.listen(0);
+  const server = await listenLocalhost(app);
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   return { server, baseUrl };
 }
@@ -72,7 +78,7 @@ const good = () => ({
 });
 
 let server; let baseUrl;
-beforeEach(() => {
+beforeEach(async () => {
   mockNotifyAdmin.mockReset();
   mockResolve.mockReset();
   mockLockCalls.length = 0;
@@ -83,7 +89,7 @@ beforeEach(() => {
   process.env.NODE_ENV = 'test';
   process.env.OPS_DIGEST_INGEST_TOKEN = TOKEN;
   lane(true);
-  ({ server, baseUrl } = appServer());
+  ({ server, baseUrl } = await appServer());
 });
 afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
@@ -543,8 +549,8 @@ describe('bell write', () => {
     // brevity scope) — the check-map's own area ("e22-schedule-integrity" ->
     // Schedule) fills the fallback `${area} — ${subject}`.
     expect(title).toBe('Schedule — schedule integrity — 3 overlapping visits');
-    // No caller summary -> no bell body; the whole report is in `detail`.
-    expect(body).toBeNull();
+    // Omitted summary on an owner Main Bell digest derives a 1-line preview from detail.
+    expect(body).toBe('visit 0b9fce27 overlaps 11425c5f');
     expect(opts.detail).toBe('visit 0b9fce27 overlaps 11425c5f\nvisit 1a7f3f9a overlaps 1b0544b8');
     expect(opts).toEqual({
       // The caller's own link was the Activity feed itself, so the
@@ -591,6 +597,39 @@ describe('bell write', () => {
     mockNotifyAdmin.mockResolvedValue({ id: 'n-lock', deduped: false });
     await post(good());
     expect(mockLockCalls).toEqual([['admin:ops-crons:e22-schedule-integrity:overlaps-2026-09-11']]);
+  });
+
+  test('owner ingest derives clean preview from body when summary is omitted; engineering stays null; forceActivityOnly keeps activity', async () => {
+    mockNotifyAdmin.mockResolvedValue({ id: 'n-preview-1', deduped: false });
+    await post({
+      ...good(),
+      summary: undefined,
+      body: '  • First line of digest detail\n• Second line of digest detail',
+    });
+    expect(mockNotifyAdmin.mock.calls[0][2]).toBe('First line of digest detail');
+    expect(mockNotifyAdmin.mock.calls[0][3].metadata.feed).toBeNull();
+
+    mockNotifyAdmin.mockClear();
+    mockNotifyAdmin.mockResolvedValue({ id: 'n-preview-eng', deduped: false });
+    await post({
+      ...good(),
+      audience: 'engineering',
+      summary: undefined,
+      body: '• Internal stack detail line 1',
+    });
+    expect(mockNotifyAdmin.mock.calls[0][2]).toBeNull();
+    expect(mockNotifyAdmin.mock.calls[0][3].metadata.feed).toBe('activity');
+
+    mockNotifyAdmin.mockClear();
+    mockNotifyAdmin.mockResolvedValue({ id: 'n-preview-zero', deduped: false });
+    await post({
+      ...good(),
+      summary: '0 new items found.',
+      newCount: 0,
+      body: 'Standing details only.',
+    });
+    expect(mockNotifyAdmin.mock.calls[0][2]).toBe('0 new items found.');
+    expect(mockNotifyAdmin.mock.calls[0][3].metadata.feed).toBe('activity');
   });
 
   test('a DELAYED re-post cannot replace newer content or re-bell it', async () => {
@@ -791,7 +830,7 @@ describe('dark 404 body equals the app-level unknown-route body', () => {
     app.use('/api/ops/digest', ...router.ingestPreParsers);
     app.use('/api/ops/digest', router);
     app.use(notFound);
-    const s2 = app.listen(0); const base = `http://127.0.0.1:${s2.address().port}`;
+    const s2 = await listenLocalhost(app); const base = `http://127.0.0.1:${s2.address().port}`;
     try {
       const dark = await (await fetch(`${base}/api/ops/digest`, { method: 'POST' })).json();
       const unknown = await (await fetch(`${base}/api/ops/nothing`, { method: 'POST' })).json();
@@ -802,12 +841,12 @@ describe('dark 404 body equals the app-level unknown-route body', () => {
 });
 
 describe('pre-parser chain (mounted ahead of the global JSON parser, like server/index.js)', () => {
-  function chainServer() {
+  async function chainServer() {
     const app = express();
     app.use('/api/ops/digest', ...router.ingestPreParsers);
     app.use(express.json({ limit: '1mb' })); // the "global" parser comes AFTER
     app.use('/api/ops/digest', router);
-    const server = app.listen(0);
+    const server = await listenLocalhost(app);
     return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
   }
   async function raw(baseUrl, body, token) {
@@ -818,7 +857,7 @@ describe('pre-parser chain (mounted ahead of the global JSON parser, like server
 
   test('token unset + malformed body → generic 404, never 400', async () => {
     delete process.env.OPS_DIGEST_INGEST_TOKEN;
-    const { server: s2, baseUrl } = chainServer();
+    const { server: s2, baseUrl } = await chainServer();
     try {
       const out = await raw(baseUrl, '{not json', 'anything');
       expect(out.status).toBe(404);
@@ -827,7 +866,7 @@ describe('pre-parser chain (mounted ahead of the global JSON parser, like server
   });
 
   test('token set + wrong bearer + malformed body → 401 (auth before parse)', async () => {
-    const { server: s2, baseUrl } = chainServer();
+    const { server: s2, baseUrl } = await chainServer();
     try {
       expect((await raw(baseUrl, '{not json', 'nope')).status).toBe(401);
       expect((await raw(baseUrl, '{not json', null)).status).toBe(401);
@@ -835,7 +874,7 @@ describe('pre-parser chain (mounted ahead of the global JSON parser, like server
   });
 
   test('token set + right bearer + malformed body → 400 JSON from the chain handler', async () => {
-    const { server: s2, baseUrl } = chainServer();
+    const { server: s2, baseUrl } = await chainServer();
     try {
       const out = await raw(baseUrl, '{not json', TOKEN);
       expect(out.status).toBe(400);

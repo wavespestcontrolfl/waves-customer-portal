@@ -3199,6 +3199,7 @@ describe('wrapped /l/ codes are judged by their target (SMS link wrap)', () => {
       customer_contracts: chainBuilder({ firstRow: contract }),
       payer_statements: chainBuilder({ firstRow: stmt }),
       payers: chainBuilder({ firstRow: payer }),
+      estimates: chainBuilder({ firstRow: null }),
       sms_templates: chainBuilder({ firstRow: { is_active: true } }),
     };
     resolvePrepSource.mockReset().mockResolvedValue({ templateKey: 'prep.flea', customerId: 'c1' });

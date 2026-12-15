@@ -415,6 +415,12 @@ function parseEnRoutePhoneLocation(input) {
   };
 }
 
+function sameDrivewayResponseField(result) {
+  return result?.sameDrivewaySiblingsMoved > 0
+    ? { sameDrivewaySiblingsMoved: result.sameDrivewaySiblingsMoved }
+    : {};
+}
+
 // POST /api/tech/services/:id/en-route
 router.post('/:id/en-route', async (req, res, next) => {
   try {
@@ -530,6 +536,7 @@ router.post('/:id/en-route', async (req, res, next) => {
       actorType: 'tech',
       actorId: req.technicianId,
       fallbackPosition: parseEnRoutePhoneLocation(req.body),
+      syncSameDriveway: true,
       // Stale-heal delegation: this route skipped its own status flip, so
       // the healed re-entry syncs the operational side (confirmed →
       // en_route, with history) itself.
@@ -580,6 +587,7 @@ router.post('/:id/en-route', async (req, res, next) => {
       ...(result.visitFanOut && result.visitFanOut.ok
         ? { visitId: result.visitFanOut.visitId, visitSiblingsMoved: result.visitFanOut.siblingIds.length }
         : {}),
+      ...sameDrivewayResponseField(result),
     });
   } catch (err) {
     next(err);
@@ -655,7 +663,7 @@ router.post('/:id/on-site', async (req, res, next) => {
       }
     }
 
-    const result = await trackTransitions.markOnProperty(svc.id, { actingTechId: req.technicianId });
+    const result = await trackTransitions.markOnProperty(svc.id, { actingTechId: req.technicianId, syncSameDriveway: true });
     if (!result.ok) {
       if (result.reason === 'visit_fanout_incomplete') {
         // The primary moved; its linked services did not fully sync (codex
@@ -680,6 +688,7 @@ router.post('/:id/on-site', async (req, res, next) => {
       state: result.state,
       arrivedAt: result.arrivedAt,
       alreadyOnSite: fromStatus === 'on_site',
+      ...sameDrivewayResponseField(result),
     });
   } catch (err) {
     next(err);
@@ -2099,6 +2108,75 @@ router.post('/:id/dictation', async (req, res, next) => {
     }
     return res.json({ text });
   } catch (err) { return next(err); }
+});
+
+const NOT_DONE_TERMINAL_STATUSES = new Set(['completed', 'cancelled', 'skipped', 'no_show', 'rescheduled']);
+const NOT_DONE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function buildNotDoneWhy({ techFirst, svcLabel, customerLabel }) {
+  const { breaksAlertRules, cutAtWord } = require('../services/admin-alert-compose');
+  const candidate = cutAtWord(
+    `${techFirst || 'Tech'} reported ${svcLabel || 'a service'} not done for ${customerLabel || 'a customer'}; visit stays open.`,
+    110,
+  );
+  return breaksAlertRules(candidate)
+    ? 'Tech reported an unfinished same-day service; visit stays open for office follow-up.'
+    : candidate;
+}
+
+function formatNotDoneAlertParts(req, svc) {
+  const { dateOnlyStr } = require('../services/same-driveway-siblings');
+  const rawReason = typeof req.body?.reason === 'string' ? req.body.reason.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+  const techFirst = String(req.technician?.name || svc.tech_name || '').trim().split(/\s+/)[0] || 'Tech';
+  const firstName = String(svc.customer_first_name || '').trim();
+  const lastInitial = String(svc.customer_last_name || '').trim();
+  const customerLabel = [firstName, lastInitial ? `${lastInitial[0]}.` : ''].filter(Boolean).join(' ') || 'customer';
+  const svcLabel = String(svc.service_type || 'service').replace(/\s+Service$/i, '').trim() || 'service';
+  const schedDay = dateOnlyStr(svc.scheduled_date) || '';
+  const windowTag = String(svc.window_start || '').trim().slice(0, 5);
+  const attemptKey = `${schedDay || 'undated'}${windowTag ? `:${windowTag}` : ''}`;
+  const link = schedDay
+    ? `/admin/dispatch?tab=schedule&date=${schedDay}&appointment=${svc.id}`
+    : `/admin/dispatch?tab=schedule&appointment=${svc.id}`;
+  const noteSuffix = rawReason ? ` Tech note: ${rawReason}.` : '';
+  const detail = `${techFirst} flagged ${svc.service_type || 'service'} as not done today for ${customerLabel}.${noteSuffix} Visit remains open (not cancelled; no customer message sent).`;
+  return { rawReason, link, detail, attemptKey, why: buildNotDoneWhy({ techFirst, svcLabel, customerLabel }) };
+}
+
+// POST /api/tech/services/:id/not-done-alert — tell office an open visit was not done
+// today without cancelling/skipping it (no make-up visit, zero customer comms).
+router.post('/:id/not-done-alert', async (req, res, next) => {
+  try {
+    if (!NOT_DONE_UUID_RE.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Service not found' });
+    const svc = await db('scheduled_services')
+      .leftJoin('customers', 'customers.id', 'scheduled_services.customer_id')
+      .leftJoin('technicians', 'technicians.id', 'scheduled_services.technician_id')
+      .where('scheduled_services.id', req.params.id)
+      .first(
+        'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.technician_id',
+        'scheduled_services.status', 'scheduled_services.scheduled_date', 'scheduled_services.window_start', 'scheduled_services.service_type',
+        'customers.first_name as customer_first_name', 'customers.last_name as customer_last_name', 'technicians.name as tech_name',
+      );
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+    if (!ownsTrackedVisit(req, svc)) return res.status(403).json({ error: 'Not assigned to this service' });
+    if (NOT_DONE_TERMINAL_STATUSES.has(String(svc.status || ''))) {
+      return res.status(409).json({ error: `Cannot flag a ${svc.status} visit as not done` });
+    }
+    const { rawReason, link, detail, attemptKey, why } = formatNotDoneAlertParts(req, svc);
+    const { raiseAdminAlert } = require('../services/admin-alert-compose');
+    await raiseAdminAlert('schedule', {
+      area: 'Schedule', action: 'follow up on unfinished same-day visit', why,
+      severity: 'needs-you', link, subject: { type: 'visit', id: String(svc.id) },
+      doneWhen: 'visit_rescheduled_or_resolved', who: 'person',
+    }, {
+      bell: true, dedupeKey: `tech_not_done_visit:${svc.id}:${attemptKey}`, detail,
+      metadata: { scheduledServiceId: svc.id, customerId: svc.customer_id || null, technicianId: req.technicianId || svc.technician_id || null, reason: rawReason || null },
+    });
+    logger.info(`[tech-track] not-done-alert service=${svc.id} tech=${req.technicianId}`);
+    return res.json({ ok: true, notifiedOffice: true, visitStatus: svc.status });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 module.exports = router;

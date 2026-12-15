@@ -28,7 +28,6 @@ const NINE_GATES = { ...APRIL_GATES, planVisitsPerYear: 9 };
 const CATALOG_TABLES = ['products_catalog', 'product_aliases', 'lawn_protocols', 'lawn_protocol_windows', 'lawn_protocol_products',
   'lawn_protocol_audit_log', 'lawn_protocol_service_completions', 'product_limits'];
 const PRICES = ['best_price', 'best_vendor', 'cost_per_unit', 'cost_unit', 'best_vendor_pricing_id', 'best_price_amount_cached'];
-const aprilVisit = () => v13Recipe.st_augustine.visits.find((v) => v.month === 'Apr');
 
 describe('April 44-0-0 polymer bag: the recipe and the catalog spec (no database)', () => {
   const { CATALOG } = migration;
@@ -92,35 +91,38 @@ describe('April 44-0-0 polymer bag: the recipe and the catalog spec (no database
     expect(hits[0]).toMatchObject({ Product: F44, Vendor: 'SiteOne', Size: '50 lb', Price: '', 'Unit Price': '', Category: 'Fertilizer' });
   });
 
-  test('every track: the April line names the catalog row exactly, states 2.27 lb and 1.0 lb N, and the notes say it lasts into July', () => {
+  test('every track: the May bridge carries 44-0-0 (2.27 lb, 1.0 lb N) and April 12x carries 24-0-11 (3.1 lb, 0.75 lb N)', () => {
     for (const grass of Object.keys(v13Recipe)) {
       const april = v13Recipe[grass].visits.find((v) => v.month === 'Apr');
-      expect(april.primary).toBe(`${F44} — 2.27 lb per 1,000 sq ft (1.0 lb N), spreader`);
-      expect(engine.parseVisitNutrientTargets(april.notes).targetNPer1000).toBe(1);
-      expect(april.notes).toMatch(/100% polymer-coated/);
-      expect(april.notes).toMatch(/releases over about 3 to 4 months/);
-      expect(april.notes).toMatch(/June 1 to Sept 30 nitrogen ban/);
-      expect(april.notes).toMatch(/Fertilizer safety: deflector on, 10 ft water band kept/);
-      expect(april.notes).not.toMatch(/24-0-11/);
+      const may = v13Recipe[grass].visits.find((v) => v.month === 'May');
+      expect(april.primary).toBe(`${F24} — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader`);
+      expect(engine.parseVisitNutrientTargets(april.notes).targetNPer1000).toBe(0.75);
+      expect(may.primary).toBe(`${F44} — 2.27 lb per 1,000 sq ft (1.0 lb N), spreader`);
+      expect(engine.parseVisitNutrientTargets(may.notes).targetNPer1000).toBe(1);
+      expect(may.notes).toMatch(/100% polymer-coated/);
+      expect(may.notes).toMatch(/slow-release urea bridge/);
+      expect(may.notes).toMatch(/June 1 to September 30 nitrogen ban/);
+      expect(may.notes).toMatch(/Fertilizer safety: deflector on, 10 ft water band kept/);
     }
   });
 
-  test('the 9x plan April step is unchanged: Dimension 18-0-10, 2.78 lb, 0.5 lb N, read from its own notes', () => {
+  test('the 9x plan April step stays Dimension 18-0-10 (2.78 lb, 0.5 lb N) while 12x April is 0.75 lb N', () => {
     for (const grass of Object.keys(v13Recipe)) {
       const april = v13Recipe[grass].visits.find((v) => v.month === 'Apr');
       expect(Object.keys(april.cadenceVariants)).toEqual(['9']);
       expect(april.cadenceVariants['9'].primary).toBe(`${DIM} — 2.78 lb per 1,000 sq ft (0.5 lb N), spreader`);
       const nine = visitForCadence(april, 9).visit;
       expect(engine.parseVisitNutrientTargets(nine.notes).targetNPer1000).toBe(0.5);
-      expect(engine.parseVisitNutrientTargets(visitForCadence(april, 12).visit.notes).targetNPer1000).toBe(1);
+      expect(engine.parseVisitNutrientTargets(visitForCadence(april, 12).visit.notes).targetNPer1000).toBe(0.75);
     }
   });
 
-  test('February and November keep the 24-0-11 at 0.75 lb N', () => {
-    for (const month of ['Feb', 'Nov']) {
-      const visit = v13Recipe.st_augustine.visits.find((v) => v.month === month);
-      expect(visit.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
-    }
+  test('February keeps 24-0-11 at 0.5 lb N (9x R3 at 0.75 lb N) and November drops nitrogen to 0 lb N Nutra-TECH', () => {
+    const feb = v13Recipe.st_augustine.visits.find((v) => v.month === 'Feb');
+    const nov = v13Recipe.st_augustine.visits.find((v) => v.month === 'Nov');
+    expect(feb.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 2.1 lb per 1,000 sq ft (0.5 lb N), spreader');
+    expect(feb.roundVariants.lawn_rounds_9.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
+    expect(nov.primary).toBe('LESCO Nutra-TECH T&O Micronutrient Package — 6 fl oz per 1,000 sq ft, hose');
   });
 
   test('North Port: the nitrogen block (N from April 1) reads the new bag as it read the 24-0-11; the county window opens June 1; the row keeps its northPortBlocked gate', () => {
@@ -248,7 +250,7 @@ describeDb('v13 April 44-0-0 migration through PostgreSQL', () => {
       const product = await newRow();
       const [apr] = await aprilRows(F44);
       const mix = engine.calculateProductAmount({
-        product, lawnSqft: 10000, areaFactor: 1, ...engine.parseVisitNutrientTargets(aprilVisit().notes),
+        product, lawnSqft: 10000, areaFactor: 1, targetNPer1000: 1,
         ...engine.v13RateOptions({ ratePer1000: apr.rate_per_1000, rateUnit: apr.rate_unit, gates: apr.gates }),
       });
       expect(mix).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb', targetNPer1000: 1, materialCost: null, materialCostSource: null });

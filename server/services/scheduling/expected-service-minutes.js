@@ -159,9 +159,9 @@ function expectedFromCategoryRows(rows, windowMinutes) {
  * and its own booking check pass it alike); the planning table's new-visit
  * minutes win when they apply (planning-minutes.js newVisitMinutes).
  */
-function expectedMinutesSync({ serviceKey = null, serviceType = null, category = null, windowMinutes, newVisit = false } = {}) {
+function expectedMinutesSync({ serviceKey = null, serviceType = null, category = null, windowMinutes, newVisit = false, propertySizing = null } = {}) {
   const win = Number.isFinite(windowMinutes) && windowMinutes > 0 ? windowMinutes : 60;
-  const planned = newVisit ? newVisitMinutes(serviceType || category || serviceKey, win) : null;
+  const planned = newVisit ? newVisitMinutes(serviceType || category || serviceKey, win, propertySizing) : null;
   if (planned != null) return planned;
   const row = catalogRowFor(serviceKey, serviceType);
   if (row) return expectedFromCatalogRow(row, win);
@@ -201,7 +201,7 @@ function stopExpectedMinutesSync(row, windowMinutes) {
  * occupancy.js). No services -> the window length (zero padding).
  * `newVisit` (see expectedMinutesSync) applies to every member alike.
  */
-function expectedMinutesForServicesSync(services, windowMinutes, { newVisit = false } = {}) {
+function expectedMinutesForServicesSync(services, windowMinutes, { newVisit = false, propertySizing = null } = {}) {
   const win = Number.isFinite(windowMinutes) && windowMinutes > 0 ? windowMinutes : 60;
   const list = Array.isArray(services) ? services.filter(Boolean) : [];
   if (!list.length) return win;
@@ -225,6 +225,7 @@ function expectedMinutesForServicesSync(services, windowMinutes, { newVisit = fa
       category: service.category || service.service || null,
       windowMinutes: own,
       newVisit,
+      propertySizing,
     });
   }
   return clampToWindow(total, win);

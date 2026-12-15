@@ -107,7 +107,7 @@ it("offers Call via Waves only when the page supplies a call handler", () => {
   first.unmount();
   render(<CustomerDirectoryTable customers={[customer]} />);
   expect(screen.queryByRole("button", { name: "Call via Waves" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /Messages/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
 });
 
 it("omits hidden record columns and spans inline rows across the visible columns", () => {
@@ -145,15 +145,22 @@ it("omits hidden record columns and spans inline rows across the visible columns
   expect(screen.getByText("Edit fixture").closest("td")).toHaveAttribute("colspan", "3");
 });
 
-// A technician's Messages link names the customer (the server refuses a technician's text with no customer); an
-// admin's link is unchanged.
-it("names the customer in the Messages link only when the viewer cannot edit", () => {
+// Messages opens the in-place panel via onMessage; hides without phone or for a non-admin without a customer id.
+it("triggers onMessage in place and preserves technician eligibility on Messages", () => {
   const customer = { id: "fixture-d", firstName: "Drew", lastName: "Sample", phone: "+15555550102" };
-  const tech = render(<CustomerDirectoryTable customers={[customer]} />);
-  const techHref = screen.getByRole("link", { name: /Messages/ }).getAttribute("href");
-  expect(techHref).toContain("customerId=fixture-d");
-  expect(techHref).toContain("thread=fixture-d");
+  const onMessage = vi.fn();
+  const tech = render(<CustomerDirectoryTable customers={[customer]} onMessage={onMessage} />);
+  const menu = screen.getByLabelText("Actions for Drew Sample").closest("details");
+  menu.open = true;
+  fireEvent.click(screen.getByRole("button", { name: /Messages/ }));
+  expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "fixture-d", phone: "+15555550102" }));
+  expect(menu.open).toBe(false);
   tech.unmount();
-  render(<CustomerDirectoryTable customers={[customer]} canEdit />);
-  expect(screen.getByRole("link", { name: /Messages/ }).getAttribute("href")).toBe("/admin/communications?phone=%2B15555550102");
+
+  const noId = render(<CustomerDirectoryTable customers={[{ id: "", firstName: "NoId", lastName: "Sample", phone: "+15555550102" }]} onMessage={onMessage} />);
+  expect(screen.queryByRole("button", { name: /Messages/ })).not.toBeInTheDocument();
+  noId.unmount();
+
+  render(<CustomerDirectoryTable customers={[{ id: "", firstName: "NoId", lastName: "Sample", phone: "+15555550102" }]} canEdit onMessage={onMessage} />);
+  expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
 });

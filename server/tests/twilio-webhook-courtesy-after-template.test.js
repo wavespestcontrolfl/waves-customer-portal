@@ -65,7 +65,7 @@ describe('courtesy replies after an automated visit text', () => {
   test('"Ok" and friends after an automated visit text are courtesy', async () => {
     for (const type of ['confirmation', 'appointment_confirmation', 'appointment_reminder', 'appointment_reminder_72h', 'reminder_72h', 'reminder_24h', 'tech_en_route', 'tech_arrived', 'service_complete']) {
       mockState.last = { status: 'delivered', message_type: type, message_body: type === 'confirmation' ? CONFIRMATION : REMINDER };
-      for (const body of ['Ok', 'Okay', 'Thanks', 'Great thank you', '👍', 'Ok 👍']) {
+      for (const body of ['Ok', 'Okay', 'Okay , sounds like a plan ', 'Thanks', 'Great thank you', 'Thank you! Have a Merry Christmas 🎄', '👍', 'Ok 👍']) {
         expect([type, body, await wouldBeCourtesy(body)]).toEqual([type, body, true]);
       }
     }

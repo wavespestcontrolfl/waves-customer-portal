@@ -130,12 +130,13 @@ async function rowStillOpen(id, label, stamped = null) {
 // the dispatch and again before each device's handoff (the push service's beforeHandoff), so a Done, a contact or the
 // cutoff while an earlier device's request runs stops the remaining devices. `expiresAt` (optional, an ISO time) is
 // when the providers drop the push undelivered (notification-triggers.js pushExpiryFor). Never throws.
-async function sendPush({ row, customerId, stamped = null }, label, ready = () => true, stillWaiting = async () => true, expiresAt = null) {
+async function sendPush({ row, customerId, stamped = null, reminderPrefix = null }, label, ready = () => true, stillWaiting = async () => true, expiresAt = null) {
   const stillDue = async () => ready() && (await stillWaiting()) && (await rowStillOpen(row.id, label, stamped)) && ready();
   try {
     const { triggerNotification } = require('./notification-triggers');
     return await triggerNotification(TRIGGER_KEY, {
       alertRowId: row.id, alertTitle: row.title, alertBody: row.body || null, alertLink: row.link || null,
+      ...(reminderPrefix ? { reminderPrefix } : {}),
       ...(customerId ? { customerId } : {}),
       ...(expiresAt ? { expiresAt } : {}),
     }, {
@@ -226,7 +227,7 @@ async function runSweep(kind, { now, pageSize = PAGE_SIZE, clock = () => new Dat
       const patch = await stampOnce(stamp, item, clock, () => ready() && !expired(item), kind.claim ? kind.claim(item) : null);
       if (!patch) continue;
       total.sent += 1;
-      sends.push(sendPush({ ...item, stamped: { ...item.meta, ...patch } }, label, () => ready() && !expired(item),
+      sends.push(sendPush({ ...item, stamped: { ...item.meta, ...patch }, reminderPrefix: kind.reminderPrefix }, label, () => ready() && !expired(item),
         () => waitingNow(kind, item), expiryOf(item)));
     } catch (err) {
       logger.warn(`[${label}] notification ${item.row.id} not stamped: ${safeError(err)}`);

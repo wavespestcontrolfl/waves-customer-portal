@@ -1722,7 +1722,7 @@ router.put('/:key', requireAdmin, async (req, res, next) => {
 });
 
 async function resolvePricingQuoteInput(body) {
-  const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
+  const { sanitizeClientIdentityFields, applyAuthoritativeRecurringCustomer } = require('../services/estimate-client-identity-fields');
   const input = sanitizeClientIdentityFields({ ...(body || {}) });
   // These calculators mint NEW quotes: only a currently-sold T&S program is
   // accepted (4x Light retired 2026-09-24). Absent means the engine default.
@@ -1746,7 +1746,10 @@ async function resolvePricingQuoteInput(body) {
     delete input.services.treeShrub.tier;
   }
   const customerId = input.existingCustomerId || input.customerId;
-  if (!customerId) return input;
+  if (!customerId) {
+    applyAuthoritativeRecurringCustomer(input, { recurringCustomer: false });
+    return input;
+  }
   const { resolveCustomerQualifyingEvidence, isActivePlanCustomer } = require('../services/waveguard-existing-services');
   try {
     const evidence = await resolveCustomerQualifyingEvidence(db, {
@@ -1756,7 +1759,10 @@ async function resolvePricingQuoteInput(body) {
     });
     input.priorQualifyingServices = evidence.tierKeys;
     input.setupWaiverPriorQualifyingServices = evidence.setupWaiverKeys;
-    if (await isActivePlanCustomer(db, customerId, { strict: true })) input.recurringCustomer = true;
+    applyAuthoritativeRecurringCustomer(input, {
+      recurringCustomer: await isActivePlanCustomer(db, customerId, { strict: true }),
+      priorQualifyingServices: evidence.tierKeys,
+    });
     return input;
   } catch {
     const err = new Error('Could not confirm this customer\'s existing services. Retry the quote.');

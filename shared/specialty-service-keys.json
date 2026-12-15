@@ -3,7 +3,8 @@
     "mosquito_monthly": "mosquito",
     "mosquito_seasonal": "mosquito",
     "mosquito_one_time": "mosquito",
-    "bed_bug": "bed_bug_treatment"
+    "bed_bug": "bed_bug_treatment",
+    "honey_bee_removal": "bee_wasp_removal"
   },
   "serviceTypePatterns": [
     { "pattern": "mosquito", "key": "mosquito" },

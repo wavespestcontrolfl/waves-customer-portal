@@ -50,7 +50,15 @@ const MAX_ATTEMPTS = 3;
 const CANDIDATE_LIMIT = 15;
 const LLM_TIMEOUT_MS = 20000;
 const INVENTORY_LINK = '/admin/inventory?tab=products';
-const VENDOR_BEST = { amazon: 'Amazon', siteone: 'SiteOne' };
+const VENDOR_BEST = {
+  amazon: 'Amazon',
+  siteone: 'SiteOne',
+  domyown: 'DoMyOwn',
+  gemplers: 'Gemplers',
+  homedepot: 'Home Depot',
+  stickermule: 'Sticker Mule',
+  tipco: 'TIPCO',
+};
 
 // Count-item nouns receipt-processor's own SIZE_UNITS has no reason to know
 // (it only reads measured sizes): a title reading like "12 Count" or "1

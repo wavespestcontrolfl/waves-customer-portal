@@ -115,6 +115,43 @@ const KEEP_UNTIL_SETTLED_CATEGORIES = [
   'payroll', // money at risk: a failed Mercury paycheck (payroll-mercury-alerts.js)
   'llm_cost', // spend: an AI spend spike must reach the owner
 ];
+// Unanswered customer texts, emails, and unworked new leads stay open past 72 quiet hours
+// (owner rulings 2026-12-04 "fast path" + Dec 4 notification audit "ok go"): they clear when
+// answered/worked (admin-alert-relevance.js), marked Done/Handled by a person, or at the 30-day age30 ceiling.
+const KEEP_OPEN_CONTACT_CATEGORIES = [
+  'inbound_sms',
+  'inbound_email',
+  'new_lead',
+];
+// Pre-deploy unpriced-series rows stored under 'alert' stay protected from both quiet-72h and age30
+// alongside new rows filed under 'billing' (owner ruling 2026-12-06).
+const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:'];
+const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
+  .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
+const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
+  .map(() => "starts_with(COALESCE(metadata->>'dedupeKey', ''), ?)").join(' OR ');
+// Unworked quote-asked / quote-promised / quote-form bells (category 'lead') stay open past 72 quiet
+// hours without exempting unrelated 'lead' alerts such as Bid Desk addenda (owner ruling 2026-12-06).
+const KEEP_OPEN_QUOTE_LEAD_SOURCES = ['customer_quote_form', 'lead_repeat_form'];
+const KEEP_OPEN_QUOTE_LEAD_SQL = "(COALESCE(category, '') = 'lead' AND ("
+  + "COALESCE(metadata->>'estimator_engine', '') = 'true'"
+  + " OR COALESCE(metadata->>'quote_promised', '') = 'true'"
+  + " OR COALESCE(metadata->>'source', '') IN ('customer_quote_form', 'lead_repeat_form')"
+  + '))';
+const isKeptOpenQuoteLead = (row, meta) => row.category === 'lead'
+  && (meta?.estimator_engine === true
+    || meta?.quote_promised === true
+    || KEEP_OPEN_QUOTE_LEAD_SOURCES.includes(meta?.source));
+// Accepted-but-unbooked estimate bells and active schedule overlap bells stay open past 72 quiet
+// hours until a visit is booked, the overlap clears, or the 30-day age30 ceiling (owner ruling 2026-12-07).
+const KEEP_OPEN_ACCEPTED_UNBOOKED_SQL = "(COALESCE(category, '') = 'estimate' AND COALESCE(metadata->>'doneWhen', '') IN ('visit_booked', 'multihour_visit_booked'))";
+const isKeptAcceptedUnbooked = (row, meta) => row.category === 'estimate' && (meta?.doneWhen === 'visit_booked' || meta?.doneWhen === 'multihour_visit_booked');
+const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "COALESCE(COALESCE(category, '') = 'schedule_conflict'"
+  + " OR (COALESCE(category, '') = 'schedule' AND CASE WHEN jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' THEN jsonb_array_length(metadata->'conflicting_visit_ids') > 0 ELSE FALSE END)"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'same-start-visits:'), FALSE)";
+const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
+  || (row.category === 'schedule' && Array.isArray(meta?.conflicting_visit_ids) && meta.conflicting_visit_ids.length > 0)
+  || String(meta?.dedupeKey || '').startsWith('same-start-visits:');
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };
 const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
@@ -238,7 +275,7 @@ const SETTLED_NOTICE_PREFIXES = [['payout', 'Payout deposited'], ['dispute', 'Di
   ['dispute', 'Dispute warning_closed:']];
 const isSettledNotice = (row) => SETTLED_NOTICE_PREFIXES
   .some(([category, prefix]) => row.category === category && String(row.title || '').startsWith(prefix));
-const isKeptMoneyRow = (row, meta) => KEEP_UNTIL_SETTLED_CATEGORIES.includes(row.category || '')
+const isKeptMoneyRow = (row, meta) => (KEEP_UNTIL_SETTLED_CATEGORIES.includes(row.category || '') || isKeptMoneyDedupeKey(meta))
   && !fyiTriggerKeys().includes(String(meta.triggerKey || '')) && !isSettledNotice(row);
 const SETTLED_NOTICE_SQL = SETTLED_NOTICE_PREFIXES.map(() => '(category = ? AND title LIKE ?)').join(' OR ');
 const settledNoticeBindings = () => SETTLED_NOTICE_PREFIXES.flatMap(([category, prefix]) => [category, `${prefix}%`]);
@@ -358,8 +395,8 @@ async function loadPage(conn, { now, cursor, limit, scope = null }) {
   const fyiCutoff = new Date(now.getTime() - FYI_DAYS * DAY_MS);
   return pageQuery(conn, { cursor, limit, scope }, (query) => query
     .where((q) => q.where((a) => a.where('created_at', '<', ageCutoff).whereRaw(NOT_ACTIVITY_SQL)
-      .whereRaw(`(NOT (COALESCE(category, '') = ANY(?::text[])) OR COALESCE(metadata->>'triggerKey', '') = ANY(?::text[]) OR ${SETTLED_NOTICE_SQL})`,
-        [KEEP_UNTIL_SETTLED_CATEGORIES, fyiTriggerKeys(), ...settledNoticeBindings()]))
+      .whereRaw(`(NOT (COALESCE(category, '') = ANY(?::text[]) OR ${KEPT_MONEY_DEDUPE_SQL}) OR COALESCE(metadata->>'triggerKey', '') = ANY(?::text[]) OR ${SETTLED_NOTICE_SQL})`,
+        [KEEP_UNTIL_SETTLED_CATEGORIES, ...KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES, fyiTriggerKeys(), ...settledNoticeBindings()]))
       .orWhere((f) => f.where('created_at', '<', fyiCutoff).whereRaw(FYI_SQL))));
 }
 
@@ -653,7 +690,11 @@ const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff
   .whereRaw(NOT_ACTIVITY_SQL)
   .whereRaw("metadata->'claudeQueue' IS NULL")
   .whereRaw("metadata->'sentToClaude' IS NULL")
-  .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [KEEP_UNTIL_SETTLED_CATEGORIES]);
+  .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [[...KEEP_UNTIL_SETTLED_CATEGORIES, ...KEEP_OPEN_CONTACT_CATEGORIES]])
+  .whereRaw(`NOT (${KEPT_MONEY_DEDUPE_SQL})`, KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES)
+  .whereRaw(`NOT ${KEEP_OPEN_QUOTE_LEAD_SQL}`)
+  .whereRaw(`NOT ${KEEP_OPEN_ACCEPTED_UNBOOKED_SQL}`)
+  .whereRaw(`NOT ${KEEP_OPEN_ACTIVE_OVERLAP_SQL}`);
 
 // Judge one page: tally the summary and return the rows to close. A row with a recent sign of life is kept for now,
 // a row of a periodic emitter is held.
@@ -661,7 +702,14 @@ function planQuietPage(rows, now, summary) {
   const nowMs = now.getTime();
   const due = [];
   for (const row of rows) {
-    if (nowMs - lastActivityMs(row, parseMeta(row.metadata), nowMs) <= QUIET_HOURS * HOUR_MS) summary.kept.refreshed += 1;
+    const meta = parseMeta(row.metadata);
+    if (
+      isKeptMoneyDedupeKey(meta)
+      || isKeptOpenQuoteLead(row, meta)
+      || isKeptAcceptedUnbooked(row, meta)
+      || isKeptActiveOverlap(row, meta)
+    ) continue;
+    if (nowMs - lastActivityMs(row, meta, nowMs) <= QUIET_HOURS * HOUR_MS) summary.kept.refreshed += 1;
     else if (ringRiskFor(row)?.kind === 'periodic') summary.held.periodic += 1;
     else due.push(row);
   }
@@ -779,6 +827,15 @@ module.exports = {
   defaultQuietIo,
   planQuietPage,
   KEEP_UNTIL_SETTLED_CATEGORIES,
+  KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES,
+  KEEP_OPEN_CONTACT_CATEGORIES,
+  KEEP_OPEN_QUOTE_LEAD_SQL,
+  KEEP_OPEN_ACCEPTED_UNBOOKED_SQL,
+  KEEP_OPEN_ACTIVE_OVERLAP_SQL,
+  isKeptMoneyRow,
+  isKeptOpenQuoteLead,
+  isKeptAcceptedUnbooked,
+  isKeptActiveOverlap,
   QUIET_HOURS,
   QUIET_RESOLUTION,
   QUIET_BY,

@@ -2883,7 +2883,7 @@ const StripeService = {
           const lockedSvc = await trx('scheduled_services')
             .where({ id: requireSelfPayScheduledServiceId })
             .forUpdate()
-            .first('id', 'customer_id', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'status', 'estimated_price', 'is_callback', 'prepaid_method', 'prepaid_amount', 'service_type', 'technician_id', 'scheduled_date');
+            .first('id', 'customer_id', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'status', 'estimated_price', 'is_callback', 'prepaid_method', 'prepaid_amount', 'service_type', 'technician_id', 'scheduled_date', 'source_call_log_id');
           if (!lockedSvc) throw new Error('Scheduled service not found for payer verification.');
           // Opt-in (a technician's card on file at the visit, GATE_TECH_CARD_ON_FILE): the visit must
           // still be that technician's, today, and completed, judged on the row this
@@ -3072,23 +3072,16 @@ const StripeService = {
             && String(lockedInvoice.scheduled_service_id || '') !== String(requireSelfPayScheduledServiceId)) {
             throw new Error('The invoice is no longer bound to this appointment. Review before charging.');
           }
-          // selfPayAccountScope (opt-in, the deferred annual prepay): the bill is
-          // the account's, so only an account payer re-routes it — a Bill-To
-          // edit on the locked visit never sends the whole year there.
+          // selfPayAccountScope (opt-in): annual prepay follows account payer only.
           const resolvedPayer = await require('./payer').resolveForInvoice({
-            database: trx,
-            customerId: String(lockedSvc.customer_id),
-            scheduledServiceId: selfPayAccountScope ? null : String(lockedSvc.id),
-            throwOnError: true,
+            database: trx, customerId: String(lockedSvc.customer_id), scheduledServiceId: selfPayAccountScope ? null : String(lockedSvc.id), throwOnError: true,
           });
           if (resolvedPayer?.payerId) {
             const payerErr = new Error('This appointment is payer-billed. The saved card must not be charged.');
-            // Detectable refusal (Codex #3492 r10): callers that snapshot
-            // payer state pre-charge must re-route the bill to the payer
-            // instead of treating this as an ordinary decline.
             payerErr.code = 'PAYER_BILLED_GUARD';
             throw payerErr;
           }
+          await require('./call-billing-payer-guard').assertSelfPayVisitNotBillingHeld(trx, lockedSvc, selfPayAccountScope, logger);
         }
         // Customer-DEFAULT payer serialized with the charge (balance-sweep
         // pre-push r2 P0): an ad-hoc invoice with NO scheduled service can
@@ -6999,6 +6992,7 @@ function friendlyStripeError(err) {
 
 module.exports = StripeService;
 module.exports.friendlyStripeError = friendlyStripeError;
+module.exports.adminStripeFailureReason = require('../utils/stripe-admin-reason').adminStripeFailureReason;
 module.exports.isAmbiguousStripeChargeError = isAmbiguousStripeChargeError;
 module.exports.assertNoInvoiceChargeReconciliationPending = assertNoInvoiceChargeReconciliationPending;
 module.exports.claimInvoiceSavedCardCharge = claimInvoiceSavedCardCharge;

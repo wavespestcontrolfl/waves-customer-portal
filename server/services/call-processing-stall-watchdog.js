@@ -221,7 +221,13 @@ function excludeSettledSids(builder, today) {
 
 async function runCallProcessingStallWatchdog({ now = new Date() } = {}) {
   const { runExclusive } = require('../utils/cron-lock');
-  return runExclusive('call-processing-stall-watchdog', () => runInner({ now }));
+  return runExclusive('call-processing-stall-watchdog', async () => {
+    const result = await runInner({ now });
+    await require('./twilio-call-status-alerts')
+      .flushPendingInboundNoAnswerBurst(now.getTime())
+      .catch((err) => logger.warn(`[twilio-alerts] pending inbound no-answer burst flush failed: ${err.message}`));
+    return result;
+  });
 }
 
 async function runInner({ now = new Date() } = {}) {

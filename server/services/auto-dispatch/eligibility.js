@@ -74,9 +74,21 @@ function resolveDateLockDenial(service, ctx, dateStr) {
 // (owner 2026-11-22: "i dont think it matters if staff pick it or tom confirmed
 // it", and again that evening, "this is all too limiting"; this replaces the
 // 2026-10-09 confirmed hold). The reminders carry the final day and hour.
+const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
+
+function isMultiHourDedicatedBlock(service) {
+  if (!service) return false;
+  if (Number(service.estimated_duration_minutes) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES) return true;
+  const { startMin, endMin } = require('../scheduling/window-rules').rowBlockMinutes(service);
+  return startMin != null && endMin != null && (endMin - startMin) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
+}
+
 function heldOutOfAutoDispatch(service) {
   if (service.auto_dispatch_locked === true) return deny('MANUALLY_LOCKED', 'Locked from auto-dispatch by staff');
   if (service.auto_dispatch_excluded === true) return deny('AUTO_DISPATCH_EXCLUDED', 'Excluded from auto-dispatch');
+  if (isMultiHourDedicatedBlock(service)) {
+    return deny('MULTI_HOUR_BLOCK', 'Dedicated multi-hour block (>2h) stays locked from auto-dispatch');
+  }
   return null;
 }
 
@@ -373,5 +385,5 @@ async function loadNewestSlotRows(db, serviceId, { withIntent = false } = {}) {
 }
 
 module.exports = {
-  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
+  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
 };

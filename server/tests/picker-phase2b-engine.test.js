@@ -176,7 +176,7 @@ describe('Phase 2B-2a scheduling engine fixes', () => {
       coords: { lat: 27.33, lng: -82.53 }, date: '2027-05-10', windowStart: '09:00', techId: 't1', durationMinutes: 60,
     });
     expect(verifySpy).toHaveBeenLastCalledWith(expect.objectContaining({
-      prospectiveService: { service_type: 'Quarterly Pest Control' },
+      prospectiveService: { service_type: 'Quarterly Pest Control', is_new_visit: true },
     }));
 
     // Extend path: serviceProfile is null, prospectiveService rides from the held row.
@@ -222,9 +222,11 @@ describe('Phase 2B-2a scheduling engine fixes', () => {
     expect(_internals.heldProspectiveService({ service_type: 'Pest Control + Lawn Care' })).toEqual({
       service_type: 'Pest Control + Lawn Care',
       combined_services: true,
+      is_new_visit: true,
     });
     expect(_internals.heldProspectiveService({ service_type: 'Quarterly Pest Control' })).toEqual({
       service_type: 'Quarterly Pest Control',
+      is_new_visit: true,
     });
   });
 });

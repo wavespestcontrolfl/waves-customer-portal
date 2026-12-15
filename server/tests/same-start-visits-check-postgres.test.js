@@ -163,6 +163,24 @@ postgres('same-start visits check on Postgres', () => {
     expect(ids(rows)).toEqual(ids([separate, second]));
   });
 
+  test('intentional multi_service_booking_split pairs are exempt while an extra accidental 3rd visit at the same start still alerts', async () => {
+    const { _findSameStartVisits, sameStartVisitAlerts } = require('../services/same-start-visits-check');
+    const tech = await technician();
+    const cust = await customer();
+    const [v1, v2] = await pair(cust, { scheduled_date: '2040-01-16', technician_id: tech });
+    await trx('activity_log').insert({
+      customer_id: cust,
+      action: 'multi_service_booking_split',
+      description: `Split multi-service booking into 2 visits (${v1.id}, ${v2.id}); cents=[36890,21250], target=58140`,
+    });
+    expect((await _findSameStartVisits(TODAY)).filter((r) => String(r.customer_id) === cust)).toEqual([]);
+    expect((await sameStartVisitAlerts(TODAY)).alerts.filter((a) => String(a[3].customer_id) === cust)).toEqual([]);
+
+    const extra = await visit(cust, { scheduled_date: '2040-01-16', technician_id: tech, service_type: 'Mosquito Service' });
+    const rows = (await _findSameStartVisits(TODAY)).filter((r) => String(r.customer_id) === cust);
+    expect(ids(rows)).toEqual(ids([v1, v2, extra]));
+  });
+
   test('one bell through the watchdog: raised, a new day rings, a fixed day is quiet, the split closes it, a comeback rings', async () => {
     const { runInner } = require('../services/schedule-integrity-watchdog');
     const tech = await technician();

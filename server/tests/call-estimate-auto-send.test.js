@@ -16,6 +16,7 @@ const {
   DEFAULT_SEND_METHOD,
   callEstimateAutoSendConfigFromEnv,
   callEstimateAutoSendEligibility,
+  callExtractionBlocksSend,
   evaluateCallQuotePromise,
   acquireEstimateSendScopeLocks,
   recoverStaleCallEstimateAutoSendClaims,
@@ -331,5 +332,27 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
       ['estimate_send_scope', 'cust:cust-9'],
       ['estimate_send_scope', 'lead:lead-7'],
     ]);
+  });
+
+  test('callExtractionBlocksSend blocks voicemail-origin drafts so spoken addresses never auto-email (owner 2026-12-06)', () => {
+    const cleanCall = {
+      answered_by: 'human',
+      call_outcome: 'completed',
+      disposition: 'estimate_send',
+      ai_extraction: { is_voicemail: false },
+      ai_extraction_enriched: { meta: { is_voicemail: false } },
+    };
+    expect(callExtractionBlocksSend(cleanCall)).toBeNull();
+    expect(callExtractionBlocksSend({ ...cleanCall, answered_by: 'voicemail' })).toBe('voicemail_spoken_address_manual_review');
+    expect(callExtractionBlocksSend({ ...cleanCall, call_outcome: 'voicemail' })).toBe('voicemail_spoken_address_manual_review');
+    expect(callExtractionBlocksSend({ ...cleanCall, ai_extraction: { is_voicemail: true } })).toBe('voicemail_spoken_address_manual_review');
+    expect(callExtractionBlocksSend({ ...cleanCall, ai_extraction_enriched: { meta: { is_voicemail: true } } })).toBe('voicemail_spoken_address_manual_review');
+    // Answered conference call that timed out to hold-voicemail is NOT a pure voicemail
+    expect(callExtractionBlocksSend({
+      ...cleanCall,
+      answered_by: 'voicemail',
+      call_outcome: 'voicemail',
+      metadata: { conference_path: { hold: { voicemail_at: '2026-12-06T15:00:00Z' } } },
+    })).toBeNull();
   });
 });

@@ -32,6 +32,7 @@ const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { assertScoredStartPoints } = require('./start-point-fence');
 const { techChangeBlocked } = require('./keep-tech');
 const reminderOff = require('./reminder-off');
+const { checkHardDateBounds, hasSameHousePartner } = require('./placement-guards');
 
 // GATE_AUTO_DISPATCH_SHARED_MODEL (owner-approved 2026-09-26, dispatch
 // backlog item 3): total placements tried per visit, including the first —
@@ -71,12 +72,16 @@ async function revalidatePlacement(service) {
   const fresh = await db('scheduled_services')
     .where({ id: service.id })
     .first('scheduled_date', 'window_start', 'window_end', 'technician_id', 'status',
-      'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id', 'recurring_dispatch_due_date', ...LOCATION_FIELDS);
+      'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id', 'recurring_dispatch_due_date',
+      'recurring_pattern', 'estimated_duration_minutes', ...LOCATION_FIELDS);
   if (!fresh) {
     return { ok: false, fresh: null, code: 'STALE_PLACEMENT', reason: 'Service no longer exists' };
   }
   if (fresh.auto_dispatch_locked === true || fresh.auto_dispatch_excluded === true) {
     return { ok: false, fresh, code: 'STALE_PLACEMENT', reason: 'Visit was locked/excluded from auto-dispatch after scoring' };
+  }
+  if (require('./eligibility').isMultiHourDedicatedBlock(fresh)) {
+    return { ok: false, fresh, code: 'STALE_PLACEMENT', reason: 'Dedicated multi-hour block (>2h) is locked from auto-dispatch' };
   }
   // A customer reschedule request flips status→'rescheduled' (which the rebooker
   // still treats as movable) without changing the date/window. Require it to
@@ -372,7 +377,7 @@ async function assertLockedPreferencesUnchanged(trx, row, config, refuse) {
     row.customer_id,
     row.service_type,
     trx,
-    { serviceId: row.service_id, serviceKey: row.service_key_snapshot, lock: true },
+    { serviceId: row.service_id, serviceKey: row.service_key_snapshot, propertyId: row.property_id || null, lock: true },
   );
   const { preferencesPrint } = require('./proofreader/nightly');
   if (preferencesPrint(livePrefs) !== preferencesPrint(config.prefs)) {
@@ -396,6 +401,43 @@ async function assertRainTermOutdoor(trx, row, refuse) {
   if (rainFitFor(plan.services) !== 'avoid') {
     throw refuse(row.id, 'is no longer an outdoor visit for rain term');
   }
+}
+
+// GATE_AUTO_DISPATCH_RAIN_TERM='true': recheck same-house partners across ALL
+// technicians inside the move transaction so a concurrent cross-tech booking at
+// the same house before commit cannot be split across two days. Fails closed.
+async function assertRainTermNoSameHousePartner(trx, row, best, destination, refuse) {
+  if (!destination || !best) return;
+  let fullRow;
+  let rows;
+  let customer;
+  try {
+    fullRow = await loadRowForCoVisitGuard(trx, row);
+    const sourceDate = fullRow ? toDateStr(fullRow.scheduled_date) : null;
+    if (!fullRow || fullRow.customer_id == null || !sourceDate || sourceDate === toDateStr(best.date)) return;
+    const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
+    rows = await require('../visit-hold').excludeHeld(trx('scheduled_services')
+      .where({ customer_id: fullRow.customer_id, scheduled_date: sourceDate })
+      .whereNot('id', fullRow.id)
+      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES)), 'scheduled_services')
+      .orderBy('id', 'asc')
+      .forShare()
+      .select(...CO_VISIT_STOP_COLUMNS);
+    const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+    customer = custById.get(String(fullRow.customer_id));
+  } catch {
+    throw refuse(row && row.id, 'same-house source check is unreadable for rain term (no move, fail closed)');
+  }
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const siblings = (rows || []).map((r) => withCustomerGeoFields(r, customer));
+  if (hasSameHousePartner(moving, siblings)) {
+    throw refuse(fullRow.id, 'now shares a same-house visit on its current day');
+  }
+}
+
+async function assertRainTermEligible(trx, row, best, destination, refuse) {
+  await assertRainTermOutdoor(trx, row, refuse);
+  await assertRainTermNoSameHousePartner(trx, row, best, destination, refuse);
 }
 
 const CO_VISIT_STOP_COLUMNS = [
@@ -662,6 +704,18 @@ function makeMoveGuard({ service, best, config = {} }) {
     trx, technicianId, service: movingRow, destination,
   }) => {
     const row = movingRow || service;
+    // Recheck hard date bounds under the write lock so a concurrent change to
+    // recurring_dispatch_due_date or recurring_pattern (lawn_rounds_9) cannot slip past.
+    if (destination) {
+      const hardBound = checkHardDateBounds(row, best.date);
+      if (!hardBound.ok) {
+        throw Object.assign(new Error(hardBound.message), {
+          statusCode: 409,
+          code: hardBound.code,
+          isOperational: true,
+        });
+      }
+    }
     // At most N automatic day moves per visit, counted on this transaction so a
     // move another run landed minutes ago is seen (move-limit.js).
     await moveLimit.assertUnderLimit(trx, [row], config, refuse);
@@ -674,7 +728,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     await fenceCustomerCommsForMove(trx, row, refuse);
     // GATE_AUTO_DISPATCH_PROOFREADER: what the approval stood on still stands.
     await require('./proofreader/nightly').assertStillApproved(trx, service, config, refuse, row);
-    if (config.rainTermOutdoorCheck === true) await assertRainTermOutdoor(trx, row, refuse);
+    if (config.rainTermOutdoorCheck === true) await assertRainTermEligible(trx, row, best, destination, refuse);
     await assertLockedPreferencesUnchanged(trx, row, config, refuse);
     await checkFlexOwnBounds(trx, row, best, config.guardMode, refuse, destination, true, {
       rainTerm73hFloor: config.rainTerm73hFloor === true,
@@ -794,10 +848,8 @@ function buildMemberEligCtx(guardMode, config, today) {
 // checkMemberStatusAndTiming above).
 async function checkMemberEligibility(rows, best, eligCtx, trx, refuse) {
   for (const r of rows) {
-    if (r.recurring_dispatch_due_date) {
-      const drift = routeTiers.daysBetween(toDateStr(r.recurring_dispatch_due_date), best.date);
-      if (drift == null || Math.abs(drift) > 3) throw refuse(r.id, 'would leave its recurring due date ±3 days');
-    }
+    const dateBound = checkHardDateBounds(r, best.date);
+    if (!dateBound.ok) throw refuse(r.id, dateBound.memberReason);
     if (r.customer_deleted_at) throw refuse(r.id, 'belongs to an archived customer');
     const elig = isEligibleForAutoDispatch(r, eligCtx);
     if (!elig.eligible) throw refuse(r.id, `is not auto-dispatchable (${elig.reason_code}: ${elig.reason_description})`);
@@ -1310,11 +1362,10 @@ function buildSingleMoveSpec(service, best, fresh, config) {
   }
   options.memberGuard = makeMemberGuard({ service, best, config, techChanged });
   options.moveGuard = makeMoveGuard({ service, best, config });
-  if (fresh.recurring_dispatch_due_date) {
-    const drift = routeTiers.daysBetween(toDateStr(fresh.recurring_dispatch_due_date), best.date);
-    if (drift == null || Math.abs(drift) > 3) {
-      throw Object.assign(new Error('Placement is outside the recurring due date ±3 days'), { code: 'RECURRING_DUE_DATE_LIMIT' });
-    }
+  const boundTarget = { ...fresh, recurring_pattern: fresh.recurring_pattern ?? service.recurring_pattern };
+  const dateBound = checkHardDateBounds(boundTarget, best.date);
+  if (!dateBound.ok) {
+    throw Object.assign(new Error(dateBound.message), { code: dateBound.code });
   }
   options.expect = {
     auto_dispatch_locked: false,
@@ -1324,11 +1375,12 @@ function buildSingleMoveSpec(service, best, fresh, config) {
     window_start: fresh.window_start,
     window_end: fresh.window_end,
     technician_id: fresh.technician_id,
-    ...Object.fromEntries(['recurring_dispatch_due_date', ...LOCATION_FIELDS]
+    ...Object.fromEntries(['estimated_duration_minutes', 'recurring_dispatch_due_date', 'recurring_pattern', ...LOCATION_FIELDS]
       .map((field) => [field, fresh[field] ?? null])),
   };
   options.seriesPolicy = 'single';
   options.keepStatus = true;
+  if (config.rainTermOutdoorCheck === true) options.lockSourceDate = true;
   applyPlaceInRouteOptions(options, service, best, config);
   return { newWindow, options, techChanged };
 }
@@ -1715,6 +1767,7 @@ module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
 module.exports.assertNearbyMultiPropertyPartnerActive = assertNearbyMultiPropertyPartnerActive;
 module.exports.assertAnyDestinationPartnerActive = assertAnyDestinationPartnerActive;
 module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;
+module.exports.assertRainTermNoSameHousePartner = assertRainTermNoSameHousePartner;
 // Own lines: full-day repack atomic writer reuses the single-move spec and post-commit finalizer.
 module.exports.buildSingleMoveSpec = buildSingleMoveSpec;
 module.exports.finalizeCommittedSingleMove = finalizeCommittedSingleMove;

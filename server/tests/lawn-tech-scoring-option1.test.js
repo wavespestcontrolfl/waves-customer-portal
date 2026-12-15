@@ -548,4 +548,61 @@ describe('background lighting tagger', () => {
     expect(updatedRuns).toHaveLength(0);
     expect(updatedPhotos).toHaveLength(0);
   });
+
+  test('confirmRun passes autoResetPreTechBaseline=true for tech-scored runs and false for AI runs when propertyHistoryEnabled=true', async () => {
+    const lawnAssessmentMod = require('../services/lawn-assessment');
+    const spy = jest.spyOn(lawnAssessmentMod, 'installConfirmedBaseline').mockImplementation(async ({ assessmentId, updateData }) => ({
+      id: assessmentId,
+      customer_id: 'cust-1',
+      ...updateData,
+      confirmed_by_tech: true,
+      is_baseline: true,
+    }));
+    const commonArgs = {
+      assessmentId: 'la-confirm-1',
+      adjustedScores: { turf_density: 68, weed_suppression: 68, color_health: 68, stress_damage: 68 },
+      review: {},
+      technicianId: 'tech-1',
+      propertyHistoryEnabled: true,
+      scoreValue: (v) => Number(v),
+      calculateOverallScore: () => 68,
+    };
+    try {
+      // 1. Tech-scored run -> autoResetPreTechBaseline: true
+      insertedRuns.push({
+        id: 'run-tech-auto',
+        assessment_id: 'la-confirm-1',
+        status: 'tech_scored',
+        reconciliation: JSON.stringify({ score_source: 'tech' }),
+        scores_raw: JSON.stringify({}),
+        findings: JSON.stringify([]),
+      });
+      await visitRuns.confirmRun(commonArgs, mockDb);
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ assessmentId: 'la-confirm-1', autoResetPreTechBaseline: true }),
+        expect.anything(),
+      );
+
+      // 2. AI-scored run -> autoResetPreTechBaseline: false
+      spy.mockClear();
+      updatedRuns.length = 0;
+      insertedRuns.length = 0;
+      insertedRuns.push({
+        id: 'run-ai-auto',
+        assessment_id: 'la-confirm-1',
+        status: 'complete',
+        reconciliation: JSON.stringify({}),
+        scores_raw: JSON.stringify({ turf_density: 85, weed_suppression: 90, color_health: 84, stress_damage: 85 }),
+        scores_adjusted: JSON.stringify({ turf_density: 85, weed_suppression: 90, color_health: 84, stress_damage: 85 }),
+        findings: JSON.stringify([]),
+      });
+      await visitRuns.confirmRun(commonArgs, mockDb);
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ assessmentId: 'la-confirm-1', autoResetPreTechBaseline: false }),
+        expect.anything(),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

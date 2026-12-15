@@ -12,6 +12,7 @@ const { etCalendarDayOf, etDateString } = require('../utils/datetime-et');
 const { calculateLawnOverallScore } = require('../../shared/lawn-scores.cjs');
 
 const RESOLVER_VERSION = 2;
+const TECH_SCORING_AUTO_RESET_BY = 'system:tech_scoring_rollout';
 
 function assessmentQuery(customerId, knex = defaultDb(), { confirmed = true } = {}) {
   const query = knex('lawn_assessments as la')
@@ -191,19 +192,24 @@ async function applicableReset({ customerId, propertyId, throughVisitDate, throu
     .orderBy('created_at', 'desc').orderBy('id', 'desc')
     .select('*', knex.raw('to_char(created_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US\') as history_reset_order'));
   for (const reset of resets) {
-    // A later administrative action must not rewrite an earlier report window,
-    // even if that action selected an older visit as its replacement baseline.
+    const isRolloutAutoReset = reset.reset_by === TECH_SCORING_AUTO_RESET_BY;
     const resetDay = etDateString(new Date(reset.created_at));
-    if (throughVisitDate && resetDay > throughVisitDate) continue;
-    if (resetDay === throughVisitDate && throughConfirmedOrder && reset.history_reset_order > throughConfirmedOrder) continue;
+    // Admin resets never rewrite an earlier visit day; rollout auto-resets apply
+    // on the confirming visit even on a next-day confirm, never on earlier confirms.
+    if (!isRolloutAutoReset && throughVisitDate && resetDay > throughVisitDate) continue;
+    if (throughConfirmedOrder && reset.history_reset_order > throughConfirmedOrder
+      && (isRolloutAutoReset || resetDay === throughVisitDate)) continue;
     const baseline = reset.new_baseline_id
       ? await assessmentQuery(customerId, knex, { confirmed: false }).where('la.id', reset.new_baseline_id).first()
       : null;
     const visit = baseline ? resolveVisit(baseline) : null;
-    const hasReplacement = visit && !visit.conflict && !visit.invalidLink;
+    const hasReplacement = Boolean(visit && !visit.conflict && !visit.invalidLink);
     const boundary = hasReplacement ? visit.visitDate : resetDay;
-    if (!throughVisitDate || boundary <= throughVisitDate) return {
-      ...reset, boundary, afterConfirmedOrder: hasReplacement ? null : reset.history_reset_order,
+    if (throughVisitDate && boundary > throughVisitDate) continue;
+    return {
+      ...reset,
+      boundary,
+      afterConfirmedOrder: isRolloutAutoReset || !hasReplacement ? reset.history_reset_order : null,
     };
   }
   return null;
@@ -322,7 +328,7 @@ async function latestForCustomer(customerId, { limit, propertyId } = {}, knex = 
 }
 
 module.exports = {
-  RESOLVER_VERSION, scoreScaleOf, sameScoreScale, assessmentQuery, resolveVisit, visitEligibility, isEligible,
+  RESOLVER_VERSION, TECH_SCORING_AUTO_RESET_BY, scoreScaleOf, sameScoreScale, assessmentQuery, resolveVisit, visitEligibility, isEligible,
   scopeForAssessment, visitEvidence, installedOrder, installedRows, installedForVisit,
   eligibleVisitIds, restrictVisitHistory, applicableReset, propertyHistory, historyForAssessment, historyForReport, historyBeforeVisit,
   latestForCustomer, progress, historyIdentity,

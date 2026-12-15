@@ -261,7 +261,14 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false });
+
+function canonicalPhoneKey(raw) {
+  const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
+  const phone = typeof raw === 'string' ? raw : '';
+  if (!phoneMatchDigits(phone).length || require('./external-phone').isSentinelPhone(phone)) return null;
+  return phoneIdentityKey(phone) || null;
+}
 const byId = (rows) => new Map(rows.map((r) => [String(r.id), r]));
 
 // The latest valid time per customer across rows (a bad time is skipped).
@@ -337,13 +344,14 @@ function contactRefs(kind, row, data, cls) {
   if (kind === 'sms') {
     const key = String(refs.meta.dedupeKey || '');
     const customerId = key.startsWith(SMS_THREAD_PREFIX) ? uuidOrNull(key.slice(SMS_THREAD_PREFIX.length)) : uuidOrNull(first(payload.threadId, params.get('thread')));
-    const sid = first(params.get('message'), payload.twilioSid);
+    const displayedSid = first(params.get('message'), payload.twilioSid);
+    const sid = first(payload.latestInboundSid, displayedSid);
     // An unknown sender's sms_reply bell (no customer on file) is not judged. A tracking-line text row (new_lead, the
     // tracking_text class) names the text it shows, so that text anchors it and its sender's number is the
     // subject (the witnesses resolve the number from the text).
     // A text from a sender with no customer on file: only the classes that name one judge it (UNKNOWN_SENDER_REFS).
     if (!customerId) return UNKNOWN_SENDER_REFS[cls.key]?.(sid);
-    return { sid, customerId };
+    return { sid, ...(displayedSid && displayedSid !== sid ? { extraSids: [displayedSid] } : {}), customerId };
   }
   if (kind === 'voice') return { callLogId: uuidOrNull(payload.callLogId), customerId: uuidOrNull(payload.customerId), phone: payload.phone };
   if (kind === 'email') {
@@ -590,17 +598,141 @@ function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   return customerIds.length ? { startedAt, customerIds } : null;
 }
 
+// An estimate truly unlinked to any customer or lead (neither customer_id,
+// nor estimate_data->>'lead_id', nor any leads.estimate_id pointing at it).
+const UNLINKED_ESTIMATE_SQL = [
+  'estimates.customer_id IS NULL',
+  "NULLIF(BTRIM(COALESCE(estimates.estimate_data ->> 'lead_id', '')), '') IS NULL",
+  'NOT EXISTS (SELECT 1 FROM leads l WHERE l.estimate_id = estimates.id)',
+].join(' AND ');
+
+function leadRecipientKey(lead) {
+  return lead.customer_id ? `customer:${String(lead.customer_id)}` : `lead:${String(lead.id)}`;
+}
+
+function addRecipient(recipients, key, id) {
+  if (!key || !id) return;
+  if (!recipients.has(key)) recipients.set(key, new Set());
+  recipients.get(key).add(id);
+}
+
+async function loadCustomersByPhoneKey(conn, phoneKeys) {
+  const { phoneIdentityKey } = require('../utils/phone');
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  const customersByPeer = new Map();
+  if (!phoneKeys.length) return customersByPeer;
+  const keySet = new Set(phoneKeys);
+  const matched = await conn('customers').whereNull('deleted_at')
+    .whereRaw(`(${phoneIdentitySql('phone')} = ANY(?) OR ${phoneIdentitySql('secondary_phone')} = ANY(?))`, [phoneKeys, phoneKeys])
+    .select('id', 'phone', 'secondary_phone');
+  for (const c of matched) {
+    const cid = String(c.id);
+    for (const rawPhone of [c.phone, c.secondary_phone]) {
+      const peer = phoneIdentityKey(rawPhone);
+      if (!peer || !keySet.has(peer)) continue;
+      const list = customersByPeer.get(peer) || [];
+      if (!list.includes(cid)) customersByPeer.set(peer, [...list, cid]);
+    }
+  }
+  return customersByPeer;
+}
+
+// Distinct live recipients per canonical phone (live customers + open leads via the
+// canonical lead-statuses predicate) so unowned phone-only estimates never close alerts
+// when two customers or open requests share one phone number.
+async function loadPhoneRecipients(conn, phoneKeys) {
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  const { applyOpenLeadPredicate, isOpenLeadRow } = require('./lead-statuses');
+  const recipients = new Map();
+  if (!phoneKeys.length) return recipients;
+  const keySet = new Set(phoneKeys);
+  const customersByPhone = await loadCustomersByPhoneKey(conn, phoneKeys);
+  for (const [key, ids] of customersByPhone) for (const id of ids) addRecipient(recipients, key, `customer:${id}`);
+  const activeLeads = await applyOpenLeadPredicate(conn('leads').whereNull('deleted_at'))
+    .whereRaw(`${phoneIdentitySql('phone')} = ANY(?)`, [phoneKeys])
+    .select('id', 'phone', 'customer_id', 'status', 'converted_at');
+  for (const l of activeLeads) {
+    if (!isOpenLeadRow(l)) continue;
+    const key = canonicalPhoneKey(l.phone);
+    if (!key || !keySet.has(key)) continue;
+    addRecipient(recipients, key, leadRecipientKey(l));
+  }
+  return recipients;
+}
+
+function whereEstimateForUniqueCustomer(query, customerId, phoneKey) {
+  const { whereEstimateCustomerOwnership } = require('./call-commitments');
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  return query.where(function ownedOrUnlinkedPhone() {
+    this.where(function owned() { whereEstimateCustomerOwnership(this, customerId); });
+    this.orWhereRaw(
+      `(${UNLINKED_ESTIMATE_SQL} AND ${phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ?)`,
+      [phoneKey],
+    );
+  });
+}
+
+async function loadLeadPhoneQuotes(rows, data, conn) {
+  const bellTimes = rows
+    .filter((row) => classify(row)?.key === 'new_lead' && row.created_at)
+    .map((row) => new Date(row.created_at))
+    .filter((d) => !Number.isNaN(d.getTime()));
+  if (!bellTimes.length) return;
+  const { isOpenLeadRow } = require('./lead-statuses');
+  const openLeads = [...data.leads.values()].filter((l) => !l.deleted_at && isOpenLeadRow(l));
+  const leadPhoneKeys = [...new Set(openLeads.map((l) => canonicalPhoneKey(l.phone)).filter(Boolean))];
+  if (!leadPhoneKeys.length) return;
+  const recipients = await loadPhoneRecipients(conn, leadPhoneKeys);
+  for (const l of openLeads) addRecipient(recipients, canonicalPhoneKey(l.phone), leadRecipientKey(l));
+  const uniquePhoneOwner = new Map();
+  for (const k of leadPhoneKeys) {
+    const set = recipients.get(k);
+    if (set?.size === 1) uniquePhoneOwner.set(k, [...set][0]);
+  }
+  if (!uniquePhoneOwner.size) return;
+  const earliestBellAt = new Date(Math.min(...bellTimes.map((d) => d.getTime())));
+  const { HANDOFF_COLS, handedOffWithin, latestHandoffAt } = require('./call-commitments');
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  const phoneQuotes = await handedOffWithin(
+    conn('estimates')
+      .whereNull('customer_id')
+      .whereRaw(`(${UNLINKED_ESTIMATE_SQL} AND ${phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ANY(?::text[]))`, [[...uniquePhoneOwner.keys()]]),
+    earliestBellAt,
+  ).select('customer_phone', ...HANDOFF_COLS(conn));
+  for (const r of phoneQuotes) {
+    const ownerKey = uniquePhoneOwner.get(canonicalPhoneKey(r.customer_phone));
+    const at = latestHandoffAt(r);
+    if (!ownerKey || !at || Number.isNaN(at.getTime())) continue;
+    const prev = data.leadPhoneQuotes.get(ownerKey);
+    if (!prev || at > prev) data.leadPhoneQuotes.set(ownerKey, at);
+  }
+}
+
 async function resolveOutcomeMovedOn(conn, subjects, targetMap) {
   const allCustomerIds = [...new Set([...subjects.values()].flatMap((s) => s.customerIds))];
   const booked = await bookedVisitsByCustomer(conn, allCustomerIds);
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const customerRows = allCustomerIds.length
+    ? await conn('customers').whereIn('id', allCustomerIds).select('id', 'phone')
+    : [];
+  const phoneByCustomer = new Map(customerRows.map((c) => [String(c.id), c.phone || '']));
+  const phoneKeys = [...new Set([...phoneByCustomer.values()].map(canonicalPhoneKey).filter(Boolean))];
+  const recipients = await loadPhoneRecipients(conn, phoneKeys);
+  for (const [cid, phone] of phoneByCustomer) addRecipient(recipients, canonicalPhoneKey(phone), `customer:${cid}`);
   for (const [id, { startedAt, customerIds }] of subjects) {
     if (customerIds.some((c) => booked.get(c) && new Date(booked.get(c)).getTime() > startedAt.getTime())) {
       targetMap.set(id, 'A visit was booked');
       continue;
     }
     for (const customerId of customerIds) {
-      if (await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), startedAt), customerId).first('estimates.id')) {
+      const phone = phoneByCustomer.get(customerId) || '';
+      const phoneKey = canonicalPhoneKey(phone);
+      const uniqueOwner = Boolean(phoneKey && recipients.get(phoneKey)?.size === 1 && recipients.get(phoneKey).has(`customer:${customerId}`));
+      const base = handedOffWithin(conn('estimates'), startedAt);
+      const query = uniqueOwner
+        ? whereEstimateForUniqueCustomer(base, customerId, phoneKey)
+        : whereEstimateCustomerOwnership(base, customerId);
+      if (await query.first('estimates.id')) {
         targetMap.set(id, 'Estimate was sent');
         break;
       }
@@ -647,24 +779,8 @@ function smsThreadPeerOf(row) {
 }
 
 async function loadSmsPeerCustomers(bells, conn) {
-  const { phoneIdentityKey } = require('../utils/phone');
-  const { phoneIdentitySql } = require('./sms-response-policy');
   const peers = [...new Set(bells.map(smsThreadPeerOf).filter(Boolean))];
-  const customersByPeer = new Map();
-  if (!peers.length) return customersByPeer;
-  const matched = await conn('customers').whereNull('deleted_at')
-    .whereRaw(`(${phoneIdentitySql('phone')} = ANY(?) OR ${phoneIdentitySql('secondary_phone')} = ANY(?))`, [peers, peers])
-    .select('id', 'phone', 'secondary_phone');
-  for (const c of matched) {
-    const cid = String(c.id);
-    for (const rawPhone of [c.phone, c.secondary_phone]) {
-      const peer = phoneIdentityKey(rawPhone);
-      if (!peer) continue;
-      const list = customersByPeer.get(peer) || [];
-      if (!list.includes(cid)) customersByPeer.set(peer, [...list, cid]);
-    }
-  }
-  return customersByPeer;
+  return loadCustomersByPhoneKey(conn, peers);
 }
 
 function settledSmsEstimateReason(est) {
@@ -797,7 +913,7 @@ async function loadSubjects(rows, conn = db) {
   }
   if (leadIds.length) {
     data.leads = byId(await conn('leads').whereIn('id', leadIds)
-      .select('id', 'deleted_at', 'customer_id', 'estimate_id', 'status', 'phone'));
+      .select('id', 'deleted_at', 'customer_id', 'estimate_id', 'status', 'converted_at', 'phone'));
   }
   await loadContact(rows, data, conn);
   await loadNoteVisits(rows, data, conn);
@@ -852,6 +968,8 @@ async function loadSubjects(rows, conn = db) {
     const quotes = await conn('estimates').whereIn('customer_id', leadCustomerIds).whereNotNull('sent_at').select('customer_id', 'sent_at');
     keepLatestPerCustomer(data.leadQuotes, quotes, 'sent_at');
   }
+  await loadLeadPhoneQuotes(rows, data, conn);
+  await require('./admin-alert-schedule-relevance').loadScheduleRelevanceData(rows, data, conn, refsFromRow);
   return data;
 }
 
@@ -861,6 +979,7 @@ function subjectFor(row, data, todayET) {
   // A repeat-form alert is about its own customer, with or without a lead row.
   const repeatCustomer = repeatFormCustomerId(resolved.refs.meta);
   const leadCustomer = repeatCustomer || (resolved.lead?.customer_id ? String(resolved.lead.customer_id) : null);
+  const leadPhoneRecipient = resolved.lead && !resolved.lead.deleted_at ? leadRecipientKey(resolved.lead) : null;
   return {
     ...resolved,
     meta: resolved.refs.meta,
@@ -875,6 +994,7 @@ function subjectFor(row, data, todayET) {
     promiseOf: (id) => data.promises.get(id),
     leadBookedAt: leadCustomer ? data.leadVisits.get(leadCustomer) : null,
     leadQuotedAt: leadCustomer ? data.leadQuotes.get(leadCustomer) : null,
+    leadPhoneQuotedAt: leadPhoneRecipient ? data.leadPhoneQuotes.get(leadPhoneRecipient) || null : null,
     // The latest consent the bell's customer recorded at the current text
     // version (loaded for stale-consent bells only).
     consentRecordedAt: (() => { const id = idTextOrNull(resolved.refs.meta.customerId); return id ? data.consents.get(id) : null; })(),
@@ -899,6 +1019,10 @@ function subjectFor(row, data, todayET) {
     noteVisitDoneAt: data.noteVisits.get(String(row.id)) || null,
     // A bounced-email alert's address and its owner's live record (those alerts only).
     bounce: bounceSubject(resolved.refs.meta, data),
+    // Accepted-unbooked estimate and schedule-overlap live records (admin-alert-schedule-relevance.js).
+    acceptedVisitBooked: data.acceptedVisitBooked,
+    overlapVisits: data.overlapVisits,
+    overlapLoaded: data.overlapLoaded,
   };
 }
 
@@ -963,7 +1087,7 @@ function newLeadMovedOn(s) {
   // before the bell is even written, which no time comparison could see. A lead
   // reopened since is not 'handled', so it reads relevant again.
   if (lead.status === 'handled') return 'Request was handled';
-  if (after(s.estimate?.sent_at) || after(s.leadQuotedAt)) return 'Estimate was sent';
+  if (after(s.estimate?.sent_at) || after(s.leadQuotedAt) || after(s.leadPhoneQuotedAt)) return 'Estimate was sent';
   if (after(s.leadBookedAt)) return 'A visit was booked';
   return null;
 }
@@ -1404,6 +1528,18 @@ const CLASSES = [
   },
   { // auto-dispatch/needs-person-notice.js — one bell per visit and conflict date
     key: 'auto_dispatch_needs_person', categories: ['schedule_conflict'], prefix: 'auto-dispatch-needs-person:', rule: needsPersonConflictSettled, onRetired: retireNeedsPersonNoticeTitle, rearm: false,
+  },
+  { // call-recording-processor.js — phone-booked schedule overlap alert (owner ruling 2026-12-07).
+    key: 'call_booking_overlap', categories: ['schedule'],
+    match: (meta) => require('./admin-alert-schedule-relevance').isCallBookingOverlapBell(meta),
+    rule: (s) => require('./admin-alert-schedule-relevance').callBookingOverlapSettled(s),
+    narrow: (cq) => cq.whereRaw("jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' AND jsonb_array_length(metadata->'conflicting_visit_ids') > 0"),
+  },
+  { // estimate-public.js — accepted estimate waiting on office scheduling (owner ruling 2026-12-07).
+    key: 'accepted_estimate_visit_booked', categories: ['estimate'], doneWhen: 'visit_booked',
+    match: (meta) => require('./admin-alert-schedule-relevance').isAcceptedVisitBookedBell(meta),
+    rule: (s) => require('./admin-alert-schedule-relevance').acceptedVisitBookedSettled(s),
+    narrow: (cq) => cq.whereRaw("COALESCE(metadata->>'source', '') <> 'estimate_first_visit_request'"),
   },
   { // notification-triggers.js new_lead — the intake bell, one event per
     // submission, no dedupe key. A direct notifyAdmin('new_lead') (a repeat
@@ -1922,11 +2058,28 @@ async function leadCallReminderPass(now, clock) {
   }
 }
 
-// The two reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
+// Voicemail callback reminder (voicemail-callback-reminder.js; owner 2026-12-08): an open voicemail_callback bell
+// nobody has returned after 1 business hour (8 AM to 8 PM ET) sends ONE admin-only phone banner. After the closes
+// above, so a bell this run just closed sends nothing. A failure is logged and never fails the sweep.
+async function voicemailCallbackReminderPass(now, clock) {
+  try {
+    return (await require('./voicemail-callback-reminder').runVoicemailCallbackReminder({ now, ...(clock ? { clock } : {}) })).reminded || null;
+  } catch (err) {
+    logger.warn(`[alert-relevance] the voicemail callback reminder pass failed: ${errSummary(err)}`);
+    return null;
+  }
+}
+
+// The reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
 async function reminderPasses(now, clock) {
   const leadCallReminders = await leadCallReminderPass(now, clock);
   const newLeadRealerts = await newLeadRealertPass(now, clock);
-  return { ...(leadCallReminders ? { leadCallReminders } : {}), ...(newLeadRealerts ? { newLeadRealerts } : {}) };
+  const voicemailCallbackReminders = await voicemailCallbackReminderPass(now, clock);
+  return {
+    ...(leadCallReminders ? { leadCallReminders } : {}),
+    ...(newLeadRealerts ? { newLeadRealerts } : {}),
+    ...(voicemailCallbackReminders ? { voicemailCallbackReminders } : {}),
+  };
 }
 
 // New-lead re-alert (new-lead-reminder.js; owner 2026-11-19): an open new-lead or repeat-form bell nobody has reached gets

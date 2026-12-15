@@ -698,7 +698,7 @@ async function checkConversionFailClosed(est) {
       const leadId = await leadIdForEstimate(est);
       if (leadId) conv = await leadConvertedSince(leadId, est);
       if (!conv?.converted && est?.customer_phone) {
-        conv = await phoneConvertedSince(est.customer_phone, est.created_at);
+        conv = await phoneConvertedSince(est.customer_phone, est.created_at, est);
       }
     }
     return conv;

@@ -227,10 +227,26 @@ function voicemailRecordingFor(n, type) {
   return CALL_LOG_ID_RE.test(id) ? id : null;
 }
 
+// Admin SMS bell rows get a primary "Reply →" jump straight to that thread with
+// focus=reply so CommunicationsPageV2 focuses the reply composer on load (owner 2026-12-04 "fast path").
+const SMS_THREAD_LINK_RE = /^\/admin\/communications\?(?:.*&)?(?:thread|message)=/;
+function replyLinkFor(n, type) {
+  if (!canMarkDone(n, type) || n.category !== 'inbound_sms') return null;
+  const href = linkFor(n);
+  if (typeof href !== 'string' || !SMS_THREAD_LINK_RE.test(href)) return null;
+  try {
+    const u = new URL(href, 'https://waves.local');
+    u.searchParams.set('focus', 'reply');
+    return `${u.pathname}${u.search}${u.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 // Listen: the shared call-recording player, one tap to load and play (AuthenticatedCallAudio playOnLoad), styled
 // like a row's secondary button. Its own click and key handling, never the row's (the row would open its link and
 // mark itself read).
-function VoicemailListen({ recordingId, tall, marginTop }) {
+function VoicemailListen({ recordingId, tall, marginTop, onListen }) {
   return (
     <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} style={{ marginTop }}>
       <AuthenticatedCallAudio
@@ -238,6 +254,7 @@ function VoicemailListen({ recordingId, tall, marginTop }) {
         aria-label="Voicemail"
         loadLabel="Listen"
         playOnLoad
+        onLoadStart={onListen}
         // The player sizes its audio at 100% of this box, so the box needs a height (the Calls tab's is 32px):
         // with none the controls collapse to nothing. The button's own height, so neither state jumps.
         style={{ width: '100%', height: tall ? 44 : 32 }}
@@ -332,7 +349,7 @@ function actionsFor(n, type) {
 // the rest secondary. A button with a `prompt` asks first: its first tap swaps
 // the row's buttons for the prompt, [label] and Cancel; the second tap sends.
 // `onRun(e, action)` resolves 'done' | 'refreshed' | 'failed'.
-function RowActions({ actions, color, tall, marginTop, onRun }) {
+function RowActions({ actions = [], replyHref = null, onReply, color, tall, marginTop, onRun }) {
   const [confirmId, setConfirmId] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -379,6 +396,8 @@ function RowActions({ actions, color, tall, marginTop, onRun }) {
     </button>
   );
 
+  if (!actions.length && !replyHref) return null;
+
   return (
     <div role="group" aria-label="Alert actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
       style={{ marginTop }}>
@@ -393,7 +412,17 @@ function RowActions({ actions, color, tall, marginTop, onRun }) {
               onClick={(e) => { e.stopPropagation(); e.preventDefault(); setConfirmId(null); }}
               onKeyDown={(e) => e.stopPropagation()} style={style(false)}>Cancel</button>
           </>
-        ) : actions.map((a, i) => button(a, i === 0, (e) => tap(e, a), busyId === a.id ? '\u2026' : a.label))}
+        ) : (
+          <>
+            {replyHref && (
+              <button type="button" className="waves-focus-ring" disabled={busy}
+                onClick={(e) => onReply?.(e, replyHref)} onKeyDown={(e) => e.stopPropagation()} style={style(true)}>
+                Reply {'\u2192'}
+              </button>
+            )}
+            {actions.map((a, i) => button(a, !replyHref && i === 0, (e) => tap(e, a), busyId === a.id ? '\u2026' : a.label))}
+          </>
+        )}
       </div>
       {failed && (
         <div role="alert" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.4, color }}>Couldn&apos;t do that. Try again.</div>
@@ -859,6 +888,28 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const attachPanelRef = (node) => {
     panelRef.current = node;
     dialogFocusRef.current = node;
+  };
+
+  // Fire-and-forget audit tap for client-only bell buttons (Reply →, Voicemail Listen).
+  // Uses keepalive so full-page navigation never drops the request.
+  const logBellButtonTap = (notificationId, actionId) => {
+    if (type !== 'admin' || !notificationId || String(notificationId).startsWith('live:')) return;
+    fetch(`${API_BASE}${basePath}/${encodeURIComponent(notificationId)}/button-tap`, {
+      method: 'POST',
+      headers: getHeaders(),
+      keepalive: true,
+      body: JSON.stringify({ actionId }),
+    }).catch(() => {});
+  };
+
+  // Primary "Reply →" jump on customer text rows: log the tap, mark read, and open the
+  // thread with focus=reply so CommunicationsPageV2 places the cursor in the reply box.
+  const openReply = async (e, n, replyHref) => {
+    e.stopPropagation();
+    e.preventDefault();
+    logBellButtonTap(n.id, 'reply_open');
+    if (!n.read_at) await markRead(n.id);
+    openLink(replyHref);
   };
 
   // The row's "Full report" link: its own click, never the row's (the row
@@ -1387,6 +1438,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                 const chip = digestKindChip(n);
                 const report = reportLinkFor(n);
                 const actions = actionsFor(n, type);
+                const replyHref = replyLinkFor(n, type);
                 const voicemail = voicemailRecordingFor(n, type);
                 return (
                 <div key={n.id}
@@ -1458,8 +1510,8 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                     )}
                     <DraftQuoteLink n={n} type={type} isDark={isDark} onOpen={openReport} marginTop={6} />
                     <MoreText n={n} type={type} marginTop={6} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} onSend={sendRowToClaude} onSendCopy={sendRowCopyToClaude} />
-                    {voicemail && <VoicemailListen tall recordingId={voicemail} marginTop={8} />}
-                    {actions.length > 0 && <RowActions tall marginTop={8} actions={actions} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} onRun={(e, a) => runAction(e, n, a)} />}
+                    {voicemail && <VoicemailListen tall recordingId={voicemail} marginTop={8} onListen={() => logBellButtonTap(n.id, 'voicemail_listen')} />}
+                    <RowActions tall marginTop={8} actions={actions} replyHref={replyHref} onReply={(e, target) => openReply(e, n, target)} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} onRun={(e, a) => runAction(e, n, a)} />
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
                       <div style={{ fontSize: 12, color: isDark ? '#A1A1AA' : CUSTOMER_SURFACE.muted }}>
                         {timeAgo(n.created_at)}
@@ -1568,6 +1620,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                     const report = reportLinkFor(n);
                     const title = displayTitle(n);
                     const actions = actionsFor(n, type);
+                    const replyHref = replyLinkFor(n, type);
                     const voicemail = voicemailRecordingFor(n, type);
                     return (
                     <div key={n.id}
@@ -1641,8 +1694,8 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                         )}
                         <DraftQuoteLink n={n} type={type} color={colors.teal} onOpen={openReport} marginTop={4} />
                         <MoreText n={n} type={type} marginTop={4} color={colors.text} onSend={sendRowToClaude} onSendCopy={sendRowCopyToClaude} />
-                        {voicemail && <VoicemailListen recordingId={voicemail} marginTop={6} />}
-                        {actions.length > 0 && <RowActions marginTop={6} actions={actions} color={colors.text} onRun={(e, a) => runAction(e, n, a)} />}
+                        {voicemail && <VoicemailListen recordingId={voicemail} marginTop={6} onListen={() => logBellButtonTap(n.id, 'voicemail_listen')} />}
+                        <RowActions marginTop={6} actions={actions} replyHref={replyHref} onReply={(e, target) => openReply(e, n, target)} color={colors.text} onRun={(e, a) => runAction(e, n, a)} />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
                           <div style={{ fontSize: 11, color: colors.muted }}>
                             {timeAgo(n.created_at)}
@@ -1753,4 +1806,4 @@ function PushEnableStrip({ admin, customer, enabling, error, onClick }) {
 
 // Pure helpers, exported for focused unit tests (avoids a full component
 // render just to pin the prefix strip / chip / focus-link logic).
-export const _test = { displayTitle, digestKindChip, areaChipLabel, linkFor, reportLinkFor, draftQuoteLinkFor, fullTextFor, actionsFor, customerNameFor, voicemailRecordingFor };
+export const _test = { displayTitle, digestKindChip, areaChipLabel, linkFor, reportLinkFor, draftQuoteLinkFor, fullTextFor, actionsFor, replyLinkFor, customerNameFor, voicemailRecordingFor };

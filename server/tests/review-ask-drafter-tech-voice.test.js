@@ -278,16 +278,16 @@ describe('the same-day text is one fixed line', () => {
 
   test('day 0: the fixed line, no model call, recorded as drafted', async () => {
     const body = await Drafter.draftTechVoice(DAY0);
-    expect(body).toBe("Hi Marta, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
+    expect(body).toBe("Hi Marta, it's Adam from Waves. Thanks for having us out for the roach visit today! Drop a few words here: {review_url}");
     expect(mockDispatch).not.toHaveBeenCalled();
     expect(mockRecordDraft.mock.calls[0][1]).toEqual({ outcome: 'drafted', body, sentences: [], reason: 'fixed_day0' });
   });
 
   test('the day after drops "today"; no first name or tech reads plainly', async () => {
     expect(await Drafter.draftTechVoice({ ...DAY0, serviceDate: yesterday() }))
-      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out! Mind dropping a quick review? {review_url}");
+      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out for the roach visit! Drop a few words here: {review_url}");
     expect(await Drafter.draftTechVoice({ ...DAY0, customer: { ...INPUT.customer, first_name: 'Sunset Vacation Rentals' }, recipientFirstName: 'Sunset', techName: null }))
-      .toBe("Hi, it's Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
+      .toBe("Hi, it's Waves. Thanks for having us out for the roach visit today! Drop a few words here: {review_url}");
   });
 
   // Owner 2026-10-27: a late close hands the drafter the visit's scheduled day (YYYY-MM-DD) when it
@@ -295,7 +295,7 @@ describe('the same-day text is one fixed line', () => {
   test('a visit worked on an earlier day, given as its scheduled day string, drops "today"', async () => {
     const { etCalendarDayOf } = require('../utils/datetime-et');
     expect(await Drafter.draftTechVoice({ ...DAY0, serviceDate: etCalendarDayOf(new Date(Date.now() - 3 * 86400000)) }))
-      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out! Mind dropping a quick review? {review_url}");
+      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out for the roach visit! Drop a few words here: {review_url}");
   });
 
   test('follow-up texts keep the writer', async () => {

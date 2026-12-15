@@ -37,6 +37,12 @@ function generateCode(length = 10) {
 // Codes of 1-7 chars predate the 10-char mint (the 5-char space ran
 // 2026-04-19..2026-08-07). Prefixed readable codes (invoice) are always longer.
 const LEGACY_CODE_MAX_LENGTH = 7;
+const SHORT_CODE_RE = /^[a-z0-9-]{3,80}$/;
+
+function normalizeShortCode(raw) {
+  const code = String(raw || '').toLowerCase();
+  return SHORT_CODE_RE.test(code) ? code : null;
+}
 
 function isLegacyShortCode(code) {
   return typeof code === 'string' && code.length >= 1 && code.length <= LEGACY_CODE_MAX_LENGTH;
@@ -333,5 +339,7 @@ module.exports = {
   shortenOrPassthrough,
   invoiceShortCodePrefix,
   LEGACY_CODE_MAX_LENGTH,
+  SHORT_CODE_RE,
   isLegacyShortCode,
+  normalizeShortCode,
 };

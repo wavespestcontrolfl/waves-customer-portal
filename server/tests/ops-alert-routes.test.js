@@ -73,12 +73,17 @@ describe('dataHygieneCounts (admin-alerts-ring scope)', () => {
 
 describe('routeFor — engineering checks (Activity-only)', () => {
   test.each([
-    'c01-job-health', 'c19-prefs-reconciler', 'c32-gate-drift', 'c35-error-signatures',
+    'c01-job-health', 'c03-recurring-anomalies', 'c19-prefs-reconciler', 'c32-gate-drift', 'c35-error-signatures',
     'd14-sms-delivery', 'd17-duplicate-sends', 'd18-suppression-sync',
   ])('%s -> engineering audience, Activity feed link', (id) => {
     const r = routeFor(`${id}:suffix`, 'FIX');
     expect(r.audience).toBe('engineering');
     expect(r.link).toBe(ACTIVITY_LINK);
+  });
+
+  test('c03-recurring-anomalies routes to engineering (Activity-only) even when ingested as ACT', () => {
+    const r = routeFor('c03-recurring-anomalies:anomalies', 'ACT');
+    expect(r).toMatchObject({ area: 'Recurring anomalies', link: ACTIVITY_LINK, audience: 'engineering' });
   });
 });
 

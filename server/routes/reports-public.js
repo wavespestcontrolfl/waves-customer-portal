@@ -204,6 +204,7 @@ const { pestReportV2PdfSignature } = require('../services/service-report/pest-re
 const { attachTermiteReportV2, termiteReportV2PdfSignature } = require('../services/service-report/termite-report-v2');
 const { cockroachReportV2PdfSignature, cockroachReportV2RenderedSignature, attachCockroachReportV2 } = require('../services/service-report/cockroach-report-v2');
 const { resolveLivingVisualsMeta } = require('../services/service-report/living-visuals-meta');
+const { resolveLiveReportRelevance } = require('../services/service-report/report-relevance-context');
 const {
   INSPECTOR_TOKEN_RE,
   isCommercialServiceReport,
@@ -600,6 +601,7 @@ function sanitizeCommercialPayloadStrings(data, dynamicContext) {
 function attachLiveCommercialAndOffers(basePayload, {
   commercialPartner,
   specialtyVisualV2,
+  reportRelevance,
   crossSell,
   referral,
   staffViewer,
@@ -610,6 +612,7 @@ function attachLiveCommercialAndOffers(basePayload, {
     ...(!commercialPartner && referral ? { referral } : {}),
     ...(commercialPartner ? { commercialPartner } : {}),
     ...(specialtyVisualV2 ? { specialtyVisualV2 } : {}),
+    ...(reportRelevance ? { reportRelevance } : {}),
     ...(staffViewer ? { staffViewer: true } : {}),
   };
 }
@@ -1081,9 +1084,17 @@ async function buildServiceReportV1ResponseData(service, token, {
     mistingCalibration,
   });
 
+  const reportRelevance = resolveLiveReportRelevance({
+    mode,
+    preview,
+    data,
+    service,
+    commercialPartner,
+  });
+
   return attachLiveCommercialAndOffers(
     { ...data, dynamicContext },
-    { commercialPartner, specialtyVisualV2, crossSell, referral, staffViewer },
+    { commercialPartner, specialtyVisualV2, reportRelevance, crossSell, referral, staffViewer },
   );
 }
 

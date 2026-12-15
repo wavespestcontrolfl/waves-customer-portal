@@ -686,14 +686,15 @@ function useRefreshWhileReadPending(customerFlagged, onRefresh) {
   }, [pendingKey, refreshTick, pollMs]);
 }
 
-function CustomerFlaggedSection({ serviceId, customerFlagged, request, onRefresh }) {
+function CustomerFlaggedSection({ serviceId, customerFlagged, request, onRefresh, showHeading = true, serviceLabel = '' }) {
   const photoSignature = (customerFlagged || []).flatMap((entry) => entry.photoIds || []).join(',');
   const photoUrls = useVisitPrepPhotoUrls(serviceId, !!customerFlagged?.length, request, photoSignature);
   useRefreshWhileReadPending(customerFlagged, onRefresh);
   if (!customerFlagged?.length) return null;
   return (
     <>
-      <SectionLabel>Customer flagged</SectionLabel>
+      {showHeading && <SectionLabel>Customer flagged</SectionLabel>}
+      {serviceLabel && <p style={{ ...factMutedStyle, fontWeight: 600, marginBottom: 4 }}>{serviceLabel}</p>}
       {customerFlagged.map((entry) => {
         const meta = [VISIT_PREP_LOCATION_LABELS[entry.locationOnProperty], VISIT_PREP_TOPIC_LABELS[entry.topic]]
           .filter(Boolean).join(' · ');
@@ -1362,6 +1363,27 @@ function AddonPromptBanner({ detail, memberBits, fallbackService, onLead }) {
   );
 }
 
+function customerFlaggedGroupsOf(memberBits, isDrivewayGroup) {
+  const withFlagged = memberBits.filter((m) => m.facts?.customerFlagged?.length);
+  if (!withFlagged.length) return [];
+  if (!isDrivewayGroup) {
+    return [{ serviceId: withFlagged[0].service?.id, customerFlagged: withFlagged[0].facts.customerFlagged, showHeading: true, serviceLabel: '' }];
+  }
+  const seen = new Set();
+  const out = [];
+  for (const m of withFlagged) {
+    const entries = m.facts.customerFlagged.filter((e) => !e?.id || (!seen.has(e.id) && Boolean(seen.add(e.id))));
+    if (!entries.length) continue;
+    out.push({
+      serviceId: m.service?.id,
+      customerFlagged: entries,
+      showHeading: out.length === 0,
+      serviceLabel: withFlagged.length > 1 ? (m.service?.serviceTypeDisplay || m.service?.serviceType || m.service?.service_type || '') : '',
+    });
+  }
+  return out;
+}
+
 export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null }) {
   const isAdmin = useIsStaffAdmin();
   const service = stop.primary;
@@ -1468,13 +1490,10 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   // Label warnings ride the lawn member's own facts (a grouped stop's other members carry none): the first that has them.
   const labelWarnings = firstLabelWarnings(memberBits);
   const grassWarnings = firstGrassWarnings(memberBits);
-  // Customer-sent photos before the visit — same "first member that
-  // answered carries it" dedup as access (deterministicVisitFacts resolves
-  // ONE stop-level list, identical on every member's own facts). Keep the
-  // member alongside the entries: its service.id is what the thumbnails
-  // fetch uses (any current member id resolves the same stop server-side).
-  const customerFlaggedMember = memberBits.find((m) => m.facts?.customerFlagged?.length) || null;
-  const customerFlagged = customerFlaggedMember?.facts?.customerFlagged || null;
+  // Customer-sent prep notes & photos: legacy visit_id groups share ONE stop-level
+  // list (take first member); independent same-driveway groups keep distinct per-service
+  // lists and thumbnail endpoints, so preserve every member's submissions.
+  const customerFlaggedGroups = customerFlaggedGroupsOf(memberBits, stop.isDrivewayGroup === true);
   // Estimates dedupe by id: siblings booked from ONE estimate render it
   // once; separately-quoted siblings each render their own.
   const estimates = [];
@@ -1540,12 +1559,17 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
         </div>
       )}
 
-      <CustomerFlaggedSection
-        serviceId={customerFlaggedMember?.service?.id}
-        customerFlagged={customerFlagged}
-        request={request}
-        onRefresh={onRetry}
-      />
+      {customerFlaggedGroups.map((group) => (
+        <CustomerFlaggedSection
+          key={group.serviceId || 'flagged'}
+          serviceId={group.serviceId}
+          customerFlagged={group.customerFlagged}
+          showHeading={group.showHeading}
+          serviceLabel={group.serviceLabel}
+          request={request}
+          onRefresh={onRetry}
+        />
+      ))}
 
       <VisitTextsSection service={service} byService={byService} request={request} />
 

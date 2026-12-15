@@ -79,6 +79,11 @@ jest.mock('../services/notification-service', () => ({
   notifyAdmin: (...args) => mockNotifyAdmin(...args),
 }));
 
+const mockCloseAdminAlertKeys = jest.fn();
+jest.mock('../services/admin-alert-episodes', () => ({
+  closeAdminAlertKeys: (...args) => mockCloseAdminAlertKeys(...args),
+}));
+
 const mockStartSmsThreadDraft = jest.fn();
 const mockSmsThreadDraftsEnabled = jest.fn();
 const mockMaybeDraftEstimateForCall = jest.fn();
@@ -125,6 +130,7 @@ const {
   parkClarifyAsk,
   handleClarifyReply,
   hasAwaitingClarifyAsk,
+  hasStreetHouseNumber,
   recordClarifyAnswer,
   claimClarifyDispatch,
   clarifyPreDispatchCheck,
@@ -141,6 +147,7 @@ beforeEach(() => {
   mockEnsurePrimaryProperty.mockReset().mockResolvedValue({ created: false, propertyId: 'prop-primary' });
   mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks');
   mockNotifyAdmin.mockResolvedValue({ id: 'bell-1' });
+  mockCloseAdminAlertKeys.mockReset().mockResolvedValue(1);
 });
 
 describe('clarifyAsksEnabled', () => {
@@ -281,7 +288,11 @@ describe('parkClarifyAsk', () => {
       'lead',
       expect.stringContaining('Clarifying question drafted'),
       expect.any(String),
-      expect.objectContaining({ link: '/admin/communications' }),
+      expect.objectContaining({
+        link: '/admin/communications',
+        bellDefault: true,
+        dedupeKey: 'estimate-clarify:draft-1',
+      }),
     );
     const insert = mockState.inserts[0];
     expect(insert.intent).toBe('estimate_clarify');
@@ -464,7 +475,7 @@ describe('recordClarifyAnswer', () => {
     expect(flags.answered_at).toBeUndefined();
   });
 
-  test('a PENDING ask fully answered through another flow is retired, never sent', async () => {
+  test('a PENDING ask fully answered through another flow is retired, never sent, and closes its bell', async () => {
     mockState.existingDraft = {
       id: 'pending-1',
       status: 'pending',
@@ -476,9 +487,29 @@ describe('recordClarifyAnswer', () => {
     const update = mockState.updates[0].payload;
     expect(update.status).toBe('rejected');
     expect(JSON.parse(update.flags).answered_at).toBeTruthy();
+    expect(mockCloseAdminAlertKeys).toHaveBeenCalledTimes(1);
+    expect(mockCloseAdminAlertKeys).toHaveBeenCalledWith(
+      expect.anything(),
+      ['estimate-clarify:pending-1'],
+      'clarify_answered',
+      expect.objectContaining({ resolution: expect.stringMatching(/missing details arrived/i) }),
+    );
   });
 
-  test('a PENDING both-items ask partially answered rewrites down to the remainder', async () => {
+  test('bell close failure on pending retire is fail-soft and keeps recorded=true', async () => {
+    mockState.existingDraft = {
+      id: 'pending-2',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'] }),
+    };
+    mockCloseAdminAlertKeys.mockRejectedValueOnce(new Error('bell db down'));
+    const result = await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'] });
+    expect(result).toEqual({ recorded: true, items: ['street_address'] });
+    expect(mockCloseAdminAlertKeys).toHaveBeenCalledTimes(1);
+  });
+
+  test('a PENDING both-items ask partially answered rewrites down to the remainder without closing its bell', async () => {
     mockState.existingDraft = {
       id: 'pending-1',
       status: 'pending',
@@ -492,6 +523,7 @@ describe('recordClarifyAnswer', () => {
     expect(update.draft_response).toContain('service address');
     expect(update.draft_response).not.toContain('which service');
     expect(JSON.parse(update.flags).missing).toEqual(['street_address']);
+    expect(mockCloseAdminAlertKeys).not.toHaveBeenCalled();
   });
 
   test('an admin claim winning mid-transaction never loses the answer — stamp-only fallback', async () => {
@@ -539,8 +571,108 @@ describe('recordClarifyAnswer', () => {
     expect(flags.copy_stale).toBe(true);
   });
 
+  test('recordClarifyAnswer refuses to retire a different lead/call ask or unlinked ask when requireLinkageMatch is set', async () => {
+    mockState.existingDraft = {
+      id: 'pending-prop-b',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-B', street_call_log_id: 'call-B' }),
+    };
+    const mismatch = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: 'lead-A', callLogId: 'call-A', requireLinkageMatch: true,
+    });
+    expect(mismatch).toEqual({ recorded: false });
+    expect(mockState.updates).toHaveLength(0);
+    expect(mockCloseAdminAlertKeys).not.toHaveBeenCalled();
+
+    // Unlinked draft must not be retired when requireLinkageMatch is true
+    mockState.existingDraft = {
+      id: 'pending-unlinked',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'] }),
+    };
+    const unlinked = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: 'lead-A', callLogId: 'call-A', requireLinkageMatch: true,
+    });
+    expect(unlinked).toEqual({ recorded: false });
+    expect(mockState.updates).toHaveLength(0);
+
+    // Merged draft: generic lead_id moved to lead-B while street_call_log_id stayed on call-A
+    mockState.existingDraft = {
+      id: 'pending-merged',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-B', street_call_log_id: 'call-A' }),
+    };
+    const mergedMismatch = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: 'lead-B', callLogId: 'call-B', requireLinkageMatch: true,
+    });
+    expect(mergedMismatch).toEqual({ recorded: false });
+    expect(mockState.updates).toHaveLength(0);
+
+    // Matching street_call_log_id retires and closes bell
+    mockState.existingDraft = {
+      id: 'pending-prop-b',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'], street_call_log_id: 'call-B' }),
+    };
+    const matched = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: null, callLogId: 'call-B', requireLinkageMatch: true,
+    });
+    expect(matched).toEqual({ recorded: true, items: ['street_address'] });
+    expect(mockCloseAdminAlertKeys).toHaveBeenCalledWith(
+      expect.anything(),
+      ['estimate-clarify:pending-prop-b'],
+      'clarify_answered',
+      expect.any(Object),
+    );
+  });
+
+  test('parkClarifyAsk persists street_call_log_id and sets call_origin for call_estimator_fallback', async () => {
+    const res = await parkClarifyAsk({
+      missing: ['street_address'],
+      phone: '+19415550142',
+      firstName: 'Pat',
+      callLogId: 'call-77',
+      source: 'call_estimator_fallback',
+      channelProvenance: 'voice',
+    });
+    expect(res.parked).toBe(true);
+    const flags = JSON.parse(mockState.inserts[0].flags);
+    expect(flags.street_call_log_id).toBe('call-77');
+    expect(flags.call_origin).toBe(true);
+  });
+
+  test('claimClarifyDispatch does not retire a street ask on a ZIP-only lead address', async () => {
+    mockState.firstQueue = [
+      {
+        id: 'draft-zip',
+        source_ref: 'clarify:9415550142',
+        customer_id: null,
+        status: 'approved',
+        sent_at: null,
+        draft_response: 'What is the service address?',
+        final_response: null,
+        flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-zip', toPhone: '+19415550142' }),
+      },
+      { id: 'lead-zip', status: 'new', address: 'Parrish FL 34219', service_interest: 'pest', first_name: 'Pat' },
+    ];
+    const out = await claimClarifyDispatch({ draft: { id: 'draft-zip', source_ref: 'clarify:9415550142' } });
+    expect(out.outcome).toBe('send');
+  });
+
   test('irrelevant items or no awaiting ask record nothing', async () => {
     expect((await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'] })).recorded).toBe(false);
+    mockState.existingDraft = {
+      id: 'sent-1',
+      sent_at: '2026-07-18T12:00:00Z',
+      flags: JSON.stringify({ missing: ['street_address'] }),
+    };
+    await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'] });
+    expect(mockCloseAdminAlertKeys).not.toHaveBeenCalled();
+    mockState.updates = [];
     mockState.existingDraft = {
       id: 'sent-1',
       sent_at: '2026-07-18T12:00:00Z',
@@ -548,6 +680,44 @@ describe('recordClarifyAnswer', () => {
     };
     expect((await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'] })).recorded).toBe(false);
     expect(mockState.updates).toHaveLength(0);
+  });
+});
+
+describe('hasStreetHouseNumber & Florida numbered-street extractAddressReply', () => {
+  test('hasStreetHouseNumber accepts named and numbered streets and rejects ZIP-only strings', () => {
+    expect(hasStreetHouseNumber('1420 118th Terrace E Parrish FL 34219')).toBe(true);
+    expect(hasStreetHouseNumber('4810 92nd Cir E, Parrish FL 34219')).toBe(true);
+    expect(hasStreetHouseNumber('1420 118 Terrace E')).toBe(true);
+    expect(hasStreetHouseNumber('1200 SR 70 E, Bradenton FL')).toBe(true);
+    expect(hasStreetHouseNumber('410-B Oak Ave')).toBe(true);
+    expect(hasStreetHouseNumber('12345 Florida Ave, Bradenton FL')).toBe(true);
+    expect(hasStreetHouseNumber('123 Broadway')).toBe(true);
+    expect(hasStreetHouseNumber('Parrish FL 34219')).toBe(false);
+    expect(hasStreetHouseNumber('34219 FL')).toBe(false);
+    expect(hasStreetHouseNumber('34219 Parrish FL')).toBe(false);
+    expect(hasStreetHouseNumber('34219-1234 Florida')).toBe(false);
+    expect(hasStreetHouseNumber('Lakewood Ranch')).toBe(false);
+    expect(hasStreetHouseNumber('')).toBe(false);
+    expect(hasStreetHouseNumber(null)).toBe(false);
+  });
+
+  test('extractAddressReply parses Florida numbered streets, highways, and multi-line SMS bodies', () => {
+    const { extractAddressReply } = _private;
+    expect(extractAddressReply('1420 118th Terrace E Parrish FL 34219')).toBe('1420 118th Terrace E Parrish FL 34219');
+    expect(extractAddressReply('1420 118th Terrace E Parrish FL 34219\n\nNeed ghost ant service')).toBe('1420 118th Terrace E Parrish FL 34219');
+    expect(extractAddressReply('4810 92nd Cir E')).toBe('4810 92nd Cir E');
+    expect(extractAddressReply('1420 118TH TER E, Parrish FL 34219')).toBe('1420 118TH TER E, Parrish FL 34219');
+    expect(extractAddressReply('1420 118 Terrace E')).toBe('1420 118 Terrace E');
+    expect(extractAddressReply("It's 1420 118th Terrace E, Parrish FL 34219")).toBe('1420 118th Terrace E, Parrish FL 34219');
+    expect(extractAddressReply('12345 Florida Ave, Bradenton FL')).toBe('12345 Florida Ave, Bradenton FL');
+    expect(extractAddressReply("It's 12345 Florida Ave")).toBe('12345 Florida Ave');
+    expect(extractAddressReply('1200 SR 70, Bradenton FL 34203')).toBe('1200 SR 70, Bradenton FL 34203');
+    expect(extractAddressReply('5400 US 301 Ellenton FL')).toBe('5400 US 301 Ellenton FL');
+    expect(extractAddressReply('2 dogs and pest control')).toBeNull();
+    expect(extractAddressReply('2 dogs run around the yard')).toBeNull();
+    expect(extractAddressReply('34219 FL')).toBeNull();
+    expect(extractAddressReply('34219 Parrish FL')).toBeNull();
+    expect(extractAddressReply('Parrish FL 34219')).toBeNull();
   });
 });
 
@@ -2129,5 +2299,16 @@ describe('clarifyPreDispatchCheck — write-back evidence', () => {
     const verdict = await clarifyPreDispatchCheck({ draftId: 'draft-1', sourceRef: 'clarify:7735550142', dispatchedMissing: ['unit_number'] })();
     expect(verdict.ok).toBe(false);
     expect(verdict.reason).toMatch(/unit was recorded/);
+  });
+
+  test('hasStreetHouseNumber recognizes unit-first addresses while rejecting unit-first locality-only strings', () => {
+    const { hasStreetHouseNumber, _private: priv } = require('../services/estimate-clarify-asks');
+    expect(hasStreetHouseNumber('Bldg 9, 123 Main St')).toBe(true);
+    expect(hasStreetHouseNumber('123A Main St')).toBe(true);
+    expect(hasStreetHouseNumber('Apt 204, 1420 118th Terrace E')).toBe(true);
+    expect(hasStreetHouseNumber('Bldg 9, Parrish FL 34219')).toBe(false);
+    expect(hasStreetHouseNumber('34219 Parrish')).toBe(false);
+    expect(hasStreetHouseNumber('34219 St Petersburg FL')).toBe(false);
+    expect(priv.extractAddressReply('Apt 204 123 Main St')).toBe('123 Main St');
   });
 });

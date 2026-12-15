@@ -36,7 +36,6 @@ const ARENA = staged.NAMES.ARE;
 const ARENA_SE = 'Arena S.E. 50 WDG Insecticide 2.5 lb. (Florida Only)';
 const ARENA_GATES = { trigger: 'chinch_20_to_25_per_sqft', annualMaxApps: 2 };
 const CEL = 'Celsius WG';
-const decNotes = () => v13Recipe.st_augustine.visits.find((v) => v.month === 'Dec').notes;
 
 describe('December 10-0-22: the recipe and the catalog spec (no database)', () => {
   const { CATALOG } = migration;
@@ -108,10 +107,12 @@ describe('December 10-0-22: the recipe and the catalog spec (no database)', () =
     expect(Math.round(31.81 / 50 * 4.5 * 100) / 100).toBe(2.86);
   });
 
-  test('the recipe Dec line names the catalog row exactly and derives from the N target', () => {
+  test('the recipe Dec line moved to 0 lb N Nutra-TECH; the historical 10-0-22 spec still derives 4.5 lb from 0.45 lb N', () => {
     const dec = v13Recipe.st_augustine.visits.find((v) => v.month === 'Dec');
-    expect(dec.primary).toBe(`${F10} — 4.5 lb per 1,000 sq ft (0.45 lb N, 0.99 lb K2O), spreader`);
-    expect(engine.parseVisitNutrientTargets(dec.notes)).toEqual({ targetNPer1000: 0.45, targetKPer1000: 0.99 });
+    expect(dec.primary).toBe('LESCO Nutra-TECH T&O Micronutrient Package — 6 fl oz per 1,000 sq ft, hose');
+    expect(engine.parseVisitNutrientTargets(dec.notes)).toEqual({ targetNPer1000: 0, targetKPer1000: null });
+    const mix = engine.calculateProductAmount({ product: CATALOG, lawnSqft: 10000, areaFactor: 1, targetNPer1000: 0.45, targetKPer1000: 0.99, ...engine.v13RateOptions({ ratePer1000: null, rateUnit: 'lb_n' }) });
+    expect(mix.ratePer1000).toBe(4.5);
   });
 });
 
@@ -250,7 +251,7 @@ describeDb('v13 December 10-0-22 migration through PostgreSQL', () => {
       const product = await newRow();
       const [dec] = await decemberRows();
       const mix = engine.calculateProductAmount({
-        product, lawnSqft: 10000, areaFactor: 1, ...engine.parseVisitNutrientTargets(decNotes()),
+        product, lawnSqft: 10000, areaFactor: 1, targetNPer1000: 0.45, targetKPer1000: 0.99,
         ...engine.v13RateOptions({ ratePer1000: dec.rate_per_1000, rateUnit: dec.rate_unit, gates: dec.gates }),
       });
       expect(mix).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb' });

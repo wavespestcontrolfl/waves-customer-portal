@@ -85,20 +85,26 @@ function normalizePreferences(prefs, serviceType) {
 // service_key_snapshot). With GATE_TECH_JOB_TYPE_CHECKS on they set service_category from
 // the service library first (technician-capabilities.categoriesForServices); without them,
 // or with the gate off, the category is read from the name as before.
-async function getCustomerSchedulingPreferences(customerId, serviceType, conn = db, { lock = false, serviceId = null, serviceKey = null } = {}) {
+async function getCustomerSchedulingPreferences(customerId, serviceType, conn = db, { lock = false, serviceId = null, serviceKey = null, propertyId = null } = {}) {
   // No try/catch: a real read error must propagate so the orchestrator skips this
   // service (fail closed) rather than silently dropping the customer's HARD
   // blackout constraint. A missing ROW is not an error — .first() returns
   // undefined and normalizePreferences applies service-type defaults.
-  const query = conn('property_preferences').where('customer_id', customerId);
-  if (lock) query.forShare();
-  // The same row's mowing days, as `mowing` (mowing-days.js).
-  const prefs = await query
-    .first(
-      'preferred_day', 'preferred_time', 'contact_preference',
-      'blackout_start', 'blackout_end', 'access_notes', 'special_instructions',
-      'mowing_days',
-    );
+  let prefs = null;
+  if (propertyId) {
+    const effective = await require('../property-preferences-store').readEffectivePreferences(conn, customerId, propertyId, { lock });
+    prefs = effective && !effective.error ? effective.prefs : null;
+  } else {
+    const query = conn('property_preferences').where('customer_id', customerId);
+    if (lock) query.forShare();
+    // The same row's mowing days, as `mowing` (mowing-days.js).
+    prefs = await query
+      .first(
+        'preferred_day', 'preferred_time', 'contact_preference',
+        'blackout_start', 'blackout_end', 'access_notes', 'special_instructions',
+        'mowing_days',
+      );
+  }
   const normalized = mowingDays.withMowingRule(normalizePreferences(prefs, serviceType), prefs);
   if (serviceId || serviceKey) {
     const [category] = await require('../technician-capabilities').categoriesForServices(
@@ -126,10 +132,16 @@ async function assertDestinationClear(trx, service, dateStr, refuse, serviceType
   const checkMowing = serviceTypes.some(mowingDays.isLawnCareService);
   const checkBlackout = Boolean(service && service.customer_id);
   if (!destDate || (!checkMowing && !checkBlackout)) return;
-  const row = await trx('property_preferences')
-    .where('customer_id', service.customer_id)
-    .forShare()
-    .first('preferred_day', 'mowing_days', 'blackout_start', 'blackout_end');
+  let row = null;
+  if (service && service.property_id) {
+    const effective = await require('../property-preferences-store').readEffectivePreferences(trx, service.customer_id, service.property_id, { lock: true });
+    row = effective && !effective.error ? effective.prefs : null;
+  } else {
+    row = await trx('property_preferences')
+      .where('customer_id', service.customer_id)
+      .forShare()
+      .first('preferred_day', 'mowing_days', 'blackout_start', 'blackout_end');
+  }
   const normalized = normalizePreferences(row, service && service.service_type);
   if (normalized.blackout && destDate >= normalized.blackout.start && destDate <= normalized.blackout.end) {
     throw refuse(service.id, `would land on ${destDate}, inside the customer's blackout dates (${normalized.blackout.start} to ${normalized.blackout.end})`);

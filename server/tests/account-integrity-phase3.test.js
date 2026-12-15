@@ -1490,11 +1490,9 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         database: pennyScanDb,
         now: new Date('2026-12-02T14:00:00Z'),
       });
-      expect(pennyScan.created).toBe(1);
-      expect(mockUpsertProposal).toHaveBeenCalledWith(
-        expect.objectContaining({ resource_id: 'v-penny', current_value: 95.99, proposed_value: 96 }),
-        expect.any(Object),
-      );
+      // Owner 2026-12-04: <= $0.05 penny-rounding diffs are suppressed as noise.
+      expect(pennyScan.created).toBe(0);
+      expect(mockUpsertProposal).not.toHaveBeenCalled();
 
       mockUpsertProposal.mockClear();
       const linkedAmbigVisit = {

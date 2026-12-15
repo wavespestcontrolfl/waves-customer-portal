@@ -21,6 +21,11 @@ jest.mock('../services/admin-alert-buttons', () => ({
   withAlertButtons: jest.fn((rows) => rows.map((row) => ({ ...row, actions: [{ id: 'dismiss', label: 'Not a referral' }] }))),
   runAlertButton: jest.fn(async () => ({ status: 200, body: { success: true, message: 'Ames Fenn is marked not a referral.' } })),
 }));
+jest.mock('../services/audit-log', () => ({
+  auditBellButtonTap: jest.fn(async () => null),
+  ipFromReq: jest.fn(() => '127.0.0.1'),
+  uaFromReq: jest.fn(() => 'test-agent'),
+}));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {
     const users = { admin: { id: 'admin-1', role: 'admin' }, tech: { id: 'tech-1', role: 'technician' } };
@@ -33,6 +38,9 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 
+const db = require('../models/db');
+const NotificationService = require('../services/notification-service');
+const { auditBellButtonTap } = require('../services/audit-log');
 const { withAlertButtons, runAlertButton } = require('../services/admin-alert-buttons');
 const router = require('../routes/admin-notifications');
 
@@ -98,4 +106,67 @@ test.each([
     expect((await tap(base, opts)).status).toBe(status);
   });
   expect(runAlertButton).not.toHaveBeenCalled();
+});
+
+describe('POST /admin/notifications/:id/button-tap (client-only bell button telemetry)', () => {
+  const logTap = (base, { who = 'admin', id = ID, body = { actionId: 'reply_open' } } = {}) => fetch(`${base}/admin/notifications/${id}/button-tap`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${who}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  const mockNotifLookup = (row) => {
+    const q = { where: jest.fn(() => q), first: jest.fn(async () => row) };
+    db.mockImplementation((table) => {
+      if (table !== 'notifications') throw new Error(`unexpected table ${table}`);
+      return q;
+    });
+    return q;
+  };
+
+  test.each(['reply_open', 'voicemail_listen'])('records an allowlisted admin %s tap in audit_log with zero PII', async (actionId) => {
+    mockNotifLookup({ id: ID, category: 'inbound_sms' });
+    await withServer(async (base) => {
+      const res = await logTap(base, { body: { actionId } });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true });
+    });
+    expect(auditBellButtonTap).toHaveBeenCalledWith({
+      actorId: 'admin-1',
+      notificationId: ID,
+      category: 'inbound_sms',
+      buttonKind: 'client_nav',
+      actionId,
+      outcome: 'tapped',
+      ipAddress: '127.0.0.1',
+      userAgent: 'test-agent',
+    });
+  });
+
+  test.each([
+    ['a technician', { who: 'tech' }, 403],
+    ['unauthenticated caller', { who: 'nobody' }, 401],
+    ['non-UUID id', { id: 'live:ar_overdue_60' }, 400],
+    ['unlisted actionId', { body: { actionId: 'arbitrary_text' } }, 400],
+    ['missing actionId', { body: {} }, 400],
+  ])('rejects %s without writing audit_log', async (_label, opts, status) => {
+    await withServer(async (base) => {
+      expect((await logTap(base, opts)).status).toBe(status);
+    });
+    expect(auditBellButtonTap).not.toHaveBeenCalled();
+  });
+
+  test('fails closed with 404 when row is hidden from login or missing', async () => {
+    NotificationService.isAdminOwnerOnly.mockResolvedValueOnce(true);
+    await withServer(async (base) => {
+      expect((await logTap(base)).status).toBe(404);
+    });
+    expect(auditBellButtonTap).not.toHaveBeenCalled();
+
+    mockNotifLookup(null);
+    await withServer(async (base) => {
+      expect((await logTap(base)).status).toBe(404);
+    });
+    expect(auditBellButtonTap).not.toHaveBeenCalled();
+  });
 });

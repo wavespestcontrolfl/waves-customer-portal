@@ -606,7 +606,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     // can run on that path too; the acquisition path below layers in the
     // draft-estimate automation snapshot (which doesn't exist yet here).
     const webhookStageBase = {
-      stage: 'lead_webhook_received',
+      stage: 'lead_webhook_received', form_submitted_at: new Date().toISOString(), form_service_interest: serviceInterest || null,
       service_interest: serviceInterest || null,
       ...(timeline ? { timeline } : {}),
       automation: {

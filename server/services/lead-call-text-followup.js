@@ -34,6 +34,11 @@ const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnl
 const ENTRY_POINT = 'lead_call_text_followup';
 const TEXT_REPLY_BODY = 'Great, we can handle it by text! What service(s) are you interested in?';
 const NIGHT_CALL_BODY = 'Got it! What time tomorrow works best for us to call you?';
+const EARLY_MORNING_CALL_BODY = 'Got it! What time today works best for us to call you?';
+
+function afterHoursCallBody(now) {
+  return etParts(now).hour >= 20 ? NIGHT_CALL_BODY : EARLY_MORNING_CALL_BODY;
+}
 const FORM_AWARE_MAX_LEAD_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const REPEAT_FORM_GRACE_MS = 5 * 60 * 1000;
 const STREET_NUMBER_RE = /^\s*\d{1,6}\s+[A-Za-z]/;
@@ -108,6 +113,11 @@ function parseCallTime(text) {
   return { minutes: hour * 60 + minute };
 }
 
+function parseCallTimeForDay(text, allowToday) {
+  if (typeof text !== 'string') return null;
+  return parseCallTime(allowToday ? text.replace(/\btoday\b/gi, ' ') : text);
+}
+
 // The ET day a night ask is for: after 8 PM it is the next day. Between
 // midnight and 8 AM "tomorrow" is read as the coming morning (a lead texting
 // at 1 AM means after they sleep), so the day is today; the confirmation
@@ -145,7 +155,43 @@ async function newestLead(customerId) {
     .where({ customer_id: customerId })
     .whereNull('deleted_at')
     .orderBy('created_at', 'desc')
-    .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at');
+    .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at', 'extracted_data');
+}
+
+function parseExtractedData(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// Website quote forms normally mint a `form_submission` lead, EXCEPT when a
+// voicemail lead attached via prefill/phone match (lead-webhook.js preserves
+// `lead_type: 'voicemail'` for attribution and stamps durable
+// `form_submitted_at` + `form_service_interest` into extracted_data so later
+// wizard stages overwriting `stage` do not erase the submitted service).
+function formAwareSubmissionContext(lead) {
+  if (!lead) return null;
+  if (lead.lead_type === 'form_submission') {
+    return { serviceLabel: lead.service_interest, submittedAt: lead.created_at };
+  }
+  if (lead.lead_type === 'voicemail') {
+    const extracted = parseExtractedData(lead.extracted_data);
+    const hasFormAttachment = Boolean(extracted?.form_submitted_at) || extracted?.stage === 'lead_webhook_received';
+    if (hasFormAttachment && extracted.existing_customer_attach !== true) {
+      return {
+        serviceLabel: extracted.form_service_interest
+          || (extracted.stage === 'lead_webhook_received' ? extracted.service_interest : null)
+          || null,
+        submittedAt: extracted.form_submitted_at || lead.created_at,
+      };
+    }
+  }
+  return null;
 }
 
 async function hasNewerFormSubmission({ customerId, digits, leadCreatedAt, now }) {
@@ -172,19 +218,21 @@ async function hasNewerFormSubmission({ customerId, digits, leadCreatedAt, now }
 }
 
 function formAwareTextBody({ customer, lead, now = new Date() }) {
-  if (!customer || !lead || !lead.service_interest || !lead.created_at) return null;
+  if (!customer || !lead) return null;
   // Current/former customer quote forms do not create a new lead row, so the
   // newest lead row could belong to an older inquiry. Fail closed.
   if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return null;
-  // Only echo explicit website form submissions (never null/call/manual leads).
-  if (lead.lead_type !== 'form_submission') return null;
+  // Only echo explicit website form submissions (including voicemail leads that
+  // received an attached website form submission — never bare call/manual leads).
+  const formCtx = formAwareSubmissionContext(lead);
+  if (!formCtx || !formCtx.serviceLabel || !formCtx.submittedAt) return null;
   // Never close an open address ask or accept city-only address_line1 values.
   if (customer.lead_intake_status === 'awaiting_address') return null;
   if (!STREET_NUMBER_RE.test(String(customer.address_line1 || ''))) return null;
-  const leadAt = new Date(lead.created_at);
+  const leadAt = new Date(formCtx.submittedAt);
   if (Number.isNaN(leadAt.getTime())) return null;
   if (now.getTime() - leadAt.getTime() > FORM_AWARE_MAX_LEAD_AGE_MS) return null;
-  const key = String(lead.service_interest).trim().replace(/\s+/g, ' ');
+  const key = String(formCtx.serviceLabel).trim().replace(/\s+/g, ' ');
   if (!Object.prototype.hasOwnProperty.call(FORM_SERVICE_PHRASES, key)) return null;
   return `Great, we can handle it by text! We have your request for ${FORM_SERVICE_PHRASES[key]}. Anything specific you're seeing or want us to know?`;
 }
@@ -294,7 +342,9 @@ async function resolveTextReplyBody({ customer, lead, digits, now }) {
     if (!isEnabled('leadTextFormAwareReply')) return null;
     const candidate = formAwareTextBody({ customer, lead, now });
     if (!candidate) return null;
-    if (await hasNewerFormSubmission({ customerId: customer.id, digits, leadCreatedAt: lead.created_at, now })) return null;
+    const formCtx = formAwareSubmissionContext(lead);
+    const anchorAt = formCtx?.submittedAt || lead.created_at;
+    if (await hasNewerFormSubmission({ customerId: customer.id, digits, leadCreatedAt: anchorAt, now })) return null;
     return candidate;
   } catch (err) {
     logger.warn(`[lead-call-text-followup] form-aware lookup failed for customer ${customer?.id} (${errCode(err)})`);
@@ -361,7 +411,7 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
   const formAwareBody = kind === 'text_reply'
     ? await resolveTextReplyBody({ customer, lead, digits, now })
     : null;
-  const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : NIGHT_CALL_BODY;
+  const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : afterHoursCallBody(now);
   // The time question goes only while its request is still open: a TEXT that
   // cancelled it first wins, and that is a choice, not a failed send.
   const outcome = await sendFollowup({ customer, phone: fromPhone, body, kind, requestId, requireState: kind === 'call_request' ? 'asked' : null });
@@ -425,7 +475,7 @@ async function answerTimeAsk({ customer, request, body, smsLogId, now }) {
   if (/\b(?:tomorrow|tmrw|tmr)\b/i.test(body) && etDateString(now) >= dateText(request.target_date)) {
     return toOwner(whyWithQuote({ lead: 'Asked for a call; their reply names another day: ', quote: String(body).trim() }));
   }
-  const parsed = parseCallTime(body);
+  const parsed = parseCallTimeForDay(body, etDateString(now) === dateText(request.target_date));
   if (!parsed) return toOwner(whyWithQuote({ lead: 'Asked for a call; their time reply: ', quote: String(body).trim() }));
   const asked = formatETTime(slotInstant(dateText(request.target_date), parsed.minutes));
   if (parsed.minutes < FIRST_SLOT_MINUTES || parsed.minutes > LAST_SLOT_MINUTES) {
@@ -518,8 +568,9 @@ module.exports = {
   ENTRY_POINT,
   TEXT_REPLY_BODY,
   NIGHT_CALL_BODY,
+  EARLY_MORNING_CALL_BODY,
   FORM_SERVICE_PHRASES,
-  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody },
+  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody, formAwareSubmissionContext, afterHoursCallBody, parseCallTimeForDay },
   // For lead-callback-scheduler.js (part 2b): the same send and bell rules.
   _shared: { sendFollowup, raiseLeadBell },
 };

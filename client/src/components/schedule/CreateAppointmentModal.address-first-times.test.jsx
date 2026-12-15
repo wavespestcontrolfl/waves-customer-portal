@@ -37,7 +37,7 @@ beforeEach(() => {
     status: 200,
     json: async () => {
       if (String(url).includes('/find-time')) {
-        return { ok: true, slots: [], summary: { days: [{ date: today, status: 'open', hours: [slot(today, '10:00')] }], best: { day: [slot(today, '10:00')], week: [], week_covered: true } } };
+        return { ok: true, slots: [], summary: { open_times: { from: today, to: today }, days: [{ date: today, status: 'open', hours: [slot(today, '10:00')] }] } };
       }
       if (String(url).includes('/admin/services?')) return { services: [PEST] };
       if (String(url).includes('/customers/quick-add')) {
@@ -50,7 +50,6 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-// The searches only: the pickers also ask GET /find-time/ui which box to draw.
 const findTimeBodies = () => fetcher.mock.calls
   .filter(([url, options]) => String(url).includes('/find-time') && options?.method === 'POST')
   .map(([, options]) => JSON.parse(options.body));
@@ -84,7 +83,7 @@ describe('CreateAppointmentModal address-first best times', () => {
   it('searches on the picked address alone, 30 minutes, and a chip fills the day and hour', async () => {
     renderModal();
     pickAddress();
-    const chips = await screen.findAllByTestId('availability-hour');
+    const chips = await screen.findAllByTestId('open-time-row');
     const [body] = findTimeBodies();
     expect(body.customerId ?? null).toBeNull();
     expect(body.lat).toBe(27.5);
@@ -93,10 +92,10 @@ describe('CreateAppointmentModal address-first best times', () => {
     fireEvent.click(chips[0]);
     // The Time select (its options carry HH:MM values) now holds the chip's hour.
     await waitFor(() => expect(Array.from(document.querySelectorAll('select')).some((el) => el.value === '10:00')).toBe(true));
-    // No service is known yet, so the chip's technician is NOT pinned: the
-    // re-check after the pick is still an all-technician search.
-    await waitFor(() => expect(findTimeBodies().length).toBeGreaterThan(1));
-    expect(findTimeBodies().at(-1).technicianId ?? null).toBeNull();
+    // Open-times mode holds the 28-day list without re-searching inside it,
+    // and no service is known yet so the technician stays unpinned.
+    expect(findTimeBodies()).toHaveLength(1);
+    expect(findTimeBodies()[0].technicianId ?? null).toBeNull();
     // Still nothing written: no customer, no visit.
     // (find-time and the dispatch slot-check are read-only POSTs.)
     const writes = fetcher.mock.calls.map(([url, o]) => [String(url), o?.method]).filter(([url, m]) => m === 'POST' && !/\/find-time|\/slot-check/.test(url));
@@ -109,23 +108,23 @@ describe('CreateAppointmentModal address-first best times', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(findTimeBodies()).toEqual([]);
     fireEvent.click(screen.getByText('pick suggestion'));
-    await screen.findAllByTestId('availability-hour');
+    await screen.findAllByTestId('open-time-row');
     fireEvent.change(screen.getByDisplayValue('34200'), { target: { value: '34201' } });
-    await waitFor(() => expect(screen.queryAllByTestId('availability-hour')).toEqual([]));
+    await waitFor(() => expect(screen.queryAllByTestId('open-time-row')).toEqual([]));
   });
 
   it('collapsing the New customer block drops the chips for its address', async () => {
     renderModal();
     pickAddress();
-    await screen.findAllByTestId('availability-hour');
+    await screen.findAllByTestId('open-time-row');
     fireEvent.click(screen.getByText('+ New customer'));
-    await waitFor(() => expect(screen.queryAllByTestId('availability-hour')).toEqual([]));
+    await waitFor(() => expect(screen.queryAllByTestId('open-time-row')).toEqual([]));
   });
 
   it('after Save adds the customer, a reopened blank New customer block does not search the created customer\'s address (Codex #6655 r1)', async () => {
     renderModal();
     pickAddress();
-    await screen.findAllByTestId('availability-hour');
+    await screen.findAllByTestId('open-time-row');
     await saveNewCustomer();
     await screen.findByLabelText('Clear selected customer');
     const searchesBefore = findTimeBodies().length;
@@ -133,26 +132,6 @@ describe('CreateAppointmentModal address-first best times', () => {
     fireEvent.click(screen.getByText('+ New customer'));
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(findTimeBodies().slice(searchesBefore).filter((b) => b.lat === 27.5)).toEqual([]);
-    expect(screen.queryAllByTestId('availability-hour')).toEqual([]);
-  });
-
-  it('shows no per-technician rows for the typed hour until a customer exists, so none is pinned before a service is known', async () => {
-    // Auto mode prices the typed hour on every technician's route
-    // (compareTechs) and offers a "Use" row for each, which pins that technician.
-    const base = fetcher.getMockImplementation();
-    fetcher.mockImplementation(async (url, options) => {
-      const res = await base(url, options);
-      if (!String(url).includes('/find-time')) return res;
-      const data = await res.json();
-      return { ...res, json: async () => ({ ...data, pickedByTech: [{ start: '13:00', fits: true, detour_minutes: 9, drive_in_minutes: 6, technician: { id: 'tech-9', name: 'Example Tech' } }] }) };
-    });
-    renderModal();
-    pickAddress();
-    await screen.findAllByTestId('availability-hour');
-    expect(findTimeBodies().at(-1).compareTechs).toBe(true);
-    expect(screen.queryByRole('region', { name: 'Technicians free at this hour' })).toBeNull();
-    // Save adds and selects the customer: the rows come back.
-    await saveNewCustomer();
-    expect(await screen.findByRole('region', { name: 'Technicians free at this hour' })).toBeTruthy();
+    expect(screen.queryAllByTestId('open-time-row')).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 
-// Owner 2026-11-04 "updated" (GATE_ESTIMATE_UPDATED_WORDING, dark): a corrected estimate says so. Before, an
+// Owner 2026-11-04 "updated": a corrected estimate says so. Before, an
 // estimate the office edited and sent again went out word for word like the first send ("your Waves estimate is
 // ready"), so the customer could not tell the new quote from the old one.
 //
@@ -15,12 +15,6 @@ const crypto = require('crypto');
 
 const UPDATED_SMS_TEMPLATE_KEY = 'estimate_updated';
 const UPDATED_EMAIL_TEMPLATE_KEY = 'estimate.updated_delivery';
-
-// A test that mocks config/feature-gates whole has no reader: that reads as off, never as a crash.
-function updatedWordingLive() {
-  const reader = require('../config/feature-gates').estimateUpdatedWordingLive;
-  return typeof reader === 'function' && reader() === true;
-}
 
 // JSONB stores object keys in its own order, so compare the stamp and the live scope with sorted keys.
 function canonicalJson(value) {
@@ -92,7 +86,6 @@ function updatedEmailTemplateUsable(library) {
 module.exports = {
   UPDATED_SMS_TEMPLATE_KEY,
   UPDATED_EMAIL_TEMPLATE_KEY,
-  updatedWordingLive,
   canonicalJson,
   deliveredTotals,
   pricedContent,

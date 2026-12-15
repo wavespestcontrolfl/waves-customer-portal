@@ -34,7 +34,7 @@ const VERSION_BOUND_REASONS = [
 ];
 // call_prepay_choice (GATE_CALL_PREPAY_CHOICE): the card carries the customer's estimate amount, and its one tap leads to an invoice: admin only.
 // call_phone_yes (GATE_CALL_PHONE_YES_ACCEPT): the card asks the office to accept an estimate (a billing decision): admin only.
-const ADMIN_ONLY_REASONS = ['property_role_confirm', 'family_account_candidates', 'name_spelling_differs', 'call_prepay_choice', 'call_phone_yes'];
+const ADMIN_ONLY_REASONS = ['property_role_confirm', 'family_account_candidates', 'name_spelling_differs', 'call_prepay_choice', 'call_phone_yes', 'unresolved_billing_party'];
 // Cards settled by their own Resolve / Dismiss / Apply, never by a call verdict: /verdict answers 400 with
 // the instruction for the card instead (a verdict would close it, and the call's other cards, without doing
 // what the card asks).
@@ -49,6 +49,7 @@ const NOT_A_VERDICT_MESSAGES = {
   name_spelling_differs: 'This card is a name-spelling check, not a call verdict — fix the name on the record if the spelling is theirs, then use Resolve or Dismiss.',
   call_prepay_choice: 'This card offers to accept the customer\u2019s estimate as annual prepay, not a call verdict — use Accept as annual prepay, or Resolve or Dismiss.',
   call_phone_yes: 'This card asks the office to accept the customer\u2019s estimate, not a call verdict — use Accept as pay per application, or accept it from the estimate, then use Resolve or Dismiss.',
+  unresolved_billing_party: 'This card holds billing for an unresolved third-party payer, not a call verdict — verify billing on the schedule, then use Resolve or Dismiss.',
 };
 
 
@@ -2771,7 +2772,7 @@ router.post('/:id/verdict', async (req, res) => {
         // it in would resolve (and release the hold of) evidence the
         // operator never saw. It survives for its own click instead.
         .whereNotIn('reason_code', [
-          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name',
+          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name', 'unresolved_billing_party',
           // …and the phone-yes card, settled by the office's accept on the estimate (or Resolve / Dismiss).
           'call_phone_yes',
           // …and a family-account suggestion, which only a link (or its own Resolve / Dismiss) settles.

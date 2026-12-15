@@ -32,6 +32,9 @@ const logger = require('./logger');
 const { openMeteoForecastUrl } = require('./open-meteo-endpoint');
 const { createOpenMeteoRetry, withOpenMeteoRetry, retryableStatus } = require('./open-meteo-retry');
 const EmailTemplateLibrary = require('./email-template-library');
+const { contactEmailDeclines } = require('./contact-notification-prefs');
+const { optedInIrrigationContactRecipients, reconcileMissingContactCopies } = require('./irrigation-email-contacts');
+const { RECENT_WATER_IN_VISIT_SQL, verdictGuardKeys, withOrderDayFallback, applyWeeklyVerdictEnhancements } = require('./irrigation-weekly-verdict');
 const { buildIrrigationAdvice } = require('./service-report/irrigation-advice');
 const { decideWeekPlan, renderWeekPlanEmail, persistWeekPlan, markWeekPlanSent, hasSentWeekPlan, discardUnsentWeekPlan, weekPlanDeliveryState, planCategory, renewWeekPlanClaimWithRetry, loadPriorWeekPlan, loadCurrentWeekPlan, planBindsToService, samePolicy } = require('./irrigation-week-plan');
 
@@ -44,7 +47,7 @@ const IN_PROGRESS_RETRIES = 3;
 const IN_PROGRESS_RETRY_MS = 2000;
 // Sprinkler settings follow the home — one resolver shared with the report.
 const { IRRIGATION_SIZING_FIELDS, sizingFieldsUnconfirmed, scheduleUnconfirmedAfterMove, countyConfirmedAfterMove, grassConfirmedAfterMove, rainSensorConfirmedAfterMove, lawnSqftConfirmedAfterMove, waterSourceConfirmedAfterMove } = require('./irrigation-schedule-confirmation');
-const { irrigationWaterSavedLive, waterSavedForDecision, waterSavedSetupSentence } = require('./irrigation-water-saved');
+const { waterSavedForDecision, waterSavedSetupSentence } = require('./irrigation-water-saved');
 const { ratesForTable } = require('./irrigation-rates');
 const { resolveRestrictionCounty, currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { fetchServiceWeekWeather, sumPrecipInches, et0SumToInches } = require('./service-report/application-conditions');
@@ -202,6 +205,7 @@ async function loadSetupAskHistory({ customerId, weekEnding, conn = db }) {
       .whereIn('template_key', SETUP_ASK_TEMPLATES)
       .whereNotNull('sent_at')
       .whereNot('trigger_event_id', `irrigation.weekly:${customerId}:${weekEnding}`)
+      .whereRaw("COALESCE(trigger_event_id, '') NOT LIKE '%:contact:%'")
       .count({ count: '*' })
       .max({ lastAskAt: 'sent_at' })
       .first();
@@ -252,6 +256,7 @@ async function loadMowingAskHistory({ customerId, weekEnding, conn = db }) {
       .whereIn('template_key', WEEKLY_TEMPLATES)
       .whereNotNull('sent_at')
       .whereNot('trigger_event_id', `irrigation.weekly:${customerId}:${weekEnding}`)
+      .whereRaw("COALESCE(trigger_event_id, '') NOT LIKE '%:contact:%'")
       .whereRaw("COALESCE(payload_snapshot->>'mowing_ask', '') <> ''")
       .count({ count: '*' })
       .max({ lastAskAt: 'sent_at' })
@@ -546,10 +551,11 @@ const WITHHELD_SCHEDULE_INPUTS = Object.freeze({
   scheduleUnconfirmed: false,
 });
 function buildWeeklyEmailDecision(args = {}) {
-  if (args.scheduleUnconfirmed && !args.weekPlanEnabled) {
-    return decideWeeklyEmail({ ...args, ...WITHHELD_SCHEDULE_INPUTS }, args);
-  }
-  return decideWeeklyEmail(args, args);
+  const prepared = withOrderDayFallback(args);
+  const raw = prepared.scheduleUnconfirmed && !prepared.weekPlanEnabled
+    ? decideWeeklyEmail({ ...prepared, ...WITHHELD_SCHEDULE_INPUTS }, prepared)
+    : decideWeeklyEmail(prepared, prepared);
+  return applyWeeklyVerdictEnhancements(raw, prepared);
 }
 
 function decideWeeklyEmail({
@@ -671,15 +677,14 @@ function decideWeeklyEmail({
   // ask is what changes. Rain must be KNOWN for the same reason the advice
   // path requires it: the email quotes the week's rainfall, and we never
   // print a number we don't trust.
-  // "Water you saved" (GATE_IRRIGATION_WATER_SAVINGS) for the two ask variants that never reach decideWeekPlan: the
+  // "Water you saved" for the two ask variants that never reach decideWeekPlan: the
   // setup ask (no usable schedule) and the confirm ask (a tech-recorded weekly total, which gives no per-run depth).
   // Without this the owner default (20 minutes, half an inch) reached nobody it was meant for (codex #6498 r1 P1,
-  // r6 P2). Neither variant stores a plan, so the gate is read at send time; a replay passes its frozen block. The
+  // r6 P2). Neither variant stores a plan, so it is computed at send time; a replay passes its frozen block. The
   // customer's own schedule inputs ride when they are on file and current (a legacy derived schedule); lawnSqft is
   // already withheld after a move until re-established.
   const askWaterSaved = () => {
     if (waterSaved !== undefined) return waterSaved || null;
-    if (!irrigationWaterSavedLive()) return null;
     return waterSavedForDecision({
       lawnSqft,
       runMinutes: scheduleUnconfirmed ? null : irrigationRunMinutes,
@@ -1304,6 +1309,13 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
       'c.id',
       'c.first_name',
       'c.email',
+      'c.irrigation_email_contacts',
+      'c.service_contact_name',
+      'c.service_contact_email',
+      'c.service_contact2_name',
+      'c.service_contact2_email',
+      'c.service_contact3_name',
+      'c.service_contact3_email',
       'np.email_enabled',
       'c.latitude',
       'c.longitude',
@@ -1327,9 +1339,8 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
       'pp.irrigation_confirmed_fields',
       'pp.irrigation_home_changed_at',
       // What the customer saved under Mowing: the mowing-days ask shows only when all three are empty.
-      'pp.mowing_days',
-      'pp.mowing_time_of_day',
-      'pp.mowing_notes',
+      'pp.mowing_days', 'pp.mowing_time_of_day', 'pp.mowing_notes', 'pp.sod_laid_on', 'pp.sod_rooted_on',
+      conn.raw(RECENT_WATER_IN_VISIT_SQL),
       // A schedule can also have been recorded by a tech rather than typed by
       // the customer (codex #3138 r1 P2). The lawn report already treats
       // portal → turf profile → assessment as one fallback chain
@@ -1365,7 +1376,7 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
          LIMIT 1
       ) as assessment_irrigation_inches_per_week`),
       'tp.grass_type',
-      // Lawn area for the plan's "water you saved" gallons (GATE_IRRIGATION_WATER_SAVINGS); never defaulted.
+      // Lawn area for the plan's "water you saved" gallons; never defaulted.
       'tp.lawn_sqft as turf_lawn_sqft',
       'c.lawn_type',
     )
@@ -1445,6 +1456,7 @@ function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek 
     ...(setupAskQuiet === true ? { setupAskQuiet: true } : {}),
     // Likewise only when the mowing ask shows: decided once per customer-week, then frozen.
     ...mowingAskKey(mowingAsk),
+    ...verdictGuardKeys(customer, now),
     now,
   };
 }
@@ -2414,8 +2426,31 @@ async function findUnstampedRecurringLawnMembers({ now = new Date() } = {}) {
   return gaps;
 }
 
+async function runWeeklyIrrigationEmailSweepWithContacts(opts = {}) {
+  const summary = await runWeeklyIrrigationEmailSweep(opts);
+  if (summary?.shadow || !isEnabled('irrigationWeeklyEmail')) return summary;
+  const startedAt = opts.now || new Date();
+  const tick = typeof opts.clock === 'function' ? opts.clock : () => (opts.now || new Date());
+  const maxSendAttempts = opts.maxSendAttempts ?? MAX_SEND_ATTEMPTS_PER_RUN;
+  const only = Array.isArray(opts.customerIds) ? new Set(opts.customerIds.map(String)) : null;
+  const planWindowOpen = (at) => { const { dayOfWeek, hour } = etParts(at); return dayOfWeek === 1 && hour < PLAN_WINDOW_END_HOUR_ET; };
+  const attemptBudget = { canTake: () => summary.attempted < maxSendAttempts, take: () => { summary.attempted += 1; }, refund: () => { summary.attempted -= 1; } };
+  const contacts = { sent: 0, deduped: 0, blocked: 0, declined: 0, aborted: 0, capped: 0, failed: 0 };
+  const eligible = (await findEligibleCustomers({ now: startedAt, includeApp: false }))
+    .filter((c) => (!only || only.has(String(c.id))) && optedInIrrigationContactRecipients(c).length > 0);
+  for (const customer of eligible) {
+    const counts = await reconcileMissingContactCopies({
+      customer, weekEnding: summary.weekEnding, planWindowOpen, tick, attemptBudget, replayWeekPlanForCustomer,
+      weekPlanGateEnabled: isEnabled('irrigationWeekPlan'),
+      sendTemplate: EmailTemplateLibrary.sendTemplate, contactEmailDeclines, suppressionGroup: SUPPRESSION_GROUP, db, logger,
+    });
+    for (const k of Object.keys(contacts)) contacts[k] += counts[k] || 0;
+  }
+  return { ...summary, contacts };
+}
+
 module.exports = {
-  runWeeklyIrrigationEmailSweep,
+  runWeeklyIrrigationEmailSweep: runWeeklyIrrigationEmailSweepWithContacts,
   buildWeeklyEmailDecision,
   weeklyInputsForCustomer,
   replayWeekPlanForCustomer,

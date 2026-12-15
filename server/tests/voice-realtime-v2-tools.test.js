@@ -109,7 +109,15 @@ jest.mock('../routes/reschedule-public', () => ({
     cadenceChangedSince: mockCadenceChangedSince, withCatalogCadence: mockWithCatalogCadence, bookingPlacesInRoute: () => true,
   },
 }));
+const mockLoadBookableCallServices = jest.fn(async () => [
+  { id: '1', service_key: 'pest_general_quarterly', name: 'Quarterly Pest Control Service' },
+  { id: '2', service_key: 'pest_general_bimonthly', name: 'Bi-Monthly Pest Control Service' },
+  { id: '3', service_key: 'pest_general_monthly', name: 'Monthly Pest Control Service' },
+  { id: '4', service_key: 'pest_general_semiannual', name: 'Semiannual Pest Control Service' },
+  { id: '5', service_key: 'one_time_pest_control', name: 'One-Time Pest Control Service' },
+]);
 jest.mock('../services/call-booking-catalog', () => ({
+  loadBookableCallServices: (...args) => mockLoadBookableCallServices(...args),
   resolveCallBookingPrice: jest.fn(() => ({ price: 350, source: 'catalog' })),
   callBookingInvoiceOnComplete: jest.fn(() => true),
 }));
@@ -467,5 +475,81 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
       sendNotification: false, expectSchedule: { date: '2026-12-11', windowStart: '10:00' },
     });
     expect(markRescheduled).toHaveBeenCalledWith('v1', { confirmed: true });
+  });
+
+  test('practice-line find_slots derives city only for single-city served ZIPs, and book_visit normalizes Waves Assessment aliases + clarifies ambiguous General Pest only when direct booking is on', async () => {
+    // Single-city served ZIP 34285 derives Venice cleanly.
+    await executeRealtimeV2Tool('find_slots', { zip: '34285', when: 'soonest' }, { practiceLine: true });
+    expect(mockRelayExecute).toHaveBeenLastCalledWith('get_availability', { zip: '34285', when: 'soonest', city: 'Venice' }, { practiceLine: true });
+
+    // Multi-zone ZIP 34202 (Bradenton / Lakewood Ranch) and shared ZIP 33982 MUST NOT guess a city.
+    for (const multiZip of ['34202', '33982']) {
+      await executeRealtimeV2Tool('find_slots', { zip: multiZip, when: 'soonest' }, { practiceLine: true });
+      expect(mockRelayExecute).toHaveBeenLastCalledWith('get_availability', { zip: multiZip, when: 'soonest' }, { practiceLine: true });
+    }
+
+    const offer = { date: '2026-12-17', startMinutes: 540, duration: 60 };
+    const resolveBookableSpy = jest.spyOn(relayBooking, 'resolveBookableService');
+    const revalidateSpy = jest.spyOn(relayBooking, 'revalidateSlot').mockResolvedValue({
+      status: 'ok', slot: { start_time: '09:00:00', end_time: '10:00:00', start_label: '9:00 AM', technician_id: 'tech-1' },
+    });
+    const reqBookingSpy = jest.spyOn(relayBooking, 'requestBookingText').mockResolvedValue('Pending office review');
+
+    // Canonical waves_assessment / Free Waves Assessment. aliases normalize to "Waves Assessment".
+    for (const alias of ['waves_assessment', 'Free Waves Assessment.', 'free_waves_assessment']) {
+      resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-assess', service_key: 'lawn_inspection', name: 'Waves Assessment', billing_type: 'one_time', pricing_type: 'variable', base_price: null });
+      const out = await executeRealtimeV2Tool('book_visit', {
+        slot_ref: 'S1', service: alias, first_name: 'Pat', last_name: 'Lee',
+        address_line1: '100 Main St', city: 'Lakewood Ranch', zip: '34202', address_confirmed: true,
+      }, { from: '+19415550199', callerVerified: true, customerTier: 'new_caller', sandbox: true, resolveSlotRef: () => offer, bookingRequested: () => false });
+      expect(resolveBookableSpy).toHaveBeenLastCalledWith(expect.anything(), 'Waves Assessment', { fallbackToAssessment: false });
+      expect(out).toMatch(/allowlist booking verified for Waves Assessment/i);
+    }
+
+    // Ambiguous "General Pest" / "pest_control" offers active catalog pest cadences when direct booking is ON.
+    for (const ambiguous of ['General Pest', 'pest_control']) {
+      resolveBookableSpy.mockResolvedValueOnce(null);
+      const clarify = await executeRealtimeV2Tool('book_visit', {
+        slot_ref: 'S1', service: ambiguous, first_name: 'Pat', last_name: 'Lee',
+        address_line1: '100 Main St', city: 'Lakewood Ranch', zip: '34202', address_confirmed: true,
+      }, { from: '+19415550199', callerVerified: true, customerTier: 'new_caller', sandbox: true, resolveSlotRef: () => offer, bookingRequested: () => false });
+      expect(clarify).toMatch(/Quarterly Pest Control Service.*Semiannual Pest Control Service.*One-Time Pest Control Service/i);
+    }
+
+    // If catalog has no active pest cadences, fall back to office review instead of dead-ending.
+    mockLoadBookableCallServices.mockResolvedValueOnce([]);
+    resolveBookableSpy.mockResolvedValueOnce(null);
+    const emptyCatalogFallback = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'General Pest',
+    }, { customer: { id: 'cust-1' }, customerTier: 'full', resolveSlotRef: () => offer, bookingRequested: () => false });
+    expect(emptyCatalogFallback).toBe('Pending office review');
+
+    // Every offered cadence name resolves non-null against real catalog rows.
+    const { resolveCallBookingCatalogService } = jest.requireActual('../services/call-booking-catalog');
+    const catalogRows = [
+      { id: '1', service_key: 'pest_general_quarterly', name: 'Quarterly Pest Control Service' },
+      { id: '2', service_key: 'pest_general_bimonthly', name: 'Bi-Monthly Pest Control Service' },
+      { id: '3', service_key: 'pest_general_monthly', name: 'Monthly Pest Control Service' },
+      { id: '4', service_key: 'pest_general_semiannual', name: 'Semiannual Pest Control Service' },
+      { id: '5', service_key: 'one_time_pest_control', name: 'One-Time Pest Control Service' },
+      { id: '6', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
+      { id: '7', service_key: 'lawn_inspection', name: 'Waves Assessment' },
+    ];
+    for (const row of catalogRows) {
+      expect(resolveCallBookingCatalogService({ extracted: { requested_service: row.name, call_summary: row.name }, transcription: '', services: catalogRows })?.service_key).toBe(row.service_key);
+    }
+
+    // When direct booking is OFF, matched caller requesting "General Pest" still routes straight to office review.
+    process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING = 'false';
+    resolveBookableSpy.mockResolvedValueOnce(null);
+    const officeReview = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'General Pest',
+    }, { customer: { id: 'cust-1' }, customerTier: 'full', resolveSlotRef: () => offer, bookingRequested: () => false });
+    expect(officeReview).toBe('Pending office review');
+    expect(reqBookingSpy).toHaveBeenCalledTimes(2);
+
+    resolveBookableSpy.mockRestore();
+    revalidateSpy.mockRestore();
+    reqBookingSpy.mockRestore();
   });
 });

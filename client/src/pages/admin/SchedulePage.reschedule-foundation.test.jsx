@@ -44,11 +44,11 @@ it('cancels without requesting a reschedule', () => {
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
 });
 
-it('the custom picker asks for the open-times box on the visit\'s own route (GATE_OPEN_TIMES_BOX)', () => {
+it('the custom picker asks for the open-times box on the visit\'s own route', () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ options: [] }) })));
   render(<RescheduleModal service={{ ...service, technicianId: 'fixture-tech' }} onClose={vi.fn()} onRescheduled={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: /Pick Custom Date/ }));
-  expect(bestTimes.args).toMatchObject({ openTimes: true, technicianId: 'fixture-tech' });
+  expect(bestTimes.args).toMatchObject({ technicianId: 'fixture-tech' });
   // The reschedule cannot change the technician: no tech pick.
   expect(bestTimes.args.techPick).toBeFalsy();
 });

@@ -32,10 +32,159 @@ const HEADING = [
   '',
 ].join('\n');
 
-const PERMANENT_GATE_RE = /(?:kill switch|paid api|spend|stripe|twilio|autodial|auto.?send|auto.?order|cron|webhook|ads_budget|ads_route_fill|llm_|circuit_breaker|mfa|voice_ai|voice_gpt|voice_late|voice_relay|voice_spanish|voice_sandbox|voice_tech|tech_voice_line|self_booking|data_hygiene|seo_intel|payroll|billing|dunning|prepay|charge|refund|invoice|email|sms|text|call_reschedule|call_prepay|call_flex_time|call_conference|call_hold|call_warm_transfer|call_live_copilot|autonomous_content|backlink|link_authority|link_investigator|link_outreach|outreach_drafter|signup_runner|local_opportunity|named_competitor|shadow|enforce|public|token|access_flags|access_codes|staff_default_deny|staff_google|tech_login_privacy|tech_staff_guards|contact_login|delete|purge|price|discount|refund|tax_|setup_fee|paf_|referral_step2|onetime_plan_offer|alert_catalog|review_auto_reply|youtube_auto_post|scheduling_capacity|truck_clock_in|siteone|ib_writes_disabled|ib_fast_mode)/i;
+const PERMANENT_GATE_RE = /(?:kill switch|paid api|spend|stripe|twilio|autodial|auto.?send|auto.?order|cron|webhook|ads_budget|ads_capacity|ads_negatives|ads_route_fill|llm_|circuit_breaker|mfa|voice_ai|voice_gpt|voice_late|voice_relay|voice_spanish|voice_sandbox|voice_tech|tech_voice_line|self_booking|data_hygiene|seo_intel|payroll|billing|dunning|prepay|charge|refund|invoice|autopay|ach_|_ach\b|account_credit|partial_payments|manual_payment|payment_failed|payment_step|pay_now|pay_at_visit|pay_include_balance|payer_statements|collections_policy|accounting_gl|plaid_sync|zelle_bank|use_tax|_no_tax|site_tax|email|sms|text|implied_consent|double_optin|recruiting_comms|review_ask_|review_sequences|review_thankyou|review_late_close|referral_nudge|referral_friend|newsletter_|call_reschedule|call_prepay|call_flex_time|call_conference|call_hold|call_warm_transfer|call_live_copilot|autonomous_content|backlink|link_authority|link_investigator|link_outreach|outreach_drafter|signup_runner|local_opportunity|named_competitor|dataforseo_|geo_grid|proactive_linetype|dictation_|voice_fill|vision_delta|photo_id|shadow|enforce|public|token|access_flags|access_codes|staff_default_deny|staff_google|tech_login_privacy|tech_staff_guards|contact_login|mcp_|delete|purge|auto_merge|auto_dismiss|auto_reorder|purchase_receipt_restock|recurring_series_topup|tech_out_auto_move|tech_out_redistribute|triage_auto_resolve|price|discount|tax_|setup_fee|paf_|referral_step2|onetime_plan_offer|alert_catalog|review_auto_reply|youtube_auto_post|scheduling_capacity|truck_clock_in|siteone|ib_writes_disabled|ib_fast_mode)/i;
+
+// Forward-only epoch / timestamp cutoff switches (e.g., GATE_*_SINCE) must
+// never be treated as temporary rollout flags.
+const PERMANENT_NAME_RE = /_SINCE$/i;
+
+// Audited permanent safety switches whose names do not contain a generic
+// keyword above (owner ruling 2026-12-06 "relabel gates": money/pricing,
+// customer comms, paid API/LLM spend, public routes/auth, and autonomous
+// mutation master switches).
+const PERMANENT_GATES = new Set([
+  // Money, pricing, billing, tax & credits
+  'GATE_AREA_ADDONS',
+  'GATE_AUTO_WAVEGUARD_TIER',
+  'GATE_BALANCE_VISIBILITY',
+  'GATE_BANK_IMPORT',
+  'GATE_BERMUDA_SUPPRESSION',
+  'GATE_CANCEL_FLOW_V2',
+  'GATE_CARD_HOLD_PARK_ON_CANCEL',
+  'GATE_COMMERCIAL_ONETIME_SCOPED',
+  'GATE_COMMERCIAL_PROPOSAL_SIGN',
+  'GATE_COMPLETION_BALANCE_SWEEP',
+  'GATE_COMPLETION_SERVICE_PRICING',
+  'GATE_ESTIMATE_OFFER_TIERS',
+  'GATE_ESTIMATE_REFERRAL_CODE',
+  'GATE_INSPECTION_CREDIT',
+  'GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP',
+  'GATE_PEST_LARGE_HOME_BRACKETS',
+  'GATE_PLAN_RATE_LEDGER',
+  'GATE_PREVISIT_BALANCE_5DAY',
+  'GATE_PREVISIT_CARD_SWEEP',
+  'GATE_REPORT_CROSS_SELL',
+  'GATE_REPORT_CROSS_SELL_PREWARM',
+  'GATE_SECURE_PLAN_CHOICE',
+  'GATE_SEND_REQUIRES_SERVER_PRICING',
+  'GATE_TERMITE_BOND_OPTION',
+  'GATE_TERMITE_STATION_RENTAL',
+  'GATE_UNIT_BAND_PRICING',
+  'GATE_VISIT_CLOSEOUT',
+  'GATE_WAVEGUARD_EXTEND_EXISTING',
+
+  // Customer comms, outreach, calls & notifications
+  'GATE_BOOKING_ABANDON_RECOVERY',
+  'GATE_CALL_AGENT_COMMIT_BOOKING',
+  'GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS',
+  'GATE_CALL_BOUNCE_OTHER_SPELLING',
+  'GATE_CALL_CONFIRMATION_ESTIMATE_LINK',
+  'GATE_CALL_OUTBOUND_BOOKING',
+  'GATE_CALL_PAYER_LINKING',
+  'GATE_CALL_PRECONNECT_SCREEN',
+  'GATE_CALL_SECONDARY_CONTACT',
+  'GATE_CANCEL_NOTICE_HOOK',
+  'GATE_CUSTOMER_APP_NOTIFICATIONS',
+  'GATE_ESTIMATE_CLARIFY_ASKS',
+  'GATE_ESTIMATE_ENGAGEMENT_FOLLOWUP',
+  'GATE_ESTIMATE_LEAD_SERVICE_SEND',
+  'GATE_FIRST_TOUCH_AUTO_RELEASE',
+  'GATE_IB_SEND_ESTIMATE',
+  'GATE_IRRIGATION_APP_PLAN',
+  'GATE_IRRIGATION_WEEK_PLAN',
+  'GATE_LEAD_INSPECTION_LINK',
+  'GATE_NEW_CALLER_BOOKING',
+  'GATE_PARKED_RUN_DIGEST',
+  'GATE_PORTAL_TERMITE_BOND',
+  'GATE_PUSH_CHANNEL_ROUTING',
+  'GATE_QUICKMOVE_CUSTOM_REASON',
+  'GATE_QUICKMOVE_EXTRA_REASONS',
+  'GATE_RAINOUT_MOVE_BANNER',
+  'GATE_RELAY_UNBOOKED_HANDOFF',
+  'GATE_RESCHEDULE_LINK_ON_PROMISE',
+  'GATE_RESERVICE_SELF_SERVE',
+  'GATE_RESERVICE_STREAMLINE',
+  'GATE_TECH_OPEN_VISIT_NUDGE',
+  'GATE_TECH_VISIT_NOTIFICATIONS',
+  'GATE_TREATMENT_AUTOMATION_ENROLL',
+
+  // Paid APIs, LLM pipelines & external lookups
+  'GATE_AEO_GAP_MINING',
+  'GATE_AEO_QUESTION_GAP_MINING',
+  'GATE_AIO_GAP_SWEEP_MONTHLY',
+  'GATE_ANSWER_GAP_MINING',
+  'GATE_ASK_WAVES',
+  'GATE_ASK_WAVES_EMERGENCY_CHECK',
+  'GATE_AUTO_DISPATCH_ROAD_CHECK',
+  'GATE_BEST_TIMES_ROAD_TIMES',
+  'GATE_BOOK_AI_SEARCH',
+  'GATE_CALL_COMMITMENTS',
+  'GATE_CALL_EXTRACTION_SYSTEM_PROMPT',
+  'GATE_CALL_PROPERTY_LOOKUP',
+  'GATE_CALL_REPLAY_EVAL',
+  'GATE_CALL_RESEARCH_MINER',
+  'GATE_CALL_RETRANSCRIBE_BACKFILL',
+  'GATE_CALL_SELF_AUDIT',
+  'GATE_ESTIMATOR_BOOKING_PREDRAFTS',
+  'GATE_ESTIMATOR_COMMERCIAL_PROPOSALS',
+  'GATE_ESTIMATOR_ENGINE',
+  'GATE_FACTCHECK',
+  'GATE_HYBRID_KNOWLEDGE',
+  'GATE_INCIDENT_EVAL',
+  'GATE_LAWN_ASSESSMENT_REFEREE',
+  'GATE_LAWN_VISIT_ASSESSMENT',
+  'GATE_LEAD_DRAFT_PROPERTY_LOOKUP',
+  'GATE_PROPERTY_ENRICH_BACKFILL',
+  'GATE_PROPERTY_FACTS_V2',
+  'GATE_REPORT_PHOTO_CONTENT',
+  'GATE_ROOF_ENTRY_READ',
+  'GATE_VISIT_PREP_PEST_READ',
+  'GATE_VISIT_PREP_PLANT_READ',
+  'GATE_VOICE_CORPUS_MINER',
+  'GATE_VOICE_PROFILE_DISTILLER',
+
+  // Public routes, security/auth guards & external integrations
+  'GATE_AFFILIATE_LINKS',
+  'GATE_AI_CONTENT_REPORT',
+  'GATE_APPOINTMENT_PAGE',
+  'GATE_APP_PROPERTY_SCOPE',
+  'GATE_BOOKING_CUSTOMERS_ONLY',
+  'GATE_ESTIMATE_ACCEPTANCE_TERMS',
+  'GATE_ESTIMATE_ACCEPT_PHONE',
+  'GATE_ESTIMATE_EXTENSION_REQUEST',
+  'GATE_ESTIMATE_MEASUREMENT_REVIEW',
+  'GATE_ESTIMATE_SOFT_EXIT',
+  'GATE_GROWTHBOOK',
+  'GATE_HERMES_COMMITMENTS',
+  'GATE_HERMES_WORKER',
+  'GATE_JOB_APPLICATIONS',
+  'GATE_LEAD_UNVERIFIED_HOLD',
+  'GATE_POSTHOG_INGEST_PROXY',
+  'GATE_SETTINGS_GATE_FLIP',
+  'GATE_STOPS_AWAY',
+  'GATE_WEBSITE_QUOTE_BOOKING',
+
+  // Autonomous mutation master switches & non-suffixed timestamp epochs
+  'GATE_AUTO_DISPATCH',
+  'GATE_AUTO_DISPATCH_CONFLICT_MOVES',
+  'GATE_AUTO_DISPATCH_FLEX_TIER',
+  'GATE_IB_CANCEL_APPOINTMENT',
+  'GATE_IB_CANCEL_WITH_EFFECTS',
+  'GATE_IB_MERGE_CUSTOMERS',
+  'GATE_IB_OWNER_DIRECT',
+  'GATE_IB_PLATFORM',
+  'GATE_INVENTORY_AGENT',
+  'GATE_INVENTORY_UNIT_AUTOFIX',
+  'GATE_PEST_STRANDED_RECOVERY',
+  'GATE_ROUTE_REORDER',
+]);
 
 function gateLifecycleTag(name, description = '') {
-  return PERMANENT_GATE_RE.test(`${name} ${description}`) ? 'permanent' : 'rollout';
+  const gateName = String(name || '');
+  if (PERMANENT_GATES.has(gateName) || PERMANENT_NAME_RE.test(gateName)) {
+    return 'permanent';
+  }
+  return PERMANENT_GATE_RE.test(`${gateName} ${description || ''}`) ? 'permanent' : 'rollout';
 }
 
 function indexLine(name, files, description) {
@@ -76,4 +225,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { INDEX_FILE, expectedIndex, currentIndex, gateLifecycleTag };
+module.exports = { INDEX_FILE, PERMANENT_GATES, expectedIndex, currentIndex, gateLifecycleTag };

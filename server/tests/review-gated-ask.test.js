@@ -29,6 +29,7 @@ jest.mock('../services/reservice-link', () => ({
 jest.mock('../services/review-ask-drafter', () => ({
   draftAskBody: async () => null,
   draftEmailIntro: async () => null,
+  recentUnpaidPaymentFailureFriction: async () => null,
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/messaging/send-customer-message', () => ({

@@ -87,6 +87,23 @@ const { clearTechCurrentJob } = require('./tech-status');
 const { shiftCallFollowUpsForParentMove, planCallFollowUpShift } = require('./call-booking-catalog');
 const { findConflictingVisits, acquireOccupancyLock, acquireOccupancyLocks, techScopedConfirmActive } = require('./scheduling/occupancy');
 const { lockTechDays } = require('./scheduling/tech-day-lock');
+
+// Single-move occupancy lock: acquires the destination date lock on every timed
+// move (unless REBOOKER_NULL_END_OCCUPANCY=off skips a null-end gate) and on
+// every untimed date change; when options.lockSourceDate is set (rain-term
+// same-house guard), acquires both source and destination locks in sorted order.
+async function acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr, windowStart, occupancyGateEnd) {
+  if (!newDateStr) return;
+  const srcDate = dateOnly(originalDate);
+  if (options && options.lockSourceDate === true) {
+    return acquireOccupancyLocks(trx, [srcDate, newDateStr]);
+  }
+  if (windowStart) {
+    if (!occupancyGateEnd) return;
+    return acquireOccupancyLock(trx, newDateStr);
+  }
+  if (srcDate !== newDateStr) return acquireOccupancyLock(trx, newDateStr);
+}
 const { resolveStopCoords } = require('./scheduling/travel-gap');
 const { arrivalWindowRoutingEnabled, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, placeMovedVisit } = require('./scheduling/arrival-route');
 const { clearLoneSourceDayRouteOrder } = require('./scheduling/lone-route-order');
@@ -2666,16 +2683,12 @@ class SmartRebooker {
       // customer picked from offers that never checked the route). Hoisted
       // above (see keptTechId comment before moveTrx) — same value, read
       // once.
+      // COARSEST scheduling lock FIRST (rung 1): date-wide occupancy lock runs
+      // for every timed move AND every untimed date change so concurrent moves
+      // onto a source date serialize before tech locks or row locks. See the
+      // ORDERING CONTRACT in scheduling/occupancy.js.
+      await acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr, updates.window_start, occupancyGateEnd);
       if (updates.window_start && occupancyGateEnd) {
-        // COARSEST scheduling lock FIRST: the date-wide occupancy lock guards
-        // the tech-blind findConflictingVisits check below. Without a
-        // date-scoped key, two writers with DIFFERENT techs (or one assigned +
-        // one unassigned) take different tech locks, both pass the global
-        // check, and both commit an overlap. Taken before the tech lock so the
-        // single path, the series path, and the zone-null confirm all acquire
-        // date-occupancy -> tech in one order (no deadlock inversion). See the
-        // ORDERING CONTRACT in scheduling/occupancy.js.
-        await acquireOccupancyLock(trx, newDateStr);
         // Fence both the kept route and unassigned capacity against U↔T
         // assignment changes. The helper dedupes a techless target.
         await lockTechDays(trx, [
@@ -3149,12 +3162,13 @@ class SmartRebooker {
       // best-effort inside the helper; never blocks the move. Only when the slot
       // changed: a technician-only move at the same date and window is not a rebooking.
       const notClosedOut = require('./not-closed-out');
-      if (notClosedOut.slotChanged(
-        { date: originalDate, start: service.window_start, end: service.window_end },
-        { date: newDate, start: win.start || service.window_start, end: win.start ? win.end : service.window_end },
-      )) {
+      const targetSlot = { date: newDate, start: win.start || service.window_start, end: win.start ? win.end : service.window_end };
+      if (notClosedOut.slotChanged({ date: originalDate, start: service.window_start, end: service.window_end }, targetSlot)) {
         await notClosedOut.resolveForService({
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
+        });
+        await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
+          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, trx,
         });
       }
     });
@@ -5216,6 +5230,9 @@ class SmartRebooker {
       await notClosedOut.resolveForServices({
         serviceIds: moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after))).map((r) => r.id),
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
+      });
+      await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedules({
+        moves: moveRows, resolvedBy: options.actorId, trx,
       });
       const vacatedDays = new Map();
       for (const r of moveRows) {

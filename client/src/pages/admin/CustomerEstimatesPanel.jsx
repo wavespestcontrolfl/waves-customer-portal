@@ -32,6 +32,7 @@ import {
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDate } from "../../lib/timezone";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
+import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 
 const STATUS_TONES = {
   draft: "neutral",
@@ -113,6 +114,7 @@ export default function CustomerEstimatesPanel({
   const loadSeqRef = useRef(0);
   const [calling, setCalling] = useState(false);
   const callingRef = useRef(false);
+  const openMessages = useCustomerSms();
 
   const load = useCallback(async () => {
     loadControllerRef.current?.abort();
@@ -164,6 +166,13 @@ export default function CustomerEstimatesPanel({
   const estimates = data?.estimates || [];
   const stats = data?.stats;
   const lastContact = data?.lastContact;
+  const openCustomerMessages = () => {
+    if (!c?.phone) return;
+    openMessages?.(
+      { id: c.id || customerId, firstName: c.first_name, lastName: c.last_name, phone: c.phone },
+      { layout: "sheet" },
+    );
+  };
 
   const prefillHref = c
     ? `/admin/estimates?${new URLSearchParams({
@@ -363,18 +372,16 @@ export default function CustomerEstimatesPanel({
                 </Button>
               )}
               {c.phone && (
-                <a
-                  href={`/admin/communications?phone=${encodeURIComponent(c.phone)}`}
-                  className={buttonStyles({
-                    variant: "primary",
-                    density: "comfortable",
-                    className: "gap-2",
-                  })}
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={openCustomerMessages}
+                  className="gap-2"
                 >
                   {" "}
                   <MessageSquare size={14} strokeWidth={1.75} />
                   SMS
-                </a>
+                </Button>
               )}
               <Link
                 to={prefillHref}
@@ -479,12 +486,14 @@ export default function CustomerEstimatesPanel({
                     {comms.length > 0 && `(${comms.length})`}
                   </div>
                   {c.phone && (
-                    <Link
-                      to={`/admin/communications?phone=${encodeURIComponent(c.phone)}`}
-                      className="text-ui-body text-ink-secondary hover:text-zinc-900 underline decoration-dotted"
+                    <button
+                      type="button"
+                      data-ui-text-action
+                      onClick={openCustomerMessages}
+                      className="text-ui-body text-ink-secondary hover:text-zinc-900 underline decoration-dotted bg-transparent border-0 p-0 cursor-pointer u-focus-ring"
                     >
                       Open thread →
-                    </Link>
+                    </button>
                   )}
                 </div>
                 {comms.length > 0 ? (

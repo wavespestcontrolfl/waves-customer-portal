@@ -37,14 +37,23 @@ maybeDescribe('claude queue routing (live Postgres)', () => {
     link: '/admin', bell: true, dedupeKey: key(name), metadata: { opsJob: `${RUN}-job`, opsKind: 'ask', ...meta }, ...opts,
   });
 
-  test('a fault and a Mac reminder are written Activity-only for Claude and never reach the bell list', async () => {
+  test('a fault, a Mac fyi, and an explicit Activity Mac ask stay off the bell; a regular Mac ask stays in the main bell', async () => {
     const f = await fault('fault-1');
-    const m = await macRow('mac-1');
-    for (const [row, severity, className] of [[f, 'broken', 'gbp-sync-degraded'], [m, 'needs-you', 'ops-job']]) {
+    const mAsk = await macRow('mac-1');
+    const mFyi = await macRow('mac-fyi', { opsKind: 'fyi' });
+    const mQuiet = await macRow('mac-quiet', { feed: 'activity' });
+    for (const [row, severity, className] of [
+      [f, 'broken', 'gbp-sync-degraded'],
+      [mFyi, 'fyi', 'ops-job'],
+      [mQuiet, 'needs-you', 'ops-job'],
+    ]) {
       const stored = await get(row.id);
       expect(stored.metadata).toMatchObject({ feed: 'activity', who: 'claude', severity, claudeQueue: className });
     }
-    expect(await bellRows('fault-1', 'mac-1')).toHaveLength(0);
+    const storedAsk = await get(mAsk.id);
+    expect(storedAsk.metadata).toMatchObject({ who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job' });
+    expect(storedAsk.metadata.feed).toBeUndefined();
+    expect((await bellRows('fault-1', 'mac-1', 'mac-fyi', 'mac-quiet')).map((r) => r.id)).toEqual([mAsk.id]);
   });
 
   test('an owner ask stays in the bell', async () => {
@@ -92,7 +101,7 @@ maybeDescribe('claude queue routing (live Postgres)', () => {
 
   test('Claude to person: a queued reminder refreshed as an owner ask returns to the bell and rings', async () => {
     const opts = { refreshOnDedupe: true };
-    const first = await macRow('to-person', { opsKind: 'ask' }, opts);
+    const first = await macRow('to-person', { opsKind: 'ask', feed: 'activity' }, opts);
     expect((await get(first.id)).metadata).toMatchObject({ feed: 'activity', who: 'claude', claudeQueue: 'ops-job' });
     await db('notifications').where({ id: first.id }).update({ read_at: db.fn.now() });
     // Same text, only the assignment changed: it must not be swallowed as an identical repeat.
@@ -105,35 +114,58 @@ maybeDescribe('claude queue routing (live Postgres)', () => {
     expect((await bellRows('to-person')).map((r) => r.id)).toEqual([first.id]);
   });
 
-  test('person to Claude still moves a bell row off the bell; an identical routed repeat is a plain dedupe', async () => {
+  test('person to Claude keeps an ops-job ask in the bell, moves an fyi off the bell, and plain-dedupes identical repeats', async () => {
     const opts = { refreshOnDedupe: true };
     const first = await macRow('to-claude', { opsWho: 'person' }, opts);
     expect((await bellRows('to-claude'))).toHaveLength(1);
     const moved = await macRow('to-claude', {}, opts);
     expect(moved).toMatchObject({ id: first.id, refreshed: true });
-    expect((await get(first.id)).metadata).toMatchObject({ feed: 'activity', who: 'claude', claudeQueue: 'ops-job' });
-    expect(await bellRows('to-claude')).toHaveLength(0);
+    expect((await get(first.id)).metadata).toMatchObject({ who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job' });
+    expect((await get(first.id)).metadata.feed).toBeUndefined();
+    expect((await bellRows('to-claude')).map((r) => r.id)).toEqual([first.id]);
     const repeat = await macRow('to-claude', {}, opts);
     expect(repeat.refreshed).toBeUndefined();
     expect(repeat).toMatchObject({ id: first.id, deduped: true });
+
+    const toFyi = await macRow('to-claude', { opsKind: 'fyi' }, opts);
+    expect(toFyi).toMatchObject({ id: first.id, refreshed: true });
+    expect((await get(first.id)).metadata).toMatchObject({ feed: 'activity', who: 'claude', severity: 'fyi', claudeQueue: 'ops-job' });
+    expect(await bellRows('to-claude')).toHaveLength(0);
   });
 
-  test('a reminder whose opsKind changes with identical text refreshes its severity: fyi -> ask lists in needs-me, ask -> fyi drops out', async () => {
+  test('a reminder whose opsKind changes with identical text refreshes severity and bell visibility: fyi -> ask enters main bell, ask -> fyi leaves it', async () => {
     const opts = { refreshOnDedupe: true };
     const first = await macRow('sev-up', { opsKind: 'fyi' }, opts);
-    expect((await get(first.id)).metadata).toMatchObject({ severity: 'fyi', claudeQueue: 'ops-job' });
+    expect((await get(first.id)).metadata).toMatchObject({ feed: 'activity', severity: 'fyi', claudeQueue: 'ops-job' });
+    expect(await bellRows('sev-up')).toHaveLength(0);
+    await db('notifications').where({ id: first.id }).update({ read_at: db.fn.now() });
     const { listNeedsMe } = require('../services/needs-me');
     expect((await listNeedsMe({ who: 'claude', limit: 500 })).items.map((i) => i.id)).not.toContain(first.id);
-    const up = await macRow('sev-up', { opsKind: 'ask' }, opts);
-    expect(up).toMatchObject({ id: first.id, refreshed: true });
-    expect((await get(first.id)).metadata).toMatchObject({ severity: 'needs-you', feed: 'activity', who: 'claude', claudeQueue: 'ops-job' });
-    expect((await listNeedsMe({ who: 'claude', limit: 500 })).items.find((i) => i.id === first.id)).toMatchObject({ severity: 'needs-you', who: 'claude' });
+    // Even with ringOnRefresh: () => false, moving from Activity-only fyi into the main bell rings unread.
+    const up = await macRow('sev-up', { opsKind: 'ask' }, { ...opts, ringOnRefresh: () => false });
+    expect(up).toMatchObject({ id: first.id, refreshed: true, rung: true });
+    const upStored = await get(first.id);
+    expect(upStored.metadata).toMatchObject({ severity: 'needs-you', who: 'claude', claudeQueue: 'ops-job' });
+    expect(upStored.metadata.feed).toBeUndefined();
+    expect(upStored.read_at).toBeNull();
+    expect((await bellRows('sev-up')).map((r) => r.id)).toEqual([first.id]);
+    expect((await listNeedsMe({ who: 'claude', limit: 500 })).items.find((i) => i.id === first.id)).toMatchObject({ severity: 'needs-you', who: 'claude', activityOnly: false });
 
     const second = await macRow('sev-down', { opsKind: 'ask' }, opts);
+    expect((await bellRows('sev-down')).map((r) => r.id)).toEqual([second.id]);
     const down = await macRow('sev-down', { opsKind: 'fyi' }, opts);
     expect(down).toMatchObject({ id: second.id, refreshed: true });
-    expect((await get(second.id)).metadata).toMatchObject({ severity: 'fyi', claudeQueue: 'ops-job' });
+    expect((await get(second.id)).metadata).toMatchObject({ feed: 'activity', severity: 'fyi', claudeQueue: 'ops-job' });
+    expect(await bellRows('sev-down')).toHaveLength(0);
     expect((await listNeedsMe({ who: 'claude', limit: 500 })).items.map((i) => i.id)).not.toContain(second.id);
+
+    // An old Activity-only ops-job ask refreshed without feed:'activity' (identical text) moves into the main bell.
+    const unquiet = await macRow('unquiet-ask', { opsKind: 'ask', feed: 'activity' }, opts);
+    expect(await bellRows('unquiet-ask')).toHaveLength(0);
+    const surfaced = await macRow('unquiet-ask', { opsKind: 'ask' }, opts);
+    expect(surfaced).toMatchObject({ id: unquiet.id, refreshed: true, rung: true });
+    expect((await get(unquiet.id)).metadata.feed).toBeUndefined();
+    expect((await bellRows('unquiet-ask')).map((r) => r.id)).toEqual([unquiet.id]);
   }, 30000);
 
   test('a feed the emitter set itself is not cleared by a later refresh of a never-routed row', async () => {
@@ -249,7 +281,8 @@ maybeDescribe('claude queue routing (live Postgres)', () => {
       expect(out.moved).toBe(1);
       expect((await get(turned.id)).metadata).not.toHaveProperty('claudeQueue');
       expect((await get(turned.id)).metadata.feed).toBeUndefined();
-      expect((await get(steady.id)).metadata).toMatchObject({ feed: 'activity', who: 'claude', claudeQueue: 'ops-job' });
+      expect((await get(steady.id)).metadata).toMatchObject({ who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job' });
+      expect((await get(steady.id)).metadata.feed).toBeUndefined();
     });
   });
 });

@@ -37,6 +37,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const { isWithinSendWindowET } = require('./messaging/send-window');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { jsonObject } = require('./sms-gratitude-context');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
@@ -86,6 +87,9 @@ function sensitiveTopic(text) {
 // The answered suggestion's terminal status. human_verdict stays NULL: no
 // person decided anything, so it is never a graduation outcome or a correction.
 const ANSWERED_STATUS = 'auto_answered';
+const SHADOW_WORKFLOW = 'sms_unanswered_shadow';
+const SHADOW_STATUS = 'shadow';
+const CONFIRMATION_LINK_SMS_TYPES = Object.freeze(['confirmation', 'appointment_confirmation', 'appointment_rescheduled', 'appointment_recurring_placement_confirmed']);
 
 // Never err.message: knex errors can carry the SQL with bound values (the
 // customer's text, the reply, the phone number).
@@ -97,23 +101,28 @@ function unansweredReplyLive() {
   return require('../config/feature-gates').smsUnansweredReplyLive();
 }
 
+function unansweredReplyShadow() {
+  return process.env.GATE_SMS_UNANSWERED_REPLY === 'shadow';
+}
+
 /**
  * Whether a claim from this lane can exist anywhere, for the staff-reply
  * interlocks (reserveHumanReply, the admin composer, scheduled sends). Wider
- * than the gate: during a rolling disable an older instance still claims, so
- * the interlocks stay on while the variable is present at all. Roll back with
- * GATE_SMS_UNANSWERED_REPLY=false; delete it later, once nothing is in flight.
+ * than the gate: during a rolling disable or true->shadow transition an older
+ * instance may still claim, so the interlocks stay on while the variable is
+ * present at all. Roll back with GATE_SMS_UNANSWERED_REPLY=false; delete it
+ * later, once nothing is in flight.
  */
 function unansweredClaimsPossible() {
   const raw = process.env.GATE_SMS_UNANSWERED_REPLY;
-  return raw === 'true' || raw === 'false';
+  return raw === 'true' || raw === 'false' || raw === 'shadow';
 }
 
 /**
  * What the drafter records on a draft so a later sweep can decide without
- * re-deriving it. Written ONLY while the gate is on (off → {} and the stored
- * JSON is byte-identical to before), which also fences the lane to texts
- * drafted after it was switched on.
+ * re-deriving it. Written ONLY while the gate is live ('true') (off/shadow → {}
+ * and the stored JSON is byte-identical to before), which also fences live sends
+ * to texts drafted after it was switched on.
  */
 function draftStamp({ autoSendSafe, requireReview, lintPass, verifierEnabled, factsFingerprint = null } = {}) {
   if (!unansweredReplyLive()) return {};
@@ -235,16 +244,109 @@ function candidatePage({ now, limit = SWEEP_LIMIT, after = null }) {
     })
     .orderBy('s.created_at', 'asc')
     .orderBy('s.id', 'asc')
+    .orderBy('md.created_at', 'desc')
     .limit(limit)
     .select(
       'ad.id as decision_id', 'ad.customer_id', 'ad.sms_log_id', 'ad.detected_intent',
       'ad.suggested_message', 'ad.input_snapshot', 'ad.confidence',
       'md.id as draft_id', 'md.draft_response', 'md.inbound_message', 'md.intent as draft_intent',
       'md.intended_actions', 'md.scheduling_intent', 'md.model', 'md.prompt_version',
-      'md.created_at as draft_created_at',
+      'md.facts_block', 'md.created_at as draft_created_at',
       's.created_at as inbound_created_at', 's.from_phone as inbound_from_phone', 's.to_phone as inbound_to_phone',
       's.metadata as inbound_metadata',
     );
+}
+
+function shadowCandidatePage({ now, limit = SWEEP_LIMIT, after = null }) {
+  const { SUGGEST_WORKFLOW } = require('./sms-suggest-mode');
+  const { AUTOSEND_WORKFLOW } = require('./sms-auto-send');
+  const linked = (col) => `(SELECT ad.${col} FROM agent_decisions ad WHERE ad.workflow = ? AND ad.entity_type = 'message_draft' AND ad.entity_id = md.id ORDER BY ad.created_at DESC LIMIT 1)`;
+  return db('message_drafts as md')
+    .join('sms_log as s', 's.id', 'md.sms_log_id')
+    .whereIn('md.status', ['shadow', 'suggested']).whereIn('md.intent', ORDINARY_INTENTS).where({ 's.direction': 'inbound' })
+    .whereNotNull('md.customer_id').whereNotNull('md.draft_response')
+    .where('s.created_at', '>=', new Date(now.getTime() - LOOKBACK_MS))
+    .whereRaw("(s.created_at AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(now)])
+    .where('s.created_at', '<=', new Date(now.getTime() - WAIT_OPEN_MINUTES * 60 * 1000))
+    .whereNotExists(function alreadyClaimed() {
+      this.select(db.raw('1')).from('agent_decisions as prior').whereRaw('prior.idempotency_key = ? || s.id::text', [`${AUTOSEND_WORKFLOW}:inbound:`]);
+    })
+    .whereNotExists(function alreadyShadowed() {
+      this.select(db.raw('1')).from('agent_decisions as sh').whereRaw('sh.idempotency_key = ? || s.id::text', [`${SHADOW_WORKFLOW}:inbound:`]);
+    })
+    .whereNotExists(function terminalSuggestion() {
+      this.select(db.raw('1')).from('agent_decisions as term')
+        .where('term.workflow', SUGGEST_WORKFLOW).whereNot('term.status', 'pending_review')
+        .where(function matchDraftOrInbound() { this.whereRaw('term.entity_id = md.id').orWhereRaw('term.sms_log_id = s.id'); });
+    })
+    .modify((q) => { if (after) q.whereRaw('(s.created_at, s.id) > (?, ?)', [after.createdAt, after.smsLogId]); })
+    .orderBy('s.created_at', 'asc').orderBy('s.id', 'asc').orderBy('md.created_at', 'desc').limit(limit)
+    .select(
+      db.raw(`${linked('id')} as decision_id`, [SUGGEST_WORKFLOW]), 'md.customer_id', 'md.sms_log_id',
+      'md.intent as detected_intent', 'md.draft_response as suggested_message',
+      db.raw(`COALESCE(${linked('input_snapshot')}, '{}'::jsonb) as input_snapshot`, [SUGGEST_WORKFLOW]),
+      'md.intent_confidence as confidence', 'md.id as draft_id', 'md.draft_response', 'md.inbound_message',
+      'md.intent as draft_intent', 'md.intended_actions', 'md.scheduling_intent', 'md.model', 'md.prompt_version',
+      'md.facts_block', 'md.flags as draft_flags', 'md.draft_trigger', 'md.supersedes_draft_id', 'md.created_at as draft_created_at',
+      's.created_at as inbound_created_at', 's.from_phone as inbound_from_phone', 's.to_phone as inbound_to_phone', 's.metadata as inbound_metadata',
+    );
+}
+
+function tailCandidateChecks({ row, meta, reply, factsBlock, now, dueAt, sameDayAt }) {
+  const suggest = require('./sms-suggest-mode');
+  return [
+    // A gap the drafter recorded is a promise nobody owns, whatever the Real Answers gate says.
+    ['missing_info', () => Boolean(String(meta.missing_info ?? '').trim())],
+    // A photo the drafter never saw stays with staff (Twilio's attachment list; unknown = refuse).
+    ['media_or_unknown', () => require('./sms-gratitude-context').mediaCountFromMetadata(row.inbound_metadata) !== 0],
+    ['redaction_placeholder', () => suggest.hasRedactionPlaceholder(reply)],
+    ['price_quote', () => suggest.hasPriceQuote(reply)],
+    // Both sides: what the customer asked and what the reply talks about.
+    ['sensitive_topic', () => sensitiveTopic(row.inbound_message) !== null || sensitiveTopic(reply) !== null],
+    // Any follow-up promise in the words themselves, under either prompt: nobody would own it.
+    ['unowned_followup', () => require('./sms-followup-sla').replyPromisesFollowup(reply)],
+    // Owner 2026-12-14: deterministic $0 check against invented addresses, dates, wait windows, prices, or teammate promises.
+    ['ungrounded_draft_claim', () => !require('./sms-grounded-facts-guard').validateGroundedSmsDraft({
+      reply, factsBlock, inboundMessage: row.inbound_message || '', allowTeammateLinkHandoff: false, checkFacts: true,
+    }).ok],
+    ['not_due', () => !(dueAt instanceof Date) || !(dueAt.getTime() <= now.getTime())],
+    // Same ET day as the facts the reply was written from: a reply drafted yesterday evening says "tomorrow" about today.
+    ['not_same_day', () => !sameDayAt || Number.isNaN(sameDayAt.getTime()) || etDateString(sameDayAt) !== etDateString(now)],
+  ];
+}
+
+function hasCommsLintFlag(rawFlags) {
+  let list = rawFlags;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { return true; }
+  }
+  return Array.isArray(list) && list.some((f) => String(typeof f === 'string' ? f : f?.type || '').startsWith('comms_lint:'));
+}
+
+/** Pure shadow-mode candidate refusal (mirrors candidateRefusal using every available draft/snapshot check). */
+function shadowCandidateRefusal({ row, meta, snapshot = {}, now, dueAt }) {
+  if (!meta) return 'unreadable_draft';
+  const suggest = require('./sms-suggest-mode');
+  const reply = String(row.draft_response || '').trim();
+  const stamp = jsonObject(meta.unanswered) || {};
+  const lintFindings = Array.isArray(snapshot?.comms_lint) ? snapshot.comms_lint.length : 0;
+  const sameDayAt = factsReadAt(row, snapshot);
+  const checks = [
+    ['ineligible_base', () => !suggest.suggestionEligible({
+      reply, customerId: row.customer_id, smsLogId: row.sms_log_id,
+      intent: row.draft_intent, schedulingIntent: row.scheduling_intent === true,
+    })],
+    ['draft_kind_not_answer', () => Boolean(meta.draft_kind && meta.draft_kind !== 'ANSWER')],
+    ['post_visit_revision', () => row.draft_trigger === 'post_visit_closeout' || Boolean(row.supersedes_draft_id)],
+    ['intent_not_ordinary', () => !ORDINARY_INTENTS.includes(row.draft_intent)],
+    ['label_grounded', () => Boolean(snapshot?.label_facts_snapshot || meta.label_facts_snapshot) || require('./sms-label-facts').factsBlockCarriesProductNotes(row.facts_block)],
+    ['not_verified', () => stamp.verifier_enabled === false || jsonObject(meta.verify)?.converged !== true],
+    ['review_required', () => stamp.require_review === true || require('./sms-shadow-drafter').factsListOpenLoop(row.facts_block)],
+    ['lint_flagged', () => stamp.lint_pass === false || lintFindings > 0 || hasCommsLintFlag(row.draft_flags)],
+    ['action_required', () => stamp.actions_verified_safe === false || !require('./sms-auto-send').autoSendActionsSafe(meta.actions)],
+    ...tailCandidateChecks({ row, meta, reply, factsBlock: row.facts_block || '', now, dueAt, sameDayAt }),
+  ];
+  return checks.find(([, refused]) => refused())?.[0] || null;
 }
 
 /**
@@ -258,7 +360,6 @@ function candidateRefusal({ row, meta, snapshot, now, dueAt }) {
   const reply = row.suggested_message;
   const stamp = jsonObject(meta.unanswered) || {};
   const lintFindings = Array.isArray(snapshot.comms_lint) ? snapshot.comms_lint.length : 0;
-  const factsAt = factsReadAt(row, snapshot);
   // First failing check wins; the order is the order a reviewer would read the card in.
   const checks = [
     ['ineligible_base', () => !suggest.suggestionEligible({
@@ -275,20 +376,10 @@ function candidateRefusal({ row, meta, snapshot, now, dueAt }) {
     ['review_required', () => stamp.require_review !== false],
     ['lint_flagged', () => stamp.lint_pass !== true || lintFindings > 0],
     ['action_required', () => stamp.actions_verified_safe !== true || !require('./sms-auto-send').autoSendActionsSafe(meta.actions)],
-    // A gap the drafter recorded is a promise nobody owns, whatever the Real Answers gate says.
-    ['missing_info', () => Boolean(String(meta.missing_info ?? '').trim())],
-    // A photo the drafter never saw stays with staff (Twilio's attachment list; unknown = refuse).
-    ['media_or_unknown', () => require('./sms-gratitude-context').mediaCountFromMetadata(row.inbound_metadata) !== 0],
-    ['redaction_placeholder', () => suggest.hasRedactionPlaceholder(reply)],
-    ['price_quote', () => suggest.hasPriceQuote(reply)],
-    // Both sides: what the customer asked and what the reply talks about.
-    ['sensitive_topic', () => sensitiveTopic(row.inbound_message) !== null || sensitiveTopic(reply) !== null],
-    // Any follow-up promise in the words themselves, under either prompt: nobody would own it.
-    ['unowned_followup', () => require('./sms-followup-sla').replyPromisesFollowup(reply)],
-    ['not_due', () => !(dueAt instanceof Date) || !(dueAt.getTime() <= now.getTime())],
-    // Same ET day as the facts the reply was written from: a reply drafted
-    // yesterday evening says "tomorrow" about today.
-    ['not_same_day', () => !factsAt || etDateString(factsAt) !== etDateString(now)],
+    ...tailCandidateChecks({
+      row, meta, reply, factsBlock: row.facts_block || snapshot.facts_block || '',
+      now, dueAt, sameDayAt: factsReadAt(row, snapshot),
+    }),
   ];
   return checks.find(([, refused]) => refused())?.[0] || null;
 }
@@ -304,7 +395,7 @@ function factsReadAt(row, snapshot) {
  * the effective one, the judge backstop is clear for the intent, and none of
  * the customer's visits changed after the facts were read. Fail closed.
  */
-async function readinessRefusal({ row, meta, snapshot }) {
+async function readinessRefusal({ row, meta, snapshot, requireFingerprint = true }) {
   const autoSend = require('./sms-auto-send');
   const profile = await autoSend.pinDraftVoiceProfile({
     intent: row.detected_intent,
@@ -323,6 +414,11 @@ async function readinessRefusal({ row, meta, snapshot }) {
   });
   if (owner) return { reason: owner };
 
+  const threadLast10 = String(row.inbound_from_phone || '').replace(/\D/g, '').slice(-10);
+  if (await confirmationLinkSentSinceInbound(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id })) {
+    return { reason: 'confirmation_link_sent' };
+  }
+
   const backstop = await graduation.evaluateJudgeBackstop({
     intent: row.detected_intent,
     voiceProfileVersion: profile.version,
@@ -333,9 +429,9 @@ async function readinessRefusal({ row, meta, snapshot }) {
   if (changed) {
     return { reason: changed };
   }
-  const facts = await factsFingerprintRefusal(db, { customerId: row.customer_id, stamp: jsonObject(meta.unanswered) });
-  if (facts) {
-    return { reason: facts };
+  if (requireFingerprint) {
+    const facts = await factsFingerprintRefusal(db, { customerId: row.customer_id, stamp: jsonObject(meta.unanswered) });
+    if (facts) return { reason: facts };
   }
   return { reason: null };
 }
@@ -351,12 +447,41 @@ async function threadOwnerRefusal(dbh, { customerId, fromPhone, toPhone }) {
   const digits = phoneMatchDigits(fromPhone);
   if (!digits.length || !toPhone) return 'invalid_thread';
   if (require('../config/twilio-numbers').isTechLine(toPhone)) return 'tech_line_thread';
+  // Owner 2026-12-03: hold all 16 spoke-site phone lines and AI lines from automated SMS replies.
+  const lineCheck = require('./sms-rich-context').classifyActiveLine(toPhone);
+  if (!lineCheck.eligible) return lineCheck.code === 'SPOKE_LINE_HELD' ? 'spoke_line_held' : 'ineligible_line';
   const customers = await require('./sms-gratitude-context').threadCustomersQuery(dbh, digits);
   const owner = customers.length === 1 ? customers[0] : null;
   if (!owner || owner.id !== customerId || phoneIdentityKey(owner.phone) !== phoneIdentityKey(fromPhone)) {
     return 'customer_untrusted';
   }
   return null;
+}
+
+// Owner 2026-12-14: suppress unanswered-text replies once a portal appointment confirmation/reschedule link went out.
+function confirmationLinkSinceInboundQuery(dbh, { threadLast10, customerId, smsLogId }) {
+  if (!smsLogId || (!threadLast10 && !customerId)) return null;
+  return excludeUnresolvedSendReservations(dbh('sms_log'))
+    .where({ direction: 'outbound' }).whereIn('status', ['sent', 'delivered', 'read', 'queued', 'sending'])
+    .whereRaw('created_at > (SELECT created_at FROM sms_log WHERE id = ?)', [smsLogId])
+    .where(function thread() {
+      if (customerId) this.where({ customer_id: customerId });
+      if (threadLast10) this.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [threadLast10]);
+    })
+    .where(function isConfirmationLink() {
+      this.whereIn('message_type', CONFIRMATION_LINK_SMS_TYPES)
+        .orWhereRaw("COALESCE(metadata->>'purpose', '') = 'appointment_confirmation'")
+        .orWhereRaw("COALESCE(message_body, '') ~* ?", ['https?://[^\\s]+/(?:appointment|reschedule)/'])
+        .orWhereExists(function hasAppointmentShortCode() {
+          this.select(dbh.raw('1')).from('short_codes').whereIn('short_codes.kind', ['appointment', 'reschedule'])
+            .whereRaw("sms_log.message_body LIKE '%/l/' || short_codes.code || '%'");
+        });
+    });
+}
+
+async function confirmationLinkSentSinceInbound(dbh, opts) {
+  const q = confirmationLinkSinceInboundQuery(dbh, opts);
+  return q ? Boolean(await q.first('id')) : false;
 }
 
 // Every customer-keyed record the drafter's facts are read from
@@ -483,6 +608,7 @@ async function claimGuard(trx, { suggestionId, draftId, smsLogId, threadLast10, 
     .first('id');
   if (!card) return 'suggestion_moved';
   if (await callSinceInbound(trx, { threadLast10, customerId, smsLogId })) return 'call_since_inbound';
+  if (await confirmationLinkSentSinceInbound(trx, { threadLast10, customerId, smsLogId })) return 'confirmation_link_sent';
   return threadOwnerRefusal(trx, { customerId, fromPhone, toPhone });
 }
 
@@ -517,16 +643,19 @@ async function handoffState(claim, { dbi = db } = {}) {
   }
   const facts = await factsFingerprintRefusal(dbi, { customerId, stamp: claim.unanswered.factsStamp });
   if (facts) return { ok: false, code: facts, reason: facts };
-  // Then the thread, in ONE statement, as the last read: a text or a call
-  // landing between two separate queries cannot slip past.
+  // Then the thread, in ONE statement, as the last read: a text, call, or
+  // confirmation link landing between separate queries cannot slip past.
   const thread = { threadLast10, customerId, smsLogId };
   const callQ = callSinceInboundQuery(dbi, thread);
-  if (!callQ) return { ok: false, code: 'call_since_inbound', reason: 'call_since_inbound' };
-  const { rows: [moved] } = await dbi.raw('SELECT EXISTS (?) AS newer_inbound, EXISTS (?) AS called', [
-    newerInboundQuery(dbi, thread).select(dbi.raw('1')), callQ.select(dbi.raw('1')),
-  ]);
+  const confQ = confirmationLinkSinceInboundQuery(dbi, thread);
+  if (!callQ || !confQ) return { ok: false, code: 'call_since_inbound', reason: 'call_since_inbound' };
+  const { rows: [moved] } = await dbi.raw(
+    'SELECT EXISTS (?) AS newer_inbound, EXISTS (?) AS called, EXISTS (?) AS confirmed',
+    [newerInboundQuery(dbi, thread).select(dbi.raw('1')), callQ.select(dbi.raw('1')), confQ.select(dbi.raw('1'))],
+  );
   if (moved?.newer_inbound !== false) return { ok: false, code: 'newer_inbound', reason: 'newer_inbound' };
   if (moved.called !== false) return { ok: false, code: 'call_since_inbound', reason: 'call_since_inbound' };
+  if (moved.confirmed !== false) return { ok: false, code: 'confirmation_link_sent', reason: 'confirmation_link_sent' };
   // Gate and clock after every await: conversational sends skip the shared
   // send-window validator, so a check that began at 7:59 PM must not pass at 8:00.
   if (!unansweredReplyLive()) return { ok: false, code: 'gate_off', reason: 'gate_off' };
@@ -634,35 +763,83 @@ async function attemptCandidate({ row, meta, snapshot }) {
   return result;
 }
 
+/** Shadow log-only check: mirrors live readiness + thread guards read-only and records one row with ZERO sends. */
+async function checkShadowThreadActivity(row) {
+  const threadLast10 = String(row.inbound_from_phone || '').replace(/\D/g, '').slice(-10);
+  const { threadHasLiveAnswer } = require('./sms-suggest-mode');
+  const { hasActiveAutoSendClaim } = require('./sms-auto-send');
+  if (await threadHasLiveAnswer(db, { threadLast10, customerId: row.customer_id, inboundCreatedAt: row.inbound_created_at, inboundSmsLogId: row.sms_log_id })) return 'human_replied';
+  if (await hasActiveAutoSendClaim(db, { threadLast10, customerId: row.customer_id })) return 'active_claim';
+  if (await newerInboundQuery(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id }).first('id')) return 'newer_inbound';
+  return (await callSinceInbound(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id })) ? 'call_since_inbound' : null;
+}
+
+function unevaluableShadowChecks(meta, snapshot, row, verifiedFingerprint) {
+  const stamp = jsonObject(meta?.unanswered) || {};
+  const gaps = [];
+  if (!verifiedFingerprint) gaps.push('facts_fingerprint');
+  if (stamp.lint_pass !== true && !Array.isArray(snapshot?.comms_lint) && row?.draft_flags == null) gaps.push('comms_lint');
+  if (stamp.verifier_enabled !== true) gaps.push('verifier_stamp');
+  return gaps;
+}
+
+async function recordShadowCandidate({ row, meta, snapshot = {} }) {
+  if (sweepMode() !== 'shadow') return { recorded: false, reason: 'not_shadow' };
+  const hasFingerprint = Boolean(jsonObject(meta?.unanswered)?.facts_fingerprint);
+  const readiness = await readinessRefusal({ row, meta, snapshot, requireFingerprint: hasFingerprint });
+  if (readiness.reason) return { recorded: false, reason: readiness.reason };
+  const threadRefusal = await checkShadowThreadActivity(row);
+  if (threadRefusal) return { recorded: false, reason: threadRefusal };
+  const confidence = Number.isFinite(Number(row.confidence)) ? Number(row.confidence) : null;
+  const unevaluable = unevaluableShadowChecks(meta, snapshot, row, hasFingerprint);
+  const inserted = await db('agent_decisions').insert({
+    workflow: SHADOW_WORKFLOW, agent_name: 'Unanswered Reply Shadow', decision_version: STAMP_VERSION,
+    mode: 'shadow', status: SHADOW_STATUS, entity_type: 'sms_log', entity_id: row.sms_log_id,
+    customer_id: row.customer_id, source_channel: 'sms', sms_log_id: row.sms_log_id,
+    detected_intent: row.detected_intent, confidence, suggested_message: row.suggested_message,
+    model: row.model ?? null, prompt_version: row.prompt_version ?? null,
+    idempotency_key: `${SHADOW_WORKFLOW}:inbound:${row.sms_log_id}`,
+    input_snapshot: JSON.stringify({
+      draft_id: row.draft_id, suggestion_id: row.decision_id, wait_open_minutes: WAIT_OPEN_MINUTES,
+      facts_generated_at: snapshot.facts_generated_at,
+      policy_version: jsonObject(meta?.unanswered)?.policy_version || STAMP_VERSION,
+      shadow_parity: unevaluable.length === 0 ? 'full' : 'partial', unevaluable_live_checks: unevaluable,
+    }),
+  }).onConflict('idempotency_key').ignore().returning('id');
+  return { recorded: inserted?.length > 0, reason: 'already_shadowed' };
+}
+
+function sweepMode() { return unansweredReplyLive() ? 'live' : (unansweredReplyShadow() ? 'shadow' : null); }
+function sweepPreflightReason(mode, now) {
+  if (!mode) return 'gate_off';
+  if (!isWithinSendWindowET(now)) return 'outside_send_window';
+  return (mode === 'live' && !require('./sms-gratitude-context').gratitudeRolloutSettled()) ? 'rollout_settling' : null;
+}
+
 /**
  * The sweep: one pass over pending suggestions that have waited long enough.
  * No queue state is created; a scheduler tick is the delay. Every candidate
  * is judged on its own and a refusal leaves its suggestion untouched.
  */
 async function processUnansweredReplyCandidates({ now = new Date() } = {}) {
-  const totals = { scanned: 0, attempted: 0, sent: 0, refused: {} };
-  // Bookkeeping first, whatever the gate or the clock: an accepted send whose
-  // card label was lost must still be labeled after a rollback to false.
+  const totals = { scanned: 0, attempted: 0, sent: 0, shadowWouldSend: 0, refused: {} };
   try {
     await settleAnsweredSuggestions({ now });
   } catch (err) {
     logger.warn(`[sms-unanswered] answered-card repair failed: ${errLabel(err)}`);
   }
-  if (!unansweredReplyLive()) return { ...totals, reason: 'gate_off' };
-  // The executor marks its sends conversational (never deferred), so the
-  // 8 AM–8 PM ET window is enforced here.
-  if (!isWithinSendWindowET(now)) return { ...totals, reason: 'outside_send_window' };
-  // On a rolling enable, an older instance that never saw the gate does not
-  // interlock staff replies; claim nothing until every instance reads it.
-  if (!require('./sms-gratitude-context').gratitudeRolloutSettled()) return { ...totals, reason: 'rollout_settling' };
+  const mode = sweepMode();
+  const stopReason = sweepPreflightReason(mode, now);
+  if (stopReason) return { ...totals, reason: stopReason };
 
   const sla = require('./followup-sla-watcher');
   const refuse = (reason) => { totals.refused[reason] = (totals.refused[reason] || 0) + 1; };
   const seenInbounds = new Set();
+  const loadPage = mode === 'shadow' ? shadowCandidatePage : candidatePage;
   let calendar = null;
   let after = null;
   for (let page = 0; page < SWEEP_MAX_PAGES; page += 1) {
-    const rows = await candidatePage({ now, after });
+    const rows = await loadPage({ now, after });
     if (!rows.length) break;
     totals.scanned += rows.length;
     const last = rows[rows.length - 1];
@@ -677,38 +854,43 @@ async function processUnansweredReplyCandidates({ now = new Date() } = {}) {
     }
     // Real clock, not `now`: a long sweep stops at closing time.
     if (!isWithinSendWindowET(new Date())) return { ...totals, reason: 'outside_send_window' };
-    await sweepPage({ rows, now, calendar, sla, refuse, seenInbounds, totals });
+    await sweepPage({ rows, mode, now, calendar, sla, refuse, seenInbounds, totals });
     if (rows.length < SWEEP_LIMIT) break;
   }
   return totals;
 }
 
-async function sweepPage({ rows, now, calendar, sla, refuse, seenInbounds, totals }) {
+function safeDueAt(sla, createdAt, calendar) {
+  try { return sla.followUpDueAt(createdAt, calendar, WAIT_OPEN_MINUTES); } catch { return null; }
+}
+
+async function sweepRow({ row, mode, now, calendar, sla, refuse, totals }) {
+  const meta = jsonObject(row.intended_actions);
+  const snapshot = jsonObject(row.input_snapshot);
+  const dueAt = safeDueAt(sla, row.inbound_created_at, calendar);
+  const refusal = mode === 'shadow' ? shadowCandidateRefusal({ row, meta, snapshot, now, dueAt }) : candidateRefusal({ row, meta, snapshot, now, dueAt });
+  if (refusal) { refuse(refusal); return; }
+  if (mode === 'shadow') {
+    totals.attempted += 1;
+    const sh = await recordShadowCandidate({ row, meta, snapshot });
+    if (sh.recorded) { totals.shadowWouldSend += 1; logger.info(`[sms-unanswered] SHADOW_WOULD_SEND customer=${row.customer_id} intent=${row.detected_intent} draft=${row.draft_id}`); }
+    else refuse(sh.reason || 'shadow_skipped');
+    return;
+  }
+  const readiness = await readinessRefusal({ row, meta, snapshot });
+  if (readiness.reason) { refuse(readiness.reason); return; }
+  totals.attempted += 1;
+  const result = await attemptCandidate({ row, meta, snapshot });
+  if (result.sent) { totals.sent += 1; logger.info(`[sms-unanswered] SENT customer=${row.customer_id} intent=${row.detected_intent} suggestion=${row.decision_id}`); }
+  else refuse(result.reason || 'not_sent');
+}
+
+async function sweepPage({ rows, mode, now, calendar, sla, refuse, seenInbounds, totals }) {
   for (const row of rows) {
     if (seenInbounds.has(row.sms_log_id)) continue;
     seenInbounds.add(row.sms_log_id);
     try {
-      const meta = jsonObject(row.intended_actions);
-      const snapshot = jsonObject(row.input_snapshot);
-      let dueAt = null;
-      try {
-        dueAt = sla.followUpDueAt(row.inbound_created_at, calendar, WAIT_OPEN_MINUTES);
-      } catch {
-        dueAt = null; // no open day found → not due
-      }
-      const refusal = candidateRefusal({ row, meta, snapshot, now, dueAt });
-      if (refusal) { refuse(refusal); continue; }
-      const readiness = await readinessRefusal({ row, meta, snapshot });
-      if (readiness.reason) { refuse(readiness.reason); continue; }
-
-      totals.attempted += 1;
-      const result = await attemptCandidate({ row, meta, snapshot });
-      if (result.sent) {
-        totals.sent += 1;
-        logger.info(`[sms-unanswered] SENT customer=${row.customer_id} intent=${row.detected_intent} suggestion=${row.decision_id}`);
-      } else {
-        refuse(result.reason || 'not_sent');
-      }
+      await sweepRow({ row, mode, now, calendar, sla, refuse, totals });
     } catch (err) {
       refuse('error');
       logger.warn(`[sms-unanswered] candidate failed (suggestion ${row.decision_id}): ${errLabel(err)}`);
@@ -722,16 +904,24 @@ module.exports = {
   ORDINARY_INTENTS,
   STAMP_VERSION,
   ANSWERED_STATUS,
+  SHADOW_WORKFLOW,
+  SHADOW_STATUS,
   unansweredReplyLive,
+  unansweredReplyShadow,
   unansweredClaimsPossible,
   draftStamp,
   draftFactsFingerprint,
   factsFingerprintFor,
   factsFingerprintRefusal,
   candidatePage,
+  shadowCandidatePage,
   candidateRefusal,
+  shadowCandidateRefusal,
   readinessRefusal,
   callSinceInbound,
+  confirmationLinkSinceInboundQuery,
+  confirmationLinkSentSinceInbound,
+  recordShadowCandidate,
   accountChangedSince,
   sensitiveTopic,
   threadOwnerRefusal,

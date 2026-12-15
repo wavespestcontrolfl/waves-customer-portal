@@ -6,7 +6,7 @@ const v13 = require('../config/lawn-protocol-v13.json');
 const first = require('../models/migrations/20261009172000_lawn_v13_dylox_label_limits');
 const second = require('../models/migrations/20261009173000_lawn_v13_dylox_two_a_year');
 
-const LINE = "Dylox 6.2 G: spreader visits only, water in. For grubs, mole crickets and chinch bugs only, 3 lb per 1,000 sq ft. At most 2 applications per lawn per calendar year, at least 7 days apart (Waves rule; the label allows 3). Not for sod webworms, armyworms or cutworms under this program: the label's yearly amount for those surface feeders is lower (261 lb of product per acre).";
+const LINE = "Dylox 6.2 G: spreader visits only, water in promptly (hydrolyzes rapidly above pH 7.5). For grubs, mole crickets and chinch bugs only, 3 lb per 1,000 sq ft. At most 2 applications per lawn per calendar year, at least 7 days apart (Waves rule; the label allows 3). Not for sod webworms, armyworms or cutworms under this program: the label's yearly amount for those surface feeders is lower (261 lb of product per acre).";
 const dyloxLines = (track) => v13[track].safety_rules.filter((line) => line.startsWith('Dylox 6.2 G:'));
 const CATALOG_RATE_LB = 3; // migration 20261005130000: Dylox 6.2 G default_rate_per_1000
 

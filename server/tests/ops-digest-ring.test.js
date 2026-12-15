@@ -478,3 +478,94 @@ describe('decideRingForNewRow / ringOnRefreshFrom: itemKeys wired through to the
     expect(gate({}, { count: 5, itemKeys: ['call-9'] })).toBe(false);
   });
 });
+
+describe('shared empty / "0 new" unchanged digest guard', () => {
+  const { isActivityOnlyDigest, digestRowFields } = require('../services/ops-digest');
+  const { routeFor } = require('../config/ops-alert-routes');
+
+  test('routes empty digests and explicit "0 new" unchanged summaries to Activity-only while keeping real new findings on Main Bell', () => {
+    expect(isActivityOnlyDigest({ summary: null, detail: '' })).toBe(true);
+    expect(isActivityOnlyDigest({ summary: '5 parked drafts (0 new since last check)', detail: 'details', newCount: 0 })).toBe(true);
+    expect(isActivityOnlyDigest({ summary: '5 parked drafts (2 new since last check)', detail: 'details', newCount: 2 })).toBe(false);
+    expect(isActivityOnlyDigest({ summary: null, detail: 'visit overlap details', newCount: null })).toBe(false);
+
+    const sundayZeroNew = digestRowFields({
+      subject: 'ACT: 5 parked content drafts',
+      headline: 'Content — 5 parked drafts',
+      summary: '5 parked drafts (0 new since last check)',
+      text: 'Full list',
+      newCount: 0,
+    });
+    expect(sundayZeroNew).toMatchObject({ audience: 'owner', feed: 'activity', activityOnly: true });
+
+    const withNew = digestRowFields({
+      subject: 'ACT: 5 parked content drafts',
+      headline: 'Content — 5 parked drafts',
+      summary: '5 parked drafts (1 new since last check)',
+      text: 'Full list',
+      newCount: 1,
+    });
+    expect(withNew).toMatchObject({ audience: 'owner', feed: null, activityOnly: false });
+  });
+
+  test('e26-estimate-lifecycle routes to engineering (Activity-only)', () => {
+    expect(routeFor('e26-estimate-lifecycle:stale-drafts', 'ACT')).toMatchObject({
+      area: 'Estimate lifecycle',
+      audience: 'engineering',
+    });
+  });
+
+  test('forced Activity-only refresh stays silent on closed rows and moves visible Main Bell rows to Activity', async () => {
+    const NotificationService = require('../services/notification-service');
+    const actualNotifications = jest.requireActual('../services/notification-service');
+    const { deliverOpsDigest } = require('../services/ops-digest');
+    const prevDigests = process.env.GATE_OPS_DIGESTS_IN_APP;
+    const prevActivity = process.env.GATE_AGENT_ACTIVITY;
+    process.env.GATE_OPS_DIGESTS_IN_APP = 'true';
+    process.env.GATE_AGENT_ACTIVITY = 'true';
+    const notifyAdminMock = jest.fn(async () => ({ id: 'n-1', deduped: true }));
+    NotificationService.notifyAdmin = notifyAdminMock;
+    try {
+      await deliverOpsDigest({
+        key: 'parked-run-digest',
+        subject: 'ACT: 5 parked drafts',
+        headline: 'Content — 5 parked drafts',
+        summary: '5 parked drafts (0 new since last check)',
+        text: 'Full list',
+        newCount: 0,
+        dedupeKey: 'ops-digest:parked-run-digest',
+        refreshOnDedupe: true,
+        sendEmail: async () => ({ ok: true }),
+      });
+      const opts = notifyAdminMock.mock.calls[0][3];
+      expect(opts.forceActivityFeed).toBe(true);
+      expect(typeof opts.ringOnRefresh).toBe('function');
+      expect(opts.ringOnRefresh({ done_at: '2026-12-05T00:00:00Z' }, { audience: 'owner', count: 4 })).toBe(false);
+    } finally {
+      delete NotificationService.notifyAdmin;
+      if (prevDigests === undefined) delete process.env.GATE_OPS_DIGESTS_IN_APP;
+      else process.env.GATE_OPS_DIGESTS_IN_APP = prevDigests;
+      if (prevActivity === undefined) delete process.env.GATE_AGENT_ACTIVITY;
+      else process.env.GATE_AGENT_ACTIVITY = prevActivity;
+    }
+
+    // A visible owner digest refreshed with forceActivityFeed moves to Activity without ringing.
+    const existingVisible = { audience: 'owner', feed: null, quiet: false, count: 5 };
+    const incomingZeroNew = { audience: 'owner', feed: 'activity', quiet: true, newCount: 0 };
+    const demoted = actualNotifications._private.mergeRefreshMetadata(existingVisible, incomingZeroNew, false, { forceActivityFeed: true });
+    expect(demoted).toMatchObject({ audience: 'owner', feed: 'activity', quiet: true, newCount: 0 });
+    // Without forceActivityFeed, a normal quiet repeat preserves the visible bell feed.
+    const keptVisible = actualNotifications._private.mergeRefreshMetadata(existingVisible, incomingZeroNew, false);
+    expect(keptVisible).toMatchObject({ audience: 'owner', feed: null, quiet: false, newCount: 0 });
+    // First populated update after a forced Activity-only digest rings the owner bell and clears forcedActivityOnly.
+    const populatedGate = ringOnRefreshFrom({ count: undefined, newCount: undefined });
+    expect(populatedGate({}, { audience: 'owner', feed: 'activity', quiet: true, forcedActivityOnly: true })).toBe(true);
+    const surfaced = actualNotifications._private.mergeRefreshMetadata(
+      { audience: 'owner', feed: 'activity', quiet: true, forcedActivityOnly: true },
+      { audience: 'owner', feed: null, quiet: false },
+      true,
+    );
+    expect(surfaced.feed).toBeNull();
+    expect(surfaced.forcedActivityOnly).toBeUndefined();
+  });
+});

@@ -172,21 +172,37 @@ function normalizeReplyForComparison(value) {
 // phone-matched through its inbound sms_log or customer record, and (when a
 // customer is selected) belonging to that customer.
 // expectedSuggestedMessage is set only by the Intelligence Bar's card (sendSmsFromBar): the card showed that exact draft, so a
+function decisionMatchesRecipientAndDraft(decision, sentPhoneLast10, trustedCustomerId, expectedSuggestedMessage) {
+  const decisionPhoneMatches = sentPhoneLast10 && [
+    decision?.sms_from_phone,
+    decision?.sms_to_phone,
+    decision?.customer_phone,
+  ].some((phone) => normalizePhoneLast10(phone) === sentPhoneLast10);
+  const customerMatches = !trustedCustomerId || decision?.customer_id === trustedCustomerId;
+  if (!(decision?.id && customerMatches && decisionPhoneMatches)) return false;
+  return !(typeof expectedSuggestedMessage === 'string' && decision.suggested_message !== expectedSuggestedMessage);
+}
+
 // card whose stored draft is anything else reads as handled elsewhere.
-async function verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody, expectedSuggestedMessage }) {
+async function verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody, expectedSuggestedMessage, fromNumber = null, resolveSender = null }) {
   try {
     const sentPhoneLast10 = normalizePhoneLast10(to);
-    // A scheduling card whose gate was rolled back is not sendable either
-    // (GATE_SMS_SCHEDULING_SUGGEST); it reads as no pending decision.
-    const decision = await require('../services/sms-suggest-mode').excludeGatedSchedulingSuggestions(
-      db('agent_decisions as ad')
-        .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
-        .leftJoin('customers as c', 'ad.customer_id', 'c.id')
-        .where({ 'ad.id': agentDecisionId, 'ad.status': 'pending_review' }),
+    const richLead = require('../services/sms-rich-lead-drafter');
+    // A scheduling or rich-lead card whose gate was rolled back is not sendable;
+    // it reads as no pending decision.
+    const decision = await richLead.excludeGatedRichLeadDrafts(
+      require('../services/sms-suggest-mode').excludeGatedSchedulingSuggestions(
+        db('agent_decisions as ad')
+          .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
+          .leftJoin('customers as c', 'ad.customer_id', 'c.id')
+          .where({ 'ad.id': agentDecisionId, 'ad.status': 'pending_review' }),
+        'ad',
+      ),
       'ad',
     )
       .select(
         'ad.id',
+        'ad.workflow',
         'ad.customer_id',
         'ad.sms_log_id',
         'ad.suggested_message',
@@ -196,25 +212,12 @@ async function verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomer
         's.created_at as inbound_created_at',
         's.from_phone as sms_from_phone',
         's.to_phone as sms_to_phone',
-        // Independent-review P1 (round 6, PR #5331): the customer's own
-        // inbound wording — the thing a tender/date the customer named must
-        // be bound against, since a confirmation must never bind a generic
-        // "we received your payment" to a DIFFERENT tender than the one the
-        // customer actually asked about. input_snapshot's own `sms.body` is
-        // the same text for a drafted card and is kept as the fallback in
-        // agent-decision-send-checks.js for a row with no linked sms_log.
         's.message_body as inbound_message',
-        'c.phone as customer_phone'
+        'c.phone as customer_phone',
       )
       .first();
-    const decisionPhoneMatches = sentPhoneLast10 && [
-      decision?.sms_from_phone,
-      decision?.sms_to_phone,
-      decision?.customer_phone,
-    ].some((phone) => normalizePhoneLast10(phone) === sentPhoneLast10);
-    const customerMatches = !trustedCustomerId || decision?.customer_id === trustedCustomerId;
-    if (!(decision?.id && customerMatches && decisionPhoneMatches)) return null;
-    if (typeof expectedSuggestedMessage === 'string' && decision.suggested_message !== expectedSuggestedMessage) return null;
+    if (!decisionMatchesRecipientAndDraft(decision, sentPhoneLast10, trustedCustomerId, expectedSuggestedMessage)) return null;
+    if (decision.workflow === richLead.WORKFLOW && !(await richLead.verifyLeadDecisionForSend({ decision, to, trustedCustomerId, fromNumber, resolveSender }))) return null;
 
     // House rule at the send boundary: check the OUTGOING body — the text
     // that will actually reach the customer — not the stored suggestion.
@@ -410,6 +413,27 @@ async function dispatchPrepLinkSend(preps, dispatch, actorId, recheck) {
 // POST /api/admin/communications/sms — send an SMS from admin
 const { linkedVisitIdsFrom } = require('../services/street-level-hold');
 
+async function recordVerifiedLeadSmsOutreach(leadIds, { to, cleanBody, result, performedBy }) {
+  const uniqueIds = [...new Set((leadIds || []).filter(Boolean).map(String))];
+  if (!uniqueIds.length) return;
+  try {
+    const { isRealProviderSend } = require('../services/sms-auto-send');
+    if (!isRealProviderSend(result)) return;
+    const { isOpenLeadRow } = require('../services/lead-statuses');
+    const { recordLeadSmsOutreach } = require('../services/lead-outreach');
+    for (const leadId of uniqueIds) {
+      const boundLead = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'phone', 'status', 'converted_at');
+      if (boundLead && fullPhoneLast10(boundLead.phone) === fullPhoneLast10(to) && isOpenLeadRow(boundLead)) {
+        await recordLeadSmsOutreach({ leadId, message: cleanBody, performedBy: performedBy || 'Admin' });
+      } else {
+        logger.debug(`[admin-communications] lead outreach skipped — leadId ${leadId} does not bind to this destination`);
+      }
+    }
+  } catch (outreachErr) {
+    logger.warn(`[admin-communications] lead outreach audit failed: ${outreachErr.message}`);
+  }
+}
+
 async function sendSmsHandler(req, res, next) {
   // req.ibAgentPins is set only by sendSmsFromBar (never an HTTP field); see the adapter below.
   const barPins = req.ibAgentPins || null;
@@ -585,6 +609,7 @@ async function sendSmsHandler(req, res, next) {
     // check actually validated a consultation link for (Codex #4709 r17 P2)
     // — a leadId riding a text with no consultation link records nothing.
     let outreachLeadId = null;
+    let estimateOutreachLeadId = null;
     reviewRequestEmail = req.body.reviewRequestEmail === true;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
     const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
@@ -778,7 +803,7 @@ async function sendSmsHandler(req, res, next) {
 
     let verifiedAgentDecision = null;
     if (agentDecisionId && agentDraft) {
-      verifiedAgentDecision = await verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody: body, expectedSuggestedMessage: barPins?.suggestedMessage });
+      verifiedAgentDecision = await verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody: body, expectedSuggestedMessage: barPins?.suggestedMessage, fromNumber, resolveSender: resolveStaffSender });
       // A supplied draft id that fails verification means the card the
       // operator is acting on is stale — most often another operator just
       // handled the same suggestion. Sending anyway risks a duplicate reply.
@@ -1010,8 +1035,10 @@ async function sendSmsHandler(req, res, next) {
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
       // The validated consultation lead (pasted link or composer insert)
-      // drives the outreach bookkeeping (Codex #4709 r13 + r17 P2).
+      // drives the consultation attempt tracking + outreach bookkeeping;
+      // validated lead-only estimate links also record lead outreach.
       outreachLeadId = bearerCheck.consultationLeadId || null;
+      estimateOutreachLeadId = bearerCheck.estimateLeadId || null;
       if (bearerCheck.statements) statementLinkIds = bearerCheck.statements;
       if (bearerCheck.preps) prepLinkSends = bearerCheck.preps;
       if (bearerCheck.moves) movingLinkMoveIds = bearerCheck.moves;
@@ -1709,37 +1736,9 @@ async function sendSmsHandler(req, res, next) {
     // — the SAME function, so the two routes can never drift (pre-push
     // Codex P1: this send is never rerouted there, only leadId rides
     // along). Fail-soft, same rule as the stamp above — the text already left.
-    if (outreachLeadId) {
-      try {
-        const { isRealProviderSend } = require('../services/sms-auto-send');
-        if (isRealProviderSend(result)) {
-          // outreachLeadId is the send check's validated lead; nothing
-          // yet confirms it's actually the lead THIS text went to (a
-          // changed recipient or a crafted request could otherwise mark an
-          // unrelated lead contacted with a false audit row — pre-push
-          // Codex P1). Re-bind it here with the SAME rule
-          // resolveConsultationLeadOnly (the /customer-link lead-only
-          // path) applies: the lead's own phone must match the
-          // destination's last ten digits, and the lead must still be
-          // open. A mismatch just skips recording — it never fails a send
-          // that already went out.
-          const { isOpenLeadRow } = require('../services/lead-statuses');
-          const boundLead = await db('leads').where({ id: outreachLeadId }).whereNull('deleted_at').first('id', 'phone', 'status', 'converted_at');
-          if (boundLead && fullPhoneLast10(boundLead.phone) === fullPhoneLast10(to) && isOpenLeadRow(boundLead)) {
-            const { recordLeadSmsOutreach } = require('../services/lead-outreach');
-            await recordLeadSmsOutreach({
-              leadId: outreachLeadId,
-              message: cleanBody,
-              performedBy: req.technician?.name || 'Admin',
-            });
-          } else {
-            logger.debug(`[admin-communications] lead outreach skipped — leadId ${outreachLeadId} does not bind to this destination`);
-          }
-        }
-      } catch (outreachErr) {
-        logger.warn(`[admin-communications] lead outreach audit failed: ${outreachErr.message}`);
-      }
-    }
+    await recordVerifiedLeadSmsOutreach([outreachLeadId, estimateOutreachLeadId], {
+      to, cleanBody, result, performedBy: req.technician?.name || 'Admin',
+    });
 
     let linkedDecisionSettlementComplete = true;
     if (verifiedAgentDecision && verifiedAgentDraft) {
@@ -1782,12 +1781,10 @@ async function sendSmsHandler(req, res, next) {
       reviewedBy: req.technicianId || 'Admin',
       note: 'Staff sent their own reply from the SMS inbox.',
     });
-
     // Accepted evidence stays linked until every known decision has durably
     // settled. Recovery can finish any partial bookkeeping from this row.
     if (realProviderSend && linkedDecisionSettlementComplete) await clearManualReservation();
-
-    res.json(reviewEmailOutcome ? { ...result, reviewEmail: reviewEmailOutcome } : result);
+    await require('../services/sms-inbox-triage').maybeClearInboxAfterRouteSend(req, { realProviderSend, likeTarget, barPins, to, customerId, sendStartedAt, isTechnician: isTechnicianRequest(req), logger }); res.json(reviewEmailOutcome ? { ...result, reviewEmail: reviewEmailOutcome } : result);
   } catch (err) {
     const catchProviderOutcome = err?.providerOutcome;
     const ambiguousProviderOutcome = autoSendExecutor.isAmbiguousProviderOutcome(catchProviderOutcome);
@@ -2167,6 +2164,16 @@ function technicianAllowedFromNumber(req, fromNumber) {
   return allowed.includes(normalizePhone(fromNumber)) ? fromNumber : undefined;
 }
 
+async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId) {
+  const contactColumns = relatedCommitmentId ? require('../utils/known-caller-phone').KNOWN_CALLER_PHONE_COLS : ['phone'];
+  if (contactColumns.some((column) => normalizedTo === normalizePhone(customer[column]))) return true;
+  if (!relatedCommitmentId) return false;
+  const original = await db('call_log as cl').where({ 'cl.customer_id': customer.id })
+    .whereIn('cl.id', db('call_commitments').select('call_log_id').where({ id: relatedCommitmentId, kind: 'callback', party: 'waves', status: 'open' }))
+    .first('cl.direction', 'cl.from_phone', 'cl.to_phone', 'cl.metadata');
+  return Boolean(original && normalizedTo === normalizePhone(require('../services/callback-cards').callbackTargetPhone(original)));
+}
+
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
 async function callHandler(req, res, next) {
@@ -2251,8 +2258,7 @@ async function callHandler(req, res, next) {
         .first();
       if (!customer) return res.status(404).json({ error: 'customerId not found' });
       const normalizedTo = normalizePhone(to);
-      const contactColumns = relatedCommitmentId ? require('../utils/known-caller-phone').KNOWN_CALLER_PHONE_COLS : ['phone'];
-      if (!normalizedTo || !contactColumns.some((column) => normalizedTo === normalizePhone(customer[column]))) {
+      if (!normalizedTo || !(await matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId))) {
         return res.status(400).json({ error: 'to must match the selected customer phone' });
       }
     } else if (!relatedCommitmentId) {
@@ -2312,7 +2318,7 @@ async function callHandler(req, res, next) {
         .where({ id: relatedCommitmentId, kind: 'callback', party: 'waves' })).forUpdate('cl').first('cl.*');
       const promise = original ? await trx('call_commitments as cc').where({ 'cc.id': relatedCommitmentId })
         .whereRaw(`NOT ${require('../services/call-commitments').staleAiRowSql('cc')}`).forUpdate('cc').first('cc.*') : null;
-      const target = String(original?.direction || '').startsWith('outbound') ? original.to_phone : original?.from_phone;
+      const target = require('../services/callback-cards').callbackTargetPhone(original);
       if (!promise || promise.status !== 'open' || !original || normalizePhone(target) !== normalizePhone(to)
         || (original.customer_id || null) !== (customer?.id || null)) {
         throw Object.assign(new Error('This callback changed. Refresh before calling.'), { status: 409 });
@@ -2426,8 +2432,7 @@ router.get('/log', async (req, res, next) => {
         'messages.id', 'messages.conversation_id', 'messages.direction', 'messages.body',
         'messages.delivery_status as status', 'messages.message_type',
         'messages.created_at', 'messages.media', 'messages.metadata', 'messages.is_read', 'messages.read_at', 'messages.twilio_sid',
-        'conversations.customer_id', 'conversations.our_endpoint_id',
-        'conversations.contact_phone',
+        'conversations.customer_id', 'conversations.our_endpoint_id', 'conversations.contact_phone', 'conversations.metadata as conv_metadata', 'conversations.inbox_handled_at', 'conversations.inbox_handled_by', 'conversations.inbox_pinned_at',
         'customers.first_name', 'customers.last_name', 'customers.phone as customer_phone'
       )
       .select(
@@ -2520,9 +2525,15 @@ router.get('/log', async (req, res, next) => {
     if (searchTerm) {
       const targetQuery = needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query;
       const matchingMessages = applyListSearch(targetQuery, searchTerm, {
+        nameExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+        ],
         textExprs: [
           'customers.first_name',
           'customers.last_name',
+          'customers.company_name',
           "CONCAT_WS(' ', customers.first_name, customers.last_name)",
           addressProjection.contactPhoneSql,
           addressProjection.endpointSql,
@@ -2545,8 +2556,7 @@ router.get('/log', async (req, res, next) => {
       }
     }
 
-    // Every filter applied, before paging: the anchor row is read through it.
-    const filtered = anchorSid ? query.clone() : null;
+    const filtered = query.clone();
     query = query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
 
     const requestedPage = parsePositiveInt(page) || 1;
@@ -2557,14 +2567,10 @@ router.get('/log', async (req, res, next) => {
       .offset((requestedPage - 1) * effectiveLimit);
     const hasMore = rowsPlusOne.length > effectiveLimit;
     const pageRows = hasMore ? rowsPlusOne.slice(0, effectiveLimit) : rowsPlusOne;
-    // The anchored message is older than a full newest-first page: add it (same
-    // projection and scoping) rather than page around it. hasMore / nextPage
-    // still describe the ordinary pages; a later page repeats the row harmlessly
-    // (clients merge by id).
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)
-      ? await filtered.where('messages.twilio_sid', anchorSid).first()
+      ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
-    const rawRows = anchorRow ? [...pageRows, anchorRow] : pageRows;
+    const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: isTechnicianRequest(req), excludePhones: ADMIN_PHONES, logger });
     const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
@@ -2623,6 +2629,7 @@ router.get('/log', async (req, res, next) => {
         responseReplyToMessageId: m.response_reply_to_message_id || null,
         responseCreatedAt: m.response_created_at || m.created_at,
         customerId: recipientCustomerId, customerName,
+        ...require('../services/sms-inbox-triage').triageFieldsForMessage(m, contactKey),
         // The row's linked customer even when the contact is one of their
         // service-contact numbers (customerId above is the REPLY recipient and
         // stays null then). Call actions send it as a soft customerIdHint,
@@ -2675,6 +2682,8 @@ router.get('/agent-draft', async (req, res, next) => {
     if (!isEnabled('smsSuggestMode')) q = q.whereNot('ad.workflow', SUGGEST_WORKFLOW);
     // Same for scheduling cards when GATE_SMS_SCHEDULING_SUGGEST is rolled back.
     q = require('../services/sms-suggest-mode').excludeGatedSchedulingSuggestions(q, 'ad');
+    const richLead = require('../services/sms-rich-lead-drafter');
+    q = richLead.excludeGatedRichLeadDrafts(q, 'ad', isTechnicianRequest(req));
 
     q = q
       .select(
@@ -2720,35 +2729,8 @@ router.get('/agent-draft', async (req, res, next) => {
       skipElapsedVisit: isElapsedSameDayVisit,
       logger,
     });
-    if (!row) return res.json({ draft: null, translation, threadContext, pendingDrafts });
-
-    const input = parseJson(row.input_snapshot, {});
-    res.json({
-      translation,
-      threadContext,
-      pendingDrafts,
-      draft: {
-        decisionId: row.id,
-        workflow: row.workflow,
-        detectedIntent: row.detected_intent,
-        confidence: row.confidence === null || row.confidence === undefined ? null : Number(row.confidence),
-        confidenceLabel: row.confidence_label || null,
-        suggestedMessage: row.suggested_message,
-        reasoningSummary: row.reasoning_summary || null,
-        scenarioLabel: input?.reply_training_hint?.scenarioLabel || null,
-        inboundMessage: input?.sms?.body || null,
-        // Deterministic comms-lint failures recorded at publish time — the
-        // card must show WHY a draft was flagged (it may have been demoted
-        // from auto-send), never present it as clean.
-        lintFailures: Array.isArray(input?.comms_lint) ? input.comms_lint : [],
-        // Codex r3 P1: the actions this draft promises (payment link,
-        // booking, escalation…) — persisted on the snapshot by
-        // publishSuggestion — so the reviewer sees them before sending,
-        // never only the prose that promises them.
-        intendedActions: Array.isArray(input?.intended_actions) ? input.intended_actions : [],
-        createdAt: row.created_at,
-      },
-    });
+    const resolved = await richLead.resolveVisibleAgentDraft({ row, phone: req.query.phone, customerId, pendingDrafts, parseJson });
+    res.json({ translation, threadContext, ...resolved });
   } catch (err) { next(err); }
 });
 
@@ -2791,6 +2773,9 @@ router.post('/messages/read', async (req, res, next) => {
     res.json({ success: true, updated, notificationsCleared });
   } catch (err) { next(err); }
 });
+
+// POST /api/admin/communications/conversations/triage — office-only 1-tap Done, Keep on top (pin), or unpin
+router.post('/conversations/triage', requireAdmin, require('../services/sms-inbox-triage').handleConversationTriagePost);
 
 const READ_BEFORE_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/;
 
@@ -3025,6 +3010,11 @@ router.get('/stats', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Rich cross-channel AI Draft middleware (active only when GATE_SMS_RICH_AI_DRAFT=true).
+router.use('/ai-draft', (req, res, next) => (req.method === 'POST'
+  ? require('../services/sms-rich-drafter').maybeHandleRichAiDraft(req, res, next, { isTechnician: isTechnicianRequest(req) })
+  : next()));
+
 // POST /api/admin/communications/ai-draft — generate AI reply for a customer message
 router.post('/ai-draft', async (req, res, next) => {
   try {
@@ -3095,15 +3085,15 @@ router.post('/ai-draft', async (req, res, next) => {
       laneId: 'sms_suggest',
       maxTokens: 200,
       jsonMode: false,
-      text: `You are responding as Waves Pest Control via SMS. Write a short, friendly reply (under 160 characters).
+      text: `You are responding as Waves via SMS. Write a short, friendly reply (under 160 characters).
 
-About Waves Pest Control:
+About Waves:
 - Family-owned pest control and lawn care in Southwest Florida
-- Services: pest control, lawn care, mosquito control, termite protection, rodent removal
+- Services: pest control, lawn care, mosquito control, termite protection, rodent trapping
 - Locations: Lakewood Ranch, Sarasota, Parrish, Venice
-- Phone: (941) 318-7612
-- Tone: Professional but warm, neighborly, genuine. Use "we" and "our".
-- Always helpful and solution-oriented
+- Main phone: (941) 297-5749
+- Brand rule: say "Waves" only (never the full company name), unsigned, no emojis
+- Tone: Warm, neighborly, genuine, direct. Use "we" and "our".
 
 ${customer ? `Customer: ${customer.first_name} ${customer.last_name}, ${customer.city || ''}, ${customer.waveguard_tier || ''} tier` : `Customer phone: ${customerPhone}`}
 
@@ -3111,7 +3101,7 @@ ${conversationContext ? `Recent conversation:\n${conversationContext}` : ''}
 
 ${lastMessage ? `Customer's last message: "${lastMessage}"` : 'No specific message to reply to — write a friendly check-in.'}
 
-Write ONLY the SMS reply text. Keep it under 160 characters. No quotes or labels.`,
+Write ONLY the SMS reply text. Keep it under 160 characters. No quotes, labels, or signatures.`,
     }, {
       validate: (result) => {
         const draft = String(result.text || '').trim();
@@ -3199,14 +3189,14 @@ function isElapsedSameDayVisit(svc, now = new Date()) {
 // 'rescheduled' placeholders (a same-day pending/confirmed row past its
 // window is a MISSED visit the rebook page serves); the appointment link
 // skips whatever its page renders as 'past' (GH Codex #3844 r10 P1).
-async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confirmed', 'rescheduled'], skip = isElapsedSameDayReschedulePlaceholder } = {}) {
+async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confirmed', 'rescheduled'], skip = isElapsedSameDayReschedulePlaceholder, dbi = db, now = new Date() } = {}) {
   const PAGE = 25;
   let svc = null;
   for (let offset = 0; ; offset += PAGE) {
-    const candidates = await db('scheduled_services')
+    const candidates = await dbi('scheduled_services')
       .whereIn('customer_id', customerIds)
       .whereIn('status', statuses)
-      .where('scheduled_date', '>=', etDateString())
+      .where('scheduled_date', '>=', etDateString(now))
       .where((qb) => qb
         .whereNull('source_action')
         .orWhereNotIn('source_action', DISPATCH_OWNED_PENDING_SOURCE_ACTIONS)
@@ -3230,7 +3220,7 @@ async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confi
       // street-level address hold the office has not cleared: no link to it (the SQL filter above
       // only drops the still-pending shape).
       if (isUnreviewedDispatchOwned(c)) continue;
-      if (!(await skip(c))) { svc = c; break; }
+      if (!(await skip(c, now))) { svc = c; break; }
     }
     if (svc || candidates.length < PAGE) break;
   }
@@ -3241,8 +3231,8 @@ async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confi
 // account_id = id, and rows created by webhook/call paths can carry NULL
 // until the lazy login-time adoption (backfill 20260721000000) — callers
 // pass the effective key (account_id || id).
-async function customerIdsForAccount(accountKey) {
-  const rows = await db('customers')
+async function customerIdsForAccount(accountKey, dbi = db) {
+  const rows = await dbi('customers')
     .whereNull('deleted_at')
     .where((qb) => qb.where({ account_id: accountKey }).orWhere({ id: accountKey }))
     .select('id');
@@ -3865,7 +3855,7 @@ function composerLinkBuilders(body = {}) {
   return {
     review_request: (ids, primaryId) => builders.buildReviewRequestLink(primaryId),
     pay_balance: (ids) => builders.buildPayBalanceLink(ids),
-    estimate: (ids) => builders.buildLatestEstimateLink(ids),
+    estimate: (ids) => (body.estimateId ? builders.buildLatestEstimateLink(ids, { estimateId: body.estimateId }) : builders.buildLatestEstimateLink(ids)),
     referral: (ids, primaryId) => builders.buildReferralLink(primaryId),
     // Lead consultation-booking link (lead-inspection-link-scope.md §4),
     // dark behind GATE_LEAD_INSPECTION_LINK. Per customer row like referral
@@ -4040,7 +4030,7 @@ async function resolveConsultationLeadOnly(last10, leadId) {
   // cannot drift on what counts as a still-open lead.
   const { isOpenLeadRow, applyOpenLeadPredicate } = require('../services/lead-statuses');
   if (leadId) {
-    const byId = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'first_name', 'phone', 'status', 'converted_at');
+    const byId = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'first_name', 'phone', 'status', 'converted_at', 'estimate_id');
     if (byId) {
       if (fullPhoneLast10(byId.phone) !== last10) {
         return { status: 404, error: 'That lead does not match the destination number' };
@@ -4062,7 +4052,7 @@ async function resolveConsultationLeadOnly(last10, leadId) {
   )
     .orderBy('created_at', 'desc')
     .limit(2)
-    .select('id', 'first_name', 'phone');
+    .select('id', 'first_name', 'phone', 'estimate_id');
   if (matches.length > 1) {
     return { status: 409, error: 'multiple leads share this number; pick the lead' };
   }
@@ -4073,13 +4063,14 @@ async function resolveConsultationLeadOnly(last10, leadId) {
 // found nothing (recipient 404), or null to fall through to that original
 // error (no lead either, or a different kind). Kept as its own function so
 // the route body below stays flat.
-async function consultationLeadOnlyResponse(kind, last10, leadId) {
-  if (kind !== 'consultation') return null;
+async function consultationLeadOnlyResponse(kind, last10, leadId, estimateId = null, rawPhone = null) {
+  if (kind !== 'consultation' && kind !== 'estimate') return null;
   const leadOnly = await resolveConsultationLeadOnly(last10, leadId);
   if (!leadOnly) return null;
   if (leadOnly.error) return { status: leadOnly.status, body: { error: leadOnly.error } };
-  const { buildLeadConsultationSmsLine } = require('../services/lead-consultation-link');
-  const result = (await buildLeadConsultationSmsLine(leadOnly.lead.id, leadOnly.lead.first_name)) || {};
+  const result = kind === 'estimate'
+    ? (await require('../services/composer-customer-links').buildLeadEstimateLink(leadOnly.lead, last10, { estimateId, rawPhone })) || {}
+    : (await require('../services/lead-consultation-link').buildLeadConsultationSmsLine(leadOnly.lead.id, leadOnly.lead.first_name)) || {};
   if (!result.url) return { status: 404, body: { error: result.reason || 'Nothing to link for this lead' } };
   // Rides back so the composer's eventual send can route through the
   // leads-page send route and pick up its audit trail (pre-push Codex P2).
@@ -4091,6 +4082,21 @@ async function consultationLeadOnlyResponse(kind, last10, leadId) {
 // (one the composer builds), a full 10-digit phone, and — for the Quick Links
 // review ask only — its delivery channel (owner ruling 2026-09-03: sms | email
 // | both). Returns { kind, last10, channel } or { status, error }.
+function parseCustomerLinkEntityIds(body, kind) {
+  const serviceId = body.serviceId ? String(body.serviceId) : null;
+  if (serviceId && !(UUID_RE.test(serviceId) && UUID_RE.test(String(body.customerId || '')))) {
+    return { status: 400, error: 'serviceId must be a valid visit id, sent with its customerId' };
+  }
+  const estimateId = body.estimateId ? String(body.estimateId) : null;
+  if (estimateId && (kind !== 'estimate' || !UUID_RE.test(estimateId))) {
+    return { status: 400, error: 'estimateId must be a valid estimate id, sent with kind=estimate' };
+  }
+  if (kind === 'estimate' && body.leadId && body.customerId) {
+    return { status: 400, error: 'Cannot specify both customerId and leadId for an estimate link' };
+  }
+  return { serviceId, estimateId };
+}
+
 function customerLinkRequest(body, builderByKind) {
   const kind = String(body.kind || '');
   if (!(kind in builderByKind)) return { status: 400, error: `kind must be one of ${Object.keys(builderByKind).join(', ')}` };
@@ -4098,11 +4104,26 @@ function customerLinkRequest(body, builderByKind) {
   if (!last10) return { status: 400, error: 'Enter a full 10-digit phone number first' };
   const channel = kind === 'review_request' ? String(body.channel || 'sms') : undefined;
   if (channel && !REVIEW_LINK_CHANNELS.includes(channel)) return { status: 400, error: 'channel must be one of sms, email, both' };
-  const serviceId = body.serviceId ? String(body.serviceId) : null;
-  if (serviceId && !(UUID_RE.test(serviceId) && UUID_RE.test(String(body.customerId || '')))) {
-    return { status: 400, error: 'serviceId must be a valid visit id, sent with its customerId' };
+  const ids = parseCustomerLinkEntityIds(body, kind);
+  if (ids.error) return ids;
+  return { kind, last10, channel, ...ids };
+}
+
+async function resolveRecipientOrLeadResponse(kind, body, request) {
+  const { last10, serviceId, estimateId } = request;
+  if (kind === 'estimate' && body.leadId) {
+    const leadRes = await consultationLeadOnlyResponse(kind, last10, body.leadId, estimateId, body.phone);
+    return { earlyResponse: leadRes || { status: 404, body: { error: 'Lead not found for that phone number' } } };
   }
-  return { kind, last10, channel, serviceId };
+  const recipient = await resolveComposerRecipient(body.customerId, last10, serviceId);
+  if (!recipient.error) return { customerIds: recipient.customerIds };
+  // Lead-only fallback only when NO customer was selected (Codex #4709
+  // r14 P1): a selected customer that went stale is reported as such,
+  // never silently swapped for a lead on the same phone.
+  const fallback = recipient.status === 404 && !body.customerId
+    ? await consultationLeadOnlyResponse(kind, last10, body.leadId, estimateId, body.phone)
+    : null;
+  return { earlyResponse: fallback || { status: recipient.status, body: { error: recipient.error } } };
 }
 
 async function customerLinkHandler(req, res) {
@@ -4111,25 +4132,16 @@ async function customerLinkHandler(req, res) {
     const builderByKind = composerLinkBuilders(body);
     const request = customerLinkRequest(body, builderByKind);
     if (request.error) return res.status(request.status).json({ error: request.error });
-    const { kind, last10, channel, serviceId } = request;
+    const { kind, last10, channel } = request;
     if (kind === 'statement') {
       const answer = await statementLinkInsert(require('../services/composer-customer-links'), last10, body.customerId);
       return res.status(answer.status).json(answer.body);
     }
 
     const { customerId } = body;
-    const recipient = await resolveComposerRecipient(customerId, last10, serviceId);
-    if (recipient.error) {
-      // Lead-only fallback only when NO customer was selected (Codex #4709
-      // r14 P1): a selected customer that went stale is reported as such,
-      // never silently swapped for a lead on the same phone.
-      const fallback = recipient.status === 404 && !customerId
-        ? await consultationLeadOnlyResponse(kind, last10, body.leadId)
-        : null;
-      if (fallback) return res.status(fallback.status).json(fallback.body);
-      return res.status(recipient.status).json({ error: recipient.error });
-    }
-    const { customerIds } = recipient;
+    const resolved = await resolveRecipientOrLeadResponse(kind, body, request);
+    if (resolved.earlyResponse) return res.status(resolved.earlyResponse.status).json(resolved.earlyResponse.body);
+    const { customerIds } = resolved;
 
     const recipientFirstName = await firstNameForPhone(last10, customerIds);
     const owner = await resolveLinkOwner(kind, customerIds, customerId, last10, { emailSend: EMAIL_SEND_CHANNELS.includes(channel) });
@@ -4644,17 +4656,13 @@ router.post('/blocked-numbers', requireAdmin, async (req, res, next) => {
       });
     }
 
-    const existing = await db('blocked_numbers').where({ number }).first();
-    if (existing) return res.json({ success: true, alreadyBlocked: true });
-
-    await db('blocked_numbers').insert({
+    const outcome = await require('../middleware/spam-block').upsertHardBlockNumber({
       number,
-      block_type: blockType || 'hard_block',
-      blocked_by: req.technicianId,
+      blockType: blockType || 'hard_block',
+      blockedBy: req.technicianId,
       reason: reason || null,
-      auto_blocked: false,
     });
-    res.json({ success: true });
+    res.json({ success: true, ...(outcome.alreadyBlocked ? { alreadyBlocked: true } : {}), ...(outcome.upgraded ? { upgraded: true } : {}) });
   } catch (err) { next(err); }
 });
 
@@ -5176,3 +5184,5 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };
+module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
+module.exports.customerIdsForAccount = customerIdsForAccount;

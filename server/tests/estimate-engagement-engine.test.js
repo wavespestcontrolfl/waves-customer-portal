@@ -1159,6 +1159,20 @@ describe('processDueJobs', () => {
     expect(defer.payload.attempts).toBeDefined(); // bounded by the 5-try cap
   });
 
+  test('an upcoming-assessment hold DEFERS the job without burning attempts so it resumes after the assessment completes', async () => {
+    customerConvertedSince.mockResolvedValue({ converted: true, reason: 'upcoming-assessment' });
+    enqueueProcessorHappyPath();
+
+    const result = await Engine.processDueJobs(NOW);
+
+    expect(result.sent).toBe(0);
+    const defer = writes.filter((w) => w.table === 'estimate_followup_jobs' && w.op === 'update').pop();
+    expect(defer.payload.status).toBeUndefined(); // still pending (not permanently skipped)
+    expect(defer.payload.due_at).toBeInstanceOf(Date);
+    expect(defer.payload.due_at.getTime()).toBeGreaterThan(NOW.getTime());
+    expect(defer.payload.attempts).toBeUndefined();
+  });
+
   test('guard-error retries are BOUNDED — the 5th failure fails the job closed (codex 2736 r14)', async () => {
     customerConvertedSince.mockResolvedValue({ converted: true, reason: 'guard-error' });
     enqueueProcessorHappyPath({ job: pendingJob({ attempts: 4 }) });

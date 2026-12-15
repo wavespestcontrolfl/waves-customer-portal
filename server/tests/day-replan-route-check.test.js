@@ -370,8 +370,8 @@ describe('runRouteCheck', () => {
       'setTimeout', 'clearTimeout'],
   }));
   afterEach(() => jest.useRealTimers());
-  // New Appointment's open-times box is shown (production, 11-20), so today's list is there to count.
-  const BOX_GATES = ['GATE_BEST_TIME_HINTS', 'GATE_OPEN_TIMES_BOX'];
+  // New Appointment's open-times box is shown when hints are on, so today's list is there to count.
+  const BOX_GATES = ['GATE_BEST_TIME_HINTS'];
   const savedBoxGates = BOX_GATES.map((name) => process.env[name]);
   beforeEach(() => { for (const name of BOX_GATES) process.env[name] = 'true'; });
   afterEach(() => BOX_GATES.forEach((name, i) => {
@@ -1219,10 +1219,9 @@ describe('runRouteCheck', () => {
       .toEqual([[1, '2026-11-19 17:00'], [1, '2026-11-19 17:00']]);
   });
 
-  test("slot rule, today (A2): with New Appointment's open-times box hidden, today is not counted and nothing is asked", async () => {
-    for (const hidden of ['GATE_OPEN_TIMES_BOX', 'GATE_BEST_TIME_HINTS']) {
+  test("slot rule, today (A2): with New Appointment's open-times box hidden (hints off), today is not counted and nothing is asked", async () => {
+    for (const hidden of ['GATE_BEST_TIME_HINTS']) {
       process.env.GATE_BEST_TIME_HINTS = 'true';
-      process.env.GATE_OPEN_TIMES_BOX = 'true';
       delete process.env[hidden];
       findAvailableSlots.mockClear();
       inactiveCapabilitiesForServices.mockClear();

@@ -124,13 +124,15 @@ async function hasUnblockedVisitGroup(conn, visitId) {
 // (AGENTS.md — see deadLinkGuardVerdict's header for the fuller rationale)
 // — no behavior change.
 async function linkSuppressedByVisitGroup(svc, scheduledServiceId) {
-  if (!svc.visit_id) return false;
-  try {
-    return !(await hasUnblockedVisitGroup(db, svc.visit_id));
-  } catch (vgErr) {
-    logger.warn(`[reschedule-link] grouped-visit check failed for ${scheduledServiceId} — link suppressed: ${vgErr.message}`);
-    return true;
+  if (svc.visit_id) {
+    try {
+      return !(await hasUnblockedVisitGroup(db, svc.visit_id));
+    } catch (vgErr) {
+      logger.warn(`[reschedule-link] grouped-visit check failed for ${scheduledServiceId} — link suppressed: ${vgErr.message}`);
+      return true;
+    }
   }
+  return require('./multi-service-booking-split').hasSameSlotSplitSibling(db, svc);
 }
 
 // Dead-link guard (C3/C6, see header) — the same chokepoint every OTHER
@@ -179,7 +181,7 @@ async function buildRescheduleLink(scheduledServiceId, { customerId = null, reus
     if (!scheduledServiceId) return { url: null, line: '' };
     const svc = await db('scheduled_services')
       .where({ id: scheduledServiceId })
-      .first('id', 'customer_id', 'reschedule_token', 'source_action', 'status', 'customer_confirmed',
+      .first('id', 'customer_id', 'property_id', 'technician_id', 'reschedule_token', 'source_action', 'status', 'customer_confirmed',
         'visit_id', 'scheduled_date', 'window_start', 'window_end', 'office_move_approved_for',
         // Quick Move customer-pick hand-off: a windowless visit with this set still gets its link.
         'customer_pick_by');

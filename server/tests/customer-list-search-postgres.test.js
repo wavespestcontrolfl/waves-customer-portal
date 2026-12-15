@@ -260,4 +260,134 @@ postgres('customer list search PostgreSQL behavior', () => {
       ]);
     });
   });
+
+  test('does not false-match emails, street names, or the same first-name word on short surname prefix searches', async () => {
+    await withCustomers(async (trx) => {
+      await trx('customers').insert([
+        {
+          id: '00000000-0000-4000-8000-000000000020',
+          first_name: 'Joren',
+          last_name: 'Corwin',
+          email: 'corwin@example.invalid',
+          address_line1: '101 Synthetic Pine Way',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000021',
+          first_name: 'Joren',
+          last_name: 'Crandall',
+          email: 'crandall@example.invalid',
+          address_line1: '202 Synthetic Oak Rd',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000022',
+          first_name: 'Joren',
+          last_name: 'Halstead',
+          email: 'halstead@example.com',
+          address_line1: '303 Synthetic Creek Pl',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000023',
+          first_name: 'Chris',
+          last_name: 'Halstead',
+          email: 'chris.halstead@example.com',
+          address_line1: '404 Synthetic Maple Ct',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000024',
+          first_name: 'Chris',
+          last_name: 'Corwin',
+          email: 'chris.corwin@example.invalid',
+          address_line1: '505 Synthetic Elm Dr',
+          city: 'Fixtureville',
+        },
+      ]);
+
+      expect(await matchingIds(trx, 'Joren c')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+        '00000000-0000-4000-8000-000000000021',
+      ]);
+      expect(await matchingIds(trx, 'Joren cr')).toEqual([
+        '00000000-0000-4000-8000-000000000021',
+      ]);
+      expect(await matchingIds(trx, 'Joren co')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+      ]);
+      // Reversed initial + last name still matches
+      expect(await matchingIds(trx, 'J Corwin')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+      ]);
+      // "Chris C" and "C Chris" must NOT self-match "Chris Halstead"
+      expect(await matchingIds(trx, 'Chris C')).toEqual([
+        '00000000-0000-4000-8000-000000000024',
+      ]);
+      expect(await matchingIds(trx, 'C Chris')).toEqual([
+        '00000000-0000-4000-8000-000000000024',
+      ]);
+      // "Ann A" must match "Ann Adams" and NOT "Anna Smith" (compact match must not bypass distinct words)
+      await trx('customers').insert([
+        {
+          id: '00000000-0000-4000-8000-000000000025',
+          first_name: 'Ann',
+          last_name: 'Adams',
+          email: 'ann.adams@example.invalid',
+          address_line1: '606 Synthetic Birch Ln',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000026',
+          first_name: 'Anna',
+          last_name: 'Smith',
+          email: 'anna.smith@example.invalid',
+          address_line1: '707 Synthetic Cedar Ln',
+          city: 'Fixtureville',
+        },
+      ]);
+      expect(await matchingIds(trx, 'Ann A')).toEqual([
+        '00000000-0000-4000-8000-000000000025',
+      ]);
+      // Spaced compound surnames ("De La Cruz", "Elena De La Cru", "O Neill") still find
+      // unseparated/hyphenated surnames ("Delacruz-Smith", "ONeill"), and primary-address
+      // token searches ("Oak Rd") still find "100 Oak Grove Rd" with homes: false
+      await trx('customers').insert([
+        {
+          id: '00000000-0000-4000-8000-000000000027',
+          first_name: 'Elena',
+          last_name: 'Delacruz-Smith',
+          email: 'elena@example.invalid',
+          address_line1: '100 Oak Grove Rd',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000028',
+          first_name: 'Pat',
+          last_name: 'ONeill',
+          email: 'pat@example.invalid',
+          address_line1: '808 Synthetic Spruce Way',
+          city: 'Fixtureville',
+        },
+      ]);
+      expect(await matchingIds(trx, 'De La Cruz')).toEqual([
+        '00000000-0000-4000-8000-000000000027',
+      ]);
+      expect(await matchingIds(trx, 'Elena De La Cru')).toEqual([
+        '00000000-0000-4000-8000-000000000027',
+      ]);
+      expect(await matchingIds(trx, 'O Neill')).toEqual([
+        '00000000-0000-4000-8000-000000000028',
+      ]);
+      expect(await matchingIds(trx, 'Oak Rd', { homes: false })).toEqual([
+        '00000000-0000-4000-8000-000000000027',
+        '00000000-0000-4000-8000-000000000021',
+      ]);
+      // Surname + 2-letter state abbreviation ("Corwin FL") still matches Florida customers
+      await trx('customers').where('id', '00000000-0000-4000-8000-000000000020').update({ state: 'FL' });
+      expect(await matchingIds(trx, 'Corwin FL')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+      ]);
+    });
+  });
 });

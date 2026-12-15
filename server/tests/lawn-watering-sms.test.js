@@ -1117,8 +1117,26 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
   test('gate on: sends natural tech-voice text with keep-off line FIRST after verifying active template', async () => {
     const out = await sendVoice();
     expect(out.result).toEqual({ status: 'sent' });
-    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it dries, is watered in, and dries again (your tech confirms timing). Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+    expect(out.body).not.toMatch(/confirms? timing/i);
     expect(out.getTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  test('liquid hold + granular water-in keeps watered_in_and_dry keep-off, hold condition, and lawful morning window without tech-confirms hedge', async () => {
+    const out = await sendVoice({
+      instruction: frozen({
+        state: 'hold_then_water_in',
+        holdUntil: parseETDateTime('2026-11-13T17:00').toISOString(),
+        holdUntilLabel: 'Fri 5 PM',
+        holdUntilPlanLabel: 'Fri 5 PM and the spray has dried',
+        waterInBy: parseETDateTime('2026-11-14T17:00').toISOString(),
+        waterInByLabel: 'Sat 5 PM',
+      }),
+      reentryRule: 'watered_in_and_dry',
+    });
+    expect(out.result).toEqual({ status: 'sent' });
+    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Hold off watering until Fri 5 PM and it's dry, then run about 1/4 inch Sat morning (12:01-4 AM, ok on an off day).");
+    expect(out.body).not.toMatch(/confirms? timing/i);
   });
 
   test('uses tech first name only when completingTechnicianId matches assigned svc.technician_id', async () => {

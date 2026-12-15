@@ -252,6 +252,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
   if (Array.isArray(estData.priorQualifyingServices) && estData.priorQualifyingServices.length) {
     updatedInputs.priorQualifyingServices = estData.priorQualifyingServices;
   }
+  require('./estimate-client-identity-fields').preserveStoredNonMemberRecurringFlag(updatedInputs, estData);
 
   // The lawn list mode the saved estimate priced with (no pin when it priced no lawn).
   Object.assign(updatedInputs, require('./estimate-floor-signal-replay').savedLawnCostPlusSignal(estData));

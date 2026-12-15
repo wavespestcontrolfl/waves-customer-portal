@@ -173,18 +173,12 @@ const SCHEDULED_ESTIMATE_RETRY_DELAY_MS = 5 * 60 * 1000;
 const CONTENT_REGISTRY_LIVE_STATUSES = ['matched', 'astro_only', 'astro_changed_since_sync', 'db_changed_since_sync', 'conflict', 'db_published_missing_astro'];
 const CONTENT_REGISTRY_LIVE_LIMIT = 300;
 
+const EXACT_SCHEDULED_PURPOSES = { job_owner_reply: 'applicant_reply', visit_summary: 'service_completion', post_visit_followup: 'post_visit_followup' };
+
 function purposeForScheduledMessageType(messageType, { hasCustomer = true } = {}) {
   const type = String(messageType || '').toLowerCase();
-  // Deposit receipts requeued from a quiet-hours hold must replay under the
-  // same policy the immediate send enforced: payment_receipt (prefs-gated)
-  // for customer-linked rows; lead rows have no customerId so they replay
-  // under the transactional-grade conversational policy with the forwarded
-  // consent basis — payment_receipt would hard-require a customerId.
-  // Recruiting texts held by the send window replay under their own
-  // applicant purpose (audience 'applicant' rides claimMeta.audience).
-  if (type === 'job_owner_reply') return 'applicant_reply';
+  if (EXACT_SCHEDULED_PURPOSES[type]) return EXACT_SCHEDULED_PURPOSES[type];
   if (type.startsWith('job_')) return type.slice('job_'.length);
-  if (type === 'visit_summary') return 'service_completion';
   if (type === 'deposit_receipt') return hasCustomer ? 'payment_receipt' : 'conversational';
   // Deferred completion texts (service_complete*, service_report_v1*) replay
   // under the appointment purpose the immediate dispatch send enforced.
@@ -822,6 +816,51 @@ function nightPassLockOptions() {
   return { recordHealth: false, waitForLockMs: NIGHT_PASS_LOCK_WAIT_MS };
 }
 
+async function runMorningEstimateSweeps() {
+  logger.info('Running: converted-customer estimate archive sweep');
+  try {
+    const { archiveConvertedOpenEstimates } = require('./estimate-conversion-guard');
+    await archiveConvertedOpenEstimates();
+  } catch (err) {
+    logger.error(`Converted-estimate archive sweep failed — skipping estimate expiration status flips this run: ${err.message}`);
+    // Skipping expiration must NOT skip the terminal-deposit refund sweep
+    // that runs inside it — that sweep is the only daily self-healing path
+    // for stranded deposit refunds, and an archive-sweep bug must never
+    // block customer money. Run it directly instead.
+    try {
+      const { sweepTerminalEstimateDeposits } = require('./estimate-deposits');
+      await sweepTerminalEstimateDeposits();
+    } catch (e) {
+      logger.error(`Terminal-estimate deposit sweep failed: ${e.message}`);
+    }
+    return;
+  }
+  // Expired estimates whose customer booked later count as won. Own
+  // try/catch: a failure here must not stop expiration.
+  try {
+    const { reclaimExpiredConvertedEstimates } = require('./estimate-conversion-guard');
+    await reclaimExpiredConvertedEstimates();
+  } catch (err) {
+    logger.error(`Expired-estimate booked-won reclaim failed: ${err.message}`);
+  }
+  // Narrow email decline auto-close (shadow by default behind
+  // GATE_ESTIMATE_REPLY_AUTO_CLOSE; owner ruling 2026-12-14). Runs before
+  // expiration so explicit declines close (or log shadow hits) cleanly.
+  try {
+    const { sweepEstimateReplyDeclines } = require('./estimate-reply-decline-sweep');
+    await sweepEstimateReplyDeclines();
+  } catch (err) {
+    logger.error(`Estimate reply-decline sweep failed: ${err.message}`);
+  }
+  logger.info('Running: Estimate expiration sweep');
+  try {
+    const { runEstimateExpiration } = require('./estimate-expiration');
+    await runEstimateExpiration();
+  } catch (err) {
+    logger.error(`Estimate expiration sweep failed: ${err.message}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -1093,6 +1132,14 @@ function initScheduledJobs() {
     return;
   }
 
+  cron.schedule('* * * * *', async () => {
+    try {
+      await require('./schedule-block-reminders').processDueScheduleBlockReminders();
+    } catch (err) {
+      logger.error(`[schedule-block-reminders] sweep failed: ${err.code || err.name}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // Public forecast history: first successful snapshot per city / ET day.
   // Afternoon retry fills weather gaps, never rewrites morning predictions.
   cron.schedule('15 8,14 * * *', async () => {
@@ -1363,6 +1410,18 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // EVERY 5 MIN — reconcile missed Realtime V2 staff callback cards/commitments (call-commitments-watchdog owns the 30-biz-min overdue bell).
+  cron.schedule('*/5 * * * *', async () => {
+    try {
+      if (!require('../config/feature-gates').voiceRealtimeV2Live()) return;
+      await runExclusive('voice-v2-callback-overdue', async () => {
+        await require('./voice-agent/realtime-v2-callbacks').sweepOverdueVoiceV2Callbacks();
+      });
+    } catch (err) {
+      logger.error(`[voice-v2-callbacks] reconcile sweep failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -2399,6 +2458,46 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`[route-check] tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 4:25AM (+ 5:15AM catch-up) — Auto-Dispatch Nightly Audit Email
+  // (owner 2026-12-04). Emails a plain-English summary of moves, errors,
+  // overlaps, split visits, and proofreader holds to contact@ once per ET day,
+  // and raises an in-app admin alert on high-severity bugs/failures.
+  // =========================================================================
+  for (const [auditCron, isCatchUpTick] of [['25 4 * * *', false], ['15 5 * * *', true]]) {
+    cron.schedule(auditCron, async () => {
+      if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
+      try {
+        await runExclusive('auto-dispatch-audit-email', async () => {
+          const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
+          const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+          if (res && (res.skipped === 'query_failed' || res.error === true)) {
+            throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+          }
+        });
+      } catch (err) {
+        logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+      }
+    }, { timezone: 'America/New_York' });
+  }
+
+  // =========================================================================
+  // DAILY 5:20AM ET — Expire Stale AI Message Drafts (owner 2026-12-04).
+  // Marks pending drafts >48h old or superseded by an outbound reply as
+  // rejected so stale drafts stop piling up. Zero customer SMS, $0 spend.
+  // =========================================================================
+  cron.schedule('20 5 * * *', async () => {
+    if (!isEnabled('cronJobs')) return;
+    try {
+      await runExclusive('stale-message-draft-expiry', async () => {
+        const { expireStaleMessageDrafts } = require('./messaging/draft-expiry');
+        await expireStaleMessageDrafts({ now: new Date() });
+      });
+    } catch (err) {
+      logger.error(`[draft-expiry] cron failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -6367,7 +6466,7 @@ function initScheduledJobs() {
       // on what was held back and why (docs/sms-unanswered-reply.md).
       if (result?.scanned || result?.attempted) {
         const refused = Object.entries(result.refused || {}).map(([why, n]) => `${why}=${n}`).join(' ') || 'none';
-        logger.info(`[sms-unanswered] sweep: scanned=${result.scanned} attempted=${result.attempted} sent=${result.sent} refused: ${refused}`);
+        logger.info(`[sms-unanswered] sweep: scanned=${result.scanned} attempted=${result.attempted} sent=${result.sent} shadow=${result.shadowWouldSend || 0} refused: ${refused}`);
       }
     } catch (err) {
       // name/code only: knex errors can carry bound customer text (PII)
@@ -7363,7 +7462,7 @@ function initScheduledJobs() {
             );
           }
           return require('./messaging/deferred-replay-registry')
-            .dispatchDeferredReplay(claimMeta.entry_point, replayDispatchMeta, () => sendCustomerMessage(replayInput));
+            .dispatchDeferredReplay(claimMeta.entry_point, replayDispatchMeta, (overrides) => sendCustomerMessage({ ...replayInput, ...overrides }));
           };
           const smsResult = await dispatchScheduledSms(msg, claimMeta, sendReplay,
           purpose, SCHEDULED_SMS_MAX_ATTEMPTS, toPhone);
@@ -9506,41 +9605,7 @@ function initScheduledJobs() {
   // See estimate-conversion-guard.js for why the sweep never auto-flips
   // status to accepted.
   // =========================================================================
-  cron.schedule('0 6 * * *', async () => {
-    logger.info('Running: converted-customer estimate archive sweep');
-    try {
-      const { archiveConvertedOpenEstimates } = require('./estimate-conversion-guard');
-      await archiveConvertedOpenEstimates();
-    } catch (err) {
-      logger.error(`Converted-estimate archive sweep failed — skipping estimate expiration status flips this run: ${err.message}`);
-      // Skipping expiration must NOT skip the terminal-deposit refund sweep
-      // that runs inside it — that sweep is the only daily self-healing path
-      // for stranded deposit refunds, and an archive-sweep bug must never
-      // block customer money. Run it directly instead.
-      try {
-        const { sweepTerminalEstimateDeposits } = require('./estimate-deposits');
-        await sweepTerminalEstimateDeposits();
-      } catch (e) {
-        logger.error(`Terminal-estimate deposit sweep failed: ${e.message}`);
-      }
-      return;
-    }
-    // Expired estimates whose customer booked later count as won. Own
-    // try/catch: a failure here must not stop expiration.
-    try {
-      const { reclaimExpiredConvertedEstimates } = require('./estimate-conversion-guard');
-      await reclaimExpiredConvertedEstimates();
-    } catch (err) {
-      logger.error(`Expired-estimate booked-won reclaim failed: ${err.message}`);
-    }
-    logger.info('Running: Estimate expiration sweep');
-    try {
-      const { runEstimateExpiration } = require('./estimate-expiration');
-      await runEstimateExpiration();
-    } catch (err) {
-      logger.error(`Estimate expiration sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('0 6 * * *', runMorningEstimateSweeps, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 6:35AM ET — Lead staleness sweep
@@ -9970,12 +10035,10 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 30 MIN (:14/:44 — own minutes) — Multi-touch review cadence driver (Day 0/3/4 SMS+email).
-  // GATE_REVIEW_SENDER_EVERY_5_MIN: every 5 minutes on the same offset
-  // (:04 ... :59). The cron fires on all of those minutes; the body runs only
-  // on the minutes reviewCadenceTickMinutes() names, so the Reviews page and
-  // the completion panel show the ticks it really runs on. A late callback
-  // (a busy loop can push it past the minute) still counts as its minute.
+  // EVERY 5 MIN (:04 ... :59 — own minutes) — Multi-touch review cadence driver (Day 0/3/4 SMS+email).
+  // The cron fires on the minutes reviewCadenceTickMinutes() names (also
+  // handling a callback pushed past its minute), matching the Reviews page
+  // ticks and the completion panel preview.
   // Advances operator-started review_sequences whose next_run_at has passed,
   // auto-stopping on review/opt-out. Dark behind GATE_REVIEW_SEQUENCES so a
   // preview/dev env with live creds can't text/email real customers.
@@ -9997,20 +10060,6 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Review sequence processing failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // DAILY 10:36 AM ET — yearly review ask (GATE_REVIEW_YEARLY_ASK, owner 2026-11-20, Tech Rewards
-  // plan D6-R1). Runs every day, gate on or off: off only counts and logs the volume and writes
-  // nothing; on enrolls one ask per customer near their service anniversary through the normal
-  // review cadence (every guard applies there). A re-run the same day finds the yearly
-  // sequence and picks nobody.
-  cron.schedule('36 10 * * *', async () => {
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      await runExclusive('review-yearly-ask', () => require('./review-yearly-ask').runYearlyReviewAsk());
-    } catch (err) {
-      logger.error(`[review-yearly-ask] daily run failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

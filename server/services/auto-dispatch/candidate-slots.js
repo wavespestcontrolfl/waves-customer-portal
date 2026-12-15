@@ -40,8 +40,9 @@
 const { findAvailableSlots } = require('../scheduling/find-time');
 const { etDateString, addETDays, etParts } = require('../../utils/datetime-et');
 const { resolveGeo, driveMin, haversine, HQ } = require('./geo');
+const { clampDateWindow } = require('./package-followup-guard');
 const { toDateStr, shiftDateStr } = require('./dates');
-const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
+const { clampHardDateBounds } = require('./placement-guards');
 const { flexCandidateRules } = require('./flex-tier');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { isActiveRouteStop } = require('./overlap-predicate');
@@ -109,6 +110,8 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.visit_id',
   'scheduled_services.customer_id',
   'scheduled_services.property_id',
+  'scheduled_services.source_estimate_id',
+  'scheduled_services.recurring_parent_id',
   'scheduled_services.route_order',
   'scheduled_services.created_at',
   'scheduled_services.reservation_policy_version',
@@ -197,6 +200,8 @@ function rowToDayStop(r) {
     followup_included: r.followup_included,
     notes: r.notes,
     estimated_duration_minutes: r.estimated_duration_minutes,
+    ...(r.property_sizing ? { property_sizing: r.property_sizing } : {}),
+    ...(r.is_new_visit === true ? { is_new_visit: true } : {}),
   };
 }
 
@@ -221,6 +226,8 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     followup_included: service.followup_included,
     notes: service.notes,
     estimated_duration_minutes: service.estimated_duration_minutes,
+    ...(service.property_sizing ? { property_sizing: service.property_sizing } : {}),
+    ...(service.is_new_visit === true ? { is_new_visit: true } : {}),
     window_start: service.window_start,
     window_end: service.window_end,
     preserveCapacity: preservesCapacity(service),
@@ -286,6 +293,7 @@ async function loadDayStopRows(db, { technicianIds, dates, excludeIds }) {
     .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id');
   if (ids.length) query.whereNotIn('scheduled_services.id', ids);
   const rows = await query.select(...DAY_STOP_COLUMNS, ...DAY_STOP_KEY_COLUMNS);
+  await require('../property-sizing-sync').attachPropertySizing(db, rows);
   return rows
     .map((r) => ({ ...rowToDayStop(r), scheduled_date: r.scheduled_date, dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
     .filter(isActiveRouteStop);
@@ -378,25 +386,39 @@ function skipEvaluation(code, message, cause) {
 // the tapped row — so the evaluation is abandoned (GROUP_CONTEXT_UNAVAILABLE,
 // which the orchestrator records as a no-change skip).
 const GROUP_CONTEXT_UNAVAILABLE = 'GROUP_CONTEXT_UNAVAILABLE';
+async function attachUnitSizing(db, service, siblings) {
+  if (!db || !service) return;
+  await require('../property-sizing-sync').attachPropertySizing(db, [service, ...(siblings || [])]);
+}
+
 async function loadGroupContext(db, service) {
   const selfId = String(service.id);
   const standalone = { excludeIds: new Set([selfId]), siblings: [], visitWindowStart: null };
-  if (!service.visit_id) return standalone;
+  if (!service.visit_id) {
+    await attachUnitSizing(db, service, []);
+    return standalone;
+  }
   try {
     const { openMembers } = require('../visit-groups');
     const members = await openMembers(db, service.visit_id);
     const excludeIds = new Set([selfId, ...(members || []).map((m) => String(m.id))]);
     const siblingIds = [...excludeIds].filter((id) => id !== selfId);
-    if (!siblingIds.length) return { ...standalone, excludeIds };
+    if (!siblingIds.length) {
+      await attachUnitSizing(db, service, []);
+      return { ...standalone, excludeIds };
+    }
     const [siblings, visit] = await Promise.all([
       db('scheduled_services')
         .whereIn('id', siblingIds)
         .select(
-          'id', 'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
+          'id', 'customer_id', 'property_id', 'source_estimate_id', 'recurring_parent_id',
+          'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+          'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
           'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
         ),
       db('service_visits').where({ id: service.visit_id }).first('window_start'),
     ]);
+    await attachUnitSizing(db, service, siblings);
     return {
       excludeIds,
       siblings: siblings.map((sib) => ({ ...sib, preserveCapacity: preservesCapacity(sib) })),
@@ -1174,8 +1196,8 @@ function violatesPreferredDay(dateStr, prefs) {
 // slot's start falls outside it. Uses preferred_time_window (the EXPLICIT pref),
 // NOT effective/default — the service-type default window is soft scoring only.
 // Boundary semantics mirror scoring.js: [startMin, endMin).
-function violatesPreferredTime(startTime, prefs) {
-  const win = prefs.preferred_time_window;
+function violatesPreferredTime(startTime, prefs, ctx) {
+  const win = prefs.preferred_time_window || (ctx && ctx.packageFollowup && ctx.packageFollowup.halfDayWindow);
   if (!win) return false;
   const startMin = hhmmToMin(startTime);
   if (startMin == null) return false; // unparseable start → don't hard-drop
@@ -1395,7 +1417,7 @@ const HARD_FILTERS = [
   ['sibling', (slot, h) => h.siblingDates.has(slot.date)],
   ['weekend', (slot, h) => h.service.skip_weekends === true && isWeekendDay(slot.date)],
   ['preferred_day', (slot, h) => violatesPreferredDay(slot.date, h.prefs)],
-  ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs)],
+  ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs, h.ctx)],
   ['mowing_day', (slot, h) => mowingDays.blocksDay(slot.date, h.mowing)],
   ['south_day_kept', (slot, h) => southDayKept.blocks(slot.date, h.south, slotTechId(slot))],
   ['other_tech', (slot, h) => h.ctx.keepTech === true && !!h.service.technician_id && String(slotTechId(slot)) !== String(h.service.technician_id)],
@@ -1638,31 +1660,16 @@ function searchWindow(service, ctx) {
     dateTo = shiftDateStr(origDate, tol);
     if (!dateTo || dateTo > horizonCap) dateTo = horizonCap;
   }
-  // Customer re-anchors carry a permanent due date. Repeated route nudges
-  // must stay within the SAME ±3 days, including when route tiers are off.
-  if (service.recurring_dispatch_due_date) {
-    const due = toDateStr(service.recurring_dispatch_due_date);
-    const dueFrom = shiftDateStr(due, -3);
-    const dueTo = shiftDateStr(due, 3);
-    if (!service.window_start) {
-      // No promised time to freeze: first placement can use tomorrow onward.
-      dateFrom = etDateString(addETDays(ctx.nowDate, 1));
-      dateTo = horizonCap;
-    }
-    if (dateFrom < dueFrom) dateFrom = dueFrom;
-    if (dateTo > dueTo) dateTo = dueTo;
+  // Customer re-anchors carry a permanent due date (±3 days), and lawn_rounds_9
+  // visits never leave their round. Both hard bounds share placement-guards.js
+  // with apply.js, two-way-swap.js, and full-day-repack.js.
+  if (service.recurring_dispatch_due_date && !service.window_start) {
+    // No promised time to freeze: first placement can use tomorrow onward.
+    dateFrom = etDateString(addETDays(ctx.nowDate, 1));
+    dateTo = horizonCap;
   }
-  // A lawn_rounds_9 visit never leaves its round: a ±3 day hand-off or a ±5
-  // day flex move off the first or last days of a round would land in the next
-  // round, leaving this one empty and that one with two. A window that
-  // collapses is handled by the caller (dateFrom > dateTo).
-  if (service.recurring_pattern === LAWN_ROUNDS_9) {
-    const round = roundOf(toDateStr(service.recurring_dispatch_due_date) || toDateStr(service.scheduled_date));
-    if (round) {
-      if (dateFrom < round.start) dateFrom = round.start;
-      if (dateTo > round.end) dateTo = round.end;
-    }
-  }
+  ({ dateFrom, dateTo } = clampHardDateBounds(service, dateFrom, dateTo));
+  ({ dateFrom, dateTo } = clampDateWindow(dateFrom, dateTo, ctx?.packageFollowup?.dateBounds));
   return { dateFrom, dateTo };
 }
 

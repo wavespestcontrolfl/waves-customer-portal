@@ -19,7 +19,10 @@
  */
 const { HUMAN_PROSE_RULES } = require('../llm/human-prose-rules');
 
-const SPECIALTY_REPORT_VOICE_VERSION = 'specialty_report_voice_v1';
+// Owner 2026-12-08 ("all rec"): tech-voice-first weighting (v2) anchors the
+// report on the technician's dictated note, fixes verb tense and obvious
+// voice-to-text typos, and uses customer comms only when directly relevant.
+const SPECIALTY_REPORT_VOICE_VERSION = 'specialty_report_voice_v2';
 
 // The remaining-service modules this voice serves (remaining-service-copy-
 // prompts.js). A visit gets it only when every module it resolves to is here;
@@ -133,6 +136,9 @@ THE VOICE
 - Never say we talked with, spoke with or met the customer unless the note says so, and never say what the customer did not mention, report or ask about.
 - Say what we saw and did. Never write "recorded", "noted", "documented", "logged", "assessed", "scope", "service area", "the record", "the form" or "the notes": those are words from the inputs, not words a customer uses.
 - Use the words a homeowner uses: "the stations around the house", "the attic", "under the kitchen sink", "the shrubs along the fence", "the gaps where rats could get in". Not "harborage", "conducive conditions", "entry points", "runways", "resting sites".
+- Give primary weight to the technician's dictated visit note (TECHNICIAN NOTE). Clean up verb tense and obvious voice-to-text typos, preserve every specific place, sighting and piece of work the technician named, and organize them naturally across the four sections.
+- Use WHAT THE CUSTOMER TOLD US (relevant texts, emails and call concerns) ONLY to enhance the report when the message directly relates to this visit's service line or problem. Ignore unrelated services or scheduling chatter, and never let a customer message overshadow what the technician saw and did today.
+- When the technician note is very brief (under 8 words) with no sighting and no relevant customer message, keep all four sections tight and strictly factual without padding.
 - Say what a treatment does in one plain clause when HOW IT WORKS or an EXPECTATIONS line supplies it and it helps the customer understand what they will see ("a growth regulator, which stops young roaches from growing up and breeding"). When PRODUCT FACTS are supplied, say what a treatment was for today only from its own "tagged today for" or from the note: "mainly used for" is what it is generally used for, never why we used it today. Never copy a HOW IT WORKS line, never explain chemistry ("detect", "active ingredient", "pheromone", "uptake"), and never add a pest, a lasting period or an effect those lines do not state.
 - Office work is not service work. Leave out texts, links, calls, emails, notifications and messages passed to someone, even when PROMISES lists them.
 - The activity level goes in the words the inputs use ("heavy", "moderate", "light"), never a softer or a stronger word.

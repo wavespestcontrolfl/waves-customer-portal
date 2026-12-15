@@ -5,6 +5,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideForm';
+import { LINK_CHANNELS } from '../../lib/composerLinks';
 
 // The composers' Quick Links picker: one searchable sheet over links, prep
 // guides and how-to guides. A guide row opens the send form (PrepGuideForm)
@@ -17,12 +18,6 @@ import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideF
 // Rows flagged `channels` (the review request) ask Text / Email / Both before
 // firing onPick(link, channel) — owner ruling 2026-09-03: a review ask goes
 // out by text, by email, or both, the operator's choice.
-
-export const LINK_CHANNELS = [
-  ["sms", "Text", "Puts the link in this message"],
-  ["email", "Email", "Sends the review email now"],
-  ["both", "Both", "Link here, and the email goes out when you send"],
-];
 
 export const LINK_GROUP_ORDER = [
   ['customer', 'For this customer'],

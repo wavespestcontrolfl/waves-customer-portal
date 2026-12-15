@@ -51,8 +51,8 @@ const run = (knex, month, extra = {}) => engine.visitNutrientTargets(knex, servi
 
 describe('every N visit of a reclaimed lawn is halved (all three tracks)', () => {
   test.each([
-    ['Feb', 0.75, 0.375],
-    ['Nov', 0.75, 0.375],
+    ['Feb', 0.5, 0.25],
+    ['Apr', 0.75, 0.375],
   ])('%s: %s lb N becomes %s lb N, the visit text states it, potassium is untouched', async (month, normal, half) => {
     for (const track of Object.keys(v13)) {
       const found = await run(REC(), month, { visit: visitOf(month, track) });
@@ -67,8 +67,8 @@ describe('every N visit of a reclaimed lawn is halved (all three tracks)', () =>
     }
   });
 
-  test('April, the 12x plan, is the 44-0-0 bag (1.0 lb N): half of it, 0.5 lb N', async () => {
-    const found = await run(REC(), 'Apr');
+  test('May is the 44-0-0 polymer bridge (1.0 lb N): half of it, 0.5 lb N', async () => {
+    const found = await run(REC(), 'May');
     expect(found.nitrogenCut).toBe(0.5);
     expect(found.visit.primary).toContain('1.1 lb per 1,000 sq ft (0.5 lb N)');
   });
@@ -77,8 +77,8 @@ describe('every N visit of a reclaimed lawn is halved (all three tracks)', () =>
     expect(RECLAIMED_N_FRACTION).toBe(0.5);
   });
 
-  test('24-0-11 at the halved target is 1.5625 lb per 1,000 (0.375 lb N), the note says 1.6, and the note key is the reclaimed one', async () => {
-    const found = await run(REC(), 'Nov');
+  test('24-0-11 in April at the halved target is 1.5625 lb per 1,000 (0.375 lb N), the note says 1.6, and the note key is the reclaimed one', async () => {
+    const found = await run(REC(), 'Apr');
     const f24 = { id: 'f24', analysis_n: 24, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb' };
     const mix = engine.calculateProductAmount({ product: f24, lawnSqft: 10000, areaFactor: 1, ...found.targets, ...engine.v13RateOptions({ ratePer1000: null, rateUnit: 'lb_n' }) });
     expect(mix.ratePer1000).toBeCloseTo(1.5625, 4);
@@ -90,7 +90,7 @@ describe('every N visit of a reclaimed lawn is halved (all three tracks)', () =>
   });
 
   test('a bag the halved target did not size gets no note', async () => {
-    const found = await run(REC(), 'Nov');
+    const found = await run(REC(), 'Apr');
     expect(engine.nitrogenCutNotes({ rateSource: 'protocol_rate', targetNPer1000: 0.375, ratePer1000: 4 }, { name: 'Bag' }, found)).toEqual([]);
     expect(engine.nitrogenCutNotes({ rateSource: 'target_n_analysis', targetNPer1000: 0.75, ratePer1000: 3 }, { name: 'Bag' }, found)).toEqual([]);
   });
@@ -98,17 +98,17 @@ describe('every N visit of a reclaimed lawn is halved (all three tracks)', () =>
 
 describe('a lawn that is not reclaimed changes nothing', () => {
   test.each([['not reclaimed', NOT_REC()], ['no property row', fakeKnex(undefined)], ['unknown (NULL)', fakeKnex({ reclaimed_water: null })]])('%s: the normal target stands', async (_label, knex) => {
-    const found = await run(knex, 'Nov');
-    expect(found).toEqual({ visit: visitOf('Nov'), targets: { targetNPer1000: 0.75, targetKPer1000: null }, nitrogenCut: null });
+    const found = await run(knex, 'Apr');
+    expect(found).toEqual({ visit: visitOf('Apr'), targets: { targetNPer1000: 0.75, targetKPer1000: null }, nitrogenCut: null });
   });
 
   test('not a v13 plan: unchanged, no read', async () => {
     const knex = REC();
-    expect((await run(knex, 'Nov', { v13Active: false })).nitrogenCut).toBeNull();
+    expect((await run(knex, 'Apr', { v13Active: false })).nitrogenCut).toBeNull();
     expect(knex.calls).toEqual([]);
   });
 
-  test.each([['Jan'], ['May'], ['Jun'], ['Jul'], ['Aug'], ['Sep']])('%s states 0 lb N: no cut and no read', async (month) => {
+  test.each([['Jan'], ['Mar'], ['Jun'], ['Jul'], ['Aug'], ['Sep'], ['Nov'], ['Dec']])('%s states 0 lb N: no cut and no read', async (month) => {
     const knex = REC();
     const found = await run(knex, month);
     expect(found.nitrogenCut).toBeNull();
@@ -118,10 +118,10 @@ describe('a lawn that is not reclaimed changes nothing', () => {
 
   test('a visit with no stated target, a visit with no property, and no visit at all: unchanged', async () => {
     const knex = REC();
-    expect((await run(knex, 'Nov', { visit: { ...visitOf('Nov'), notes: 'Spreader visit.' } })).nitrogenCut).toBeNull();
-    expect((await engine.visitNutrientTargets(knex, { id: 'x', property_id: null }, { visit: visitOf('Nov'), month: 'Nov', v13Active: true })).nitrogenCut).toBeNull();
-    expect((await engine.visitNutrientTargets(knex, null, { visit: visitOf('Nov'), month: 'Nov', v13Active: true })).nitrogenCut).toBeNull();
-    expect((await engine.visitNutrientTargets(knex, service, { visit: null, month: 'Nov', v13Active: true })).nitrogenCut).toBeNull();
+    expect((await run(knex, 'Apr', { visit: { ...visitOf('Apr'), notes: 'Spreader visit.' } })).nitrogenCut).toBeNull();
+    expect((await engine.visitNutrientTargets(knex, { id: 'x', property_id: null }, { visit: visitOf('Apr'), month: 'Apr', v13Active: true })).nitrogenCut).toBeNull();
+    expect((await engine.visitNutrientTargets(knex, null, { visit: visitOf('Apr'), month: 'Apr', v13Active: true })).nitrogenCut).toBeNull();
+    expect((await engine.visitNutrientTargets(knex, service, { visit: null, month: 'Apr', v13Active: true })).nitrogenCut).toBeNull();
   });
 });
 
@@ -159,11 +159,15 @@ describe('the pre-emergent plus fertilizer bags keep their rate (the pre-emergen
   });
 });
 
-describe('the winter potash bag keeps its rate (reclaimed water adds N, not K)', () => {
-  const DEC = (track = 'st_augustine') => visitOf('Dec', track);
+describe('a potash-targeted bag keeps its rate (reclaimed water adds N, not K)', () => {
+  const SYNTHETIC_POTASH_VISIT = {
+    month: 'Dec',
+    primary: 'LESCO 10-0-22 50% PolyPlus OPTI45 50% YaraRega 2% Fe 2% Mg KMAG MOP SOP Turfgrass Granular Fertilizer — 4.5 lb per 1,000 sq ft (0.45 lb N, 0.99 lb K2O), spreader',
+    notes: 'N rate: 0.45 lb N. K rate: 0.99 lb K. Spreader visit.',
+  };
 
-  test.each(['st_augustine', 'bermuda', 'zoysia'])('%s December 10-0-22 (0.45 lb N, 0.99 lb K2O): not halved, the visit is returned as it is, and it says so', async (track) => {
-    const visit = DEC(track);
+  test('a visit stating a potassium target (0.45 lb N, 0.99 lb K2O): not halved, returned as it is, and says so', async () => {
+    const visit = SYNTHETIC_POTASH_VISIT;
     expect(engine.parseVisitNutrientTargets(visit.notes)).toEqual({ targetNPer1000: 0.45, targetKPer1000: 0.99 });
     const found = await engine.visitNutrientTargets(REC(), service, { visit, month: 'Dec', v13Active: true });
     expect(found).toEqual({ visit, targets: { targetNPer1000: 0.45, targetKPer1000: 0.99 }, nitrogenCut: null, reclaimedWater: 'kept', keptFor: 'potash' });
@@ -172,7 +176,6 @@ describe('the winter potash bag keeps its rate (reclaimed water adds N, not K)',
     expect(engine.nitrogenCutNotes({ rateSource: 'target_n_analysis' }, bag, found)).toEqual([{
       key: RECLAIMED_NITROGEN_NOTE_KEY, severity: 'note', text: 'Reclaimed water: this bag carries the winter potash, so its full rate stays today.',
     }]);
-    // A line with no potassium in it gets no such note.
     expect(engine.nitrogenCutNotes({ rateSource: 'target_n_analysis' }, { name: 'Bag', analysis_n: 24, analysis_k: 0 }, found)).toEqual([]);
   });
 
@@ -181,12 +184,12 @@ describe('the winter potash bag keeps its rate (reclaimed water adds N, not K)',
     expect(found.keptFor).toBe('pre_emergent');
   });
 
-  test('a not-reclaimed lawn leaves December exactly as it was', async () => {
-    expect(await engine.visitNutrientTargets(NOT_REC(), service, { visit: DEC(), month: 'Dec', v13Active: true })).toEqual({ visit: DEC(), targets: { targetNPer1000: 0.45, targetKPer1000: 0.99 }, nitrogenCut: null });
+  test('a not-reclaimed lawn leaves a potash visit unchanged', async () => {
+    expect(await engine.visitNutrientTargets(NOT_REC(), service, { visit: SYNTHETIC_POTASH_VISIT, month: 'Dec', v13Active: true })).toEqual({ visit: SYNTHETIC_POTASH_VISIT, targets: { targetNPer1000: 0.45, targetKPer1000: 0.99 }, nitrogenCut: null });
   });
 
-  test('an ordinary N bag (no potassium target, no pre-emergent) is still halved: February and November', async () => {
-    for (const month of ['Feb', 'Nov']) expect(engine.parseVisitNutrientTargets(visitOf(month).notes).targetKPer1000).toBeNull();
+  test('an ordinary N bag (no potassium target, no pre-emergent) is still halved: February, April, and May', async () => {
+    for (const month of ['Feb', 'Apr', 'May']) expect(engine.parseVisitNutrientTargets(visitOf(month).notes).targetKPer1000).toBeNull();
   });
 
   test('the previsit brief keeps a bag that states K2O, and halves one that does not', async () => {
@@ -196,48 +199,42 @@ describe('the winter potash bag keeps its rate (reclaimed water adds N, not K)',
   });
 });
 
-describe('with the November large patch cut too: the smaller target wins, not both', () => {
+describe('with the November large patch cut too (synthetic N > 0.5 visit): the smaller target wins, not both', () => {
+  const LEGACY_NOV = {
+    month: 'Nov',
+    primary: 'LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader',
+    secondary: '',
+    notes: 'N rate: 0.75 lb N. Spreader visit.',
+  };
   beforeEach(() => { mockLoadActive.mockResolvedValue([{ id: 'a', type: 'fungus' }]); });
 
-  test('December with GATE_LAWN_DEC_LARGE_PATCH_K: a reclaimed lawn with an active large patch gets the potassium-only swap; no nitrogen rule touches it', async () => {
-    const savedK = process.env.GATE_LAWN_DEC_LARGE_PATCH_K;
-    process.env.GATE_LAWN_DEC_LARGE_PATCH_K = 'true';
-    try {
-      const found = await run(REC(), 'Dec');
-      expect(found.productSwap).toMatchObject({ targetN: 0 });
+  test('current v13 November and December are 0 lb N on every lawn (no nitrogen cut or potassium swap needed)', async () => {
+    for (const month of ['Nov', 'Dec']) {
+      const found = await run(REC(), month);
+      expect(found.targets).toEqual({ targetNPer1000: 0, targetKPer1000: null });
       expect(found.nitrogenCut).toBeNull();
+      expect(found).not.toHaveProperty('productSwap');
       expect(found).not.toHaveProperty('reclaimedWater');
-      expect(found.visit.primary).toContain('Black Out 0-0-24');
-      // Without the large patch the 10-0-22 stays, and the reclaimed rule keeps it at full rate (winter potash).
-      mockLoadActive.mockResolvedValue([]);
-      const plain = await run(REC(), 'Dec');
-      expect(plain).not.toHaveProperty('productSwap');
-      expect(plain).toMatchObject({ reclaimedWater: 'kept', keptFor: 'potash', nitrogenCut: null });
-    } finally {
-      if (savedK === undefined) delete process.env.GATE_LAWN_DEC_LARGE_PATCH_K; else process.env.GATE_LAWN_DEC_LARGE_PATCH_K = savedK;
     }
   });
 
-  test('reclaimed + active fungus in November is 0.375, not 0.25 and not 0.5', async () => {
-    const found = await run(REC(), 'Nov');
+  test('reclaimed + active fungus on a 0.75 lb N November visit is 0.375, not 0.25 and not 0.5', async () => {
+    const found = await run(REC(), 'Nov', { visit: LEGACY_NOV });
     expect(found.nitrogenCut).toBe(0.375);
     expect(found.reclaimedWater).toBe('half');
     expect(found.fungusAlso).toBe(true);
-    // The visit text names both reasons; the target is the smaller one.
     expect(found.visit.notes).toContain('N rate: 0.375 lb N (reclaimed water, half; active large patch mapped; normal 0.75 lb N)');
-    // Both notes reach the bag the halved target sized: the half-nitrogen note, and the fungus spreader instruction without its own (larger) figures.
     const f24 = { id: 'f24', analysis_n: 24, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb' };
     const mix = engine.calculateProductAmount({ product: f24, lawnSqft: 10000, areaFactor: 1, ...found.targets, ...engine.v13RateOptions({ ratePer1000: null, rateUnit: 'lb_n' }) });
     expect(engine.nitrogenCutNotes(mix, f24, found)).toEqual([
       { key: RECLAIMED_NITROGEN_NOTE_KEY, severity: 'note', text: 'Reclaimed water: half nitrogen today (0.375 lb N, 1.6 lb per 1,000).' },
       { key: FUNGUS_NITROGEN_NOTE_KEY, severity: 'note', text: 'Active large patch mapped. Close the spreader over the patch and 6 ft around it.' },
     ]);
-    // A line the halved target did not size gets neither.
     expect(engine.nitrogenCutNotes({ rateSource: 'protocol_rate', targetNPer1000: 0.375 }, f24, found)).toEqual([]);
   });
 
   test('the fungus rule applied but the lawn is not reclaimed: the fungus note alone, with its own figures', async () => {
-    const found = await run(NOT_REC(), 'Nov');
+    const found = await run(NOT_REC(), 'Nov', { visit: LEGACY_NOV });
     expect(found.fungusAlso).toBeUndefined();
     const f24 = { id: 'f24', analysis_n: 24, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb' };
     const mix = engine.calculateProductAmount({ product: f24, lawnSqft: 10000, areaFactor: 1, ...found.targets, ...engine.v13RateOptions({ ratePer1000: null, rateUnit: 'lb_n' }) });
@@ -251,8 +248,8 @@ describe('with the November large patch cut too: the smaller target wins, not bo
     expect(found).toMatchObject({ cut: 0.5, reclaimed: 'kept', keptFor: 'potash', fungusApplied: true });
   });
 
-  test('fungus alone still cuts to 0.5 with the fungus wording and no reclaimed key', async () => {
-    const found = await run(NOT_REC(), 'Nov');
+  test('fungus alone still cuts a 0.75 lb N November visit to 0.5 with the fungus wording and no reclaimed key', async () => {
+    const found = await run(NOT_REC(), 'Nov', { visit: LEGACY_NOV });
     expect(found.nitrogenCut).toBe(0.5);
     expect(found.reclaimedWater).toBeUndefined();
     expect(found.visit.notes).toContain('active large patch mapped; normal 0.75 lb N');
@@ -260,7 +257,7 @@ describe('with the November large patch cut too: the smaller target wins, not bo
 
   test('reclaimed with the spot target capture off (the large patch rule needs it) is the half cut and reads no area', async () => {
     delete process.env.GATE_LAWN_SPOT_TARGET;
-    const found = await run(REC(), 'Nov');
+    const found = await run(REC(), 'Nov', { visit: LEGACY_NOV });
     expect(found.nitrogenCut).toBe(0.375);
     expect(mockLoadActive).not.toHaveBeenCalled();
   });
@@ -334,7 +331,7 @@ describe('the property read (isReclaimedService)', () => {
     });
 
     test('the plan decision halves through the winner\'s property', async () => {
-      const found = await engine.visitNutrientTargets(fakeKnex([inactive, { reclaimed_water: true }]), MERGED, { visit: visitOf('Nov'), month: 'Nov', v13Active: true });
+      const found = await engine.visitNutrientTargets(fakeKnex([inactive, { reclaimed_water: true }]), MERGED, { visit: visitOf('Apr'), month: 'Apr', v13Active: true });
       expect(found).toMatchObject({ nitrogenCut: 0.375, reclaimedWater: 'half' });
     });
   });

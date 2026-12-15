@@ -285,6 +285,38 @@ describe('courtesy tail (owner 2026-10-29): closer + short sign-off', () => {
       expect([t, courtesyTailWould(t, { awaitingAnswer: false })]).toEqual([t, false]);
     }
   });
+
+  it('closes "sounds like a plan" and seasonal closers with ack/festive emoji, while keeping questions, complaints, holds, bare Good, and warning emoji loud', () => {
+    for (const t of [
+      'Okay , sounds like a plan ',
+      'Sounds like a plan!',
+      'Ok, sounds like a plan 👍🏽',
+      'Thank you! Have a Merry Christmas 🎄',
+      'Thanks Adam, have a merry christmas 👍🏽',
+      'Thanks! Have a great weekend ❤️',
+      'Awesome, have a happy new year 🎆',
+    ]) {
+      expect([t, isCourtesyOnly(t, { awaitingAnswer: false })]).toEqual([t, true]);
+      expect([t, isCourtesyOnly(t, { awaitingAnswer: true })]).toEqual([t, false]);
+      expect([t, isCourtesyOnly(t)]).toEqual([t, false]);
+    }
+    for (const t of [
+      'Sounds like a plan. Gate code is 4471',
+      'Sounds like a plan, can you also spray the backyard',
+      'Merry Christmas, please cancel my service',
+      'Thank you so much Adam or is it Tom.. Have a Merry Christmas 🎄',
+      'Thanks! Have a Merry Christmas ❓',
+      'Thanks! Have a Merry Christmas 🚨',
+      'Thanks! Have a Merry Christmas 👎',
+      'Thanks! Have a Merry Christmas 😡',
+      'Thanks! Have a Merry Christmas 😢',
+      "We didn't get any service. Thanks",
+      'Hey, i want to put the service on hold for now at the houses. Thank you',
+      'Good',
+    ]) {
+      expect([t, isCourtesyOnly(t, { awaitingAnswer: false })]).toEqual([t, false]);
+    }
+  });
 });
 
 // SMS like badge extra (owner 2026-11-02): only the like family becomes a

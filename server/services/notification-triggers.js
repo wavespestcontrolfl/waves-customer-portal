@@ -38,6 +38,11 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 // Group 1 isolates the phone itself so the masked suffix ("***1234") is
 // derived from the phone's last four digits, never the extension's.
 const PHONE_CANDIDATE_RE = /(?<![A-Za-z0-9])(\+?\d[\d\s().-]{6,}\d)(?:\s*(?:extension|ext\.?|x)\s*\d{1,6})?(?![A-Za-z0-9])/gi;
+// Calendar ISO dates at the start of a candidate ("2026-12-04 941-555-0142") or
+// directly after "(" ("••6646 (2026-12-04)" / "••6646 (2026-12-04 & 2026-12-04)")
+// must not merge with a 4-digit card suffix into a fake phone number, while
+// formatted phone numbers with date-shaped suffixes ("+55 11 2026-12-04") still mask.
+const ISO_DATE_SPLIT_RE = /((?:^|(?<=\())(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d))/;
 // URL-encoded E.164 ("phone=%2B19415551212") starts its digit run right after
 // the alphanumeric "B", which the identifier lookbehind above would skip —
 // handle the encoded form first, before the boundary logic runs.
@@ -61,6 +66,12 @@ function maskEmail(value) {
 }
 
 function redactPhoneCandidate(match, phonePart) {
+  if (!match.startsWith('+') && ISO_DATE_SPLIT_RE.test(match)) {
+    return match
+      .split(ISO_DATE_SPLIT_RE)
+      .map((part, idx) => (idx % 2 === 1 ? part : part.replace(PHONE_CANDIDATE_RE, redactPhoneCandidate)))
+      .join('');
+  }
   const digits = String(phonePart || '').replace(/\D/g, '');
   return digits.length >= 10 ? maskPhone(phonePart) : match;
 }
@@ -161,6 +172,13 @@ const callButtonAlert = (ids) => {
   const buttons = require('./alert-call-button').callButtons(ids);
   return buttons ? { alert: { buttons } } : {};
 };
+const voicemailCallButtons = (p) => callButtonAlert({
+  callLogId: p.callLogId,
+  close: 'called_back',
+  junk: p.customerId === null && !p.savePhoneCustomerId && p.reason !== 'sandy_provider_failure',
+  savePhoneCustomerId: p.savePhoneCustomerId || (p.unlistedCustomerPhone && p.customerId ? p.customerId : null),
+  savePhoneCustomerName: p.savePhoneCustomerName || (p.customerId ? p.name : null),
+});
 // A US number the way the office writes it, "(941) 544-1363" (owner 2026-10-21 for the promise chaser,
 // 2026-11-04 for a voicemail's callback number); anything else as it came. Still the whole real number.
 function shownPhone(phone) {
@@ -505,7 +523,11 @@ const TRIGGER_REGISTRY = {
     techVisible: true,
     group: 'Communication',
     rule: { area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'text_answered', closedBy: 'server/services/admin-alert-relevance.js', contact: true },
-    build: (p) => ({
+    build: (p) => {
+      const redacted = redactSensitiveText(p.message || '');
+      const singleLine = redacted.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      const needsDetail = redacted.length > 140 || /[\r\n]/.test(redacted);
+      return {
       // One bell row per conversation: a known sender's later texts rewrite the
       // row while it is still open, so a count leads the title ("3 texts from
       // Name") and the body is always the latest text.
@@ -516,10 +538,11 @@ const TRIGGER_REGISTRY = {
       title: (p.leadPreference === 'call' || p.leadPreference === 'text')
         ? `${p.leadPreference === 'call' ? 'Wants a call:' : 'Prefers text:'} ${p.fromName || (p.fromPhone ? maskPhone(p.fromPhone) : 'unknown')}${Number(p.textCount) > 1 ? ` (${Math.floor(Number(p.textCount))} texts)` : ''}`
         : `${Number(p.textCount) > 1 ? `${Math.floor(Number(p.textCount))} texts from` : 'SMS from'} ${p.fromName || (p.fromPhone ? maskPhone(p.fromPhone) : 'unknown')}`,
-      body: redactSensitiveText(p.message || '').slice(0, 140),
+      body: singleLine.slice(0, 140),
       // The whole text, for the bell's "Show full text": the 140-character
-      // body above (also the push text) used to be all the bell ever kept.
-      ...(String(p.message || '').length > 140 ? { detail: redactSensitiveText(p.message).slice(0, 1600) } : {}),
+      // body above (also the push text) collapses line breaks so multi-line
+      // texts never cut at line 1; detail preserves the full original text.
+      ...(needsDetail ? { detail: redacted.slice(0, 1600) } : {}),
       // threadId is the customer id (see twilio-webhook). CommunicationsPageV2
       // reads ?thread=<customerId> and opens that customer's SMS conversation.
       // The MessageSid (never the phone number, which this feed masks) names
@@ -532,13 +555,19 @@ const TRIGGER_REGISTRY = {
       link: p.threadId
         ? `/admin/communications?thread=${p.threadId}${p.twilioSid ? `&message=${encodeURIComponent(p.twilioSid)}` : ''}`
         : (p.twilioSid ? `/admin/communications?message=${encodeURIComponent(p.twilioSid)}` : '/admin/communications'),
-      // Handled: the bell's own Done with that note (admin-alert-buttons.js). No reply.
-      // A lead's bare CALL reply also gets Call first, for the text that carried it: the next text's emission sets
-      // the row's buttons again (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
-      alert: { buttons: p.leadPreference === 'call' && p.threadId
-        ? require('./alert-call-button').callButtons({ customerId: p.threadId, close: 'handled' })
-        : require('./admin-alert-buttons').closeNoteButtons('handled') },
-    }),
+      // Call + Handled on every customer text alert (owner 2026-12-04 "fast path"):
+      // prefer smsSid when valid so Call dials the exact number that texted (including
+      // unknown senders or a customer texting from a secondary phone), falling back to
+      // customerId, and to Handled-only (close_note) when neither valid id is present.
+      alert: {
+        buttons: require('./alert-call-button').callButtons(
+          /^(?:SM|MM)[0-9a-f]{32}$/i.test(String(p.twilioSid || ''))
+            ? { smsSid: p.twilioSid, close: 'handled' }
+            : { customerId: p.threadId, close: 'handled' },
+        ),
+      },
+      };
+    },
   },
   // Written directly by messenger-inbox.js ringBell (raiseAdminAlert with a per-thread dedupeKey and bell: true):
   // one standing bell per Facebook thread. Registered so the row carries a known trigger key and the phone banner
@@ -641,7 +670,7 @@ const TRIGGER_REGISTRY = {
     adminRoleOnly: true,
     build: (p) => ({
       title: p.alertTitle || 'Leads — call a lead back',
-      body: ['Reminder: nobody has reached this lead yet.', p.alertBody].filter(Boolean).join(' '),
+      body: [p.reminderPrefix || 'Reminder: nobody has reached this lead yet.', p.alertBody].filter(Boolean).join(' '),
       link: p.alertLink || '/admin/leads',
     }),
   },
@@ -725,19 +754,25 @@ const TRIGGER_REGISTRY = {
       // The callback number the way the office writes it (owner 2026-11-04), still the whole number.
       const phone = shownPhone(p.phone);
       const who = p.name || phone || 'Unknown caller';
+      const repeats = Number.isFinite(Number(p.repeatCount)) ? Math.floor(Number(p.repeatCount)) : 0;
+      const isRepeat = repeats >= 2 && p.reason !== 'sandy_provider_failure';
       const bodyParts = [who];
+      if (isRepeat) bodyParts.push(`Called ${repeats} times in 7 days`);
       if (p.service) bodyParts.push(`Asked about ${p.service}`);
       if (phone) bodyParts.push(`Callback: ${phone}`);
+      const titlePrefix = p.reason === 'sandy_provider_failure'
+        ? 'AI call callback'
+        : (isRepeat ? `Repeat voicemail (${repeats}x)` : 'Voicemail');
       return {
         // Banner-first: the WHO leads so a truncated phone banner still
         // identifies the caller (owner ruling 2026-07-30).
-        title: `${p.reason === 'sandy_provider_failure' ? 'AI call callback' : 'Voicemail'} — ${who}`,
+        title: `${titlePrefix} — ${who}`,
         body: bodyParts.join(' - '),
         // Voicemail recordings render under the Calls tab (hash-routed);
         // ?thread= would open the SMS view instead.
         link: callLink(p),
-        // Call: the Call Log's own "Call back" for this call (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
-        ...callButtonAlert({ callLogId: p.callLogId }),
+        // Call + one-tap Called back + optional Save phone (unlisted customer phone) or Junk (unknown caller).
+        ...voicemailCallButtons(p),
       };
     },
   },
@@ -779,8 +814,9 @@ const TRIGGER_REGISTRY = {
       // SMS conversation instead (same destination as the voicemail bell).
       link: callLink(p),
       // Call: the Call Log's own "Call back" for this call (alert-call-button.js, GATE_ALERT_CALL_BUTTON). Called back:
-      // the bell's own Done with that note (admin-alert-buttons.js); it places no call.
-      alert: { buttons: require('./alert-call-button').callButtons({ callLogId: p.callLogId, close: 'called_back' }) },
+      // the bell's own Done with that note (admin-alert-buttons.js); it places no call. Junk: 90-day no-ring voicemail
+      // for unknown callers only (never attached to known customer rows).
+      alert: { buttons: require('./alert-call-button').callButtons({ callLogId: p.callLogId, close: 'called_back', junk: p.customerId === null }) },
     }),
   },
   // A lead calls back while a Waves promise from an earlier unbooked call
@@ -1651,6 +1687,22 @@ async function writeRescuedFault({ trigger, triggerKey, payload, bellMetadata, w
 
 const optionalFeedMeta = (feed) => (feed ? { feed } : {});
 
+// When a standing refresh kept an earlier message's content/buttons on the bell row (e.g. a loud
+// reaction preserving an earlier text from another number on the same account), omit the push Call
+// action so tapping Call on the push cannot dial a different sender than the push preview.
+async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
+  if (!bellRowId) return null;
+  if (keptBellSid && payload?.twilioSid && keptBellSid !== payload.twilioSid) return null;
+  const callBtn = require('./alert-call-button');
+  const rawSid = String(payload?.twilioSid || '');
+  const expectedSmsSid = /^(?:SM|MM)[0-9a-f]{32}$/i.test(rawSid) ? rawSid : null;
+  const lookup = expectedSmsSid ? callBtn.pushCallAction(bellRowId, { expectedSmsSid }) : callBtn.pushCallAction(bellRowId);
+  return lookup.catch((e) => {
+    logger.warn(`[notification-triggers] push call action skipped: ${e.message}`);
+    return null;
+  });
+}
+
 async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
   try {
     const trigger = TRIGGER_REGISTRY[triggerKey];
@@ -1677,12 +1729,17 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // every admin as opted in to bell + push — an explicit opt-out was
     // silently overridden whenever the query blipped. FAIL CLOSED: no prefs,
     // no delivery to anyone.
+    const pushDispatchedAt = new Date().toISOString();
     let prefs = [];
     try {
       prefs = await db('notification_preferences')
         .where({ trigger_key: triggerKey });
     } catch (e) {
       logger.error(`[notification-triggers] preferences lookup failed for '${triggerKey}' — delivering to nobody (fail closed): ${e.message}`);
+      await recordAdminPushReceipt({
+        triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+        messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'preferences_unavailable',
+      });
       return { bellWritten: false, push: null, prefsUnavailable: true };
     }
 
@@ -1738,7 +1795,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     } catch (e) {
       logger.warn(`[notification-triggers] technicians query failed: ${e.message}`);
       pushFailed = 'recipient_lookup';
-      if (dedupeKey) return { bellWritten: false, push: null, retryable: true };
+      if (dedupeKey) {
+        await recordAdminPushReceipt({
+          triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+          messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'recipient_lookup',
+        });
+        return { bellWritten: false, push: null, retryable: true };
+      }
     }
 
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
@@ -1807,6 +1870,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       ...(trigger.ownerOnly ? { ownerOnly: true } : {}),
       ...optionalFeedMeta(feed),
     };
+    let keptBellSid = null;
     const writeBell = (metadata) => NotificationService.notifyAdmin(
       trigger.category,
       built.title,
@@ -1825,19 +1889,36 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         ...(dedupeKey && refreshOnDedupe && typeof refreshPayload === 'function' ? {
           standingRefresh: async (existing, existingMeta) => {
             const base = existingMeta?.payload || {};
-            const r = await refreshPayload(existing, base);
+            const r = await refreshPayload(existing, base, existingMeta);
             if (!r) return null;
             if (r.keepContent) {
               const kept = { ...base, ...r.payload };
+              keptBellSid = kept.twilioSid || null;
               const rebuilt = sanitizeBuiltNotification(trigger.build(kept), trigger);
               // The row keeps the buttons of the text it still shows, rebuilt from its own payload like its title: an
               // older emission's own buttons (a late CALL text's Call) must not land on it. Always set, because
               // notifyAdmin merges this over the older emission's metadata.
-              return { title: rebuilt.title, body: existing.body, link: existing.link, detail: existing.detail ?? undefined, metadata: { payload: kept, buttons: rebuilt.alert?.buttons ?? null }, quiet: true };
+              return {
+                title: rebuilt.title,
+                body: existing.body,
+                link: existing.link,
+                detail: existing.detail ?? undefined,
+                metadata: { ...r.metadata, payload: kept, buttons: rebuilt.alert?.buttons ?? null },
+                quiet: true,
+              };
             }
             const merged = { ...payload, ...r.payload };
             const rebuilt = sanitizeBuiltNotification(trigger.build(merged), trigger);
-            return { title: rebuilt.title, body: rebuilt.body, link: rebuilt.link, detail: rebuilt.detail, metadata: { payload: sanitizeNotificationPayload(triggerKey, merged) } };
+            return {
+              title: rebuilt.title,
+              body: rebuilt.body,
+              link: rebuilt.link,
+              detail: rebuilt.detail,
+              metadata: {
+                payload: sanitizeNotificationPayload(triggerKey, merged),
+                ...(rebuilt.alert?.buttons !== undefined ? { buttons: rebuilt.alert.buttons } : {}),
+              },
+            };
           },
         } : {}),
         ...(shouldContinue ? { shouldContinue } : {}),
@@ -1912,6 +1993,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // Push: send to all admin/technician subscriptions whose user has push enabled.
     let pushLease = null;
     const subPersistPromises = [];
+    let receiptPushStats = null;
     try {
       const enabledUserIds = pushEnabledIds;
 
@@ -1921,6 +2003,11 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         const stillWanted = await Promise.resolve(beforePush({ dispatching: false })).catch(() => true);
         if (stillWanted === false) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
+          await recordAdminPushReceipt({
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, stats: stats.push,
+            enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
           return stats;
         }
       }
@@ -1930,7 +2017,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           triggerKey, dedupeKey, payload, refreshOnDedupe, pushOnly, pushOnDedupe, deliveredSubscriptionIds, enabledUserIds,
         });
         const leaseResult = leaseNonAcquiredResult(lease, stats);
-        if (leaseResult) return leaseResult;
+        if (leaseResult) {
+          await recordInFlightLeaseReceipt(leaseResult, {
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
+          return leaseResult;
+        }
         pushLease = lease.key ? lease : null;
         const newlyDeliveredIds = [];
         const confirmedSubIds = new Set();
@@ -2010,12 +2103,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           : null;
         // The Call action on the Waves Admin push (alert-call-button.js): the row this emission wrote, when it
         // carries a Call button, for admin-role recipients only (the bell runs buttons for admins only).
-        const pushCall = bellRowId
-          ? await require('./alert-call-button').pushCallAction(bellRowId).catch((e) => {
-            logger.warn(`[notification-triggers] push call action skipped: ${e.message}`);
-            return null;
-          })
-          : null;
+        const pushCall = await resolvePushCallAction(bellRowId, keptBellSid, payload);
         const adminRoleIds = new Set(activeAdmins.filter((u) => u.role === 'admin').map((u) => u.id));
         const techCopy = technicianCopy(triggerKey, payload);
         stats.push = await PushService.sendToAdminUsers(
@@ -2074,6 +2162,8 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           newlyDeliveredIds, persistedSubIds, confirmedSubIds, subPersistPromises,
           leaseLost: leaseGuard.isLost(), lookupFailed: leaseGuard.isLookupFailed(),
         });
+        // Preserve raw transport results for audit before normalizing the caller-facing sentinel.
+        receiptPushStats = stats.push;
         // Stopped before any device: nothing went. A fan-out beforeHandoff stopped part way keeps its count.
         if (stats.push?.superseded && !stats.push.sent && !leaseGuard.isAborted()) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
@@ -2088,6 +2178,11 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       // subscription lookup) must not read as a delivered push.
       if (dedupeKey) { stats.push = null; stats.retryable = true; stats.error = e.message; }
     }
+    await recordAdminPushReceipt({
+      triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+      dispatchedAt: pushDispatchedAt, pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed,
+      inFlight: stats.inFlight, enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
+    });
     return stats;
   } catch (err) {
     logger.error(`[notification-triggers] dispatch failed for ${triggerKey}: ${err.message}`);
@@ -2238,6 +2333,19 @@ async function markKeyedPushDeliveredSafe(pushLease) {
     await markPushDedupeDelivered(pushLease.key, pushLease.ownerToken, db);
   } catch (err) {
     logger.warn(`[notification-triggers] failed to mark keyed push delivered: ${err?.code || err?.message || 'error'}`);
+  }
+}
+
+async function recordInFlightLeaseReceipt(leaseResult, entry) {
+  if (!leaseResult?.inFlight) return;
+  await recordAdminPushReceipt({ ...entry, status: 'push_in_flight', inFlight: true });
+}
+
+async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
+  try {
+    await require('./audit-log').auditAdminPushDelivery({ ...rest, notificationId: bellRowId || alertRowId || null });
+  } catch (err) {
+    logger.warn(`[notification-triggers] push receipt audit failed (${err.code || err.name || 'error'})`);
   }
 }
 

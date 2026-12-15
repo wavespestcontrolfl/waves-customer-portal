@@ -96,6 +96,14 @@ function mediaUrlsAllowed(input) {
   return metadata.allowMediaUrls === true || !!metadata.adminUserId;
 }
 
+function fallbackProviderFields(meta) {
+  if (!meta) return {};
+  return {
+    ...(meta.sms_30007_fallback === true ? { sms30007Fallback: true, skipPushRouting: true } : {}),
+    ...(meta.fallback_for_twilio_sid ? { fallbackForTwilioSid: meta.fallback_for_twilio_sid } : {}),
+  };
+}
+
 function providerMediaUrls(input) {
   const urls = input.metadata && input.metadata.mediaUrls;
   if (!Array.isArray(urls) || urls.length === 0) return undefined;
@@ -178,6 +186,7 @@ async function sendViaTwilioOnce(input, {
       // Push channel routing (services/twilio.js) treats operator-initiated
       // sends as sms_only — the operator explicitly chose the SMS channel.
       operatorInitiated: input.operatorInitiated === true,
+      ...fallbackProviderFields(input.metadata),
       // …unless the sender marked the notice to keep the customer's channel
       // (metadata.useCustomerChannel, e.g. a technician's On-my-way tap): push
       // routing then decides as for an automated send.

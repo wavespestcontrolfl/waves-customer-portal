@@ -12,7 +12,7 @@
  * lock for the length of a transaction. Reads and writes yield a tick so two unlocked transactions would interleave.
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({ callConferencePathMode: jest.fn(() => 'on'), callHoldLive: jest.fn(() => true), callWarmTransferLive: jest.fn(() => true) }));
+jest.mock('../config/feature-gates', () => ({ callConferencePathMode: jest.fn(() => 'on'), callHoldLive: jest.fn(() => true), callWarmTransferLive: jest.fn(() => true), staffForwardInternalCallerIdLive: jest.fn(() => false) }));
 jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../services/admin-alert-compose'), raiseAdminAlert: jest.fn(async () => ({ id: 'n1' })) }));
 jest.mock('../services/admin-alert-names', () => ({
   ...jest.requireActual('../services/admin-alert-names'),

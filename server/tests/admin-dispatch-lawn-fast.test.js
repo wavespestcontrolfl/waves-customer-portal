@@ -106,8 +106,9 @@ const dbWithVisit = (state, calls = []) => (table) => {
 const dbWithOwner = (technician_id, calls = []) => (table) => {
   calls.push(table);
   const chain = {};
-  for (const m of ['where', 'select', 'leftJoin']) chain[m] = () => chain;
+  for (const m of ['where', 'select', 'leftJoin', 'orderBy']) chain[m] = () => chain;
   chain.first = async () => (table === 'scheduled_services' ? { id: 'visit-1', technician_id, status: 'confirmed', scheduled_date: require('../utils/datetime-et').etDateString(new Date()), service_type: 'Lawn Care' } : null);
+  chain.then = (resolve) => Promise.resolve([]).then(resolve);
   return chain;
 };
 

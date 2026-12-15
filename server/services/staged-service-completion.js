@@ -17,6 +17,14 @@ const { completionStatusForService } = require('./completion-attempts');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
+const {
+  isOneTapSendGateLive,
+  oneTapContextProps,
+  serializeStagedHoldSummary,
+  loadActiveStagedHoldsByServiceId,
+  validateOneTapAutoReportRequest,
+  resolveCommitBody,
+} = require('./staged-hold-helpers');
 
 const TABLE = 'staged_service_completions';
 const UNDO_HOLD_SECONDS = 60;
@@ -200,13 +208,15 @@ async function undoSendContextField(knex, contextOrService, req, explicitService
     techRole: req?.techRole || null,
     technician: req?.technician || null,
   });
+  const directAllowed = !isTechnicianInPreviewGuard(tech, now);
 
   return {
     undoSend: {
       enabled: gateLive || Boolean(pendingRow),
       acceptNew: gateLive,
       holdSeconds: UNDO_HOLD_SECONDS,
-      directAllowed: !isTechnicianInPreviewGuard(tech, now),
+      directAllowed,
+      ...oneTapContextProps(gateLive, directAllowed),
       serviceLine: explicitServiceLine || detectServiceLine(service.serviceType || ''),
       pending: serializeStagedRow(pendingRow),
     },
@@ -410,20 +420,25 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
   }
   const svc = await trx('scheduled_services')
     .where({ id: scheduledServiceId })
-    .first('id', 'status', 'technician_id', 'service_type');
+    .first('id', 'status', 'technician_id', 'service_type', 'service_id', 'service_key_snapshot', 'is_recurring');
   if (!svc) {
     return { status: 404, body: { error: 'Service not found', code: 'not_found' } };
   }
   if (!actorAssignedToService(actor, svc)) {
     return { status: 403, body: { error: 'Not assigned to this service', code: 'service_not_assigned' } };
   }
-  const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, body);
+  const oneTapCheck = await validateOneTapAutoReportRequest({
+    trx, svc, actor, body, now, resolveTechForPreviewGuard, isTechnicianInPreviewGuard,
+  });
+  if (oneTapCheck.refusal) return oneTapCheck.refusal;
+  const effectiveBody = oneTapCheck.body;
+  const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, effectiveBody);
   const replay = keyInfo.explicit
     ? await replayExistingByKey({
       knex: trx,
       scheduledServiceId,
       idempotencyKey: keyInfo.key,
-      body,
+      body: effectiveBody,
     })
     : null;
   if (replay) return replay;
@@ -438,9 +453,9 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
   if (liveAttemptRes?.result) return liveAttemptRes.result;
 
   const insertRow = buildStagedInsertRow({
-    scheduledServiceId, svc, actor, serviceLine, body, effectiveIdemKey: keyInfo.key, now,
+    scheduledServiceId, svc, actor, serviceLine, body: effectiveBody, effectiveIdemKey: keyInfo.key, now,
   });
-  return insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body });
+  return insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body: effectiveBody });
 }
 
 async function runStageWithRetry(knex, work) {
@@ -857,6 +872,7 @@ async function commitClaimedRow({
   knex = db,
   row,
   commitFn = defaultCommitFn,
+  prepareAutoReportFn,
   statusChecker = completionStatusForService,
   raiseAlert = raiseAdminAlert,
   now = new Date(),
@@ -865,17 +881,17 @@ async function commitClaimedRow({
   const payload = parseJsonObject(row.payload_json);
   try {
     const actor = await buildActorForCommit(knex, payload.actor || {});
-    const result = await commitFn({
-      serviceId: row.scheduled_service_id,
-      body: payload.body || {},
-      actor,
-      idempotencyKey: payload.idempotencyKey || row.idempotency_key || null,
-      capturedCompletedAt: row.captured_completed_at,
-      stagedCommit: {
-        stageId: row.id,
-        leaseToken: row.lease_token || null,
-      },
-    });
+    const resolved = await resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAutoReportFn });
+    const result = resolved.ok
+      ? await commitFn({
+        serviceId: row.scheduled_service_id,
+        body: resolved.body,
+        actor,
+        idempotencyKey: payload.idempotencyKey || row.idempotency_key || null,
+        capturedCompletedAt: row.captured_completed_at,
+        stagedCommit: { stageId: row.id, leaseToken: row.lease_token || null },
+      })
+      : resolved.result;
     return await settleCommitOutcome({ knex, row, result, statusChecker, nowDate, raiseAlert });
   } catch (err) {
     const errMsg = err?.message || 'Completion threw unexpectedly';
@@ -919,6 +935,7 @@ async function flushStagedCompletion({
   scheduledServiceId,
   stageId = null,
   commitFn = defaultCommitFn,
+  prepareAutoReportFn,
   statusChecker = completionStatusForService,
   raiseAlert = raiseAdminAlert,
   now = new Date(),
@@ -938,6 +955,7 @@ async function flushStagedCompletion({
       knex,
       row: claimed[0],
       commitFn,
+      prepareAutoReportFn,
       statusChecker,
       raiseAlert,
       now: nowDate,
@@ -1073,6 +1091,7 @@ async function claimSinglePendingRow({ knex, rowId, nowDate }) {
 async function sweepDueStagedCompletions({
   knex = db,
   commitFn = defaultCommitFn,
+  prepareAutoReportFn,
   statusChecker = completionStatusForService,
   raiseAlert = raiseAdminAlert,
   now,
@@ -1092,7 +1111,7 @@ async function sweepDueStagedCompletions({
       const row = await claimSinglePendingRow({ knex, rowId, nowDate: claimTime });
       if (!row) continue;
       claimedCount += 1;
-      const res = await commitClaimedRow({ knex, row, commitFn, statusChecker, raiseAlert, now: claimTime });
+      const res = await commitClaimedRow({ knex, row, commitFn, prepareAutoReportFn, statusChecker, raiseAlert, now: claimTime });
       if (res.committed) committed += 1;
       else if (!res.pendingResume) failed += 1;
     }
@@ -1109,12 +1128,15 @@ module.exports = {
   PREVIEW_GUARD_DAYS,
   STALE_COMMITTING_MS,
   isUndoSendGateLive,
+  isOneTapSendGateLive,
   isTechnicianInPreviewGuard,
   hasAnyStagedRow,
   findActiveHoldForService,
   findCancelledStageByKey,
   verifyCommittingStageLease,
   serializeStagedRow,
+  serializeStagedHoldSummary,
+  loadActiveStagedHoldsByServiceId,
   undoSendContextField,
   stageServiceCompletion,
   cancelStagedCompletion,

@@ -67,8 +67,12 @@ function explain(categoryKey, band, ctx = {}) {
         : 'Signs of moisture stress — too dry or too wet in places.',
     },
     damage_disease_signals: {
-      strong: 'No stress patterns to monitor right now.',
-      healthy: 'No clear stress patterns to monitor right now.',
+      strong: ctx.fungicideApplied
+        ? 'No widespread visible damage today — disease protection was applied and we will keep monitoring.'
+        : 'No stress patterns to monitor right now.',
+      healthy: ctx.fungicideApplied
+        ? 'No widespread visible damage today — disease protection was applied and we will keep monitoring.'
+        : 'No clear stress patterns to monitor right now.',
       watch: 'A few stress patterns worth keeping an eye on.',
       needs_attention: 'Stress patterns we want to watch and confirm next visit.',
     },
@@ -91,13 +95,14 @@ function bandOf(status) {
  * @param {string}  input.grassLabel
  * @returns {Array} five VisualDiagnosisCategory
  */
-function buildVisualDiagnosisCategories({ scores = {}, overwateringSignal = false, waterStatus = null, grassLabel = 'lawn' } = {}) {
+function buildVisualDiagnosisCategories({ scores = {}, overwateringSignal = false, waterStatus = null, grassLabel = 'lawn', treatment = null } = {}) {
   const s = scores || {};
   const coverage = toScore(s.turfDensity);
   const color = toScore(s.colorHealth);
   const weed = toScore(s.weedSuppression);
   const fungus = toScore(s.fungusControl);
   const damage = toScore(s.stressDamage);
+  const fungicideApplied = Array.isArray(treatment?.kinds) && treatment.kinds.includes('fungicide');
 
   // Water / moisture: worst (lowest health) of the moisture-driven signals.
   // Over-watering tell and a surplus water balance pull it down; a fungus signal
@@ -117,7 +122,7 @@ function buildVisualDiagnosisCategories({ scores = {}, overwateringSignal = fals
       score: toScore(score),
       status,
       confidence: 'ai_supported',
-      customerExplanation: explain(key, bandOf(status), { grassLabel, overwatering: overwateringSignal, ...extra }),
+      customerExplanation: explain(key, bandOf(status), { grassLabel, overwatering: overwateringSignal, fungicideApplied, ...extra }),
       evidence: extra.evidence || [],
     };
   };

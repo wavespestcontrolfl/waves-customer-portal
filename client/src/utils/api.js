@@ -697,7 +697,7 @@ export class ApiClient {
     });
   }
 
-  // GATE_PORTAL_EMAIL_RESUBSCRIBE: asks for ONE "Turn Waves emails back on?" email to the
+  // Asks for ONE "Turn Waves emails back on?" email to the
   // account holder's own address. Answers { state: 'sent' | 'not_paused' | 'failed', maskedEmail?, sentAt? }.
   requestEmailResubscribe() {
     return this.request('/notifications/email-resubscribe', { method: 'POST' });
@@ -998,8 +998,9 @@ export class ApiClient {
   }
 
   // ---- Property Preferences ----
-  getPropertyPreferences() {
-    return this.request('/property/preferences');
+  getPropertyPreferences(propertyId = null) {
+    const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
+    return this.request(`/property/preferences${qs}`);
   }
 
   getPetNameAsk() {
@@ -1043,10 +1044,11 @@ export class ApiClient {
     });
   }
 
-  updatePropertyPreferences(data) {
+  updatePropertyPreferences(data, propertyId = null) {
+    const payload = propertyId ? { ...data, propertyId } : data;
     return this.request('/property/preferences', {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     });
   }
 

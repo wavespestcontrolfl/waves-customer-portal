@@ -1145,8 +1145,18 @@ async function sendIngestRequest(payload, { fetchImpl = global.fetch, accessToke
   return data;
 }
 
-async function upsertUploadLog(candidate, { status, validateOnly, requestId = null, errorMessage = null, event }) {
+async function upsertUploadLog(candidate, {
+  status,
+  validateOnly,
+  requestId = null,
+  errorMessage = null,
+  event,
+  attemptedAt = new Date().toISOString(),
+}) {
   const summary = redactedEventSummary(candidate, event || buildEvent(candidate));
+  if (!validateOnly) {
+    summary.liveAttemptedAt = attemptedAt;
+  }
   const row = {
     conversion_type: candidate.conversionType,
     transaction_id: candidate.transactionId,
@@ -1450,8 +1460,10 @@ module.exports = {
     skipReason,
     summarizeCandidates,
     toRfc3339,
+    updateUploadLogsForRequestStatus,
     uploadLogStatusForIngest,
     uploadStatusFromRequestStatus,
     uploadValidateOnly,
+    upsertUploadLog,
   },
 };

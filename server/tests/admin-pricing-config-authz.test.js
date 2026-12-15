@@ -346,7 +346,7 @@ describe.each(['/estimate', '/quick-quote'])('%s customer eligibility', (path) =
           customerId: 'customer-1', address: '123 Test St', groupedEstimate: true,
         });
         expect(spy.mock.calls[0][0]).toMatchObject({ priorQualifyingServices: ['pest'], setupWaiverPriorQualifyingServices: ['pest', 'lawn'] });
-        expect(spy.mock.calls[0][0].recurringCustomer).toBeUndefined();
+        expect(spy.mock.calls[0][0].recurringCustomer).toBe(true);
         expect(spy.mock.calls[0][0].termitePricingKnobs).toBeUndefined();
         expect(spy.mock.calls[0][0].treeShrubPricingKnobs).toBeUndefined();
         mockQualifyingEvidence.mockRejectedValue(new Error('unavailable'));

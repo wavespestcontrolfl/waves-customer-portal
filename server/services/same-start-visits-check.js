@@ -112,7 +112,18 @@ function findSameStartVisits(todayET, afterTime) {
     .whereNotExists(function bAddressHold() { heldVisitSubquery(this, 'b'); })
     // A legacy visit group's stop, technician and time are visit-groups.js's.
     .whereNull('a.visit_id')
-    .whereNull('b.visit_id');
+    .whereNull('b.visit_id')
+    // Intentional multi-service separate-visits splits (Same-Driveway PR 2) share
+    // a start slot by design; only accidental conflicts (including a 3rd visit on
+    // the same slot) still alert.
+    .whereNotExists(function intentionalMultiServiceSplit() {
+      this.select(1)
+        .from('activity_log as sl')
+        .whereRaw('sl.customer_id = a.customer_id')
+        .where('sl.action', 'multi_service_booking_split')
+        .whereRaw("sl.description LIKE '%' || a.id::text || '%'")
+        .whereRaw("sl.description LIKE '%' || b.id::text || '%'");
+    });
   return excludeHeld(excludeHeld(base, 'a'), 'b')
     .distinct('a.id', 'a.customer_id', 'a.scheduled_date', 'a.window_start', 'a.service_type', 'a.technician_id', 'c.first_name', 'c.last_name')
     .orderBy([{ column: 'a.customer_id' }, { column: 'a.scheduled_date' }, { column: 'a.window_start' }, { column: 'a.id' }]);

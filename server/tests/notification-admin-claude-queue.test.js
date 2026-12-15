@@ -133,6 +133,20 @@ describe('markAdminUnsentFromClaude', () => {
     expect(rawTexts()).toEqual(expect.arrayContaining(["metadata->'sentToClaude'->>'startedAt' IS NULL"]));
     const restore = JSON.parse(updates()[0].metadata.bindings[0]);
     expect(restore).toMatchObject({ who: 'person', severity: 'needs-you', unsentFromClaude: { by: 'admin' } });
+    expect(restore).not.toHaveProperty('claudeQueue');
+  });
+
+  test('restores claudeQueue ops-job on Undo for a bell-visible ops-job ask (and ignores unknown values)', async () => {
+    mockState.first = [{ dedupe_key: 'k2' }, { was: { who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job' } }];
+    expect(await NotificationService.markAdminUnsentFromClaude(ID, AT, 'admin')).toBe(1);
+    expect(JSON.parse(updates()[0].metadata.bindings[0])).toMatchObject({
+      who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job', unsentFromClaude: { by: 'admin' },
+    });
+
+    mockState.calls = [];
+    mockState.first = [{ dedupe_key: 'k3' }, { was: { who: 'claude', severity: 'needs-you', claudeQueue: 'not-allowed' } }];
+    expect(await NotificationService.markAdminUnsentFromClaude(ID, AT, 'admin')).toBe(1);
+    expect(JSON.parse(updates()[0].metadata.bindings[0])).not.toHaveProperty('claudeQueue');
   });
 
   test('a null was drops the keys; a missing row or a fence miss writes nothing', async () => {

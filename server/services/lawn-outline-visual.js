@@ -18,8 +18,8 @@ const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep
 const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTH_INITIALS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 const KEY_STEPS = Object.freeze(['feeding', 'barrier', 'micros', 'inspection']);
-const ROUND_SHORT = Object.freeze(['Barrier + color', 'Feed + barrier', 'Spring feed', 'Insect scouting', 'Color + barrier', 'Color + potassium', 'Color + potassium', 'Feed + barrier', 'Potassium feed']);
-const MONTH_SHORT = Object.freeze(['Barrier + color', 'Feed', 'Barrier + color', 'Feed', 'Insect scouting', 'Color + barrier', 'Inspection', 'Color + potassium', 'Color + potassium', 'Feed + barrier', 'Feed', 'Potassium feed']);
+const ROUND_SHORT = Object.freeze(['Winter color', 'Feed + barrier', 'Spring feed', 'Pre-summer feed', 'Summer color', 'Summer color', 'Late-summer color', 'Feed + barrier', 'Cool-season color']);
+const MONTH_SHORT = Object.freeze(['Winter color', 'Light feed', 'Barrier + color', 'Spring feed', 'Pre-summer feed', 'Summer color', 'Inspection', 'Summer color', 'Late-summer color', 'Feed + barrier', 'Cool-season color', 'Cool-season color']);
 const PLAN_LABELS = Object.freeze({ rounds: '9 visits a year, one per round', months12: '12 visits a year, one a month' });
 // The month bar's words. A plan that is not known (a 6-visit plan, several lawn
 // lines) gets no visit count: its words are the month list's own approved line plus the 12-visit body without "One visit a month".
@@ -36,9 +36,9 @@ const BLACKOUT_POSTS = Object.freeze({
 
 const ROUND_WORDS = Object.freeze([
   {
-    title: "Winter weed barrier",
-    why: "The coolest weeks of the year. Winter weeds sprout while the grass grows slowly, so the first weed barrier of the year goes down where it fits the property, with a micronutrient feeding for color that does not push growth the grass cannot use in the cold. We spot treat weeds and any active large patch where needed.",
-    atHome: "Run your normal watering day: that waters in the weed barrier.",
+    title: "Winter color and inspection",
+    why: "The coolest weeks of the year while the grass grows slowly. A micronutrient feeding supports color without pushing growth the grass cannot use in the cold or suppressing runner roots. We spot treat weeds and any active large patch where needed.",
+    atHome: "Water only in your early-morning window; keep turf blades dry overnight.",
     links: [
       {
         label: "How to help your lawn survive the chill",
@@ -54,13 +54,13 @@ const ROUND_WORDS = Object.freeze([
   },
   {
     title: "Spring weed barrier and feeding",
-    why: "The grass starts to green up. A granular feeding with the spring weed barrier goes down where it fits the property, about six weeks after round 1's barrier and ahead of crabgrass and the other summer weeds. Weed spots stay light while the grass greens up, because heavy spraying slows green-up.",
+    why: "The grass starts to green up. A light slow-release granular feeding with the spring weed barrier goes down on dense turf where it fits the property, ahead of crabgrass and other summer weeds. Weed spots stay light while the grass greens up, because heavy spraying slows green-up.",
     atHome: "Keep your normal mowing height; a low mow now sets back grass that is waking up.",
     links: []
   },
   {
     title: "Spring feeding",
-    why: "The soil has warmed and the grass is growing hard, so this round carries the main spring feeding, a slow-release granular, where local fertilizer rules allow. Spring is when take-all root rot shows, so mapped take-all areas get a treatment. We spot treat what we find: weeds in March, chinch bugs in April.",
+    why: "The soil has warmed and the grass is growing hard, so this round carries a slow-release spring feeding where local fertilizer rules allow. Spring is when take-all root rot shows, so mapped take-all areas get a treatment. We spot treat what we find: weeds in March, chinch bugs in April.",
     atHome: "On your watering day, check that the sprinklers reach the strips by the driveway and sidewalk.",
     extra: "Starting your plan in this round? Your first visit can also get the spring weed barrier you missed, where it fits the property.",
     links: [
@@ -77,8 +77,8 @@ const ROUND_WORDS = Object.freeze([
     ]
   },
   {
-    title: "Insect scouting",
-    why: "Before the rains, chinch bugs and other lawn insects can peak in hot, sunny turf. We scout first and record the target and current observations. Insect treatment is only as needed after current evidence is found; a scouting-only visit is valid. We also check for weeds, dry spots and disease.",
+    title: "Pre-summer slow-release bridge and insect scouting",
+    why: "Ahead of the rainy season and summer fertilizer limits, a polymer-coated slow-release feeding bridges nutrition into summer where local rules allow. We also scout hot, sunny turf for chinch bugs and check for weeds, dry spots and disease.",
     atHome: "Text us a photo the day a dry-looking patch shows on a watered lawn.",
     links: [
       {
@@ -94,14 +94,14 @@ const ROUND_WORDS = Object.freeze([
     ]
   },
   {
-    title: "Summer color and summer weed barrier",
-    why: "The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets iron and micronutrients for color instead, plus a weed barrier for summer weeds where it fits the property. In early summer we also bait mole cricket tunnels.",
-    atHome: "When the daily rains start, turn the sprinklers off or down; the rain also waters in the weed barrier.",
+    title: "Summer color and insect watch",
+    why: "The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets label-rate iron and micronutrients for color instead. In early summer we also bait mole cricket tunnels and spot treat disease or chinch bugs.",
+    atHome: "When the daily rains start, turn the sprinklers off or down.",
     links: []
   },
   {
-    title: "Midsummer color and potassium",
-    why: "Peak heat and rain. A liquid feeding of iron, micronutrients and potassium keeps the color up through the summer limits, with no nitrogen. We treat caterpillars, leaf spot and chinch bugs where we find them.",
+    title: "Midsummer color",
+    why: "Peak heat and rain. A liquid feeding of iron and micronutrients keeps the color up through the summer limits, with no nitrogen. We treat caterpillars, leaf spot and chinch bugs where we find them.",
     atHome: "Moths flying up at dusk or chewed blades are worth a text.",
     links: [
       {
@@ -117,8 +117,8 @@ const ROUND_WORDS = Object.freeze([
     ]
   },
   {
-    title: "Late-summer color and potassium",
-    why: "The rainy season winds down. Another feeding of iron, micronutrients and potassium keeps the color up, still with no nitrogen. In September, mapped take-all areas get their first fall treatment, and we keep watching for caterpillars.",
+    title: "Late-summer color",
+    why: "The rainy season winds down. A liquid feeding of iron and micronutrients keeps the color up with no nitrogen. In September, mapped take-all areas get their first fall treatment, and we keep watching for caterpillars.",
     atHome: "After a storm or flooding, text us a photo before the next visit.",
     links: [
       {
@@ -146,8 +146,8 @@ const ROUND_WORDS = Object.freeze([
     ]
   },
   {
-    title: "Cool-season feeding",
-    why: "Cool, dry weather. This round's feeding is a light one with extra potassium for the cool, dry season, and we treat any large patch and weed spots.",
+    title: "Cool-season color and disease watch",
+    why: "Cool, dry weather is large patch season. Skipping nitrogen protects turf health while micronutrients keep color steady, and we treat any large patch and weed spots.",
     atHome: "Water in your early-morning window only; this is large patch season.",
     links: [
       {
@@ -467,20 +467,27 @@ function roundFacts(programYear, trackKey, kit, jurisdictionId) {
     const start = lawnRounds.roundStart(programYear, round);
     const end = lawnRounds.roundEnd(programYear, round);
     const splitSpring = round === 3 && jurisdictionId === 'north_port_fl';
+    const northPortPreSummer = round === 4 && jurisdictionId === 'north_port_fl';
+    const words = splitSpring ? {
+      ...ROUND_WORDS[round - 1],
+      short: 'Feed in March only',
+      title: 'March feeding and April inspection',
+      why: 'A March visit can include the spring feeding. From April 1 we hold nitrogen and phosphorus on turf. We inspect for take-all root rot and check damaged areas for chinch bugs before choosing spot treatments.',
+      extra: 'If this is your first visit, we check whether a spring weed barrier fits your lawn. A barrier that contains nitrogen or phosphorus can be used only during the March part of this round.',
+    } : northPortPreSummer ? {
+      ...ROUND_WORDS[round - 1],
+      short: 'Inspection',
+      title: 'Insect scouting and turf inspection',
+      why: 'North Port limits nitrogen and phosphorus on turf from April 1 through September 30, so we hold the pre-summer fertilizer here. We scout hot, sunny turf for chinch bugs and spot treat weeds, dry spots and disease where needed.',
+    } : ROUND_WORDS[round - 1];
     return {
       n: round,
       start,
       end,
       days: dayDiff(start, end) + 1,
       window: windowText(start, end),
-      main: splitSpring ? ['inspection'] : roundMainSteps(round, trackKey, kit),
-      words: splitSpring ? {
-        ...ROUND_WORDS[round - 1],
-        short: 'Feed in March only',
-        title: 'March feeding and April inspection',
-        why: 'A March visit can include the spring feeding. From April 1 we hold nitrogen and phosphorus on turf. We inspect for take-all root rot and check damaged areas for chinch bugs before choosing spot treatments.',
-        extra: 'If this is your first visit, we check whether a spring weed barrier fits your lawn. A barrier that contains nitrogen or phosphorus can be used only during the March part of this round.',
-      } : ROUND_WORDS[round - 1],
+      main: (splitSpring || northPortPreSummer) ? ['inspection'] : roundMainSteps(round, trackKey, kit),
+      words,
       asNeeded: roundAsNeededSteps(round, monthsInRange(start, end), trackKey, kit),
     };
   });
@@ -555,7 +562,7 @@ function monthsBar({ plan, months, year, rule, kit }) {
     days: daysInMonth(year, index + 1),
     window: label,
     main,
-    short: index === 3 && main.includes('inspection') ? 'Inspection' : MONTH_SHORT[index],
+    short: (index === 3 || index === 4) && main.includes('inspection') ? 'Inspection' : MONTH_SHORT[index],
     from: `${pad(index + 1)}-01`,
     to: `${pad(index + 1)}-${pad(daysInMonth(LEAP_YEAR, index + 1))}`,
     now: `You are here: ${MONTH_FULL[index]}.`,
@@ -641,9 +648,10 @@ function problemsSection(kit) {
   return kit.makeSection('problems', kit.detailCopy.problemsTitle, `${kit.detailCopy.problemsBody} Tap one to read more.`, itemLines(kit.detailCopy.problemTiles), { type: 'faq', items, more: [] });
 }
 
-// The 9-visit list drops the one bag only the 12-visit April step uses (LESCO 44-0-0); the body adds the label sentence.
-function productsSection(plan, productList, kit) {
-  const list = plan === 'rounds' ? productList.filter((product) => !/44-0-0/.test(product.text)) : productList;
+// Both 9-visit rounds and 12-visit plans use LESCO 44-0-0 OPTI120 in late spring (May / Round 4),
+// except North Port where nitrogen is banned April 1 through September 30.
+function productsSection(jurisdictionId, productList, kit) {
+  const list = jurisdictionId === 'north_port_fl' ? (productList || []).filter((item) => !/44-0-0/.test(`${item.name || ''} ${item.title || ''}`)) : productList;
   const section = kit.productsSection(list);
   return section && { ...section, body: 'Each visit uses only what the lawn needs, and every pesticide is applied according to its label. Your service report names every product applied, with its EPA number.' };
 }
@@ -683,7 +691,7 @@ function visualSections({ plan, trackKey, jurisdictionRule, productList, now, ki
     wateringSection(jurisdictionId, now, kit),
     mowingSection(kit),
     problemsSection(kit),
-    productsSection(plan, productList, kit),
+    productsSection(jurisdictionId, productList, kit),
     parts.notIncluded,
     faqSection(plan, kit),
   ].filter(Boolean);

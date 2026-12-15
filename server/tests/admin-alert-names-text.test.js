@@ -329,33 +329,40 @@ describe('follow-up bell (SMS and email share ringOverdueBell)', () => {
     expect(mergeRefreshMetadata({ buttons: CALLED_BACK, kind: 'callback' }, { buttons: null }, false).buttons).toBeNull();
   });
 
-  test('the text and missed-call bells carry Handled and Called back', () => {
-    expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, message: 'Is Friday still on?' }).alert)
+  test('the text and missed-call bells fall back to Handled and Called back when no callable record is named', () => {
+    expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: null, message: 'Is Friday still on?' }).alert)
       .toEqual({ buttons: { kind: 'close_note', items: [{ id: 'handled', label: 'Handled' }] } });
     expect(TRIGGER_REGISTRY.customer_missed_call.build({ name: 'Albert Clark', phone: '+19415550188' }).alert)
       .toEqual({ buttons: { kind: 'close_note', items: [{ id: 'called_back', label: 'Called back' }] } });
   });
 
-  test('a row about one caller puts Call first, naming the call or the customer to read again at the tap', () => {
+  test('a row about one caller puts Call first, naming the call, smsSid, or customer to read again at the tap', () => {
     const CALL_ID = '00000000-0000-4000-8000-0000000000d1';
+    const SMS_SID = 'SM11111111111111111111111111111111';
     const call = (args) => ({ id: 'call', label: 'Call', prompt: 'Waves rings your phone first, then you press 1 to connect.', args });
     const HANDLED = { id: 'handled', label: 'Handled' };
     const CALLED_BACK = { id: 'called_back', label: 'Called back' };
     const callRow = { name: 'Albert Clark', phone: '+19415550188', callLogId: CALL_ID, count: 3, unanswered: 2 };
     expect(TRIGGER_REGISTRY.customer_missed_call.build(callRow).alert)
       .toEqual({ buttons: { kind: 'call_back', items: [call({ callLogId: CALL_ID }), CALLED_BACK] } });
-    for (const key of ['customer_voicemail_callback', 'promise_chaser', 'relay_unbooked_call']) {
+    expect(TRIGGER_REGISTRY.customer_voicemail_callback.build(callRow).alert)
+      .toEqual({ buttons: { kind: 'call_back', items: [call({ callLogId: CALL_ID }), CALLED_BACK] } });
+    expect(TRIGGER_REGISTRY.customer_voicemail_callback.build({ ...callRow, callLogId: undefined }).alert)
+      .toEqual({ buttons: { kind: 'close_note', items: [CALLED_BACK] } });
+    for (const key of ['promise_chaser', 'relay_unbooked_call']) {
       expect(TRIGGER_REGISTRY[key].build(callRow).alert).toEqual({ buttons: { kind: 'call_back', items: [call({ callLogId: CALL_ID })] } });
       // No call named: the row is written as before, with no button.
       expect(TRIGGER_REGISTRY[key].build({ ...callRow, callLogId: undefined }).alert).toBeUndefined();
     }
     expect(TRIGGER_REGISTRY.customer_landline_from_call.build({ customerId: CUSTOMER_ID, name: 'Albert Clark' }).alert)
       .toEqual({ buttons: { kind: 'call_back', items: [call({ customerId: CUSTOMER_ID })] } });
-    // A lead's CALL reply: Call, then Handled, for the text that carried it; an unknown sender keeps Handled only.
+    // Customer texts carry Call + Handled (owner 2026-12-04 "fast path"): smsSid preferred, else customerId; no callable id keeps Handled only.
+    expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, twilioSid: SMS_SID, message: 'Is Friday still on?' }).alert)
+      .toEqual({ buttons: { kind: 'call_back', items: [call({ smsSid: SMS_SID }), HANDLED] } });
     expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, message: 'Call', leadPreference: 'call' }).alert)
       .toEqual({ buttons: { kind: 'call_back', items: [call({ customerId: CUSTOMER_ID }), HANDLED] } });
     expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, message: 'Text', leadPreference: 'text' }).alert)
-      .toEqual({ buttons: { kind: 'close_note', items: [HANDLED] } });
+      .toEqual({ buttons: { kind: 'call_back', items: [call({ customerId: CUSTOMER_ID }), HANDLED] } });
     expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: null, message: 'Call', leadPreference: 'call' }).alert)
       .toEqual({ buttons: { kind: 'close_note', items: [HANDLED] } });
   });
@@ -645,6 +652,28 @@ describe('estimate accepted bell', () => {
   test('a long name keeps the headline inside 60 characters', () => {
     const payload = buildAcceptNotificationPayload({ customerName: 'Bartholomew-Alexander Montgomery-Featherstonehaugh', waveguardTier: 'Silver', monthlyTotal: 104.98 });
     expect(`Estimates — ${payload.adminAction}`.length).toBeLessThanOrEqual(MAX_HEADLINE_CHARS);
+  });
+
+  test('a long one-time service name shortens the service label first so the customer full name stays intact', () => {
+    const payload = buildAcceptNotificationPayload({
+      customerName: 'Samira Alvarez',
+      treatAsOneTime: true,
+      serviceLabel: 'Bora-Care Wood Treatment Service',
+    });
+    expect(payload.adminAction).toContain('Samira Alvarez accepted ');
+    expect(payload.adminAction).toContain('Bora-Care Wood');
+    expect(`Estimates — ${payload.adminAction}`.length).toBeLessThanOrEqual(MAX_HEADLINE_CHARS);
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
+    expect(() => composeAdminAlert({
+      area: 'Estimates',
+      action: payload.adminAction,
+      why: payload.adminWhy,
+      severity: 'needs-you',
+      link: '/admin/estimates?estimateId=e2',
+      subject: { type: 'estimate', id: 'e2' },
+      doneWhen: 'visit_booked',
+      who: 'person',
+    })).not.toThrow();
   });
 
   test('the composed alert passes the rule (composeAdminAlert throws under test on a breach)', () => {

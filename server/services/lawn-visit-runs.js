@@ -253,20 +253,24 @@ async function confirmLockedRun(args, customerId, trx) {
     }),
     ...(stressFlags !== undefined ? { stress_flags: JSON.stringify(stressFlags) } : {}),
   };
+  const priorReconciliation = parseObject(run.reconciliation);
+  const scoreSource = priorReconciliation?.score_source || (decision.calibrationEligible ? null : 'tech');
+  const autoResetPreTechBaseline = run.status === 'tech_scored' || scoreSource === 'tech';
   if (decision.confirmed && !propertyHistoryEnabled) {
     const baseline = await trx('lawn_assessments').where({ customer_id: customerId, is_baseline: true }).whereNot({ id: assessmentId }).first('id');
     if (!baseline) update.is_baseline = true;
   }
   assessment = decision.confirmed && propertyHistoryEnabled
-    ? await withRunErrorShape(() => lawnAssessment.installConfirmedBaseline({ assessmentId, updateData: update }, { knex: trx }))
+    ? await withRunErrorShape(() => lawnAssessment.installConfirmedBaseline(
+      { assessmentId, updateData: update, autoResetPreTechBaseline },
+      { knex: trx },
+    ))
     : (await trx('lawn_assessments').where({ id: assessmentId }).update(update).returning('*'))[0];
   if (persistChecks) {
     await persistChecks(assessment, trx);
     assessment = await trx('lawn_assessments').where({ id: assessmentId }).first();
   }
   if (decision.confirmed) {
-    const priorReconciliation = parseObject(run.reconciliation);
-    const scoreSource = priorReconciliation?.score_source || (decision.calibrationEligible ? null : 'tech');
     // Durable input for the later delivery/recovery unit. Never derive a
     // calibration comparison from a retry's scores or today's mutable row.
     [run] = await trx('lawn_assessment_runs').where({ id: run.id }).update({

@@ -34,6 +34,8 @@ import { useBulkSlotConflicts } from './useSlotConflicts';
 import { openHoursForDay, formatOpenHour, hourToHHMM, useHourClock } from './openHours';
 import { useBoardOpenTimes, LitHours } from './BoardOpenTimes';
 import { getAdminUser } from '../../lib/adminAuth';
+import { buildTimedGridReminders } from './inlineReminders';
+import { TimeGridReminderBlock } from './InlineReminderCard';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -979,7 +981,19 @@ function SlotDroppable({ techId, slotIdx, onCreateStart, takesNew = true }) {
   );
 }
 
-function TechColumn({ tech, services, onEdit, onProtocol, onTreatmentPlan, onViewAudit, onViewCustomer, owesCompletion, onCreateSlot, onResize, selection, onToggleSelect, accent, showNowLine, openHours = [], routeStale = false, fits = null, best = null }) {
+function renderColumnReminderBlocks({ timedReminders, lanes, reminderBusyId, onReminderStatusChange }) {
+  return timedReminders.map(({ reminder, dispStart }) => {
+    const lane = lanes.get(`rem:${reminder.id}`) || { laneIdx: 0, laneCount: 1 };
+    return (
+      <TimeGridReminderBlock
+        key={`rem:${reminder.id}`} reminder={reminder} top={minutesToTopPx(dispStart)} height={SLOT_HEIGHT}
+        laneIdx={lane.laneIdx} laneCount={lane.laneCount} busy={reminderBusyId === reminder.id} onStatusChange={onReminderStatusChange}
+      />
+    );
+  });
+}
+
+function TechColumn({ tech, services, reminders, onReminderStatusChange, reminderBusyId, onEdit, onProtocol, onTreatmentPlan, onViewAudit, onViewCustomer, owesCompletion, onCreateSlot, onResize, selection, onToggleSelect, accent, showNowLine, openHours = [], routeStale = false, fits = null, best = null }) {
   const gridRef = useRef(null);
   const [sel, setSel] = useState(null); // { startIdx, endIdx }
   const selRef = useRef(sel);
@@ -1129,7 +1143,8 @@ function TechColumn({ tech, services, onEdit, onProtocol, onTreatmentPlan, onVie
         ))}
         {showNowLine && <NowLine />}
         {(() => {
-          const lanes = computeLanes(services);
+          const { timed: timedReminders, laneItems: reminderLaneItems } = buildTimedGridReminders(reminders, { dayStartHour: DAY_START_HOUR, dayEndHour: DAY_END_HOUR, slotMin: SLOT_MIN, minutesToHHMM });
+          const lanes = computeLanes([...services, ...reminderLaneItems]);
           // Tie-proximity display order (server):
           // `services` here is already one technician's day, so a present
           // `displayOrder` (a 0-based index the server computed by proximity
@@ -1142,7 +1157,7 @@ function TechColumn({ tech, services, onEdit, onProtocol, onTreatmentPlan, onVie
               return (parseHHMM(a.windowStart) || 0) - (parseHHMM(b.windowStart) || 0);
             })
             .map((s) => s.id);
-          return services.map((svc) => {
+          const serviceBlocks = services.map((svc) => {
             const startMin = parseHHMM(svc.windowStart);
             if (startMin == null || startMin >= DAY_END_HOUR * 60) return null;
             // A visit timed before the grid's first row (there is no server
@@ -1171,19 +1186,15 @@ function TechColumn({ tech, services, onEdit, onProtocol, onTreatmentPlan, onVie
                 durationMin={bookedLength(svc)}
                 laneIdx={lane.laneIdx}
                 laneCount={lane.laneCount}
-                onEdit={onEdit}
-                onProtocol={onProtocol}
-                onTreatmentPlan={onTreatmentPlan}
-                onViewAudit={onViewAudit} owesCompletion={owesCompletion}
-                onViewCustomer={onViewCustomer}
-                onResize={onResize}
-                isSelected={selection?.has(svc.id)}
-                onToggleSelect={onToggleSelect}
-                routeOrder={routeOrder}
-                accent={accent}
+                onEdit={onEdit} onProtocol={onProtocol} onTreatmentPlan={onTreatmentPlan}
+                onViewAudit={onViewAudit} owesCompletion={owesCompletion} onViewCustomer={onViewCustomer}
+                onResize={onResize} isSelected={selection?.has(svc.id)} onToggleSelect={onToggleSelect}
+                routeOrder={routeOrder} accent={accent}
               />
             );
           });
+          const reminderBlocks = renderColumnReminderBlocks({ timedReminders, lanes, reminderBusyId, onReminderStatusChange });
+          return [...serviceBlocks, ...reminderBlocks];
         })()}
       </div>
     </div>
@@ -1573,7 +1584,7 @@ export default function TimeGridDay({
   // Bulk move/unassign/separate actions are admin-only (P1-10).
   allowBulkActions = true,
   // The server's enforced booking hours (day feed `bookingHours`), if any.
-  bookingHours = null,
+  bookingHours = null, reminders, onReminderStatusChange, reminderBusyId,
 }) {
   const todayIso = todayETIso();
   const hourClock = useHourClock();
@@ -2057,9 +2068,9 @@ export default function TimeGridDay({
                 <TimeAxis />
                 {techList.map((tech, idx) => (
                   <TechColumn
-                    key={tech.id}
-                    tech={tech}
-                    services={byTech[tech.id] || []}
+                    key={tech.id} tech={tech} services={byTech[tech.id] || []}
+                    reminders={reminders ? reminders.filter((r) => String(r.assignedToId) === String(tech.id)) : []}
+                    onReminderStatusChange={onReminderStatusChange} reminderBusyId={reminderBusyId}
                     onEdit={onEdit}
                     onProtocol={onProtocol}
                     onTreatmentPlan={onTreatmentPlan}

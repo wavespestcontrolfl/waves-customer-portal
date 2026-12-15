@@ -166,13 +166,16 @@ maybeDescribe('monday review bell (live Postgres)', () => {
     const MONDAY_2 = new Date('2031-01-13T14:20:00Z');
     const busy = {
       alerts: async () => ({ kind: 'fell-off', count: 2, capped: false, entries: [{ name: 'Fixture Customer', title: 'Fixture alert', at: ago(20) }] }),
+      staleContacts: async () => ({ kind: 'stale-open-contacts', count: 0, capped: false, entries: [] }),
       promises: async () => ({ count: 4, oldestAt: ago(9) }),
       drafts: async () => ({ count: 0, total: 0 }),
       visits: async () => ({ count: 1, priced: 80, oldestDate: '2026-10-01' }),
       parked: async () => ({ count: 0, entries: [] }),
     };
     const empty = {
-      alerts: async () => ({ kind: 'fell-off', count: 0, entries: [] }), promises: async () => ({ count: 0 }),
+      alerts: async () => ({ kind: 'fell-off', count: 0, entries: [] }),
+      staleContacts: async () => ({ kind: 'stale-open-contacts', count: 0, entries: [] }),
+      promises: async () => ({ count: 0 }),
       drafts: async () => ({ count: 0, total: 0 }), visits: async () => ({ count: 0, priced: 0 }),
       parked: async () => ({ count: 0, entries: [] }),
     };

@@ -2802,9 +2802,11 @@ describe('inbound-reply quiet-hours marker is fresh-inbound only (#5466)', () =>
 
   test('all three call-pipeline send sites use the fresh-inbound helper, never a bare direction check', () => {
     const src = require('fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
-    const cardAt = src.indexOf("trigger: 'ai_call_pipeline',\n                recipientPhone");
+    const guardSrc = require('fs').readFileSync(require.resolve('../services/call-billing-payer-guard'), 'utf8');
+    const cardAt = src.indexOf('stampCallSmsClearanceAndRequestCard({');
     expect(cardAt).toBeGreaterThan(-1);
-    expect(src.slice(cardAt, cardAt + 500)).toContain('customerInitiated: cardAddCustomerInitiated(call)');
+    expect(src.slice(cardAt, cardAt + 300)).toContain('customerInitiated: cardAddCustomerInitiated(call)');
+    expect(guardSrc).toContain("trigger: 'ai_call_pipeline', recipientPhone: smsRecipient || null, customerInitiated");
     expect(src).toContain('function cardAddCustomerInitiated');
     const confirmationSites = src.split("purpose: 'appointment_confirmation',").slice(1)
       .map((chunk) => chunk.slice(0, 1400));

@@ -161,7 +161,7 @@ describe('P1-2 server-authoritative recompute ignores forged identity inputs', (
     expect(roachPriceOf(member)).toBeLessThan(roachPriceOf(clean));
   });
 
-  test('in-cart recurring service keeps the germanRoachInitial discount for a non-member (bundle untouched)', async () => {
+  test('non-member quoting recurring pest + germanRoachInitial does NOT silently get the recurring-customer perk on save', async () => {
     const roachOnly = {
       homeSqFt: 2000, stories: 1, lotSqFt: 10000, propertyType: 'single_family', zone: 'A',
       features: {}, services: { germanRoachInitial: { urgency: 'NONE', afterHours: false, isRecurringCustomer: false } }, paymentMethod: 'card',
@@ -171,24 +171,145 @@ describe('P1-2 server-authoritative recompute ignores forged identity inputs', (
 
     const bundle = await serverRecomputeFromEstimateData({ engineInputs: roachPlusPest }, deps);
     const solo = await serverRecomputeFromEstimateData({ engineInputs: roachOnly }, deps);
-    // In-cart recurring pest makes derived recurring true → the initial roach
-    // treatment keeps its discount even for a non-member.
-    expect(roachPriceOf(bundle)).toBeLessThan(roachPriceOf(solo));
+    expect(bundle.serverResult.isRecurringCustomer).toBe(false);
+    expect(roachPriceOf(bundle)).toBe(roachPriceOf(solo));
+
+    // A verified member still earns the perk.
+    const memberBundle = await serverRecomputeFromEstimateData({ engineInputs: roachPlusPest }, { priorQualifyingServices: [], recurringCustomer: true });
+    expect(roachPriceOf(memberBundle)).toBeLessThan(roachPriceOf(solo));
   });
 
-  test('the engine still auto-derives recurring from THIS cart (legit bundle perk untouched)', async () => {
-    // A lead (server: non-member, no priors, no forged flag) whose estimate
-    // ITSELF buys a recurring pest service + a one-time service. Stripping the
-    // client flag must NOT disable the engine's own cart-based auto-derivation.
-    const bundle = () => ({
-      homeSqFt: 2000, stories: 1, lotSqFt: 10000, propertyType: 'single_family', zone: 'A',
-      features: {}, services: { pest: { frequency: 'quarterly' }, oneTimePest: {} }, paymentMethod: 'card',
-    });
-    const r = await serverRecomputeFromEstimateData({ engineInputs: bundle() }, { priorQualifyingServices: [], recurringCustomer: false });
-    expect(r.recomputed).toBe(true);
-    // The in-cart recurring pest line makes them a recurring customer via the
-    // engine's activeServiceKeys auto-derivation — untouched by the strip.
-    expect(r.serverResult.isRecurringCustomer).toBe(true);
+  test('non-member quoting PEST + OT_PEST matches preview (no silent recurring-customer perk on save)', async () => {
+    // Reproduces EST-2026-1376: preview (translateV2CallToV1Input) emits
+    // recurringCustomer:false so OT_PEST prices without the 15% perk, while
+    // save previously stripped recurringCustomer to undefined and let the
+    // engine auto-derive recurring from in-cart PEST, silently dropping the
+    // saved one-time total by $20.
+    const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+    const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+    const profile = {
+      homeSqFt: 3057,
+      footprint: 3057,
+      stories: 1,
+      lotSqFt: 7607,
+      propertyType: 'Single Family',
+      nearWater: 'YES',
+    };
+    const selectedServices = ['PEST', 'OT_PEST'];
+    const options = { pestFreq: 4, recurringCustomer: false };
+
+    const preview = generateEstimate(translateV2CallToV1Input(profile, selectedServices, options));
+    const previewOneTime = preview.lineItems.find((l) => l.service === 'one_time_pest').price;
+
+    const saved = await serverRecomputeFromEstimateData(
+      { engineRequest: { profile, selectedServices, options } },
+      { priorQualifyingServices: [], recurringCustomer: false },
+    );
+    expect(saved.recomputed).toBe(true);
+    expect(saved.serverResult.isRecurringCustomer).toBe(false);
+    expect(oneTimePrice(saved)).toBe(previewOneTime);
+
+    // Verified existing members (or customers with prior qualifying plans) still get the perk.
+    const memberSaved = await serverRecomputeFromEstimateData(
+      { engineRequest: { profile, selectedServices, options } },
+      { priorQualifyingServices: [], recurringCustomer: true },
+    );
+    expect(memberSaved.serverResult.isRecurringCustomer).toBe(true);
+    expect(oneTimePrice(memberSaved)).toBeLessThan(previewOneTime);
+  });
+
+  test('replaySavedPricingKnobs preserves unstamped legacy quotes (including IB engineResult-only) while keeping stamped non-member quotes undiscounted', async () => {
+    const bundle = {
+      homeSqFt: 3057, stories: 1, lotSqFt: 7607, propertyType: 'single_family', zone: 'A',
+      features: { nearWater: true }, services: { pest: { frequency: 'quarterly' }, oneTimePest: {} }, paymentMethod: 'card',
+    };
+    // Unstamped legacy quote with result.isRecurringCustomer: true
+    const legacyReplay = await serverRecomputeFromEstimateData(
+      { engineInputs: bundle, result: { isRecurringCustomer: true } },
+      { priorQualifyingServices: [], recurringCustomer: false, replaySavedPricingKnobs: true },
+    );
+    expect(legacyReplay.recomputed).toBe(true);
+    expect(legacyReplay.serverResult.isRecurringCustomer).toBe(true);
+
+    // Unstamped IB quote storing raw engineResult without a mapped result
+    const ibLegacyReplay = await serverRecomputeFromEstimateData(
+      { engineInputs: bundle, engineResult: { lineItems: [] } },
+      { priorQualifyingServices: [], recurringCustomer: false, replaySavedPricingKnobs: true },
+    );
+    expect(ibLegacyReplay.recomputed).toBe(true);
+    expect(ibLegacyReplay.serverResult.isRecurringCustomer).toBe(true);
+    expect(oneTimePrice(ibLegacyReplay)).toBe(oneTimePrice(legacyReplay));
+
+    // Newly saved non-member quote stamped with noInCartRecurringPerk: true
+    const newReplay = await serverRecomputeFromEstimateData(
+      { engineInputs: bundle, noInCartRecurringPerk: true },
+      { priorQualifyingServices: [], recurringCustomer: false, replaySavedPricingKnobs: true },
+    );
+    expect(newReplay.recomputed).toBe(true);
+    expect(newReplay.serverResult.isRecurringCustomer).toBe(false);
+    expect(oneTimePrice(newReplay)).toBeGreaterThan(oneTimePrice(legacyReplay));
+
+    // Setup-waiver reconciliation omits recurringCustomer for lapsed members,
+    // keeping a stamped quote undiscounted; when activeMember is still true,
+    // passing recurringCustomer: true preserves the active member's perk.
+    const reconcileReplay = await serverRecomputeFromEstimateData(
+      { engineInputs: bundle, noInCartRecurringPerk: true },
+      { replaySavedPricingKnobs: true },
+    );
+    expect(reconcileReplay.recomputed).toBe(true);
+    expect(reconcileReplay.serverResult.isRecurringCustomer).toBe(false);
+    expect(oneTimePrice(reconcileReplay)).toBe(oneTimePrice(newReplay));
+
+    const activeMemberWaiverReconcile = await serverRecomputeFromEstimateData(
+      { engineInputs: bundle, noInCartRecurringPerk: true },
+      { replaySavedPricingKnobs: true, recurringCustomer: true },
+    );
+    expect(activeMemberWaiverReconcile.recomputed).toBe(true);
+    expect(activeMemberWaiverReconcile.serverResult.isRecurringCustomer).toBe(true);
+    expect(oneTimePrice(activeMemberWaiverReconcile)).toBeLessThan(oneTimePrice(newReplay));
+
+    // Public-page extractEngineInputs preserves explicit non-member status on
+    // newly saved stamped quotes while leaving unstamped legacy quotes and members untouched.
+    const { extractEngineInputs } = require('../routes/estimate-public');
+    expect(extractEngineInputs({ engineInputs: bundle, noInCartRecurringPerk: true }).recurringCustomer).toBe(false);
+    expect(extractEngineInputs({ engineInputs: bundle, result: { isRecurringCustomer: true } }).recurringCustomer).toBeUndefined();
+    expect(extractEngineInputs({ engineInputs: bundle, priorQualifyingServices: ['pest_control'], noInCartRecurringPerk: true }).recurringCustomer).toBeUndefined();
+
+    // Staff add-service revision draft (buildEstimateServiceRevisionDraft) keeps
+    // the retained one_time_pest line undiscounted when adding mosquito to a
+    // stamped non-member quote.
+    const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
+    const stampedDraft = await buildEstimateServiceRevisionDraft(
+      { estimate_data: { engineInputs: bundle, noInCartRecurringPerk: true } },
+      'Seasonal Mosquito',
+    );
+    const stampedOneTime = (stampedDraft.draftEstimateData?.result?.oneTime?.items || []).find((i) => i.service === 'one_time_pest');
+    expect(stampedOneTime?.price).toBe(oneTimePrice(newReplay));
+
+    // Client-posted noInCartRecurringPerk is stripped by sanitizeClientIdentityFields.
+    expect(sanitizeClientIdentityFields({ homeSqFt: 2000, noInCartRecurringPerk: true })).toEqual({ homeSqFt: 2000 });
+
+    // stampStoredRecurringCustomerPolicy stamps every new server-priced quote
+    // (including members so a later lapse stays non-member), preserves the
+    // stamp across CLIENT_FALLBACK revisions, and strips forged copies.
+    const { stampStoredRecurringCustomerPolicy } = require('../services/estimate-client-identity-fields');
+    const newMemberBlob = {};
+    stampStoredRecurringCustomerPolicy(newMemberBlob, { repricedAtServer: true });
+    expect(newMemberBlob.noInCartRecurringPerk).toBe(true);
+
+    const fallbackPreserved = {};
+    stampStoredRecurringCustomerPolicy(fallbackPreserved, { repricedAtServer: false, storedEstimateData: { noInCartRecurringPerk: true } });
+    expect(fallbackPreserved.noInCartRecurringPerk).toBe(true);
+
+    const forgedFallback = { noInCartRecurringPerk: true };
+    stampStoredRecurringCustomerPolicy(forgedFallback, { repricedAtServer: false, storedEstimateData: {} });
+    expect(forgedFallback.noInCartRecurringPerk).toBeUndefined();
+
+    // Admin /estimate & /quick-quote calculator helper (resolvePricingQuoteInput)
+    // sets explicit recurringCustomer: false for leads so preview matches save.
+    const { resolvePricingQuoteInput } = require('../routes/admin-pricing-config');
+    const calcInput = await resolvePricingQuoteInput(bundle);
+    expect(calcInput.recurringCustomer).toBe(false);
   });
 });
 

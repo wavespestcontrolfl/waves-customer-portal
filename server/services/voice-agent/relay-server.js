@@ -218,6 +218,8 @@ async function readLiveStamp(callSid, deadlineMs) {
     mode: isProdRow ? 'production' : 'sandbox',
     voice: String(live.voice || ''),
     cell: String(live.cell || ''),
+    engine: live.engine ? String(live.engine) : null,
+    reservedUsd: Number.isFinite(Number(live.reserved_usd)) ? Number(live.reserved_usd) : null,
     language: live.language ? String(live.language) : null,
     tokenDigest: String(live.stream_token_sha256 || ''),
   };
@@ -226,32 +228,23 @@ async function readLiveStamp(callSid, deadlineMs) {
 function isLiveUpgradeAuthorized(stamp, isProdToken) {
   if (!stamp) return false;
   const gates = require('../../config/feature-gates');
+  const wantsV2 = stamp.engine === 'realtime_v2' || stamp.cell === '73';
+  if (wantsV2 && !gates.voiceRealtimeV2Live()) return false;
   if (isProdToken) {
-    return stamp.mode === 'production'
-      && isEnabled()
-      && Boolean(gates.isEnabled?.('voiceAiAgent'))
-      && Boolean(gates.voiceGptLiveProductionLive?.())
-      && Boolean(process.env.OPENAI_API_KEY);
+    return stamp.mode === 'production' && isEnabled() && gates.isEnabled('voiceAiAgent')
+      && gates.voiceGptLiveProductionLive() && Boolean(process.env.OPENAI_API_KEY);
   }
-  return stamp.mode === 'sandbox' && Boolean(gates.voiceGptLiveTestLive?.());
+  return stamp.mode === 'sandbox' && gates.voiceGptLiveTestLive();
 }
 
 function buildLiveBridgeParams(callSid, stamp, token, isProdToken) {
-  if (!isProdToken) {
-    return { callSid, voice: stamp.voice, cell: stamp.cell };
-  }
+  const engine = stamp.engine === 'realtime_v2' || stamp.cell === '73' ? 'realtime_v2' : null;
+  const eng = engine ? { engine, ...(stamp.reservedUsd ? { reservedUsd: stamp.reservedUsd } : {}) } : {};
+  if (!isProdToken) return { callSid, voice: stamp.voice, cell: stamp.cell, ...eng };
   const tokenMeta = parseCallTokenMeta(token);
   const sessionKey = (tokenMeta && tokenMeta.nonce) || null;
   const sessionGeneration = sessionKey ? (parseInt(sessionKey.slice(0, 12), 16) || null) : null;
-  return {
-    callSid,
-    voice: stamp.voice || 'marin',
-    cell: 'prod',
-    mode: 'production',
-    sessionKey,
-    sessionGeneration,
-    language: stamp.language || null,
-  };
+  return { callSid, voice: stamp.voice || 'marin', cell: 'prod', ...eng, mode: 'production', sessionKey, sessionGeneration, language: stamp.language || null };
 }
 
 // Twilio signs the Media Streams handshake: X-Twilio-Signature over the exact
@@ -320,8 +313,11 @@ async function handleLiveUpgrade(req, socket, head, pathname) {
       const { WebSocketServer } = require('ws');
       liveWss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
     }
-    const { runLiveBridge } = require('./live-bridge');
     const bridgeParams = buildLiveBridgeParams(callSid, stamp, token, isProdToken);
+    if (bridgeParams.engine === 'realtime_v2' && require('../../config/feature-gates').voiceRealtimeV2Live()) {
+      return liveWss.handleUpgrade(req, socket, head, (ws) => require('./realtime-v2-bridge').runRealtimeV2Bridge(ws, bridgeParams));
+    }
+    const { runLiveBridge } = require('./live-bridge');
     return liveWss.handleUpgrade(req, socket, head, (ws) => runLiveBridge(ws, bridgeParams));
   } catch (e) {
     logger.warn(`[voice-live] rejected ws upgrade: ${e.message} callSid=${callSid}`);
@@ -746,4 +742,7 @@ function attachVoiceRelay(httpServer) {
   return wss;
 }
 
-module.exports = { attachVoiceRelay, isEnabled, isRelayAttached, resumedSessionBudgetMs, WS_MAX_SESSION_MS, WS_RESUMED_MIN_SESSION_MS };
+module.exports = {
+  attachVoiceRelay, isEnabled, isRelayAttached, resumedSessionBudgetMs, WS_MAX_SESSION_MS, WS_RESUMED_MIN_SESSION_MS,
+  _test: { isLiveUpgradeAuthorized, buildLiveBridgeParams, readLiveStamp },
+};

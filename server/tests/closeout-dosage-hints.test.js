@@ -158,4 +158,85 @@ describe('loadCloseoutDosageHints', () => {
     expect(comm.propertyType).toBe('commercial');
     expect(comm.stationBait).toMatchObject({ name: 'Contrac Blox' });
   });
+
+  test('falls back to free stored county dimensions ONLY when GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL is ON, blocks multi-unit HOA aggregates, and honors verified overrides', async () => {
+    const prevAutofill = process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL;
+    try {
+      const db = fakeDb({
+        customers: [{ id: 'c5', address_line1: '600 Pine Ave', city: 'Sarasota', zip: '34231', property_type: 'single_family' }],
+        customer_properties: [{ id: 'p5', customer_id: 'c5', active: true, address_line1: '600 Pine Ave', city: 'Sarasota', zip: '34231' }],
+        estimates: [],
+        customer_turf_profiles: [],
+      });
+
+      // Gate OFF: expired lookup stays null (byte-identical to main).
+      delete process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL;
+      const storedOff = await loadCloseoutDosageHints(
+        db,
+        { id: 's6-off', customer_id: 'c5', property_id: 'p5' },
+        {
+          catalog: CATALOG,
+          deps: {
+            getCachedLookup: async () => null,
+            getStoredPropertyDimensions: async () => ({ homeSqFt: 3150, lotSqFt: 11200, footprintSqFt: 2200 }),
+          },
+        },
+      );
+      expect(storedOff.homeSqft).toBeNull();
+
+      // Gate ON: expired cache miss falls back cleanly to stored county dimensions ($0, no live lookup).
+      process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL = 'true';
+      const storedOut = await loadCloseoutDosageHints(
+        db,
+        { id: 's6', customer_id: 'c5', property_id: 'p5' },
+        {
+          catalog: CATALOG,
+          deps: {
+            getCachedLookup: async () => null,
+            getStoredPropertyDimensions: async () => ({ homeSqFt: 3150, lotSqFt: 11200, footprintSqFt: 2200 }),
+          },
+        },
+      );
+      expect(storedOut.homeSqft).toBe(3150);
+      expect(storedOut.homeSqftSource).toBe('lookup');
+      expect(storedOut.mosquitoAreaSqft).toBe(9000);
+
+      // Multi-unit / HOA aggregate cached lookup MUST NOT return aggregate building sq ft unless tech-verified.
+      const multiUnitOut = await loadCloseoutDosageHints(
+        db,
+        { id: 's7', customer_id: 'c5', property_id: 'p5' },
+        {
+          catalog: CATALOG,
+          deps: {
+            getCachedLookup: async () => ({
+              enriched_snapshot: { homeSqFt: 18500, unitCount: 12, propertyType: 'condo_assoc' },
+              property_record: { unitCount: 12 },
+            }),
+            getStoredPropertyDimensions: async () => null,
+          },
+        },
+      );
+      expect(multiUnitOut.homeSqft).toBeNull();
+
+      // Tech-verified squareFootage override wins even on a multi-unit parcel.
+      const verifiedOut = await loadCloseoutDosageHints(
+        db,
+        { id: 's8', customer_id: 'c5', property_id: 'p5' },
+        {
+          catalog: CATALOG,
+          deps: {
+            getCachedLookup: async () => ({
+              enriched_snapshot: { homeSqFt: 18500, unitCount: 12, propertyType: 'condo_assoc' },
+              verified_overrides: { squareFootage: { value: 1450 } },
+            }),
+            getStoredPropertyDimensions: async () => null,
+          },
+        },
+      );
+      expect(verifiedOut.homeSqft).toBe(1450);
+    } finally {
+      if (prevAutofill === undefined) delete process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL;
+      else process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL = prevAutofill;
+    }
+  });
 });

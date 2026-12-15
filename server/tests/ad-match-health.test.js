@@ -2,6 +2,8 @@
 
 const mockState = {
   googleUploads: [],
+  googleWhereCalls: [],
+  googleWhereRawCalls: [],
   metaUploads: [],
   leads: [],
   upserts: [],
@@ -10,7 +12,15 @@ const mockState = {
 jest.mock('../models/db', () => {
   const builder = (table) => {
     const q = {};
-    for (const m of ['leftJoin', 'where', 'whereIn', 'whereNull', 'whereNotIn', 'whereRaw', 'groupBy']) q[m] = jest.fn(() => q);
+    for (const m of ['leftJoin', 'where', 'whereIn', 'whereNull', 'whereNotIn', 'whereRaw', 'groupBy']) {
+      q[m] = jest.fn((...args) => {
+        if (table === 'google_ads_conversion_uploads') {
+          if (m === 'where') mockState.googleWhereCalls.push(args);
+          if (m === 'whereRaw') mockState.googleWhereRawCalls.push(args);
+        }
+        return q;
+      });
+    }
     q.select = jest.fn(async () => {
       if (table === 'google_ads_conversion_uploads') return mockState.googleUploads;
       if (table === 'meta_conversion_uploads') return mockState.metaUploads;
@@ -92,6 +102,8 @@ function makeLead(over = {}) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockState.googleUploads = [];
+  mockState.googleWhereCalls = [];
+  mockState.googleWhereRawCalls = [];
   mockState.metaUploads = [];
   mockState.leads = [];
   mockState.upserts = [];
@@ -294,4 +306,18 @@ test('resolveDataManagerCustomer uses GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID when d
     refresh_token: 'ref',
     login_customer_id: '3333333333',
   });
+});
+
+test('readGoogleMatch filters google_ads_conversion_uploads by liveAttemptedAt with created_at fallback', async () => {
+  const win = _private.settledGoogleWindow(NOW);
+  await _private.readGoogleMatch(NOW, mockCustomerWith([]));
+
+  const expectedExpr = "COALESCE(NULLIF(payload_summary->>'liveAttemptedAt', '')::timestamptz, created_at)";
+  expect(mockState.googleWhereCalls).toEqual([['validate_only', false]]);
+  expect(mockState.googleWhereRawCalls).toEqual([
+    [`${expectedExpr} >= ?`, [win.sinceTs]],
+    [`${expectedExpr} < ?`, [win.untilTs]],
+  ]);
+  const rawSql = mockState.googleWhereRawCalls.map(([sql]) => sql).join(' ');
+  expect(rawSql).not.toMatch(/\bsent_at\b|\bupdated_at\b/);
 });

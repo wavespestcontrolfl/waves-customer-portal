@@ -12,7 +12,7 @@ function safeErrorSummary(err) {
 }
 const { qualifyNotificationLink } = require('./notification-links');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
+const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
 
 const CUSTOMER_PREFERENCE_KEYS = new Set([
   'appointment_confirmation',
@@ -127,7 +127,7 @@ const CUSTOMER_UNREAD_INBOUND_SQL = `(
 // bell then never refuses that admin's Done (409 changed). The reminders fence their own writes on the whole metadata
 // (lead-reminder-sweep.js). A row without these keys keeps the version it had. Only an object can carry them: any other
 // metadata (null, an array, a scalar) is hashed as stored, because `-` on a JSON scalar is an error.
-const REMINDER_STAMP_KEYS = Object.freeze(['leadCallReminderAt', 'newLeadRealertAt', 'newLeadRealertLeads']);
+const REMINDER_STAMP_KEYS = Object.freeze(['leadCallReminderAt', 'newLeadRealertAt', 'newLeadRealertLeads', 'voicemailCallbackReminderAt']);
 const VERSIONED_METADATA_SQL = `CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata${REMINDER_STAMP_KEYS.map((key) => ` - '${key}'`).join('')} ELSE metadata END`;
 const NOTIFICATION_VERSION_SQL = `md5(jsonb_build_array(title, body, link, detail, ${VERSIONED_METADATA_SQL})::text)`;
 // Where a row sits in the admin bell. 0 = metadata.severity is 'needs-you'; 1 = no severity label
@@ -342,18 +342,39 @@ function cutAdminBody(body) {
 // MAX_ADMIN_TITLE_CHARS above) — only logged, so an offender can be found
 // without breaking a sender's own exact-title dedupe/refresh probe. Never logs
 // title/body text — they carry customer names — only the category.
+// Multi-line inbound customer texts would otherwise break at the first line
+// break ("Hi Waves…") or render jagged lines in the Bell list (owner ruling 2026-12-07).
+// Collapse whitespace for the preview while keeping the full multi-line text in detail.
+function flattenWhitespace(text) {
+  return String(text || '').replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+function detailIncludesBody(detail, body) {
+  if (!detail) return false;
+  return detail.includes(body) || flattenWhitespace(detail).includes(flattenWhitespace(body));
+}
+
+function collapseInboundSmsPreview(category, body, detail) {
+  if (category !== 'inbound_sms' || typeof body !== 'string' || !/[\r\n]/.test(body)) {
+    return { body, detail };
+  }
+  const nextDetail = detailIncludesBody(detail, body) ? detail : [body, detail].filter(Boolean).join('\n\n');
+  return { body: flattenWhitespace(body), detail: nextDetail };
+}
+
 function applyAdminBrevityGuard({ category, title, body, detail }) {
-  let nextBody = body;
-  let nextDetail = detail || null;
+  const collapsed = collapseInboundSmsPreview(category, body, detail || null);
+  let nextBody = collapsed.body;
+  let nextDetail = collapsed.detail;
   let trimmed = false;
   if (typeof title === 'string' && title.length > MAX_ADMIN_TITLE_CHARS) {
     logger.info(`[notifications] admin title over ${MAX_ADMIN_TITLE_CHARS} chars (${category || 'notification'})`);
   }
-  if (typeof body === 'string' && body.length > MAX_ADMIN_BODY_CHARS) {
+  if (typeof nextBody === 'string' && nextBody.length > MAX_ADMIN_BODY_CHARS) {
     const allLive = bodyGuardAllLive();
     if (category === DIGEST_CATEGORY || allLive) {
-      nextBody = allLive ? cutAdminBody(body) : truncateAtWord(body, MAX_ADMIN_BODY_CHARS);
-      nextDetail = nextDetail && nextDetail.includes(body)
+      nextBody = allLive ? cutAdminBody(nextBody) : truncateAtWord(nextBody, MAX_ADMIN_BODY_CHARS);
+      nextDetail = detailIncludesBody(nextDetail, body)
         ? nextDetail
         : [body, nextDetail].filter(Boolean).join('\n\n');
       trimmed = true;
@@ -441,8 +462,8 @@ async function resolveRingOnRefresh(ringOnRefresh, existing, existingMeta) {
 //     (a FIX<->ACT flip under the SAME dedupeKey, gbp-sync-health). `feed`
 //     is left exactly as this emission composed it ('activity', its own
 //     value) — never forced.
-function mergeRefreshMetadata(existingMeta, metadata, shouldRing) {
-  const merged = mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing);
+function mergeRefreshMetadata(existingMeta, metadata, shouldRing, opts = {}) {
+  const merged = mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing, opts);
   if (!metadata.claudeQueue) {
     if (!existingMeta.claudeQueue) return merged;
     // The standing row was routed to Claude's queue, and this emission is not (a reminder that became an owner
@@ -458,21 +479,24 @@ function mergeRefreshMetadata(existingMeta, metadata, shouldRing) {
       ...('feed' in metadata && metadata.feed != null ? { feed: metadata.feed } : {}),
     };
   }
-  // A row routed to Claude's queue (admin-alert-routing.js) is Activity-only whether or not this refresh
-  // rings: never let a stale quiet flag or the owner-bell correction above put it back in the bell, and
-  // move a row first written into the bell off it. Moving off the bell is not a ring.
-  const { quiet: _routedQuiet, ...rest } = merged;
-  return { ...rest, feed: 'activity' };
+  // A row routed to Claude's queue (admin-alert-routing.js) keeps Activity-only when its class/kind stays
+  // off the bell (never let a stale quiet flag or the owner-bell correction put it back in the bell). A
+  // bell-visible ops-job ask (owner 2026-12-04 "main bell") drops stale feed:'activity' (e.g. fyi -> ask)
+  // and stale quiet so it surfaces in the main bell.
+  const { quiet: _routedQuiet, feed: _routedFeed, ...rest } = merged;
+  return isActivityOnlyClaudeQueue({ className: metadata.claudeQueue, severity: metadata.severity, feed: metadata.feed })
+    ? { ...rest, feed: 'activity' }
+    : rest;
 }
 
-function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing) {
+function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing, { forceActivityFeed = false } = {}) {
   if (shouldRing) {
     // A ringing refresh clears the done fields (below), so a relevance
     // retirement stamp on the row is stale: dropped, or the sweep would never
     // judge this row again (admin-alert-relevance.js candidateQuery).
     // The same for the quiet fall-off's Reopen hold (rungAt, stamped below, now says when the row last had news)
     // and lateReRungAt (so a customer follow-up is eligible for a fresh 1-hour re-ring).
-    const { retired: _retired, [QUIET_HOLD_KEY]: _hold, lateReRungAt: _lateReRungAt, ...standing } = existingMeta;
+    const { retired: _retired, [QUIET_HOLD_KEY]: _hold, lateReRungAt: _lateReRungAt, forcedActivityOnly: _forced, ...standing } = existingMeta;
     const merged = { ...standing, ...metadata, rungAt: new Date().toISOString() };
     // A DEFINED non-owner audience only — a caller outside ops-digest.js
     // (most refreshOnDedupe dedupe rows) never sets `audience` at all, and
@@ -490,7 +514,9 @@ function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing) {
   const { rungAt: _incomingRungAt, ...metadataNoRungAt } = metadata;
   const audienceFlipped = Object.prototype.hasOwnProperty.call(metadataNoRungAt, 'audience')
     && (existingMeta.audience ?? null) !== (metadataNoRungAt.audience ?? null);
-  if (audienceFlipped) return { ...existingMeta, ...metadataNoRungAt };
+  if (audienceFlipped || (forceActivityFeed && metadataNoRungAt.feed === 'activity')) {
+    return { ...existingMeta, ...metadataNoRungAt };
+  }
   const { feed: _feed, quiet: _quiet, ...rest } = metadataNoRungAt;
   return { ...existingMeta, ...rest };
 }
@@ -548,13 +574,18 @@ async function lockOpenStandingRow(trx, existing, emissionMeta) {
   return { existing: current, existingMeta, useMeta: keepSentToClaude(current, existingMeta, emissionMeta) };
 }
 
+// An ops-job row moving from Activity-only (fyi or explicit feed:'activity') into the main bell is news to the owner.
+const entersBellFromActivity = (existingMeta, useMeta) => Boolean(useMeta.claudeQueue)
+  && existingMeta.feed === 'activity'
+  && !isActivityOnlyClaudeQueue({ className: useMeta.claudeQueue, severity: useMeta.severity, feed: useMeta.feed });
+
 // notifyAdmin's refresh of a standing keyed row (the refreshOnDedupe branch): decides the ring, merges the
 // metadata and rewrites the row, returning the write's result. refreshOnlyOpen (opt-in, with dedupeOpenOnly): the
 // rewrite lands only while the row is still open (done_at IS NULL). A person's Done between the probe and this
 // write would otherwise take the new content onto a closed row and leave no open bell; with no row written it
 // returns null and the caller inserts a fresh one, as it does when no standing row exists.
 async function refreshStandingRow(trx, ctx) {
-  const { adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen } = ctx;
+  const { adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen, forceActivityFeed } = ctx;
   const row = refreshOnlyOpen ? await lockOpenStandingRow(trx, ctx.existing, ctx.emissionMeta) : ctx;
   if (!row) return null;
   const { existing, existingMeta, useMeta } = row;
@@ -566,16 +597,23 @@ async function refreshStandingRow(trx, ctx) {
   // Likewise a row that leaves Claude's queue for the bell is news to the owner: it rings back in,
   // unless the emission itself asked for a quiet refresh.
   const leftClaudeQueue = Boolean(existingMeta.claudeQueue) && !useMeta.claudeQueue;
-  const shouldRing = adjusted?.quiet ? false : (enteredOwner || leftClaudeQueue || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
-  const mergedMetadata = mergeRefreshMetadata(existingMeta, useMeta, shouldRing);
+  const shouldRing = (adjusted?.quiet || forceActivityFeed) ? false : (enteredOwner || leftClaudeQueue || entersBellFromActivity(existingMeta, useMeta) || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
+  const mergedMetadata = mergeRefreshMetadata(existingMeta, useMeta, shouldRing, { forceActivityFeed: Boolean(forceActivityFeed) });
   const bump = shouldRing && bumpOnRefresh;
-  const refreshed = { title: nextTitle, body: nextBody, ...(detailChanged || sameText ? { detail: nextDetail } : {}), link: nextLink,
-    metadata: trx.raw(KEEP_DB_HOLD_SQL, [JSON.stringify(mergedMetadata), shouldRing]), ...(shouldRing ? { read_at: null, ...DONE_CLEARED } : {}) };
+  const refreshed = {
+    title: nextTitle, body: nextBody, ...(detailChanged || sameText ? { detail: nextDetail } : {}), link: nextLink,
+    metadata: trx.raw(KEEP_DB_HOLD_SQL, [JSON.stringify(mergedMetadata), shouldRing]),
+    ...(shouldRing ? { read_at: null, ...DONE_CLEARED } : {}),
+  };
+  let returnedCreatedAt = existing.created_at;
+  if (bump) {
+    refreshed.created_at = trx.fn.now();
+    returnedCreatedAt = new Date();
+  }
   const target = trx('notifications').where({ id: existing.id });
-  const written = await (refreshOnlyOpen ? target.whereNull('done_at') : target)
-    .update(bump ? { ...refreshed, created_at: trx.fn.now() } : refreshed);
+  const written = await (refreshOnlyOpen ? target.whereNull('done_at') : target).update(refreshed);
   if (refreshOnlyOpen && !written) return null;
-  return { notification: { ...existing, ...refreshed, ...(bump ? { created_at: new Date() } : {}), metadata: mergedMetadata }, deduped: true, refreshed: true, rung: shouldRing };
+  return { notification: { ...existing, ...refreshed, created_at: returnedCreatedAt, metadata: mergedMetadata }, deduped: true, refreshed: true, rung: shouldRing };
 }
 
 const NotificationService = {
@@ -760,7 +798,7 @@ const NotificationService = {
     // moves the row's created_at to now, so a standing row that keeps getting
     // newer news (one row per customer thread: "3 texts") rises to the top of
     // the newest-first bell instead of staying where its first text put it.
-    const { dedupeKey, dedupeWindowMs, dedupeOpenOnly = false, dedupeVersion, refreshOnDedupe = false, refreshQuietClosed, refreshOnlyOpen, bumpOnRefresh = false, standingRefresh = null, ringOnRefresh = null, ringGate = null, trx: callerTrx = null, relayFailureCall = null, ...createOpts } = opts;
+    const { dedupeKey, dedupeWindowMs, dedupeOpenOnly = false, dedupeVersion, refreshOnDedupe = false, refreshQuietClosed, refreshOnlyOpen, bumpOnRefresh = false, standingRefresh = null, ringOnRefresh = null, ringGate = null, forceActivityFeed, trx: callerTrx = null, relayFailureCall = null, ...createOpts } = opts;
     if (!dedupeKey) {
       return createPlainAdmin(this, { category, title, body, createOpts, ringGate, callerTrx });
     }
@@ -833,9 +871,10 @@ const NotificationService = {
           // by an emission that no longer routes (a Claude-to-person transition) is a change, never an identical repeat.
           const routingChanged = ROUTING_METADATA_KEYS.some((k) => Object.prototype.hasOwnProperty.call(useMeta, k)
             && (existingMeta[k] ?? null) !== (useMeta[k] ?? null))
-            // A routed emission also changes the row when the assignment or its severity moves under the same class
-            // (an opsKind fyi -> ask reminder with identical text): who and severity are compared, only when routed.
-            || (Boolean(useMeta.claudeQueue) && ['claudeQueue', 'who', 'severity'].some((k) => (existingMeta[k] ?? null) !== (useMeta[k] ?? null)))
+            // A routed emission also changes the row when the assignment, severity or bell visibility moves under
+            // the same class (an opsKind fyi <-> ask reminder, or a quieted ops-job ask returning to the bell):
+            // who, severity and feed are compared, only when routed.
+            || (Boolean(useMeta.claudeQueue) && ['claudeQueue', 'who', 'severity', 'feed'].some((k) => (existingMeta[k] ?? null) !== (useMeta[k] ?? null)))
             || (existingMeta.claudeQueue ?? null) !== (useMeta.claudeQueue ?? null);
           // Ring-only-on-change stamps are content too (admin-alerts-ring-v2
           // follow-up): count/newCount growing, or itemKeys naming a
@@ -846,7 +885,7 @@ const NotificationService = {
             && JSON.stringify(existingMeta[k] ?? null) !== JSON.stringify(useMeta[k] ?? null));
           if (refreshOnDedupe && standingRowChanged(existing, { versionChanged, nextTitle, nextBody: sameText ? existing.body : nextBody, nextLink, detailChanged, routingChanged, ringMetadataChanged, refreshQuietClosed })) {
             const refreshedStanding = await refreshStandingRow(trx, {
-              existing, existingMeta, useMeta, emissionMeta, adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen,
+              existing, existingMeta, useMeta, emissionMeta, adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen, forceActivityFeed,
               nextTitle, nextBody, nextDetail, nextLink, detailChanged, sameText,
             });
             if (refreshedStanding) return refreshedStanding;
@@ -1162,6 +1201,7 @@ const NotificationService = {
       const restore = {
         ...(typeof was.who === 'string' ? { who: was.who } : {}),
         ...(typeof was.severity === 'string' ? { severity: was.severity } : {}),
+        ...(was.claudeQueue === 'ops-job' ? { claudeQueue: 'ops-job' } : {}),
         unsentFromClaude: { at: new Date().toISOString(), by },
       };
       return fenced().update({

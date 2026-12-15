@@ -133,4 +133,35 @@ describe('form-aware TEXT reply allowlist and SMS segment guards', () => {
   ])('fails closed to null (fallback to TEXT_REPLY_BODY) for %s', (_desc, customer, lead) => {
     expect(_test.formAwareTextBody({ customer, lead, now: NOW })).toBeNull();
   });
+
+  test('recognizes a voicemail lead that attached a website form submission even after wizard stages overwrite extracted_data.stage (owner 2026-12-06)', () => {
+    const VM_CREATED = new Date('2026-12-04T14:40:00Z');
+    const FORM_SUBMITTED = '2026-12-04T14:52:00Z';
+    const lead = {
+      lead_type: 'voicemail',
+      service_interest: 'One-Time Pest Control',
+      created_at: VM_CREATED,
+      extracted_data: {
+        stage: 'quote_calculated',
+        form_service_interest: 'One-Time Pest Control',
+        form_submitted_at: FORM_SUBMITTED,
+      },
+    };
+    const body = _test.formAwareTextBody({ customer: LEAD_CUSTOMER, lead, now: NOW });
+    expect(body).toBe("Great, we can handle it by text! We have your request for one-time pest control. Anything specific you're seeing or want us to know?");
+    expect(body.length).toBeLessThanOrEqual(160);
+    expect(_test.formAwareSubmissionContext(lead)).toEqual({
+      serviceLabel: 'One-Time Pest Control',
+      submittedAt: FORM_SUBMITTED,
+    });
+  });
+
+  test.each([
+    ['bare voicemail without form attachment', { lead_type: 'voicemail', service_interest: 'One-Time Pest Control', created_at: FRESH, extracted_data: { voicemail: true } }],
+    ['voicemail with existing_customer_attach', { lead_type: 'voicemail', service_interest: 'One-Time Pest Control', created_at: FRESH, extracted_data: { stage: 'lead_webhook_received', form_service_interest: 'One-Time Pest Control', form_submitted_at: FRESH.toISOString(), existing_customer_attach: true } }],
+    ['voicemail form missing allowlisted extracted service_interest', { lead_type: 'voicemail', service_interest: 'One-Time Pest Control', created_at: FRESH, extracted_data: { stage: 'lead_webhook_received', form_service_interest: null, service_interest: null } }],
+    ['voicemail with stale form_submitted_at (>14 days)', { lead_type: 'voicemail', service_interest: 'One-Time Pest Control', created_at: FRESH, extracted_data: { stage: 'lead_webhook_received', form_service_interest: 'One-Time Pest Control', form_submitted_at: '2026-11-19T14:59:59Z' } }],
+  ])('voicemail form-aware TEXT reply fails closed for %s', (_desc, lead) => {
+    expect(_test.formAwareTextBody({ customer: LEAD_CUSTOMER, lead, now: NOW })).toBeNull();
+  });
 });

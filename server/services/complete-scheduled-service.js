@@ -3855,6 +3855,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
     }
     // An oversized products array is refused before anything reads it (no claim, no writes).
+    const visitComposerPlan = await require('./post-visit-followup').prepareForCompletion({
+      body: completionInput.body, actor: completionInput.actor, serviceId: completionInput.serviceId, reviewFirstAskLock, requestReview, visitOutcome, oneTimeRecapOnly, backfill, lateClosePreRead, database: db,
+    });
     const tooManyProducts = rawProductsTooManyPayload(products);
     if (tooManyProducts) return ({ status: 400, body: tooManyProducts });
     const productIdsAsSubmitted = canonicalizeProductLines(products);
@@ -7000,6 +7003,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       if (resumedStructuredNotes.reviewFirstAskLock?.forcedOn === true) {
         requestReview = true;
         completionReviewDelayMinutes = undefined;
+        require('./post-visit-followup').clearPlanReviewFields(visitComposerPlan);
       } else if (reviewFirstAskLock?.forcedOn) {
         // The committed record decides. It holds no kept-on marker (it was saved before the first-ask rule, or the customer
         // was asked since), so this run's preflight override is undone: the posted choice and the posted
@@ -7998,6 +8002,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // video-recap refusal) can ever see this visit's record without
             // the fixed-text marker: the record and the marker commit together.
             ...(reserviceFixedRecap ? { completionSmsRecapMode: ReserviceFixedRecap.MODE } : {}),
+            ...require('./closeout-handoff').treatmentAddonOutcomesNotesField(completionInput?.body),
             // Durable across a post-commit effects resume. This is the
             // original completed visit, not whatever the mutable schedule
             // row may describe when a failed photo upload is retried.
@@ -8035,6 +8040,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
             reviewTiming: (!reviewFirstAskLock?.forcedOn && reviewTiming) || null,
             reviewDelayMinutes: completionReviewDelayMinutes == null ? null : completionReviewDelayMinutes,
             reviewScheduledFor: (!reviewFirstAskLock?.forcedOn && reviewScheduledFor) || null,
+            reviewCustomNote: visitComposerPlan.noteReviewCustomNote,
+            reviewDelayDays: visitComposerPlan.noteReviewDelayDays,
+            reviewSendAt: visitComposerPlan.noteReviewSendAt,
             // Who captured "Customer asked for the link", when, and where —
             // carried through the paid-invoice deferral (enrollForPaidInvoice).
             // Frozen off with requestReview: an incomplete / internal-only /
@@ -8044,20 +8052,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
             incompleteReason,
             customerConcernText: concernText || null,
             customerRecap: effectiveCustomerRecap || null,
-            timeOnSite: packetDurationAllocation
-              ? packetDurationAllocation.allocatedMinutes
-              : (effectiveTimeOnSite || null),
+            timeOnSite: packetDurationAllocation ? packetDurationAllocation.allocatedMinutes : (effectiveTimeOnSite || null),
             ...(packetDurationAllocation ? {
               visitDurationAllocation: {
-                version: 1,
-                packetId: packetContext.packetId || null,
-                source: packetDurationAllocation.source,
-                completedAtSource: packetDurationAllocation.completedAtSource,
-                visitStartedAt: packetDurationAllocation.startedAt,
-                visitCompletedAt: packetDurationAllocation.completedAt,
-                visitTotalMinutes: packetDurationAllocation.totalMinutes,
-                estimatedMinutes: packetDurationAllocation.estimatedMinutes,
-                allocatedMinutes: packetDurationAllocation.allocatedMinutes,
+                version: 1, packetId: packetContext.packetId || null, source: packetDurationAllocation.source,
+                completedAtSource: packetDurationAllocation.completedAtSource, visitStartedAt: packetDurationAllocation.startedAt,
+                visitCompletedAt: packetDurationAllocation.completedAt, visitTotalMinutes: packetDurationAllocation.totalMinutes,
+                estimatedMinutes: packetDurationAllocation.estimatedMinutes, allocatedMinutes: packetDurationAllocation.allocatedMinutes,
               },
             } : {}),
             ...(packetRecords && !isBackfillCompletion && packetContext.driveCostOwnerServiceId ? {
@@ -11412,8 +11413,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // hoisted BEFORE existing/pre-minted invoice lookups assign `invoice`, `payUrl`,
     // or `invoiceCreated` so unpaid invoices are never exposed to account credit,
     // autopay, card-hold capture, or pay-link SMS before office review.
-    const unrecordedChemicalAddOnHold = (lawnWarningFindings.length ? lawnWarningFindings : savedLawnWarningFindings(record))
-      .some((f) => f && f.code === areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE);
+    const addonBillingReview = await require('../services/closeout-handoff').evaluateAddOnBillingReview({
+      lawnWarningFindings,
+      savedFindings: savedLawnWarningFindings(record),
+      applicationRequiredCode: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
+      knex: db,
+      serviceId: svc.id,
+      completionInput,
+      record,
+      skipTreatmentCheck: Boolean(systemQuietCloseout || recapReviewOnly || isIncompleteVisit),
+    });
+    const unrecordedChemicalAddOnHold = addonBillingReview.hold;
     let existingCompletionInvoice = null;
     // GATE_REPORT_AFTER_PAY: the payment this visit is held on, as its
     // payment's closeout recorded it (linkReportAfterPayHold; null with the
@@ -12189,29 +12199,15 @@ async function completeScheduledService(completionInput, packetContext = null) {
       let holdAlertError = null;
       try {
         const { raiseAdminAlert } = require('../services/admin-alert-compose');
-        holdAlert = await raiseAdminAlert('billing', {
-          area: 'Billing',
-          action: 'review held invoice for unverified chemical add-on',
-          why: unpaidExistingOnChemicalHold
-            ? 'A chemical area add-on had no recorded application, so collection on the open invoice was held.'
-            : 'A chemical area add-on was completed without a recorded product application, so automatic invoicing was held.',
-          severity: 'needs-you',
-          who: 'person',
-          link: `/admin/customers?customerId=${svc.customer_id}`,
-          subject: { type: 'visit', id: String(svc.id) },
-          doneWhen: 'invoice_reviewed',
-        }, {
-          bell: true,
-          dedupeKey: `unrecorded_chemical_addon_billing:${svc.id}`,
-          detail: `Visit ${svc.id} (${svc.service_type || 'service'}) completed with a chemical add-on warning (no product application recorded). Confirm with the technician whether the add-on was applied before issuing or collecting the invoice.`,
-          metadata: {
-            scheduledServiceId: svc.id,
-            serviceRecordId: record?.id || null,
-            customerId: svc.customer_id,
-            heldInvoiceId: preMintedInvoice?.id || existingCompletionInvoice?.id || null,
-            reason: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
-          },
+        const { spec, options } = require('../services/closeout-handoff').buildAddOnBillingHoldAlertInput({
+          svc,
+          record,
+          review: addonBillingReview,
+          unpaidExistingOnChemicalHold,
+          heldInvoiceId: preMintedInvoice?.id || existingCompletionInvoice?.id || null,
+          applicationRequiredCode: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
         });
+        holdAlert = await raiseAdminAlert('billing', spec, options);
       } catch (holdAlertErr) {
         holdAlertError = holdAlertErr;
       }
@@ -14472,6 +14468,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         svc, record, invoice, payUrl, alreadyPaid, invoiceCreated,
         issuedInvoiceCloseout, recapReviewOnly, visitPerformed, terminalCompletionInvoice, packetEffects, invoiceLookupFailed,
         unrecordedChemicalAddOnHold,
+        addonBillingReview,
         heldExistingInvoice: unpaidExistingOnChemicalHold ? (preMintedInvoice || existingCompletionInvoice) : null,
         quietBackfill: isBackfillCompletion,
         serviceDate: serviceDateOnly(record?.service_date),
@@ -14757,12 +14754,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // a missing chargeable method; the payer flows own the bill.
         let liveSelfPay = false;
         try {
-          const boundaryPayer = await require('../services/payer').resolveForInvoice({
-            customerId: String(svc.customer_id),
-            scheduledServiceId: String(svc.id),
-            throwOnError: true,
-          });
-          liveSelfPay = !boundaryPayer?.payerId;
+          liveSelfPay = await require('../services/call-billing-payer-guard').isVisitLiveSelfPayForCharge(db, svc, logger);
         } catch (payerRecheckErr) {
           logger.warn(`[dispatch] charge-boundary payer re-check failed for visit ${svc.id} — not charging: ${payerRecheckErr.message}`);
         }
@@ -15880,12 +15872,14 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // still applies, as it did before the hoist).
     let wateringNoClaim = null;
     if (serviceReportV1Delivery && typedDeliveryMode === 'auto_send' && !isBackfillCompletion) {
+      const relevanceExtras = { fallbackWatering: null };
       try {
         const { finalizeLawnReportSynthesis } = require('../services/service-report/lawn-report-write-gate');
         // The coverage verdict is a COMPLETION-time fact: only the original run
         // with a successful zone sync may freeze it, never a resumed retry
         // (which would derive a later verdict from live zones).
         const gate = await finalizeLawnReportSynthesis({ service: record, knex: db, coverageFreezeAllowed: zoneSyncOk && !resumingCommittedCompletion });
+        relevanceExtras.fallbackWatering = gate.fallbackWateringInstruction;
         // recordStructuredNotes was parsed BEFORE the gate wrote structured_notes.lawnReportV2;
         // fold the frozen synthesis back in so the later sending/sent writes (which
         // spread recordStructuredNotes) don't clobber it.
@@ -15929,6 +15923,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const tsParagraph = await freezeTreeShrubTechParagraph({ service: record, knex: db, reportToken });
         if (tsParagraph) recordStructuredNotes.treeShrubTechParagraph = { ...(recordStructuredNotes.treeShrubTechParagraph || {}), ...tsParagraph };
       } catch { /* best-effort — a miss prints no paragraph */ }
+      await require('../services/service-report/report-relevance-context').foldFrozenReportRelevance({
+        service: record,
+        scheduledService: svc,
+        structuredNotes: recordStructuredNotes,
+        fallbackWateringInstruction: relevanceExtras.fallbackWatering,
+        knex: db,
+      });
     }
 
     // Separate lawn watering text (GATE_LAWN_WATERING_SMS, owner 2026-09-30):
@@ -17084,23 +17085,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
       try {
         const ReviewService = require('../services/review-request');
         reviewEnrollment = await ReviewService.enrollPostService({
-          customerId: svc.customer_id,
-          serviceRecordId: record.id,
-          // GATE_REVIEW_ASK_AFTER_REPORT: what became of the report text (re-read
-          // from the record the delivery leg stamped); null = no anchor.
+          customerId: svc.customer_id, serviceRecordId: record.id,
           reportTextAnchor: await ReviewService.reportTextAnchorForRecord(record.id),
-          // Direct visit identity for plan resolution (codex #3235 r5 P1).
-          scheduledServiceId: svc.id || null,
-          serviceType: svc.service_type || null,
-          techName: svc.tech_name || null,
-          completedAt: new Date(),
-          triggeredBy: 'auto',
-          // Only an operator-SELECTED timing travels as an explicit delay —
-          // it wins in both modes (Codex P2, r2). Untouched selector =
-          // undefined = legacy 120-min default / cadence smart window.
-          delayMinutes: completionReviewDelayMinutes,
-          legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
+          scheduledServiceId: svc.id, serviceType: svc.service_type || null, techName: svc.tech_name || null,
+          completedAt: new Date(), triggeredBy: 'auto',
+          delayMinutes: completionReviewDelayMinutes, legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
           customerRequested: customerRequestedReview,
+          ...require('./post-visit-followup').reviewEnrollOverrides(visitComposerPlan),
         });
       } catch (e) {
         logger.error(`[dispatch] Review request schedule failed: ${e.message}`);
@@ -17118,6 +17109,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
         logger.error(`[dispatch] Review asked-at-visit marker for record ${record.id} not stored: ${markErr.message}`);
       });
     }
+    const followupFailure = await require('./post-visit-followup').enqueueForCompletedVisitOrRelease({
+      isIncompleteVisit, isInternalOnlyCompletion, isBackfillCompletion, plan: visitComposerPlan, svc, recordId: record.id, actor: completionInput.actor, completionAttempt, CompletionAttempts,
+    });
+    if (followupFailure) return followupFailure;
 
     // The first complete transition wakes any already-open customer
     // tracker. Re-emit once report/invoice/review artifacts are minted
@@ -17484,6 +17479,18 @@ async function completeScheduledService(completionInput, packetContext = null) {
       isIncomplete: isIncompleteVisit,
       completionProfile,
     });
+    const skippedAddonAlertFailure = await require('../services/closeout-handoff').ensureSkippedAddonFollowupAlert({
+      svc,
+      record,
+      review: addonBillingReview,
+      billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit),
+      confirmedCovered: Boolean(alreadyPaid || prepaidCovered || autopayCoversVisit || annualPrepayCovered),
+      billingAlertSent: Boolean(chemicalAddOnBillingHoldApplies),
+      completionInput,
+      completionAttempt,
+      CompletionAttempts,
+    });
+    if (skippedAddonAlertFailure) return skippedAddonAlertFailure;
 
     const responsePayload = {
       success: true,

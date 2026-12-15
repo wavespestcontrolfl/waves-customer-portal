@@ -149,8 +149,8 @@ describe('the verdict on the send-time preview read at submit', () => {
   });
 });
 
-// GATE_REVIEW_ASK_AFTER_REPORT (owner 2026-10-22): the server preview names the rule;
-// the Automatic hint words it as the first :14/:44 send at least 10 minutes after the report text.
+// The server preview names the after-report rule; the Automatic hint words it
+// as the first cadence send at least 10 minutes after the report text.
 describe('the Automatic hint while the ask goes out after the report text', () => {
   const afterReport = {
     schedulerEnabled: true, reviewSequencesEnabled: true, afterReport: true, afterReportMinutes: 10,
@@ -164,7 +164,7 @@ describe('the Automatic hint while the ask goes out after the report text', () =
     expect(text).not.toMatch(/cadence tick/i);
   });
 
-  test('GATE_REVIEW_SENDER_EVERY_5_MIN: twelve ticks read as "every 5 minutes"', () => {
+  test('twelve ticks read as "every 5 minutes"', () => {
     const fast = { ...afterReport, cadenceTickMinutesOfHour: [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59] };
     expect(timedReviewHint({ reviewTiming: 'auto', preview: fast })).toMatch(/^Review text goes out separately at the first review send \(every 5 minutes\) at least 10 minutes after the report text\./);
   });
@@ -195,7 +195,7 @@ describe('the Automatic hint while the ask goes out after the report text', () =
     expect(paid.text).toBe(now.text);
   });
 
-  test('gate off: the smart-window wording is unchanged', () => {
+  test('legacy/fallback preview: the smart-window wording is unchanged', () => {
     const off = { ...afterReport, afterReport: false, afterReportMinutes: null, cadenceTickMinutesOfHour: [14, 44], earliestAt: '2026-10-20T20:00:00.000Z', latestAt: '2026-10-20T20:30:00.000Z', at: '2026-10-20T20:15:00.000Z' };
     expect(timedReviewHint({ reviewTiming: 'auto', preview: off })).not.toMatch(/after the report text/);
     const { text } = completionReviewHint({ willReview: true, effectiveSendSms: true, reviewTiming: 'auto', preview: off, reviewAwaitsPayment: true });

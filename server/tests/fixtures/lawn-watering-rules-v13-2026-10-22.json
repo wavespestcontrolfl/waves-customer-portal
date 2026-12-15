@@ -218,5 +218,19 @@
     "mode": "hold",
     "hold_hours": 72,
     "source": "owner"
+  },
+  "Dismiss 64 oz": {
+    "mode": "hold",
+    "hold_hours": 24,
+    "label_minimum": {
+      "hold_until": "dry"
+    },
+    "source": "owner"
+  },
+  "Suprado Insecticide": {
+    "mode": "water_in",
+    "water_in_inches": 0.25,
+    "water_in_by_hours": 4,
+    "source": "owner"
   }
 }

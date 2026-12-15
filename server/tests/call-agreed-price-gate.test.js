@@ -35,14 +35,30 @@ describe('processRecording estimator-engine gate — agreed-price exclusion', ()
   test('the estimator-engine eligibility gate checks agreedPriceSuppressesDraft via shouldSuppressDraftForAgreedPrice', () => {
     const helperAt = source.indexOf('const agreedPriceSuppressesDraft = shouldSuppressDraftForAgreedPrice({');
     expect(helperAt).toBeGreaterThan(-1);
-    const gateAt = source.indexOf('if (estimatorEngineOn() && !extracted.is_spam', helperAt);
+    const gateAt = source.indexOf('if (shouldTriggerEstimatorForCall({', helperAt);
     expect(gateAt).toBeGreaterThan(helperAt);
-    const gateClause = source.slice(gateAt, gateAt + 300);
-    expect(gateClause).toContain('(callQuotePromised || callQuoteRequested)');
-    expect(gateClause).toContain('!agreedPriceSuppressesDraft');
-    const orAt = gateClause.indexOf('(callQuotePromised || callQuoteRequested)');
-    const exclusionAt = gateClause.indexOf('!agreedPriceSuppressesDraft');
-    expect(exclusionAt).toBeGreaterThan(orAt + '(callQuotePromised || callQuoteRequested)'.length);
+    const gateClause = source.slice(gateAt, gateAt + 350);
+    expect(gateClause).toContain('estimatorOn: estimatorEngineOn()');
+    expect(gateClause).toContain('callQuotePromised');
+    expect(gateClause).toContain('callQuoteRequested');
+    expect(gateClause).toContain('agreedPriceSuppressesDraft');
+
+    const CallRecordingProcessor = require('../services/call-recording-processor');
+    const { shouldTriggerEstimatorForCall } = CallRecordingProcessor._test;
+    expect(shouldTriggerEstimatorForCall({
+      estimatorOn: true,
+      extracted: { is_spam: false },
+      callQuotePromised: true,
+      callQuoteRequested: true,
+      agreedPriceSuppressesDraft: true,
+    })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({
+      estimatorOn: true,
+      extracted: { is_spam: false },
+      callQuotePromised: true,
+      callQuoteRequested: false,
+      agreedPriceSuppressesDraft: false,
+    })).toBe(true);
   });
 
   test('the non-eligible branch (gate off / agreed price / spam) still logs the specific reason and reconciles draft links', () => {

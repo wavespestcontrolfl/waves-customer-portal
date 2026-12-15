@@ -79,6 +79,8 @@ const POP_SPAN = 50;
 const FLOOR_HOURS_PENDING = 73;
 // At most this many drier-date searches per run: each is a read-only slot search.
 const MAX_SEARCHES_PER_RUN = 60;
+// Searches reserved for Pass-2 live refreshes in apply mode so Pass 1 cannot starve live moves.
+const LIVE_REFRESH_RESERVE = 10;
 // Occupancy probes asked per answer before the rest stay unverified.
 const MAX_OCCUPANCY_CHECKS = 4;
 // The search lifts the legacy first-80 cap (candidate-slots.js SCORE_CAP) to this; reaching it means the list may be cut.
@@ -234,11 +236,11 @@ function areaOf(service) {
 // the move screens' reader, gives the stored primary service, its add-ons and every live
 // service that shares the stop. `strict`: an unread service list throws (the row says `error`),
 // never a fallback to the primary name that could call a stop with a spray add-on indoor.
-async function isOutdoor(service) {
+async function isOutdoor(service, conn = db) {
   const { rainFitFor, bookingRainPlan } = require('../scheduling/rain-fit');
   const plan = await bookingRainPlan({
     bestRows: true, serviceType: service.service_type, serviceTypes: [], serviceKeys: [], serviceId: service.id, moveAlone: false, strict: true,
-  }, db);
+  }, conn);
   return rainFitFor(plan.services) === 'avoid';
 }
 
@@ -286,7 +288,8 @@ function searchCtx(ctx, band, meta, service) {
 
 // Slots that beat the current day by DRIER_MARGIN inside `band` (and, with
 // `afterFloor`, that start 73 hours or more from now), best first: Monday-Saturday before Sunday, then lowest
-// expected wetness, nearest the current date, earliest start.
+// expected wetness, nearest the current date, earliest start. Destination days that are themselves
+// forecast-wet (raw wetness >= WET_SCORE) are rejected so a wet stop never moves onto another wet day.
 function drierOptions(candidates, {
   service, band, run, currentWet, wetByDate, afterFloor,
 }) {
@@ -296,7 +299,8 @@ function drierOptions(candidates, {
     const date = toDateStr(slot.date);
     const lead = daysBetween(run.today, date);
     const wet = wetByDate.get(date);
-    if (date === orig || wet == null || !trustFor(lead) || !flexTier.flexWindowAdmits(band, orig, date)) continue;
+    if (date === orig || !Number.isFinite(wet) || !trustFor(lead) || !flexTier.flexWindowAdmits(band, orig, date)) continue;
+    if (wet >= WET_SCORE) continue;
     if (afterFloor && !startsAfterFloor(slot, run)) continue;
     const expected = expectedWetness(wet, lead);
     if (currentWet - expected < DRIER_MARGIN) continue;
@@ -310,21 +314,63 @@ function drierOptions(candidates, {
     || String(a.slot.start_time).localeCompare(String(b.slot.start_time)));
 }
 
-// Whether other live rows move with this visit (its shared stop). A shadow never runs the
-// grouped-move guard (apply.js previewGroupMove): that guard writes, and it does not read
-// sibling occupancy. A grouped visit's slot is recorded unverified instead. Read-only; an
-// unreadable group reads as grouped (fail closed).
-async function movesWithOthers(service) {
-  if (!service.visit_id) return false;
+function enrichSiblingGeo(row, service) {
+  return {
+    ...row,
+    customer_address_line1: service.customer_address_line1 ?? null,
+    customer_address_line2: service.customer_address_line2 ?? null,
+    customer_city: service.customer_city ?? null,
+    customer_state: service.customer_state ?? null,
+    customer_zip: service.customer_zip ?? null,
+    customer_latitude: service.customer_latitude ?? null,
+    customer_longitude: service.customer_longitude ?? null,
+  };
+}
+
+// Whether another active visit sits at the same house on the same date (ungrouped co-visit).
+// Checked across all technicians so single-visit rain moves never attempt to split a house
+// across two days. Uses excludeHeld (omitting held_at) so GATE_VISIT_HOLD=off matches apply,
+// keeps customer-linked rows regardless of stale reservation_expires_at, and enriches legacy
+// siblings with customer coords. Read-only; fails closed (true) on error.
+async function hasSameHouseDatePartner(service) {
+  const dateStr = toDateStr(service && service.scheduled_date);
+  if (!service || service.customer_id == null || !dateStr) return false;
   try {
     const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
-    const other = await db('scheduled_services').where({ visit_id: service.visit_id }).whereNot('id', service.id)
-      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
-      .first('id');
-    return !!other;
+    const { hasSameHousePartner } = require('./placement-guards');
+    const { excludeHeld } = require('../visit-hold');
+    const rows = await excludeHeld(db('scheduled_services')
+      .where({ customer_id: service.customer_id, scheduled_date: dateStr })
+      .whereNot('id', service.id)
+      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES)), 'scheduled_services')
+      .select(
+        'id', 'customer_id', 'property_id', 'status', 'lat', 'lng',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+      );
+    const siblings = (rows || []).map((r) => enrichSiblingGeo(r, service));
+    return hasSameHousePartner(service, siblings);
   } catch {
     return true;
   }
+}
+
+// Whether other live rows move with this visit (its shared stop) or share the same house on
+// the same date (ungrouped co-visit). A shadow never runs the grouped-move guard (apply.js
+// previewGroupMove): that guard writes, and it does not read sibling occupancy. A grouped or
+// same-house co-visit's slot is recorded unverified instead. Read-only; fails closed.
+async function movesWithOthers(service) {
+  if (service.visit_id) {
+    try {
+      const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
+      const other = await db('scheduled_services').where({ visit_id: service.visit_id }).whereNot('id', service.id)
+        .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
+        .first('id');
+      if (other) return true;
+    } catch {
+      return true;
+    }
+  }
+  return hasSameHouseDatePartner(service);
 }
 
 // Audit fields only are rounded; every comparison and sort above reads full-precision values.
@@ -471,6 +517,21 @@ function searchRow(base, {
   };
 }
 
+// Shared zero-paid-API slot reader + closed/bounce filter used by both Pass 1 (searchVerdict)
+// and Pass 2 live refresh (pickAvailableSlot) so route_order_ids stay fresh after earlier moves.
+async function filteredFreeSlots(service, prefs, ctx, bands, state, run) {
+  const closed = await closedDays(state, run);
+  const found = await freeSlots(service, prefs, ctx, bands);
+  const recentLeft = state.mode === MODE_LIVE && ctx ? ctx.recentLeftDates : null;
+  const slots = found.slots.filter((slot) => !closed.has(toDateStr(slot.date)) && !isBounceBackDate(recentLeft, slot.date));
+  return { slots, capped: found.capped };
+}
+
+function pass1SearchLimit(state, run) {
+  const isLiveApply = state.mode === MODE_LIVE && run?.config?.mode === 'apply';
+  return isLiveApply ? Math.max(0, MAX_SEARCHES_PER_RUN - LIVE_REFRESH_RESERVE) : MAX_SEARCHES_PER_RUN;
+}
+
 // The verdict for a visit already known wet and outdoor: searches once, answers twice.
 // A visit that moves with others (`grouped`) cannot be verified here, so its best drier
 // slot is a `candidate` only and nothing would move.
@@ -479,19 +540,17 @@ async function searchVerdict({
 }, state, base, area, grouped) {
   const bands = bandsFor(service, guard, run);
   if (!bands) return { row: { ...base, reason: REASONS.NO_BAND }, bestSlot: null };
-  if (state.searches >= MAX_SEARCHES_PER_RUN) return { row: { ...base, reason: REASONS.BUDGET }, bestSlot: null };
-  const closed = await closedDays(state, run);
+  if (state.searches >= pass1SearchLimit(state, run)) return { row: { ...base, reason: REASONS.BUDGET }, bestSlot: null };
+  await closedDays(state, run);
   state.searches += 1;
-  const found = await freeSlots(service, prefs, ctx, bands);
-  const recentLeft = state.mode === MODE_LIVE && ctx ? ctx.recentLeftDates : null;
-  const slots = found.slots.filter((slot) => !closed.has(toDateStr(slot.date)) && !isBounceBackDate(recentLeft, slot.date));
+  const { slots, capped } = await filteredFreeSlots(service, prefs, ctx, bands, state, run);
   const wetByDate = state.forecast.get(area);
   const common = {
     service, run, currentWet: wetByDate.get(base.current.date), wetByDate,
   };
   const gap = { ...common, zone: area, state };
   const cov = (band, afterFloor) => ({
-    capped: found.capped, unread: forecastGap(slots, { ...gap, band, afterFloor }),
+    capped, unread: forecastGap(slots, { ...gap, band, afterFloor }),
   });
   const cov5 = cov(bands.current, false);
   const cov73 = cov(bands.pending73h, true);
@@ -528,6 +587,8 @@ async function searchVerdict({
   };
 }
 
+const PAIRED_KEEP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
+
 async function judge(args, state, lead) {
   const { service } = args;
   const date = toDateStr(service.scheduled_date);
@@ -539,6 +600,9 @@ async function judge(args, state, lead) {
   base.current.score = round2(wet * trustFor(lead));
   if (state.partial.has(`${area}|${date}`)) base.current.partial_forecast = true;
   if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY }, bestSlot: null, candidateSlots: [], use73h: false };
+  if (PAIRED_KEEP_REASONS.has(args.evalResult && args.evalResult.reason_code)) {
+    return { row: { ...base, reason: REASONS.GROUPED }, bestSlot: null, candidateSlots: [], use73h: false };
+  }
   if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null, candidateSlots: [], use73h: false };
   return searchVerdict(args, state, base, area, await movesWithOthers(service));
 }
@@ -547,6 +611,7 @@ function queueLiveCandidate(state, args, row, bestSlot, { candidateSlots = [], u
   const eligible = use73h ? row.would_move_73h : row.would_move;
   if (state.mode !== MODE_LIVE || !bestSlot || !eligible) return;
   if (args.evalResult.kind !== 'no_change' || args.evalResult.conflict) return;
+  if (PAIRED_KEEP_REASONS.has(args.evalResult.reason_code)) return;
   state.liveCandidates.set(String(args.service.id), {
     service: args.service,
     prefs: args.prefs,
@@ -622,25 +687,108 @@ function sortLiveCandidates(candidates) {
     || (((a.row.best_5day && a.row.best_5day.expected) || 0) - ((b.row.best_5day && b.row.best_5day.expected) || 0)));
 }
 
+function liveGuardFor(entry) {
+  const ctx = entry && entry.ctx;
+  if (ctx && ctx.tierWindow && ctx.tierMeta) {
+    return { window: ctx.tierWindow, meta: ctx.tierMeta };
+  }
+  return entry && entry.guard;
+}
+
+function liveRunFor(entry, run) {
+  const nowDate = entry && entry.ctx && entry.ctx.nowDate;
+  return nowDate ? { ...run, nowDate } : run;
+}
+
 function activeWindowFor(entry, run) {
+  const effectiveRun = liveRunFor(entry, run);
+  const guard = liveGuardFor(entry);
   if (entry.use73h) {
-    const bands = bandsFor(entry.service, entry.guard, run);
+    const bands = bandsFor(entry.service, guard, effectiveRun);
     return bands ? bands.pending73h : (entry.ctx && entry.ctx.tierWindow);
   }
-  return entry.ctx && entry.ctx.tierWindow;
+  return (guard && guard.window) || (entry.ctx && entry.ctx.tierWindow);
 }
 
 function slotAllowedByBand(entry, slot, run) {
-  const win = activeWindowFor(entry, run);
+  const effectiveRun = liveRunFor(entry, run);
+  const win = activeWindowFor(entry, effectiveRun);
   if (win && !flexTier.flexWindowAdmits(win, toDateStr(entry.service.scheduled_date), toDateStr(slot.date))) {
     return false;
   }
-  if (entry.use73h && !startsAfterFloor(slot, run)) return false;
+  if (entry.use73h && !startsAfterFloor(slot, effectiveRun)) return false;
   return true;
 }
 
-async function pickAvailableSlot(entry, run, claimedSlots) {
-  const pool = [entry.bestSlot, ...(entry.candidateSlots || [])].filter(Boolean);
+async function refreshCandidatePool(entry, state, run) {
+  const effectiveRun = liveRunFor(entry, run);
+  const bands = bandsFor(entry.service, liveGuardFor(entry), effectiveRun);
+  const area = entry.row && entry.row.area;
+  const wetByDate = area && state.forecast ? state.forecast.get(area) : null;
+  const currentWet = wetByDate ? wetByDate.get(toDateStr(entry.service.scheduled_date)) : null;
+  if (!bands || !wetByDate || !Number.isFinite(currentWet)) return { pool: [], budgetExhausted: false, capped: false, unread: false };
+  if (state.searches >= MAX_SEARCHES_PER_RUN) return { pool: [], budgetExhausted: true, capped: false, unread: false };
+  await closedDays(state, effectiveRun);
+  state.searches += 1;
+  const { slots, capped } = await filteredFreeSlots(entry.service, entry.prefs, entry.ctx, bands, state, effectiveRun);
+  const band = entry.use73h ? bands.pending73h : bands.current;
+  const afterFloor = entry.use73h === true;
+  const opts = drierOptions(slots, {
+    service: entry.service, band, run: effectiveRun, currentWet, wetByDate, afterFloor,
+  });
+  const unread = !opts.length && forecastGap(slots, {
+    service: entry.service, run: effectiveRun, wetByDate, zone: area, state, band, afterFloor,
+  });
+  return { pool: opts.slice(0, MAX_CANDIDATE_SLOTS).map((o) => o.slot), budgetExhausted: false, capped, unread };
+}
+
+function rainSlotBlock(reasonCode, reasonDescription, applyStatus) {
+  return { block: { reason_code: reasonCode, reason_description: reasonDescription, apply_status: applyStatus } };
+}
+
+function emptyRefreshBlock(entry, run, { unverified, capped, unread }) {
+  if (unverified) {
+    return rainSlotBlock(
+      'RAIN_TERM_OCCUPANCY_UNVERIFIED',
+      'Could not verify destination slot occupancy during live refresh',
+      'occupancy_unverified',
+    );
+  }
+  if (capped) {
+    return rainSlotBlock(
+      'RAIN_TERM_UNCERTAIN_CAPPED',
+      'Live refresh hit the candidate slot cap without finding an open dry slot',
+      'uncertain_capped',
+    );
+  }
+  if (unread) {
+    return rainSlotBlock(
+      'RAIN_TERM_UNCERTAIN_FORECAST',
+      'Live refresh found open slots only on dates with incomplete weather forecasts',
+      'uncertain_forecast',
+    );
+  }
+  if (entry.bestSlot && !slotAllowedByBand(entry, entry.bestSlot, run)) {
+    return rainSlotBlock(
+      'RAIN_TERM_WINDOW_CHANGED',
+      `Drier date ${toDateStr(entry.bestSlot.date)} is no longer inside the visit's flex window`,
+      'window_changed',
+    );
+  }
+  return rainSlotBlock(
+    'SLOT_TAKEN',
+    'All drier candidate slots were already claimed earlier in this run',
+    'slot_taken',
+  );
+}
+
+// Re-reads live candidate slots (same zero-paid-API finder + filter chain as Pass 1) before
+// proofreader/apply so route_order_ids reflect earlier Pass-2 and rain moves on the destination day.
+async function pickAvailableSlot(entry, state, run, claimedSlots) {
+  const { pool, budgetExhausted, capped, unread } = await refreshCandidatePool(entry, state, run);
+  if (budgetExhausted) {
+    return rainSlotBlock('RAIN_TERM_SEARCH_BUDGET', 'Per-run rain search budget reached before live refresh', 'search_budget');
+  }
   const seen = new Set();
   const distinct = [];
   for (const slot of pool) {
@@ -650,26 +798,23 @@ async function pickAvailableSlot(entry, run, claimedSlots) {
     if (!slotAllowedByBand(entry, slot, run)) continue;
     distinct.push(slot);
   }
-  if (!distinct.length) return { chosen: null, alternates: [] };
-  // If the first candidate was not already claimed and no earlier rain move landed yet, keep it without extra DB probe.
-  if (claimedSlots.size === 0 && distinct[0] === entry.bestSlot) {
-    return { chosen: distinct[0], alternates: distinct.slice(1, 1 + MAX_FALLBACK_ALTERNATES) };
-  }
   const memo = new Map();
   let probes = 0;
-  for (let i = 0; i < distinct.length; i += 1) {
+  let unverified = false;
+  for (let i = 0; i < distinct.length && probes < MAX_OCCUPANCY_CHECKS; i += 1) {
     const slot = distinct[i];
-    if (probes >= MAX_OCCUPANCY_CHECKS) break;
     probes += 1;
     const free = await slotFree(slot, { service: entry.service, ctx: entry.ctx, run, memo });
     if (free === true) {
       return { chosen: slot, alternates: distinct.slice(i + 1, i + 1 + MAX_FALLBACK_ALTERNATES) };
     }
+    if (free === null) unverified = true;
   }
-  return { chosen: null, alternates: [] };
+  if (distinct.length > MAX_OCCUPANCY_CHECKS) unverified = true;
+  return emptyRefreshBlock(entry, run, { unverified, capped, unread });
 }
 
-async function precheckLiveMove(entry, run, helpers) {
+async function precheckVisitState(entry, run, helpers) {
   const live = await helpers.revalidatePlacement(entry.service);
   if (!live.ok) {
     return { ok: false, reason_code: 'SUPERSEDED_DURING_RUN', reason_description: `Superseded during the run — ${live.reason}`, apply_status: 'superseded' };
@@ -682,6 +827,10 @@ async function precheckLiveMove(entry, run, helpers) {
   if (limited) {
     return { ok: false, reason_code: limited.reason_code, reason_description: limited.reason_description, apply_status: 'move_limit' };
   }
+  return { ok: true };
+}
+
+async function precheckSlotMove(entry, run, helpers) {
   if (!slotAllowedByBand(entry, entry.bestSlot, run)) {
     return { ok: false, reason_code: 'RAIN_TERM_WINDOW_CHANGED', reason_description: `Drier date ${toDateStr(entry.bestSlot.date)} is no longer inside the visit's flex window`, apply_status: 'window_changed' };
   }
@@ -757,7 +906,9 @@ async function logLiveApplied(entry, state, run, helpers, result, checked) {
     },
     newPlacement: rainPlacementFor(entry.service, entry.bestSlot, result.post_status || entry.service.status),
     prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
-    constraints: rainConstraints(entry, { applied: true, apply_status: 'applied' }, checked),
+    constraints: rainConstraints(entry, {
+      applied: true, apply_status: 'applied', wet_date: fromDate, dry_date: toDate,
+    }, checked),
     appliedBy: 'auto_dispatch',
   });
 }
@@ -806,6 +957,7 @@ async function logLiveError(entry, state, run, helpers, err, checked) {
 async function applyOneLiveMove(entry, state, run, helpers, claimedSlots = new Set()) {
   if (isAlreadyHandled(run, String(entry.service.id))) return;
   let checked = null;
+  let activeEntry = entry;
   try {
     if (run.totals.changed >= run.config.maxChangesPerRun) {
       await logLiveBlocked(entry, state, run, helpers, {
@@ -816,18 +968,14 @@ async function applyOneLiveMove(entry, state, run, helpers, claimedSlots = new S
       });
       return;
     }
-    const picked = await pickAvailableSlot(entry, run, claimedSlots);
-    if (!picked.chosen) {
-      await logLiveBlocked(entry, state, run, helpers, {
-        reason_code: 'SLOT_TAKEN',
-        reason_description: 'All drier candidate slots were already claimed earlier in this run',
-        apply_status: 'slot_taken',
-      });
-      return;
-    }
+    const visitCheck = await precheckVisitState(entry, run, helpers);
+    if (!visitCheck.ok) { await logLiveBlocked(entry, state, run, helpers, visitCheck); return; }
+    const picked = await pickAvailableSlot(entry, state, run, claimedSlots);
+    if (picked.block) { await logLiveBlocked(entry, state, run, helpers, picked.block); return; }
     const targetEntry = { ...entry, bestSlot: picked.chosen, alternateCandidates: picked.alternates };
-    const pre = await precheckLiveMove(targetEntry, run, helpers);
-    if (!pre.ok) { await logLiveBlocked(targetEntry, state, run, helpers, pre); return; }
+    activeEntry = targetEntry;
+    const slotCheck = await precheckSlotMove(targetEntry, run, helpers);
+    if (!slotCheck.ok) { await logLiveBlocked(targetEntry, state, run, helpers, slotCheck); return; }
     const proof = await helpers.checkProofreader(targetEntry, targetEntry.bestSlot, run);
     checked = proof.checked || null;
     if (!proof.ok) { await logLiveBlocked(targetEntry, state, run, helpers, proof, checked); return; }
@@ -836,7 +984,8 @@ async function applyOneLiveMove(entry, state, run, helpers, claimedSlots = new S
     claimedSlots.add(slotKeyOf(landed, entry.service.technician_id));
     await logLiveApplied({ ...targetEntry, bestSlot: landed }, state, run, helpers, result, checked);
   } catch (err) {
-    await logLiveError(entry, state, run, helpers, err, checked);
+    const loggedEntry = err && err.lastAttempted ? { ...activeEntry, bestSlot: err.lastAttempted } : activeEntry;
+    await logLiveError(loggedEntry, state, run, helpers, err, checked);
   }
 }
 
@@ -866,6 +1015,50 @@ function carry(from, to) {
 function kept(evaluation) {
   const found = evaluation && evaluation.audit && evaluation.audit.constraints && evaluation.audit.constraints.rain_term;
   return found ? { rain_term: found } : {};
+}
+
+function resolveTodayEt(todayOrNow) {
+  if (typeof todayOrNow === 'string') return toDateStr(todayOrNow);
+  if (todayOrNow instanceof Date) return etDateString(todayOrNow);
+  return null;
+}
+
+function forecastWetScore(state, service, destDate, todayOrNow) {
+  if (!state || state.mode !== MODE_LIVE || !(state.forecast instanceof Map) || !state.forecast.size) return null;
+  const todayStr = resolveTodayEt(todayOrNow);
+  const destStr = toDateStr(destDate);
+  if (!todayStr || !destStr) return null;
+  const lead = daysBetween(todayStr, destStr);
+  if (lead == null || lead < FIRST_LEAD_DAYS || lead > LAST_LEAD_DAYS) return null;
+  const area = areaOf(service);
+  const zoneMap = area ? state.forecast.get(area) : null;
+  const wet = zoneMap ? zoneMap.get(destStr) : null;
+  return wet == null ? null : wet * trustFor(lead);
+}
+
+/**
+ * Zero-API-call destination guard for secondary passes (e.g. full-day repack):
+ * returns true when `destDate` falls in the loaded 3-6 day NWS forecast window,
+ * is forecast-wet for the visit's zone (wetness * lead trust >= WET_SCORE),
+ * and the visit is outdoor/rain-sensitive. Fails closed (true) if the outdoor
+ * lookup throws on a confirmed wet day so repack cannot undo a rain move.
+ */
+async function isForecastWetDestination(state, service, destDate, todayOrNow = null, conn = null) {
+  if (!service) return false;
+  const score = forecastWetScore(state, service, destDate, todayOrNow);
+  if (score == null || score < WET_SCORE) return false;
+  const reader = conn || db;
+  try {
+    let target = service;
+    if (conn && service.id) {
+      const liveRow = await conn('scheduled_services').where({ id: service.id }).first('service_type');
+      if (liveRow && liveRow.service_type) target = { ...service, service_type: liveRow.service_type };
+    }
+    return await isOutdoor(target, reader);
+  } catch (err) {
+    logger.warn(`[auto-dispatch] rain destination outdoor check failed for ${service.id}: ${err.message}`);
+    return true;
+  }
 }
 
 /**
@@ -899,6 +1092,6 @@ async function finish(state, run) {
 }
 
 module.exports = {
-  start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf,
-  _test: { drierOptions, dayReading }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
+  start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf, isForecastWetDestination,
+  _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, LIVE_REFRESH_RESERVE, REASONS,
 };

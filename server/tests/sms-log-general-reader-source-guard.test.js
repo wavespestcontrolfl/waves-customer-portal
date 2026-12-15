@@ -656,6 +656,31 @@ const ALLOWLIST = [
     snippet: "await trx('sms_log').where({ id: row.sms_log_id }).forUpdate().first('id');",
     reason: 'single-row lock by id (the text lane\'s lock for one text\'s promises); it selects only the id — not a list read.',
   },
+  {
+    file: 'services/twilio-failure-alerts.js',
+    snippet: "const row = await db('sms_log')",
+    reason: 'closeCarrierFilterAlertOnSmsDelivery single-row lookup by twilio_sid: an unresolved sending reservation has no Twilio SID and cannot match.',
+  },
+  {
+    file: 'services/twilio-failure-alerts.js',
+    snippet: "const newerFailure = await db('sms_log')",
+    reason: 'closeCarrierFilterAlertOnSmsDelivery filters status IN (undelivered, failed) and error_code 30007, so a sending reservation cannot match.',
+  },
+  {
+    file: 'services/twilio-failure-alerts.js',
+    snippet: "const windowFailures = await db('sms_log')",
+    reason: 'closeCarrierFilterAlertOnServiceReportEmailDelivery filters status IN (undelivered, failed) and error_code 30007, so a sending reservation cannot match.',
+  },
+  {
+    file: 'services/call-smart-screen.js',
+    snippet: "return db('sms_log as inb')",
+    reason: 'staffRepliedSmsRows filters inb.direction = inbound and outb.status IN (sent, delivered), so an unresolved sending reservation cannot match.',
+  },
+  {
+    file: 'services/call-smart-screen.js',
+    snippet: "return db('sms_log as s')",
+    reason: 'undeliveredNonLandlineSmsRows filters s.status IN (undelivered, failed), so an unresolved sending reservation cannot match.',
+  },
 ];
 
 function stripComments(src) {

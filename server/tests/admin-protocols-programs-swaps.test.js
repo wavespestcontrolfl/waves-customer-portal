@@ -25,21 +25,21 @@ async function track(key, techRole) {
 }
 const december = (body) => body.track.visits.find((visit) => visit.month === 'Dec');
 
-test.each(['st_augustine', 'bermuda', 'zoysia'])('%s: all gates on, December carries the swaps block (admin and technician); no other visit does', async (key) => {
+test.each(['st_augustine', 'bermuda', 'zoysia'])('%s: December carries no swaps block (owner 2026-12-07: Dec is 0.0 lb N micronutrients)', async (key) => {
   for (const name of GATES) process.env[name] = 'true';
   for (const role of ['admin', 'technician']) {
     const body = await track(key, role);
-    expect(december(body).swaps.largePatchPotassium.primary).toBe(v13[key].visits[11].swaps.largePatchPotassium.primary);
-    expect(body.track.visits.filter((visit) => visit.swaps).map((visit) => visit.month)).toEqual(['Dec']);
+    expect(december(body).swaps).toBeUndefined();
+    expect(body.track.visits.filter((visit) => visit.swaps)).toEqual([]);
+    expect(JSON.stringify(body)).not.toContain('Black Out');
   }
 });
 
-test.each(GATES.slice(1))('%s off: the December visit is the old one, with no swaps key anywhere in the payload', async (off) => {
+test.each(GATES.slice(1))('%s off: December still has no swaps key anywhere in the payload', async (off) => {
   for (const name of GATES) process.env[name] = 'true';
   delete process.env[off];
   const body = await track('st_augustine', 'admin');
   expect(JSON.stringify(body)).not.toContain('"swaps":');
   expect(JSON.stringify(body)).not.toContain('Black Out');
-  const { swaps, ...old } = v13.st_augustine.visits[11];
-  expect(december(body)).toMatchObject({ primary: old.primary, secondary: old.secondary, notes: old.notes });
+  expect(december(body)).toMatchObject({ primary: v13.st_augustine.visits[11].primary, secondary: v13.st_augustine.visits[11].secondary, notes: v13.st_augustine.visits[11].notes });
 });

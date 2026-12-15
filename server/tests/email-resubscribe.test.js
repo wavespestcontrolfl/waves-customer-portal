@@ -1,6 +1,6 @@
 'use strict';
 
-// services/email-resubscribe.js (GATE_PORTAL_EMAIL_RESUBSCRIBE): the SendGrid
+// services/email-resubscribe.js: the SendGrid
 // pre-clear (runs BEFORE the release transaction), the local release that
 // follows it, and the token and mask helpers. Which rows are releasable, the
 // 24 h limit and the click are proven on real SQL in email-resubscribe-postgres.test.js.

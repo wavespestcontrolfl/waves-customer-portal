@@ -14,7 +14,66 @@ const CHANNEL_LABELS = { sms: "Text message", email: "Email", both: "Text messag
 const palmsLabel = (count) => `${count} palm${count === 1 ? "" : "s"}`;
 const CC_MAX_COUNT = 5;
 const CC_EMAIL_MAX_LENGTH = 200;
+const CUSTOM_SMS_MAX_LENGTH = 480;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function estimateLinkNeedle(preview) {
+  const raw = String(preview?.customerUrl || "").trim();
+  if (raw) return raw.replace(/^https?:\/\//i, "");
+  const match = String(preview?.messages?.sms || "").match(/(?:https?:\/\/)?portal\.wavespestcontrol\.com\/estimate\/[A-Za-z0-9-]+/i);
+  return match ? match[0].replace(/^https?:\/\//i, "") : "";
+}
+
+function validateCustomSmsInput({ hasAttempt, method, smsDraft, smsEdited, preview }) {
+  if (hasAttempt || method === "email" || !smsEdited) return { customSmsText: null };
+  const trimmed = String(smsDraft || "").trim();
+  if (!trimmed) return { error: "Text message cannot be empty." };
+  if (trimmed.length > CUSTOM_SMS_MAX_LENGTH) {
+    return { error: `Custom text message must be ${CUSTOM_SMS_MAX_LENGTH} characters or fewer.` };
+  }
+  const linkNeedle = estimateLinkNeedle(preview);
+  if (linkNeedle && !trimmed.includes(linkNeedle)) {
+    return { error: "Keep the estimate link in the text message so the customer can open it." };
+  }
+  if (!/\breply\s+stop\b/i.test(trimmed)) {
+    return { error: 'Keep the "Reply STOP to opt out." disclosure in the text message.' };
+  }
+  return { customSmsText: trimmed !== String(preview.messages?.sms || "").trim() ? trimmed : null };
+}
+
+function EstimateSmsField({ defaultSms, value, edited, locked, onChange, onReset }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <label htmlFor="estimate-send-sms-text" className="text-14 font-medium">Text message</label>
+        {defaultSms && (
+          <div className="flex items-center gap-3 text-12 text-ink-secondary">
+            <span>{value.length}/{CUSTOM_SMS_MAX_LENGTH}</span>
+            {edited && !locked && (
+              <button type="button" className="underline text-ink-primary u-focus-ring" onClick={onReset}>
+                Reset to default
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {defaultSms ? (
+        <textarea
+          id="estimate-send-sms-text"
+          aria-label="Text message"
+          rows={4}
+          maxLength={CUSTOM_SMS_MAX_LENGTH}
+          disabled={locked}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full whitespace-pre-wrap break-words rounded-sm border border-zinc-300 bg-white p-3 text-14 text-ink-primary disabled:bg-zinc-50"
+        />
+      ) : (
+        <p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">The text template is unavailable. Sending this channel will fail.</p>
+      )}
+    </div>
+  );
+}
 
 function parseCcEmails(raw, primaryEmail) {
   if (!raw || !raw.trim()) return { list: [] };
@@ -92,7 +151,7 @@ function classifySendResponse(response, parsed, isRetry) {
   };
 }
 
-function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt, method, ccInput }) {
+function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt, method, ccInput, smsDraft, smsEdited }) {
   let scheduled = null;
   if (scheduledAt && !hasAttempt) {
     // The portal is Eastern-only. An offset supplied by the selected date's
@@ -122,7 +181,9 @@ function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt, metho
     if (ccParsed.error) return { error: ccParsed.error };
     ccEmails = ccParsed.list;
   }
-  return { scheduled, confirmedPalmCount, ccEmails };
+  const smsChecked = validateCustomSmsInput({ hasAttempt, method, smsDraft, smsEdited, preview });
+  if (smsChecked.error) return { error: smsChecked.error };
+  return { scheduled, confirmedPalmCount, ccEmails, customSmsText: smsChecked.customSmsText };
 }
 
 export function useEstimateSend() {
@@ -165,8 +226,9 @@ function EstimateSendOutcome({ outcome, preview }) {
   );
 }
 
-function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, acknowledged, attachPdf, attachServiceGuideKey, productDocs }) {
+function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, customSmsText, acknowledged, attachPdf, attachServiceGuideKey, productDocs }) {
   const canSendEmail = method === "email" || method === "both";
+  const canSendSms = method === "sms" || method === "both";
   return {
     sendMethod: method,
     scheduledAt,
@@ -181,6 +243,7 @@ function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount,
     ...(canSendEmail && productDocs?.length ? { productDocs } : {}),
     ...(confirmedPalmCount != null ? { confirmedPalmCount } : {}),
     ...(ccEmails?.length ? { ccEmails } : {}),
+    ...(canSendSms && customSmsText ? { customSmsText } : {}),
   };
 }
 
@@ -196,6 +259,8 @@ export default function EstimateSendDialog({ request, onClose }) {
   const effectiveAttachPdf = attachPdf && method !== "sms";
   const [scheduledAt, setScheduledAt] = useState("");
   const [ccInput, setCcInput] = useState("");
+  const [smsDraft, setSmsDraft] = useState("");
+  const [smsEdited, setSmsEdited] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [palmCount, setPalmCount] = useState("");
   const [busy, setBusy] = useState(false);
@@ -227,6 +292,7 @@ export default function EstimateSendDialog({ request, onClose }) {
         if (!parsed.ok) throw new Error("The server returned an unreadable estimate preview.");
         if (!controller.signal.aborted) {
           setPreview(parsed.data);
+          setSmsDraft((prev) => (smsEdited ? prev : (parsed.data?.messages?.sms || "")));
           setPreviewReady(true);
           setPreviewLoading(false);
         }
@@ -248,7 +314,7 @@ export default function EstimateSendDialog({ request, onClose }) {
       return;
     }
     const isRetry = Boolean(attempt.current);
-    const validated = validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt: isRetry, method, ccInput });
+    const validated = validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt: isRetry, method, ccInput, smsDraft, smsEdited });
     if (validated.error) { setError(validated.error); return; }
     inFlight.current = true;
     sendingLabel.current = submitLabel;
@@ -262,6 +328,7 @@ export default function EstimateSendDialog({ request, onClose }) {
       preview,
       confirmedPalmCount: validated.confirmedPalmCount,
       ccEmails: validated.ccEmails,
+      customSmsText: validated.customSmsText,
       acknowledged,
       attachPdf,
       attachServiceGuideKey,
@@ -342,7 +409,16 @@ export default function EstimateSendDialog({ request, onClose }) {
           </fieldset>
           {method && <div className="space-y-3">
             <h3 className="font-medium">Message preview</h3>
-            {method !== "email" && <div><p className="text-14 font-medium mb-1">Text message</p><p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">{preview.messages?.sms || "The text template is unavailable. Sending this channel will fail."}</p></div>}
+            {method !== "email" && (
+              <EstimateSmsField
+                defaultSms={preview.messages?.sms}
+                value={smsDraft}
+                edited={smsEdited}
+                locked={locked}
+                onChange={(next) => { setSmsDraft(next); setSmsEdited(next !== preview.messages?.sms); setError(""); }}
+                onReset={() => { setSmsDraft(preview.messages?.sms || ""); setSmsEdited(false); setError(""); }}
+              />
+            )}
             {method !== "sms" && <div><p className="text-14 font-medium mb-1">{preview.messages?.email?.subject || "Email template unavailable"}</p><p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">{preview.messages?.email?.text || "Sending this channel will fail."}</p></div>}
             <p className="text-14 text-ink-secondary">Delivery replaces the full estimate URL with a tracked secure link to the same offer.</p>
           </div>}

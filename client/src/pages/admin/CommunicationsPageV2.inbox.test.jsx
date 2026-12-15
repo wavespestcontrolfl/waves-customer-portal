@@ -1150,6 +1150,18 @@ it("scrolls to and marks the message the alert was about, not the newest one, wh
   expect(container.querySelector("#sms-message-m-alerted .ring-2")).toBeNull();
 });
 
+it("focuses the SMS reply textarea and clears focus=reply when opened from a bell Reply jump", async () => {
+  const alerted = inboundFrom("m-focus", "Can we move to Friday?", "+19415550159", { customerId: "cust-focus", customerName: "Focus Person", twilioSid: "SMfocus", createdAt: "2024-07-01T12:00:00Z" });
+  loadLog = logFor(() => [alerted]);
+  window.history.replaceState({}, "", "/?thread=cust-focus&message=SMfocus&focus=reply");
+  const { container } = setup(); await tick();
+  expect(openedConversation()).toBeInTheDocument();
+  const textarea = container.querySelector('textarea[name="smsMessage"]');
+  expect(textarea).not.toBeNull();
+  expect(document.activeElement).toBe(textarea);
+  expect(new URLSearchParams(window.location.search).get("focus")).toBeNull();
+});
+
 it("falls back to the newest message when the alerted message id is not in the thread", async () => {
   const scrolled = [];
   Element.prototype.scrollIntoView = vi.fn(function scroll() { scrolled.push(this.id); });

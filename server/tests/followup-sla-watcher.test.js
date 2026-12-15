@@ -137,7 +137,7 @@ function mockDb({ activity = {}, call = null, standingRow = null, settled = [], 
       return activity[table] ? { id: 'x' } : null;
     };
     q.select = async (...cols) => {
-      if (table === 'call_log' && cols.includes('duration_seconds')) return call ? [call] : [];
+      if (table === 'call_log' && cols.includes('duration_seconds')) return Array.isArray(call) ? call : (call ? [call] : []);
       if (table === 'call_log' && cols.some((c) => /AS name_full/.test(String(c)))) return typeof spoken === 'function' ? spoken() : spoken;
       if (table === 'customers' && cols.join() === 'first_name,last_name') return onNumber;
       if (table === 'call_log' && cols.includes('twilio_call_sid') && !cols.includes('duration_seconds')) {
@@ -650,6 +650,25 @@ test('a promise staff have touched (confirmed, edited, reopened, dismissed) or e
   expect([...await slaOwnedIds(db, [row('confirmed', { human_state: 'confirmed' }), row('a')], NOW)]).toEqual(['a']);
 });
 
+test('Realtime V2 callbacks stay with call-commitments-watchdog for the 30-minute SLA while non-callback V2 promises stay in pager scope', async () => {
+  const v2Meta = { gpt_live: { engine: 'realtime_v2', mode: 'production' } };
+  mockDb({
+    call: [
+      { id: 'call-v2-cb', created_at: et('14:00').toISOString(), duration_seconds: 120, direction: 'inbound', metadata: v2Meta },
+      { id: 'call-v2-est', created_at: et('14:00').toISOString(), duration_seconds: 120, direction: 'inbound', metadata: v2Meta },
+      { id: 'call-std', created_at: et('14:00').toISOString(), duration_seconds: 120, direction: 'inbound', metadata: {} },
+    ],
+  });
+  const rows = [
+    row('v2cb', { call_log_id: 'call-v2-cb', kind: 'callback' }),
+    row('v2est', { call_log_id: 'call-v2-est', kind: 'send_estimate' }),
+    row('std', { call_log_id: 'call-std', kind: 'callback' }),
+  ];
+  expect([...await slaOwnedIds(db, rows, NOW)].sort()).toEqual(['std', 'v2est']);
+  listOpenCommitments.mockResolvedValue(rows);
+  expect((await runFollowUpSlaWatcher({ now: NOW })).missed).toBe(2);
+});
+
 test('activity that lands after the scan but before publishing is caught by the re-check under the lock', async () => {
   let smsReads = 0;
   mockDb({ activity: { sms_log: () => (smsReads += 1) > 1 } });
@@ -838,7 +857,8 @@ test('an ordinary connected outbound call (no callback card, 60 s+) counts as fo
   await runFollowUpSlaWatcher({ now: NOW });
   const raws = argsOf('call_log', 'whereRaw').map(([sql]) => sql).join(' ');
   expect(raws).toMatch(/relatedCommitmentId' IS NULL/);
-  expect(raws).toMatch(/COALESCE\(duration_seconds, 0\) >= 60/);
+  expect(raws).toMatch(/COALESCE\(call_log\.duration_seconds, 0\) >= 60/);
+  expect(raws).toMatch(/recording_duration_seconds, 0\) >= 20/);
 });
 
 test('evidence for a floor promise counts only from its stated time — earlier activity does not keep it', async () => {

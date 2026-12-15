@@ -114,6 +114,7 @@ function lineFor(match) {
     siteShipping: bShip,
     siteShippingNote: shippingLabel(bShip),
     compVendor: c.vendor || 'competitor',
+    sellerName: c.seller_name || null,
     compPrice: Number(c.price),
     compQty: c.quantity || null,
     compPerUnit: perPackUnit(compLanded, c.quantity), // delivered, per unit
@@ -206,7 +207,7 @@ function renderHtml(lines, repName, opts) {
           ${deliveredHtml(l.siteLanded, l.siteShippingProof || l.siteShippingNote, C)}
         </td>
         <td style="padding:10px 8px;border-bottom:1px solid ${C.RULE};vertical-align:top;white-space:nowrap;">
-          ${esc(l.compVendor)}: ${fmtMoney(l.compPrice)} / ${esc(l.compQty)}${l.listedName ? `<br><span style="color:${C.MUTED};font-size:12px;">Listed as: ${esc(l.listedName)}</span>` : ''}<br>
+          ${esc(l.compVendor)}${l.sellerName ? ` <span style="color:${C.MUTED};font-size:12px;">(sold by ${esc(l.sellerName)})</span>` : ''}: ${fmtMoney(l.compPrice)} / ${esc(l.compQty)}${l.listedName ? `<br><span style="color:${C.MUTED};font-size:12px;">Listed as: ${esc(l.listedName)}</span>` : ''}<br>
           <strong style="color:${C.WAVES_BLUE};">${esc(fmtPerUnit(l.compPerUnit))}</strong>
           ${deliveredHtml(l.compLanded, l.shippingProof || l.shippingNote, C)}
         </td>
@@ -252,7 +253,7 @@ function renderText(lines, repName, opts) {
   const rows = lines.map((l) => [
     `• ${l.product}${l.epaReg ? ` (EPA Reg. ${l.epaReg})` : ''}`,
     `    SiteOne (current): ${fmtMoney(l.sitePrice)} / ${l.siteQty}${l.siteShippingProof ? `; ${l.siteShippingProof}` : ''}${deliveredText(l.siteLanded, '')} = ${fmtPerUnit(l.sitePerUnit)}`,
-    `    ${l.compVendor}${l.listedName ? ` (listed as: ${l.listedName})` : ''}: ${fmtMoney(l.compPrice)} / ${l.compQty}${l.shippingProof ? `; ${l.shippingProof}` : ''}${deliveredText(l.compLanded, '')} = ${fmtPerUnit(l.compPerUnit)}  (${pctLabel(l.savingsPct)})`,
+    `    ${l.compVendor}${l.sellerName ? ` (sold by ${l.sellerName})` : ''}${l.listedName ? ` (listed as: ${l.listedName})` : ''}: ${fmtMoney(l.compPrice)} / ${l.compQty}${l.shippingProof ? `; ${l.shippingProof}` : ''}${deliveredText(l.compLanded, '')} = ${fmtPerUnit(l.compPerUnit)}  (${pctLabel(l.savingsPct)})`,
     `    Proof: ${l.sourceUrl}`,
   ].join('\n')).join('\n\n');
   return [

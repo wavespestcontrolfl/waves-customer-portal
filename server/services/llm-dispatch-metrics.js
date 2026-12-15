@@ -104,6 +104,14 @@ const RETIRED_POLICIES = new Set(['visitBrief', 'jobCardParagraph']);
 //                           only while Gemini refuses (2026-10-24..31)
 const BACKUP_ONLY_POLICIES = new Set(['callExtractionV1Backup']);
 
+// On-demand policies have no scheduled daily caller — they run only when a
+// human triggers a draft/brief, so silence is normal and must not alarm as
+// "may have stopped running". Failures and fallback spikes still report.
+//   contentDraft  events_editorial moved to eventsEditorial in #9178 (2026-12-02),
+//                 leaving only manual/on-demand callers (content-scheduler,
+//                 admin-automations, text-only wdo_project_brief).
+const ON_DEMAND_POLICIES = new Set(['contentDraft']);
+
 // Event-driven policies run only when their trigger happens, so a zero day is
 // normal even after a busy week. They never get the one-zero-day alarm; they
 // alarm only after SILENT_CONSECUTIVE_DAYS silent days, like a bursty lane.
@@ -123,11 +131,17 @@ const BACKUP_ONLY_POLICIES = new Set(['callExtractionV1Backup']);
 // 11-22 to mine and alarmed "ZERO calls yesterday"; 11-24 made 10 calls.
 // smsOperationalActions: runs only when a customer texts, so one quiet day is normal.
 // techSnapId: runs only when a technician snaps a field photo, so quiet days are normal.
-const EVENT_DRIVEN_POLICIES = new Set(['imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch', 'smsOperationalActions', 'techSnapId']);
+// estimateVision: runs only on live property lookups / quote vision legs; quiet weekend days with 0 lookups are normal.
+// fastStructuredInteractive: runs only on tech visit voice/lane/typed facts, unknown-sender SMS solicitation screening,
+//   and complex reschedule time parsing; quiet weekend days with 0 completed visits and 0 unknown-sender texts are normal.
+const EVENT_DRIVEN_POLICIES = new Set([
+  'imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch',
+  'smsOperationalActions', 'techSnapId', 'estimateVision', 'fastStructuredInteractive',
+]);
 
-// Silence is expected for both lists above; absence detection reads them as
+// Silence is expected for all three lists above; absence detection reads them as
 // one set.
-const SILENCE_EXPECTED_POLICIES = new Set([...RETIRED_POLICIES, ...BACKUP_ONLY_POLICIES]);
+const SILENCE_EXPECTED_POLICIES = new Set([...RETIRED_POLICIES, ...BACKUP_ONLY_POLICIES, ...ON_DEMAND_POLICIES]);
 
 // Policies whose only daily callers are behind a gate that can be paused by
 // the owner. While that gate is off, silence is intentional (day_agreement
@@ -1479,6 +1493,7 @@ module.exports = {
   DAILY_CADENCE_MIN_CALLS_PER_DAY,
   RETIRED_POLICIES,
   BACKUP_ONLY_POLICIES,
+  ON_DEMAND_POLICIES,
   EVENT_DRIVEN_POLICIES,
   SILENT_CONSECUTIVE_DAYS,
   _private: { loadStats, emailExceptions, missedDigestDays, pausedByGatePolicies, DIGEST_BOOKMARK_KEY, MAX_BACKFILL_DAYS },

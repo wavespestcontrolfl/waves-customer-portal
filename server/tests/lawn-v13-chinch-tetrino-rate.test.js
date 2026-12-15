@@ -21,13 +21,18 @@ const v13 = require('../config/lawn-protocol-v13.json');
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TREATMENT_GUIDE', 'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_CHINCH_TETRINO_RATE'];
 const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
 const allOn = () => { for (const name of GATES) process.env[name] = 'true'; };
+let reclaimedSpy;
 beforeEach(() => {
   jest.clearAllMocks();
   allOn();
+  reclaimedSpy = jest.spyOn(require('../services/lawn-reclaimed-water'), 'isReclaimedService').mockResolvedValue(false);
   mockPropertyOf.mockReset().mockImplementation(async (knex, svc) => svc?.property_id || null);
   mockHasArea.mockReset().mockResolvedValue(true);
 });
-afterEach(() => { for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; } });
+afterEach(() => {
+  reclaimedSpy.mockRestore();
+  for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
+});
 
 const service = { id: 'svc-1', property_id: '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' };
 const HIGH_SCOUT = { tetrinoTarget: 'chinch', tetrinoCurrentObservations: '12 chinch bugs counted at the damaged edge', tetrinoPressure: 'high' };

@@ -225,9 +225,11 @@ function shortForecastSentence(instruction, fullLine) {
 // ── Natural tech-voice lawn watering text (GATE_LAWN_WATERING_TEXT_VOICE, owner 2026-12-04) ──
 
 const GSM7_FIRST_NAME_RE = /^[A-Za-z][A-Za-z'-]{0,19}$/;
+// Owner 2026-12-04: plain condition-only re-entry lines without "(your tech confirms timing)".
+// Any pre-watering drying wait ("Let it dry first" / "Hold off watering until ... and it's dry") is carried by the hold sentence.
 const KEEP_OFF_LINES = Object.freeze({
-  dry: "Keep people and pets off the lawn until it's dry (your tech confirms timing).",
-  watered_in_and_dry: "Keep people and pets off the lawn until it dries, is watered in, and dries again (your tech confirms timing).",
+  dry: "Keep people and pets off the lawn until it's dry.",
+  watered_in_and_dry: "Keep people and pets off the lawn until it's watered in and dry.",
 });
 
 function cleanTechFirstName(raw) {
@@ -381,4 +383,4 @@ function humanWateringText(instruction, {
   return null;
 }
 
-module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText };
+module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, KEEP_OFF_LINES };

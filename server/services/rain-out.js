@@ -3667,6 +3667,9 @@ async function writeHandOff({ service, dueDate, pickBy, initiatedBy, reasonCode,
     // A flagged "not closed out" visit whose slot changes is rebooked
     // (rescheduleOnce's rule; savepoint-confined, never blocks the write).
     await require('./not-closed-out').resolveForService({ serviceId: locked.id, resolution: 'rebooked', resolvedBy: initiatedBy, trx });
+    await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
+      jobId: locked.id, newDate: dueDate, newWindowEnd: null, resolvedBy: null, trx,
+    });
     return { ok: true, locked, status, rewound };
   });
 }

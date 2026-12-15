@@ -515,9 +515,15 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
       q = q.where('cl.created_at', '>', since);
     } else {
       q = applyListSearch(q, searchTerm, {
+        nameExprs: [
+          'c.first_name',
+          'c.last_name',
+          'c.company_name',
+        ],
         textExprs: [
           'c.first_name',
           'c.last_name',
+          'c.company_name',
           "CONCAT_WS(' ', c.first_name, c.last_name)",
           'cl.from_phone',
           'cl.to_phone',

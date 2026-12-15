@@ -127,7 +127,12 @@ async function maybeRaiseHotViewAlert({
       // Same deep-link the estimate bells already use; EstimatesPageV2
       // scrolls to ?estimateId=<id>.
       link: `/admin/estimates?estimateId=${estimate.id}`,
-      metadata: { estimateId: estimate.id, customerId: estimate.customer_id || null, sessions: recent },
+      metadata: {
+        estimateId: estimate.id,
+        customerId: estimate.customer_id || null,
+        sessions: recent,
+        ...require('./alert-call-button').callButtonField({ customerId: estimate.customer_id }),
+      },
       dedupeKey: `${HOT_VIEW_CATEGORY}:${estimate.id}`,
       dedupeWindowMs: HOT_VIEW_DEDUPE_HOURS * 3600000,
     };

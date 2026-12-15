@@ -655,6 +655,98 @@ async function settleConflicts(touched, logger) {
   return { failed, conflicts };
 }
 
+// Multi-home customers' active standing neighborhood gate codes live in
+// customer_access_codes with an explicit property_id (single-home accounts
+// use property_preferences + neighborhood_access_filings above). Skip any
+// code already present in neighborhood_access (code or instructions, including
+// retired, so an office-retired code is never re-inserted).
+async function unfiledMultiHomeAccessCodes(conn) {
+  return conn('customer_access_codes as cac')
+    .join('customer_properties as p', 'p.id', 'cac.property_id')
+    .join('customers as c', 'c.id', 'cac.customer_id')
+    .where({ 'cac.status': 'active', 'cac.kind': 'neighborhood_gate', 'cac.life': 'standing', 'p.active': true })
+    .whereNull('c.deleted_at')
+    .whereNotNull('cac.property_id')
+    .whereRaw("btrim(coalesce(cac.code, '')) <> ''")
+    .whereRaw("p.neighborhood_source IS DISTINCT FROM 'caller'")
+    .whereRaw("NOT (p.neighborhood_id IS NULL AND p.neighborhood_source IS NOT DISTINCT FROM 'office')")
+    .whereRaw('(SELECT count(*) FROM customer_properties p2 WHERE p2.customer_id = cac.customer_id AND p2.active) > 1')
+    .whereRaw(`NOT EXISTS (
+      SELECT 1 FROM neighborhood_access na
+      WHERE na.neighborhood_id = p.neighborhood_id
+        AND p.neighborhood_id IS NOT NULL
+        AND lower(regexp_replace(coalesce(na.code, na.instructions, ''), '\\s+', '', 'g'))
+          = lower(regexp_replace(btrim(cac.code), '\\s+', '', 'g'))
+    )`)
+    .orderBy('cac.id')
+    .select('cac.id as access_code_id', 'cac.customer_id', 'cac.property_id');
+}
+
+async function fileOneMultiHomeAccessCode(candidate, lookup, platLookup, addressLookup) {
+  const snapshot = await db('customer_properties')
+    .where({ id: candidate.property_id, customer_id: candidate.customer_id, active: true })
+    .first('id', 'customer_id', 'address_line1', 'city', 'zip', 'latitude', 'longitude',
+      'neighborhood_id', 'neighborhood_source', 'neighborhood_checked_at');
+  if (!snapshot) return { status: 'no_property' };
+  const hasPin = [snapshot.latitude, snapshot.longitude].every((v) => v !== null && v !== undefined && String(v).trim() !== ''
+    && Number.isFinite(Number(v)) && Number(v) !== 0);
+  const lookUp = !snapshot.neighborhood_id && !snapshot.neighborhood_checked_at && snapshot.neighborhood_source !== 'office' && hasPin;
+  let parcel = lookUp ? await lookup(Number(snapshot.latitude), Number(snapshot.longitude), { county: countyHint(snapshot.zip) }) : null;
+  if (lookUp) parcel = await homeParcel(snapshot, parcel, { addressLookup }).catch(() => parcel);
+  if (parcel) parcel = await withPlatName(parcel, platLookup).catch(() => null);
+
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(candidate.customer_id)]);
+    const customer = await trx('customers').where({ id: candidate.customer_id }).whereNull('deleted_at').forUpdate().first('id');
+    if (!customer) return { status: 'customer_gone' };
+    const prop = await trx('customer_properties').where({ id: candidate.property_id, customer_id: candidate.customer_id, active: true })
+      .forUpdate().first('id', 'neighborhood_id', 'neighborhood_source');
+    if (!prop) return { status: 'property_changed' };
+    if (prop.neighborhood_source === 'caller') return { status: 'caller_unconfirmed' };
+    const codeRow = await trx('customer_access_codes')
+      .where({ id: candidate.access_code_id, customer_id: candidate.customer_id, property_id: candidate.property_id,
+        status: 'active', kind: 'neighborhood_gate', life: 'standing' })
+      .forUpdate().first('id', 'customer_id', 'code', 'source_type', 'source_id', 'linked_at');
+    const value = String(codeRow?.code || '').trim();
+    if (!value) return { status: 'no_code' };
+    if (!(await require('./access-code-capture').sourceStillOwned(trx, codeRow))) return { status: 'source_moved' };
+    let neighborhoodId = prop.neighborhood_id;
+    if (!neighborhoodId && parcel) {
+      const linked = await resolvePropertyNeighborhood(snapshot, { conn: trx, lookup: async () => parcel, onlyUnchecked: true });
+      neighborhoodId = linked.neighborhood ? linked.neighborhood.id : null;
+    }
+    if (!neighborhoodId) return { status: 'no_neighborhood' };
+    const alreadyExists = await trx('neighborhood_access')
+      .where({ neighborhood_id: neighborhoodId })
+      .whereRaw("lower(regexp_replace(coalesce(code, instructions, ''), '\\s+', '', 'g')) = lower(regexp_replace(?, '\\s+', '', 'g'))", [value])
+      .first('id');
+    if (alreadyExists) return { status: 'already_filed', neighborhoodId };
+    const carriedFromElsewhere = Boolean(await trx('neighborhood_access')
+      .where({ source_customer_id: candidate.customer_id })
+      .whereNot('neighborhood_id', neighborhoodId)
+      .whereRaw("lower(regexp_replace(coalesce(code, instructions, ''), '\\s+', '', 'g')) = lower(regexp_replace(?, '\\s+', '', 'g'))", [value])
+      .first('id'));
+    const filed = await fileNeighborhoodCode(trx, { neighborhoodId, value, source: SOURCE, sourceCustomerId: candidate.customer_id, unconfirmed: carriedFromElsewhere });
+    return { ...filed, neighborhoodId };
+  });
+}
+
+async function runFilingBatch(items, fileFn, labelFn, tally, touched, logger) {
+  let failed = 0;
+  for (const item of items) {
+    try {
+      const r = await fileFn(item);
+      tally[r.status] = (tally[r.status] || 0) + 1;
+      if (r.status === 'filed_conflict' || (r.status === 'duplicate' && r.flagged?.length)) touched.add(r.neighborhoodId);
+    } catch (err) {
+      failed += 1;
+      // Never the message: a knex error carries its bindings, which can hold a code.
+      logger.warn(`[neighborhood-access] ${labelFn(item)} (${err.code || err.name || 'error'})`);
+    }
+  }
+  return failed;
+}
+
 async function sweepSavedGateCodes({
   lookup = lookupCountyParcelByPoint, platLookup = lookupSarasotaPlatNames, addressLookup = lookupCountyParcelsByAddress,
 } = {}) {
@@ -678,23 +770,23 @@ async function sweepSavedGateCodes({
     logger.warn(`[neighborhood-access] naming pass failed (${err.code || err.name || 'error'})`);
   }
   const customerIds = await unfiledGateCodeCustomers(db);
+  const multiHomeCandidates = await unfiledMultiHomeAccessCodes(db);
   const tally = {};
-  // Neighborhoods where this pass filed a new code or flagged an existing one
-  // (a duplicate that demoted an active copy can create a conflict too).
   const touched = new Set();
-  for (const customerId of customerIds) {
-    try {
-      const r = await fileOneSavedCode(customerId, lookup, platLookup, addressLookup);
-      tally[r.status] = (tally[r.status] || 0) + 1;
-      if (r.status === 'filed_conflict' || (r.status === 'duplicate' && r.flagged?.length)) touched.add(r.neighborhoodId);
-    } catch (err) {
-      failed += 1;
-      // Never the message: a knex error carries its bindings, which can hold a code.
-      logger.warn(`[neighborhood-access] filing failed for customer ${customerId} (${err.code || err.name || 'error'})`);
-    }
-  }
+  failed += await runFilingBatch(
+    customerIds,
+    (id) => fileOneSavedCode(id, lookup, platLookup, addressLookup),
+    (id) => `filing failed for customer ${id}`,
+    tally, touched, logger,
+  );
+  failed += await runFilingBatch(
+    multiHomeCandidates,
+    (cand) => fileOneMultiHomeAccessCode(cand, lookup, platLookup, addressLookup),
+    (cand) => `multi-home filing failed for property ${cand.property_id}`,
+    tally, touched, logger,
+  );
   const bells = await settleConflicts(touched, logger);
-  return { customers: customerIds.length, tally, failed, bellsFailed: bells.failed, conflicts: bells.conflicts, ...(naming ? { naming } : {}) };
+  return { customers: customerIds.length + multiHomeCandidates.length, tally, failed, bellsFailed: bells.failed, conflicts: bells.conflicts, ...(naming ? { naming } : {}) };
 }
 
 // A link made from the customer's own words stays out of every shared

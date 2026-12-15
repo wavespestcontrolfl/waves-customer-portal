@@ -39,7 +39,7 @@ jest.mock('../services/service-completion-profiles', () => {
 // The gate table is built at module load from process.env; the test flips
 // the gate through a mock instead of racing the require.
 const mockGate = { on: true, reportAfterPay: false };
-jest.mock('../config/feature-gates', () => ({ reviewAskAfterReportLive: () => false, reviewLateCloseAskLive: () => false, gateEnvTimestamp: () => null, isEnabled: (gate) => gate === 'invoiceIssuedClosesVisit' && mockGate.on, reportAfterPayLive: () => mockGate.reportAfterPay === true }));
+jest.mock('../config/feature-gates', () => ({ reviewLateCloseAskLive: () => false, gateEnvTimestamp: () => null, isEnabled: (gate) => gate === 'invoiceIssuedClosesVisit' && mockGate.on, reportAfterPayLive: () => mockGate.reportAfterPay === true }));
 const { randomUUID } = require('node:crypto');
 const {
   resolveVisitForIssuedInvoice,

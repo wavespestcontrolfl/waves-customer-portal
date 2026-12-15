@@ -49,6 +49,23 @@ describe("ProtocolMixTable approved generic display", () => {
     expect(screen.queryByText(/\(or \)/)).toBeNull();
   });
 
+  it("renders spreader dial text on granular mix rows", () => {
+    render(
+      <ProtocolMixTable
+        mixRates={[
+          {
+            product: "Topchoice Granular Insecticide",
+            where: "Full lawn",
+            dose: "2 lb per 1,000 sq ft",
+            spreader: { text: "Spreader: LESCO #8, start number. Weigh test at first use." },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Spreader: LESCO #8, start number. Weigh test at first use.")).toBeTruthy();
+  });
+
   it("splits lawn protocol steps cleanly for generic display", () => {
     expect(formatGenericTag("Navigator SC")).toBe(" (or Navigator SC)");
     expect(formatGenericTag("formerly Alpine WSG")).toBe(" (formerly Alpine WSG)");
@@ -58,5 +75,8 @@ describe("ProtocolMixTable approved generic display", () => {
       rest: " — caterpillars, recheck in 7 days",
     });
     expect(splitProtocolStepProduct("Walk the lawn and scout for insects")).toBeNull();
+    // Apr/Oct Headway backpack Take-All steps must never render "(or AzProp Select)" (EPA 89442-41 handheld cap).
+    expect(splitProtocolStepProduct("Headway Fungicide — mapped take-all areas, second spring application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)")).toBeNull();
+    expect(splitProtocolStepProduct("Headway Fungicide — mapped take-all areas, second fall application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)")).toBeNull();
   });
 });

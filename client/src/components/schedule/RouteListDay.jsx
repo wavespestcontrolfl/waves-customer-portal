@@ -12,6 +12,8 @@ import {
   CloseoutOwedChip, OUTSIDE_WINDOW_EDGE, blockPromise, clockWithAp, driveInLabel, parseHHMM, plannedTitleLine,
   promiseChipTitle, serviceDisplayName, statusBlockClasses, statusBlockFill,
 } from './TimeGridDay';
+import { interleaveWithReminders, selectInlineReminders } from './inlineReminders';
+import { RouteReminderRow } from './InlineReminderCard';
 
 const LAYOUT_KEY = 'waves_dispatch_day_layout';
 
@@ -215,8 +217,12 @@ function StopLine({ service, onEdit, onViewCustomer, owesCompletion }) {
   );
 }
 
-function RouteCard({ name, stops, outToday, onEdit, onViewCustomer, owesCompletion }) {
+function RouteCard({ name, stops, reminders = [], outToday, onEdit, onViewCustomer, owesCompletion, onReminderStatusChange, reminderBusyId }) {
   const { minutes, finish, unplanned } = dayTotals(stops);
+  const rows = useMemo(
+    () => interleaveWithReminders(stops, reminders, (stop) => stop.at),
+    [stops, reminders],
+  );
   return (
     <section className="rounded-sm border border-zinc-200 bg-white overflow-hidden" aria-label={`${name} route`}>
       <header className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 bg-zinc-50 border-b border-zinc-200 text-14">
@@ -230,27 +236,46 @@ function RouteCard({ name, stops, outToday, onEdit, onViewCustomer, owesCompleti
           </span>
         ) : finish != null && <span className="u-nums text-ink-secondary">Planned finish {clockWithAp(finish)}</span>}
       </header>
-      {stops.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="px-3 py-3 text-14 text-ink-tertiary">No stops</p>
       ) : (
         <ol className="divide-y divide-zinc-100">
-          {stops.map((stop, i) => (
-            <li key={stop.key} className="flex items-stretch" data-testid="stop">
-              <span className="u-nums shrink-0 w-8 pl-3 py-2 text-14 font-medium text-ink-secondary" data-testid="stop-number">{i + 1}</span>
+          {rows.map((entry) => (entry.type === 'reminder' ? (
+            <li key={`rem-${entry.reminder.id}`} className="list-none">
+              <RouteReminderRow
+                reminder={entry.reminder}
+                showGutter
+                busy={reminderBusyId === entry.reminder.id}
+                onStatusChange={onReminderStatusChange}
+              />
+            </li>
+          ) : (
+            <li key={entry.item.key} className="flex items-stretch" data-testid="stop">
+              <span className="u-nums shrink-0 w-8 pl-3 py-2 text-14 font-medium text-ink-secondary" data-testid="stop-number">{entry.index + 1}</span>
               <div className="min-w-0 flex-1 divide-y divide-zinc-50">
-                {stop.services.map((service) => (
+                {entry.item.services.map((service) => (
                   <StopLine key={service.id} service={service} onEdit={onEdit} onViewCustomer={onViewCustomer} owesCompletion={owesCompletion} />
                 ))}
               </div>
             </li>
-          ))}
+          )))}
         </ol>
       )}
     </section>
   );
 }
 
-export default function RouteListDay({ services = [], technicians = [], onEdit, onViewCustomer, owesCompletion }) {
+export default function RouteListDay({
+  services = [],
+  technicians = [],
+  date = null,
+  reminders = [],
+  onReminderStatusChange = null,
+  reminderBusyId = null,
+  onEdit,
+  onViewCustomer,
+  owesCompletion,
+}) {
   const cards = useMemo(() => {
     const byTech = new Map();
     const unassigned = [];
@@ -259,23 +284,46 @@ export default function RouteListDay({ services = [], technicians = [], onEdit, 
       if (!byTech.has(s.technicianId)) byTech.set(s.technicianId, []);
       byTech.get(s.technicianId).push(s);
     }
+    const stopAddress = (stop) => stop.services?.[0]?.address || stop.services?.[0]?.customerAddress || '';
+    const inlineForTech = (techId, stops) => selectInlineReminders(reminders, {
+      date,
+      items: stops,
+      getItemMinutes: (stop) => stop.at,
+      getItemAddress: stopAddress,
+      assignedToId: techId,
+    }).inline;
     const out = [];
-    if (unassigned.length) out.push({ id: '__unassigned__', name: 'Unassigned', stops: routeStops(unassigned) });
+    if (unassigned.length) out.push({ id: '__unassigned__', name: 'Unassigned', stops: routeStops(unassigned), reminders: [] });
     const seen = new Set();
     for (const t of technicians) {
       seen.add(t.id);
-      out.push({ id: t.id, name: t.name, outToday: t.outToday === true, stops: routeStops(byTech.get(t.id) || []) });
+      const stops = routeStops(byTech.get(t.id) || []);
+      out.push({ id: t.id, name: t.name, outToday: t.outToday === true, stops, reminders: inlineForTech(t.id, stops) });
     }
     // A technician with visits who is not on the roster still gets a card.
     for (const [id, list] of byTech) {
-      if (!seen.has(id)) out.push({ id, name: list[0].technicianName || 'Technician', stops: routeStops(list) });
+      if (!seen.has(id)) {
+        const stops = routeStops(list);
+        out.push({ id, name: list[0].technicianName || 'Technician', stops, reminders: inlineForTech(id, stops) });
+      }
     }
     return out;
-  }, [services, technicians]);
+  }, [services, technicians, reminders, date]);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-3" data-testid="route-list">
       {cards.map((card) => (
-        <RouteCard key={card.id} name={card.name} stops={card.stops} outToday={card.outToday} onEdit={onEdit} onViewCustomer={onViewCustomer} owesCompletion={owesCompletion} />
+        <RouteCard
+          key={card.id}
+          name={card.name}
+          stops={card.stops}
+          reminders={card.reminders}
+          outToday={card.outToday}
+          onEdit={onEdit}
+          onViewCustomer={onViewCustomer}
+          owesCompletion={owesCompletion}
+          onReminderStatusChange={onReminderStatusChange}
+          reminderBusyId={reminderBusyId}
+        />
       ))}
     </div>
   );

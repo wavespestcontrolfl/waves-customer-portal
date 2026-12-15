@@ -33,6 +33,7 @@ const { estimateDeliverableUnderGate } = require("./pricing-authority-gate");
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require("../constants/business");
 const { ESTIMATE_FOLLOWUP_AVERAGE_CATEGORY, ESTIMATE_FOLLOWUP_CATEGORY } = require("../constants/email-replay-exclusions");
 const { customerConvertedSince } = require("./estimate-conversion-guard");
+const { estimateFollowupGuardsActiveFor, immutableFirstDeliveryMs } = require("./estimate-followup-guards-cutoff");
 const { openEstimateEmailPdf } = require("./estimate-email-pdf");
 
 // ── Safety gates (see: "don't be annoying" PR) ──────────────────────────
@@ -295,9 +296,23 @@ async function hasOtherSentEstimate(est) {
 // older than the window (nothing to clamp, no extra read), or a failed other-estimate read. The failed read falls
 // back on the replay path too: today's window is the safe side there, so it never throws. Only the error code or
 // name is logged (a knex message carries phone numbers and addresses).
+// Amended 2026-12-04 (forward-only behind GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE): when the estimate's
+// immutable first delivery timestamp (deliveryState.firstDeliveredAt via immutableFirstDeliveryMs,
+// never mutable estimates.sent_at or viewed_at) is at or after the cutoff, anchor the window to that
+// immutable first delivery time (clamped to [createdMs, now], failing closed to createdMs if
+// absent/unreadable) so pre-send inquiry texts ("How do I get a quote?") never suppress post-delivery
+// follow-ups while resends never erase post-send replies.
 async function replyPauseWindowStart(est, windowStart, now) {
   const createdMs = estimateCreatedMs(est, now);
-  if (createdMs === null || createdMs <= windowStart.getTime()) return windowStart;
+  if (createdMs === null) return windowStart;
+  let anchorMs = createdMs;
+  if (estimateFollowupGuardsActiveFor(est)) {
+    const deliveredMs = immutableFirstDeliveryMs(est);
+    if (deliveredMs !== null && deliveredMs >= createdMs && deliveredMs <= now) {
+      anchorMs = deliveredMs;
+    }
+  }
+  if (anchorMs <= windowStart.getTime()) return windowStart;
   try {
     if (await hasOtherSentEstimate(est)) return windowStart;
   } catch (e) {
@@ -305,7 +320,7 @@ async function replyPauseWindowStart(est, windowStart, now) {
     logger.warn(`[est-followup] reply-pause window check skipped for estimate ${est && est.id}: ${reason}`);
     return windowStart;
   }
-  return new Date(createdMs);
+  return new Date(anchorMs);
 }
 
 // The two reply arms (text, then email) since an instant: the reply-pause window above is "the last N days", the 2-hour

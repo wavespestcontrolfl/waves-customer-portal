@@ -35,8 +35,34 @@ function memberRequiresChemicalReviewHold(member) {
     && memberHasUnrecordedChemicalAddOn(member);
 }
 
+function parseMemberNotes(member) {
+  let notes = member?.record_notes;
+  if (typeof notes === 'string') {
+    try { notes = JSON.parse(notes); } catch { notes = null; }
+  }
+  return notes && typeof notes === 'object' ? notes : {};
+}
+
+async function memberHasTreatmentAddOnBillingHold(member, trx) {
+  if (!trx || !member?.id) return false;
+  const notes = parseMemberNotes(member);
+  const review = await require('./closeout-handoff').evaluateAddOnBillingReview({
+    knex: trx, serviceId: member.id, completionInput: { body: notes },
+  });
+  return Boolean(review.treatmentAddonHold);
+}
+
 async function holdUnrecordedChemicalAddOnMemberInvoices(trx, members) {
-  const affected = (members || []).filter(memberRequiresChemicalReviewHold);
+  const affected = [];
+  for (const member of members || []) {
+    const notes = parseMemberNotes(member);
+    const performed = member?.record_status === 'completed'
+      && !['inspection_only', 'customer_declined'].includes(notes?.visitOutcome)
+      && !notes?.oneTimeRecapOnly;
+    if (memberRequiresChemicalReviewHold(member) || (performed && await memberHasTreatmentAddOnBillingHold(member, trx))) {
+      affected.push(member);
+    }
+  }
   if (!affected.length) return [];
   const { stampChemicalReviewHoldOnVisitInvoices } = require('./complete-scheduled-service');
   const heldIds = [];
@@ -197,9 +223,10 @@ async function memberBillingEligibility(member, customer, trx, payerSeen = null)
   if (notes.oneTimeRecapOnly) return { lineItems: [] };
   // A performed member with an unrecorded chemical area add-on cannot auto-bill
   // or adopt a combined invoice until the office confirms application with the tech.
-  if (memberHasUnrecordedChemicalAddOn(member)) {
-    return office('unrecorded_chemical_addon', member.id);
-  }
+  const addonHoldReason = memberHasUnrecordedChemicalAddOn(member)
+    ? 'unrecorded_chemical_addon'
+    : (await memberHasTreatmentAddOnBillingHold(member, trx) ? 'treatment_addon_billing_review' : null);
+  if (addonHoldReason) return office(addonHoldReason, member.id);
   // Billing Recovery "Billed elsewhere": another live invoice already bills
   // this member. The combined invoice links only its first member, so every
   // member is checked here, under the mint locks the packet mint holds.

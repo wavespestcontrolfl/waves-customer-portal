@@ -275,9 +275,10 @@ class CoveredVisitCloseout {
         return;
       }
       if (this.ctx.unrecordedChemicalAddOnHold) {
-        await this.alert('a chemical area add-on had no recorded product application — confirm with the technician before billing', {
+        const holdInfo = this.addonHoldDescriptor();
+        await this.alert(`${holdInfo.phrase} — confirm with the technician before billing`, {
           addonTotal: read.extras.total,
-          reasonCode: 'area_addon_application_required',
+          reasonCode: holdInfo.reasonCode,
         });
         return;
       }
@@ -456,8 +457,9 @@ class CoveredVisitCloseout {
       // withheld under an unrecorded chemical add-on hold: the office reviews
       // it; the completion never collects it.
       const [noun, pronoun] = listed.length === 1 ? ['invoice', 'it'] : ['invoices', 'them'];
-      const [chemNote, extra] = chemHold
-        ? [' (a chemical area add-on had no recorded product application — confirm with the technician before billing)', { reasonCode: 'area_addon_application_required' }]
+      const holdInfo = chemHold ? this.addonHoldDescriptor() : null;
+      const [chemNote, extra] = holdInfo
+        ? [` (${holdInfo.phrase} — confirm with the technician before billing)`, { reasonCode: holdInfo.reasonCode }]
         : ['', {}];
       await this.alert(`the visit already has ${noun} ${listing} and the completion collected none${chemNote}; check ${pronoun} against the add-ons as they stand now — bill what is missing, adjust what changed, and send`, {
         invoiceIds,
@@ -482,14 +484,28 @@ class CoveredVisitCloseout {
     const lines = require('./invoice')._parseInvoiceLineItems(target?.line_items);
     const carried = new Set(lines.map((li) => li.client_id));
     if (this.ctx.unrecordedChemicalAddOnHold && target && !['paid', 'prepaid'].includes(target.status)) {
-      await this.alert(`a chemical area add-on had no recorded product application, so collection on issued invoice ${invoiceLabel(target)} (${target.status || 'unknown'}) was held — confirm with the technician before collecting`, {
+      const holdInfo = this.addonHoldDescriptor();
+      await this.alert(`${holdInfo.phrase}, so collection on issued invoice ${invoiceLabel(target)} (${target.status || 'unknown'}) was held — confirm with the technician before collecting`, {
         invoiceId: target.id || null,
-        reasonCode: 'area_addon_application_required',
+        reasonCode: holdInfo.reasonCode,
       });
       return;
     }
     if ([...addons.owedClientIds].every((id) => carried.has(id))) return;
     await this.alert(`the office issued invoice ${invoiceLabel(target)} (${target?.status || 'unknown'}) without every add-on on the visit; bill the add-ons it does not charge`, { invoiceId: target?.id || null });
+  }
+
+  addonHoldDescriptor() {
+    const rev = this.ctx.addonBillingReview;
+    if (rev?.treatmentAddonHold && !rev?.chemicalHold) {
+      const names = [...(rev.skippedRows || []), ...(rev.missingRows || [])].map((r) => r.label).filter(Boolean);
+      const label = names.length ? ` (${names.join('; ')})` : '';
+      return {
+        phrase: rev.skippedRows?.length ? `a scheduled treatment add-on was skipped${label}` : `a scheduled treatment add-on was not confirmed at closeout${label}`,
+        reasonCode: rev.lookupFailed ? 'treatment_addon_lookup_failed' : (rev.skippedRows?.length ? 'treatment_addon_not_done' : 'treatment_addon_unconfirmed'),
+      };
+    }
+    return { phrase: 'a chemical area add-on had no recorded product application', reasonCode: 'area_addon_application_required' };
   }
 
   async run() {
@@ -501,9 +517,10 @@ class CoveredVisitCloseout {
     if (!this.live) {
       if (this.invoice?.id && !this.ctx.issuedInvoiceCloseout) await this.reconcileWithOfficeInvoices([]);
       if (this.ctx.unrecordedChemicalAddOnHold && this.ctx.heldExistingInvoice && this.billable) {
-        await this.alert(`a chemical area add-on had no recorded product application, so collection on invoice ${invoiceLabel(this.ctx.heldExistingInvoice)} (${this.ctx.heldExistingInvoice.status || 'unknown'}) was held — confirm with the technician before collecting`, {
+        const holdInfo = this.addonHoldDescriptor();
+        await this.alert(`${holdInfo.phrase}, so collection on invoice ${invoiceLabel(this.ctx.heldExistingInvoice)} (${this.ctx.heldExistingInvoice.status || 'unknown'}) was held — confirm with the technician before collecting`, {
           invoiceId: this.ctx.heldExistingInvoice.id,
-          reasonCode: 'area_addon_application_required',
+          reasonCode: holdInfo.reasonCode,
         });
       }
       return this.outcome();

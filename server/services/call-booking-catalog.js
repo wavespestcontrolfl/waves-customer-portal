@@ -1271,7 +1271,15 @@ function recoverSttDecimalCallPrice({ quotedPrice, catalogRow, v2Extraction = nu
   return evidenceQuoteConfirmsRawAmount(evidence, raw, scaled) ? scaled : null;
 }
 
-function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null } = {}) {
+function validCommercialRangeBookingPrice(commercialRangePrice) {
+  if (!commercialRangePrice || typeof commercialRangePrice !== 'object') return null;
+  const low = sanitizeQuotedCallPrice(commercialRangePrice.low);
+  const high = sanitizeQuotedCallPrice(commercialRangePrice.high ?? commercialRangePrice.amount);
+  if (low === null || high === null || high <= low || high > low * 2) return null;
+  return { low, high };
+}
+
+function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null, commercialRangePrice = null } = {}) {
   if (isReServiceCatalogRow(catalogRow) || isAssessmentCatalogRow(catalogRow)) {
     return { price: null, source: null };
   }
@@ -1280,6 +1288,8 @@ function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null 
   }
   const quoted = classifyOneTimeVisitPrice({ quoted_price: quotedPrice }, v2Extraction, catalogRow);
   if (quoted.status === 'agreed') return { price: quoted.amount, source: 'transcript' };
+  const range = validCommercialRangeBookingPrice(commercialRangePrice);
+  if (range) return { price: range.high, source: 'transcript', rangeLow: range.low, rangeHigh: range.high };
   if (quoted.status === 'disputed') return { price: null, source: null };
   const recovered = recoverSttDecimalCallPrice({ quotedPrice, catalogRow, v2Extraction });
   if (recovered !== null) return { price: recovered, source: 'transcript' };

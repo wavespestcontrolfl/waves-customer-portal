@@ -205,7 +205,7 @@ async function createEstimateMeasurementReview({
 // contract is implemented once.
 const MEASUREMENT_REVIEW_KIND = { category: 'estimate_measurement_review', tag: 'estimate-measurement-review', lock: 'measurement-review-notify' };
 
-async function sendOfficeNotification(database, { subject, description, customerId, estimateId, requestId }, kind = MEASUREMENT_REVIEW_KIND) {
+async function sendOfficeNotification(database, { subject, description, customerId, estimateId, requestId, buttons }, kind = MEASUREMENT_REVIEW_KIND) {
   const attempt = () => NotificationService.notifyAdmin(
     kind.category,
     subject,
@@ -214,7 +214,7 @@ async function sendOfficeNotification(database, { subject, description, customer
       // Deep-link to the Customer 360 PANEL (codex #3376: the standalone
       // requests page is gone; note the ?customerId=<id> panel form).
       link: `/admin/customers?customerId=${customerId}`,
-      metadata: { estimateId, requestId, customerId },
+      metadata: { estimateId, requestId, customerId, ...(buttons ? { buttons } : {}) },
       // A kind that is direct customer communication rings by DEFAULT — a
       // saved owner override for the category still wins (bellDefault sits
       // below the override in the policy; bell:true would not).
@@ -369,17 +369,22 @@ const NOTIFY_LEASE_MS = 10 * 60 * 1000;
 function dedupedOutcome(existingRow, estimateId, nowMs = Date.now()) {
   let revision = null;
   try {
-    revision = typeof existingRow.pricing_revision === 'string'
-      ? JSON.parse(existingRow.pricing_revision)
-      : (existingRow.pricing_revision || null);
+    const rawRev = existingRow.pricing_revision;
+    revision = typeof rawRev === 'string' ? JSON.parse(rawRev) : rawRev;
   } catch { revision = null; }
-  if (revision?.notifiedAt) return { success: true, deduped: true };
+  if (!revision) revision = {};
+  if (revision.notifiedAt) return { success: true, deduped: true };
   // A FRESH lease means another sender is mid-flight — don't double-arm. A
   // stale lease means that sender died between claim and send (codex #3376
   // P1: a permanent claim would lose the workflow's only handoff forever);
   // the lease expiring re-arms delivery on the next customer retry.
-  const leaseAt = Date.parse(revision?.notifyLeaseAt || '') || 0;
+  const leaseAt = Date.parse(revision.notifyLeaseAt) || 0;
   if (leaseAt && nowMs - leaseAt < NOTIFY_LEASE_MS) return { success: true, deduped: true };
+  const isCallback = existingRow.requested_service === 'estimate_callback_request'
+    || revision.type === 'estimate_callback_request';
+  const buttonField = isCallback
+    ? require('./alert-call-button').callButtonField({ customerId: existingRow.customer_id, estimateId })
+    : {};
   return {
     success: true,
     deduped: true,
@@ -389,6 +394,7 @@ function dedupedOutcome(existingRow, estimateId, nowMs = Date.now()) {
       customerId: existingRow.customer_id,
       estimateId,
       requestId: existingRow.id,
+      ...buttonField,
     },
   };
 }

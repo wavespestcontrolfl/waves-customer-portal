@@ -14,9 +14,6 @@ jest.mock('../services/visit-completion-packets', () => ({
 const mockGates = { reviewSequences: false, reviewDirectLink: false };
 jest.mock('../config/feature-gates', () => ({
   isEnabled: (g) => !!mockGates[g],
-  // GATE_REVIEW_ASK_AFTER_REPORT: the call-time reader, driven by the same flags object.
-  reviewAskAfterReportLive: () => mockGates.reviewAskAfterReport === true,
-  reviewYearlyAskLive: () => mockGates.reviewYearlyAsk === true,
   // GATE_REVIEW_ASK_RESULTS_VISIT: the call-time reader, driven by the same flags object.
   reviewAskResultsVisitLive: () => mockGates.reviewAskResultsVisit === true,
   reviewAskDay0CommsLive: () => mockGates.reviewAskDay0Comms === true,
@@ -40,6 +37,7 @@ jest.mock('../services/review-ask-drafter', () => ({
   draftEmailIntro: (...a) => mockDraftEmailIntro(...a),
   draftTechVoice: (...a) => mockDraftTechVoice(...a),
   holdIfRecentFriction: (...a) => mockHoldIfRecentFriction(...a),
+  recentUnpaidPaymentFailureFriction: async () => null,
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // The per-customer send lock needs a real pool; its own suite covers it.
@@ -198,8 +196,6 @@ beforeEach(() => {
   mockRenderSmsTemplate.mockReset().mockImplementation((...args) => jest.requireActual('../services/sms-template-renderer').renderSmsTemplate(...args));
   mockGates.reviewSequences = false;
   mockGates.reviewDirectLink = false;
-  mockGates.reviewAskAfterReport = false;
-  mockGates.reviewYearlyAsk = false;
   mockGates.reviewAskResultsVisit = false;
   mockDraftAskBody.mockReset().mockResolvedValue(null);
   mockDraftEmailIntro.mockReset().mockResolvedValue(null);
@@ -2712,36 +2708,31 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
   });
 
   describe('the planned send is the worker tick, not the eligibility instant (codex #4140 r4 P2)', () => {
-    const { nextCadenceTickAt, REVIEW_CADENCE_TICK_MINUTES } = ReviewService.__private;
+    const { nextCadenceTickAt } = ReviewService.__private;
 
-    test('the scheduler cron fires on every minute either tick table names, and runs only on the live table', () => {
+    test('the scheduler cron fires on every 5-minute tick the cadence table names', () => {
       const fs = require('fs');
       const path = require('path');
-      const { REVIEW_EVERY_5_TICK_MINUTES } = ReviewService.__private;
+      const { REVIEW_EVERY_5_TICK_MINUTES, reviewCadenceTickMinutes } = ReviewService.__private;
       const scheduler = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
       // The registration names :04, :09 ... :59 (a list: node-cron 3 reads a stepped range as
-      // minutes divisible by the step); both tables are inside it.
+      // minutes divisible by the step).
       const expr = scheduler.match(/cron\.schedule\('([0-9,]+) \* \* \* \*', async \(\) => \{\s*if \(!isEnabled\('reviewSequences'\)\) return;/)[1];
       const cronMinutes = expr.split(',').map(Number);
       const parsed = require('node-cron/src/convert-expression')(`${expr} * * * *`).split(' ')[1].split(',').map(Number);
       expect(parsed).toEqual(cronMinutes);
       expect(cronMinutes).toEqual(Array.from({ length: 12 }, (_, i) => 4 + 5 * i));
       expect(REVIEW_EVERY_5_TICK_MINUTES).toEqual(cronMinutes);
-      expect(REVIEW_CADENCE_TICK_MINUTES.every((m) => cronMinutes.includes(m))).toBe(true);
+      expect(reviewCadenceTickMinutes()).toEqual(REVIEW_EVERY_5_TICK_MINUTES);
       expect(scheduler).toMatch(/const ticks = require\('\.\/review-request'\)\.__private\.reviewCadenceTickMinutes\(\);\s*if \(!ticks\.includes\(minute\) && !ticks\.includes\(\(minute \+ 59\) % 60\)\) return;/);
     });
 
-    test('GATE_REVIEW_SENDER_EVERY_5_MIN: the tick table and the next tick follow the gate', () => {
+    test('the cadence tick table runs every 5 minutes on :04 ... :59', () => {
       const { reviewCadenceTickMinutes } = ReviewService.__private;
       const from = new Date('2026-10-20T15:15:30Z');
-      expect(reviewCadenceTickMinutes()).toEqual([14, 44]);
-      expect(nextCadenceTickAt(from).toISOString()).toBe('2026-10-20T15:44:00.000Z');
-      mockGates.reviewSenderEvery5Min = true;
-      try {
-        expect(reviewCadenceTickMinutes()).toEqual(ReviewService.__private.REVIEW_EVERY_5_TICK_MINUTES);
-        expect(nextCadenceTickAt(from).toISOString()).toBe('2026-10-20T15:19:00.000Z');
-        expect(nextCadenceTickAt(new Date('2026-10-20T15:59:30Z')).toISOString()).toBe('2026-10-20T16:04:00.000Z');
-      } finally { mockGates.reviewSenderEvery5Min = false; }
+      expect(reviewCadenceTickMinutes()).toEqual(ReviewService.__private.REVIEW_EVERY_5_TICK_MINUTES);
+      expect(nextCadenceTickAt(from).toISOString()).toBe('2026-10-20T15:19:00.000Z');
+      expect(nextCadenceTickAt(new Date('2026-10-20T15:59:30Z')).toISOString()).toBe('2026-10-20T16:04:00.000Z');
     });
 
     test('the legacy scheduler cron (processScheduled, */15) and the legacy tick table name the same minutes (codex #4140 r18 P2)', () => {
@@ -2758,11 +2749,11 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
 
     test.each([
-      ['4:30:00 → 4:44', '2026-05-26T20:30:00.000Z', '2026-05-26T20:44:00.000Z'],
-      ['4:45:00 → 5:14', '2026-05-26T20:45:00.000Z', '2026-05-26T21:14:00.000Z'],
+      ['4:30:00 → 4:34', '2026-05-26T20:30:00.000Z', '2026-05-26T20:34:00.000Z'],
+      ['4:45:00 → 4:49', '2026-05-26T20:45:00.000Z', '2026-05-26T20:49:00.000Z'],
       ['4:14:00 exactly → 4:14 (the tick fires on it)', '2026-05-26T20:14:00.000Z', '2026-05-26T20:14:00.000Z'],
-      ['4:14:30 → 4:44 (the :14 tick already ran)', '2026-05-26T20:14:30.000Z', '2026-05-26T20:44:00.000Z'],
-      ['11:50 PM → 12:14 AM next day', '2026-05-26T23:50:00.000Z', '2026-05-27T00:14:00.000Z'],
+      ['4:14:30 → 4:19 (the :14 tick already ran)', '2026-05-26T20:14:30.000Z', '2026-05-26T20:19:00.000Z'],
+      ['11:59:30 PM → 12:04 AM next day', '2026-05-26T23:59:30.000Z', '2026-05-27T00:04:00.000Z'],
     ])('%s', (_label, from, expected) => {
       expect(nextCadenceTickAt(new Date(from)).toISOString()).toBe(expected);
     });
@@ -2779,7 +2770,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-26T20:00:00Z').getTime());
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['t-1', 't-2']);
-        expect(map['t-1'].nextSendTickAt.toISOString()).toBe('2026-05-26T20:44:00.000Z');
+        expect(map['t-1'].nextSendTickAt.toISOString()).toBe('2026-05-26T20:34:00.000Z');
         expect(map['t-2']).toMatchObject({ nextSendTickAt: null, sending: true });
       } finally {
         nowSpy.mockRestore();
@@ -2788,8 +2779,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     test('an SMS step whose tick falls outside the 8 AM–8 PM window shows the first tick after it reopens; an email ask step is not windowed (codex #4140 r11 P2)', async () => {
       mockGates.smsSendWindow = true;
-      // 7:50 PM ET on 2026-05-26 (EDT, UTC-4) = 23:50Z; the 8:14 PM tick is outside the window.
-      const eveningRow = new Date('2026-05-26T23:50:00Z');
+      // 7:59:30 PM ET on 2026-05-26 (EDT, UTC-4) = 23:59:30Z; the 8:04 PM tick is outside the window.
+      const eveningRow = new Date('2026-05-26T23:59:30Z');
       const mock = makeMock({
         review_sequences: [
           { id: 'seq-w1', customer_id: 'w-1', status: 'active', current_step: 0, plan: '[{"day":0,"channel":"sms","templateKey":"day0_ask"}]', next_run_at: eveningRow },
@@ -2800,15 +2791,15 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-26T23:00:00Z').getTime());
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['w-1', 'w-2']);
-        // Next morning 8:00 AM EDT = 12:00Z; first tick after it is 8:14.
-        expect(map['w-1'].nextSendTickAt.toISOString()).toBe('2026-05-27T12:14:00.000Z');
+        // Next morning 8:00 AM EDT = 12:00Z; first tick after it is 8:04.
+        expect(map['w-1'].nextSendTickAt.toISOString()).toBe('2026-05-27T12:04:00.000Z');
         // Either ask step can swap channel at send time (codex #4140 r14, r16 P2):
         // the SMS step's email fallback escapes the window; the email step's SMS fallback meets it.
         expect(map['w-1']).toMatchObject({ fallbackChannel: 'email', plannedChannel: 'text' });
-        expect(map['w-1'].fallbackTickAt.toISOString()).toBe('2026-05-27T00:14:00.000Z');
-        expect(map['w-2'].nextSendTickAt.toISOString()).toBe('2026-05-27T00:14:00.000Z');
+        expect(map['w-1'].fallbackTickAt.toISOString()).toBe('2026-05-27T00:04:00.000Z');
+        expect(map['w-2'].nextSendTickAt.toISOString()).toBe('2026-05-27T00:04:00.000Z');
         expect(map['w-2']).toMatchObject({ fallbackChannel: 'text', plannedChannel: 'email' });
-        expect(map['w-2'].fallbackTickAt.toISOString()).toBe('2026-05-27T12:14:00.000Z');
+        expect(map['w-2'].fallbackTickAt.toISOString()).toBe('2026-05-27T12:04:00.000Z');
       } finally {
         nowSpy.mockRestore();
         mockGates.smsSendWindow = false;
@@ -2824,7 +2815,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       db.mockImplementation(mock);
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['night-customer']);
-        expect(map['night-customer'].nextSendTickAt.toISOString()).toBe('2026-05-27T01:14:00.000Z');
+        expect(map['night-customer'].nextSendTickAt.toISOString()).toBe('2026-05-27T01:09:00.000Z');
         expect(map['night-customer']).toMatchObject({ parked: true, fallbackTickAt: null, fallbackChannel: null, plannedChannel: null });
       } finally { nowSpy.mockRestore(); mockGates.smsSendWindow = false; }
     });
@@ -2856,7 +2847,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-26T22:50:00Z').getTime());
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['t-3']);
-        expect(map['t-3'].nextSendTickAt.toISOString()).toBe('2026-05-26T23:14:00.000Z');
+        expect(map['t-3'].nextSendTickAt.toISOString()).toBe('2026-05-26T22:54:00.000Z');
       } finally {
         nowSpy.mockRestore();
       }
@@ -2937,10 +2928,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     let result = await ReviewService.enrollPostService({ customerId: 'mt-1', serviceRecordId: 'sr-mt1', completedAt: new Date() });
-    expect(result.started).toBe(true);
-    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
 
     // MIDDLE visit: itself a child AND another child scheduled → nothing.
     mock = makeMock({
@@ -2968,7 +2958,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     result = await ReviewService.enrollPostService({ customerId: 'mt-3', serviceRecordId: 'sr-mt3', completedAt: new Date() });
     expect(result.started).toBe(true);
-    plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
+    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
     expect(plan).toHaveLength(3);
     expect(plan.map((s) => s.day)).toEqual([0, 4, 7]);
   });
@@ -2986,10 +2976,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     let result = await ReviewService.enrollPostService({ customerId: 'mt-4', serviceRecordId: 'sr-mt4', completedAt: new Date() });
-    expect(result.started).toBe(true);
-    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
 
     // Second roach visit 10 days later — prior completion exists → full cadence.
     const today = new Date().toISOString().slice(0, 10);
@@ -3004,7 +2993,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     result = await ReviewService.enrollPostService({ customerId: 'mt-5', serviceRecordId: 'sr-mt5', completedAt: new Date() });
     expect(result.started).toBe(true);
-    plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
+    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
     expect(plan).toHaveLength(3);
     // The series-final flag is persisted for the step runner's cap check.
     expect(mock.__state.rows.review_sequences[0].series_final).toBe(true);
@@ -3023,10 +3012,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     let result = await ReviewService.enrollPostService({ customerId: 'tr-1', serviceRecordId: 'sr-tr1', completedAt: new Date() });
-    expect(result.started).toBe(true);
-    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
 
     // Return check 20 days later, booked under its OWN catalog row
     // (rodent_trapping_followup, different service_id) — same-service
@@ -3045,7 +3033,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     result = await ReviewService.enrollPostService({ customerId: 'tr-2', serviceRecordId: 'sr-tr2', completedAt: new Date() });
     expect(result.started).toBe(true);
-    plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
+    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
     expect(plan).toHaveLength(3);
     expect(mock.__state.rows.review_sequences[0].series_final).toBe(true);
 
@@ -3100,7 +3088,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ln-1', scheduledServiceId: 'ss-rt' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A prior program at ANOTHER property does not make this visit final.
     mock = makeMock({
@@ -3112,7 +3100,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'pp-1', scheduledServiceId: 'ss-pb' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // Deferred FIRST visit: a later COMPLETED check proves the series moved
     // past it → stand down; a merely BOOKED later check keeps the first ask.
@@ -3134,8 +3122,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'df-2', scheduledServiceId: 'ss-df2' });
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('mixed-linkage trapping programs, primary-premise equivalence, and the opener trace (codex #3243 r3)', async () => {
@@ -3229,7 +3216,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ad', scheduledServiceId: 'ad-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // Same-day setup + capture/removal: the 1:00pm removal sees the 9:00am
     // setup as its prior → series-final; the setup with the removal still
@@ -3247,8 +3234,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     mock.__state.rows.scheduled_services.find((r) => r.id === 'sd-2').status = 'scheduled';
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sd', scheduledServiceId: 'sd-1' });
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('canonical street keys, stamped-rental vs unstamped-legacy premises, and long-chain exemption (codex #3243 r6)', async () => {
@@ -3278,7 +3264,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sr', scheduledServiceId: 'sr-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A ~160-day chain of adjacent checks reaches the opener's sequence.
     const chain = [];
@@ -3310,7 +3296,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'un', scheduledServiceId: 'un-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A premise-lookup failure suppresses the enrollment (plan_resolution_failed
     // path) instead of falling open to customer-wide history.
@@ -3378,7 +3364,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'rl2', scheduledServiceId: 'rl2-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('one-sided units, declared initial setups, and the vanished-opener race (codex #3243 r10)', async () => {
@@ -3399,7 +3385,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ou', scheduledServiceId: 'ou-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A declared 'Initial setup' never inherits an earlier program's
     // position, even inside the history window.
@@ -3413,8 +3399,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'di', serviceRecordId: 'sr-di' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // Vanished-opener race: the opener stops ITSELF between the proof and
     // the transactional stop — the final's cadence is still created.
@@ -3537,8 +3522,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'dl', serviceRecordId: 'sr-dl' });
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A phone-booked stamp that omits the unit inherits the primary's unit:
     // it still priors the fully stamped visit at that unit.
@@ -3703,7 +3687,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'np2', scheduledServiceId: 'np2-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('r15: declared follow-ups honor out-of-window engagement, exclusion keeps its tight window, wildlife derives from trap_actions, unmatched premises inherit units', async () => {
@@ -3735,7 +3719,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ex', scheduledServiceId: 'ex-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ③ Wildlife with a pure 'Trap installed' report is a declared initial
     // even with a prior program in the window.
@@ -3749,8 +3733,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'wi', serviceRecordId: 'sr-wi' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ④ Two unmatched-rental visits where the earlier phone stamp omitted
     // the unit: the current visit's unit inherits onto it → one series.
@@ -3782,7 +3765,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ws', serviceRecordId: 'sr-ws' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ③ A rated ask from an OLDER program (behind the current program's
     // declared opener) does not suppress the current final cadence.
@@ -3822,7 +3805,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     const plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'p3', scheduledServiceId: 'p3-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ② An exclusion program's return rides the generic followup SKU: the
     // walk borrows the nearest exclusion opener's tight window, so the
@@ -4350,10 +4333,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     const result = await ReviewService.enrollPostService({ customerId: 'od-1', serviceRecordId: 'sr-od', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('a forwarded short-template ask (review wording + /l/ short link) triggers the standdown', async () => {
@@ -4375,7 +4357,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     const mock = makeMock({
       customers: [{ id: 'dd-1', first_name: 'Kim', last_name: 'J', phone: '+19410000053', nearest_location_id: 'bradenton' }],
       service_records: [{ id: 'sr-dd', customer_id: 'dd-1', scheduled_service_id: 'ss-dd' }],
-      scheduled_services: [{ id: 'ss-dd', customer_id: 'dd-1', service_id: 'svc-roach', status: 'completed', scheduled_date: '2026-08-01', service_key: 'cockroach_control' }],
+      scheduled_services: [{ id: 'ss-dd', customer_id: 'dd-1', service_id: 'svc-pest', status: 'completed', scheduled_date: '2026-08-01', service_key: 'one_time_pest' }],
       // The visit-1 one-step sequence already ran to completion — its
       // cap-exempt ask is invisible to cap/cooldown, so only the per-record
       // dedupe stands between the paid-invoice re-enrollment and a
@@ -5244,35 +5226,6 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain('First visit done');
     });
 
-    test('yearly_ask keeps its anniversary template and never invokes the AI drafter (owner ruling 2026-12-01)', async () => {
-      mockGates.reviewAskPersonalized = true;
-      mockGates.reviewAskTechVoice = false;
-      mockDraftAskBody.mockResolvedValue('SHOULD NOT BE USED {review_url}');
-      const mock = makeMock({
-        customers: [{ id: 'yr-1', first_name: 'Sam', last_name: 'R', phone: '+19410000099', nearest_location_id: 'venice' }],
-        review_sequences: [{
-          id: 'seq-yr1', customer_id: 'yr-1', status: 'active', current_step: 0, touches_sent: 0, started_by: 'yearly',
-          plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'yearly_ask', notAfter: new Date(Date.now() + 86400000).toISOString() }]),
-          started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000),
-        }],
-      });
-      db.mockImplementation(mock);
-      const prevYearly = mockGates.reviewYearlyAsk;
-      mockGates.reviewYearlyAsk = true;
-      try {
-        const out = await ReviewService.processReviewSequences();
-        expect(out.sent).toBe(1);
-        expect(mockDraftAskBody).not.toHaveBeenCalled();
-        expect(mockDraftTechVoice).not.toHaveBeenCalled();
-        expect(mock.__state.rows.review_requests[0].template_key).toBe('yearly_ask');
-        const body = mockSendCustomerMessage.mock.calls[0][0].body;
-        expect(body).toContain("Hi Sam! Another year with Waves - thanks for sticking with us! Mind sharing how we've done?");
-        expect(body).not.toMatch(/google review/i);
-      } finally {
-        mockGates.reviewYearlyAsk = prevYearly;
-      }
-    });
-
     test('a quiet-hours retry through sendSMS signs the Day-0 ask the same way: first name with Waves, else the company (codex #4139 r1)', async () => {
       const mock = makeMock({
         customers: [
@@ -5806,10 +5759,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     const result = await ReviewService.enrollPostService({ customerId: 'fs-1', serviceRecordId: 'sr-fs1', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('an email-resolved first-treatment ask keeps its cap-exempt provenance (first_treatment_ask_email)', async () => {
@@ -6056,10 +6008,9 @@ describe('codex #3235 r9 — canonical liveness + late-booked follow-up', () => 
 
     const result = await ReviewService.enrollPostService({ customerId: 'rs-1', serviceRecordId: 'sr-rs1', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('a follow-up booked AFTER enrollment reclassifies the still-unsent sequence at first send', async () => {
@@ -6085,12 +6036,12 @@ describe('codex #3235 r9 — canonical liveness + late-booked follow-up', () => 
 
     const out = await ReviewService.processReviewSequences();
 
-    expect(out.sent).toBe(1);
+    expect(out.sent).toBe(0);
+    expect(out.stopped).toBe(1);
     const seq = mock.__state.rows.review_sequences[0];
-    expect(JSON.parse(seq.plan)).toHaveLength(1);
-    expect(JSON.parse(seq.plan)[0].templateKey).toBe('first_treatment_ask');
-    const body = mockSendCustomerMessage.mock.calls[0][0].body;
-    expect(body).toMatch(/First visit done/);
+    expect(seq.status).toBe('stopped');
+    expect(seq.stop_reason).toBe('multi_treatment_wait_final');
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -6146,10 +6097,9 @@ describe('codex #3235 r10 — failure propagation, record-less dedupe, history a
 
     const result = await ReviewService.enrollPostService({ customerId: 'ha-1', serviceRecordId: 'sr-ha1', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 });
 
@@ -6190,10 +6140,9 @@ describe('codex #3235 r11 — completed descendants, package separation, long ch
 
     const result = await ReviewService.enrollPostService({ customerId: 'np-1', serviceRecordId: 'sr-np2', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('a 9-visit linked chain still reaches the root sequence for the exemption', async () => {
@@ -8036,13 +7985,30 @@ describe('review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, build plan PR 2)', () =>
       mockSendCustomerMessage.mockClear();
     }
   });
+
+  test('Day-0 cancel/friction precheck holds sends even when GATE_REVIEW_ASK_DAY0_COMMS is off or techVoice is off', async () => {
+    const { HeldTouch } = require('../services/review-ask-drafter');
+    for (const techVoice of [true, false]) {
+      mockGates.reviewAskTechVoice = techVoice;
+      mockGates.reviewAskDay0Comms = false;
+      const now = new Date();
+      const heldMock = book({ current_step: 0, service_record_id: 'sr-hold', service_date: now });
+      heldMock.__state.rows.service_records = [{ id: 'sr-hold', customer_id: 'hold-1', service_type: 'pest control', status: 'completed', service_date: now }];
+      db.mockImplementation(heldMock);
+      mockHoldIfRecentFriction.mockRejectedValueOnce(new HeldTouch({ step: 0, kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'cancellation' }));
+      const heldOut = await ReviewService._runSequenceStep('seq-hold');
+      expect(heldOut).toMatchObject({ stepSkipped: true, reason: 'ask_held_friction', step: 0 });
+      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+      mockSendCustomerMessage.mockClear();
+    }
+  });
 });
 
 
-// GATE_REVIEW_ASK_AFTER_REPORT (owner 2026-10-22): the Automatic Day-0 ask is
-// due 10 minutes after enrollment — the report text, or the payment — for
-// every service line. Off = the smart send window, untouched.
-describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report text', () => {
+// The Automatic Day-0 ask is due 10 minutes after enrollment — the report
+// text, or the payment — for every service line; any unconfirmed/non-SMS
+// report keeps the smart send window.
+describe('Day-0 ask 10 minutes after the report text', () => {
   const MIN = 60000;
   const DELAY = ReviewService.REVIEW_AFTER_REPORT_DELAY_MINUTES;
   // Fake only Date: the mock db is promise based and must keep real microtasks/timers.
@@ -8069,10 +8035,9 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ['a Saturday visit (smart window: Sunday 10:30 AM)', 'Quarterly Pest Control', '2026-10-24T15:00:00Z'],
     ['a visit after 3 PM (smart window: next morning)', 'Quarterly Pest Control', '2026-10-20T20:30:00Z'],
     ['lawn care after 3 PM (smart window: next morning)', 'Lawn Care', '2026-10-20T20:30:00Z'],
-  ])('gate on: %s is due exactly 10 minutes after enrollment', async (_label, serviceType, nowIso) => {
+  ])('%s is due exactly 10 minutes after enrollment', async (_label, serviceType, nowIso) => {
     freezeAt(nowIso);
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-1'));
     db.mockImplementation(mock);
 
@@ -8084,30 +8049,13 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(decisionOf(mock)).toMatchObject({ reason: 'after_report', ownerAction: 'none' });
   });
 
-  test('gate off: the same enrollments keep the smart send window (lawn at 10 AM = 4:30 PM, not +10 min)', async () => {
-    freezeAt('2026-10-20T14:00:00Z'); // 10:00 AM ET Tuesday
-    mockGates.reviewSequences = true;
-    const mock = makeMock(customer('ar-2'));
-    db.mockImplementation(mock);
-
-    await ReviewService.enrollPostService({ customerId: 'ar-2', serviceType: 'Lawn Care', completedAt: new Date() });
-
-    const at = new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime();
-    expect(at).not.toBe(Date.now() + DELAY * MIN);
-    // 4:30 PM ET anchored, +-15 min jitter inside the hour: 20:30Z +- 15 min, clamped to 20:00-20:59Z.
-    expect(at).toBeGreaterThanOrEqual(new Date('2026-10-20T20:00:00Z').getTime());
-    expect(at).toBeLessThanOrEqual(new Date('2026-10-20T20:59:00Z').getTime());
-    expect(decisionOf(mock)).toMatchObject({ reason: 'smart_window' });
-  });
-
   test.each([
     ['Now / customer asked for the link (0)', 0, 0],
     ['an explicit 45 minutes', 45, 45],
     ['Tomorrow 8 AM style long delay (600)', 600, 600],
-  ])('gate on: explicit operator timing still wins — %s', async (_label, delayMinutes, expectedMinutes) => {
+  ])('explicit operator timing still wins — %s', async (_label, delayMinutes, expectedMinutes) => {
     freezeAt('2026-10-20T15:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-3'));
     db.mockImplementation(mock);
 
@@ -8117,20 +8065,18 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(decisionOf(mock)).toMatchObject({ reason: 'operator_timing' });
   });
 
-  test('gate on: an hours-old sent anchor still means 10 minutes from NOW (a late enrollment never lands in the past)', async () => {
+  test('an hours-old sent anchor still means 10 minutes from NOW (a late enrollment never lands in the past)', async () => {
     freezeAt('2026-10-20T18:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-9'));
     db.mockImplementation(mock);
     await ReviewService.enrollPostService({ customerId: 'ar-9', serviceType: 'Lawn Care', reportTextAnchor: { status: 'sent', at: '2026-10-20T12:00:00Z' } });
     expect(new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime()).toBe(Date.now() + DELAY * MIN);
   });
 
-  test('gate on: a "paid" anchor is payment time + 10 minutes', async () => {
+  test('a "paid" anchor is payment time + 10 minutes', async () => {
     freezeAt('2026-10-20T22:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-10'));
     db.mockImplementation(mock);
     await ReviewService.enrollPostService({ customerId: 'ar-10', serviceType: 'Quarterly Pest Control', reportTextAnchor: { status: 'paid', at: new Date() } });
@@ -8152,7 +8098,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     });
 
     test('report still queued: no send, re-checked in 5 minutes, reason stays smart_window for the replay pull', async () => {
-      mockGates.reviewAskAfterReport = true;
       const mock = bookQ({ completionSmsStatus: 'deferred', completionSmsDeferredTo: new Date().toISOString() });
       db.mockImplementation(mock);
       const out = await ReviewService._runSequenceStep('seq-q');
@@ -8164,7 +8109,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     });
 
     test('report delivered 3 minutes ago (the replay finalize, before its pull): held until 10 minutes after the delivery (codex #6471 pre-push P1)', async () => {
-      mockGates.reviewAskAfterReport = true;
       const deliveredAt = new Date(Date.now() - 3 * 60000);
       const mock = bookQ({ completionSmsStatus: 'sent', completionSmsDeferredTo: new Date(Date.now() - 3600000).toISOString(), completionSmsDeferredDeliveredAt: deliveredAt.toISOString() });
       db.mockImplementation(mock);
@@ -8178,12 +8122,10 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
       ['the report went out', { completionSmsStatus: 'sent' }, {}],
       ['the held report went to the customer App (codex #6471 r4 P2)', { completionSmsStatus: 'sent', sentSmsChannel: 'push', completionSmsDeferredDeliveredAt: new Date(Date.now() - 3 * 60000).toISOString() }, {}],
       ['the held report went out over 10 minutes ago', { completionSmsStatus: 'sent', completionSmsDeferredDeliveredAt: new Date(Date.now() - 11 * 60000).toISOString() }, {}],
-      ['the gate is off', { completionSmsStatus: 'deferred' }, {}, false],
       ['enrolled over 24 hours ago', { completionSmsStatus: 'deferred' }, { started_at: new Date(Date.now() - 25 * 3600000) }],
       ['an operator timing', { completionSmsStatus: 'deferred' }, { decision: JSON.stringify({ reason: 'operator_timing' }) }],
       ['a captured customer request on the cadence (codex #6471 r6 P2)', { completionSmsStatus: 'deferred' }, { customer_requested: JSON.stringify({ by: 'office', at: new Date().toISOString(), source: 'completion' }) }],
-    ])('%s: the ask sends as before', async (_label, notes, over, gate = true) => {
-      mockGates.reviewAskAfterReport = gate;
+    ])('%s: the ask sends as before', async (_label, notes, over) => {
       const mock = bookQ(notes, over);
       db.mockImplementation(mock);
       const out = await ReviewService._runSequenceStep('seq-q');
@@ -8206,7 +8148,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ])('%s: the smart send window, reason smart_window', async (_label, anchor) => {
       freezeAt('2026-10-20T14:00:00Z'); // 10 AM ET Tuesday; lawn smart window = 4:30 PM
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-f1'));
       db.mockImplementation(mock);
 
@@ -8221,7 +8162,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     test('the unpaid-invoice path: a report the send window held for the morning keeps the smart window, even when payment lands overnight', async () => {
       freezeAt('2026-10-20T02:00:00Z'); // 10 PM ET, paid on the spot after an after-hours completion
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-q2'));
       mock.__state.rows.service_records = [{ id: 'sr-q2', customer_id: 'ar-q2', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: { completionSmsStatus: 'deferred', completionSmsDeferredTo: '2026-10-20T12:00:00.000Z' } }];
       db.mockImplementation(mock);
@@ -8242,7 +8182,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ])('the paid-invoice path: a %s report text earns no paid anchor and keeps the smart window', async (_label, notes) => {
       freezeAt('2026-10-20T14:00:00Z'); // 10 AM ET Tuesday
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-pf'));
       mock.__state.rows.service_records = [{ id: 'sr-pf', customer_id: 'ar-pf', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: notes }];
       db.mockImplementation(mock);
@@ -8259,7 +8198,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ])('the paid-invoice path: a %s report text earns the paid anchor (payment + 10 minutes)', async (_label, notes) => {
       freezeAt('2026-10-20T14:00:00Z');
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-pd'));
       mock.__state.rows.service_records = [{ id: 'sr-pd', customer_id: 'ar-pd', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: notes }];
       db.mockImplementation(mock);
@@ -8272,10 +8210,9 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
 
   });
 
-  test('gate on: a customer-requested link still records customer_requested', async () => {
+  test('a customer-requested link still records customer_requested', async () => {
     freezeAt('2026-10-20T15:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-4'));
     db.mockImplementation(mock);
 
@@ -8288,10 +8225,9 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime()).toBe(Date.now());
   });
 
-  test('gate on: a packet-style call (old completedAt, sent summary text) is due 10 minutes from the send, not from the old completion', async () => {
+  test('a packet-style call (old completedAt, sent summary text) is due 10 minutes from the send, not from the old completion', async () => {
     freezeAt('2026-10-20T18:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-5'));
     db.mockImplementation(mock);
 
@@ -8308,7 +8244,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
   test('unpaid invoice, then paid: the ask is due 10 minutes after the payment, not after the visit', async () => {
     freezeAt('2026-10-20T13:00:00Z'); // the visit
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-6'));
     mock.__state.rows.service_records = [{ id: 'sr-ar6', customer_id: 'ar-6', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: { completionSmsStatus: 'sent', sentSmsAt: '2026-10-20T13:00:00.000Z' } }];
     db.mockImplementation(mock);
@@ -8320,9 +8255,8 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime()).toBe(new Date('2026-10-20T22:10:00Z').getTime());
   });
 
-  test('the legacy path (cadences off) ignores the gate: caller default and explicit delays exactly as before, anchor or not', async () => {
+  test('the legacy path (cadences off) keeps caller default and explicit delays, anchor or not', async () => {
     freezeAt('2026-10-20T01:00:00Z');
-    mockGates.reviewAskAfterReport = true; // reviewSequences stays off
     const mock = makeMock(customer('ar-7'));
     db.mockImplementation(mock);
 
@@ -8441,160 +8375,57 @@ describe('the drafter\'s date is the day the visit was worked (review-visit-day.
   });
 });
 
-// Yearly review ask (started_by 'yearly', services/review-yearly-ask.js): dispatch-time rules.
-describe('Yearly review ask at dispatch', () => {
-  const DAY = 86400000;
-  const yearly = (customerId, startedBy = 'yearly', notAfter = new Date(Date.now() + 5 * DAY).toISOString()) => ({ id: `seq-y-${customerId}`, customer_id: customerId, status: 'active', current_step: 0, touches_sent: 0,
-    started_by: startedBy, plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask', notAfter }]),
-    started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000) });
+// Historical yearly rows + linked-review stop guard.
+describe('Removed yearly review ask & linked-review stop', () => {
+  const seqRow = (customerId, startedBy) => ({
+    id: `seq-y-${customerId}`, customer_id: customerId, status: 'active', current_step: 0, touches_sent: 0,
+    started_by: startedBy, plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask' }]),
+    started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000),
+  });
   const cust = (id, extra = {}) => ({ id, first_name: 'Yo', last_name: 'T', phone: '+19410000199', email: 'yo@x.com', nearest_location_id: 'bradenton', ...extra });
-  const tap = (customerId) => ({ id: `rr-y-${customerId}`, customer_id: customerId, channel: 'sms', status: 'opened',
-    sms_sent_at: new Date(Date.now() - 41 * DAY), redirected_at: new Date(Date.now() - 40 * DAY), redirected_to_google: true });
 
-  test('gate on: a queued yearly row sends by text', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-1')], review_sequences: [yearly('y-1')] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test('gate off: the queued yearly row is retired with no send', async () => {
-    const mock = makeMock({ customers: [cust('y-2')], review_sequences: [yearly('y-2')] });
+  test('an orphaned historical started_by=yearly row is retired as yearly_removed without texting or emailing', async () => {
+    const mock = makeMock({ customers: [cust('y-1')], review_sequences: [seqRow('y-1', 'yearly')] });
     db.mockImplementation(mock);
     await ReviewService.processReviewSequences();
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0]).toMatchObject({ status: 'stopped', stop_reason: 'yearly_gate_off' });
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+    expect(mock.__state.rows.review_sequences[0]).toMatchObject({ status: 'stopped', stop_reason: 'yearly_removed' });
   });
 
-  test('a post_service row does not read the yearly gate', async () => {
-    const mock = makeMock({ customers: [cust('y-3')], review_sequences: [yearly('y-3', 'post_service')] });
+  test('a queued pending review_requests row with retired template_key=yearly_ask is suppressed and never falls back to post-service copy', async () => {
+    const mock = makeMock({
+      customers: [cust('y-2')],
+      review_requests: [{
+        id: 'rr-y-2', customer_id: 'y-2', channel: 'sms', status: 'pending',
+        template_key: 'yearly_ask', token: 'tok-y-2', location_id: 'bradenton',
+      }],
+    });
     db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test('a row past its anniversary deadline is retired with no send', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-7')], review_sequences: [yearly('y-7', 'yearly', new Date(Date.now() - DAY).toISOString())] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
+    const out = await ReviewService.sendSMS('rr-y-2');
+    expect(out).toEqual({ refused: 'yearly_removed' });
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('anniversary_window_over');
+    expect(mock.__state.rows.review_requests[0].status).toBe('suppressed');
   });
 
-  test('a linked review with missing_since set stops the row (the one predicate)', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-8')], review_sequences: [yearly('y-8')], google_reviews: [{ id: 'g1', customer_id: 'y-8', missing_since: new Date() }] });
+  test('sendOutreachTouch refuses retired templateId=yearly_ask terminally without texting or emailing', async () => {
+    const mock = makeMock({ customers: [cust('y-3')] });
+    db.mockImplementation(mock);
+    const out = await ReviewService.sendOutreachTouch({
+      customer: cust('y-3'), channel: 'sms', templateId: 'yearly_ask', locationId: 'bradenton',
+    });
+    expect(out).toEqual({ ok: false, reason: 'yearly_removed', terminal: true });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('a linked review with missing_since set stops a post_service row', async () => {
+    const mock = makeMock({ customers: [cust('y-8')], review_sequences: [seqRow('y-8', 'post_service')], google_reviews: [{ id: 'g1', customer_id: 'y-8', missing_since: new Date() }] });
     db.mockImplementation(mock);
     await ReviewService.processReviewSequences();
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('reviewed');
     expect(await ReviewService.customerHasLinkedGoogleReview('y-8')).toBe(true);
-  });
-
-  test('smsRecipientReachable: no phone and a suppressed phone are unreachable', async () => {
-    db.mockImplementation(makeMock({ customers: [], messaging_suppression: [{ phone: '+19410000199', active: true }] }));
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: null }))).toEqual({ reachable: false, reason: 'no_phone' });
-    // A seven-digit local number, an impossible area code or a non-NANP number gets no yearly ask
-    // (dispatch would read any ten digits as +1, a different destination).
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: '555-0199' }))).toEqual({ reachable: false, reason: 'invalid_phone' });
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: '(120) 555-0199' }))).toEqual({ reachable: false, reason: 'invalid_phone' });
-    expect(await ReviewService.smsRecipientReachable(cust('y-9', { phone: '+6581234567' }))).toEqual({ reachable: false, reason: 'invalid_phone' });
-    expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: false, reason: 'phone_suppressed' });
-    db.mockImplementation(makeMock({ customers: [], messaging_suppression: [] }));
-    expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-  });
-
-  test('smsRecipientReachable: a cached non-SMS line type is unreachable while the proactive check is on; a failed suppression read never carries the phone', async () => {
-    const voip = { customers: [], messaging_suppression: [], phone_line_types: [{ phone: '+19410000199', line_type: 'fixedVoip' }] };
-    try {
-      db.mockImplementation(makeMock(voip));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-      mockGates.proactiveLineTypeLookup = true;
-      db.mockImplementation(makeMock(voip));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: false, reason: 'non_sms_line_type' });
-      // A mobile number, or no cache row (no paid lookup here), stays reachable.
-      db.mockImplementation(makeMock({ ...voip, phone_line_types: [{ phone: '+19410000199', line_type: 'mobile' }] }));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-      db.mockImplementation(makeMock({ ...voip, phone_line_types: [] }));
-      expect(await ReviewService.smsRecipientReachable(cust('y-9'))).toEqual({ reachable: true, reason: null });
-      // A failed cache read is not a miss: it throws (no phone in the message) so the picker skips.
-      const okDb = makeMock(voip);
-      db.mockImplementation((t, ...rest) => (t === 'phone_line_types'
-        ? { where: () => ({ first: async () => { throw new Error('pg blip on phone_line_types'); } }) }
-        : okDb(t, ...rest)));
-      const cacheErr = await ReviewService.smsRecipientReachable(cust('y-9')).then(() => null, (e) => e);
-      expect(cacheErr && cacheErr.message).toBe('line-type cache read failed');
-    } finally {
-      mockGates.proactiveLineTypeLookup = false;
-    }
-    // Knex puts bound values in its error text: the rethrown error drops them.
-    const base = makeMock({ customers: [] });
-    db.mockImplementation((t, ...rest) => (t === 'messaging_suppression'
-      ? { where: () => ({ first: async () => { throw Object.assign(new Error('select * from "messaging_suppression" where "phone" = $1 - +19410000199'), { code: '57P01' }); } }) }
-      : base(t, ...rest)));
-    const err = await ReviewService.smsRecipientReachable(cust('y-9')).then(() => null, (e) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect(err.message).not.toMatch(/0000199/);
-    expect(err.code).toBe('57P01');
-  });
-
-  test('a tap 40 days ago retires the yearly row with no send', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-4')], review_sequences: [yearly('y-4')], review_requests: [tap('y-4')] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('tap_pause');
-  });
-
-  test('a non-NANP number at dispatch is not texted (no +1 rewrite), and no email fallback', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-7n', { phone: '+6581234567' })], review_sequences: [yearly('y-7n')] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].status).toBe('stopped');
-  });
-
-  test('a failed recipient read at yearly dispatch retries the step: no text to the holder, no email', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const optin = require('../services/recipient-optin');
-    const spy = jest.spyOn(optin, 'resolveServiceContactSmsRecipient').mockRejectedValue(new Error('optin read failed'));
-    try {
-      const mock = makeMock({ customers: [cust('y-7r')], review_sequences: [yearly('y-7r')] });
-      db.mockImplementation(mock);
-      await ReviewService.processReviewSequences();
-      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ id: 'y-7r' }), { failClosed: true });
-      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-      expect(mock.__state.rows.review_sequences[0].status).toBe('active');
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  test('texts off: no email fallback, the row is retired', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-5')], review_sequences: [yearly('y-5')],
-      notification_prefs: [{ customer_id: 'y-5', sms_enabled: false, email_enabled: true, review_request: true }] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].status).toBe('stopped');
-  });
-
-  test('no phone: no email fallback, the row is retired', async () => {
-    mockGates.reviewYearlyAsk = true;
-    const mock = makeMock({ customers: [cust('y-6', { phone: null })], review_sequences: [yearly('y-6')],
-      notification_prefs: [{ customer_id: 'y-6', sms_enabled: true, email_enabled: true, review_request: true }] });
-    db.mockImplementation(mock);
-    await ReviewService.processReviewSequences();
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('no_contact');
   });
 });
 
@@ -8989,10 +8820,10 @@ describe('resolveSequencePlanForEnrollment results-visit rule (GATE_REVIEW_ASK_R
       { id: 'mt-2', customer_id: 'mt', service_id: 'svc-mt-2', service_type: 'Lawn Care Program', status: 'scheduled', scheduled_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10), followup_source_service_id: 'mt-1', is_recurring: true, service_key: 'recurring_visit' },
     ];
     db.mockImplementation(makeMock({ scheduled_services: rows }));
-    expect((await resolve('mt', 'mt-1')).skip).toBe('results_not_yet');
-    // Gate off: the existing first-treatment plan is untouched.
+    expect((await resolve('mt', 'mt-1')).skip).toBe('multi_treatment_wait_final');
+    // Gate off: Visit 1 still waits for final treatment (owner 2026-12-04 ruling).
     mockGates.reviewAskResultsVisit = false;
-    expect((await resolve('mt', 'mt-1')).plan[0].templateKey).toBe('first_treatment_ask');
+    expect((await resolve('mt', 'mt-1')).skip).toBe('multi_treatment_wait_final');
   });
 
   test('the current visit counts only when its own treatment was performed', async () => {

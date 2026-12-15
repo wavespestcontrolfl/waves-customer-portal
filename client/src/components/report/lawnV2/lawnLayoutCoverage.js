@@ -13,7 +13,7 @@
 export const STANDARD_BODY_COVERAGE = Object.freeze({
   LawnStatusCard: { how: 'slot', key: 'status', note: 'the status card (GATE_LAWN_REPORT_POLISH wrapper): the layout slot is the same wrapper' },
   BlogPostCard: { how: 'slot', key: 'blog', note: 'the Waves blog post, right under the status card (owner 2026-10-22)' },
-  LawnWateringBanner: { how: 'yourPart', note: 'printed once inside the Your part card' },
+  LawnWateringBannerSlot: { how: 'yourPart', note: 'printed once inside the Your part card (fallback banner only runs when !isLawnReport)' },
   LawnLeadCard: { how: 'split', note: 'next visit, Your part, what we did, score, what to expect, watching' },
   ReserviceReportCard: { how: 'slot', key: 'reservice' },
   LawnNewSodCard: { how: 'slot', key: 'newSod', note: 'the New sod card: same component after the yourPart section' },
@@ -43,6 +43,8 @@ export const STANDARD_BODY_COVERAGE = Object.freeze({
   LawnAssessmentCard: { how: 'unreachable', note: 'needs !data.reportV2' },
   LawnMowingHeight: { how: 'unreachable', note: 'needs !data.reportV2' },
   TreeShrubReportV2Section: { how: 'unreachable', note: 'tree & shrub line only' },
+  LiveServicePhotosCard: { how: 'unreachable', note: 'needs !data.reportV2 && !isLawnReport' },
+  ReportRelevanceSection: { how: 'unreachable', note: 'omitted for assessed lawn visits (reportV2 owns seasonal program line and visit memory)' },
   RecommendationsSection: { how: 'slot', key: 'recommendations' },
   AppliedProductsSection: { how: 'slot', key: 'products' },
   ReferralCard: { how: 'slot', key: 'referral' },
@@ -60,5 +62,5 @@ export const STANDARD_BODY_COVERAGE = Object.freeze({
   'host:div#map': { how: 'unreachable', note: 'needs !isV2LeadLayout (the traced map is $tracedMapMount)' },
   ServiceCoverageCard: { how: 'unreachable', note: 'needs !isV2LeadLayout (the traced map is $tracedMapMount)' },
   ServiceHighlightsSection: { how: 'slot', key: 'highlights' },
-  'host:section#photos': { how: 'unreachable', note: 'needs !data.reportV2' },
+  BottomFieldPhotosCard: { how: 'unreachable', note: 'needs !data.reportV2' },
 });

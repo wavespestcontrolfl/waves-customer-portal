@@ -52,6 +52,8 @@ const {
   uploadLogStatusForIngest,
   uploadStatusFromRequestStatus,
   uploadValidateOnly,
+  updateUploadLogsForRequestStatus,
+  upsertUploadLog,
 } = DataManager._private;
 
 describe('Google Data Manager upload helpers', () => {
@@ -1012,5 +1014,69 @@ describe('test records and junk leads (owner 2026-11-19)', () => {
       skipped: 1,
     });
     expect(summary.rows.map((r) => r.skipReason)).toEqual(['call_originated_lead', null]);
+  });
+
+  test('upsertUploadLog tracks payload_summary.liveAttemptedAt on live attempts only and reconciliation leaves payload_summary intact', async () => {
+    const mergeCalls = [];
+    const insertCalls = [];
+    const updateCalls = [];
+    dbMock.mockImplementation((table) => {
+      if (table !== 'google_ads_conversion_uploads') return {};
+      const q = {
+        insert: jest.fn((row) => {
+          insertCalls.push(row);
+          return {
+            onConflict: jest.fn(() => ({
+              merge: jest.fn(async (merged) => { mergeCalls.push(merged); }),
+            })),
+          };
+        }),
+        where: jest.fn(() => q),
+        andWhere: jest.fn(() => q),
+        update: jest.fn(async (patch) => {
+          updateCalls.push(patch);
+          return 1;
+        }),
+      };
+      return q;
+    });
+
+    const candidate = {
+      conversionType: 'completed_job_revenue',
+      transactionId: 'waves_completed_job:sr-1',
+      eventName: 'Waves - Completed Job Revenue',
+      eventTimestamp: '2026-12-02T00:00:00.000Z',
+      conversionValue: 350,
+      currency: 'USD',
+      sourceTable: 'estimate_actuals',
+      sourceId: 'ea-1',
+      email: 'pat@example.com',
+      phone: '9415550100',
+    };
+
+    await upsertUploadLog(candidate, {
+      status: 'validated',
+      validateOnly: true,
+      requestId: 'req-val',
+      attemptedAt: '2026-12-01T11:40:00.000Z',
+    });
+    expect(JSON.parse(insertCalls[0].payload_summary).liveAttemptedAt).toBeUndefined();
+    expect(JSON.parse(mergeCalls[0].payload_summary).liveAttemptedAt).toBeUndefined();
+
+    await upsertUploadLog(candidate, {
+      status: 'pending',
+      validateOnly: false,
+      requestId: 'req-live',
+      attemptedAt: '2026-12-02T11:40:00.000Z',
+    });
+    expect(JSON.parse(insertCalls[1].payload_summary).liveAttemptedAt).toBe('2026-12-02T11:40:00.000Z');
+    expect(JSON.parse(mergeCalls[1].payload_summary).liveAttemptedAt).toBe('2026-12-02T11:40:00.000Z');
+
+    const res = await updateUploadLogsForRequestStatus('req-live', {
+      requestStatusPerDestination: [{ requestStatus: 'SUCCESS' }],
+    });
+    expect(res).toEqual({ status: 'sent', updated: 1 });
+    expect(updateCalls[0]).toMatchObject({ status: 'sent', error_message: null, sent_at: 'NOW()', updated_at: 'NOW()' });
+    expect(updateCalls[0]).not.toHaveProperty('payload_summary');
   });
 });

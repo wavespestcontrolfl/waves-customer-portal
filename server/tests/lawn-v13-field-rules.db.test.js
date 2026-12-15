@@ -134,7 +134,13 @@ describeDb('v13 field rules through PostgreSQL', () => {
   });
 
   describe('the plan in June', () => {
-    beforeAll(async () => { await migration.up(knex); });
+    beforeAll(async () => {
+      await migration.up(knex);
+      // June's 2026 pest defenses (20261208130000) restore Dismiss 64 oz (present in this fixture's catalog):
+      // stage it on Bermuda's June window after migration.up so this test isolates North Port's hold.
+      const june = await knex('lawn_protocol_windows').where({ lawn_protocol_id: protocols.bermuda.id, month: 6 }).first();
+      await productRow(june, DISMISS, { application_mode: 'spot', default_in_plan: false, gates: JSON.stringify({ trigger: 'kyllinga_sedge_under_85f' }), sort_order: 16 });
+    });
 
     async function plannedJune(city) {
       const f = await fixture(knex);
@@ -147,7 +153,7 @@ describeDb('v13 field rules through PostgreSQL', () => {
     // Selected items are in the mix; a held item is not selected, so it lives in the protocol lists.
     const item = (plan, name) => [...plan.protocol.base, ...plan.protocol.conditional].find((i) => i.product?.name === name);
 
-    test('North Port: Nutra-TECH is not selected, gets no amount and says why; the pre-emergent plans as usual', async () => {
+    test('North Port: a row still carrying northPortProductWindow is not selected, gets no amount and says why', async () => {
       const plan = await plannedJune('North Port');
       const nutra = item(plan, NUTRA);
       expect(nutra).toMatchObject({ selected: false, selectionReason: 'north_port_product_window', mix: null });
@@ -158,11 +164,9 @@ describeDb('v13 field rules through PostgreSQL', () => {
       expect(nutra.unavailable.kind).toBe('city_hold');
       expect(plan.propertyGate.warnings.filter((w) => w.productName === NUTRA).map((w) => w.code)).toEqual(['lawn_v13_north_port_product_window']);
       expect(plan.propertyGate.warnings.map((w) => w.code)).not.toContain('lawn_v13_line_unlinked');
-      expect(item(plan, DIMENSION)).toMatchObject({ selected: true, mix: expect.objectContaining({ amount: 5 }) });
       expect(plan.mixCalculator.items.map((i) => i.product.name)).not.toContain(NUTRA);
       // A visit that records it anyway is flagged like the nitrogen ban.
       expect(heldProductBlocks(plan, [{ productId: nutra.product.id }]).map((b) => b.code)).toEqual(['actual_north_port_product_window']);
-      expect(heldProductBlocks(plan, [{ productId: item(plan, DIMENSION).product.id }])).toEqual([]);
     });
 
     test('the tank sheet reads the visit city the way the plan does: stamped address, then profile municipality, then customer city', async () => {

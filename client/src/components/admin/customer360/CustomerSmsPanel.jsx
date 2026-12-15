@@ -25,12 +25,31 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { appendStaticLinkClause, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, removeLink, reviewEmailNote } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
 import { etDateString, formatETDate, formatETTime } from "../../../lib/timezone";
+import { NUMBER_LABEL_MAP } from "../../../constants/phoneNumbers";
+
+const NOOP = () => {};
+
+function resolveSmsIdentity(customer, useAdminComms) {
+  const customerId = customer?.id ? String(customer.id).trim() : "";
+  const phone = customer?.phone || "";
+  const phoneDigits = phone.replace(/\D/g, "");
+  const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
+  const identity = customerId || (useAdminComms && phone ? `phone:${phoneIdentity}` : null);
+  return { customerId, phone, identity };
+}
+
+export function canMessageCustomer(customer, isAdmin = false) {
+  const phone = String(customer?.phone || "").trim();
+  if (!phone) return false;
+  const id = customer?.id ? String(customer.id).trim() : "";
+  return isAdmin === true || Boolean(id);
+}
 
 // Estimate contacts are historical snapshots after acceptance. Resolve the
 // account's current phone before opening an account-scoped conversation.
@@ -98,6 +117,60 @@ function writeConsultationLine(identity, value) {
   } catch {
     /* storage unavailable — falls back to the wording+host heuristic */
   }
+}
+
+// The review request the schedule stop menu put in this draft (Phase 4, owner 2026-12-03): its link, the exact line,
+// the inline review row it belongs to, whether the email goes too (Both), and the greeted text when the menu started
+// the draft. Kept beside the draft so closing and reopening the sheet keeps it. It counts only while its link is in
+// the draft: /sms refuses a reviewRequestId whose link is not in the body.
+const reviewAskKey = (identity) => {
+  const staffId = getAdminUser()?.id;
+  return staffId ? `c360:sms-review-ask:${staffId}:${identity}` : null;
+};
+function readReviewAsk(identity) {
+  try {
+    return JSON.parse(sessionStorage.getItem(reviewAskKey(identity) || "") || "null");
+  } catch {
+    return null;
+  }
+}
+function writeReviewAsk(identity, entry) {
+  try {
+    const key = reviewAskKey(identity);
+    if (!key) return;
+    if (entry) sessionStorage.setItem(key, JSON.stringify(entry));
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* storage unavailable — the review request lives in state for this mount */
+  }
+}
+const liveReviewAsk = (entry, body) => (entry?.requestId && bodyHasLink(body, entry.url) ? entry : null);
+// The send names the review row only while its link is in the body; Both also asks for the email.
+function reviewSendFields(entry, body) {
+  const live = liveReviewAsk(entry, body);
+  if (!live) return {};
+  return live.emailToo ? { reviewRequestId: live.requestId, reviewRequestEmail: true } : { reviewRequestId: live.requestId };
+}
+
+// The Email channel sent the review request, so its cooldown has started and /sms would refuse a send that still
+// carries the menu's Text or Both link. That link comes out of the saved draft (the sheet is closed while the stop
+// menu is open, so storage holds the only copy): the greeted text whole if the menu started the draft and it is
+// unchanged, else the menu's line, then the address wherever bodyHasLink finds it, so the person's words stay. While
+// the link is somehow still there, its review row stays tracked (without the email), so a send names it and /sms
+// refuses it. Returns whether the link came out.
+export function dropEmailedReviewLink(identity) {
+  const entry = readReviewAsk(identity);
+  const draft = readDraft(identity);
+  if (!entry?.url || !bodyHasLink(draft, entry.url)) {
+    writeReviewAsk(identity, null);
+    return false;
+  }
+  const kept = draft.trim() === entry.prefill ? "" : draft.split(entry.line).join("");
+  const next = removeLink(kept, entry.url).replace(/\n{3,}/g, "\n\n").trim();
+  writeDraft(identity, next);
+  const out = !bodyHasLink(next, entry.url);
+  writeReviewAsk(identity, out ? null : { ...entry, emailToo: false });
+  return out;
 }
 
 function stampLabel(iso) {
@@ -194,11 +267,30 @@ function resolveThreadUrl({ customerId, phone, isAdmin }) {
   return `/admin/communications/log?phone=${encodeURIComponent(phone)}&limit=100`;
 }
 
-function buildFullConversationHref(customerId, phone, hasMessages) {
+function buildFullConversationHref(customerId, phone, hasMessages, fromNumber = "") {
+  const fromParam = fromNumber ? `&fromNumber=${encodeURIComponent(fromNumber)}` : "";
   if (customerId && hasMessages) {
-    return `/admin/communications?thread=${encodeURIComponent(customerId)}`;
+    return `/admin/communications?thread=${encodeURIComponent(customerId)}${fromParam}#tab=sms`;
   }
-  return `/admin/communications?phone=${encodeURIComponent(phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}&action=sms`;
+  return `/admin/communications?phone=${encodeURIComponent(phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}${fromParam}&action=sms#tab=sms`;
+}
+
+function buildHeaderSubtitle(subtitle, fromNumber) {
+  if (subtitle) return subtitle;
+  if (!fromNumber) return "";
+  return `Sending from ${NUMBER_LABEL_MAP[fromNumber] || fromNumber}`;
+}
+
+function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk }) {
+  if (leadId) return { message: body, to };
+  return {
+    to,
+    body,
+    ...(customerId ? { customerId } : {}),
+    ...(fromNumber ? { fromNumber } : {}),
+    messageType: "manual",
+    ...reviewSendFields(reviewAsk, body),
+  };
 }
 
 function panelLayoutConfig(isMobile, layout) {
@@ -304,6 +396,8 @@ function CustomerSmsComposer({
   sentNote,
   nameCheck,
   quickReplies,
+  review,
+  onDontEmail,
   onDraftChange,
   onQuickReplySelect,
   onSend,
@@ -333,6 +427,14 @@ function CustomerSmsComposer({
             disabled={sending}
           />
           <GreetingNameNote check={nameCheck} disabled={sending} />
+          {review?.emailToo ? (
+            <div role="status" className="flex items-center justify-between gap-3 mt-2 text-14 text-zinc-700">
+              <span>Review email also goes out when you send.</span>
+              <Button size="sm" variant="secondary" onClick={onDontEmail} disabled={sending} className="shrink-0">
+                Don't email
+              </Button>
+            </div>
+          ) : null}
           <div className="flex items-center justify-between gap-3 mt-2">
             <div className="min-w-0 text-14" aria-live="polite">
               {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
@@ -355,6 +457,7 @@ export default function CustomerSmsPanel({
   open,
   onClose,
   onSent,
+  onSendingChange,
   leadId,
   initialDraft = "",
   appendDraft = "",
@@ -362,18 +465,16 @@ export default function CustomerSmsPanel({
   markReadOnOpen = true,
   isAdmin = true,
   subtitle = "",
+  fromNumber,
   quickReplies = null,
   link,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
+  const notifySending = onSendingChange || NOOP;
   const layoutConfig = panelLayoutConfig(isMobile, layout);
-  useLockBodyScroll(open && layoutConfig.isMobileSheet);
-  const customerId = customer?.id ? String(customer.id) : null;
-  const phone = customer?.phone || "";
-  const phoneDigits = phone.replace(/\D/g, "");
-  const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
-  const identity = customerId || (phone ? `phone:${phoneIdentity}` : null);
+  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms);
+  useLockBodyScroll(open && Boolean(identity) && layoutConfig.isMobileSheet);
   const name = `${customer?.firstName || ""} ${customer?.lastName || ""}`.trim() || "Customer";
 
   const [messages, setMessages] = useState([]);
@@ -388,6 +489,7 @@ export default function CustomerSmsPanel({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [sentNote, setSentNote] = useState("");
+  const [reviewAsk, setReviewAsk] = useState(() => (identity ? readReviewAsk(identity) : null));
   const [pendingNew, setPendingNew] = useState(0);
   const [liveNote, setLiveNote] = useState("");
   const nameCheck = useGreetingNameCheck({ customerId, text: draft, setText: (value) => onDraftChange(value) });
@@ -414,6 +516,7 @@ export default function CustomerSmsPanel({
     setSentNote("");
     setPendingNew(0);
     setLiveNote("");
+    setReviewAsk(identity ? readReviewAsk(identity) : null);
     knownIdsRef.current = new Set();
     const base = identity ? readDraft(identity) || initialDraft : "";
     draftRef.current = base;
@@ -466,6 +569,11 @@ export default function CustomerSmsPanel({
       draftRef.current = next;
       setDraft(next);
       writeDraft(identity, next);
+      if (link.kind === "review_request") {
+        const entry = { url: link.url, line: link.line, requestId: link.requestId, emailToo: link.emailToo, prefill: current.trim() ? null : next };
+        setReviewAsk(entry);
+        writeReviewAsk(identity, entry);
+      }
     }
     // Every run: the reset effect above clears the note when StrictMode re-runs mount effects.
     setSentNote(link.note);
@@ -571,28 +679,39 @@ export default function CustomerSmsPanel({
     setLiveNote(`${chip.label} reply inserted.`);
   };
 
+  const dontEmailReview = () => {
+    const entry = { ...reviewAsk, emailToo: false };
+    setReviewAsk(entry);
+    writeReviewAsk(identity, entry);
+  };
+
   const send = async () => {
     const body = draft.trim();
     if (sendingRef.current || !body || !phone || !identity) return;
     const forCustomerId = identity;
     const to = phone;
+    let sent = false;
     sendingRef.current = true;
+    notifySending(true);
     setSending(true);
     setSendError("");
     setSentNote("");
     try {
       const result = await adminFetch(leadId ? `/admin/leads/${leadId}/send-sms` : "/admin/communications/sms", {
         method: "POST",
-        body: JSON.stringify(leadId ? { message: body, to } : { to, body, ...(customerId ? { customerId } : {}), messageType: "manual" }),
+        body: JSON.stringify(buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk })),
       });
       if (!isAcceptedSms(result)) {
         throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");
       }
+      sent = true;
       if (customerRef.current === forCustomerId) {
         setDraft("");
-        setSentNote("Provider accepted; delivery is not yet confirmed.");
+        setReviewAsk(null);
+        setSentNote(`Provider accepted; delivery is not yet confirmed.${reviewEmailNote(result.reviewEmail)}`);
       }
       writeDraft(forCustomerId, "");
+      writeReviewAsk(forCustomerId, null);
       notifyUnreadChanged();
       onSent?.();
       if (customerRef.current === forCustomerId) await load({ silent: true });
@@ -600,13 +719,15 @@ export default function CustomerSmsPanel({
       if (customerRef.current === forCustomerId) setSendError(err?.message || "Text failed to send");
     } finally {
       sendingRef.current = false;
+      notifySending(false, { sent });
       if (customerRef.current === forCustomerId) setSending(false);
     }
   };
 
   if (!open || !identity) return null;
 
-  const fullConversationHref = buildFullConversationHref(customerId, phone, messages.length > 0);
+  const fullConversationHref = buildFullConversationHref(customerId, phone, messages.length > 0, fromNumber);
+  const headerSubtitle = buildHeaderSubtitle(subtitle, fromNumber);
 
   const panel = (
     <div
@@ -625,10 +746,16 @@ export default function CustomerSmsPanel({
       <CustomerSmsHeader
         name={name}
         phone={phone}
-        subtitle={subtitle}
+        subtitle={headerSubtitle}
         fullConversationHref={fullConversationHref}
         sending={sending}
-        onLinkClick={(event) => { if (sendingRef.current) event.preventDefault(); }}
+        onLinkClick={(event) => {
+          if (sendingRef.current) {
+            event.preventDefault();
+            return;
+          }
+          close();
+        }}
         onClose={close}
       />
 
@@ -670,6 +797,8 @@ export default function CustomerSmsPanel({
         sentNote={sentNote}
         nameCheck={nameCheck}
         quickReplies={quickReplies}
+        review={liveReviewAsk(reviewAsk, draft)}
+        onDontEmail={dontEmailReview}
         onDraftChange={onDraftChange}
         onQuickReplySelect={handleQuickReplyTap}
         onSend={send}
@@ -690,14 +819,100 @@ export default function CustomerSmsPanel({
 const ConversationContext = createContext(null);
 export function useCustomerSms() { return useContext(ConversationContext); }
 
-// Pipeline uses the same panel as Customer 360, so opening Messages leaves
-// editor form state mounted. A lead without an account is scoped by phone.
-export function CustomerSmsProvider({ children }) {
+// Shared in-place SMS host mounted once in AdminLayoutV2 so opening a thread
+// leaves page state mounted. Fails closed on role and closes cleanly on route
+// transitions (deferring while a send is in flight so a text cannot double-send).
+export function CustomerSmsProvider({
+  children,
+  isAdmin = false,
+  markReadOnOpen,
+  userId = null,
+  routePathname = null,
+  routeKey = null,
+  navigationType = null,
+}) {
+  const effectiveIsAdmin = isAdmin === true;
+  const effectiveMarkRead = markReadOnOpen !== undefined ? (effectiveIsAdmin && markReadOnOpen === true) : effectiveIsAdmin;
+  const currentUserId = userId == null ? null : String(userId);
   const [conversation, setConversation] = useState(null);
-  const open = useCallback((customer, options = {}) => setConversation({ customer, ...options }), []);
-  return <ConversationContext.Provider value={open}>
-    {children}
-    {conversation && <CustomerSmsPanel key={conversation.customer.id || conversation.customer.phone}
-      {...conversation} open onClose={() => setConversation(null)} />}
-  </ConversationContext.Provider>;
+  const sendingRef = useRef(false);
+  const pendingRouteCloseRef = useRef(false);
+  const prevRouteRef = useRef({ pathname: routePathname, key: routeKey });
+
+  const open = useCallback((customer, options = {}) => {
+    if (!canMessageCustomer(customer, effectiveIsAdmin)) return;
+    const phone = String(customer.phone).trim();
+    const id = customer.id ? String(customer.id).trim() : null;
+    pendingRouteCloseRef.current = false;
+    setConversation({
+      ...options,
+      customer: { ...customer, id, phone },
+      openedByUserId: currentUserId,
+    });
+  }, [effectiveIsAdmin, currentUserId]);
+
+  useEffect(() => {
+    if (!conversation) return;
+    if (conversation.openedByUserId !== currentUserId) {
+      sendingRef.current = false;
+      pendingRouteCloseRef.current = false;
+      setConversation(null);
+    }
+  }, [conversation, currentUserId]);
+
+  useEffect(() => {
+    const prev = prevRouteRef.current;
+    prevRouteRef.current = { pathname: routePathname, key: routeKey };
+    if (!conversation) return;
+    const pathnameChanged = routePathname !== null
+      && prev.pathname !== null
+      && routePathname !== prev.pathname;
+    const popped = navigationType === "POP"
+      && routeKey !== null
+      && prev.key !== null
+      && routeKey !== prev.key;
+    if (!pathnameChanged && !popped) return;
+    if (sendingRef.current) {
+      pendingRouteCloseRef.current = true;
+      return;
+    }
+    setConversation(null);
+  }, [conversation, routePathname, routeKey, navigationType]);
+
+  const handleSendingChange = useCallback((isSending, { sent = false } = {}) => {
+    sendingRef.current = isSending;
+    if (!isSending && pendingRouteCloseRef.current) {
+      pendingRouteCloseRef.current = false;
+      if (sent) setConversation(null);
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    pendingRouteCloseRef.current = false;
+    setConversation(null);
+  }, []);
+
+  const active = conversation && conversation.openedByUserId === currentUserId ? conversation : null;
+  let panel = null;
+  if (active) {
+    const { openedByUserId: _openedByUserId, ...panelProps } = active;
+    panel = (
+      <CustomerSmsPanel
+        key={active.customer.id || active.customer.phone}
+        {...panelProps}
+        isAdmin={effectiveIsAdmin}
+        markReadOnOpen={effectiveMarkRead}
+        open
+        onSendingChange={handleSendingChange}
+        onClose={handleClose}
+      />
+    );
+  }
+
+  return (
+    <ConversationContext.Provider value={open}>
+      {children}
+      {panel}
+    </ConversationContext.Provider>
+  );
 }

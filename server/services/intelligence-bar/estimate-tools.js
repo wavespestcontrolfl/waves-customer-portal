@@ -1453,12 +1453,32 @@ function normalizeAgentEngineInputs(engineInputs) {
   return rest;
 }
 
+async function resolveAgentActivePlanMembership(accountPricing) {
+  if (!accountPricing || accountPricing.isActivePlanMember === true) return;
+  if (Array.isArray(accountPricing.priorQualifyingServices) && accountPricing.priorQualifyingServices.length > 0) {
+    accountPricing.isActivePlanMember = true;
+    return;
+  }
+  const customerId = accountPricing.customerId || accountPricing.leadCustomerId || null;
+  if (!customerId) return;
+  try {
+    const { isActivePlanCustomer } = require('../waveguard-existing-services');
+    accountPricing.isActivePlanMember = await isActivePlanCustomer(db, customerId) === true;
+  } catch { /* fail-closed to false */ }
+}
+
 function buildAgentPricingInput(rawEngineInput, accountPricing) {
-  const engineInput = normalizeAgentEngineInputs(rawEngineInput);
+  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput) };
   const priorQualifyingServices = accountPricing.priorQualifyingServices || [];
-  return priorQualifyingServices.length
-    ? { ...engineInput, priorQualifyingServices }
-    : engineInput;
+  if (priorQualifyingServices.length) engineInput.priorQualifyingServices = priorQualifyingServices;
+  const isMember = priorQualifyingServices.length > 0
+    || accountPricing.isActivePlanMember === true
+    || accountPricing.membershipSnapshot?.isExistingCustomer === true;
+  require('../estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(engineInput, {
+    recurringCustomer: isMember,
+    priorQualifyingServices,
+  });
+  return engineInput;
 }
 
 // Every service key generateEstimate actually consumes. The engine silently
@@ -1742,6 +1762,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
       customer_account: accountPricing.customerAccount,
     };
   }
+  await resolveAgentActivePlanMembership(accountPricing);
   let pricingEngineInput = buildAgentPricingInput(engineInput, accountPricing);
   // Transient injection only — the echoed engine_input below never carries
   // the discount, so revision round-trips stay clean of forbidden keys.
@@ -1835,7 +1856,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
     },
     full_summary: summary,
     ...optionalReturningWaiverField(returningWaiver),
-    ...(includeRawEngineResult ? { raw_engine_result: estimate } : {}),
+    ...(includeRawEngineResult ? { raw_engine_result: estimate, verified_active_plan_member: accountPricing.isActivePlanMember === true } : {}),
   };
 }
 
@@ -2154,8 +2175,13 @@ async function createPendingEstimate(input) {
 
   const estimateData = {
     // The server-validated engine input (bounded, forbidden keys rejected,
-    // identity-free) — the public replay reprices from this.
-    engineInputs: priced.engine_input,
+    // identity-free except for server-verified active membership without
+    // qualifying keys) — the public replay reprices from this.
+    engineInputs: storedAgentEngineInputs(priced.engine_input, {
+      isActivePlanMember: priced.verified_active_plan_member === true,
+      membershipSnapshot,
+      priorQualifyingServices,
+    }),
     // The SERVER-computed RAW engine result (never the model's claim), with
     // its priced line items — acceptance/conversion reads the recurring
     // lines from here (withSupplementedRecurringServices treats a present
@@ -2164,6 +2190,7 @@ async function createPendingEstimate(input) {
     // create_agent_estimate_draft's persisted shape.
     engineResult: priced.raw_engine_result,
     agentDraft: true,
+    noInCartRecurringPerk: true,
     ...(leadId ? { lead_id: leadId } : {}),
     // Operator-stated adjustment spec (and any returning-customer waiver) — the
     // public replay re-injects it as manualDiscount (extractEngineInputs), same
@@ -2443,6 +2470,7 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   const operatorAdjustment = adjustmentCheck.adjustment;
 
   if (needsSync()) await syncConstantsFromDB(db);
+  await resolveAgentActivePlanMembership(accountPricing);
   let pricingEngineInputs = buildAgentPricingInput(input.engineInputs, accountPricing);
   // Transient — never merged into echoed/stored engineInputs (round-trip rule).
   if (operatorAdjustment) {
@@ -2985,6 +3013,14 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   };
 }
 
+function storedAgentEngineInputs(engineInputs, accountPricing) {
+  const persistMember = (accountPricing.isActivePlanMember === true || accountPricing.membershipSnapshot?.isExistingCustomer === true)
+    && !accountPricing.priorQualifyingServices.length;
+  return persistMember && engineInputs && typeof engineInputs === 'object'
+    ? { ...engineInputs, recurringCustomer: true }
+    : engineInputs;
+}
+
 function agentEstimatePayload(input, preview, existingData = {}, accountPricing = accountPricingFromContext()) {
   const previousEngine = existingData.estimatorEngine || {};
   const priorRevisions = Array.isArray(previousEngine.revisions)
@@ -3023,9 +3059,10 @@ function agentEstimatePayload(input, preview, existingData = {}, accountPricing 
 
   return {
     data: {
-      engineInputs: input.engineInputs,
+      engineInputs: storedAgentEngineInputs(input.engineInputs, accountPricing),
       engineResult: preview.engineResult,
       agentDraft: true,
+      noInCartRecurringPerk: true,
       lead_id: input.leadId,
       ...(accountPricing.membershipSnapshot ? { membershipSnapshot: accountPricing.membershipSnapshot } : {}),
       ...(accountPricing.priorQualifyingServices.length

@@ -77,7 +77,7 @@ describe('ceo-brief service and route', () => {
             { id: 10, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-11-30', estimated_price: 117 },
             { id: 11, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Pest & Rodent Control', scheduled_date: '2026-11-30', estimated_price: 117 }, // same visit_id -> 1 stop
             { id: 12, visit_id: 'v2', customer_id: 'cust-2', service_type: 'Mosquito Barrier Treatment', scheduled_date: '2026-12-01', estimated_price: 99 },
-            { id: 13, visit_id: 'v3', customer_id: 'cust-3', service_type: 'Monthly Lawn Care Service', scheduled_date: '2026-12-02', estimated_price: 90 }, // excluded lawn
+            { id: 13, visit_id: 'v3', customer_id: 'cust-3', service_type: 'Monthly Lawn Care Service', scheduled_date: '2026-12-02', estimated_price: 90 }, // counted under all-services ruling
             { id: 14, visit_id: 'v4', customer_id: 'cust-4', service_type: 'Pest Control Re-Service', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded always free
             { id: 16, visit_id: 'v6', customer_id: 'cust-6', service_type: 'Waves Assessment', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded unpriced consultation
             { id: 15, visit_id: 'v5', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-03', estimated_price: 120 }, // excluded test
@@ -173,8 +173,8 @@ describe('ceo-brief service and route', () => {
     expect(notifSpy.whereNull).toContainEqual(['done_at']);
     expect(notifSpy.whereRaw).toContainEqual(["COALESCE(metadata->>'feed', '') <> 'activity'"]);
 
-    expect(brief.techNumber2.monThuPestStops).toBe(2);
-    expect(brief.techNumber2.gapToTarget).toBe(46);
+    expect(brief.techNumber2.monThuPestStops).toBe(3);
+    expect(brief.techNumber2.gapToTarget).toBe(45);
 
     const thankYou = brief.graduationScoreboard.find((g) => g.intent === 'THANK_YOU');
     const judgeBlocked = brief.graduationScoreboard.find((g) => g.intent === 'JUDGE_BLOCKED');
@@ -200,6 +200,7 @@ describe('ceo-brief service and route', () => {
     expect(headline).toContain('System');
     expect(why).toContain('Tech #2');
     expect(opts.dedupeKey).toBe('ceo-brief:2026-12-01');
+    expect(opts.bellDefault).toBe(true);
     expect(posted.alert.id).toBe(901);
   });
 
@@ -465,6 +466,37 @@ describe('ceo-brief service and route', () => {
     expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 4, churned: 1, net: 3 });
   });
 
+  test('postMorningCeoBrief opts into bellDefault so bell policy admits it unless category:system is silenced', async () => {
+    let prefRows = [];
+    const prefChain = () => {
+      const base = makeChain(prefRows);
+      base.join = jest.fn(() => base);
+      return base;
+    };
+    jest.resetModules();
+    jest.doMock('../models/db', () => Object.assign(jest.fn((table) => {
+      if (table === 'notification_preferences') return prefChain();
+      return makeChain([]);
+    }), { raw: jest.fn((sql) => sql) }));
+    const notifyAdmin = jest.fn(async () => ({ id: 902 }));
+    jest.doMock('../services/notification-service', () => ({
+      _private: { excludeActivityOnlyFromBell: (q) => q },
+      notifyAdmin,
+    }));
+    const { postMorningCeoBrief } = require('../services/ceo-brief');
+    const bellPolicy = require('../services/notification-bell-policy');
+
+    const fakeDb = Object.assign(jest.fn(() => makeChain([])), { raw: jest.fn((sql) => sql) });
+    await postMorningCeoBrief({ database: fakeDb, now: new Date('2026-12-02T12:10:00Z') });
+    const [cat, , , opts] = notifyAdmin.mock.calls[0];
+    expect(opts.bellDefault).toBe(true);
+    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bellDefault: opts.bellDefault } })).toBe(true);
+
+    bellPolicy.clearOverrideCache();
+    prefRows = [{ trigger_key: 'category:system', bell_enabled: false }];
+    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bellDefault: opts.bellDefault } })).toBe(false);
+  });
+
   test('includes yesterday phone-bell total and open count in brief and detailText', async () => {
     jest.dontMock('../services/ceo-brief');
     jest.resetModules();
@@ -484,5 +516,49 @@ describe('ceo-brief service and route', () => {
     const brief = await buildCeoBrief({ database, now });
     expect(brief.bellCount).toEqual({ date: '2026-12-01', total: 3, open: 2 });
     expect(brief.detailText).toContain('Yesterday phone bells: 3 (2 still open).');
+  });
+
+  test('postMorningCeoBrief supersedes older open ceo-brief bells once today persists, and skips close when suppressed', async () => {
+    jest.resetModules();
+    const fakeDb = Object.assign(jest.fn(() => makeChain([])), { raw: jest.fn((sql) => sql) });
+    const raiseAdminAlert = jest.fn()
+      .mockResolvedValueOnce({ id: 'brief-today', deduped: false })
+      .mockResolvedValueOnce({ id: 'brief-replay', deduped: true })
+      .mockResolvedValueOnce({ id: null, suppressed: true });
+    const openAdminAlertKeys = jest.fn(async () => [
+      'ceo-brief:2026-12-07',
+      'ceo-brief:2026-12-08',
+      'ceo-brief:2026-12-09',
+      'ceo-brief:2026-12-10',
+    ]);
+    const closeAdminAlertKeys = jest.fn(async () => 2);
+
+    jest.doMock('../services/admin-alert-compose', () => ({ raiseAdminAlert }));
+    jest.doMock('../services/admin-alert-episodes', () => ({ openAdminAlertKeys, closeAdminAlertKeys }));
+
+    const { postMorningCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-09T12:10:00Z');
+    await postMorningCeoBrief({ database: fakeDb, now });
+
+    expect(openAdminAlertKeys).toHaveBeenCalledWith(fakeDb, 'ceo-brief:');
+    expect(closeAdminAlertKeys).toHaveBeenCalledWith(
+      fakeDb,
+      ['ceo-brief:2026-12-07', 'ceo-brief:2026-12-08'],
+      'next_morning_replaces',
+      { now, resolution: "A newer morning's CEO brief replaced it." },
+    );
+
+    // Replaying an earlier date must leave newer briefs open.
+    openAdminAlertKeys.mockClear();
+    closeAdminAlertKeys.mockClear();
+    openAdminAlertKeys.mockResolvedValueOnce(['ceo-brief:2026-12-08', 'ceo-brief:2026-12-09']);
+    await postMorningCeoBrief({ database: fakeDb, now: new Date('2026-12-08T12:10:00Z') });
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
+
+    openAdminAlertKeys.mockClear();
+    closeAdminAlertKeys.mockClear();
+    await postMorningCeoBrief({ database: fakeDb, now });
+    expect(openAdminAlertKeys).not.toHaveBeenCalled();
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 });

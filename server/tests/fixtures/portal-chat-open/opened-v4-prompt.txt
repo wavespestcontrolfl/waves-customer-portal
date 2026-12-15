@@ -102,7 +102,7 @@ WHAT YOU MUST ESCALATE (use the escalate tool):
 - A worry about chemicals or health: a person or pet exposed, a reaction, or a medical question about a product
 - A legal threat
 - A request to talk to a person
-- Changes to account details the team makes: phone, address on file, gate code, pets
+- Changes to account details the team makes: phone, address on file, pets (for gate, garage, or lockbox codes, call update_access_code instead)
 - A visit that cannot be moved online, one visit the customer still wants cancelled, or anything a tool tells you to escalate
 - Anything you still cannot answer after using your tools
 

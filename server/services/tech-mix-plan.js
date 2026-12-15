@@ -12,7 +12,7 @@
  */
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 const { liveStops } = require('./visit-tech-relay');
-const { spreaderSetting } = require('./spreader-settings');
+const { spreaderSetting, spreaderCatalog } = require('./spreader-settings');
 const mixRules = require('./product-mix-rules');
 const protocols = require('../config/protocols.json');
 
@@ -436,6 +436,7 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
     calculators: {
       bedGranularProducts: BED_GRANULAR_PRODUCTS,
       soilDrenchProducts: SOIL_DRENCH_PRODUCTS,
+      spreaderCatalog: spreaderCatalog(),
     },
   };
 }

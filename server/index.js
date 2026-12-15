@@ -520,9 +520,9 @@ app.use('/api/public/track', require('./middleware/track-public-preparser').trac
 // Digital business card (/api/card/:token, wallet.pkpass, contact.vcf): privacy
 // headers ahead of the global /api limiter so 404s and 429s carry them too.
 app.use('/api/card', require('./middleware/no-store').noStore);
-// Email resubscribe confirm link (GATE_PORTAL_EMAIL_RESUBSCRIBE): privacy headers on every
-// outcome, the GLOBAL /api limiter's 429s and the body parsers' 400s included, and while dark
-// the generic 404 page before either of them (same reasoning as secure-card above).
+// Email resubscribe confirm link: privacy headers on every outcome (the GLOBAL /api
+// limiter's 429s and the body parsers' 400s included) and generic 404 on undecodable paths
+// before Express param decoding (same reasoning as secure-card above).
 app.use('/api/public/email-resubscribe', require('./routes/public-email-resubscribe').preParserGuard);
 // Public "Already handled / close my file" confirmation link from new_lead drip emails
 // (GATE_NEW_LEAD_DRIP_EXTENDED): uniform 404 + privacy headers while dark, read-only GET.
@@ -968,6 +968,7 @@ app.use('/api/admin/payroll', require('./routes/admin-payroll'));
 app.use('/api/admin/tech-protocol-audits', require('./routes/admin-tech-protocol-audit'));
 app.use('/api/admin/tech-rewards-scoreboard', require('./routes/admin-tech-rewards-scoreboard'));
 app.use('/api/admin/tech-truck-photo-checks', require('./routes/admin-tech-truck-photo-check'));
+app.use('/api/admin/field-ai', require('./routes/admin-field-ai'));
 app.use('/api/admin/access-codes', require('./routes/admin-access-codes'));
 app.use('/api/admin/customer-geocodes', require('./routes/admin-customer-geocodes'));
 app.use('/api/admin/dashboard', adminDashboardRoutes);
@@ -1132,6 +1133,7 @@ app.use('/api/admin/cost-cards', require('./routes/admin-cost-cards'));
 app.use('/api/admin/schedule/find-time', require('./routes/admin-schedule-find-time'));
 app.use('/api/admin/schedule/new-caller', require('./routes/admin-schedule-new-caller'));
 app.use('/api/admin/schedule/reminders', require('./routes/admin-calendar-reminders'));
+app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
@@ -1278,6 +1280,7 @@ app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
 app.use('/api/tech/sos', require('./routes/tech-sos'));
+app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);
 app.use('/api/admin', require('./routes/admin-billing-health'));

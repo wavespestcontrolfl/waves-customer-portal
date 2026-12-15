@@ -27,7 +27,13 @@ beforeEach(() => {
 afterEach(() => { reclaimedRead.mockRestore(); for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; } });
 
 const service = { id: 'svc-1', property_id: '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' };
-const NOV_VISIT = v13.st_augustine.visits.find((visit) => visit.month === 'Nov');
+const LIVE_NOV_VISIT = v13.st_augustine.visits.find((visit) => visit.month === 'Nov');
+// Synthetic legacy 0.75 lb N November visit for testing the engine's active-large-patch safety cap.
+const NOV_VISIT = {
+  ...LIVE_NOV_VISIT,
+  primary: 'LESCO 24-0-11 with PolyPlus OPTI \u2014 3.1 lb per 1,000 sq ft (0.75 lb N), spreader',
+  notes: 'N rate: 0.75 lb N. Spreader visit. Fertilizer safety: deflector on, 10 ft water band kept.',
+};
 const NOV_NOTES = NOV_VISIT.notes;
 // `notes` overrides the recipe's notes; the returned visit is dropped unless a test asks for it (the targets and the cut are the contract).
 const run = (args = {}) => {
@@ -44,8 +50,11 @@ describe('the rule', () => {
     expect(() => { V13_TROUBLE_N_TARGETS.push({}); }).toThrow();
   });
 
-  test('the recipe November notes state 0.75 lb N and no K target, so only nitrogen moves', () => {
-    expect(engine.parseVisitNutrientTargets(NOV_NOTES)).toEqual({ targetNPer1000: 0.75, targetKPer1000: null });
+  test('the live v13 November recipe states 0 lb N (Nutra-TECH 6 fl oz), so no nitrogen is applied and no trouble-area cut triggers', async () => {
+    expect(engine.parseVisitNutrientTargets(LIVE_NOV_VISIT.notes)).toEqual({ targetNPer1000: 0, targetKPer1000: null });
+    const found = await engine.visitNutrientTargets({}, service, { visit: LIVE_NOV_VISIT, month: 'Nov', v13Active: true });
+    expect(found).toEqual({ visit: LIVE_NOV_VISIT, targets: { targetNPer1000: 0, targetKPer1000: null }, nitrogenCut: null });
+    expect(mockLoadActive).not.toHaveBeenCalled();
   });
 });
 
@@ -142,8 +151,10 @@ describe('fungusNitrogenCut, the one decision every reader shares (codex #6256 r
 describe('the visit text staff read agrees with the cut (codex #6256 r1 P1)', () => {
   const PRIMARY = 'LESCO 24-0-11 with PolyPlus OPTI \u2014 3.1 lb per 1,000 sq ft (0.75 lb N), spreader';
 
-  test('the November recipe line is the shape the rewrite expects, in every track', () => {
-    for (const track of Object.values(v13)) expect(track.visits.find((visit) => visit.month === 'Nov').primary).toBe(PRIMARY);
+  test('the live v13 November recipe is zero-nitrogen Nutra-TECH in every track', () => {
+    for (const track of Object.values(v13)) {
+      expect(track.visits.find((visit) => visit.month === 'Nov').primary).toBe('LESCO Nutra-TECH T&O Micronutrient Package \u2014 6 fl oz per 1,000 sq ft, hose');
+    }
   });
 
   test('cut: the primary line states 2.1 lb per 1,000 and 0.5 lb N and why; the notes state 0.5 lb N and the normal figure; the rest is untouched', async () => {

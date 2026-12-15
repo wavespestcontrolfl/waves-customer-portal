@@ -125,6 +125,7 @@ function fakeDb(data) {
 const WINDOW_KEYS = { 2: 'feb_v13_spreader_green_up', 3: 'mar_v13_pre_m_hose', 5: 'may_v13_tetrino_hose' };
 const NAMES = {
   F24: 'LESCO 24-0-11 with PolyPlus OPTI',
+  POLY44: 'LESCO 44-0-0 100% PolyPlus OPTI120 Turfgrass Granular Fertilizer',
   DIM2: 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide',
   CEL: 'Celsius WG', CER: 'Certainty Turf Herbicide',
   NT: 'LESCO Nutra-TECH T&O Micronutrient Package',
@@ -133,6 +134,7 @@ const NAMES = {
 const fresh = new Date('2026-10-01');
 const CATALOG = [
   { id: 'p-f24', name: NAMES.F24, category: 'fertilizer', analysis_n: 24, analysis_p: 0, analysis_k: 11, formulation: 'Granular', default_rate_per_1000: 4.17, rate_unit: 'lb', active: true, label_verified_at: fresh, inventory_on_hand: 1000, inventory_unit: 'lb' },
+  { id: 'p-44', name: NAMES.POLY44, category: 'fertilizer', analysis_n: 44, analysis_p: 0, analysis_k: 0, formulation: 'Granular', default_rate_per_1000: 2.27, rate_unit: 'lb', active: true, label_verified_at: fresh, inventory_on_hand: 1000, inventory_unit: 'lb' },
   { id: 'p-2ew', name: NAMES.DIM2, category: 'herbicide', active_ingredient: 'Dithiopyr', formulation: 'Liquid', default_rate_per_1000: 0.5, rate_unit: 'fl oz', active: true, label_verified_at: fresh, inventory_on_hand: 1000, inventory_unit: 'fl oz' },
   { id: 'p-cel', name: NAMES.CEL, category: 'herbicide', default_rate_per_1000: 0.085, rate_unit: 'oz', active: true, label_verified_at: fresh, inventory_on_hand: 100, inventory_unit: 'oz' },
   { id: 'p-cer', name: NAMES.CER, category: 'herbicide', default_rate_per_1000: 0.028, rate_unit: 'oz', active: true, label_verified_at: fresh, inventory_on_hand: 100, inventory_unit: 'oz' },
@@ -149,15 +151,16 @@ function protocolTables(track = 'st_augustine', { rows2ew = true } = {}) {
   });
   const spot = (month, name, gates = {}) => row(month, name, { role: 'post_emergent_spot', application_mode: 'spot', rate_unit: 'label_rate', gates, sort_order: 20 });
   const products = [
-    row(2, NAMES.F24, { role: 'nutrition', default_in_plan: true, rate_unit: 'lb_n', gates: { targetN: '0.75 lb N/1000', blackoutSensitive: true } }),
+    row(2, NAMES.F24, { role: 'nutrition', default_in_plan: true, rate_unit: 'lb_n', gates: { targetN: '0.5 lb N/1000', roundsTargetN: '0.75 lb N/1000', blackoutSensitive: true } }),
     spot(2, NAMES.CEL, { annualCounter: 'celsius_oz_per_1000' }),
     // March: the pre-emergent is the 2EW (0.5 fl oz, hose, 1 gal) with the micronutrients and the weed mix.
     ...(rows2ew ? [row(3, NAMES.DIM2, { role: 'pre_emergent', default_in_plan: true, rate_per_1000: 0.5, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: { annualCounter: 'prodiamine_oz_per_1000' } })] : []),
     row(3, NAMES.NT, { default_in_plan: true, rate_per_1000: 6, rate_unit: 'fl oz', carrier_gal_per_1000: 1 }),
     spot(3, NAMES.CEL, { annualCounter: 'celsius_oz_per_1000' }),
     spot(3, NAMES.CER, { tankMixWith: 'Celsius WG' }),
-    // May: Tetrino alone.
-    row(5, NAMES.TET, { role: 'insecticide', default_in_plan: true, rate_per_1000: 0.367, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: { sunnyTurfOnly: true, applyAlone: true } }),
+    // May: 44-0-0 OPTI120 pre-blackout bridge + optional Tetrino after scouting.
+    row(5, NAMES.POLY44, { role: 'nutrition', default_in_plan: true, rate_unit: 'lb_n', gates: { targetN: '1.0 lb N/1000', northPortBlocked: true, blackoutSensitive: true } }),
+    row(5, NAMES.TET, { role: 'insecticide', default_in_plan: false, rate_per_1000: 0.367, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: { sunnyTurfOnly: true, applyAlone: true } }),
   ];
   return {
     lawn_protocols: [{ id: 'proto', protocol_key: 'fixture_v13', version: program.LAWN_V13_VERSION, name: 'Fixture v13', status: 'staged', grass_track: track, region: 'swfl', effective_from: '2000-01-01' }],
@@ -213,12 +216,12 @@ describe('the catch-up on a new customer\'s first round-3 visit', () => {
     expect(plan.protocol.structured.products.map((p) => p.protocolProductName)).toEqual(expect.arrayContaining([NAMES.F24, NAMES.DIM2]));
   });
 
-  test('round 3 stays at 1.0 lb N: the bag is the 4.17 lb rounds bag and the visit projects 1.0 lb N (the 2EW adds none)', async () => {
+  test('round 3 stays at 0.75 lb N: the bag is the 3.125 lb rounds bag and the visit projects 0.75 lb N (the 2EW adds none)', async () => {
     const plan = await planWith({ date: '2027-03-20' });
     const bag = plan.mixCalculator.items.find((item) => item.product?.name === NAMES.F24);
-    expect(bag.mix.ratePer1000).toBeCloseTo(4.17, 2);
-    expect(bag.mix.targetNPer1000).toBe(1);
-    expect(plan.mixCalculator.nutrientProjection.nPer1000).toBeCloseTo(1, 1);
+    expect(bag.mix.ratePer1000).toBeCloseTo(3.125, 2);
+    expect(bag.mix.targetNPer1000).toBe(0.75);
+    expect(plan.mixCalculator.nutrientProjection.nPer1000).toBeCloseTo(0.75, 2);
     expect(plan.mixCalculator.items.find((item) => item.product?.name === NAMES.DIM2).product.analysis_n ?? 0).toBe(0);
   });
 
@@ -273,10 +276,10 @@ describe('the catch-up on a new customer\'s first round-3 visit', () => {
     expect(selectedNames(other)).toContain(NAMES.DIM2);
   });
 
-  test('a first visit in round 4 (May 5): Tetrino is held until this visit records current evidence', async () => {
+  test('a first visit in round 4 (May 5): 44-0-0 pre-blackout bridge runs while Tetrino is held until this visit records current evidence', async () => {
     const plan = await planWith({ date: '2027-05-05' });
     expect(plan.propertyGate.blocks).toEqual([]);
-    expect(selectedNames(plan)).toEqual([]);
+    expect(selectedNames(plan)).toEqual([NAMES.POLY44]);
     expect(plan.mixCalculator.conditionalOptions.find((item) => item.product?.name === NAMES.TET))
       .toMatchObject({ selected: false, fieldHold: 'tetrino_scout_evidence_required' });
     expect(plan.propertyGate.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'lawn_v13_tetrino_scout_evidence_required', productName: NAMES.TET })]));

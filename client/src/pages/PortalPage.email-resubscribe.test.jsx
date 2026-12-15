@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// GATE_PORTAL_EMAIL_RESUBSCRIBE: the account holder's notification settings show a notice when
+// Account holder notification settings show a notice when
 // the holder's own address carries an unsubscribe link, ask for ONE confirmation email, and
 // then say "Check your email". The app never turns emails back on itself.
 import React from 'react';

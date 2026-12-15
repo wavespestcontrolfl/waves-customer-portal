@@ -56,8 +56,9 @@ const params = { serviceId: 'visit-1' };
 // A scripted db: scheduled_services -> the owning row (assertRecapOwnership).
 const dbWithOwner = (technician_id) => (table) => {
   const chain = {};
-  for (const m of ['where', 'select', 'leftJoin']) chain[m] = () => chain;
+  for (const m of ['where', 'select', 'leftJoin', 'orderBy']) chain[m] = () => chain;
   chain.first = async () => (table === 'scheduled_services' ? { id: 'visit-1', technician_id, status: 'confirmed', scheduled_date: require('../utils/datetime-et').etDateString(new Date()), service_type: 'Pest Control' } : null);
+  chain.then = (resolve) => Promise.resolve([]).then(resolve);
   return chain;
 };
 

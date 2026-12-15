@@ -21,6 +21,10 @@
 #   SKIP_MIGRATION_GUARD=1 git push    — skip the applied-migration guard;
 #                                         ONLY after verifying the file has
 #                                         not run anywhere (see the guard)
+#   ALLOW_GOLDEN_EDIT=1 git push       — allow edits to owner-locked pricing
+#                                         baselines / golden safety files
+#                                         (blocked for agents in guard-bash;
+#                                         owner-only via `!`)
 #   CODEX_REVIEW_BASE=origin/foo       — review against a non-default base
 #                                         (LLM audit only — the migration
 #                                         guard's baseline is always origin/main)
@@ -50,6 +54,11 @@
 #                                         non-test code on branch pushes (0 disables;
 #                                         never blocks main; override with
 #                                         SPLIT_ACCEPTED="<reason>")
+#   GOD_FILE_MIN_LINES=1000            — min base lines for god-file growth cap
+#   GOD_FILE_NET_CAP=75                — max net lines added to a god file on branch
+#                                         pushes (override: GOD_FILE_ACCEPTED="<file>:<why>")
+#   AI_FENCE_BASELINE_ACCEPTED="<why>" — override shrink-only ai-fence-baselines.json
+#   SKIP_AI_FENCES=1 git push          — skip god-file growth & baseline shrink checks
 #   CODEX_REVIEW_ROUND_LOG=off         — do not log this push in the round log; or
 #                                         a directory to log it in (default: the
 #                                         clone's common git dir)
@@ -324,6 +333,41 @@ ${hits}
   fi
 fi
 
+# ── Test guardrails & owner-locked golden answer keys (deterministic, no LLM) ─
+# Blocks muted/focused tests (zero bypass), new feature-gates mocks & char-slice
+# source guards (shrink-only baseline), and edits to owner-locked pricing/golden
+# files unless ALLOW_GOLDEN_EDIT=1 (blocked for agents in guard-bash).
+# Scoped to repos with portal tests or locked-golden-files.json (working tree or
+# origin/main) so synthetic hook tests without Node/tests keep their contract.
+TG_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
+TG_APPLIES=0
+if [ -f "$REPO_ROOT/scripts/locked-golden-files.json" ] \
+  || [ -f "$REPO_ROOT/scripts/check-test-guards.js" ] \
+  || [ -d "$REPO_ROOT/server/tests" ] \
+  || git cat-file -e "$GUARD_BASE:scripts/locked-golden-files.json" 2>/dev/null; then
+  TG_APPLIES=1
+fi
+if [ "$TG_APPLIES" = "1" ]; then
+  if ! command -v node >/dev/null 2>&1 || [ -z "$TG_SCRIPT_DIR" ] || [ ! -f "$TG_SCRIPT_DIR/check-test-guards.js" ]; then
+    echo "[test-guards] BLOCKED — node or scripts/check-test-guards.js is unavailable; cannot verify muted tests or locked golden baselines." >&2
+    exit 1
+  fi
+  TG_SEEN=" "
+  for i in "${!GUARD_SHAS[@]}"; do
+    tg_sha="${GUARD_SHAS[$i]}"
+    tg_remote="${GUARD_REMOTE_SHAS[$i]:-$ZERO_SHA}"
+    tg_remote_ref="${GUARD_REMOTE_REFS[$i]:-}"
+    tg_key="$tg_sha:$tg_remote:$tg_remote_ref"
+    case "$TG_SEEN" in *" $tg_key "*) continue ;; esac
+    TG_SEEN="$TG_SEEN$tg_key "
+    node "$TG_SCRIPT_DIR/check-test-guards.js" --base "$GUARD_BASE" --head "$tg_sha" --remote "$tg_remote" --remote-ref "$tg_remote_ref" --main-fresh "${MAIN_FRESH:-0}" >&2
+    tg_rc=$?
+    if [ "$tg_rc" -ne 0 ]; then
+      exit 1
+    fi
+  done
+fi
+
 # ── PR file-overlap warning (advisory, no LLM) ───────────────────────────
 # Warns if any changed file is also modified by another open PR in the repo.
 # Fail-open and advisory (always allows the push). Skip with SKIP_PR_OVERLAP=1.
@@ -516,6 +560,45 @@ if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
         echo "[split-cap] PRs <=400 code lines qualify for 1-pass tail merges; >400 need 2 passes and >$SPLIT_BLOCK_LINES block." >&2
         echo "" >&2
       fi
+    fi
+  done
+fi
+
+# ── AI code fences: god-file growth cap & shrink-only baseline (owner 2026-12-06) ──
+# Blocks non-main branch pushes adding >75 net non-test lines to any prod file
+# already >=1,000 lines at origin/main, and blocks ANY push (including direct
+# pushes to main) from increasing ai-fence-baselines.json.
+if [ "${SKIP_AI_FENCES:-0}" = "1" ]; then
+  echo "[ai-fences] SKIP_AI_FENCES=1 set — skipping AI code fences." >&2
+else
+  AF_SEEN=" "
+  for i in "${!GUARD_SHAS[@]}"; do
+    af_sha="${GUARD_SHAS[$i]}"
+    af_ref="${GUARD_REMOTE_REFS[$i]:-}"
+    af_remote="${GUARD_REMOTE_SHAS[$i]:-}"
+    af_args=(--base "$SPLIT_CAP_BASE" --head "$af_sha")
+    [ -n "$af_remote" ] && af_args+=(--remote "$af_remote")
+    case "$af_ref" in
+      main|refs/heads/main) af_args+=(--skip-god-file) ;;
+      ""|refs/heads/*) ;;
+      *) continue ;;
+    esac
+    if ! git cat-file -e "$af_sha:scripts/check-ai-fences.js" 2>/dev/null \
+      && ! git cat-file -e "$SPLIT_CAP_BASE:scripts/check-ai-fences.js" 2>/dev/null \
+      && [ ! -f "$REPO_ROOT/scripts/check-ai-fences.js" ]; then
+      continue
+    fi
+    if ! command -v node >/dev/null 2>&1 || [ -z "${TG_SCRIPT_DIR:-}" ] || [ ! -f "$TG_SCRIPT_DIR/check-ai-fences.js" ]; then
+      echo "[ai-fences] BLOCKED — node or scripts/check-ai-fences.js is unavailable for a ref that requires AI code fences." >&2
+      exit 1
+    fi
+    af_key="$af_sha:$af_ref:$af_remote"
+    case "$AF_SEEN" in *" $af_key "*) continue ;; esac
+    AF_SEEN="$AF_SEEN$af_key "
+    node "$TG_SCRIPT_DIR/check-ai-fences.js" "${af_args[@]}" >&2
+    af_rc=$?
+    if [ "$af_rc" -ne 0 ]; then
+      exit 1
     fi
   done
 fi

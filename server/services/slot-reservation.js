@@ -76,8 +76,36 @@ const { primaryProfileService, writeAreaAddOnVisitRows } = require('./area-addon
 // commit, extend), else the not-yet-persisted serviceProfile at fresh
 // reserve time. Undefined (no row/profile, or no positive window) falls
 // back to the window length inside occupancy.js — zero padding, legacy gap.
-async function candidateExpectedMinutesFromRow(conn, row, windowMinutes) {
+async function estimateRowSizing(conn, estimateId) {
+  if (!estimateId || !conn) return null;
+  try {
+    const readEst = (c) => c('estimates').where({ id: estimateId }).first('estimate_data');
+    const estRow = await (conn.isTransaction && typeof conn.transaction === 'function'
+      ? conn.transaction((sp) => readEst(sp))
+      : readEst(conn));
+    return require('./property-sizing-sync').extractEstimateSizing(estRow?.estimate_data);
+  } catch {
+    return null; // fail open for mocked/minimal test DBs
+  }
+}
+
+async function resolveRowPropertySizing(conn, row, { propertySizing = null, estimate = null } = {}) {
+  if (propertySizing) return propertySizing;
+  if (row?.property_sizing) return row.property_sizing;
+  const sizingSync = require('./property-sizing-sync');
+  if (estimate?.estimate_data) return sizingSync.extractEstimateSizing(estimate.estimate_data);
+  const fromEst = await estimateRowSizing(conn, row?.source_estimate_id);
+  if (fromEst) return fromEst;
+  if (row?.customer_id && conn) {
+    await sizingSync.attachPropertySizing(conn, [row]);
+    return row.property_sizing || null;
+  }
+  return null;
+}
+
+async function candidateExpectedMinutesFromRow(conn, row, windowMinutes, opts = {}) {
   if (!row || !Number.isFinite(windowMinutes) || windowMinutes <= 0) return undefined;
+  const propertySizing = await resolveRowPropertySizing(conn, row, opts);
   // A combined-visit hold's reservation_service_mix (combined-visit-
   // capacity.js, version 1/2) carries every member's own engine key (+ per-
   // service minutes on v2) — the row's single service_key_snapshot/
@@ -97,7 +125,7 @@ async function candidateExpectedMinutesFromRow(conn, row, windowMinutes) {
       : mix.services.map(() => windowMinutes / mix.services.length);
     return expectedMinutesForServices(conn, mix.services.map((key, i) => ({
       category: key, durationMinutes: perMemberMinutes[i],
-    })), windowMinutes, { newVisit: true });
+    })), windowMinutes, { newVisit: true, propertySizing });
   }
   // The hold is the visit being booked: the same new-visit minutes its offer
   // and its accept read (expected-service-minutes.js `newVisit`).
@@ -106,13 +134,17 @@ async function candidateExpectedMinutesFromRow(conn, row, windowMinutes) {
     serviceType: row.service_type || null,
     windowMinutes,
     newVisit: true,
+    propertySizing,
   });
 }
 async function candidateExpectedMinutesFromProfile(conn, serviceProfile, windowMinutes) {
   if (!serviceProfile || !Number.isFinite(windowMinutes) || windowMinutes <= 0) return undefined;
   // Every member of the profile, summed — never services[0] alone against
   // the whole window (push-audit P1).
-  return expectedMinutesForServices(conn, serviceProfile.services, windowMinutes, { newVisit: true });
+  return expectedMinutesForServices(conn, serviceProfile.services, windowMinutes, {
+    newVisit: true,
+    propertySizing: serviceProfile.propertySizing || null,
+  });
 }
 
 // Business bounds shared with the slot generators (see the exporting module
@@ -475,6 +507,16 @@ function cadenceCatalogKeyForProfile(primary, isOneTime) {
   return null;
 }
 
+function exactCatalogKeyForLookup(primary, isOneTime, engineKey, identityText) {
+  const cadenceKey = cadenceCatalogKeyForProfile(primary, isOneTime);
+  if (cadenceKey) return cadenceKey;
+  const isStinging = engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2';
+  if (isStinging && (/honey\s*bee/i.test(identityText) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE')) {
+    return 'honey_bee_removal';
+  }
+  return null;
+}
+
 async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapacity = false, strictAllowanceRead = false, validateAllowance = false } = {}) {
   // CATALOG SERIALIZATION under capacity: a `services` table SHARE lock
   // (scheduling/catalog-lock.js), taken as the FIRST statement of the
@@ -566,7 +608,7 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
     return validatedLink(byKey);
   }
   const isOneTime = serviceProfile?.serviceMode === 'one_time';
-  const cadenceKey = cadenceCatalogKeyForProfile(primary, isOneTime);
+  const cadenceKey = exactCatalogKeyForLookup(primary, isOneTime, engineKey, commercialIdentity);
   // The four cadence-family category keys intentionally span MULTIPLE
   // catalog rows, so containment can never name one row for them. When no
   // exact cadence key resolves (off-catalog visit count, commercial,
@@ -668,16 +710,25 @@ async function writeAcceptedAreaAddOns(client, appointment, serviceProfile) {
   });
 }
 
+function heldFirstVisitServiceForRow(row) {
+  if (!row) return '';
+  const { serviceKeyFor } = require('./recurring-appointment-seeder');
+  return serviceKeyFor({ service_key: row.service_key_snapshot, service_type: row.service_type }) || '';
+}
+
 async function resolveReservationServiceProfile(client, row, opts = {}) {
   let estimate = opts.estimate || null;
   if (!estimate && row?.source_estimate_id) {
     estimate = await client('estimates').where({ id: row.source_estimate_id }).first();
   }
   if (!estimate) return null;
+  const resolvedFirstVisit = opts.firstVisitService
+    || (!opts.preserveCombinedCapacity ? heldFirstVisitServiceForRow(row) : '');
   const profileOptions = {
     serviceMode: opts.serviceMode,
     selectedFrequency: opts.selectedFrequency,
     serviceCadences: opts.serviceCadences,
+    ...(resolvedFirstVisit ? { firstVisitService: resolvedFirstVisit } : {}),
     durationMinutes: opts.durationMinutes,
     preserveCombinedCapacity: opts.preserveCombinedCapacity,
     preserveCapacity: row?.reservation_policy_version === 2,
@@ -899,16 +950,21 @@ function makeRoomMovesPayload({ date, techId, shiftMin, moves }) {
   return { v: 1, date, techId: techId || null, shiftMin, moves: moves.map(({ id, from, to, widthMin }) => ({ id, from, to, widthMin })) };
 }
 
-function heldProspectiveService(row) {
+function heldProspectiveService(row, estimate = null) {
   const mix = row?.reservation_service_mix;
   const serviceType = row?.service_type || null;
   // Multi-service recurring plans carry reservation_service_mix; one-time
   // multi-service bundles stamp a "+"-joined service_type without a mix JSON.
   const combined = (Array.isArray(mix?.services) && mix.services.length > 1)
     || /\s+\+\s+/.test(String(serviceType || ''));
+  const sizing = estimate?.estimate_data
+    ? require('./property-sizing-sync').extractEstimateSizing(estimate.estimate_data)
+    : null;
   return {
     ...(serviceType ? { service_type: serviceType } : {}),
     ...(combined ? { combined_services: true } : {}),
+    is_new_visit: true,
+    ...(sizing ? { property_sizing: sizing } : {}),
   };
 }
 
@@ -1018,10 +1074,10 @@ async function extendMakeRoomState(trx, { row, estimate, rowUnderCapacity, sched
   let extendZone = null;
   try { extendZone = await resolveEstimateZone(trx, estimate); } catch { /* the proof reads no zone rule it cannot do without */ }
   const proof = await proveMakeRoomHour(trx, {
-    estimate, serviceMix: row.reservation_service_mix || null, prospectiveService: heldProspectiveService(row), estimateZone: extendZone,
+    estimate, serviceMix: row.reservation_service_mix || null, prospectiveService: heldProspectiveService(row, estimate), estimateZone: extendZone,
     coords: row.lat != null && row.lng != null ? { lat: Number(row.lat), lng: Number(row.lng) } : null,
     date: scheduledDate, windowStart, techId: row.technician_id, durationMinutes: heldMinutes,
-    candidateExpectedMinutes: await candidateExpectedMinutesFromRow(trx, row, heldMinutes),
+    candidateExpectedMinutes: await candidateExpectedMinutesFromRow(trx, row, heldMinutes, { estimate }),
   });
   if (!proof.moves || await makeRoomChainClash(trx, { payload: proof.payload, excludeId: row.id })) return { makeRoom: null, refused: true };
   return { makeRoom: { payload: proof.payload, moveIds: proof.moves.map((move) => move.id) }, refused: false };
@@ -1141,9 +1197,29 @@ async function moveMakeRoomStops(client, { row, estimate, serviceProfile, effect
 // Seasonal (Feb–Oct) redemption & commit guard: the slot list is season-filtered
 // for a seasonal mosquito selection, but the offer HMAC does not bind the
 // frequency (and /accept can post seasonal9 on a reservation made under
-// monthly12). Both reserveSlot and commitReservation call this so a prohibited
-// Nov–Jan visit never reserves or commits under a seasonal program.
-function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null) {
+const createdAtOrNow = (row) => (row?.created_at ? new Date(row.created_at) : new Date());
+
+function assertServiceBookingPolicy(serviceProfile, date, startTime = null, slotId = null, { enforcePrepLead = false, now = new Date() } = {}) {
+  if (!serviceProfile || !date) return;
+  const list = Array.isArray(serviceProfile.services) ? serviceProfile.services : [];
+  const serviceKeys = list.map((s) => s && (s.catalogServiceKey || s.engineKey || s.service)).filter(Boolean);
+  const serviceLabels = [serviceProfile.serviceLabel, ...list.map((s) => s && (s.label || s.name))].filter(Boolean);
+  if (!serviceKeys.length && !serviceLabels.length) return;
+  const verdict = require('./scheduling/service-booking-policy').evaluateBookingSlotPolicy({
+    serviceKeys, serviceLabels, date, startTime, enforcePrepLead, now,
+  });
+  if (verdict.ok) return;
+  const err = new Error(verdict.reason);
+  err.code = 'SLOT_UNAVAILABLE';
+  err.policyCode = verdict.code;
+  if (slotId != null) err.slotId = slotId;
+  throw err;
+}
+
+// Both reserveSlot and commitReservation call this so a prohibited
+// Nov–Jan visit never reserves or commits under a seasonal program,
+// and lawn-renovation season, May–Oct attic morning, and prep-lead rules match.
+function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null, { startTime = null, enforcePrepLead = false, now = new Date() } = {}) {
   const seasonalSelection = !!serviceProfile
     && typeof estimateSlotAvailability.seasonalSelectionProfile === 'function'
     && estimateSlotAvailability.seasonalSelectionProfile(serviceProfile);
@@ -1155,14 +1231,22 @@ function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null) {
     if (slotId != null) err.slotId = slotId;
     throw err;
   }
+  assertServiceBookingPolicy(serviceProfile, date, startTime, slotId, { enforcePrepLead, now });
   return seasonalSelection;
 }
 
 function reserveProspectiveService(serviceProfile, fallbackType = null) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  const sizingFields = {
+    is_new_visit: true,
+    ...(serviceProfile?.propertySizing ? { property_sizing: serviceProfile.propertySizing } : {}),
+  };
   if (!services.length) {
     const label = serviceProfile?.serviceLabel || fallbackType || null;
-    return label ? { service_type: label } : {};
+    return {
+      ...(label ? { service_type: label } : {}),
+      ...sizingFields,
+    };
   }
   const label = services.map((s) => s.label || s.service).filter(Boolean).join(' ')
     || serviceProfile?.serviceLabel
@@ -1171,6 +1255,7 @@ function reserveProspectiveService(serviceProfile, fallbackType = null) {
   return {
     ...(label ? { service_type: label } : {}),
     ...(services.length > 1 ? { combined_services: true } : {}),
+    ...sizingFields,
   };
 }
 
@@ -1244,6 +1329,7 @@ async function reserveSlot({
   serviceMode = 'recurring',
   selectedFrequency = '',
   serviceCadences = null,
+  firstVisitService,
   // Optional caller-supplied no-booking revalidation, run on the LOCKED estimate row before any hold is
   // minted - the SAME name and contract as extendReservation's: `(estimateRow, trx, { date }) => null | { status, body }`
   // (may be async; `trx` is the reservation transaction, for reads that must be locked with it; `date` is the selected slot's day). The public /reserve route passes it so a state that appeared after its pre-transaction
@@ -1402,7 +1488,7 @@ async function reserveSlot({
       const estimateForCapacity = await db('estimates').where({ id: estimateId }).first();
       if (!estimateForCapacity || !holdCoords) throw capacityError('missing_coordinates');
       const profile = await estimateSlotAvailability.resolveCatalogSlotProfile(estimateForCapacity, {
-        serviceMode, selectedFrequency, serviceCadences, durationMinutes,
+        serviceMode, selectedFrequency, serviceCadences, firstVisitService, durationMinutes,
       });
       // Authenticate the offered tuple before spending the shared traffic budget.
       // The transaction repeats this check against the locked estimate profile.
@@ -1419,7 +1505,9 @@ async function reserveSlot({
           // plans the same planning-minutes row at reserve as it did in the offer ("Quarterly Pest
           // Control" is recurring; the bare key is not). Several services name no single row.
           service_type: profile.services.map(service => service.label || service.service).join(' '),
-          ...(profile.services.length > 1 ? { combined_services: true } : {}) },
+          ...(profile.services.length > 1 ? { combined_services: true } : {}),
+          is_new_visit: true,
+          ...(profile.propertySizing ? { property_sizing: profile.propertySizing } : {}) },
         windowStart, windowEnd: addMinutesToTime(windowStart, profile.durationMinutes), durationMinutes: profile.durationMinutes });
     }
 
@@ -1559,9 +1647,10 @@ async function reserveSlot({
           serviceMode,
           selectedFrequency,
           serviceCadences,
+          firstVisitService,
           durationMinutes,
         }, trx);
-      const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId);
+      const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId, { startTime: windowStart, enforcePrepLead: true });
       // Deferred horizon adjudication (see the pre-txn note): standard callers
       // keep the 90-day ceiling; a seasonal selection may reach the extended
       // winter-gap horizon its slot list was generated with.
@@ -2164,6 +2253,7 @@ async function commitReservation({
   serviceMode = 'recurring',
   selectedFrequency = '',
   serviceCadences = null,
+  firstVisitService,
   durationMinutes,
   preLockedDate = null,
   preLockedTechId = null,
@@ -2180,7 +2270,7 @@ async function commitReservation({
   await refreshCustomerBookingWindowConfig(trx || db);
   requireKnownBookingWindowConfig();
   if (!trx && !preparedCapacity) preparedCapacity = await prepareReservationCommit(scheduledServiceId, {
-    estimate, serviceMode, selectedFrequency, serviceCadences, durationMinutes,
+    estimate, serviceMode, selectedFrequency, serviceCadences, firstVisitService, durationMinutes,
   });
   // Set by the standalone path's run() when a make-room accept moved stops: the after-commit steps follow its transaction.
   let standaloneMakeRoom = null;
@@ -2427,11 +2517,20 @@ async function commitReservation({
       }
     }
 
+    const lockedHeldService = !require('./combined-visit-capacity').capacityFromReservation(row)
+      ? heldFirstVisitServiceForRow(row)
+      : '';
+    if (firstVisitService && lockedHeldService && lockedHeldService !== String(firstVisitService).trim().toLowerCase()) {
+      const err = new Error('reservation service changed');
+      err.code = 'RESERVATION_EXPIRED';
+      throw err;
+    }
     const serviceProfile = await resolveReservationServiceProfile(client, row, {
       estimate,
       serviceMode,
       selectedFrequency,
       serviceCadences,
+      firstVisitService,
       durationMinutes,
       preserveCombinedCapacity: !!require('./combined-visit-capacity').capacityFromReservation(row),
     });
@@ -2448,8 +2547,8 @@ async function commitReservation({
       );
     }
     const scheduledDate = dateOnly(row.scheduled_date);
-    assertSeasonalSelectionInSeason(serviceProfile, scheduledDate);
     const windowStart = row.window_start;
+    assertSeasonalSelectionInSeason(serviceProfile, scheduledDate, null, { startTime: windowStart, enforcePrepLead: true, now: createdAtOrNow(row) });
     const windowEnd = effectiveDurationMinutes && scheduledDate && windowStart
       ? addMinutesToTime(windowStart, effectiveDurationMinutes)
       : null;
@@ -3283,7 +3382,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
         technicianId: row.technician_id,
         allowArrivalGrace: true,
         serviceId: row.id,
-        expectedMinutes: await candidateExpectedMinutesFromRow(trx, row, extendWindowMinutes),
+        expectedMinutes: await candidateExpectedMinutesFromRow(trx, row, extendWindowMinutes, { estimate }),
       },
     });
     // Owner rule B per truck (holdKeepsSouthDay): another truck may have taken this far-south day while the hold was
@@ -3395,6 +3494,7 @@ module.exports = {
     notesWithServiceMix,
     catalogLinkForProfile,
     candidateExpectedMinutesFromRow,
+    candidateExpectedMinutesFromProfile,
     refuseGracedOfferOnRivalHoldConflict,
     holdKeepsSouthDay,
     makeRoomDestinationClash,
@@ -3405,5 +3505,6 @@ module.exports = {
     extendMakeRoomState,
     moveMakeRoomStops,
     heldProspectiveService,
+    reserveProspectiveService,
   },
 };

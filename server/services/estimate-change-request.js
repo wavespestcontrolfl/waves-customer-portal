@@ -113,6 +113,36 @@ function isSoftExitEligible(estimate) {
   return !INACTIVE_ESTIMATE_STATUSES.includes(status);
 }
 
+function formatOfficeRequestCopy({ estimate, customer, callback, topicKeys, cleanNote }) {
+  const estimateLabel = String(estimate.estimate_slug || estimate.estimate_number || '').trim();
+  const { first_name: first, last_name: last } = customer || {};
+  const customerName = [first, last].filter(Boolean).join(' ').trim() || String(estimate.customer_name || '').trim();
+  const estimatePhrase = estimateLabel ? `estimate ${estimateLabel}` : 'their estimate';
+  const whoLabel = customerName || 'Customer';
+  const [prefix, prep] = callback ? ['Call requested', 'by'] : ['Change request', 'from'];
+  const fallbackSubject = estimateLabel ? `${prefix} on estimate #${estimateLabel}` : `${prefix} on estimate`;
+  const subject = customerName ? `${prefix} ${prep} ${customerName}${estimateLabel ? ` (${estimateLabel})` : ''}` : fallbackSubject;
+  if (callback) {
+    return {
+      subject,
+      description: `${whoLabel} requested a phone call about ${estimatePhrase}. Call the contact linked to this estimate; no booking or price change was requested.`,
+      buttons: require('./alert-call-button').callButtons({ customerId: customer.id, estimateId: estimate.id }),
+    };
+  }
+  const topicLabels = topicKeys.map((k) => CHANGE_REQUEST_TOPICS[k]);
+  const aboutLine = topicLabels.length ? `About: ${topicLabels.join('; ')}.` : null;
+  return {
+    subject,
+    description: [
+      `${whoLabel} asked for a change to ${estimatePhrase} before deciding.`,
+      aboutLine,
+      `Customer note: ${cleanNote}`,
+      'Send a revised estimate; the sent estimate stays as-is until then and still expires on its normal date.',
+    ].filter(Boolean).join(' '),
+    buttons: null,
+  };
+}
+
 function notFound() {
   const err = new Error('Estimate not found');
   err.status = 404;
@@ -191,17 +221,9 @@ async function createChangeRequestRow({ database, estimate, topicKeys, cleanNote
     skipEstimateBackfill: true,
   });
 
-  const estimateNumber = estimate.estimate_number || estimate.id;
-  const topicLabels = topicKeys.map((k) => CHANGE_REQUEST_TOPICS[k]);
-  const subject = `${callback ? 'Call requested' : 'Change request'} on estimate #${estimateNumber}`;
-  const description = callback
-    ? `Customer requested a phone call about estimate ${estimateNumber}. Call the contact linked to this estimate; no booking or price change was requested.`
-    : [
-    `Customer asked for a change to estimate ${estimateNumber} before deciding.`,
-    topicLabels.length ? `About: ${topicLabels.join('; ')}.` : null,
-    `Customer note: ${cleanNote}`,
-    'Send a revised estimate; the sent estimate stays as-is until then and still expires on its normal date.',
-  ].filter(Boolean).join(' ');
+  const { subject, description, buttons: callbackButtons } = formatOfficeRequestCopy({
+    estimate, customer, callback, topicKeys, cleanNote,
+  });
 
   let request;
   try {
@@ -243,6 +265,7 @@ async function createChangeRequestRow({ database, estimate, topicKeys, cleanNote
       customerId: customer.id,
       estimateId: estimate.id,
       requestId: request.id,
+      ...(callbackButtons ? { buttons: callbackButtons } : {}),
     },
   };
 }

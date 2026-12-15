@@ -9,7 +9,7 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn((name, work) => work()) }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn() }));
 
-const { flagsAccess, verifyItems, valueHash, buildPrompt, readAccessCodes, KINDS, suggestedHome } = require('../services/access-code-capture');
+const { flagsAccess, verifyItems, valueHash, buildPrompt, readAccessCodes, KINDS, suggestedHome, resolveHomeFromText, resolveHomeForItem } = require('../services/access-code-capture');
 const { dispatchWithFallback } = require('../services/llm/call');
 
 describe('flagsAccess', () => {
@@ -113,13 +113,15 @@ describe('verifyItems', () => {
     expect(kept[0].quote).toBe('The gate code is #4821');
   });
 
-  test('keeps a pass with no code and short instructions', () => {
-    const body = 'I set up a visitor pass for you, check your email';
-    const kept = verify([item({ kind: 'pass', code: null, instructions: 'visitor pass for you, check your email', quote: 'I set up a visitor pass for you' })], body);
+  test('keeps a pass with no code only when it carries a real pass link (owner 2026-10-05 & 2026-12-04)', () => {
+    const body = 'I set up a visitor pass for you: https://example.com/pass/abc123';
+    const kept = verify([item({ kind: 'pass', code: null, instructions: 'visitor pass for you: https://example.com/pass/abc123', quote: 'I set up a visitor pass for you: https://example.com/pass/abc123' })], body);
     expect(kept).toHaveLength(1);
-    expect(kept[0]).toMatchObject({ kind: 'pass', code: null, instructions: 'visitor pass for you, check your email' });
+    expect(kept[0]).toMatchObject({ kind: 'pass', code: null, instructions: 'visitor pass for you: https://example.com/pass/abc123' });
+    // Blank intro texts or guard-list remarks with no digits and no URL are dropped.
+    expect(verify([item({ kind: 'pass', code: null, instructions: 'From now on here is a permanent QR code for entry', quote: 'From now on here is a permanent QR code for entry' })], 'From now on here is a permanent QR code for entry')).toEqual([]);
     // Directions the customer did not write are dropped, with or without a grounded code.
-    expect(verify([item({ kind: 'pass', code: null, instructions: 'Visitor pass is in the email', quote: 'I set up a visitor pass for you' })], body)).toEqual([]);
+    expect(verify([item({ kind: 'pass', code: null, instructions: 'Visitor pass is in the email', quote: body })], body)).toEqual([]);
     expect(verify([item({ instructions: 'press 9 first', quote: 'The gate code is #4821' })], 'The gate code is #4821')).toEqual([]);
   });
 
@@ -222,9 +224,10 @@ describe('verifyItems', () => {
     expect(verify([item({ kind: 'pass', code: null, instructions: 'View your pass: https://example.com/p/abc', quote: body })], body)).toHaveLength(1);
   });
 
-  test('instructions-only items hash the trimmed instructions', () => {
-    const kept = verify([item({ kind: 'pass', code: null, instructions: ' Press 5 for Waves ', quote: 'press 5' })], 'at the box press 5 for Waves');
-    expect(kept[0].value_hash).toBe(valueHash(null, 'Press 5 for Waves'));
+  test('instructions-only pass links hash the trimmed instructions', () => {
+    const body = 'Use https://example.com/p/waves for entry';
+    const kept = verify([item({ kind: 'pass', code: null, instructions: ' https://example.com/p/waves ', quote: body })], body);
+    expect(kept[0].value_hash).toBe(valueHash(null, 'https://example.com/p/waves'));
   });
 
   test('non-array input is empty', () => {
@@ -360,5 +363,38 @@ describe('suggestedHome street parsing with the expanded suffix map', () => {
   });
   test('a "Lp" street in the text matches the "Loop" home', async () => {
     expect(await homeFor('12 Sample Bay Loop', 'Gate code 1234 at 12 Sample Bay Lp, Parrish FL 34219')).toBe('p1');
+  });
+});
+
+describe('resolveHomeFromText', () => {
+  const homes = [
+    { id: 'h-ami', address_line1: '421 Spring Avenue', address_line2: null, city: 'Anna Maria', zip: '34216' },
+    { id: 'h-srq1', address_line1: '3817 Villa Franca Ave', address_line2: null, city: 'Sarasota', zip: '34232' },
+    { id: 'h-srq2', address_line1: '5723 Nutmeg Ave', address_line2: null, city: 'Sarasota', zip: '34231' },
+  ];
+
+  test('resolves a single-home account directly', () => {
+    expect(resolveHomeFromText([homes[0]], 'Door code is 0124')).toBe('h-ami');
+  });
+
+  test('resolves a multi-home account by unique city name', () => {
+    expect(resolveHomeFromText(homes, 'Code for Anna Maria is 0124.')).toBe('h-ami');
+  });
+
+  test('leaves multi-home unresolved when city matches multiple homes or no home is named', () => {
+    expect(resolveHomeFromText(homes, 'Code for Sarasota is 0124.')).toBeNull();
+    expect(resolveHomeFromText(homes, 'Code to get inside is 87705')).toBeNull();
+    expect(resolveHomeFromText(homes, 'Anna Maria and Sarasota code is 0124')).toBeNull();
+  });
+
+  test('resolves a multi-home account by unique street address', () => {
+    expect(resolveHomeFromText(homes, 'Gate code 4821 for 5723 Nutmeg Ave')).toBe('h-srq2');
+  });
+
+  test('fails closed when a message names one home street and another home city, but resolves per item quote', () => {
+    const full = 'Gate code 4821 for 421 Spring Avenue and Sarasota door code is 9911';
+    expect(resolveHomeFromText(homes, full)).toBeNull();
+    expect(resolveHomeForItem(homes, { quote: 'Gate code 4821 for 421 Spring Avenue' }, full)).toBe('h-ami');
+    expect(resolveHomeForItem(homes, { quote: 'Sarasota door code is 9911' }, full)).toBeNull();
   });
 });

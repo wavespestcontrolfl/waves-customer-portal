@@ -1,7 +1,7 @@
-// Reclaimed water half nitrogen (owner 2026-10-23) through the real plan engine and PostgreSQL (cloned schema): the v13 November 24-0-11 bag is
+// Reclaimed water half nitrogen (owner 2026-10-23) through the real plan engine and PostgreSQL (cloned schema): the v13 April 12x 24-0-11 bag is
 // sized for half the nitrogen when the visit's property is marked reclaimed, and the one halved target reaches the plan item, the completion
-// defaults, the yearly-limit read and the note the technician sees; the October Stonewall 0.37% 18-0-10 bag (a pre-emergent plus fertilizer) keeps its rate.
-// Synthetic data only. Skips without DATABASE_URL.
+// defaults, the yearly-limit read and the note the technician sees; the October Stonewall 0.37% 18-0-10 bag (a pre-emergent plus fertilizer) keeps its rate,
+// and December Nutra-TECH carries 0 lb N. Synthetic data only. Skips without DATABASE_URL.
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { buildPlanForService } = require('../services/waveguard-plan-engine');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
@@ -11,16 +11,12 @@ jest.setTimeout(60000);
 const KEY = 'fixture_v13_lawn_reclaimed';
 const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
 const DIMENSION = 'LESCO Stonewall 0.37% 18-0-10'; // October's bag since owner 2026-11-21 (its catalog name has no "Pre-Emergent Plus Fertilizer")
-const POTASH = 'LESCO 10-0-22 50% PolyPlus OPTI45 50% YaraRega 2% Fe 2% Mg KMAG MOP SOP Turfgrass Granular Fertilizer';
-const POTASH_NOTE = 'Reclaimed water: this bag carries the winter potash, so its full rate stays today.';
+const NUTRA = 'LESCO Nutra-TECH T&O Micronutrient Package';
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROPERTY_HISTORY', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TREATMENT_GUIDE',
   'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_TARGET'];
 const HALF_NOTE = 'Reclaimed water: half nitrogen today (0.375 lb N, 1.6 lb per 1,000).';
 const KEPT_NOTE = 'Reclaimed water: this bag carries the pre-emergent, so its full rate stays today.';
-// The day the trouble area and its fungicide evidence are recorded: the day before the 2026-11-10 visits. The plan reads an area and its
-// evidence only when they are dated on or before the visit's day (lawn-trouble-areas loadActiveAsOf). This was "yesterday" by the real
-// clock, which moved past the fixed visit day on 2026-11-12 ET and turned the fungus case red on every PR.
-const day = '2026-11-09';
+const day = '2026-04-09';
 
 describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
   const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
@@ -55,24 +51,24 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
       label_verified_at: new Date(), inventory_on_hand: 1000, inventory_unit: 'lb', active: true,
     }).returning('*');
     const [staged] = await knex('lawn_protocols').insert({ protocol_key: KEY, version: LAWN_V13_VERSION, name: 'Fixture v13', status: 'staged', grass_track: 'bermuda', region: 'swfl', effective_from: '2000-01-01' }).returning('*');
-    const [nov] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 11, window_key: 'nov_v13_spreader_feeding', title: 'November', visit_type: 'granular_production_plus_spots' }).returning('*');
+    const [apr] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 4, window_key: 'apr_v13_spreader_feeding', title: 'April', visit_type: 'granular_production_plus_spots' }).returning('*');
     await knex('lawn_protocol_products').insert({
-      lawn_protocol_window_id: nov.id, product_id: bag.id, product_name: F24, role: 'nutrition', application_mode: 'broadcast',
-      default_in_plan: true, rate_per_1000: null, rate_unit: 'lb_n', gates: JSON.stringify({ targetN: '0.75 lb N/1000', blackoutSensitive: true }),
+      lawn_protocol_window_id: apr.id, product_id: bag.id, product_name: F24, role: 'nutrition', application_mode: 'broadcast',
+      default_in_plan: true, rate_per_1000: null, rate_unit: 'lb_n', gates: JSON.stringify({ targetN: '0.75 lb N/1000', blackoutSensitive: true, northPortBlocked: true, planVisitsPerYear: 12 }),
     });
     const [oct] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 10, window_key: 'oct_v13_spreader_fall', title: 'October', visit_type: 'granular_production_plus_spots' }).returning('*');
     await knex('lawn_protocol_products').insert({
       lawn_protocol_window_id: oct.id, product_id: dimension.id, product_name: DIMENSION, role: 'nutrition', application_mode: 'broadcast',
       default_in_plan: true, rate_per_1000: 4.04, rate_unit: 'lb', gates: JSON.stringify({ targetN: '0.73 lb N/1000', targetK2O: '0.4 lb K2O/1000', blackoutSensitive: true }),
     });
-    const [potash] = await knex('products_catalog').insert({
-      name: POTASH, category: 'fertilizer', product_type: 'fertilizer', default_rate_per_1000: 4.5, rate_unit: 'lb', analysis_n: 10, analysis_p: 0, analysis_k: 22,
-      label_verified_at: new Date(), inventory_on_hand: 1000, inventory_unit: 'lb', active: true,
+    const [nutra] = await knex('products_catalog').insert({
+      name: NUTRA, category: 'micronutrient', product_type: 'fertilizer', default_rate_per_1000: 6, rate_unit: 'fl oz', analysis_n: 0, analysis_p: 0, analysis_k: 0,
+      label_verified_at: new Date(), inventory_on_hand: 1000, inventory_unit: 'fl oz', active: true,
     }).returning('*');
-    const [dec] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 12, window_key: 'dec_v13_spreader_potash', title: 'December', visit_type: 'granular_production_plus_spots' }).returning('*');
+    const [dec] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 12, window_key: 'dec_v13_spreader_feeding', title: 'December', visit_type: 'hose_production_plus_spots', production_mode: 'main_reel_plus_spot_backpack', default_carrier_gal_per_1000: 1 }).returning('*');
     await knex('lawn_protocol_products').insert({
-      lawn_protocol_window_id: dec.id, product_id: potash.id, product_name: POTASH, role: 'nutrition', application_mode: 'broadcast',
-      default_in_plan: true, rate_per_1000: null, rate_unit: 'lb_n', gates: JSON.stringify({ targetN: '0.45 lb N/1000', targetK2O: '0.99 lb K2O/1000', blackoutSensitive: true }),
+      lawn_protocol_window_id: dec.id, product_id: nutra.id, product_name: NUTRA, role: 'micronutrient', application_mode: 'broadcast',
+      default_in_plan: true, rate_per_1000: 6, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: JSON.stringify({ requiresZeroNP: true }),
     });
     const [equipment] = await knex('equipment_systems').insert({ name: 'Fixture rig', system_type: 'skid', tank_capacity_gal: 110, active: true }).returning('*');
     await knex('equipment_calibrations').insert({ equipment_system_id: equipment.id, carrier_gal_per_1000: 1, active: true });
@@ -101,7 +97,7 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
         });
       }
     }
-    return f.visit(0, { scheduled_date: date });
+    return f.visit(0, { scheduled_date: date, recurring_pattern: 'monthly' });
   }
   const plan = (visit) => buildPlanForService(visit.id, { db: knex, includeCompletionDefaults: true });
   const bagOf = (list, name = F24) => list.find((item) => item.product?.name === name);
@@ -112,7 +108,7 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
   test('reclaimed, gate on: 1.5625 lb per 1,000 (15.6 lb on 10,000 sq ft) in the plan item, the completion default and the limit read, with the note', async () => {
     const spy = limitsSpy();
     try {
-      const result = await plan(await visitOn('2026-11-10', { water: COUNTY }));
+      const result = await plan(await visitOn('2026-04-10', { water: COUNTY }));
       const item = bagOf(result.mixCalculator.items);
       expect(item.mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.375, amountUnit: 'lb' });
       expect(item.mix.ratePer1000).toBeCloseTo(1.5625, 4);
@@ -128,31 +124,19 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
   });
 
   test('an office value of "not reclaimed" beats a county meter; an office value of "reclaimed" needs no meter', async () => {
-    const no = bagOf((await plan(await visitOn('2026-11-10', { water: { value: false, source: 'office' } }))).mixCalculator.items);
+    const no = bagOf((await plan(await visitOn('2026-04-10', { water: { value: false, source: 'office' } }))).mixCalculator.items);
     expect(no.mix.ratePer1000).toBeCloseTo(3.125, 3);
     expect(JSON.stringify(no.gateNotes)).not.toContain('reclaimedNitrogen');
-    const yes = bagOf((await plan(await visitOn('2026-11-10', { water: { value: true, source: 'office' } }))).mixCalculator.items);
+    const yes = bagOf((await plan(await visitOn('2026-04-10', { water: { value: true, source: 'office' } }))).mixCalculator.items);
     expect(yes.mix.ratePer1000).toBeCloseTo(1.5625, 4);
   });
 
   test.each([['never checked (NULL)', null], ['checked, not reclaimed', { value: false, source: 'county_meter' }]])('%s: the visit\'s 0.75 lb N (3.125 lb per 1,000), no note', async (_label, water) => {
-    const result = await plan(await visitOn('2026-11-10', { water }));
+    const result = await plan(await visitOn('2026-04-10', { water }));
     const item = bagOf(result.mixCalculator.items);
     expect(item.mix.ratePer1000).toBeCloseTo(3.125, 3);
     expect(item.mix.targetNPer1000).toBe(0.75);
     expect(JSON.stringify(result)).not.toContain('reclaimedNitrogen');
-  });
-
-  test('reclaimed with active fungus in November: the smaller target (0.375), BOTH notes (half nitrogen and the fungus spreader instruction), in the plan and the completion defaults', async () => {
-    const result = await plan(await visitOn('2026-11-10', { water: COUNTY, areas: [{ type: 'fungus', target: 'Large patch' }] }));
-    const item = bagOf(result.mixCalculator.items);
-    expect(item.mix.targetNPer1000).toBe(0.375);
-    expect(item.gateNotes).toEqual(expect.arrayContaining([
-      { key: 'reclaimedNitrogen', severity: 'note', text: HALF_NOTE },
-      { key: 'activeFungusNitrogen', severity: 'note', text: 'Active large patch mapped. Close the spreader over the patch and 6 ft around it.' },
-    ]));
-    const defaulted = bagOf(result.completionDefaults.items);
-    expect(defaulted.gateNotes.map((note) => note.key)).toEqual(expect.arrayContaining(['reclaimedNitrogen', 'activeFungusNitrogen']));
   });
 
   test('October Stonewall 0.37% 18-0-10 (a pre-emergent plus fertilizer bag) keeps its 4.04 lb and says why', async () => {
@@ -168,19 +152,15 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
     expect(JSON.stringify(plain.gateNotes)).not.toContain('reclaimedNitrogen');
   });
 
-  test('December 10-0-22 (a lb_n row that states K2O) keeps its 4.5 lb on a reclaimed lawn and says why; not reclaimed is the same amount without the note', async () => {
-    const item = bagOf((await plan(await visitOn('2026-12-10', { water: COUNTY }))).mixCalculator.items, POTASH);
+  test('December Nutra-TECH carries 0 lb N on a reclaimed lawn with no reclaimed-nitrogen note', async () => {
+    const item = bagOf((await plan(await visitOn('2026-12-10', { water: COUNTY }))).mixCalculator.items, NUTRA);
     expect(item).toBeDefined();
-    expect(item.mix.ratePer1000).toBeCloseTo(4.5, 3);
-    expect(item.mix.targetNPer1000).toBe(0.45);
-    expect(item.gateNotes).toContainEqual({ key: 'reclaimedNitrogen', severity: 'note', text: POTASH_NOTE });
-    const plain = bagOf((await plan(await visitOn('2026-12-10'))).mixCalculator.items, POTASH);
-    expect(plain.mix.ratePer1000).toBeCloseTo(4.5, 3);
-    expect(JSON.stringify(plain.gateNotes)).not.toContain('reclaimedNitrogen');
+    expect(item.mix.ratePer1000).toBeCloseTo(6, 3);
+    expect(JSON.stringify(item.gateNotes)).not.toContain('reclaimedNitrogen');
   });
 
   test('after a customer merge the visit still points at the loser\'s deactivated property: the winner\'s active property at the same address decides', async () => {
-    const visit = await visitOn('2026-11-10', { water: COUNTY });
+    const visit = await visitOn('2026-04-10', { water: COUNTY });
     const key = require('../services/customer-properties').addressKey({ address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201' });
     await knex('customer_properties').where({ id: visit.property_id }).update({ address_key: key });
     const active = await knex('customer_properties').where({ id: visit.property_id }).first();
@@ -201,13 +181,13 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
   });
 
   test('inside a transaction (packet closeout) the plan reads the property through a savepoint and still halves', async () => {
-    const visit = await visitOn('2026-11-10', { water: COUNTY });
+    const visit = await visitOn('2026-04-10', { water: COUNTY });
     const result = await knex.transaction((trx) => buildPlanForService(visit.id, { db: trx, includeCompletionDefaults: true }));
     expect(bagOf(result.mixCalculator.items).mix.ratePer1000).toBeCloseTo(1.5625, 4);
   });
 
   test('a failed property read: the strict plan throws, the lenient plan keeps the normal target and still builds', async () => {
-    const visit = await visitOn('2026-11-10', { water: COUNTY });
+    const visit = await visitOn('2026-04-10', { water: COUNTY });
     const service = require('../services/lawn-reclaimed-water');
     const spy = jest.spyOn(service, 'isReclaimedService').mockImplementation(async (_knex, _svc, { strict } = {}) => {
       if (strict) throw Object.assign(new Error('db down'), { code: 'ECONNRESET' });

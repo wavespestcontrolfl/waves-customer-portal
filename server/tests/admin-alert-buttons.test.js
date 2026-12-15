@@ -15,6 +15,7 @@ jest.mock('../services/alert-call-button', () => ({
   buttonHandler: { live: jest.fn(() => true), run: jest.fn() },
 }));
 jest.mock('../services/sms-operational-actions', () => ({ settleCommitmentsForDoneAlert: jest.fn(async () => 1) }));
+jest.mock('../services/audit-log', () => ({ auditBellButtonTap: jest.fn(async () => null) }));
 
 let mockRow;
 let mockReread; // the row a lost claim reads back: every read after the first
@@ -45,6 +46,7 @@ jest.mock('../models/db', () => {
 
 const NotificationService = require('../services/notification-service');
 const { settleCommitmentsForDoneAlert } = require('../services/sms-operational-actions');
+const { auditBellButtonTap } = require('../services/audit-log');
 const { buttonHandler } = require('../services/referral-inbound-bell');
 const { buttonHandler: bidHandler } = require('../services/bid-desk/alert-buttons');
 const logger = require('../services/logger');
@@ -59,7 +61,7 @@ const BUTTONS = {
     { id: 'dismiss', label: 'Not a referral' },
   ],
 };
-const row = (over = {}) => ({ id: ID, done_at: null, version: VERSION, metadata: { buttons: BUTTONS, subject: { type: 'customer', id: 'c-1' } }, ...over });
+const row = (over = {}) => ({ id: ID, category: 'referral', done_at: null, version: VERSION, metadata: { buttons: BUTTONS, subject: { type: 'customer', id: 'c-1' } }, ...over });
 const tap = (over = {}) => runAlertButton({ notificationId: ID, actionId: 'confirm', version: VERSION, technicianId: 't-1', role: 'admin', ...over });
 
 // The tap record finishTap appended, and the claim that came before it.
@@ -272,5 +274,25 @@ describe('close-only buttons (close_note): the bell\'s own Done with the button\
     mockRow = closeRow({ metadata: { buttons: { kind: 'close_note', items: [{ id: 'refunded', label: 'Refunded' }] } } });
     await expect(tap({ actionId: 'refunded' })).resolves.toMatchObject({ status: 409, body: { error: 'unknown_action' } });
     expect(NotificationService.markAdminDone).not.toHaveBeenCalled();
+  });
+});
+
+describe('tap telemetry (audit_log, zero PII)', () => {
+  test('every finished tap logs category, buttonKind, actionId, and outcome to audit_log without failing the tap if audit throws', async () => {
+    buttonHandler.run.mockResolvedValueOnce({ ok: true, keepOpen: true, message: 'Calling your phone now.' });
+    mockRow = row({ category: 'inbound_sms' });
+    await expect(tap()).resolves.toEqual({ status: 200, body: { success: true, message: 'Calling your phone now.', open: true } });
+    expect(auditBellButtonTap).toHaveBeenCalledWith({
+      actorId: 't-1',
+      notificationId: ID,
+      category: 'inbound_sms',
+      buttonKind: 'referral_inbound',
+      actionId: 'confirm',
+      outcome: 'started',
+    });
+
+    auditBellButtonTap.mockRejectedValueOnce(new Error('audit unavailable'));
+    buttonHandler.run.mockResolvedValueOnce({ ok: true, message: 'Done.' });
+    await expect(tap()).resolves.toEqual({ status: 200, body: { success: true, message: 'Done.' } });
   });
 });

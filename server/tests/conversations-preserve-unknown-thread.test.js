@@ -12,7 +12,9 @@ function mockChain(table) {
   const rec = (op) => (...args) => { c._ops.push([op, ...args]); return c; };
   c.where = rec('where'); c.whereNull = rec('whereNull'); c.whereRaw = rec('whereRaw');
   c.orderBy = rec('orderBy'); c.limit = rec('limit'); c.forUpdate = rec('forUpdate');
+  c.select = rec('select');
   c.first = async () => {
+    if (table === 'messages') return { message_count: 1, last_message_at: null, last_inbound_at: null };
     const whereCustomer = c._ops.some(([op, a]) => op === 'where' && a && typeof a === 'object' && a.customer_id);
     if (table === 'conversations' && whereCustomer) return mockState.customerThread;
     if (table === 'conversations' && c._ops.some(([op]) => op === 'whereRaw')) return mockState.unknownThread;
@@ -57,4 +59,32 @@ test('without the flag the unknown thread is promoted as before', async () => {
   const t = await findOrCreateThread(base);
   expect(mockCalls.some(([op, table, patch]) => op === 'update' && table === 'conversations' && patch.customer_id === 'cust-a')).toBe(true);
   expect(t).toBeTruthy();
+});
+
+test('merging an unknown thread into an existing customer thread preserves peer triage state and clears closed source pin', async () => {
+  mockState.customerThread = { id: 'thread-a', customer_id: 'cust-a', metadata: {} };
+  mockState.unknownThread = {
+    id: 'unknown-1',
+    customer_id: null,
+    contact_phone: '+19415550100',
+    metadata: {
+      inbox_peer_triage: {
+        '9415550100': { handledAt: null, handledBy: null, pinnedAt: '2026-12-08T12:00:00.000Z' },
+      },
+    },
+  };
+
+  const t = await findOrCreateThread(base);
+  expect(t.id).toBe('thread-a');
+  expect(mockDb.raw).toHaveBeenCalledWith(
+    expect.stringContaining('jsonb_set'),
+    ['9415550100', JSON.stringify({ handledAt: null, handledBy: null, pinnedAt: '2026-12-08T12:00:00.000Z' })],
+  );
+  const closeUpdate = mockCalls.find(([op, table, patch]) => op === 'update' && table === 'conversations' && patch.status === 'closed');
+  expect(closeUpdate).toBeTruthy();
+  expect(closeUpdate[2].inbox_pinned_at).toBeNull();
+  expect(mockDb.raw).toHaveBeenCalledWith(
+    expect.stringContaining("#- ARRAY['inbox_peer_triage'"),
+    ['9415550100'],
+  );
 });

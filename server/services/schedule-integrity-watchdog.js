@@ -800,22 +800,31 @@ async function runInner({ now = new Date() } = {}) {
   // The bell's version is its finding (findingKey: issues, pattern, planned and recorded counts),
   // so a standing bell rings again only when the finding changes. (The evidenceKey moves with every
   // routine visit edit, so it rang the same standing gap again, unread and no longer Done.)
-  alerts.push(...acceptedGaps.map((gap) => [
-      // Stable per estimate+family — NOT the evidenceKey (that hashes every
-      // family row's row_revision/scheduled_date and churns on every
-      // routine edit, which minted a fresh row daily for the same standing
-      // gap). The findingKey rides as dedupeVersion below: a version change
-      // re-surfaces this ONE row unread instead of adding a second.
-      `accepted-schedule:${gap.estimateId}:${gap.serviceFamily}`,
-      gap.customerName ? `Accepted recurring plan needs schedule review — ${gap.customerName}` : 'Accepted recurring plan needs schedule review',
-      `The accepted ${gap.serviceFamily.replace(/_/g, ' ')} plan calls for ${gap.pattern.replace(/_/g, ' ')} service (${gap.expectedVisits} applications). ` +
-        `The linked schedule has ${gap.recordedVisits} working/completed applications. Review: ${gap.issues.map((issue) => issue.replace(/_/g, ' ')).join('; ')}. ` +
-        'Check any later amendment or cancellation before changing appointments or prices.',
-      { estimate_id: gap.estimateId, customer_id: gap.customerId, issues: gap.issues,
-        expected_pattern: gap.pattern, expected_visits: gap.expectedVisits, appointment_ids: gap.appointmentIds },
-      { link: `/admin/customers?customerId=${encodeURIComponent(gap.customerId)}`, refreshOnDedupe: true,
-        ...findingVersion(gap.findingKey) },
-  ]));
+  alerts.push(...acceptedGaps.map((gap) => {
+      const familyLabel = gap.serviceFamily.replace(/_/g, ' ');
+      const patternLabel = gap.pattern.replace(/_/g, ' ');
+      const issueLabel = gap.issues.map((issue) => issue.replace(/_/g, ' ')).join('; ');
+      // Lead with the review reason + counts so the 110-char bell preview never cuts off
+      // before naming why the schedule needs review (e.g., 4/4 visits with spacing drift).
+      const body = `Review: ${issueLabel} (${familyLabel}, ${patternLabel}: ${gap.recordedVisits}/${gap.expectedVisits} visits).`;
+      const detail = `The accepted ${familyLabel} plan calls for ${patternLabel} service (${gap.expectedVisits} applications). ` +
+        `The linked schedule has ${gap.recordedVisits} working/completed applications. Review: ${issueLabel}. ` +
+        'Check any later amendment or cancellation before changing appointments or prices.';
+      return [
+        // Stable per estimate+family — NOT the evidenceKey (that hashes every
+        // family row's row_revision/scheduled_date and churns on every
+        // routine edit, which minted a fresh row daily for the same standing
+        // gap). The findingKey rides as dedupeVersion below: a version change
+        // re-surfaces this ONE row unread instead of adding a second.
+        `accepted-schedule:${gap.estimateId}:${gap.serviceFamily}`,
+        gap.customerName ? `Accepted recurring plan needs schedule review — ${gap.customerName}` : 'Accepted recurring plan needs schedule review',
+        body,
+        { estimate_id: gap.estimateId, customer_id: gap.customerId, issues: gap.issues,
+          expected_pattern: gap.pattern, expected_visits: gap.expectedVisits, appointment_ids: gap.appointmentIds },
+        { link: `/admin/customers?customerId=${encodeURIComponent(gap.customerId)}`, detail, refreshOnDedupe: true,
+          ...findingVersion(gap.findingKey) },
+      ];
+    }));
 
   // Last: a churned customer's leftover work never starves the money pages
   // above under the per-run cap.
@@ -885,8 +894,8 @@ async function runInner({ now = new Date() } = {}) {
 
 // One finding to the bell: [dedupeKey, title, body, metadata, options].
 // Returns the notification result; realRing says whether it was a real ring.
-async function ringAlert(episodes, dedupeKey, title, body, metadata, { link = '/admin/dispatch', detail, refreshOnDedupe, bumpOnRefresh, ringOnRefresh, dedupeVersion } = {}) {
-  // bell: true — under GATE_ADMIN_BELL_POLICY the 'alert' category is
+async function ringAlert(episodes, dedupeKey, title, body, metadata, { category = 'alert', link = '/admin/dispatch', detail, refreshOnDedupe, bumpOnRefresh, ringOnRefresh, dedupeVersion } = {}) {
+  // bell: true — under GATE_ADMIN_BELL_POLICY 'alert' and 'billing' are
   // silenced-by-default (OVERRIDABLE_CATEGORIES), so without the explicit
   // site-level tag these money-loss pages would return a suppressed
   // sentinel instead of ringing.
@@ -909,8 +918,8 @@ async function ringAlert(episodes, dedupeKey, title, body, metadata, { link = '/
   // Episodes: the reopen wrapper (an auto-cleared row rings again; a
   // standing one is a silent dedupe). Killed: exactly the pre-episode call.
   const created = episodes
-    ? await alertEpisodes.raiseAdminAlertWithReopen('alert', title, body, alertOpts)
-    : await NotificationService.notifyAdmin('alert', title, body, alertOpts);
+    ? await alertEpisodes.raiseAdminAlertWithReopen(category, title, body, alertOpts)
+    : await NotificationService.notifyAdmin(category, title, body, alertOpts);
   // NotificationService.create swallows insert errors into a null result;
   // this job's ONLY output is the bell, so a lost bell must fail the run
   // loudly instead of logging success. Internal-test suppression
@@ -1270,8 +1279,12 @@ function unpricedSeriesAlerts({ upcomingByRoot, overdueByRoot, completedByRoot, 
   roots.sort((a, b) => urgency(a) - urgency(b));
   // Under episodes a standing bell's text follows the series through a quiet
   // refresh that never re-rings it, so a person's read stands; a reopen still
-  // rings (raiseAdminAlertWithReopen).
-  const quiet = episodes ? { refreshOnDedupe: true, ringOnRefresh: () => false } : {};
+  // rings (raiseAdminAlertWithReopen). Filed under 'billing' so quiet-72h and
+  // age30 retention never drop unpaid annual prepay or unpriced-series alerts
+  // (KEEP_UNTIL_SETTLED_CATEGORIES; owner ruling 2026-12-06).
+  const alertOptions = episodes
+    ? { category: 'billing', refreshOnDedupe: true, ringOnRefresh: () => false }
+    : { category: 'billing' };
   return roots.map((root) => {
     const up = upcomingByRoot.get(root);
     const done = completedByRoot.get(root);
@@ -1297,7 +1310,7 @@ function unpricedSeriesAlerts({ upcomingByRoot, overdueByRoot, completedByRoot, 
           episode_started_at: new Date(Math.min(bellSince.get(root) ?? Infinity, now.getTime())).toISOString(),
           ...(held ? { held: held.state, visit_date: lead.service_date } : {}),
         } : {}) },
-      quiet,
+      alertOptions,
     ];
   });
 }

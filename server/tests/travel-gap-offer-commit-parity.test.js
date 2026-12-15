@@ -230,14 +230,14 @@ describe('router minutes: the offer mirror and the booking check credit a stop f
     return { credit: rows[0].expectedMinutes, offerFits, checkFits: clash.length === 0 };
   }
 
-  test('plan mode: the stop credits 35 and both sides accept the next hour', async () => {
+  test('plan mode: the stop credits 25 and both sides accept the next hour', async () => {
     process.env.GATE_SCHEDULING_CAPACITY = 'plan';
-    expect(await nextHour(booked())).toEqual({ credit: 35, offerFits: true, checkFits: true });
+    expect(await nextHour(booked())).toEqual({ credit: 25, offerFits: true, checkFits: true });
   });
 
-  test('plan mode: a pest re-service credits 20 on both sides', async () => {
+  test('plan mode: a pest re-service credits 15 on both sides', async () => {
     process.env.GATE_SCHEDULING_CAPACITY = 'plan';
-    expect(await nextHour(booked({ is_callback: true }))).toEqual({ credit: 20, offerFits: true, checkFits: true });
+    expect(await nextHour(booked({ is_callback: true }))).toEqual({ credit: 15, offerFits: true, checkFits: true });
   });
 
   test('the table off: both sides keep the catalog 45 and refuse the same hour', async () => {

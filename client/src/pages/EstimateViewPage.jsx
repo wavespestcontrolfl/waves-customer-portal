@@ -60,6 +60,7 @@ import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimat
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
+import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
 import {
   ACH_CONSENT_TEXT, AFTER_VISIT_CARD_CONSENT_TEXT, AFTER_VISIT_CONSENT_VERSION, AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT, AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT, CARD_CONSENT_TEXT, CONSENT_VERSION, CONSENT_VERSION_STALE_CODE, CONSENT_VERSION_STALE_MESSAGE, PREPAY_ACH_CONSENT_TEXT, PREPAY_CARD_CONSENT_TEXT, clearLatchedConsentVersion, consentAttestation, latchConsentVersion, latchedConsentVersionIsCurrent,
@@ -3034,58 +3035,33 @@ function DepositModal({ intent, token, onSuccess, onCancel, creditTarget = 'your
         buttonTheme: { applePay: 'black', googlePay: 'black' },
         buttonType: { applePay: 'buy', googlePay: 'buy' },
         buttonHeight: 48,
-        paymentMethodOrder: ['applePay', 'googlePay', 'link'],
-        paymentMethods: { googlePay: 'auto' },
+        ...EXPRESS_WALLET_OPTIONS,
       });
       express.on('ready', (ev) => {
         if (!cancelled && ev?.availablePaymentMethods) setExpressAvailable(true);
       });
-      express.on('confirm', async () => {
+      let expressConfirming = false;
+      express.on('confirm', async (event) => {
+        if (cancelled || expressConfirming) {
+          event?.paymentFailed?.({ reason: 'fail' });
+          return;
+        }
+        expressConfirming = true;
         setError(null);
         setSubmitting(true);
-        try {
-          // Wallet PREFLIGHT (Codex #2705 r4) — obey the verdict: it
-          // re-checks the live deposit gates AND verifies the PI is at
-          // face value (a failed manual-card finalize can leave it at the
-          // surcharged total; wallets pay face). ok !== true means DO NOT
-          // confirm.
-          const pre = await fetch(`${API_BASE}/public/estimates/${token}/deposit-reset`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paymentIntentId: intent.paymentIntentId }),
-          });
-          const preData = await pre.json().catch(() => ({}));
-          if (pre.status === 409 && preData.exemptReason) {
-            // Gate flipped off / already accepted mid-modal — nothing owed.
-            onSuccessRef.current(null);
-            return;
-          }
-          if (!pre.ok || preData.ok !== true) {
-            setError(preData.error || 'A card verification is still pending on this deposit — finish it, or wait a moment and try again.');
-            setSubmitting(false);
-            return;
-          }
-          const result = await stripe.confirmPayment({
-            elements,
-            confirmParams: { return_url: window.location.href },
-            redirect: 'if_required',
-          });
-          if (result.error) {
-            setError(result.error.message || 'Payment did not go through. Try another card.');
-            setSubmitting(false);
-            return;
-          }
-          const pi = result.paymentIntent;
-          if (pi && pi.status === 'succeeded') {
-            onSuccessRef.current(pi.id);
-            return;
-          }
-          setError(pi && pi.status === 'processing' ? PROCESSING_MSG : 'Payment is still pending. Try again in a moment.');
-          setSubmitting(false);
-        } catch {
-          setError('Payment did not go through. Try again.');
-          setSubmitting(false);
-        }
+        await runDepositExpressConfirm({
+          event,
+          apiBase: API_BASE,
+          token,
+          paymentIntentId: intent.paymentIntentId,
+          stripe,
+          elements,
+          onSuccessRef,
+          setError,
+          setSubmitting,
+          resetLock: () => { expressConfirming = false; },
+          processingMsg: PROCESSING_MSG,
+        });
       });
       if (expressMountRef.current) express.mount(expressMountRef.current);
 
@@ -5156,6 +5132,24 @@ function AcceptanceModeCard({ acceptance }) {
   );
 }
 
+function AcceptanceFallbackSection({ acceptance, token, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
+  const showMultiHourRequest = acceptance.mode === 'multi_hour_office_schedule' && firstVisitRequestOffered && !existingAppointment;
+  return (
+    <>
+      <AcceptanceModeCard acceptance={acceptance} />
+      {showMultiHourRequest ? (
+        <FirstVisitRequest
+          token={token}
+          multiHour
+          pending={pendingFirstVisitRequest}
+          disabled={readOnlyPreview || ctaPhase === 'submitting'}
+          onSent={onSent}
+        />
+      ) : null}
+    </>
+  );
+}
+
 // Rendered in place of the slot picker / accept CTA when the estimate is
 // review-before-booking (cta.reviewBeforeBooking — e.g. a priced termite
 // trenching quote): NOT a terminal state. The price cards and Ask-Waves stay
@@ -5314,6 +5308,7 @@ const SERVICE_CARD_HEADLINES = {
 const SERVICE_DETAILS_KEYS = new Set([
   'pest_control', 'mosquito', 'termite_bait', 'lawn_care', 'tree_shrub',
   'bora_care', 'termite_trenching', 'pre_slab_termiticide', 'commercial_proposal', 'termite_foam', 'rodent',
+  'german_roach', 'bed_bug', 'flea', 'wasp', 'mosquito_misting',
 ]);
 
 const ONE_TIME_SPECIALTY_GUIDE_MAP = {
@@ -5324,8 +5319,17 @@ const ONE_TIME_SPECIALTY_GUIDE_MAP = {
   rodent: 'rodent', rodent_exclusion: 'rodent', exclusion: 'rodent', exclusion_v2: 'rodent',
   rodent_trapping: 'rodent', trap_only: 'rodent', trap_only_retainer: 'rodent',
   rodent_sanitation: 'rodent', rodent_inspection: 'rodent',
-  rodent_dead_animal_removal: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent',
+  rodent_dead_animal_removal: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent', rodent_monitoring: 'rodent',
+  rodent_guarantee: 'rodent', rodent_guarantee_combo: 'rodent',
   rodent_plugging: 'rodent', rodent_wire_mesh: 'rodent', rodent_bird_box: 'rodent',
+  german_roach: 'german_roach', roach_cleanout: 'german_roach', german_cockroach: 'german_roach',
+  roach_2_visit: 'german_roach', roach_4_visit: 'german_roach', commercial_roach: 'german_roach',
+  bed_bug: 'bed_bug', bedbug: 'bed_bug', bed_bug_heat: 'bed_bug', bed_bug_chemical: 'bed_bug', bed_bug_hybrid: 'bed_bug', bed_bugs: 'bed_bug',
+  flea: 'flea', flea_treatment: 'flea', flea_cleanout: 'flea', flea_interior: 'flea', flea_yard: 'flea', flea_tick: 'flea', flea_package: 'flea',
+  wasp: 'wasp', wasp_nest: 'wasp', wasp_hornet: 'wasp', hornet: 'wasp', yellow_jacket: 'wasp', yellowjacket: 'wasp', stinging_insect: 'wasp', stinging_insect_v2: 'wasp',
+  mosquito_misting: 'mosquito_misting', mosquito_misting_install: 'mosquito_misting', mosquito_misting_installation: 'mosquito_misting', mosquito_misting_service: 'mosquito_misting',
+  mosquito_misting_refill: 'mosquito_misting', mosquito_misting_system: 'mosquito_misting', misting_system: 'mosquito_misting',
+  misting_install: 'mosquito_misting', misting_service: 'mosquito_misting',
 };
 
 const SPECIALTY_GUIDE_META = {
@@ -5343,6 +5347,11 @@ const SPECIALTY_GUIDE_META = {
     bullets: ['Work covers only the trapping, exclusion sealing, sanitation, or odor steps listed on your estimate.', 'Provide clear attic-hatch and perimeter access, and keep pets clear of traps and active work areas.', 'Trapping-only and spot sealing carry no 1-year re-entry guarantee unless explicitly included on your quote.'],
     reentryBullets: ['Covers the trapping, structural exclusion sealing, and cleanup steps listed on your estimate, with photo-documented closures.', 'Provide clear attic-hatch and perimeter access, trim roofline branches where accessible, and keep pets indoors during service.', 'Includes a 1-year re-entry guarantee covering up to 4 callback visits within 12 months on sealed points.'],
   },
+  german_roach: { label: 'German Roach Cleanout', bullets: ['Applies targeted gel bait, IGR, and non-repellent crack-and-crevice treatments across kitchens, baths, and harborages.', 'Clear sink cabinets and pull light appliances away from walls before arrival; avoid household sprays over treated baits.', 'Visit 2 follows ~14 days later to inspect monitors and treat newly hatched nymphs.'] },
+  bed_bug: { label: 'Bed Bug Treatment', bullets: ['Delivers thermal and/or residual treatment scoped to affected bedrooms, furniture seams, and harborages.', 'Finish bagging, hot-water laundering, and floor clearance before arrival.', 'Keep people and pets clear during treatment; 10–14 day egg-hatch verification follows where quoted.'] },
+  flea: { label: 'Flea Treatment', bullets: ['Breaks the flea egg cycle using interior IGR/adulticide and shaded yard harborage treatment when quoted.', 'Treat pets with vet-approved flea control on or before service day, wash bedding hot, and clear/mow yard areas if included.', 'Vacuum daily for 10–14 days after drying to trigger cocooned pupae emergence into the treated surface residual.'] },
+  wasp: { label: 'Wasp & Hornet', bullets: ['Knocks down active nests on eaves, shrubs, or ground harborages and removes reachable spent comb when quoted.', 'Keep people and pets indoors during treatment; stays within extension-pole reach without opening siding or masonry.', 'Honeybee colonies are referred to a licensed local beekeeper for live relocation.'] },
+  mosquito_misting: { label: 'Mosquito Misting', bullets: ['Installs perimeter nozzle lines and tank or performs concentrate recharge and nozzle/filter calibration as quoted.', 'New installations require a nearby outdoor GFCI outlet and accessible exterior hose spigot.', 'Cycles run primarily at dawn/dusk with nozzles aimed away from pools, koi ponds, and dining areas.'] },
 };
 
 const SERVICE_DETAILS_GUIDE_META = {
@@ -5486,18 +5495,34 @@ function guideRowHasPositivePrice(item) {
   return posGuideNum(item.pricePerApplication) && posGuideNum(item.frequencyPerYear ?? item.visitsPerYear);
 }
 
+const GUIDE_TEXT_MATCHERS = [
+  [/\bpre[- ]?slab\b|\bpreslab\b/i, 'pre_slab_termiticide'],
+  [/\btermite\s+trench\w*\b|\btrenching\b/i, 'termite_trenching'],
+  [/\bbora[- ]?care\b|\bboracare\b/i, 'bora_care'],
+  [/\b(?:termite|drywood)\s+foam\b/i, 'termite_foam'],
+  [/\brodent\b|\bexclusion\b|\btrap_only\b|\bdead\s+rodent\b|\bdead\s+animal\b/i, 'rodent'],
+  [/\bgerman\s+(?:roach|cockroach)\b|\broach\s+cleanout\b|\bcommercial\s+roach\b/i, 'german_roach'],
+  [/\bbed\s*bugs?\b/i, 'bed_bug'],
+  [/\bfleas?\b/i, 'flea'],
+  [/\b(?:mosquito\s+misting|misting\s+(?:system|install|service|refill))\b/i, 'mosquito_misting'],
+  [/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b|\bstinging\s+insect/i, 'wasp'],
+];
+
+const GENERIC_GUIDE_RAW_KEYS = new Set(['', 'one_time', 'custom', 'pest', 'commercial', 'other']);
+
 function guideKeyForOneTimeItem(item) {
   if (!guideRowHasPositivePrice(item)) return null;
   const raw = String(item.service || item.serviceKey || '').toLowerCase().trim();
-  if (raw && ONE_TIME_SPECIALTY_GUIDE_MAP[raw]) return ONE_TIME_SPECIALTY_GUIDE_MAP[raw];
-  const text = `${item.service || ''} ${item.label || ''} ${item.name || ''} ${item.description || ''}`;
-  if (/\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i.test(text)) return null;
-  if (/\bpre[- ]?slab\b|\bpreslab\b/i.test(text)) return 'pre_slab_termiticide';
-  if (/\btermite\s+trench\w*\b|\btrenching\b/i.test(text)) return 'termite_trenching';
-  if (/\bbora[- ]?care\b|\bboracare\b/i.test(text)) return 'bora_care';
-  if (/\b(?:termite|drywood)\s+foam\b/i.test(text)) return 'termite_foam';
-  if (/\brodent\b|\bexclusion\b|\btrap_only\b|\bdead\s+rodent\b|\bdead\s+animal\b/i.test(text)) return 'rodent';
-  return null;
+  const text = `${item.label || ''} ${item.name || ''} ${item.description || ''}`;
+  const isHoneybee = /\bhoney\s*bees?\b|\bbeehive\b/i.test(text) && !/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b/i.test(text);
+  if (raw && ONE_TIME_SPECIALTY_GUIDE_MAP[raw]) {
+    const mapped = ONE_TIME_SPECIALTY_GUIDE_MAP[raw];
+    return mapped === 'wasp' && isHoneybee ? null : mapped;
+  }
+  if (!GENERIC_GUIDE_RAW_KEYS.has(raw)) return null;
+  if (/\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i.test(text) || isHoneybee) return null;
+  const match = GUIDE_TEXT_MATCHERS.find(([re]) => re.test(text));
+  return match ? match[1] : null;
 }
 
 function OneTimeGuideRows({ items, serviceDetailsRequest }) {
@@ -5534,9 +5559,14 @@ export function ProposalGuideRows({ proposal, token, terminalState, preview, ena
   const priced = rows.filter(guideRowHasPositivePrice);
   if (!priced.length) return null;
   const disabled = terminalState === 'expired' || terminalState === 'declined';
-  const keys = Array.isArray(proposal.guideKeys) && proposal.guideKeys.length ? [...new Set(['commercial_proposal', ...proposal.guideKeys])] : ['commercial_proposal'];
-  const seen = new Set(keys);
-  for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k && !seen.has(k)) { seen.add(k); keys.push(k); } }
+  const keys = Array.isArray(proposal.guideKeys)
+    ? [...new Set(proposal.guideKeys)]
+    : (() => {
+      const s = new Set(['commercial_proposal']);
+      for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k) s.add(k); }
+      return [...s];
+    })();
+  if (!keys.length) return null;
   const rodentReentry = priced.some((r) => hasIncludedReentryGuarantee(r));
   const trenchingWarranty = priced.some((r) => hasPurchasedTrenchingWarranty(r));
   const pestRecurringOnly = proposal.pestRecurringOnly === true;
@@ -6545,6 +6575,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [selected, setSelected] = useState({});
   const [selectedAddOns, setSelectedAddOns] = useState({});
   const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [firstVisitService, setFirstVisitService] = useState(null);
+  const [slotMultiHourOverride, setSlotMultiHourOverride] = useState(null);
   // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request this tab just sent ({ days, window }). Nothing is stored, so a
   // reopened link shows the normal picker and the request link again.
   const [sentFirstVisitRequest, setSentFirstVisitRequest] = useState(null);
@@ -6963,25 +6995,38 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
   const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
   const acceptance = useMemo(() => {
-    if (!modeMultiHourOverride) return rawAcceptance;
-    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+    let resolved = rawAcceptance;
+    if (modeMultiHourOverride) {
+      if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+        resolved = {
+          ...rawAcceptance,
+          mode: 'multi_hour_office_schedule',
+          ctaLabel: 'Approve estimate',
+          ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
+          ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+        };
+      } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+        resolved = {
+          ...rawAcceptance,
+          mode: 'standard_slot_pick',
+          ctaLabel: 'Pick appointment',
+        };
+      }
+    }
+    if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
+      return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment' };
+    }
+    if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling && resolved.mode === 'standard_slot_pick') {
       return {
-        ...rawAcceptance,
+        ...resolved,
         mode: 'multi_hour_office_schedule',
         ctaLabel: 'Approve estimate',
-        ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
-        ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+        ...(slotMultiHourOverride.estimatedMinutes ? { estimatedMinutes: slotMultiHourOverride.estimatedMinutes } : {}),
+        ...(slotMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
       };
     }
-    if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
-      return {
-        ...rawAcceptance,
-        mode: 'standard_slot_pick',
-        ctaLabel: 'Pick appointment',
-      };
-    }
-    return rawAcceptance;
-  }, [rawAcceptance, modeMultiHourOverride]);
+    return resolved;
+  }, [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride]);
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
@@ -6994,7 +7039,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // linked appointment: no self-servable slots exist, so the accept CTA renders
   // WITHOUT a slot pick — the team schedules after approval.
   const commercialManualScheduleAccept = acceptance.mode === 'commercial_site_confirmation';
-  const multiHourManualScheduleAccept = acceptance.mode === 'multi_hour_office_schedule';
+  const multiHourManualScheduleAccept = (
+    acceptance.mode === 'multi_hour_office_schedule' && slotMultiHourOverride !== false
+  ) || (serviceMode !== 'one_time' && Boolean(slotMultiHourOverride?.multiHourManualScheduling));
   const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
@@ -8357,6 +8404,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       if (serviceModeForAttempt !== 'one_time' && serviceCadences) {
         reservePayload.serviceCadences = serviceCadences;
       }
+      if (serviceModeForAttempt !== 'one_time' && firstVisitService) {
+        reservePayload.firstVisitService = firstVisitService;
+      }
       const r = await fetch(`${API_BASE}/public/estimates/${token}/reserve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -8608,6 +8658,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         body: JSON.stringify({
           slotId: existingAppointment ? undefined : selectedSlotId,
           existingAppointmentId: existingAppointment?.id,
+          ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
           paymentMethodPreference: paymentPreference,
           // Attests which card-hold fee-policy copy THIS TAB RENDERED —
           // render-bound, never a constant: sent only under the same
@@ -9881,6 +9932,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // booking bar and every "book" button read this one condition, so the banner's portal link is the
   // only way forward (codex pre-push P1).
   const canShowSlotPicker = acceptance.mode === 'standard_slot_pick' && !staleQuoteNote;
+  const canShowFirstVisitSlotPicker = canShowSlotPicker || (
+    acceptance.mode === 'multi_hour_office_schedule'
+    && serviceMode !== 'one_time'
+    && Array.isArray(services)
+    && services.length > 1
+    && !staleQuoteNote
+  );
   // Resolve the tier label unconditionally; whether the badge actually renders
   // is decided by per-section eligibility (server-authoritative
   // section.waveGuardTierEligible — true iff the section covers >=1 WaveGuard
@@ -11122,7 +11180,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 bodyColor={websiteMode ? '#1b2c5b' : undefined}
                 borderColor={websiteMode ? '#e2e8f0' : undefined}
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
-                onStateChange={handleInlineCardState}
+                onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
                 prepay={paymentPreference === 'prepay_annual'}
                 prepayAfterVisit={prepayAfterVisit}
@@ -11242,9 +11300,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {/* Florida consumer notice: right above the accept controls; absent when the server does not ask for it. */}
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowSlotPicker && pickTimePrompt > 0 && !selectedSlotId
+            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !selectedSlotId
               ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
-            {canShowSlotPicker ? (
+            {canShowFirstVisitSlotPicker ? (
               // SlotPicker takes no disabled prop, so freeze it from out here
               // while a reserve/accept is in flight (ctaPhase 'submitting'
               // renders this configure layout): pointer-events blocks taps,
@@ -11281,6 +11339,15 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   serviceMode={serviceMode}
                   selectedFrequency={selectedFrequency}
                   serviceCadences={serviceCadences}
+                  firstVisitService={firstVisitService}
+                  onFirstVisitServiceChange={(svc) => {
+                    if (SLOT_SELECTION_LOCKED_PHASES.has(ctaPhaseRef.current)) return;
+                    setFirstVisitService(svc);
+                    setSlotMultiHourOverride(null);
+                    setSelectedSlotId(null);
+                    setSelectedSlotMeta(null);
+                  }}
+                  onMultiHourStatus={setSlotMultiHourOverride}
                   onFirstSlotDate={setFirstSlotDate}
                   cityLabel={estimateCity}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
@@ -11288,16 +11355,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
                 />
                 {firstVisitRequestOffered && serviceMode !== 'one_time' && !selectedSlotId && !existingAppointment ? (
-                  <FirstVisitRequest
-                    token={token}
-                    pending={pendingFirstVisitRequest}
-                    disabled={readOnlyPreview || ctaPhase === 'submitting'}
-                    onSent={setSentFirstVisitRequest}
-                  />
+                  <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={setSentFirstVisitRequest} />
                 ) : null}
               </div>
             ) : (
-              <AcceptanceModeCard acceptance={acceptance} />
+              <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
             )}
           </div>
   );

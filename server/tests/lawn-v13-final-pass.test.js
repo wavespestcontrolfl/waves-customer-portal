@@ -55,11 +55,11 @@ describe('the recipe file', () => {
     expect(lineFor(1, N.ART, track)[0]).toBe(`${N.ART} — active large patch, mapped areas`);
   });
 
-  test('no Nutra-TECH rate, North Port wording or N rate moved (spot checks against the pre-change text)', () => {
+  test('updated Nutra-TECH 6 fl oz rate, North Port Ord. 2023-14 wording, and N rates hold (owner 2026-12-07)', () => {
     const track = v13.st_augustine;
-    expect(visit(6).primary).toContain('12 fl oz per 1,000 sq ft (16 fl oz on pale turf)');
-    expect(track.notes.join('\n')).toContain('North Port: no Nutra-TECH on the June, August and September visits until the city confirms. The April Nutra-TECH pass stays.');
-    expect(visit(2).primary).toContain('3.1 lb per 1,000 sq ft (0.75 lb N)');
+    expect(visit(6).primary).toContain('6 fl oz per 1,000 sq ft, hose');
+    expect(track.notes.join('\n')).toContain('North Port: Ord. 2023-14 bans nitrogen and phosphorus on turf from April 1 through September 30.');
+    expect(visit(2).primary).toContain('2.1 lb per 1,000 sq ft (0.5 lb N)');
     expect(visit(10).primary).toContain('4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O)');
   });
 });
@@ -69,7 +69,7 @@ describe('the limit entries (config/lawn-v13-count-caps.js)', () => {
   test('V13_COUNT_CAPS keeps exactly the four names that pushed migrations 20261007175000 and 20261007177000 read when they run', () => {
     expect(caps.V13_COUNT_CAPS.map((e) => e.name)).toEqual(['Celsius WG', 'Arena 50 WDG', 'Certainty Turf Herbicide', 'Blindside Herbicide']);
     expect(caps.V13_COUNT_CAPS.every((e) => e.cap === 2)).toBe(true);
-    expect(caps.V13_LIMITS.map((e) => e.name)).toEqual([...caps.V13_COUNT_CAPS.map((e) => e.name), 'Velista', 'Artavia 2 SC (Azoxy)', 'Tetrino Insecticide', 'Advion Insect Granule']);
+    expect(caps.V13_LIMITS.map((e) => e.name)).toEqual([...caps.V13_COUNT_CAPS.map((e) => e.name), 'Velista', 'Artavia 2 SC (Azoxy)', 'Tetrino Insecticide', 'Advion Insect Granule', 'Suprado Insecticide', 'Dismiss 64 oz']);
     expect(Object.isFrozen(caps.V13_COUNT_CAPS) && Object.isFrozen(caps.V13_MORE_LIMITS) && Object.isFrozen(caps.V13_LIMITS)).toBe(true);
   });
 

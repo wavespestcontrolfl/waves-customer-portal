@@ -27,6 +27,11 @@ jest.mock('../services/lead-intake', () => ({ handleIntakeReply: jest.fn() }));
 jest.mock('../services/estimate-clarify-asks', () => ({ handleClarifyReply: jest.fn(async () => ({ handled: false })) }));
 jest.mock('../services/estimator-engine/context-builder', () => ({ loadCustomerByPhone: jest.fn(async () => null) }));
 jest.mock('../services/sms-operational-actions', () => ({ runSmsOperationalActions: jest.fn(async () => ({})) }));
+jest.mock('../services/sms-reply-alert-delivery', () => ({
+  ringSmsReplyBell: jest.fn(async () => ({ bellWritten: true })),
+  ringUnknownOfficeText: jest.fn(async () => false),
+}));
+jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => ({})) }));
 
 const knex = require('knex');
 const { randomUUID } = require('node:crypto');

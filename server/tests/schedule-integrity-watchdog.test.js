@@ -664,16 +664,20 @@ describe('accepted-plan schedule detection', () => {
     expect(last).toMatchObject({ dedupeKey: 'accepted-schedule:e-9:lawn_care', dedupeVersion: 'finding:finding-round-4' });
   });
 
-  test('includes the customer name in the accepted-plan bell title when present', async () => {
+  test('includes the customer name in the accepted-plan bell title and leads the body with the review reason inside 110 chars', async () => {
     const gap = {
-      estimateId: 'e-10', customerId: 'c-10', customerName: 'Karen Rossi', serviceFamily: 'lawn_care', pattern: 'lawn_rounds_9',
-      expectedVisits: 9, recordedVisits: 9, issues: ['application_spacing_needs_review'], evidenceKey: 'ev-10', findingKey: 'fk-10', appointmentIds: ['s-10'],
+      estimateId: 'e-10', customerId: 'c-10', customerName: 'Karen Rossi', serviceFamily: 'pest_control', pattern: 'quarterly',
+      expectedVisits: 4, recordedVisits: 4, issues: ['application_spacing_needs_review'], evidenceKey: 'ev-10', findingKey: 'fk-10', appointmentIds: ['s-10'],
     };
     findAcceptedRecurringScheduleGaps.mockResolvedValueOnce([gap]);
     makeDbMock();
     expect(await runInner({ now: NOW })).toMatchObject({ acceptedScheduleGaps: 1, alerted: 1 });
-    const [, title] = NotificationService.notifyAdmin.mock.calls[0];
+    const [, title, body, opts] = NotificationService.notifyAdmin.mock.calls[0];
     expect(title).toBe('Accepted recurring plan needs schedule review — Karen Rossi');
+    expect(body).toBe('Review: application spacing needs review (pest control, quarterly: 4/4 visits).');
+    expect(body.length).toBeLessThanOrEqual(110);
+    expect(opts.detail).toContain('The accepted pest control plan calls for quarterly service (4 applications).');
+    expect(opts.detail).toContain('Review: application spacing needs review.');
   });
 
   test('the combined-booking check runs as the last pass of the watchdog tick, after the accepted-plan alerts', async () => {
@@ -723,7 +727,8 @@ describe('alert episodes (ALERT_EPISODES)', () => {
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(2); // via the delegating wrapper mock
     expect(episodeHelpers.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(2);
     const [category, , , unpricedOpts] = episodeHelpers.raiseAdminAlertWithReopen.mock.calls[0];
-    expect(category).toBe('alert');
+    expect(category).toBe('billing');
+    expect(episodeHelpers.raiseAdminAlertWithReopen.mock.calls[1][0]).toBe('alert');
     // No version (a standing row is never re-versioned, so nothing re-rings on deploy); a QUIET
     // content refresh keeps a standing bell's text current without ringing it.
     expect(unpricedOpts).toEqual({
@@ -1053,6 +1058,8 @@ describe('alert episodes (ALERT_EPISODES)', () => {
     expect(episodeHelpers.closeAdminAlertKeys).not.toHaveBeenCalled();
     expect(db).not.toHaveBeenCalledWith('notifications');
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(2);
+    expect(NotificationService.notifyAdmin.mock.calls[0][0]).toBe('billing');
+    expect(NotificationService.notifyAdmin.mock.calls[1][0]).toBe('alert');
     expect(NotificationService.notifyAdmin.mock.calls[0][3]).toEqual({
       link: '/admin/dispatch', bell: true, dedupeKey: 'unpriced-series:ss-parent-1',
       metadata: expect.objectContaining({ dedupeKey: 'unpriced-series:ss-parent-1' }),

@@ -14,13 +14,14 @@ const everything = (grass) => JSON.stringify(v13[grass]);
 const lines = (text) => String(text || '').split('\n').filter(Boolean);
 
 describe('recipe text', () => {
-  test.each(TRACKS)('%s: Dismiss is retired and the jug note replaces it', (grass) => {
+  test.each(TRACKS)('%s: Dismiss 64 oz is active March through November as pure Group 14 rotation for ALS-resistant kyllinga', (grass) => {
     const track = v13[grass];
-    for (const v of track.visits) expect({ month: v.month, dismiss: /dismiss/i.test(v.primary + v.secondary + v.notes) }).toEqual({ month: v.month, dismiss: false });
-    // The 24-hour hold rides on the jug note (owner 2026-10-09: every post-emergent herbicide holds 24 hours).
-    const note = 'Dismiss: use up the jug on green kyllinga under 85°F, no rain or irrigation for 24 hours after (owner 2026-10-09: every post-emergent herbicide holds 24 hours); do not reorder.';
-    expect(track.safety_rules).toContain(note);
-    expect(track.notes.some((line) => line.endsWith(note))).toBe(true);
+    const activeMonths = new Set(['Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov']);
+    for (const v of track.visits) expect({ month: v.month, dismiss: /Dismiss 64 oz/i.test(v.secondary) }).toEqual({ month: v.month, dismiss: activeMonths.has(v.month) });
+    // The 24-hour hold rides on the Dismiss note (owner 2026-10-09: every post-emergent herbicide holds 24 hours; 2026-12-07 reversed do-not-reorder).
+    expect(track.safety_rules.some((line) => line.startsWith('Dismiss 64 oz (sulfentrazone, pure Group 14):') && line.includes('24 hours'))).toBe(true);
+    expect(track.notes.some((line) => line.includes('Dismiss 64 oz (sulfentrazone, pure Group 14;') && line.includes('ALS-resistant green kyllinga'))).toBe(true);
+    expect(everything(grass)).not.toMatch(/do not reorder/i);
     expect(everything(grass)).not.toMatch(/November to March/);
   });
 
@@ -57,30 +58,28 @@ describe('recipe text', () => {
       expect(line).toMatch(/sweep fertilizer off driveways, sidewalks and streets back onto the lawn/);
       expect(line).toMatch(/Manatee BMP decal/);
     }
-    for (const month of ['Feb', 'Apr', 'Nov', 'Dec']) expect(visit(grass, month).notes).toMatch(/Fertilizer safety: deflector on, 10 ft water band kept/);
-    // October is a separate change (the track text covers it); every other visit says nothing of it.
-    for (const month of ['Jan', 'Mar', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct']) expect(visit(grass, month).notes).not.toMatch(/Fertilizer safety/);
+    for (const month of ['Feb', 'Apr', 'May']) expect(visit(grass, month).notes).toMatch(/Fertilizer safety: deflector on, 10 ft water band kept/);
+    // October carries its own pre-emergent safety wording; non-N visits say nothing of fertilizer safety.
+    for (const month of ['Jan', 'Mar', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']) expect(visit(grass, month).notes).not.toMatch(/Fertilizer safety/);
     // No new task or tap: the visits keep the notes and lines they had.
     expect(everything(grass)).not.toMatch(/fertilizer_safety_check|checkbox/i);
   });
 
-  test.each(TRACKS)('%s: North Port Nutra-TECH is said once in the track text and on the three summer visits', (grass) => {
+  test.each(TRACKS)('%s: North Port Ord. 2023-14 bans N/P Apr-Sep and allows zero-N/P Nutra-TECH 6 fl oz all summer', (grass) => {
     const track = v13[grass];
-    expect(track.notes.some((line) => line.startsWith('North Port: no Nutra-TECH on the June, August and September visits'))).toBe(true);
-    expect(track.safety_rules.some((line) => line.startsWith('North Port: no Nutra-TECH June through September'))).toBe(true);
-    // June has no potassium row; August and September also carry the Nutra-TECH potassium (20261029170000), and both names start with Nutra-TECH.
-    expect(visit(grass, 'Jun').notes).toContain('North Port: skip Nutra-TECH on this visit until the city confirms.');
-    for (const month of ['Aug', 'Sep']) expect(visit(grass, month).notes).toContain(require('../models/migrations/20261029170000_lawn_v13_summer_potassium').VISIT_SKIP);
-    for (const month of ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jul', 'Oct', 'Nov', 'Dec']) expect(visit(grass, month).notes).not.toMatch(/North Port: skip Nutra-TECH/);
+    expect(track.notes.some((line) => line.startsWith('North Port: Ord. 2023-14 bans nitrogen and phosphorus on turf from April 1 through September 30'))).toBe(true);
+    expect(track.safety_rules.some((line) => line.startsWith('North Port (Ord. 2023-14): no nitrogen or phosphorus on turf April 1 through September 30'))).toBe(true);
+    for (const month of ['Jun', 'Aug', 'Sep']) expect(visit(grass, month).notes).toContain('Legal in North Port (Ord. 2023-14 bans N and P only).');
+    for (const month of ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']) {
+      expect(visit(grass, month).notes).not.toMatch(/North Port: skip Nutra-TECH/);
+    }
   });
 
-  test.each(TRACKS)('%s: North Port April keeps its Nutra-TECH pass (owner ruling 2026-10-07)', (grass) => {
+  test.each(TRACKS)('%s: North Port March note identifies March as the final pre-ban N window', (grass) => {
     const track = v13[grass];
-    expect(visit(grass, 'Mar').notes).toContain('North Port (N ban starts April 1): the tech swaps March to granular Dimension, the last N before the ban, and April to Nutra-TECH.');
+    expect(visit(grass, 'Mar').notes).toContain('North Port (N ban starts April 1): March is the final pre-ban nitrogen window on turf.');
     expect(visit(grass, 'Apr').notes).not.toMatch(/North Port/);
     expect(JSON.stringify(track)).not.toMatch(/inspect and spot work only|no fertilizer or Nutra-TECH|no fertilizer of any kind/);
-    expect(track.notes.find((line) => line.startsWith('North Port: no Nutra-TECH'))).toMatch(/June, August and September visits until the city confirms\. The April Nutra-TECH pass stays/);
-    expect(track.safety_rules.find((line) => line.startsWith('North Port: no Nutra-TECH'))).toBe('North Port: no Nutra-TECH June through September until the city confirms.');
   });
 
   test('the product window gate sits on the summer Nutra-TECH rows only, never on an April row', () => {

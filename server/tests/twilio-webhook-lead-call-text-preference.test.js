@@ -155,7 +155,9 @@ test('a reply the intake machine consumed is never recorded as a choice', async 
   const res = await receive('100 Sample St');
   expect(res.body).toBe('<Response></Response>');
   expect(mockRecord).not.toHaveBeenCalled();
-  expect(ringSmsReplyBell).not.toHaveBeenCalled();
+  // Consumed intake replies still ring the inbound SMS thread bell post-ack, with no CALL/TEXT choice.
+  expect(ringSmsReplyBell).toHaveBeenCalledTimes(1);
+  expect(ringSmsReplyBell.mock.calls[0][0].leadPreference).toBeUndefined();
 });
 
 test('a failure inside the preference step is swallowed and the bell still rings without a choice', async () => {

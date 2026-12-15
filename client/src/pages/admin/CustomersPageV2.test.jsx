@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { BrowserRouter, MemoryRouter, Outlet, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CustomersPageV2 from './CustomersPageV2';
+import { CustomerSmsProvider } from '../../components/admin/customer360/CustomerSmsPanel';
 
 vi.mock('../../components/admin/Customer360ProfileV2', () => ({
   default: function Profile({ customerId, initialTab, onCustomerMutation, onDraftActiveChange, feedbackEnabled }) {
@@ -262,25 +263,51 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('link', { name: '2 Elm St, Sarasota, FL 34232' })).toHaveAttribute('href', mapsHref('2 Elm St, Sarasota, FL 34232'));
   });
 
-  it('names the customer in a technician\'s SMS link and leaves an admin\'s link as it was', async () => {
+  it('opens CustomerSmsPanel in place from directory SMS/Messages for technician and admin without leaving the page', async () => {
     const withPhone = { ...list, customers: [{ ...list.customers[0], phone: '+15555550104' }] };
-    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(withPhone) : response({})));
-    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
-    const tech = render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const s = String(url);
+      calls.push(s);
+      if (s.includes('/admin/customers?')) return response(withPhone);
+      if (s.includes('/admin/communications/log?customerId=customer-a')) {
+        return response({ messages: [{ id: 'm-t1', direction: 'inbound', body: 'Tech text', isRead: false, status: 'received', createdAt: '2026-11-03T15:00:00Z' }] });
+      }
+      if (s.includes('/admin/customers/customer-a/comms')) {
+        return response({ comms: [{ id: 'm-a1', channel: 'sms', direction: 'inbound', body: 'Admin text', isRead: false, createdAt: '2026-11-03T15:00:00Z' }] });
+      }
+      return response({ success: true });
+    }));
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'tech-1', role: 'technician' }));
+    const tech = render(
+      <MemoryRouter initialEntries={['/admin/customers']}>
+        <CustomerSmsProvider isAdmin={false} markReadOnOpen={false} userId="tech-1">
+          <CustomersPageV2 />
+        </CustomerSmsProvider>
+      </MemoryRouter>,
+    );
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    const techHrefs = screen.getAllByRole('link', { name: /SMS|Messages/ }).map((a) => a.getAttribute('href'));
-    expect(techHrefs.length).toBeGreaterThan(0);
-    for (const href of techHrefs) {
-      expect(href).toContain('customerId=customer-a');
-      expect(href).toContain('thread=customer-a');
-    }
+    fireEvent.click(screen.getAllByRole('button', { name: /SMS|Messages/ })[0]);
+    expect(await screen.findByText('Tech text')).toBeInTheDocument();
+    expect(calls.some((u) => u.includes('/admin/communications/log?customerId=customer-a'))).toBe(true);
+    expect(calls.some((u) => u.includes('phone='))).toBe(false);
+    expect(calls.some((u) => u.includes('/admin/communications/messages/read'))).toBe(false);
     tech.unmount();
-    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
+
+    calls.length = 0;
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
+    render(
+      <MemoryRouter initialEntries={['/admin/customers']}>
+        <CustomerSmsProvider isAdmin markReadOnOpen userId="admin-1">
+          <CustomersPageV2 />
+        </CustomerSmsProvider>
+      </MemoryRouter>,
+    );
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    for (const a of screen.getAllByRole('link', { name: /SMS|Messages/ })) {
-      expect(a.getAttribute('href')).toBe('/admin/communications?phone=%2B15555550104');
-    }
+    fireEvent.click(screen.getAllByRole('button', { name: /SMS|Messages/ })[0]);
+    expect(await screen.findByText('Admin text')).toBeInTheDocument();
+    expect(calls.some((u) => u.includes('/admin/customers/customer-a/comms'))).toBe(true);
+    await waitFor(() => expect(calls.some((u) => u.includes('/admin/communications/messages/read'))).toBe(true));
   });
 
   it('hides Opportunities from the header while keeping Add Customer and ?view=intelligence bookmarks', async () => {

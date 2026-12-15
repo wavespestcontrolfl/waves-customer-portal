@@ -14,6 +14,7 @@ const {
   stripOwnerOnlyProtocolCostFields,
 } = require('../services/protocol-reader');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/inventory-units');
+const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -100,6 +101,7 @@ function formatVisitMixRates(mixRates) {
           unit: clean(row.perGallon.unit),
         }
         : null;
+      const spreader = spreaderForMixRow(row);
       return {
         product: clean(row.product),
         ...(clean(row.generic) ? { generic: clean(row.generic) } : {}),
@@ -107,6 +109,7 @@ function formatVisitMixRates(mixRates) {
         ...(pg ? { perGallon: pg } : {}),
         ...(Array.isArray(row.sprayers) && row.sprayers.length ? { sprayers: row.sprayers.map(clean).filter(Boolean) } : {}),
         ...(clean(row.dose) ? { dose: withoutMlLabelRate(clean(row.dose)) } : {}),
+        ...(spreader ? { spreader } : {}),
         ...(clean(row.sprayVolume) ? { sprayVolume: withoutMlLabelRate(clean(row.sprayVolume)) } : {}),
         ...(clean(row.limit) ? { limit: clean(row.limit) } : {}),
         ...(clean(row.epa) ? { epa: clean(row.epa) } : {}),
@@ -194,6 +197,7 @@ function productRateFields(p) {
 
 function formatReferenceProduct(p) {
   const rainfastMins = p.rainfast_minutes != null && p.rainfast_minutes !== '' ? Number(p.rainfast_minutes) : null;
+  const spreader = spreaderInfoForProduct(p.name);
   return {
     id: String(p.id),
     name: technicianText(clean(p.name)),
@@ -203,6 +207,7 @@ function formatReferenceProduct(p) {
     formulation: p.formulation || null,
     signalWord: p.signal_word || null,
     ...productRateFields(p),
+    ...(spreader ? { spreader } : {}),
     reiHours: p.rei_hours > 0 ? p.rei_hours : null,
     reentry: p.reentry_text || p.reentry_summary || null,
     rainfastMinutes: Number.isFinite(rainfastMins) && rainfastMins > 0 ? rainfastMins : null,
@@ -232,7 +237,15 @@ async function loadReferenceProducts(query) {
     .filter((p) => p && clean(p.name))
     .map(formatReferenceProduct)
     .filter((item) => matchesQuery([
-      item.name, item.category, item.activeIngredient, item.moaGroup, item.signalWord,
+      item.name,
+      item.category,
+      item.activeIngredient,
+      item.moaGroup,
+      item.signalWord,
+      item.spreader ? 'spreader dial' : null,
+      ...(item.spreader?.rows || []).map((r) => `${r.settingLabel} ${r.lbPer1000} lb ${r.basisLabel}`),
+      item.spreader?.weighTestOnly?.reason,
+      item.spreader?.noNumber?.reason,
     ], query));
 }
 

@@ -541,16 +541,31 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       triggerSpy.mockRestore();
     }
 
-    // Dual-extractor commercial booking guard fails CLOSED when V1 was retired, even if transcript mentions rodent trapping
-    const { _test: { commercialQuoteBookableFor } } = require('../services/call-recording-processor');
-    const rodentCatalog = [{ id: 's-rodent', name: 'Rodent Trapping', service_key: 'rodent_trapping', base_price: 250, billing_type: 'one_time' }];
+    // When V1 is retired (GATE_CALL_RETIRE_V1_EXTRACTION=true), commercialQuoteBookableFor
+    // allows concrete one-time V2 catalog services (owner ruling 2026-12-08) while failing
+    // CLOSED on coarse/ambiguous/assessment/multi-service V2 extractions, and
+    // commercialAssessmentBookableFor still fails closed when V1 is retired.
+    const { _test: { commercialQuoteBookableFor, commercialAssessmentBookableFor } } = require('../services/call-recording-processor');
+    const rodentCatalog = [
+      { id: 's-rodent', name: 'Rodent Trapping', service_key: 'rodent_trapping', base_price: 250, billing_type: 'one_time' },
+      { id: 's-assess', name: 'Waves Assessment', service_key: 'lawn_inspection', base_price: null, billing_type: 'one_time' },
+    ];
     const checkRetired = commercialQuoteBookableFor({
       extracted: { specific_service_name: 'Rodent Trapping', v1_retired: true },
       preAdoptionExtracted: { specific_service_name: 'Rodent Trapping', v1_retired: true },
       transcription: 'Caller: We need rodent trapping for rats in the warehouse. Agent: $250 one-time.',
       services: rodentCatalog,
     });
-    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Trapping' } })).toBe(false);
+    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Trapping' } })).toBe(true);
+    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: null } })).toBe(false);
+    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, triage_flags: ['ambiguous_pest_or_service'], service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Trapping' } })).toBe(false);
+    const checkAssessRetired = commercialAssessmentBookableFor({
+      extracted: { specific_service_name: 'Waves Assessment', v1_retired: true },
+      preAdoptionExtracted: { specific_service_name: 'Waves Assessment', v1_retired: true },
+      transcription: 'Caller: Can you come assess our shop? Agent: Yes, Thursday at noon.',
+      services: rodentCatalog,
+    });
+    expect(checkAssessRetired({ meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' } })).toBe(false);
 
     // Gate ON + V2 schema_failed -> falls back to V1 AND preserves failed v2Result so V2 is never called twice
     const failedV2 = { status: 'schema_failed', extraction: null, errors: [{ message: 'bad schema' }] };

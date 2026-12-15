@@ -105,6 +105,10 @@ describe('lawnFastIneligibleReason: one rule for every lawn visit type', () => {
     ['a project-backed visit', PROFILE({ projectBacked: true }), 'project_backed'],
     ['a visit requiring a project', PROFILE({ requiresProject: true }), 'project_backed'],
     ['a visit with companion sections', PROFILE({ companions: ['tree_shrub'] }), 'has_companions'],
+    ['dethatching (mechanical lawn)', PROFILE({ serviceKey: 'dethatching', billingType: 'one_time' }), 'not_lawn'],
+    ['plugging (mechanical lawn)', PROFILE({ serviceKey: 'plugging', billingType: 'one_time' }), 'not_lawn'],
+    ['top dressing (mechanical lawn)', PROFILE({ serviceKey: 'top_dressing', billingType: 'one_time' }), 'not_lawn'],
+    ['lawn soil test (non-chemical lawn)', PROFILE({ serviceKey: 'lawn_soil_test', billingType: 'one_time' }), 'not_lawn'],
   ])('%s is refused: %s', (_label, profile, expected) => {
     expect(reason(profile)).toBe(expected);
   });

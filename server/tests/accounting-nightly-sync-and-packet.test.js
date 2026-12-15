@@ -167,9 +167,9 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     expect(out.skipped).toBe(false);
     expect(out.packet.exceptions).toEqual([]);
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
-      'system',
+      'tax',
       expect.objectContaining({
-        area: 'Accounting',
+        area: 'Billing',
         action: 'review Nov 2026 close packet',
         link: '/admin/accounting?tab=reports&report=monthly-packet&month=2026-11',
       }),
@@ -179,6 +179,9 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
         bellDefault: true,
       }),
     );
+    const [cat, spec] = mockRaiseAdminAlert.mock.calls[0];
+    expect(require('../services/admin-alert-retention').KEEP_UNTIL_SETTLED_CATEGORIES).toContain(cat);
+    expect(() => jest.requireActual('../services/admin-alert-compose').composeAdminAlert(spec)).not.toThrow();
   });
 
   test('GET /api/admin/accounting/reports/monthly-packet returns packet or 400 on invalid month', async () => {

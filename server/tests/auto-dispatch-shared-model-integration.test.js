@@ -52,12 +52,16 @@ function stopRow(id, windowStart, windowEnd, lat, lng, { date = '2026-08-11', te
 // same-day hours), call 3+ = the candidate tech-days' OTHER stops (one batched read).
 function sequencedDb(candidateStops, currentStops) {
   let call = 0;
-  return () => {
-    call += 1;
-    const n = call;
+  return (table) => {
     const c = {};
     ['where', 'whereNot', 'whereNotIn', 'whereNotNull', 'whereIn', 'whereBetween', 'orWhere', 'leftJoin', 'orderBy', 'first']
       .forEach((m) => { c[m] = () => c; });
+    if (table !== 'scheduled_services') {
+      c.select = async () => [];
+      return c;
+    }
+    call += 1;
+    const n = call;
     c.select = async () => {
       if (n === 1) return [];
       if (n === 2) return currentStops;
@@ -154,10 +158,14 @@ test('an UNASSIGNED visit on a clustered day scores that day, so an equally clus
   // tech-days, call 3 = the current day. technicians = the one active tech.
   let ssCall = 0;
   const db = (table) => {
-    const n = table === 'technicians' ? 0 : (ssCall += 1);
     const c = {};
     ['where', 'whereNot', 'whereNotIn', 'whereNotNull', 'whereIn', 'whereBetween', 'orWhere', 'leftJoin', 'orderBy', 'first']
       .forEach((m) => { c[m] = () => c; });
+    if (table !== 'technicians' && table !== 'scheduled_services') {
+      c.select = async () => [];
+      return c;
+    }
+    const n = table === 'technicians' ? 0 : (ssCall += 1);
     c.select = async () => {
       if (n === 0) return [{ id: 't1' }];
       if (n === 1) return [];

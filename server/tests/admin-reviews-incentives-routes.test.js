@@ -64,7 +64,7 @@ describe('GET /api/admin/reviews/send-time-preview — staff-scoped', () => {
     const end = source.indexOf('router.use(adminAuthenticate, requireAdmin);');
     const handler = source.slice(start, end);
     // The panel compares `bucket`; the instant alone can never match twice for a relative rule.
-    expect(handler).toContain('calculateReviewSendPlan(new Date(), serviceType, { jitter: false })');
+    expect(handler).toContain('bucket: `after_report:+${afterReportMinutes}m`');
     expect(handler).toMatch(/bucket: plan \? plan\.bucket : `legacy:\+\$\{ReviewService\.LEGACY_REVIEW_DELAY_MINUTES\}m`/);
     // The hold copy is conditional on the gate the server actually consults.
     expect(handler).toContain("smsSendWindowEnabled: isEnabled('smsSendWindow')");

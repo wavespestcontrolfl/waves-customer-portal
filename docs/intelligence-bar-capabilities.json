@@ -6907,6 +6907,57 @@
       }
     },
     {
+      "id": "6f2525a987671ccb5ddfb518",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 197,
+        "handler": "cancelStagedHoldRequest"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/:param/stage-complete/cancel",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Uay5WdlNRbgXrlb8T6UU1-q7ij4I5oTeJUKJg6ZF16Q",
+      "evidence": [
+        "client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx",
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "server/tests/staged-auto-report.test.js"
+      ],
+      "exception": {
+        "review": "PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): direct 1-tap Undo button on the tech mobile route pill calls existing POST /admin/dispatch/:id/stage-complete/cancel to cancel a technician-owned 60s held closeout before any AI report, SMS, or Stripe charge runs, then reopens the closeout sheet for edits; covered by FastCompleteSheet.one-tap-send.test.jsx, sameDrivewayFlow.test.jsx, and staged-auto-report.test.js.",
+        "reason": "Field-only ephemeral closeout hold cancellation bound to a single technician-owned stageId inside the 60-second Undo Send window (never an office Intelligence Bar workflow); no customer communication or billing occurs. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {"id":"62c2d003669beda75cfe644c","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":152,"handler":"useBackgroundStagedHolds"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only check of existing GET /admin/dispatch/:id/stage-complete/status when a schedule row turns completed so the local IndexedDB draft is only cleared once the specific stage is confirmed committed.","reason":"Read-only stage status confirmation on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
+    {"id":"7eff908efb6a2db98ffa7324","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":242,"handler":"ensureDurableDraftBeforeCancel"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only fetch of existing GET /admin/dispatch/:id/stage-complete/status before cross-device Undo cancel so submittedBody is persisted durably in IndexedDB before calling /cancel.","reason":"Read-only pre-cancel draft read on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
+    {
+      "id": "8abb39a38cf2eeccbef7c2f4",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 83,
+        "handler": "pollDue"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/dispatch/:param/stage-complete/status",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E",
+      "evidence": [
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "client/src/hooks/useUndoSendStage.test.jsx"
+      ],
+      "exception": {
+        "review": "Same-Driveway Tech Flow PR 1B: read-only status poll of existing GET /admin/dispatch/:id/stage-complete/status for a tech-owned staged closeout after zero-wait handoff to Service 2; covered by sameDrivewayFlow.test.jsx and useUndoSendStage.test.jsx.",
+        "reason": "Read-only: polls existing stage-complete status on the tech mobile Today screen to clear or flag a held closeout pill without interrupting the active service sheet. No mutation, no customer send, no IB action capability claimed."
+      }
+    },
+    {
       "id": "b7c3208cbd0caad20a102b01",
       "module": "EstimateSendDialog.jsx",
       "ui": {
@@ -15434,7 +15485,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1895,
+        "line": 3010,
         "handler": "handleInsertCustomerLink"
       },
       "operation": {
@@ -15446,7 +15497,7 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "BV6pKwsUYXbTO9mkNL8nVgoFCmQJ2B-yCGwgujy1qSU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "Inb58StJf7Yd__SQTbkKLxpCiVPYSQ5kXHrK_mXmDgE",
+      "reviewedFingerprint": "lzAoDzleTL_pHJ_30w6lv_8-0OkuZTYil0f-deMv2Iw",
       "tools": [
         "create_customer_link"
       ],
@@ -15493,6 +15544,10 @@
         {
           "scope": "contract",
           "reason": "A prepared contract link activates only through the composer's own Insert Link state (contractId on the /sms send), which a link handed to the IB cannot carry."
+        },
+        {
+          "scope": "estimate_pinned_lead",
+          "reason": "Composer action-chip optional estimateId/leadId pinning serves unconverted lead threads without a customer UUID; Intelligence Bar create_customer_link stays customer-UUID scoped."
         }
       ]
     },
@@ -15501,7 +15556,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/useStopQuickLinks.js",
-        "line": 28,
+        "line": 34,
         "handler": "useStopQuickLinks"
       },
       "operation": {
@@ -15509,21 +15564,32 @@
         "endpoint": "/admin/communications/customer-link",
         "resolution": "literal_or_template"
       },
-      "status": "verified",
-      "reviewedFingerprint": "hbaFOPKbScNVLpvj4_1kOp3ggIOIxrnODfbOoqGp4j4",
+      "status": "partially_verified",
+      "reviewedFingerprint": "WY7j4rEO8r3kfKR4A-c90YfscBweYsdOzAI8rPwkoXQ",
       "tools": [
         "create_customer_link"
       ],
       "permission": "admin; the schedule stop menu shows Quick links only to a verified admin login, the route is requireAdmin, and the IB executor refuses technician tokens.",
-      "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send. IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
-      "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, service_report or prep_guide) and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications.",
+      "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send. The one exception is Review request by Email, a second tap labeled \"Sends the review email now\", which sends the review email at once, as in Communications. IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
+      "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), the review channel (sms, email or both) and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write or review email. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row, and channel email sends the review email.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
         "server/tests/admin-communications-customer-link.test.js",
         "server/tests/intelligence-bar-customer-link-tools.test.js"
       ],
-      "review": "Schedule stop menu Quick links (Phase 4 PR 2b, 2026-12-04): the three kinds it mints (pay_balance, service_report, prep_guide) are verified scopes of create_customer_link for the same customer. The serviceId only narrows the prep guide to the tapped visit (a refusal when another visit is next); the IB has no visit context and builds the customer next prep guide."
+      "review": "Schedule stop menu Quick links (Phase 4, 2026-12-04): pay_balance, service_report and prep_guide are verified scopes of create_customer_link for the same customer (PR 2b). The serviceId only narrows the prep guide to the tapped visit (a refusal when another visit is next); the IB has no visit context and builds the customer next prep guide. review_request (PR 2c) stays a remaining scope, as in Communications.",
+      "verifiedScopes": [
+        "pay_balance",
+        "service_report",
+        "prep_guide"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "review_request",
+          "reason": "The IB review ask is trigger_review_request (its own gated row and send). The stop menu Text or Both link rides the person own send from the message sheet, which names the inline review row; the Email channel sends the review email at once, which create_customer_link never does."
+        }
+      ]
     },
     {
       "id": "5bd6845dbc01590f40ecbc52",
@@ -24630,7 +24696,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1431,
+        "line": 1336,
         "handler": "handleAiDraft"
       },
       "operation": {
@@ -24639,14 +24705,19 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "7BnEVKiB1qbPaTY1QGRR3Qf7epa0Jaf0rlj5wdCd6zs",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "M5DpYPyvhRE_tPMhLBBE1lCgdAhpGVYq5ucRAwzHZBA",
+      "exception": {
+        "review": "Interactive SMS composer-only AI draft preview; never sends an SMS or mutates DB state.",
+        "reason": "Composer-only draft helper (admin-only rich mode behind dark GATE_SMS_RICH_AI_DRAFT) populates the Messages textarea and renders staff-only context/chips; Intelligence Bar uses its own draft/review tools."
+      }
     },
     {
       "id": "9398b834fa602ade1263cfe0",
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1933,
+        "line": 2303,
         "handler": "handleSend"
       },
       "operation": {
@@ -24655,7 +24726,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "e4kbXuteGZnR3yRQMuFnf6Va81tcpsvkfnbq4_2RWYg",
+      "reviewedFingerprint": "wDQkgpBnNRAt2gxknWURJGbL6I2OxwzupFfqe-Kqh0g",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
@@ -32932,7 +33003,7 @@
       "module": "customer360",
       "ui": {
         "file": "client/src/components/admin/customer360/CustomerSmsPanel.jsx",
-        "line": 276,
+        "line": 700,
         "handler": "send"
       },
       "operation": {
@@ -32940,8 +33011,18 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "SLw95-0XJs3gVAJBaCgEhn66EKCSUEJkWdYlltXOVCU",
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
+        "client/src/components/admin/customer360/CustomerSmsPanel.test.jsx",
+        "server/tests/admin-communications-sms.test.js"
+      ],
+      "exception": {
+        "review": "PR feat/message-in-place-phase3-pr2 (2026-12-04): extracted buildSmsRequestBody helper and added optional fromNumber passthrough to existing POST /admin/communications/sms manual send call for Call Log text-back; leadId route unchanged.",
+        "reason": "Reuses existing manual SMS send route (already mapped via Intelligence Bar send_sms tool); no new endpoint or unmapped write capability added."
+      },
       "baselineFingerprint": "Pu73ff_4Qn5VTMxvelIJr1g64UXVDK_qAKCeMdLAePw",
-      "status": "unmapped",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
     },
     {
@@ -43492,6 +43573,350 @@
       "exception": {
         "review": "Non-blocking Calendar Reminders & Drive-Bys modal tab (owner 2026-12-04 build both): tested in CalendarRemindersStrip.test.jsx and CreateAppointmentModal.schedule-cleanup.test.jsx",
         "reason": "Loads active teammate first-name options from GET /admin/schedule/reminders/teammates inside the New Appointment modal Reminder / Drive-By tab."
+      }
+    },
+    {
+      "id": "73f3373d877298c08df9dcf4",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechMixSafetySection.jsx",
+        "line": 68,
+        "handler": "runCheck"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/product-mix-rules/check",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "9ZB3ATQvATIXUGodUC2tHNL3NDGdaB7SBNVgFg2EQtI",
+      "exception": {
+        "review": "Tech Field Reference -> Mix safety tank checker: GET /api/admin/product-mix-rules/check?productIds=... checks 2 to 5 products for pair compatibility warnings. Read only; technician-or-admin staff auth.",
+        "reason": "Read-only technician tank-mix check on selected products. Writes nothing, sends nothing, and all verdicts are warning-only. No Intelligence Bar tool is added."
+      }
+    },
+    {
+      "id": "fcb52708818b674908244e4b",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechMixSafetySection.jsx",
+        "line": 166,
+        "handler": "TechMixSafetySection"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/product-mix-rules",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "xaKFE0DtmIOde-Fr-4lqcMV-oeZodQvOg-gWeu9cwBM",
+      "exception": {
+        "review": "Tech Field Reference -> Mix safety tab: GET /api/admin/product-mix-rules loads active tank mix rules, product picker list, and product groups. Read only; technician-or-admin staff auth; zero cost fields returned.",
+        "reason": "Read-only technician safety reference lookup of owner-defined mix rules. Writes nothing, sends nothing, blocks nothing (warnings only). No Intelligence Bar tool is added."
+      }
+    },
+    {
+      "id": "85203e37e28212f2147c7885",
+      "module": "Customer360ProfileV2.jsx",
+      "ui": {
+        "file": "client/src/components/admin/Customer360ProfileV2.jsx",
+        "line": 8339,
+        "handler": "handleSave"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers/:param/property-preferences",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "I2RCAzmbXfHglaVq5vUUiZeqyvh2cOnwz_QQ8KPZbh0",
+      "evidence": [
+        "client/src/pages/PortalPage.multihome-property.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #9288 multi-home Access & Preferences selector: read-only GET of customer properties and property-scoped preferences for admin Customer 360 profile UI.",
+        "reason": "Read-only admin UI fetch (adminAuthenticate + requireAdmin) for multi-home property selector and secondary-home preference display/refresh. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "b5df5f0de7a0081706611c14",
+      "module": "Customer360ProfileV2.jsx",
+      "ui": {
+        "file": "client/src/components/admin/Customer360ProfileV2.jsx",
+        "line": 8144,
+        "handler": "AccessPreferencesSection"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers/:param/properties",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "axGVlthpJpli43F7I0AlOcB1Q22ENbIJdCKwCC3ATM4",
+      "evidence": [
+        "client/src/pages/PortalPage.multihome-property.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #9288 multi-home Access & Preferences selector: read-only GET of customer properties and property-scoped preferences for admin Customer 360 profile UI.",
+        "reason": "Read-only admin UI fetch (adminAuthenticate + requireAdmin) for multi-home property selector and secondary-home preference display/refresh. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "d190156f258a5d140b04e023",
+      "module": "Customer360ProfileV2.jsx",
+      "ui": {
+        "file": "client/src/components/admin/Customer360ProfileV2.jsx",
+        "line": 8168,
+        "handler": "AccessPreferencesSection"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers/:param/property-preferences",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Ci53tEMfUECKsXYHUz557ioe8nkfdRvYfD_k4Jm_UDg",
+      "evidence": [
+        "client/src/pages/PortalPage.multihome-property.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #9288 multi-home Access & Preferences selector: read-only GET of customer properties and property-scoped preferences for admin Customer 360 profile UI.",
+        "reason": "Read-only admin UI fetch (adminAuthenticate + requireAdmin) for multi-home property selector and secondary-home preference display/refresh. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "4fa5af565d24f63b050a0171",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/ScheduleBlockModal.jsx",
+        "line": 121,
+        "handler": "handleDelete"
+      },
+      "operation": {
+        "method": "DELETE",
+        "endpoint": "/admin/schedule/blocks/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ys_L_1WlG1SMii1cPbhK7d_92m4xQrkTskdn3Tl_mtY",
+      "evidence": [
+        "client/src/components/schedule/ScheduleBlockModal.test.jsx",
+        "server/tests/schedule-block-reminders.test.js",
+        "server/tests/schedule-block-reminders-postgres.test.js"
+      ],
+      "exception": {
+        "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
+        "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
+    },
+    {
+      "id": "8003ea4ad06696e5c1f7c597",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/ScheduleBlockModal.jsx",
+        "line": 86,
+        "handler": "handleSubmit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/schedule/blocks",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Fv7qbWNnSjJ03a2YcFD0skFfsz1KfuvFuyymMHtWpEc",
+      "evidence": [
+        "client/src/components/schedule/ScheduleBlockModal.test.jsx",
+        "server/tests/schedule-block-reminders.test.js",
+        "server/tests/schedule-block-reminders-postgres.test.js"
+      ],
+      "exception": {
+        "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
+        "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
+    },
+    {
+      "id": "a4deeda4aebcee2ff2afba20",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/ScheduleBlockModal.jsx",
+        "line": 56,
+        "handler": "load"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/blocks",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "uGdcKHYZ-Jck3-kObA_xLmzm3bZ7JNlAQU40_ITMDxM",
+      "evidence": [
+        "client/src/components/schedule/ScheduleBlockModal.test.jsx",
+        "server/tests/schedule-block-reminders.test.js",
+        "server/tests/schedule-block-reminders-postgres.test.js"
+      ],
+      "exception": {
+        "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
+        "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
+    },
+    {
+      "id": "a182703b9707bff8dd5bb40d",
+      "module": "SmsInboxTriageControls.jsx",
+      "ui": {
+        "file": "client/src/components/admin/SmsInboxTriageControls.jsx",
+        "line": 130,
+        "handler": "useSmsInboxTriage"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/conversations/triage",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "5bBZndfqRh9AGxEcetFrM7oqOyw2JlVCCKzR94MUv9g",
+      "exception": {
+        "review": "SMS Inbox Needs-Reply & auto-clear on reply (owner 2026-12-07); sms-inbox-triage.test.js + sms-inbox-order.test.js",
+        "reason": "Inbox 1-tap Done and Keep on top buttons (POST /admin/communications/conversations/triage): updates staff inbox triage state and read markers only; no customer contact. No Intelligence Bar parity is claimed."
+      }
+    },
+    {
+      "id": "895fc4dfef59aa5e5afddd77",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
+        "line": 56,
+        "handler": "handleSave"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/irrigation-capture",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "_XL03jyJ60vs2uAuITPY701V3gFi5T3o4UuoYabkehg",
+      "exception": {
+        "review": "PR #9350 (2026-12-08): optional 10-second tech sprinkler-settings capture card inside FastCompleteLawnSheet (POST /api/admin/lawn-assessment/irrigation-capture); tech-irrigation-capture.test.js + FastCompleteLawnSheet.test.jsx",
+        "reason": "Field technician mobile visit-completion card for recording minutes/zone and head type at the customer primary home; Intelligence Bar parity is intentionally out of scope."
+      }
+    },
+    {
+      "id": "1ac0e0fc80655e1d4d1b13db",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 162,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/unconfirmed-grass-lawns",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "gDTnIQCeOxTGiYOLRRZfvPXOwhWYRuoQsEDuseWjGNE",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "7df70c9a32f66f193113a9eb",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/SawSomethingButton.jsx",
+        "line": 72,
+        "handler": "submit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/field-ai/saw-something",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Ae0Gmvt1F9Xx3nOWNEnZZcgnokOkKY07Cg4Ij7s8fpg",
+      "evidence": [
+        "client/src/components/tech/SawSomethingButton.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "85c93558c9416409cd2c474e",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 184,
+        "handler": "confirmGrass"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/field-ai/confirm-grass/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "G6hqc58WYhRElu4whHiqYUUBH6Qja74n06Siuq1vNMw",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "959562a461aa31a910147cd0",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 175,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/flag-photo/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "qnfu4cbX-yOK7ZuESPl1F4X-rPR7ml_rBt2SpcmkTL8",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "cc86764615cd0ce385a08101",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 161,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/scoreboard",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "IubPWy9Y0OaZ0wr5JbpomqCfNLMUyko8w4SPGFrc40M",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
       }
     }
   ],

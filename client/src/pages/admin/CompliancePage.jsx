@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BadgeCheck, ClipboardList, FileText, Gauge, ShieldCheck } from "lucide-react";
+import { BadgeCheck, Camera, ClipboardList, FileText, Gauge, ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle,
@@ -11,6 +11,7 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminAuthToken, getAdminUser } from "../../lib/adminAuth";
 import { formatETDateOnly } from "../../lib/timezone";
 import CredentialsPage from "./CredentialsPage";
+import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
 
 const API = "/api/admin/compliance-v2";
 const APPLICATION_PAGE_SIZE = 25;
@@ -533,6 +534,7 @@ const COMPLIANCE_TABS = [
   { key: "limits", label: "Limits", Icon: ShieldCheck },
   { key: "licenses", label: "Licenses", Icon: FileText },
   { key: "credentials", label: "Credentials", Icon: BadgeCheck, adminOnly: true },
+  { key: "field-ai", label: "Field AI", Icon: Camera, adminOnly: true },
 ];
 
 export default function CompliancePage() {
@@ -553,11 +555,12 @@ export default function CompliancePage() {
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
-      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-5" : "grid-cols-2 lg:grid-cols-4"} />
+      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-4"} />
     {tab === "dashboard" && <DashboardTab token={token} />}
     {tab === "log" && <ApplicationLogTab token={token} />}
     {tab === "limits" && <ProductLimitsTab token={token} />}
     {tab === "licenses" && <LicensesTab token={token} />}
     {tab === "credentials" && isAdmin && <CredentialsPage embedded />}
+    {tab === "field-ai" && isAdmin && <FieldAiScoreboardTab token={token} />}
   </UiSurface>;
 }

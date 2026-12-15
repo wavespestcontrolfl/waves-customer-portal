@@ -134,4 +134,48 @@ describe('NoteBoxPhotos', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Describe photo 1' }));
     expect(screen.getByRole('button', { name: 'Describe by voice' }).disabled).toBe(true);
   });
+
+  it('shows an optional 0-tap nudge when no photos are attached and fills caption via 1-tap presets', () => {
+    const onCaption = vi.fn();
+    const presets = ['Ants activity — Lanai / patio', 'Entry point checked'];
+    const view = render(
+      <NoteBoxPhotos
+        photos={[]}
+        max={5}
+        disabled={false}
+        palette={palette}
+        dictationServiceId="svc-1"
+        nudgeText="Optional: snap a quick photo of what you found."
+        captionPresets={presets}
+        onAdd={() => {}}
+        onRemove={() => {}}
+        onCaption={onCaption}
+        summary=""
+      />,
+    );
+    expect(screen.getByTestId('photo-nudge-hint').textContent).toContain('Optional: snap a quick photo');
+
+    // Once a photo is staged, the empty-state nudge clears and 1-tap preset chips fill the description.
+    view.rerender(
+      <NoteBoxPhotos
+        photos={[{ id: 'p1', url: 'https://example.com/1.jpg', caption: '' }]}
+        max={5}
+        disabled={false}
+        palette={palette}
+        dictationServiceId="svc-1"
+        nudgeText="Optional: snap a quick photo of what you found."
+        captionPresets={presets}
+        onAdd={() => {}}
+        onRemove={() => {}}
+        onCaption={onCaption}
+        summary=""
+      />,
+    );
+    expect(screen.queryByTestId('photo-nudge-hint')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Describe photo 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ants activity — Lanai / patio' }));
+    expect(screen.getByLabelText('Description for photo 1').value).toBe('Ants activity — Lanai / patio');
+    fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
+    expect(onCaption).toHaveBeenCalledWith(0, 'Ants activity — Lanai / patio');
+  });
 });

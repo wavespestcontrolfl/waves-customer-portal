@@ -57,6 +57,7 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
     loadLabel,
     buttonStyle,
     playOnLoad = false,
+    onLoadStart,
     ...audioProps
   },
   ref,
@@ -79,13 +80,14 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
 
   const loadRecording = useCallback(() => {
     if (!id || current.status === "loading" || current.status === "ready") return;
+    onLoadStart?.();
     // Inside the tap, on the element that will play (see playOnLoad above). It
     // has no source yet, so this request itself is refused and ignored.
     if (playOnLoad) playQuietly(audioRef.current);
     setLoaded({ id, sourceUrl: null, status: "loading" });
     requestNumberRef.current += 1;
     setRequest({ id, number: requestNumberRef.current });
-  }, [current.status, id, playOnLoad]);
+  }, [current.status, id, onLoadStart, playOnLoad]);
 
   const applySeek = useCallback((seconds, { play } = { play: true }) => {
     const el = audioRef.current;

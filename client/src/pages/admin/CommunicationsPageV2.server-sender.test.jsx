@@ -3,7 +3,7 @@
 // when the response lands, so a line staff picked or a draft started while
 // the request was in flight is never overwritten.
 import { describe, expect, it } from "vitest";
-import { composerAcceptsServerSender } from "./CommunicationsPageV2";
+import { composerAcceptsServerSender, resolveThreadDeepLinkSender } from "./CommunicationsPageV2";
 
 const fresh = { line: "+19412975749", body: "", attachmentCount: 0, loadedDraft: false };
 
@@ -40,5 +40,34 @@ describe("composerAcceptsServerSender", () => {
 
   it("whitespace-only body still counts as fresh", () => {
     expect(composerAcceptsServerSender({ ...fresh, body: "   " }, "+19412975749")).toBe(true);
+  });
+
+  it("an explicit query fromNumber is never overwritten by /sender even when it is an office line", () => {
+    const officeLines = ["+19412975749", "+19412972817"];
+    expect(
+      composerAcceptsServerSender(
+        { ...fresh, line: "+19412972817", explicitLine: "+19412972817" },
+        "+19412972817",
+        officeLines,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("resolveThreadDeepLinkSender", () => {
+  it("honors a known explicit fromNumber query param over the thread's prior line", () => {
+    expect(
+      resolveThreadDeepLinkSender("?thread=cust-1&fromNumber=%2B19412972817", "+19412975749"),
+    ).toEqual({ explicit: "+19412972817", chosen: "+19412972817" });
+  });
+
+  it("falls back to the thread's line when fromNumber is absent or unknown", () => {
+    expect(resolveThreadDeepLinkSender("?thread=cust-1", "+19412975749")).toEqual({
+      explicit: "",
+      chosen: "+19412975749",
+    });
+    expect(
+      resolveThreadDeepLinkSender("?thread=cust-1&fromNumber=%2B15550009999", "+19412975749"),
+    ).toEqual({ explicit: "", chosen: "+19412975749" });
   });
 });

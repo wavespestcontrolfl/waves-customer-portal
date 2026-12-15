@@ -23,4 +23,57 @@ describe('unfinished-booking bell words', () => {
     expect(why).toBe('A visitor opened the card step on a Quarterly Pest Control estimate and did not finish');
     expect(action).toBe('Call a visitor: booking not finished');
   });
+
+  test('checkout drop-off query excludes estimates that already have an open estimate_stuck bell', async () => {
+    const whereRawCalls = [];
+    const chain = {
+      groupBy: () => chain,
+      havingRaw: () => chain,
+      select: () => chain,
+      as: () => 'ce',
+      join: () => chain,
+      whereNull: () => chain,
+      whereRaw: (sql) => { whereRawCalls.push(sql); return chain; },
+      whereNotExists: () => chain,
+      orderBy: () => chain,
+      limit: () => chain,
+      then: (resolve) => Promise.resolve([]).then(resolve),
+    };
+    const fakeConn = jest.fn(() => chain);
+    fakeConn.from = jest.fn(() => chain);
+    fakeConn.raw = jest.fn((sql) => sql);
+    await mod.findDropOffPage(new Date('2026-12-06T12:00:00Z'), { conn: fakeConn });
+    expect(whereRawCalls.some((sql) => /estimate_stuck:/.test(sql) && /done_at IS NULL/.test(sql))).toBe(true);
+  });
+
+  test('raiseBell re-checks open estimate_stuck bell under shared advisory lock and skips duplicate checkout bell', async () => {
+    const lockCalls = [];
+    const trx = jest.fn(() => {
+      const q = {
+        where: () => q,
+        whereNull: () => q,
+        whereRaw: () => q,
+        first: async () => ({ id: 'existing-stuck-bell' }),
+      };
+      return q;
+    });
+    trx.raw = jest.fn(async (sql, binds) => { lockCalls.push({ sql, binds }); });
+    const fakeConn = { transaction: jest.fn(async (fn) => fn(trx)) };
+    const res = await mod.raiseBell({
+      key: 'portal-unfinished-checkout:est-42',
+      source: mod.SOURCE_ESTIMATE_CARD,
+      sourceId: 'est-42',
+      estimateId: 'est-42',
+      dropOffAt: new Date('2026-12-06T12:00:00Z'),
+      customerId: null,
+      name: 'Pat Synthetic',
+      phone: '9415550101',
+      service: 'Pest Control',
+    }, fakeConn);
+    expect(res).toBeNull();
+    expect(lockCalls).toContainEqual({
+      sql: 'SELECT pg_advisory_xact_lock(hashtext(?))',
+      binds: ['estimate-booking-bell:est-42'],
+    });
+  });
 });

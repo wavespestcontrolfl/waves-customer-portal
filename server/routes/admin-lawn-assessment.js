@@ -13,6 +13,7 @@ const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianCurrentVisitFilter, technicianServicesCustomer, TECH_DEAD_ASSIGNMENT_STATUSES } = require('../services/technician-visit-scope');
 const logger = require('../services/logger');
+const { parseTechIrrigationCapture, applyTechIrrigationCaptureToPrefs } = require('../services/tech-irrigation-capture');
 const lawnAssessment = require('../services/lawn-assessment');
 const visitAssessment = require('../services/lawn-visit-assessment');
 const visitInput = require('../services/lawn-visit-input');
@@ -1500,8 +1501,9 @@ async function confirmLegacyAssessment({ assessmentId, adjustedScores, propertyH
             } : {}),
           }),
       };
+      const autoResetPreTechBaseline = parseJsonObject(assessment.composite_scores)?.score_source === 'tech';
       const updated = !pending && propertyHistoryEnabled
-        ? await lawnAssessment.installConfirmedBaseline({ assessmentId, updateData }, { knex: conn })
+        ? await lawnAssessment.installConfirmedBaseline({ assessmentId, updateData, autoResetPreTechBaseline }, { knex: conn })
         : (await conn('lawn_assessments').where({ id: assessmentId }).update(updateData).returning('*'))[0];
       if (persistChecks) await persistChecks(updated, conn);
       return { assessment: updated, confirmed: !pending, missingScores, syntheticSubScores };
@@ -1908,6 +1910,26 @@ router.get('/latest/:customerId', async (req, res, next) => {
 
     res.json({ latest: latest || null });
   } catch (err) {
+    next(err);
+  }
+});
+
+// POST /irrigation-capture — optional 10-second sprinkler settings capture during lawn visits
+router.post('/irrigation-capture', async (req, res, next) => {
+  try {
+    const { customerId, serviceId } = req.body || {};
+    const parsed = parseTechIrrigationCapture(req.body, { requireAny: true });
+    if (!customerId || !serviceId) return res.status(400).json({ error: 'customerId and serviceId are required' });
+    if (parsed.errors.length) return res.status(400).json({ error: parsed.errors[0], details: parsed.errors });
+    if (!(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Customer not found' });
+    const outcome = await db.transaction(async (trx) => {
+      if (isTechnicianRequest(req)) await assertVisitStillOwned(req, trx, serviceId);
+      return applyTechIrrigationCaptureToPrefs({ trx, customerId, serviceId, checks: parsed.fields });
+    });
+    if (!outcome.ok) return res.status(outcome.status).json({ error: outcome.error });
+    res.json({ ok: true, updated: outcome.updated });
+  } catch (err) {
+    if (err?.status === 404) return res.status(404).json({ error: err.message || 'Customer not found' });
     next(err);
   }
 });

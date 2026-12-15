@@ -41,7 +41,7 @@ const { execFileSync } = require('child_process');
 const {
   HINT, WARN_NOTE, functionName, functionOwner, isLintable, parseDiffRanges, parseDiffOldPaths, violationsForFile,
   baseScoreMap, duplicateKeys, assertParsed, classifyViolations, countAnonymous, formatViolation,
-  parseAcceptedList, isAcceptedViolation,
+  parseAcceptedList, isAcceptedViolation, exceedsLegacyBlockFloor,
 } = require('./lib/changed-complexity');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -205,14 +205,15 @@ function report(fails, warns, linted, strict, opts = {}) {
 
   const activeFails = failSplit.active;
   const activeWarns = warnSplit.active;
-  if (activeFails.length === 0 && (!block || activeWarns.length === 0)) {
-    console.log(`[changed-complexity] OK: ${linted} changed file(s), no unaccepted touched function over complexity 20 / nesting 4${activeWarns.length ? ` (${activeWarns.length} warning(s) above)` : ''}.`);
+  const blockingWarns = block ? activeWarns.filter((v) => exceedsLegacyBlockFloor(v)) : [];
+  if (activeFails.length === 0 && blockingWarns.length === 0) {
+    console.log(`[changed-complexity] OK: ${linted} changed file(s), no unaccepted function over complexity (15 new / 20 legacy), nesting (3 new / 4 legacy), or length (80 new)${activeWarns.length ? ` (${activeWarns.length} warning(s) above)` : ''}.`);
     return 0;
   }
 
   if (activeFails.length > 0) {
     const bar = '[changed-complexity] NEW/WORSE:';
-    console.log(`${bar} ${activeFails.length} function(s) this branch adds, rewrites or makes worse are over the complexity (20) / nesting (4) limit:`);
+    console.log(`${bar} ${activeFails.length} function(s) this branch adds, rewrites or makes worse are over the complexity (15) / nesting (3) / length (80) limit:`);
     for (const v of activeFails) {
       const why = typeof v.base === 'number' ? '' : '  (new, rewritten, or not over the limit at base)';
       console.log(`${bar}   ${formatViolation(v)}${why}`);
@@ -221,7 +222,7 @@ function report(fails, warns, linted, strict, opts = {}) {
   }
 
   if (block) {
-    console.log('[changed-complexity] BLOCKED: simplify every touched function over limit, or override with COMPLEXITY_ACCEPTED=<file:fn> (named in PR body) / SKIP_CHANGED_COMPLEXITY=1.');
+    console.log('[changed-complexity] BLOCKED: simplify every blocked function over limit, or override with COMPLEXITY_ACCEPTED=<file:fn> (named in PR body) / SKIP_CHANGED_COMPLEXITY=1.');
     return 1;
   }
   if (!strict) {

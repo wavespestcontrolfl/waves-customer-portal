@@ -329,7 +329,7 @@ describe('two alerts, not one a day (in the app)', () => {
   const moving = (key, ids, { freshEachRun = false, out = {} } = {}) => ({ ...det(key, async () => ({ count: ids.length, ids, ...out })), moving: true, freshEachRun });
   const closeout = (ids) => moving('closeout_failed_facts', ids, { freshEachRun: true });
   const welcome = (ids, extra) => moving('new_plan_without_welcome', ids, extra);
-  const posts = () => NotificationService.notifyAdmin.mock.calls.map(([, title, , options]) => ({ title, ...options }));
+  const posts = () => NotificationService.notifyAdmin.mock.calls.map(([, title, body, options]) => ({ title, body, ...options }));
   const keysPosted = () => posts().map((post) => post.metadata.opsKey);
   // The run state row the sweep reads (undefined = no row): the result of a finished run, so its start mark equals
   // its time unless the test says otherwise. It also clears the 20 h send marker and the feed's call log.
@@ -397,7 +397,24 @@ describe('two alerts, not one a day (in the app)', () => {
       expect(res).toEqual({ sent: true, violations: 3, unavailable: 0, results: { a: 3, b: 0 } });
       expect(posts()).toHaveLength(1);
       const [post] = posts();
-      expect(post.metadata).toMatchObject({ opsKey: STANDING_KEY, fallOff: true, kind: 'FIX', audience: 'engineering' });
+      expect(post.title).toBe('Billing — 3 close-out & money items');
+      expect(post.body).toBe('3 open issues across 1 standing check.');
+      expect(post.link).toBe('/admin/invoices');
+      expect(post.metadata).toMatchObject({
+        opsKey: STANDING_KEY,
+        fallOff: true,
+        kind: 'FIX',
+        audience: 'owner',
+        feed: null,
+        quiet: false,
+        who: 'person',
+        area: 'Billing',
+        severity: 'needs-you',
+        doneWhen: 'standing_checks_clean',
+        count: 3,
+        newCount: 1,
+        itemKeys: ['a'],
+      });
       expect(post.metadata.subject).toMatch(/^FIX: lead-to-cash standing list — 3 violations across 1 check \(/);
       expect(post.detail).toContain('Standing list: one open alert.');
       expect(post).not.toHaveProperty('dedupeKey'); // a new row each time, so the nightly tab sees a new alert
@@ -407,6 +424,60 @@ describe('two alerts, not one a day (in the app)', () => {
       expect(mockTables.notifications.update).toHaveBeenCalledTimes(1);
       expect(savedState()).toEqual({ key: RUN_STATE_KEY, runAt: NOW.toISOString(), items: ['a'], alertedAt: NOW.toISOString(), alertId: 'row-1', seen: {} });
       expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    });
+
+    test('standing alert copy obeys admin notification rules across violations, unavailable, and mixed runs, and ringGate rings on both new checks and 7th-day repeats', async () => {
+      const { composeAdminAlert } = require('../services/admin-alert-compose');
+      const validateCopy = (post) => composeAdminAlert({
+        area: post.metadata.area,
+        action: post.title.replace(/^Billing — /, ''),
+        why: post.body,
+        severity: post.metadata.severity,
+        link: post.link,
+        subject: { type: 'check', id: STANDING_KEY },
+        doneWhen: post.metadata.doneWhen,
+        who: post.metadata.who,
+      });
+
+      // Unavailable-only check (0 violations, 1 check could not run)
+      lastRun(undefined);
+      const down = det('broken_check', async () => { throw new Error('pg down'); });
+      await sweep([down]);
+      expect(posts()[0]).toMatchObject({
+        title: 'Billing — 1 money check could not run',
+        body: '1 standing check could not run; review the list.',
+        metadata: expect.objectContaining({ audience: 'owner', feed: null, who: 'person', count: 1, newCount: 1, itemKeys: ['broken_check:unavailable'] }),
+      });
+      expect(() => validateCopy(posts()[0])).not.toThrow();
+
+      // Mixed: violations + unavailable check
+      NotificationService.notifyAdmin.mockClear();
+      lastRun(undefined);
+      await sweep([fails('stale_open_visits', 2), down]);
+      expect(posts()[0]).toMatchObject({
+        title: 'Billing — 2 money items & 1 check error',
+        body: '2 open issues across 1 check; 1 could not run.',
+        metadata: expect.objectContaining({ audience: 'owner', feed: null, who: 'person', count: 3, newCount: 2 }),
+      });
+      expect(() => validateCopy(posts()[0])).not.toThrow();
+
+      // 7th-day repeat (6.5d < ops-digest's 7-day NEWS_WINDOW): ringGate must STILL ring
+      // against an existing prior rung row so the replacement stays on the Main Bell and
+      // supersedeOlderDigests closes the older standing row instead of closing the new one.
+      NotificationService.notifyAdmin.mockClear();
+      lastRun(['b'], 7 * DAY - 30 * 1000);
+      await sweep([fails('b', 2)]);
+      const repeatPost = posts()[0];
+      expect(typeof repeatPost.ringGate).toBe('function');
+      const priorConn = jest.fn(() => mockChain({
+        first: {
+          metadata: {
+            opsKey: STANDING_KEY, alertClass: STANDING_KEY, audience: 'owner',
+            count: 2, itemKeys: ['b'], itemSetHash: repeatPost.metadata.itemSetHash,
+          },
+        },
+      }));
+      await expect(repeatPost.ringGate(priorConn)).resolves.toBe(true);
     });
 
     test('the same failing check with a higher count posts nothing and keeps the time of the last alert', async () => {
@@ -585,7 +656,8 @@ describe('two alerts, not one a day (in the app)', () => {
       expect(await sweep([ok('a'), closeout(['visit-1 [license_current]'])])).toMatchObject({ sent: true, violations: 1 });
       expect(posts()).toHaveLength(1);
       const [post] = posts();
-      expect(post.metadata).toMatchObject({ opsKey: RECORD_KEY, kind: 'FIX' });
+      expect(post.metadata).toMatchObject({ opsKey: RECORD_KEY, kind: 'FIX', audience: 'engineering', feed: 'activity' });
+      expect(post.metadata).not.toHaveProperty('who');
       expect(post.metadata.subject).toMatch(/^FIX: lead-to-cash invariants — 1 violation across 1 check \(/);
       // Nothing can resolve a record, so it is not pinned, not deduped or refreshed, and it replaces nothing.
       expect(post.metadata).not.toHaveProperty('fallOff');

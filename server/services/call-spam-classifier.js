@@ -37,8 +37,12 @@ const TOLLFREE_RE = /^\+1(800|833|844|855|866|877|888)/;
 // mechanical script match, not an inference.
 const ROBOCALL_SCRIPT_MARKERS = [
   // The pitch: "your Google/business listing", "verify your listing",
-  // "front page of Google".
-  { key: 'listing_pitch', re: /\b(google|business|online)\s+listing\b|\bfront\s+page\s+of\s+google\b|\bverify\s+your\s+(business|listing)\b/i },
+  // "front page of Google", "listing verification specialist", "Search Listing Specialists".
+  { key: 'listing_pitch', re: /\b(google|business|online)\s+listing\b|\bfront\s+page\s+of\s+google\b|\bverify\s+your\s+(business|listing)\b|\blisting\s+verification\s+specialist\b|\bsearch\s+listing\s+specialists?\b/i },
+  // Listing-removal / suspension threat boilerplate used by Google-listing bots.
+  // Deliberately avoids overlapping listing_pitch ("flagged your Google listing"
+  // alone must count as only 1 category, never 2).
+  { key: 'listing_threat', re: /\b(removed|suspended)\s+(or\s+suspended\s+)?from\s+google\b|\bremoved\s+or\s+suspended\b|\blisting\s+(will\s+be|may\s+be|is\s+being|has\s+been)\s+(removed|suspended)\b/i },
   // IVR prompt spoken AT the callee — live humans don't say "press 9".
   { key: 'ivr_prompt', re: /\bpress\s+(zero|one|two|three|nine|[0-9])\b/i },
   // Opt-out boilerplate.

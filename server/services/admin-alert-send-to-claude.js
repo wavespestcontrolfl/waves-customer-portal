@@ -185,7 +185,11 @@ function sentPatch(row, { by, customerId = null, at = new Date(), note = null })
       kind: alertKind(meta),
       customerId: uuidOrNull(customerId),
       records: Object.fromEntries(Object.entries(records).filter(([, id]) => uuidOrNull(id))),
-      was: { who: WHO.includes(meta.who) ? meta.who : null, severity: SEVERITIES.includes(meta.severity) ? meta.severity : null },
+      was: {
+        who: WHO.includes(meta.who) ? meta.who : null,
+        severity: SEVERITIES.includes(meta.severity) ? meta.severity : null,
+        ...(meta.claudeQueue === 'ops-job' ? { claudeQueue: 'ops-job' } : {}),
+      },
       ...(note ? { note } : {}),
     },
   };

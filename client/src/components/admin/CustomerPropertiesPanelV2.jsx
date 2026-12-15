@@ -91,6 +91,7 @@ export default function CustomerPropertiesPanelV2({
   // customers.address_* server-side — the parent must reload so the
   // header/map don't keep rendering the stale (empty) profile address.
   onChanged = null,
+  onPropertiesLoaded = null,
 }) {
   const density = useUiDensity();
   const [properties, setProperties] = useState([]);
@@ -118,6 +119,10 @@ export default function CustomerPropertiesPanelV2({
   // whole list, so an overlapping POST and PATCH could let an older snapshot
   // land last and hide the new row / revert the edit.
   const writeBusy = saving || !!rowBusy || previewBusy;
+
+  useEffect(() => {
+    onPropertiesLoaded?.(properties);
+  }, [properties, onPropertiesLoaded]);
 
   useEffect(() => {
     rowMutationSeq.current += 1;
