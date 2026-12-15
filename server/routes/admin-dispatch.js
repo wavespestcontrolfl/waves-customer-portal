@@ -1909,8 +1909,7 @@ router.get('/:date?', async (req, res, next) => {
       if (!techs[s.technicianId]) {
         techs[s.technicianId] = {
           technicianId: s.technicianId, technicianName: s.technicianName,
-          initials: s.technicianName?.split(' ').map(n => n[0]).join('') || '?',
-          serviceCount: 0, completedCount: 0,
+          initials: s.technicianName?.split(' ').map(n => n[0]).join('') || '?', serviceCount: 0, completedCount: 0,
         };
       }
       techs[s.technicianId].serviceCount++;

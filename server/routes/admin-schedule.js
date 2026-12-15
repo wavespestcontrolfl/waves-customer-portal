@@ -18992,8 +18992,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // numbers its technician's day in the order the save check certified,
       // unless the office typed a new route number (the form sends the stored
       // one back on every save).
-      const routeNumberTyped = Number.isInteger(updates.route_order)
-        && updates.route_order !== (commsPeek?.route_order ?? null);
+      const routeNumberTyped = Number.isInteger(updates.route_order) && updates.route_order !== (commsPeek?.route_order ?? null);
       if (useArrivalWindows && (scheduleMoveForNotice || assignmentNeedsChange) && !routeNumberTyped) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
@@ -19212,8 +19211,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // One refresh for the whole edit: a cadence resize broadcasts every
       // updated child and booster, and refreshing per broadcast would run
       // that many near-duplicate route passes concurrently (codex #4295 r1 P2).
-      const qualityDates = new Set((editFollowUpReport.shifted || [])
-        .flatMap((row) => [row.previousDate, row.date]).filter(Boolean));
+      const qualityDates = new Set((editFollowUpReport.shifted || []).flatMap((row) => [row.previousDate, row.date]).filter(Boolean));
       try {
         qualityPreviousDates.set(req.params.id, callFollowUpShiftFrom);
         const broadcastJobIds = new Set((detailsChanged || addonsReplaced) ? [req.params.id] : []);
@@ -19225,20 +19223,10 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         // Set, so every broadcast must have added its dates before it runs —
         // an early rejection must not let a slower survivor add a date to an
         // already-flushed Set (codex #4295 r5 P2).
-        const settled = await Promise.allSettled([...broadcastJobIds].map((jobId) =>
-          emitDispatchJobUpdate({ jobId, actorId: req.technicianId, previousDate: qualityPreviousDates.get(jobId), qualityDates })
-        ));
-        for (const outcome of settled) {
-          if (outcome.status === 'rejected') logger.error(`[schedule/update-details] dispatch board broadcast failed: ${outcome.reason?.message || outcome.reason}`);
-        }
-      } catch (e) {
-        logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`);
-      }
-      try {
-        await flushDispatchQualityDates(qualityDates);
-      } catch (e) {
-        logger.error(`[schedule/update-details] route quality refresh failed: ${e.message}`);
-      }
+        const settled = await Promise.allSettled([...broadcastJobIds].map((jobId) => emitDispatchJobUpdate({ jobId, actorId: req.technicianId, previousDate: qualityPreviousDates.get(jobId), qualityDates })));
+        for (const outcome of settled) if (outcome.status === 'rejected') logger.error(`[schedule/update-details] dispatch board broadcast failed: ${outcome.reason?.message || outcome.reason}`);
+      } catch (e) { logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`); }
+      try { await flushDispatchQualityDates(qualityDates); } catch (e) { logger.error(`[schedule/update-details] route quality refresh failed: ${e.message}`); }
     }
     await maybeBroadcastOnSiteContactOnly({ changed: onSiteContactChanged, alreadyBroadcast: dispatchBoardBroadcastDone, jobId: req.params.id, actorId: req.technicianId });
 
