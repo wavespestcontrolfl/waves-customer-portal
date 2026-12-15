@@ -65,6 +65,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { labelAnimalWarningsForVisit } = require('./lawn-label-animal-lines');
 const { grassBriefWarningsForVisit } = require('./lawn-product-grass-warnings');
+const { lawnPreSprayBriefFactField } = require('./lawn-prespray-brief');
 const { compilePropertyAlerts } = require('./nextstop-alerts');
 // The shared deterministic access-code redactor (context-aggregator's own
 // layer) — re-applied here to EVERY free-text slice at the LLM boundary.
@@ -271,6 +272,12 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
   const animalWarnings = prefsUnavailable ? [] : await labelAnimalWarningsForVisit(svc, prefs, dbh);
   // Grass & product label warnings (owner 2026-11-28, no gate): non-blocking cautions for the lawn's grass type.
   const grassWarnings = await grassBriefWarningsForVisit(svc, dbh);
+  // Deterministic $0 Pre-Spray Rule Brief (owner 2026-12-15, no gate): base mix, FRAC rotation, Celsius cap, irrigation & unlogged re-services.
+  const lawnPreSprayBriefField = await lawnPreSprayBriefFactField(svc, {
+    knex: dbh,
+    prefs,
+    loadWindowGuidance: loadLawnWindowGuidance,
+  });
   // customerFlagged (PR 3a — customer photos before a visit, dark behind
   // GATE_VISIT_PREP_PHOTOS): present ONLY when the gate is live AND the
   // stop's CURRENT membership has submissions — visitPrepPhotosLive() is
@@ -306,6 +313,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
     ...(customerAsked ? { customer_asked: customerAsked } : {}),
     ...(animalWarnings.length ? { labelAnimalWarnings: animalWarnings } : {}),
     ...(grassWarnings ? { labelGrassWarnings: grassWarnings } : {}),
+    ...lawnPreSprayBriefField,
   };
 }
 

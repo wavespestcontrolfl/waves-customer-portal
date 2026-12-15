@@ -393,6 +393,44 @@ function firstGrassWarnings(memberBits) {
   return memberBits.map((m) => m.facts?.labelGrassWarnings).find((w) => w && typeof w.heading === 'string' && Array.isArray(w.lines) && w.lines.length) || null;
 }
 
+function validPreSprayAlert(alert) {
+  return alert && typeof alert.text === 'string' && alert.text.trim().length > 0;
+}
+
+function firstLawnPreSprayBrief(memberBits) {
+  return memberBits.map((m) => m.facts?.lawnPreSprayBrief).find((b) => (
+    b && ((typeof b.summary === 'string' && b.summary.trim().length > 0) || (Array.isArray(b.alerts) && b.alerts.some(validPreSprayAlert)))
+  )) || null;
+}
+
+function LawnPreSprayBriefSection({ memberBits }) {
+  const brief = firstLawnPreSprayBrief(memberBits);
+  if (!brief) return null;
+  const summary = typeof brief.summary === 'string' ? brief.summary.trim() : '';
+  const alerts = (Array.isArray(brief.alerts) ? brief.alerts : []).filter(validPreSprayAlert);
+  if (!summary && !alerts.length) return null;
+  return (
+    <div data-testid="visit-brief-lawn-prespray">
+      <SectionLabel>{typeof brief.heading === 'string' && brief.heading.trim() ? brief.heading : 'Pre-spray checks'}</SectionLabel>
+      {summary && <p data-testid="visit-brief-lawn-prespray-summary" style={{ ...factRowStyle, fontWeight: 500 }}>{summary}</p>}
+      {alerts.map((alert, idx) => (
+        <p
+          key={alert.code || `${idx}-${alert.text.slice(0, 24)}`}
+          data-testid={alert.code ? `visit-brief-prespray-${alert.code}` : 'visit-brief-prespray-alert'}
+          style={{
+            ...factRowStyle,
+            margin: '6px 0 0',
+            paddingLeft: 10,
+            borderLeft: `3px solid ${alert.severity === 'warn' ? DARK.amber : DARK.border}`,
+          }}
+        >
+          {alert.text}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function GrassWarningsSection({ warning }) {
   if (!warning || typeof warning.heading !== 'string' || !Array.isArray(warning.lines) || !warning.lines.length) return null;
   return (
@@ -1489,7 +1527,6 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const access = memberBits.map((m) => m.facts?.access || m.visitBrief?.access).find(Boolean) || null;
   // Label warnings ride the lawn member's own facts (a grouped stop's other members carry none): the first that has them.
   const labelWarnings = firstLabelWarnings(memberBits);
-  const grassWarnings = firstGrassWarnings(memberBits);
   // Customer-sent prep notes & photos: legacy visit_id groups share ONE stop-level
   // list (take first member); independent same-driveway groups keep distinct per-service
   // lists and thumbnail endpoints, so preserve every member's submissions.
@@ -1547,10 +1584,9 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
           .map((m) => m.id)}
         shownCodes={CODE_LABELS.map(([key]) => [PROFILE_CODE_KIND[key], access?.codes?.[key]]).filter(([, v]) => Boolean(v))}
       />
-
       <LabelWarningsSection warnings={labelWarnings} />
-
-      <GrassWarningsSection warning={grassWarnings} />
+      <GrassWarningsSection warning={firstGrassWarnings(memberBits)} />
+      <LawnPreSprayBriefSection memberBits={memberBits} />
 
       {awayWatchLines && (
         <div data-testid="visit-brief-away-watch">

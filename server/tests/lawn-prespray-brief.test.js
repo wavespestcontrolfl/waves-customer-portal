@@ -1,0 +1,264 @@
+'use strict';
+
+jest.mock('../models/db', () => {
+  const fn = () => { throw new Error('global db must not be used — knex is passed explicitly'); };
+  return fn;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
+
+const {
+  lawnPreSprayBriefForVisit,
+  consecutiveGroup11Dates,
+  parseWateringDays,
+  hasUnnegatedFungicideMention,
+  formatBaseMixSummary,
+} = require('../services/lawn-prespray-brief');
+const { deterministicVisitFacts } = require('../services/previsit-brief');
+
+function makeFakeKnex({
+  fungicideRows = [],
+  celsiusRows = [],
+  propertyRow = null,
+  recentVisits = [],
+  recentProducts = [],
+  prefsRow = null,
+  throws = {},
+} = {}) {
+  const knex = (table) => {
+    const q = {
+      _table: table,
+      _joined: false,
+    };
+    const chain = () => q;
+    for (const m of ['where', 'whereIn', 'whereNotIn', 'whereNull', 'orderBy', 'offset', 'limit', 'modify', 'leftJoin', 'join']) {
+      q[m] = (...args) => {
+        if (m === 'join') q._joined = true;
+        if (m === 'modify' && typeof args[0] === 'function') args[0](q);
+        return chain();
+      };
+    }
+    q.whereRaw = chain;
+    q.select = async () => {
+      if (throws[table]) throw new Error(`${table} outage`);
+      if (table === 'service_products as sp') {
+        return q._joined ? fungicideRows : recentProducts;
+      }
+      if (table === 'property_application_history as pah') return celsiusRows;
+      if (table === 'scheduled_services as ss') return recentVisits;
+      return [];
+    };
+    q.first = async () => {
+      if (throws[table]) throw new Error(`${table} outage`);
+      if (table === 'customer_properties') return propertyRow;
+      if (table === 'property_preferences') return prefsRow;
+      return undefined;
+    };
+    return q;
+  };
+  knex.raw = (sql) => sql;
+  return knex;
+}
+
+const LAWN_SVC = {
+  id: 'svc-lawn-1',
+  customer_id: 'cust-1',
+  property_id: 'prop-1',
+  service_type: 'Lawn Care Treatment',
+  scheduled_date: '2026-12-10',
+};
+
+describe('lawn-prespray-brief pure helpers', () => {
+  test('consecutiveGroup11Dates catches 2 back-to-back Group 11 apps and resets on Group 7 rotation', () => {
+    const twoInARow = [
+      { service_record_id: 'r2', service_date: '2026-10-20', service_line: 'lawn', product_name: 'Headway', catalog_group: '3 + 11', treated_property_id: 'prop-1' },
+      { service_record_id: 'r1', service_date: '2026-09-18', service_line: 'lawn', product_name: 'Artavia', catalog_group: '11', treated_property_id: 'prop-1' },
+    ];
+    expect(consecutiveGroup11Dates(twoInARow, { propertyId: 'prop-1', visitDay: '2026-11-20' })).toEqual(['2026-10-20', '2026-09-18']);
+
+    const rotated = [
+      { service_record_id: 'r3', service_date: '2026-11-05', service_line: 'lawn', product_name: 'Velista', catalog_group: '7', treated_property_id: 'prop-1' },
+      ...twoInARow,
+    ];
+    expect(consecutiveGroup11Dates(rotated, { propertyId: 'prop-1', visitDay: '2026-12-05' })).toEqual([]);
+
+    const treeShrubDoesNotBreak = [
+      { service_record_id: 'r3', service_date: '2026-11-05', service_line: 'tree_shrub', product_name: 'Velista', catalog_group: '7', treated_property_id: 'prop-1' },
+      ...twoInARow,
+    ];
+    expect(consecutiveGroup11Dates(treeShrubDoesNotBreak, { propertyId: 'prop-1', visitDay: '2026-12-05' })).toEqual(['2026-10-20', '2026-09-18']);
+  });
+
+  test('consecutiveGroup11Dates ignores apps older than 120 days', () => {
+    const stale = [
+      { service_record_id: 'r2', service_date: '2026-10-20', service_line: 'lawn', product_name: 'Artavia', catalog_group: '11', treated_property_id: 'prop-1' },
+      { service_record_id: 'r1', service_date: '2026-05-01', service_line: 'lawn', product_name: 'Artavia', catalog_group: '11', treated_property_id: 'prop-1' },
+    ];
+    expect(consecutiveGroup11Dates(stale, { propertyId: 'prop-1', visitDay: '2026-11-20' })).toEqual(['2026-10-20']);
+  });
+
+  test('parseWateringDays handles JSON strings, arrays, comma strings, and deduplicates', () => {
+    expect(parseWateringDays('["Mon","Wed","Fri","Mon"]')).toEqual(['Mon', 'Wed', 'Fri']);
+    expect(parseWateringDays(['Tue', 'Thu', 'Sat'])).toEqual(['Tue', 'Thu', 'Sat']);
+    expect(parseWateringDays('Mon/Wed/Fri/Sun')).toEqual(['Mon', 'Wed', 'Fri', 'Sun']);
+    expect(parseWateringDays('')).toEqual([]);
+  });
+
+  test('hasUnnegatedFungicideMention catches affirmative mentions and ignores negations', () => {
+    expect(hasUnnegatedFungicideMention('Sprayed Artavia fungicide on front patch.')).toBe(true);
+    expect(hasUnnegatedFungicideMention('Customer applied Scotts Disease Ex last week')).toBe(true);
+    expect(hasUnnegatedFungicideMention('No fungicide needed today.')).toBe(false);
+    expect(hasUnnegatedFungicideMention('Did not spray Artavia because lawn looked clean.')).toBe(false);
+    expect(hasUnnegatedFungicideMention('Fungicide not needed; mowed clean.')).toBe(false);
+    expect(hasUnnegatedFungicideMention('Held Velista on this visit.')).toBe(false);
+  });
+
+  test('formatBaseMixSummary builds 1-line summary and surfaces held-product notice', () => {
+    const out = formatBaseMixSummary({
+      available: true,
+      window: { title: 'December — Winter Stabilization' },
+      products: [{ name: '0-0-7 Sulfate of Potash' }, { name: 'Humic DG' }],
+      held_products: [{ name: '16-0-8', message: 'Nitrogen held for December Large Patch protection.' }],
+    });
+    expect(out.summary).toBe('Base mix (December — Winter Stabilization): 0-0-7 Sulfate of Potash, Humic DG · Held: 16-0-8');
+    expect(out.holdAlerts).toEqual([{ code: 'base_mix_hold', severity: 'info', text: 'Nitrogen held for December Large Patch protection.' }]);
+  });
+});
+
+describe('lawnPreSprayBriefForVisit end-to-end checks', () => {
+  test('returns null for non-lawn visits without querying the database', async () => {
+    const throwingKnex = () => { throw new Error('should not query'); };
+    const result = await lawnPreSprayBriefForVisit(
+      { ...LAWN_SVC, service_type: 'Quarterly Pest Control' },
+      { knex: throwingKnex, prefs: { watering_days: '["Mon","Tue","Wed","Thu"]' } },
+    );
+    expect(result).toBeNull();
+  });
+
+  test('high-pressure turf scenario fires base mix, Group 11 rotation, Celsius cap, overwatering, reclaimed water, and unlogged re-service + fungicide-note alerts', async () => {
+    const knex = makeFakeKnex({
+      fungicideRows: [
+        { service_record_id: 'rec-2', service_date: '2026-10-26', service_line: 'lawn', product_name: 'Artavia 2 SC', catalog_group: '11', treated_property_id: 'prop-1' },
+        { service_record_id: 'rec-1', service_date: '2026-09-20', service_line: 'lawn', product_name: 'Headway', catalog_group: '3 + 11', treated_property_id: 'prop-1' },
+      ],
+      celsiusRows: [
+        { property_id: 'prop-1', visit_property_id: 'prop-1' },
+        { property_id: 'prop-1', visit_property_id: 'prop-1' },
+      ],
+      propertyRow: { reclaimed_water: true, reclaimed_water_source: 'office', active: true, address_key: '123-palm', customer_id: 'cust-1' },
+      recentVisits: [
+        {
+          visit_id: 'ss-reservice',
+          service_type: 'Lawn Care Re-Service',
+          scheduled_date: '2026-11-21',
+          visit_notes: 'Re-treated front yellowing area',
+          is_callback: true,
+          service_record_id: null,
+          technician_notes: null,
+        },
+        {
+          visit_id: 'ss-note-only',
+          service_type: 'Lawn Care Treatment',
+          scheduled_date: '2026-11-10',
+          visit_notes: null,
+          is_callback: false,
+          service_record_id: 'rec-note-only',
+          technician_notes: 'Spot sprayed fungicide on back edge',
+        },
+      ],
+      recentProducts: [
+        { service_record_id: 'rec-note-only', product_name: 'Humic DG', product_category: 'fertilizer', catalog_category: 'fertilizer' },
+      ],
+    });
+
+    const brief = await lawnPreSprayBriefForVisit(LAWN_SVC, {
+      knex,
+      prefs: { watering_days: ['Mon', 'Wed', 'Fri', 'Sun'], irrigation_system: true },
+      loadWindowGuidance: async () => ({
+        available: true,
+        window: { title: 'December — Winter Stabilization' },
+        products: [{ name: '0-0-7 Sulfate of Potash' }, { name: 'Humic DG' }],
+        held_products: [],
+      }),
+    });
+
+    expect(brief.heading).toBe('Pre-spray checks');
+    expect(brief.summary).toBe('Base mix (December — Winter Stabilization): 0-0-7 Sulfate of Potash, Humic DG');
+    const codes = brief.alerts.map((a) => a.code);
+    expect(codes).toEqual([
+      'group11_rotation',
+      'celsius_annual_cap',
+      'unlogged_recent_reservice',
+      'unlogged_fungicide_note',
+      'overwatering',
+      'reclaimed_water',
+    ]);
+    expect(brief.alerts.find((a) => a.code === 'group11_rotation').text).toMatch(/Velista \(Group 7\)/);
+    expect(brief.alerts.find((a) => a.code === 'celsius_annual_cap').text).toMatch(/2\/2.*Blindside/);
+    expect(brief.alerts.find((a) => a.code === 'unlogged_recent_reservice').text).toMatch(/2026-11-21.*no logged products/);
+    expect(brief.alerts.find((a) => a.code === 'unlogged_fungicide_note').text).toMatch(/2026-11-10.*mentions fungicide/);
+    expect(brief.alerts.find((a) => a.code === 'overwatering').text).toMatch(/4 days\/wk \(Mon\/Wed\/Fri\/Sun\)/);
+    expect(brief.alerts.find((a) => a.code === 'reclaimed_water').text).toMatch(/Reclaimed water.*cut in half/);
+  });
+
+  test('fires Velista successive rotation alert after 2 consecutive Group 7 applications', async () => {
+    const knex = makeFakeKnex({
+      fungicideRows: [
+        { service_record_id: 'r2', service_date: '2026-11-15', service_line: 'lawn', product_name: 'Velista', recorded_epa: '100-1534', catalog_group: '7', treated_property_id: 'prop-1' },
+        { service_record_id: 'r1', service_date: '2026-10-15', service_line: 'lawn', product_name: 'Velista', recorded_epa: '100-1534', catalog_group: '7', treated_property_id: 'prop-1' },
+      ],
+    });
+    const brief = await lawnPreSprayBriefForVisit(LAWN_SVC, { knex });
+    expect(brief.alerts.map((a) => a.code)).toEqual(['successive_fungicide_rotation']);
+    expect(brief.alerts[0].text).toMatch(/Velista \(Group 7\).*2026-10-15, 2026-11-15/);
+  });
+
+  test('skips monthly base mix on a Lawn Care Re-Service while keeping safety alerts', async () => {
+    const loadWindowGuidance = jest.fn(async () => ({
+      available: true,
+      window: { title: 'December' },
+      products: [{ name: '0-0-7 Sulfate of Potash' }],
+      held_products: [],
+    }));
+    const knex = makeFakeKnex();
+    const brief = await lawnPreSprayBriefForVisit(
+      { ...LAWN_SVC, service_type: 'Lawn Care Re-Service', is_callback: true },
+      { knex, prefs: { watering_days: ['Mon', 'Wed', 'Fri'] }, loadWindowGuidance },
+    );
+    expect(loadWindowGuidance).not.toHaveBeenCalled();
+    expect(brief.summary).toBeUndefined();
+    expect(brief.alerts.map((a) => a.code)).toEqual(['overwatering']);
+  });
+
+  test('does not flag overwatering when irrigation_system is false or watering is <= 2 days/wk', async () => {
+    const knex = makeFakeKnex();
+    expect(await lawnPreSprayBriefForVisit(LAWN_SVC, { knex, prefs: { watering_days: ['Mon', 'Thu'] } })).toBeNull();
+    expect(await lawnPreSprayBriefForVisit(LAWN_SVC, { knex, prefs: { irrigation_system: false, watering_days: ['Mon', 'Wed', 'Fri'] } })).toBeNull();
+  });
+
+  test('fail-soft on full database outage returns null without throwing', async () => {
+    const knex = makeFakeKnex({
+      throws: {
+        'service_products as sp': true,
+        'property_application_history as pah': true,
+        customer_properties: true,
+        'scheduled_services as ss': true,
+      },
+    });
+    const brief = await lawnPreSprayBriefForVisit(LAWN_SVC, { knex });
+    expect(brief).toBeNull();
+  });
+
+  test('wired into deterministicVisitFacts for lawn stops', async () => {
+    const knex = makeFakeKnex({
+      prefsRow: {
+        customer_id: 'cust-1',
+        watering_days: '["Mon","Wed","Fri"]',
+        irrigation_system: true,
+      },
+    });
+    const facts = await deterministicVisitFacts(LAWN_SVC, knex);
+    expect(facts.lawnPreSprayBrief).toBeTruthy();
+    expect(facts.lawnPreSprayBrief.alerts.map((a) => a.code)).toContain('overwatering');
+  });
+});
