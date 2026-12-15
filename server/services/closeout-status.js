@@ -338,9 +338,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   const unavailable = [];
   const inputs = { serviceId, now, unavailable };
 
-  const visitProbe = await probe('scheduled_services', unavailable, () => knex('scheduled_services')
-    .where({ id: serviceId })
-    .first());
+  const visitProbe = await probe('scheduled_services', unavailable, () => knex('scheduled_services').where({ id: serviceId }).first());
   const visit = visitProbe.value || null;
   inputs.visit = visit;
   inputs.visitLookupFailed = Boolean(visitProbe.error);
@@ -591,9 +589,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   // (follow-up obligation, requirements, billing inputs) sees the new row —
   // swapping just the visit would mix two generations. Bounded: a visit
   // still moving after two restarts is surfaced via visitReRead, not looped.
-  const reReadProbe = await probe('scheduled_services (re-read)', unavailable, () => knex('scheduled_services')
-    .where({ id: serviceId })
-    .first());
+  const reReadProbe = await probe('scheduled_services (re-read)', unavailable, () => knex('scheduled_services').where({ id: serviceId }).first());
   if (reReadProbe.value && String(reReadProbe.value.status || '') !== String(visit.status || '')) {
     const marker = { from: visit.status || null, to: reReadProbe.value.status || null };
     if (_restarts < 2) {
