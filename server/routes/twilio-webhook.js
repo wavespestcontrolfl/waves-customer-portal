@@ -1503,7 +1503,7 @@ router.post('/sms', async (req, res) => {
     setImmediate(() => { void (async () => {
      try {
     await ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, leadPreference: intakeLeadPreference });
-    void require('../services/cold-text-auto-reply').maybeSendColdTextAutoReply({ from: From, to: To, body: Body, customer, complianceEligible, knownCallerRecord, knownCallerLookupFailed, staffSender, smsReaction, courtesyOnly, complianceCommand, solicitation, solicitationEnforced, recruitingReply, recruitingLedgerEvidence, recruitingLedgerLookupFailed, mediaCount: inboundMedia.length, inboundSmsLogId: smsLogEntry?.id || null, inboundAt: smsLogEntry?.created_at || null }).catch((e) => logger.warn(`[cold-text-auto-reply] post-ack failed: ${e.code || e.name || 'error'}`));
+    void require('../services/cold-text-auto-reply').maybeSendColdTextAutoReply({ from: From, to: To, body: Body, customer, complianceEligible, knownCallerRecord, knownCallerLookupFailed, staffSender, smsReaction, courtesyOnly, complianceCommand, solicitation, solicitationEnforced, recruitingReply, recruitingLedgerEvidence, recruitingLedgerLookupFailed, mediaCount: inboundMedia.length, smsLogEntry });
 
     // Van wrap tracking — new lead flow
     if (numberConfig.type === 'tracking' && !staffSender) {

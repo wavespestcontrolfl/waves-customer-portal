@@ -313,9 +313,11 @@ async function verifyCleanAfterClaim(conn, args) {
 }
 
 function buildDispatchContext(conn, input, check, phoneDigits, d) {
+  const entry = input.smsLogEntry || {};
   return {
     conn, from: input.from, to: input.to, body: check.body, phoneDigits, variant: check.variant,
-    inboundSmsLogId: input.inboundSmsLogId || null, inboundAt: input.inboundAt || null,
+    inboundSmsLogId: input.inboundSmsLogId || entry.id || null,
+    inboundAt: input.inboundAt || entry.created_at || null,
     sendFn: d.sendFn || null, isRecruitingPhoneFn: d.isRecruitingPhoneFn || null, threadCheckFn: d.threadCheckFn || null,
   };
 }
