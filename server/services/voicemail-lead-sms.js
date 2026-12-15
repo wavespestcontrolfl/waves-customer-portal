@@ -467,18 +467,6 @@ const LEAD_REPLY_COORDINATION_MS = 24 * 60 * 60 * 1000;
 // Agent sends. Commits before releasing the phone lock so any concurrent
 // lead-auto-reply or agent handoff sees voicemail_sms_claims immediately.
 async function acquireCoordinatedVoicemailClaim(phone, leadId) {
-  const insertClaim = async (conn) => {
-    const inserted = await conn('voicemail_sms_claims')
-      .insert({ phone, lead_id: leadId, outcome: 'claimed' })
-      .onConflict('phone')
-      .ignore()
-      .returning('phone');
-    return Array.isArray(inserted) ? inserted.length > 0 : !!inserted;
-  };
-  if (typeof db.transaction !== 'function') {
-    const ok = await insertClaim(db);
-    return ok ? { claimed: true } : { claimed: false, skipped: 'already_sent_to_phone' };
-  }
   return db.transaction(async (trx) => {
     await lockSmsPhone(trx, phone);
     const digits = String(phone || '').replace(/\D/g, '').slice(-10);
@@ -490,7 +478,12 @@ async function acquireCoordinatedVoicemailClaim(phone, leadId) {
         .first('phone_digits');
       if (recentLeadClaim) return { claimed: false, skipped: 'already_greeted_by_lead_reply' };
     }
-    const ok = await insertClaim(trx);
+    const inserted = await trx('voicemail_sms_claims')
+      .insert({ phone, lead_id: leadId, outcome: 'claimed' })
+      .onConflict('phone')
+      .ignore()
+      .returning('phone');
+    const ok = Array.isArray(inserted) ? inserted.length > 0 : !!inserted;
     return ok ? { claimed: true } : { claimed: false, skipped: 'already_sent_to_phone' };
   });
 }
