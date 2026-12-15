@@ -527,7 +527,7 @@ describe('weatherMove banner context (GATE_RAINOUT_MOVE_BANNER)', () => {
         fromChance: null,
         toChance: null,
       });
-      expect(JSON.stringify(move)).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b/i);
+      expect(JSON.stringify(move)).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i);
     }
     wireLog({ ...LOG, reason_code: 'unknown_internal_reason' });
     expect(await loadWeatherMove(SVC, NOW)).toBeNull();

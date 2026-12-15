@@ -166,7 +166,7 @@ describe('customerPickFields — the payload story for a handed-off visit', () =
         wireDb({ pickLog: { ...PICK_LOG, ...shape } });
         const fields = await customerPickFields(svcRow({ customer_pick_by: PICK_BY }), new Date('2026-11-04T15:00:00Z'));
         expect(fields.customerPick.reasonCode).toBe(want);
-        expect(JSON.stringify(fields)).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b/i);
+        expect(JSON.stringify(fields)).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i);
       }
     }
   });

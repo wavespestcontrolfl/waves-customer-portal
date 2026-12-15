@@ -66,7 +66,7 @@ const EXTRA_REASONS = [
   'customer_noshow',
   'gate_locked',
 ];
-const PRIVATE_HEALTH_RE = /\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b/i;
+const PRIVATE_HEALTH_RE = /\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i;
 const ALL_PRESET_REASONS = [...SWFL_WEATHER_REASONS, ...EXTRA_REASONS];
 const SHORT_URL = 'https://portal.wavespestcontrol.com/l/k3j9m2x7qp';
 

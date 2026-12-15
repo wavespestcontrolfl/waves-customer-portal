@@ -3131,10 +3131,10 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
               'Rain-out series shift needs a look',
               `A rain-out moved a recurring visit to ${target.date} but its future visits could not shift with it (a later occurrence conflicts). The plan's cadence no longer follows the moved visit — adjust from dispatch.`,
               { link: `/admin/dispatch?tab=schedule&date=${String(target.date).split('T')[0]}&appointment=${encodeURIComponent(job.id)}`,
-                metadata: { scheduledServiceId: job.id, customerId: job.customer_id || null, targetDate: target.date, reasonCode } }
+                metadata: { scheduledServiceId: job.id, customerId: job.customer_id || null, targetDate: target.date, reasonCode: publicMoveReasonCode(reasonCode) } }
             );
             if (!card) {
-              logger.error(`[rain-out] schedule_conflict card insert FAILED for ${job.id} — series cadence broken with no admin card; targetDate=${target.date} reason=${reasonCode}`);
+              logger.error(`[rain-out] schedule_conflict card insert FAILED for ${job.id} — series cadence broken with no admin card; targetDate=${target.date} reason=${publicMoveReasonCode(reasonCode)}`);
             }
           } catch (notifyErr) {
             logger.error(`[rain-out] schedule_conflict notification failed for ${job.id}: ${notifyErr.message}`);

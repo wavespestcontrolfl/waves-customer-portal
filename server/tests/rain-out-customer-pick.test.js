@@ -551,7 +551,7 @@ describe('handOffToCustomer writes and texts', () => {
       await handOff({ reasonCode });
       expect(writes('reschedule_log')[0].row.reason_code).toBe(reasonCode);
       expect(sentBody()).toMatch(/^Hi Maria, Waves needs to move your Quarterly Pest Control Service because your technician is unavailable today\./);
-      expect(sentBody()).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b/i);
+      expect(sentBody()).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i);
       expect(sendCustomerMessage.mock.calls[0][0].metadata.reason_code).toBe('tech_emergency');
     },
   );
