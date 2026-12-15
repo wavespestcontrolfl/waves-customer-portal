@@ -177,11 +177,40 @@ function serviceFamily(serviceType) {
 // itself; empty, unknown, and combined lawn+pest work stay 0.
 const FAMILY_TIE_BREAK_MAX_MIN = 1.5;
 
-function familyWorkDominance(rows, family, excludeId) {
+function normalizeExcludeIds(excludeId, excludeIds) {
+  const out = new Set();
+  if (excludeId != null) out.add(String(excludeId));
+  for (const id of excludeIds || []) {
+    if (id != null) out.add(String(id));
+  }
+  return out;
+}
+
+function serviceDescriptorText(item) {
+  if (typeof item === 'string') return item.trim();
+  if (!item || typeof item !== 'object') return '';
+  return String(item.service_type || item.serviceType || item.service_name || item.name || item.service_key || item.serviceKey || '').trim();
+}
+
+function combineServiceTypes(items) {
+  const seen = new Set();
+  const parts = [];
+  for (const item of items || []) {
+    const text = serviceDescriptorText(item);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parts.push(text);
+  }
+  return parts.length ? parts.join(' + ') : null;
+}
+
+function familyWorkDominance(rows, family, excludeId, excludeIds) {
   const work = { lawn: 0, pest: 0 };
-  const skip = excludeId != null ? String(excludeId) : null;
+  const skip = normalizeExcludeIds(excludeId, excludeIds);
   for (const row of rows || []) {
-    if (skip && row?.id != null && String(row.id) === skip) continue;
+    if (skip.size && row?.id != null && skip.has(String(row.id))) continue;
     const key = serviceFamily(row?.service_type);
     if (key) work[key] += Math.max(0, Number(row.estimated_duration_minutes) || 60);
   }
@@ -200,10 +229,10 @@ function familyNeighborSwitches(family, before, after) {
   return prevDiff + nextDiff - split;
 }
 
-function serviceFamilyTieBreak(rows, serviceType, { before, after, excludeId } = {}) {
+function serviceFamilyTieBreak(rows, serviceType, { before, after, excludeId, excludeIds } = {}) {
   const family = serviceFamily(serviceType);
   if (!family) return 0;
-  const dominance = familyWorkDominance(rows, family, excludeId);
+  const dominance = familyWorkDominance(rows, family, excludeId, excludeIds);
   const switches = familyNeighborSwitches(family, before, after);
   const raw = FAMILY_TIE_BREAK_MAX_MIN * dominance - 0.3 * switches;
   const clamped = Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
@@ -216,7 +245,7 @@ function serviceFamilyTieBreak(rows, serviceType, { before, after, excludeId } =
 function serviceFamilyPreference(rows, serviceType, { before, after } = {}) {
   const family = serviceFamily(serviceType);
   if (!family) return 0;
-  const dominance = familyWorkDominance(rows, family, null);
+  const dominance = familyWorkDominance(rows, family, null, null);
   const switches = familyNeighborSwitches(family, before, after);
   return 8 * dominance - 3 * switches;
 }
@@ -251,6 +280,7 @@ module.exports = {
   serviceFamily,
   serviceFamilyPreference,
   serviceFamilyTieBreak,
+  combineServiceTypes,
   FAMILY_TIE_BREAK_MAX_MIN,
   defaultTimeWindow,
   timeWindowForPreferenceKey,

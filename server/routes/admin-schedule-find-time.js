@@ -294,6 +294,20 @@ async function techsLackingServices(techIds, { serviceType, serviceTypes, servic
   return new Set(inactive.map((row) => String(row.technician_id)));
 }
 
+function cleanServiceList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+}
+
+function forwardedServiceLists(bookingServices) {
+  const serviceTypes = cleanServiceList(bookingServices.serviceTypes);
+  const serviceKeys = cleanServiceList(bookingServices.serviceKeys);
+  return {
+    ...(serviceTypes.length ? { serviceTypes } : {}),
+    ...(serviceKeys.length ? { serviceKeys } : {}),
+  };
+}
+
 function extractBookingServices(body = {}) {
   const { serviceType, serviceTypes, serviceKey, serviceKeys, serviceAddons } = body;
   return {
@@ -469,8 +483,8 @@ router.post('/', trackRoadLimit, async (req, res) => {
       lat: target.lat,
       lng: target.lng,
       durationMinutes: Math.max(15, parseInt(durationMinutes, 10) || 60),
-      serviceType: bookingServices.serviceType,
-      serviceKey: bookingServices.serviceKey,
+      serviceType: bookingServices.serviceType, serviceKey: bookingServices.serviceKey,
+      ...forwardedServiceLists(bookingServices),
       serviceAddons: bookingServices.serviceAddons,
       dateFrom: plan.from,
       dateTo: plan.to,

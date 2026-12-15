@@ -309,7 +309,30 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
     // Prospective new visit carries no context.target.service_type — falls back to opts.serviceType.
     const prospectiveCtx = { target: { id: '__prospective__' }, rows: lawnRows };
     expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Lawn Care' })).toBe(1.5);
+    expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceTypes: ['Lawn Care'] })).toBe(1.5);
+    expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceTypes: ['Lawn Care', 'Pest Control'] })).toBe(0);
     expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Pest Control' })).toBe(-1.5);
+    // Combined lawn + pest moving unit stays neutral (0); same-family co-visit excludes all moving memberIds.
+    const mixedUnitCtx = {
+      target: {
+        id: 'l1',
+        service_type: 'Lawn Care',
+        memberIds: ['l1', 'p1'],
+        memberServices: [{ service_type: 'Lawn Care' }, { service_type: 'Pest Control' }],
+      },
+      rows: lawnRows,
+    };
+    expect(arrivalSlotFamilyTie(mixedUnitCtx, 't1', { routeOrder: ['l1', 'l2'] })).toBe(0);
+    const sameFamUnitCtx = {
+      target: {
+        id: 'l1',
+        service_type: 'Lawn Care',
+        memberIds: ['l1', 'l2'],
+        memberServices: [{ service_type: 'Lawn Care' }, { service_type: 'Tree & Shrub' }],
+      },
+      rows: lawnRows,
+    };
+    expect(arrivalSlotFamilyTie(sameFamUnitCtx, 't1', { routeOrder: ['l1'] })).toBe(0);
     // Customer-facing callers always stay neutral (0).
     expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Lawn Care', customerFacing: true })).toBe(0);
   });

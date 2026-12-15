@@ -825,6 +825,15 @@ function withChipValues(days, rows, hourly) {
 // first), so the box's Best order puts an outdoor job's wet hours after its
 // dry ones, as the best-times rows do. The forecast lookup fails open: no
 // tiers, drive order only.
+function openTimeHour(h, date, tierOf) {
+  const tie = familyTieOf(h);
+  return {
+    ...h,
+    rain_tier: tierOf ? tierOf({ ...h, date }) : null,
+    ...(tie ? { service_family_score: tie } : {}),
+  };
+}
+
 async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSpan = null, deps = {} }) {
   const fit = rainFitFor(serviceTypes);
   const hourly = rankingNeedsForecast(fit, days, today, null)
@@ -832,7 +841,7 @@ async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSp
   const tierOf = rainTierOf(fit, hourly, today, rainSpan, rainAfterHoursFor(serviceTypes));
   return days.map((day) => ({
     ...day,
-    hours: day.hours.map((h) => ({ ...h, rain_tier: tierOf ? tierOf({ ...h, date: day.date }) : null })),
+    hours: day.hours.map((h) => openTimeHour(h, day.date, tierOf)),
   }));
 }
 

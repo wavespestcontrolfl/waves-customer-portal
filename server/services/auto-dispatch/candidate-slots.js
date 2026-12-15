@@ -69,7 +69,7 @@ const {
   routeFitsSharedHour,
 } = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
-const { serviceFamilyTieBreak } = require('./service-category');
+const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
 const territory = require('../territory');
@@ -977,7 +977,12 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
   const nearbyMultiProperty = hasNearbyMultiProperty(service, cand.technician_id, stops);
   const adjacentNearbyMultiProperty = nearbyMultiProperty
     && hasAdjacentNearbyMultiProperty(service, cand.technician_id, stops, visitStop);
-  const serviceFamilyTie = serviceFamilyTieBreak(stops, service.service_type, { excludeId: service.id });
+  const unitRows = [service, ...(moved || [])];
+  const serviceFamilyTie = serviceFamilyTieBreak(
+    stops,
+    combineServiceTypes(unitRows),
+    { excludeIds: unitRows.map((row) => row?.id) },
+  );
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,

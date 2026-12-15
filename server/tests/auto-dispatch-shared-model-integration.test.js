@@ -179,3 +179,33 @@ test('an UNASSIGNED visit on a clustered day scores that day, so an equally clus
   expect(result.reason_code).toBe('NO_SCORE_IMPROVEMENT');
   expect(result.audit.routeMetrics.current_score_breakdown.density_score).toBe(10); // clustered, not an empty day
 });
+
+test('scoreOnSharedModel classifies the complete moving sibling unit so mixed lawn+pest units stay neutral', () => {
+  const { _internals: { scoreOnSharedModel } } = require('../services/auto-dispatch/candidate-slots');
+  const service = {
+    id: 'svc-lawn', customer_id: 'c1', service_type: 'Lawn Care',
+    window_start: '09:00', estimated_duration_minutes: 60, lat: 27.43, lng: -82.40,
+  };
+  const geo = { lat: 27.43, lng: -82.40 };
+  const cand = { date: '2026-08-11', technician_id: 't1', start_time: '09:00', end_time: '10:00' };
+  const lawnDayStops = [
+    { id: 'other-lawn', customer_id: 'c2', service_type: 'Lawn Care', startMin: 480, endMin: 540, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40 },
+  ];
+  const placement = { targets: [{ id: 'sib-1', start: '09:00', end: '10:00' }] };
+
+  // Mixed Lawn Care + Pest Control moving together stays neutral (no service_family_tie).
+  const mixed = scoreOnSharedModel(
+    service, geo, cand, lawnDayStops,
+    [{ id: 'sib-1', customer_id: 'c1', service_type: 'Pest Control', window_start: '09:00', estimated_duration_minutes: 60 }],
+    placement,
+  );
+  expect(mixed.service_family_tie).toBeUndefined();
+
+  // Same-family Lawn Care + Tree & Shrub moving together gets +1.5 on an all-lawn day.
+  const sameFamily = scoreOnSharedModel(
+    service, geo, cand, lawnDayStops,
+    [{ id: 'sib-1', customer_id: 'c1', service_type: 'Tree & Shrub', window_start: '09:00', estimated_duration_minutes: 60 }],
+    placement,
+  );
+  expect(sameFamily.service_family_tie).toBe(1.5);
+});

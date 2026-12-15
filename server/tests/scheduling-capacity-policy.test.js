@@ -4,6 +4,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const {
   serviceFamilyPreference,
   serviceFamilyTieBreak,
+  combineServiceTypes,
   FAMILY_TIE_BREAK_MAX_MIN,
   defaultTimeWindow,
   timeWindowForPreferenceKey,
@@ -90,9 +91,14 @@ test('serviceFamilyTieBreak is bounded to +-1.5 min (<=3 min swing), 0.5-stepped
   // Mixed day rounds to 0.5-min steps (dominance = (40-20)/60 = 1/3 -> 1.5/3 = 0.5).
   expect(serviceFamilyTieBreak(mixed, 'Lawn Care')).toBe(0.5);
 
-  // Self-exclusion: a lone visit never counts itself when checking its own day.
+  // Self-exclusion: a lone visit or moving sibling group never counts itself on its own day.
   expect(serviceFamilyTieBreak([allLawn[0]], 'Lawn Care', { excludeId: 'l1' })).toBe(0);
   expect(serviceFamilyTieBreak(allLawn, 'Lawn Care', { excludeId: 'l1' })).toBe(1.5);
+  expect(serviceFamilyTieBreak(allLawn, 'Lawn Care', { excludeIds: ['l1', 'l2'] })).toBe(0);
+
+  // Mixed moving units stay neutral (0); same-family multi-service units keep their family.
+  expect(serviceFamilyTieBreak(allLawn, combineServiceTypes([{ service_type: 'Lawn Care' }, { service_type: 'Pest Control' }]))).toBe(0);
+  expect(serviceFamilyTieBreak(allLawn, combineServiceTypes([{ service_type: 'Lawn Care' }, { service_type: 'Tree & Shrub' }]))).toBe(1.5);
 
   // Empty, unknown, and combined lawn+pest work stay neutral (0).
   expect(serviceFamilyTieBreak([], 'Lawn Care')).toBe(0);

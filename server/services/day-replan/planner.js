@@ -372,6 +372,11 @@ function comparePlans(ctx, a, b) {
     const overB = b.driveMin > ctx.packLimit;
     if (overA !== overB) return overA ? 1 : -1;
     if (a.endMin !== b.endMin) return a.endMin - b.endMin;
+  } else if (ctx.qualifyDriveLimit != null) {
+    // Never let the soft morning preference discard a route that clears the savings floor.
+    const qualA = a.driveMin <= ctx.qualifyDriveLimit;
+    const qualB = b.driveMin <= ctx.qualifyDriveLimit;
+    if (qualA !== qualB) return qualA ? -1 : 1;
   }
   const costDiff = effectivePlanCost(a) - effectivePlanCost(b);
   if (costDiff !== 0) return costDiff;
@@ -384,6 +389,19 @@ function comparePlans(ctx, a, b) {
 
 function betterPlan(ctx, candidate, best) {
   return !best || comparePlans(ctx, candidate, best) < 0;
+}
+
+// Exact branch-and-bound drive cap: pack mode uses packLimit; live mode uses
+// effectivePlanCost(best) (exact since morningPenaltyMin >= 0), tightened to
+// qualifyDriveLimit once a qualifying plan has been found.
+function pruneCap(ctx, best) {
+  if (ctx.packLimit != null) return ctx.packLimit;
+  if (!best) return Infinity;
+  const eff = effectivePlanCost(best);
+  if (ctx.qualifyDriveLimit != null && best.driveMin <= ctx.qualifyDriveLimit) {
+    return Math.min(ctx.qualifyDriveLimit, eff);
+  }
+  return eff;
 }
 
 /** Every order, depth first. A prefix is pruned when it is infeasible or already drives more than the best plan. */
@@ -402,9 +420,7 @@ function exhaustiveSearch(ctx) {
       if (taken[idx]) continue;
       const next = step(ctx, state, idx);
       // Strictly more: an equal prefix can still tie on drive and win on the later tie-breaks.
-      // The pack objective prunes at its drive limit; the live rule at the best plan's effective
-      // cost (driveMin + morningPenaltyMin, exact because morningPenaltyMin >= 0).
-      const cap = ctx.packLimit != null ? ctx.packLimit : (best ? effectivePlanCost(best) : Infinity);
+      const cap = pruneCap(ctx, best);
       if (!next || next.drive > cap) continue;
       taken[idx] = true;
       order.push(idx);
@@ -617,6 +633,7 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
   const current = chooseCurrent(ctx, options.baselines);
   ctx.dayEndMin = current.endMin;
   if (ctx.opts.packAllowanceMin != null) ctx.packLimit = current.driveMin + ctx.opts.packAllowanceMin;
+  else ctx.qualifyDriveLimit = current.driveMin - ctx.opts.minSavingMin;
   const found = ctx.n <= ctx.opts.exactLimit ? exhaustiveSearch(ctx) : localSearch(ctx);
   const best = found ? describePlan(ctx, found) : null;
   const verdict = decide(current, best, ctx.opts.minSavingMin);

@@ -208,11 +208,25 @@ test('the Dispatch grid\'s lit hours: the open-times search answers the board\'s
   expect(body.summary.days[0].hours.map((hour) => hour.technician.id)).toEqual(['t1', 't2']);
 });
 
-test('New Appointment (no visit yet): the box\'s search runs as the route check on a new stop', async () => {
+test('New Appointment (no visit yet): the box\'s search runs as the route check on a new stop and forwards serviceTypes + service_family_score', async () => {
   process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
   const asked = () => findAvailableSlots.mock.calls.at(-1)[0];
-  await post({ ...LIST, arrivalWindows: true });
+  findAvailableSlots.mockResolvedValueOnce({
+    slots: [
+      { date: '2026-09-01', start_time: '09:00', end_time: '10:00', detour_minutes: 12, service_family_score: 1.5, stops_that_day: 2, technician: ADAM },
+      { date: '2026-09-02', start_time: '09:00', end_time: '10:00', detour_minutes: 10, service_family_score: -1.5, stops_that_day: 2, technician: ADAM },
+    ],
+    evaluated: 2,
+  });
+  const res = await post({ ...LIST, arrivalWindows: true, serviceTypes: ['Lawn Care'], serviceKeys: ['lawn_care'] });
+  const body = await res.json();
   expect(asked().arrivalWindow).toEqual({ prospective: { lat: 27.4, lng: -82.5, estimated_duration_minutes: 60 } });
+  expect(asked().serviceTypes).toEqual(['Lawn Care']);
+  expect(asked().serviceKeys).toEqual(['lawn_care']);
+  const sep1 = body.summary.days.find((day) => day.date === '2026-09-01');
+  const sep2 = body.summary.days.find((day) => day.date === '2026-09-02');
+  expect(sep1.hours[0]).toMatchObject({ detour_minutes: 12, service_family_score: 1.5 });
+  expect(sep2.hours[0]).toMatchObject({ detour_minutes: 10, service_family_score: -1.5 });
   // Only the open-times box asks it: the strip's summary keeps the gap check.
   const { openTimes: _asked, ...strip } = LIST;
   await post({ ...strip, arrivalWindows: true });

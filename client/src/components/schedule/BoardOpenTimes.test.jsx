@@ -29,6 +29,20 @@ describe('boardFits', () => {
     expect(boardFits({ slots: [], summary: { days: [] } })).toBeNull();
     expect(boardFits(null)).toBeNull();
   });
+
+  it('preserves service_family_score for best-fit ranking within <= 3 min while keeping detourMinutes raw', async () => {
+    const fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => answer([
+        { date: '2035-01-02', status: 'open', hours: [hour('09:00', 10, 't1', { service_family_score: -1.5 })] },
+        { date: '2035-01-03', status: 'open', hours: [hour('09:00', 12, 't1', { service_family_score: 1.5 })] },
+      ]),
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const { result } = renderHook(() => useBoardOpenTimes({ service: VISIT, durationOf: duration, dates: ['2035-01-02', '2035-01-03'], ownRoute: true }));
+    await waitFor(() => expect(result.current.fits).toHaveLength(2));
+    expect(result.current.best).toMatchObject({ date: '2035-01-03', detourMinutes: 12, serviceFamilyScore: 1.5 });
+  });
 });
 
 describe('useBoardOpenTimes', () => {

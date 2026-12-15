@@ -667,7 +667,8 @@ describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
   });
 
   test('bounded to 3 min per out-of-order lawn stop and exact branch-and-bound pruning never misses the lawn-first winner', () => {
-    // Asymmetric table: a_pest first drives 30 (o->a 5, a->b 15, b->o 10),
+    // Baseline slot order [b_lawn @ 8, a_pest @ 9] vs [a_pest @ 8, b_lawn @ 9] with minSavingMin: -10 so both qualify:
+    // a_pest first drives 30 (o->a 5, a->b 15, b->o 10),
     // b_lawn first drives 32 (o->b 10, b->a 17, a->o 5) => +2 min raw drive (< 3 min penalty).
     // Because 'a_pest' sorts before 'b_lawn', exact DFS visits [a_pest, b_lawn] FIRST (drive 30, penalty 3, cost 33).
     // Branch-and-bound must prune against effective cost 33 (not raw 30) so [b_lawn, a_pest] (drive 32, penalty 0, cost 32) wins.
@@ -685,12 +686,12 @@ describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
       stop('b_lawn', 0, 9, { pref: DRY_LONG, dryMorningClass: 'long' }),
     ];
 
-    const withinBound = planDay({ stops, origin, departureMin: 8 * 60, legMin: makeLeg(17), options: { minSavingMin: 0 } });
+    const withinBound = planDay({ stops, origin, departureMin: 8 * 60, legMin: makeLeg(17), options: { minSavingMin: -10 } });
     expect(withinBound.best.order).toEqual(['b_lawn', 'a_pest']);
     expect(withinBound.best.driveMin).toBe(32);
 
     // +4 min raw drive (> 3 min penalty): real drive saving wins over lawn-first.
-    const overBound = planDay({ stops, origin, departureMin: 8 * 60, legMin: makeLeg(19), options: { minSavingMin: 0 } });
+    const overBound = planDay({ stops, origin, departureMin: 8 * 60, legMin: makeLeg(19), options: { minSavingMin: -10 } });
     expect(overBound.best.order).toEqual(['a_pest', 'b_lawn']);
     expect(overBound.best.driveMin).toBe(30);
   });
@@ -723,5 +724,41 @@ describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
     ];
     const rFixed = planDay(input(fixedShort, { options: { minSavingMin: 0 } }));
     expect(rFixed.best.slots).toEqual({ f_pest: 8 * 60, m_lawn: 9 * 60 });
+  });
+
+  test('never lets morning preference discard a route that clears the savings floor (62 -> 52 qualifying beats 54 non-qualifying)', () => {
+    // Baseline slot order [c_mid @ 8, b_lawn @ 9, a_pest @ 10] drives 62 (o->c 12, c->b 20, b->a 20, a->o 10).
+    // Route [a_pest @ 8, b_lawn @ 9, c_mid @ 10] drives 52 (qualifies at minSavingMin=10, morning penalty 3 => eff 55).
+    // Route [b_lawn @ 8, a_pest @ 9, c_mid @ 10] drives 54 (fails floor: 62 - 54 = 8 < 10, morning penalty 0 => eff 54).
+    // The planner must accept the qualifying 52-min route instead of picking 54 and rejecting the whole day.
+    const tbl = {
+      o:      { a_pest: 10, b_lawn: 10, c_mid: 12 },
+      a_pest: { o: 10, b_lawn: 10, c_mid: 20 },
+      b_lawn: { o: 10, a_pest: 12, c_mid: 20 },
+      c_mid:  { o: 12, a_pest: 20, b_lawn: 20 },
+    };
+    const k = (p) => p.id || 'o';
+    const leg = (x, y) => (k(x) === k(y) ? 0 : tbl[k(x)][k(y)]);
+    // Note: b->a in the baseline order is 20 when a_pest is after b_lawn? Override a->b=10 vs b->a=12 above;
+    // keep baseline [c_mid @ 8, b_lawn @ 9, a_pest @ 10] at 62 by setting c->b = 28 (12 + 28 + 12 + 10 = 62).
+    tbl.c_mid.b_lawn = 28;
+    const stops = [
+      stop('c_mid', 0, 8),
+      stop('b_lawn', 0, 9, { pref: DRY_LONG, dryMorningClass: 'long' }),
+      stop('a_pest', 0, 10, { pref: DRY_SHORT, dryMorningClass: 'short' }),
+    ];
+
+    const r = planDay({ stops, origin, departureMin: 8 * 60, legMin: leg, options: { minSavingMin: 10 } });
+    expect(r.current.driveMin).toBe(62);
+    expect(r.accepted).toBe(true);
+    expect(r.best.driveMin).toBe(52);
+    expect(r.savedMin).toBe(10);
+    expect(r.best.order).toEqual(['a_pest', 'b_lawn', 'c_mid']);
+
+    // When BOTH routes clear the savings floor (minSavingMin=8), lawn-first (54, eff 54) beats pest-first (52, eff 55).
+    const bothQualify = planDay({ stops, origin, departureMin: 8 * 60, legMin: leg, options: { minSavingMin: 8 } });
+    expect(bothQualify.accepted).toBe(true);
+    expect(bothQualify.best.driveMin).toBe(54);
+    expect(bothQualify.best.order).toEqual(['b_lawn', 'a_pest', 'c_mid']);
   });
 });

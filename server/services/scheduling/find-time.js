@@ -26,7 +26,7 @@ const { arrivalWindowRoutingEnabled, loadArrivalRouteContext, enumerateArrivalPl
 const { SHIFT, capacityEnabled, placementFitsShift, customerMaxDetourMinutes, selfServeArrivalGraceMinutes } = require('./policy');
 const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { readZoneRouteDays } = require('./zone-route-days');
-const { serviceFamilyPreference, serviceFamilyTieBreak } = require('../auto-dispatch/service-category');
+const { serviceFamilyPreference, serviceFamilyTieBreak, combineServiceTypes } = require('../auto-dispatch/service-category');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
 const { ensureCatalogLoaded, expectedMinutesSync } = require('./expected-service-minutes');
@@ -176,7 +176,12 @@ const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
 
 function arrivalTargetType(context, opts) {
   if (opts?.customerFacing === true || opts?.noCustomerReads === true) return null;
-  return context?.target?.service_type || (opts ? staffFamilyServiceTypeFor(opts, false) : null);
+  const target = context?.target;
+  const base = Array.isArray(target?.memberServices) && target.memberServices.length
+    ? target.memberServices
+    : [target?.service_type];
+  const addons = Array.isArray(opts?.serviceAddons) ? opts.serviceAddons : [];
+  return combineServiceTypes([...base, ...addons]) || (opts ? staffFamilyServiceTypeFor(opts, false) : null);
 }
 
 function arrivalNeighbors(rows, fit, targetId) {
@@ -190,15 +195,19 @@ function arrivalNeighbors(rows, fit, targetId) {
   };
 }
 
+function arrivalExcludeIds(target) {
+  const memberIds = Array.isArray(target?.memberIds) ? target.memberIds : [];
+  return [target?.id, ...memberIds];
+}
+
 function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
   const targetType = arrivalTargetType(context, opts);
   if (!targetType || !Array.isArray(context?.rows)) return 0;
-  const targetId = context.target?.id;
-  const neighbors = arrivalNeighbors(context.rows, fit, targetId);
+  const neighbors = arrivalNeighbors(context.rows, fit, context.target?.id);
   return serviceFamilyTieBreak(
     context.rows.filter((row) => row.technician_id === techId),
     targetType,
-    { ...neighbors, excludeId: targetId },
+    { ...neighbors, excludeIds: arrivalExcludeIds(context.target) },
   );
 }
 
@@ -206,10 +215,17 @@ function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
 // pickers so a <=3 min tie-break never jumps a slot 6 days ahead of tomorrow).
 function staffFamilyServiceTypeFor(opts, wantsPackedEnds) {
   if (wantsPackedEnds || opts.customerFacing === true || opts.noCustomerReads === true) return null;
-  if (opts.serviceIdentity?.serviceType) return opts.serviceIdentity.serviceType;
-  if (opts.serviceType) return opts.serviceType;
-  if (Array.isArray(opts.serviceTypes) && opts.serviceTypes.length) return opts.serviceTypes.filter(Boolean).join(' + ');
-  return opts.serviceKey || null;
+  const named = combineServiceTypes([
+    opts.serviceIdentity?.serviceType,
+    opts.serviceType,
+    ...(Array.isArray(opts.serviceTypes) ? opts.serviceTypes : []),
+    ...(Array.isArray(opts.serviceAddons) ? opts.serviceAddons : []),
+  ]);
+  if (named) return named;
+  return combineServiceTypes([
+    opts.serviceKey,
+    ...(Array.isArray(opts.serviceKeys) ? opts.serviceKeys : []),
+  ]);
 }
 
 function gapFamilyTie(dayStops, targetServiceType, before, after) {
