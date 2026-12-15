@@ -1887,6 +1887,7 @@ router.get('/:date?', async (req, res, next) => {
       return row;
     }));
 
+    await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, enriched, req);
     const droppedIds = await recheckTechFeedAccessRows(db, req, techRecheckCandidates, (candidate, { lostWindow }) => {
       const knownCodes = collectStoredAccessCodes(candidate.prefs, candidate.visit);
       const safeNotes = lostWindow ? redactFreeTextAccessCodes(candidate.visit.notes || '', knownCodes) : candidate.visit.notes;
@@ -1901,7 +1902,6 @@ router.get('/:date?', async (req, res, next) => {
       }
     });
     const visibleEnriched = droppedIds.size ? enriched.filter((r) => !droppedIds.has(r.id)) : enriched;
-    await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, visibleEnriched, req);
     // Tech summary
     const techs = {};
     visibleEnriched.forEach(s => {
