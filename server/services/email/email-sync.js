@@ -172,9 +172,11 @@ async function syncEmails() {
       await emailActions.sweepPendingRegulatoryAlerts()
         .catch((err) => logger.warn(`[email-sync] regulatory alert sweep failed: ${err.message}`));
     }
-    await require('./unlinked-email-bell').sweepUnclaimedUnlinkedEmailBells()
-      .catch((err) => logger.warn(`[email-sync] unlinked bell sweep failed: ${err.message}`));
     const result = state?.last_history_id ? await incrementalSync(state) : await fullSync(state);
+    if (!result?.error) {
+      await require('./unlinked-email-bell').sweepUnclaimedUnlinkedEmailBells()
+        .catch((err) => logger.warn(`[email-sync] unlinked bell sweep failed: ${err.message}`));
+    }
     const { sweepDeferredClassifications } = require('./email-classifier');
     setImmediate(() => sweepDeferredClassifications({ batchSize: 10 }).catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`)));
     return result;
@@ -450,15 +452,6 @@ function resolveReplyToFields(existing, parsed) {
   };
 }
 
-async function shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery }) {
-  if (skipLiveAutomation || isArchived || existing.auto_action) return false;
-  if (existing.classification && existing.classification !== 'vendor') return false;
-  if (bellRecovery === 'ineligible') return true;
-  if (bellRecovery !== 'claimed') return false;
-  const { isSpamRescuedGmailId } = require('./unlinked-email-bell');
-  return isSpamRescuedGmailId(existing.gmail_id);
-}
-
 async function upsertEmail(parsed, { backfill = false } = {}) {
   const skipLiveAutomation = backfill || isStaleInboundEmail(parsed);
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
@@ -580,7 +573,9 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // classification here using the refreshed row (including updated auth
     // headers) and guarded by scheduleBackgroundClassify.
     const refreshedExisting = { ...existing, ...refreshedFields };
-    if ((await shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery }))
+    if (!skipLiveAutomation && !isArchived && !existing.auto_action
+      && (!existing.classification || existing.classification === 'vendor')
+      && bellRecovery === 'ineligible'
       && !(await isControlMessage(refreshedExisting))) {
       scheduleBackgroundClassify(refreshedExisting);
     }

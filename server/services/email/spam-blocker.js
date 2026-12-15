@@ -214,15 +214,6 @@ function recipientMatchesSender(row, mailbox, senderDomain, senderOrg, sharedDom
  * real replies on conversations Waves initiated (e.g., chamber/vendor/press
  * threads whose sender had an older spam_auto block).
  */
-function queryOutboundThreadRows(gmailThreadId, emailId, receivedAt) {
-  const q = db('emails')
-    .where('gmail_thread_id', gmailThreadId)
-    .whereRaw("jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT') AND NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')");
-  if (emailId != null) q.whereNot('id', emailId);
-  if (receivedAt && !Number.isNaN(new Date(receivedAt).getTime())) q.where('received_at', '<', new Date(receivedAt));
-  return q.select('to_address', 'cc_address', 'bcc_address').limit(20);
-}
-
 async function hasWavesOutboundToSenderInThread({
   gmailThreadId,
   fromAddress,
@@ -230,7 +221,6 @@ async function hasWavesOutboundToSenderInThread({
   receivedAt = null,
   authResults = null,
   failClosed,
-  throwOnError = false,
 } = {}) {
   if (!gmailThreadId || !fromAddress) return false;
   const { senderMailbox } = require('./vendor-sender');
@@ -243,11 +233,17 @@ async function hasWavesOutboundToSenderInThread({
   const sharedDomain = isProtectedDomain(senderDomain);
   const senderOrg = psl.get(senderDomain);
   try {
-    const sentRows = await queryOutboundThreadRows(gmailThreadId, emailId, receivedAt);
+    const q = db('emails')
+      .where('gmail_thread_id', gmailThreadId)
+      .whereRaw("jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT') AND NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')");
+    if (emailId != null) q.whereNot('id', emailId);
+    if (receivedAt && !Number.isNaN(new Date(receivedAt).getTime())) {
+      q.where('received_at', '<', new Date(receivedAt));
+    }
+    const sentRows = await q.select('to_address', 'cc_address', 'bcc_address').limit(20);
     return (sentRows || []).some((row) => recipientMatchesSender(row, mailbox, senderDomain, senderOrg, sharedDomain));
   } catch (err) {
     logger.warn(`[spam-blocker] outbound thread lookup failed: ${err.message}`);
-    if (throwOnError) throw err;
     return Boolean(failClosed);
   }
 }

@@ -26,7 +26,7 @@ let nextId = 1;
 function installDb(overrides = {}) {
   nextId = 1;
   tables = {
-    emails: [], customers: [], leads: [], notifications: [], system_settings: [], blocked_email_senders: [], sms_log: [], call_log: [],
+    emails: [], customers: [], leads: [], notifications: [], system_settings: [], blocked_email_senders: [], vendor_email_domains: [], sms_log: [], call_log: [],
     ...overrides,
   };
   let trxLock = Promise.resolve();
@@ -294,8 +294,8 @@ describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacat
         baseEmail({ id: 'e-dir', gmail_id: 'g-d1', classification: 'other' }),
         baseEmail({ id: 'e-ooo', gmail_id: 'g-o1', classification: 'customer_request', subject: 'Automatic reply: Out of Office', snippet: 'I am currently out of the office.' }),
         baseEmail({ id: 'e-bnc', gmail_id: 'g-b1', classification: 'customer_request', subject: 'Delivery Status Notification (Failure)', snippet: 'Address not found' }),
-        // Thread where Waves ONLY forwarded internally — must NOT qualify sender for in-thread bypass
-        baseEmail({ id: 'e-fwd-sent', gmail_id: 'g-fs1', gmail_thread_id: 'thread-fwd', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com', to_address: 'tech@wavespestcontrol.com' }),
+        // Thread where Waves ONLY forwarded internally or addressed a different colleague — must NOT qualify sender
+        baseEmail({ id: 'e-fwd-sent', gmail_id: 'g-fs1', gmail_thread_id: 'thread-fwd', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com', to_address: 'colleague@example.invalid' }),
         baseEmail({ id: 'e-fwd-in', gmail_id: 'g-fi1', gmail_thread_id: 'thread-fwd', classification: 'scheduling', from_address: 'stranger@example.invalid' }),
       ],
     });
@@ -349,7 +349,7 @@ describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacat
     let seenThreadLookup = false;
     db.mockImplementation((rawTable) => {
       const chain = origImpl(rawTable);
-      if (rawTable === 'emails') {
+      if (String(rawTable).startsWith('emails')) {
         const origRaw = chain.whereRaw;
         chain.whereRaw = (sql, bindings) => {
           if (String(sql).includes("'SENT'") && !seenThreadLookup) {
@@ -528,6 +528,20 @@ describe('Bug 1: spam-rescued customer email — unique attribution, durable cla
     expect((await unlinkedBell.stageSpamRescuedCustomerEmail(full, { now: NOW })).staged).toBe(false);
     expect((await unlinkedBell.ringSpamRescuedCustomerEmail(full, null, { now: NOW })).rang).toBe(false);
     expect(tables.emails).toHaveLength(0);
+    expect(triggerNotification).not.toHaveBeenCalled();
+  });
+
+  test('spam-rescued row with persisted bulk/spam classification settles without ringing', async () => {
+    installDb({
+      emails: [baseEmail({
+        id: 'e-bulk-spam', gmail_id: 'g-bs', customer_id: 'cust-1', label_ids: ['SPAM'],
+        classification: 'marketing_newsletter', received_at: new Date(NOW.getTime() - 4 * HOUR_MS),
+      })],
+    });
+    const out = await unlinkedBell.ringSpamRescuedCustomerEmail(tables.emails[0], null, { now: NOW });
+    expect(out.rang).toBe(false);
+    expect(out.reason).toBe('excluded_class');
+    expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 });

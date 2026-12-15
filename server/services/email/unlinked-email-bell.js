@@ -10,7 +10,8 @@ const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
-const { domainFromAddress, normalizeAddress, isBlocked, hasWavesOutboundToSenderInThread } = require('./spam-blocker');
+const { domainFromAddress, normalizeAddress, isBlocked } = require('./spam-blocker');
+const { personSentFilter, extractEmailAddresses } = require('./email-customer-link');
 const { applyOpenLeadPredicate } = require('../lead-statuses');
 
 const BELL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -284,6 +285,22 @@ async function claimAndRingUnlinkedBell(row, { fromName, reason, nowMs = Date.no
   return ringClaimedEmailBell(row, { fromName, customerId: null, reason, lease: token, senderAddress: row.from_address, nowMs });
 }
 
+async function hasPriorPersonSentToSender(gmailThreadId, fromAddress, receivedAt) {
+  const target = normalizeAddress(fromAddress);
+  if (!gmailThreadId || !target || !receivedAt || isInternalEmailRecipient(target)) return false;
+  const rows = await db('emails as er')
+    .where('er.gmail_thread_id', gmailThreadId)
+    .whereRaw(personSentFilter('er'))
+    .where('er.received_at', '<', new Date(receivedAt))
+    .select('er.to_address', 'er.cc_address', 'er.bcc_address')
+    .limit(20);
+  return (rows || []).some((row) => [
+    ...extractEmailAddresses(row.to_address || ''),
+    ...extractEmailAddresses(row.cc_address || ''),
+    ...extractEmailAddresses(row.bcc_address || ''),
+  ].some((addr) => addr === target));
+}
+
 async function matchActionableLeadOrThreadRule(row, category, senderLabel) {
   if (row.auto_action === 'lead_created') return { reason: 'lead_bell_recovery', fromName: senderLabel };
   if (row.auto_action === 'linked_to_existing_lead' && await leadExistedBeforeEmail(row.lead_id, row.received_at)) {
@@ -293,12 +310,9 @@ async function matchActionableLeadOrThreadRule(row, category, senderLabel) {
   if (await hasPriorOpenLeadByEmail(row.from_address, row.received_at)) {
     return { reason: 'open_lead_reply', fromName: senderLabel };
   }
-  const wavesReplied = await hasWavesOutboundToSenderInThread({
-    gmailThreadId: row.gmail_thread_id, fromAddress: row.from_address,
-    emailId: row.id, receivedAt: row.received_at, authResults: row.authentication_results,
-    throwOnError: true,
-  });
-  if (wavesReplied) return { reason: 'in_thread_reply', fromName: senderLabel };
+  if (await hasPriorPersonSentToSender(row.gmail_thread_id, row.from_address, row.received_at)) {
+    return { reason: 'in_thread_reply', fromName: senderLabel };
+  }
   return category === 'complaint' ? { reason: 'unlinked_complaint', fromName: `Complaint — ${senderLabel}` } : null;
 }
 
@@ -447,7 +461,7 @@ function buildSpamRescuedInsertRow(src, uniqueCustomerId, labelIds, lease, { sta
     message_id: src.message_id || null, reply_to: src.reply_to || null,
     authentication_results: src.authentication_results || null, received_at: new Date(src.received_at),
     is_read: Boolean(src.is_read), is_starred: Boolean(src.is_starred), is_archived: stagedOnly,
-    customer_id: uniqueCustomerId || null,
+    customer_id: uniqueCustomerId || null, auto_action: 'classify_cap_deferred',
     customer_bell_claimed_at: stagedOnly ? null : lease, customer_bell_settled_at: null, updated_at: lease,
   };
 }
@@ -523,6 +537,10 @@ async function ringSpamRescuedCustomerEmail(full, _verdict, { now = new Date(), 
   const lease = new Date(nowMs);
   const { claimed, alreadyClaimed } = await claimSpamRescuedRow(src, uniqueCustomerId, labelIds, lease, allowReclaim, nowMs);
   if (alreadyClaimed || !claimed) return { rang: false, reason: 'already_claimed' };
+  if (claimed.classification && NEVER_RING_CLASSES.has(claimed.classification)) {
+    await settleOrReleaseClaim(claimed.id, lease, { customer_bell_settled_at: new Date() });
+    return { rang: false, reason: 'excluded_class' };
+  }
   return ringClaimedEmailBell(claimed, {
     fromName: `${src.from_name || src.from_address} (was in Spam)`,
     customerId: claimed.customer_id || uniqueCustomerId || null, reason: 'spam_rescued', lease, nowMs,
