@@ -63,7 +63,9 @@ function canonicalLinkUrl(u) {
   return host + path.replace(/\/+$/, '');
 }
 function canonicalLinkUrlSql(column) {
-  const stripped = `regexp_replace(regexp_replace(regexp_replace(${column}, '^https://', '', 'i'), '^http://', '', 'i'), '^www\\.', '', 'i')`;
+  const trimmed = `btrim(COALESCE(${column}, ''), E' \\t\\n\\r\\f\\v')`;
+  const decoded = `regexp_replace(${trimmed}, '&amp;', '&', 'gi')`;
+  const stripped = `regexp_replace(regexp_replace(regexp_replace(${decoded}, '^(https|http)://', '', 'i'), '^//', ''), '^www\\.', '', 'i')`;
   const host = `split_part(${stripped}, '/', 1)`;
   return `(lower(${host}) || regexp_replace(substr(${stripped}, length(${host}) + 1), '/+$', ''))`;
 }
@@ -76,7 +78,7 @@ function omegaUrlKey(u) {
   return canonicalLinkUrl(raw);
 }
 function omegaUrlKeySql(column) {
-  return canonicalLinkUrlSql(`split_part(btrim(${column}), '#', 1)`);
+  return canonicalLinkUrlSql(`split_part(COALESCE(${column}, ''), '#', 1)`);
 }
 
 function stripUrl(u) {

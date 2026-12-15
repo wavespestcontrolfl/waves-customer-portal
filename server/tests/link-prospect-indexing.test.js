@@ -81,6 +81,114 @@ beforeEach(() => { jest.clearAllMocks(); isEnabled.mockReturnValue(true); });
 
 const push = (p, url, dofollow, opts = { dofollowConfirmed: true }) => pushForIndexing(p, url, dofollow, NOW, opts);
 
+// Evaluates the Postgres scalar expression produced by canonicalLinkUrlSql /
+// omegaUrlKeySql (COALESCE, btrim, split_part, regexp_replace, lower, substr,
+// length, ||, +) directly so tests verify resulting normalized values, not just
+// SQL compilation.
+function evalPgUrlSql(expr, colName, colValue) {
+  let pos = 0;
+  const skipWs = () => { while (pos < expr.length && /\s/.test(expr[pos])) pos += 1; };
+  const peek = () => { skipWs(); return expr[pos]; };
+  const consume = (tok) => {
+    skipWs();
+    if (!expr.startsWith(tok, pos)) throw new Error(`Expected "${tok}" at ${pos} in ${expr}`);
+    pos += tok.length;
+  };
+  const parseString = (escaped) => {
+    consume("'");
+    let out = '';
+    while (pos < expr.length) {
+      const ch = expr[pos++];
+      if (ch === "'" && expr[pos] === "'") { out += "'"; pos += 1; continue; }
+      if (ch === "'") return out;
+      if (escaped && ch === '\\') {
+        const nx = expr[pos++];
+        const map = { t: '\t', n: '\n', r: '\r', f: '\f', v: '\v', '\\': '\\', "'": "'" };
+        out += Object.prototype.hasOwnProperty.call(map, nx) ? map[nx] : nx;
+      } else {
+        out += ch;
+      }
+    }
+    throw new Error(`Unterminated SQL string in ${expr}`);
+  };
+  const parseExpr = () => {
+    let left = parseAdd();
+    while (true) {
+      skipWs();
+      if (!expr.startsWith('||', pos)) break;
+      pos += 2;
+      const right = parseAdd();
+      left = (left == null || right == null) ? null : `${left}${right}`;
+    }
+    return left;
+  };
+  const parseAdd = () => {
+    let left = parseAtom();
+    while (true) {
+      skipWs();
+      if (expr[pos] !== '+') break;
+      pos += 1;
+      const right = parseAtom();
+      left = (left == null || right == null) ? null : Number(left) + Number(right);
+    }
+    return left;
+  };
+  const parseArgs = () => {
+    consume('(');
+    const args = [];
+    if (peek() !== ')') {
+      args.push(parseExpr());
+      while (peek() === ',') { consume(','); args.push(parseExpr()); }
+    }
+    consume(')');
+    return args;
+  };
+  const evalFn = (name, args) => {
+    const fn = name.toLowerCase();
+    if (fn === 'coalesce') return args.find((a) => a != null) ?? null;
+    if (args.some((a) => a == null)) return null;
+    if (fn === 'lower') return String(args[0]).toLowerCase();
+    if (fn === 'length') return String(args[0]).length;
+    if (fn === 'substr') return String(args[0]).slice(Math.max(0, Number(args[1]) - 1));
+    if (fn === 'split_part') return String(args[0]).split(String(args[1]))[Number(args[2]) - 1] ?? '';
+    if (fn === 'btrim') {
+      const chars = new Set(String(args[1] ?? ' ').split(''));
+      const s = String(args[0]);
+      let a = 0; let b = s.length;
+      while (a < b && chars.has(s[a])) a += 1;
+      while (b > a && chars.has(s[b - 1])) b -= 1;
+      return s.slice(a, b);
+    }
+    if (fn === 'regexp_replace') {
+      const [src, pat, repl, flags = ''] = args;
+      const jsFlags = `${flags.includes('g') ? 'g' : ''}${flags.includes('i') ? 'i' : ''}`;
+      return String(src).replace(new RegExp(String(pat), jsFlags), String(repl));
+    }
+    throw new Error(`Unsupported SQL function "${name}"`);
+  };
+  const parseAtom = () => {
+    skipWs();
+    if (expr[pos] === '(') { consume('('); const v = parseExpr(); consume(')'); return v; }
+    if ((expr[pos] === 'E' || expr[pos] === 'e') && expr[pos + 1] === "'") { pos += 1; return parseString(true); }
+    if (expr[pos] === "'") return parseString(false);
+    if (/[0-9]/.test(expr[pos])) {
+      const m = expr.slice(pos).match(/^[0-9]+/);
+      pos += m[0].length;
+      return Number(m[0]);
+    }
+    const m = expr.slice(pos).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    if (!m) throw new Error(`Unexpected token at ${pos} in ${expr}`);
+    pos += m[0].length;
+    if (peek() === '(') return evalFn(m[0], parseArgs());
+    if (m[0] === colName) return colValue;
+    throw new Error(`Unexpected identifier "${m[0]}" in ${expr}`);
+  };
+  const result = parseExpr();
+  skipWs();
+  if (pos !== expr.length) throw new Error(`Trailing SQL tokens at ${pos} in ${expr}`);
+  return result;
+}
+
 describe('omegaUrlKey — canonical JS & SQL URL identity', () => {
   test('normalizes scheme, www, host case, trailing slashes, and fragments while keeping path case', () => {
     expect(_test.omegaUrlKey('https://www.PestsUp.com/3680/Waves-Pest-Control/#contact'))
@@ -92,7 +200,31 @@ describe('omegaUrlKey — canonical JS & SQL URL identity', () => {
     expect(_test.omegaUrlKey('   ')).toBe('');
   });
 
-  test('omegaUrlKeySql compiles cleanly with knex pg and has no bare ? placeholders', () => {
+  test('omegaUrlKeySql and canonicalLinkUrlSql match JS values across edge cases and compile cleanly', () => {
+    const omegaSql = _test.omegaUrlKeySql('raw_url');
+    const canonSql = _test.canonicalLinkUrlSql('raw_url');
+    expect(omegaSql).not.toContain('?');
+    expect(canonSql).not.toContain('?');
+
+    const cases = [
+      'https://www.PestsUp.com/3680/Waves-Pest-Control/#contact',
+      'http://pestsup.com/3680/Waves-Pest-Control',
+      'https://example.com/listing?id=1&amp;page=2',
+      'https://example.com/listing?id=1&AMP;page=2&amp;sort=asc/#top',
+      '//WWW.Example.com/Listing?id=1&amp;page=2/',
+      '  https://ShowMySites.com/x/ #frag  ',
+      '\t https://Example.com/CasePath/ \n',
+      'https://http://example.com/nested',
+      'https://Example.com///',
+      'https://Example.com?a=1&amp;b=2',
+      '   ',
+      null,
+    ];
+    for (const input of cases) {
+      expect(evalPgUrlSql(omegaSql, 'raw_url', input)).toBe(_test.omegaUrlKey(input));
+      expect(evalPgUrlSql(canonSql, 'raw_url', input)).toBe(_test.canonicalLinkUrl(input));
+    }
+
     const sqlFrag = _test.omegaUrlKeySql("quality_signals->>'omega_submitted_url'");
     expect(sqlFrag).not.toContain('?');
     let compiled;
