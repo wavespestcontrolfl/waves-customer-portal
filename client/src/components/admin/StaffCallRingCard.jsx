@@ -2,13 +2,7 @@ import { useState, useEffect } from "react";
 import { Badge, Card, CardBody, Switch } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-
-function staffRingHeaders() {
-  return {
-    Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-    "Content-Type": "application/json",
-  };
-}
+const staffRingHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`, "Content-Type": "application/json" });
 
 async function parseJsonOrThrow(r) {
   const body = await r.json().catch(() => null);
@@ -18,45 +12,29 @@ async function parseJsonOrThrow(r) {
 
 function staffRingSummary(staffList) {
   if (staffList.length === 0) return "No staff forwarding numbers configured.";
-  const activeNames = staffList.filter((m) => m.enabled).map((m) => m.label);
-  const pausedNames = staffList.filter((m) => !m.enabled).map((m) => m.label);
-  if (pausedNames.length === 0) return `Ringing now: ${activeNames.join(" + ")}`;
-  return `Ringing now: ${activeNames.join(" + ")} only · ${pausedNames.join(", ")} paused`;
+  const active = staffList.filter((m) => m.enabled).map((m) => m.label);
+  const paused = staffList.filter((m) => !m.enabled).map((m) => m.label);
+  return paused.length === 0 ? `Ringing now: ${active.join(" + ")}` : `Ringing now: ${active.join(" + ")} only · ${paused.join(", ")} paused`;
 }
 
 function staffRowHint(member, lockedLast) {
   if (lockedLast) return "Always on while other phones are paused";
-  if (member.enabled) return "Receives incoming calls and weekday CALL text rings";
-  return "Paused — skipped on incoming calls and weekday CALL text rings";
+  return member.enabled ? "Receives incoming calls and weekday CALL text rings" : "Paused — skipped on incoming calls and weekday CALL text rings";
 }
 
 function StaffCallRingRow({ member, busy, onToggle }) {
   const lockedLast = member.enabled && !member.canToggleOff;
   return (
-    <div
-      data-testid={`staff-ring-row-${member.phoneLast4}`}
-      className="grid grid-cols-[1fr_auto] gap-3 p-3 items-center"
-    >
+    <div data-testid={`staff-ring-row-${member.phoneLast4}`} className="grid grid-cols-[1fr_auto] gap-3 p-3 items-center">
       <div className="min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-14 font-medium text-ink-primary truncate">{member.label}</span>
-          {member.phoneLast4 && (
-            <span className="text-14 text-ink-tertiary tabular-nums">···{member.phoneLast4}</span>
-          )}
-          <Badge tone={member.enabled ? "strong" : "neutral"}>
-            {member.enabled ? "On" : "Paused"}
-          </Badge>
+          {member.phoneLast4 && <span className="text-14 text-ink-tertiary tabular-nums">···{member.phoneLast4}</span>}
+          <Badge tone={member.enabled ? "strong" : "neutral"}>{member.enabled ? "On" : "Paused"}</Badge>
         </div>
-        <div className="text-14 text-ink-tertiary mt-0.5 leading-relaxed">
-          {staffRowHint(member, lockedLast)}
-        </div>
+        <div className="text-14 text-ink-tertiary mt-0.5 leading-relaxed">{staffRowHint(member, lockedLast)}</div>
       </div>
-      <Switch
-        aria-label={`Ring ${member.label} on incoming calls`}
-        checked={!!member.enabled}
-        disabled={busy || lockedLast}
-        onChange={(next) => onToggle(member, next)}
-      />
+      <Switch aria-label={`Ring ${member.label} on incoming calls`} checked={!!member.enabled} disabled={busy || lockedLast} onChange={(next) => onToggle(member, next)} />
     </div>
   );
 }
@@ -68,16 +46,11 @@ export default function StaffCallRingCard({ onToast } = {}) {
   const [savingPhone, setSavingPhone] = useState(null);
   const [localToast, setLocalToast] = useState("");
 
-  const notify = (msg) => {
-    if (onToast) return onToast(msg);
-    setLocalToast(msg);
-    setTimeout(() => setLocalToast(""), 2500);
-  };
+  const notify = (msg) => { if (onToast) return onToast(msg); setLocalToast(msg); setTimeout(() => setLocalToast(""), 2500); };
 
   useEffect(() => {
     fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, { headers: staffRingHeaders() })
-      .then(parseJsonOrThrow)
-      .then(setStaffRing)
+      .then(parseJsonOrThrow).then(setStaffRing)
       .catch((e) => setError(e.message || "Couldn't load staff call ring settings."))
       .finally(() => setLoading(false));
   }, []);
@@ -87,17 +60,11 @@ export default function StaffCallRingCard({ onToast } = {}) {
     setError("");
     try {
       const r = await fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, {
-        method: "PUT",
-        headers: staffRingHeaders(),
-        body: JSON.stringify({ phone: member.phone, enabled: nextEnabled }),
+        method: "PUT", headers: staffRingHeaders(), body: JSON.stringify({ phone: member.phone, enabled: nextEnabled }),
       }).then(parseJsonOrThrow);
       setStaffRing(r);
       notify(nextEnabled ? `${member.label} turned on for calls` : `${member.label} paused for calls`);
-    } catch (e) {
-      setError(e.message || "Couldn't update staff call ring.");
-    } finally {
-      setSavingPhone(null);
-    }
+    } catch (e) { setError(e.message || "Couldn't update staff call ring."); } finally { setSavingPhone(null); }
   };
 
   const staffList = staffRing?.staff || [];

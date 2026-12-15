@@ -26,11 +26,7 @@ const {
   DEFAULT_CALL_ROUTING_CONFIG,
   mergeCallRoutingConfig,
 } = require('../services/call-routing-config');
-const {
-  STAFF_CALL_RING_KEY,
-  getStaffRingState,
-  updateStaffRingToggle,
-} = require('../services/staff-call-ring');
+const { STAFF_CALL_RING_KEY, getStaffRingState, updateStaffRingToggle } = require('../services/staff-call-ring');
 const { isEnabled, settingsGateFlipLive } = require('../config/feature-gates');
 const {
   listGates,
@@ -613,38 +609,27 @@ router.post('/visit-timeline/reset', adminAuthenticate, requireAdmin, async (req
 // values are consulted and calls route exactly as they do today.
 // =========================================================================
 
-// Dedicated per-phone inbound staff ring toggle (`staff_call_ring` row,
-// isolated from `call_routing` so stale tabs or AI resets cannot clobber it).
+// Dedicated per-phone inbound staff ring toggle (`staff_call_ring` row, isolated from `call_routing`).
 router.get('/call-routing/staff-ring', adminAuthenticate, requireAdmin, async (req, res, next) => {
-  try {
-    const state = await getStaffRingState(db);
-    res.json(state);
-  } catch (err) {
-    next(err);
-  }
+  try { res.json(await getStaffRingState(db)); } catch (err) { next(err); }
 });
 
 router.put('/call-routing/staff-ring', adminAuthenticate, requireAdmin, async (req, res, next) => {
   try {
     const { phone, enabled } = req.body || {};
     const result = await updateStaffRingToggle({ phone, enabled, conn: db });
-
     await recordAuditEvent({
       actor_type: 'technician',
       actor_id: req.technicianId,
       action: 'communications.staff_call_ring.update',
       resource_type: 'system_setting',
       metadata: {
-        key: STAFF_CALL_RING_KEY,
-        targetPhone: result.targetMasked,
-        enabled,
-        beforePausedCount: result.beforePaused.length,
-        afterPausedCount: result.afterPaused.length,
+        key: STAFF_CALL_RING_KEY, targetPhone: result.targetMasked, enabled,
+        beforePausedCount: result.beforePaused.length, afterPausedCount: result.afterPaused.length,
       },
       ip_address: req.ip,
       user_agent: req.get('user-agent'),
     });
-
     res.json({ success: true, ...result.state });
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message });

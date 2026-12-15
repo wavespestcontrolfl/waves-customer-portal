@@ -236,15 +236,41 @@ describe('staff-call-ring service', () => {
     expect(staffCallRing.getCsrNumberMap().get(VIRGINIA)).toBe('Virginia');
   });
 
-  test('warm cache serves last known paused set on transient DB error (never re-adds phone on a plane)', async () => {
+  test('warm last-known paused set is served on transient DB error (never re-adds phone on a plane)', async () => {
     await staffCallRing.updateStaffRingToggle({ phone: VIRGINIA, enabled: false, conn: mockDb });
 
-    // Expire cache TTL so next read hits DB, then inject DB failure.
-    staffCallRing._test.setCachedPausedNumbers([VIRGINIA], mockDb, Date.now() - staffCallRing.CACHE_TTL_MS - 1000);
     dbFailNext = true;
-
     const active = await staffCallRing.getActiveForwardNumbers(mockDb);
     expect(active).toEqual([ADAM]);
+  });
+
+  test('reads DB immediately on every lookup so toggles apply across processes with zero stale window', async () => {
+    expect(await staffCallRing.getActiveForwardNumbers(mockDb)).toEqual([ADAM, VIRGINIA]);
+    expect(await staffCallRing.isForwardNumberPaused(ADAM, mockDb)).toBe(false);
+
+    // Another server process writes a pause directly to system_settings in DB.
+    store.set(staffCallRing.STAFF_CALL_RING_KEY, {
+      key: staffCallRing.STAFF_CALL_RING_KEY,
+      value: JSON.stringify({ pausedNumbers: [ADAM] }),
+      updated_at: new Date(),
+    });
+
+    // Immediate next read in this process sees the DB write without waiting for any TTL.
+    expect(await staffCallRing.getActiveForwardNumbers(mockDb)).toEqual([VIRGINIA]);
+    expect(await staffCallRing.isForwardNumberPaused(ADAM, mockDb)).toBe(true);
+  });
+
+  test('all-paused recovery is shared by getActiveForwardNumbers, getEffectivePausedForwardNumbers, and isForwardNumberPaused', async () => {
+    store.set(staffCallRing.STAFF_CALL_RING_KEY, {
+      key: staffCallRing.STAFF_CALL_RING_KEY,
+      value: JSON.stringify({ pausedNumbers: [ADAM, VIRGINIA] }),
+      updated_at: new Date(),
+    });
+
+    expect(await staffCallRing.getActiveForwardNumbers(mockDb)).toEqual([ADAM, VIRGINIA]);
+    expect(await staffCallRing.getEffectivePausedForwardNumbers(mockDb)).toEqual([]);
+    expect(await staffCallRing.isForwardNumberPaused(ADAM, mockDb)).toBe(false);
+    expect(await staffCallRing.isForwardNumberPaused(VIRGINIA, mockDb)).toBe(false);
   });
 
   test('cold-start DB error falls back to full env ring list so incoming calls still ring', async () => {
@@ -295,43 +321,53 @@ describe('staff-call-ring service', () => {
     expect(putRes.body.staff.find((m) => m.phone === VIRGINIA).enabled).toBe(false);
   });
 
-  test('lead-call-reply-ring honors both Virginia and Adam pause states', () => {
+  test('lead-call-reply-ring honors Virginia and Adam pause states without bypassing gate, office hours, or booked callbacks', () => {
     const tuesdayNoonET = new Date('2026-12-15T17:00:00Z');
+    const tuesday6pmET = new Date('2026-12-15T23:00:00Z');
+
     const activeTarget = pickInitialStaffTarget(tuesdayNoonET, process.env, {
       allowVirginiaFallback: true,
       virginiaPaused: false,
       adamPaused: false,
     });
-    expect(activeTarget.ringStage).toBe('virginia');
-    expect(activeTarget.bridgePhone).toBe(VIRGINIA);
-    expect(activeTarget.fallbackPhone).toBe(ADAM);
+    expect(activeTarget).toMatchObject({ unavailable: false, ringStage: 'virginia', bridgePhone: VIRGINIA, fallbackPhone: ADAM });
 
     const virginiaPausedTarget = pickInitialStaffTarget(tuesdayNoonET, process.env, {
       allowVirginiaFallback: true,
       virginiaPaused: true,
       adamPaused: false,
     });
-    expect(virginiaPausedTarget.ringStage).toBe('adam');
-    expect(virginiaPausedTarget.bridgePhone).toBe(ADAM);
-    expect(virginiaPausedTarget.fallbackPhone).toBeNull();
+    expect(virginiaPausedTarget).toMatchObject({ unavailable: false, ringStage: 'adam', bridgePhone: ADAM, fallbackPhone: null });
 
     const adamPausedWeekday = pickInitialStaffTarget(tuesdayNoonET, process.env, {
       allowVirginiaFallback: true,
       virginiaPaused: false,
       adamPaused: true,
     });
-    expect(adamPausedWeekday.ringStage).toBe('virginia');
-    expect(adamPausedWeekday.bridgePhone).toBe(VIRGINIA);
-    expect(adamPausedWeekday.fallbackPhone).toBeNull();
+    expect(adamPausedWeekday).toMatchObject({ unavailable: false, ringStage: 'virginia', bridgePhone: VIRGINIA, fallbackPhone: null });
 
-    const adamPausedOffHours = pickInitialStaffTarget(new Date('2026-12-15T23:00:00Z'), process.env, {
+    // Pausing Adam NEVER bypasses Virginia's booked-callback boundary, office hours, or feature gate, and NEVER dials paused Adam.
+    const adamPausedBooked = pickInitialStaffTarget(tuesdayNoonET, process.env, {
       allowVirginiaFallback: false,
       virginiaPaused: false,
       adamPaused: true,
     });
-    expect(adamPausedOffHours.ringStage).toBe('virginia');
-    expect(adamPausedOffHours.bridgePhone).toBe(VIRGINIA);
-    expect(adamPausedOffHours.fallbackPhone).toBeNull();
+    expect(adamPausedBooked).toMatchObject({ unavailable: true, bridgePhone: null, fallbackPhone: null });
+
+    const adamPausedAfterHours = pickInitialStaffTarget(tuesday6pmET, process.env, {
+      allowVirginiaFallback: true,
+      virginiaPaused: false,
+      adamPaused: true,
+    });
+    expect(adamPausedAfterHours).toMatchObject({ unavailable: true, bridgePhone: null, fallbackPhone: null });
+
+    process.env.GATE_LEAD_CALL_FALLBACK = 'false';
+    const adamPausedGateOff = pickInitialStaffTarget(tuesdayNoonET, process.env, {
+      allowVirginiaFallback: true,
+      virginiaPaused: false,
+      adamPaused: true,
+    });
+    expect(adamPausedGateOff).toMatchObject({ unavailable: true, bridgePhone: null, fallbackPhone: null });
   });
 });
 

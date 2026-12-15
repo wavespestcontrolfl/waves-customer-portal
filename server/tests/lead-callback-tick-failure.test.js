@@ -18,6 +18,10 @@ jest.mock('../services/lead-call-reply-ring', () => ({
   settleUnstartedRing: jest.fn(),
 }));
 jest.mock('../services/voice-agent/relay-protocol', () => ({ whereNotSandboxCall: (q) => q }));
+const mockIsForwardNumberPaused = jest.fn(async () => false);
+jest.mock('../services/staff-call-ring', () => ({
+  isForwardNumberPaused: (...args) => mockIsForwardNumberPaused(...args),
+}));
 
 const db = require('../models/db');
 const logger = require('../services/logger');
@@ -87,5 +91,42 @@ describe('runLeadCallbackTick', () => {
     });
     await expect(runLeadCallbackTick({ now: NOON_ET })).resolves.toMatchObject({ rang: 0 });
     expect(logger.error).toHaveBeenCalledWith('[lead-callback-scheduler] ring step failed for request req-1 (Error)');
+  });
+
+  test('when Adam is paused, skips 15-minute reminder promise and releases booked ring claim for retry', async () => {
+    mockIsForwardNumberPaused.mockResolvedValueOnce(true);
+    const { _shared } = require('../services/lead-call-text-followup');
+    const { placeRing } = require('../services/lead-call-reply-ring');
+    placeRing.mockResolvedValueOnce({ rang: false, reason: 'staff_paused' });
+    const updates = [];
+    const state = { limitCalls: 0 };
+    db.mockImplementation((table) => {
+      const q = new Proxy({}, {
+        get(_t, prop) {
+          if (prop === 'then') return undefined;
+          if (prop === 'limit') {
+            return () => {
+              state.limitCalls += 1;
+              const rows = state.limitCalls === 1
+                ? [{ id: 'req-rem', customer_id: 'cust-1', lead_id: 'lead-1', phone: '+19415550100', scheduled_for: new Date(NOON_ET.getTime() + 600000), created_at: NOON_ET }]
+                : state.limitCalls === 2
+                  ? [{ id: 'req-due', customer_id: 'cust-1', lead_id: 'lead-1', phone: '+19415550100', scheduled_for: NOON_ET, created_at: NOON_ET }]
+                  : [];
+              const res = Promise.resolve(rows);
+              return Object.assign(res, { select: () => res });
+            };
+          }
+          if (prop === 'first') return () => Promise.resolve(table === 'customers' ? { id: 'cust-1', first_name: 'Pat', last_name: 'Sample' } : null);
+          if (prop === 'update') return (patch) => { updates.push({ table, patch }); return Promise.resolve(1); };
+          return () => q;
+        },
+      });
+      return q;
+    });
+
+    const out = await runLeadCallbackTick({ now: NOON_ET });
+    expect(out).toEqual({ reminded: 0, rang: 0, stranded: 0, noAnswer: 0 });
+    expect(_shared.sendFollowup).not.toHaveBeenCalled();
+    expect(updates.some((u) => u.table === 'lead_callback_requests' && u.patch.state === 'scheduled' && u.patch.ring_claimed_at === null)).toBe(true);
   });
 });
