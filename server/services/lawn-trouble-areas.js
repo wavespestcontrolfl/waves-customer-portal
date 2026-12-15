@@ -377,15 +377,58 @@ function isRegularLawnVisit(svc) {
   return !/\b(re-?service|callback)\b/i.test(String(svc.service_type || ''));
 }
 
-function expiredAreaIds(candidates, priorDays, visitDay) {
+function cleanDaysForPlace(priorVisits, spotsByRecord, place) {
+  const days = new Set();
+  for (const visit of priorVisits) {
+    const spots = spotsByRecord.get(String(visit.id));
+    const touched = spots && (spots.hasUnplaced || spots.places.has(place));
+    if (!touched && visit.day) days.add(visit.day);
+  }
+  return [...days];
+}
+
+function expiredAreaIds(candidates, priorVisits, spotsByRecord, visitDay) {
   const ids = [];
   for (const area of candidates) {
     const anchorDay = dayOf(area.last_treated_on) || dayOf(area.last_seen_on) || dayOf(area.first_seen_on);
     if (!anchorDay || anchorDay >= visitDay) continue;
-    const cleanVisitsAfter = priorDays.filter((d) => d > anchorDay && d < visitDay).length + 1;
+    const cleanDays = cleanDaysForPlace(priorVisits, spotsByRecord, area.place);
+    const cleanVisitsAfter = cleanDays.filter((d) => d > anchorDay && d < visitDay).length + 1;
     if (cleanVisitsAfter >= CLEAN_VISITS_TO_AUTO_EXPIRE) ids.push(area.id);
   }
   return ids;
+}
+
+async function isSoleCustomerProperty(trx, customerId, propertyId) {
+  if (!customerId) return false;
+  try {
+    const homes = await trx('customer_properties').where({ customer_id: customerId, active: true }).select('id');
+    return homes.length === 1 && String(homes[0].id) === String(propertyId);
+  } catch {
+    return false;
+  }
+}
+
+async function loadPriorSpotEvidence(trx, recordIds) {
+  const byRecord = new Map();
+  if (!recordIds.length) return byRecord;
+  try {
+    const spotRows = await trx('service_products')
+      .whereIn('service_record_id', recordIds)
+      .where('application_method', 'spot_treatment')
+      .select('service_record_id', 'treated_place', 'treated_places');
+    for (const row of spotRows) {
+      const key = String(row.service_record_id);
+      if (!byRecord.has(key)) byRecord.set(key, { hasUnplaced: false, places: new Set() });
+      const entry = byRecord.get(key);
+      const places = placesOfRecord(row);
+      if (!places.length) entry.hasUnplaced = true;
+      else places.forEach((p) => entry.places.add(p));
+    }
+  } catch {
+    // Minimal mocks without service_products table fall back to empty spot map.
+  }
+  return byRecord;
 }
 
 /**
@@ -404,27 +447,35 @@ async function autoExpireCleanAreas(trx, { svc, record, propertyId, treatedRows 
   const treatedKeys = new Set((treatedRows || []).map((r) => `${r.place}:${r.type}`));
   const candidates = active.filter((area) => !treatedKeys.has(`${area.place}:${area.type}`));
   if (!candidates.length) return 0;
+  const soleProperty = await isSoleCustomerProperty(trx, svc.customer_id, propertyId);
   const priorLawnRows = await trx('service_records as sr')
     .join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
-    .where('ss.property_id', propertyId)
+    .where((q) => {
+      q.where('ss.property_id', propertyId);
+      if (soleProperty && svc.customer_id) q.orWhere((u) => u.whereNull('ss.property_id').where('sr.customer_id', svc.customer_id));
+    })
     .where('sr.status', 'completed')
     .where('sr.id', '<>', record.id)
     .where('sr.service_date', '<=', visitDay)
     .whereRaw('COALESCE(ss.is_callback, false) = false')
-    .select('sr.service_date', 'ss.service_type', 'ss.is_callback');
-  const priorDays = [...new Set(
-    priorLawnRows
-      .filter((row) => isRegularLawnVisit(row))
-      .map((row) => dayOf(row.service_date))
-      .filter(Boolean),
-  )];
-  const toExpireIds = expiredAreaIds(candidates, priorDays, visitDay);
+    .select('sr.id', 'sr.service_date', 'ss.service_type', 'ss.is_callback');
+  const priorVisits = priorLawnRows
+    .filter((row) => isRegularLawnVisit(row))
+    .map((row) => ({ id: row.id, day: dayOf(row.service_date) }))
+    .filter((v) => v.day);
+  const spotsByRecord = await loadPriorSpotEvidence(trx, priorVisits.map((v) => v.id).filter(Boolean));
+  const toExpireIds = expiredAreaIds(candidates, priorVisits, spotsByRecord, visitDay);
   if (!toExpireIds.length) return 0;
   await trx('lawn_trouble_areas')
     .whereIn('id', toExpireIds)
     .where({ property_id: propertyId, status: 'active' })
     .update({ status: 'cleared', cleared_at: trx.fn.now(), updated_at: trx.fn.now() });
   return toExpireIds.length;
+}
+
+function shouldSkipAutoExpire({ needs, confirmed, inserted }) {
+  if (needs && !confirmed) return true;
+  return Array.isArray(inserted) && inserted.some((sp) => sp.application_method === 'spot_treatment' && !sp.treated_place);
 }
 
 /**
@@ -443,6 +494,7 @@ async function recordStore(trx, { svc, record, products, inserted, catalog, conf
     // connection (a pure read of the plan, never on the completion's transaction).
     const needs = hasPlaced && placedSpotRows({ requestRows: products, inserted, catalog }).some(needsSets);
     const confirmed = needs && confirm ? await confirm().catch(() => null) : null;
+    const skipExpire = shouldSkipAutoExpire({ needs, confirmed, inserted });
     // EVERY read and write this store makes on the completion's transaction sits in ONE savepoint: a statement that fails (a missing table,
     // a lock) aborts only the savepoint, the store is skipped, and the completion's other writes still commit.
     await savepointScope(trx, async (k) => {
@@ -460,9 +512,7 @@ async function recordStore(trx, { svc, record, products, inserted, catalog, conf
         }
         await module.exports.recordFromCompletion(k, { svc: { ...svc, property_id: propertyId }, record, rows });
       }
-      if (!(needs && !confirmed)) {
-        await autoExpireCleanAreas(k, { svc, record, propertyId, treatedRows: rows });
-      }
+      if (!skipExpire) await autoExpireCleanAreas(k, { svc, record, propertyId, treatedRows: rows });
     });
   } catch (err) {
     logger.warn(`[dispatch] trouble-area store write failed (non-blocking) for ${svc.id}: ${err?.code || 'Error'}`);

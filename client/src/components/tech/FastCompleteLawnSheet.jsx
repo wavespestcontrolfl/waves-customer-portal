@@ -2136,8 +2136,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     inline: true,
   });
   const treatArea = useCallback(
-    (area) => treatKnownArea(area, { weedMix, areas, addOns: sheetCtx.addOns, catalog, chinchDecision, rows, setWeedPlaces, addProduct: products.addProduct, updateRow: products.updateRow, openPicker: picker.button.onClick, splitAddOns, weedPlaceChoices, chinchPlaceChoices, catalogProductFor }),
-    [weedMix, areas, sheetCtx.addOns, catalog, chinchDecision, rows, products.addProduct, products.updateRow, picker.button.onClick],
+    (area) => treatKnownArea(area, { weedMix, areas, addOns: sheetCtx.addOns, catalog, chinchDecision, rows, setWeedPlaces, addProduct: products.addProduct, updateRow: products.updateRow, onChinchTap: sheetCtx.lawnReportTies ? onChinchTap : null, openPicker: picker.button.onClick, splitAddOns, weedPlaceChoices, chinchPlaceChoices, catalogProductFor }),
+    [weedMix, areas, sheetCtx.addOns, sheetCtx.lawnReportTies, catalog, chinchDecision, rows, products.addProduct, products.updateRow, onChinchTap, picker.button.onClick],
   );
 
   const guideHold = guideHoldReason({ gov, status: guideStatus });
@@ -2335,7 +2335,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
           )}
         </React.Fragment>
       ))}
-      {areas && <KnownTroubleAreas known={areas.known} unavailable={areas.knownUnavailable} locked={locked} clear={onClearArea} onTreat={onTreatArea} flushRef={clearFlushRef} />}
+      {areas && <KnownTroubleAreas known={areas.known} unavailable={areas.knownUnavailable} locked={locked} treatDisabled={gov.locked} clear={onClearArea} onTreat={onTreatArea} flushRef={clearFlushRef} />}
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} areas={areas} onWeedPlace={onWeedPlace} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <ProtocolAddOns newSod={newSod} addOns={ctx.addOns} month={ctx.addOnsMonth} weedMix={weedMix} chinch={chinch} areas={areas} onWeedPlace={onWeedPlace} guideCards={guideCardsOf(guide)} guideChecks={guideChecks} gov={gov} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} markChinch={ctx.lawnReportTies ? { tapped: chinchTap, onTap: onChinchTap } : null} />

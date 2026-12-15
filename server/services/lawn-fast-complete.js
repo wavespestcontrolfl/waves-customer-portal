@@ -1076,23 +1076,35 @@ async function fullFormOutcome(knex, svc, reason) {
   return mixOffered ? { reason: 'bermuda_removal', needsFullForm: BERMUDA_FULL_FORM_REASON } : null;
 }
 
+const LAWN_CAPTURE_MODES = ['lawn', 'lawn_highlight', 'yard'];
+
 function loadHasPriorTreatmentZone(svc, knex) {
   return (async () => {
     try {
       if (!svc?.id) return {};
-      const own = await knex('treatment_zone_maps').where({ scheduled_service_id: svc.id }).first('id');
+      const own = await knex('treatment_zone_maps')
+        .where({ scheduled_service_id: svc.id })
+        .whereIn('capture_mode', LAWN_CAPTURE_MODES)
+        .first('id');
       if (own) return { hasCurrentTreatmentZone: true };
       const propertyId = svc.property_id || null;
       if (!propertyId) return {};
-      const prior = await knex('treatment_zone_maps as tzm')
+      const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
+      const priorRows = await knex('treatment_zone_maps as tzm')
         .join('scheduled_services as ss', 'ss.id', 'tzm.scheduled_service_id')
         .where('ss.property_id', propertyId)
         .where('ss.id', '<>', svc.id)
-        .whereRaw("LOWER(COALESCE(ss.service_type, '')) LIKE '%lawn%'")
-        .first('tzm.id');
-      return prior ? { hasPriorTreatmentZone: true } : {};
+        .where('ss.status', 'completed')
+        .whereIn('tzm.capture_mode', LAWN_CAPTURE_MODES)
+        .modify((q) => { if (svc.scheduled_date) q.where('ss.scheduled_date', '<', svc.scheduled_date); })
+        .orderBy('ss.scheduled_date', 'desc')
+        .limit(10)
+        .select('tzm.id', 'ss.service_type');
+      return priorRows.some((r) => isLawnTreatmentServiceType(r.service_type))
+        ? { hasPriorTreatmentZone: true }
+        : {};
     } catch (err) {
-      logger.warn(`[lawn-fast] treatment zone check unavailable for ${svc?.id}: ${err?.code || err?.name || 'Error'}`);
+      logger.warn(`[lawn-fast] treatment zone check unavailable for ${svc?.id}: ${err?.code || 'Error'}`);
       return {};
     }
   })();

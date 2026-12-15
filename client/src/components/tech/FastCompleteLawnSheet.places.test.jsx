@@ -1401,14 +1401,19 @@ describe('a target on a spot fungicide or insecticide row', () => {
     expect(sent(P_BIF)).toMatchObject({ targets: [], targetFind: 'chinch' });
   });
 
-  test('tapping Treat on a known chinch trouble area passes planned protocol metadata and guided chinch target', async () => {
+  test('tapping Treat on a known chinch trouble area waits for guide confirmation, then passes planned protocol metadata and guided chinch target', async () => {
     const BIF_ITEM = { productId: P_BIF, name: 'Atticus Talak 7.9 F', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000: 0.5, rateUnit: 'fl_oz', gateNotes: [] };
     const chinch = {
       item: BIF_ITEM, note: null, rungIds: [P_ARENA, P_BIF], unreadableIds: [],
       byPlace: { front: { item: BIF_ITEM, note: null, unreadableIds: [] } },
     };
     const known = [{ id: 'ta-chinch', place: 'front', placeLabel: 'Front', type: 'chinch', typeLabel: 'Chinch bugs', lastTreatedOn: '2026-10-26' }];
+    guideAnswer = { enabled: true, v: 1, assessmentId: 'assessment-1', cards: [] };
     await open(withTargets(placeContext({ treatmentGuide: true, chinch, troubleAreas: areasBlock({ known }) })));
+    expect(screen.getByRole('button', { name: 'Treat Front, chinch bugs' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Clear Front, chinch bugs' }).disabled).toBe(false);
+    await analyze();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Treat Front, chinch bugs' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Treat Front, chinch bugs' }));
     const row = screen.getByRole('group', { name: 'Atticus Talak 7.9 F' });
     expect(within(row).getByText('Recorded for: Southern chinch bugs.')).toBeTruthy();
@@ -1542,6 +1547,7 @@ describe('a target on a spot fungicide or insecticide row', () => {
       if (path.includes('/complete')) completeHit += 1;
       return base(path, opts);
     });
+    guideAnswer = { enabled: true, v: 1, assessmentId: 'assessment-1', cards: [], chinch, weedMix };
     await openSheet({
       request,
       props: {
@@ -1552,6 +1558,8 @@ describe('a target on a spot fungicide or insecticide row', () => {
         ],
       },
     });
+    await analyze();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Treat Front, chinch bugs' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Treat Front, chinch bugs' }));
     fireEvent.click(screen.getByRole('button', { name: 'Treat Back, chinch bugs' }));
     const chinchRow = screen.getByRole('group', { name: 'Atticus Talak 7.9 F' });
@@ -1569,10 +1577,9 @@ describe('a target on a spot fungicide or insecticide row', () => {
     typeArea(chinchRow, '100');
     typeArea(weedGroup, '100');
     fireEvent.click(screen.getByRole('button', { name: 'Clear Front, chinch bugs' }));
-    await analyze();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     fireEvent.click(completeButton());
-    await screen.findByText('Could not clear it. Try again.');
+    await screen.findByText(/Could not clear it\. Try again\./);
     expect(completeHit).toBe(0);
   });
 });

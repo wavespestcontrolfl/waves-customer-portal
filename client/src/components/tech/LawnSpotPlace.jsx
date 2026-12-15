@@ -89,64 +89,58 @@ const dateLabel = (day) => {
   return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 };
 
+function setIdFlag(setter, id, active) {
+  setter((prev) => {
+    if (active) return { ...prev, [id]: true };
+    if (!prev[id]) return prev;
+    const next = { ...prev };
+    delete next[id];
+    return next;
+  });
+}
+
 function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   const [pendingIds, setPendingIds] = useState({});
-  const [failedId, setFailedId] = useState(null);
+  const [failedIds, setFailedIds] = useState({});
   const [committingIds, setCommittingIds] = useState({});
   const timersRef = useRef(new Map());
   const inFlightRef = useRef(new Map());
+  const failedRef = useRef(new Set());
   const clearRef = useRef(clear);
   clearRef.current = clear;
 
-  const dropPending = useCallback((id) => {
-    setPendingIds((prev) => {
-      if (!prev[id]) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  }, []);
-
-  const setCommitting = useCallback((id, active) => {
-    setCommittingIds((prev) => {
-      if (active) return { ...prev, [id]: true };
-      if (!prev[id]) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
+  const markFailed = useCallback((id, active) => {
+    if (active) failedRef.current.add(id);
+    else failedRef.current.delete(id);
+    setIdFlag(setFailedIds, id, active);
   }, []);
 
   const commitClear = useCallback((id) => {
     const existing = inFlightRef.current.get(id);
     if (existing) return existing;
     const timer = timersRef.current.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      timersRef.current.delete(id);
-    }
-    setCommitting(id, true);
+    if (timer) { clearTimeout(timer); timersRef.current.delete(id); }
+    setIdFlag(setCommittingIds, id, true);
     const request = Promise.resolve()
       .then(() => clearRef.current(id))
-      .then(() => { dropPending(id); return true; })
-      .catch(() => { dropPending(id); setFailedId(id); return false; })
-      .finally(() => { inFlightRef.current.delete(id); setCommitting(id, false); });
+      .then(() => { setIdFlag(setPendingIds, id, false); markFailed(id, false); return true; })
+      .catch(() => { setIdFlag(setPendingIds, id, false); markFailed(id, true); return false; })
+      .finally(() => { inFlightRef.current.delete(id); setIdFlag(setCommittingIds, id, false); });
     inFlightRef.current.set(id, request);
     return request;
-  }, [dropPending, setCommitting]);
+  }, [markFailed]);
 
   const flushPending = useCallback(async () => {
     const started = [...timersRef.current.keys()].map((id) => commitClear(id));
     const all = [...new Set([...started, ...inFlightRef.current.values()])];
-    if (!all.length) return true;
-    const outcomes = await Promise.all(all);
-    return outcomes.every(Boolean);
+    const outcomes = all.length ? await Promise.all(all) : [];
+    return outcomes.every(Boolean) && failedRef.current.size === 0;
   }, [commitClear]);
 
   useEffect(() => {
     if (flushRef) {
       flushRef.current = {
-        hasPending: () => timersRef.current.size > 0 || inFlightRef.current.size > 0,
+        hasPending: () => timersRef.current.size > 0 || inFlightRef.current.size > 0 || failedRef.current.size > 0,
         flush: flushPending,
       };
     }
@@ -163,8 +157,8 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
 
   const startClear = (id) => {
     if (timersRef.current.has(id) || inFlightRef.current.has(id)) return;
-    setFailedId((prev) => (prev === id ? null : prev));
-    setPendingIds((prev) => ({ ...prev, [id]: true }));
+    markFailed(id, false);
+    setIdFlag(setPendingIds, id, true);
     if (clearDelayMs <= 0) { void commitClear(id); return; }
     timersRef.current.set(id, setTimeout(() => { void commitClear(id); }, clearDelayMs));
   };
@@ -173,10 +167,11 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
     if (inFlightRef.current.has(id)) return;
     const timer = timersRef.current.get(id);
     if (timer) { clearTimeout(timer); timersRef.current.delete(id); }
-    dropPending(id);
+    setIdFlag(setPendingIds, id, false);
   };
 
-  return { pendingIds, committingIds, failedId, startClear, undoClear };
+  const dismissFailed = (id) => markFailed(id, false);
+  return { pendingIds, committingIds, failedIds, startClear, undoClear, dismissFailed };
 }
 
 /**
@@ -185,9 +180,9 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
  * immediately on Complete or unmount so there is zero race); 1-tap Treat lets
  * the tech jump straight to treating that spot.
  */
-export function KnownTroubleAreas({ known, unavailable = false, locked, clear, onTreat = null, clearDelayMs = 3000, flushRef = null }) {
+export function KnownTroubleAreas({ known, unavailable = false, locked, treatDisabled = false, clear, onTreat = null, clearDelayMs = 3000, flushRef = null }) {
   const headId = useId();
-  const { pendingIds, committingIds, failedId, startClear, undoClear } = usePendingAreaClears({ clear, clearDelayMs, flushRef });
+  const { pendingIds, committingIds, failedIds, startClear, undoClear, dismissFailed } = usePendingAreaClears({ clear, clearDelayMs, flushRef });
 
   if (!known.length && !unavailable) return null;
 
@@ -202,12 +197,18 @@ export function KnownTroubleAreas({ known, unavailable = false, locked, clear, o
         const name = `${area.placeLabel}, ${area.typeLabel.toLowerCase()}`;
         const pending = !!pendingIds[area.id];
         const committing = !!committingIds[area.id];
+        const failed = !!failedIds[area.id];
         return (
           <div key={area.id} className="tech-protocol-addon">
             <span className="tech-protocol-addon-text">
               <span className="tech-protocol-addon-name">{pending ? `Cleared · ${area.placeLabel} · ${area.typeLabel}` : `${area.placeLabel} · ${area.typeLabel}`}</span>
               {!pending && treated && <span className="tech-visit-muted">{`Last treated ${treated}`}</span>}
-              {failedId === area.id && <span className="tech-visit-muted" role="status">Could not clear it. Try again.</span>}
+              {failed && (
+                <span className="tech-visit-muted" role="status">
+                  {'Could not clear it. Try again. '}
+                  <button type="button" className="underline" disabled={locked} onClick={() => dismissFailed(area.id)}>Keep open</button>
+                </span>
+              )}
             </span>
             {pending ? (
               committing ? (
@@ -218,7 +219,7 @@ export function KnownTroubleAreas({ known, unavailable = false, locked, clear, o
             ) : (
               <span className="tech-guide-actions">
                 {onTreat && (
-                  <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Treat ${name}`} onClick={() => onTreat(area)}>Treat</Button>
+                  <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked || treatDisabled} aria-label={`Treat ${name}`} onClick={() => onTreat(area)}>Treat</Button>
                 )}
                 <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Clear ${name}`} onClick={() => startClear(area.id)}>Cleared</Button>
               </span>

@@ -27,16 +27,18 @@ function treatKnownWeedArea(place, { weedMix, areas, addOns, catalog, rows, setW
     focusProductSearch(openPicker);
     return;
   }
+  if (!existingWeeds.length) {
+    setWeedPlaces([place]);
+    choice.items.forEach((item) => addProduct(item.product, { planned: item, weedGroup: true, guided: 'weeds', source: 'tech_tap', place }));
+    return;
+  }
   setWeedPlaces((prev) => {
     const current = Array.isArray(prev) ? prev : (prev ? [prev] : []);
     return current.includes(place) ? current : [...current, place];
   });
-  if (!existingWeeds.length) {
-    choice.items.forEach((item) => addProduct(item.product, { planned: item, weedGroup: true, guided: 'weeds', source: 'tech_tap', place }));
-  }
 }
 
-function treatKnownChinchArea(place, { chinchDecision, areas, catalog, rows, addProduct, updateRow, openPicker, chinchPlaceChoices, catalogProductFor }) {
+function treatKnownChinchArea(place, { chinchDecision, areas, catalog, rows, addProduct, updateRow, onChinchTap, openPicker, chinchPlaceChoices, catalogProductFor }) {
   const choice = chinchPlaceChoices({ chinch: chinchDecision, areas })?.find((c) => c.id === place);
   if (!choice?.item) { focusProductSearch(openPicker); return; }
   const prod = catalogProductFor(choice.item, catalog);
@@ -45,9 +47,11 @@ function treatKnownChinchArea(place, { chinchDecision, areas, catalog, rows, add
     const prev = Array.isArray(existing.pickedPlaces) ? existing.pickedPlaces : (existing.places || []);
     const merged = prev.includes(place) ? prev : [...prev, place];
     updateRow(existing.productId, { pickedPlaces: merged, ...(existing.guided ? {} : { guided: 'chinch' }) });
+    onChinchTap?.(choice.item.productId);
     return;
   }
   addProduct(prod, { planned: choice.item, guided: 'chinch', source: 'tech_tap', place });
+  onChinchTap?.(choice.item.productId);
 }
 
 export function treatKnownArea(area, deps) {
