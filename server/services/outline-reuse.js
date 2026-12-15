@@ -26,7 +26,7 @@ const YARD_COVERAGE_RE = /\b(yard|perimeter|foliage|exterior|outside|lawn|shrubs
 const INTERIOR_AREA_RE = /\b(interior|kitchen|bath|bathroom|bedroom|living|attic|closet|pantry|laundry|garage\s*interior|inside)\b/i;
 const PEST_LABEL_RE = /\b(quarterly|bi-?monthly|monthly|semi-?annual|general|one-?time|initial)\b.*\bpest\b|\bpest\s*(control|cleanout|maintenance|service)\b/i;
 const TREE_SHRUB_RE = /\b(tree|shrub|ornamental|palm|irrigation)\b/i;
-const PERIMETER_METHODS = new Set(['perimeter_spray', 'broadcast_spray', 'granular_broadcast']);
+const PERIMETER_METHODS = new Set(['perimeter_spray']);
 const LAWN_COVERAGE_METHODS = new Set(['broadcast_spray', 'granular_broadcast']);
 const MOSQUITO_COVERAGE_METHODS = new Set(['fog_ulv', 'perimeter_spray', 'broadcast_spray', 'barrier_spray']);
 const NON_COVERAGE_METHOD_RE = /(spot|bait|gel|dust|crack|crevice|trap|interior|void)/i;
@@ -58,6 +58,7 @@ function parseFormattedAddress(raw) {
     const stZip = tail[tail.length - 1].match(/^([A-Za-z]{2})\s+(\d{5})(?:-\d{4})?$/);
     if (stZip) { out.state = stZip[1].toUpperCase(); out.zip = stZip[2]; tail.pop(); }
     else if (/^\d{5}(?:-\d{4})?$/.test(tail[tail.length - 1])) out.zip = tail.pop().slice(0, 5);
+    if (!out.state && tail.length && /^[A-Za-z]{2}$/.test(tail[tail.length - 1])) out.state = tail.pop().toUpperCase();
     if (tail.length) out.city = tail.pop();
     if (tail.length) out.address_line2 = tail.join(' ');
   }
@@ -149,18 +150,17 @@ function productConfirmsPerimeter(p, areas) {
 
 function hasPestPerimeterEvidence({ areas, protocolActionScopes, products, methods }) {
   if (products.some((p) => productConfirmsPerimeter(p, areas))) return true;
-  if (hasExteriorProtocolScope(protocolActionScopes)) {
-    return !(methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m)));
-  }
-  return false;
+  return hasExteriorProtocolScope(protocolActionScopes) && !(methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m)));
 }
 
-const isPartialLawnArea = (psa) => psa?.explicitVisitArea === true || (Number(psa?.treatedSqft) > 0 && Number(psa?.propertySqft ?? psa?.wholeLawnSqft) > Number(psa.treatedSqft));
+function isPartialLawnArea(psa, p) {
+  const [treated, full, prodArea] = [Number(psa?.treatedSqft), Number(psa?.propertySqft ?? psa?.wholeLawnSqft), Number(p?.areaValue)];
+  return psa?.explicitVisitArea === true || (treated > 0 && full > treated) || (prodArea > 0 && treated > 0 && prodArea < treated);
+}
 
 function isFullLawnApplication(p, areas, psa) {
-  if (isPartialLawnArea(psa) || !LAWN_COVERAGE_METHODS.has(productMethodOf(p))) return false;
-  const pTags = productAreaStringsOf([p]);
-  const scope = pTags.length ? pTags : areas;
+  if (isPartialLawnArea(psa, p) || !LAWN_COVERAGE_METHODS.has(productMethodOf(p))) return false;
+  const scope = productAreaStringsOf([p]).length ? productAreaStringsOf([p]) : areas;
   if (!scope.length) return true;
   const joined = scope.join(' ');
   if (/\b(only|partial|spot)\b/i.test(joined) || (!YARD_COVERAGE_RE.test(joined) && scope.every((t) => INTERIOR_AREA_RE.test(t)))) return false;

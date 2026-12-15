@@ -238,6 +238,14 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
     expect(hasConfirmedExteriorEvidence({
       family: 'lawn',
       completionAreas: ['Front yard', 'Back yard', 'Side yards'],
+      propertyServiceArea: { kind: 'lawn', treatedSqft: 5000 },
+      products: [{ productId: 'p1', applicationMethod: 'broadcast_spray', areaValue: 1000, applicationArea: 'Front yard, Back yard, Side yards' }],
+      notes: 'Treated 1000 sqft section.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'lawn',
+      completionAreas: ['Front yard', 'Back yard', 'Side yards'],
       products: [{ productId: 'p1', applicationMethod: 'granular_broadcast', applicationArea: 'Front yard, Back yard, Side yards' }],
       notes: 'Applied granular fertilizer.',
     }).ok).toBe(true);
@@ -334,6 +342,8 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
   test('verifies canonical street, suffix, unit, and locality on both property_id and legacy matches', async () => {
     const target = { address_line1: '123 Palm Avenue', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34232' };
     expect(canonicalAddressMatches('123 Palm Ave, Sarasota, FL 34232', target)).toBe(true);
+    // Customer 360 desktop outliner formats addresses with a comma between state and ZIP
+    expect(canonicalAddressMatches('123 Palm Ave, Sarasota, FL, 34232', target)).toBe(true);
     expect(canonicalAddressMatches('123 Palm St, Sarasota, FL 34232', target)).toBe(false);
     expect(canonicalAddressMatches('123 Palm Ave, Apt 4, Sarasota, FL 34232', target)).toBe(false);
     expect(canonicalAddressMatches('123 Palm Ave', target)).toBe(false); // missing locality
