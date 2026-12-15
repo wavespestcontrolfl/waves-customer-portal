@@ -933,19 +933,6 @@ async function runMorningEstimateSweeps() {
   }
 }
 
-async function runHourlyPlaidBankSync() {
-  const out = await require('./plaid-sync').syncAllItems();
-  const failed = (out.results || []).filter((r) => r.error);
-  if (failed.length) logger.warn(`[plaid-sync] hourly sync: ${failed.length}/${out.items} connection(s) failed`);
-  // Isolated bank-feed passes (Zelle, paper checks, card spikes): none can fail Plaid sync.
-  await require('./zelle-notice-reconciler').reconcileZelleBankFeed()
-    .catch((err) => logger.error(`[zelle-notice] hourly bank-feed pass failed: ${err.message}`));
-  await require('./check-deposit-reconciler').reconcileCheckDeposits()
-    .catch((err) => logger.error(`[check-deposits] hourly bank-feed pass failed: ${err.message}`));
-  await require('./card-spend-alerts').runCardSpendSpikeAlerts()
-    .catch((err) => logger.error(`[card-spend-alerts] hourly spike pass failed: ${err.message}`));
-}
-
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -11586,6 +11573,19 @@ async function runSmsRecoveryTick({ now = Date.now() } = {}) {
     await recordMissedTick('sms-operational-actions', now, `tick skipped: ${res.reason}`);
   }
   return res;
+}
+
+async function runHourlyPlaidBankSync() {
+  const out = await require('./plaid-sync').syncAllItems();
+  const failed = (out.results || []).filter((r) => r.error);
+  if (failed.length) logger.warn(`[plaid-sync] hourly sync: ${failed.length}/${out.items} connection(s) failed`);
+  // Isolated bank-feed passes (Zelle, paper checks, card spikes): none can fail Plaid sync.
+  await require('./zelle-notice-reconciler').reconcileZelleBankFeed()
+    .catch((err) => logger.error(`[zelle-notice] hourly bank-feed pass failed: ${err.message}`));
+  await require('./check-deposit-reconciler').reconcileCheckDeposits()
+    .catch((err) => logger.error(`[check-deposits] hourly bank-feed pass failed: ${err.message}`));
+  await require('./card-spend-alerts').runCardSpendSpikeAlerts()
+    .catch((err) => logger.error(`[card-spend-alerts] hourly spike pass failed: ${err.message}`));
 }
 
 module.exports = {

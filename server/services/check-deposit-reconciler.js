@@ -138,7 +138,7 @@ function parseMeta(raw) {
   try { return JSON.parse(raw); } catch { return {}; }
 }
 function invoiceEligibleForSoleCheck(inv) {
-  if (Number(inv.credit_applied || 0) > 0 || invoiceDepositCreditCents(inv) > 0) return false;
+  if (Number(inv.amount_paid || 0) > 0 || Number(inv.credit_applied || 0) > 0 || invoiceDepositCreditCents(inv) > 0) return false;
   if (inv.card_brand || inv.card_last_four || (inv.payment_method && inv.payment_method !== 'check')) return false;
   return Number(inv.check_amount_cents) === Math.round(Number(inv.total || 0) * 100);
 }
@@ -164,7 +164,7 @@ async function checkIsSoleInvoicePayment(trx, inv, checkId, resolvePayerFn) {
 }
 async function loadAndDeliverCheckReceipts(trx, checkId, amountCents, mode, enqueueFn, resolvePayerFn) {
   if (mode === 'off') return { queuedCount: 0, gateState: 'off' };
-  const links = await trx('check_deposit_invoices as cdi').join('invoices as i', 'i.id', 'cdi.invoice_id').where('cdi.check_deposit_id', checkId).select('i.id', 'i.customer_id', 'i.scheduled_service_id', 'i.status', 'i.payer_id', 'i.total', 'i.credit_applied', 'i.line_items', 'i.card_brand', 'i.card_last_four', 'i.payment_method', 'i.receipt_sent_at', 'i.receipt_sms_sent_at', 'cdi.amount_cents as check_amount_cents');
+  const links = await trx('check_deposit_invoices as cdi').join('invoices as i', 'i.id', 'cdi.invoice_id').where('cdi.check_deposit_id', checkId).select('i.id', 'i.customer_id', 'i.scheduled_service_id', 'i.status', 'i.payer_id', 'i.total', 'i.credit_applied', 'i.amount_paid', 'i.line_items', 'i.card_brand', 'i.card_last_four', 'i.payment_method', 'i.receipt_sent_at', 'i.receipt_sms_sent_at', 'cdi.amount_cents as check_amount_cents');
   const eligible = [];
   for (const inv of links) if (inv.status === 'paid' && !inv.payer_id && !inv.receipt_sent_at && !inv.receipt_sms_sent_at && (await checkIsSoleInvoicePayment(trx, inv, checkId, resolvePayerFn))) eligible.push(inv);
   if (mode === 'shadow') { logger.info(`[check-deposits] shadow: matched check ${checkId} ($${(amountCents / 100).toFixed(2)}) — would enqueue ${eligible.length} receipt(s)`); return { queuedCount: 0, gateState: eligible.length > 0 ? 'shadow' : 'skipped' }; }
