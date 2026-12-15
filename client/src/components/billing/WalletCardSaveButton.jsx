@@ -17,6 +17,17 @@ import { useEffect, useRef, useState } from 'react';
 const CONSENT_REQUIRED_MSG = 'Please check the authorization box before using Apple Pay or Google Pay.';
 const DEFAULT_CONSENT_HINT = 'Check the authorization box below to save with Apple Pay or Google Pay.';
 
+export function bindPaymentTabChange(paymentElement, initialType, setMethodType, clearConsent) {
+  let activeType = initialType;
+  paymentElement.on('change', (event) => {
+    const nextType = event?.value?.type || 'card';
+    if (nextType === activeType) return;
+    activeType = nextType;
+    setMethodType(nextType);
+    clearConsent();
+  });
+}
+
 export function buildWalletSaveExpressOptions() {
   return {
     buttonTheme: { applePay: 'black', googlePay: 'black' },
@@ -127,7 +138,7 @@ export default function WalletCardSaveButton(props) {
     returnUrl, onBeforeConfirm, onSaved, onError, onConfirmingChange, consentHint,
   } = props;
   const visible = props.visible !== false;
-  const agreed = props.agreed === true && !blocked;
+  const agreed = props.agreed === true && visible && !blocked;
   const mountRef = useRef(null);
   const refs = useRef({
     agreed: { current: agreed },

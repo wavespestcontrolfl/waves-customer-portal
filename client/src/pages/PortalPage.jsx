@@ -27,7 +27,7 @@ import AutopayCard from '../components/billing/AutopayCard';
 import { annualPrepayRenewalLine } from '../lib/annualPrepayRenewal';
 import { AWAY_WATCH_COPY, awayWatchSummary } from '../lib/awayWatchCopy';
 import SaveCardConsent from '../components/billing/SaveCardConsent';
-import WalletCardSaveButton from '../components/billing/WalletCardSaveButton';
+import WalletCardSaveButton, { bindPaymentTabChange } from '../components/billing/WalletCardSaveButton';
 import Icon from '../components/Icon';
 import { StationMapCard, STATION_CARD_PROGRAM_META } from '../components/StationMapCard';
 import CancelFlow from '../components/portal/CancelFlow';
@@ -7574,10 +7574,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           // The consent copy must follow the selected tab — card and ACH
           // authorizations have different regulatory floors, and the box
           // the customer sees has to be the text that gets snapshotted.
-          pe.on('change', (event) => {
-            setAddMethodType(event?.value?.type || 'card');
-            setWalletCtx((prev) => (prev.agreed ? { ...prev, agreed: false } : prev));
-          });
+          bindPaymentTabChange(pe, bankOffered ? 'us_bank_account' : 'card', setAddMethodType, () => setWalletCtx((p) => (p.agreed ? { ...p, agreed: false } : p)));
         }
       }, 100);
     } catch (err) {

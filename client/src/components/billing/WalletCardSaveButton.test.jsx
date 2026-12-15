@@ -82,10 +82,10 @@ describe('WalletCardSaveButton', () => {
     expect(screen.getByTestId('wallet-card-save-mount')).toHaveStyle({ display: 'block' });
   });
 
-  it('fails closed when agreed is omitted or false and refuses stripe.confirmSetup', async () => {
+  it('fails closed when agreed is omitted, false, or visible is false (Bank tab) and refuses stripe.confirmSetup', async () => {
     const { stripe, elements, handlers } = makeFakeStripeElements();
     const onError = vi.fn();
-    render(
+    const { rerender } = render(
       <WalletCardSaveButton enabled visible stripe={stripe} elements={elements} onError={onError} />,
     );
 
@@ -102,6 +102,16 @@ describe('WalletCardSaveButton', () => {
     expect(paymentFailed).toHaveBeenCalledWith({ reason: 'fail' });
     expect(stripe.confirmSetup).not.toHaveBeenCalled();
     expect(onError).toHaveBeenCalled();
+
+    // Even with agreed=true, Bank tab (visible=false) must reject both click and confirm.
+    rerender(<WalletCardSaveButton enabled visible={false} agreed stripe={stripe} elements={elements} onError={onError} />);
+    const bankReject = vi.fn();
+    const bankFail = vi.fn();
+    handlers.click({ resolve, reject: bankReject });
+    await act(async () => { await handlers.confirm({ paymentFailed: bankFail }); });
+    expect(bankReject).toHaveBeenCalledTimes(1);
+    expect(bankFail).toHaveBeenCalledWith({ reason: 'fail' });
+    expect(stripe.confirmSetup).not.toHaveBeenCalled();
   });
 
   it('aborts before stripe.confirmSetup when async onBeforeConfirm returns false', async () => {

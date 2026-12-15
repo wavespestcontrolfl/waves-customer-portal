@@ -60,7 +60,7 @@ import {
   setupIntentIncompleteMessage,
 } from '../../lib/stripeSetupActions';
 import SaveCardConsent from './SaveCardConsent';
-import WalletCardSaveButton from './WalletCardSaveButton';
+import WalletCardSaveButton, { bindPaymentTabChange } from './WalletCardSaveButton';
 import { annualPrepayRenewalLine } from '../../lib/annualPrepayRenewal';
 import Icon from '../Icon';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -502,7 +502,7 @@ export default function AutopayCard({
           pe.on('ready', () => setStripeReady(true));
           // Consent copy follows the selected tab — the box the customer
           // sees must be the text that gets snapshotted.
-          pe.on('change', (event) => { setAddMethodType(event?.value?.type || 'card'); setWalletCtx((p) => (p.agreed ? { ...p, agreed: false } : p)); });
+          bindPaymentTabChange(pe, bankOffered ? 'us_bank_account' : 'card', setAddMethodType, () => setWalletCtx((p) => (p.agreed ? { ...p, agreed: false } : p)));
         }
       }, 100);
     } catch (e) {
