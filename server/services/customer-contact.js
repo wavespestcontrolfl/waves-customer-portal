@@ -585,6 +585,7 @@ function pruneRemovedUnconsentedSlotKeys(lockedRow, survivingPhones, existingPre
 function contactSlotMayLogIn(customer, phoneKey) {
   const key = phoneKeyOf(phoneKey);
   if (!customer || !key) return false;
+  if (unconfirmedAutoLinkedSmsKeys(customer).has(phoneIdentityKey(phoneKey))) return false;
   if (!customer.service_contacts_consent_at || unconsentedSlotPhoneKeys(customer).has(key)) return false;
   if (noLoginSlotPhoneKeys(customer).has(key) && !loginAttestedPhoneKeys(customer).has(key)) return false;
   if (!require('../config/feature-gates').contactLoginHolderOnlyLive()) return true;

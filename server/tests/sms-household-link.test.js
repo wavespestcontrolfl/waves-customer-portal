@@ -4,6 +4,9 @@ const {
   resolveSavedHouseholdSmsContact,
   resolveSavedHouseholdSmsContactsBatch,
   listUniqueHouseholdPhonesForCustomer,
+  matchHouseholdAccountFromSmsText,
+  autoLinkSmsHouseholdContact,
+  resolveOrAutoLinkHouseholdForInbound,
   _private,
 } = require('../services/sms-household-link');
 
@@ -24,50 +27,159 @@ function makeCustomer(overrides = {}) {
     secondary_contact_name: null,
     service_contact_name: null,
     service_contact_phone: null,
+    service_contact_email: null,
     service_contact_role: null,
     service_contact2_name: null,
     service_contact2_phone: null,
+    service_contact2_email: null,
     service_contact2_role: null,
     service_contact3_name: null,
     service_contact3_phone: null,
+    service_contact3_email: null,
     service_contact3_role: null,
+    service_contacts_consent_at: null,
     service_preferences: {},
+    address_line1: '742 Pine Harbor Loop',
+    address_line2: null,
+    city: 'Sarasota',
+    zip: '34202',
+    active: true,
+    pipeline_stage: 'active_customer',
     deleted_at: null,
     ...overrides,
   };
 }
 
-function makeFakeDb({ customers = [] } = {}) {
-  const state = { customers: customers.map((c) => ({ ...c })), queryCount: 0 };
+function makeFakeDb({ customers = [], leads = [], smsLog = [], tenantKeys = [] } = {}) {
+  const state = {
+    customers: customers.map((c) => ({ ...c })),
+    leads: leads.map((l) => ({ ...l })),
+    sms_log: smsLog.map((s) => ({ ...s })),
+    tenantKeys: [...tenantKeys],
+    activity_log: [],
+    advisoryLocks: [],
+    queryCount: 0,
+  };
   const digits = (v) => String(v || '').replace(/\D/g, '');
   const buildQuery = (table) => {
     let rows = [...(state[table] || [])];
     const q = {
       select() { return q; },
-      where(arg1, arg2) {
+      forUpdate() { return q; },
+      orderBy() { return q; },
+      where(arg1, arg2, arg3) {
+        if (typeof arg1 === 'function') {
+          let orPredicates = null;
+          const sub = {
+            whereNull(col) {
+              const key = col.split('.').pop();
+              orPredicates = [(r) => r[key] == null];
+              return sub;
+            },
+            orWhere(col, op, val) {
+              const key = col.split('.').pop();
+              if (String(op).toLowerCase() === 'not like') {
+                const prefix = String(val || '').replace(/\\_/g, '_').replace(/%$/, '');
+                orPredicates.push((r) => !String(r[key] || '').startsWith(prefix));
+              }
+              return sub;
+            },
+          };
+          arg1.call(sub, sub);
+          if (orPredicates) rows = rows.filter((r) => orPredicates.some((p) => p(r)));
+          return q;
+        }
         if (arg1 && typeof arg1 === 'object') {
           rows = rows.filter((r) => Object.entries(arg1).every(([k, v]) => r[k] === v));
+          return q;
+        }
+        if (arg3 !== undefined) {
+          rows = rows.filter((r) => (arg2 === '>=' ? r[arg1] >= arg3 : r[arg1] === arg3));
           return q;
         }
         rows = rows.filter((r) => r[arg1] === arg2);
         return q;
       },
+      whereIn(col, vals) { rows = rows.filter((r) => vals.includes(r[col])); return q; },
       whereNull(col) { rows = rows.filter((r) => r[col] == null); return q; },
-      whereRaw(_sql, bindings = []) {
+      whereRaw(sql, bindings = []) {
         state.queryCount += 1;
-        const wanted = new Set(bindings.flat().map((b) => String(b)));
-        rows = rows.filter((r) => [
-          r.phone, r.secondary_phone, r.service_contact_phone, r.service_contact2_phone, r.service_contact3_phone,
-        ].some((p) => wanted.has(digits(p))));
+        if (/LIKE \?/i.test(sql)) {
+          const prefixes = bindings.map((p) => String(p).replace(/%$/, '').toLowerCase());
+          rows = rows.filter((r) => {
+            const addr = String(r.address_line1 || '').trim().toLowerCase();
+            return prefixes.some((p) => addr.startsWith(p));
+          });
+          return q;
+        }
+        if (/auto_linked_sms_slot_phones/i.test(sql) && /IN \(/i.test(sql)) {
+          const wanted = new Set(bindings.flat().map((b) => String(b)));
+          const key10 = String(bindings[bindings.length - 1] || '');
+          rows = rows.filter((r) => {
+            const direct = [r.phone, r.secondary_phone].some((p) => wanted.has(digits(p)));
+            if (direct) return true;
+            const slotHit = [r.service_contact_phone, r.service_contact2_phone, r.service_contact3_phone]
+              .some((p) => wanted.has(digits(p)));
+            if (!slotHit) return false;
+            const prefs = typeof r.service_preferences === 'string'
+              ? JSON.parse(r.service_preferences || '{}') : (r.service_preferences || {});
+            const auto = Array.isArray(prefs.auto_linked_sms_slot_phones)
+              && prefs.auto_linked_sms_slot_phones.some((e) => e && e.phone_key === key10);
+            const conf = Array.isArray(prefs.office_confirmed_slot_phones)
+              && prefs.office_confirmed_slot_phones.some((e) => e && e.phone_key === key10 && e.by && e.at);
+            return !(auto && !conf);
+          });
+          return q;
+        }
+        if (/spam_verdict/i.test(sql)) {
+          rows = rows.filter((r) => String(r.metadata?.spam_verdict?.enforced || 'false') !== 'true');
+          return q;
+        }
+        if (/regexp_replace/i.test(sql)) {
+          const wanted = new Set(bindings.flat().map((b) => String(b)));
+          rows = rows.filter((r) => {
+            if (table === 'customers') {
+              const prefs = typeof r.service_preferences === 'string'
+                ? JSON.parse(r.service_preferences || '{}') : (r.service_preferences || {});
+              const autoPhones = (Array.isArray(prefs.auto_linked_sms_contacts) ? prefs.auto_linked_sms_contacts : [])
+                .map((e) => e && (e.phone_key || e.phone));
+              const cols = [
+                r.phone, r.secondary_phone, r.service_contact_phone,
+                r.service_contact2_phone, r.service_contact3_phone, ...autoPhones,
+              ];
+              return cols.some((p) => wanted.has(digits(p)));
+            }
+            const cols = /to_phone/i.test(sql) ? [r.to_phone] : [r.phone, r.from_phone];
+            return cols.some((p) => wanted.has(digits(p)));
+          });
+        }
         return q;
       },
       limit(n) { rows = rows.slice(0, n); return q; },
       first() { return Promise.resolve(rows[0] || undefined); },
+      insert(rec) { state[table].push({ ...rec }); return Promise.resolve([1]); },
+      update(patch) {
+        for (const r of rows) {
+          Object.assign(r, patch);
+          if (typeof r.service_preferences === 'string') r.service_preferences = JSON.parse(r.service_preferences);
+        }
+        return Promise.resolve(rows.length);
+      },
       then(resolve, reject) { return Promise.resolve(rows).then(resolve, reject); },
+      catch(reject) { return Promise.resolve(rows).catch(reject); },
     };
     return q;
   };
   const fn = (table) => buildQuery(table);
+  fn.fn = { now: () => '2026-12-14T22:00:00Z' };
+  fn.raw = (sql, bindings) => {
+    if (/pg_advisory_xact_lock/i.test(sql)) state.advisoryLocks.push({ sql, bindings });
+    if (/customer_reminder_contacts|visit_text_recipients/i.test(sql)) {
+      return Promise.resolve({ rows: state.tenantKeys.map((phone_key) => ({ phone_key })) });
+    }
+    return Promise.resolve({ rows: [] });
+  };
+  fn.transaction = async (cb) => cb(fn);
   fn._state = state;
   return fn;
 }
@@ -171,5 +283,313 @@ describe('sms-household-link Part 1: saved household attribution (display-only)'
     expect(_private.formatHouseholdDisplayLabel('Jordan Rivera', 'Alex Rivera')).toBe('Jordan Rivera (Alex Rivera)');
     expect(_private.formatHouseholdDisplayLabel('Alex Rivera', 'Alex Rivera')).toBe('Alex Rivera (Household)');
     expect(_private.formatHouseholdDisplayLabel('', 'Alex Rivera')).toBe('Alex Rivera (Household)');
+  });
+});
+
+describe('sms-household-link Part 2: deterministic street + holder-name auto-link', () => {
+  test('returns strongMatch=true when exact street AND independent holder name agree, and strongMatch=false on address-only', async () => {
+    const db = makeFakeDb({ customers: [makeCustomer({ pipeline_stage: 'won' })] });
+
+    const strong = await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Hi! This is Jordan Rivera (for Alex Rivera) at 742 Pine Harbor Loop, we have 3 dogs in the yard.',
+    });
+    expect(strong).toMatchObject({
+      customerId: CUST_ID,
+      strongMatch: true,
+      matchBasis: 'full_name_and_address',
+      extractedContactName: 'Jordan Rivera',
+      hasFreeSlot: true,
+    });
+
+    const addrOnly = await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Can you come by 742 Pine Harbor Loop this Friday?',
+    });
+    expect(addrOnly).toMatchObject({ customerId: CUST_ID, strongMatch: false, matchBasis: 'address_only' });
+  });
+
+  test('GUARD: rejects truncated street prefixes (123 Rose Garden Blvd vs 123 Rose St) and street-name matching holder name', async () => {
+    const db = makeFakeDb({
+      customers: [makeCustomer({
+        first_name: 'Rose',
+        last_name: 'Bennett',
+        address_line1: '123 Rose St',
+      })],
+    });
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Hi, checking on Rose Bennett at 123 Rose Garden Boulevard',
+    })).toBeNull();
+
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Hi, checking on Rose Bennett at 123 Rose Ave',
+    })).toBeNull();
+
+    const addrOnlyRose = await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Can you spray 123  Rose Street tomorrow?',
+    });
+    expect(addrOnlyRose).toMatchObject({ strongMatch: false, matchBasis: 'address_only' });
+
+    // Ordinary English word "Will" must NOT satisfy first_name "Will"
+    const dbWill = makeFakeDb({ customers: [makeCustomer({ first_name: 'Will', last_name: 'Rivera' })] });
+    const willMsg = await matchHouseholdAccountFromSmsText(dbWill, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Will you come by 742 Pine Harbor Loop tomorrow?',
+    });
+    expect(willMsg).toMatchObject({ strongMatch: false, matchBasis: 'address_only' });
+  });
+
+  test('GUARD: rejects non-3xxxx ZIPs, unrelated current messages, conflicting history addresses, and mid-lock customer edits', async () => {
+    const db = makeFakeDb({ customers: [makeCustomer()] });
+    expect(_private.zipConflictBetween('Alex Rivera 742 Pine Harbor Loop 90210', db._state.customers[0], '742')).toBe(true);
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Alex Rivera at 742 Pine Harbor Loop 90210',
+    })).toBeNull();
+
+    // Unrelated current message with prior history must NOT auto-link
+    const historyOnly = await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Thanks, what time do you open?',
+      recentBodies: ['Hi, this is Jordan for Alex Rivera at 742 Pine Harbor Loop'],
+    });
+    expect(historyOnly).toMatchObject({ strongMatch: false });
+
+    // Conflicting address in current message vs history must reject completely
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Can I get a quote for 999 Oak Crest Dr?',
+      recentBodies: ['Alex Rivera at 742 Pine Harbor Loop'],
+    })).toBeNull();
+
+    // Revalidation under lock catches an intervening customer edit before writing
+    const dbMutated = makeFakeDb({ customers: [makeCustomer({ address_line1: '500 Changed Way' })] });
+    const reval = await autoLinkSmsHouseholdContact(dbMutated, {
+      phone: HOUSEHOLD_PHONE, customerId: CUST_ID, contactName: 'Jordan Rivera',
+      matchBasis: 'full_name_and_address', smsSid: 'SM-mut', mode: 'true',
+      body: 'Hi this is Jordan for Alex Rivera at 742 Pine Harbor Loop',
+    });
+    expect(reval).toEqual({ outcome: 'revalidation_failed' });
+    expect(dbMutated._state.customers[0].service_contact_phone).toBeNull();
+  });
+
+  test('GUARD: rejects conflicting units (including Apt. 8 / mixed units), mixed ZIPs, existing leads, and truncated sets', async () => {
+    const dbUnit = makeFakeDb({ customers: [makeCustomer({ address_line2: 'Apt 8' })] });
+    expect(_private.unitConflictBetween('742 Pine Harbor Loop Apt. 8', dbUnit._state.customers[0])).toBe(false);
+    expect(_private.unitConflictBetween('742 Pine Harbor Loop Apt. 8 and Apt. 9', dbUnit._state.customers[0])).toBe(true);
+    expect(_private.zipConflictBetween('742 Pine Harbor Loop 34202 or 34211', dbUnit._state.customers[0], '742')).toBe(true);
+
+    const dbLead = makeFakeDb({
+      customers: [makeCustomer()],
+      leads: [{ id: 'lead-1', phone: HOUSEHOLD_PHONE, deleted_at: null }],
+    });
+    expect(await matchHouseholdAccountFromSmsText(dbLead, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Alex Rivera at 742 Pine Harbor Loop',
+    })).toBeNull();
+
+    const many = Array.from({ length: 101 }, (_, idx) => makeCustomer({
+      id: `cust-${idx}`, phone: `+1941555${String(1000 + idx).slice(-4)}`, address_line1: `742 Oak Lane ${idx}`,
+    }));
+    many[0].address_line1 = '742 Pine Harbor Loop';
+    const dbTrunc = makeFakeDb({ customers: many });
+    expect(await matchHouseholdAccountFromSmsText(dbTrunc, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Alex Rivera at 742 Pine Harbor Loop',
+    })).toBeNull();
+  });
+
+  test('shadow mode omits sender-name PII; live mode acquires lockSmsPhone and writes ONLY server-owned auto_linked_sms_contacts (never service_contact*_phone)', async () => {
+    const dbShadow = makeFakeDb({ customers: [makeCustomer()] });
+    const shadowRes = await autoLinkSmsHouseholdContact(dbShadow, {
+      phone: HOUSEHOLD_PHONE, customerId: CUST_ID, contactName: 'Jordan Rivera',
+      matchBasis: 'full_name_and_address', smsSid: 'SM-s1', mode: 'shadow',
+    });
+    expect(shadowRes).toMatchObject({ outcome: 'shadow_logged', customerId: CUST_ID, hasFreeSlot: true });
+    expect(dbShadow._state.customers[0].service_contact_phone).toBeNull();
+    const shadowMeta = JSON.parse(dbShadow._state.activity_log[0].metadata);
+    expect(shadowMeta.extracted_contact_name).toBeUndefined();
+    expect(shadowMeta.has_extracted_name).toBe(true);
+
+    const dbLive = makeFakeDb({ customers: [makeCustomer()] });
+    const liveRes = await autoLinkSmsHouseholdContact(dbLive, {
+      phone: HOUSEHOLD_PHONE, customerId: CUST_ID, contactName: 'Jordan Rivera',
+      matchBasis: 'full_name_and_address', smsSid: 'SM-l1', mode: 'true',
+    });
+    expect(liveRes).toEqual({ outcome: 'auto_linked', customerId: CUST_ID });
+    expect(dbLive._state.advisoryLocks.length).toBeGreaterThanOrEqual(1);
+    const updated = dbLive._state.customers[0];
+    // Never touches trusted service_contact*_phone slots or consent/login fields:
+    expect(updated.service_contact_phone).toBeNull();
+    expect(updated.service_contact_name).toBeNull();
+    expect(updated.service_contact_role).toBeNull();
+    expect(updated.service_contacts_consent_at).toBeNull();
+    expect(updated.service_preferences.auto_linked_sms_contacts).toEqual([
+      expect.objectContaining({ phone: HOUSEHOLD_PHONE, phone_key: '9415550142', name: 'Jordan Rivera', source: 'sms_auto_link', sms_sid: 'SM-l1' }),
+    ]);
+    expect(updated.service_preferences.office_confirmed_slot_phones).toBeUndefined();
+    expect(updated.service_preferences.login_attested_phone_keys).toBeUndefined();
+    // Inbox/bell attribution and customer thread lookup immediately resolve it as autoLinked=true:
+    expect(await resolveSavedHouseholdSmsContact(dbLive, HOUSEHOLD_PHONE)).toMatchObject({
+      customerId: CUST_ID, slotKind: 'auto_linked_sms', autoLinked: true, displayLabel: 'Jordan Rivera (Alex Rivera)',
+    });
+    expect(await listUniqueHouseholdPhonesForCustomer(dbLive, CUST_ID)).toEqual([HOUSEHOLD_PHONE]);
+  });
+
+  test('GUARD: rejects same-clause conflicts, dwelling vs building unit conflicts, compound/directional street mismatches, pest-for-name false cues, third-party/tenant roles, and history DB failures', async () => {
+    const db = makeFakeDb({ customers: [makeCustomer()] });
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Alex Rivera at 742 Pine Harbor Loop and 999 Oak Crest Dr',
+    })).toBeNull();
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Alex Rivera at 742 Pine Harbor Loop and 999 Oak Crest',
+    })).toBeNull();
+
+    // Compact, punctuated, unresolved, and dwelling-vs-building unit conflicts:
+    const dbUnit = makeFakeDb({ customers: [makeCustomer({ address_line2: 'Apt 8' })] });
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop unit: 9', dbUnit._state.customers[0])).toBe(true);
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop Apt9', dbUnit._state.customers[0])).toBe(true);
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop Unit9', dbUnit._state.customers[0])).toBe(true);
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop unit:', dbUnit._state.customers[0])).toBe(true);
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop unit: 8', dbUnit._state.customers[0])).toBe(false);
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop Apt8', dbUnit._state.customers[0])).toBe(false);
+    const dbBldg = makeFakeDb({ customers: [makeCustomer({ address_line2: 'Bldg 9 Apt 204' })] });
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop Apt 9', dbBldg._state.customers[0])).toBe(true);
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop Bldg 3', dbBldg._state.customers[0])).toBe(true);
+    expect(_private.unitConflictBetween('Alex Rivera at 742 Pine Harbor Loop Apt 204', dbBldg._state.customers[0])).toBe(false);
+
+    // Compound streets ('Bay View Estates Drive') and directional suffixes across punctuation ('Main St. West'):
+    const dbBayView = makeFakeDb({ customers: [makeCustomer({ address_line1: '123 Bay View' })] });
+    expect(await matchHouseholdAccountFromSmsText(dbBayView, { phone: HOUSEHOLD_PHONE, body: 'Alex Rivera at 123 Bay View Drive' })).toBeNull();
+    expect(await matchHouseholdAccountFromSmsText(dbBayView, { phone: HOUSEHOLD_PHONE, body: 'Alex Rivera at 123 Bay View Court' })).toBeNull();
+    expect(await matchHouseholdAccountFromSmsText(dbBayView, { phone: HOUSEHOLD_PHONE, body: 'Alex Rivera at 123 Bay View Estates Drive' })).toBeNull();
+    const dbMainSt = makeFakeDb({ customers: [makeCustomer({ address_line1: '123 Main St' })] });
+    expect(await matchHouseholdAccountFromSmsText(dbMainSt, { phone: HOUSEHOLD_PHONE, body: 'Alex Rivera at 123 Main St. West' })).toBeNull();
+    const dbMainStW = makeFakeDb({ customers: [makeCustomer({ address_line1: '123 Main St W' })] });
+    expect(await matchHouseholdAccountFromSmsText(dbMainStW, { phone: HOUSEHOLD_PHONE, body: 'Alex Rivera at 123 Main St. West' })).toMatchObject({ strongMatch: true, customerId: CUST_ID });
+
+    // Pest inquiry 'treat for carpenter ants' must NOT satisfy surname Carpenter; explicit personal/account cue works:
+    const dbCarpenter = makeFakeDb({ customers: [makeCustomer({ first_name: 'Alex', last_name: 'Carpenter' })] });
+    expect(await matchHouseholdAccountFromSmsText(dbCarpenter, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Can you treat for carpenter ants at 742 Pine Harbor Loop?',
+    })).toMatchObject({ strongMatch: false, matchBasis: 'address_only' });
+    expect(await matchHouseholdAccountFromSmsText(dbCarpenter, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Checking on the account under Carpenter at 742 Pine Harbor Loop',
+    })).toMatchObject({ strongMatch: true, matchBasis: 'last_name_and_address' });
+
+    const dbPool = makeFakeDb({ customers: [makeCustomer({ first_name: 'Alex', last_name: 'Pool' })] });
+    expect(await matchHouseholdAccountFromSmsText(dbPool, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Can you spray 742 Pine Harbor Loop around the pool?',
+    })).toMatchObject({ strongMatch: false, matchBasis: 'address_only' });
+
+    // Shared sender surname works; third-party/tenant/realtor roles reject:
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Hi, this is Jordan Rivera at 742 Pine Harbor Loop',
+    })).toMatchObject({ strongMatch: true, matchBasis: 'last_name_and_address', extractedContactName: 'Jordan Rivera' });
+    expect(await matchHouseholdAccountFromSmsText(db, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Hi, I am the realtor for Alex Rivera at 742 Pine Harbor Loop',
+    })).toBeNull();
+    expect(await matchHouseholdAccountFromSmsText(dbPool, {
+      phone: HOUSEHOLD_PHONE,
+      body: 'Please call the tenant at 742 Pine Harbor Loop about the pool',
+    })).toBeNull();
+
+    // Durable tenantPhoneKeys under lock refuses auto-link:
+    const dbTenant = makeFakeDb({ customers: [makeCustomer()], tenantKeys: ['9415550142'] });
+    expect(await autoLinkSmsHouseholdContact(dbTenant, {
+      phone: HOUSEHOLD_PHONE, customerId: CUST_ID, contactName: 'Jordan Rivera',
+      matchBasis: 'full_name_and_address', smsSid: 'SM-ten', mode: 'true',
+    })).toEqual({ outcome: 'tenant_phone' });
+    expect(dbTenant._state.customers[0].service_preferences.auto_linked_sms_contacts).toBeUndefined();
+  });
+
+  test('GUARD: resolveOrAutoLinkHouseholdForInbound stays dark when GATE_SMS_HOUSEHOLD_AUTO_LINK is unset, aborts on history DB failure, and auto-links only when true', async () => {
+    const prev = process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
+    try {
+      delete process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
+      const dbOff = makeFakeDb({ customers: [makeCustomer()] });
+      expect(await resolveOrAutoLinkHouseholdForInbound(dbOff, {
+        phone: HOUSEHOLD_PHONE,
+        body: 'Hi, this is Jordan Rivera for Alex Rivera at 742 Pine Harbor Loop',
+        smsSid: 'SM-off',
+      })).toBeNull();
+      expect(dbOff._state.customers[0].service_preferences.auto_linked_sms_contacts).toBeUndefined();
+      expect(dbOff._state.activity_log).toHaveLength(0);
+
+      process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = 'true';
+      const dbOn = makeFakeDb({ customers: [makeCustomer()] });
+      const linked = await resolveOrAutoLinkHouseholdForInbound(dbOn, {
+        phone: HOUSEHOLD_PHONE,
+        body: 'Hi, this is Jordan Rivera for Alex Rivera at 742 Pine Harbor Loop',
+        smsSid: 'SM-on',
+      });
+      expect(linked).toMatchObject({
+        customerId: CUST_ID,
+        slotKind: 'auto_linked_sms',
+        autoLinked: true,
+        displayLabel: 'Jordan Rivera (Alex Rivera)',
+      });
+      expect(dbOn._state.customers[0].service_contact_phone).toBeNull();
+      expect(dbOn._state.customers[0].service_preferences.auto_linked_sms_contacts).toHaveLength(1);
+
+      // History DB lookup failure aborts auto-linking (fail-closed) without writing:
+      const dbFail = makeFakeDb({ customers: [makeCustomer()] });
+      const brokenConn = (table) => {
+        if (table === 'sms_log') {
+          const rejectQ = new Proxy({}, {
+            get(_, prop) {
+              if (prop === 'then') return (_res, rej) => Promise.reject(new Error('db_down')).then(_res, rej);
+              return () => rejectQ;
+            },
+          });
+          return rejectQ;
+        }
+        return dbFail(table);
+      };
+      brokenConn.fn = dbFail.fn;
+      brokenConn.raw = dbFail.raw;
+      brokenConn.transaction = dbFail.transaction;
+      await expect(resolveOrAutoLinkHouseholdForInbound(brokenConn, {
+        phone: HOUSEHOLD_PHONE, toPhone: '+19415550199',
+        body: 'Hi, this is Jordan Rivera for Alex Rivera at 742 Pine Harbor Loop',
+        smsSid: 'SM-fail',
+      })).rejects.toThrow('db_down');
+      expect(dbFail._state.customers[0].service_preferences.auto_linked_sms_contacts).toBeUndefined();
+
+      // Recruiting (job_applicant_reply) and enforced-spam rows in sms_log must NEVER supply name evidence:
+      const now = new Date();
+      const dbBlockedHist = makeFakeDb({
+        customers: [makeCustomer()],
+        smsLog: [
+          {
+            direction: 'inbound', from_phone: HOUSEHOLD_PHONE, to_phone: '+19415550199', created_at: now,
+            message_type: 'job_applicant_reply', message_body: 'Hi, this is Alex Rivera applying for the job',
+          },
+          {
+            direction: 'inbound', from_phone: HOUSEHOLD_PHONE, to_phone: '+19415550199', created_at: now,
+            message_type: null, metadata: { spam_verdict: { enforced: true } }, message_body: 'Alex Rivera special offer',
+          },
+        ],
+      });
+      expect(await resolveOrAutoLinkHouseholdForInbound(dbBlockedHist, {
+        phone: HOUSEHOLD_PHONE, toPhone: '+19415550199',
+        body: 'Can you spray 742 Pine Harbor Loop tomorrow?',
+        smsSid: 'SM-recruiting-blocked',
+      })).toBeNull();
+      expect(dbBlockedHist._state.customers[0].service_preferences.auto_linked_sms_contacts).toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
+      else process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = prev;
+    }
   });
 });
