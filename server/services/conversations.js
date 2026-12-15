@@ -206,6 +206,33 @@ async function promoteUnknownPhoneThreadWith(conn, {
   return promoted || unknownThread;
 }
 
+async function findOrCreateUnknownPhoneThreadWith(conn, {
+  channel, ourEndpointId, contactPhone, contactLabel, standaloneContact,
+}) {
+  const existing = await conn('conversations')
+    .where({ contact_phone: contactPhone, channel, our_endpoint_id: ourEndpointId || null })
+    .whereNull('customer_id')
+    .first();
+  if (existing) {
+    if (standaloneContact && parseConversationMetadata(existing.metadata).standalone_contact !== true) {
+      await conn('conversations').where({ id: existing.id }).update({
+        metadata: conn.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{standalone_contact}', 'true'::jsonb, true)"),
+        updated_at: new Date(),
+      });
+    }
+    return existing;
+  }
+  const [row] = await conn('conversations').insert({
+    channel,
+    our_endpoint_id: ourEndpointId || null,
+    contact_phone: contactPhone,
+    contact_label: contactLabel || null,
+    unknown_contact: true,
+    ...(standaloneContact ? { metadata: JSON.stringify({ standalone_contact: true }) } : {}),
+  }).returning('*');
+  return row;
+}
+
 /**
  * Find or create a conversation thread. Threads are unique per
  *   (customer_id, channel, our_endpoint_id) for known customers
@@ -273,28 +300,9 @@ async function findOrCreateThreadWith(conn, {
   }
 
   if (contactPhone) {
-    const existing = await conn('conversations')
-      .where({ contact_phone: contactPhone, channel, our_endpoint_id: ourEndpointId || null })
-      .whereNull('customer_id')
-      .first();
-    if (existing) {
-      if (standaloneContact && parseConversationMetadata(existing.metadata).standalone_contact !== true) {
-        await conn('conversations').where({ id: existing.id }).update({
-          metadata: conn.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{standalone_contact}', 'true'::jsonb, true)"),
-          updated_at: new Date(),
-        });
-      }
-      return existing;
-    }
-    const [row] = await conn('conversations').insert({
-      channel,
-      our_endpoint_id: ourEndpointId || null,
-      contact_phone: contactPhone,
-      contact_label: contactLabel || null,
-      unknown_contact: true,
-      ...(standaloneContact ? { metadata: JSON.stringify({ standalone_contact: true }) } : {}),
-    }).returning('*');
-    return row;
+    return findOrCreateUnknownPhoneThreadWith(conn, {
+      channel, ourEndpointId, contactPhone, contactLabel, standaloneContact,
+    });
   }
 
   if (contactEmail) {
@@ -379,6 +387,19 @@ async function refreshConversationStats(conn, conversationId) {
     });
 }
 
+function voiceCallLinkFlags(call) {
+  const callMeta = parseMetadata(call.metadata);
+  const override = callMeta.customer_link_override;
+  const isStandaloneOnSiteCall = !call.customer_id && callMeta.onsiteContact === true;
+  const explicitUnlink = !call.customer_id && !!override && typeof override === 'object' && override.customer_id === null;
+  const messageMetadata = JSON.stringify({
+    ...callMeta,
+    ...(isStandaloneOnSiteCall ? { standalone_contact: true, onsite_contact: true } : {}),
+    source: 'voice_message_sync',
+  });
+  return { isStandaloneOnSiteCall, explicitUnlink, messageMetadata };
+}
+
 async function syncVoiceMessageForCall(callSid, extraPatch = {}) {
   if (!callSid) return null;
 
@@ -418,10 +439,7 @@ async function syncVoiceMessageForCall(callSid, extraPatch = {}) {
     // customer's history (Codex #3764 r1 P1). A plain NULL link — never
     // attributed, or cleared by the processor — is left where it is; the
     // relink sweep and the customer-linked branch below own those.
-    const callMeta = parseMetadata(call.metadata);
-    const override = callMeta.customer_link_override;
-    const isStandaloneOnSiteCall = !call.customer_id && callMeta.onsiteContact === true;
-    const explicitUnlink = !call.customer_id && !!override && typeof override === 'object' && override.customer_id === null;
+    const { isStandaloneOnSiteCall, explicitUnlink, messageMetadata } = voiceCallLinkFlags(call);
 
     return await db.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`message:voice:${call.twilio_call_sid}`]);
@@ -492,11 +510,7 @@ async function syncVoiceMessageForCall(callSid, extraPatch = {}) {
         duration_seconds: duration,
         answered_by: call.answered_by || null,
         delivery_status: call.status || null,
-        metadata: JSON.stringify({
-          ...callMeta,
-          ...(isStandaloneOnSiteCall ? { standalone_contact: true, onsite_contact: true } : {}),
-          source: 'voice_message_sync',
-        }),
+        metadata: messageMetadata,
         created_at: createdAt,
         updated_at: new Date(),
       };
