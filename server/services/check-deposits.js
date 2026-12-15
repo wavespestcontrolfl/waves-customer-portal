@@ -14,7 +14,7 @@ const { recordAuditEvent } = require('./audit-log');
 const PaymentPlans = require('./payment-plans');
 const { guardOpenPaymentIntentForPrepaid } = require('./prepaid-pi-guard');
 const { assertInvoiceDepositSettlementReady } = require('./estimate-deposits');
-const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
+const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable, prepayNoteFirstInvoiceNumber } = require('./pay-plan-choice');
 const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, visitRefusesSettlement } = require('./invoice-helpers');
 const { MANUAL_PAYMENT_RECORDED_ACTION, MANUAL_PAYMENT_EFFECTS_DONE_ACTION, PAID_FIELDS, retireOpenPaymentIntentBeforeSettlement } = require('./invoice-manual-payment');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
@@ -92,7 +92,6 @@ async function uploadCheckPhoto(checkDepositId, file, mimeType) {
   await s3.send(new PutObjectCommand({ Bucket: config.s3.bucket, Key: key, Body: file.buffer, ContentType: mimeType, ServerSideEncryption: 'AES256' }));
   return { key, mimeType, fileName: safePhotoName(file.originalname), sizeBytes: Number(file.size) };
 }
-
 async function defaultDeletePhoto(key) {
   if (!key || !config.s3?.bucket) return;
   await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: key }));
@@ -100,13 +99,11 @@ async function defaultDeletePhoto(key) {
 function resolveCheckSettlementAt(recDate, todayEt = etDateString()) {
   return recDate === todayEt ? new Date() : parseETDateTime(`${recDate}T00:00`);
 }
-
 async function signedCheckPhotoUrl(checkDeposit) {
   if (!checkDeposit?.photo_s3_key) throw serviceError(404, 'No check photo on file');
   if (!config.s3?.bucket) throw serviceError(500, 'Check photo storage is not configured');
   return getSignedUrl(s3, new GetObjectCommand({ Bucket: config.s3.bucket, Key: checkDeposit.photo_s3_key, ResponseContentDisposition: 'inline' }), { expiresIn: CHECK_PHOTO_URL_TTL_SECONDS });
 }
-
 function validateCheckRecordInput({ invoiceIds, amountCents, receivedDate }) {
   const uniqueIds = [...new Set((Array.isArray(invoiceIds) ? invoiceIds : []).map((x) => String(x || '').trim()).filter(Boolean))];
   if (!uniqueIds.length) throw serviceError(400, 'Select at least one open invoice for this check');
@@ -115,9 +112,7 @@ function validateCheckRecordInput({ invoiceIds, amountCents, receivedDate }) {
   const todayEt = etDateString();
   let recDate = todayEt;
   if (receivedDate != null && receivedDate !== '') {
-    if (typeof receivedDate !== 'string' || !ISO_DATE_RE.test(receivedDate) || !validDateOnly(receivedDate)) {
-      throw serviceError(400, 'receivedDate must be YYYY-MM-DD');
-    }
+    if (typeof receivedDate !== 'string' || !ISO_DATE_RE.test(receivedDate) || !validDateOnly(receivedDate)) throw serviceError(400, 'receivedDate must be YYYY-MM-DD');
     recDate = receivedDate;
   }
   if (recDate > todayEt) throw serviceError(400, 'Check received date cannot be in the future');
@@ -137,21 +132,21 @@ function assertTargetInvoiceRow(inv, expectedCustomerId) {
 function validateTargetBatch(rows, uniqueIds, amountCents, expectedCustomerId = null) {
   if (rows.length !== uniqueIds.length) throw serviceError(404, 'One or more invoices were not found');
   const customerId = expectedCustomerId || String(rows[0].customer_id);
-  const seenPlanPairs = new Set();
+  const seenPairs = new Set();
+  const selectedNums = new Set(rows.map((r) => r.invoice_number).filter(Boolean));
   let totalDueCents = 0;
   const targets = rows.map((inv) => {
     const dueCents = assertTargetInvoiceRow(inv, customerId);
     const pairKey = planChoicePairKey(inv);
-    if (pairKey) {
-      if (seenPlanPairs.has(pairKey)) throw serviceError(409, 'Selected invoices include mutually exclusive billing options — select only one');
-      seenPlanPairs.add(pairKey);
+    const namedFirst = prepayNoteFirstInvoiceNumber(inv.notes);
+    if ((pairKey && seenPairs.has(pairKey)) || (namedFirst && namedFirst !== inv.invoice_number && selectedNums.has(namedFirst))) {
+      throw serviceError(409, 'Selected invoices include mutually exclusive billing options — select only one');
     }
+    if (pairKey) seenPairs.add(pairKey);
     totalDueCents += dueCents;
     return { invoice: inv, dueCents };
   });
-  if (totalDueCents !== amountCents) {
-    throw serviceError(400, `Check amount ($${(amountCents / 100).toFixed(2)}) must match the selected invoices total ($${(totalDueCents / 100).toFixed(2)})`);
-  }
+  if (totalDueCents !== amountCents) throw serviceError(400, `Check amount ($${(amountCents / 100).toFixed(2)}) must match the selected invoices total ($${(totalDueCents / 100).toFixed(2)})`);
   return { customerId, targets };
 }
 
@@ -250,9 +245,11 @@ async function lockBatchPlanChoicePairs(trx, rows, lockPlanChoiceFn) {
 
 async function assertNoDuplicateCheck(conn, ctx) {
   if (!ctx.checkNumber || ctx.allowDuplicateCheck) return;
-  const dup = await conn('check_deposits').where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate }).whereIn('status', ['received', 'deposited']).whereRaw('LOWER(check_number) = LOWER(?)', [ctx.checkNumber]).first('id');
-  const paidRef = dup || await conn('invoices').where({ customer_id: ctx.customerId, status: 'paid', payment_method: 'check' }).whereRaw('LOWER(payment_reference) = LOWER(?)', [ctx.checkNumber]).first('id');
-  if (paidRef) throw serviceError(409, 'A check with that number is already recorded for this customer — confirm duplicate check to proceed');
+  const esc = ctx.checkNumber.toLowerCase().replace(/[\\%_]/g, '\\$&');
+  const dup = await conn('check_deposits').where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate }).whereIn('status', ['received', 'deposited']).whereRaw('LOWER(check_number) = LOWER(?)', [ctx.checkNumber]).first('id')
+    || await conn('invoices').where({ customer_id: ctx.customerId, payment_method: 'check' }).whereIn('status', ['paid', 'prepaid']).whereRaw('LOWER(payment_reference) = LOWER(?)', [ctx.checkNumber]).first('id')
+    || await conn('payments').where({ customer_id: ctx.customerId, status: 'paid' }).whereNull('processor').whereRaw("LOWER(description) LIKE ? ESCAPE '\\'", [`% — check%(${esc})%`]).first('id');
+  if (dup) throw serviceError(409, 'A check with that number is already recorded for this customer — confirm duplicate check to proceed');
 }
 
 async function preflightBatchRefusals(database, rows, ctx) {

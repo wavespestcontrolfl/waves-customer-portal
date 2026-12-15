@@ -75,11 +75,21 @@ function makeDbStub(tables = {}) {
         rows = rows.filter((r) => !set.has(String(r[c])));
         return chain;
       },
+      whereNull(col) {
+        const c = col.includes('.') ? col.split('.')[1] : col;
+        rows = rows.filter((r) => r[c] == null);
+        return chain;
+      },
       whereRaw(sql, bindings = []) {
         const s = String(sql);
         const target = String(bindings[0] || '').toLowerCase();
         if (s.includes('LOWER(check_number)')) rows = rows.filter((r) => String(r.check_number || '').toLowerCase() === target);
         if (s.includes('LOWER(payment_reference)')) rows = rows.filter((r) => String(r.payment_reference || '').toLowerCase() === target);
+        if (s.includes('LOWER(description) LIKE')) {
+          const needle = target.replace(/^%|%$/g, '').replace(/%/g, '.*');
+          const re = new RegExp(needle);
+          rows = rows.filter((r) => re.test(String(r.description || '').toLowerCase()));
+        }
         return chain;
       },
       join(target) {
@@ -424,6 +434,17 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
       invoiceIds: [INV_FIRST, INV_PREPAY], amountCents: 62000, database: db, ...deps,
     })).rejects.toThrow(/mutually exclusive/i);
 
+    // First invoice has its estimate notes overwritten, yet prepay note still names WPC-TEST-2001 -> still rejected!
+    const dbEditedNotes = makeDbStub({
+      invoices: [
+        { id: INV_FIRST, customer_id: 'cust-1', invoice_number: 'WPC-TEST-2001', status: 'sent', total: '120.00', credit_applied: '0', amount_paid: '0', notes: 'Staff edited notes' },
+        { id: INV_PREPAY, customer_id: 'cust-1', invoice_number: 'WPC-TEST-2002', status: 'sent', total: '500.00', credit_applied: '0', amount_paid: '0', annual_prepay_term_id: 'term-1', notes: prepayInvoiceNote('WPC-TEST-2001') },
+      ],
+    });
+    await expect(recordCheckDeposit({
+      invoiceIds: [INV_FIRST, INV_PREPAY], amountCents: 62000, database: dbEditedNotes, ...deps,
+    })).rejects.toThrow(/mutually exclusive/i);
+
     deps.depositReadyFn = jest.fn(async () => { const e = new Error('A received deposit is awaiting invoice reconciliation'); e.statusCode = 409; throw e; });
     await expect(recordCheckDeposit({
       invoiceIds: [INV_FIRST], amountCents: 12000, database: db, ...deps,
@@ -443,15 +464,21 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
       check_deposits: [
         { id: 'chk-existing', customer_id: 'cust-1', check_number: '1042', amount_cents: 12000, received_date: '2026-12-14', status: 'received' },
       ],
+      payments: [
+        { id: 'pay-part', customer_id: 'cust-1', status: 'paid', processor: null, description: 'Invoice WPC-TEST-3001 — check (part payment) (8811)' },
+      ],
     });
     const deps = okDeps();
     // 1. Existing check_deposits row blocks numeric 1042 BEFORE retiring Stripe PI.
     await expect(recordCheckDeposit({
       invoiceIds: [INV_1], checkNumber: 1042, amountCents: 12000, receivedDate: '2026-12-14', database: db, ...deps,
     })).rejects.toThrow(/already recorded/i);
-    // 2. Existing manual check payment on invoices.payment_reference blocks 9901 too.
+    // 2. Existing manual check payment on invoices.payment_reference blocks 9901, and partial check in payments blocks 8811.
     await expect(recordCheckDeposit({
       invoiceIds: [INV_1], checkNumber: '9901', amountCents: 12000, receivedDate: '2026-12-14', database: db, ...deps,
+    })).rejects.toThrow(/already recorded/i);
+    await expect(recordCheckDeposit({
+      invoiceIds: [INV_1], checkNumber: '8811', amountCents: 12000, receivedDate: '2026-12-14', database: db, ...deps,
     })).rejects.toThrow(/already recorded/i);
     expect(deps.retirePiFn).not.toHaveBeenCalled();
 
@@ -461,8 +488,9 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
       invoiceIds: [INV_1], checkNumber: 1042, amountCents: 12000, receivedDate: '2026-12-14', database: db, ...deps,
     });
     expect(replaced.check_number).toBe('1042');
-    expect(db._state.payments[0].payer_id).toBe(77);
-    expect(JSON.parse(db._state.payments[0].metadata).payer_id).toBe(77);
+    const newPay = db._state.payments.find((p) => p.id !== 'pay-part');
+    expect(newPay.payer_id).toBe(77);
+    expect(JSON.parse(newPay.metadata).payer_id).toBe(77);
   });
 
   test('uploads photo before retiring Stripe PIs so S3 failure cancels zero sessions, and cleans photo on PI retire failure', async () => {

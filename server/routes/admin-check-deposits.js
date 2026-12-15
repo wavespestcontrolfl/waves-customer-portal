@@ -15,11 +15,14 @@ function parseInvoiceIds(raw) {
 }
 
 function parseAmountCents(body) {
-  if (body.amountCents != null && body.amountCents !== '') return Number(body.amountCents);
-  if (body.amount == null || body.amount === '') return NaN;
-  const d = Number(body.amount);
-  const c = Math.round(d * 100);
-  return Number.isFinite(d) && Math.abs(d * 100 - c) < 1e-6 ? c : NaN;
+  const hasCents = body.amountCents != null && body.amountCents !== '';
+  const hasAmt = body.amount != null && body.amount !== '';
+  if (hasCents === hasAmt) return NaN;
+  const raw = hasCents ? body.amountCents : body.amount;
+  if (typeof raw !== 'number' && typeof raw !== 'string') return NaN;
+  const str = typeof raw === 'string' ? raw.trim() : String(raw);
+  if (hasCents) return /^\d+$/.test(str) ? Number(str) : NaN;
+  return /^\d+(\.\d{1,2})?$/.test(str) ? Math.round(Number(str) * 100) : NaN;
 }
 
 function parseCheckBody(body = {}) {
