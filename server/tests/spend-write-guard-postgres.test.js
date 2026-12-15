@@ -65,7 +65,7 @@ function parseSafeLocalTestDb(urlStr) {
     expect(breached).toMatchObject({ day: '2026-12-16', count: 501, dayExceeded: true, breached: true });
 
     const foundDay2 = await findRecentSpendWriteBreaches(db, { now: day2 });
-    expect(foundDay2.itemKeys).toContain(`2026-12-16:${laneKey}`);
+    expect(foundDay2.itemKeys).toContain(`2026-12-16:${laneKey}:day`);
 
     // First and second calls on day3 (00:05 ET & 00:10 ET) must preserve day2's breach for the 6:55 AM sweep
     const day3Early = new Date('2026-12-17T05:05:00Z');
@@ -91,13 +91,13 @@ function parseSafeLocalTestDb(urlStr) {
     expect(parsedAfterStale.prev).toMatchObject({ day: '2026-12-16', count: 502 });
 
     const foundDay3Morning = await findRecentSpendWriteBreaches(db, { now: new Date('2026-12-17T11:55:00Z') });
-    expect(foundDay3Morning.itemKeys).toContain(`2026-12-16:${laneKey}`);
-    expect(foundDay3Morning.itemKeys).not.toContain(`2026-12-17:${laneKey}`);
+    expect(foundDay3Morning.itemKeys).toContain(`2026-12-16:${laneKey}:day`);
+    expect(foundDay3Morning.itemKeys).not.toContain(`2026-12-17:${laneKey}:day`);
 
     // By day4, day2 ages out cleanly when day4 rolls over
     const day4 = new Date('2026-12-18T15:00:00Z');
     await recordShadowUsage(laneKey, { now: day4, conn: db });
     const foundDay4 = await findRecentSpendWriteBreaches(db, { now: day4 });
-    expect(foundDay4.itemKeys).not.toContain(`2026-12-16:${laneKey}`);
+    expect(foundDay4.itemKeys).not.toContain(`2026-12-16:${laneKey}:day`);
   });
 });

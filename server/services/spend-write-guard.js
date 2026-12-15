@@ -4,6 +4,7 @@
 const { AsyncLocalStorage } = require('async_hooks');
 const logger = require('./logger');
 const agentContext = require('./agent-control/context');
+const { gateEnvValue } = require('../config/feature-gates');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
 
@@ -164,8 +165,8 @@ function evalLocalBreaches(spec, { runCount = null, sourceDate = null, todayEt }
 function isTelemetryOptedOut(budgetKey) {
   if (process.env.SPEND_WRITE_GUARD_DISABLE === 'true') return true;
   if (String(budgetKey || '').startsWith('llm:')
-    && process.env.GATE_LLM_CALL_LEDGER !== 'true'
-    && process.env.GATE_LLM_DISPATCH_METRICS !== 'true') return true;
+    && !gateEnvValue('GATE_LLM_CALL_LEDGER')
+    && !gateEnvValue('GATE_LLM_DISPATCH_METRICS')) return true;
   const workload = agentContext.current()?.workload || null;
   return workload === 'replay' || workload === 'eval' || workload === 'sealed_eval';
 }
@@ -292,22 +293,31 @@ function formatBreachId(budgetKey, parsed) {
   return `${parsed.day}:${budgetKey} (${reasons.join(', ')})`;
 }
 
+function breachTypesOf(parsed) {
+  const types = [];
+  if (Number(parsed.cap) > 0 && Number(parsed.count) > Number(parsed.cap)) types.push('day');
+  if ((Number(parsed.runExceeded) || 0) > 0) types.push('run');
+  if ((Number(parsed.ageExceeded) || 0) > 0) types.push('age');
+  return types;
+}
+
 function collectRowBreaches(budgetKey, parsed, validDays, out) {
   const seenDays = new Set();
   for (const entry of [parsed, parsed?.prev]) {
     if (!entry || typeof entry !== 'object' || typeof entry.day !== 'string') continue;
-    if (seenDays.has(entry.day) || !validDays.has(entry.day) || !isCounterBreached(entry)) continue;
+    const types = breachTypesOf(entry);
+    if (seenDays.has(entry.day) || !validDays.has(entry.day) || !types.length) continue;
     seenDays.add(entry.day);
-    const itemKey = `${entry.day}:${budgetKey}`;
     out.ids.push(formatBreachId(budgetKey, entry));
-    out.itemKeys.push(itemKey);
-    out.byBudget[itemKey] = {
+    for (const kind of types) out.itemKeys.push(`${entry.day}:${budgetKey}:${kind}`);
+    out.byBudget[`${entry.day}:${budgetKey}`] = {
       budget: budgetKey,
       day: entry.day,
       count: entry.count,
       cap: entry.cap,
       runExceeded: entry.runExceeded || 0,
       ageExceeded: entry.ageExceeded || 0,
+      types,
     };
   }
 }

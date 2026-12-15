@@ -95,6 +95,10 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
       expect(isTelemetryOptedOut('llm:editorial_review')).toBe(true);
       const res = await recordShadowUsage('llm:editorial_review', { forceInTest: true });
       expect(res).toMatchObject({ allowed: true, shadowed: true, count: null });
+      process.env.GATE_LLM_DISPATCH_METRICS = '1';
+      expect(isTelemetryOptedOut('llm:editorial_review')).toBe(false);
+      process.env.GATE_LLM_DISPATCH_METRICS = 'ON';
+      expect(isTelemetryOptedOut('llm:editorial_review')).toBe(false);
     } finally {
       if (prevLedger !== undefined) process.env.GATE_LLM_CALL_LEDGER = prevLedger; else delete process.env.GATE_LLM_CALL_LEDGER;
       if (prevMetrics !== undefined) process.env.GATE_LLM_DISPATCH_METRICS = prevMetrics; else delete process.env.GATE_LLM_DISPATCH_METRICS;
@@ -139,7 +143,12 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
 
     const out = await findRecentSpendWriteBreaches(fakeDb, { now: new Date('2026-12-15T15:00:00Z') });
     expect(out.count).toBe(2);
-    expect(out.itemKeys).toEqual(['2026-12-15:writer:email_expense', '2026-12-14:llm:shadow_judge']);
+    expect(out.itemKeys).toEqual([
+      '2026-12-15:writer:email_expense:day',
+      '2026-12-15:writer:email_expense:run',
+      '2026-12-15:writer:email_expense:age',
+      '2026-12-14:llm:shadow_judge:day',
+    ]);
     expect(out.ids[0]).toContain('day=45/40');
     expect(out.ids[0]).toContain('run_over=2');
     expect(out.ids[0]).toContain('age_over=1');
@@ -164,7 +173,7 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
 
     const out = await findRecentSpendWriteBreaches(fakeDb, { now: new Date('2026-12-15T11:55:00Z') });
     expect(out.count).toBe(1);
-    expect(out.itemKeys).toEqual(['2026-12-14:llm:sms-operational-actions']);
+    expect(out.itemKeys).toEqual(['2026-12-14:llm:sms-operational-actions:day']);
     expect(out.ids[0]).toContain('day=801/750');
   });
 
