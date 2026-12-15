@@ -272,7 +272,14 @@ async function fullRangeForLimit(svc, limit, range, config) {
 function applyMoveLimit(limit, full, shown, range) {
   const { applyDeferredObservedWetHide } = require('../services/scheduling/customer-rain-rank');
   const limited = moveLimits.applyLimit(limit, full, shown, { rangeTo: range.rangeTo });
-  return { ...limited, availability: applyDeferredObservedWetHide(limited.availability, shown) };
+  const availability = applyDeferredObservedWetHide(limited.availability, shown);
+  if (!limited.payload?.moveLimit || !full) return { ...limited, availability };
+  const fullKept = limited.payload.moveLimit.laterByOffice ? moveLimits.withinLimit(full, limit.lastDate) : full;
+  const fullVisible = applyDeferredObservedWetHide(fullKept, full);
+  return {
+    availability,
+    payload: { moveLimit: { ...limited.payload.moveLimit, noTimeSoon: moveLimits.noTimeSoon(fullVisible) } },
+  };
 }
 
 // True when the visit is not on the date, start, status and plan cadence this

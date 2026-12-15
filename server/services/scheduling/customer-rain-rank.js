@@ -134,7 +134,7 @@ function applyDeferredObservedWetHide(availability, sourceAvailability = availab
     const kept = (day?.slots || []).filter((s) => !isSlotObservedWet(s, day.date, fn));
     if (!kept.length) return acc;
     const slots = kept.some((s) => s.is_best_fit) ? kept : kept.map((s, i) => (i === 0 ? { ...s, is_best_fit: true } : s));
-    acc.push({ ...day, slots });
+    acc.push({ ...day, slots, nearby: slots.some((s) => s.nearby === true) });
     return acc;
   }, []);
   const origSlots = Array.isArray(availability.slots) ? availability.slots : [];
@@ -142,7 +142,7 @@ function applyDeferredObservedWetHide(availability, sourceAvailability = availab
   const nextSlots = keptSlots.length || !origSlots.length
     ? keptSlots
     : nextDays.slice(0, 4).map((d) => ({ ...(d.slots.find((s) => s.is_best_fit) || d.slots[0]), date: d.date }));
-  return { ...availability, days: nextDays, slots: nextSlots };
+  return { ...availability, days: nextDays, slots: nextSlots, nearby: nextDays.some((d) => d.nearby === true) };
 }
 
 // Availability rain ranking + observed-rain filter: reads nothing until stamp sees a horizon candidate.
@@ -159,7 +159,7 @@ function startCustomerRainRank({
   const ensurePolicy = async (list, forceNwsOnly = false) => {
     const hasCore = list.some((c) => inRainHorizon(c?.date, todayYmd));
     if (!hasCore && !list.some((c) => inRainCheckHorizon(c?.date, todayYmd, LAWN_BOOKING_RAIN_HOURS))) return policy;
-    if (policyResolved && !(hasCore && !checkedCore)) return policy;
+    if (policyResolved && (policy?.tierOf || !(hasCore && !checkedCore))) return policy;
     policyResolved = true;
     checkedCore = checkedCore || hasCore;
     policy = await customerRainPolicy({ today: now, lat, lng, candidates: list, nwsOnly: forceNwsOnly, ...rest });

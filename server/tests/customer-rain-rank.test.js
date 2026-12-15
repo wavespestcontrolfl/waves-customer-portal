@@ -386,6 +386,12 @@ describe('customer-rain-rank helpers', () => {
     });
     await day4Lawn.stamp([{ date: '2026-12-17', start_time: '09:00', end_time: '10:00' }]);
     expect(day4Hourly).toHaveBeenCalledWith(27.3364, -82.5307, true, { nwsOnly: true });
+    // Adding a Make Room slot inside Days 1-3 reuses the existing lawn forecast (no 2nd wait/budget spend).
+    await day4Lawn.applyMakeRoom([
+      { date: '2026-12-17', start_time: '09:00', end_time: '10:00', rain_tier: 0 },
+      { date: '2026-12-15', start_time: '09:00', end_time: '10:00', isMakeRoom: true },
+    ]);
+    expect(day4Hourly).toHaveBeenCalledTimes(1);
 
     // Non-lawn free slots starting on Day 4 do not suppress rain ranking when Make Room adds a wet Day 2 slot.
     const wetPestHourly = Array.from({ length: 24 }, (_, h) => ({
@@ -431,14 +437,17 @@ describe('customer-rain-rank helpers', () => {
     // Deferred post-move-limit hide removes observed-wet Dec 15 while keeping dry Dec 16, and never empties when all wet.
     const rawAvail = mixedVisit.attachDeferred({
       days: [
-        { date: '2026-12-15', slots: [{ start_time: '09:00', end_time: '10:00', is_best_fit: true }] },
-        { date: '2026-12-16', slots: [{ start_time: '09:00', end_time: '10:00', is_best_fit: true }] },
+        { date: '2026-12-15', nearby: true, slots: [{ start_time: '09:00', end_time: '10:00', is_best_fit: true, nearby: true }] },
+        { date: '2026-12-16', nearby: false, slots: [{ start_time: '09:00', end_time: '10:00', is_best_fit: true, nearby: false }] },
       ],
       slots: [{ date: '2026-12-15', start_time: '09:00', end_time: '10:00' }],
+      nearby: true,
     });
     const postLimit = applyDeferredObservedWetHide(rawAvail, rawAvail);
     expect(postLimit.days.map((d) => d.date)).toEqual(['2026-12-16']);
     expect(postLimit.slots.map((s) => s.date)).toEqual(['2026-12-16']);
+    expect(postLimit.nearby).toBe(false);
+    expect(postLimit.days[0].nearby).toBe(false);
     const allWetOnly = { days: [rawAvail.days[0]], slots: rawAvail.slots };
     expect(applyDeferredObservedWetHide(allWetOnly, rawAvail).days.map((d) => d.date)).toEqual(['2026-12-15']);
 
