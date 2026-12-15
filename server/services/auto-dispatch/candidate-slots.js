@@ -1067,6 +1067,11 @@ async function loadSharedTechContext(db, techIds, ctx, dates = []) {
   return { roles, shiftOf, blockedFor };
 }
 
+function activeLocatedBlocks(blocks, ctx) {
+  const dep = Number.isFinite(ctx?.departureMinutes) ? ctx.departureMinutes : DAY_OPEN;
+  return (blocks || []).filter((b) => hasBlockCoords(b) && b.endMin > dep);
+}
+
 async function resolveBlockedFor(db, sharedTech, techIds, dates) {
   if (sharedTech?.blockedFor) return sharedTech.blockedFor;
   const uniqTechs = [...new Set(techIds.filter(Boolean).map(String))];
@@ -1128,8 +1133,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       && !certifiedRouteOrderIds(service, effectiveCand, dayStopList, siblings)) {
       continue;
     }
-    const techBlocks = blockedFor(cand.technician_id, cand.date);
-    const locatedBlocks = techBlocks.filter(hasBlockCoords);
+    const locatedBlocks = activeLocatedBlocks(blockedFor(cand.technician_id, cand.date), ctx);
     kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id), unitAddons, unitFamilyTarget, locatedBlocks));
   }
   return kept;
@@ -1369,7 +1373,7 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
   const startMin = hhmmToMin(service.window_start) ?? DAY_OPEN;
   return leastDrive(dayTechs.map((dayTech, i) => {
     const stops = days[i];
-    const locatedBlocks = blockedFor(dayTech, dateStr).filter(hasBlockCoords);
+    const locatedBlocks = activeLocatedBlocks(blockedFor(dayTech, dateStr), ctx);
     // The unit as it stands: every member at its stored window and route_order
     // (route-model's groupUnit sequences it, as a candidate's is).
     const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech), { rampExtraMinutes: rampFor(ctx, dayTech), locatedBlocks }) : null;

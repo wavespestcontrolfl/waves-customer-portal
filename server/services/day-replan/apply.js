@@ -393,7 +393,7 @@ async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, f
     stops: techRows,
     origin: fresh?.origin,
     departureMin: env?.departureMin ?? 8 * 60,
-    blockedIntervals: fresh?.blocks || [],
+    blockedIntervals: fresh?.effectiveBlocks || fresh?.blocks || [],
     returnByMin: effectiveSharedReturnByMin(fresh),
     allowEqualHourPermutations: false,
   });

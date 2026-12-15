@@ -1384,8 +1384,8 @@ function coalesceOccupiedStops(stops) {
     if (!hasCoords(prev) && hasCoords(stop)) {
       next.lat = stop.lat;
       next.lng = stop.lng;
-      next.isLocatedBlock = Boolean(stop.isLocatedBlock);
     }
+    if (prev.isLocatedBlock || stop.isLocatedBlock) next.isLocatedBlock = true;
     merged[merged.length - 1] = next;
   }
   return merged;

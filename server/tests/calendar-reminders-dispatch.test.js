@@ -346,6 +346,19 @@ describe('auto-dispatch routeCost, road-check $0 spend guard, and day-replan int
     });
     // Drive HQ -> FAR_SOUTH is ~40m + 15m buffer -> cannot start at 10:45 or 11:00 if departure is >= 10:30.
     expect(candidates.some((c) => c.start_time === '10:45' || c.start_time === '11:00')).toBe(false);
+    // Same-pin merged service + reminder MUST preserve prevIsLocatedBlock so hint-road-times makes ZERO Google calls.
+    const prevGate = process.env.GATE_BEST_TIMES_ROAD_TIMES;
+    process.env.GATE_BEST_TIMES_ROAD_TIMES = 'true';
+    try {
+      const mergedFactory = jest.fn(() => { throw new Error('must not buy Google roads for merged reminder pin'); });
+      const postMerged = candidates.filter((c) => c.start_time >= '11:00');
+      expect(postMerged.length).toBeGreaterThan(0);
+      await priceChipsOnRoads(postMerged, { travelFactory: mergedFactory, paid: true, spender: 'test-staff' });
+      expect(mergedFactory).not.toHaveBeenCalled();
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_BEST_TIMES_ROAD_TIMES;
+      else process.env.GATE_BEST_TIMES_ROAD_TIMES = prevGate;
+    }
 
     // 2) confirmRepackOnRoads preserves model netSaving with ZERO Google calls when roadLegs is null (reminder day).
     const preload = jest.fn();
