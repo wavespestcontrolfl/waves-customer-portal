@@ -16,6 +16,7 @@ const { attachDriveLegs } = require('./stop-drive-legs');
 const { attachPlannedBlocks } = require('./planned-blocks');
 const { blockedIntervalsFor } = require('./arrival-route');
 const { loadDayBlocks, hasBlockCoords } = require('./day-blocks');
+const { capacityEnabled } = require('./policy');
 
 function actorFromReq(req) {
   return {
@@ -107,7 +108,7 @@ async function loadDayFeedInputs({ conn, date, req, legsToday, listRemindersFn }
     loadDayBlocks(conn, {
       date,
       technicianId: scopedTechId,
-      includeScheduleBlocks: true,
+      includeScheduleBlocks: capacityEnabled(),
       includeReminders: true,
       includeCompletedReminders: legsToday,
       keepInvalid: true,
@@ -116,24 +117,33 @@ async function loadDayFeedInputs({ conn, date, req, legsToday, listRemindersFn }
   return { calendarReminders, scheduleBlocks, dayBlocks };
 }
 
-async function enrichScheduleDayWithReminders({
+async function loadScheduleDayReminderInputs({
   conn,
   date,
   req,
   byTech,
   legsToday,
-  departureMin,
   loadTechStartPoints,
   startPoints: providedStartPoints,
-  homeFromMap,
   listRemindersFn = listReminders,
 }) {
   const { calendarReminders, scheduleBlocks, dayBlocks } = await loadDayFeedInputs({
     conn, date, req, legsToday, listRemindersFn,
   });
-
   const allTechIds = collectScheduleTechIds(byTech, calendarReminders, legsToday);
   const startPoints = await resolveStartPoints(conn, allTechIds, providedStartPoints, loadTechStartPoints);
+  return { calendarReminders, scheduleBlocks, dayBlocks, startPoints };
+}
+
+function applyScheduleDayReminders({
+  inputs,
+  byTech,
+  legsToday,
+  departureMin,
+  homeFromMap,
+}) {
+  const { calendarReminders = [], scheduleBlocks = [], dayBlocks = [], startPoints = new Map() } = inputs || {};
+  const allTechIds = collectScheduleTechIds(byTech, calendarReminders, legsToday);
   const now = legsToday ? new Date() : null;
   let totalDrive = 0;
   let anyUnknown = false;
@@ -157,6 +167,24 @@ async function enrichScheduleDayWithReminders({
     scheduleBlocks,
     dayDriveMinutes: !anyUnknown && totalDrive > 0 ? totalDrive : null,
   };
+}
+
+async function enrichScheduleDayWithReminders({
+  conn,
+  date,
+  req,
+  byTech,
+  legsToday,
+  departureMin,
+  loadTechStartPoints,
+  startPoints: providedStartPoints,
+  homeFromMap,
+  listRemindersFn = listReminders,
+}) {
+  const inputs = await loadScheduleDayReminderInputs({
+    conn, date, req, byTech, legsToday, loadTechStartPoints, startPoints: providedStartPoints, listRemindersFn,
+  });
+  return applyScheduleDayReminders({ inputs, byTech, legsToday, departureMin, homeFromMap });
 }
 
 function toFiniteOrNull(v) {
@@ -240,6 +268,8 @@ async function attachWeekRemindersAndBlocks({ conn, days, req }) {
 }
 
 module.exports = {
+  loadScheduleDayReminderInputs,
+  applyScheduleDayReminders,
   enrichScheduleDayWithReminders,
   attachWeekRemindersAndBlocks,
 };

@@ -8105,15 +8105,15 @@ router.get('/', async (req, res, next) => {
     // holds.
     Object.values(byTech).forEach((tech) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(tech.services));
 
-    // Planned arrival + on-site minutes + drive legs across services AND active
-    // timed calendar reminders / drive-bys (display only, straight-line model,
-    // zero paid calls). `services` stays strictly `scheduled_services`.
+    // Pre-fetch reminder/block/start-point inputs BEFORE the final auth recheck
+    // (all awaits stay before applyTechScheduleFeedRecheck; drive legs and
+    // planned arrivals are then computed synchronously AFTER recheck pruning so
+    // removed visits can never leak customer names into reminder drive labels).
     const legsToday = date === etDateString();
     const departureMin = await require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60);
-    const {
-      calendarReminders, scheduleBlocks, dayDriveMinutes,
-    } = await require('../services/scheduling/schedule-feed-reminders').enrichScheduleDayWithReminders({
-      conn: db, date, req, byTech, legsToday, departureMin, loadTechStartPoints, homeFromMap,
+    const scheduleFeedReminders = require('../services/scheduling/schedule-feed-reminders');
+    const reminderFeedInputs = await scheduleFeedReminders.loadScheduleDayReminderInputs({
+      conn: db, date, req, byTech, legsToday, loadTechStartPoints,
     });
 
     // Calculate tech summaries
@@ -8188,6 +8188,9 @@ router.get('/', async (req, res, next) => {
     // closeout, roster, weather, and office-told awaits so reassigned visits
     // are removed and completed/changed stops never serialize raw credentials.
     await applyTechScheduleFeedRecheck(db, req, techRecheckCandidates, { enriched, byTech, unassigned, date });
+    const { calendarReminders, scheduleBlocks, dayDriveMinutes } = scheduleFeedReminders.applyScheduleDayReminders({
+      inputs: reminderFeedInputs, byTech, legsToday, departureMin, homeFromMap,
+    });
 
     res.json({
       date, services: enriched,

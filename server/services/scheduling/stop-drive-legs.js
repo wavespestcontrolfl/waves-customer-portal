@@ -383,7 +383,7 @@ function stopOrder(a, b) {
 // member's card would otherwise claim legs that point backwards. Then
 // back-to-back stops at the same pin merge too (two services at one address
 // without a group).
-function buildStops(rows) {
+function buildStopUnits(rows) {
   const units = [];
   const groups = new Map();
   for (const s of [...rows].sort(stopOrder)) {
@@ -397,15 +397,24 @@ function buildStops(rows) {
     unit.members.push(s);
     if (!hasGeo(unit.anchor) && hasGeo(s)) unit.anchor = s;
   }
+  return units;
+}
+
+function collapseSamePinStops(units) {
   const stops = [];
   for (const unit of units) {
     const last = stops[stops.length - 1];
-    if (last && samePlace(last.anchor, unit.anchor)) {
+    const canMerge = last && !last.anchor._reminderRef && !unit.anchor._reminderRef && samePlace(last.anchor, unit.anchor);
+    if (canMerge) {
       last.members.push(...unit.members);
       last.legs.push(...unit.legs);
     } else stops.push(unit);
   }
   return stops;
+}
+
+function buildStops(rows) {
+  return collapseSamePinStops(buildStopUnits(rows));
 }
 
 /**
@@ -472,21 +481,23 @@ function stopSortAnchorMin(stop) {
   return Infinity;
 }
 
-function mergeLocatedWaypoints(serviceStops, locatedReminders) {
+function mergeLocatedWaypoints(serviceUnits, locatedReminders) {
   const waypoints = (locatedReminders || []).map(reminderToWaypoint).filter(Boolean)
     .sort((a, b) => minutesOf(a.windowStart) - minutesOf(b.windowStart) || String(a.id).localeCompare(String(b.id)));
-  if (!waypoints.length) return { stops: serviceStops, waypoints: [] };
-  const merged = [...serviceStops];
+  if (!waypoints.length) return { stops: collapseSamePinStops(serviceUnits), waypoints: [] };
+  const merged = [...serviceUnits];
   for (const wp of waypoints) {
     const wpMin = minutesOf(wp.windowStart);
     const unit = { anchor: wp, members: [wp], legs: [wp] };
+    // Match simulateArrivalRoute's tie rule (`range.startMin >= blockStart` visits
+    // the reminder first on equal start times) by inserting before equal-time stops.
     let insertAt = 0;
     for (let i = 0; i < merged.length; i += 1) {
-      if (stopSortAnchorMin(merged[i]) <= wpMin) insertAt = i + 1;
+      if (stopSortAnchorMin(merged[i]) < wpMin) insertAt = i + 1;
     }
     merged.splice(insertAt, 0, unit);
   }
-  return { stops: merged, waypoints };
+  return { stops: collapseSamePinStops(merged), waypoints };
 }
 
 function copyWaypointFieldsToReminders(waypoints) {
@@ -548,7 +559,7 @@ function attachDriveLegs(services, { now = null, locatedReminders = [] } = {}) {
   const rows = (services || []).filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart)));
   (services || []).forEach(clearDriveFields);
   (locatedReminders || []).forEach(clearDriveFields);
-  const { stops, waypoints } = mergeLocatedWaypoints(buildStops(rows), locatedReminders);
+  const { stops, waypoints } = mergeLocatedWaypoints(buildStopUnits(rows), locatedReminders);
   if (stops.length) {
     stops[0].legs.forEach((s) => { s.firstStop = true; });
     stops[stops.length - 1].legs.forEach((s) => { s.lastStop = true; });

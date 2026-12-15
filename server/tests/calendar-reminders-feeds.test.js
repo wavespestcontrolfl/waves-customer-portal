@@ -4,12 +4,14 @@ const RouteOptimizer = require('../services/route-optimizer');
 const { attachPlannedBlocks } = require('../services/scheduling/planned-blocks');
 const { attachDriveLegs } = require('../services/scheduling/stop-drive-legs');
 const {
+  loadScheduleDayReminderInputs,
+  applyScheduleDayReminders,
   enrichScheduleDayWithReminders,
   attachWeekRemindersAndBlocks,
 } = require('../services/scheduling/schedule-feed-reminders');
 
 const HQ = RouteOptimizer.HQ;
-const TAX_COLLECTOR = { lat: 27.4702174, lng: -82.5694379 };
+const ERRAND_PIN = { lat: 27.4702174, lng: -82.5694379 };
 const NORTH_STOP = { lat: 27.55, lng: -82.41 };
 const SOUTH_STOP = { lat: 27.381, lng: -82.456 };
 
@@ -19,13 +21,13 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
       id: 'rem-solo',
       reminderId: 'rem-solo',
       source: 'calendar_reminder',
-      title: 'Manatee Tax Collector',
+      title: 'Errand Stop',
       startMin: 660,
       endMin: 690,
       reminderStartMin: 660,
       durationMinutes: 30,
-      lat: TAX_COLLECTOR.lat,
-      lng: TAX_COLLECTOR.lng,
+      lat: ERRAND_PIN.lat,
+      lng: ERRAND_PIN.lng,
     };
     const plans = attachPlannedBlocks([], {
       departureMin: 480,
@@ -42,7 +44,7 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     const services = [
       {
         id: 'svc-am',
-        customerName: 'Karen Rossi',
+        customerName: 'Stop A',
         windowStart: '09:00:00',
         windowEnd: '11:00:00',
         estimatedDuration: 60,
@@ -52,7 +54,7 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
       },
       {
         id: 'svc-pm',
-        customerName: 'Anthony Mantha',
+        customerName: 'Stop B',
         windowStart: '15:00:00',
         windowEnd: '17:00:00',
         estimatedDuration: 45,
@@ -62,13 +64,13 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
       },
     ];
     const reminder = {
-      id: 'rem-tax',
+      id: 'rem-errand',
       kind: 'drive_by',
-      title: 'Manatee Tax Collector',
+      title: 'Errand Stop',
       reminderTime: '11:00',
       durationMinutes: 30,
-      lat: TAX_COLLECTOR.lat,
-      lng: TAX_COLLECTOR.lng,
+      lat: ERRAND_PIN.lat,
+      lng: ERRAND_PIN.lng,
       status: 'active',
     };
 
@@ -76,18 +78,88 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     expect(summary.driveLegUnknown).toBe(false);
     expect(reminder.driveInShown).toBe(true);
     expect(reminder.driveFromPrevMin).toBeGreaterThan(0);
-    expect(reminder.drivePrevName).toBe('Karen Rossi');
+    expect(reminder.drivePrevName).toBe('Stop A');
     expect(services[1].driveInShown).toBe(true);
     expect(services[1].driveFromPrevMin).toBeGreaterThan(0);
-    expect(services[1].drivePrevName).toBe('Manatee Tax Collector');
+    expect(services[1].drivePrevName).toBe('Errand Stop');
     expect(summary.dayDriveMinutes).toBe(reminder.driveFromPrevMin + services[1].driveFromPrevMin);
+  });
+
+  test('attachDriveLegs places equal-start reminders before equal-start services to match simulateArrivalRoute', () => {
+    const services = [
+      {
+        id: 'svc-9',
+        customerName: 'Stop A',
+        windowStart: '09:00:00',
+        windowEnd: '11:00:00',
+        estimatedDuration: 60,
+        status: 'confirmed',
+        lat: NORTH_STOP.lat,
+        lng: NORTH_STOP.lng,
+      },
+    ];
+    const reminder = {
+      id: 'rem-9',
+      kind: 'drive_by',
+      title: 'Morning Errand',
+      reminderTime: '09:00',
+      durationMinutes: 30,
+      lat: ERRAND_PIN.lat,
+      lng: ERRAND_PIN.lng,
+      status: 'active',
+    };
+    attachDriveLegs(services, { now: null, locatedReminders: [reminder] });
+    expect(reminder.firstStop).toBe(true);
+    expect(reminder.driveLateMin).toBeNull();
+    expect(services[0].drivePrevName).toBe('Morning Errand');
+    expect(services[0].driveLateMin).toBeNull();
+  });
+
+  test('attachDriveLegs preserves outbound and return legs when two same-address visits surround a located reminder', () => {
+    const services = [
+      {
+        id: 'svc-1',
+        customerName: 'Same Site AM',
+        windowStart: '08:00:00',
+        windowEnd: '10:00:00',
+        estimatedDuration: 30,
+        status: 'confirmed',
+        lat: NORTH_STOP.lat,
+        lng: NORTH_STOP.lng,
+      },
+      {
+        id: 'svc-2',
+        customerName: 'Same Site PM',
+        windowStart: '14:00:00',
+        windowEnd: '16:00:00',
+        estimatedDuration: 30,
+        status: 'confirmed',
+        lat: NORTH_STOP.lat,
+        lng: NORTH_STOP.lng,
+      },
+    ];
+    const reminder = {
+      id: 'rem-mid',
+      kind: 'drive_by',
+      title: 'Midday Errand',
+      reminderTime: '11:00',
+      durationMinutes: 30,
+      lat: ERRAND_PIN.lat,
+      lng: ERRAND_PIN.lng,
+      status: 'active',
+    };
+    const summary = attachDriveLegs(services, { now: null, locatedReminders: [reminder] });
+    expect(reminder.driveFromPrevMin).toBeGreaterThan(0);
+    expect(services[1].driveFromPrevMin).toBe(reminder.driveFromPrevMin);
+    expect(services[1].drivePrevName).toBe('Midday Errand');
+    expect(summary.dayDriveMinutes).toBe(reminder.driveFromPrevMin * 2);
   });
 
   test('attachDriveLegs ignores elapsed active reminders in same-day clockRoute lateness check', () => {
     const services = [
       {
         id: 'svc-am',
-        customerName: 'Morning Stop',
+        customerName: 'Stop A',
         windowStart: '09:00:00',
         windowEnd: '10:00:00',
         estimatedDuration: 45,
@@ -98,7 +170,7 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
       },
       {
         id: 'svc-pm',
-        customerName: 'Afternoon Stop',
+        customerName: 'Stop B',
         windowStart: '13:30:00',
         windowEnd: '15:30:00',
         estimatedDuration: 30,
@@ -110,11 +182,11 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     const elapsedReminder = {
       id: 'rem-elapsed',
       kind: 'drive_by',
-      title: '10 AM Errand',
+      title: 'Morning Errand',
       reminderTime: '10:00',
       durationMinutes: 30,
-      lat: TAX_COLLECTOR.lat,
-      lng: TAX_COLLECTOR.lng,
+      lat: ERRAND_PIN.lat,
+      lng: ERRAND_PIN.lng,
       status: 'active',
     };
     // 13:00 ET (EST = UTC-5 -> 18:00Z): 10:00-10:30 reminder already elapsed, so 13:30 stop is NOT late.
@@ -152,77 +224,120 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     expect(fakeConn).not.toHaveBeenCalled();
   });
 
-  test('enrichScheduleDayWithReminders attaches planned arrivals, drive legs, and dayDriveMinutes for admin view', async () => {
+  test('applyScheduleDayReminders after recheck pruning never leaks removed customer names into reminder drivePrevName', async () => {
     const reminder = {
       id: 'rem-1',
       kind: 'drive_by',
-      title: 'Manatee Tax Collector',
+      title: 'Errand Stop',
       reminderDate: '2026-12-15',
       reminderTime: '11:00',
       durationMinutes: 30,
-      lat: TAX_COLLECTOR.lat,
-      lng: TAX_COLLECTOR.lng,
+      lat: ERRAND_PIN.lat,
+      lng: ERRAND_PIN.lng,
       assignedToId: 'tech-1',
       status: 'active',
     };
-    const services = [
-      {
-        id: 's1',
-        customerName: 'Karen Rossi',
-        windowStart: '09:00:00',
-        windowEnd: '11:00:00',
-        estimatedDuration: 60,
-        status: 'confirmed',
-        lat: NORTH_STOP.lat,
-        lng: NORTH_STOP.lng,
+    const byTech = {
+      'tech-1': {
+        technicianId: 'tech-1',
+        services: [
+          {
+            id: 'svc-reassigned',
+            customerName: 'Removed Stop',
+            windowStart: '09:00:00',
+            windowEnd: '11:00:00',
+            estimatedDuration: 60,
+            status: 'confirmed',
+            lat: NORTH_STOP.lat,
+            lng: NORTH_STOP.lng,
+          },
+          {
+            id: 'svc-kept',
+            customerName: 'Authorized Stop',
+            windowStart: '15:00:00',
+            windowEnd: '17:00:00',
+            estimatedDuration: 45,
+            status: 'confirmed',
+            lat: SOUTH_STOP.lat,
+            lng: SOUTH_STOP.lng,
+          },
+        ],
       },
-      {
-        id: 's2',
-        customerName: 'Anthony Mantha',
-        windowStart: '15:00:00',
-        windowEnd: '17:00:00',
-        estimatedDuration: 45,
-        status: 'confirmed',
-        lat: SOUTH_STOP.lat,
-        lng: SOUTH_STOP.lng,
-      },
-    ];
-    const fakeConn = (table) => {
+    };
+    const fakeConn = () => {
       const q = {
         whereNot: () => q,
         whereNotNull: () => q,
         where: () => q,
         whereIn: () => q,
-        select: async () => (table === 'tech_schedule_blocks'
-          ? [{ id: 'blk-1', date: '2026-12-15', technician_id: 'tech-1', start_time: '11:00:00', end_time: '12:00:00', title: 'Tax Collector' }]
-          : (table === 'calendar_reminders'
-            ? [{
-              id: 'rem-1', kind: 'drive_by', title: 'Manatee Tax Collector', reminder_date: '2026-12-15',
-              reminder_time: '11:00', duration_minutes: 30, lat: TAX_COLLECTOR.lat, lng: TAX_COLLECTOR.lng,
-              assigned_to_id: 'tech-1', status: 'active',
-            }]
-            : [])),
+        select: async () => [],
       };
       return q;
     };
 
-    const res = await enrichScheduleDayWithReminders({
+    const inputs = await loadScheduleDayReminderInputs({
       conn: fakeConn,
       date: '2026-12-15',
-      req: { techRole: 'admin', technicianId: 'tech-1' },
-      byTech: { 'tech-1': { technicianId: 'tech-1', services } },
+      req: { techRole: 'technician', technicianId: 'tech-1' },
+      byTech,
+      legsToday: false,
+      listRemindersFn: async () => [reminder],
+    });
+    // Simulate applyTechScheduleFeedRecheck pruning the reassigned visit before stamping legs.
+    byTech['tech-1'].services = byTech['tech-1'].services.filter((s) => s.id !== 'svc-reassigned');
+
+    const res = applyScheduleDayReminders({
+      inputs,
+      byTech,
       legsToday: false,
       departureMin: 480,
       homeFromMap: () => HQ,
-      listRemindersFn: async () => [reminder],
     });
+    expect(res.calendarReminders[0].drivePrevName).toBeNull();
+    expect(res.calendarReminders[0].firstStop).toBe(true);
+    expect(byTech['tech-1'].services[0].drivePrevName).toBe('Errand Stop');
+  });
 
-    expect(res.scheduleBlocks).toHaveLength(1);
-    expect(res.calendarReminders).toHaveLength(1);
-    expect(res.calendarReminders[0].plannedArrivalMin).toBeGreaterThanOrEqual(660);
-    expect(res.calendarReminders[0].driveInShown).toBe(true);
-    expect(res.calendarReminders[0].drivePrevName).toBe('Karen Rossi');
-    expect(services[1].drivePrevName).toBe('Manatee Tax Collector');
-    expect(res.dayDriveMinutes).toBe(res.calendarReminders[0].driveFromPrevMin + services[1].driveFromPrevMin);
+  test('loadScheduleDayReminderInputs respects GATE_SCHEDULING_CAPACITY for schedule blocks while always loading reminders', async () => {
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    try {
+      process.env.GATE_SCHEDULING_CAPACITY = 'off';
+      const tablesQueriedForDayBlocks = [];
+      const fakeConn = (table) => {
+        const q = {
+          whereNot: () => q,
+          whereNotNull: () => q,
+          where: () => q,
+          whereIn: () => q,
+          select: async (...cols) => {
+            if (cols.includes('updated_at')) tablesQueriedForDayBlocks.push(table);
+            if (table === 'calendar_reminders') {
+              return [{
+                id: 'rem-1', kind: 'drive_by', title: 'Errand Stop', reminder_date: '2026-12-15',
+                reminder_time: '11:00', duration_minutes: 30, lat: ERRAND_PIN.lat, lng: ERRAND_PIN.lng,
+                assigned_to_id: 'tech-1', status: 'active',
+              }];
+            }
+            return [];
+          },
+        };
+        return q;
+      };
+
+      const inputs = await loadScheduleDayReminderInputs({
+        conn: fakeConn,
+        date: '2026-12-15',
+        req: { techRole: 'admin', technicianId: 'tech-1' },
+        byTech: { 'tech-1': { technicianId: 'tech-1', services: [] } },
+        legsToday: false,
+        listRemindersFn: async () => [],
+      });
+      expect(tablesQueriedForDayBlocks).toContain('calendar_reminders');
+      expect(tablesQueriedForDayBlocks).not.toContain('tech_schedule_blocks');
+      expect(inputs.dayBlocks).toHaveLength(1);
+    } finally {
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+    }
   });
 });
