@@ -291,7 +291,7 @@ const { stampInvalidReason } = require('./call-invalid-reason');
 const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
-const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
+const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, findServiceByName, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
 const { validateAddress, SERVICE_STATE } = require('./address-validation');
@@ -8594,16 +8594,26 @@ function resolveSchedulableCallService(extracted = {}, opts = {}) {
 // specific_service_name INCLUDING a null clear). The waiver is judged on this
 // view as well as on the fields as they stand at the gate, so a V1 pick that
 // V2 replaces at booking cannot carry a waiver onto a different service.
-function v2BookingServiceView(extracted = {}, v2Extraction = null) {
+const PRECISE_V2_MATCH_CATEGORIES = new Set(['bed_bug', 'wdo']);
+
+function adoptedV2MatchedService(extracted, v2Flat, v2Extraction, services) {
+  const rawSpecific = concreteServiceText(v2Flat?.specific_service_name);
+  if (rawSpecific && (!Array.isArray(services) || !services.length || findServiceByName(services, rawSpecific))) {
+    return rawSpecific;
+  }
+  if (!v2Flat.matched_service) return null;
+  if (v2Flat.specific_service_name) return rawSpecific || v2Flat.matched_service;
+  const v2Category = v2Flat.primary_service_category || v2Extraction?.service_request?.primary_service_category;
+  if (!extracted?.matched_service || PRECISE_V2_MATCH_CATEGORIES.has(v2Category)) return v2Flat.matched_service;
+  return null;
+}
+
+function v2BookingServiceView(extracted = {}, v2Extraction = null, services) {
   if (!v2Extraction || !isV2Extraction(v2Extraction)) return null;
   const v2Flat = flatView(v2Extraction);
   const view = { ...extracted };
-  const v2Category = v2Flat.primary_service_category
-    || v2Extraction?.service_request?.primary_service_category || null;
-  const preciseV2Category = v2Category === 'bed_bug' || v2Category === 'wdo';
-  if (v2Flat.matched_service && (v2Flat.specific_service_name || !extracted.matched_service || preciseV2Category)) {
-    view.matched_service = v2Flat.specific_service_name || v2Flat.matched_service;
-  }
+  const adoptedMatched = adoptedV2MatchedService(extracted, v2Flat, v2Extraction, services);
+  if (adoptedMatched) view.matched_service = adoptedMatched;
   if (v2Flat.requested_service) view.requested_service = v2Flat.requested_service;
   view.specific_service_name = v2Flat.specific_service_name || null;
   return view;
@@ -8680,25 +8690,56 @@ function auditCommercialQuoteBookableFor({ extracted = {}, transcription = '', s
 const isV1RetiredExtraction = (extracted, preAdoptionExtracted) =>
   extracted?.v1_retired === true || preAdoptionExtracted?.v1_retired === true;
 
+const UNSETTLED_V2_SINGLE_SERVICE_FLAGS = new Set(['ambiguous_pest_or_service', 'multi_property_call']);
+
+function hasCleanSingleV2Service(v2Extraction) {
+  if (!isV2Extraction(v2Extraction)) return null;
+  const sr = v2Extraction.service_request || {};
+  const specific = concreteServiceText(sr.specific_service_name);
+  if (!specific) return null;
+  if (Array.isArray(sr.secondary_categories) && sr.secondary_categories.length > 0) return null;
+  if (Array.isArray(v2Extraction.property?.additional_properties) && v2Extraction.property.additional_properties.length > 0) return null;
+  const flags = Array.isArray(v2Extraction.triage_flags) ? v2Extraction.triage_flags : [];
+  return flags.some((f) => UNSETTLED_V2_SINGLE_SERVICE_FLAGS.has(f)) ? null : specific;
+}
+
+function hasConcreteOneTimeV2Service(v2Extraction) {
+  const specific = hasCleanSingleV2Service(v2Extraction);
+  return !!specific && !/^waves\s+assessment$/i.test(specific);
+}
+
+function hasConcreteAssessmentV2Service(v2Extraction, services) {
+  const specific = hasCleanSingleV2Service(v2Extraction);
+  return !!specific && Array.isArray(services) && isAssessmentServiceRow(findServiceByName(services, specific));
+}
+
+function viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired, { v2BookingOnlyWhenRetired = false, services = null } = {}) {
+  const finalView = v2BookingServiceView(extracted || {}, v2Extraction, services);
+  if (v1Retired && v2BookingOnlyWhenRetired) return finalView ? [finalView] : [];
+  const views = [];
+  if (!v1Retired && preAdoptionExtracted) views.push(preAdoptionExtracted);
+  views.push(extracted || {});
+  if (finalView) views.push(finalView);
+  return views;
+}
+
 function commercialAssessmentBookableFor({ extracted = {}, preAdoptionExtracted = null, transcription = '', services = null } = {}) {
   return (v2Extraction = null) => {
     try {
-      if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return false;
+      const v1Retired = isV1RetiredExtraction(extracted, preAdoptionExtracted);
+      if (v1Retired && !hasConcreteAssessmentV2Service(v2Extraction, services)) return false;
       if (!Array.isArray(services) || !services.length) return false;
-      const views = [];
-      if (preAdoptionExtracted) views.push(preAdoptionExtracted);
-      views.push(extracted || {});
-      const finalView = v2BookingServiceView(extracted || {}, v2Extraction);
-      if (finalView) views.push(finalView);
-      if (views.some((view) => hasCallReServiceIntent(view, v2Extraction))) return false;
+      const views = viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired, { v2BookingOnlyWhenRetired: true, services });
+      if (!views.length || views.some((view) => hasCallReServiceIntent(view, v2Extraction))) return false;
       const serviceNames = services.map((sv) => sv.name).filter(Boolean);
-      return views.map((view) => applyRecurringIntentDefault(view, transcription, serviceNames)).every((view) => {
+      return views.map((view) => applyRecurringIntentDefault(view, transcription, serviceNames)).every((view, idx) => {
         const coarse = resolveSchedulableCallService(view, { transcription });
         const row = resolveCallBookingCatalogService({
           extracted: view,
           transcription,
           services,
           coarseServiceLabel: coarse.ok ? coarse.service : null,
+          v2Extraction: (v1Retired || idx === views.length - 1) ? v2Extraction : null,
         });
         return isAssessmentServiceRow(row);
       });
@@ -8741,33 +8782,13 @@ function commercialRangeInternalNote(bookedPriceInfo) {
   return `Commercial range quoted on call: $${Number(bookedPriceInfo.rangeLow).toFixed(2)}–$${Number(bookedPriceInfo.rangeHigh).toFixed(2)} (booked at higher price: $${Number(bookedPriceInfo.price).toFixed(2)}).`;
 }
 
-function hasConcreteOneTimeV2Service(v2Extraction) {
-  if (!isV2Extraction(v2Extraction)) return false;
-  const sr = v2Extraction.service_request || {};
-  const specific = require('../utils/workable-lead-signal').concreteServiceText(sr.specific_service_name);
-  if (!specific || /^waves\s+assessment$/i.test(specific)) return false;
-  if (Array.isArray(sr.secondary_categories) && sr.secondary_categories.length > 0) return false;
-  if (Array.isArray(v2Extraction.property?.additional_properties) && v2Extraction.property.additional_properties.length > 0) return false;
-  const flags = Array.isArray(v2Extraction.triage_flags) ? v2Extraction.triage_flags : [];
-  return !flags.includes('ambiguous_pest_or_service');
-}
-
-function viewsForCommercialQuote(extracted, preAdoptionExtracted, v2Extraction, v1Retired) {
-  const views = [];
-  if (!v1Retired && preAdoptionExtracted) views.push(preAdoptionExtracted);
-  views.push(extracted || {});
-  const finalView = v2BookingServiceView(extracted || {}, v2Extraction);
-  if (finalView) views.push(finalView);
-  return views;
-}
-
 function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = null, transcription = '', services = null } = {}) {
   return (quoted, v2Extraction = null, opts = {}) => {
     try {
       const v1Retired = isV1RetiredExtraction(extracted, preAdoptionExtracted);
       if (v1Retired && !hasConcreteOneTimeV2Service(v2Extraction)) return false;
       if (!Array.isArray(services) || !services.length) return false;
-      const views = viewsForCommercialQuote(extracted, preAdoptionExtracted, v2Extraction, v1Retired);
+      const views = viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired, { services });
       if (views.some((view) => hasCallReServiceIntent(view, v2Extraction))) return false;
       const serviceNames = services.map((s) => s.name).filter(Boolean);
       const commercialRangePrice = opts?.rangePrice || null;
@@ -8794,19 +8815,17 @@ function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = nul
 // coarse label alone never waives, since that booking would carry no service_id.
 // Every view of the call's service must qualify: the V1 extraction as it stood
 // BEFORE V2-primary adoption (`preAdoptionExtracted`), the merged fields at the
-// gate, and the V2-overridden view the approved booking will book. Returns the
-// SAME verdict object unless the waiver applies.
+// gate, and the V2-overridden view the approved booking will book. When V1 was
+// retired on this pass, requires a clean concrete single-service V2 extraction
+// (owner ruling 2026-12-14). Returns the SAME verdict object unless the waiver applies.
 function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, preAdoptionExtracted = null, transcription = '', services = [], property = null, v2Extraction = null, unclearServiceAssessment = false } = {}) {
-  if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return addressValidation;
+  const v1Retired = isV1RetiredExtraction(extracted, preAdoptionExtracted);
+  if (v1Retired && !hasConcreteOneTimeV2Service(v2Extraction)) return addressValidation;
   // The call carries the unclear-service signal (with the Assessment gate on): routing may
   // force the Waves Assessment row, which is not a whole-structure service.
   if (unclearServiceAssessment && serviceMayForceAssessment(v2Extraction)) return addressValidation;
   const prop = property || v2Extraction?.property || {};
-  const views = [];
-  if (preAdoptionExtracted) views.push(preAdoptionExtracted);
-  views.push(extracted);
-  const finalView = v2BookingServiceView(extracted, v2Extraction);
-  if (finalView) views.push(finalView);
+  const views = viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired, { services });
   const results = views.map((view) => {
     const coarse = resolveSchedulableCallService(view, { transcription });
     const row = resolveCallBookingCatalogService({
@@ -8814,18 +8833,33 @@ function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, pr
       transcription,
       services,
       coarseServiceLabel: coarse.ok ? coarse.service : null,
+      v2Extraction,
     });
+    const addr = prop.service_address || {};
+    const line2 = addr.street_line_2 || view.address_line2 || '';
     const waived = applyWholeStructureUnitWaiver(addressValidation, {
       serviceKey: row?.service_key || null,
       propertyType: prop.property_type,
-      commercial: prop.property_type === 'commercial' || prop.hoa_common_area_service === true,
-      text: [transcription, view.call_summary, view.requested_service].filter(Boolean).join(' '),
+      commercial: [prop.property_type, prop.service_address_occupancy].includes('commercial') || prop.hoa_common_area_service === true,
+      partialOccupancy: prop.whole_building_occupancy === false || prop.whole_building_occupancy_final === false,
+      hasUnitLine: Boolean(String(line2).trim()),
+      addressLines: [addr.street_line_1, addr.raw_text, view.address_line1].filter(Boolean),
+      text: [
+        transcription,
+        view.call_summary,
+        view.requested_service,
+        v2Extraction?.meta?.call_summary,
+        addr.raw_text,
+        addr.street_line_1,
+        line2,
+      ].filter(Boolean).join('\n'),
     });
     return { waived, service: row?.service_key || null };
   });
   if (results.some((r) => r.waived === addressValidation)) return addressValidation;
   const out = results[results.length - 1].waived;
   out.wholeStructureUnitWaived.service = results[results.length - 1].service;
+  if (v1Retired) out.wholeStructureUnitWaived.v1Retired = true;
   return out;
 }
 
@@ -20596,15 +20630,13 @@ const CallRecordingProcessor = {
       // booking then anyway), when V1 produced no label at all, or when the
       // V2 category maps one-to-one to a concrete service (bed_bug/wdo) —
       // those are more precise than any coarse V1 fallback (codex P2).
-      const v2Category = v2Flat.primary_service_category
-        || v2ApprovedExtraction?.service_request?.primary_service_category || null;
-      const preciseV2Category = v2Category === 'bed_bug' || v2Category === 'wdo';
-      if (v2Flat.matched_service && (v2Flat.specific_service_name || !extracted.matched_service || preciseV2Category)) {
+      const adoptedMatched = adoptedV2MatchedService(extracted, v2Flat, v2ApprovedExtraction, bookableCallServices);
+      if (adoptedMatched) {
         // The PRECISE catalog pick outranks flatView's coarse category map —
         // overwriting with the coarse label here undid the adoption layer's
         // precise label and mislabeled CSR-facing subjects/metadata (e.g.
         // 'Wildlife Exclusion' → 'Rodent Control'; codex #2972 r10 P2).
-        extracted.matched_service = v2Flat.specific_service_name || v2Flat.matched_service;
+        extracted.matched_service = adoptedMatched;
       }
       if (v2Flat.requested_service) extracted.requested_service = v2Flat.requested_service;
       // Catalog-anchored booking fields: the gate validated this extraction, so
@@ -27675,6 +27707,7 @@ CallRecordingProcessor._test = {
   voicemailChannelFor,
   summarizeCustomerServiceContext,
   resolveSchedulableCallService,
+  v2BookingServiceView,
   wholeStructureUnitWaiverForCall,
   callIsPreConstructionPretreat,
   businessWholeBuildingUnitWaiverForCall,
