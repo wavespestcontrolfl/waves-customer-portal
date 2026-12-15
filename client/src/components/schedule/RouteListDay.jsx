@@ -217,7 +217,7 @@ function StopLine({ service, onEdit, onViewCustomer, owesCompletion }) {
   );
 }
 
-function RouteCard({ name, stops, reminders = [], outToday, onEdit, onViewCustomer, owesCompletion, onReminderStatusChange, reminderBusyId }) {
+function RouteCard({ name, stops, reminders = [], outToday, onEdit, onViewCustomer, owesCompletion, onReminderStatusChange, onEditReminder, reminderBusyId }) {
   const { minutes, finish, unplanned } = dayTotals(stops);
   const rows = useMemo(
     () => interleaveWithReminders(stops, reminders, (stop) => stop.at),
@@ -247,6 +247,7 @@ function RouteCard({ name, stops, reminders = [], outToday, onEdit, onViewCustom
                 showGutter
                 busy={reminderBusyId === entry.reminder.id}
                 onStatusChange={onReminderStatusChange}
+                onEdit={onEditReminder}
               />
             </li>
           ) : (
@@ -271,6 +272,7 @@ export default function RouteListDay({
   date = null,
   reminders = [],
   onReminderStatusChange = null,
+  onEditReminder = null,
   reminderBusyId = null,
   onEdit,
   onViewCustomer,
@@ -322,6 +324,7 @@ export default function RouteListDay({
           onViewCustomer={onViewCustomer}
           owesCompletion={owesCompletion}
           onReminderStatusChange={onReminderStatusChange}
+          onEditReminder={onEditReminder}
           reminderBusyId={reminderBusyId}
         />
       ))}

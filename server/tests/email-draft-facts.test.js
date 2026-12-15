@@ -206,4 +206,126 @@ describe('buildEmailDraftFacts', () => {
     expect(order.indexOf('where', order.indexOf('whereBetween'))).toBeLessThan(order.indexOf('limit'));
   });
 
+  test('gated payment decline diagnosis stays dark by default, enforces SPF/DKIM + live payer ownership, and triggers Class C alerts', async () => {
+    const prevGate = process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+    const payerLinkage = require('../services/payer-linkage');
+    const notif = require('../services/notification-service');
+    const linkageSpy = jest.spyOn(payerLinkage, 'loadLivePayerLinkage').mockResolvedValue({
+      failed: false,
+      isPayerLinked: (p) => String(p.metadata?.invoice_id || '') === 'inv-third-party',
+    });
+    const alertSpy = jest.spyOn(notif, 'notifyAdmin').mockResolvedValue({ id: 'alert-1' });
+    const makeBillingConn = (paymentRows) => jest.fn((table) => {
+      const builder = {};
+      for (const m of ['leftJoin', 'where', 'whereNot', 'whereNull', 'orWhere', 'whereIn', 'whereBetween', 'whereRaw', 'orderBy', 'limit', 'select', 'first']) {
+        builder[m] = jest.fn(() => builder);
+      }
+      builder.then = (resolve) => resolve(table === 'payments' ? paymentRows : (table.startsWith('scheduled_services') ? [VISIT] : []));
+      return builder;
+    });
+    const failedRow = [{
+      id: 'pay-wallet-1',
+      amount: '55.02',
+      payment_date: '2026-12-03',
+      payer_id: null,
+      metadata: {
+        invoice_id: 'inv-own-1',
+        stripe_decline: {
+          decline_code: 'invalid_account',
+          network_decline_code: '46',
+          wallet_type: 'apple_pay',
+          card_last4: '6412',
+          pm_created_at: '2026-08-05T15:00:00.000Z',
+        },
+      },
+    }];
+    try {
+      delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+      const offFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(offFacts).not.toContain('Apple Pay');
+
+      process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = 'true';
+      const unauthFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: false, senderMatchesPayer: true,
+      });
+      expect(unauthFacts).not.toContain('Apple Pay');
+
+      const authFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(authFacts).toContain('Payment decline diagnosis (verified payer):');
+      expect(authFacts).toContain('Apple Pay');
+      expect(authFacts).toContain('6412');
+
+      // Third-party payer-linked failed payment is excluded even when payments.payer_id is NULL
+      const thirdPartyRow = [{ ...failedRow[0], id: 'pay-3p', metadata: { ...failedRow[0].metadata, invoice_id: 'inv-third-party' } }];
+      const thirdPartyFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(thirdPartyRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(thirdPartyFacts).not.toContain('Payment decline diagnosis');
+
+      // Failed payer-linkage lookup fails closed
+      linkageSpy.mockResolvedValueOnce({ failed: true, isPayerLinked: () => false });
+      const unknownOwnerFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(unknownOwnerFacts).not.toContain('Payment decline diagnosis');
+
+      // Class C decline renders generic copy AND fires deduped admin alert
+      const classCRow = [{
+        id: 'pay-class-c',
+        amount: '55.02',
+        payment_date: '2026-12-03',
+        payer_id: null,
+        metadata: { invoice_id: 'inv-own-2', stripe_decline: { decline_code: 'fraudulent' } },
+      }];
+      const classCFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(classCRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(classCFacts).toContain('Your bank declined it. Banks do not tell us why.');
+      expect(classCFacts).not.toMatch(/fraud/i);
+      expect(alertSpy).toHaveBeenCalledWith(
+        'payment',
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ dedupeKey: 'stripe-class-c-decline:pay-class-c' }),
+      );
+
+      // Newer un-diagnosed failure must NEVER fall back to an older attempt's decline reason (including low funds)
+      const newerNoMetaPlusOlderFunds = [
+        { id: 'pay-newer-no-meta', amount: '65.00', payment_date: '2026-12-04', payer_id: null, metadata: { invoice_id: 'inv-own-3' } },
+        { id: 'pay-older-funds', amount: '55.02', payment_date: '2026-12-03', payer_id: null, metadata: { invoice_id: 'inv-own-1', stripe_decline: { decline_code: 'insufficient_funds' } } },
+      ];
+      const ambigFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(newerNoMetaPlusOlderFunds),
+        spfDkimPass: true, senderMatchesPayer: true, customerAskedWhy: true,
+      });
+      expect(ambigFacts).not.toContain('Payment decline diagnosis');
+      expect(ambigFacts).not.toMatch(/funds/i);
+
+      // Routine payment/card emails, unrelated errors, and quoted history must NOT set customerAskedWhy=true
+      const { emailAsksWhyPaymentFailed } = require('../services/email/email-actions');
+      expect(emailAsksWhyPaymentFailed({ subject: 'Billing', body_text: 'Please charge my card on file.' })).toBe(false);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Payment', body_text: 'Thanks for processing my payment!' })).toBe(false);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Payment', body_text: 'Can you confirm my payment went through?' })).toBe(false);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Schedule', body_text: 'Why is there an error on my schedule?' })).toBe(false);
+      expect(emailAsksWhyPaymentFailed({
+        subject: 'Re: Billing',
+        body_text: 'Thanks, sounds good!\n\nOn Dec 3 wrote:\n> Why did my payment fail?',
+      })).toBe(false);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Card question', body_text: 'Why did my payment fail?' })).toBe(true);
+      expect(emailAsksWhyPaymentFailed({
+        subject: 'Debit card',
+        body_text: "There must be something wrong with your system. That's my debit card and there's more than enough in the account.",
+      })).toBe(true);
+      expect(emailAsksWhyPaymentFailed({ subject: 'Declined card', body_text: 'There must be something wrong with your system, it declined my debit card.' })).toBe(true);
+    } finally {
+      linkageSpy.mockRestore();
+      alertSpy.mockRestore();
+      if (prevGate === undefined) delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+      else process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = prevGate;
+    }
+  });
 });
