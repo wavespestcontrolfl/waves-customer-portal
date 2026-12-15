@@ -22,12 +22,10 @@ jest.mock('../services/time-tracking-crons', () => ({ initTimeTrackingCrons: jes
 jest.mock('../services/equipment-crons', () => ({ initEquipmentCrons: jest.fn() }));
 jest.mock('../services/bouncie-mileage-crons', () => ({ initBouncieMileageCrons: jest.fn() }));
 jest.mock('../services/analytics/ga4-crons', () => ({ initGA4Crons: jest.fn() }));
-jest.mock('../services/event-normalizer', () => ({ normalizeBatch: jest.fn().mockResolvedValue({}) }));
 
 const TimeMatcher = require('node-cron/src/time-matcher');
 const cron = require('../utils/scheduled-cron');
 const { isEnabled } = require('../config/feature-gates');
-const { runExclusive } = require('../utils/cron-lock');
 const { initScheduledJobs } = require('../services/scheduler');
 
 function firingMinutes(expression) {
@@ -81,10 +79,7 @@ test('the property alerts sweep no longer shares 10:05 with the pre-visit balanc
   expect(dailyAt1006).toHaveLength(1);
 });
 
-test('the 5 AM event normalizer runs under its own cron lease', async () => {
-  const [expression, callback] = registrationFor('normalizeBatch');
-  expect(expression).toBe('0 5 * * *');
-  await callback();
-  expect(runExclusive).toHaveBeenCalledWith('event-normalizer', expect.any(Function));
-  expect(require('../services/event-normalizer').normalizeBatch).toHaveBeenCalledTimes(1);
+test('the 5 AM event normalizer is retired and no longer registered', () => {
+  const matches = cron.schedule.mock.calls.filter(([, callback]) => callback.toString().includes('normalizeBatch'));
+  expect(matches).toEqual([]);
 });
