@@ -3,23 +3,36 @@
 // Pre-push AI code fences: god-file growth cap + shrink-only baseline (owner 2026-12-06).
 const { execFileSync } = require('child_process');
 const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
+const { DEAD_BELL_BASELINE_REL, checkDeadBellBaselineGrowth } = require('./lib/dead-bell-guards');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 const gitStrict = (cwd, args, env) => execFileSync('git', args, { cwd, ...GIT_OPTS, ...(env ? { env } : {}) });
 const gitProbe = (cwd, args, env) => { try { return gitStrict(cwd, args, env); } catch { return null; } };
 const gitBlob = (cwd, ref, rel, env) => (ref && rel ? gitProbe(cwd, ['show', `${ref}:${rel}`], env) : null);
 const parseJson = (text) => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
-function checkBaselineDiff(cwd, mergeBase, headRef, env) {
+function checkOneShrinkBaseline(cwd, mergeBase, headRef, relPath, growthCheck, formatRow, env) {
   let raw;
-  try { raw = gitStrict(cwd, ['diff', '--name-status', '--diff-filter=AMDRTC', mergeBase, headRef, '--', AI_FENCE_BASELINE_REL], env); }
-  catch (err) { return [`cannot compare ${AI_FENCE_BASELINE_REL} against ${mergeBase.slice(0, 9)}: ${err.message}`]; }
+  try { raw = gitStrict(cwd, ['diff', '--name-status', '--diff-filter=AMDRTC', mergeBase, headRef, '--', relPath], env); }
+  catch (err) { return [`cannot compare ${relPath} against ${mergeBase.slice(0, 9)}: ${err.message}`]; }
   if (!raw.trim()) return [];
-  if (raw.trim().split('\n').some((l) => l.startsWith('D\t') || l.startsWith('R'))) return [`${AI_FENCE_BASELINE_REL} cannot be deleted or renamed without AI_FENCE_BASELINE_ACCEPTED`];
-  const baseRaw = gitBlob(cwd, mergeBase, AI_FENCE_BASELINE_REL, env);
+  if (raw.trim().split('\n').some((l) => l.startsWith('D\t') || l.startsWith('R'))) return [`${relPath} cannot be deleted or renamed without AI_FENCE_BASELINE_ACCEPTED`];
+  const baseRaw = gitBlob(cwd, mergeBase, relPath, env);
   if (baseRaw === null) return [];
-  const headParsed = parseJson(gitBlob(cwd, headRef, AI_FENCE_BASELINE_REL, env));
-  if (!headParsed) return [`${AI_FENCE_BASELINE_REL} is not valid JSON`];
-  return checkAiFenceBaselineGrowth(parseJson(baseRaw), headParsed).map((r) => `${r.section}[${r.file}]: ${r.headVal} > ${r.baseVal} (${r.reason})`);
+  const headParsed = parseJson(gitBlob(cwd, headRef, relPath, env));
+  if (!headParsed) return [`${relPath} is not valid JSON`];
+  return growthCheck(parseJson(baseRaw), headParsed).map(formatRow);
+}
+function checkBaselineDiff(cwd, mergeBase, headRef, env) {
+  return [
+    ...checkOneShrinkBaseline(
+      cwd, mergeBase, headRef, AI_FENCE_BASELINE_REL, checkAiFenceBaselineGrowth,
+      (r) => `${r.section}[${r.file}]: ${r.headVal} > ${r.baseVal} (${r.reason})`, env,
+    ),
+    ...checkOneShrinkBaseline(
+      cwd, mergeBase, headRef, DEAD_BELL_BASELINE_REL, checkDeadBellBaselineGrowth,
+      (r) => `deadBell[${r.file}.${r.kind}]: ${r.headVal} > ${r.baseVal} (${r.reason})`, env,
+    ),
+  ];
 }
 function resolveBaselineRefs(cwd, remoteSha, mergeBase, env) {
   const refs = mergeBase ? [mergeBase] : [];
