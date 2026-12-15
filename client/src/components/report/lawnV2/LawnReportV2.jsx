@@ -1194,6 +1194,12 @@ function explanationPlace(water, irrOnFile, lead) {
 
 // Running prose is 16px (customer-surface policy); the rain card's sentences are new prose, every other explanation keeps 14px.
 const explanationSize = (water) => (water.rainCard === true ? 16 : 14);
+const chartTransition = (instant, value) => (instant ? 'none' : value);
+function useInstantChart() {
+  const staticPrint = usePrint();
+  const browserPrint = usePrintRequested();
+  return staticPrint || browserPrint;
+}
 
 // ── 3. Water This Week (stacked bar vs target band) ──────────────────────────────
 export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false }) {
@@ -1284,10 +1290,10 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
           for the CTA). */}
       {hasVisibleReading ? (
         <div ref={barRef} style={{ position: 'relative', height: 26, borderRadius: 8, background: '#F1EEE6', overflow: 'hidden' }}>
-          {hasRain ? <div title="Rain" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: mounted ? pctOf(rain) : '0%', background: COLORS.glassNavy, transition: 'width 0.8s cubic-bezier(0.4,0,0.2,1)' }} /> : null}
-          {hasIrr && irrOnFile ? <div title="Irrigation" style={{ position: 'absolute', left: hasRain ? (mounted ? pctOf(rain) : '0%') : 0, top: 0, bottom: 0, width: mounted ? pctOf(irrigation) : '0%', background: 'rgba(4, 57, 94, 0.35)', transition: 'width 0.8s cubic-bezier(0.4,0,0.2,1) 0.1s, left 0.8s cubic-bezier(0.4,0,0.2,1)' }} /> : null}
+          {hasRain ? <div title="Rain" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: mounted ? pctOf(rain) : '0%', background: COLORS.glassNavy, transition: chartTransition(printOpen, 'width 0.8s cubic-bezier(0.4,0,0.2,1)') }} /> : null}
+          {hasIrr && irrOnFile ? <div title="Irrigation" style={{ position: 'absolute', left: hasRain ? (mounted ? pctOf(rain) : '0%') : 0, top: 0, bottom: 0, width: mounted ? pctOf(irrigation) : '0%', background: 'rgba(4, 57, 94, 0.35)', transition: chartTransition(printOpen, 'width 0.8s cubic-bezier(0.4,0,0.2,1) 0.1s, left 0.8s cubic-bezier(0.4,0,0.2,1)') }} /> : null}
           {hasTarget ? (
-            <div style={{ position: 'absolute', left: pctOf(target), top: -3, bottom: -3, width: 3, background: TEXT, borderRadius: 2, opacity: mounted ? 1 : 0, transition: 'opacity 0.4s ease 0.7s' }} title="Target" />
+            <div style={{ position: 'absolute', left: pctOf(target), top: -3, bottom: -3, width: 3, background: TEXT, borderRadius: 2, opacity: mounted ? 1 : 0, transition: chartTransition(printOpen, 'opacity 0.4s ease 0.7s') }} title="Target" />
           ) : null}
         </div>
       ) : null}
@@ -1410,6 +1416,7 @@ function measuredSourceNote(source) {
 }
 
 export function RainLast7DaysChart({ days = [], confidence = null, source = null }) {
+  const instant = useInstantChart();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
   const data = (days || []).filter((d) => d && Number.isFinite(Number(d.in)));
@@ -1443,7 +1450,7 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
               <div style={{
                 width: '100%', maxWidth: 26, height: Math.max(2, mounted ? h : 0),
                 background: v ? (on ? COLORS.glassNavy : COLORS.glassNavy) : BORDER, borderRadius: 4,
-                transition: `height 0.7s cubic-bezier(0.4,0,0.2,1) ${i * 45}ms, background 0.15s ease`,
+                transition: chartTransition(instant, `height 0.7s cubic-bezier(0.4,0,0.2,1) ${i * 45}ms, background 0.15s ease`),
               }} />
               <div style={{ fontSize: 14, color: on ? TEXT : MUTED, fontWeight: on ? 700 : 400 }}>{d.d}</div>
             </div>
@@ -1860,6 +1867,7 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
 // (a single visit has no trend — matches V1, which hides the trend until 2+ visits).
 export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, compact = false, footnote = null, explanation = null }) {
   const print = usePrint();
+  const instant = useInstantChart();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
   const gidRef = useRef(`lg-${Math.random().toString(36).slice(2)}`);
@@ -1911,11 +1919,11 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
         ) : null}
         {zeroLine ? <line x1={padX} x2={W - padX} y1={y(0)} y2={y(0)} stroke={BORDER} strokeDasharray="3 3" /> : null}
         {/* gradient area fades in; line draws on mount */}
-        <path d={area} fill={`url(#${gid})`} opacity={mounted ? 1 : 0} style={{ transition: 'opacity 0.6s ease 0.25s' }} />
+        <path d={area} fill={`url(#${gid})`} opacity={mounted ? 1 : 0} style={{ transition: chartTransition(instant, 'opacity 0.6s ease 0.25s') }} />
         <path
           d={line} fill="none" stroke={accent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
           pathLength="1" strokeDasharray="1" strokeDashoffset={mounted ? 0 : 1}
-          style={{ transition: 'stroke-dashoffset 1s cubic-bezier(0.4,0,0.2,1)' }}
+          style={{ transition: chartTransition(instant, 'stroke-dashoffset 1s cubic-bezier(0.4,0,0.2,1)') }}
         />
         {active != null ? <line x1={x(active)} x2={x(active)} y1={padTop - 4} y2={baseY} stroke={accent} strokeOpacity="0.3" strokeDasharray="3 3" /> : null}
         {pts.map((p, i) => (
