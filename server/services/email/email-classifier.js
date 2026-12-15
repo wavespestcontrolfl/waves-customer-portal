@@ -182,13 +182,9 @@ async function reserveHourlyClassifySlot(nowMs, emailId) {
   const cap = getHourlyClassifyCap();
   const hourBucket = hourBucketFor(nowMs);
   let slot;
-  try {
-    slot = await reserveDbHourlySlot(hourBucket, cap);
-  } catch (err) {
-    if (process.env.NODE_ENV !== 'test') {
-      logger.error(`[email-classifier] Hourly cap reservation failed — deferring email ${emailId || 'unknown'}: ${err.message}`);
-      return false;
-    }
+  try { slot = await reserveDbHourlySlot(hourBucket, cap); }
+  catch (err) {
+    if (process.env.NODE_ENV !== 'test') { logger.error(`[email-classifier] Hourly cap reservation failed — deferring email ${emailId || 'unknown'}: ${err.message}`); return false; }
     if (!testFallbackBucket.bucket || testFallbackBucket.bucket < hourBucket) testFallbackBucket = { bucket: hourBucket, count: 0 };
     slot = testFallbackBucket.count >= cap
       ? { allowed: false, count: testFallbackBucket.count, cap, bucket: testFallbackBucket.bucket }
@@ -201,16 +197,11 @@ async function reserveHourlyClassifySlot(nowMs, emailId) {
   }
   return true;
 }
-
 async function hasHourlyClassifyCapacity(nowMs) {
   const cap = getHourlyClassifyCap();
   const hourBucket = hourBucketFor(nowMs);
-  try {
-    const row = await db('system_settings').where({ key: CLASSIFY_CAP_SETTING_KEY }).first('value');
-    return parseBucketRow(row?.value, hourBucket).count < cap;
-  } catch {
-    return process.env.NODE_ENV === 'test' && (!testFallbackBucket.bucket || testFallbackBucket.bucket < hourBucket || testFallbackBucket.count < cap);
-  }
+  try { return parseBucketRow((await db('system_settings').where({ key: CLASSIFY_CAP_SETTING_KEY }).first('value'))?.value, hourBucket).count < cap; }
+  catch { return process.env.NODE_ENV === 'test' && (!testFallbackBucket.bucket || testFallbackBucket.bucket < hourBucket || testFallbackBucket.count < cap); }
 }
 
 function _resetHourlyClassifyCapForTests() {

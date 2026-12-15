@@ -731,6 +731,10 @@ router.get('/reclassify-options', (req, res) => {
   res.json({ categories: EMAIL_CATEGORIES });
 });
 
+const clearDeferredClaim = (email) => (/^classify_cap_/.test(email?.auto_action || '')
+  ? db('emails').where({ id: email.id }).where('auto_action', 'like', 'classify_cap_%').update({ auto_action: null, updated_at: new Date() })
+  : Promise.resolve());
+
 // POST /message/:id/reclassify — re-run Sonnet classification, or
 // (body.classification) set the label staff picked.
 router.post('/message/:id/reclassify', async (req, res) => {
@@ -913,14 +917,11 @@ router.post('/message/:id/reclassify', async (req, res) => {
       }
     }
     await db('emails').where('id', email.id).update({
-      classification: classification.category,
-      classification_confidence: classification.confidence,
+      classification: classification.category, classification_confidence: classification.confidence,
       extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, { ...classification, manual_reclassified: true })),
       updated_at: new Date(),
     });
-    if (/^classify_cap_/.test(email.auto_action || '')) {
-      await db('emails').where({ id: email.id }).where('auto_action', 'like', 'classify_cap_%').update({ auto_action: null, updated_at: new Date() });
-    }
+    await clearDeferredClaim(email);
     if (staffPick) {
       // Best effort: recordStaffReclassify logs a failed insert and returns.
       await require('../services/email/email-reclassify-incident')
