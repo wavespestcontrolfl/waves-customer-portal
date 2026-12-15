@@ -255,14 +255,14 @@ async function failedPaymentDiagnosisLines(conn, customer, { spfDkimPass = false
       spfDkimPass: true,
       senderMatchesPayer: true,
     });
-    if (rendered?.raiseAdminAlert) {
+    if (rendered.raiseAdminAlert) {
       await notifyClassCDeclineAlert({
         customerId: customer.id,
         paymentId: ownRow.id,
-        declineCode: stripeDecline.decline_code || stripeDecline.code || null,
+        declineCode: stripeDecline.decline_code || stripeDecline.code,
       });
     }
-    return rendered?.allowed && rendered.text ? [`- ${rendered.text}`] : [];
+    return rendered.allowed && rendered.text ? [`- ${rendered.text}`] : [];
   } catch {
     return [];
   }

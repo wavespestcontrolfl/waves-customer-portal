@@ -58,6 +58,7 @@ const WALLET_LABELS = Object.freeze({
   apple_pay: 'Apple Pay',
   google_pay: 'Google Pay',
 });
+const STAFF_REPLY_CHANNELS = Object.freeze(new Set(['staff_reply', 'email_staff_reply']));
 
 const SIMPLE_CLASS_A_COPY = Object.freeze({
   incorrect_cvc: "The security code on the card didn't match. Re-entering it on your pay link should go through.",
@@ -144,8 +145,7 @@ function classifyStripeDecline(rawDecline, {
 
   // Owner Pick 1 (`funds staff only`): reveal ONLY in staff replies when verified payer asked why.
   if (declineCode === 'insufficient_funds') {
-    const isStaffChannel = channel === 'staff_reply' || channel === 'email_staff_reply';
-    const allowFunds = isStaffChannel && payerVerified === true && customerAskedWhy === true;
+    const allowFunds = STAFF_REPLY_CHANNELS.has(channel) && payerVerified === true && customerAskedWhy === true;
     return {
       declineClass: allowFunds ? 'insufficient_funds' : 'B',
       customerCopy: allowFunds ? 'The bank returned insufficient funds for this charge.' : GENERIC_DECLINE_COPY,
