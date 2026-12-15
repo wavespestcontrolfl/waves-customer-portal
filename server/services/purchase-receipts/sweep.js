@@ -310,18 +310,19 @@ async function fetchCompanionEmails(spec, email) {
   return rows.filter(authenticatedStrict);
 }
 
-/**
- * Process every item on ONE already-fetched Amazon Delivered or extra-vendor
- * receipt email row. Safe to call multiple times for the same email
- * (idempotent via purchase_receipt_lines).
- */
-async function processReceiptEmail(email, { notify: notifyAdmin, companions } = {}) {
+const BACKFILL_SKIPPED_ACTIONS = new Set(['backfill_skipped', 'stale_email_skipped']);
+function checkReceiptPreflight(email) {
   if (!gateEnvValue(GATE)) return { skipped: 'gated' };
+  if (BACKFILL_SKIPPED_ACTIONS.has(email?.auto_action)) return { skipped: 'backfill' };
   const since = gateEnvTimestamp(SINCE_ENV);
   if (!since) return { skipped: 'no_since' };
   const receivedAt = new Date(email.received_at);
-  // A missing or unreadable received_at fails this comparison too.
-  if (!(receivedAt >= since)) return { skipped: 'before_since' };
+  return receivedAt >= since ? { skipped: null, receivedAt } : { skipped: 'before_since' };
+}
+async function processReceiptEmail(email, { notify: notifyAdmin, companions } = {}) {
+  const pre = checkReceiptPreflight(email);
+  if (pre.skipped) return { skipped: pre.skipped };
+  const { receivedAt } = pre;
 
   const amazonParsed = parseAmazonDeliveredEmail(email);
   const extraSpec = amazonParsed ? null : findExtraVendorSpec(email);
@@ -498,8 +499,9 @@ async function runPurchaseReceiptRestockSweep({ notify: notifyAdmin } = {}) {
 
   const extraFloor = new Date(Math.max(floor.getTime(), EXTRA_VENDOR_CUTOFF.getTime()));
   const emails = await db('emails')
-    .select('id', 'gmail_id', 'from_address', 'subject', 'body_text', 'body_html', 'received_at', 'authentication_results')
+    .select('id', 'gmail_id', 'from_address', 'subject', 'body_text', 'body_html', 'received_at', 'authentication_results', 'auto_action')
     .where('received_at', '>=', floor)
+    .whereRaw("COALESCE(auto_action, '') NOT IN ('backfill_skipped', 'stale_email_skipped')")
     .where((qb) => {
       qb.where((amazonQb) => {
         amazonQb.whereRaw('LOWER(from_address) = ?', [AMAZON_DELIVERY_FROM])

@@ -731,6 +731,10 @@ router.get('/reclassify-options', (req, res) => {
   res.json({ categories: EMAIL_CATEGORIES });
 });
 
+const clearDeferredClaim = (email) => (/^classify_cap_/.test(email?.auto_action || '')
+  ? db('emails').where({ id: email.id }).where('auto_action', 'like', 'classify_cap_%').update({ auto_action: null, updated_at: new Date() })
+  : Promise.resolve());
+
 // POST /message/:id/reclassify — re-run Sonnet classification, or
 // (body.classification) set the label staff picked.
 router.post('/message/:id/reclassify', async (req, res) => {
@@ -913,11 +917,11 @@ router.post('/message/:id/reclassify', async (req, res) => {
       }
     }
     await db('emails').where('id', email.id).update({
-      classification: classification.category,
-      classification_confidence: classification.confidence,
-      extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, classification)),
+      classification: classification.category, classification_confidence: classification.confidence,
+      extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, { ...classification, manual_reclassified: true })),
       updated_at: new Date(),
     });
+    await clearDeferredClaim(email);
     if (staffPick) {
       // Best effort: recordStaffReclassify logs a failed insert and returns.
       await require('../services/email/email-reclassify-incident')
@@ -930,14 +934,14 @@ router.post('/message/:id/reclassify', async (req, res) => {
         // prior state would lie about reality or strand it outside quarantine.
         // Give it a fresh quarantine cycle.
         claimedForReclass = false;
-        await executeAutoAction(email, classification);
+        await executeAutoAction(email, classification, { allowStale: true });
       } else if (claimedForReclass) {
         // Already quarantined — hand the claim back so the normal
         // quarantine flow (window + sweep) resumes untouched.
         await revertReclassClaim();
       } else {
         // Ordinary inbox mail freshly judged spam must actually quarantine.
-        await executeAutoAction(email, classification);
+        await executeAutoAction(email, classification, { allowStale: true });
       }
     } else {
       // The handler's failure must NOT flow into the commit below — clearing
@@ -945,7 +949,7 @@ router.post('/message/:id/reclassify', async (req, res) => {
       // stale-reclass sweep of its only retry marker. Revert the claim and
       // surface a retryable error instead (the persisted verdict is
       // re-derived on retry; handlers are idempotent).
-      const actionOutcome = await executeAutoAction(email, classification);
+      const actionOutcome = await executeAutoAction(email, classification, { allowStale: true });
       if (!actionOutcome?.ok) {
         await revertReclassClaim({ markRetryPending: wasQuarantined });
         return res.status(502).json({ error: 'Reclassified, but the follow-up action failed — quarantine kept; run reclassify again to retry it' });

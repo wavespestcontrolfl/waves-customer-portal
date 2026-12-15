@@ -492,6 +492,7 @@ describe('handleLeadInquiry — lead-creation guards', () => {
         from_name: 'Local Services by Google',
         reply_to: 'localservices-noreply@google.com',
         subject: 'New call from a potential customer',
+        received_at: new Date(),
       }),
       makeClassification({ category: 'complaint' }),
     );
@@ -518,6 +519,7 @@ describe('handleLeadInquiry — lead-creation guards', () => {
           from_name: 'Local Services by Google',
           subject: 'New call from a potential customer',
           authentication_results: 'mx.google.com; spf=fail; dkim=fail; dmarc=fail',
+          received_at: new Date(),
         }),
         makeClassification({ category: 'spam' }),
       );
