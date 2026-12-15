@@ -3520,6 +3520,11 @@ class RelayConversation {
    * database write while a conversation runs, by construction, and its
    * rounds are not production traffic.
    */
+  _observeStreamAttempt() {
+    if (this._evalHarness) return;
+    require('../spend-write-guard').observeLlmDispatch({ provider: this._provider, model: this.model, policy: 'voice_relay' }, { laneId: 'voice_relay' });
+  }
+
   _ledgerRound(message, modelStartAt, errorCode = null) {
     if (this._evalHarness) return;
     recordStreamedMessage({ provider: this._provider, requestedModel: this.model, message, latencyMs: Math.round(now() - modelStartAt), laneId: 'voice_relay', errorCode });
@@ -3560,6 +3565,7 @@ class RelayConversation {
     }, STREAM_TIMEOUT_MS);
     const modelStartAt = now();
     stat.rounds += 1; // an ATTEMPT — a timed-out, aborted, or switched-and-retried call is still a round
+    this._observeStreamAttempt();
     try {
       const stream = client.messages.stream(
         {

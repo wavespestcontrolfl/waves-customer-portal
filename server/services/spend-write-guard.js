@@ -161,17 +161,19 @@ function evalLocalBreaches(spec, { runCount = null, sourceDate = null, todayEt }
   return { runExceeded, ageDays, ageExceeded };
 }
 
-function isTelemetryOptedOut() {
+function isTelemetryOptedOut(budgetKey) {
   if (process.env.SPEND_WRITE_GUARD_DISABLE === 'true') return true;
-  if (process.env.GATE_LLM_CALL_LEDGER === 'false' && process.env.GATE_LLM_DISPATCH_METRICS === 'false') return true;
+  if (String(budgetKey || '').startsWith('llm:')
+    && process.env.GATE_LLM_CALL_LEDGER !== 'true'
+    && process.env.GATE_LLM_DISPATCH_METRICS !== 'true') return true;
   const workload = agentContext.current()?.workload || null;
   return workload === 'replay' || workload === 'eval' || workload === 'sealed_eval';
 }
 
-function shouldSkipDbWrite({ conn, forceInTest }) {
+function shouldSkipDbWrite(budgetKey, { conn, forceInTest }) {
   if (conn) return typeof conn.raw !== 'function';
   if (process.env.NODE_ENV === 'test' && !forceInTest) return true;
-  if (!process.env.DATABASE_URL || isTelemetryOptedOut()) return true;
+  if (!process.env.DATABASE_URL || isTelemetryOptedOut(budgetKey)) return true;
   return typeof getRootDb()?.raw !== 'function';
 }
 
@@ -205,7 +207,7 @@ async function recordShadowUsage(budgetKey, opts = {}) {
   const { runExceeded, ageDays, ageExceeded } = evalLocalBreaches(spec, { runCount: opts.runCount ?? null, sourceDate: opts.sourceDate ?? null, todayEt });
   const base = { allowed: true, shadowed: true, day: todayEt, count: null, cap: spec.maxPerDay, runExceeded, ageExceeded, ageDays };
 
-  if (shouldSkipDbWrite(opts)) return { ...base, breached: runExceeded || ageExceeded };
+  if (shouldSkipDbWrite(budgetKey, opts)) return { ...base, breached: runExceeded || ageExceeded };
   const targetConn = opts.conn || getRootDb();
   try {
     const persisted = await persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, tomorrowEt, runCount: opts.runCount ?? null, ageDays, runExceeded, ageExceeded, now });

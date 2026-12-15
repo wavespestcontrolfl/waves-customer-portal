@@ -84,21 +84,21 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
     expect(fakeConn.raw).toHaveBeenCalledTimes(1);
   });
 
-  test('respects database-free and telemetry opt-out modes without opening or writing DB', async () => {
+  test('respects database-free and unset LLM telemetry gate modes without writing DB', async () => {
     const prevLedger = process.env.GATE_LLM_CALL_LEDGER;
     const prevMetrics = process.env.GATE_LLM_DISPATCH_METRICS;
     const prevDb = process.env.DATABASE_URL;
     try {
-      process.env.GATE_LLM_CALL_LEDGER = 'false';
-      process.env.GATE_LLM_DISPATCH_METRICS = 'false';
-      delete process.env.DATABASE_URL;
-      expect(isTelemetryOptedOut()).toBe(true);
+      delete process.env.GATE_LLM_CALL_LEDGER;
+      delete process.env.GATE_LLM_DISPATCH_METRICS;
+      process.env.DATABASE_URL = 'postgres://localhost/ignored_read_only_eval';
+      expect(isTelemetryOptedOut('llm:editorial_review')).toBe(true);
       const res = await recordShadowUsage('llm:editorial_review', { forceInTest: true });
       expect(res).toMatchObject({ allowed: true, shadowed: true, count: null });
     } finally {
       if (prevLedger !== undefined) process.env.GATE_LLM_CALL_LEDGER = prevLedger; else delete process.env.GATE_LLM_CALL_LEDGER;
       if (prevMetrics !== undefined) process.env.GATE_LLM_DISPATCH_METRICS = prevMetrics; else delete process.env.GATE_LLM_DISPATCH_METRICS;
-      if (prevDb !== undefined) process.env.DATABASE_URL = prevDb;
+      if (prevDb !== undefined) process.env.DATABASE_URL = prevDb; else delete process.env.DATABASE_URL;
     }
   });
 
@@ -240,28 +240,18 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
     }
   });
 
-  test('recordStreamedMessage observes inbound voice and outbound collections provider rounds', () => {
-    const metrics = require('../services/llm-dispatch-metrics');
+  test('voice streaming observes provider invocation at start and honors evalHarness exemption', () => {
+    const { RelayConversation } = require('../services/voice-agent/relay-conversation');
     const guard = require('../services/spend-write-guard');
     const spy = jest.spyOn(guard, 'observeLlmDispatch');
     try {
-      metrics.recordStreamedMessage({
-        provider: 'anthropic',
-        requestedModel: MODELS.DEEP,
-        message: { id: 'msg_v1', stop_reason: 'end_turn', content: [{ type: 'text', text: 'hello' }], usage: { input_tokens: 5, output_tokens: 5 } },
-        latencyMs: 50,
-        laneId: 'voice_relay',
-      });
-      metrics.recordStreamedMessage({
-        provider: 'openai',
-        requestedModel: 'gpt-5-mini',
-        message: { id: 'msg_v2', stop_reason: 'end_turn', content: [{ type: 'text', text: 'hello' }], usage: { input_tokens: 5, output_tokens: 5 } },
-        latencyMs: 50,
-        laneId: 'outbound_collections_voice',
-      });
-      expect(spy).toHaveBeenCalledTimes(2);
-      expect(spy).toHaveBeenNthCalledWith(1, expect.objectContaining({ provider: 'anthropic', policy: 'voice_relay' }), { laneId: 'voice_relay' });
-      expect(spy).toHaveBeenNthCalledWith(2, expect.objectContaining({ provider: 'openai', policy: 'outbound_collections_voice' }), { laneId: 'outbound_collections_voice' });
+      RelayConversation.prototype._observeStreamAttempt.call({ _evalHarness: false, _provider: 'anthropic', model: MODELS.VOICE });
+      RelayConversation.prototype._observeStreamAttempt.call({ _evalHarness: true, _provider: 'anthropic', model: MODELS.VOICE });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'anthropic', policy: 'voice_relay' }),
+        { laneId: 'voice_relay' },
+      );
     } finally {
       spy.mockRestore();
     }
