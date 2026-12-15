@@ -298,7 +298,7 @@ async function renderLeadAutoReply(firstName, customerId, { templateKey = 'lead_
 }
 
 const VOICEMAIL_TEXT_DEDUP_WINDOW_MS = 24 * 60 * 60 * 1000;
-const ACTIVE_VOICEMAIL_CLAIM_OUTCOMES = ['claimed', 'sent', 'scheduled'];
+const ACTIVE_VOICEMAIL_CLAIM_OUTCOMES = ['claimed', 'sent', 'scheduled', 'uncertain', 'PROVIDER_FAILURE'];
 
 // Prevent a conflicting lead_auto_reply_biz or Lead Response Agent first-touch
 // text within 24 hours of a voicemail text-back OR an active in-flight

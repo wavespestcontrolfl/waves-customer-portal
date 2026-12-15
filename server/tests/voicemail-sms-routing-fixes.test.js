@@ -2,6 +2,9 @@
 
 const mockState = {
   leadSmsPrior: null,
+  leadRow: { id: '00000000-0000-4000-8000-0000000000d1', phone: '+19415550101', extracted_data: {} },
+  bounceSmsRow: null,
+  bounceClaimRow: null,
   autoReplyPriorVoicemail: null,
   autoReplyVoicemailClaim: null,
   autoReplyVoicemailError: false,
@@ -15,6 +18,9 @@ const mockState = {
 function resetState() {
   Object.assign(mockState, {
     leadSmsPrior: null,
+    leadRow: { id: '00000000-0000-4000-8000-0000000000d1', phone: '+19415550101', extracted_data: {} },
+    bounceSmsRow: null,
+    bounceClaimRow: null,
     autoReplyPriorVoicemail: null,
     autoReplyVoicemailClaim: null,
     autoReplyVoicemailError: false,
@@ -51,7 +57,11 @@ function makeQuery(table) {
     del() { mockState.deletes.push({ table }); return Promise.resolve(1); },
     then(resolve, reject) { return Promise.resolve([{ id: 'row-1', phone: '+19415550101' }]).then(resolve, reject); },
     first() {
+      if (table === 'leads') {
+        return Promise.resolve(mockState.leadRow);
+      }
       if (table === 'voicemail_sms_claims') {
+        if (mockState.bounceClaimRow) return Promise.resolve(mockState.bounceClaimRow);
         if (mockState.autoReplyVoicemailError) return Promise.reject(new Error('db_down'));
         return Promise.resolve(mockState.autoReplyVoicemailClaim);
       }
@@ -59,6 +69,7 @@ function makeQuery(table) {
         return Promise.resolve(mockState.recentLeadClaim);
       }
       if (table === 'sms_log') {
+        if (mockState.bounceSmsRow) return Promise.resolve(mockState.bounceSmsRow);
         const hasType = (t) => filters.some(([a]) => a && typeof a === 'object' && a.message_type === t);
         if (hasType('voicemail_quote_link')) {
           const hasDirection = filters.some(([a]) => a && typeof a === 'object' && a.direction === 'outbound');
@@ -128,7 +139,7 @@ process.env.GATE_VOICEMAIL_LEAD_SMS = 'true';
 process.env.GATE_VOICEMAIL_TEXT_CALLER_ONLY = 'true';
 
 const { countSegments } = require('../services/messaging/segment-counter');
-const { sendVoicemailQuoteLink } = require('../services/voicemail-lead-sms');
+const { sendVoicemailQuoteLink, handleUndeliveredQuoteLink } = require('../services/voicemail-lead-sms');
 const { sendLeadAutoReplyOnce, claimLeadFirstTouch, hasRecentVoicemailText } = require('../services/lead-auto-reply');
 
 const PHONE = '+19415550101';
@@ -196,20 +207,38 @@ describe('PR B1: Voicemail SMS variants (address-heard & WDO inspection)', () =>
     expect(mockMintLeadPrefillToken).not.toHaveBeenCalled();
     expect(mockCreateShortCode).not.toHaveBeenCalled();
 
-    // 10-digit non-US international number (+6595550100) must NOT rewrite to +16595550100 under either gate setting.
+    // 10-digit non-US international number (+6595550100) is rejected before claiming under both gate settings.
     mockSendCustomerMessage.mockClear();
-    const sgOff = await sendVoicemailQuoteLink({
+    const sgDest = await sendVoicemailQuoteLink({
       leadId: LEAD_ID,
       extracted: { first_name: 'Sam', matched_service: 'Pest Control' },
       call: { ...baseCall, from_phone: '+6595550100' },
-      phone: '+16595550100',
+      phone: '+6595550100',
       v2Result: validV2(),
     });
-    expect(sgOff).toEqual({ sent: true });
-    expect(mockSendCustomerMessage.mock.calls[0][0].body).not.toContain('104 Oak Way');
-    expect(mockMintLeadPrefillToken).not.toHaveBeenCalled();
+    expect(sgDest).toEqual({ sent: false, skipped: 'missing_input' });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
 
+    // Caller-only routing never mints another lead's prefill token when stored leads.phone differs from caller ID.
     process.env.GATE_VOICEMAIL_TEXT_CALLER_ONLY = 'true';
+    mockState.leadRow = { id: LEAD_ID, phone: OTHER_PHONE, extracted_data: {} };
+    mockSendCustomerMessage.mockClear();
+    mockMintLeadPrefillToken.mockClear();
+    const mismatchLead = await sendVoicemailQuoteLink({
+      leadId: LEAD_ID,
+      extracted: { first_name: 'Sam', matched_service: 'Pest Control' },
+      call: baseCall,
+      phone: OTHER_PHONE,
+    });
+    expect(mismatchLead).toEqual({ sent: true });
+    expect(mockMintLeadPrefillToken).not.toHaveBeenCalled();
+    expect(mockRenderSmsTemplate).toHaveBeenLastCalledWith(
+      'voicemail_quote_link',
+      expect.objectContaining({ quote_url: 'https://portal.wavespestcontrol.com/quote' }),
+      expect.any(Object),
+    );
+    mockState.leadRow = { id: LEAD_ID, phone: PHONE, extracted_data: {} };
+
     mockSendCustomerMessage.mockClear();
     const sgOn = await sendVoicemailQuoteLink({
       leadId: LEAD_ID,
@@ -462,5 +491,52 @@ describe('PR B1: 24h lead_auto_reply_biz and Lead Response Agent dedup after voi
     expect(res).toEqual({ claimed: true, phoneDigits: '9415550101' });
     expect(mockState.phoneLocks).toEqual([PHONE]);
     expect(trx.transaction).not.toHaveBeenCalled();
+  });
+
+  test('long street fallback drops address_heard label, uncertain provider failure stamps uncertain claim, and bounce reads persisted lead variant', async () => {
+    const call = { id: 'call-1', twilio_call_sid: 'CA00000000000000000000000000000001', direction: 'inbound', from_phone: PHONE };
+    const v2Long = {
+      status: 'valid',
+      extraction: {
+        caller: { relationship_to_property: 'homeowner' },
+        property: { service_address: { street_line_1: '12345 Longbranch Meadowbrook Crestwood Boulevard' } },
+        service_request: { primary_service_category: 'pest_general', service_intent: 'new_service', secondary_categories: [], specific_service_name: null },
+      },
+    };
+    const longStreetRes = await sendVoicemailQuoteLink({
+      leadId: LEAD_ID,
+      extracted: { first_name: 'Sam', matched_service: 'Pest Control' },
+      call,
+      phone: PHONE,
+      v2Result: v2Long,
+    });
+    expect(longStreetRes).toEqual({ sent: true });
+    const longBody = mockSendCustomerMessage.mock.calls[0][0].body;
+    expect(longBody.length).toBeLessThanOrEqual(155);
+    expect(longBody).not.toContain('Meadowbrook');
+    const longNote = mockState.inserts.find((i) => i.table === 'lead_activities');
+    expect(longNote.payload.description).toContain('office follow-up text');
+    expect(longNote.payload.description).not.toContain('address confirmation text');
+
+    resetState();
+    mockSendCustomerMessage.mockResolvedValueOnce({ sent: false, blocked: false, code: 'PROVIDER_FAILURE', deliveryOutcome: 'uncertain' });
+    const unc = await sendVoicemailQuoteLink({
+      leadId: LEAD_ID,
+      extracted: { first_name: 'Sam', matched_service: 'Pest Control' },
+      call,
+      phone: PHONE,
+      v2Result: v2Long,
+    });
+    expect(unc).toEqual({ sent: false, skipped: 'PROVIDER_FAILURE' });
+    expect(mockState.updates.some((u) => u.table === 'voicemail_sms_claims' && u.payload.outcome === 'uncertain')).toBe(true);
+
+    resetState();
+    mockState.bounceSmsRow = { id: 'sms-b1', to_phone: PHONE, metadata: {} };
+    mockState.bounceClaimRow = { lead_id: LEAD_ID };
+    mockState.leadRow = { id: LEAD_ID, next_follow_up_at: null, extracted_data: { quote_link_sms_variant: 'wdo_inspection' } };
+    const bounceRes = await handleUndeliveredQuoteLink({ sid: 'SMbounce1', status: 'undelivered', errorCode: '30006', to: PHONE });
+    expect(bounceRes).toEqual({ handled: true, leadId: LEAD_ID });
+    const bounceNote = mockState.inserts.find((i) => i.table === 'lead_activities');
+    expect(bounceNote.payload.description).toContain('Inspection follow-up text-back never arrived');
   });
 });

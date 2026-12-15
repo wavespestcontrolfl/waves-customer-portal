@@ -82,7 +82,7 @@ function makeBuilder(table) {
   }
   b.first = jest.fn(() => {
     const q = state.firstResults[table] || [];
-    const entry = q.length ? q.shift() : null;
+    const entry = q.length ? q.shift() : (table === 'leads' ? { phone: PHONE } : null);
     if (entry instanceof Error) return Promise.reject(entry);
     return Promise.resolve(entry);
   });

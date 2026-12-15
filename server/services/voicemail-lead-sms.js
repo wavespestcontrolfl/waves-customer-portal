@@ -52,7 +52,7 @@ const { mintLeadPrefillToken } = require('../utils/lead-prefill-token');
 const { createShortCode } = require('./short-url');
 const { autoTextHoldReason } = require('./messaging/auto-text-holds');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
-const { toE164, nanpNationalDigits, isValidNanpNumber } = require('../utils/phone');
+const { nanpNationalDigits, isValidNanpNumber } = require('../utils/phone');
 const { isWdoInspectionRequest } = require('./call-triage-flags');
 
 const MESSAGE_TYPE = 'voicemail_quote_link';
@@ -63,10 +63,9 @@ function maskPhone(value) {
   return digits ? `***${digits.slice(-4)}` : 'unknown';
 }
 
-// Strict NANP E.164 normalization without truncating overlong unprefixed
-// international numbers: nanpNationalDigits accepts only exact 10-digit,
-// 1+10-digit, or +1+10-digit NANP shapes (rejecting e.g. 00449415550101 or
-// +6595550100). Non-NANP '+' strings retain their explicit country code via toE164.
+// Strict NANP E.164 normalization: rejects non-US/international numbers
+// (e.g. +6595550100, 00449415550101) before claiming so downstream
+// normalizeRecipient can never rewrite a 10-digit international number to +1.
 function strictNanpE164(raw) {
   if (!isValidNanpNumber(raw)) return null;
   const ten = nanpNationalDigits(raw);
@@ -74,12 +73,7 @@ function strictNanpE164(raw) {
 }
 
 function normalizePhoneE164(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return null;
-  const nanp = strictNanpE164(trimmed);
-  if (nanp) return nanp;
-  if (trimmed.startsWith('+')) return toE164(trimmed);
-  return null;
+  return strictNanpE164(raw);
 }
 
 function capitalizeName(name) {
@@ -272,12 +266,17 @@ function buildInspectionVoicemailSms({ firstName, street }) {
 function buildAddressHeardVoicemailSms({ firstName, v2ServiceCategory, street }) {
   const name = gsmSafeName(firstName, 'there');
   const svc = v2ServiceLabel(v2ServiceCategory);
-  const candidates = [
+  const withStreet = [
     `Hi ${name}, it's Waves. Got your ${svc} message for ${street} (reply if wrong). Our office will follow up soon. Reply STOP to opt out.`,
     `Hi there, it's Waves. Got your ${svc} message for ${street} (reply if wrong). Our office will follow up soon. Reply STOP to opt out.`,
-    `Hi there, it's Waves. Got your ${svc} message. Our office will follow up soon. Reply STOP to opt out.`,
+    `Hi, it's Waves. Got your message for ${street} (reply if wrong). Our office will follow up soon. Reply STOP to opt out.`,
   ];
-  return fitOneSegmentSms(candidates, FIXED_ADDRESS_FALLBACK);
+  const matched = fitOneSegmentSms(withStreet, '');
+  if (matched) return { body: matched, variant: 'address_heard' };
+  return {
+    body: buildGenericOfficeFollowupSms({ firstName, v2ServiceCategory }),
+    variant: 'office_followup_unverified',
+  };
 }
 
 function buildGenericOfficeFollowupSms({ firstName, v2ServiceCategory }) {
@@ -289,6 +288,15 @@ function buildGenericOfficeFollowupSms({ firstName, v2ServiceCategory }) {
   ], FIXED_ADDRESS_FALLBACK);
 }
 
+async function leadPhoneMatchesRecipient(leadId, phone) {
+  try {
+    const row = await db('leads').where({ id: leadId }).first('phone');
+    return Boolean(row && strictNanpE164(row.phone) === phone);
+  } catch {
+    return false;
+  }
+}
+
 async function renderDirectVoicemailVariant({ leadId, firstName, serviceLabel, v2ServiceCategory, wdoInspection, street }) {
   const templateActive = await renderSmsTemplate(MESSAGE_TYPE, {
     first_name: firstName || 'there',
@@ -297,7 +305,10 @@ async function renderDirectVoicemailVariant({ leadId, firstName, serviceLabel, v
   }, { workflow: MESSAGE_TYPE, entity_type: 'lead', entity_id: leadId });
   if (!templateActive) return { skipped: 'template_disabled' };
   if (wdoInspection) return { body: buildInspectionVoicemailSms({ firstName, street }), quoteUrl: null, variant: 'wdo_inspection' };
-  if (street) return { body: buildAddressHeardVoicemailSms({ firstName, v2ServiceCategory, street }), quoteUrl: null, variant: 'address_heard' };
+  if (street) {
+    const addr = buildAddressHeardVoicemailSms({ firstName, v2ServiceCategory, street });
+    return { body: addr.body, quoteUrl: null, variant: addr.variant };
+  }
   return { body: buildGenericOfficeFollowupSms({ firstName, v2ServiceCategory }), quoteUrl: null, variant: 'office_followup_unverified' };
 }
 
@@ -329,7 +340,11 @@ async function resolveVoicemailSmsCopy({ leadId, extracted, call, phone, callerO
     });
   }
 
-  if (!verifiedCaller) {
+  // Verify both caller ID AND stored leads.phone match the recipient before
+  // minting a bearer prefill token (caller-only routing can override a spoken
+  // callback number that matched a different lead row).
+  const canPrefill = verifiedCaller && await leadPhoneMatchesRecipient(leadId, phone);
+  if (!canPrefill) {
     return renderQuoteLinkVariant({
       leadId, firstName, serviceLabel, quoteUrl: `${PORTAL_BASE_URL}/quote`, variant: 'quote_link_unprefilled',
     });
@@ -366,13 +381,14 @@ async function resolveVoicemailSmsCopy({ leadId, extracted, call, phone, callerO
 // concurrent double-send) — but returns success so the deferred-replay
 // finalize can ride the durable retry rail instead of swallowing a
 // transient DB failure as settled.
-async function stampStatus(leadId, status) {
+async function stampStatus(leadId, status, variant = null) {
   try {
+    const sql = variant
+      ? "jsonb_set(jsonb_set(COALESCE(extracted_data, '{}'::jsonb), '{quote_link_sms_status}', to_jsonb(?::text)), '{quote_link_sms_variant}', to_jsonb(?::text))"
+      : "jsonb_set(COALESCE(extracted_data, '{}'::jsonb), '{quote_link_sms_status}', to_jsonb(?::text))";
+    const bindings = variant ? [status, variant] : [status];
     await db('leads').where({ id: leadId }).update({
-      extracted_data: db.raw(
-        "jsonb_set(COALESCE(extracted_data, '{}'::jsonb), '{quote_link_sms_status}', to_jsonb(?::text))",
-        [status]
-      ),
+      extracted_data: db.raw(sql, bindings),
       updated_at: new Date(),
     });
     return true;
@@ -433,7 +449,7 @@ async function stampPhoneClaim(phone, outcome) {
 async function clearLeadClaim(leadId) {
   try {
     await db('leads').where({ id: leadId }).update({
-      extracted_data: db.raw("COALESCE(extracted_data, '{}'::jsonb) - 'quote_link_sms_status'"),
+      extracted_data: db.raw("COALESCE(extracted_data, '{}'::jsonb) - 'quote_link_sms_status' - 'quote_link_sms_variant'"),
       updated_at: new Date(),
     });
     return true;
@@ -685,7 +701,7 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
     return { sent: false, skipped: 'send_suppressed', code: result.providerMessageId || null };
   }
   if (result.sent) {
-    await stampStatus(leadId, 'sent');
+    await stampStatus(leadId, 'sent', variant);
     await stampPhoneClaim(phone, 'sent');
     await logActivity(leadId, 'sms_sent', `Auto-texted ${variantCopy.sent} after voicemail to ${maskPhone(phone)}`, {
       message_type: MESSAGE_TYPE,
@@ -736,7 +752,7 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
           consent_basis: { status: 'transactional_allowed', source: 'voicemail_text_back' },
         }),
       });
-      await stampStatus(leadId, 'scheduled');
+      await stampStatus(leadId, 'scheduled', variant);
       await stampPhoneClaim(phone, 'scheduled');
       await logActivity(leadId, 'note',
         `${variantCopy.title} queued for ${new Date(result.nextAllowedAt).toISOString()} (${result.code || 'hold'})`,
@@ -752,10 +768,12 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
     }
   }
 
-  // Terminal block: suppression (STOP), no consent, landline validator, etc.
-  // Keep both claims — a blocked prospect must not be retried.
+  // Terminal block or uncertain provider outcome: keep both claims.
+  // Uncertain outcomes stay 'uncertain' so 24h lead auto-reply dedup treats
+  // the voicemail text as possibly delivered until resolved or expired.
+  const deterministicNotSent = result.blocked === true || result.deliveryOutcome === 'not_sent' || result.terminal === true;
   await stampStatus(leadId, 'blocked');
-  await stampPhoneClaim(phone, result.code || 'blocked');
+  await stampPhoneClaim(phone, deterministicNotSent ? (result.code || 'blocked') : 'uncertain');
   await logActivity(leadId, 'note', `${variantCopy.title} blocked: ${result.code || 'unknown'}`, {
     message_type: MESSAGE_TYPE,
     variant,
@@ -776,11 +794,12 @@ async function sendClaimedVoicemailQuoteLink({ leadId, extracted, call, phone, c
  * timeline. Best-effort by contract: never throws, touches only a still-new
  * lead, and only pulls next_follow_up_at EARLIER (never pushes one out).
  */
-function bounceVariantInfo(metadata) {
+function bounceVariantInfo(metadata, leadExtractedData = null) {
   let parsed = {};
   if (metadata && typeof metadata === 'object') parsed = metadata;
   else { try { parsed = JSON.parse(metadata || '{}') || {}; } catch { parsed = {}; } }
-  const variant = parsed.voicemail_sms_variant || null;
+  const leadMeta = leadExtractedData && typeof leadExtractedData === 'object' ? leadExtractedData : {};
+  const variant = parsed.voicemail_sms_variant || leadMeta.quote_link_sms_variant || null;
   const copy = variant ? variantTimelineCopy(variant) : { title: 'Voicemail text-back' };
   return { variant: variant || 'quote_link', title: copy.title };
 }
@@ -792,7 +811,6 @@ async function handleUndeliveredQuoteLink({ sid, status, errorCode, to } = {}) {
       .where({ twilio_sid: sid, message_type: MESSAGE_TYPE, direction: 'outbound' })
       .first('id', 'to_phone', 'metadata');
     if (!row) return { handled: false, reason: 'not_quote_link' };
-    const bounce = bounceVariantInfo(row.metadata);
     const phone = normalizePhoneE164(to || row.to_phone);
     if (!phone) return { handled: false, reason: 'no_phone' };
 
@@ -834,7 +852,7 @@ async function handleUndeliveredQuoteLink({ sid, status, errorCode, to } = {}) {
           .where('id', claim.lead_id)
           .where('status', 'new')
           .whereNull('deleted_at')
-          .first('id', 'next_follow_up_at');
+          .first('id', 'next_follow_up_at', 'extracted_data');
         if (!lead) return { handled: false, reason: 'claimed_lead_not_open' };
       } else {
         // No claim row at all (pre-claims-table sends) — newest still-new
@@ -845,9 +863,10 @@ async function handleUndeliveredQuoteLink({ sid, status, errorCode, to } = {}) {
           .whereNull('deleted_at')
           .where('created_at', '>=', new Date(Date.now() - 14 * 24 * 60 * 60 * 1000))
           .orderBy('created_at', 'desc')
-          .first('id', 'next_follow_up_at');
+          .first('id', 'next_follow_up_at', 'extracted_data');
         if (!lead) return { handled: false, reason: 'no_open_lead' };
       }
+      const bounce = bounceVariantInfo(row.metadata, lead.extracted_data);
 
       const now = new Date();
       // Single guarded UPDATE, not read-then-write: only pull the follow-up
