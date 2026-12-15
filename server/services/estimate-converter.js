@@ -4245,6 +4245,9 @@ const {
   shouldPrePassPestLock,
   resolveReservedRowIdentity,
   guardCrossProgramSeedBinding,
+  canonicalGuardServiceTypeForReservedRow,
+  addReservedRowsToLockPrePass,
+  relinkAndSeedSecondaryReservedRows,
   adoptedChildNotesForEstimate,
   matchesReservedOrUpgradeable,
 } = require('./estimate-adopted-upgrade').createAdoptedUpgradeHelpers({
@@ -4257,6 +4260,11 @@ const {
   isPalmInjectionFamily,
   seedFamilyForReservedIdentity,
   recurringServiceForScheduledRow,
+  guardServiceTypeFor,
+  converterFollowUpSeedingPattern,
+  seedRecurringFollowUpsForParent,
+  registerSeededFollowUpReminders,
+  isCatalogCapacityError,
   assertV2CatalogAllowance,
   assertPalmCatalogPresent,
   lockCatalogForRelink: (trx) => require('./scheduling/catalog-lock').lockCatalogIdentity(trx),
@@ -7039,11 +7047,10 @@ const EstimateConverter = {
           const { remaining, combos, standalone } = combinedScheduling;
           if (reservationRowsExist) {
             for (const unit of standalone) await addUnit(unit.service.name, unit.catalogServiceKey);
-            const reservedStart = reservedRows[0] || null;
-            if (reservedStart) {
-              await addUnit(reservedStart.service_type, null, reservedStart.service_id || null);
-              for (const combo of combos) await addUnit(combo.route.name, combo.route.catalogServiceKey);
-            }
+            await addReservedRowsToLockPrePass({
+              lockTrx, reservedRows, combos, recurringServices: recurringServicesForConversion,
+              inferredFrequencyKey, acceptedPlanFrequency, addUnit,
+            });
             // Promoted `remaining` units (termite/bond + mosquito) take their
             // series locks inside the reservation loop — they must join this
             // sorted pre-pass union or two concurrent accepts can invert
@@ -8091,7 +8098,9 @@ const EstimateConverter = {
               const { matches, guardError } = await RecurringAppointmentSeeder.checkActiveSeriesLocked(trx, {
                 customerId,
                 serviceId: reservedStart.service_id || null,
-                serviceType: guardServiceTypeFor(reservedStart.service_type) || null,
+                serviceType: canonicalGuardServiceTypeForReservedRow({
+                  seedSvc, reservedRow: reservedStart, resolvedFamily: reservedIdentityFamily,
+                }),
                 excludeParentId: reservedStart.id,
                 serviceAddressScope: seriesAddressScope,
               });
@@ -8140,6 +8149,12 @@ const EstimateConverter = {
           if (seedErr.code === 'PALM_RECURRING_CATALOG_MISSING') throw seedErr;
           logger.error(`[estimate-converter] Failed to seed recurring follow-ups for estimate ${estimateId}: ${seedErr.message}`);
         }
+        scheduledCount += await relinkAndSeedSecondaryReservedRows({
+          reservedRows, reservedStart, recurringServicesForConversion, reservedServiceKeyById,
+          separateReservedPrograms, inferredFrequencyKey, acceptedPlanFrequency, customerId,
+          seriesAddressScope, runSeedingStep, registerSeededRowsInline, deferFollowUpReminderRegistration,
+          deferredFollowUpReminderRows, seedsInOwnTransaction, billingTerm, estimateId, opts,
+        });
       }
     } else if (skipAutoSchedule) {
       logger.info(

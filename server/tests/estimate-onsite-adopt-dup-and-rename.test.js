@@ -1082,4 +1082,177 @@ describe('convertEstimate end-to-end: on-site one-time visit adoption under sepa
       expect(child.recurring_pattern).toBe('bimonthly');
     }
   });
+
+  test('multi-reserved Pest + Lawn accept upgrades and seeds BOTH reserved visits (4 Pest + 6 Lawn = 10 total, zero duplicates)', async () => {
+    const bundleEst = {
+      id: 'est-multi-reserved-pl',
+      customer_id: 'cust-jordan',
+      property_id: 'prop-jordan',
+      address: '410 Pinecrest Ln, Bradenton, FL 34211',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      accepted_frequency_key: 'quarterly',
+      annual_total: 1140,
+      monthly_total: 95,
+      estimate_data: {
+        customerSelection: { frequency: 'quarterly' },
+        result: {
+          recurring: {
+            services: [
+              { service: 'pest_control', name: 'Quarterly Pest Control', frequency: 'quarterly', visitsPerYear: 4, annual: 420, mo: 35, perTreatment: 105 },
+              { service: 'lawn_care', name: 'Lawn Care', frequency: 'bimonthly', visitsPerYear: 6, annual: 720, mo: 60, perTreatment: 120 },
+            ],
+          },
+        },
+      },
+    };
+    const db = makeStatefulConversionDb({
+      estimate: bundleEst,
+      customer: baseCustomer(),
+      visits: [
+        {
+          id: 'visit-multi-pest-1',
+          customer_id: 'cust-jordan',
+          technician_id: 'tech-1',
+          source_estimate_id: 'est-multi-reserved-pl',
+          service_id: 'svc-ot-pest',
+          service_key_snapshot: 'one_time_pest_control',
+          service_type: 'One-Time Pest Control Service',
+          scheduled_date: '2026-12-21',
+          window_start: '09:00',
+          window_end: '10:00',
+          status: 'confirmed',
+          is_recurring: false,
+          recurring_parent_id: null,
+          reservation_expires_at: null,
+          estimated_price: 105,
+          payment_method_preference: 'pay_at_visit',
+        },
+        {
+          id: 'visit-multi-lawn-1',
+          customer_id: 'cust-jordan',
+          technician_id: 'tech-1',
+          source_estimate_id: 'est-multi-reserved-pl',
+          service_id: 'svc-ot-lawn',
+          service_key_snapshot: 'lawn_care_one_time',
+          service_type: 'One-Time Lawn Care Service',
+          scheduled_date: '2026-12-22',
+          window_start: '13:00',
+          window_end: '14:00',
+          status: 'confirmed',
+          is_recurring: false,
+          recurring_parent_id: null,
+          reservation_expires_at: null,
+          estimated_price: 120,
+          payment_method_preference: 'pay_at_visit',
+        },
+      ],
+    });
+
+    await EstimateConverter.convertEstimate('est-multi-reserved-pl', {
+      database: db,
+      billingTerm: 'standard',
+      separateFirstVisitServices: true,
+      skipAutoSchedule: true,
+      skipMembershipEmail: true,
+      deferFollowUpReminderRegistration: true,
+      deferCommercialScheduleNotification: true,
+      adoptedExistingAppointmentId: 'visit-multi-pest-1',
+    });
+
+    expect(db.state.visits).toHaveLength(10);
+    const pestParent = db.state.visits.find((v) => v.id === 'visit-multi-pest-1');
+    const lawnParent = db.state.visits.find((v) => v.id === 'visit-multi-lawn-1');
+    expect(pestParent).toMatchObject({
+      service_id: 'svc-q-pest',
+      service_key_snapshot: 'pest_general_quarterly',
+      service_type: 'Quarterly Pest Control Service',
+      is_recurring: true,
+      recurring_pattern: 'quarterly',
+    });
+    expect(lawnParent).toMatchObject({
+      service_id: 'svc-bm-lawn',
+      service_key_snapshot: 'lawn_care_recurring',
+      service_type: 'Bi-Monthly Lawn Care Service',
+      is_recurring: true,
+      recurring_pattern: 'bimonthly',
+    });
+    expect(db.state.visits.filter((v) => v.recurring_parent_id === 'visit-multi-pest-1')).toHaveLength(3);
+    expect(db.state.visits.filter((v) => v.recurring_parent_id === 'visit-multi-lawn-1')).toHaveLength(5);
+  });
+
+  test('adopted mosquito_one_time visit with stale "Pest Control" label on Pest + Mosquito bundle does not collide with promoted Pest series and seeds all 11 mosquito follow-ups', async () => {
+    const pmEst = {
+      id: 'est-stale-label-mosq-pest',
+      customer_id: 'cust-jordan',
+      property_id: 'prop-jordan',
+      address: '410 Pinecrest Ln, Bradenton, FL 34211',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      accepted_frequency_key: 'quarterly',
+      annual_total: 1020,
+      monthly_total: 85,
+      estimate_data: {
+        customerSelection: { frequency: 'quarterly' },
+        result: {
+          recurring: {
+            services: [
+              { service: 'pest_control', name: 'Quarterly Pest Control', frequency: 'quarterly', visitsPerYear: 4, annual: 420, mo: 35, perTreatment: 105 },
+              { service: 'mosquito', name: 'Mosquito Control', frequency: 'monthly', visitsPerYear: 12, annual: 600, mo: 50, perTreatment: 50 },
+            ],
+          },
+        },
+      },
+    };
+    const db = makeStatefulConversionDb({
+      estimate: pmEst,
+      customer: baseCustomer(),
+      visits: [
+        {
+          id: 'visit-mosq-stale-label',
+          customer_id: 'cust-jordan',
+          technician_id: 'tech-1',
+          source_estimate_id: 'est-stale-label-mosq-pest',
+          service_id: 'svc-ot-mosq',
+          service_key_snapshot: 'mosquito_one_time',
+          service_type: 'Pest Control',
+          scheduled_date: '2026-12-21',
+          window_start: '10:00',
+          window_end: '11:00',
+          status: 'on_site',
+          is_recurring: false,
+          recurring_parent_id: null,
+          reservation_expires_at: null,
+          estimated_price: 50,
+          payment_method_preference: 'pay_at_visit',
+        },
+      ],
+    });
+
+    await EstimateConverter.convertEstimate('est-stale-label-mosq-pest', {
+      database: db,
+      billingTerm: 'standard',
+      separateFirstVisitServices: true,
+      skipAutoSchedule: true,
+      skipMembershipEmail: true,
+      deferFollowUpReminderRegistration: true,
+      deferCommercialScheduleNotification: true,
+      adoptedExistingAppointmentId: 'visit-mosq-stale-label',
+    });
+
+    const mosqParent = db.state.visits.find((v) => v.id === 'visit-mosq-stale-label');
+    expect(mosqParent).toMatchObject({
+      service_id: 'svc-m-mosq',
+      service_key_snapshot: 'mosquito_monthly',
+      // Preserved custom/stale office label stays intact while catalog identity upgrades
+      service_type: 'Pest Control',
+      is_recurring: true,
+      recurring_pattern: 'monthly',
+    });
+    const mosqChildren = db.state.visits.filter((v) => v.recurring_parent_id === 'visit-mosq-stale-label');
+    expect(mosqChildren).toHaveLength(11);
+    const pestVisits = db.state.visits.filter((v) => v.service_id === 'svc-q-pest');
+    expect(pestVisits).toHaveLength(4);
+    expect(db.state.visits).toHaveLength(16);
+  });
 });

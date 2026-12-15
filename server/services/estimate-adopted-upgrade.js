@@ -1,15 +1,7 @@
 'use strict';
 
-/**
- * Helpers for upgrading an adopted/existing one-time visit in place during
- * recurring estimate conversion (owner ruling 2026-12-14, `rename standard`).
- *
- * Keeps distinct service programs strictly separate (pest_control, lawn_care,
- * tree_shrub, mosquito, termite_bait, rodent_bait, palm_injection) so
- * multi-service bundles still promote companion programs, while preventing
- * same-program same-day duplicates and renaming standard system one-time
- * labels to the accepted recurring catalog row's name.
- */
+// Helpers for upgrading an adopted/existing one-time visit in place during
+// recurring estimate conversion (owner ruling 2026-12-14, `rename standard`).
 const logger = require('./logger');
 const RecurringAppointmentSeeder = require('./recurring-appointment-seeder');
 
@@ -18,9 +10,7 @@ const MOSQUITO_CADENCE_CATALOG_KEYS = {
   [RecurringAppointmentSeeder.SEASONAL_FEB_OCT]: 'mosquito_seasonal',
 };
 
-const RODENT_BAIT_CADENCE_CATALOG_KEYS = {
-  quarterly: 'rodent_bait_quarterly',
-};
+const RODENT_BAIT_CADENCE_CATALOG_KEYS = { quarterly: 'rodent_bait_quarterly' };
 
 const STANDARD_ONETIME_UPGRADE_FAMILY_BY_KEY = {
   one_time_pest_control: 'pest_control',
@@ -29,40 +19,38 @@ const STANDARD_ONETIME_UPGRADE_FAMILY_BY_KEY = {
   rodent_general_one_time: 'rodent_bait',
 };
 
+const CANONICAL_GUARD_LABEL_BY_FAMILY = {
+  pest_control: 'Pest Control',
+  lawn_care: 'Lawn Care',
+  tree_shrub: 'Tree & Shrub Care',
+  mosquito: 'Mosquito Control',
+  rodent_bait: 'Rodent Bait Station',
+  termite_bait: 'Termite Bait Station',
+  palm_injection: 'Palm Injection',
+};
+
 const STANDARD_ONETIME_LABELS_BY_FAMILY = {
   pest_control: new Set([
-    'one-time pest control service',
-    'one-time pest control',
-    'one-time pest treatment',
-    'one-time pest treatment service',
-    'one-time general pest control',
-    'one-time general pest control service',
+    'one-time pest control service', 'one-time pest control',
+    'one-time pest treatment', 'one-time pest treatment service',
+    'one-time general pest control', 'one-time general pest control service',
   ]),
   lawn_care: new Set([
-    'one-time lawn care service',
-    'one-time lawn care',
-    'one-time lawn treatment',
-    'one-time lawn treatment service',
+    'one-time lawn care service', 'one-time lawn care',
+    'one-time lawn treatment', 'one-time lawn treatment service',
   ]),
   mosquito: new Set([
-    'one-time mosquito control service',
-    'one-time mosquito control',
-    'one-time mosquito treatment',
-    'one-time mosquito treatment service',
+    'one-time mosquito control service', 'one-time mosquito control',
+    'one-time mosquito treatment', 'one-time mosquito treatment service',
   ]),
   rodent_bait: new Set([
-    'rodent pest control',
-    'rodent pest control service',
-    'one-time rodent pest control',
-    'one-time rodent pest control service',
-    'one-time rodent control',
-    'one-time rodent control service',
+    'rodent pest control', 'rodent pest control service',
+    'one-time rodent pest control', 'one-time rodent pest control service',
+    'one-time rodent control', 'one-time rodent control service',
   ]),
 };
 
-function normalizeStandardServiceLabel(label) {
-  return String(label || '').trim().toLowerCase().replace(/\s+/g, ' ');
-}
+const normalizeStandardServiceLabel = (label) => String(label || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 function buildCadenceEntries(deps) {
   return [
@@ -97,21 +85,15 @@ function programFamiliesForDuplicateGuard(deps, rowOrUnit, catalogKey = null) {
     const upgradeFam = upgradeableProgramFamilyForCatalogKey(deps, key);
     if (upgradeFam) return [upgradeFam];
     const comboFams = deps.comboRouteFamiliesFromCatalogKey(key);
-    if (comboFams.length) return comboFams;
-    return [key];
+    return comboFams.length ? comboFams : [key];
   }
   const fam = deps.seedingFamilyKey(rowOrUnit?.service || rowOrUnit || {}, rowOrUnit || {});
   return fam && fam !== 'service' ? [fam] : [];
 }
 
 function promotedUnitDuplicatesReservedOnDate(deps, {
-  unit,
-  unitDate,
-  reservedRows = [],
-  reservedServiceKeyById = null,
-  pendingRewriteKeyByRowId = null,
-  separateReservedPrograms = false,
-  estimateHasOneTimePalmItem = false,
+  unit, unitDate, reservedRows = [], reservedServiceKeyById = null,
+  pendingRewriteKeyByRowId = null, separateReservedPrograms = false, estimateHasOneTimePalmItem = false,
 } = {}) {
   if (!unit || !unitDate || !Array.isArray(reservedRows) || !reservedRows.length) return false;
   const unitIsPalmInjection = unit.catalogServiceKey === 'palm_injection_semiannual';
@@ -123,9 +105,7 @@ function promotedUnitDuplicatesReservedOnDate(deps, {
       || reservedServiceKeyById?.get(row.service_id)
       || String(row?.service_key_snapshot || '')
       || null;
-    if (unitIsPalmInjection && estimateHasOneTimePalmItem) {
-      return reservedKey === 'palm_injection_semiannual';
-    }
+    if (unitIsPalmInjection && estimateHasOneTimePalmItem) return reservedKey === 'palm_injection_semiannual';
     const reservedFamilies = programFamiliesForDuplicateGuard(deps, row, reservedKey);
     return reservedFamilies.some((fam) => unitFamilies.includes(fam));
   });
@@ -134,12 +114,9 @@ function promotedUnitDuplicatesReservedOnDate(deps, {
 function shouldRenameStandardOneTimeVisit(deps, row, { priorCatalogKey = null, targetFamily = null } = {}) {
   if (!row || !targetFamily) return false;
   const allowedLabels = STANDARD_ONETIME_LABELS_BY_FAMILY[targetFamily];
-  if (!allowedLabels) return false;
-  const normalized = normalizeStandardServiceLabel(row.service_type);
-  if (!allowedLabels.has(normalized)) return false;
+  if (!allowedLabels || !allowedLabels.has(normalizeStandardServiceLabel(row.service_type))) return false;
   const priorKey = String(priorCatalogKey || '').trim();
-  if (priorKey && upgradeableProgramFamilyForCatalogKey(deps, priorKey) !== targetFamily) return false;
-  return true;
+  return !priorKey || upgradeableProgramFamilyForCatalogKey(deps, priorKey) === targetFamily;
 }
 
 function isCrossProgramOneTimeRelinkMismatch(row, { priorCatalogKey = null, targetFamily = null } = {}) {
@@ -159,8 +136,7 @@ function isCrossProgramOneTimeRelinkMismatch(row, { priorCatalogKey = null, targ
 function resolveReservedCatalogKeyForFamily(deps, reservedFam, reservedSeedingPattern, seedSvc, reservedStart) {
   if (reservedFam === 'palm_injection') {
     return (reservedSeedingPattern === 'semiannual' && deps.isPalmInjectionFamily(seedSvc || {}, reservedStart))
-      ? 'palm_injection_semiannual'
-      : null;
+      ? 'palm_injection_semiannual' : null;
   }
   const mapByFamily = {
     lawn_care: deps.lawnCadenceCatalogKeys,
@@ -177,22 +153,14 @@ async function relabelAdoptedVisitReminder(trx, visitId, serviceName) {
     const relabel = (conn) => conn('appointment_reminders')
       .where({ scheduled_service_id: visitId })
       .update({ service_type: serviceName, updated_at: new Date() });
-    if (trx.isTransaction && typeof trx.transaction === 'function') {
-      await trx.transaction(relabel);
-    } else {
-      await relabel(trx);
-    }
+    if (trx.isTransaction && typeof trx.transaction === 'function') await trx.transaction(relabel);
+    else await relabel(trx);
   } catch (reminderErr) {
     logger.warn(`[estimate-converter] reminder relabel failed for reserved row ${visitId}: ${reminderErr.message}`);
   }
 }
 
-async function applyReservedParentRelinkPatch(trx, {
-  reservedStart,
-  catalogRow,
-  needsIdentityRelink,
-  shouldRenameStandard,
-}) {
+async function applyReservedParentRelinkPatch(trx, { reservedStart, catalogRow, needsIdentityRelink, shouldRenameStandard }) {
   const relinkPatch = {};
   if (needsIdentityRelink) {
     relinkPatch.service_id = catalogRow.id;
@@ -219,41 +187,27 @@ function shouldRenameRelinkedRow(deps, catalogRow, reservedStart, { priorCatalog
 }
 
 async function relinkReservedParentCatalog(deps, trx, {
-  reservedStart,
-  seedSvc,
-  reservedSeedingPattern,
-  reservedKeyForSeed,
-  capacitySnapshot,
+  reservedStart, seedSvc, reservedSeedingPattern, reservedKeyForSeed, capacitySnapshot,
 }) {
   const reservedFam = deps.seedingFamilyKey(seedSvc || {}, reservedStart);
-  const reservedCatalogKey = resolveReservedCatalogKeyForFamily(
-    deps, reservedFam, reservedSeedingPattern, seedSvc, reservedStart,
-  );
-  if (!reservedCatalogKey || isCrossProgramOneTimeRelinkMismatch(reservedStart, {
-    priorCatalogKey: reservedKeyForSeed,
-    targetFamily: reservedFam,
-  })) {
+  const reservedCatalogKey = resolveReservedCatalogKeyForFamily(deps, reservedFam, reservedSeedingPattern, seedSvc, reservedStart);
+  if (!reservedCatalogKey || isCrossProgramOneTimeRelinkMismatch(reservedStart, { priorCatalogKey: reservedKeyForSeed, targetFamily: reservedFam })) {
     return;
   }
-  const protectV2Parent = reservedStart.reservation_policy_version === 2
-    && capacitySnapshot?.version !== 1;
+  const protectV2Parent = reservedStart.reservation_policy_version === 2 && capacitySnapshot?.version !== 1;
   try {
     const catalogQuery = trx('services').where({ service_key: reservedCatalogKey });
     if (protectV2Parent) await deps.lockCatalogForRelink(trx);
-    const catalogRow = await catalogQuery.first('id', 'name', 'service_key', 'default_duration_minutes', 'min_duration_minutes',
-      'max_duration_minutes', 'scheduling_duration_policy');
-    if (catalogRow && protectV2Parent) {
-      deps.assertV2CatalogAllowance(catalogRow, reservedStart.estimated_duration_minutes);
-    }
+    const catalogRow = await catalogQuery.first(
+      'id', 'name', 'service_key', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy',
+    );
+    if (catalogRow && protectV2Parent) deps.assertV2CatalogAllowance(catalogRow, reservedStart.estimated_duration_minutes);
     const needsIdentityRelink = !!catalogRow && reservedStart.service_id !== catalogRow.id;
     const shouldRenameStandard = shouldRenameRelinkedRow(deps, catalogRow, reservedStart, {
-      priorCatalogKey: reservedKeyForSeed,
-      targetFamily: reservedFam,
+      priorCatalogKey: reservedKeyForSeed, targetFamily: reservedFam,
     });
     if (needsIdentityRelink || shouldRenameStandard) {
-      await applyReservedParentRelinkPatch(trx, {
-        reservedStart, catalogRow, needsIdentityRelink, shouldRenameStandard,
-      });
+      await applyReservedParentRelinkPatch(trx, { reservedStart, catalogRow, needsIdentityRelink, shouldRenameStandard });
     }
     deps.assertPalmCatalogPresent(catalogRow, reservedCatalogKey);
   } catch (relinkErr) {
@@ -263,41 +217,118 @@ async function relinkReservedParentCatalog(deps, trx, {
 
 function shouldPrePassPestLock({ key, prePassRetiredPestPair, combinedCapacity, opts }) {
   return key === 'pest_control' && (
-    prePassRetiredPestPair
-    || combinedCapacity
-    || opts.separateFirstVisitServices === true
-    || opts.singleFirstVisitBilling === true
+    prePassRetiredPestPair || combinedCapacity
+    || opts.separateFirstVisitServices === true || opts.singleFirstVisitBilling === true
   );
 }
 
-function resolveReservedRowIdentity(deps, {
-  reservedStart,
-  reservedServiceKeyById,
-  separateReservedPrograms,
-}) {
+function resolveReservedRowIdentity(deps, { reservedStart, reservedServiceKeyById, separateReservedPrograms }) {
   const reservedKeyForSeed = reservedServiceKeyById.get(reservedStart.service_id)
     || String(reservedStart.service_key_snapshot || '') || null;
   const reservedIdentityFamily = separateReservedPrograms
-    ? (deps.seedFamilyForReservedIdentity(reservedKeyForSeed)
-      || upgradeableProgramFamilyForCatalogKey(deps, reservedKeyForSeed))
+    ? (deps.seedFamilyForReservedIdentity(reservedKeyForSeed) || upgradeableProgramFamilyForCatalogKey(deps, reservedKeyForSeed))
     : upgradeableProgramFamilyForCatalogKey(deps, reservedKeyForSeed);
   return { reservedKeyForSeed, reservedIdentityFamily };
 }
 
 function guardCrossProgramSeedBinding(deps, reservedGuardSvc, reservedStart, reservedKeyForSeed) {
   if (!reservedGuardSvc) return null;
-  if (isCrossProgramOneTimeRelinkMismatch(reservedStart, {
-    priorCatalogKey: reservedKeyForSeed,
-    targetFamily: deps.seedingFamilyKey(reservedGuardSvc, reservedStart),
-  })) {
-    return null;
+  const targetFamily = deps.seedingFamilyKey(reservedGuardSvc, reservedStart);
+  return isCrossProgramOneTimeRelinkMismatch(reservedStart, { priorCatalogKey: reservedKeyForSeed, targetFamily })
+    ? null : reservedGuardSvc;
+}
+
+function canonicalGuardServiceTypeForReservedRow(deps, { seedSvc, reservedRow, resolvedFamily = null }) {
+  const targetFamily = resolvedFamily || (seedSvc ? deps.seedingFamilyKey(seedSvc, reservedRow || {}) : null);
+  const canonical = targetFamily ? CANONICAL_GUARD_LABEL_BY_FAMILY[targetFamily] : null;
+  return canonical ? (deps.guardServiceTypeFor(canonical) || null) : (deps.guardServiceTypeFor(reservedRow?.service_type) || null);
+}
+
+function resolveReservedRowLockTarget(deps, { row, keyById, recurringServices, inferredFrequencyKey, acceptedPlanFrequency }) {
+  const rowKey = keyById.get(row.service_id) || String(row.service_key_snapshot || '') || null;
+  const resolvedFam = deps.seedFamilyForReservedIdentity(rowKey) || upgradeableProgramFamilyForCatalogKey(deps, rowKey);
+  const guardLabel = canonicalGuardServiceTypeForReservedRow(deps, { seedSvc: null, reservedRow: row, resolvedFamily: resolvedFam });
+  const matchedSvc = resolvedFam ? recurringServices.find((svc) => deps.seedingFamilyKey(svc, {}) === resolvedFam) : null;
+  const pattern = matchedSvc ? deps.converterFollowUpSeedingPattern(matchedSvc, row, inferredFrequencyKey, acceptedPlanFrequency) : null;
+  const targetCatalogKey = (resolvedFam && pattern) ? resolveReservedCatalogKeyForFamily(deps, resolvedFam, pattern, matchedSvc, row) : null;
+  return { serviceType: guardLabel || row.service_type, catalogServiceKey: targetCatalogKey, knownServiceId: targetCatalogKey ? null : (row.service_id || null) };
+}
+
+async function addReservedRowsToLockPrePass(deps, {
+  lockTrx, reservedRows = [], combos = [], recurringServices = [], inferredFrequencyKey, acceptedPlanFrequency, addUnit,
+}) {
+  if (!Array.isArray(reservedRows) || !reservedRows.length) return;
+  const ids = [...new Set(reservedRows.map((row) => row?.service_id).filter(Boolean))];
+  const keyById = new Map();
+  if (ids.length) {
+    const svcRows = await lockTrx('services').whereIn('id', ids).select('id', 'service_key');
+    for (const r of svcRows) keyById.set(r.id, r.service_key);
   }
-  return reservedGuardSvc;
+  for (const row of reservedRows) {
+    const target = resolveReservedRowLockTarget(deps, { row, keyById, recurringServices, inferredFrequencyKey, acceptedPlanFrequency });
+    await addUnit(target.serviceType, target.catalogServiceKey, target.knownServiceId);
+  }
+  for (const combo of combos) await addUnit(combo.route.name, combo.route.catalogServiceKey);
+}
+
+async function seedOneSecondaryReservedRow(deps, row, ctx) {
+  const { reservedKeyForSeed, reservedIdentityFamily } = resolveReservedRowIdentity(deps, {
+    reservedStart: row, reservedServiceKeyById: ctx.reservedServiceKeyById, separateReservedPrograms: ctx.separateReservedPrograms,
+  });
+  if (!reservedIdentityFamily) return 0;
+  const matchedSvc = ctx.recurringServicesForConversion.find((svc) => deps.seedingFamilyKey(svc, {}) === reservedIdentityFamily);
+  const seedSvc = guardCrossProgramSeedBinding(deps, matchedSvc, row, reservedKeyForSeed);
+  if (!seedSvc) return 0;
+  const pattern = deps.converterFollowUpSeedingPattern(seedSvc, row, ctx.inferredFrequencyKey, ctx.acceptedPlanFrequency);
+  if (!pattern) return 0;
+  const outcome = await ctx.runSeedingStep(async (trx) => {
+    await relinkReservedParentCatalog(deps, trx, {
+      reservedStart: row, seedSvc, reservedSeedingPattern: pattern, reservedKeyForSeed, capacitySnapshot: null,
+    });
+    const { matches, guardError } = await RecurringAppointmentSeeder.checkActiveSeriesLocked(trx, {
+      customerId: ctx.customerId,
+      serviceId: row.service_id || null,
+      serviceType: canonicalGuardServiceTypeForReservedRow(deps, { seedSvc, reservedRow: row, resolvedFamily: reservedIdentityFamily }),
+      excludeParentId: row.id,
+      serviceAddressScope: ctx.seriesAddressScope,
+    });
+    if (guardError) logger.warn(`[estimate-converter] duplicate-series guard failed on secondary reserved row: ${guardError.message}`);
+    if (matches.length > 0) return { kept: matches[0] };
+    const seedResult = await deps.seedRecurringFollowUpsForParent(trx, row, seedSvc, {
+      fallbackFrequency: ctx.inferredFrequencyKey,
+      acceptedPlanFrequency: ctx.acceptedPlanFrequency,
+      registerReminders: ctx.registerSeededRowsInline,
+      annualPrepay: ctx.billingTerm === 'prepay_annual',
+      childNotes: adoptedChildNotesForEstimate(ctx.opts, row, ctx.estimateId),
+    });
+    return { seedResult };
+  });
+  if (outcome.kept || !outcome.seedResult) return 0;
+  if (ctx.deferFollowUpReminderRegistration && Array.isArray(outcome.seedResult.insertedRows)) {
+    ctx.deferredFollowUpReminderRows.push(...outcome.seedResult.insertedRows);
+  } else if (ctx.seedsInOwnTransaction) {
+    await deps.registerSeededFollowUpReminders(outcome.seedResult.insertedRows, ctx.customerId);
+  }
+  return outcome.seedResult.insertedCount || 0;
+}
+
+async function relinkAndSeedSecondaryReservedRows(deps, ctx) {
+  const extras = Array.isArray(ctx.reservedRows) ? ctx.reservedRows.slice(1) : [];
+  let addedCount = 0;
+  for (const row of extras) {
+    if (!row || (ctx.reservedStart && row.id === ctx.reservedStart.id)) continue;
+    try {
+      addedCount += await seedOneSecondaryReservedRow(deps, row, ctx);
+    } catch (err) {
+      if (deps.isCatalogCapacityError(err) || err.code === 'PALM_RECURRING_CATALOG_MISSING') throw err;
+      logger.error(`[estimate-converter] Failed to upgrade/seed secondary reserved row ${row.id} for estimate ${ctx.estimateId}: ${err.message}`);
+    }
+  }
+  return addedCount;
 }
 
 function adoptedChildNotesForEstimate(opts, reservedStart, estimateId) {
-  const isAdopted = !!opts.adoptedExistingAppointmentId
-    && String(reservedStart.id) === String(opts.adoptedExistingAppointmentId);
+  const isAdopted = !!opts.adoptedExistingAppointmentId && String(reservedStart.id) === String(opts.adoptedExistingAppointmentId);
   return isAdopted ? `Auto-scheduled follow-up from estimate #${estimateId}.` : undefined;
 }
 
@@ -313,6 +344,9 @@ function createAdoptedUpgradeHelpers(rawDeps) {
     shouldPrePassPestLock,
     resolveReservedRowIdentity: (args) => resolveReservedRowIdentity(deps, args),
     guardCrossProgramSeedBinding: (svc, start, key) => guardCrossProgramSeedBinding(deps, svc, start, key),
+    canonicalGuardServiceTypeForReservedRow: (args) => canonicalGuardServiceTypeForReservedRow(deps, args),
+    addReservedRowsToLockPrePass: (args) => addReservedRowsToLockPrePass(deps, args),
+    relinkAndSeedSecondaryReservedRows: (ctx) => relinkAndSeedSecondaryReservedRows(deps, ctx),
     adoptedChildNotesForEstimate,
     matchesReservedOrUpgradeable: (idMatch, resKey, unitKey) => idMatch || sameUpgradeableProgram(deps, resKey, unitKey),
   };
@@ -323,5 +357,6 @@ module.exports = {
   RODENT_BAIT_CADENCE_CATALOG_KEYS,
   STANDARD_ONETIME_UPGRADE_FAMILY_BY_KEY,
   STANDARD_ONETIME_LABELS_BY_FAMILY,
+  CANONICAL_GUARD_LABEL_BY_FAMILY,
   createAdoptedUpgradeHelpers,
 };
