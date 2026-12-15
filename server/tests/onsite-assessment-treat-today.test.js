@@ -42,7 +42,9 @@ const { createScheduledService } = require('../services/booking/create-scheduled
 const { closeAssessment } = require('../services/assessment-estimate-closeout');
 const { notifyAdmin } = require('../services/notification-service');
 jest.mock('../services/tech-notify', () => ({ sendTechNotification: jest.fn().mockResolvedValue(true) }));
+jest.mock('../services/package-followup-booking', () => ({ ensurePackageFollowUpVisit: jest.fn().mockResolvedValue(null) }));
 const { sendTechNotification } = require('../services/tech-notify');
+const { ensurePackageFollowUpVisit } = require('../services/package-followup-booking');
 
 const svc = require('../services/onsite-assessment-treat-today');
 
@@ -696,5 +698,23 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
       treatAsOneTime: true,
       catalogRow: { service_key: 'cockroach_control', name: 'Cockroach Control', default_duration_minutes: 60 },
     })).toBeNull();
+
+    // 14. Distinct area add-ons sharing service='area_addon' must count as 2 services (rejected)
+    const twoAddOnsEst = makeSinglePestEstimate({
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [
+              { service: 'area_addon', catalogServiceKey: 'area_addon_web_sweep', name: 'Web Sweep' },
+              { service: 'area_addon', catalogServiceKey: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment' },
+            ],
+          },
+        },
+      },
+    });
+    expect(svc.isSingleServiceTreatTodayEstimate(twoAddOnsEst)).toBe(false);
+
+    // 15. createOnsiteVisit1FromAssessment calls ensurePackageFollowUpVisit for included package follow-ups
+    expect(ensurePackageFollowUpVisit).toHaveBeenCalledWith(expect.objectContaining({ trx: expect.anything(), primary: expect.objectContaining({ id: 'visit-fresh-v1' }) }));
   });
 });

@@ -41,7 +41,11 @@ function uniqueServiceRows(rows = []) {
   const out = [];
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
-    const key = String(row.service || row.serviceKey || row.catalogServiceKey || row.name || row.label || '').trim().toLowerCase();
+    // Prefer specific catalog/add-on identity first so distinct area add-ons
+    // sharing service='area_addon' never collapse into one service count.
+    const key = String(
+      row.catalogServiceKey || row.addOnKey || row.addonKey || row.serviceKey || row.service || row.name || row.label || '',
+    ).trim().toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push(row);
@@ -680,6 +684,9 @@ async function createOnsiteVisit1FromAssessment(trx, {
   await trx('estimates').where({ id: estimate.id }).update({
     estimate_data: trx.raw("COALESCE(estimate_data, '{}'::jsonb) - ?", [OFFER_JSON_KEY]),
   });
+  try {
+    await require('./package-followup-booking').ensurePackageFollowUpVisit({ trx, primary: created });
+  } catch { /* savepoint-isolated; never blocks Visit 1 */ }
   try {
     await require('./inspection-credit').markBookingForInspectionCredit(trx, {
       customerId, scheduledServiceId: created.id, source: 'estimate_accept', restamp: true,
