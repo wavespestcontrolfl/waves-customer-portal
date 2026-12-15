@@ -1,43 +1,21 @@
-/**
- * Deterministic contact-dictation secondary-email and street-clarify guards
- * for call-recording-processor.js. Extracted so the 28k-line processor stays
- * below the god-file growth cap while keeping both guards directly unit-testable.
- */
+// Secondary-email dictation and street-clarify guards for call-recording-processor.js.
 const logger = require('./logger');
 const { applyEmailDictationPolicy, selectCallerEmailDictationEntry } = require('./contact-dictation');
 const { shouldSuppressDraftForAgreedPrice } = require('../utils/call-agreed-price');
 const { hasStreetHouseNumber } = require('./estimate-clarify-asks');
 
 function resolveDictationSecondaryGuard({
-  extracted,
-  v2Result,
-  call,
-  contactDictation,
-  callSid,
-  resolveCallSecondaryContacts,
-  withoutAnsweringStaffName,
-  maskSid,
+  extracted, v2Result, call, contactDictation, callSid, resolveCallSecondaryContacts, withoutAnsweringStaffName, maskSid,
 }) {
   const v2Canonical = v2Result?.status === 'valid' ? v2Result.extraction : null;
   const v2CallerEmail = v2Canonical?.caller?.email || null;
-  const secondaryEmails = withoutAnsweringStaffName(
-    resolveCallSecondaryContacts(extracted, v2Canonical),
-    call,
-  ).map((c) => c.email).filter(Boolean);
-  const callerEntry = selectCallerEmailDictationEntry({
-    dictation: contactDictation,
-    v2CallerEmail,
-    secondaryEmails,
-  });
+  const secondaryEmails = withoutAnsweringStaffName(resolveCallSecondaryContacts(extracted, v2Canonical), call)
+    .map((c) => c.email).filter(Boolean);
+  const callerEntry = selectCallerEmailDictationEntry({ dictation: contactDictation, v2CallerEmail, secondaryEmails });
   if (!callerEntry && contactDictation.emails?.length && secondaryEmails.length) {
     logger.info(`[call-proc-dictation] Skipped dictated email — belongs to secondary contact (${maskSid(callSid)})`);
   }
-  const emailDecision = applyEmailDictationPolicy({
-    extracted,
-    dictation: contactDictation,
-    v2CallerEmail,
-    secondaryEmails,
-  });
+  const emailDecision = applyEmailDictationPolicy({ extracted, dictation: contactDictation, v2CallerEmail, secondaryEmails });
   return { v2CallerEmail, secondaryEmails, callerEntry, emailDecision };
 }
 
@@ -49,31 +27,21 @@ async function hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, ma
     logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on lead`);
     return true;
   }
-  const leadEstimateId = lead ? lead.estimate_id : null;
-  if (leadEstimateId) {
-    const direct = await db('estimates')
-      .where({ id: leadEstimateId })
-      .whereNull('archived_at')
-      .whereNotIn('status', ['declined', 'expired', 'cancelled'])
-      .first('address')
-      .catch(() => null);
+  if (lead && lead.estimate_id) {
+    const direct = await db('estimates').where({ id: lead.estimate_id }).whereNull('archived_at')
+      .whereNotIn('status', ['declined', 'expired', 'cancelled']).first('address').catch(() => null);
     if (hasStreetHouseNumber(direct && direct.address)) {
       logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on linked estimate`);
       return true;
     }
   }
-  const rows = await db('estimates')
-    .whereNull('archived_at')
-    .whereNotIn('status', ['declined', 'expired', 'cancelled'])
-    .whereNotNull('address')
+  const rows = await db('estimates').whereNull('archived_at')
+    .whereNotIn('status', ['declined', 'expired', 'cancelled']).whereNotNull('address')
     .where(function matchLeadOrCustomer() {
       if (leadId) this.orWhereRaw("estimate_data->>'lead_id' = ?", [String(leadId)]);
       if (customerId) this.orWhere({ customer_id: customerId });
     })
-    .orderBy('created_at', 'desc')
-    .limit(5)
-    .select('address')
-    .catch(() => []);
+    .orderBy('created_at', 'desc').limit(5).select('address').catch(() => []);
   if (Array.isArray(rows) && rows.some((r) => hasStreetHouseNumber(r && r.address))) {
     logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
     return true;
@@ -93,18 +61,13 @@ async function resolveStreetClarifyOwed({
   if ((leadId || customerId) && await hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid })) {
     return { owed: false, deferredToEstimator: false };
   }
+  const agreedPriceSuppressesDraft = shouldSuppressDraftForAgreedPrice({
+    agreedPrice: callAgreedPrice, quotePromised: callQuotePromised, extracted, v2Extraction: v2CanonicalExtraction,
+  });
   const estimatorOwnsStreetAsk = callQuotePromised === true && shouldTriggerEstimatorForCall({
-    estimatorOn: estimatorEngineOn(),
-    voicemailAddressDraftOn: voicemailAddressDraftOn(),
-    extracted,
-    v2Extraction: v2CanonicalExtraction,
-    callQuotePromised,
-    callQuoteRequested,
-    agreedPriceSuppressesDraft: shouldSuppressDraftForAgreedPrice({
-      agreedPrice: callAgreedPrice, quotePromised: callQuotePromised, extracted, v2Extraction: v2CanonicalExtraction,
-    }),
-    voicemailLeadPath,
-    doNotContact: v2DoNotContact,
+    estimatorOn: estimatorEngineOn(), voicemailAddressDraftOn: voicemailAddressDraftOn(),
+    extracted, v2Extraction: v2CanonicalExtraction, callQuotePromised, callQuoteRequested,
+    agreedPriceSuppressesDraft, voicemailLeadPath, doNotContact: v2DoNotContact,
   });
   if (estimatorOwnsStreetAsk) {
     logger.info(`[call-proc] clarify street ask deferred to estimator engine for ${maskSid(callSid)}`);
@@ -150,28 +113,37 @@ async function callGenerationStillValidForFallback(db, callLogId, ownerProcGener
   return row.processing_generation == null || Number(row.processing_generation) === Number(ownerProcGeneration);
 }
 
-async function resolveLiveDeferredLinkage(db, deferred, partyIds) {
+async function resolveLiveDeferredLinkage(db, deferred, partyIds, customerPhoneAmbiguous = false) {
   let { firstName, customerId, leadId } = partyIds;
   if (!firstName && deferred.firstName) firstName = deferred.firstName;
   if (!leadId && deferred.leadId) {
     const liveLead = await db('leads').where({ id: deferred.leadId }).whereNull('deleted_at').first('id').catch(() => null);
     if (liveLead) leadId = liveLead.id;
   }
-  if (!customerId && deferred.customerId) {
+  if (!customerId && !customerPhoneAmbiguous && deferred.customerId) {
     const liveCust = await db('customers').where({ id: deferred.customerId }).whereNull('deleted_at').first('id').catch(() => null);
     if (liveCust) customerId = liveCust.id;
   }
   return { firstName, customerId, leadId };
 }
 
-function buildEstimatorRedClarifyPlan({ context = {}, origin = {}, missing = [], deferred = null }) {
-  const isCall = origin?.channel === 'call';
-  const isSms = origin?.channel === 'sms_thread';
-  const delegatedCallStreet = Boolean(deferred?.phone && isCall && missing.includes('street_address'));
-  const targetPhone = delegatedCallStreet ? deferred.phone : (context?.phone || null);
-  const callLogId = isCall ? (context?.call?.id || null) : null;
+function buildEstimatorRedClarifyPlan({ context, origin, missing, deferred }) {
+  const channel = origin ? origin.channel : null;
+  const isCall = channel === 'call';
+  const isSms = channel === 'sms_thread';
+  const delegatedCallStreet = Boolean(deferred && deferred.phone && isCall && missing.includes('street_address'));
+  const targetPhone = delegatedCallStreet ? deferred.phone : (context ? context.phone : null);
+  const callLogId = isCall && context && context.call ? context.call.id : null;
   const source = isSms ? 'estimator_engine_sms_red' : (delegatedCallStreet ? 'call_estimator_red' : 'estimator_engine_red');
   return { delegatedCallStreet, targetPhone, callLogId, source, channelProvenance: isSms ? 'sms' : 'voice' };
+}
+
+async function filterMissingAlreadyOnCrm(db, missing, linkage, callSid) {
+  if (!missing.includes('street_address') || (!linkage.leadId && !linkage.customerId)) return missing;
+  const hasCrm = await hasExistingCrmStreetAddress(db, {
+    leadId: linkage.leadId, customerId: linkage.customerId, callSid, maskSid: (v) => String(v || ''),
+  });
+  return hasCrm ? missing.filter((item) => item !== 'street_address') : missing;
 }
 
 async function parkEstimatorRedClarifyAsk({
@@ -182,10 +154,14 @@ async function parkEstimatorRedClarifyAsk({
   if (!missing.length || !plan.targetPhone) return;
   if (plan.delegatedCallStreet && !(await callGenerationStillValidForFallback(db, plan.callLogId, ownerProcGeneration))) return;
   const party = clarifyPartyIds(context || {});
-  const linkage = plan.delegatedCallStreet ? await resolveLiveDeferredLinkage(db, deferred, party) : party;
+  const linkage = plan.delegatedCallStreet
+    ? await resolveLiveDeferredLinkage(db, deferred, party, Boolean(context && context.customerPhoneAmbiguous))
+    : party;
+  const remaining = await filterMissingAlreadyOnCrm(db, missing, linkage, plan.callLogId);
+  if (!remaining.length) return;
   const { parkClarifyAsk } = require('./estimate-clarify-asks');
   await parkClarifyAsk({
-    missing,
+    missing: remaining,
     phone: plan.targetPhone,
     firstName: linkage.firstName,
     customerId: linkage.customerId,
@@ -210,7 +186,9 @@ async function parkStreetClarifyFallbackOnEstimatorFailure({
     if (hasHouseNum(gatheredAddress)) return;
     const effectiveCallId = callLogId || (context && context.call && context.call.id) || null;
     if (!(await callGenerationStillValidForFallback(db, effectiveCallId, ownerProcGeneration))) return;
-    const linkage = await resolveLiveDeferredLinkage(db, deferred, clarifyPartyIds(context || {}));
+    const linkage = await resolveLiveDeferredLinkage(
+      db, deferred, clarifyPartyIds(context || {}), Boolean(context && context.customerPhoneAmbiguous),
+    );
     await parkClarifyAsk({
       missing: ['street_address'],
       phone: deferred.phone,

@@ -14638,6 +14638,7 @@ const CallRecordingProcessor = {
               secondaryEmails: dictationSecondaryEmails,
             });
             if (arbiterMatchesSecondary) {
+              dictationEmailPayload.arbiter = { ...dictationEmailPayload.arbiter, verdict: 'review', chosen_value: null };
               logger.info(`[quarantine-arbiter] Skipped chosen email — belongs to secondary contact (${maskSid(callSid)})`);
             } else if (arbiter.chosenValue && (arbiter.verdict === 'adopt' || arbiter.verdict === 'adopt_with_confirmation')) {
               extracted.email = arbiter.chosenValue;

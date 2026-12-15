@@ -1998,16 +1998,29 @@ describe('post-draft street_address clarify retirement', () => {
     }));
   });
 
-  test('red-lane deferred clarify uses deferred phone when context.phone is null and fences stale/spam generations', async () => {
-    const { parkEstimatorRedClarifyAsk } = require('../services/call-contact-clarify-guards');
-    const makeGenDb = (genRow) => (table) => ({
-      where: () => ({
-        whereNull: () => ({
-          first: async () => (table === 'leads' ? { id: 'lead-bridge-1' } : { id: 'cust-bridge-1' }),
-        }),
-        first: async () => genRow,
-      }),
-    });
+  test('red-lane deferred clarify uses deferred phone when context.phone is null, suppresses when linked estimate has street, respects shared-phone ambiguity, and fences stale/spam generations', async () => {
+    const { parkEstimatorRedClarifyAsk, parkStreetClarifyFallbackOnEstimatorFailure } = require('../services/call-contact-clarify-guards');
+    const makeGenDb = (genRow, { leadRow = { id: 'lead-bridge-1', address: null, estimate_id: null }, estRows = [] } = {}) => (table) => {
+      const c = {
+        where: (arg) => { if (typeof arg === 'function') arg.call(c); return c; },
+        whereNull: () => c,
+        whereNotNull: () => c,
+        whereNotIn: () => c,
+        whereRaw: () => c,
+        orWhereRaw: () => c,
+        orWhere: () => c,
+        orderBy: () => c,
+        limit: () => c,
+        select: async () => (table === 'estimates' ? estRows : []),
+        first: async () => {
+          if (table === 'call_log') return genRow;
+          if (table === 'leads') return leadRow;
+          if (table === 'customers') return { id: 'cust-bridge-1' };
+          return null;
+        },
+      };
+      return c;
+    };
     // Outbound bridge: context.phone is null, deferred phone carries verified prospect callback number
     await parkEstimatorRedClarifyAsk({
       db: makeGenDb({ processing_generation: 4, status: 'processing' }),
@@ -2026,6 +2039,47 @@ describe('post-draft street_address clarify retirement', () => {
       callLogId: 'call-bridge-1',
       source: 'call_estimator_red',
     }));
+
+    // Ambiguous shared phone: deferred customerId must NOT be restored in red-lane or fallback
+    mockParkClarify.mockClear();
+    await parkEstimatorRedClarifyAsk({
+      db: makeGenDb({ processing_generation: 4, status: 'processing' }),
+      context: { phone: '+19415550199', customerPhoneAmbiguous: true, call: { id: 'call-ambig' }, lead: null, customer: { id: 'cust-bridge-1' } },
+      origin: { channel: 'call' },
+      missing: ['street_address'],
+      deferredStreetClarifyPhone: { phone: '+19415550199', leadId: 'lead-bridge-1', customerId: 'cust-bridge-1' },
+      ownerProcGeneration: 4,
+    });
+    expect(mockParkClarify).toHaveBeenCalledWith(expect.objectContaining({ customerId: null, leadId: 'lead-bridge-1' }));
+
+    mockParkClarify.mockClear();
+    await parkStreetClarifyFallbackOnEstimatorFailure({
+      db: makeGenDb({ processing_generation: 4, status: 'processing' }),
+      dryRun: false,
+      quotePromised: true,
+      origin: { channel: 'call' },
+      context: { customerPhoneAmbiguous: true, call: { id: 'call-ambig' } },
+      gatheredAddress: null,
+      deferredStreetClarifyPhone: { phone: '+19415550199', leadId: 'lead-bridge-1', customerId: 'cust-bridge-1' },
+      callLogId: 'call-ambig',
+      ownerProcGeneration: 4,
+    });
+    expect(mockParkClarify).toHaveBeenCalledWith(expect.objectContaining({ customerId: null, leadId: 'lead-bridge-1' }));
+
+    // Existing linked estimate with street address suppresses red-lane street ask
+    mockParkClarify.mockClear();
+    await parkEstimatorRedClarifyAsk({
+      db: makeGenDb({ processing_generation: 4, status: 'processing' }, {
+        leadRow: { id: 'lead-bridge-1', address: '34219 Parrish FL', estimate_id: 'est-1' },
+        estRows: [{ address: '12345 Florida Ave, Bradenton FL' }],
+      }),
+      context: { phone: '+19415550199', leadIsForThisCall: true, lead: { id: 'lead-bridge-1' }, call: { id: 'call-est' } },
+      origin: { channel: 'call' },
+      missing: ['street_address'],
+      deferredStreetClarifyPhone: null,
+      ownerProcGeneration: 4,
+    });
+    expect(mockParkClarify).not.toHaveBeenCalled();
 
     mockParkClarify.mockClear();
     // Stale generation / spam call: deferred red-lane ask must NOT park

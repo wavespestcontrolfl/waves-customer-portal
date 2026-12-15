@@ -762,36 +762,21 @@ function distinctCallerEmail(v2CallerEmail, secList) {
   return secList.some((sec) => sameEmailOrGmail(clean, sec)) ? null : clean;
 }
 
-/**
- * Deterministic check: does `email` belong to a secondary contact rather than
- * the caller? Covers exact/Gmail-dot matches plus small whole-address spelling
- * slips (local or domain typos, <= 2 edits) while protecting distinct caller
- * addresses when V2 extracted both (e.g. bsmith@ vs rsmith@ at the same firm).
- */
+// Deterministic guard: exact/Gmail match to a secondary contact always wins; optional fuzzy <=2 edits protects distinct caller emails.
 function emailBelongsToSecondaryContact({ email, v2CallerEmail = null, secondaryEmails = [], allowFuzzy = true } = {}) {
   const cand = cleanValidEmailOrNull(email);
   const secList = normalizeEmailList(secondaryEmails);
   if (!cand || !secList.length) return false;
-  // Exact / Gmail-equivalent match to a secondary contact ALWAYS wins, even if
-  // V2 mistakenly duplicated the secondary email onto caller.email too.
   if (secList.some((sec) => sameEmailOrGmail(cand, sec))) return true;
   if (!allowFuzzy) return false;
   const caller = distinctCallerEmail(v2CallerEmail, secList);
   if (caller && sameEmailOrGmail(cand, caller)) return false;
   const minSecDist = Math.min(...secList.map((sec) => boundedEditDistance(cand, sec, SECONDARY_EMAIL_MAX_EDIT_DISTANCE)));
   if (minSecDist > SECONDARY_EMAIL_MAX_EDIT_DISTANCE) return false;
-  if (caller) {
-    return minSecDist < boundedEditDistance(cand, caller, SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1);
-  }
+  if (caller) return minSecDist < boundedEditDistance(cand, caller, SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1);
   return cand.split('@')[0].length >= 4;
 }
 
-/**
- * Pick the dictation email entry that belongs to the CALLER, skipping entries
- * that belong to a secondary contact. When V2 heard no caller email, heard at
- * least one secondary email, and dictation saw no more emails than secondaries,
- * no dictated email may be attributed to the caller at any edit distance.
- */
 function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {
   const rawEntries = Array.isArray(dictation?.emails) ? dictation.emails : [];
   const entries = rawEntries.filter((e) => e && ((Array.isArray(e.candidates) && e.candidates.length > 0) || e.raw_spoken));
@@ -800,15 +785,9 @@ function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = nul
   if (!secList.length) return entries[0];
   const v2Caller = distinctCallerEmail(v2CallerEmail, secList);
   if (!v2Caller && entries.length <= secList.length) return null;
-
-  const eligible = entries.filter((entry) => {
-    const candidates = Array.isArray(entry.candidates) ? entry.candidates : [];
-    return !candidates.some((c) => emailBelongsToSecondaryContact({
-      email: c?.value,
-      v2CallerEmail: v2Caller,
-      secondaryEmails: secList,
-    }));
-  });
+  const eligible = entries.filter((entry) => !(Array.isArray(entry.candidates) ? entry.candidates : []).some((c) => emailBelongsToSecondaryContact({
+    email: c?.value, v2CallerEmail: v2Caller, secondaryEmails: secList,
+  })));
   if (!eligible.length) return null;
   if (v2Caller) {
     const exactMatch = eligible.find((entry) => (Array.isArray(entry.candidates) ? entry.candidates : [])
