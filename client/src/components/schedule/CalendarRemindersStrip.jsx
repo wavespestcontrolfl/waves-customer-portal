@@ -640,7 +640,7 @@ export default function CalendarRemindersStrip({
   inlineIds,
   onRemindersChange,
   onMutate,
-  onEdit = null,
+  onEdit,
   request,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
