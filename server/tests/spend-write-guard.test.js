@@ -294,4 +294,75 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
     }, { conn: fakeConn, now });
     expect(fakeConn.raw).toHaveBeenCalledTimes(1);
   });
+
+  test('sweepQuarantine wraps stale-reclass replay in a fresh writer:email_expense run budget (26 bookings breach run cap)', async () => {
+    const seenBindings = [];
+    const fakeConn = {
+      raw: jest.fn((sql, bindings) => {
+        seenBindings.push(bindings);
+        return Promise.resolve({ rows: [{ value: JSON.stringify({ day: '2026-12-15', count: seenBindings.length }) }] });
+      }),
+    };
+    const now = new Date('2026-12-15T15:00:00Z');
+    const staleRows = Array.from({ length: 26 }, (_, i) => ({
+      id: i + 1,
+      gmail_id: `g-${i + 1}`,
+      from_address: `vendor${i + 1}@example.com`,
+      quarantined_at: new Date('2026-12-15T10:00:00Z'),
+      classification: 'vendor_invoice',
+    }));
+
+    let executeMock;
+    await jest.isolateModulesAsync(async () => {
+      const makeBuilder = (table) => {
+        const filters = {};
+        const builder = {
+          where: jest.fn((a, b) => {
+            if (typeof a === 'object') Object.assign(filters, a);
+            else if (typeof a === 'string') filters[a] = b;
+            return builder;
+          }),
+          whereRaw: jest.fn(() => builder),
+          whereNotNull: jest.fn(() => builder),
+          whereNotIn: jest.fn(() => builder),
+          andWhere: jest.fn(() => builder),
+          orderBy: jest.fn(() => builder),
+          limit: jest.fn(() => builder),
+          select: jest.fn(async () => {
+            if (table === 'emails' && filters.auto_action === 'spam_reclassifying') return staleRows;
+            return [];
+          }),
+          first: jest.fn(async () => {
+            if (table === 'blocked_email_senders') return null;
+            if (table === 'emails' && filters.id) return staleRows[filters.id - 1] || null;
+            return null;
+          }),
+          update: jest.fn(async () => 1),
+        };
+        return builder;
+      };
+      jest.doMock('../models/db', () => jest.fn((table) => makeBuilder(table)));
+      jest.doMock('../services/email/gmail-client', () => ({
+        ensureLabel: jest.fn(async () => 'lbl-q'),
+        modifyLabels: jest.fn(async () => {}),
+        getMessageLabels: jest.fn(async () => []),
+      }));
+      const isolatedGuard = require('../services/spend-write-guard');
+      executeMock = jest.fn(async (email) => {
+        isolatedGuard.observeEmailExpense(email, { conn: fakeConn, now });
+        return { ok: true };
+      });
+      jest.doMock('../services/email/email-actions', () => ({
+        executeAutoAction: executeMock,
+      }));
+      const { sweepQuarantine } = require('../services/email/inbox-hygiene');
+      await sweepQuarantine(now);
+    });
+
+    await new Promise((r) => setImmediate(r));
+    expect(executeMock).toHaveBeenCalledTimes(26);
+    expect(seenBindings).toHaveLength(26);
+    expect(seenBindings[24][7]).toBe(0);
+    expect(seenBindings[25][7]).toBe(1);
+  });
 });

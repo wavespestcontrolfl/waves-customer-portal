@@ -28,6 +28,7 @@
 const psl = require('psl');
 const db = require('../../models/db');
 const logger = require('../logger');
+const { withRunBudget } = require('../spend-write-guard');
 const gmailClient = require('./gmail-client');
 const featureGates = require('../../config/feature-gates');
 // Tolerates a test that partially mocks feature-gates (reader missing = gate off).
@@ -1222,7 +1223,7 @@ module.exports = {
   cancelQuarantine,
   shouldRestoreInboxAfterCancel,
   settleDeferredBlock,
-  sweepQuarantine,
+  sweepQuarantine: (...args) => withRunBudget('writer:email_expense', () => sweepQuarantine(...args), { fresh: true }),
   rescueSpamFolder,
   collectUnansweredNudges,
   collectUrgentVendorAndAccountItems,
