@@ -32,7 +32,8 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const NotificationService = require('./notification-service');
-const { etDateString } = require('../utils/datetime-et');
+const { etCalendarDaysUntil, etDateString } = require('../utils/datetime-et');
+const { LATE_CLOSE_ASK_MAX_DAYS } = require('./review-visit-day');
 
 const OPEN_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 const REMIND_DAYS = 7;
@@ -89,6 +90,19 @@ function oldestDate(visits) {
   return oldest;
 }
 
+// Open past-dated visits still inside the 7-day late-close review-ask window (owner 2026-12-15):
+// closing these before day 8 still sends the customer's normal review ask.
+function recentReviewWindowCount(visits, now = new Date()) {
+  let count = 0;
+  for (const v of visits) {
+    const d = dateOnly(v.scheduled_date);
+    if (!d) continue;
+    const gap = etCalendarDaysUntil(d, now);
+    if (gap < 0 && gap >= -LATE_CLOSE_ASK_MAX_DAYS) count += 1;
+  }
+  return count;
+}
+
 // Stable fingerprint of the backlog picture: total + per-status counts +
 // oldest date + a hash of the sorted member IDs. Identical picture two nights
 // running → no second bell. The ID hash is what makes MEMBERSHIP churn ring
@@ -105,14 +119,18 @@ function summarySignature(visits) {
   return `total:${visits.length}|${parts.join('|')}|oldest:${oldestDate(visits) || 'none'}|ids:${idHash}`;
 }
 
-function summarize(visits) {
+function summarize(visits, now = new Date()) {
   const counts = countsByStatus(visits);
   const breakdown = OPEN_STATUSES
     .filter((s) => counts[s] > 0)
     .map((s) => `${counts[s]} ${s.replace('_', ' ')}`)
     .join(', ');
   const oldest = oldestDate(visits);
-  return `${visits.length} past-dated visit${visits.length === 1 ? '' : 's'} still open (${breakdown})${oldest ? `, oldest ${oldest}` : ''}`;
+  const recent = recentReviewWindowCount(visits, now);
+  const recentPart = recent > 0
+    ? `, ${recent} from the last ${LATE_CLOSE_ASK_MAX_DAYS} days (inside review-ask window)`
+    : '';
+  return `${visits.length} past-dated visit${visits.length === 1 ? '' : 's'} still open (${breakdown})${recentPart}${oldest ? `, oldest ${oldest}` : ''}`;
 }
 
 // Latest prior bell for this category — the dedupe baseline. Propagates on
@@ -193,7 +211,8 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
     }
 
     const standing = await openRowIds();
-    const summary = summarize(visits);
+    const recentCount = recentReviewWindowCount(visits, now);
+    const summary = summarize(visits, now);
     const bell = await NotificationService.notifyAdmin(
       CATEGORY,
       'Stale visits need attention',
@@ -205,6 +224,8 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
           summary_signature: signature,
           counts: countsByStatus(visits),
           total: visits.length,
+          recent_count: recentCount,
+          review_window_days: LATE_CLOSE_ASK_MAX_DAYS,
           oldest_date: oldestDate(visits),
         },
       },
@@ -223,5 +244,5 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
 
 module.exports = {
   runStaleVisitSweep,
-  _private: { findStaleVisits, countsByStatus, oldestDate, summarySignature, summarize, priorBellCovers },
+  _private: { findStaleVisits, countsByStatus, oldestDate, recentReviewWindowCount, summarySignature, summarize, priorBellCovers },
 };

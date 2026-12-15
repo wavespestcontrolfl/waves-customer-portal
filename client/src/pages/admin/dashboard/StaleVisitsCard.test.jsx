@@ -33,3 +33,59 @@ it('keeps an unrequested feed hidden until loading or failure is reported', () =
   render(<StaleVisitsCard data={null} />);
   expect(screen.queryByText('Stale visits')).not.toBeInTheDocument();
 });
+
+it('shows newest-first footer and highlights visits inside the 7-day review-ask window', () => {
+  render(
+    <MemoryRouter>
+      <StaleVisitsCard
+        data={{
+          total: 104,
+          recentCount: 2,
+          reviewWindowDays: 7,
+          visits: [
+            {
+              id: 'recent-1',
+              href: '/admin/dispatch?tab=schedule&date=2026-12-12',
+              customer: { name: 'Alexandria Montgomery-Fitzwilliam' },
+              metadata: { serviceType: 'General Pest Control', scheduledDate: '2026-12-12', status: 'on_site', daysOverdue: 3, withinReviewWindow: true },
+            },
+            {
+              id: 'old-1',
+              href: '/admin/dispatch?tab=schedule&date=2026-11-01',
+              customer: { name: 'Fixture older account' },
+              metadata: { serviceType: 'Lawn Care', scheduledDate: '2026-11-01', status: 'pending', daysOverdue: 44, withinReviewWindow: false },
+            },
+          ],
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText(/2 in 7d review window/)).toBeInTheDocument();
+  expect(screen.getByText('104')).toBeInTheDocument();
+  expect(screen.getAllByText('review window')).toHaveLength(1);
+  expect(screen.getByText('Showing the newest 2 of 104.')).toBeInTheDocument();
+});
+
+it('omits the review-window badge when recentCount is zero', () => {
+  render(
+    <MemoryRouter>
+      <StaleVisitsCard
+        data={{
+          total: 5,
+          recentCount: 0,
+          reviewWindowDays: 7,
+          visits: [
+            {
+              id: 'old-only',
+              href: '/admin/dispatch?tab=schedule&date=2026-10-15',
+              customer: { name: 'Fixture older account' },
+              metadata: { serviceType: 'Mosquito Control', scheduledDate: '2026-10-15', status: 'confirmed', daysOverdue: 61, withinReviewWindow: false },
+            },
+          ],
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByText(/in 7d review window/)).not.toBeInTheDocument();
+  expect(screen.queryByText('review window')).not.toBeInTheDocument();
+});

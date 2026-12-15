@@ -288,7 +288,7 @@ describe("review state under a backdated quiet closeout (Codex P2, PR #2897 fix 
     ).toBe(false);
   });
 
-  it("backfill within 3 days of the worked day (GATE_REVIEW_LATE_CLOSE_ASK) follows the operator's toggle", () => {
+  it("backfill within 7 days of the worked day (GATE_REVIEW_LATE_CLOSE_ASK) follows the operator's toggle", () => {
     const reason = completionReviewSuppressionReason({ backfillQuietCloseout: true, lateCloseAskKept: true });
     expect(reason).toBe(null);
     expect(completionWillReview({ requestReview: true, reviewSuppressionReason: reason })).toBe(true);
