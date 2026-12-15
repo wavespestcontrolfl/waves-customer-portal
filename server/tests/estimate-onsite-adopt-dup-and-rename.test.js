@@ -1255,4 +1255,91 @@ describe('convertEstimate end-to-end: on-site one-time visit adoption under sepa
     expect(pestVisits).toHaveLength(4);
     expect(db.state.visits).toHaveLength(16);
   });
+
+  test('off-season secondary mosquito reservation (Dec) on a 9-visit seasonal mosquito plan throws SEASONAL_RESERVATION_OFF_SEASON without relinking or seeding', async () => {
+    const seasonalEst = {
+      id: 'est-offseason-secondary-mosq',
+      customer_id: 'cust-jordan',
+      property_id: 'prop-jordan',
+      address: '410 Pinecrest Ln, Bradenton, FL 34211',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      accepted_frequency_key: 'quarterly',
+      annual_total: 870,
+      monthly_total: 72.5,
+      estimate_data: {
+        customerSelection: { frequency: 'quarterly' },
+        result: {
+          recurring: {
+            services: [
+              { service: 'pest_control', name: 'Quarterly Pest Control', frequency: 'quarterly', visitsPerYear: 4, annual: 420, mo: 35, perTreatment: 105 },
+              { service: 'mosquito', name: 'Seasonal Mosquito Control', frequency: 'seasonal', visitsPerYear: 9, annual: 450, mo: 37.5, perTreatment: 50 },
+            ],
+          },
+        },
+      },
+    };
+    const db = makeStatefulConversionDb({
+      estimate: seasonalEst,
+      customer: baseCustomer(),
+      visits: [
+        {
+          id: 'visit-offseason-pest-1',
+          customer_id: 'cust-jordan',
+          technician_id: 'tech-1',
+          source_estimate_id: 'est-offseason-secondary-mosq',
+          service_id: 'svc-ot-pest',
+          service_key_snapshot: 'one_time_pest_control',
+          service_type: 'One-Time Pest Control Service',
+          scheduled_date: '2026-12-21',
+          window_start: '09:00',
+          window_end: '10:00',
+          status: 'confirmed',
+          is_recurring: false,
+          recurring_parent_id: null,
+          reservation_expires_at: null,
+          estimated_price: 105,
+          payment_method_preference: 'pay_at_visit',
+        },
+        {
+          id: 'visit-offseason-mosq-2',
+          customer_id: 'cust-jordan',
+          technician_id: 'tech-1',
+          source_estimate_id: 'est-offseason-secondary-mosq',
+          service_id: 'svc-ot-mosq',
+          service_key_snapshot: 'mosquito_one_time',
+          service_type: 'One-Time Mosquito Control Service',
+          scheduled_date: '2026-12-22',
+          window_start: '13:00',
+          window_end: '14:00',
+          status: 'confirmed',
+          is_recurring: false,
+          recurring_parent_id: null,
+          reservation_expires_at: null,
+          estimated_price: 50,
+          payment_method_preference: 'pay_at_visit',
+        },
+      ],
+    });
+
+    await expect(EstimateConverter.convertEstimate('est-offseason-secondary-mosq', {
+      database: db,
+      billingTerm: 'standard',
+      separateFirstVisitServices: true,
+      skipAutoSchedule: true,
+      skipMembershipEmail: true,
+      deferFollowUpReminderRegistration: true,
+      deferCommercialScheduleNotification: true,
+      adoptedExistingAppointmentId: 'visit-offseason-pest-1',
+    })).rejects.toMatchObject({
+      code: 'SEASONAL_RESERVATION_OFF_SEASON',
+      status: 409,
+    });
+
+    // Secondary winter mosquito row was neither relinked nor seeded
+    const mosqRow = db.state.visits.find((v) => v.id === 'visit-offseason-mosq-2');
+    expect(mosqRow.service_id).toBe('svc-ot-mosq');
+    expect(mosqRow.is_recurring).toBe(false);
+    expect(db.state.visits.filter((v) => v.recurring_parent_id === 'visit-offseason-mosq-2')).toHaveLength(0);
+  });
 });
