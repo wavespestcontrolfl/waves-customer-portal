@@ -18,6 +18,7 @@ const {
   simulateArrivalRoute, effectiveWindowRange, baseWorkDuration, workDuration, startCoVisitChain, advanceCoVisit,
 } = require('../route-reorder-window-fit');
 const { normalizeRampMinutes } = require('./tech-ramp');
+const { LOCATED_BLOCK_ARRIVAL_GRACE_MIN, DEFAULT_REMINDER_DURATION_MIN } = require('./day-blocks');
 
 // Visits the tech will not drive to.
 const NOT_A_STOP = new Set(['cancelled', 'skipped', 'no_show']);
@@ -54,6 +55,7 @@ function simRow(s) {
     followup_included: s.followupIncluded === true || s.followup_included === true,
     notes: s.notes ?? null,
     status: s.status,
+    ...(s.planning_exempt === true ? { planning_exempt: true } : {}),
     ramp_extra_minutes: normalizeRampMinutes(s.ramp_extra_minutes ?? s.rampExtraMinutes),
     ...(s.propertySizing || s.property_sizing ? { property_sizing: s.propertySizing || s.property_sizing } : {}),
     ...(s.isNewVisit === true || s.is_new_visit === true ? { is_new_visit: true } : {}),
@@ -173,7 +175,7 @@ function stopPieces(members) {
 function seqRow(id, p, st) {
   return {
     id,
-    arrivalRange: p.range || null,
+    arrivalRange: p.range || st.anchor?.arrivalRange || null,
     window_start: hhmmOf(p.start),
     estimated_duration_minutes: p.work,
     memberIds: [p.id],
@@ -290,9 +292,13 @@ function clockRoute(stops, now) {
     const row = seqRow(`${at}:${j}`, { ...p, work: p.work - done }, here);
     seq.push(p.startedWork > 0 ? { ...row, arrivalRange: NO_WAIT } : row);
   });
+  const { hour, minute } = etParts(now);
+  const nowMin = hour * 60 + minute;
   let prev = here;
   for (const [i, st] of stops.entries()) {
-    const open = i === at ? [] : stopPieces(st.members.filter((m) => NOT_REACHED.has(m.status)));
+    const open = i === at ? [] : stopPieces(st.members.filter((m) => (
+      NOT_REACHED.has(m.status) && (!m._reminderRef || minutesOf(m.windowEnd) > nowMin)
+    )));
     if (!open.length) continue;
     const leg = prev ? legBetween(prev, st) : 0;
     if (leg == null) break;
@@ -304,8 +310,7 @@ function clockRoute(stops, now) {
     prev = st;
   }
   if (!seq.length) return null;
-  const { hour, minute } = etParts(now);
-  return { seq, legIn, piecesOf, startMin: hour * 60 + minute + drive };
+  return { seq, legIn, piecesOf, startMin: nowMin + drive };
 }
 
 // Minutes past each stop's 2-hour arrival window, from the shared route
@@ -415,28 +420,94 @@ function buildStops(rows) {
  * not the booked plan. A leg that cannot be measured marks its stop's first
  * card `driveLegUnknown`.
  */
-function attachDriveLegs(services, { now = null } = {}) {
-  // A stop with no start time (the grid's all-day strip) has no place in
-  // the timed route: it gets no legs and is skipped between its neighbours.
-  const rows = (services || []).filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart)));
-  for (const s of services || []) {
-    s.driveFromPrevMin = null;
-    s.driveToNextMin = null;
-    s.firstStop = false;
-    s.lastStop = false;
-    s.driveInShown = false;
-    s.drivePrevName = null;
-    s.driveLateMin = null;
-    s.driveLateServiceIds = null;
-    s.driveLateWindowStart = null;
-    s.driveLateWindowEnd = null;
-    s.driveLegUnknown = false;
+function clearDriveFields(item) {
+  item.driveFromPrevMin = null;
+  item.driveToNextMin = null;
+  item.firstStop = false;
+  item.lastStop = false;
+  item.driveInShown = false;
+  item.drivePrevName = null;
+  item.driveLateMin = null;
+  item.driveLateServiceIds = null;
+  item.driveLateWindowStart = null;
+  item.driveLateWindowEnd = null;
+  item.driveLegUnknown = false;
+}
+
+function reminderToWaypoint(r) {
+  const startMin = minutesOf(r.reminderTime);
+  if (!Number.isFinite(startMin) || !hasGeo(r)) return null;
+  const dur = Number.isFinite(Number(r.durationMinutes)) && Number(r.durationMinutes) > 0
+    ? Number(r.durationMinutes) : DEFAULT_REMINDER_DURATION_MIN;
+  const row = {
+    id: `rem-waypoint:${r.id}`,
+    _reminderRef: r,
+    customerName: r.title || (r.kind === 'drive_by' ? 'Drive-by' : 'Reminder'),
+    windowStart: hhmmOf(startMin),
+    windowEnd: hhmmOf(Math.min(24 * 60, startMin + dur)),
+    estimatedDuration: dur,
+    rawEstimateMinutes: dur,
+    planning_exempt: true,
+    serviceType: r.kind === 'drive_by' ? 'Drive-by' : 'Reminder',
+    lat: Number(r.lat),
+    lng: Number(r.lng),
+    status: r.status === 'completed' ? 'completed' : 'confirmed',
+    checkOutTime: r.status === 'completed' ? (r.updatedAt || r.completedAt || null) : null,
+    arrivalRange: { startMin, endMin: startMin + LOCATED_BLOCK_ARRIVAL_GRACE_MIN },
+  };
+  clearDriveFields(row);
+  return row;
+}
+
+function stopSortAnchorMin(stop) {
+  const m = stop?.members?.[0];
+  if (!m) return Infinity;
+  // Match the schedule list's chronological display order (`windowStart`) so
+  // drive-leg arrows always follow the exact top-to-bottom sequence shown to
+  // the tech and admin, even when morning visits run slightly behind schedule.
+  const winMin = minutesOf(m.windowStart);
+  if (Number.isFinite(winMin)) return winMin;
+  if (Number.isFinite(m.plannedStopArrivalMin)) return m.plannedStopArrivalMin;
+  if (Number.isFinite(m.plannedArrivalMin)) return m.plannedArrivalMin;
+  return Infinity;
+}
+
+function mergeLocatedWaypoints(serviceStops, locatedReminders) {
+  const waypoints = (locatedReminders || []).map(reminderToWaypoint).filter(Boolean)
+    .sort((a, b) => minutesOf(a.windowStart) - minutesOf(b.windowStart) || String(a.id).localeCompare(String(b.id)));
+  if (!waypoints.length) return { stops: serviceStops, waypoints: [] };
+  const merged = [...serviceStops];
+  for (const wp of waypoints) {
+    const wpMin = minutesOf(wp.windowStart);
+    const unit = { anchor: wp, members: [wp], legs: [wp] };
+    let insertAt = 0;
+    for (let i = 0; i < merged.length; i += 1) {
+      if (stopSortAnchorMin(merged[i]) <= wpMin) insertAt = i + 1;
+    }
+    merged.splice(insertAt, 0, unit);
   }
-  const stops = buildStops(rows);
-  if (stops.length) {
-    stops[0].legs.forEach((s) => { s.firstStop = true; });
-    stops[stops.length - 1].legs.forEach((s) => { s.lastStop = true; });
+  return { stops: merged, waypoints };
+}
+
+function copyWaypointFieldsToReminders(waypoints) {
+  for (const wp of waypoints) {
+    const ref = wp._reminderRef;
+    if (!ref) continue;
+    ref.driveFromPrevMin = wp.driveFromPrevMin;
+    ref.driveToNextMin = wp.driveToNextMin;
+    ref.firstStop = wp.firstStop;
+    ref.lastStop = wp.lastStop;
+    ref.driveInShown = wp.driveInShown;
+    ref.drivePrevName = wp.drivePrevName;
+    ref.driveLateMin = wp.driveLateMin;
+    ref.driveLateServiceIds = wp.driveLateServiceIds;
+    ref.driveLateWindowStart = wp.driveLateWindowStart;
+    ref.driveLateWindowEnd = wp.driveLateWindowEnd;
+    ref.driveLegUnknown = wp.driveLegUnknown;
   }
+}
+
+function stampDriveLegsBetweenStops(stops) {
   const legs = [];
   for (let i = 1; i < stops.length; i += 1) {
     const prev = stops[i - 1];
@@ -445,27 +516,47 @@ function attachDriveLegs(services, { now = null } = {}) {
     legs.push(leg);
     prev.legs.forEach((s) => { s.driveToNextMin = leg; });
     cur.legs.forEach((s) => { s.driveFromPrevMin = leg; });
-    // A leg without coordinates: the day total cannot claim to be whole.
     if (leg == null) { cur.legs[0].driveLegUnknown = true; continue; }
     cur.legs[0].driveInShown = true;
-    // The tech leaves a stop after its last piece of work: name that one.
     const lastWorked = prev.members[prev.members.length - 1];
     cur.legs[0].drivePrevName = String(lastWorked.customerName || '').trim() || null;
   }
-  // A first stop without a pin leaves legs[0] null: the plan predicts nothing.
-  const late = stops.length > 1 ? lateByStop(stops, legs, now) : new Map();
+  return legs;
+}
+
+function applyLateRiskToStops(stops, legs, now) {
+  if (stops.length <= 1) return;
+  const late = lateByStop(stops, legs, now);
   for (const st of stops.slice(1)) {
     const first = st.legs[0];
-    // The line sits on the stop's first card; any unreached piece of the
-    // stop can make it late (a completed 9 AM neighbour does not hide it).
     const risk = late.get(first.id);
-    if (risk?.min > 0) {
-      first.driveLateMin = risk.min;
-      first.driveLateServiceIds = risk.ids;
-      first.driveLateWindowStart = risk.windowStart;
-      first.driveLateWindowEnd = risk.windowEnd;
-    }
+    if (!risk || !(risk.min > 0)) continue;
+    first.driveLateMin = risk.min;
+    first.driveLateServiceIds = risk.ids;
+    first.driveLateWindowStart = risk.windowStart;
+    first.driveLateWindowEnd = risk.windowEnd;
   }
+}
+
+function summarizeDayDrive(legs) {
+  const driveLegUnknown = legs.some((l) => l == null);
+  const total = driveLegUnknown ? null : legs.reduce((sum, l) => sum + (Number.isFinite(l) ? l : 0), 0);
+  return { dayDriveMinutes: total > 0 ? total : null, driveLegUnknown };
+}
+
+function attachDriveLegs(services, { now = null, locatedReminders = [] } = {}) {
+  const rows = (services || []).filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart)));
+  (services || []).forEach(clearDriveFields);
+  (locatedReminders || []).forEach(clearDriveFields);
+  const { stops, waypoints } = mergeLocatedWaypoints(buildStops(rows), locatedReminders);
+  if (stops.length) {
+    stops[0].legs.forEach((s) => { s.firstStop = true; });
+    stops[stops.length - 1].legs.forEach((s) => { s.lastStop = true; });
+  }
+  const legs = stampDriveLegsBetweenStops(stops);
+  applyLateRiskToStops(stops, legs, now);
+  copyWaypointFieldsToReminders(waypoints);
+  return summarizeDayDrive(legs);
 }
 
 module.exports = { attachDriveLegs, buildStops, planRoute, legBetween, stopOrder, hasGeo, minutesOf, NOT_A_STOP };

@@ -8105,32 +8105,16 @@ router.get('/', async (req, res, next) => {
     // holds.
     Object.values(byTech).forEach((tech) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(tech.services));
 
-    // Drive legs, the stop each leg comes from, and late risk against the
-    // 2-hour arrival window, for the day list (display only). Today's risk
-    // runs from the clock; any other day's from the booked plan.
+    // Planned arrival + on-site minutes + drive legs across services AND active
+    // timed calendar reminders / drive-bys (display only, straight-line model,
+    // zero paid calls). `services` stays strictly `scheduled_services`.
     const legsToday = date === etDateString();
-    Object.values(byTech).forEach((tech) => require('../services/scheduling/stop-drive-legs').attachDriveLegs(tech.services, { now: legsToday ? new Date() : null }));
-    // Planned arrival + on-site minutes per stop for the Day grid's blocks
-    // (display only, straight-line model, no paid call).
-    // Same departure time and tech start points as the day-quality model:
-    // two small reads for the whole request (the start-point read is none
-    // with GATE_TECH_START_POINTS off); a failed read plans from the office
-    // at the legacy 08:00.
-    const plannedTechs = Object.values(byTech);
-    if (plannedTechs.length) {
-      const departureMin = await require('../services/scheduling/departure-time').dayDepartureMinutes(db);
-      const startPoints = await loadTechStartPoints(db, plannedTechs.map((tech) => tech.technicianId)).catch(() => new Map());
-      // Tech unavailability (capacity mode), one read for the day: the route
-      // runs around it as arrival-route.js does. A failed read plans without.
-      const arrivalRoute = require('../services/scheduling/arrival-route');
-      const dayBlocks = await arrivalRoute.loadDayScheduleBlocks(db, date).catch(() => []);
-      plannedTechs.forEach((tech) => require('../services/scheduling/planned-blocks')
-        .attachPlannedBlocks(tech.services, {
-          departureMin,
-          home: homeFromMap(startPoints, tech.technicianId),
-          blockedIntervals: arrivalRoute.blockedIntervalsFor(dayBlocks, tech.technicianId),
-        }));
-    }
+    const departureMin = await require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60);
+    const {
+      calendarReminders, scheduleBlocks, dayDriveMinutes,
+    } = await require('../services/scheduling/schedule-feed-reminders').enrichScheduleDayWithReminders({
+      conn: db, date, req, byTech, legsToday, departureMin, loadTechStartPoints, homeFromMap,
+    });
 
     // Calculate tech summaries
     Object.values(byTech).forEach(tech => {
@@ -8221,6 +8205,9 @@ router.get('/', async (req, res, next) => {
       // the shift), so the day list's Open blocks never offer a refused hour.
       // null = no shift bound.
       bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay(),
+      calendarReminders,
+      scheduleBlocks,
+      dayDriveMinutes,
       weather,
       rainChance,
       ...(zoneRain ? { zoneRain } : {}),
@@ -8753,6 +8740,7 @@ router.get('/week', async (req, res, next) => {
       // Coworker absences are the office's view; the caller's own stays.
       for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     }
+    await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
 
     res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
   } catch (err) { next(err); }
