@@ -16,8 +16,8 @@ const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|
 const LINK_HANDOFF_RE = /\b(?:text|send)\b[^.?!]{0,55}\b(?:pay(?:ment)?|re-?service|booking)\s+link\b|\blink\s+to\s+(?:book|pay)\b/i;
 const SENSITIVE_PAYMENT_ITEM_SRC = '(?:(?:full\\s+)?(?:credit\\s+|debit\\s+)?card\\s+numbers?|(?:bank\\s+)?routing(?:\\s+(?:and|&|\\/)\\s+account)?\\s+numbers?|(?:bank\\s+)?account\\s+numbers?|cvv2?|cvc|security\\s+codes?|(?:stripe\\s+|bank\\s+|micro-?deposit\\s+)?verification\\s+codes?|sm\\s+codes?|(?:small\\s+|test\\s+|micro-?deposit\\s+)?deposit\\s+amounts?|micro-?deposits?(?:\\s+(?:amounts?|codes?))?)';
 const SENSITIVE_PAYMENT_ITEM_RE = new RegExp(`\\b${SENSITIVE_PAYMENT_ITEM_SRC}\\b`, 'i');
-const SOLICIT_VERB_SRC = '(?:(?:text|send|message|sms|email|share|give|provide|tell|read|drop|pass|write|forward)\\s+(?:me|us|back|over|here|your|the|a|an|in\\s+(?:this\\s+)?(?:text|chat|thread|reply|message|email)|by\\s+(?:text|sms|email|phone))|reply(?:\\s+with)?\\s+(?:me|us|back|here|your|the|with)|let\\s+(?:me|us)\\s+know|what(?:\'s|’s|\\s+is|\\s+are)\\s+(?:your|the))';
-const SOLICIT_SENSITIVE_PAYMENT_RE = new RegExp(`\\b${SOLICIT_VERB_SRC}\\b[^.?!\\n]{0,55}?\\b${SENSITIVE_PAYMENT_ITEM_SRC}\\b`, 'i');
+const EXPLICIT_PAYMENT_PAGE_RE = /\b(?:on\s+(?:the|your)\s+payment\s+page|(?:open|use|follow|check)\s+stripe['’]s\s+verification\s+email|stripe['’]s\s+verification\s+email|through\s+(?:the|your)\s+(?:pay(?:ment)?\s+link|portal)|on\s+portal\.wavespestcontrol\.com)\b/i;
+const ILLICIT_COLLECTION_CUE_RE = /\b(?:text|send|reply|sms|message|email\s+(?:me|us|back|over|your|the)|share|give\s+(?:me|us|your|the)|provide\s+(?:me|us|your|the)|tell\s+(?:me|us)|read\s+(?:me|us)|here|in\s+this\s+(?:text|thread|chat|reply|message)|by\s+(?:text|sms|phone))\b/i;
 const ANY_SECTION_HDR_RE = /^[A-Z][A-Z0-9 /&-]{2,}(?:\s*\([^)]*\))?\s*:/;
 const TRUSTED_WAIT_HDR_RE = /^(?:label facts|product label|prep guide|company facts|post-?treatment|watering|dry time|re-?entry)(?:\s*\([^)]*\))?\s*:/i;
 const UNTRUSTED_LINE_RE = /^(?:customer|inbound|client|caller|from customer)\s*:/i;
@@ -178,7 +178,10 @@ function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff, 
 function solicitsSensitivePaymentDetails(reply) {
   const text = String(reply || '');
   if (!SENSITIVE_PAYMENT_ITEM_RE.test(text)) return false;
-  return text.split(/[.!?\n]+/).some((sentence) => SOLICIT_SENSITIVE_PAYMENT_RE.test(sentence));
+  return text.split(/[.!?\n]+/).some((sentence) => (
+    SENSITIVE_PAYMENT_ITEM_RE.test(sentence)
+    && (!EXPLICIT_PAYMENT_PAGE_RE.test(sentence) || ILLICIT_COLLECTION_CUE_RE.test(sentence))
+  ));
 }
 
 function collectFactViolations(text, factsRaw, sourceLower, checkDollars) {

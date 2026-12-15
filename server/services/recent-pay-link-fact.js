@@ -139,15 +139,16 @@ function paymentIntentIsInFlight(pi) {
   return pi.status === 'requires_action' && pi.next_action?.type === 'verify_with_microdeposits';
 }
 
-async function anyInvoicePaymentInFlight(liveRows, stripeService) {
+async function checkOpenInvoicePaymentIntents(liveRows, stripeService) {
   const withPi = (liveRows || []).filter((row) => row?.stripe_payment_intent_id);
-  if (!withPi.length) return false;
+  if (!withPi.length) return { inFlight: false, unavailable: false };
   const stripe = stripeService || require('./stripe');
   for (const inv of withPi) {
     const pi = await stripe.retrievePaymentIntent(inv.stripe_payment_intent_id);
-    if (paymentIntentIsInFlight(pi)) return true;
+    if (!pi) return { inFlight: true, unavailable: true };
+    if (paymentIntentIsInFlight(pi)) return { inFlight: true, unavailable: false };
   }
-  return false;
+  return { inFlight: false, unavailable: false };
 }
 
 async function verifyDeliveredShortCodesInDb({ database, stripeService, customerId, codes, openInvoices, nowMs }) {
@@ -156,18 +157,19 @@ async function verifyDeliveredShortCodesInDb({ database, stripeService, customer
     .where({ kind: 'invoice', entity_type: 'invoices', customer_id: customerId })
     .where((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date(nowMs)))
     .select('code', 'entity_id', 'target_url', 'expires_at');
-  if (!shortRows?.length) return false;
+  if (!shortRows?.length) return { covered: false };
 
   const codesByInvoiceId = groupShortCodesByInvoice(shortRows);
-  if (!openInvoices.every((inv) => codesByInvoiceId.has(String(inv.id)))) return false;
+  if (!openInvoices.every((inv) => codesByInvoiceId.has(String(inv.id)))) return { covered: false };
 
   const liveRows = await database('invoices')
     .whereIn('id', openInvoices.map((inv) => inv.id))
     .where({ customer_id: customerId })
     .select('id', 'status', 'total', 'credit_applied', 'amount_paid', 'payer_id', 'payer_statement_id', 'scheduled_send_error', 'token', 'stripe_payment_intent_id');
-  if (!liveInvoicesCoverAllOpen(openInvoices, liveRows, codesByInvoiceId)) return false;
-  if (await anyInvoicePaymentInFlight(liveRows, stripeService)) return false;
-  return true;
+  if (!liveInvoicesCoverAllOpen(openInvoices, liveRows, codesByInvoiceId)) return { covered: false };
+  const piState = await checkOpenInvoicePaymentIntents(liveRows, stripeService);
+  if (piState.unavailable) return { covered: false, unavailable: true };
+  return piState.inFlight ? { covered: false } : { covered: true, invoiceCount: openInvoices.length };
 }
 
 /**
@@ -203,12 +205,11 @@ async function resolveRecentPayLinkFact(opts = {}) {
     }).filter((code) => !(expireLegacy && isLegacyShortCode(code)));
     if (!codes.length) return { covered: false };
 
-    const covered = await verifyDeliveredShortCodesInDb({
+    return await verifyDeliveredShortCodesInDb({
       database, stripeService, customerId: context.customer.id, codes, openInvoices, nowMs,
     });
-    return covered ? { covered: true, invoiceCount: openInvoices.length } : { covered: false };
   } catch {
-    return { covered: false };
+    return { covered: false, unavailable: true };
   }
 }
 

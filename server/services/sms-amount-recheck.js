@@ -172,14 +172,26 @@ async function liveZelleFacts({ customerId, invoiceId, dbh = db } = {}) {
 // A body with none (a reply about scheduling, thanks, ...) needs no decision / customer / billing reads at all. Gate off (and no v12
 // decision) the status trigger is off.
 function bodyHasPaymentStatusVocabulary(body) {
-  return paymentStatus.assertsPaymentStatus(String(body || ''), { inboundText: null });
+  const text = String(body || '');
+  return paymentStatus.assertsPaymentStatus(text, { inboundText: null })
+    || paymentStatus.hasPriorPayLinkClaim(text)
+    || require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(text);
+}
+function bodyHasMoneyOrCredentialTrigger(text, inboundMessage) {
+  return bodyAmountCents(text).length > 0
+    || ZELLE_WORD_RE.test(text)
+    || paymentStatus.claimsPrepaidCount(text, inboundMessage)
+    || paymentStatus.claimsEstimateTerms(text, inboundMessage)
+    || paymentStatus.hasPriorPayLinkClaim(text)
+    || require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(text);
 }
 function bodyNeedsMoneyRecheck(body, { inboundMessage = null, promptVersion = null, statusVocabulary = true } = {}) {
   const text = String(body || '');
   if (!text) return false;
   // a prepaid visit count (the rendered sentence or the model's own words) is judged and fingerprinted like an amount, whatever the customer asked;
-  // so is a term of the estimate (a waiver, a saving), and any answer to a question about the setup fee or paying for the year
-  if (bodyAmountCents(text).length || ZELLE_WORD_RE.test(text) || paymentStatus.claimsPrepaidCount(text, inboundMessage) || paymentStatus.claimsEstimateTerms(text, inboundMessage)) return true;
+  // so is a term of the estimate (a waiver, a saving), any answer to a question about the setup fee or paying for the year,
+  // any prior-delivery pay-link claim, and any request soliciting sensitive payment credentials
+  if (bodyHasMoneyOrCredentialTrigger(text, inboundMessage)) return true;
   if (statusVocabulary && strictForVersion(promptVersion)
       && paymentStatus.assertsPaymentStatus(text, { inboundText: inboundMessage == null ? null : String(inboundMessage) })) return true;
   try { return !!require('./sms-suggest-mode').hasPriceQuote(text); } catch { return true; }
@@ -328,6 +340,7 @@ async function verifyRecentPayLinkLive({ snapLink, customerId, ctx, dbh, stripeS
       db: dbh,
       stripeService,
     });
+    if (verified.unavailable === true) return { ok: false, reason: 'payment_status_recheck_failed', liveCtx };
     return verified.covered === true
       ? { ok: true, allowPriorPayLinkReminder: true, liveCtx }
       : { ok: false, reason: 'payment_status_changed', liveCtx };

@@ -6825,7 +6825,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
   return {
     parsed, passes, converged, model, servedModel, voiceProfileVersion, verifierModels, factsBlock, factsGeneratedAt: factsAt, promptVersion, zelleInvoiceId, reserviceBooked, openTimesStamp,
     // Computed off the FINAL parsed.reply (after every revision pass) — see draftSnapshots.
-    ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
+    ...draftSnapshots({ context, parsed, factsBlock, bankAt, inboundMessage, inboundPhone, inboundToPhone, smsLogId, askedTexts, labelFacts, realAnswersApplied, openTimesBlock: openTimesBlock || reserviceOpenings.block, city, pricingEstimateId, serviceType, schedulerOffer: schedulerOffer || reserviceOpenings.offer }),
   };
 }
 
