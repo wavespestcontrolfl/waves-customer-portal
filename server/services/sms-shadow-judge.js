@@ -382,12 +382,20 @@ function samePhoneThread(draftPhoneKey, candidatePhone) {
   return !candKey || candKey === draftPhoneKey;
 }
 
+function selectResolutionSlice(eligible, maxFollowUps) {
+  if (eligible.length <= maxFollowUps) return eligible;
+  const firstRealIdx = eligible.findIndex((r) => !isStallReply(r.message_body));
+  if (firstRealIdx >= maxFollowUps) return eligible.slice(firstRealIdx, firstRealIdx + maxFollowUps);
+  return eligible.slice(0, maxFollowUps);
+}
+
 /**
  * When the first human outbound is a short stall ("Checking on it now"),
  * gather up to `maxFollowUps` subsequent human outbounds within
  * `resolutionWindowHours` (default 48h), scoped to the originating phone
- * thread (when known) and capped at `nextInboundAt`. Returns [] for non-stall
- * replies.
+ * thread (when known) and capped at `nextInboundAt`. Scans the full eligible
+ * window before applying `maxFollowUps` so repeated stalls never hide a later
+ * non-stall resolution. Returns [] for non-stall replies.
  */
 function collectResolutionFollowUps(
   firstReply,
@@ -401,14 +409,13 @@ function collectResolutionFollowUps(
   const nextInMs = nextInboundAt ? new Date(nextInboundAt).getTime() : NaN;
   if (Number.isFinite(nextInMs)) endMs = Math.min(endMs, nextInMs);
   const draftPhoneKey = phoneKeyOf(threadPhone);
-  return manualOutbounds
-    .filter((reply) => {
-      if (!reply || reply.id === firstReply.id) return false;
-      if (!samePhoneThread(draftPhoneKey, reply.to_phone)) return false;
-      const t = new Date(reply.created_at).getTime();
-      return Number.isFinite(t) && t > startMs && t <= endMs && Boolean(String(reply.message_body || '').trim());
-    })
-    .slice(0, maxFollowUps);
+  const eligible = manualOutbounds.filter((reply) => {
+    if (!reply || reply.id === firstReply.id) return false;
+    if (!samePhoneThread(draftPhoneKey, reply.to_phone)) return false;
+    const t = new Date(reply.created_at).getTime();
+    return Number.isFinite(t) && t > startMs && t <= endMs && Boolean(String(reply.message_body || '').trim());
+  });
+  return selectResolutionSlice(eligible, maxFollowUps);
 }
 
 /**
@@ -554,9 +561,13 @@ function pairForBatchDraft(draft, { sendByDecision, outboundsByCustomer, nextInb
     return { skip: false, humanReply, followUpReplies: [] };
   }
   const customerOutbounds = outboundsByCustomer.get(draft.customer_id) || [];
+  const draftPhoneKey = phoneKeyOf(draft.inbound_from_phone);
+  const threadOutbounds = draftPhoneKey
+    ? customerOutbounds.filter((o) => samePhoneThread(draftPhoneKey, o.to_phone))
+    : customerOutbounds;
   const nextInboundAt = nextInboundAfter(draft);
-  const humanReply = pairDraftWithHumanReply(draft, customerOutbounds, { nextInboundAt });
-  const followUpReplies = collectResolutionFollowUps(humanReply, customerOutbounds, {
+  const humanReply = pairDraftWithHumanReply(draft, threadOutbounds, { nextInboundAt });
+  const followUpReplies = collectResolutionFollowUps(humanReply, threadOutbounds, {
     nextInboundAt,
     threadPhone: draft.inbound_from_phone || humanReply?.to_phone || null,
   });
@@ -754,6 +765,7 @@ module.exports = {
     sanitizeFactsForJudge,
     parseJudgeResponse,
     pairDraftWithHumanReply,
+    pairForBatchDraft,
     isStallReply,
     collectResolutionFollowUps,
     shouldDeferUnresolvedStall,

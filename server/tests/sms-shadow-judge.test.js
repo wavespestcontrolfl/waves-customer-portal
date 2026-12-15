@@ -11,7 +11,7 @@ const {
   JUDGE_V2,
   _test: {
     buildJudgePrompt, judgeHouseVoice, sanitizeFactsForJudge, parseJudgeResponse,
-    pairDraftWithHumanReply, isStallReply, collectResolutionFollowUps, shouldDeferUnresolvedStall, judgeOne, REPLY_WINDOW_HOURS,
+    pairDraftWithHumanReply, pairForBatchDraft, isStallReply, collectResolutionFollowUps, shouldDeferUnresolvedStall, judgeOne, REPLY_WINDOW_HOURS,
   },
 } = require('../services/sms-shadow-judge');
 const { CUSTOMER_SMS_HOUSE_VOICE } = require('../services/sms-house-voice');
@@ -350,5 +350,41 @@ describe('shadow judge v2 — judgeOne', () => {
     expect(judged.human_reply_text).toContain('Checking on it now.');
     expect(judged.human_reply_text).toContain('[Follow-up] That card was saved through Apple Pay');
     expect(JSON.stringify(mockAnthropicCreate.mock.calls[0][0].messages)).toContain('STAFF FOLLOW-UP RESOLUTION');
+  });
+
+  test('multi-phone isolation prevents one household line from claiming another line initial reply, and 3+ stalls never hide a later resolution', () => {
+    const outboundsByCustomer = new Map([['c1', [
+      { id: 'o_b', to_phone: '+19415550999', message_body: 'Confirmed for Friday on line B.', created_at: at(0.5) },
+      { id: 'o_a1', to_phone: '+19415550101', message_body: 'Checking on it now.', created_at: at(1) },
+      { id: 'o_a2', to_phone: '+19415550101', message_body: 'Still checking on this for you.', created_at: at(2) },
+      { id: 'o_a3', to_phone: '+19415550101', message_body: 'One sec, looking into it.', created_at: at(3) },
+      { id: 'o_a4', to_phone: '+19415550101', message_body: 'Let me check with billing.', created_at: at(4) },
+      { id: 'o_a5', to_phone: '+19415550101', message_body: 'The card was saved via Apple Pay in August; updating on your pay link fixes it.', created_at: at(16) },
+    ]]]);
+    const batchDraft = {
+      id: 'd_a',
+      customer_id: 'c1',
+      draft_status: 'shadow',
+      inbound_from_phone: '(941) 555-0101',
+      inbound_at: at(0),
+      created_at: at(0),
+    };
+    const paired = pairForBatchDraft(batchDraft, {
+      sendByDecision: new Map(),
+      outboundsByCustomer,
+      nextInboundAfter: () => null,
+    });
+    expect(paired.skip).toBe(false);
+    expect(paired.humanReply.id).toBe('o_a1');
+    expect(paired.followUpReplies.map((r) => r.id)).toEqual(['o_a5']);
+    expect(shouldDeferUnresolvedStall(paired.humanReply, paired.followUpReplies, { nowMs: base + 20 * HOUR })).toBe(false);
+
+    // A draft on phone A when only phone B received a reply must pair to null (human_no_reply), never phone B's reply
+    const onlyOtherLine = pairForBatchDraft(batchDraft, {
+      sendByDecision: new Map(),
+      outboundsByCustomer: new Map([['c1', [{ id: 'o_b', to_phone: '+19415550999', message_body: 'Other line reply', created_at: at(0.5) }]]]),
+      nextInboundAfter: () => null,
+    });
+    expect(onlyOtherLine).toEqual({ skip: false, humanReply: null, followUpReplies: [] });
   });
 });
