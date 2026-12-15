@@ -115,6 +115,47 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     expect(services[0].driveLateMin).toBeNull();
   });
 
+  test('attachDriveLegs matches simulateArrivalRoute insertion when tie-proximity places a 09:30 stop before a 09:00 stop', () => {
+    const services = [
+      {
+        id: 'svc-930',
+        customerName: 'Stop Nine Thirty',
+        windowStart: '09:30:00',
+        windowEnd: '11:30:00',
+        displayOrder: 0,
+        estimatedDuration: 30,
+        status: 'confirmed',
+        lat: NORTH_STOP.lat,
+        lng: NORTH_STOP.lng,
+      },
+      {
+        id: 'svc-900',
+        customerName: 'Stop Nine',
+        windowStart: '09:00:00',
+        windowEnd: '11:00:00',
+        displayOrder: 1,
+        estimatedDuration: 30,
+        status: 'confirmed',
+        lat: SOUTH_STOP.lat,
+        lng: SOUTH_STOP.lng,
+      },
+    ];
+    const reminder = {
+      id: 'rem-915',
+      kind: 'drive_by',
+      title: 'Errand Nine Fifteen',
+      reminderTime: '09:15',
+      durationMinutes: 30,
+      lat: ERRAND_PIN.lat,
+      lng: ERRAND_PIN.lng,
+      status: 'active',
+    };
+    attachDriveLegs(services, { now: null, locatedReminders: [reminder] });
+    expect(reminder.firstStop).toBe(true);
+    expect(services[0].drivePrevName).toBe('Errand Nine Fifteen');
+    expect(services[1].drivePrevName).toBe('Stop Nine Thirty');
+  });
+
   test('attachDriveLegs preserves outbound and return legs when two same-address visits surround a located reminder', () => {
     const services = [
       {

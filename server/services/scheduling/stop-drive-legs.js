@@ -489,11 +489,12 @@ function mergeLocatedWaypoints(serviceUnits, locatedReminders) {
   for (const wp of waypoints) {
     const wpMin = minutesOf(wp.windowStart);
     const unit = { anchor: wp, members: [wp], legs: [wp] };
-    // Match simulateArrivalRoute's tie rule (`range.startMin >= blockStart` visits
-    // the reminder first on equal start times) by inserting before equal-time stops.
+    // Match simulateArrivalRoute's left-to-right insertion (`stepLocatedBeforeStop`):
+    // stop at the first stop whose start is >= wpMin so tie-proximity inversions
+    // (e.g. 09:30 ordered ahead of 09:00) agree across planned blocks and drive legs.
     let insertAt = 0;
-    for (let i = 0; i < merged.length; i += 1) {
-      if (stopSortAnchorMin(merged[i]) < wpMin) insertAt = i + 1;
+    while (insertAt < merged.length && stopSortAnchorMin(merged[insertAt]) < wpMin) {
+      insertAt += 1;
     }
     merged.splice(insertAt, 0, unit);
   }
