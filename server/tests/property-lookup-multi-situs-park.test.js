@@ -216,6 +216,137 @@ describe('multi-situs master parcel record', () => {
     expect(parsed.lotSize).toBeNull();
   });
 
+  describe('single-home alias-situs parcels (situsCount === 2)', () => {
+    const sfLand = {
+      cols: [{ title: 'Area' }, { title: 'Type' }, { title: 'Acreage' }, { title: 'SqFootage' }, { title: 'Units' }],
+      rows: [['1', 'UNIT', '0.1983', '8,640', '1.00']],
+    };
+    const sfBuildings = {
+      cols: [
+        { title: 'Type' }, { title: 'Bldg' }, { title: 'Classification' }, { title: 'Yrblt' },
+        { title: 'Effyr' }, { title: 'Stories' }, { title: 'UnRoof' }, { title: 'LivBus' },
+        { title: 'Rooms' }, { title: 'Const/ExtWall' }, { title: 'RoofMaterial' }, { title: 'RoofType' },
+      ],
+      rows: [['RES', '1', 'RESIDENTIAL', '2002', '2010', '1', '3143', '2429', '3/2/0', 'MASONRY/STUCCO', 'SHINGLES COMP', 'HIP']],
+    };
+    const sfFeatures = {
+      cols: [{ title: 'Description' }, { title: 'Area' }, { title: 'Units' }],
+      rows: [
+        ['CAGE 1 STORY', '1078', '1.00'],
+        ['RESIDENTIAL POOL', '330', '1.00'],
+      ],
+    };
+    const sfSearch = { parcelId: '900000600', situsAddress: '410 OAKWOOD CIR', city: 'PARRISH', situsCount: 2 };
+    const sfAttrs = {
+      dorUseCode: '01',
+      landUseDescription: 'Single Family Residential (1554)',
+      residentialUnits: 1,
+      livingAreaSqft: 2429,
+      lotSqft: 8640,
+    };
+
+    test('confirmed single-family alias-situs parcel keeps full county dimensions and pool cage', () => {
+      const parsed = _private.parseManateePaoRecord({
+        address: '410 Oakwood Cir, Parrish, FL 34219',
+        search: sfSearch,
+        land: sfLand,
+        buildings: sfBuildings,
+        features: sfFeatures,
+        parcelAttrs: sfAttrs,
+      });
+      expect(parsed._multiSitusParcel).toBeUndefined();
+      expect(parsed.squareFootage).toBe(2429);
+      expect(parsed.lotSize).toBe(8640);
+      expect(parsed.stories).toBe(1);
+      expect(parsed.propertyType).toBe('Single Family');
+      expect(parsed.hasPool).toBe(true);
+      expect(parsed.poolCageSqft).toBe(1078);
+    });
+
+    test('confirmed DOR 04 deeded manufactured-home lot with matching lot/living area keeps full parse, while stacked condo stays slim', () => {
+      const mhLand = { ...sfLand, rows: [['1', 'UNIT', '0.1120', '4,879', '1.00']] };
+      const mhBuildings = {
+        ...sfBuildings,
+        rows: [['RES', '1', 'MANUFACTURED HOMES', '1979', '1990', '1', '1400', '1152', '2/2/0', 'METAL', 'METAL', 'GABLE']],
+      };
+      const mhParsed = _private.parseManateePaoRecord({
+        address: '214 Cedar Ln, Palmetto, FL 34221',
+        search: { parcelId: '900000601', situsAddress: '214 CEDAR LN', city: 'PALMETTO', situsCount: 2 },
+        land: mhLand,
+        buildings: mhBuildings,
+        features: null,
+        parcelAttrs: {
+          dorUseCode: '04',
+          landUseDescription: 'Double Wide MH/Condominia (1554)',
+          residentialUnits: 1,
+          livingAreaSqft: 1152,
+          lotSqft: 4879,
+        },
+      });
+      expect(mhParsed._multiSitusParcel).toBeUndefined();
+      expect(mhParsed.squareFootage).toBe(1152);
+      expect(mhParsed.lotSize).toBe(4879);
+
+      const condoParsed = _private.parseManateePaoRecord({
+        address: '214 Cedar Ln, Palmetto, FL 34221',
+        search: { parcelId: '900000602', situsAddress: '214 CEDAR LN', city: 'PALMETTO', situsCount: 2 },
+        land: mhLand,
+        buildings: mhBuildings,
+        features: null,
+        parcelAttrs: {
+          dorUseCode: '04',
+          landUseDescription: 'Condominium Residential (1554)',
+          residentialUnits: 1,
+          livingAreaSqft: 1152,
+          lotSqft: 4879,
+        },
+      });
+      expect(condoParsed._multiSitusParcel).toEqual({ situsCount: 2 });
+      expect(condoParsed.squareFootage).toBeNull();
+    });
+
+    test('real duplexes, GIS outages, 2-building parcels, situsCount 3, and GIS/PAO area mismatches all stay slim', () => {
+      const run = (over = {}) => _private.parseManateePaoRecord({
+        address: '410 Oakwood Cir, Parrish, FL 34219',
+        search: sfSearch,
+        land: sfLand,
+        buildings: sfBuildings,
+        features: sfFeatures,
+        parcelAttrs: sfAttrs,
+        ...over,
+      });
+
+      // Real duplex coded RES/RESIDENTIAL on PAO but DOR 08 / residentialUnits: 2 on GIS.
+      const duplex = run({ parcelAttrs: { ...sfAttrs, dorUseCode: '08', landUseDescription: 'Duplex (1554)', residentialUnits: 2 } });
+      expect(duplex._multiSitusParcel).toEqual({ situsCount: 2 });
+      expect(duplex.squareFootage).toBeNull();
+
+      // GIS unavailable -> fail closed.
+      const noGis = run({ parcelAttrs: null });
+      expect(noGis._multiSitusParcel).toEqual({ situsCount: 2 });
+      expect(noGis.squareFootage).toBeNull();
+
+      // Second building (ADU/cottage) -> stay slim.
+      const twoBldgs = run({ buildings: { ...sfBuildings, rows: [...sfBuildings.rows, sfBuildings.rows[0]] } });
+      expect(twoBldgs._multiSitusParcel).toEqual({ situsCount: 2 });
+      expect(twoBldgs.squareFootage).toBeNull();
+
+      // situsCount === 3 -> stay slim.
+      const threeSitus = run({ search: { ...sfSearch, situsCount: 3 } });
+      expect(threeSitus._multiSitusParcel).toEqual({ situsCount: 3 });
+      expect(threeSitus.squareFootage).toBeNull();
+
+      // GIS/PAO living-area or lot-size divergence (>10%) -> stay slim.
+      const badSqft = run({ parcelAttrs: { ...sfAttrs, livingAreaSqft: 1900 } });
+      expect(badSqft._multiSitusParcel).toEqual({ situsCount: 2 });
+      expect(badSqft.squareFootage).toBeNull();
+
+      const badLot = run({ parcelAttrs: { ...sfAttrs, lotSqft: 15000 } });
+      expect(badLot._multiSitusParcel).toEqual({ situsCount: 2 });
+      expect(badLot.squareFootage).toBeNull();
+    });
+  });
+
   test('park signal survives an AI-trio merge the county record does not win', () => {
     const countyRecord = {
       _source: 'county',
