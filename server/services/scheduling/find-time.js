@@ -1359,35 +1359,38 @@ async function loadPracticeScheduleBlocks({ dateFrom, dateTo, noCustomerReads = 
   });
 }
 
+function samePin(a, b) {
+  return hasCoords(a) && hasCoords(b) && Number(a.lat) === Number(b.lat) && Number(a.lng) === Number(b.lng);
+}
+
 function coalesceOccupiedStops(stops) {
   const sorted = [...stops].sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
   const merged = [];
   for (const stop of sorted) {
     const prev = merged[merged.length - 1];
     // Keep a later-ending pinned stop as its own anchor when its pin differs from
-    // prev (or prev is unpinned), so gaps before prev measure travel to prev's pin
-    // and gaps after stop measure travel from stop's pin while endMin stays monotonic.
-    const keepsSeparatePin = prev && stop.endMin > prev.endMin && hasCoords(stop)
-      && (!hasCoords(prev) || Number(prev.lat) !== Number(stop.lat) || Number(prev.lng) !== Number(stop.lng));
+    // prev (or prev is unpinned), so pre/post travel measures against the true pin
+    // while endMin stays monotonic.
+    const keepsSeparatePin = prev && stop.endMin > prev.endMin && hasCoords(stop) && !samePin(prev, stop);
     if (!prev || stop.startMin > prev.endMin || keepsSeparatePin) {
       merged.push({ ...stop });
-    } else if (stop.endMin > prev.endMin) {
-      merged[merged.length - 1] = {
-        ...prev,
-        endMin: stop.endMin,
-        lat: hasCoords(stop) ? stop.lat : prev.lat,
-        lng: hasCoords(stop) ? stop.lng : prev.lng,
-      };
-    } else if (!hasCoords(prev) && hasCoords(stop)) {
-      merged[merged.length - 1] = { ...prev, lat: stop.lat, lng: stop.lng };
+      continue;
     }
+    const next = { ...prev, endMin: Math.max(prev.endMin, stop.endMin) };
+    if (!hasCoords(prev) && hasCoords(stop)) {
+      next.lat = stop.lat;
+      next.lng = stop.lng;
+      next.isLocatedBlock = Boolean(stop.isLocatedBlock);
+    }
+    merged[merged.length - 1] = next;
   }
   return merged;
 }
 
-function mergeScheduleBlockStops(dayStops, scheduleBlocks, date, techId) {
+function mergeScheduleBlockStops(dayStops, scheduleBlocks, date, techId, dayOpen, lastEndMin) {
   if (!Array.isArray(scheduleBlocks) || !scheduleBlocks.length) return dayStops;
   const matching = blocksForTechDate(scheduleBlocks, techId, date)
+    .filter((b) => !(Number.isFinite(dayOpen) && b.endMin <= dayOpen) && !(Number.isFinite(lastEndMin) && b.startMin >= lastEndMin))
     .map((b, idx) => ({
       id: b.source === 'calendar_reminder' ? `calendar_reminder:${b.id || idx}` : `schedule_block:${b.id || idx}`,
       lat: hasBlockCoords(b) ? Number(b.lat) : null,
@@ -1414,7 +1417,7 @@ function candidatesForDay(date, tech, params) {
   const rawDayStops = buildDayStops(services, {
     tech, date, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
   });
-  const dayStops = mergeScheduleBlockStops(rawDayStops, scheduleBlocks, date, tech.id);
+  const dayStops = mergeScheduleBlockStops(rawDayStops, scheduleBlocks, date, tech.id, dayOpen, lastEndMin);
   // Build virtual stop list: HQ ... stops ... HQ
   // "Stops" include timing. For gaps we evaluate between consecutive anchors.
   // HQ is this tech's start point for an opted-in staff caller: home under

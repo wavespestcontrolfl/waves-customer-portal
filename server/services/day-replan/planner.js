@@ -404,7 +404,8 @@ function advanceBeforeStop(ctx, state, idx, stop) {
   let cur = state;
   while (cur.locIdx < ctx.locatedBlocks.length) {
     const b = ctx.locatedBlocks[cur.locIdx];
-    const arriveStop = cur.t + ctx.leg[cur.prev][idx];
+    const dStop = ctx.leg[cur.prev][idx];
+    const arriveStop = (ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, dStop) : cur.t) + dStop;
     const startAt = stop.movable
       ? pickHour(ctx, stop, arriveStop, cur.used1, cur.used2, cur.lastSlot)
       : (stop.slotStartMin < b.startMin ? stop.slotStartMin : null);

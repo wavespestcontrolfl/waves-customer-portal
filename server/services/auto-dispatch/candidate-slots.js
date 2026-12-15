@@ -1029,17 +1029,15 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
  */
 async function loadBlockedIntervalsByTechDate(db, techIds, dates) {
   if (typeof db !== 'function' || !techIds.length || !dates.length) return () => [];
-  try {
-    const raw = await loadDayBlocks(db, { dates, technicianIds: techIds, includeScheduleBlocks: true, includeReminders: true });
-    const cache = new Map();
-    return (techId, dateStr) => {
-      const k = `${techId}|${dateStr}`;
-      if (!cache.has(k)) cache.set(k, blocksForTechDate(raw, techId, dateStr).map(toSimBlock));
-      return cache.get(k);
-    };
-  } catch {
-    return () => [];
-  }
+  const blocks = await loadDayBlocks(db, { dates, technicianIds: techIds, includeScheduleBlocks: true, includeReminders: false }).catch(() => []);
+  const reminders = await loadDayBlocks(db, { dates, technicianIds: techIds, includeScheduleBlocks: false, includeReminders: true }).catch(() => []);
+  const raw = [...blocks, ...reminders];
+  const cache = new Map();
+  return (techId, dateStr) => {
+    const k = `${techId}|${dateStr}`;
+    if (!cache.has(k)) cache.set(k, blocksForTechDate(raw, techId, dateStr).map(toSimBlock));
+    return cache.get(k);
+  };
 }
 
 async function loadSharedTechContext(db, techIds, ctx, dates = []) {
