@@ -48,6 +48,9 @@ function makeDbStub(tables = {}) {
     check_deposits: [],
     check_deposit_invoices: [],
     check_deposit_orphans: [],
+    inbound_payment_notices: [],
+    plaid_accounts: [],
+    plaid_items: [],
     ...tables,
   };
   const fn = (tableName) => {
@@ -80,6 +83,11 @@ function makeDbStub(tables = {}) {
         rows = rows.filter((r) => r[c] == null);
         return chain;
       },
+      whereNotNull(col) {
+        const c = col.includes('.') ? col.split('.')[1] : col;
+        rows = rows.filter((r) => r[c] != null);
+        return chain;
+      },
       whereRaw(sql, bindings = []) {
         const s = String(sql);
         const target = String(bindings[0] || '').toLowerCase();
@@ -88,7 +96,12 @@ function makeDbStub(tables = {}) {
         if (s.includes('LOWER(description) LIKE')) {
           const needle = target.replace(/^%|%$/g, '').replace(/%/g, '.*');
           const re = new RegExp(needle);
-          rows = rows.filter((r) => re.test(String(r.description || '').toLowerCase()));
+          const checkMetaMethod = s.includes("payment_method");
+          rows = rows.filter((r) => {
+            if (re.test(String(r.description || '').toLowerCase())) return true;
+            if (!checkMetaMethod) return false;
+            try { return String((typeof r.metadata === 'object' ? r.metadata : JSON.parse(r.metadata || '{}'))?.payment_method || '').toLowerCase() === 'check'; } catch { return false; }
+          });
         }
         return chain;
       },
@@ -97,6 +110,11 @@ function makeDbStub(tables = {}) {
           rows = rows.map((link) => {
             const inv = state.invoices.find((i) => i.id === link.invoice_id) || {};
             return { ...link, invoice_number: inv.invoice_number, status: inv.status };
+          });
+        } else if (base === 'plaid_accounts' && String(target).startsWith('plaid_items')) {
+          rows = rows.flatMap((pa) => {
+            const pi = state.plaid_items.find((item) => item.id === pa.plaid_item_id);
+            return pi ? [{ ...pa, institution_name: pi.institution_name, last_synced_at: pi.last_synced_at, status: pi.status }] : [];
           });
         }
         return chain;
@@ -159,6 +177,7 @@ const okDeps = () => ({
   },
   stripeSvc: { assertNoInvoiceChargeReconciliationPending: jest.fn(async () => {}) },
   recordCloseoutPinFn: jest.fn(async () => {}),
+  selfPayFn: jest.fn(async () => true),
   runEffectsFn: jest.fn(async () => {}),
 });
 
@@ -534,5 +553,109 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
       enrollSpy.mockRestore();
       alertSpy.mockRestore();
     }
+  });
+
+  test('recording from an unmatched bank check deposit atomically claims the bank row, marks deposited, enforces live bank/pending-check/self-pay guards, and refuses replays', async () => {
+    const ORPHAN_ID = '33333333-3333-4333-8333-333333333331';
+    const CUST_ID = '99999999-9999-4999-8999-999999999991';
+    const INV_3 = '11111111-1111-4111-8111-111111111109';
+    const INV_SCHED = '11111111-1111-4111-8111-111111111110';
+    const INV_PART = '11111111-1111-4111-8111-111111111111';
+    const freshSync = new Date().toISOString();
+    const makeFixture = (extra = {}) => makeDbStub({
+      customers: [{ id: CUST_ID, first_name: 'Avery', last_name: 'Example', payer_id: null }],
+      plaid_items: [{ id: 'pi-1', institution_name: 'Capital One', status: 'active', last_synced_at: freshSync }],
+      plaid_accounts: [{ id: 'pa-1', plaid_item_id: 'pi-1', account_id: 'acct-cap1', account_label: 'capital-one-checking-3965', account_type: 'bank', plaid_subtype: 'checking', enabled: true }],
+      invoices: [
+        { id: INV_1, customer_id: CUST_ID, invoice_number: 'WPC-TEST-5001', status: 'overdue', total: '175.00', credit_applied: '0', amount_paid: '0' },
+        { id: INV_2, customer_id: CUST_ID, invoice_number: 'WPC-TEST-5002', status: 'overdue', total: '150.00', credit_applied: '0', amount_paid: '0' },
+        { id: INV_3, customer_id: CUST_ID, invoice_number: 'WPC-TEST-5003', status: 'overdue', total: '175.00', credit_applied: '0', amount_paid: '0' },
+        { id: INV_SCHED, customer_id: CUST_ID, invoice_number: 'WPC-TEST-5004', status: 'scheduled', total: '175.00', credit_applied: '0', amount_paid: '0' },
+        { id: INV_PART, customer_id: CUST_ID, invoice_number: 'WPC-TEST-5005', status: 'sent', total: '200.00', credit_applied: '0', amount_paid: '25.00' },
+      ],
+      bank_transactions: [{ id: 'bt-orp-1', plaid_transaction_id: 'plaid-orp-1', plaid_account_id: 'acct-cap1', account_type: 'bank', account_label: 'capital-one-checking-3965', status: 'unmatched', direction: 'credit', amount: '175.00', txn_date: '2026-12-14', description: 'Mobile Deposit', suggestion: null }],
+      check_deposit_orphans: [{ id: ORPHAN_ID, bank_transaction_id: 'bt-orp-1', plaid_transaction_id: 'plaid-orp-1', txn_date: '2026-12-14', amount_cents: 17500, status: 'open' }],
+      ...extra,
+    });
+    const expectUnchanged = (d, expectedChecks = 0) => {
+      expect(d._state.check_deposits).toHaveLength(expectedChecks);
+      expect(d._state.payments).toHaveLength(0);
+      expect(d._state.check_deposit_orphans[0].status).toBe('open');
+      expect(d._state.bank_transactions[0].status).toBe('unmatched');
+    };
+
+    // 1) Invoice total matches submitted amount ($150) but mismatches orphan ($175) -> orphan guard MUST reject.
+    const dbMismatch = makeFixture();
+    await expect(recordCheckDeposit({ invoiceIds: [INV_2], amountCents: 15000, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbMismatch, ...okDeps() })).rejects.toThrow(/must match the bank deposit/i);
+    expectUnchanged(dbMismatch);
+
+    // 2) Received date after Capital One deposit date -> rejected cleanly.
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-15', database: dbMismatch, ...okDeps() })).rejects.toThrow(/cannot be after the Capital One deposit date/i);
+    expectUnchanged(dbMismatch);
+
+    // 3) P0: Matching pending received check in window -> MUST refuse before recording a second payment.
+    const dbPendingCheck = makeFixture({ check_deposits: [{ id: 'chk-pending-1', status: 'received', amount_cents: 17500, received_date: '2026-12-12', plaid_transaction_id: null }] });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbPendingCheck, ...okDeps() })).rejects.toThrow(/pending paper check.*awaiting Capital One match/i);
+    expectUnchanged(dbPendingCheck, 1);
+
+    // 3b) Direct legacy check OR payer-statement check payment in window -> discloses ALL conflicts (including check-number duplicate) before override.
+    const dbDirect = makeFixture({
+      payments: [{ id: 'pay-dir-1', customer_id: CUST_ID, status: 'paid', processor: null, amount: '175.00', payment_date: '2026-12-12', description: 'Payer statement S-100 settlement (check)', metadata: JSON.stringify({ payment_method: 'check' }) }],
+      check_deposits: [{ id: 'chk-old-num', customer_id: CUST_ID, status: 'deposited', amount_cents: 17500, received_date: '2026-12-14', check_number: '9988', plaid_transaction_id: 'plaid-other-99' }],
+    });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, checkNumber: '9988', orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbDirect, ...okDeps() }))
+      .rejects.toThrow(/recent check payment.*already recorded directly; A check with that number is already recorded.*confirm duplicate check/i);
+    expect(dbDirect._state.check_deposits).toHaveLength(1);
+    const confirmedDirect = await recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, checkNumber: '9988', orphanId: ORPHAN_ID, receivedDate: '2026-12-14', allowDuplicateCheck: true, database: dbDirect, ...okDeps() });
+    expect(confirmedDirect.status).toBe('deposited');
+
+    // 3c) Mismatched expected customerId -> refuses before touching DB.
+    const OTHER_CUST = '99999999-9999-4999-8999-999999999992';
+    await expect(recordCheckDeposit({ customerId: OTHER_CUST, invoiceIds: [INV_1], amountCents: 17500, receivedDate: '2026-12-14', database: dbMismatch, ...okDeps() })).rejects.toThrow(/same customer/i);
+
+    // 4) Stale Plaid feed OR mismatched Plaid transaction ID -> MUST refuse.
+    const dbStale = makeFixture({ plaid_items: [{ id: 'pi-1', institution_name: 'Capital One', status: 'active', last_synced_at: '2026-12-01T00:00:00Z' }] });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbStale, ...okDeps() })).rejects.toThrow(/unavailable, ambiguous, or stale/i);
+    expectUnchanged(dbStale);
+
+    const dbPlaidDrift = makeFixture({
+      bank_transactions: [{ id: 'bt-orp-1', plaid_transaction_id: 'plaid-DIFFERENT', plaid_account_id: 'acct-cap1', account_type: 'bank', account_label: 'capital-one-checking-3965', status: 'unmatched', direction: 'credit', amount: '175.00', txn_date: '2026-12-14', description: 'Mobile Deposit', suggestion: null }],
+    });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbPlaidDrift, ...okDeps() })).rejects.toThrow(/changed or was already claimed/i);
+    expectUnchanged(dbPlaidDrift);
+
+    // 5) Bank credit already claimed by inbound_payment_notices OR competing Bank Import suggestion -> MUST refuse.
+    const dbNotice = makeFixture({ inbound_payment_notices: [{ id: 'ipn-1', plaid_transaction_id: 'plaid-orp-1' }] });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbNotice, ...okDeps() })).rejects.toThrow(/changed or was already claimed/i);
+    expectUnchanged(dbNotice);
+
+    const dbCompeting = makeFixture({
+      bank_transactions: [{ id: 'bt-orp-1', plaid_transaction_id: 'plaid-orp-1', plaid_account_id: 'acct-cap1', account_type: 'bank', account_label: 'capital-one-checking-3965', status: 'unmatched', direction: 'credit', amount: '175.00', txn_date: '2026-12-14', description: 'Mobile Deposit', suggestion: { refundCredit: true } }],
+    });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbCompeting, ...okDeps() })).rejects.toThrow(/changed or was already claimed/i);
+    expectUnchanged(dbCompeting);
+
+    // 6) Scheduled, part-paid, or third-party-payer invoice -> MUST refuse.
+    const dbSelfPay = makeFixture();
+    await expect(recordCheckDeposit({ invoiceIds: [INV_SCHED], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbSelfPay, ...okDeps() })).rejects.toThrow(/not an open whole-balance self-pay invoice/i);
+    await expect(recordCheckDeposit({ invoiceIds: [INV_PART], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbSelfPay, ...okDeps() })).rejects.toThrow(/not an open whole-balance self-pay invoice/i);
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbSelfPay, ...okDeps(), selfPayFn: jest.fn(async () => false) })).rejects.toThrow(/payer-billed or no longer eligible/i);
+    expectUnchanged(dbSelfPay);
+
+    // 7) Valid match settles INV_1, marks check deposited, claims bank row, resolves orphan, and closes alerts.
+    const db = makeFixture();
+    const recorded = await recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, checkNumber: '4401', receivedDate: '2026-12-14', database: db, ...okDeps() });
+    expect(recorded.status).toBe('deposited');
+    expect(recorded.deposit_txn_date).toBe('2026-12-14');
+    expect(db._state.check_deposit_orphans[0].status).toBe('resolved');
+    expect(db._state.bank_transactions[0].status).toBe('ignored');
+    expect(db._state.bank_transactions[0].match_method).toBe('check_deposit');
+    expect(JSON.parse(db._state.bank_transactions[0].suggestion).checkDepositId).toBe(recorded.id);
+    expect(closeAdminAlertKeys).toHaveBeenCalledWith(db, ['check-deposit-orphan:plaid-orp-1', 'check-deposit-ambiguous:plaid-orp-1'], 'check deposit matched', expect.any(Object));
+
+    // 8) Replaying the resolved orphan against ANOTHER unpaid $175 invoice MUST fail on the orphan guard, leaving INV_3 unpaid.
+    await expect(recordCheckDeposit({ invoiceIds: [INV_3], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: db, ...okDeps() })).rejects.toThrow(/already resolved or dismissed/i);
+    expect(db._state.invoices.find((i) => i.id === INV_3).status).toBe('overdue');
+    expect(db._state.check_deposits).toHaveLength(1);
   });
 });

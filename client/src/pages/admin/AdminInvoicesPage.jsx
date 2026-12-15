@@ -86,9 +86,11 @@ import {
   TermiteInspectionHint,
 } from "../../components/schedule/ServiceSearchResults";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
+import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
 import { Link, useSearchParams } from "react-router-dom";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import {
+  Banknote,
   ExternalLink,
   FileText,
   ListChecks,
@@ -1073,6 +1075,27 @@ export function buildInvoiceListParams({
 const confirmDiscardBuilder = () =>
   window.confirm("Discard your unsaved invoice changes?");
 
+function invoiceHeaderActions({ tab, builderPending, builderDirty, setEditInvoice, setTab, openCheckModal }) {
+  if (tab === "create") {
+    return [{
+      label: "Invoice list",
+      icon: ListChecks,
+      variant: "secondary",
+      disabled: builderPending,
+      onClick: () => {
+        if (builderPending || (builderDirty && !confirmDiscardBuilder())) return;
+        setEditInvoice(null);
+        setTab("list");
+      },
+    }];
+  }
+  const actions = getAdminUser()?.role === "admin"
+    ? [{ label: "Record check", icon: Banknote, variant: "secondary", onClick: openCheckModal }]
+    : [];
+  actions.push({ label: "Create invoice", icon: Plus, variant: "primary", disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } });
+  return actions;
+}
+
 export default function AdminInvoicesPage() {
   const [tab, setTab] = useState("list");
   const [stats, setStats] = useState(null);
@@ -1096,8 +1119,9 @@ export default function AdminInvoicesPage() {
   }, []);
 
   // Bumped when something outside InvoiceList settles an invoice (the Zelle
-  // notice card) so the list refetches instead of showing it still open.
+  // notice card or paper check modal) so the list refetches instead of showing it still open.
   const [listRefreshKey, setListRefreshKey] = useState(0);
+  const [checkModalOpen, setCheckModalOpen] = useState(false);
   const loadStats = useCallback(async () => {
     const request = ++statsRequestRef.current;
     setStatsLoading(true);
@@ -1191,22 +1215,7 @@ export default function AdminInvoicesPage() {
       <AdminCommandHeader
         title="Invoices"
         icon={FileText}
-        action={{
-          label: tab === "create" ? "Invoice list" : "Create invoice",
-          icon: tab === "create" ? ListChecks : Plus,
-          variant: tab === "create" ? "secondary" : "primary",
-          disabled: builderPending,
-          onClick: () => {
-            if (builderPending) return;
-            if (tab === "create") {
-              if (builderDirty && !confirmDiscardBuilder()) return;
-              setEditInvoice(null);
-              setTab("list");
-            } else {
-              setTab("create");
-            }
-          },
-        }}
+        actions={invoiceHeaderActions({ tab, builderPending, builderDirty, setEditInvoice, setTab, openCheckModal: () => setCheckModalOpen(true) })}
         variant="workspace"
       />
       {tab === "list" && (statsLoading || statsError) && (
@@ -1227,6 +1236,18 @@ export default function AdminInvoicesPage() {
             loadStats();
             setListRefreshKey((k) => k + 1);
           }}
+          isMobile={isMobile}
+        />
+      )}
+      {tab === "list" && (
+        <CheckDepositsSection
+          adminFetch={adminFetch}
+          adminUpload={adminUpload}
+          showToast={showToast}
+          refreshKey={listRefreshKey}
+          modalOpen={checkModalOpen}
+          onCloseModal={() => setCheckModalOpen(false)}
+          onRefresh={() => { loadStats(); setListRefreshKey((k) => k + 1); }}
           isMobile={isMobile}
         />
       )}

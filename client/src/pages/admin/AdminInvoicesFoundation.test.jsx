@@ -28,6 +28,7 @@ beforeEach(() => {
     if (key === "GET /api/admin/invoices") return response({ invoices: rows, total: rows.length, page: 1 });
     if (key === "GET /api/admin/invoices/stats") return response({ paid: 0, outstanding: rows.length, overdue: 0 });
     if (key === "GET /api/admin/invoices/payment-notices") return response({ notices: [] });
+    if (key === "GET /api/admin/invoices/check-deposits") return response({ checks: [], orphans: [] });
     if (key === "GET /api/admin/invoices/customers/search") return response({ customers: [customer] });
     if (key === `GET /api/admin/invoices/service-records/${customer.id}`) return response({ records: [] });
     // Multi-property invoices: the editor loads the customer's saved properties for the per-line picker (hidden under 2).
