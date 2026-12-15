@@ -1033,6 +1033,9 @@ jobs:
       - run: npm run test:qa-workflow
       - name: Portal, payment, report and completion previews
         run: npm run qa:previews
+      - name: iPhone WebKit smoke (/book and /estimate)
+        if: ${{ !cancelled() }}
+        run: npm run qa:iphone-webkit
       - name: Email workspace synthetic scenarios
         if: ${{ !cancelled() }}
         run: node scripts/qa/admin-email-workspace.cjs

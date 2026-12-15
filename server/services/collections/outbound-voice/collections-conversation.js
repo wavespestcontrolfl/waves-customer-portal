@@ -58,6 +58,10 @@ const { anchorInvoiceOf, orderByDue, dueDayOf, invoiceDaysOverdue, accountDaysOv
 const { recordStreamedMessage } = require('../../llm-dispatch-metrics');
 const { providerErrorReason } = require('../../llm/call');
 
+function observeCollectionsStreamAttempt() {
+  require('../../spend-write-guard').observeLlmDispatch({ provider: 'anthropic', model: MODEL, policy: 'voice_relay_collections' }, { laneId: 'voice_relay_collections' });
+}
+
 function recordCollectionsStreamRound({ message = null, stream = null, t0, timedOut = false, err = null }) {
   const errorCode = err
     ? (timedOut ? 'anthropic_timeout' : providerErrorReason('anthropic', err))
@@ -919,6 +923,7 @@ class CollectionsConversation {
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch { /* no-op */ } }, STREAM_TIMEOUT_MS);
       try {
+        observeCollectionsStreamAttempt();
         stream = getClient().messages.stream(
           {
             model: MODEL,

@@ -20,11 +20,19 @@ const {
   TREATMENT_ZONE_PREFIX,
 } = require('../services/treatment-zone-maps');
 
-function makeKnex({ existing = null } = {}) {
+function makeKnex({ existing = null, referencedKeys = [] } = {}) {
+  const refSet = new Set(referencedKeys);
   const state = { inserted: null, conflictColumn: null, visitLocks: 0 };
   const knex = jest.fn(() => ({
-    where: jest.fn(() => ({
+    where: jest.fn((cond) => ({
       first: jest.fn(() => Promise.resolve(existing)),
+      orWhere: jest.fn((orCond) => ({
+        first: jest.fn(() => {
+          const snap = cond?.snapshot_s3_key;
+          const mask = orCond?.mask_s3_key;
+          return Promise.resolve(refSet.has(snap) || refSet.has(mask) ? { id: 'other-ref' } : null);
+        }),
+      })),
       // Every save locks the visit row first (the completion's lock).
       forUpdate: () => {
         state.visitLocks += 1;
@@ -267,6 +275,28 @@ describe('saveTreatmentZoneMap', () => {
     expect(deleteCalls[0][0].input.Key).toBe('service-photos/treatment-zones/svc-1/old.png');
   });
 
+  test('does not delete a replaced snapshot or mask that another visit still references', async () => {
+    const knex = makeKnex({
+      existing: {
+        id: 'row-1',
+        snapshot_s3_key: 'service-photos/treatment-zones/svc-1/shared.png',
+        mask_s3_key: 'service-photos/treatment-zones/svc-1/shared-mask.png',
+      },
+      referencedKeys: [
+        'service-photos/treatment-zones/svc-1/shared.png',
+        'service-photos/treatment-zones/svc-1/shared-mask.png',
+      ],
+    });
+    await saveTreatmentZoneMap({
+      scheduledServiceId: 'svc-1',
+      pathPoints: VALID_POINTS,
+      snapshotPngBuffer: Buffer.from('new-png'),
+      knex,
+    });
+    const deleteCalls = mockS3Send.mock.calls.filter(([cmd]) => cmd.commandType === 'delete');
+    expect(deleteCalls).toHaveLength(0);
+  });
+
   test('rejects an oversize snapshot with 413', async () => {
     const knex = makeKnex();
     await expect(saveTreatmentZoneMap({
@@ -371,9 +401,18 @@ describe('deleteTreatmentZoneMap (Remove the trace)', () => {
   const TECH = { techRole: 'technician', technicianId: 'tech-1' };
   const ADMIN = { techRole: 'admin', technicianId: 'admin-1' };
   // The locked read applies the real assignment filters to this one visit.
-  function removalKnex({ visit, removed = null }) {
+  function removalKnex({ visit, removed = null, referencedKeys = [] }) {
+    const refSet = new Set(referencedKeys);
     const state = { locks: 0, deleted: false };
-    const knex = jest.fn();
+    const knex = jest.fn(() => ({
+      where: (cond) => ({
+        orWhere: (orCond) => ({
+          first: () => Promise.resolve(
+            refSet.has(cond?.snapshot_s3_key) || refSet.has(orCond?.mask_s3_key) ? { id: 'other-ref' } : null,
+          ),
+        }),
+      }),
+    }));
     knex.transaction = async (work) => work((table) => {
       if (table === 'scheduled_services') {
         const tests = [];

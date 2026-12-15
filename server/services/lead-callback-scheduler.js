@@ -18,7 +18,8 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { inRingHours, customerBlocker } = require('./lead-call-reply-ring');
+const { inRingHours, customerBlocker, resolveAdamPhone } = require('./lead-call-reply-ring');
+const { isForwardNumberPaused } = require('./staff-call-ring');
 const { etParts, etDateString, formatETTime } = require('../utils/datetime-et');
 
 const REMINDER_LEAD_MS = 15 * 60 * 1000;
@@ -31,9 +32,11 @@ const ACTIVE_RING_WINDOW_MS = 2 * 60 * 60 * 1000;
 const STALE_RING_CLAIM_MS = 5 * 60 * 1000;
 const BATCH = 25;
 const TERMINAL_CALL_STATUSES = ['completed', 'busy', 'failed', 'no-answer', 'canceled'];
+const RETRY_RING_REASONS = new Set(['call_live', 'staff_paused']);
 
 const errCode = (err) => String(err?.code || err?.name || 'error');
 const phoneDigits = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
+const adamPhone = () => (typeof resolveAdamPhone === 'function' ? resolveAdamPhone() : (process.env.ADAM_PHONE || '+19415993489'));
 
 function shared() {
   return require('./lead-call-text-followup')._shared;
@@ -75,19 +78,22 @@ async function sendReminders(now) {
       await db('lead_callback_requests').where({ id: row.id, state: 'scheduled' }).update({ state: 'cancelled', updated_at: now });
       continue;
     }
+    const adamPaused = await isForwardNumberPaused(adamPhone(), db);
     if (!(await claim(row, 'reminded_at', 'scheduled', now))) continue;
     const time = formatETTime(new Date(row.scheduled_for));
     const rung = await raiseLeadBell({
       customer, leadId: row.lead_id, requestId: row.id, key: 'lead-callback-reminder',
       actions: [(who) => `call ${who} at ${time}`, (who) => `call ${who}`],
-      why: `Booked call in 15 minutes; your cell rings at ${time} with press 1.`,
+      why: adamPaused
+        ? 'Booked call in 15 minutes; your incoming call ring is paused, so no reminder text went out.'
+        : `Booked call in 15 minutes; your cell rings at ${time} with press 1.`,
     });
     if (!rung) {
       // The owner bell never landed: the next tick tries both again.
       await db('lead_callback_requests').where({ id: row.id, state: 'scheduled' }).update({ reminded_at: null, updated_at: now });
       continue;
     }
-    if (etParts(now).hour >= 8) {
+    if (!adamPaused && etParts(now).hour >= 8) {
       await sendFollowup({ customer, phone: row.phone, body: reminderBody(customer), kind: 'call_reminder', requestId: row.id, requireState: 'scheduled' });
     }
     sent += 1;
@@ -206,7 +212,7 @@ async function ringDue(now) {
         continue;
       }
       const result = await placeRing({ customer, fromPhone: row.phone, now, blocker: bookedRingBlocker(row.id) });
-      if (result.reason === 'call_live') {
+      if (RETRY_RING_REASONS.has(result.reason)) {
         await releaseRingClaim(row.id, 'scheduled', now);
         continue;
       }

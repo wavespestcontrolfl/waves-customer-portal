@@ -13,6 +13,7 @@ const { anthropicText } = require('../llm/call');
 const { etDateString, validCalendarDate } = require('../../utils/datetime-et');
 const { taxPeriodFor } = require('../../utils/tax-period');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { observeEmailExpense } = require('../spend-write-guard');
 const { acquirePeriodLock } = require('../accounting/ledger');
 
 const anthropic = new Anthropic();
@@ -482,6 +483,11 @@ function classifierAmount(value) {
   return inColumnRange(Number(m[1].replace(/,/g, '') + (m[2] || '')));
 }
 
+function finishBookExpense(outcome, email) {
+  if (outcome?.created) observeEmailExpense(email);
+  logger[outcome.level](outcome.msg);
+}
+
 // Booking phase: the AI category suggestion (outside any transaction), then
 // the duplicate check and the insert under one advisory lock. Logs carry ids
 // only: the vendor name can be a person's display name.
@@ -567,10 +573,10 @@ async function bookExpense(email, { vendorName, vendorSource, expenseCategory, p
         notes: `Auto-imported from email. Subject: "${email.subject}". Pending review.${aiSuggestionNote}`,
       }).returning('*');
       await trx('emails').where({ id: email.id }).update({ expense_id: created.id, auto_action: `expense_created:${amount}`, updated_at: new Date() });
-      return { level: 'info', msg: `[invoice-processor] Expense ${created.id} created from email ${email.id}` };
+      return { created: true, level: 'info', msg: `[invoice-processor] Expense ${created.id} created from email ${email.id}` };
     });
 
-    logger[outcome.level](outcome.msg);
+    finishBookExpense(outcome, email);
   } catch (err) {
     logger.error(`[invoice-processor] Expense creation failed: ${err.message}`);
     await db('emails').where({ id: email.id }).whereRaw(REVIEW_HOLD_LIST_SQL).update({
@@ -632,13 +638,8 @@ async function processVendorInvoice(email, classification) {
   }
   const vendor = await vendorForSender(email.from_address);
   const expenseCategory = realCategoryName(vendor?.expense_category) || 'Uncategorized';
-
-  // Check for PDF attachment
   const attachments = await db('email_attachments').where({ email_id: email.id });
-  const pdfAttachment = attachments.find(a =>
-    a.mime_type === 'application/pdf' ||
-    a.filename?.toLowerCase().endsWith('.pdf')
-  );
+  const pdfAttachment = attachments.find((a) => a.mime_type === 'application/pdf' || a.filename?.toLowerCase().endsWith('.pdf'));
 
   let parsedInvoice = readStoredAttachmentInvoice(pdfAttachment);
 

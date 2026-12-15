@@ -129,6 +129,7 @@ export class ApiClient {
     this.inflightGets.clear();
     localStorage.removeItem('waves_token');
     localStorage.removeItem('waves_refresh_token');
+    try { sessionStorage.removeItem('waves_biometric_unlocked_at'); } catch { /* storage blocked */ }
     // The saved home screen belongs to the login that just ended.
     clearSavedHome();
   }
@@ -218,6 +219,7 @@ export class ApiClient {
   async request(path, options = {}) {
     const url = `${API_BASE}${path}`;
     const method = (options.method || 'GET').toUpperCase();
+    const isReadMethod = method === 'GET' || method === 'HEAD';
     const canCacheGet = method === 'GET' && path.startsWith('/feed/');
     const cacheKey = canCacheGet ? `${this.token || 'anon'}:${path}` : null;
 
@@ -274,7 +276,7 @@ export class ApiClient {
       if (canCacheGet) this.inflightGets.delete(cacheKey);
     });
     if (canCacheGet) this.inflightGets.set(cacheKey, requestPromise);
-    if (!canCacheGet) this.getCache.clear();
+    if (!isReadMethod) this.getCache.clear();
     return requestPromise;
   }
 

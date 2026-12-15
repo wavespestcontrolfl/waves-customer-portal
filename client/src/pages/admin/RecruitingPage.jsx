@@ -213,6 +213,52 @@ function RecommendationBadge({ recommendation }) {
   return <Badge>{label}</Badge>;
 }
 
+function TriageFlagPills({ flags, className }) {
+  if (!Array.isArray(flags) || flags.length === 0) return null;
+  return (
+    <div className={cn("flex flex-wrap gap-1.5", className)}>
+      {flags.map((flag) => (
+        <span
+          key={flag.code || flag.label}
+          className={cn(
+            "inline-flex items-center rounded border px-2 py-0.5 text-14 font-medium",
+            flag.severity === "alert"
+              ? "border-red-300 text-alert-fg bg-red-50/40"
+              : "border-zinc-200 text-zinc-700 bg-zinc-50",
+          )}
+        >
+          {flag.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function UntouchedApplicationsBanner({ count, tab, hasSearch, onViewNew }) {
+  if (!(count > 0)) return null;
+  const canJump = tab !== "new" || hasSearch;
+  return (
+    <div
+      className="mb-3 rounded border border-red-200 bg-red-50/40 px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+      role="status"
+    >
+      <span className="text-14 font-medium text-alert-fg">
+        {count} new {count === 1 ? "application" : "applications"} untouched over 3 days
+      </span>
+      {canJump && (
+        <Button size="sm" variant="secondary" onClick={onViewNew}>
+          View New
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ScoreCapNote({ screen, score }) {
+  if (!Number.isInteger(screen?.raw_score) || screen.raw_score <= score) return null;
+  return <span className="text-14 text-zinc-500">Capped from {screen.raw_score}</span>;
+}
+
 // comms_history is append-only, newest last — reverse for display.
 function MessagesList({ history, replyMedia }) {
   const [openKey, setOpenKey] = useState(null);
@@ -1012,14 +1058,17 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
   const screen = detail?.ai_screen || null;
   if (!screen) {
     return (
-      <div className="mb-4 border-hairline border rounded p-3 flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <div className="text-14 text-zinc-600">Not screened yet</div>
-          {rescreenError && <ActionFeedback error className="mt-1.5">{rescreenError}</ActionFeedback>}
+      <div className="mb-4 border-hairline border rounded p-3 flex flex-col gap-2">
+        <TriageFlagPills flags={detail?.triage_flags} />
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <div className="text-14 text-zinc-600">Not screened yet</div>
+            {rescreenError && <ActionFeedback error className="mt-1.5">{rescreenError}</ActionFeedback>}
+          </div>
+          <Button size="sm" variant="secondary" onClick={onRescreen} disabled={rescreening}>
+            {rescreening ? "Screening…" : "Run AI screen"}
+          </Button>
         </div>
-        <Button size="sm" variant="secondary" onClick={onRescreen} disabled={rescreening}>
-          {rescreening ? "Screening…" : "Run AI screen"}
-        </Button>
       </div>
     );
   }
@@ -1031,12 +1080,14 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
             {detail.ai_score}
           </span>
           <RecommendationBadge recommendation={detail.ai_recommendation} />
+          <ScoreCapNote screen={screen} score={detail.ai_score} />
           <span className="text-14 text-zinc-400">AI screen — ranking assist only</span>
         </div>
         <Button size="sm" variant="ghost" onClick={onRescreen} disabled={rescreening}>
           {rescreening ? "Screening…" : "Re-screen"}
         </Button>
       </div>
+      <TriageFlagPills flags={detail.triage_flags} className="mb-1.5" />
       {screen.summary && <div className="text-14 text-zinc-700 mb-1.5">{screen.summary}</div>}
       {screen.strengths?.length > 0 && (
         <div className="text-14 text-zinc-600">Strengths: {screen.strengths.join(" · ")}</div>
@@ -1278,6 +1329,7 @@ function ApplicantCard({ app, onOpen }) {
               {app.ai_summary && (
                 <div className="text-14 text-zinc-500 mt-0.5 truncate">{app.ai_summary}</div>
               )}
+              <TriageFlagPills flags={app.triage_flags} className="mt-1.5" />
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <RecommendationBadge recommendation={app.ai_recommendation} />
@@ -1332,6 +1384,14 @@ function ApplicationListSection({ loading, loadedStatus, tab, applications, coun
 
 const VALID_TAB_KEYS = new Set(STATUS_TABS.map((t) => t.key));
 
+function buildCareersListParams(status, { offset = 0, role, q }) {
+  const params = new URLSearchParams({ status, offset: String(offset) });
+  if (role) params.set("role", role);
+  const trimmed = String(q || "").trim();
+  if (trimmed) params.set("q", trimmed);
+  return params;
+}
+
 export default function RecruitingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = VALID_TAB_KEYS.has(searchParams.get("tab")) ? searchParams.get("tab") : "new";
@@ -1349,6 +1409,7 @@ export default function RecruitingPage() {
   // that no read confirmed (recruiting audit R3).
   const [loadedStatus, setLoadedStatus] = useState(null);
   const [counts, setCounts] = useState({});
+  const [untouchedOver3d, setUntouchedOver3d] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -1371,18 +1432,14 @@ export default function RecruitingPage() {
       else setLoading(true);
       setError(null);
       try {
-        const params = new URLSearchParams({ status, offset: String(offset) });
-        if (role) params.set("role", role);
-        if (q && q.trim()) params.set("q", q.trim());
+        const params = buildCareersListParams(status, { offset, role, q });
         const data = await adminFetch(`/admin/careers?${params.toString()}`);
         if (seq !== requestSeq.current) return; // superseded by a newer request
-        setApplications((prev) =>
-          append
-            ? [...prev, ...(data.applications || [])]
-            : data.applications || [],
-        );
+        const rows = data.applications || [];
+        setApplications((prev) => (append ? [...prev, ...rows] : rows));
         if (!append) setLoadedStatus(status);
         setCounts(data.counts || {});
+        setUntouchedOver3d(data.untouched_over_3d);
       } catch (err) {
         if (seq === requestSeq.current) setError(err.message);
       } finally {
@@ -1594,6 +1651,8 @@ export default function RecruitingPage() {
         }}
         detailLoading={detailLoading}
       />
+
+      <UntouchedApplicationsBanner count={untouchedOver3d} tab={tab} hasSearch={Boolean(searchQuery.trim())} onViewNew={() => { setSearchInput(""); setSearchQuery(""); handleTabChange("new"); }} />
 
       {error && (
         <ActionFeedback

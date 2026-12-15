@@ -363,6 +363,49 @@ describe('AI screen mapping', () => {
     expect(mapScreen({ score: 85, recommendation: 'weak', strengths: [], flags: [], summary: 's' }))
       .toMatchObject({ score: 85, recommendation: 'strong' });
   });
+
+  test('deterministic license and driving caps enforce score ceilings and preserve raw_score', () => {
+    const { computeTriageSignals, NO_FL_LICENSE_CAP, DRIVING_ISSUES_CAP } = require('../services/job-application-screen');
+
+    const noLicEn = { answers: { drivers_license: 'Not yet' }, contact_snapshot: { city: 'Sarasota' } };
+    const noLicEs = { answers: { drivers_license: 'Todavía no' }, contact_snapshot: { city: 'Bradenton, FL 34211' } };
+    expect(computeTriageSignals(noLicEn)).toEqual({
+      scoreCap: NO_FL_LICENSE_CAP,
+      flags: [{ code: 'no_fl_license', label: 'No FL license', severity: 'alert' }],
+    });
+    expect(computeTriageSignals(noLicEs).scoreCap).toBe(NO_FL_LICENSE_CAP);
+    expect(mapScreen({ score: 73, recommendation: 'possible', strengths: [], flags: [], summary: 's' }, noLicEn))
+      .toMatchObject({ score: 35, raw_score: 73, score_cap: 35, recommendation: 'weak' });
+
+    const issuesEn = { answers: { drivers_license: 'Yes — but my driving record has some issues' }, contact_snapshot: { city: 'Venice' } };
+    const issuesEs = { answers: { drivers_license: 'Sí — pero mi historial de manejo tiene algunos problemas' }, contact_snapshot: { city: 'North Port' } };
+    expect(computeTriageSignals(issuesEn).scoreCap).toBe(DRIVING_ISSUES_CAP);
+    expect(computeTriageSignals(issuesEs).scoreCap).toBe(DRIVING_ISSUES_CAP);
+    expect(mapScreen({ score: 88, recommendation: 'strong', strengths: [], flags: [], summary: 's' }, issuesEn))
+      .toMatchObject({ score: 65, raw_score: 88, score_cap: 65, recommendation: 'possible' });
+
+    const clean = { answers: { drivers_license: 'Yes — valid license and a clean, insurable driving record' }, contact_snapshot: { city: 'Lakewood ranch' } };
+    expect(computeTriageSignals(clean)).toEqual({ scoreCap: null, flags: [] });
+    const mappedClean = mapScreen({ score: 93, recommendation: 'strong', strengths: [], flags: [], summary: 's' }, clean);
+    expect(mappedClean).toMatchObject({ score: 93, recommendation: 'strong' });
+    expect(mappedClean.raw_score).toBeUndefined();
+  });
+
+  test('outside-SWFL city emits a deterministic triage flag without entering the LLM prompt', () => {
+    const { computeTriageSignals } = require('../services/job-application-screen');
+    const miami = { contact_snapshot: { name: 'Alex Test', city: 'Miami' }, answers: { drivers_license: 'Yes — valid license and a clean, insurable driving record' } };
+    expect(computeTriageSignals(miami)).toEqual({
+      scoreCap: null,
+      flags: [{ code: 'outside_swfl', label: 'Outside SWFL (Miami)', severity: 'warn' }],
+    });
+    // Local SWFL cities (with or without state/ZIP) stay unflagged.
+    for (const city of ['Sarasota, FL', 'Bradenton 34211', 'Lakewood Ranch', 'Myakka City', 'Englewood', 'Parrish', 'Ruskin', '']) {
+      expect(computeTriageSignals({ contact_snapshot: { city }, answers: {} }).flags).toEqual([]);
+    }
+    // City stays stripped from the AI prompt even when outside SWFL.
+    expect(screenPrivate.buildUserMessage({ role: 'technician', ...miami })).not.toContain('Miami');
+    expect(screenPrivate.SCREEN_SYSTEM_PROMPT).toContain('verifiable trade specifics');
+  });
 });
 
 describe('new_job_application bell', () => {

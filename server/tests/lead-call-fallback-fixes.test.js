@@ -21,6 +21,7 @@ const mockState = {
   updates: [],
   inserts: [],
   lockCalls: [],
+  staffCallRingRow: null,
 };
 
 function resetState() {
@@ -45,6 +46,7 @@ function resetState() {
     updates: [],
     inserts: [],
     lockCalls: [],
+    staffCallRingRow: null,
   });
 }
 
@@ -98,6 +100,7 @@ function mockMakeQuery(table) {
         return Promise.resolve(mockState.competingCall);
       }
       if (table === 'leads') return Promise.resolve({ id: 'lead-1' });
+      if (table === 'system_settings') return Promise.resolve(mockState.staffCallRingRow);
       return Promise.resolve(null);
     },
   };
@@ -172,10 +175,14 @@ const WEEKDAY_6PM_ET = new Date('2026-12-15T23:00:00Z');
 const SATURDAY_10AM_ET = new Date('2026-12-19T15:00:00Z');
 const NIGHT_9PM_ET = new Date('2026-12-16T02:00:00Z');
 
+const staffCallRing = require('../services/staff-call-ring');
+
 beforeEach(() => {
   jest.clearAllMocks();
   resetState();
+  staffCallRing._test.resetCache();
   delete process.env.GATE_LEAD_CALL_FALLBACK;
+  delete process.env.WAVES_FALLBACK_FORWARD_NUMBERS;
   delete process.env.WAVES_CSR_NUMBER_MAP;
   delete process.env.VIRGINIA_PHONE;
   delete process.env.ADAM_PHONE;
@@ -466,5 +473,125 @@ describe('PR B2: Virginia-first CALL routing and missed-CALL fallback SMS (GATE_
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '../services/messaging/send-customer-message.js'), 'utf8');
     expect(src).toMatch(/input\.purpose === 'missed_call_followup' && input\.entryPoint === 'lead_call_missed_fallback'/);
+  });
+
+  test('gate ON during weekday 8-5 ET skips Virginia straight to Adam when Virginia is paused in staff_call_ring', async () => {
+    process.env.GATE_LEAD_CALL_FALLBACK = 'true';
+    process.env.WAVES_FALLBACK_FORWARD_NUMBERS = '+19415550150,+17205550199';
+    process.env.WAVES_CSR_NUMBER_MAP = '+19415550150:Adam,+17205550199:Virginia';
+    process.env.ADAM_PHONE = '+19415550150';
+    mockState.staffCallRingRow = { value: JSON.stringify({ pausedNumbers: ['+17205550199'] }) };
+
+    const out = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_10AM_ET });
+    expect(out.rang).toBe(true);
+    expect(mockBridge).toHaveBeenCalledTimes(1);
+    expect(mockBridge.mock.calls[0][0].bridgePhone).toBe('+19415550150');
+    expect(mockBridge.mock.calls[0][0].ringTimeoutSeconds).toBe(20);
+    expect(mockBridge.mock.calls[0][0].metadata.ringStage).toBe('adam');
+    expect(mockBridge.mock.calls[0][0].metadata.fallbackPhone).toBeNull();
+    expect(mockBridge.mock.calls[0][0].metadata.fallbackEligible).toBe(true);
+  });
+
+  test('paused Adam respects Virginia hours/gate/booked callbacks (bell-only without SMS, defers booked callbacks without consuming blocker), honors mid-ring pauses & competing calls, and shares all-paused recovery', async () => {
+    process.env.GATE_LEAD_CALL_FALLBACK = 'true';
+    process.env.WAVES_FALLBACK_FORWARD_NUMBERS = '+19415550150,+17205550199';
+    process.env.WAVES_CSR_NUMBER_MAP = '+19415550150:Adam,+17205550199:Virginia';
+    process.env.ADAM_PHONE = '+19415550150';
+
+    // 1. Start Virginia's weekday ring while nobody is paused.
+    mockState.staffCallRingRow = null;
+    const initial = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_10AM_ET });
+    expect(initial.rang).toBe(true);
+    expect(mockBridge).toHaveBeenCalledTimes(1);
+    expect(mockBridge.mock.calls[0][0].bridgePhone).toBe('+17205550199');
+    expect(mockBridge.mock.calls[0][0].metadata.fallbackPhone).toBe('+19415550150');
+
+    // 2. Another process pauses Adam in DB mid-ring: handleMissedStage reads DB fresh, skips Adam, and settles to bell + fallback SMS (since Virginia DID ring).
+    mockState.staffCallRingRow = { value: JSON.stringify({ pausedNumbers: ['+19415550150'] }) };
+    mockBridge.mockClear();
+    mockNotifyAdmin.mockClear();
+    mockSendCustomerMessage.mockClear();
+    const midRingRow = {
+      id: 'call-leg-adam-paused',
+      customer_id: 'cust-1',
+      to_phone: PHONE,
+      from_phone: '+19415550111',
+      bridged_at: null,
+      metadata: {
+        fallbackEligible: true,
+        ringStage: 'virginia',
+        fallbackPhone: '+19415550150',
+        ringStartedAt: WEEKDAY_10AM_ET.toISOString(),
+        leadFirstName: 'Sam',
+        leadId: 'lead-1',
+      },
+    };
+    expect(await _test.handleMissedStage(midRingRow, WEEKDAY_10AM_ET)).toBe(true);
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+
+    // 3. Skipping Adam's cascade STILL enforces competing-call suppression under the phone lock.
+    mockBridge.mockClear();
+    mockNotifyAdmin.mockClear();
+    mockSendCustomerMessage.mockClear();
+    mockState.updates.length = 0;
+    mockState.competingCall = { id: 'call-staff-manual-2' };
+    expect(await _test.handleMissedStage(midRingRow, WEEKDAY_10AM_ET)).toBe(false);
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockNotifyAdmin).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mockState.updates.some((u) => u.table === 'call_log' && u.payload.metadata?.bindings?.[0] === 'competing_call_superseded_at')).toBe(true);
+    mockState.competingCall = null;
+
+    // 4. After Virginia's hours (6 PM ET) with Adam paused: NEVER bypasses to Virginia, NEVER dials paused Adam, inserts NO call_log row (preserving 24h ring allowance), and stays BELL-ONLY (zero customer SMS).
+    mockBridge.mockClear();
+    mockInsertBridgeRow.mockClear();
+    mockNotifyAdmin.mockClear();
+    mockSendCustomerMessage.mockClear();
+    const afterHoursOut = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_6PM_ET });
+    expect(afterHoursOut).toEqual({ rang: false, reason: 'staff_paused' });
+    expect(mockInsertBridgeRow).not.toHaveBeenCalled();
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
+    expect(mockNotifyAdmin.mock.calls[0][3].dedupeKey).toBe('lead-call-reply-missed:paused:9415550101:2026-12-15');
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+
+    // 5. Booked callback (allowVirginiaFallback: false) with Adam paused: returns staff_paused BEFORE running blocker so booking is NOT consumed, zero dial, zero SMS.
+    mockBridge.mockClear();
+    mockInsertBridgeRow.mockClear();
+    mockNotifyAdmin.mockClear();
+    mockSendCustomerMessage.mockClear();
+    const bookedBlocker = jest.fn(async () => null);
+    const bookedOut = await placeRing({ customer: LEAD_CUSTOMER, fromPhone: PHONE, now: WEEKDAY_10AM_ET, blocker: bookedBlocker });
+    expect(bookedOut).toEqual({ rang: false, reason: 'staff_paused' });
+    expect(bookedBlocker).not.toHaveBeenCalled();
+    expect(mockInsertBridgeRow).not.toHaveBeenCalled();
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockNotifyAdmin).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+
+    // 6. Gate OFF with Adam paused during weekday hours: NEVER bypasses to Virginia or dials paused Adam, bell-only with no call_log insert (zero SMS).
+    delete process.env.GATE_LEAD_CALL_FALLBACK;
+    mockBridge.mockClear();
+    mockInsertBridgeRow.mockClear();
+    mockNotifyAdmin.mockClear();
+    mockSendCustomerMessage.mockClear();
+    const gateOffOut = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_10AM_ET });
+    expect(gateOffOut).toEqual({ rang: false, reason: 'staff_paused' });
+    expect(mockInsertBridgeRow).not.toHaveBeenCalled();
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+
+    // 7. All-paused stale DB row fails open just like voice routing (both phones recovered, weekday CALL rings Virginia with Adam fallback).
+    process.env.GATE_LEAD_CALL_FALLBACK = 'true';
+    mockState.staffCallRingRow = { value: JSON.stringify({ pausedNumbers: ['+19415550150', '+17205550199'] }) };
+    mockBridge.mockClear();
+    const recoveredOut = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_10AM_ET });
+    expect(recoveredOut.rang).toBe(true);
+    expect(mockBridge).toHaveBeenCalledTimes(1);
+    expect(mockBridge.mock.calls[0][0].bridgePhone).toBe('+17205550199');
+    expect(mockBridge.mock.calls[0][0].metadata.fallbackPhone).toBe('+19415550150');
   });
 });

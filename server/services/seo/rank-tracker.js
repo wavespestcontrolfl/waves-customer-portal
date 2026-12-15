@@ -213,6 +213,39 @@ function pageFacts(items) {
   };
 }
 
+function extractSerpResultItems(serpData) {
+  const result = serpData?.tasks?.[0]?.result?.[0];
+  return result ? (result.items || []) : null;
+}
+
+function parseSerpSnapshot(items) {
+  const wavesResult = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), 'wavespestcontrol.com'));
+  const competitorPositions = TRACKED_COMPETITORS.map((domain) => {
+    const comp = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), domain));
+    return { domain, position: comp?.rank_absolute || null };
+  }).filter((c) => c.position);
+
+  const aio = findAiOverview(items);
+  const serpFeatures = {
+    faq: items.some(i => i.type === 'faq'),
+    paa: items.some(i => i.type === 'people_also_ask'),
+    ai_overview: Boolean(aio),
+    local_pack: items.some(i => i.type === 'maps' || i.type === 'local_pack'),
+    video: items.some(i => i.type === 'video'),
+    featured_snippet: items.some(i => i.type === 'featured_snippet'),
+    page: pageFacts(items),
+  };
+  const extracted = aio ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false };
+  return {
+    organicPosition: wavesResult ? wavesResult.rank_absolute : null,
+    mapPackPosition: findMapPackPosition(items),
+    serpFeatures,
+    competitorPositions,
+    aiOverviewCited: extracted.wavesCited,
+    aiOverviewSources: extracted.sources,
+  };
+}
+
 class RankTracker {
   /**
    * Run daily rank check for priority-1 keywords (or all if weekly).
@@ -239,6 +272,10 @@ class RankTracker {
     for (const kw of keywords) {
       try {
         const result = await this.checkKeyword(kw, today);
+        if (result?.skipped === 'payment_required') {
+          logger.warn('Rank tracker: stopping run — DataForSEO returned 402 Payment Required');
+          break;
+        }
         tracked++;
 
         // Check for rank drop alert (3+ position drop on priority 1)
@@ -277,55 +314,32 @@ class RankTracker {
       .where('keyword_id', kw.id)
       .orderBy('check_date', 'desc')
       .first();
+    const previousPosition = prev ? prev.organic_position : undefined;
 
-    let organicPosition = null;
-    let mapPackPosition = null;
-    let serpFeatures = {};
-    let competitorPositions = [];
-    let aiOverviewCited = false;
-    let aiOverviewSources = [];
+    let snapshot = {
+      organicPosition: null,
+      mapPackPosition: null,
+      serpFeatures: {},
+      competitorPositions: [],
+      aiOverviewCited: false,
+      aiOverviewSources: [],
+    };
 
     // Try DataForSEO
     if (dataforseo.configured) {
-      const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
-      const serpData = await dataforseo.serpOrganic(kw.keyword, location);
-
-      if (serpData?.tasks?.[0]?.result?.[0]) {
-        const result = serpData.tasks[0].result[0];
-        const items = result.items || [];
-
-        // Find Waves organic position (handles direct domains, repaired google.com/url?q= redirects, and /goto site_url)
-        const wavesResult = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), 'wavespestcontrol.com'));
-        if (wavesResult) organicPosition = wavesResult.rank_absolute;
-
-        // Find Waves map-pack position (local_pack / maps container or flat local_pack items)
-        mapPackPosition = findMapPackPosition(items);
-
-        // Find competitor positions using resolved host (handles repaired Google redirect wrappers)
-        competitorPositions = TRACKED_COMPETITORS.map((domain) => {
-          const comp = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), domain));
-          return { domain, position: comp?.rank_absolute || null };
-        }).filter((c) => c.position);
-
-        // Detect SERP features
-        const aio = findAiOverview(items);
-        serpFeatures = {
-          faq: items.some(i => i.type === 'faq'),
-          paa: items.some(i => i.type === 'people_also_ask'),
-          ai_overview: Boolean(aio),
-          local_pack: items.some(i => i.type === 'maps' || i.type === 'local_pack'),
-          video: items.some(i => i.type === 'video'),
-          featured_snippet: items.some(i => i.type === 'featured_snippet'),
+      const location = `${kw.primary_city || 'Bradenton'},Florida,United States`;
+      const serpData = dataforseo.isPaymentRequired() ? null : await dataforseo.serpOrganic(kw.keyword, location);
+      if (!serpData && dataforseo.isPaymentRequired()) {
+        return {
+          skipped: 'payment_required',
+          organicPosition: null,
+          previousPosition,
+          mapPackPosition: null,
+          serpFeatures: {},
         };
-        serpFeatures.page = pageFacts(items);
-
-        // Check AI Overview (handles top-level aio.references, nested element references, and legacy aio.items)
-        if (aio) {
-          const extracted = extractAiOverviewSources(aio);
-          aiOverviewSources = extracted.sources;
-          aiOverviewCited = extracted.wavesCited;
-        }
       }
+      const items = extractSerpResultItems(serpData);
+      if (items) snapshot = parseSerpSnapshot(items);
     } else {
       // Fallback: use GSC data if available
       try {
@@ -333,7 +347,7 @@ class RankTracker {
           .where('query', kw.keyword)
           .orderBy('date', 'desc')
           .first();
-        if (gsc) organicPosition = Math.round(parseFloat(gsc.position));
+        if (gsc) snapshot.organicPosition = Math.round(parseFloat(gsc.position));
       } catch { /* GSC might not have this keyword */ }
     }
 
@@ -341,15 +355,20 @@ class RankTracker {
     await db('seo_rank_history').insert({
       keyword_id: kw.id,
       check_date: date,
-      organic_position: organicPosition,
-      map_pack_position: mapPackPosition,
-      serp_features: JSON.stringify(serpFeatures),
-      ai_overview_cited: aiOverviewCited,
-      ai_overview_sources: JSON.stringify(aiOverviewSources),
-      competitor_positions: JSON.stringify(competitorPositions),
+      organic_position: snapshot.organicPosition,
+      map_pack_position: snapshot.mapPackPosition,
+      serp_features: JSON.stringify(snapshot.serpFeatures),
+      ai_overview_cited: snapshot.aiOverviewCited,
+      ai_overview_sources: JSON.stringify(snapshot.aiOverviewSources),
+      competitor_positions: JSON.stringify(snapshot.competitorPositions),
     }).onConflict(['keyword_id', 'check_date']).merge();
 
-    return { organicPosition, previousPosition: prev?.organic_position, mapPackPosition, serpFeatures };
+    return {
+      organicPosition: snapshot.organicPosition,
+      previousPosition,
+      mapPackPosition: snapshot.mapPackPosition,
+      serpFeatures: snapshot.serpFeatures,
+    };
   }
 
   /**

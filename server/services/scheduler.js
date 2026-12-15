@@ -1986,104 +1986,8 @@ function initScheduledJobs() {
     cron.schedule(slot, () => runPermitReportCatchUpTick(), { timezone: 'America/New_York' });
   }
 
-  // =========================================================================
-  // 9:31 PM ET daily + 12:31 PM ET weekdays — New-home mail list, shadow only
-  // (services/mail/new-home-list.js): reads the Manatee Clerk's public deed
-  // list, keeps builder-to-person home sales, matches each to a parcel and a
-  // new-home permit and stores one mail_prospects row per home. Nothing is
-  // sent and nothing reads the table yet. The Clerk fills in names and legal
-  // descriptions over about two days, so the night run re-reads six days and
-  // the noon run (a short two-day read) picks up the same morning's fills.
-  // ONE lease for both ticks and the deploy-kill retry: two runs must never
-  // ask the Clerk site or the parcel map at once. A second run is harmless
-  // (settled deeds are never asked again). A retry after a deploy kill runs
-  // the full night read: the killed run can be the last one that reads its
-  // oldest day, and a short read would leave that day's deeds unjudged.
-  // A run that throws (a day or the parcel map did not answer, a deed
-  // failed, a deed left its last read unjudged) is logged here and recorded
-  // as a failed run by the lease.
-  // Minute 31 at hours 12 and 21: no other job names it (checked against
-  // every cron.schedule in this repo; the nearest are the :30 and :33 / :37
-  // groups, and the hourly :20 jobs stay clear). Only the every-minute and
-  // every-N-minute pollers share it. The run takes 1 to 3 minutes: one page
-  // per day 4 s apart and a map query every 0.6 s, capped at 120.
-  // =========================================================================
-  const runMailNewHomeListTick = async (mode) => {
-    await runExclusive('mail-new-home-list', () => require('./mail/new-home-list').runNewHomeList({ mode }))
-      .catch((err) => logger.error(`Mail new-home list failed: ${err.message}`));
-  };
-  cron.schedule('31 21 * * *', () => runMailNewHomeListTick('night'), { timezone: 'America/New_York' });
-  cron.schedule('31 12 * * 1-5', () => runMailNewHomeListTick('noon'), { timezone: 'America/New_York' });
-  // Mode retry: the wider noon window, so a cut-short noon or night run is read in full.
-  registerDeployKillRetry('mail-new-home-list', () => runMailNewHomeListTick('retry'));
-
-  // =========================================================================
-  // 9:51 PM ET daily + 12:51 PM ET weekdays — New-home mail list: each card
-  // home's facts and the price of its quarterly pest plan, shadow only
-  // (services/mail/home-price.js). For each home of the list that gets a
-  // card: the county parcel map, the county permit page when the map lacks
-  // the size or the stories, then a dry run of the estimate save. It fills
-  // the price columns of mail_prospects. Nothing is sent, nothing reads the
-  // price yet, and no paid or AI service is called.
-  // Twenty minutes after each list tick above (a list run takes 1 to 3
-  // minutes), so a day's new homes are priced the same day.
-  // ONE lease for both ticks and the deploy-kill retry: two runs must never
-  // ask the parcel map or the county permit site at once. A second run is
-  // harmless: a settled home is never read again, and the store refuses a
-  // write from a run that read an older version of the row.
-  // Around it, the permit sync's lease (no health row of its own): the
-  // weekly permit sync is the other reader of the county permit site and
-  // the other writer of a permit's page result. With both leases the two
-  // never run at once, so neither can store a page result over the other's
-  // newer one. The permit sync's lease is the OUTER one, so when the permit
-  // sync holds it, the mail-home-price lease is never taken: its health row
-  // and a deploy-kill retry mark stay as they were (an inner skip would read
-  // as a good run). The tick logs one line and the next tick prices the
-  // homes. A permit sync tick that comes while this run holds the lease
-  // skips, as it would for its own run. By schedule they
-  // do not meet: the permit sync's detail step runs Mondays from 7:41 AM for
-  // at most 60 minutes and its catch-up slots (7:41 AM, 9:11 AM, 1:41 PM,
-  // 5:41 PM) take about 3 minutes; this run has a 20 minute budget.
-  // A run that throws (the parcel map, the permit page or the price engine
-  // was away or turned off, a row could not be read or saved) is logged here
-  // and recorded as a failed run by the lease.
-  // Minute 51 at hours 12 and 21: no other job names it (checked against
-  // every cron.schedule in this repo; the only named :51 jobs run at 11 PM).
-  // Only the every-minute and every-N-minute pollers share it.
-  // =========================================================================
-  // A tick whose price body never started, for any reason but a held lease
-  // (no pool connection, no lock slot in time, a lost session, a lock query
-  // that threw), is a missed tick: the outer lease keeps no health row, so
-  // the tick records it on mail-home-price itself. Once the body starts, the
-  // inner lease records the run. Not on a deploy-kill retry: that row's
-  // dead-run mark must stay so the retry can run again.
-  const runMailHomePriceTick = async ({ retry = false } = {}) => {
-    const tickStartedAt = Date.now();
-    let bodyStarted = false;
-    const priceRun = () => {
-      bodyStarted = true;
-      return require('./mail/home-price').runHomePrices();
-    };
-    let missed = null;
-    try {
-      const out = await runExclusive('permit-sync', () => runExclusive('mail-home-price', priceRun), { recordHealth: false });
-      if (out && out.skipped === true && out.reason === 'lease_held') {
-        logger.info('Mail home prices: not run, the permit sync or another instance holds a lease');
-      } else if (out && out.skipped === true) {
-        missed = `tick skipped: ${out.reason || 'no_connection'}`;
-      }
-    } catch (err) {
-      if (!bodyStarted) missed = `tick skipped: ${err.message}`;
-      else logger.error(`Mail home prices failed: ${err.message}`);
-    }
-    if (missed && !bodyStarted) {
-      logger.error(`Mail home prices failed: ${missed}`);
-      if (!retry) await recordMissedTick('mail-home-price', tickStartedAt, missed).catch(() => {});
-    }
-  };
-  cron.schedule('51 21 * * *', () => runMailHomePriceTick(), { timezone: 'America/New_York' });
-  cron.schedule('51 12 * * 1-5', () => runMailHomePriceTick(), { timezone: 'America/New_York' });
-  registerDeployKillRetry('mail-home-price', () => runMailHomePriceTick({ retry: true }));
+  // Retired 2026-12-15 (owner Core Trim Pack): mail-new-home-list and
+  // mail-home-price crons + deploy-kill retries removed (21 straight 403s, 0 mailed).
 
   // =========================================================================
   // MONDAY 10:36 AM ET — Weekly restaurant prospect list (owner 2026-11-19):
@@ -3923,15 +3827,7 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`AI Overview tracking failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // DAILY 3:00AM — LLM mention probe (ChatGPT/Gemini/Claude/AI Overview)
-  cron.schedule('0 3 * * *', async () => {
-    if (!isEnabled('seoIntelligence')) return;
-    logger.info('Running: LLM mention probe');
-    try {
-      const prober = require('./seo/llm-mention-prober');
-      await prober.runDaily();
-    } catch (err) { logger.error(`LLM mention probe failed: ${err.message}`); }
-  }, { timezone: 'America/New_York' });
+  // Retired 2026-12-15 (owner Core Trim Pack): daily LLM mention probe removed.
 
   // DAILY 3:40AM + 3:00PM — AI Overview pinned-query captures (desktop +
   // mobile, full overview text). No pinned query = no DataForSEO call. Paid
@@ -4526,21 +4422,7 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Parked-run digest failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // DAILY 4AM — Newsletter event ingestion (P3a). Pulls every enabled
-  // RSS source from event_sources, upserts into events_raw. Daily cadence
-  // (vs weekly with the newsletter draft) so events added shortly before
-  // a Thursday issue still make it into the dashboard tiles.
-  // =========================================================================
-  cron.schedule('0 4 * * *', async () => {
-    logger.info('Running: Newsletter event ingestion');
-    try {
-      const EventIngestion = require('./event-ingestion');
-      await EventIngestion.ingestAllEnabledSources();
-    } catch (err) {
-      logger.error(`Event ingestion failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Retired 2026-12-15 (owner Core Trim Pack): daily local-events RSS ingestion removed.
 
   // =========================================================================
   // DAILY 3:45AM ET — Sweep payment_method_consents whose FK to
@@ -5041,41 +4923,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // DAILY 5AM — Newsletter event normalization (P3b leg 3). One hour
-  // after ingestion so newly-pulled rows get Claude venue extraction +
-  // Google geocoding in the same day. Capped at 50 rows per run so the
-  // Claude API spend is bounded (~$1/day).
-  // =========================================================================
-  cron.schedule('0 5 * * *', async () => {
-    logger.info('Running: Newsletter event normalization');
-    try {
-      // runExclusive: a deploy-overlap instance would normalize the same
-      // batch again and double the Claude spend.
-      const EventNormalizer = require('./event-normalizer');
-      await runExclusive('event-normalizer', () => EventNormalizer.normalizeBatch());
-    } catch (err) {
-      logger.error(`Event normalization failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // DAILY 5:30AM — Newsletter event og:image backfill. Half an hour after
-  // normalization so today's newly-normalized rows get probed same-day.
-  // 25 rows/run, weekly retry backoff, SSRF-hardened transport shared with
-  // event-reverify. Kill switch: NEWSLETTER_IMAGE_BACKFILL=false.
-  // =========================================================================
-  cron.schedule('30 5 * * *', async () => {
-    logger.info('Running: Newsletter event image backfill');
-    try {
-      // runExclusive: deploy-overlap instances would each select the same
-      // unstamped batch and double the outbound fetches.
-      const EventImageBackfill = require('./event-image-backfill');
-      await runExclusive('event-image-backfill', () => EventImageBackfill.backfillBatch());
-    } catch (err) {
-      logger.error(`Event image backfill failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Retired 2026-12-15 (owner Core Trim Pack): event-normalizer and
+  // event-image-backfill crons removed (weekly local-events pipeline retired).
 
   // =========================================================================
   // EVERY MIN — Newsletter scheduled sends (dispatches any whose scheduled_for
@@ -5129,68 +4978,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // EVERY WEDNESDAY 7:15AM ET — Newsletter autopilot
-  // Auto-drafts the weekly flagship digest from approved events and proofs
-  // it. Under GATE_NEWSLETTER_AUTO_SEND a draft that passes every check
-  // queues itself for Thursday 6:00 AM ET (owner 2026-10-30, option A; the day
-  // moved from Tuesday 2026-11-26); off, it waits for an APPROVED reply. The
-  // 7:15 start keeps it off the Waves Pest Insider planner's 7:00 AM Wednesday
-  // run. Skips if fewer than 3 eligible events and notifies admin to approve more.
-  // =========================================================================
-  cron.schedule('15 7 * * 3', async () => {
-    try {
-      const { autoDraftFlagship } = require('./newsletter-autopilot');
-      const result = await autoDraftFlagship();
-      logger.info(`[newsletter-autopilot] ${result.skipped ? 'skipped' : 'drafted'}: ${result.reason || result.sendId}`);
-    } catch (err) {
-      logger.error(`[newsletter-autopilot] failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // WEDNESDAY 2PM + THURSDAY 4:30AM ET — Missed-tick catch-up for the Wednesday
-  // 7:15AM autopilot. The early-Thursday recovery still leaves 90 minutes for proof
-  // approval before the exact 6:00AM delivery target; it approves nothing
-  // itself (under GATE_NEWSLETTER_AUTO_SEND the proof step queues the issue).
-  // Re-run autoDraftFlagship ONLY for a week that was NEVER ATTEMPTED (no
-  // calendar row, or status 'planned'). A deliberately-deleted draft (status
-  // 'drafted' with a null send_id) is left alone so it can't silently reappear,
-  // and drafted/scheduled/sent/skipped weeks are already handled. The autopilot's
-  // own advisory lock + dedupe make a catch-up invocation safe if it races the
-  // 7AM run.
-  // A catch-up that hard-fails preflight persists a 'skipped' row, so the
-  // following day's tick retires the week instead of re-running + re-notifying.
-  // =========================================================================
-  const runNewsletterAutopilotCatchup = async () => {
-    try {
-      const { getActiveNewsletterIssueDay } = require('./event-freshness');
-      const weekOf = getActiveNewsletterIssueDay();
-      const cal = await db('newsletter_calendar').where('week_of', weekOf).first();
-      // Only catch up weeks that were never attempted — but a drafted week
-      // may still be missing its owner proof (a transient SendGrid failure
-      // releases the proof claim), and autoDraftFlagship is never reached
-      // for those rows, so retry the idempotent proof send here.
-      if (cal && cal.status !== 'planned') {
-        if (cal.status === 'drafted' && cal.send_id) {
-          try {
-            const { sendNewsletterProof } = require('./newsletter-proof');
-            await sendNewsletterProof(cal.send_id);
-          } catch (e) {
-            logger.warn(`[newsletter-autopilot-catchup] proof retry failed: ${e.message}`);
-          }
-        }
-        return;
-      }
-      const { autoDraftFlagship } = require('./newsletter-autopilot');
-      const result = await autoDraftFlagship();
-      logger.info(`[newsletter-autopilot-catchup] ${result.skipped ? 'skipped' : 'drafted'}: ${result.reason || result.sendId}`);
-    } catch (err) {
-      logger.error(`[newsletter-autopilot-catchup] failed: ${err.message}`);
-    }
-  };
-  cron.schedule('0 14 * * 3', runNewsletterAutopilotCatchup, { timezone: 'America/New_York' });
-  cron.schedule('30 4 * * 4', runNewsletterAutopilotCatchup, { timezone: 'America/New_York' });
+  // Retired 2026-12-15 (owner Core Trim Pack): newsletter-autopilot and
+  // newsletter-autopilot-catchup crons removed (manual newsletter-sender stays active).
 
   // =========================================================================
   // DAILY 6AM ET — Newsletter indexability decay: noindex stale event digests
@@ -5214,31 +5003,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // DAILY 6:15AM ET — Event auto-curation. Classifies never-examined pending
-  // events with Claude and approves real consumer events for the digest, so
-  // Wednesday's 7:15AM autopilot has an approved pool without a human working
-  // the Event Inbox every week (the lane starved at 0 eligible for two weeks
-  // when approval was manual-only). Runs after the 4AM ingest → 5AM
-  // normalize → 5:30 expiry → 5:45 dedup chain so it judges clean, classified
-  // rows. Rejections stay pending for human review — nothing is auto-rejected.
-  // runExclusive: examined-marker writes are idempotent but the Claude calls
-  // are not free; don't double-classify on deploy-overlap ticks.
-  // Kill switch: EVENT_AUTO_CURATION=false.
-  // =========================================================================
-  cron.schedule('15 6 * * *', async () => {
-    try {
-      await runExclusive('event-auto-curation', async () => {
-        const { runAutoCuration } = require('./event-curation');
-        const result = await runAutoCuration();
-        if (result.examined > 0 || result.approved > 0) {
-          logger.info(`[event-curation] examined ${result.examined}, approved ${result.approved}`);
-        }
-      });
-    } catch (err) {
-      logger.error(`[event-curation] failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Retired 2026-12-15 (owner Core Trim Pack): event-auto-curation cron removed.
 
   // =========================================================================
   // WEEKLY MONDAY 3:20AM ET — Incident regression eval. Replays the incident
@@ -5337,17 +5102,9 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 5:30AM ET — Expire past events. classifyFreshness never emits an
-  // 'expired' status and nothing else transitions an event out of its fresh
-  // state once its date passes, so a one_time/annual event would keep its high
-  // freshness_score forever. Mark anything whose effective date (end_at for
-  // multi-day, else start_at) is before ET-today as expired so the terminal
-  // rejects in isEligibleForFreshDigest + the editorial fetch filters reflect
-  // reality and admin/ranking views aren't polluted by past events. Expire-only:
-  // an event re-dated back into the future is revived by the ingestion merge
-  // (clears freshness) + the normalizer recompute, NOT here — a date-based
-  // reviver couldn't tell a system-expired row from an admin's manual 'expired'
-  // curation, but ingestion seeing the date move past→future is unambiguous.
+  // DAILY 5:30AM ET — Expire past events ($0 local SQL hygiene; keeps the
+  // active Event Inbox from showing past events as fresh after ingestion/
+  // curation/dedup crons were retired 2026-12-15).
   // =========================================================================
   cron.schedule('30 5 * * *', async () => {
     try {
@@ -5363,23 +5120,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // DAILY 5:45AM ET — Cross-source duplicate auto-merge. Ingest dedupes only on
-  // (source_id, external_id), so the same real-world event pulled from two feeds
-  // becomes two rows and could both reach a digest. Cluster upcoming events
-  // (normalized title + ET day + city — conservative, near-zero false positives)
-  // and collapse each cluster into one survivor (highest-priority source, then
-  // most complete). Runs after the 5AM normalize + 5:30AM expire, before the
-  // Monday-7AM autopilot, so the lineup it sees is already de-duplicated.
-  // =========================================================================
-  cron.schedule('45 5 * * *', async () => {
-    try {
-      const { autoMergeDuplicates } = require('./event-dedup');
-      await autoMergeDuplicates();
-    } catch (err) {
-      logger.error(`[event-dedup] auto-merge run failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Retired 2026-12-15 (owner Core Trim Pack): event-dedup cron removed.
 
   // =========================================================================
   // DAILY 3AM ET — Purge stale double-opt-in pending subscribers. A 'pending'
@@ -5577,13 +5318,19 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 15 MIN — Storm watch + 30-min ASOS observed-rain snapshot ($0/mo).
+  // EVERY 15 MIN — Storm watch. Probes the NWS hourly forecast at the
+  // CUSTOMER coordinates of each tech's upcoming stops and nudges the
+  // tech (tech_notifications, same channel as geofence prompts) when
+  // heavy rain crosses the threshold inside the look-ahead. Notify-only:
+  // never reschedules, never texts customers. Internally gated to ET
+  // service hours + one alert per job per day. runExclusive because
+  // overlapping deploy instances would double-ping techs.
   // =========================================================================
   cron.schedule('*/15 * * * *', async () => {
     try {
       await runExclusive('storm-watch', async () => {
-        await require('./storm-watch').sweep();
-        await require('./scheduling/recent-observed-rain').refreshRecentObservedRain({ minIntervalMs: 30 * 60 * 1000 });
+        const StormWatch = require('./storm-watch');
+        await StormWatch.sweep();
       });
     } catch (err) {
       logger.error(`Storm watch sweep failed: ${err.message}`);
@@ -6311,25 +6058,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // WEDNESDAYS 7:00AM + 1:00PM — Waves Pest Insider planner. Issues go out on the 1st and 3rd
-  // Thursday of the month; the day before, this plans and builds the issue with the real builder
-  // and records it in pest_insider_issues. Any other Wednesday it does nothing.
-  // GATE_PEST_INSIDER_AUTO_SEND off (default): the row only (shadow, or skipped with the reason);
-  // nothing is sent. On: the issue becomes a draft for its readers, and the proof step emails the
-  // owner an FYI copy and queues it for Thursday 7:00 AM ET. The 1:00 PM run is the catch-up for a
-  // missed, failed or refused 7:00 AM tick, and the last one (finalTick): an issue that still
-  // cannot go out then raises one admin notification, unless the proof step already raised one.
-  // =========================================================================
-  for (const [expression, finalTick] of [['0 7 * * 3', false], ['0 13 * * 3', true]]) {
-    cron.schedule(expression, async () => {
-      try {
-        await runExclusive('pest-insider-issue-planner', () => require('./pest-insider/schedule').runIssuePlanner({ finalTick }));
-      } catch (err) {
-        logger.error(`Pest Insider planner failed: ${err.message}`);
-      }
-    }, { timezone: 'America/New_York' });
-  }
+  // Retired 2026-12-15 (owner Core Trim Pack): pest-insider-issue-planner crons removed.
 
   // =========================================================================
   // DAILY 8AM — Morning banner. Owner
@@ -9037,63 +8766,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // HOURLY (:33 — own minute, also clear of the daily 10:26 pre-visit card
-  // sweep; was :30, which shared the pool with ~25 other ticks and starved
-  // the Twilio voice webhooks on 2026-08-29) — Verify CSR follow-up tasks
-  // =========================================================================
-  cron.schedule('33 * * * *', async () => {
-    logger.info('Running: follow-up task verification');
-    try {
-      // runExclusive: verifyFollowUps expires past-deadline tasks — a
-      // deploy-overlap tick racing itself can double-process the same rows.
-      const verifyLock = await runExclusive('csr-follow-up-verify', async () => {
-        const CSRCoach = require('./csr/csr-coach');
-        await CSRCoach.verifyFollowUps();
-      });
-      if (verifyLock && verifyLock.skipped && verifyLock.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('csr-follow-up-verify').catch(() => {});
-        await recordJobEnd('csr-follow-up-verify', t0, new Error(`tick skipped: ${verifyLock.reason || 'no_connection'}`)).catch(() => {});
-        throw new Error(`follow-up verification tick skipped: ${verifyLock.reason || 'no_connection'}`);
-      }
-    } catch (err) {
-      logger.error(`Follow-up verification failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // FRIDAY 8AM — Weekly CSR team recommendation
-  // =========================================================================
-  cron.schedule('0 8 * * 5', async () => {
-    logger.info('Running: weekly CSR recommendation');
-    try {
-      const CSRCoach = require('./csr/csr-coach');
-      // One period for the whole tip: the seven completed ET days before today (completedWeekDates), so one Friday's
-      // tip starts where the last one ended. The scored-call recommendation and the call-outcomes line both read it.
-      const { loadWeeklyCallOutcomes, formatWeeklyCallOutcomes, completedWeekDates } = require('./csr/weekly-call-outcomes');
-      const now = new Date();
-      const rec = await CSRCoach.generateWeeklyTeamRecommendation({ between: completedWeekDates(now) });
-      // Was an internal text to the owner's phone, silenced since 2026-09
-      // (services/owner-alerts.js). One row per week.
-      if (rec.recommendation) {
-        const { recordOwnerAlert, whyFromFreeText } = require('./owner-alerts');
-        // The week's new-customer call outcomes lead the tip; a failed read drops the line, never the tip.
-        const outcomesLine = await loadWeeklyCallOutcomes({ now, completedDays: true }).then(formatWeeklyCallOutcomes).catch(() => '');
-        await recordOwnerAlert('csr-weekly-tip', {
-          action: 'read the weekly call coaching tip',
-          why: whyFromFreeText(rec.recommendation),
-          subject: { type: 'check', id: 'csr-weekly-tip' },
-          text: `Weekly CSR Tip:\n\n${outcomesLine ? `${outcomesLine}\n\n` : ''}${rec.recommendation}\n\n${rec.dataPoint || ''}\n${rec.estimatedImpact || ''}`,
-          link: '/admin/communications',
-          dedupeKey: `owner-alert:csr-weekly-tip:${etDateString()}`,
-        });
-      }
-    } catch (err) {
-      logger.error(`Weekly CSR rec failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Retired 2026-12-15 (owner Core Trim Pack): csr-follow-up-verify and
+  // csr-weekly-tip crons removed (Waves has no CSR role).
 
 // =========================================================================
   // WEEKLY SUNDAY 6AM — Full blog content audit

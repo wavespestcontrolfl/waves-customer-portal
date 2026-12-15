@@ -158,39 +158,38 @@ describe('flagCallBookingRain', () => {
     expect(lawnRun.notifyAdmin.mock.calls[0][2].detail).toContain('through 4 hours after it ends.');
   });
 
-  test('lawn phone booking flags observed >= 0.10" rain within prior 24h while keeping 4h forecast window (no 24h forecast spam)', async () => {
+  test('lawn phone booking keeps 4h post-visit forecast check and ignores rain that stopped before visit start', async () => {
     const today = new Date('2026-12-14T22:00:00Z'); // 17:00 EST Dec 14
-    const dryHourly = [];
+    const hourly = [];
     for (const d of ['2026-12-14', '2026-12-15', '2026-12-16']) {
       for (let h = 0; h < 24; h += 1) {
-        // Storm at 20:00 on Dec 15 (9h after 10:00-11:00 visit: outside 4h forecast tail, inside 24h).
-        const rainChance = d === '2026-12-15' && h === 20 ? 85 : 5;
-        dryHourly.push({ startTime: `${d}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance });
+        // Heavy rain ending Dec 15 08:00 (2h BEFORE 10:00 visit) + storm at 20:00 (9h AFTER: outside 4h tail).
+        const rainChance = (d === '2026-12-15' && (h === 8 || h === 20)) ? 90 : 5;
+        hourly.push({ startTime: `${d}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance });
       }
     }
-    // No observed rain + storm 9h later -> NOT flagged (keeps 4h forecast rule, zero card spam).
-    const noSpam = run({
+    const notFlagged = run({
       today,
       scheduledDate: '2026-12-15',
       windowStart: '10:00',
       windowEnd: '11:00',
       visit: visit({ service_type: 'One-Time Lawn Care Service', lat: 27.3364, lng: -82.5307 }),
       catalogRow: { service_key: 'lawn_care_one_time' },
-    }, { hourlyRain: async () => dryHourly, recentObservedRain: async () => null });
-    expect(await noSpam.result).toEqual({ flagged: false, reason: 'not_wet' });
+    }, { hourlyRain: async () => hourly });
+    expect(await notFlagged.result).toEqual({ flagged: false, reason: 'not_wet' });
+    expect(notFlagged.notifyAdmin).not.toHaveBeenCalled();
 
-    // Observed 0.30" rain 19h before the visit -> FLAGGED with observed_rain details.
-    const obsSnap = { updatedAt: today.toISOString(), days: { '2026-12-14': { SRQ: { 15: 0.30 } } } };
-    const obsRun = run({
+    // Rain 3 hours AFTER visit end (14:00, inside 4h lawn spray tail) IS still flagged.
+    const wetAfter = hourly.map((row) => (row.startTime.startsWith('2026-12-15T14') ? { ...row, rainChance: 85 } : row));
+    const flagged = run({
       today,
       scheduledDate: '2026-12-15',
       windowStart: '10:00',
       windowEnd: '11:00',
       visit: visit({ service_type: 'One-Time Lawn Care Service', lat: 27.3364, lng: -82.5307 }),
       catalogRow: { service_key: 'lawn_care_one_time' },
-    }, { hourlyRain: async () => dryHourly, recentObservedRain: async () => obsSnap });
-    expect(await obsRun.result).toEqual({ flagged: true, reason: 'observed_rain', observedInches: 0.3 });
-    expect(obsRun.notifyAdmin).toHaveBeenCalledTimes(1);
-    expect(obsRun.notifyAdmin.mock.calls[0][2].detail).toContain('0.30" of rain inside the prior 24 hours');
+    }, { hourlyRain: async () => wetAfter });
+    expect(await flagged.result).toEqual({ flagged: true, reason: 'wet', peak: 85 });
+    expect(flagged.notifyAdmin).toHaveBeenCalledTimes(1);
   });
 });

@@ -15,7 +15,7 @@ jest.mock('../services/scheduling/packing-geometry', () => ({
   loadPackingAnchors: jest.fn(),
 }));
 jest.mock('../services/scheduling/customer-rain-rank', () => ({
-  startCustomerRainRank: () => ({ stamp: async (c) => c, applyMakeRoom: async (c) => c, attachDeferred: (a) => a }),
+  startCustomerRainRank: () => ({ stamp: async (c) => c, applyMakeRoom: async (c) => c }),
   withDisplayTier: (slot) => slot,
   rainTierDiff: () => null,
 }));

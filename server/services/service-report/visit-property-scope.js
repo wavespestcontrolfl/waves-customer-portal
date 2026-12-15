@@ -158,7 +158,28 @@ function sameResolvedProperty(a, b) {
 // passes `{ unresolvedFails: true }` to fail the proof (return false)
 // instead, matching its own fail-closed doctrine for every other
 // unresolvable link in this module.
-async function customerHasOnlyPrimaryPremises(database, customerId, customer, primaryStreet, { unresolvedFails = false } = {}) {
+const TERMINAL_VISIT_STATUSES = ['cancelled', 'completed', 'no_show', 'skipped', 'rescheduled'];
+
+async function visitRowMatchesPrimary(database, row, provablyPrimary, unresolvedFails) {
+  if (String(row.service_address_line1 || '').trim()) {
+    return provablyPrimary(linkage.normalizedStampedStreet(
+      row.service_address_line1, row.service_address_line2, row.service_address_city, row.service_address_zip,
+    ));
+  }
+  if (row.property_id) {
+    const prop = await database('customer_properties').where({ id: row.property_id }).first('address_line1', 'address_line2', 'city', 'zip');
+    if (!prop) return !unresolvedFails;
+    return provablyPrimary(linkage.normalizedStampedStreet(prop.address_line1, prop.address_line2, prop.city, prop.zip));
+  }
+  if (row.source_estimate_id) {
+    const src = await database('estimates').where({ id: row.source_estimate_id }).first('address');
+    if (!src?.address) return !unresolvedFails;
+    return provablyPrimary(linkage.normalizedEstimateStreet(src.address));
+  }
+  return true;
+}
+
+async function customerHasOnlyPrimaryPremises(database, customerId, customer, primaryStreet, { unresolvedFails = false, activePropertiesOnly = false } = {}) {
   // The eligibility flag the discount engine already trusts for multi-home
   // status — admins hand-set it for customers whose second property never
   // made it into customer_properties.
@@ -178,17 +199,18 @@ async function customerHasOnlyPrimaryPremises(database, customerId, customer, pr
     if (linkage.scopeKeyLacksLocality(key)) return false;
     return linkage.scopeKeysShareLocality(key, primaryStreet);
   };
-  // EVERY property row, active or not (pre-push P0): report tokens are
-  // permanent, so the report being priced is frequently older than the
-  // account's current shape. A secondary property that has since been
-  // deactivated is exactly the premises a legacy unlinked record is likely
-  // to belong to, and filtering it out makes the COALESCEd primary address
-  // look proven. This proof asks "has this account EVER had a second
-  // premises", not "does it have one today" — the live-count question that
-  // refreshHasMultiHome answers is a different one.
-  const properties = await database('customer_properties')
-    .where({ customer_id: customerId })
-    .select('address_line1', 'address_line2', 'city', 'zip');
+  // Default (activePropertiesOnly = false): EVERY property row, active or not
+  // (pre-push P0) — historical report tokens are permanent, so a deactivated
+  // secondary property is exactly the premises a legacy unlinked record may
+  // belong to. Live portal offers & one-tap purchase opt into
+  // activePropertiesOnly = true so a moved customer whose old property was
+  // deactivated is not permanently banned from adding a service at their new
+  // active home.
+  let propertyQuery = database('customer_properties').where({ customer_id: customerId });
+  if (activePropertiesOnly) {
+    propertyQuery = propertyQuery.whereRaw('COALESCE(active, true) = true');
+  }
+  const properties = await propertyQuery.select('address_line1', 'address_line2', 'city', 'zip');
   if (properties.length >= 2) return false;
   for (const row of properties) {
     if (!provablyPrimary(linkage.normalizedStampedStreet(row.address_line1, row.address_line2, row.city, row.zip))) {
@@ -213,44 +235,22 @@ async function customerHasOnlyPrimaryPremises(database, customerId, customer, pr
   // would otherwise certify a multi-property account as single-premises.
   if (cols.property_id) stampCols.push('property_id');
   if (cols.source_estimate_id) stampCols.push('source_estimate_id');
-  const rows = await database('scheduled_services')
-    .where({ customer_id: customerId })
-    .distinct(stampCols);
+  let visitQuery = database('scheduled_services').where({ customer_id: customerId });
+  if (activePropertiesOnly) {
+    // Only live/non-terminal visits count for live portal offers so retired
+    // visits at a customer's old address before a move do not permanently ban
+    // adding a service at their current active home, while any live visit at
+    // a second address still blocks.
+    visitQuery = visitQuery.whereRaw(
+      "COALESCE(status, '') NOT IN (?, ?, ?, ?, ?)",
+      TERMINAL_VISIT_STATUSES,
+    );
+  }
+  const rows = await visitQuery.distinct(stampCols);
   for (const row of rows) {
-    if (String(row.service_address_line1 || '').trim()) {
-      if (!provablyPrimary(linkage.normalizedStampedStreet(
-        row.service_address_line1, row.service_address_line2, row.service_address_city, row.service_address_zip
-      ))) return false;
-      continue;
+    if (!(await visitRowMatchesPrimary(database, row, provablyPrimary, unresolvedFails))) {
+      return false;
     }
-    // Unstamped: resolve the same way the linked-report branch does.
-    if (row.property_id) {
-      const prop = await database('customer_properties')
-        .where({ id: row.property_id })
-        .first('address_line1', 'address_line2', 'city', 'zip');
-      // An unresolvable property link names no premises — the row is not
-      // evidence of a second one (the linked-report branch suppresses on
-      // it because THAT report is the one being priced; here the row is
-      // just another visit on the account) — UNLESS the caller opted into
-      // unresolvedFails: it might just as easily BE the second premises,
-      // and there is no way to tell which from an unresolvable link alone.
-      if (!prop) { if (unresolvedFails) return false; continue; }
-      if (!provablyPrimary(linkage.normalizedStampedStreet(
-        prop.address_line1, prop.address_line2, prop.city, prop.zip
-      ))) return false;
-      continue;
-    }
-    if (row.source_estimate_id) {
-      const src = await database('estimates')
-        .where({ id: row.source_estimate_id })
-        .first('address');
-      // Same unresolvedFails doctrine as the property_id leg above.
-      if (!src?.address) { if (unresolvedFails) return false; continue; }
-      if (!provablyPrimary(linkage.normalizedEstimateStreet(src.address))) return false;
-      continue;
-    }
-    // Neither stamped nor linked → the absence of evidence, not evidence of
-    // a second premises.
   }
   return true;
 }

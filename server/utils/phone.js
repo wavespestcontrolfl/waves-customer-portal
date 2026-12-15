@@ -135,7 +135,21 @@ function isImpossibleNanpPhone(raw) {
   return nanpPhoneProblem(raw) !== null;
 }
 
+// Strict E.164 parser for configured staff forwarding/CSR numbers (returns null on malformed input).
+function staffNumberE164(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text || /[^\d+().\-\s]/.test(text) || text.lastIndexOf('+') > 0) return null;
+  const digits = text.replace(/\D/g, '');
+  const nanp = /^1[2-9]\d{2}[2-9]\d{6}$/;
+  if (text.startsWith('+')) {
+    if (digits.startsWith('1')) return nanp.test(digits) ? `+${digits}` : null;
+    return /^[2-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+  }
+  if (digits.length === 10) return nanp.test(`1${digits}`) ? `+1${digits}` : null;
+  return digits.length === 11 && nanp.test(digits) ? `+${digits}` : null;
+}
+
 module.exports = {
   toE164, normalizePhone: toE164, isLikelyE164, phoneMatchDigits, phoneIdentityKey, isImpossibleNanpPhone,
-  nanpNationalDigits, isValidNanpNumber, nanpPhoneProblem,
+  nanpNationalDigits, isValidNanpNumber, nanpPhoneProblem, staffNumberE164,
 };
