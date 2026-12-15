@@ -626,26 +626,63 @@ function buildNotifyActivityMeta(activityOnly) {
   return activityOnly ? { feed: 'activity', quiet: true } : {};
 }
 
-function buildNotifyCallMeta(callSid, context, activityOnly, threadKey, estimateId = null, lane = null) {
-  if (activityOnly) return {};
-  const leadId = context?.lead?.id;
-  const customerId = context?.customerPhoneAmbiguous ? null : context?.customer?.id;
+function notifyActorIds(context) {
+  const leadId = context?.lead?.id || null;
+  const customerId = context?.customerPhoneAmbiguous ? null : (context?.customer?.id || null);
+  return { leadId, customerId };
+}
+
+async function buildNotifyCallMeta(callSid, context, activityOnly, threadKey, estimateId = null, lane = null) {
+  const nowIso = estimateId ? new Date().toISOString() : null;
+  const draftTiming = nowIso ? { draftQueuedAt: nowIso, rungAt: nowIso } : {};
+  if (activityOnly) return draftTiming;
+  const { leadId, customerId } = notifyActorIds(context);
   const includeCall = !(threadKey && !callSid);
-  if (estimateId && lane !== LANES.RED) {
-    const draftField = require('../estimate-draft-send-button').draftSendButtonField({
-      estimateId, callSid, leadId, customerId, includeCall,
+  if (estimateId && lane === LANES.GREEN) {
+    const draftField = await require('../estimate-draft-send-button').buildDraftSendButtonField({
+      estimateId, lane, callSid, leadId, customerId, includeCall,
     });
-    if (draftField.buttons) return draftField;
+    if (draftField.buttons) return { ...draftTiming, ...draftField };
   }
-  if (!includeCall) return {};
-  return require('../alert-call-button').callButtonField({ callSid, leadId, customerId });
+  if (!includeCall) return draftTiming;
+  return { ...draftTiming, ...require('../alert-call-button').callButtonField({ callSid, leadId, customerId }) };
+}
+
+function stripDraftTimerMeta(meta) {
+  const {
+    draftReviewReminderAt: _oldReminderAt,
+    draftQueuedAt: _oldQueuedAt,
+    buttons: _oldButtons,
+    partialDeliveryPending: _oldPartial,
+    partialDeliveryAt: _oldPartialAt,
+    ...rest
+  } = meta || {};
+  return rest;
 }
 
 function buildNotifyUpgradePatch({ title, body, link, existingMeta, metadata, activityOnly }) {
-  const { feed: _oldFeed, quiet: _oldQuiet, buttons: _oldButtons, ...baseMeta } = existingMeta;
+  const {
+    feed: _oldFeed,
+    quiet: _oldQuiet,
+    buttons: _oldButtons,
+    draftReviewReminderAt: oldReminderAt,
+    draftQueuedAt: oldQueuedAt,
+    rungAt: oldRungAt,
+    partialDeliveryPending: _oldPartial,
+    partialDeliveryAt: _oldPartialAt,
+    ...baseMeta
+  } = existingMeta;
+  const sameEstimate = Boolean(metadata.estimateId) && metadata.estimateId === existingMeta.estimateId;
+  const preservedDraftTiming = sameEstimate
+    ? {
+      ...(oldQueuedAt ? { draftQueuedAt: oldQueuedAt } : {}),
+      ...(oldReminderAt ? { draftReviewReminderAt: oldReminderAt } : {}),
+      ...(oldRungAt ? { rungAt: oldRungAt } : {}),
+    }
+    : {};
   const nextMeta = activityOnly
-    ? { ...baseMeta, ...metadata, feed: 'activity', quiet: true }
-    : { ...baseMeta, ...metadata };
+    ? { ...baseMeta, ...metadata, ...preservedDraftTiming, feed: 'activity', quiet: true }
+    : { ...baseMeta, ...metadata, ...preservedDraftTiming };
   return {
     title,
     // body + detail together: "Show full text" must never keep the
@@ -680,7 +717,7 @@ async function notify({ call, context, title, body, lane, estimateId = null, quo
     // A quote we promised is a promise we owe the customer; a quote the customer asked
     // for is the customer reaching us. Either one rings once the gate is on (muted by the bell policy before).
     ...(quotePromised === true ? { promise: true } : { contact: true }),
-    ...buildNotifyCallMeta(callSid, context, activityOnly, threadKey, estimateId, lane),
+    ...(await buildNotifyCallMeta(callSid, context, activityOnly, threadKey, estimateId, lane)),
     ...buildNotifyActivityMeta(activityOnly),
   };
   // SMS-origin bells dedupe on the phone-scoped thread key the way call
@@ -722,7 +759,7 @@ async function notify({ call, context, title, body, lane, estimateId = null, quo
               // story this rewrite replaces (admin body guard).
               ...require('../notification-service').adminBodyColumns('lead', body),
               link,
-              metadata: JSON.stringify({ ...bell.meta, ...metadata }),
+              metadata: JSON.stringify({ ...stripDraftTimerMeta(bell.meta), ...metadata }),
               read_at: null, done_at: null, done_by: null, resolution: null,
             });
         }

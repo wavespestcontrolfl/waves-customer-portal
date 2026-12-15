@@ -53,6 +53,12 @@ function pushWindow(askedAt) {
 
 const KIND = { stamp: STAMP, match: [{ categories: ['lead'] }] };
 
+function parseIsoDate(raw) {
+  if (!raw) return null;
+  const d = new Date(raw);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
 function dueItems(rows, now) {
   const { bellEventAt, parseMeta } = relevance();
   const floor = now.getTime() - WINDOW_MS;
@@ -62,7 +68,10 @@ function dueItems(rows, now) {
     if (meta.estimator_engine !== true) continue;
     const estimateId = uuidOrNull(meta.estimateId);
     if (!estimateId) continue;
-    const askedAt = bellEventAt(row);
+    // Measure from the advertised draft's own queued timestamp so replacement
+    // drafts start a fresh 30-business-minute clock instead of inheriting an
+    // earlier bell's timestamp.
+    const askedAt = parseIsoDate(meta.draftQueuedAt) || bellEventAt(row);
     if (!askedAt || askedAt.getTime() <= floor) continue;
     const { dueAt, expiresAt } = pushWindow(askedAt);
     if (!dueAt || dueAt.getTime() > now.getTime()) continue;

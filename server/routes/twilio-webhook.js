@@ -1406,7 +1406,7 @@ router.post('/sms', async (req, res) => {
     if ((numberConfig.type === 'domain_tracking' || numberConfig.type === 'van_tracking') && !customer && !staffSender && !smsReaction && !courtesyOnly && (Body || inboundMedia.length)) {
       try {
         await require('../services/sms-reply-alert-delivery').ringTrackingLineTextBell({
-          From,
+          From, To,
           MessageSid,
           source: numberConfig.domain || 'van wrap',
           message: Body,

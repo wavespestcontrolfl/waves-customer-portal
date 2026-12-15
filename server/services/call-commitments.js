@@ -1259,6 +1259,21 @@ async function recordCallCommitments({
         logger.warn(`[call-commitments] fulfillment refresh after recording failed for call ${call.id}: ${err.message}`);
       });
     }
+    if (!result.ownershipLost && !summary.modelError && !historicalReplay) {
+      const stampQ = conn('call_log').where({ id: call.id }).whereNull('processing_token');
+      if (procGeneration != null) stampQ.where({ processing_generation: procGeneration });
+      await stampQ.update({
+        metadata: conn.raw(
+          "COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('commitments_recorded_at', ?::text)",
+          [new Date().toISOString()],
+        ),
+      }).catch((err) => {
+        logger.warn(`[call-commitments] completion stamp failed for call ${call.id}: ${err.code || err.name || 'error'}`);
+      });
+      await require('./estimate-draft-send-button').refreshOpenCallDraftAlert(conn, call.id).catch((err) => {
+        logger.warn(`[call-commitments] draft alert button refresh failed for call ${call.id}: ${err.code || err.name || 'error'}`);
+      });
+    }
     return summary;
   } catch (err) {
     logger.warn(`[call-commitments] recording failed for call ${call?.id}: ${err.message}`);

@@ -182,9 +182,10 @@ const trackingThreadBellKey = (From, MessageSid) => {
   return `sms-tracking-thread:${crypto.createHash('sha256').update(sender).digest('hex').slice(0, 32)}`;
 };
 
-async function ringTrackingLineTextBell({ From, MessageSid, source, message }) {
+async function ringTrackingLineTextBell({ From, To = null, MessageSid, source, message, arrivedAtMs: precomputedArrivedAtMs = null }) {
+  const arrivedAtMs = precomputedArrivedAtMs ?? await receivedAtMs(MessageSid);
+  const resolvedSource = To ? await resolveUnknownOfficeSource(From, To, source, arrivedAtMs) : source;
   const { triggerNotification } = require('./notification-triggers');
-  const arrivedAtMs = await receivedAtMs(MessageSid);
   // The sender's name when one is on file for the number (owner 2026-11-04, admin-alert-names.js
   // nameOnFileForPhone); a failed lookup rings without it.
   const name = await require('./admin-alert-names').nameOnFileForPhone(db, From).catch(() => null);
@@ -193,7 +194,7 @@ async function ringTrackingLineTextBell({ From, MessageSid, source, message }) {
     twilioSid: MessageSid,
     phone: From,
     message: message || '',
-    source,
+    source: resolvedSource,
     textCount: 1,
     receivedAtMs: arrivedAtMs,
     // The unknown sender's thread, named by the message (no phone in a link).
@@ -233,35 +234,68 @@ function isBellDelivered(stats) {
   return Boolean(stats && !stats.error && (stats.bellWritten || Number(stats.push?.sent || 0) > 0));
 }
 
-// The shared outbound automated-SMS sender number (+19413187612) doubles as the
-// Bradenton/Lakewood Ranch office line. When a prospect who called Sarasota,
-// Venice, or Parrish replies to an automated voicemail/quote text sent from
-// +19413187612, attribute the bell to the line they actually called within 30d.
-const SHARED_AUTO_SMS_LAST10 = '9413187612';
+// Shared automated-SMS senders (configured TWILIO_PHONE_NUMBER, main line, and
+// Bradenton office line) can receive replies from prospects who originally
+// called another Waves office. When a reply arrives on one of those shared
+// senders after a delivered automated text from it, attribute the bell to the
+// office line of their preceding inbound call.
 const CALL_ORIGIN_ATTRIBUTION_DAYS = 30;
 
-async function resolveUnknownOfficeSource(From, To, numberConfig) {
-  const fallback = officeLineWords(numberConfig);
-  const toDigits = String(To || '').replace(/\D/g, '').slice(-10);
-  const fromDigits = String(From || '').replace(/\D/g, '').slice(-10);
-  if (toDigits !== SHARED_AUTO_SMS_LAST10 || fromDigits.length !== 10) return fallback;
+const last10Digits = (value) => String(value || '').replace(/\D/g, '').slice(-10);
+
+function sharedAutoSmsLast10Set() {
+  const TWILIO_NUMBERS = require('../config/twilio-numbers');
+  const config = require('../config');
+  return new Set(
+    [config?.twilio?.phoneNumber, TWILIO_NUMBERS.getOutboundNumber(), TWILIO_NUMBERS.locations?.bradenton?.number]
+      .map(last10Digits)
+      .filter((d) => d.length === 10),
+  );
+}
+
+function precedingOtherOfficeLocation(call, priorAuto, toLast10) {
+  if (!call?.created_at || !priorAuto?.created_at) return '';
+  if (new Date(call.created_at).getTime() > new Date(priorAuto.created_at).getTime()) return '';
+  return last10Digits(call.to_phone) !== toLast10 ? String(call.location || '').trim() : '';
+}
+
+async function resolveUnknownOfficeSource(From, To, fallbackSource, arrivedAtMs = Date.now()) {
+  const toLast10 = last10Digits(To);
+  const fromDigits = last10Digits(From);
+  if (!sharedAutoSmsLast10Set().has(toLast10) || fromDigits.length !== 10) return fallbackSource;
   try {
+    const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
     const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
-    const since = new Date(Date.now() - CALL_ORIGIN_ATTRIBUTION_DAYS * 24 * 60 * 60 * 1000);
+    const upperBound = new Date(Number.isFinite(arrivedAtMs) ? arrivedAtMs : Date.now());
+    const since = new Date(upperBound.getTime() - CALL_ORIGIN_ATTRIBUTION_DAYS * 24 * 60 * 60 * 1000);
+    const priorAuto = await db('sms_log')
+      .where({ direction: 'outbound' })
+      .where('created_at', '>=', since)
+      .where('created_at', '<=', upperBound)
+      .whereRaw("NOT (COALESCE(metadata->>'human_authored', '') = 'true' OR admin_user_id IS NOT NULL)")
+      .whereRaw("RIGHT(regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [toLast10])
+      .whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [fromDigits])
+      .whereRaw("COALESCE(twilio_sid, '') ~ '^(SM|MM)'")
+      .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered', 'canceled')")
+      .modify(excludeUnresolvedSendReservations)
+      .orderBy('created_at', 'desc')
+      .first('id', 'created_at');
+    if (!priorAuto) return fallbackSource;
+
+    const callUpperBound = new Date(priorAuto.created_at);
     const call = await whereNotSandboxCall(db('call_log'))
       .where('direction', 'inbound')
       .where('created_at', '>=', since)
+      .where('created_at', '<=', Number.isFinite(callUpperBound.getTime()) ? callUpperBound : upperBound)
       .whereRaw("RIGHT(regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [fromDigits])
-      .whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) != ?", [SHARED_AUTO_SMS_LAST10])
-      .whereRaw("NULLIF(BTRIM(COALESCE(metadata->>'location', '')), '') IS NOT NULL")
       .orderBy('created_at', 'desc')
-      .first(db.raw("metadata->>'location' AS location"));
-    const loc = String(call?.location || '').trim();
+      .first('to_phone', 'created_at', db.raw("metadata->>'location' AS location"));
+    const loc = precedingOtherOfficeLocation(call, priorAuto, toLast10);
     if (loc) return `the ${loc} line`;
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office source lookup failed', { code: err?.code || err?.name || 'error' });
   }
-  return fallback;
+  return fallbackSource;
 }
 
 // True when the ring landed (a bell row written or refreshed, or a push sent): the caller then skips the quiet row.
@@ -270,8 +304,9 @@ async function resolveUnknownOfficeSource(From, To, numberConfig) {
 async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, ...rest }) {
   try {
     if (!isRingableUnknownText({ ...rest, message, mediaCount })) return false;
-    const source = await resolveUnknownOfficeSource(From, rest.To, rest.numberConfig);
-    const stats = await ringTrackingLineTextBell({ From, MessageSid, source, message });
+    const arrivedAtMs = await receivedAtMs(MessageSid);
+    const source = await resolveUnknownOfficeSource(From, rest.To, officeLineWords(rest.numberConfig), arrivedAtMs);
+    const stats = await ringTrackingLineTextBell({ From, MessageSid, source, message, arrivedAtMs });
     return isBellDelivered(stats);
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office text ring failed', { code: err?.code || err?.name || 'error' });
@@ -421,4 +456,4 @@ async function dispatchUnknownSenderAlert({ From, MessageSid, message, recovery 
   return delivered || suppressed || alreadyRead;
 }
 
-module.exports = { ringSmsReplyBell, ringTrackingLineTextBell, ringUnknownOfficeText, dispatchUnknownSenderAlert, claimUnknownSenderAlertWindow, confirmUnknownSenderAlertWindow, releaseUnknownSenderAlertClaim, formatLoudReactionPreview };
+module.exports = { ringSmsReplyBell, ringTrackingLineTextBell, ringUnknownOfficeText, resolveUnknownOfficeSource, dispatchUnknownSenderAlert, claimUnknownSenderAlertWindow, confirmUnknownSenderAlertWindow, releaseUnknownSenderAlertClaim, formatLoudReactionPreview };

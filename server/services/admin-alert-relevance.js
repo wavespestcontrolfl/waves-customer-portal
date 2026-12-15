@@ -584,6 +584,14 @@ function isSmsQuoteBell(meta, row) {
 // Each estimator call bell (owner 2026-11-09) and live_call_next_step bell (owner 2026-12-02): did a quote reach
 // the call's customer or lead, or a live top-level visit get booked for them, AFTER THE CALL STARTED?
 // Never closes on mere "answered" (text/call/read_at).
+// A partial-delivery bell stays open against generic customer-level estimate
+// handoffs (a later email must never close an alert whose SMS failed), while
+// still closing cleanly on a booked visit or accepted/declined/archived estimate.
+function partialEstimateFloor(meta, startedAt) {
+  if (meta?.partialDeliveryPending !== true) return { estimateSince: startedAt, skipEstimateHandoff: false };
+  return { estimateSince: startedAt, skipEstimateHandoff: true };
+}
+
 function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   const meta = parseMeta(row.metadata);
   const callSid = callSidOfBell(meta);
@@ -595,7 +603,7 @@ function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   const customerIds = [...new Set([call.customer_id, lead && !lead.deleted_at ? lead.customer_id : null, linked ? linked.customer_id : null,
     ...((sidLeads.get(callSid) || []).length === 1 ? [sidLeads.get(callSid)[0].customer_id] : [])]
     .map((id) => (id ? uuidOrNull(String(id)) : null)).filter(Boolean))];
-  return customerIds.length ? { startedAt, customerIds } : null;
+  return customerIds.length ? { startedAt, customerIds, ...partialEstimateFloor(meta, startedAt) } : null;
 }
 
 // An estimate truly unlinked to any customer or lead (neither customer_id,
@@ -719,16 +727,17 @@ async function resolveOutcomeMovedOn(conn, subjects, targetMap) {
   const phoneKeys = [...new Set([...phoneByCustomer.values()].map(canonicalPhoneKey).filter(Boolean))];
   const recipients = await loadPhoneRecipients(conn, phoneKeys);
   for (const [cid, phone] of phoneByCustomer) addRecipient(recipients, canonicalPhoneKey(phone), `customer:${cid}`);
-  for (const [id, { startedAt, customerIds }] of subjects) {
+  for (const [id, { startedAt, customerIds, estimateSince = startedAt, skipEstimateHandoff = false }] of subjects) {
     if (customerIds.some((c) => booked.get(c) && new Date(booked.get(c)).getTime() > startedAt.getTime())) {
       targetMap.set(id, 'A visit was booked');
       continue;
     }
+    if (skipEstimateHandoff) continue;
     for (const customerId of customerIds) {
       const phone = phoneByCustomer.get(customerId) || '';
       const phoneKey = canonicalPhoneKey(phone);
       const uniqueOwner = Boolean(phoneKey && recipients.get(phoneKey)?.size === 1 && recipients.get(phoneKey).has(`customer:${customerId}`));
-      const base = handedOffWithin(conn('estimates'), startedAt);
+      const base = handedOffWithin(conn('estimates'), estimateSince);
       const query = uniqueOwner
         ? whereEstimateForUniqueCustomer(base, customerId, phoneKey)
         : whereEstimateCustomerOwnership(base, customerId);
@@ -810,7 +819,8 @@ function smsQuoteSubjectOf(row, est, data, customersByPeer) {
   }
   const bellMs = row.created_at ? new Date(row.created_at).getTime() : NaN;
   if (!customerIds.length || !Number.isFinite(bellMs)) return null;
-  return { startedAt: new Date(bellMs), customerIds };
+  const startedAt = new Date(bellMs);
+  return { startedAt, customerIds, ...partialEstimateFloor(parseMeta(row.metadata), startedAt) };
 }
 
 // Text-origin estimator bells (smsThreadKey, no callSid; owner 2026-12-02): settled when the named estimate itself
@@ -1439,7 +1449,14 @@ function leadContactedMovedOn(s) {
 // An estimator call bell (CALL_QUOTE_CLASS): settled once a quote reached the call's customer or lead, or a live visit
 // was booked for them, after the call started (loadCallQuoteMovedOn). Nothing else: not read_at, not a call row, not a
 // lead's status.
-const callQuoteSettled = (s) => (s.callQuoteUnknown ? null : s.callQuoteReason);
+const callQuoteSettled = (s) => {
+  if (s.callQuoteUnknown) return null;
+  if (s.meta?.partialDeliveryPending === true) {
+    const ended = settledSmsEstimateReason(s.estimate);
+    if (ended) return ended;
+  }
+  return s.callQuoteReason;
+};
 const smsQuoteSettled = (s) => (s.smsQuoteUnknown ? null : s.smsQuoteReason);
 
 // A technician's held estimate (tech-estimate-office-bell.js, doneWhen `estimate_sent_or_closed`): the office had to check it
