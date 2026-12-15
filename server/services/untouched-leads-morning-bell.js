@@ -458,9 +458,13 @@ async function runUntouchedLeadsMorningBell({ now = new Date(), conn = db, calen
   }
   const alert = composeUntouchedLeadsAlert(untouched, now);
   const dedupeKey = `${KEY_PREFIX}:${today}`;
+  const incomingIds = untouched.map((l) => String(l.id));
   const notif = await raiseAdminAlert('alert', alert.spec, {
     dedupeKey, bell: true, refreshOnDedupe: true, ringOnRefresh: () => false,
-    detail: alert.detail, metadata: { untouched_lead_ids: untouched.map((l) => String(l.id)) },
+    standingRefresh: (_existing, existingMeta) => ({
+      metadata: { tracked_untouched_lead_ids: [...new Set([...trackedMorningIds(existingMeta || {}), ...incomingIds])] },
+    }),
+    detail: alert.detail, metadata: { untouched_lead_ids: incomingIds },
   });
   const alerted = Boolean(notif?.id && !notif.suppressed);
   if (alerted) await closeOpenMorningBells(conn, { exceptKey: dedupeKey, resolution: 'Replaced by a newer morning untouched-leads list', now });

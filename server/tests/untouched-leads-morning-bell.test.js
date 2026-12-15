@@ -168,6 +168,9 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
       expect.objectContaining({ link: '/admin/leads?lead=00000000-0000-4000-8000-000000009999' }),
       expect.objectContaining({ metadata: { untouched_lead_ids: ['00000000-0000-4000-8000-000000009999'] } }),
     );
+    expect(raiseAdminAlert.mock.calls[0][2].standingRefresh({}, { untouched_lead_ids: ['l-earlier'] })).toEqual({
+      metadata: { tracked_untouched_lead_ids: ['l-earlier', '00000000-0000-4000-8000-000000009999'] },
+    });
   });
 
   test('runUntouchedLeadsMorningBell raises dated bell and retires prior open morning bells', async () => {

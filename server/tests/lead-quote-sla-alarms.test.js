@@ -419,6 +419,9 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
       }),
     );
     expect(raiseAdminAlert.mock.calls[0][2].ringOnRefresh()).toBe(false);
+    expect(raiseAdminAlert.mock.calls[0][2].standingRefresh({}, { unsent_draft_ids: ['est-prev'] })).toEqual({
+      metadata: { tracked_unsent_draft_ids: ['est-prev', 'est-1'] },
+    });
   });
 
   test('settleUnsentDraftQuotesAlarm keeps bell open if listed draft is >48h unsent or another property was sent, and closes once same-property sent', async () => {

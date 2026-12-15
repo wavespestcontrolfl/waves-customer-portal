@@ -914,6 +914,12 @@ async function retirePreviousUnsentDraftBells(conn, currentKey, now) {
     }));
 }
 
+const mergeTrackedEodMeta = (incomingDraftIds, incomingCallIds) => (_existing, existingMeta) => {
+  const trackedDrafts = [...new Set([...trackedIdsOf(existingMeta || {}, 'tracked_unsent_draft_ids', 'unsent_draft_ids'), ...incomingDraftIds])];
+  const trackedCalls = [...new Set([...trackedIdsOf(existingMeta || {}, 'tracked_unquoted_call_lead_ids', 'unquoted_call_lead_ids'), ...incomingCallIds])];
+  return { metadata: { ...(trackedDrafts.length ? { tracked_unsent_draft_ids: trackedDrafts } : {}), ...(trackedCalls.length ? { tracked_unquoted_call_lead_ids: trackedCalls } : {}) } };
+};
+
 async function runUnsentDraftQuotesAlarm({ now = new Date(), conn = db, calendar = null } = {}) {
   const cal = calendar || await loadOfficeCalendar(conn, now, now);
   const today = etDateString(now);
@@ -927,16 +933,19 @@ async function runUnsentDraftQuotesAlarm({ now = new Date(), conn = db, calendar
   }
   const alert = composeUnsentDraftsAlert(drafts, unquotedCalls);
   const dedupeKey = `${UNSENT_DRAFTS_KEY_PREFIX}:${today}`;
+  const draftIds = drafts.map((d) => String(d.id));
+  const callIds = unquotedCalls.map((c) => String(c.id));
   const metadata = {
-    unsent_draft_ids: drafts.map((d) => String(d.id)),
+    unsent_draft_ids: draftIds,
     total_dollars: alert.total,
-    ...(unquotedCalls.length ? { unquoted_call_lead_ids: unquotedCalls.map((c) => String(c.id)) } : {}),
+    ...(callIds.length ? { unquoted_call_lead_ids: callIds } : {}),
   };
   const notif = await raiseAdminAlert('alert', alert.spec, {
     dedupeKey,
     bell: true,
     refreshOnDedupe: true,
     ringOnRefresh: () => false,
+    standingRefresh: mergeTrackedEodMeta(draftIds, callIds),
     detail: alert.detail,
     metadata,
   });
@@ -1000,67 +1009,44 @@ async function findStillUnquotedListedCalls(conn, listedCallIds) {
   });
 }
 
-function sameStringList(a, b) {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
-
+const sameStringList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 const asIdList = (val) => (Array.isArray(val) ? val.map(String) : []);
-const trackedIdsOf = (meta, trackedField, activeField) => [
-  ...new Set([...asIdList(meta[trackedField]), ...asIdList(meta[activeField])]),
-];
+const trackedIdsOf = (meta, trackedField, activeField) => [...new Set([...asIdList(meta[trackedField]), ...asIdList(meta[activeField])])];
 
 function eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds) {
-  if (!sameStringList(asIdList(meta.unsent_draft_ids), nextDraftIds)) return false;
-  if (!sameStringList(asIdList(meta.unquoted_call_lead_ids), nextCallIds)) return false;
+  if (!sameStringList(asIdList(meta.unsent_draft_ids), nextDraftIds) || !sameStringList(asIdList(meta.unquoted_call_lead_ids), nextCallIds)) return false;
   if (row.title == null && row.body == null) return meta.total_dollars == null || Number(meta.total_dollars) === alert.total;
-  return [
-    [row.title, stored.title],
-    [row.body, stored.body],
-    [row.detail ?? null, stored.detail ?? null],
-    [row.link ?? null, alert.composed.link ?? null],
-    [Number(meta.total_dollars), alert.total],
-  ].every(([a, b]) => a === b);
+  return [[row.title, stored.title], [row.body, stored.body], [row.detail ?? null, stored.detail ?? null],
+    [row.link ?? null, alert.composed.link ?? null], [Number(meta.total_dollars), alert.total]].every(([a, b]) => a === b);
 }
 
 function buildQuietEodRefreshPatch(conn, row, meta, remainingDrafts, remainingCalls, trackedDraftIds, trackedCallIds) {
   const sortedDrafts = sortAndDedupeDrafts(remainingDrafts);
   const alert = composeUnsentDraftsAlert(sortedDrafts, remainingCalls);
-  const stored = NotificationService.normalizeAdminText({
-    category: 'alert', title: alert.composed.headline, body: alert.composed.why, detail: alert.detail,
-  });
+  const stored = NotificationService.normalizeAdminText({ category: 'alert', title: alert.composed.headline, body: alert.composed.why, detail: alert.detail });
   const nextDraftIds = sortedDrafts.map((d) => String(d.id));
   const nextCallIds = remainingCalls.map((c) => String(c.id));
   if (eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds)) return null;
-  const metaPatch = { unsent_draft_ids: nextDraftIds, total_dollars: alert.total };
-  if (trackedDraftIds.length) metaPatch.tracked_unsent_draft_ids = trackedDraftIds;
-  if (trackedCallIds.length) metaPatch.tracked_unquoted_call_lead_ids = trackedCallIds;
-  if (nextCallIds.length) metaPatch.unquoted_call_lead_ids = nextCallIds;
-  // Atomic jsonb merge so concurrent Reopen quietHoldFrom / rungAt updates are never clobbered.
+  const metaPatch = {
+    unsent_draft_ids: nextDraftIds, total_dollars: alert.total,
+    ...(trackedDraftIds.length ? { tracked_unsent_draft_ids: trackedDraftIds } : {}),
+    ...(trackedCallIds.length ? { tracked_unquoted_call_lead_ids: trackedCallIds } : {}),
+    ...(nextCallIds.length ? { unquoted_call_lead_ids: nextCallIds } : {}),
+  };
   const metadata = nextCallIds.length
     ? conn.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(metaPatch)])
     : conn.raw("(COALESCE(metadata, '{}'::jsonb) - 'unquoted_call_lead_ids') || ?::jsonb", [JSON.stringify(metaPatch)]);
-  return {
-    title: stored.title,
-    body: stored.body,
-    detail: stored.detail ?? null,
-    link: alert.composed.link,
-    metadata,
-  };
+  return { title: stored.title, body: stored.body, detail: stored.detail ?? null, link: alert.composed.link, metadata };
 }
 
 function settledEodResolution(listedDrafts, listedCalls) {
   if (listedDrafts.length && listedCalls.length) return 'All listed draft quotes and unquoted calls were resolved';
-  if (listedCalls.length) return 'All listed unquoted calls were quoted or closed';
-  return 'All listed draft quotes were sent or cleared';
+  return listedCalls.length ? 'All listed unquoted calls were quoted or closed' : 'All listed draft quotes were sent or cleared';
 }
 
-function closeOpenEodBell(conn, id, resolution, now) {
-  return conn('notifications').where({ id }).whereNull('done_at').update(
-    NotificationService._private.doneColumns({
-      by: 'unsent-draft-quotes', resolution, at: now, keepExisting: true, conn,
-    }),
-  );
-}
+const closeOpenEodBell = (conn, id, resolution, now) => conn('notifications').where({ id }).whereNull('done_at').update(
+  NotificationService._private.doneColumns({ by: 'unsent-draft-quotes', resolution, at: now, keepExisting: true, conn }),
+);
 
 async function settleOneEodBell(conn, row, ctx) {
   const meta = parseMeta(row.metadata);
@@ -1084,31 +1070,23 @@ async function settleOneEodBell(conn, row, ctx) {
   }
   const patch = buildQuietEodRefreshPatch(conn, row, meta, remainingDrafts, remainingCalls, listed, listedCalls);
   if (!patch) return 'open';
-  const updated = await conn('notifications').where({ id: row.id }).whereNull('done_at').update(patch);
-  return updated ? 'refreshed' : 'open';
+  return (await conn('notifications').where({ id: row.id }).whereNull('done_at').update(patch)) ? 'refreshed' : 'open';
 }
 
 async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}) {
-  const openRows = await conn('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${UNSENT_DRAFTS_KEY_PREFIX}:%`])
-    .select('id', 'title', 'body', 'detail', 'link', 'metadata');
+  const openRows = await conn('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${UNSENT_DRAFTS_KEY_PREFIX}:%`]).select('id', 'title', 'body', 'detail', 'link', 'metadata');
   if (!openRows.length) return { checked: 0, closed: 0 };
-
-  const datedKeys = openRows
-    .map((row) => String(parseMeta(row.metadata).dedupeKey || ''))
-    .filter((key) => key.startsWith(`${UNSENT_DRAFTS_KEY_PREFIX}:`));
+  const datedKeys = openRows.map((r) => String(parseMeta(r.metadata).dedupeKey || '')).filter((k) => k.startsWith(`${UNSENT_DRAFTS_KEY_PREFIX}:`));
   const newestDatedKey = datedKeys.length > 1 ? [...datedKeys].sort().at(-1) : null;
-  const uniqueTrackedIds = (trackedField, activeField) => [...new Set(openRows.flatMap((row) => trackedIdsOf(parseMeta(row.metadata), trackedField, activeField)))];
+  const uniqueTrackedIds = (t, a) => [...new Set(openRows.flatMap((r) => trackedIdsOf(parseMeta(r.metadata), t, a)))];
   const [stillUnsentDrafts, stillUnquotedCalls] = await Promise.all([
     findStillUnsentListedDrafts(conn, uniqueTrackedIds('tracked_unsent_draft_ids', 'unsent_draft_ids')),
     findStillUnquotedListedCalls(conn, uniqueTrackedIds('tracked_unquoted_call_lead_ids', 'unquoted_call_lead_ids')),
   ]);
   let fallbackHasPending = null;
   const ctx = {
-    now,
-    newestDatedKey,
+    now, newestDatedKey,
     draftById: new Map(stillUnsentDrafts.map((d) => [String(d.id), d])),
     callById: new Map(stillUnquotedCalls.map((c) => [String(c.id), c])),
     hasFallbackPending: async () => {
