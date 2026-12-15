@@ -105,6 +105,8 @@ async function runSweep(dbh = db) {
     isSecureCardLaneReady,
     requestCardForAppointment,
     returningCardInviteWindow,
+    returningCustomerFlagSql,
+    preBudgetReturningCardlessOk,
     applyReturningCardHistoryFilters,
     applyReturningInviteDedupeFilters,
     loadLockedCardInviteHistory,
@@ -246,10 +248,11 @@ async function runSweep(dbh = db) {
     // canonical evidence the admin "No Plan" badge and the estimate
     // repricer read), applied in JS on the selected columns rather than
     // re-encoded in SQL, so the vocabulary can never fork.
-    .select('s.id', 's.customer_id', 's.scheduled_date', 's.status', 's.is_callback', 's.service_type', 's.source_action', 's.card_link_sent_at', 's.call_sms_cleared_at', 's.call_sms_cleared_recipient', 's.created_at', 'c.waveguard_tier as customer_waveguard_tier', 'c.monthly_rate as customer_monthly_rate')
+    .select('s.id', 's.customer_id', 's.scheduled_date', 's.status', 's.is_callback', 's.service_type', 's.source_action', 's.card_link_sent_at', 's.call_sms_cleared_at', 's.call_sms_cleared_recipient', 's.created_at', 'c.waveguard_tier as customer_waveguard_tier', 'c.monthly_rate as customer_monthly_rate', returningCustomerFlagSql(dbh, returningWindow))
     .limit(500);
 
   const seenCustomers = new Set();
+  const cardlessCache = new Map();
   const { scheduledServiceApptTime } = require('./appointment-reminders');
   const nowMs = Date.now();
   let considered = 0;
@@ -302,7 +305,7 @@ async function runSweep(dbh = db) {
       }),
       visitStarted,
     });
-    if (!verdict.send) { skipped += 1; continue; }
+    if (!verdict.send || !(await preBudgetReturningCardlessOk(visit, cardlessCache))) { skipped += 1; continue; }
 
     // One introduction per CUSTOMER, atomically (codex r1 P2): the funnel's
     // claim is per-visit, so a concurrent invite for the same customer's

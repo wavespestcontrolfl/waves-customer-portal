@@ -1512,7 +1512,7 @@ const REGISTRY = {
         if (!meta.scheduled_service_id) return { eligible: true };
         const svc = await db('scheduled_services')
           .where({ id: meta.scheduled_service_id })
-          .first('id', 'status', 'card_link_sent_at', 'customer_id', 'scheduled_date', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'service_type');
+          .first('id', 'status', 'card_link_sent_at', 'customer_id', 'scheduled_date', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'followup_included', 'estimated_price', 'service_type');
         if (!svc) return { eligible: false, reason: 'visit-missing' };
         const status = String(svc.status || '').toLowerCase();
         // The canonical request path's OWN live-status test: anything
@@ -1557,17 +1557,22 @@ const REGISTRY = {
         return failClosed('card-request', meta.scheduled_service_id, err);
       }
     },
-    providerPreSendCheck(meta) {
-      if (meta?.returning_onetime_card_ask !== true || !meta?.scheduled_service_id) return undefined;
-      return async () => {
-        const svc = await db('scheduled_services')
+    needsSmsHandoff(meta) {
+      return meta?.returning_onetime_card_ask === true;
+    },
+    smsHandoff(meta, dispatch) {
+      const { withSmsConsentLock } = require('../../utils/customer-comms-lock');
+      return withSmsConsentLock(db, { phone: meta.to_phone, customerId: meta.customer_id }, async (trx) => {
+        const svc = await trx('scheduled_services')
           .where({ id: meta.scheduled_service_id })
-          .first('id', 'customer_id', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'service_type');
-        if (!svc || !svc.customer_id) return { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: 'visit-missing' };
-        const { withCustomerCommsLock } = require('../../utils/customer-comms-lock');
-        const blocked = await withCustomerCommsLock(db, svc.customer_id, (trx) => require('../returning-onetime-card-ask').recheckReturningOneTimeLive(trx, svc));
-        return blocked ? { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: blocked } : { ok: true };
-      };
+          .first('id', 'status', 'card_link_sent_at', 'customer_id', 'scheduled_date', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'followup_included', 'estimated_price', 'service_type');
+        if (!svc || !svc.customer_id || String(svc.customer_id) !== String(meta.customer_id)) {
+          return { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: 'visit-missing-or-customer-changed' };
+        }
+        const blocked = await require('../returning-onetime-card-ask').recheckReturningOneTimeLive(trx, svc);
+        if (blocked) return { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: blocked };
+        return dispatch(trx);
+      });
     },
     async finalize(meta) {
       // The owner's both-channels rule: the replayed SMS just delivered,
@@ -2434,6 +2439,7 @@ function replaysWithoutPhone(entryPoint) {
 function deferredSmsHandoff(entryPoint, claimMeta = {}) {
   const entry = entryFor(entryPoint);
   if (!entry?.smsHandoff) return undefined;
+  if (typeof entry.needsSmsHandoff === 'function' && !entry.needsSmsHandoff(claimMeta)) return undefined;
   return (dispatch) => entry.smsHandoff(claimMeta, dispatch);
 }
 

@@ -644,6 +644,8 @@ const {
   claimReturningCardLinkSerialized,
   dispatchReturningWithCustomerLock,
   returningCardInviteWindow,
+  returningCustomerFlagSql,
+  preBudgetReturningCardlessOk,
   applyReturningCardHistoryFilters,
   applyReturningInviteDedupeFilters,
   loadLockedCardInviteHistory,
@@ -750,7 +752,7 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
 
     const visit = await db('scheduled_services')
       .where({ id: scheduledServiceId })
-      .first('id', 'customer_id', 'status', 'scheduled_date', 'window_display', 'service_type', 'service_id', 'source_call_log_id', 'card_link_sent_at', 'estimated_price', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'created_at');
+      .first('id', 'customer_id', 'status', 'scheduled_date', 'window_display', 'service_type', 'service_id', 'source_call_log_id', 'card_link_sent_at', 'estimated_price', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'followup_included', 'created_at');
     if (!visit) return skip('visit_not_found');
     if (!visit.customer_id) return skip('no_customer');
     const closedReason = visitCardLinkClosedReason(visit);
@@ -4206,6 +4208,8 @@ module.exports = {
   RETURNING_ONETIME_COOLDOWN_DAYS,
   evaluateReturningOneTimeCardAsk,
   returningCardInviteWindow,
+  returningCustomerFlagSql,
+  preBudgetReturningCardlessOk,
   applyReturningCardHistoryFilters,
   applyReturningInviteDedupeFilters,
   loadLockedCardInviteHistory,

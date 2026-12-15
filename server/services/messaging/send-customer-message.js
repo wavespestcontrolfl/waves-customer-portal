@@ -665,6 +665,8 @@ async function sendCustomerMessageCore(input) {
   // reschedule links, are the callers whose authority may change between
   // validation and the handoff.
   const smsHandoffAllowed = leadSmsHandoffAllowed(input)
+    || (input.audience === 'customer' && input.purpose === 'card_request'
+      && input.entryPoint === 'scheduled_sms_cron')
     || (input.audience === 'customer' && input.purpose === 'service_completion'
       && input.metadata?.original_message_type === 'visit_summary'
       && ['visit_closeout_summary', 'scheduled_sms_cron'].includes(input.entryPoint))

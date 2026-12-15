@@ -112,7 +112,9 @@ function queryUnifiedCardCandidates(dbh, { now = new Date(), sinceDate, todayEt,
   const createCutoff = new Date(now.getTime() - SETTLE_AGE_MINUTES * 60 * 1000);
   const updateCutoff = new Date(now.getTime() - UPDATE_SETTLE_MINUTES * 60 * 1000);
   const candidateStatuses = monitorBefore ? LIVE_VISIT_STATUSES : [...LIVE_VISIT_STATUSES, ...UNDERWAY_VISIT_STATUSES];
-  const { returningCardInviteWindow, applyReturningCardHistoryFilters, applyReturningInviteDedupeFilters } = require('./appointment-card-request');
+  const {
+    returningCardInviteWindow, returningCustomerFlagSql, applyReturningCardHistoryFilters, applyReturningInviteDedupeFilters,
+  } = require('./appointment-card-request');
   const returningWindow = returningCardInviteWindow(now);
   const query = excludeHeld(
     dbh('scheduled_services as s').join('customers as c', 's.customer_id', 'c.id').whereNull('c.deleted_at').whereIn('s.status', candidateStatuses),
@@ -155,6 +157,7 @@ function queryUnifiedCardCandidates(dbh, { now = new Date(), sinceDate, todayEt,
       's.followup_included', 's.service_type', 's.booking_source', 's.source_call_log_id', 's.source_action',
       's.card_link_sent_at', 's.call_sms_cleared_at', 's.call_sms_cleared_recipient', 's.created_at',
       'c.phone as customer_phone', 'c.waveguard_tier as customer_waveguard_tier', 'c.monthly_rate as customer_monthly_rate',
+      returningCustomerFlagSql(dbh, returningWindow),
     )
     .limit(500);
 }
@@ -254,6 +257,7 @@ async function isVisitExemptBeforeBudget(visit) {
 }
 
 async function isUndeliverableNoPhone(dbh, visit, savedCardCache) {
+  if (visit.is_returning_customer && (await hasChargeableSavedCard(dbh, visit.customer_id, savedCardCache)) !== false) return true;
   if (String(visit.call_sms_cleared_recipient || visit.customer_phone || '').trim()) return false;
   return (await hasChargeableSavedCard(dbh, visit.customer_id, savedCardCache)) === false;
 }

@@ -19,12 +19,14 @@ const {
 const {
   returningCardInviteWindow,
   returningSweepCardlessCheck,
+  preBudgetReturningCardlessOk,
   recheckReturningOneTimeLive,
   claimReturningCardLinkSerialized,
   dispatchReturningWithCustomerLock,
   applyReturningInviteDedupeFilters,
   loadLockedCardInviteHistory,
 } = require('../services/returning-onetime-card-ask');
+const { deferredSmsHandoff } = require('../services/messaging/deferred-replay-registry');
 const paymentConsents = require('../services/payment-method-consents');
 
 function makeReturningDb({
@@ -127,7 +129,7 @@ describe('GATE_CARD_ASK_RETURNING_ONETIME (returning cardless one-time card ask)
     expect(returningCardInviteWindow(NOW)).toMatchObject({ sinceDate: new Date(SINCE) });
   });
 
-  test('returningSweepCardlessCheck fails closed when saved card exists or lookup errors (sweeps never enroll returning customers in Auto Pay)', async () => {
+  test('returningSweepCardlessCheck & preBudgetReturningCardlessOk fail closed on saved cards before consuming sweep budget', async () => {
     jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValueOnce(null);
     expect(await returningSweepCardlessCheck('cust-cardless')).toBe(true);
 
@@ -136,34 +138,49 @@ describe('GATE_CARD_ASK_RETURNING_ONETIME (returning cardless one-time card ask)
 
     jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockRejectedValueOnce(new Error('stripe err'));
     expect(await returningSweepCardlessCheck('cust-err')).toBe(false);
+
+    // First-time visit skips pre-budget card check; returning customer with saved card is skipped pre-budget.
+    expect(await preBudgetReturningCardlessOk({ customer_id: 'c-first', is_returning_customer: false })).toBe(true);
+    jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValueOnce({ id: 'pm_ret' });
+    expect(await preBudgetReturningCardlessOk({ customer_id: 'c-ret', is_returning_customer: true })).toBe(false);
   });
 
-  test('relaxed 30-day cooldown includes standalone customer-scoped setup invites (left join + COALESCE sent_at/created_at) and preserves first-timer lifetime dedupe', async () => {
+  test('legacy gate-off dedupe stays visit-linked; live returning cooldown uses sent_at + standalone setup invites while preserving first-timer dedupe', async () => {
+    const pgKnex = knexFactory({ client: 'pg' });
+    // Gate off -> exact legacy visit-linked join only (never suppressed by standalone setup rows).
+    delete process.env.GATE_CARD_ASK_RETURNING_ONETIME;
+    const offSql = applyReturningInviteDedupeFilters(pgKnex('scheduled_services as s'), pgKnex, null).toSQL();
+    expect(offSql.sql).toContain('inner join "scheduled_services" as "v"');
+    expect(offSql.sql).not.toContain('rs"."customer_id"');
+
     process.env.GATE_CARD_ASK_RETURNING_ONETIME = 'live';
     process.env.GATE_CARD_ASK_RETURNING_ONETIME_SINCE = SINCE;
-    const pgKnex = knexFactory({ client: 'pg' });
     const win = returningCardInviteWindow(NOW);
-    const sqlObj = applyReturningInviteDedupeFilters(pgKnex('scheduled_services as s'), pgKnex, win).toSQL();
-    expect(sqlObj.sql).toContain('left join "scheduled_services" as "v"');
-    expect(sqlObj.sql).toContain('r.customer_id = s.customer_id');
-    expect(sqlObj.sql).toContain('COALESCE(r.sent_at, r.created_at) >= ?');
-    expect(sqlObj.sql).toContain('not exists (select 1 from "scheduled_services" as "done"');
+    const liveSql = applyReturningInviteDedupeFilters(pgKnex('scheduled_services as s'), pgKnex, win).toSQL();
+    expect(liveSql.sql).toContain('inner join "scheduled_services" as "v"');
+    expect(liveSql.sql).toContain('"r"."sent_at" >= ?');
+    expect(liveSql.sql).toContain('"rs"."scheduled_service_id" is null');
+    expect(liveSql.sql).toContain('"rs"."sent_at" >= ?');
+    expect(liveSql.sql).toContain('not exists (select 1 from "scheduled_services" as "done"');
 
     const makeTrx = (priorCompleted) => {
-      const whereRawCalls = [];
+      const joins = [];
+      const whereCalls = [];
       const trx = (table) => {
         const ch = {
-          leftJoin() { return ch; },
+          join(...args) { joins.push([table, ...args]); return ch; },
           where(...args) {
+            whereCalls.push([table, ...args]);
             if (typeof args[0] === 'function') args[0](ch);
             return ch;
           },
           orWhere(...args) {
+            whereCalls.push([table, ...args]);
             if (typeof args[0] === 'function') args[0](ch);
             return ch;
           },
           whereNotNull() { return ch; },
-          whereRaw(...args) { whereRawCalls.push([table, ...args]); return ch; },
+          whereRaw() { return ch; },
           first() {
             if (table === 'scheduled_services as done') return Promise.resolve(priorCompleted);
             if (table === 'appointment_card_requests as r') return Promise.resolve({ id: 'old-req' });
@@ -172,19 +189,21 @@ describe('GATE_CARD_ASK_RETURNING_ONETIME (returning cardless one-time card ask)
         };
         return ch;
       };
-      trx._whereRawCalls = whereRawCalls;
+      trx._joins = joins;
+      trx._whereCalls = whereCalls;
       return trx;
     };
 
+    jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValue(null);
     const firstTimerTrx = makeTrx(null);
     const ftRes = await loadLockedCardInviteHistory(firstTimerTrx, BASE_VISIT, NOW);
     expect(ftRes.isReturning).toBe(false);
-    expect(firstTimerTrx._whereRawCalls.some(([t, sql]) => t === 'appointment_card_requests as r' && String(sql).includes('COALESCE(r.sent_at, r.created_at)'))).toBe(false);
+    expect(firstTimerTrx._joins.some(([t]) => t === 'appointment_card_requests as r')).toBe(true);
 
     const returningTrx = makeTrx({ id: 'done-1' });
     const retRes = await loadLockedCardInviteHistory(returningTrx, BASE_VISIT, NOW);
     expect(retRes.isReturning).toBe(true);
-    expect(returningTrx._whereRawCalls.some(([t, sql]) => t === 'appointment_card_requests as r' && String(sql).includes('COALESCE(r.sent_at, r.created_at)'))).toBe(true);
+    expect(returningTrx._whereCalls.some(([t, col, op]) => t === 'appointment_card_requests as r' && col === 'r.sent_at' && op === '>=')).toBe(true);
   });
 
   test('claimReturningCardLinkSerialized locks customer-comms + previsit-card-invite and blocks concurrent cooldown race', async () => {
@@ -257,7 +276,12 @@ describe('GATE_CARD_ASK_RETURNING_ONETIME (returning cardless one-time card ask)
       .toEqual({ allow: false, reason: 'saved_method_lookup_failed' });
     expect((await evaluateReturningOneTimeCardAsk(makeReturningDb(), { visit: { ...BASE_VISIT, is_recurring: true }, now: NOW })).allow).toBe(false);
     expect((await evaluateReturningOneTimeCardAsk(makeReturningDb(), { visit: { ...BASE_VISIT, is_callback: true }, now: NOW })).allow).toBe(false);
+    expect((await evaluateReturningOneTimeCardAsk(makeReturningDb(), { visit: { ...BASE_VISIT, followup_included: true }, now: NOW })).allow).toBe(false);
+    expect((await evaluateReturningOneTimeCardAsk(makeReturningDb(), { visit: { ...BASE_VISIT, estimated_price: 0 }, now: NOW })).allow).toBe(false);
+    expect((await evaluateReturningOneTimeCardAsk(makeReturningDb(), { visit: { ...BASE_VISIT, estimated_price: null }, now: NOW })).allow).toBe(false);
     expect((await evaluateReturningOneTimeCardAsk(makeReturningDb(), { visit: { ...BASE_VISIT, service_type: 'Pest Control Re-Service' }, now: NOW })).allow).toBe(false);
+    expect(deferredSmsHandoff('appointment_card_request_deferred', {})).toBeUndefined();
+    expect(typeof deferredSmsHandoff('appointment_card_request_deferred', { returning_onetime_card_ask: true })).toBe('function');
     expect(await evaluateReturningOneTimeCardAsk(makeReturningDb({ customer: { id: 'cust-ret', waveguard_tier: 'gold', monthly_rate: 49 } }), { visit: BASE_VISIT, now: NOW }))
       .toEqual({ allow: false, reason: 'existing_plan_member' });
     expect(await evaluateReturningOneTimeCardAsk(makeReturningDb({ liveRecurring: { id: 'rec-1' } }), { visit: BASE_VISIT, now: NOW }))
