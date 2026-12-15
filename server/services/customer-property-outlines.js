@@ -55,6 +55,11 @@ async function signSnapshotUrl(key) {
 const ACTIVE_VISIT_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 // 'rescheduled' is excluded alongside 'cancelled' because admin-schedule treats it as a parked/replaced row.
 const TARGET_VISIT_STATUSES = [...ACTIVE_VISIT_STATUSES, 'completed'];
+const TARGET_VISIT_ORDER_SQL = [
+  "CASE WHEN status IN ('on_site','en_route') THEN 0 WHEN status IN ('pending','confirmed') THEN 1 ELSE 2 END ASC",
+  "CASE WHEN status IN ('on_site','en_route','pending','confirmed') THEN scheduled_date END ASC",
+  'scheduled_date DESC',
+].join(', ');
 
 function formatCustomerName(customer) {
   return [customer?.first_name, customer?.last_name].filter(Boolean).join(' ').trim();
@@ -135,8 +140,7 @@ async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key =
     .whereIn('status', TARGET_VISIT_STATUSES);
   applyPropertyScope(visitsQuery, 'property_id', primaryProp, activeProps.length);
   const rawVisits = await visitsQuery
-    .orderByRaw("CASE WHEN status IN ('pending','confirmed','en_route','on_site') THEN 0 ELSE 1 END ASC")
-    .orderBy('scheduled_date', 'desc')
+    .orderByRaw(TARGET_VISIT_ORDER_SQL)
     .limit(40)
     .select('id', 'property_id', 'service_type', 'status', 'scheduled_date');
   const savedRows = rawSavedRows.filter((r) => matchesDisplayedProperty(r, primaryProp, activeProps.length));
@@ -158,6 +162,7 @@ async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key =
 module.exports = {
   ACTIVE_VISIT_STATUSES,
   TARGET_VISIT_STATUSES,
+  TARGET_VISIT_ORDER_SQL,
   finiteCoord,
   familyOfServiceType,
   validOutlineForFamily,

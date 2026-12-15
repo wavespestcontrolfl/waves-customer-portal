@@ -10,6 +10,7 @@ jest.mock('@aws-sdk/s3-request-presigner', () => ({
 const {
   ACTIVE_VISIT_STATUSES,
   TARGET_VISIT_STATUSES,
+  TARGET_VISIT_ORDER_SQL,
   finiteCoord,
   familyOfServiceType,
   validOutlineForFamily,
@@ -30,7 +31,10 @@ function makeQuery(rows = [], calls = null) {
       return q;
     },
     orderBy() { return q; },
-    orderByRaw() { return q; },
+    orderByRaw(sql) {
+      if (calls) calls.orderByRaw.push(sql);
+      return q;
+    },
     limit() { return q; },
     select() { return Promise.resolve(rows); },
     first(...cols) {
@@ -61,7 +65,7 @@ describe('customer-property-outlines (Customer 360 desktop outliner)', () => {
   });
 
   test('loads saved outlines per family and prefers upcoming target visits over completed ones', async () => {
-    const calls = { whereIn: [], firstCols: [] };
+    const calls = { whereIn: [], firstCols: [], orderByRaw: [] };
     const tables = {
       customers: [{ id: 'c1', first_name: 'Jane', last_name: 'Doe', address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232', latitude: 27.3, longitude: -82.5 }],
       customer_properties: [{ id: 'p1', customer_id: 'c1', active: true, is_primary: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232', latitude: 27.3, longitude: -82.5 }],
@@ -80,6 +84,7 @@ describe('customer-property-outlines (Customer 360 desktop outliner)', () => {
     const res = await loadCustomerPropertyOutlines('c1', { knex, signS3Key: async () => 'https://signed.example/p.png' });
     expect(calls.firstCols[0]).toEqual(['id', 'first_name', 'last_name', 'address_line1', 'city', 'state', 'zip', 'latitude', 'longitude']);
     expect(calls.whereIn).toContainEqual({ col: 'status', vals: TARGET_VISIT_STATUSES });
+    expect(calls.orderByRaw).toContain(TARGET_VISIT_ORDER_SQL);
     expect(ACTIVE_VISIT_STATUSES).toEqual(['pending', 'confirmed', 'en_route', 'on_site']);
     expect(res.customerName).toBe('Jane Doe');
     const pest = res.items.find((i) => i.family === 'pest');
