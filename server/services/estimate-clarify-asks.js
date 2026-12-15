@@ -641,9 +641,12 @@ async function unitOnFileAtBuilding(trx, flags) {
 // (ambiguous shared phone) must not inherit the old draft's customer — a
 // later reply would overwrite the wrong CRM record. Guarded on status so
 // a claim landing before the lock wins.
-function streetAskFlags(askable, callLogId) {
+function streetAskFlags(askable, callLogId, leadId) {
   if (!askable.includes('street_address')) return {};
-  return { street_call_log_id: callLogId ? String(callLogId) : null };
+  return {
+    street_call_log_id: callLogId ? String(callLogId) : null,
+    street_lead_id: leadId ? String(leadId) : null,
+  };
 }
 
 async function mergePendingClarify(trx, existing, { askable, firstName, linkage }) {
@@ -678,7 +681,7 @@ async function mergePendingClarify(trx, existing, { askable, firstName, linkage 
         // The bedroom item binds to ITS unit draft, independent of the
         // generic linkage a later merged ask may re-point.
         ...(askable.includes('bedroom_count') && linkage.estimateId ? { bedroom_estimate_id: String(linkage.estimateId) } : {}),
-        ...streetAskFlags(askable, linkage.callLogId),
+        ...streetAskFlags(askable, linkage.callLogId, linkage.leadId),
         source: linkage.source,
         channel_provenance: linkage.channelProvenance || null,
         refreshed_at: new Date().toISOString(),
@@ -847,7 +850,7 @@ async function parkClarifyAsk({
           ...(askable.includes('unit_number') ? unitAskFlags({ callLogId, unitAskBuilding, leadId, customerId }) : {}),
           // Item-specific target for the bedroom re-price (see mergePendingClarify).
           ...(askable.includes('bedroom_count') && estimateId ? { bedroom_estimate_id: String(estimateId) } : {}),
-          ...streetAskFlags(askable, callLogId),
+          ...streetAskFlags(askable, callLogId, leadId),
           source,
           channel_provenance: channelProvenance || null,
         }),
@@ -1060,7 +1063,7 @@ function extractBedroomReply(body, { bareNumberOk = false } = {}) {
 }
 
 const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|plz|plaza|xing|crossing|cove|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
-const STREET_HOUSE_NUMBER_START_RE = /^\s*\d{1,6}(?:-[A-Za-z0-9]+)?\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/i;
+const STREET_HOUSE_NUMBER_START_RE = /^\s*\d{1,6}(?:-[A-Za-z0-9]+|[A-Za-z])?\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/i;
 const ZIP_LOCALITY_ONLY_RE = /^\s*\d{5}(?:-\d{4})?\s+(?:[A-Za-z]+(?:\s+[A-Za-z]+){0,2},?\s+)?(?:fl|florida)\s*$/i;
 const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/gi;
 
@@ -1714,13 +1717,12 @@ function parseDraftFlags(raw) {
 function clarifyLinkageMatches(flags, ref) {
   const leadId = ref.leadId ? String(ref.leadId) : '';
   const callLogId = ref.callLogId ? String(ref.callLogId) : '';
-  const draftStreetCall = flags.street_call_log_id ? String(flags.street_call_log_id) : '';
-  const draftLead = flags.lead_id ? String(flags.lead_id) : '';
   if (!ref.requireLinkageMatch && !leadId && !callLogId) return true;
-  if (draftStreetCall) return Boolean(callLogId) && callLogId === draftStreetCall;
-  if (!draftLead && !flags.call_log_id) return !ref.requireLinkageMatch;
-  const draftCall = flags.call_log_id ? String(flags.call_log_id) : '';
-  return (Boolean(leadId) && leadId === draftLead) || (Boolean(callLogId) && callLogId === draftCall);
+  if (flags.street_call_log_id) return Boolean(callLogId) && callLogId === String(flags.street_call_log_id);
+  if (flags.street_lead_id) return Boolean(leadId) && leadId === String(flags.street_lead_id);
+  if (!flags.lead_id && !flags.call_log_id) return !ref.requireLinkageMatch;
+  return (Boolean(leadId) && leadId === String(flags.lead_id || ''))
+    || (Boolean(callLogId) && callLogId === String(flags.call_log_id || ''));
 }
 
 async function recordClarifyAnswer({ phone, items = [], leadId = null, callLogId = null, requireLinkageMatch = false }) {

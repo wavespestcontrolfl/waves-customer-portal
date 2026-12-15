@@ -4,13 +4,23 @@ const { applyEmailDictationPolicy, selectCallerEmailDictationEntry } = require('
 const { shouldSuppressDraftForAgreedPrice } = require('../utils/call-agreed-price');
 const { hasStreetHouseNumber } = require('./estimate-clarify-asks');
 
+function rawSecondaryEmails(extracted, v2Canonical) {
+  const out = [];
+  const pushEmail = (c) => { if (c && c.email) out.push(c.email); };
+  pushEmail(extracted?.secondary_contact);
+  for (const c of Array.isArray(extracted?.secondary_contacts) ? extracted.secondary_contacts : []) pushEmail(c);
+  for (const c of Array.isArray(v2Canonical?.secondary_contacts) ? v2Canonical.secondary_contacts : []) pushEmail(c);
+  return out;
+}
+
 function resolveDictationSecondaryGuard({
   extracted, v2Result, call, contactDictation, callSid, resolveCallSecondaryContacts, withoutAnsweringStaffName, maskSid,
 }) {
   const v2Canonical = v2Result?.status === 'valid' ? v2Result.extraction : null;
   const v2CallerEmail = v2Canonical?.caller?.email || null;
-  const secondaryEmails = withoutAnsweringStaffName(resolveCallSecondaryContacts(extracted, v2Canonical), call)
+  const resolvedEmails = withoutAnsweringStaffName(resolveCallSecondaryContacts(extracted, v2Canonical), call)
     .map((c) => c.email).filter(Boolean);
+  const secondaryEmails = [...new Set([...resolvedEmails, ...rawSecondaryEmails(extracted, v2Canonical)])];
   const callerEntry = selectCallerEmailDictationEntry({ dictation: contactDictation, v2CallerEmail, secondaryEmails });
   if (!callerEntry && contactDictation.emails?.length && secondaryEmails.length) {
     logger.info(`[call-proc-dictation] Skipped dictated email — belongs to secondary contact (${maskSid(callSid)})`);
@@ -19,10 +29,9 @@ function resolveDictationSecondaryGuard({
   return { v2CallerEmail, secondaryEmails, callerEntry, emailDecision };
 }
 
-async function hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid }) {
-  const lead = leadId
-    ? await db('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'estimate_id').catch(() => null)
-    : null;
+async function hasExistingCrmStreetAddress(db, { leadId, callSid, maskSid }) {
+  if (!leadId) return false;
+  const lead = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'estimate_id').catch(() => null);
   if (hasStreetHouseNumber(lead && lead.address)) {
     logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on lead`);
     return true;
@@ -37,10 +46,7 @@ async function hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, ma
   }
   const rows = await db('estimates').whereNull('archived_at')
     .whereNotIn('status', ['declined', 'expired', 'cancelled']).whereNotNull('address')
-    .where(function matchLeadOrCustomer() {
-      if (leadId) this.orWhereRaw("estimate_data->>'lead_id' = ?", [String(leadId)]);
-      if (customerId) this.orWhere({ customer_id: customerId });
-    })
+    .whereRaw("estimate_data->>'lead_id' = ?", [String(leadId)])
     .orderBy('created_at', 'desc').limit(5).select('address').catch(() => []);
   if (Array.isArray(rows) && rows.some((r) => hasStreetHouseNumber(r && r.address))) {
     logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
@@ -108,8 +114,8 @@ async function retirePendingStreetClarifyAfterDraft({ dryRun, context, addressRe
 
 async function callGenerationStillValidForFallback(db, callLogId, ownerProcGeneration) {
   if (ownerProcGeneration == null || !callLogId) return true;
-  const row = await db('call_log').where({ id: callLogId }).first('processing_generation', 'status');
-  if (!row || ['spam', 'ignored'].includes(String(row.status || '').toLowerCase())) return false;
+  const row = await db('call_log').where({ id: callLogId }).first('processing_generation', 'processing_status');
+  if (!row || ['spam', 'ignored'].includes(String(row.processing_status || '').toLowerCase())) return false;
   return row.processing_generation == null || Number(row.processing_generation) === Number(ownerProcGeneration);
 }
 

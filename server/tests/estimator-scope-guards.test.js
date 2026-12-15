@@ -1968,7 +1968,7 @@ describe('post-draft street_address clarify retirement', () => {
         whereNull: () => ({
           first: async () => (table === 'leads' ? { id: 'lead-deferred-1' } : { id: 'cust-deferred-1' }),
         }),
-        first: async () => ({ processing_generation: 3, status: 'processing' }),
+        first: async () => ({ processing_generation: 3, processing_status: 'processed' }),
       }),
     });
     await parkStreetClarifyFallbackOnEstimatorFailure({
@@ -2023,7 +2023,7 @@ describe('post-draft street_address clarify retirement', () => {
     };
     // Outbound bridge: context.phone is null, deferred phone carries verified prospect callback number
     await parkEstimatorRedClarifyAsk({
-      db: makeGenDb({ processing_generation: 4, status: 'processing' }),
+      db: makeGenDb({ processing_generation: 4, processing_status: 'processed' }),
       context: { phone: null, call: { id: 'call-bridge-1' }, lead: null, customer: null },
       origin: { channel: 'call' },
       missing: ['street_address'],
@@ -2043,7 +2043,7 @@ describe('post-draft street_address clarify retirement', () => {
     // Ambiguous shared phone: deferred customerId must NOT be restored in red-lane or fallback
     mockParkClarify.mockClear();
     await parkEstimatorRedClarifyAsk({
-      db: makeGenDb({ processing_generation: 4, status: 'processing' }),
+      db: makeGenDb({ processing_generation: 4, processing_status: 'processed' }),
       context: { phone: '+19415550199', customerPhoneAmbiguous: true, call: { id: 'call-ambig' }, lead: null, customer: { id: 'cust-bridge-1' } },
       origin: { channel: 'call' },
       missing: ['street_address'],
@@ -2054,7 +2054,7 @@ describe('post-draft street_address clarify retirement', () => {
 
     mockParkClarify.mockClear();
     await parkStreetClarifyFallbackOnEstimatorFailure({
-      db: makeGenDb({ processing_generation: 4, status: 'processing' }),
+      db: makeGenDb({ processing_generation: 4, processing_status: 'processed' }),
       dryRun: false,
       quotePromised: true,
       origin: { channel: 'call' },
@@ -2069,7 +2069,7 @@ describe('post-draft street_address clarify retirement', () => {
     // Existing linked estimate with street address suppresses red-lane street ask
     mockParkClarify.mockClear();
     await parkEstimatorRedClarifyAsk({
-      db: makeGenDb({ processing_generation: 4, status: 'processing' }, {
+      db: makeGenDb({ processing_generation: 4, processing_status: 'processed' }, {
         leadRow: { id: 'lead-bridge-1', address: '34219 Parrish FL', estimate_id: 'est-1' },
         estRows: [{ address: '12345 Florida Ave, Bradenton FL' }],
       }),
@@ -2084,7 +2084,7 @@ describe('post-draft street_address clarify retirement', () => {
     mockParkClarify.mockClear();
     // Stale generation / spam call: deferred red-lane ask must NOT park
     await parkEstimatorRedClarifyAsk({
-      db: makeGenDb({ processing_generation: 5, status: 'spam' }),
+      db: makeGenDb({ processing_generation: 5, processing_status: 'spam' }),
       context: { phone: '+19415550199', call: { id: 'call-bridge-1' }, lead: null, customer: null },
       origin: { channel: 'call' },
       missing: ['street_address'],

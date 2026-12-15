@@ -16066,6 +16066,13 @@ const CallRecordingProcessor = {
         extracted.email = null;
         logger.info(`[call-proc] Scrubbed secondary contact's email off the caller fields for ${maskSid(callSid)}`);
       }
+      if (extracted.email_raw && emailBelongsToSecondaryContact({
+        email: extracted.email_raw,
+        v2CallerEmail: v2CanonicalExtraction?.caller?.email || null,
+        secondaryEmails: secondaryEmailsForScrub,
+      })) {
+        extracted.email_raw = null;
+      }
       for (const secondary of callSecondaryContacts) {
         if (extracted.phone && secondary.phone
             && scrubLast10(extracted.phone) === scrubLast10(secondary.phone)
