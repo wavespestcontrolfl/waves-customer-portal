@@ -153,26 +153,31 @@ describe('Inline reminder rendering across schedule views', () => {
     const numbers = screen.getAllByTestId('stop-number').map((el) => el.textContent);
     expect(numbers).toEqual(['1', '2']);
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
-    expect(screen.getByText('No close-out')).toBeInTheDocument();
+    expect(screen.getByText('Drive-by · 30 min')).toBeInTheDocument();
+    expect(screen.queryByText('No close-out')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
   });
 
-  it('renders timed drive-by inline in MobileDispatchList day view with assignee name', () => {
+  it('renders timed drive-by as an appointment-style card in MobileDispatchList day view', () => {
     const onStatus = vi.fn();
     render(
       <MobileDispatchList
         mode="day"
-        date="2026-12-09"
+        date="2099-12-09"
         services={SERVICES}
         technicians={[TECH_1]}
-        reminders={[REMINDER_TIMED]}
+        reminders={[{ ...REMINDER_TIMED, reminderDate: '2099-12-09', reminderTime: '11:00', durationMinutes: 30 }]}
         onReminderStatusChange={onStatus}
       />,
     );
     expect(screen.getByTestId('inline-reminder-row')).toBeInTheDocument();
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
-    expect(screen.getByText('For Alex Field')).toBeInTheDocument();
+    expect(screen.getByText('Drive-by · 30 min')).toBeInTheDocument();
+    expect(screen.getByText('11:00–11:30 AM')).toBeInTheDocument();
+    expect(screen.queryByText('No close-out')).not.toBeInTheDocument();
+    expect(screen.queryByText('For Alex Field')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open 100 Oak St/i })).toHaveTextContent('Map');
     fireEvent.click(screen.getByRole('button', { name: /Done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
   });

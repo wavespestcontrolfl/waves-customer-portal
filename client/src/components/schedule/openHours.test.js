@@ -41,6 +41,20 @@ describe('openHoursForDay', () => {
     // At 10:00 sharp the 10 AM hour has begun.
     expect(openHoursForDay('2026-10-03', [], { now: new Date('2026-10-03T14:00:00Z') })[0]).toBe(11);
   });
+
+  it('blocks hours overlapped by active timed calendar reminders (default 30 min) and schedule blocks', () => {
+    const reminders = [
+      { id: 'r1', status: 'active', reminderDate: '2026-10-04', reminderTime: '11:00', durationMinutes: 30 },
+      { id: 'r2', status: 'active', reminderDate: '2026-10-04', reminderTime: '13:45', durationMinutes: 30 }, // crosses 13:00 and 14:00
+      { id: 'r3', status: 'completed', reminderDate: '2026-10-04', reminderTime: '09:00', durationMinutes: 30 }, // completed frees hour
+      { id: 'r4', status: 'active', reminderDate: '2026-10-04', reminderTime: null, durationMinutes: 30 }, // untimed does not block
+    ];
+    const scheduleBlocks = [
+      { id: 'b1', date: '2026-10-04', startTime: '16:00', endTime: '17:00' },
+    ];
+    expect(openHoursForDay('2026-10-04', [], { now: EARLY, reminders, scheduleBlocks }))
+      .toEqual([7, 8, 9, 10, 12, 15, 17, 18]);
+  });
 });
 
 describe('formatOpenHour', () => {

@@ -36,20 +36,48 @@ function occupiedRange(svc) {
   return [start, start + (Number.isFinite(dur) && dur > 0 ? dur : 60)];
 }
 
+function reminderOccupiedRange(rem, dateStr) {
+  if (!rem || rem.status !== 'active') return null;
+  if (dateStr && rem.reminderDate && rem.reminderDate !== dateStr) return null;
+  const start = parseHHMM(rem.reminderTime);
+  if (start == null) return null;
+  const rawDur = Number(rem.durationMinutes);
+  const dur = Number.isFinite(rawDur) && rawDur >= 15 && rawDur <= 480 ? rawDur : 30;
+  return [start, start + dur];
+}
+
+function blockOccupiedRange(blk, dateStr) {
+  if (!blk) return null;
+  if (dateStr && blk.date && blk.date !== dateStr) return null;
+  const start = parseHHMM(blk.startTime || blk.start_time);
+  const end = parseHHMM(blk.endTime || blk.end_time);
+  if (start == null || end == null || end <= start) return null;
+  return [start, end];
+}
+
+function occupiedRangesForDay(dateStr, services, reminders, scheduleBlocks) {
+  return [
+    ...(services || []).filter((s) => !NOT_OCCUPYING.has(s?.status)).map(occupiedRange),
+    ...(reminders || []).map((r) => reminderOccupiedRange(r, dateStr)),
+    ...(scheduleBlocks || []).map((b) => blockOccupiedRange(b, dateStr)),
+  ].filter(Boolean);
+}
+
 /**
  * Start hours (24h integers) of the day's open slots. A slot is open when no
- * occupying visit overlaps it. Past days have none; today drops hours that
- * have already started (ET).
+ * occupying visit, active timed calendar reminder, or schedule block overlaps it.
+ * Past days have none; today drops hours that have already started (ET).
  */
-export function openHoursForDay(dateStr, services, { now = new Date(), bookingHours = null } = {}) {
+export function openHoursForDay(
+  dateStr,
+  services,
+  { now = new Date(), bookingHours = null, reminders = [], scheduleBlocks = [] } = {},
+) {
   const today = etDateString(now);
   if (!dateStr || dateStr < today) return [];
   const { hour, minute } = etParts(now);
   const nowMin = dateStr === today ? hour * 60 + minute : -1;
-  const ranges = (services || [])
-    .filter((s) => !NOT_OCCUPYING.has(s?.status))
-    .map(occupiedRange)
-    .filter(Boolean);
+  const ranges = occupiedRangesForDay(dateStr, services, reminders, scheduleBlocks);
   const open = [];
   const first = bookingHours ? Math.max(OPEN_HOURS_START, Math.ceil(bookingHours.startMinutes / 60)) : OPEN_HOURS_START;
   const end = bookingHours ? Math.min(OPEN_HOURS_END, Math.floor(bookingHours.endMinutes / 60)) : OPEN_HOURS_END;
