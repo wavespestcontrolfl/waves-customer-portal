@@ -157,6 +157,32 @@ function staffActionExistsSql(customerSql, afterSql, conversation = {}) {
     ))`;
 }
 
+// Set-based CTE body for Messages' staff_action_inbound (avoids nested correlated
+// EXISTS inside OR that pushes Postgres cost past jit_above_cost = 100000).
+function staffActionInboundSql(sourceCte = 'enriched_inbound') {
+  const visitBase = `staff_visit.customer_id = li.customer_id AND staff_visit.created_at > li.created_at
+      AND staff_visit.created_at <= li.created_at + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours' AND staff_visit.recurring_parent_id IS NULL
+      AND (staff_visit.status IS NULL OR staff_visit.status NOT IN (${literal(VISIT_NEVER_RAN_STATUSES)}))`;
+  return `SELECT li.id AS inbound_id FROM ${sourceCte} li
+      JOIN scheduled_services staff_visit ON ${visitBase} AND staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) WHERE li.customer_id IS NOT NULL
+      UNION
+      SELECT li.id AS inbound_id FROM ${sourceCte} li
+      JOIN scheduled_services staff_visit ON ${visitBase} AND staff_visit.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)}) AND staff_visit.service_type = '${ASSESSMENT_SERVICE_TYPE}'
+      JOIN customers intake_cust ON intake_cust.id = staff_visit.customer_id AND intake_cust.deleted_at IS NULL AND COALESCE(intake_cust.pipeline_stage, '') NOT IN (${literal(NON_PROSPECT_STAGES)})
+      JOIN leads intake_lead ON intake_lead.customer_id = staff_visit.customer_id AND intake_lead.deleted_at IS NULL AND intake_lead.converted_at IS NULL AND intake_lead.status IN (${literal(OPEN_LEAD_STATUSES)})
+      JOIN sms_log intake_sms ON (intake_sms.customer_id = staff_visit.customer_id OR intake_sms.customer_id IS NULL)
+        AND intake_sms.direction = 'outbound' AND intake_sms.message_type IN (${literal(ASSESSMENT_INTAKE_SMS_TYPES)}) AND ${smsDeliveredSql('intake_sms')}
+        AND intake_sms.created_at <= staff_visit.created_at AND intake_sms.created_at >= staff_visit.created_at - INTERVAL '${ASSESSMENT_INTAKE_LOOKBACK_DAYS} days'
+        AND intake_sms.created_at <= li.created_at AND ${phoneIdentitySql('intake_sms.to_phone')} = li.peer AND ${phoneIdentitySql('intake_sms.from_phone')} = li.endpoint
+      WHERE li.customer_id IS NOT NULL
+      UNION
+      SELECT li.id AS inbound_id FROM ${sourceCte} li
+      JOIN invoices staff_payment ON staff_payment.customer_id = li.customer_id AND staff_payment.payment_recorded_at > li.created_at
+        AND staff_payment.payment_recorded_at <= li.created_at + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours'
+        AND NULLIF(BTRIM(staff_payment.payment_recorded_by), '') IS NOT NULL AND staff_payment.payment_recorded_by NOT IN (${literal(SYSTEM_PAYMENT_RECORDERS)})
+      WHERE li.customer_id IS NOT NULL`;
+}
+
 module.exports = {
   STAFF_ACTION_WINDOW_HOURS,
   ASSESSMENT_INTAKE_LOOKBACK_DAYS,
@@ -171,4 +197,5 @@ module.exports = {
   visitFilter,
   paymentFilter,
   staffActionExistsSql,
+  staffActionInboundSql,
 };
