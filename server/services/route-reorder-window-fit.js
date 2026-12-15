@@ -49,6 +49,7 @@ const { ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 const { premiseStampConflicts, effectiveServiceAddress } = require('./stamped-address');
 const { plannedWorkMinutes } = require('./scheduling/planning-minutes');
 const { normalizeRampMinutes } = require('./scheduling/tech-ramp');
+const { hasBlockCoords, LOCATED_BLOCK_ARRIVAL_GRACE_MIN } = require('./scheduling/day-blocks');
 const hhmmToMin = (hhmm) => {
   const [h, m] = String(hhmm).split(':').map(Number);
   return h * 60 + m;
@@ -377,6 +378,13 @@ function advanceCoVisit(chain, stop, blockedIntervals = []) {
   };
 }
 
+function computeLegMinutes(RouteOptimizer, legMinutes, from, to, departMin) {
+  if (legMinutes && !from?.isLocatedBlock) return legMinutes(from, to, departMin);
+  return RouteOptimizer.fallbackLegMetrics(
+    RouteOptimizer.haversine(parseFloat(from.lat), parseFloat(from.lng), parseFloat(to.lat), parseFloat(to.lng)),
+  ).minutes || 0;
+}
+
 function advanceSim(RouteOptimizer, effectiveWindowRange, state, stop, {
   legMinutes, bufferMinutes = 0, blockedIntervals = [], reportLate = false,
 } = {}) {
@@ -404,9 +412,8 @@ function advanceSim(RouteOptimizer, effectiveWindowRange, state, stop, {
   let departMin = state.clock;
   if (lat && lng) {
     for (let attempt = 0; attempt <= blockedIntervals.length; attempt++) {
-      travel = legMinutes ? legMinutes(prev, stop, departMin) : RouteOptimizer.fallbackLegMetrics(
-        RouteOptimizer.haversine(prev.lat, prev.lng, lat, lng),
-      ).minutes || 0;
+      // Never spend Google road lookups on legs departing a located calendar reminder.
+      travel = computeLegMinutes(RouteOptimizer, legMinutes, prev, stop, departMin);
       if (!Number.isFinite(travel) || travel < 0) return null;
       if (state.visited && (prev.lat !== lat || prev.lng !== lng)) travel += bufferMinutes;
       const blocked = blockedIntervals.find(block => departMin < block.endMin && departMin + travel > block.startMin);
@@ -653,10 +660,121 @@ function computeChronologicalRepair(RouteOptimizer, stops, home = RouteOptimizer
   return simulation ? { orderedStops: candidate, simulation, ...(rebuilt ? { rebuilt: true } : {}) } : null;
 }
 
+function modelLegMinutes(RouteOptimizer, from, to) {
+  return RouteOptimizer.fallbackLegMetrics(
+    RouteOptimizer.haversine(Number(from.lat), Number(from.lng), Number(to.lat), Number(to.lng)),
+  ).minutes || 0;
+}
+
+// Drive from `state.prev` to a located calendar block using ONLY the $0 model
+// leg (never calling paid Google callbacks), enforce its tight arrival grace
+// `[startMin, startMin + LOCATED_BLOCK_ARRIVAL_GRACE_MIN]` separately from its
+// work span, and advance the truck's physical position to the block's pin.
+function advanceLocatedBlock(RouteOptimizer, state, block, { unlocatedBlocks, reportLate }) {
+  const target = { lat: Number(block.lat), lng: Number(block.lng), isLocatedBlock: true };
+  let departMin = state.clock;
+  const travel = modelLegMinutes(RouteOptimizer, state.prev, target);
+  for (let attempt = 0; attempt <= unlocatedBlocks.length; attempt += 1) {
+    const hit = unlocatedBlocks.find((u) => departMin < u.endMin && departMin + travel > u.startMin);
+    if (!hit) break;
+    departMin = hit.endMin;
+  }
+  const arriveMin = departMin + travel;
+  const targetStart = Number.isFinite(block.reminderStartMin) ? block.reminderStartMin : block.startMin;
+  const graceEnd = targetStart + LOCATED_BLOCK_ARRIVAL_GRACE_MIN;
+  if (arriveMin > graceEnd && !reportLate) return null;
+  const startAt = Math.max(arriveMin, targetStart);
+  const blockSpan = Number.isFinite(block.durationMinutes) && block.durationMinutes > 0
+    ? Math.min(block.durationMinutes, Math.max(1, block.endMin - block.startMin))
+    : Math.max(1, block.endMin - block.startMin);
+  const departAt = Math.max(block.endMin, startAt + blockSpan);
+  const nextState = {
+    clock: departAt,
+    prev: target,
+    prevStop: null,
+    visited: true,
+    visitRamp: 0,
+    travelMin: state.travelMin + travel,
+    arrivalMin: startAt,
+    waitingMin: (state.waitingMin || 0) + Math.max(0, startAt - state.clock - travel),
+  };
+  const arrival = {
+    id: block.id ?? null,
+    reminderId: block.reminderId ?? block.id ?? null,
+    source: block.source || 'calendar_reminder',
+    title: block.title || null,
+    arrivalMin: startAt,
+    departureMin: departAt,
+    driveMin: travel,
+    lateMinutes: Math.max(0, arriveMin - graceEnd),
+  };
+  return { state: nextState, arrival };
+}
+
+function shouldVisitLocatedBlockFirst(RouteOptimizer, rangeForStop, state, stop, block, { legMinutes, bufferMinutes, unlocatedBlocks, reportLate }) {
+  if (state.prevStop && isCoVisitPair(rangeForStop, state.prevStop, stop)) return false;
+  const range = rangeForStop(stop);
+  const blockStart = Number.isFinite(block.reminderStartMin) ? block.reminderStartMin : block.startMin;
+  if (range && range.startMin >= blockStart) return true;
+  // Display simulation (`reportLate: true`) keeps the route's chronological order
+  // so a later reminder never jumps visually ahead of an earlier customer stop.
+  if (reportLate) return false;
+  const tentative = advanceSim(RouteOptimizer, rangeForStop, state, stop, {
+    legMinutes, bufferMinutes, blockedIntervals: unlocatedBlocks, reportLate: true,
+  });
+  if (!tentative) return true;
+  const driveToBlock = modelLegMinutes(RouteOptimizer, tentative.prev, block);
+  if (tentative.clock + driveToBlock <= blockStart + LOCATED_BLOCK_ARRIVAL_GRACE_MIN) return false;
+  if (range && stop?.lat != null && stop?.lng != null) {
+    const driveBack = modelLegMinutes(RouteOptimizer, block, stop);
+    if (block.endMin + driveBack > range.endMin) return false;
+  }
+  return true;
+}
+
+function drainLocatedBlocks(RouteOptimizer, state, locatedBlocks, locIdx, locatedBlockArrivals, opts) {
+  let idx = locIdx;
+  let cur = state;
+  while (idx < locatedBlocks.length) {
+    const stepped = advanceLocatedBlock(RouteOptimizer, cur, locatedBlocks[idx], opts);
+    if (!stepped || stepped.state.clock > opts.dayEndMin) return null;
+    cur = stepped.state;
+    locatedBlockArrivals.push(stepped.arrival);
+    idx += 1;
+  }
+  return { state: cur, locIdx: idx };
+}
+
 /** Simulate the complete route under the promised ARRIVAL windows. Work may
  * finish after a window closes; the next arrival still has to fit. Shared by
  * nightly reordering and staff picker/save checks. No scheduled times change.
  * null means at least one promise (or the requested day end) cannot be kept. */
+function stepLocatedBeforeStop(RouteOptimizer, rangeForStop, state, stop, locatedBlocks, locIdx, locatedBlockArrivals, opts) {
+  let idx = locIdx;
+  let cur = state;
+  while (idx < locatedBlocks.length && shouldVisitLocatedBlockFirst(RouteOptimizer, rangeForStop, cur, stop, locatedBlocks[idx], opts)) {
+    const stepped = advanceLocatedBlock(RouteOptimizer, cur, locatedBlocks[idx], opts);
+    if (!stepped || stepped.state.clock > opts.dayEndMin) return null;
+    cur = stepped.state;
+    locatedBlockArrivals.push(stepped.arrival);
+    idx += 1;
+  }
+  return { state: cur, locIdx: idx };
+}
+
+function computeReturnMinutes(RouteOptimizer, legMinutes, state, end, unlocatedBlocks) {
+  let returnDeparture = state.clock;
+  let returnMin = 0;
+  for (let attempt = 0; attempt <= unlocatedBlocks.length; attempt++) {
+    returnMin = computeLegMinutes(RouteOptimizer, legMinutes, state.prev, end, returnDeparture);
+    if (!Number.isFinite(returnMin) || returnMin < 0) return null;
+    const blocked = unlocatedBlocks.find(block => returnDeparture < block.endMin && returnDeparture + returnMin > block.startMin);
+    if (!blocked) break;
+    returnDeparture = blocked.endMin;
+  }
+  return { returnDeparture, returnMin };
+}
+
 function simulateArrivalRoute(RouteOptimizer, rangeForStop, seq, {
   startMin = 8 * 60, origin = RouteOptimizer.HQ, dayEndMin = Infinity, reportLate = false,
   includeReturnInFinish = false, legMinutes, bufferMinutes = 0, blockedIntervals = [],
@@ -665,11 +783,20 @@ function simulateArrivalRoute(RouteOptimizer, rangeForStop, seq, {
 } = {}) {
   if (blockedIntervals.some(block => !Number.isFinite(block.startMin) || !Number.isFinite(block.endMin) || block.endMin <= block.startMin)) return null;
   blockedIntervals = [...blockedIntervals].sort((a, b) => a.startMin - b.startMin);
+  const locatedBlocks = blockedIntervals.filter(hasBlockCoords);
+  const unlocatedBlocks = blockedIntervals.filter((b) => !hasBlockCoords(b));
   let state = { clock: startMin, prev: origin, travelMin: 0, waitingMin: 0 };
   const arrivals = [];
+  const locatedBlockArrivals = [];
+  let locIdx = 0;
+  const locOpts = { legMinutes, bufferMinutes, unlocatedBlocks, reportLate, dayEndMin };
   for (const stop of seq) {
+    const pre = stepLocatedBeforeStop(RouteOptimizer, rangeForStop, state, stop, locatedBlocks, locIdx, locatedBlockArrivals, locOpts);
+    if (!pre) return null;
+    state = pre.state;
+    locIdx = pre.locIdx;
     const travelBefore = state.travelMin;
-    state = advanceSim(RouteOptimizer, rangeForStop, state, stop, { legMinutes, bufferMinutes, blockedIntervals, reportLate });
+    state = advanceSim(RouteOptimizer, rangeForStop, state, stop, { legMinutes, bufferMinutes, blockedIntervals: unlocatedBlocks, reportLate });
     if (!state || state.clock > dayEndMin) return null;
     // driveMin: this stop's inbound drive alone (no waiting), for pickers
     // that show "N min here" (Codex #6045 r5).
@@ -677,22 +804,19 @@ function simulateArrivalRoute(RouteOptimizer, rangeForStop, seq, {
       ...(reportLate ? { lateMinutes: Math.max(0, state.arrivalMin - (rangeForStop(stop)?.endMin ?? Infinity)) } : {}),
     });
   }
-  let returnDeparture = state.clock;
-  let returnMin;
-  for (let attempt = 0; attempt <= blockedIntervals.length; attempt++) {
-    returnMin = legMinutes ? legMinutes(state.prev, end, returnDeparture) : RouteOptimizer.fallbackLegMetrics(
-      RouteOptimizer.haversine(state.prev.lat, state.prev.lng, end.lat, end.lng),
-    ).minutes || 0;
-    if (!Number.isFinite(returnMin) || returnMin < 0) return null;
-    const blocked = blockedIntervals.find(block => returnDeparture < block.endMin && returnDeparture + returnMin > block.startMin);
-    if (!blocked) break;
-    returnDeparture = blocked.endMin;
-  }
+  const drained = drainLocatedBlocks(RouteOptimizer, state, locatedBlocks, locIdx, locatedBlockArrivals, locOpts);
+  if (!drained) return null;
+  state = drained.state;
+  const ret = computeReturnMinutes(RouteOptimizer, legMinutes, state, end, unlocatedBlocks);
+  if (!ret) return null;
+  const { returnDeparture, returnMin } = ret;
   const returnFinishMin = returnDeparture + returnMin;
   if (includeReturnInFinish && returnFinishMin > dayEndMin) return null;
   return { arrivals, travelMin: state.travelMin + returnMin, waitingMin: state.waitingMin + returnDeparture - state.clock,
     finishMin: includeReturnInFinish ? returnFinishMin : state.clock,
-    serviceFinishMin: state.clock, returnFinishMin, returnAtMin: returnFinishMin };
+    serviceFinishMin: state.clock, returnFinishMin, returnAtMin: returnFinishMin,
+    ...(locatedBlockArrivals.length ? { locatedBlockArrivals } : {}),
+  };
 }
 
 /** Exhaustive backbone-preserving interleaving search with prefix pruning.
