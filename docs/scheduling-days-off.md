@@ -42,9 +42,7 @@ The owner closed the **Big 6** on 2026-11-24. The setting is written in producti
 | `thanksgiving` | Thanksgiving |
 | `christmas` | Christmas |
 
-A fixed-date holiday (New Year's Day, 4th of July, Christmas) on a weekend also closes the
-observed weekday: Saturday closes the Friday before, Sunday closes the Monday after. Christmas
-2027 is a Saturday, so Friday 2027-12-24 is closed too. The agents' line says this. Every other holiday in the file stays open:
+Waves closes on each holiday's actual calendar date only, never an observed weekday when a holiday falls on a weekend (owner 2026-12-15 "actual only": Waves works 7 days a week, so Mon 2027-07-05, Fri 2027-12-24 and Fri 2027-12-31 stay open). The agents' line says this. Every other holiday in the file stays open:
 Black Friday, Christmas Eve, New Year's Eve, Martin Luther King Jr. Day, Presidents' Day,
 Easter and the rest stay open unless the owner closes them.
 
@@ -83,8 +81,8 @@ date, not the observed weekday:
 
 A taken day that Waves is itself closed on gets no row. Examples for a Monday to Thursday technician:
 Christmas 2026 (Friday) gives Thursday 2026-12-24, New Year's Day 2027 (Friday) gives Thursday
-2026-12-31, Thanksgiving (Thursday) gives nothing, and July 4 2027 (Sunday) gives nothing because
-Monday 2027-07-05 is the observed closed day. The closed days come through
+2026-12-31, Thanksgiving (Thursday) gives nothing, and July 4 2027 (Sunday) gives Monday 2027-07-05
+(Waves stays open on Monday 2027-07-05 under the 2026-12-15 actual-dates-only rule). The closed days come through
 `scheduling/blackout-dates.js` (`getClosedHolidays` and `getBlackoutDates`, strict reads), never a copy.
 
 A holiday row clears (a system clear, as for a birthday) when Settings reopens that holiday, when the

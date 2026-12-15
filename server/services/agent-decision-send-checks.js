@@ -184,9 +184,11 @@ async function labelFactsBlock({ decision, outgoingBody }) {
 // (prompts 25 to 28 and 37 to 40 included); a person rewrites it. 41_n on (sms-shadow-drafter.js) carry the closed-days line.
 // COMPANY BRAIN AUDIT (owner 2026-12-15, "fix both"): line 22 now directs new far-south leads (Rotonda West 33947, Placida 33946,
 // Cape Haze, Gulf Cove, far North Port) to an office Friday-route check instead of promising all of Charlotte County except Punta
-// Gorda unconditionally. Unedited drafts from prompts below 97 carry the old service-area line and are refused at send; 97n on
-// carry today's line.
-const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 97;
+// Gorda unconditionally. Unedited drafts from prompts below 97 carry the old service-area line and are refused at send.
+// HOLIDAYS ACTUAL DATES ONLY (owner 2026-12-15, "actual only"): prompts 41_n to 100n carried COMPANY FACTS line 6 saying
+// weekend holidays also close the observed Friday/Monday. Waves now closes on the actual holiday date only, so an unedited
+// draft from any prompt below 101n is refused; a person rewrites it. 101n on (sms-shadow-drafter.js) carry today's lines.
+const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 101;
 function draftedBeforeAnswerBook(decision) {
   const m = /^house_voice_v12_real_answers(\d*)/.exec(String(decision?.prompt_version || ''));
   if (!m) return false;

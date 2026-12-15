@@ -26,7 +26,7 @@ describe('holiday rules', () => {
     expect(HOLIDAY_KEYS.size).toBe(14);
   });
 
-  test("2026 matches Google's published Florida list exactly", () => {
+  test('2026 matches the 14 Florida holidays on their actual calendar dates only (owner 2026-12-15)', () => {
     expect(pairs(holidaysBetween('2026-01-01', '2026-12-31'))).toEqual([
       '2026-01-01 new_years_day',
       '2026-01-19 mlk_day',
@@ -34,7 +34,6 @@ describe('holiday rules', () => {
       '2026-04-03 good_friday',
       '2026-04-05 easter',
       '2026-05-25 memorial_day',
-      '2026-07-03 independence_day (observed)', // Google: "4th of July (observed)"
       '2026-07-04 independence_day',
       '2026-09-07 labor_day',
       '2026-11-11 veterans_day',
@@ -54,30 +53,30 @@ describe('holiday rules', () => {
     ]);
   });
 
-  test('2027: the moving holidays and the weekend observed days', () => {
+  test('2027: actual holiday dates only — observed weekdays (Jul 5, Dec 24, Dec 31) stay open for weekend fixed holidays', () => {
     const days = pairs(holidaysBetween('2027-01-01', '2027-12-31'));
-    expect(days).toEqual(expect.arrayContaining([
+    expect(days).toEqual([
+      '2027-01-01 new_years_day',
       '2027-01-18 mlk_day',
       '2027-02-15 presidents_day',
       '2027-03-26 good_friday',
       '2027-03-28 easter',
       '2027-05-31 memorial_day',
       '2027-07-04 independence_day',
-      '2027-07-05 independence_day (observed)', // July 4 is a Sunday
       '2027-09-06 labor_day',
+      '2027-11-11 veterans_day',
       '2027-11-25 thanksgiving',
       '2027-11-26 black_friday',
-      '2027-12-24 christmas (observed)', // Christmas is a Saturday
       '2027-12-24 christmas_eve',
-      '2027-12-31 new_years_day (observed)', // Jan 1 2028 is a Saturday
-    ]));
-    expect(days).toHaveLength(17);
+      '2027-12-25 christmas',
+      '2027-12-31 new_years_eve',
+    ]);
+    expect(days).toHaveLength(14);
   });
 
-  test('a Sunday Veterans Day is observed on the Monday', () => {
+  test('a Sunday Veterans Day closes only its actual date, not Monday', () => {
     expect(pairs(holidaysBetween('2029-11-10', '2029-11-13'))).toEqual([
       '2029-11-11 veterans_day',
-      '2029-11-12 veterans_day (observed)',
     ]);
   });
 
@@ -88,22 +87,25 @@ describe('holiday rules', () => {
     expect(holidaysBetween(null, '2026-12-31')).toEqual([]);
   });
 
-  test('holidayKeysOn names the holidays that close one date', () => {
+  test('holidayKeysOn names only the holiday on that calendar date (no observed weekday overlap)', () => {
     expect(holidayKeysOn('2026-11-26')).toEqual(['thanksgiving']);
-    expect(holidayKeysOn('2027-12-24')).toEqual(['christmas', 'christmas_eve']);
-    expect(holidayKeysOn('2027-12-31')).toEqual(['new_years_day', 'new_years_eve']);
+    expect(holidayKeysOn('2027-07-04')).toEqual(['independence_day']);
+    expect(holidayKeysOn('2027-07-05')).toEqual([]);
+    expect(holidayKeysOn('2027-12-24')).toEqual(['christmas_eve']);
+    expect(holidayKeysOn('2027-12-25')).toEqual(['christmas']);
+    expect(holidayKeysOn('2027-12-31')).toEqual(['new_years_eve']);
     expect(holidayKeysOn('2026-11-25')).toEqual([]);
     expect(holidayKeysOn(new Date('2026-11-26T12:00:00Z'))).toEqual([]); // strings only
   });
 });
 
 describe('upcomingHolidays (the settings list)', () => {
-  test('lists all 14 by their next date, from today', () => {
+  test('lists all 14 by their next actual date, from today, with observedDate null', () => {
     const list = upcomingHolidays('2026-10-22');
     expect(list).toHaveLength(14);
     expect(list[0]).toEqual({ key: 'veterans_day', name: 'Veterans Day', date: '2026-11-11', observed: false, observedDate: null });
     expect(list.find((h) => h.key === 'independence_day'))
-      .toEqual({ key: 'independence_day', name: '4th of July', date: '2027-07-04', observed: false, observedDate: '2027-07-05' });
+      .toEqual({ key: 'independence_day', name: '4th of July', date: '2027-07-04', observed: false, observedDate: null });
     expect(list.find((h) => h.key === 'new_years_eve').date).toBe('2026-12-31');
     expect(list.at(-1)).toMatchObject({ key: 'labor_day', date: '2027-09-06' });
     expect(list.map((h) => h.date)).toEqual([...list.map((h) => h.date)].sort());
@@ -114,23 +116,23 @@ describe('upcomingHolidays (the settings list)', () => {
     expect(upcomingHolidays('2026-11-27').find((h) => h.key === 'thanksgiving').date).toBe('2027-11-25');
   });
 
-  test('a Saturday New Year’s Day shows its observed Friday in the old year, and sorts by it', () => {
+  test('a Saturday New Year’s Day stays on Jan 1 (never observed on Dec 31)', () => {
     const list = upcomingHolidays('2027-12-31');
     expect(list.find((h) => h.key === 'new_years_day'))
-      .toEqual({ key: 'new_years_day', name: "New Year's Day", date: '2028-01-01', observed: false, observedDate: '2027-12-31' });
-    expect(list.slice(0, 2).map((h) => h.key)).toEqual(['new_years_day', 'new_years_eve']); // both close Fri Dec 31
+      .toEqual({ key: 'new_years_day', name: "New Year's Day", date: '2028-01-01', observed: false, observedDate: null });
+    expect(list.slice(0, 2).map((h) => h.key)).toEqual(['new_years_eve', 'new_years_day']);
   });
 
-  test('never a past day: on the Monday a Sunday holiday is observed, that Monday is next', () => {
+  test('never a past day: on Monday July 5 2027, next 4th of July is July 4 2028', () => {
     expect(upcomingHolidays('2027-07-05').find((h) => h.key === 'independence_day'))
-      .toEqual({ key: 'independence_day', name: '4th of July', date: '2027-07-05', observed: true, observedDate: null });
-    // A Saturday holiday seen on its own day: the Friday it was observed is past.
+      .toEqual({ key: 'independence_day', name: '4th of July', date: '2028-07-04', observed: false, observedDate: null });
     expect(upcomingHolidays('2026-07-04').find((h) => h.key === 'independence_day'))
       .toEqual({ key: 'independence_day', name: '4th of July', date: '2026-07-04', observed: false, observedDate: null });
     for (const today of ['2026-07-04', '2027-07-05', '2027-12-25', '2027-12-31']) {
       for (const h of upcomingHolidays(today)) {
         expect(h.date >= today).toBe(true);
-        if (h.observedDate) expect(h.observedDate >= today).toBe(true);
+        expect(h.observed).toBe(false);
+        expect(h.observedDate).toBeNull();
       }
     }
   });

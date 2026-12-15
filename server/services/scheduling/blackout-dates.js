@@ -189,7 +189,7 @@ async function getClosedHolidays(conn = db, { strict = false } = {}) {
 }
 
 // Concrete YYYY-MM-DD dates within [fromStr, toStr] that the closed holidays
-// take off (observed weekdays included). Pure — exported for tests.
+// take off (actual holiday dates only; owner 2026-12-15). Pure — exported for tests.
 function expandHolidayClosures(fromStr, toStr, closedHolidays) {
   if (!closedHolidays || !closedHolidays.size) return [];
   return holidaysBetween(fromStr, toStr, closedHolidays).map((day) => day.date);
