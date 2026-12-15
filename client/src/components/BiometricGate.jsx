@@ -64,6 +64,10 @@ const LOCK_KEYFRAMES = `
 }
 `;
 
+// Transparent cutout UI logo (not /waves-logo-512.png, which is the opaque
+// brand-blue square PWA launcher tile).
+const LOCK_LOGO_SRC = '/waves-logo-ui.png';
+
 // How long a camera / photo picker the app opened may excuse a hidden document if
 // it never reports back (older iOS has no `cancel` event).
 const PICKER_GRACE_MS = 3 * 60 * 1000;
@@ -431,7 +435,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
             }}
           >
             <img
-              src="/waves-logo-512.png"
+              src={LOCK_LOGO_SRC}
               alt=""
               width={230}
               height={230}

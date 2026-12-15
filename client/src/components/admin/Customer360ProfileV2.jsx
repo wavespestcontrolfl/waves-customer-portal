@@ -161,6 +161,7 @@ import {
 import RemovePaymentMethodDialog from "./RemovePaymentMethodDialog";
 import { CONTACT_ROLE_OPTIONS, contactRoleLabel, contactRoleTitle } from "../../lib/contact-roles";
 const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.ZoneMarkingStep })));
+import Customer360OutlinesSection from "./Customer360OutlinesSection";
 const StationMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.StationMarkingStep })));
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { describeAutopaySetupLinkResult } from "../schedule/cardLinkStatus";
@@ -2965,6 +2966,17 @@ function TermiteStationsGate({ customerId }) {
   const { enabled, ready } = useFeatureFlagReady("station-map-v1");
   if (!ready || !enabled) return null;
   return <TermiteStationsPanel customerId={customerId} />;
+}
+
+function AdminPropertyTools({ customerId }) {
+  return (
+    <>
+      <PropertyZonesPanel customerId={customerId} />
+      <TermiteStationsGate customerId={customerId} />
+      <Customer360OutlinesSection customerId={customerId} SectionTitle={SectionTitle} />
+      <MistingRecordsPanel customerId={customerId} />
+    </>
+  );
 }
 
 // ─── Termite bait stations panel (station-map-v1) ────────────────
@@ -6256,9 +6268,7 @@ function CustomerProfileOverview({
       {isAdmin && <CustomerMovingCardV2 customerId={customerId} />}
       {/* both customer-scoped zone endpoints are requireAdmin — a
                   technician session would only 403 on expand */}
-      {!embedded && isAdmin && <PropertyZonesPanel customerId={customerId} />}
-      {!embedded && isAdmin && <TermiteStationsGate customerId={customerId} />}
-      {!embedded && isAdmin && <MistingRecordsPanel customerId={customerId} />}
+      {!embedded && isAdmin && <AdminPropertyTools customerId={customerId} />}
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
@@ -8475,9 +8485,7 @@ function CustomerProfileProperty({
       {embedded && isAdmin && (
         <details className="c360-service-records">
           <summary>Property service tools & historical maps</summary>
-          <PropertyZonesPanel customerId={customerId} />
-          <TermiteStationsGate customerId={customerId} />
-          <MistingRecordsPanel customerId={customerId} />
+          <AdminPropertyTools customerId={customerId} />
         </details>
       )}
       {/* Admin-only: GET /admin/customers/:id/properties is requireAdmin
