@@ -73,6 +73,12 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         gps_arrived_at: '2026-12-11T04:50:00.000Z', // 11:50 PM EST Dec 10
         gps_departed_at: '2026-12-11T05:15:00.000Z', // 12:15 AM EST Dec 11
       },
+      {
+        visit_arrived_at: '2026-12-11T04:55:00.000Z', // 11:55 PM EST Dec 10 (differs from GPS ET day Dec 11)
+        visit_completed_at: '2026-12-11T05:20:00.000Z',
+        gps_arrived_at: '2026-12-11T05:02:00.000Z', // 12:02 AM EST Dec 11
+        gps_departed_at: '2026-12-11T05:22:00.000Z', // 12:22 AM EST Dec 11
+      },
     ]) {
       getCustomerVisitGpsProof.mockResolvedValueOnce({
         visits: [{

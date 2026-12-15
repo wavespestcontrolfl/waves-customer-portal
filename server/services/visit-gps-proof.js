@@ -70,14 +70,19 @@ async function raiseGpsMismatchAlert({ customerId, visitId, scheduledDate = null
 }
 
 function formatMatchedVisitCopy(visit) {
-  // Require BOTH recorded visit timestamps and BOTH GPS timestamps before stating both times.
-  if (!toValidDate(visit.visit_arrived_at) || !toValidDate(visit.visit_completed_at)) return null;
+  // Require BOTH recorded visit timestamps and BOTH GPS timestamps on the same ET calendar day.
+  const visitArrived = toValidDate(visit.visit_arrived_at);
+  const visitCompleted = toValidDate(visit.visit_completed_at);
+  if (!visitArrived || !visitCompleted) return null;
   const gpsArrived = toValidDate(visit.gps_arrived_at);
   const gpsDeparted = toValidDate(visit.gps_departed_at);
   if (!gpsArrived || !gpsDeparted) return null;
   const arrivedDay = etDateString(gpsArrived);
-  const departedDay = etDateString(gpsDeparted);
-  if (arrivedDay !== departedDay) return null;
+  if (
+    etDateString(gpsDeparted) !== arrivedDay
+    || etDateString(visitArrived) !== arrivedDay
+    || etDateString(visitCompleted) !== arrivedDay
+  ) return null;
   const arrived = formatETTime(gpsArrived);
   const departed = formatETTime(gpsDeparted);
   const day = formatDayET(arrivedDay);
