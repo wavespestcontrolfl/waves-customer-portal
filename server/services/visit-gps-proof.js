@@ -74,6 +74,24 @@ function formatMatchedVisitCopy(visit) {
   return `Our visit record and truck log show your technician arrived at ${arrived} and departed at ${departed}${onDay}.`;
 }
 
+function selectTargetVisit(proof, visitId) {
+  const visits = Array.isArray(proof?.visits) ? proof.visits : [];
+  if (!visits.length) return null;
+  if (!visitId) return visits[0];
+  return visits.find((v) => String(v.visit_id) === String(visitId)) || null;
+}
+
+function resolveVisitCopyOutcome(visit) {
+  if (visit.gps_status === 'matched' && visit.gps_matches_visit_record === true) {
+    const matchedCopy = formatMatchedVisitCopy(visit);
+    if (matchedCopy) return { status: 'matched', customerCopy: matchedCopy, mismatch: false };
+  }
+  if (visit.gps_status === 'mismatch' || visit.gps_matches_visit_record === false) {
+    return { status: 'mismatch', customerCopy: CHECKING_WITH_TECH_COPY, mismatch: true };
+  }
+  return { status: visit.gps_status || 'unverified', customerCopy: CHECKING_WITH_TECH_COPY, mismatch: false };
+}
+
 async function buildCustomerVisitGpsProof({
   customerId,
   visitId = null,
@@ -89,40 +107,19 @@ async function buildCustomerVisitGpsProof({
     return { enabled: true, status: 'no_visit', customerCopy: CHECKING_WITH_TECH_COPY, raiseAdminAlert: false, visitId: null };
   }
   const proof = await getCustomerVisitGpsProof({ customerId, days, conn, now });
-  const visits = Array.isArray(proof?.visits) ? proof.visits : [];
-  const visit = visitId
-    ? visits.find((v) => String(v.visit_id) === String(visitId)) || null
-    : visits[0] || null;
+  const visit = selectTargetVisit(proof, visitId);
   if (!visit) {
     return { enabled: true, status: 'no_visit', customerCopy: CHECKING_WITH_TECH_COPY, raiseAdminAlert: false, visitId: null };
   }
-  if (visit.gps_status === 'matched' && visit.gps_matches_visit_record === true) {
-    const matchedCopy = formatMatchedVisitCopy(visit);
-    if (matchedCopy) {
-      return {
-        enabled: true,
-        status: 'matched',
-        customerCopy: matchedCopy,
-        raiseAdminAlert: false,
-        visitId: visit.visit_id,
-      };
-    }
-  }
-  if (visit.gps_status === 'mismatch' || visit.gps_matches_visit_record === false) {
+  const outcome = resolveVisitCopyOutcome(visit);
+  if (outcome.mismatch) {
     await raiseGpsMismatchAlert({ customerId, visitId: visit.visit_id, raiseAlert });
-    return {
-      enabled: true,
-      status: 'mismatch',
-      customerCopy: CHECKING_WITH_TECH_COPY,
-      raiseAdminAlert: true,
-      visitId: visit.visit_id,
-    };
   }
   return {
     enabled: true,
-    status: visit.gps_status || 'unverified',
-    customerCopy: CHECKING_WITH_TECH_COPY,
-    raiseAdminAlert: false,
+    status: outcome.status,
+    customerCopy: outcome.customerCopy,
+    raiseAdminAlert: outcome.mismatch,
     visitId: visit.visit_id,
   };
 }
