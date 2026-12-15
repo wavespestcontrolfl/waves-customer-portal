@@ -69,6 +69,7 @@ function callStartedAtSql(alias = 'call_log') {
 async function loadPendingSmsConversations({
   excludePhones = [],
   customerId = null,
+  householdPhoneDigits = [],
   includeLegacyOnly = false,
   cutoff = null,
   since = null,
@@ -138,7 +139,9 @@ async function loadPendingSmsConversations({
       WHERE m.channel = 'sms'
         AND ${inSinceWindow('m.created_at')}
         AND (CAST(:customerId AS uuid) IS NULL OR m.direction = 'outbound'
-          OR c.customer_id = CAST(:customerId AS uuid))
+          OR c.customer_id = CAST(:customerId AS uuid)
+          OR (c.customer_id IS NULL
+            AND regexp_replace(${canonicalFallback.contactPhoneSql}, '[^0-9]', '', 'g') = ANY(CAST(:householdPhoneDigits AS text[]))))
         AND NOT (COALESCE(c.our_endpoint_id, '') = ANY(CAST(:excludePhones AS text[]))
           OR COALESCE(c.contact_phone, '') = ANY(CAST(:excludePhones AS text[]))
           OR COALESCE(cu.phone, '') = ANY(CAST(:excludePhones AS text[])))
@@ -161,7 +164,9 @@ async function loadPendingSmsConversations({
       FROM sms_log sl
       LEFT JOIN customers cu ON cu.id = sl.customer_id
       WHERE (CAST(:customerId AS uuid) IS NULL OR sl.direction = 'outbound'
-        OR sl.customer_id = CAST(:customerId AS uuid))
+        OR sl.customer_id = CAST(:customerId AS uuid)
+        OR (sl.customer_id IS NULL
+          AND regexp_replace(COALESCE(sl.from_phone, ''), '[^0-9]', '', 'g') = ANY(CAST(:householdPhoneDigits AS text[]))))
         AND ${inSinceWindow('sl.created_at')}
         AND NOT EXISTS (
           SELECT 1 FROM messages twin
@@ -375,6 +380,7 @@ async function loadPendingSmsConversations({
       AND (CAST(:includeLegacyOnly AS boolean) OR li.source = 'canonical')
   `, {
     customerId: customerId || null,
+    householdPhoneDigits: Array.isArray(householdPhoneDigits) ? householdPhoneDigits : [],
     excludePhones,
     includeLegacyOnly,
     cutoff: cutoff || null,

@@ -2,6 +2,7 @@
 
 const {
   resolveSavedHouseholdSmsContact,
+  resolveSavedHouseholdSmsContactsBatch,
   listUniqueHouseholdPhonesForCustomer,
   _private,
 } = require('../services/sms-household-link');
@@ -10,6 +11,7 @@ const CUST_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_CUST_ID = '22222222-2222-4222-8222-222222222222';
 const HOLDER_PHONE = '+19415550101';
 const HOUSEHOLD_PHONE = '+19415550142';
+const SECOND_HH_PHONE = '+19415550163';
 const ALT_PHONE = '+19415550188';
 
 function makeCustomer(overrides = {}) {
@@ -22,17 +24,13 @@ function makeCustomer(overrides = {}) {
     secondary_contact_name: null,
     service_contact_name: null,
     service_contact_phone: null,
-    service_contact_email: null,
     service_contact_role: null,
     service_contact2_name: null,
     service_contact2_phone: null,
-    service_contact2_email: null,
     service_contact2_role: null,
     service_contact3_name: null,
     service_contact3_phone: null,
-    service_contact3_email: null,
     service_contact3_role: null,
-    service_contacts_consent_at: null,
     service_preferences: {},
     deleted_at: null,
     ...overrides,
@@ -40,7 +38,7 @@ function makeCustomer(overrides = {}) {
 }
 
 function makeFakeDb({ customers = [] } = {}) {
-  const state = { customers: customers.map((c) => ({ ...c })) };
+  const state = { customers: customers.map((c) => ({ ...c })), queryCount: 0 };
   const digits = (v) => String(v || '').replace(/\D/g, '');
   const buildQuery = (table) => {
     let rows = [...(state[table] || [])];
@@ -56,7 +54,8 @@ function makeFakeDb({ customers = [] } = {}) {
       },
       whereNull(col) { rows = rows.filter((r) => r[col] == null); return q; },
       whereRaw(_sql, bindings = []) {
-        const wanted = new Set(bindings.map((b) => String(b)));
+        state.queryCount += 1;
+        const wanted = new Set(bindings.flat().map((b) => String(b)));
         rows = rows.filter((r) => [
           r.phone, r.secondary_phone, r.service_contact_phone, r.service_contact2_phone, r.service_contact3_phone,
         ].some((p) => wanted.has(digits(p))));
@@ -68,11 +67,13 @@ function makeFakeDb({ customers = [] } = {}) {
     };
     return q;
   };
-  return (table) => buildQuery(table);
+  const fn = (table) => buildQuery(table);
+  fn._state = state;
+  return fn;
 }
 
 describe('sms-household-link Part 1: saved household attribution (display-only)', () => {
-  test('resolves single-owner service_contact spouse/partner and secondary_phone', async () => {
+  test('resolves single-owner service_contact spouse/partner and secondary_phone without inaccurate visitTextsEnabled', async () => {
     const db = makeFakeDb({
       customers: [makeCustomer({
         service_contact_name: 'Jordan Rivera',
@@ -80,16 +81,17 @@ describe('sms-household-link Part 1: saved household attribution (display-only)'
         service_contact_role: 'spouse_partner',
       })],
     });
-    expect(await resolveSavedHouseholdSmsContact(db, HOUSEHOLD_PHONE)).toMatchObject({
+    const res = await resolveSavedHouseholdSmsContact(db, HOUSEHOLD_PHONE);
+    expect(res).toMatchObject({
       customerId: CUST_ID,
       customerName: 'Alex Rivera',
       contactName: 'Jordan Rivera',
       slotKind: 'service_contact',
       slotRole: 'spouse_partner',
       autoLinked: false,
-      visitTextsEnabled: false,
       displayLabel: 'Jordan Rivera (Alex Rivera)',
     });
+    expect(res.visitTextsEnabled).toBeUndefined();
 
     const dbSec = makeFakeDb({
       customers: [makeCustomer({ secondary_phone: HOUSEHOLD_PHONE, secondary_contact_name: 'Sam Rivera' })],
@@ -101,44 +103,57 @@ describe('sms-household-link Part 1: saved household attribution (display-only)'
     });
   });
 
-  test('skips agent roles (realtor / property_manager), primary phone owners, and shared multi-customer phones', async () => {
-    const dbAgent = makeFakeDb({
+  test('GUARD: international senders never collide with US 10-digit household numbers', async () => {
+    const db = makeFakeDb({
       customers: [makeCustomer({
+        service_contact_name: 'Jordan Rivera',
+        service_contact_phone: '+19415550142',
+        service_contact_role: 'spouse_partner',
+      })],
+    });
+    // UK number sharing the last 10 digits must NOT attribute to the US household.
+    expect(await resolveSavedHouseholdSmsContact(db, '+449415550142')).toBeNull();
+  });
+
+  test('GUARD: secondary_phone also listed in an agent-role slot is excluded consistently from attribution AND history', async () => {
+    const db = makeFakeDb({
+      customers: [makeCustomer({
+        secondary_phone: HOUSEHOLD_PHONE,
+        secondary_contact_name: 'Morgan Lee',
         service_contact_name: 'Morgan Lee',
         service_contact_phone: HOUSEHOLD_PHONE,
         service_contact_role: 'real_estate_agent',
       })],
     });
-    expect(await resolveSavedHouseholdSmsContact(dbAgent, HOUSEHOLD_PHONE)).toBeNull();
-
-    const dbPrimary = makeFakeDb({ customers: [makeCustomer({ phone: HOUSEHOLD_PHONE })] });
-    expect(await resolveSavedHouseholdSmsContact(dbPrimary, HOUSEHOLD_PHONE)).toBeNull();
-
-    const dbShared = makeFakeDb({
-      customers: [
-        makeCustomer({ id: CUST_ID, service_contact_phone: HOUSEHOLD_PHONE, service_contact_role: 'spouse_partner' }),
-        makeCustomer({ id: OTHER_CUST_ID, phone: ALT_PHONE, service_contact_phone: HOUSEHOLD_PHONE, service_contact_role: 'family_member' }),
-      ],
-    });
-    expect(await resolveSavedHouseholdSmsContact(dbShared, HOUSEHOLD_PHONE)).toBeNull();
+    expect(await resolveSavedHouseholdSmsContact(db, HOUSEHOLD_PHONE)).toBeNull();
+    expect(await listUniqueHouseholdPhonesForCustomer(db, CUST_ID)).toEqual([]);
   });
 
-  test('listUniqueHouseholdPhonesForCustomer returns only non-agent phones unique to that customer', async () => {
+  test('skips primary phone owners and shared multi-customer phones, and batches inbox lookups into 1 SQL query', async () => {
     const db = makeFakeDb({
       customers: [
         makeCustomer({
           id: CUST_ID,
+          service_contact_name: 'Jordan Rivera',
           service_contact_phone: HOUSEHOLD_PHONE,
           service_contact_role: 'spouse_partner',
-          service_contact2_phone: '+19415550111',
-          service_contact2_role: 'property_manager',
+          service_contact2_name: 'Casey Rivera',
+          service_contact2_phone: SECOND_HH_PHONE,
+          service_contact2_role: 'family_member',
           service_contact3_phone: '+19415550122',
           service_contact3_role: 'family_member',
         }),
         makeCustomer({ id: OTHER_CUST_ID, phone: ALT_PHONE, service_contact_phone: '+19415550122' }),
       ],
     });
-    expect(await listUniqueHouseholdPhonesForCustomer(db, CUST_ID)).toEqual([HOUSEHOLD_PHONE]);
+    const batch = await resolveSavedHouseholdSmsContactsBatch(db, [HOUSEHOLD_PHONE, SECOND_HH_PHONE, '+19415550122', HOLDER_PHONE]);
+    expect(db._state.queryCount).toBe(1);
+    expect(batch.get('9415550142')?.displayLabel).toBe('Jordan Rivera (Alex Rivera)');
+    expect(batch.get('9415550163')?.displayLabel).toBe('Casey Rivera (Alex Rivera)');
+    expect(batch.has('9415550122')).toBe(false);
+    expect(batch.has('9415550101')).toBe(false);
+
+    expect(await listUniqueHouseholdPhonesForCustomer(db, CUST_ID)).toEqual([HOUSEHOLD_PHONE, SECOND_HH_PHONE]);
   });
 
   test('formatHouseholdDisplayLabel handles missing and matching names', () => {
