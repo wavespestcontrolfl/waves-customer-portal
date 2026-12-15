@@ -55,6 +55,8 @@ function makeFakeConn(tables = {}) {
       whereNotNull(col) { state.notNulls.push(col); return chain; },
       whereNull(col) { state.filters.push({ [col]: null }); return chain; },
       whereRaw(_sql, bindings = []) { state.rawBindings.push(...bindings); return chain; },
+      forShare() { return chain; },
+      forUpdate() { return chain; },
       select() { calls.push({ table, op: 'select' }); return Promise.resolve(matches()); },
       first() { calls.push({ table, op: 'first' }); return Promise.resolve(matches()[0] || null); },
       del() { calls.push({ table, op: 'del', filters: state.filters }); return Promise.resolve(1); },
@@ -73,6 +75,19 @@ function makeFakeConn(tables = {}) {
     return chain;
   });
   conn.fn = { now: () => 'NOW()' };
+  conn.raw = jest.fn(async (sql, bindings = []) => {
+    calls.push({ table: 'raw', op: 'raw', sql, bindings });
+    const stopped = Array.isArray(tables.customer_reminder_contacts) ? tables.customer_reminder_contacts : [];
+    const matched = [];
+    for (let i = 0; i < bindings.length; i += 2) {
+      const customerId = bindings[i];
+      const phoneKey = bindings[i + 1];
+      if (stopped.some((r) => r.customer_id === customerId && r.phone_key === phoneKey && r.texts_stopped_at)) {
+        matched.push({ customer_id: customerId, phone_key: phoneKey });
+      }
+    }
+    return { rows: matched };
+  });
   conn._calls = calls;
   return conn;
 }
@@ -211,10 +226,23 @@ describe('onsite-contact service', () => {
 
       const connClean = makeFakeConn({});
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connClean })).toBe(false);
+
+      // Sender check defaults to strict=true (fails closed when suppression table is missing)
+      const missingTableErr = Object.assign(new Error('relation "messaging_suppression" does not exist'), { code: '42P01' });
+      const missingConn = jest.fn(() => ({
+        where: () => ({ whereRaw: () => ({ select: () => Promise.reject(missingTableErr) }) }),
+      }));
+      await expect(onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: missingConn }))
+        .rejects.toThrow(/code=42P01/);
     });
   });
 
   describe('resolveVisitContact', () => {
+    test('rejects unknown target instead of silently resolving customer', async () => {
+      const conn = makeFakeConn({});
+      const resolved = await onsite.resolveVisitContact(conn, { scheduledServiceId: VISIT_ID, target: 'on_site' });
+      expect(resolved).toMatchObject({ status: 400, code: 'INVALID_CONTACT_TARGET' });
+    });
     test('resolves onsite contact with logCustomerId=null and customer=null', async () => {
       const conn = makeFakeConn({
         scheduled_services: [{ id: VISIT_ID, customer_id: CUSTOMER_ID, technician_id: null, status: 'pending', scheduled_date: '2026-12-20' }],
@@ -250,9 +278,10 @@ describe('onsite-contact service', () => {
         new Error(`insert into "visit_onsite_contacts" values ('${VISIT_ID}', 'Chris Carter', '${CANARY_E164}') - deadlock detected`),
         { code: '40P01' },
       );
-      const failingTrx = jest.fn(() => ({
-        insert: () => ({ onConflict: () => ({ merge: () => Promise.reject(piiErr) }) }),
-      }));
+      const failingTrx = jest.fn((table) => {
+        if (table === 'scheduled_services') return { where: () => ({ first: () => Promise.resolve(null) }) };
+        return { insert: () => ({ onConflict: () => ({ merge: () => Promise.reject(piiErr) }) }) };
+      });
       failingTrx.fn = { now: () => 'NOW()' };
       const parsed = onsite.parseOnSiteContactInput({ name: 'Chris Carter', phone: CANARY_E164, role: 'listing_agent' });
       let caught = null;
@@ -345,6 +374,14 @@ describe('onsite-contact service', () => {
         .toEqual({ changed: true, action: 'set' });
       expect(trx._calls.some((c) => c.op === 'insert' && c.payload.phone_e164 === CANARY_E164)).toBe(true);
       expect(trx._calls.some((c) => c.op === 'merge' && c.mergePayload.name === 'Chris Carter')).toBe(true);
+
+      // Re-validates against the live locked customer phone inside the transaction
+      const matchingTrx = makeFakeConn({
+        scheduled_services: [{ id: VISIT_ID, customer_id: CUSTOMER_ID }],
+        customers: [{ id: CUSTOMER_ID, phone: CANARY_E164 }],
+      });
+      await expect(onsite.saveOnSiteContactInTx(matchingTrx, { scheduledServiceId: VISIT_ID, parsed }))
+        .rejects.toMatchObject({ status: 422, code: 'INVALID_ONSITE_CONTACT', isOperational: true });
     });
   });
 

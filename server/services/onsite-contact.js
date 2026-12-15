@@ -77,6 +77,17 @@ async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedB
       return { changed: deleted > 0, action: 'clear' };
     }
     const c = parsed.contact;
+    const visit = await trx('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
+    if (visit?.customer_id) {
+      const custQ = trx('customers').where({ id: visit.customer_id });
+      if (typeof custQ.forShare === 'function') custQ.forShare();
+      const customer = await custQ.first('phone');
+      if (customer?.phone && phoneKeyOf(customer.phone) === c.phone_key) {
+        throw Object.assign(new Error("That is already the customer's main phone number."), {
+          status: 422, code: 'INVALID_ONSITE_CONTACT', isOperational: true,
+        });
+      }
+    }
     const now = trx.fn.now();
     await trx(TABLE)
       .insert({
@@ -89,7 +100,10 @@ async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedB
         updated_by: updatedBy || null, updated_at: now,
       });
     return { changed: true, action: 'set' };
-  } catch (err) { throw sanitizeDbError(err, 'save'); }
+  } catch (err) {
+    if (err?.isOperational && err?.status) throw err;
+    throw sanitizeDbError(err, 'save');
+  }
 }
 
 async function copyOnSiteContactForReplacement(trx, { fromVisitId, toVisitId, updatedBy = null }) {
@@ -130,16 +144,20 @@ async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, 
     }
   } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'contact_prefs_lookup'); }
   const seenPairs = new Set();
+  const pairs = [];
   for (const e of entries) {
     if (!e.customer_id || !e.phone_key) continue;
     const pairKey = `${e.customer_id}:${e.phone_key}`;
     if (customerBlocked.has(pairKey) || seenPairs.has(pairKey)) continue;
     seenPairs.add(pairKey);
+    pairs.push([e.customer_id, e.phone_key]);
+  }
+  if (pairs.length) {
     try {
-      const hit = await conn('customer_reminder_contacts')
-        .whereRaw(stoppedSql('?', '?'), [e.phone_key, e.customer_id, e.customer_id, e.customer_id, e.phone_key])
-        .first('id');
-      if (hit) customerBlocked.add(pairKey);
+      const placeholders = pairs.map(() => '(?::uuid, ?::text)').join(', ');
+      const sql = `SELECT pairs.customer_id, pairs.phone_key FROM (VALUES ${placeholders}) AS pairs(customer_id, phone_key) WHERE ${stoppedSql('pairs.customer_id', 'pairs.phone_key')}`;
+      const res = await conn.raw(sql, pairs.flat());
+      for (const r of (res?.rows || [])) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
     } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'reminder_stop_lookup'); }
   }
   return customerBlocked;
@@ -177,7 +195,7 @@ async function loadBlockedVisitIds(entries, conn = db, { strict = false } = {}) 
   return blocked;
 }
 
-async function isOnSiteSmsBlocked({ phoneE164, phoneKey, customerId = null, conn = db, strict = false }) {
+async function isOnSiteSmsBlocked({ phoneE164, phoneKey, customerId = null, conn = db, strict = true }) {
   const key = phoneKey || phoneKeyOf(phoneE164);
   if (!key) return false;
   const blocked = await loadBlockedVisitIds(
@@ -262,6 +280,7 @@ async function resolveCustomerVisitTarget(conn, visit) {
 }
 
 async function resolveVisitContact(conn, { scheduledServiceId, target = 'customer', lockRow = false }) {
+  if (target !== 'customer' && target !== 'onsite') return { error: 'Invalid contact target', status: 400, code: 'INVALID_CONTACT_TARGET' };
   if (!UUID_RE.test(String(scheduledServiceId || ''))) return { error: 'Invalid visit id', status: 400, code: 'INVALID_VISIT_ID' };
   let visit;
   try {
