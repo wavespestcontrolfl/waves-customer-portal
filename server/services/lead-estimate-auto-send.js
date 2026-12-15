@@ -601,13 +601,21 @@ function partialServiceAgreesWithProperty(visit, prop) {
     && fieldAgreesWithProperty('zip', visit.service_address_zip, prop.zip);
 }
 
+function joinPropertyUnits(cpLine1, cpLine2) {
+  const { normalizeUnitLine, splitStreetLineUnit, unitLineValueKey } = require('../utils/address-normalizer');
+  const u1 = normalizeUnitLine(splitStreetLineUnit(cleanStr(cpLine1)).unit);
+  const u2 = normalizeUnitLine(cpLine2);
+  if (u1 && u2 && unitLineValueKey(u1) === unitLineValueKey(u2)) return u2;
+  return [u1, u2].filter(Boolean).join(' ');
+}
+
 function visitDisplayAddress(visit) {
   if (!visit) return '';
-  const { premiseUnitKey, splitStreetLineUnit } = require('../utils/address-normalizer');
+  const { premiseUnitKey } = require('../utils/address-normalizer');
   const hasVisitUnit = Boolean(premiseUnitKey(visit.service_address_line1, visit.service_address_line2));
   const hydratedUnit = hasVisitUnit
     ? cleanStr(visit.service_address_line2)
-    : (cleanStr(visit.cp_address_line2) || splitStreetLineUnit(cleanStr(visit.cp_address_line1)).unit);
+    : joinPropertyUnits(visit.cp_address_line1, visit.cp_address_line2);
   const merged = formatAddressParts(
     cleanStr(visit.service_address_line1) || visit.cp_address_line1,
     hydratedUnit,

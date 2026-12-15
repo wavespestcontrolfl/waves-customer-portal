@@ -370,38 +370,42 @@ async function visitsCompletedAfterBell(conn, items) {
 
 // Delivered intake SMS rows for customers who self-booked via inspection_link,
 // so the bell witness enforces the same conversation-tied check as Messages.
-async function loadDeliveredIntakeSmsByCustomer(conn, visits, from, to) {
+async function loadDeliveredIntakeSms(conn, visits, smsIdents, from, to) {
   const selfBookedCustomers = unique(
     visits.filter((v) => !staffActionDef.STAFF_VISIT_SOURCE_ACTIONS.includes(v.source_action)).map((v) => String(v.customer_id)),
   );
-  if (!selfBookedCustomers.length) return new Map();
+  if (!selfBookedCustomers.length) return [];
+  const convPeers = unique(smsIdents.map((i) => i.primaryConv?.peer).filter(Boolean));
   const lookbackMs = staffActionDef.ASSESSMENT_INTAKE_LOOKBACK_DAYS * DAY_MS;
   const rows = await excludeUnresolvedSendReservations(
     conn('sms_log as intake_sms').where('intake_sms.direction', 'outbound'),
     'intake_sms',
   )
-    .whereIn('intake_sms.customer_id', selfBookedCustomers)
+    .where((w) => {
+      w.whereIn('intake_sms.customer_id', selfBookedCustomers);
+      if (convPeers.length) w.orWhere((n) => n.whereNull('intake_sms.customer_id').whereRaw(`${phoneIdentitySql('intake_sms.to_phone')} = ANY(?)`, [convPeers]));
+    })
     .whereIn('intake_sms.message_type', staffActionDef.ASSESSMENT_INTAKE_SMS_TYPES)
     .whereRaw(smsDeliveredSql('intake_sms'))
     .where('intake_sms.created_at', '>=', new Date(from.getTime() - lookbackMs))
     .where('intake_sms.created_at', '<=', to)
     .select('intake_sms.customer_id', 'intake_sms.to_phone', 'intake_sms.from_phone', 'intake_sms.created_at');
-  const byCustomer = new Map();
-  for (const r of rows || []) {
-    const cid = String(r.customer_id);
-    const list = byCustomer.get(cid) || [];
-    list.push({ at: asDate(r.created_at), peer: phoneIdentityKey(r.to_phone), endpoint: phoneIdentityKey(r.from_phone) });
-    byCustomer.set(cid, list);
-  }
-  return byCustomer;
+  return (rows || []).map((r) => ({
+    customerId: r.customer_id ? String(r.customer_id) : null,
+    at: asDate(r.created_at),
+    peer: phoneIdentityKey(r.to_phone),
+    endpoint: phoneIdentityKey(r.from_phone),
+  }));
 }
 
-function hasMatchingConvIntake(intakes, conv, atMs) {
+function hasMatchingConvIntake(intakes, ident, atMs) {
+  const conv = ident.primaryConv;
   const convMs = conv.at.getTime();
   const maxMs = convMs + staffActionDef.STAFF_ACTION_WINDOW_HOURS * 60 * 60 * 1000;
   if (atMs <= convMs || atMs > maxMs) return false;
   const lookbackFloor = atMs - staffActionDef.ASSESSMENT_INTAKE_LOOKBACK_DAYS * DAY_MS;
   return intakes.some((m) => m.at
+    && (!m.customerId || m.customerId === ident.customerId)
     && m.at.getTime() <= convMs
     && m.at.getTime() >= lookbackFloor
     && m.at.getTime() <= atMs
@@ -409,7 +413,7 @@ function hasMatchingConvIntake(intakes, conv, atMs) {
     && m.endpoint === conv.endpoint);
 }
 
-function actionMatchesIdent(row, ident, intakeByCustomer) {
+function actionMatchesIdent(row, ident, intakeRows) {
   const at = asDate(row.at);
   const start = ident.anchor.getTime();
   const end = start + staffActionDef.STAFF_ACTION_WINDOW_HOURS * 60 * 60 * 1000;
@@ -417,7 +421,7 @@ function actionMatchesIdent(row, ident, intakeByCustomer) {
   if (row.kind !== staffActionDef.KIND_VISIT || staffActionDef.STAFF_VISIT_SOURCE_ACTIONS.includes(row.source_action)) return at;
   const conv = ident.primaryConv;
   if (!conv?.peer || !conv?.endpoint || !conv?.at) return null;
-  return hasMatchingConvIntake(intakeByCustomer.get(ident.customerId) || [], conv, at.getTime()) ? at : null;
+  return hasMatchingConvIntake(intakeRows, ident, at.getTime()) ? at : null;
 }
 
 // The earliest staff action (sms-staff-action-answers.js) after each sms item's text and
@@ -433,7 +437,7 @@ async function staffActionsAfterTexts(conn, smsIdents) {
   const visits = await staffActionDef.visitFilter(conn('scheduled_services as ss')
     .whereIn('ss.customer_id', customerIds).where('ss.created_at', '>', from).where('ss.created_at', '<=', to))
     .select('ss.customer_id', 'ss.created_at as at', 'ss.source_action');
-  const intakeByCustomer = await loadDeliveredIntakeSmsByCustomer(conn, visits, from, to);
+  const intakeRows = await loadDeliveredIntakeSms(conn, visits, withCustomer, from, to);
   const payments = await staffActionDef.paymentFilter(conn('invoices as inv')
     .whereIn('inv.customer_id', customerIds).where('inv.payment_recorded_at', '>', from).where('inv.payment_recorded_at', '<=', to))
     .select('inv.customer_id', 'inv.payment_recorded_at as at');
@@ -444,7 +448,7 @@ async function staffActionsAfterTexts(conn, smsIdents) {
   for (const ident of withCustomer) {
     let best = null;
     for (const row of rows) {
-      const at = actionMatchesIdent(row, ident, intakeByCustomer);
+      const at = actionMatchesIdent(row, ident, intakeRows);
       if (at && (!best || at.getTime() < best.at.getTime())) best = { at, kind: row.kind };
     }
     if (best) found.set(String(ident.item.id), best);

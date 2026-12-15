@@ -711,7 +711,7 @@ function whereEstimateForUniqueCustomer(query, customerId, phoneKey) {
 
 async function loadLeadPhoneQuotes(rows, data, conn) {
   const bellTimes = rows
-    .filter((row) => ['new_lead', 'quote_wizard_new_lead'].includes(classify(row)?.key) && row.created_at)
+    .filter((row) => classify(row)?.key === 'new_lead' && row.created_at)
     .map((row) => new Date(row.created_at))
     .filter((d) => !Number.isNaN(d.getTime()));
   if (!bellTimes.length) return;
