@@ -9,6 +9,7 @@ const { raiseAdminAlert } = require('../services/admin-alert-compose');
 const {
   runUntouchedLeadsMorningBell,
   runUntouchedLeadsMorningBellIfDue,
+  settleUntouchedLeadsMorningBell,
   isInMorningRunWindowET,
   selectUntouchedLeads,
   composeUntouchedLeadsAlert,
@@ -200,6 +201,45 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
     const conn = makeFakeConn({ notifications: (op) => (op === 'first' ? { id: 'already-there' } : []) });
     const skipped = await runUntouchedLeadsMorningBellIfDue({ now: NOW, conn, calendar: { closed: new Set() } });
     expect(skipped).toEqual({ skipped: true, reason: 'already_ran_today', count: 0, alerted: false });
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+  });
+
+  test('settleUntouchedLeadsMorningBell closes open bells once all listed leads are contacted, including after 10 AM ET and after already_ran_today', async () => {
+    const closedIds = [];
+    const openBells = [
+      { id: 'bell-done', metadata: { dedupeKey: `${KEY_PREFIX}:2026-12-15`, untouched_lead_ids: ['l-contacted'] } },
+      { id: 'bell-still-open', metadata: { dedupeKey: `${KEY_PREFIX}:2026-12-14`, untouched_lead_ids: ['l-still'] } },
+    ];
+    const leadRows = [
+      { id: 'l-contacted', first_name: 'Pat', last_name: 'Done', phone: '9415550101', customer_id: 'c-1', lead_type: 'voicemail', first_contact_channel: 'call', status: 'new', first_contact_at: '2026-12-13T18:00:00Z' },
+      { id: 'l-still', first_name: 'Sam', last_name: 'Open', phone: '9415550102', customer_id: 'c-2', lead_type: 'quote_wizard', first_contact_channel: 'website_quote', status: 'new', first_contact_at: '2026-12-12T18:00:00Z' },
+    ];
+    const judgeLeadsFn = jest.fn(async () => new Map([
+      ['l-contacted', { evidenceType: 'staff_sms', evidenceId: 'sms-1', at: new Date('2026-12-15T14:15:00Z') }],
+      ['l-still', { skip: 'no_contact' }],
+    ]));
+    const conn = makeFakeConn({
+      notifications: (op, state) => {
+        if (op === 'select') return openBells;
+        if (op === 'first') return { id: 'bell-done' };
+        if (op === 'update') { closedIds.push(state.id); return 1; }
+        return [];
+      },
+      leads: () => leadRows,
+      call_log: () => [],
+      scheduled_services: () => [],
+      estimates: () => [],
+    });
+
+    const afternoon = new Date('2026-12-15T16:00:00Z'); // 11:00 AM ET (outside morning window)
+    const afterRes = await runUntouchedLeadsMorningBellIfDue({ now: afternoon, conn, judgeLeadsFn });
+    expect(afterRes).toEqual({ skipped: true, reason: 'outside_morning_window', count: 0, alerted: false });
+    expect(closedIds).toEqual(['bell-done']);
+
+    closedIds.length = 0;
+    const directRes = await settleUntouchedLeadsMorningBell({ now: NOW, conn, judgeLeadsFn });
+    expect(directRes).toEqual({ checked: 2, closed: 1 });
+    expect(closedIds).toEqual(['bell-done']);
     expect(raiseAdminAlert).not.toHaveBeenCalled();
   });
 });

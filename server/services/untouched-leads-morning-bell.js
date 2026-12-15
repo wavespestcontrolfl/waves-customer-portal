@@ -324,10 +324,39 @@ async function resolveDayCalendar(conn, today, calendar) {
   return { closed: dates };
 }
 
+const parseMeta = (raw) => { if (!raw) return {}; if (typeof raw === 'object') return raw; try { return JSON.parse(raw); } catch { return {}; } };
+
+async function findStillUntouchedIds(conn, leadIds, { now, judgeLeadsFn }) {
+  if (!leadIds.length) return new Set();
+  const rows = await excludeInternalTestLeads(conn('leads').whereIn('id', leadIds), conn).select(LEAD_COLS);
+  if (!rows.length) return new Set();
+  const callLogBySid = await loadCallLogDispositions(conn, rows);
+  const eligible = rows.filter((lead) => isCandidateRow(lead, callLogBySid, now));
+  const touchedIds = await findTouchedLeadIds(conn, eligible, { judgeLeadsFn });
+  return new Set(selectUntouchedLeads(eligible, { now, callLogBySid, touchedIds }).map((l) => String(l.id)));
+}
+
+async function settleUntouchedLeadsMorningBell({ now = new Date(), conn = db, judgeLeadsFn = null } = {}) {
+  const openRows = await NotificationService._private.openToCloser(conn('notifications').where({ recipient_type: 'admin' }), CLOSER_BY)
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${KEY_PREFIX}:%`]).select('id', 'metadata');
+  if (!Array.isArray(openRows) || !openRows.length) return { checked: 0, closed: 0 };
+  const allIds = [...new Set(openRows.flatMap((r) => { const ids = parseMeta(r.metadata).untouched_lead_ids; return Array.isArray(ids) ? ids.map(String) : []; }))];
+  const stillUntouched = await findStillUntouchedIds(conn, allIds, { now, judgeLeadsFn });
+  let closed = 0;
+  for (const row of openRows) {
+    const listed = parseMeta(row.metadata).untouched_lead_ids;
+    if (!Array.isArray(listed) || !listed.length || listed.some((id) => stillUntouched.has(String(id)))) continue;
+    await NotificationService._private.openToCloser(conn('notifications').where({ id: row.id }), CLOSER_BY)
+      .update(NotificationService._private.doneColumns({ by: CLOSER_BY, resolution: 'No listed leads remain untouched in the 1-14 day window', at: now, keepExisting: true, conn }));
+    closed += 1;
+  }
+  return { checked: openRows.length, closed };
+}
+
 async function runUntouchedLeadsMorningBell({ now = new Date(), conn = db, calendar = null, judgeLeadsFn = null } = {}) {
   const today = etDateString(now);
   const cal = await resolveDayCalendar(conn, today, calendar);
-  if (cal?.closed instanceof Set && cal.closed.has(today)) return { skipped: true, reason: 'closed_day', count: 0, alerted: false };
+  if (cal?.closed instanceof Set && cal.closed.has(today)) { await settleUntouchedLeadsMorningBell({ now, conn, judgeLeadsFn }); return { skipped: true, reason: 'closed_day', count: 0, alerted: false }; }
   const rows = await loadAllCandidateLeadRows(conn, now);
   if (!rows.length) {
     await closeOpenMorningBells(conn, { resolution: 'No leads remain in the 1-14 day untouched window', now });
@@ -360,16 +389,16 @@ function isInMorningRunWindowET(now = new Date()) {
 }
 
 async function runUntouchedLeadsMorningBellIfDue({ now = new Date(), conn = db, calendar = null, judgeLeadsFn = null } = {}) {
-  if (!isInMorningRunWindowET(now)) return { skipped: true, reason: 'outside_morning_window', count: 0, alerted: false };
+  if (!isInMorningRunWindowET(now)) { await settleUntouchedLeadsMorningBell({ now, conn, judgeLeadsFn }); return { skipped: true, reason: 'outside_morning_window', count: 0, alerted: false }; }
   const today = etDateString(now);
   const existing = await conn('notifications').where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'dedupeKey' = ?", [`${KEY_PREFIX}:${today}`]).first('id');
-  if (existing) return { skipped: true, reason: 'already_ran_today', count: 0, alerted: false };
+  if (existing) { await settleUntouchedLeadsMorningBell({ now, conn, judgeLeadsFn }); return { skipped: true, reason: 'already_ran_today', count: 0, alerted: false }; }
   return runUntouchedLeadsMorningBell({ now, conn, calendar, judgeLeadsFn });
 }
 
 module.exports = {
-  runUntouchedLeadsMorningBell, runUntouchedLeadsMorningBellIfDue, isInMorningRunWindowET,
-  selectUntouchedLeads, composeUntouchedLeadsAlert, findTouchedLeadIds,
+  runUntouchedLeadsMorningBell, runUntouchedLeadsMorningBellIfDue, settleUntouchedLeadsMorningBell,
+  isInMorningRunWindowET, selectUntouchedLeads, composeUntouchedLeadsAlert, findTouchedLeadIds,
   KEY_PREFIX, CLOSER_BY, MIN_AGE_MS, MAX_AGE_MS, PAGE_SIZE,
 };
