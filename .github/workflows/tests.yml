@@ -149,19 +149,9 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
-      - parallel:
-          - name: Migrate from an empty database
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the second server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the third server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5434/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
+      - uses: ./.github/actions/pg-migrate-cached
+        with:
+          ports: '5432 5433 5434'
       - name: Snapshot clean migrated database on the first server
         run: |
           node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5432/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_test_clean TEMPLATE waves_test')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
@@ -474,19 +464,9 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
-      - parallel:
-          - name: Migrate the first server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the second server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the third server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5434/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
+      - uses: ./.github/actions/pg-migrate-cached
+        with:
+          ports: '5432 5433 5434'
       # Lanes (see the comment above the lanes in the `server` job, which
       # holds the measured minutes). This job runs the other half of that
       # job's work, with the same three-lane layout: foreground steps on the
@@ -866,15 +846,9 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
-      - parallel:
-          - name: Migrate the first server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
-          - name: Migrate the second server
-            env:
-              DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
-            run: npx knex migrate:latest --knexfile server/knexfile.js
+      - uses: ./.github/actions/pg-migrate-cached
+        with:
+          ports: '5432 5433'
       # Each lane has its own Postgres server, as before.
       - name: DB-gated suites, lane ${{ matrix.first }} of 6 (serial, against the migrated database)
         id: db-gated

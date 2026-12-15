@@ -1,0 +1,51 @@
+name: Migrate Postgres 18 test databases (cached schema)
+description: >-
+  Restores a cached pg_dump + globals snapshot of the migrated waves_test
+  database for the exact migration closure hash, falling back cleanly to
+  `knex migrate:latest` on any cache miss or restore error.
+inputs:
+  ports:
+    description: Space-separated Postgres ports to populate (e.g. "5432 5433 5434")
+    required: true
+  pg-image:
+    description: Postgres Docker image matching the job services
+    required: false
+    default: pgvector/pgvector:pg18
+runs:
+  using: composite
+  steps:
+    - name: Compute Postgres 18 schema cache key
+      id: key
+      shell: bash
+      env:
+        PG_IMAGE: ${{ inputs.pg-image }}
+      run: node scripts/ci-pg-schema-cache-key.js
+
+    - name: Restore Postgres 18 schema cache
+      id: restore
+      if: steps.key.outputs.cacheable == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pg18-schema-cache
+        key: ${{ steps.key.outputs.cache_key }}
+
+    - name: Migrate or restore Postgres 18 test databases
+      id: migrate
+      shell: bash
+      env:
+        PG_PORTS: ${{ inputs.ports }}
+        PG_IMAGE: ${{ inputs.pg-image }}
+        CACHE_DIR: ${{ runner.temp }}/pg18-schema-cache
+        CACHE_ALLOWED: ${{ steps.key.outputs.cacheable }}
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: bash scripts/ci-pg-schema-cache.sh
+
+    - name: Save Postgres 18 schema cache
+      if: steps.migrate.outputs.should_save == 'true'
+      # Sibling jobs that miss together race to save the same key; losers print
+      # a harmless warning while the first writer populates the cache.
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pg18-schema-cache
+        key: ${{ steps.key.outputs.cache_key }}
