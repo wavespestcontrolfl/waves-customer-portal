@@ -203,6 +203,16 @@ describe('SMS auto-linked household contact isolation guards (PR 2A)', () => {
       {},
     );
     expect(sharedConfirmed.auto_linked_sms_slot_phones).toBeUndefined();
+
+    // Legitimate confirmation for a number ALREADY in winner's slots must be preserved even if loser copies same number unconfirmed:
+    const preservedWinnerConfirm = dedupeTest.carrySlotPreferenceArrays(
+      { auto_linked_sms_slot_phones: [{ phone_key: '9415550142', source: 'sms_auto_link' }] },
+      { office_confirmed_slot_phones: [{ phone_key: '9415550142', by: 'admin-1', at: '2026-12-14T21:00:00Z' }] },
+      new Set(['9415550142']),
+      makeCustomer({ service_contact_phone: HOUSEHOLD_PHONE }),
+      { service_contact2_phone: HOUSEHOLD_PHONE },
+    );
+    expect(preservedWinnerConfirm.office_confirmed_slot_phones).toBeUndefined();
   });
 
   test('GUARD: merge undo blocks lifting 10-digit login/consent restrictions on a frozen international slot', () => {

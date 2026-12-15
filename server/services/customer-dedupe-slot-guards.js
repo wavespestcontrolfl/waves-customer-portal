@@ -88,9 +88,12 @@ function carrySlotPreferenceArrays(loserPrefs, winnerPrefs, finalSlotKeys, winne
     const moving = (Array.isArray(loserPrefs[key]) ? loserPrefs[key] : []).filter(matchesFinal);
     if (moving.length) carried[key] = [...new Set([...(Array.isArray(winnerPrefs[key]) ? winnerPrefs[key] : []), ...moving])];
   }
+  const winnerOwnCanon = new Set(
+    SLOT_PHONE_COLS.map((c) => phoneIdentityKey(String(winner[c] || ''))).filter(Boolean),
+  );
   const winnerUnconfirmedAuto = restrictionSetsOf(winnerPrefs).unconfirmedAutoLink;
   const loserUnconfirmedAuto = restrictionSetsOf(loserPrefs).unconfirmedAutoLink;
-  const importedUnconfirmed = new Set([...loserUnconfirmedAuto].filter((ck) => movedCanon.has(ck)));
+  const importedUnconfirmed = new Set([...loserUnconfirmedAuto].filter((ck) => movedCanon.has(ck) && !winnerOwnCanon.has(ck)));
   for (const key of ['auto_linked_sms_slot_phones', 'office_confirmed_slot_phones']) {
     const moving = (Array.isArray(loserPrefs[key]) ? loserPrefs[key] : []).filter((e) => {
       const ck = e && e.phone_key ? phoneIdentityKey(String(e.phone_key)) : null;
