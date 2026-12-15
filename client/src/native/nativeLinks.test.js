@@ -198,8 +198,9 @@ describe('nativeLinks', () => {
       expect(navigateToCustomerUrl('https://portal.wavespestcontrol.com/go/review')).toBe(true);
       expect(navigateToCustomerUrl('https://portal.wavespestcontrol.com/?tab=request')).toBe(true);
       expect(navigateToCustomerUrl('https://portal.wavespestcontrol.com/?tab=billing&stripe_setup_flow=portal_add_card&setup_intent=seti_1')).toBe(true);
+      expect(navigateToCustomerUrl('https://portal.wavespestcontrol.com/?request=req-1&requestEvent=evt-2')).toBe(true);
       expect(spa).not.toHaveBeenCalled();
-      expect(assign).toHaveBeenCalledTimes(3);
+      expect(assign).toHaveBeenCalledTimes(4);
     } finally {
       unregister();
       Object.defineProperty(window, 'location', { configurable: true, value: origLoc });

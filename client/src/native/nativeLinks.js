@@ -33,7 +33,7 @@ import { markPageNavigating } from '../lib/staleChunkReload';
 
 const STAFF_OR_API_PATH = /^\/(admin|tech|api)(\/|$)/;
 const SERVER_REDIRECT_PATH = /^\/(l|r|go)(\/|$)/;
-const STRIPE_RETURN_PARAMS = ['stripe_setup_flow', 'setup_intent', 'payment_intent', 'redirect_status'];
+const DOCUMENT_NAV_PARAMS = ['stripe_setup_flow', 'setup_intent', 'payment_intent', 'redirect_status', 'requestEvent'];
 const EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:', 'sms:']);
 const LINK_ROUTES = new Map([['', 'home'], ['l', 'shortlink'], ['estimate', 'estimate']]);
 const ERROR_OUTCOMES = new Set([
@@ -124,7 +124,7 @@ function dispatchLinkRefresh(target) {
 function requiresDocumentNavigation(target) {
   if (SERVER_REDIRECT_PATH.test(target.pathname)) return true;
   if (target.searchParams.get('tab') === 'request') return true;
-  return STRIPE_RETURN_PARAMS.some((k) => target.searchParams.has(k));
+  return DOCUMENT_NAV_PARAMS.some((k) => target.searchParams.has(k));
 }
 
 function canUseSpaNavigator(target, loc) {
