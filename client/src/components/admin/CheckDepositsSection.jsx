@@ -40,30 +40,19 @@ function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRe
   const pending = busyId !== null;
   return (
     <Card data-testid="orphan-check-deposits-card" className="p-4 mb-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-        <div className="text-ui-field font-medium text-zinc-900">Unmatched bank check deposits ({orphans.length})</div>
-        <div className="text-ui-body text-ink-secondary">Capital One mobile deposits with open invoice matches. Pick the invoice before recording.</div>
-      </div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3"><div className="text-ui-field font-medium text-zinc-900">Unmatched bank check deposits ({orphans.length})</div><div className="text-ui-body text-ink-secondary">Capital One mobile deposits with open invoice matches. Pick the invoice before recording.</div></div>
       {orphans.map((o) => {
-        const candidates = Array.isArray(o.candidates) ? o.candidates : [];
-        const pickedId = choice[o.id] || "";
-        const picked = candidates.find((c) => c.invoice_id === pickedId) || null;
+        const candidates = Array.isArray(o.candidates) ? o.candidates : []; const pickedId = choice[o.id] || ""; const picked = candidates.find((c) => c.invoice_id === pickedId) || null;
         return (
           <div key={o.id} className={`grid gap-3 items-center py-3 border-t border-zinc-200 ${isMobile ? "grid-cols-1" : "grid-cols-[minmax(0,1.2fr)_minmax(0,1.6fr)_auto]"}`}>
-            <div className="min-w-0">
-              <div className="font-medium text-zinc-900 u-nums">{fmtCents(o.amount_cents)} · {o.txn_date || "Recent deposit"}</div>
-              <div className="text-ui-meta text-ink-secondary break-words">{o.description || "Mobile Deposit"}{o.account_label ? ` · ${o.account_label}` : ""}</div>
-            </div>
+            <div className="min-w-0"><div className="font-medium text-zinc-900 u-nums">{fmtCents(o.amount_cents)} · {o.txn_date || "Recent deposit"}</div><div className="text-ui-meta text-ink-secondary break-words">{o.description || "Mobile Deposit"}{o.account_label ? ` · ${o.account_label}` : ""}</div></div>
             <div className="min-w-0">
               <Select aria-label={`Select invoice for ${fmtCents(o.amount_cents)} bank deposit`} value={pickedId} onChange={(e) => setChoice((prev) => ({ ...prev, [o.id]: e.target.value }))} disabled={pending}>
                 <option value="">Choose an invoice…</option>
                 {candidates.map((c) => <option key={c.invoice_id} value={c.invoice_id}>{c.invoice_number} — {c.customer_name || "Customer"} ({fmtCents(c.amount_due_cents)})</option>)}
               </Select>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="primary" disabled={pending || !picked} onClick={() => picked && onStartRecord({ orphanId: o.id, expectedAmountCents: o.amount_cents, customerId: picked.customer_id, customerName: picked.customer_name, invoiceIds: [picked.invoice_id], receivedDate: o.txn_date })}>Record check</Button>
-              <Button type="button" variant="secondary" disabled={pending} onClick={() => onDismiss(o)}>{busyId === o.id ? "Dismissing…" : "Dismiss"}</Button>
-            </div>
+            <div className="flex flex-wrap items-center gap-2"><Button type="button" variant="primary" disabled={pending || !picked} onClick={() => picked && onStartRecord({ orphanId: o.id, expectedAmountCents: o.amount_cents, customerId: picked.customer_id, customerName: picked.customer_name, invoiceIds: [picked.invoice_id], receivedDate: o.txn_date })}>Record check</Button><Button type="button" variant="secondary" disabled={pending} onClick={() => onDismiss(o)}>{busyId === o.id ? "Dismissing…" : "Dismiss"}</Button></div>
           </div>
         );
       })}

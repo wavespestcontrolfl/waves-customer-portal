@@ -6,14 +6,20 @@ import { etDateString } from "../../lib/timezone";
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const ALLOWED_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const CLOSED_STATUSES = new Set(["paid", "prepaid", "processing", "void", "draft", "archived", "refunded", "cancelled", "canceled"]);
+const ORPHAN_OPEN_STATUSES = new Set(["sent", "viewed", "overdue"]);
 const UNCOLLECTIBLE_STAMP_RE = /^(payer_billed|chemical_addon_review):/;
 const dueCentsOf = (inv) => { const c = (v) => Math.round((Number(v) || 0) * 100); return Math.max(0, c(inv.total) - c(inv.credit_applied) - c(inv.amount_paid)); };
-const isCollectibleInvoice = (inv) => Boolean(inv && !CLOSED_STATUSES.has(String(inv.status || "").toLowerCase()) && !inv.payer_statement_id && !UNCOLLECTIBLE_STAMP_RE.test(String(inv.scheduled_send_error || "")) && dueCentsOf(inv) > 0);
+const isCollectibleInvoice = (inv, orphanMode = false) => {
+  const st = String(inv?.status || "").toLowerCase();
+  if (!inv || CLOSED_STATUSES.has(st) || inv.payer_statement_id || UNCOLLECTIBLE_STAMP_RE.test(String(inv.scheduled_send_error || "")) || dueCentsOf(inv) <= 0) return false;
+  return !orphanMode || (ORPHAN_OPEN_STATUSES.has(st) && !(Number(inv.amount_paid || 0) > 0) && !inv.payer_id);
+};
 const fmtCents = (cents) => `$${(Number(cents || 0) / 100).toFixed(2)}`;
 const parseDollarsToCents = (raw) => { const m = /^\$?\s*(\d+(?:\.\d{1,2})?)\s*$/.exec(String(raw || "").trim()); return m ? Math.round(Number(m[1]) * 100) : 0; };
 const validatePhoto = (f) => (!f ? "" : f.size > MAX_PHOTO_BYTES ? "Check photo must be 10 MB or smaller." : f.type && !ALLOWED_PHOTO_TYPES.has(f.type) ? "Upload a JPG, PNG, or WebP front check photo." : "");
-function buildCheckFormData({ selectedInvoices, submitCents, checkNumber, receivedDate, note, photo, allowDuplicate, orphanId }) {
+function buildCheckFormData({ customerId, selectedInvoices, submitCents, checkNumber, receivedDate, note, photo, allowDuplicate, orphanId }) {
   const fd = new FormData();
+  if (customerId) fd.append("customerId", customerId);
   fd.append("invoiceIds", JSON.stringify(selectedInvoices.map((i) => i.id)));
   fd.append("amountCents", String(submitCents));
   if (checkNumber.trim()) fd.append("checkNumber", checkNumber.trim());
@@ -120,35 +126,32 @@ function CheckModalFooter({ orphanId, submitCents, totalCents, saving, disabled,
     </>
   );
 }
-async function fetchAllUnpaidInvoices(customerId, adminFetch) {
+async function fetchAllUnpaidInvoices(customerId, adminFetch, orphanMode) {
   const rows = [];
   for (let page = 1; page <= 10; page += 1) {
     const d = await adminFetch(`/admin/invoices?customer_id=${encodeURIComponent(customerId)}&status=unpaid&limit=100&page=${page}`);
     const batch = Array.isArray(d?.invoices) ? d.invoices : [];
-    rows.push(...batch.filter(isCollectibleInvoice));
+    rows.push(...batch.filter((inv) => isCollectibleInvoice(inv, orphanMode)));
     const total = Number(d?.total);
     if (batch.length < 100 || (Number.isFinite(total) && page * 100 >= total)) break;
   }
   return rows;
 }
-function useCustomerInvoices(open, customer, adminFetch, setSelectedIds) {
-  const [invoices, setInvoices] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+function useCustomerInvoices(open, customer, orphanMode, adminFetch, setSelectedIds) {
+  const [invoices, setInvoices] = useState([]); const [loading, setLoading] = useState(false); const [error, setError] = useState("");
   useEffect(() => {
     if (!open || !customer?.id) { setInvoices([]); setError(""); return undefined; }
     let alive = true; setLoading(true); setError("");
-    fetchAllUnpaidInvoices(customer.id, adminFetch)
+    fetchAllUnpaidInvoices(customer.id, adminFetch, orphanMode)
       .then((rows) => { if (!alive) return; setInvoices(rows); const valid = new Set(rows.map((r) => r.id)); setSelectedIds((prev) => new Set([...prev].filter((id) => valid.has(id)))); })
       .catch((err) => { if (alive) { setInvoices([]); setError(err.message || "Could not load open invoices."); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [open, customer, adminFetch, setSelectedIds]);
+  }, [open, customer, orphanMode, adminFetch, setSelectedIds]);
   return { invoices, loading, error };
 }
 function useCustomerSearch(open, customer, query, adminFetch) {
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [results, setResults] = useState([]); const [loading, setLoading] = useState(false);
   useEffect(() => {
     if (!open || customer || query.trim().length < 2) { setResults([]); return undefined; }
     let alive = true; setLoading(true);
@@ -163,8 +166,7 @@ function useCustomerSearch(open, customer, query, adminFetch) {
   return { results, loading };
 }
 function resolveOrphanContext(prefill, receivedDate, todayEt) {
-  const orphanId = prefill?.orphanId || null;
-  const expectedCents = orphanId ? Number(prefill?.expectedAmountCents || 0) : 0;
+  const orphanId = prefill?.orphanId || null; const expectedCents = orphanId ? Number(prefill?.expectedAmountCents || 0) : 0;
   const maxDate = orphanId && prefill?.receivedDate && prefill.receivedDate < todayEt ? prefill.receivedDate : todayEt;
   const banner = expectedCents ? `Matching Capital One mobile deposit (${fmtCents(expectedCents)} on ${prefill.receivedDate || receivedDate}).` : "";
   return { orphanId, expectedCents, maxDate, banner };
@@ -178,7 +180,7 @@ export default function RecordCheckDepositModal({ open, onClose, onRecorded, ini
   const [note, setNote] = useState(""); const [photo, setPhoto] = useState(null);
   const [error, setError] = useState(""); const [dupPrompt, setDupPrompt] = useState(false); const [saving, setSaving] = useState(false);
   const search = useCustomerSearch(open, customer, query, adminFetch);
-  const invState = useCustomerInvoices(open, customer, adminFetch, setSelectedIds);
+  const invState = useCustomerInvoices(open, customer, Boolean(initialPrefill?.orphanId), adminFetch, setSelectedIds);
   useEffect(() => {
     if (!open) return;
     setError(""); setDupPrompt(false); setCheckAmount(""); setCheckNumber(""); setNote(""); setPhoto(null); setQuery("");
@@ -198,7 +200,7 @@ export default function RecordCheckDepositModal({ open, onClose, onRecorded, ini
     if (busyRef.current || !canSubmit) return;
     busyRef.current = true; setSaving(true); setError("");
     try {
-      const res = await adminUpload("/admin/invoices/check-deposits", buildCheckFormData({ selectedInvoices, submitCents, checkNumber, receivedDate, note, photo, allowDuplicate: dupPrompt, orphanId }));
+      const res = await adminUpload("/admin/invoices/check-deposits", buildCheckFormData({ customerId: customer?.id, selectedInvoices, submitCents, checkNumber, receivedDate, note, photo, allowDuplicate: dupPrompt, orphanId }));
       onRecorded?.(res?.check || null); onClose?.();
     } catch (err) {
       const msg = err.message || "Could not record paper check.";

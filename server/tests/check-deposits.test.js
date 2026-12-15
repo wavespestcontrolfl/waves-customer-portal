@@ -593,6 +593,17 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbPendingCheck, ...okDeps() })).rejects.toThrow(/pending paper check.*awaiting Capital One match/i);
     expectUnchanged(dbPendingCheck, 1);
 
+    // 3b) Direct legacy check payment of same amount in window -> requires explicit duplicate confirmation, succeeds once confirmed.
+    const dbDirect = makeFixture({ payments: [{ id: 'pay-dir-1', customer_id: CUST_ID, status: 'paid', processor: null, amount: '175.00', payment_date: '2026-12-12', description: 'Invoice WPC-OLD — check', metadata: '{}' }] });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbDirect, ...okDeps() })).rejects.toThrow(/confirm duplicate check/i);
+    expect(dbDirect._state.check_deposits).toHaveLength(0);
+    const confirmedDirect = await recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', allowDuplicateCheck: true, database: dbDirect, ...okDeps() });
+    expect(confirmedDirect.status).toBe('deposited');
+
+    // 3c) Mismatched expected customerId -> refuses before touching DB.
+    const OTHER_CUST = '99999999-9999-4999-8999-999999999992';
+    await expect(recordCheckDeposit({ customerId: OTHER_CUST, invoiceIds: [INV_1], amountCents: 17500, receivedDate: '2026-12-14', database: dbMismatch, ...okDeps() })).rejects.toThrow(/same customer/i);
+
     // 4) Stale Plaid feed OR mismatched Plaid transaction ID -> MUST refuse.
     const dbStale = makeFixture({ plaid_items: [{ id: 'pi-1', institution_name: 'Capital One', status: 'active', last_synced_at: '2026-12-01T00:00:00Z' }] });
     await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbStale, ...okDeps() })).rejects.toThrow(/unavailable, ambiguous, or stale/i);

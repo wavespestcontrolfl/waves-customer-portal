@@ -392,11 +392,12 @@ function btMatchesOrphanBasics(bt, orphan, amountCents) {
   if (!bt || bt.status !== 'unmatched' || bt.direction !== 'credit' || Math.round(Number(bt.amount || 0) * 100) !== amountCents) return false;
   return Boolean(bt.plaid_transaction_id && orphan?.plaid_transaction_id && String(bt.plaid_transaction_id) === String(orphan.plaid_transaction_id));
 }
-async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents, { env = process.env, nowMs = Date.now() } = {}) {
+async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents, { env = process.env, nowMs = Date.now(), allowDuplicateCheck = false } = {}) {
   if (!btMatchesOrphanBasics(bt, orphan, amountCents)) return { ok: false, reason: 'This bank deposit changed or was already claimed — refresh the page' };
-  const [accounts, claimedIds, pendingChecks] = await Promise.all([
+  const [accounts, claimedIds, pendingChecks, directChecks] = await Promise.all([
     loadPlaidBankAccounts(conn), loadClaimedPlaidIds(conn),
     conn('check_deposits').where({ status: 'received', amount_cents: amountCents }).select('id', 'received_date'),
+    allowDuplicateCheck ? [] : conn('payments').where({ status: 'paid' }).whereNull('processor').whereRaw('LOWER(description) LIKE ?', ['% — check%']).select('id', 'amount', 'payment_date', 'metadata'),
   ]);
   const designated = resolveDesignatedDepositAccount(accounts, env);
   if (!designated || !designatedDepositSyncFresh(designated, nowMs)) return { ok: false, reason: 'Capital One checking feed is unavailable, ambiguous, or stale — wait for sync before matching' };
@@ -405,6 +406,9 @@ async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents,
   if (!isMobileDepositCredit(bankRow, env, String(designated.account_id)) || claimedIds.has(bt.plaid_transaction_id)) return { ok: false, reason: 'This bank deposit changed or was already claimed — refresh the page' };
   const depDate = toDay(bt.txn_date) || toDay(orphan.txn_date);
   if (pendingChecks.some((c) => inCheckWindow(depDate, toDay(c.received_date)))) return { ok: false, reason: 'A pending paper check for this amount is already awaiting Capital One match — wait for reconciliation first' };
+  if (directChecks.some((p) => Math.round(Number(p.amount || 0) * 100) === amountCents && !parseMeta(p.metadata).check_deposit_id && inCheckWindow(depDate, toDay(p.payment_date)))) {
+    return { ok: false, reason: 'A recent check payment for this amount was already recorded directly — confirm duplicate check to proceed' };
+  }
   return { ok: true, depDate };
 }
 module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, loadClaimedPlaidIds, validateBankDepositForManualOrphan, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, computeDepositScanFloor, buildUnambiguousMatches, reconcileCheckDeposits };

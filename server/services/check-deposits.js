@@ -233,7 +233,7 @@ async function loadAndValidateOrphan(conn, rows, ctx, lock) {
   if (Number(orphan.amount_cents) !== ctx.amountCents) throw serviceError(400, `Selected invoices total ($${(ctx.amountCents / 100).toFixed(2)}) must match the bank deposit ($${(Number(orphan.amount_cents) / 100).toFixed(2)})`);
   const bq = orphan.bank_transaction_id ? conn('bank_transactions').where({ id: orphan.bank_transaction_id }) : null;
   const bt = bq ? await (lock ? bq.forUpdate() : bq).first() : null;
-  const check = await ctx.validateOrphanBankFn(conn, orphan, bt, ctx.amountCents);
+  const check = await ctx.validateOrphanBankFn(conn, orphan, bt, ctx.amountCents, { allowDuplicateCheck: ctx.allowDuplicateCheck });
   if (!check?.ok) throw serviceError(409, check?.reason || 'This bank deposit changed or was already claimed — refresh the page');
   const depDate = check.depDate || toDateStr(orphan.txn_date);
   if (depDate && ctx.recDate > depDate) throw serviceError(400, `Date received (${ctx.recDate}) cannot be after the Capital One deposit date (${depDate})`);
@@ -300,7 +300,7 @@ async function lockAndSettleCheckTransaction(database, ctx) {
         await ctx.payCombined.releaseCombinedSessionBeforeCollection(trx, inv, { context: 'recording a check deposit' });
       }
       const lockedRows = await trx('invoices').whereIn('id', ctx.uniqueIds).orderBy('id', 'asc').forUpdate();
-      const { targets } = validateTargetBatch(lockedRows, ctx.uniqueIds, ctx.amountCents, ctx.customerId);
+      const { targets } = validateTargetBatch(lockedRows, ctx.uniqueIds, ctx.amountCents, ctx.expectedCustomerId || ctx.customerId);
       for (const { invoice } of targets) await assertLockedInvoiceGuards(trx, invoice, ctx);
       const claimedOrphan = await claimLockedOrphanInTransaction(trx, ctx, targets);
       const settledItems = [];
@@ -380,10 +380,12 @@ async function recordCheckDeposit(opts = {}) {
   const checkNumber = normalizeCheckNumber(opts.checkNumber);
   const photoMime = validateCheckPhoto(opts.photoFile || null);
   const preloadedRows = await rt.database('invoices').whereIn('id', uniqueIds).orderBy('id', 'asc');
-  const { customerId } = validateTargetBatch(preloadedRows, uniqueIds, opts.amountCents);
+  const expectedCustomerId = opts.customerId ? String(opts.customerId).trim() : null;
+  if (expectedCustomerId && !UUID_RE.test(expectedCustomerId)) throw serviceError(400, 'customerId must be a valid UUID');
+  const { customerId } = validateTargetBatch(preloadedRows, uniqueIds, opts.amountCents, expectedCustomerId);
   const allowDuplicateCheck = Boolean(opts.allowDuplicateCheck);
   const orphanOpts = resolveOrphanOpts(opts);
-  await preflightBatchRefusals(rt.database, preloadedRows, { ...rt, ...orphanOpts, customerId, checkNumber, amountCents: opts.amountCents, recDate, allowDuplicateCheck });
+  await preflightBatchRefusals(rt.database, preloadedRows, { ...rt, ...orphanOpts, customerId, expectedCustomerId, checkNumber, amountCents: opts.amountCents, recDate, allowDuplicateCheck });
   await preflightOpenPis(preloadedRows, rt.inspectPiFn);
   const settlementAt = resolveCheckSettlementAt(recDate);
   const checkDepositId = crypto.randomUUID();
@@ -393,7 +395,7 @@ async function recordCheckDeposit(opts = {}) {
   try {
     let triagedPiById;
     try { triagedPiById = await retireOpenPis(preloadedRows, rt.retirePiFn); } catch (e) { if (e && typeof e === 'object') e.checkTxOutcome = 'rolled_back'; throw e; }
-    result = await lockAndSettleCheckTransaction(rt.database, { ...rt, ...orphanOpts, checkDepositId, customerId, uniqueIds, preloadedRows, amountCents: opts.amountCents, recDate, settlementAt, checkNumber, note, allowDuplicateCheck, uploaded, triagedPiById });
+    result = await lockAndSettleCheckTransaction(rt.database, { ...rt, ...orphanOpts, checkDepositId, customerId, expectedCustomerId, uniqueIds, preloadedRows, amountCents: opts.amountCents, recDate, settlementAt, checkNumber, note, allowDuplicateCheck, uploaded, triagedPiById });
   } catch (err) {
     await cleanupUploadedPhotoAfterError(rt, uploaded, err);
     throw err;

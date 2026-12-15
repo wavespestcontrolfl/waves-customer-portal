@@ -77,7 +77,13 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
       if (url.startsWith("/admin/invoices/check-deposits?")) return { checks: sampleChecks, orphans: sampleOrphans };
       if (url === "/admin/invoices/check-deposits/chk-1/photo-url") return { url: "https://signed.example.invalid/check.jpg", expiresInSeconds: 60 };
       if (url.startsWith("/admin/invoices?customer_id=cust-3")) {
-        return { invoices: [{ id: "inv-open-1", invoice_number: "WPC-TEST-2001", title: "Quarterly pest", status: "overdue", total: "175.00", credit_applied: "0", amount_paid: "0" }] };
+        return {
+          invoices: [
+            { id: "inv-open-1", invoice_number: "WPC-TEST-2001", title: "Quarterly pest", status: "overdue", total: "175.00", credit_applied: "0", amount_paid: "0" },
+            { id: "inv-sched-3", invoice_number: "WPC-TEST-2002", title: "Scheduled", status: "scheduled", total: "175.00", credit_applied: "0", amount_paid: "0" },
+            { id: "inv-part-3", invoice_number: "WPC-TEST-2003", title: "Part paid", status: "sent", total: "200.00", credit_applied: "0", amount_paid: "25.00" },
+          ],
+        };
       }
       if (url === "/admin/invoices/check-deposits/orphans/orp-1/dismiss") return { ok: true };
       return {};
@@ -99,10 +105,13 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     fireEvent.click(recordBtn);
     await waitFor(() => expect(screen.getByText(/Record paper check/i)).toBeInTheDocument());
     await waitFor(() => expect(screen.getByText(/Selected total: \$175\.00/i)).toBeInTheDocument());
+    expect(screen.queryByText("WPC-TEST-2002")).not.toBeInTheDocument();
+    expect(screen.queryByText("WPC-TEST-2003")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Check amount/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Record check \(\$175\.00\)/i }));
     await waitFor(() => expect(adminUpload).toHaveBeenCalledTimes(1));
     expect(adminUpload.mock.calls[0][1].get("orphanId")).toBe("orp-1");
+    expect(adminUpload.mock.calls[0][1].get("customerId")).toBe("cust-3");
 
     fireEvent.click(screen.getByRole("button", { name: /View photo/i }));
     await waitFor(() => expect(screen.getByAltText(/Front of check 1042/i)).toHaveAttribute("src", "https://signed.example.invalid/check.jpg"));
