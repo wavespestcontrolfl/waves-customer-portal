@@ -46,6 +46,10 @@ async function arrivedServiceLabel(scheduledServiceId, override) {
   }
 }
 
+function smsHandoffContext(reservation) {
+  return { reservationId: (reservation && reservation.reservationId) || null };
+}
+
 function normalizePhone(p) {
   if (!p || typeof p !== "string") return "";
   // Canonicalize to bare digits. SMS recipient strings arrive in mixed
@@ -1579,7 +1583,7 @@ const fallbackProvenanceStamp = (opts) => ({
       if (typeof options.withSmsHandoff === 'function') {
         let verdict;
         try {
-          verdict = await options.withSmsHandoff(dispatch);
+          verdict = await options.withSmsHandoff(dispatch, smsHandoffContext(providerHandoffReservation));
         } catch (err) {
           if (!acceptedMessage && dispatchStarted) throw err;
           if (err && err.annualOfferWithheld) {
