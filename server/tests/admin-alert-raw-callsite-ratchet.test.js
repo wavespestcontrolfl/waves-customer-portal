@@ -13,13 +13,14 @@
  */
 const fs = require('fs');
 const path = require('path');
+const {
+  ADMIN_ALERT_SKIP_DIRS: SKIP_DIRS,
+  ADMIN_ALERT_EXCLUDED: EXCLUDED,
+  countRawNotifyCalls: rawCalls,
+} = require('../../scripts/lib/static-ratchet-matchers');
 
 const SERVER_ROOT = path.join(__dirname, '..');
 const BASELINE_PATH = path.join(__dirname, 'fixtures', 'admin-alert-raw-callsites.json');
-const SKIP_DIRS = new Set(['node_modules', 'tests', '__tests__', 'migrations', 'coverage', 'dist']);
-// The definition itself, and the composer's own delegating calls.
-const EXCLUDED = new Set(['services/notification-service.js', 'services/admin-alert-compose.js']);
-const RAW_CALL = /\bnotifyAdmin\s*\(/g;
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -31,11 +32,6 @@ function walk(dir, out = []) {
   }
   return out;
 }
-
-// Comment lines are not call sites.
-const rawCalls = (source) => source.split('\n')
-  .filter((line) => !/^\s*(?:\/\/|\/?\*)/.test(line))
-  .reduce((n, line) => n + (line.match(RAW_CALL) || []).length, 0);
 
 test('no file gains a raw notifyAdmin call; new admin alerts use raiseAdminAlert', () => {
   const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));

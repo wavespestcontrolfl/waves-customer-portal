@@ -51,29 +51,15 @@
  */
 const fs = require('fs');
 const path = require('path');
+const {
+  DATE_SKIP_DIRS: SKIP_DIRS,
+  DATE_HOMES: HOMES,
+  stripDateComments: codeLines,
+  buildDateRules,
+} = require('../../scripts/lib/static-ratchet-matchers');
 
 const SERVER_ROOT = path.join(__dirname, '..');
 const BASELINE_PATH = path.join(__dirname, 'fixtures', 'date-arithmetic-homes.json');
-const SKIP_DIRS = new Set([
-  'node_modules', 'tests', '__tests__', '__mocks__', 'fixtures', 'contract-tests',
-  'migrations', 'seeds', 'coverage', 'dist',
-]);
-
-const HOMES = [
-  'utils/datetime-et.js',
-  'utils/staff-time-work-date.js',
-  'utils/date-only.js',
-];
-const USE = [
-  'Use addETDays / etDateString / etCalendarDaysUntil / validCalendarDate (server/utils/datetime-et.js),',
-  'addStaffWorkDays (server/utils/staff-time-work-date.js)',
-  'or dateOnlyString / validDateOnly (server/utils/date-only.js).',
-].join(' ');
-// One day in ms, as a literal: 86400000, 24 * 60 * 60 * 1000, ...
-const ONE_DAY_MS = '(?:86400000|86_400_000|864e5|8\\.64e7|24 *\\* *60 *\\* *60 *\\* *1000|60 *\\* *60 *\\* *24 *\\* *1000|1000 *\\* *60 *\\* *60 *\\* *24|60 *\\* *24 *\\* *60 *\\* *1000|24 *\\* *3600 *\\* *1000|3600 *\\* *24 *\\* *1000|1000 *\\* *3600 *\\* *24|86400 *\\* *1000|1000 *\\* *86400)';
-const ANY_DAY_MS = new RegExp(`(?<![\\w.])${ONE_DAY_MS}(?![\\w.])`, 'g');
-// n * DAY_MS written with a named constant (local or imported)
-const DAY_MS_NAME = /\b(?:(?:[A-Z][A-Z0-9_]*_)?DAY_?(?:MS|MILLIS|MILLISECONDS)|(?:MS|MILLIS)_(?:PER|IN)_DAY|ONE_DAY\w*|dayMs|DAY_IN_MS)\b\b/g;
 
 // Calendar-day sinks: every export of the helper modules whose name mentions a
 // date or a day, read from the modules so a new helper is covered at once.
@@ -81,53 +67,7 @@ const SINK_NAMES = [...new Set(HOMES.flatMap((home) => {
   const mod = require(path.join(SERVER_ROOT, home));
   return Object.keys(mod).filter((name) => typeof mod[name] === 'function' && /date|day/i.test(name));
 }))];
-const CALENDAR_DAY_SINK = new RegExp(
-  `\\b(?:${SINK_NAMES.join('|')})\\(|\\.toISOString\\(\\)\\s*\\.(?:slice|substring|split)\\(|\\.slice\\(\\s*0\\s*,\\s*10\\s*\\)`,
-);
-
-const DAY_STEP_NAME = '(?:add|plus)(?:[A-Z]\\w*)?Days(?:[A-Z]\\w*)?';
-// function addDays( | const addDays = | x.addDays = ( | addDays: ( | addDays(a, b) {
-const ADD_DAYS_DEFINITION = new RegExp([
-  `\\bfunction\\s+(${DAY_STEP_NAME})\\b`,
-  `\\b(?:const|let|var)\\s+(${DAY_STEP_NAME})\\b(?!\\s*=\\s*require)`,
-  `\\.(${DAY_STEP_NAME})\\s*=\\s*(?:async\\s+)?(?:function\\b|\\(|\\w+\\s*=>)`,
-  `^\\s*(${DAY_STEP_NAME})\\s*:\\s*(?:async\\s+)?(?:function\\b|\\(|\\w+\\s*=>)`,
-  `^\\s*(?:async\\s+)?(${DAY_STEP_NAME})\\s*\\([^)]*\\)\\s*\\{`,
-].join('|'), 'g');
-
-// \d{4}-\d{2}-\d{2} or [0-9]{4}-[0-9]{2}-[0-9]{2}, groups optional, whole pattern is the date
-const DATE_ONLY_LITERAL = /\/\^\(?(?:\\d|\[0-9\])\{4\}\)?-\(?(?:\\d|\[0-9\])\{2\}\)?-\(?(?:\\d|\[0-9\])\{2\}\)?\$?\/[a-z]*/g;
-// the same pattern inside a string: new RegExp('^\\d{4}-\\d{2}-\\d{2}$')
-const DATE_ONLY_STRING = /RegExp\(\s*['"`]\^\(?(?:\\\\d|\[0-9\])\{4\}\)?-\(?(?:\\\\d|\[0-9\])\{2\}\)?-\(?(?:\\\\d|\[0-9\])\{2\}\)?\$?['"`]/g;
-const DATE_ONLY_REGEX = new RegExp(`${DATE_ONLY_LITERAL.source}|${DATE_ONLY_STRING.source}`, 'g');
-
-const RULES = [
-  {
-    id: 'add-days-function',
-    countLine: (rel, line) => [...line.matchAll(ADD_DAYS_DEFINITION)].length,
-    use: `Do not write your own addDays, even one named addETDays. ${USE}`,
-  },
-  {
-    id: 'calendar-day-mutation',
-    // d.setDate(d.getDate() + n), d.setUTCDate(d.getUTCDate() - n)
-    signature: /\bset(?:UTC)?Date\((?:(?!\bset(?:UTC)?Date\()[^;])*?\bget(?:UTC)?Date\(\)\s*[+-]/g,
-    use: `Do not step a Date a day at a time with setDate(getDate() + n). ${USE}`,
-  },
-  {
-    id: 'day-ms-math',
-    // each one-day ms step (literal or DAY_MS-style name) on a line that has a calendar-day sink
-    countLine: (rel, line) => (CALENDAR_DAY_SINK.test(line)
-      ? (line.match(ANY_DAY_MS) || []).length + (line.match(DAY_MS_NAME) || []).length
-      : 0),
-    use: `Do not add or subtract n * 86400000 (24 * 60 * 60 * 1000) to move a calendar day; a day is 23 or 25 hours across a DST seam. ${USE}`,
-  },
-  {
-    id: 'date-only-regex',
-    // /^\d{4}-\d{2}-\d{2}$/, /^(\d{4}-\d{2}-\d{2})/, [0-9] forms, new RegExp('^\\d{4}-...')
-    signature: DATE_ONLY_REGEX,
-    use: 'Do not write your own YYYY-MM-DD regex. To validate strictly, use validDateOnly (server/utils/date-only.js) or validCalendarDate (server/utils/datetime-et.js). To extract the YYYY-MM-DD prefix of a value, use dateOnlyString (server/utils/date-only.js).',
-  },
-];
+const RULES = buildDateRules(SINK_NAMES);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -140,27 +80,6 @@ function walk(dir, out = []) {
   return out;
 }
 
-// Drops comments: whole // lines, /* ... */ blocks (a line that starts one, up
-// to the line that ends it) and trailing ` // note` text. A continuation line
-// that starts with `* 86400000` is code, not a JSDoc line, so it is kept.
-function codeLines(source) {
-  const out = [];
-  let inBlock = false;
-  for (const raw of source.split('\n')) {
-    let line = raw;
-    if (inBlock) {
-      const end = line.indexOf('*/');
-      if (end < 0) continue;
-      line = line.slice(end + 2);
-      inBlock = false;
-    }
-    line = line.replace(/\/\*.*?\*\//g, ' ');
-    if (/^\s*\/\*/.test(line)) { inBlock = true; continue; }
-    if (/^\s*\/\//.test(line)) continue;
-    out.push(line.replace(/\s\/\/\s.*$/, ''));
-  }
-  return out;
-}
 const signatureCount = (signature) => (rel, line) => (line.match(signature) || []).length;
 
 const SOURCES = walk(SERVER_ROOT).map((file) => ({

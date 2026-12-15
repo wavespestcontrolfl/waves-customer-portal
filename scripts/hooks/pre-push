@@ -369,14 +369,13 @@ if [ "$TG_APPLIES" = "1" ]; then
 fi
 
 # ── Static repo-wide ratchets (deterministic, plain Node, no LLM/Jest) ───
-# Runs the 5 static source-scan ratchets (compat shims, raw notifyAdmin,
-# billing rule homes, date arithmetic homes, invoice amount_paid owed math)
-# against committed blobs before local Codex or CI runs.
+# Runs the 3 shared source-scan ratchets (compat shims, raw notifyAdmin,
+# date arithmetic homes) against committed blobs before local Codex or CI runs.
 #   SKIP_STATIC_RATCHETS=1 git push   — skip this check
 SR_APPLIES=0
 if [ -f "$REPO_ROOT/scripts/compat-shim-baseline.json" ] \
   || [ -f "$REPO_ROOT/server/tests/fixtures/date-arithmetic-homes.json" ] \
-  || [ -f "$REPO_ROOT/server/tests/fixtures/billing-rule-homes.json" ] \
+  || [ -f "$REPO_ROOT/server/tests/fixtures/admin-alert-raw-callsites.json" ] \
   || git -C "$REPO_ROOT" cat-file -e "$GUARD_BASE:scripts/compat-shim-baseline.json" 2>/dev/null; then
   SR_APPLIES=1
 fi
