@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-const LAWN = { id: 'svc-1', status: 'confirmed', customerName: 'Pat Sample', customerPhone: '(941) 555-0100', address: '123 Palm Ave, Bradenton, FL 34205', serviceType: 'Lawn Care Treatment' };
+const LAWN = { id: 'svc-1', customerId: 'cust-1', status: 'confirmed', customerName: 'Pat Sample', customerPhone: '(941) 555-0100', address: '123 Palm Ave, Bradenton, FL 34205', serviceType: 'Lawn Care Treatment' };
 const PEST = { id: 'svc-2', status: 'confirmed', customerName: 'Pat Sample', customerPhone: '(941) 555-0100', address: '123 Palm Ave, Bradenton, FL 34205', serviceType: 'Quarterly Pest Control' };
 
 function renderPanel(members) {
@@ -68,5 +68,47 @@ describe('VisitBriefPanel lawn pre-spray checks', () => {
     ]);
     expect(screen.getAllByTestId('visit-brief-lawn-prespray')).toHaveLength(1);
     expect(screen.getAllByText(/Celsius WG is at 2\/2/)).toHaveLength(1);
+  });
+
+  it('locks parent navigation while pre-spray photo AI is in flight without exposing personal tel/sms links when techLine is unknown', async () => {
+    class FixtureFileReader {
+      readAsDataURL() { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); }
+    }
+    class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
+    vi.stubGlobal('FileReader', FixtureFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+
+    let resolveAssess;
+    const request = vi.fn(() => new Promise((r) => { resolveAssess = r; }));
+    const onBusyChange = vi.fn();
+    render(
+      <VisitBriefPanel
+        stop={{ key: 'row:x', isVisit: false, services: [LAWN], primary: LAWN, liveCount: 1 }}
+        detail={{ status: 'ready', byService: { [LAWN.id]: { estimate: null, brief: { brief: null, facts: { access: null, last_visit: null } } } } }}
+        request={request}
+        techLine={{ unknown: true, line: null }}
+        onBusyChange={onBusyChange}
+        onRetry={vi.fn()} onPhotos={vi.fn()} onProject={vi.fn()} onZone={vi.fn()} onLead={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('link', { name: 'Call' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Text' })).toBeNull();
+
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-open'));
+    fireEvent.change(screen.getByLabelText('Add arrival lawn photos'), {
+      target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] },
+    });
+    await waitFor(() => expect(screen.getByTestId('lawn-prespray-photo-submit').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-submit'));
+
+    await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(true));
+    // Personal tel:/sms: links must STILL be suppressed while photo AI is in flight.
+    expect(screen.queryByRole('link', { name: 'Call' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Text' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(/couldn't be checked/i);
+
+    resolveAssess({ success: true, aiAvailable: true, assessment: { id: 'la-ok' }, photoIds: [], visitAssessment: { status: 'complete', observations: 'Clean' } });
+    await screen.findByTestId('lawn-prespray-photo-brief');
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
   });
 });

@@ -120,4 +120,48 @@ describe('LawnPreSprayPhotoCard', () => {
       .map((el) => parseFloat(el.style.fontSize));
     expect(sizes.every((s) => s >= 14)).toBe(true);
   });
+
+  it('uses only valid assessment zones (front, close_up, trouble) and renders an explicit unavailable state when AI fails', async () => {
+    class FixtureFileReader {
+      readAsDataURL() {
+        this.result = 'data:image/jpeg;base64,cGhvdG8=';
+        this.onload({ target: { result: this.result } });
+      }
+    }
+    class FixtureImage {
+      set src(_v) {
+        this.width = 800;
+        this.height = 600;
+        this.onload();
+      }
+    }
+    vi.stubGlobal('FileReader', FixtureFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+
+    const request = vi.fn(async () => ({
+      success: true,
+      aiAvailable: false,
+      assessment: { id: 'la-unavail-1' },
+      visitAssessment: { status: 'unavailable', observations: '' },
+      photoIds: [],
+    }));
+    render(<LawnPreSprayPhotoCard service={LAWN_SVC} request={request} />);
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-open'));
+    expect(screen.queryByRole('button', { name: 'Back or side' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close-up' }));
+    fireEvent.change(screen.getByLabelText('Add arrival lawn photos'), {
+      target: { files: [new File(['x'], 'blade.jpg', { type: 'image/jpeg' })] },
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close-up ✓' }).disabled).toBe(true));
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-submit'));
+
+    const unavail = await screen.findByTestId('lawn-prespray-photo-unavailable');
+    expect(unavail.textContent).toContain('Photo AI unavailable');
+    expect(unavail.textContent).toContain('Photos saved for closeout');
+    expect(screen.queryByTestId('lawn-prespray-photo-brief')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry photo check' })).toBeTruthy();
+
+    const body = JSON.parse(request.mock.calls[0][1].body);
+    expect(body.photos[0].zone).toBe('close_up');
+  });
 });

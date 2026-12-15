@@ -1502,21 +1502,21 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const [photoBusy, setPhotoBusy] = useState(false);
   const callLockTimer = useRef(null);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
-  const busy = [textBusy, callState.busy, presetBusy, photoBusy].some(Boolean);
+  const lineBusy = [textBusy, callState.busy, presetBusy].some(Boolean);
   // …and the panel itself keeps the line mode the action started in while
   // it is in flight: a schedule refresh answering { line: null } (gate off,
   // assignment cleared) or a failed lookup mid-send must not unmount the
   // composer or swap the disabled own-line actions for enabled personal
   // tel:/sms: links — the request can still succeed and a bridge stays
   // locked (codex #4072 r12 P2). The latch clears when the action settles;
-  // the newest answer applies from then on. Busy only ever starts from a
-  // line action, so the held value is the line it started with.
+  // the newest answer applies from then on. Only a phone-line action latches
+  // line mode; photo analysis locks parent navigation without exposing tel:/sms:.
   const heldLine = useRef(null);
-  if (busy) { if (!heldLine.current) heldLine.current = liveLine; } else heldLine.current = null;
-  const line = busy ? heldLine.current : liveLine;
-  const lineUnknown = busy ? false : liveLineUnknown;
+  if (lineBusy) { if (!heldLine.current) heldLine.current = liveLine; } else heldLine.current = null;
+  const line = lineBusy ? heldLine.current : liveLine;
+  const lineUnknown = lineBusy ? false : liveLineUnknown;
   // Publish the lock before a swipe can follow the Sending paint.
-  useLayoutEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useLayoutEffect(() => { onBusyChange?.(lineBusy || photoBusy); }, [lineBusy, photoBusy, onBusyChange]);
   // A dispatch refresh can remove or reassign the stop while its action is
   // in flight; the panel then unmounts without ever reporting false, and
   // the list's busy lock would refuse every header for the rest of the

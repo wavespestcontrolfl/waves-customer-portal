@@ -10,9 +10,9 @@ import {
 
 const PHOTO_CAP = 3;
 const SLOTS = [
-  { key: 'front', label: 'Front' },
-  { key: 'back', label: 'Back or side' },
-  { key: 'trouble', label: 'Problem spot' },
+  { key: 'front', label: 'Front', max: 1 },
+  { key: 'close_up', label: 'Close-up', max: 1 },
+  { key: 'trouble', label: 'Problem spot', max: 2 },
 ];
 const DARK = {
   card: 'var(--tfx-card, #ffffff)',
@@ -37,12 +37,17 @@ const S = {
 const slotLabel = (zone) => SLOTS.find((s) => s.key === zone)?.label || 'Photo';
 const modelLabel = (brief) => (!brief?.model ? '' : (brief.fallbackUsed ? `${brief.model} fallback` : brief.model));
 
+function slotAtCap(photos, slotKey) {
+  const meta = SLOTS.find((s) => s.key === slotKey);
+  if (!meta) return false;
+  return photos.filter((p) => p.zone === slotKey).length >= meta.max;
+}
+
 function appendPhotoBatch(prev, readList, slot) {
   const next = [...prev];
   for (const item of readList) {
     if (next.length >= PHOTO_CAP) break;
-    const canFront = slot !== 'front' || !next.some((p) => p.zone === 'front');
-    next.push({ ...item, zone: slot && canFront ? slot : null });
+    next.push({ ...item, zone: slot && !slotAtCap(next, slot) ? slot : null });
   }
   return next;
 }
@@ -95,7 +100,28 @@ async function readPickedPhotos(files, currentCount) {
   return { error: '', items };
 }
 
+function UnavailableBriefDisplay({ brief, canRetake, onRetake }) {
+  const note = brief.summary || 'Photo AI could not analyze these photos — inspect the turf by hand before mixing.';
+  return (
+    <div data-testid="lawn-prespray-photo-unavailable" style={S.card}>
+      <div style={S.hdr}>
+        <strong style={{ fontSize: 14, color: DARK.amber }}>Photo AI unavailable</strong>
+        <span style={{ fontSize: 14, color: DARK.muted }}>Photos saved for closeout</span>
+      </div>
+      <p style={{ ...S.row, paddingLeft: 10, borderLeft: `3px solid ${DARK.amber}` }}>{note}</p>
+      {canRetake && (
+        <div style={{ marginTop: 8 }}>
+          <button type="button" className="tf-button" onClick={onRetake} style={{ fontSize: 14, padding: '6px 10px' }}>
+            Retry photo check
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PhotoBriefDisplay({ brief, canRetake, onRetake }) {
+  if (brief.status === 'unavailable') return <UnavailableBriefDisplay brief={brief} canRetake={canRetake} onRetake={onRetake} />;
   const model = modelLabel(brief);
   const signals = Array.isArray(brief.signals) ? brief.signals : [];
   const findings = Array.isArray(brief.findings) ? brief.findings : [];
@@ -154,7 +180,7 @@ function PhotoUploaderPanel({ photos, reading, analyzing, error, fileRef, onCanc
       <div style={S.wrap}>
         {SLOTS.map((slot) => {
           const hasSlot = photos.some((p) => p.zone === slot.key);
-          const disabled = analyzing || reading || photos.length >= PHOTO_CAP || (slot.key === 'front' && hasSlot);
+          const disabled = analyzing || reading || photos.length >= PHOTO_CAP || slotAtCap(photos, slot.key);
           return (
             <button key={slot.key} type="button" className="tf-button" disabled={disabled} onClick={() => onSlot(slot.key)} style={{ flex: '1 1 auto', fontSize: 14 }}>
               {slot.label}{hasSlot ? ' ✓' : ''}
