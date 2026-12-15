@@ -12,7 +12,7 @@ function staffRingSummary(staffList) {
 }
 function staffRowHint(member, lockedLast) {
   if (lockedLast) return "Always on while other phones are paused";
-  return member.enabled ? "Receives incoming calls and weekday CALL text rings" : "Paused — skipped on incoming calls and weekday CALL text rings";
+  return member.enabled ? "Receives incoming calls, CALL text rings, and booked callbacks" : "Paused — skipped on incoming calls, CALL text rings, and booked callbacks";
 }
 
 function StaffCallRingRow({ member, busy, onToggle }) {

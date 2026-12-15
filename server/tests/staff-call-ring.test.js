@@ -289,31 +289,55 @@ describe('staff-call-ring service', () => {
     expect(active).toEqual([ADAM, VIRGINIA]);
   });
 
-  test('coalesces concurrent DB reads into one single-flight query with cancellable timeout', async () => {
+  test('coalesces concurrent DB reads into one single-flight Knex thenable execution with cancellable timeout and prevents stale reads overwriting newer commits', async () => {
     let queryCount = 0;
+    let thenCount = 0;
     const timeoutCalls = [];
-    let resolveQuery;
+    const resolvers = [];
     const stubConn = jest.fn(() => {
       queryCount += 1;
-      const p = new Promise((resolve) => { resolveQuery = resolve; });
       const qb = {
         where: () => qb,
-        first: () => Object.assign(p, {
-          timeout: (ms, opts) => { timeoutCalls.push({ ms, opts }); return p; },
-        }),
+        first: () => {
+          const thenable = {
+            timeout: (ms, opts) => { timeoutCalls.push({ ms, opts }); return thenable; },
+            then: (onFulfilled, onRejected) => {
+              thenCount += 1;
+              return new Promise((resolve, reject) => {
+                resolvers.push({ resolve, reject });
+              }).then(onFulfilled, onRejected);
+            },
+          };
+          return thenable;
+        },
       };
       return qb;
     });
 
+    // Two concurrent lookups share one Knex query and invoke .then() exactly ONCE.
     const p1 = staffCallRing.getActiveForwardNumbers(stubConn);
     const p2 = staffCallRing.getActiveForwardNumbers(stubConn);
-    resolveQuery({ value: JSON.stringify({ pausedNumbers: [VIRGINIA] }) });
-    const [r1, r2] = await Promise.all([p1, p2]);
-
+    await Promise.resolve();
     expect(queryCount).toBe(1);
+    expect(thenCount).toBe(1);
     expect(timeoutCalls).toEqual([{ ms: staffCallRing.DB_READ_TIMEOUT_MS, opts: { cancel: true } }]);
-    expect(r1).toEqual([ADAM]);
-    expect(r2).toEqual([ADAM]);
+
+    // Commit a newer pause state while the pre-update read is still in flight.
+    staffCallRing._test.setCachedPausedNumbers([VIRGINIA], stubConn);
+
+    // A lookup started AFTER the commit starts a fresh DB read instead of reusing the stale in-flight read.
+    const pAfter = staffCallRing.getActiveForwardNumbers(stubConn);
+    await Promise.resolve();
+    expect(queryCount).toBe(2);
+    expect(thenCount).toBe(2);
+
+    // Resolve the stale pre-commit read (all-active) AFTER commit: it must NOT overwrite the newer [VIRGINIA] fallback cache.
+    resolvers[0].resolve({ value: JSON.stringify({ pausedNumbers: [] }) });
+    await Promise.all([p1, p2]);
+
+    // Fail the post-commit read so it falls back to the cached last-known state — must still be [VIRGINIA], not stale [].
+    resolvers[1].reject(new Error('pg down'));
+    expect(await pAfter).toEqual([ADAM]);
   });
 
   test('runtime floor guard fails open if stored row pauses every configured number', () => {

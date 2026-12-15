@@ -8,8 +8,9 @@ const { staffNumberE164 } = require('../utils/phone');
 const STAFF_CALL_RING_KEY = 'staff_call_ring';
 const DB_READ_TIMEOUT_MS = 1000;
 let warnedForwardNumberFallback = false;
+let cacheGen = 0;
 let cache = { conn: null, loaded: false, pausedNumbers: [], fetchedAt: 0 };
-let inFlight = { conn: null, promise: null };
+let inFlight = { conn: null, promise: null, gen: 0 };
 const phoneLast4 = (v) => String(v || '').replace(/\D/g, '').slice(-4);
 const maskPhone = (v) => { const d = phoneLast4(v); return d ? `***${d}` : 'unknown'; };
 const errorTag = (e) => String(e?.code || (e?.message === 'STAFF_CALL_RING_TIMEOUT' ? e.message : e?.name) || 'error');
@@ -48,34 +49,29 @@ function parsePausedNumbers(rawValue) {
   const seen = new Set();
   return obj.pausedNumbers.map((x) => staffNumberE164(String(x || '').trim())).filter((e) => e && !seen.has(e) && seen.add(e));
 }
-function setCachedPausedNumbers(pausedNumbers, conn = db, now = Date.now()) { cache = { conn, loaded: true, pausedNumbers: [...pausedNumbers], fetchedAt: now }; }
-function resetCache() { cache = { conn: null, loaded: false, pausedNumbers: [], fetchedAt: 0 }; inFlight = { conn: null, promise: null }; warnedForwardNumberFallback = false; }
-
+function setCachedPausedNumbers(pausedNumbers, conn = db, now = Date.now()) { cacheGen += 1; inFlight = { conn: null, promise: null, gen: 0 }; cache = { conn, loaded: true, pausedNumbers: [...pausedNumbers], fetchedAt: now }; }
+function resetCache() { cacheGen = 0; cache = { conn: null, loaded: false, pausedNumbers: [], fetchedAt: 0 }; inFlight = { conn: null, promise: null, gen: 0 }; warnedForwardNumberFallback = false; }
 function readPausedRowWithTimeout(conn) {
-  if (inFlight.promise && inFlight.conn === conn) return inFlight.promise;
+  if (inFlight.promise && inFlight.conn === conn && inFlight.gen === cacheGen) return inFlight.promise;
   let timer;
+  const gen = cacheGen;
   const query = conn('system_settings').where({ key: STAFF_CALL_RING_KEY }).first('value', 'updated_at');
-  const timed = typeof query?.timeout === 'function' ? query.timeout(DB_READ_TIMEOUT_MS, { cancel: true }) : query;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('STAFF_CALL_RING_TIMEOUT')), DB_READ_TIMEOUT_MS);
-    if (typeof timer.unref === 'function') timer.unref();
-  });
-  Promise.resolve(timed).catch(() => {});
-  const run = Promise.race([Promise.resolve(timed), timeout]).finally(() => {
-    clearTimeout(timer);
-    if (inFlight.promise === run) inFlight = { conn: null, promise: null };
-  });
-  inFlight = { conn, promise: run };
+  const exec = Promise.resolve(typeof query?.timeout === 'function' ? query.timeout(DB_READ_TIMEOUT_MS, { cancel: true }) : query);
+  exec.catch(() => {});
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('STAFF_CALL_RING_TIMEOUT')), DB_READ_TIMEOUT_MS); if (typeof timer.unref === 'function') timer.unref(); });
+  const run = Promise.race([exec, timeout]).finally(() => { clearTimeout(timer); if (inFlight.promise === run) inFlight = { conn: null, promise: null, gen: 0 }; });
+  inFlight = { conn, promise: run, gen };
   return run;
 }
 
 // Always reads DB (1s timeout) so toggles apply immediately across processes;
 // retains the last known list solely as a fallback on transient DB errors.
 async function getPausedForwardNumbers(conn = db, { now = Date.now() } = {}) {
+  const gen = cacheGen;
   try {
     const row = await readPausedRowWithTimeout(conn);
     const paused = parsePausedNumbers(row?.value);
-    setCachedPausedNumbers(paused, conn, now);
+    if (gen === cacheGen) setCachedPausedNumbers(paused, conn, now);
     return [...paused];
   } catch (err) {
     if (cache.loaded && cache.conn === conn) {
