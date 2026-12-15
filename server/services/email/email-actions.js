@@ -10,6 +10,13 @@ const {
   isStaleRegulatoryEmail,
   classifyRegulatoryDigestOnly,
 } = require('./regulatory-email-rules');
+const {
+  OWNER_APPROVED_UNSUB_PROCESSING,
+  OWNER_APPROVED_UNSUB_TRASHED,
+  OWNER_APPROVED_UNSUB_CONFIRMED_TRASHED,
+  OWNER_APPROVED_UNSUB_TRASH_FAILED,
+  maybeHandleOwnerApprovedCleanup,
+} = require('./owner-approved-cleanup');
 const { whereLiveCustomer } = require('../customer-stages');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { emailSourceEvidence, ownMailboxAddress } = require('./email-source-tag');
@@ -875,8 +882,14 @@ async function handleNewsletter(email) {
   // vendor misclassified as a newsletter gets marked important.
   if (await skipIfAuthenticatedKnownSender(email, 'newsletter')) return;
 
-  // Owner ruling 2026-12-01: the email agent only removes spam — never
-  // auto-archive or auto-unsubscribe newsletters, promos, or lead/bid alerts.
+  // 1. Exact senders explicitly approved by the owner for unsubscribe + Trash.
+  // When matched (settled, already claimed by another worker, or parked for
+  // Trash retry), return without overwriting with newsletter_kept.
+  const cleanupOutcome = await maybeHandleOwnerApprovedCleanup(email);
+  if (cleanupOutcome.matched) return;
+
+  // Owner ruling 2026-12-01 (updated 2026-12-15): keep all other newsletters
+  // in inbox — never broad-category auto-archive or auto-unsubscribe.
   await db('emails').where({ id: email.id }).update({
     is_archived: false,
     auto_action: 'newsletter_kept',
@@ -2704,6 +2717,11 @@ module.exports = {
   REGULATORY_ALLOWLIST_DOMAINS,
   REGULATORY_ALERT_STALE_SKIPPED,
   REGULATORY_DIGEST_ONLY,
+  OWNER_APPROVED_UNSUB_PROCESSING,
+  OWNER_APPROVED_UNSUB_TRASHED,
+  OWNER_APPROVED_UNSUB_CONFIRMED_TRASHED,
+  OWNER_APPROVED_UNSUB_TRASH_FAILED,
+  maybeHandleOwnerApprovedCleanup,
   isMunicipalProcurementOutreach,
   isAutomatedGovBidPortalNotice,
   isGovTrainingWebinarPromo,

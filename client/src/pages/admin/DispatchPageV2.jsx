@@ -2184,7 +2184,7 @@ export default function DispatchPageV2({
           <CalendarRemindersStrip
             date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
             refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}
-            inlineIds={inlineReminderIds} onRemindersChange={setRemindersState} onMutate={reminderCtx.refreshAll}
+            inlineIds={inlineReminderIds} onRemindersChange={setRemindersState} onMutate={reminderCtx.refreshAll} onEdit={setEditingReminder}
           />
           <EditReminderModal reminder={editingReminder} currentUserId={fastCompleteOperatorId} {...reminderCtx.modalProps} onClose={() => setEditingReminder(null)} />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)

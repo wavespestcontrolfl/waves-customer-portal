@@ -1232,7 +1232,7 @@ export default function TechHomePage({ section = 'today' }) {
           onRetry={refreshRoute} onOpen={openFieldVisit} busy={navigationBusy} tools={fieldTools} followThrough={<TechFollowThroughCards />}
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
-          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} request={sheetRequest} />}
+          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} onEdit={setEditingReminder} request={sheetRequest} />}
           backgroundHolds={backgroundHoldsStrip} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}

@@ -60,6 +60,56 @@ function ReminderMetaLine({ item, selectedDate }) {
   );
 }
 
+function ReminderCardActions({ item, isPending, isCompleted, isAdmin, isBusy, onApprove, onStatusChange, onEdit }) {
+  if (isPending && isAdmin) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={isBusy} onClick={() => onApprove(item.id, "approve")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-[14px] font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
+          <Check className="h-4 w-4" aria-hidden="true" />
+          Approve
+        </button>
+        <button type="button" disabled={isBusy} onClick={() => onApprove(item.id, "decline")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
+          <X className="h-4 w-4" aria-hidden="true" />
+          Decline
+        </button>
+      </div>
+    );
+  }
+  if (isPending) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "dismissed")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">Cancel</button>
+      </div>
+    );
+  }
+  if (isCompleted) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "active")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          Reopen
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {onEdit && (
+        <button type="button" disabled={isBusy} onClick={() => onEdit(item)} aria-label={`Edit ${item.title}`} className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
+          Edit
+        </button>
+      )}
+      <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "completed")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-emerald-600 bg-white px-3 py-2 text-[14px] font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">
+        <Check className="h-4 w-4" aria-hidden="true" />
+        Done
+      </button>
+      <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "dismissed")} aria-label={`Dismiss ${item.title}`} className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-600 hover:bg-zinc-50 disabled:opacity-50">
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 function ReminderCard({
   item,
   selectedDate,
@@ -67,6 +117,7 @@ function ReminderCard({
   busyId,
   onApprove,
   onStatusChange,
+  onEdit = null,
 }) {
   const isBusy = busyId === item.id;
   const isDriveBy = item.kind === "drive_by";
@@ -129,73 +180,10 @@ function ReminderCard({
           {item.notes && <p className="mt-1 text-[14px] text-zinc-600">{item.notes}</p>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {isPending && isAdmin && (
-            <>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => onApprove(item.id, "approve")}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-[14px] font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
-              >
-                <Check className="h-4 w-4" aria-hidden="true" />
-                Approve
-              </button>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => onApprove(item.id, "decline")}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-                Decline
-              </button>
-            </>
-          )}
-          {isPending && !isAdmin && (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => onStatusChange(item.id, "dismissed")}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-            >
-              Cancel
-            </button>
-          )}
-          {!isPending && !isCompleted && (
-            <>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => onStatusChange(item.id, "completed")}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-emerald-600 bg-white px-3 py-2 text-[14px] font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
-              >
-                <Check className="h-4 w-4" aria-hidden="true" />
-                Done
-              </button>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => onStatusChange(item.id, "dismissed")}
-                aria-label={`Dismiss ${item.title}`}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-600 hover:bg-zinc-50 disabled:opacity-50"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </>
-          )}
-          {isCompleted && (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => onStatusChange(item.id, "active")}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Reopen
-            </button>
-          )}
-        </div>
+        <ReminderCardActions
+          item={item} isPending={isPending} isCompleted={isCompleted} isAdmin={isAdmin} isBusy={isBusy}
+          onApprove={onApprove} onStatusChange={onStatusChange} onEdit={onEdit}
+        />
       </div>
     </div>
   );
@@ -381,6 +369,7 @@ function ReminderSectionList({
   busyId,
   onApprove,
   onStatusChange,
+  onEdit = null,
 }) {
   const openItems = [...pending, ...active];
   return (
@@ -396,6 +385,7 @@ function ReminderSectionList({
               busyId={busyId}
               onApprove={onApprove}
               onStatusChange={onStatusChange}
+              onEdit={onEdit}
             />
           ))}
         </div>
@@ -484,7 +474,7 @@ export function ReminderModalPanel({
   return (
     <div className="space-y-2">
       <p className="text-[14px] text-zinc-600">
-        30 min on schedule · included in auto-dispatch · no customer texts
+        30 min on schedule · timed stops reserve their slot · no customer texts
       </p>
       <AddReminderForm
         date={date}
@@ -568,7 +558,7 @@ export function EditReminderModal({
           </button>
         </div>
         <p className="mt-1 text-[14px] text-zinc-600">
-          Included in drive time &amp; auto-dispatch · no customer texts
+          Timed stops reserve their slot · no customer texts
         </p>
         <AddReminderForm
           key={reminder.id}
@@ -650,6 +640,7 @@ export default function CalendarRemindersStrip({
   inlineIds,
   onRemindersChange,
   onMutate,
+  onEdit = null,
   request,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
@@ -820,6 +811,7 @@ export default function CalendarRemindersStrip({
         busyId={busyId}
         onApprove={handleApprove}
         onStatusChange={handleStatusChange}
+        onEdit={onEdit}
       />
     </section>
   );

@@ -633,39 +633,19 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     email.list_unsubscribe = parsed.list_unsubscribe;
   }
 
-  // Newsletter proof-approval replies are deterministic control messages —
-  // check them before AI classification. Gated + fail-closed inside the
-  // handler; a throw here must never break the sync loop. When the handler
-  // recognizes the email as proof traffic, skip classification entirely:
-  // a control message must not burn a classifier call or risk an
-  // auto-action archiving it.
-  let proofHandled = false;
-  try {
-    const { maybeHandleProofApproval } = require('../newsletter-proof');
-    proofHandled = await maybeHandleProofApproval(email);
-  } catch (err) {
-    logger.error(`[email-sync] Proof-approval check failed for ${email.id}: ${err?.message || err}`);
-  }
-
-  // Content-approval replies ([EA-xxxxxxxx] subjects) are control messages
-  // too: the IMAP poller owns the decision — they must never burn a
-  // classifier call or risk an auto-action archiving/answering them. The
-  // EARLY verdict (computed before the blocklist branch) is reused so a
-  // decision the poller executed between the two points can't flip this
-  // to false (Codex r10).
-  const approvalControl = approvalControlEarly;
-
-  // Control messages never ring AND must never reach the recovery sweep,
-  // which would otherwise read their unclassified row as a crash recovery
-  // and run the classifier (auto-actions) over them. Pre-claim the bell so
-  // the sweep skips them (hook P1). Best-effort: a miss here is caught by
-  // the sweep's own control check.
-  if ((proofHandled || approvalControl) && await bellClaimColumnExists()) {
+  // Deterministic control messages (proof approvals, content approvals) and
+  // owner-approved exact-sender cleanup run before AI classification so they
+  // never burn a classifier call or reach the customer-bell recovery sweep.
+  const preClassifyHandled = await handlePreClassifyEmailHooks(email, { backfill, approvalControlEarly });
+  if (preClassifyHandled && await bellClaimColumnExists()) {
     await settleCustomerEmailBell(email.id).catch(() => {});
   }
 
-  // Classify in background (don't block sync)
-  if (!proofHandled && !approvalControl && (!email.classification || email.classification === 'vendor')) {
+  // Classify in background (don't block sync). During backfill, propagate
+  // skip_approved_cleanup so historical/archived mail is never trashed or
+  // unsubscribed by background newsletter classification.
+  if (!preClassifyHandled && (!email.classification || email.classification === 'vendor')) {
+    const classifyTarget = backfill ? { ...email, skip_approved_cleanup: true } : email;
     const { classifyEmail } = require('./email-classifier');
     if (bellCandidate) {
       // Bell candidates only: classification + bell are AWAITED so the sync
@@ -680,15 +660,37 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       // columns don't exist — fall back to the plain background classify.
       const lease = (await bellClaimColumnExists()) ? await claimCustomerEmailBell(email.id) : null;
       if (lease) {
-        const classified = await classifyOwned(email);
+        const classified = await classifyOwned(classifyTarget);
         await ringCustomerEmailBell(email, { customerId, parsed, classified, lease });
       }
     } else {
-      scheduleBackgroundClassify(email);
+      scheduleBackgroundClassify(classifyTarget);
     }
   }
 
   return true; // new email
+}
+
+async function handlePreClassifyEmailHooks(email, { backfill, approvalControlEarly }) {
+  let handled = Boolean(approvalControlEarly);
+  if (!handled) {
+    try {
+      const { maybeHandleProofApproval } = require('../newsletter-proof');
+      handled = Boolean(await maybeHandleProofApproval(email));
+    } catch (err) {
+      logger.error(`[email-sync] Proof-approval check failed for ${email.id}: ${err?.message || err}`);
+    }
+  }
+  if (!handled && !backfill) {
+    try {
+      const { maybeHandleOwnerApprovedCleanup } = require('./email-actions');
+      const cleanupOutcome = await maybeHandleOwnerApprovedCleanup(email);
+      handled = Boolean(cleanupOutcome?.matched);
+    } catch (err) {
+      logger.error(`[email-sync] Approved-sender cleanup failed for ${email.id} (code=${err?.code || err?.name || 'unknown_error'})`);
+    }
+  }
+  return handled;
 }
 
 const CUSTOMER_EMAIL_BELL_MAX_AGE_MS = 24 * 60 * 60 * 1000;

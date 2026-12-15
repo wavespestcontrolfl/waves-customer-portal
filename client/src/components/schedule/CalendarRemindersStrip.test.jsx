@@ -326,6 +326,7 @@ describe('CalendarRemindersStrip', () => {
       ],
     }));
 
+    const onEdit = vi.fn();
     render(
       <CalendarRemindersStrip
         date="2026-12-04"
@@ -333,12 +334,15 @@ describe('CalendarRemindersStrip', () => {
         currentUserId="admin-1"
         allowCreate={false}
         hideWhenEmpty
+        onEdit={onEdit}
         request={request}
       />
     );
 
     expect(await screen.findByText('Pick up ant gel')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Add Reminder/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Edit Pick up ant gel/i }));
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 'r4', title: 'Pick up ant gel' }));
   });
 
   it('ReminderModalPanel pre-fills time and teammate and posts a reminder', async () => {

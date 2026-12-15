@@ -2202,11 +2202,45 @@ async function sendPreviewHandler(req, res, next) {
     // The priced count lets it refuse a different number before an attempt.
     const satellitePalmCount = satellitePalmCountAwaitingSend(estimate);
     if (satellitePalmCount != null) preview.satellitePalmCount = satellitePalmCount;
+    const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
+    if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
     res.set('Cache-Control', 'private, no-store').json(preview);
   } catch (err) { next(err); }
 }
 
 router.post('/:id/send', sendEstimateHandler);
+router.post('/:id/onsite-assessment-offer', async (req, res, next) => {
+  try {
+    const onsiteSvc = require('../services/onsite-assessment-treat-today');
+    if (!onsiteSvc.isGateLive()) return res.status(404).json({ enabled: false });
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    const outcome = await onsiteSvc.setOnsiteAssessmentOffer(db, {
+      estimate,
+      enabled: req.body?.enabled === true,
+      armedBy: req.technicianId || req.user?.id || 'admin',
+    });
+    if (!outcome.ok) return res.status(outcome.status || 409).json({ error: outcome.error, code: outcome.code });
+    res.json(outcome);
+  } catch (err) { next(err); }
+});
+function validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey, idempotencyKey) {
+  if (!['sms', 'email', 'both'].includes(sendMethod)) return { status: 400, body: { error: 'Invalid sendMethod' } };
+  if (attachPdf && attachServiceGuideKey) {
+    return {
+      status: 400,
+      body: {
+        error: 'Choose either the Estimate PDF or one Service Guide PDF on the first email (max 1 attachment).',
+        code: 'MULTIPLE_FIRST_SEND_PDFS',
+      },
+    };
+  }
+  if (idempotencyKey && !/^[A-Za-z0-9_.:-]{1,120}$/.test(idempotencyKey)) {
+    return { status: 400, body: { error: 'Invalid send attempt identifier' } };
+  }
+  return null;
+}
+
 async function sendEstimateHandler(req, res, next) {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -2222,19 +2256,11 @@ async function sendEstimateHandler(req, res, next) {
     const attachPdf = req.body?.attachPdf === true && sendMethod !== 'sms';
     const rawGuideKey = req.body?.attachServiceGuideKey;
     const attachServiceGuideKey = typeof rawGuideKey === 'string' ? rawGuideKey.trim() : '';
+    const onsiteOfferBinding = require('../services/onsite-assessment-treat-today').offerSendBinding(req.body);
+    const offerTreatToday = onsiteOfferBinding.length > 0;
 
-    if (!['sms', 'email', 'both'].includes(sendMethod)) {
-      return res.status(400).json({ error: 'Invalid sendMethod' });
-    }
-    if (attachPdf && attachServiceGuideKey) {
-      return res.status(400).json({
-        error: 'Choose either the Estimate PDF or one Service Guide PDF on the first email (max 1 attachment).',
-        code: 'MULTIPLE_FIRST_SEND_PDFS',
-      });
-    }
-    if (idempotencyKey && !/^[A-Za-z0-9_.:-]{1,120}$/.test(idempotencyKey)) {
-      return res.status(400).json({ error: 'Invalid send attempt identifier' });
-    }
+    const basicErr = validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey, idempotencyKey);
+    if (basicErr) return res.status(basicErr.status).json(basicErr.body);
     const { ccList, ccField, ccBinding } = assertValidEstimateSendCc({
       ccEmail: req.body?.ccEmail,
       ccEmails: req.body?.ccEmails,
@@ -2247,7 +2273,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     const bindingDocs = parsedDocsBinding.items;
     const { customSmsText, customSmsField, binding: customSmsBinding } = assertValidCustomEstimateSms(req.body, sendMethod, estimate);
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...customSmsBinding, ...ccBinding]);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...onsiteOfferBinding, ...customSmsBinding, ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2284,6 +2310,10 @@ async function sendEstimateHandler(req, res, next) {
       if (preview.messageVersion !== req.body.messageVersion) return res.status(409).json({ error: 'The delivery message changed. Close this dialog and review it again.', code: 'ESTIMATE_REVIEW_STALE' });
       reviewedMessages = preview.messages;
     }
+    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(db, {
+      offerTreatToday, scheduledAt, estimate, estData: parseEstimateData(estimate.estimate_data),
+    });
+    if (onsiteOfferErr) return res.status(onsiteOfferErr.status).json(onsiteOfferErr.body);
     assertEstimateSendable(estimate, { engineReviewAcknowledged, confirmedPalmCount });
     await assertMoveEstimateSendable(db, estimate);
     // A typed satellite palm count passed on this pre-read row (it equals
@@ -2582,7 +2612,10 @@ async function sendEstimateHandler(req, res, next) {
         channels: result.channels,
       });
     }
-    res.json({ success: true, ...result });
+    const onsitePost = await require('../services/onsite-assessment-treat-today').applyPostSendOffer(db, {
+      offerTreatToday, estimate, armedBy: req.technicianId || req.user?.id || 'admin',
+    });
+    res.json({ success: true, ...result, ...onsitePost });
   } catch (err) {
     // err.code rides along so the client can distinguish the engine-review
     // gate (ENGINE_REVIEW_REQUIRED → confirm-and-retry) from other 4xx.

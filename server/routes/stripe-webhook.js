@@ -3152,10 +3152,7 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
   await db('payments')
     .where({ stripe_payment_intent_id: piId })
     .whereNotIn('status', ['paid', 'refunded', 'disputed'])
-    .update({
-      status: 'failed',
-      failure_reason: `${failureMessage}${failureCode ? ` (${failureCode})` : ''}`,
-    });
+    .update(require('../services/stripe-decline-metadata').buildPaymentFailedUpdate(db, paymentIntent, failureMessage, failureCode));
 
   // A combined full-balance PI (payIncludeBalance) is stamped on EVERY
   // allocated invoice, so the processing revert walks all rows carrying

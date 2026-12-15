@@ -573,4 +573,34 @@ describe('saved estimate send confirmation',()=>{
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.customSmsText).toBe(customBody);
  });
+
+ it('shows default-OFF Treat-Today checkbox only when eligible without scheduledAt and sends offerTreatToday when checked',async()=>{
+  const previewWithOffer={
+   ...preview,
+   onsiteAssessmentOffer:{eligible:true,active:false,visitId:'visit-assess-1',serviceLabel:'Quarterly Pest Control',ttlMinutes:30},
+  };
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'
+   ? json({sent:true,channels:{sms:{ok:true,real:true}}})
+   : json(previewWithOffer));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
+  const box=screen.getByRole('checkbox',{name:/Offer to treat today as Visit 1/i});
+  expect(box).not.toBeChecked();
+
+  // Scheduling for later hides and clears the same-day offer checkbox
+  fireEvent.change(screen.getByLabelText('Send later in Eastern time'),{target:{value:'2027-01-10T10:00'}});
+  expect(screen.queryByRole('checkbox',{name:/Offer to treat today as Visit 1/i})).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Send later in Eastern time'),{target:{value:''}});
+
+  const boxAgain=screen.getByRole('checkbox',{name:/Offer to treat today as Visit 1/i});
+  expect(boxAgain).not.toBeChecked();
+  fireEvent.click(boxAgain);
+  expect(boxAgain).toBeChecked();
+
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.offerTreatToday).toBe(true);
+ });
 });

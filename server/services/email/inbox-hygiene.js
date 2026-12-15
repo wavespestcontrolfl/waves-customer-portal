@@ -37,8 +37,18 @@ const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 
 const QUARANTINE_LABEL = 'Quarantine';
 const LEGACY_ARCHIVED_NEWSLETTER_RE = /^newsletter_(unsubscribed|unsub_attempted|archived|processing)/;
+const APPROVED_CLEANUP_KEEP_OUT_OF_INBOX = new Set([
+  'owner_approved_unsub_trashed',
+  'owner_approved_unsub_confirmed_trashed',
+  'owner_approved_unsub_processing',
+]);
+const APPROVED_CLEANUP_TRASHED_ACTIONS = [
+  'owner_approved_unsub_trashed',
+  'owner_approved_unsub_confirmed_trashed',
+];
 
 function shouldRestoreInboxAfterCancel(classification, autoAction) {
+  if (APPROVED_CLEANUP_KEEP_OUT_OF_INBOX.has(autoAction || '')) return false;
   if (classification !== 'marketing_newsletter') return true;
   return !LEGACY_ARCHIVED_NEWSLETTER_RE.test(autoAction || '');
 }
@@ -953,15 +963,30 @@ async function safeDigestCollect(fn, fallback, label) {
 }
 
 /**
- * Collects the morning action sections in isolation (a single query
- * failure degrades that section to empty without blocking the digest).
+ * Last-24h audit count of owner-approved senders moved to Gmail Trash (30-day
+ * recovery window). Uses immutable validated approved_cleanup_at (falling back
+ * to received_at) so Gmail resyncs bumping updated_at never re-count old rows,
+ * and counts all matching rows separately from the bounded sender preview.
  */
-async function collectMorningDigestActionSections(now = new Date()) {
-  const nudges = await safeDigestCollect(() => collectUnansweredNudges(now), [], 'nudge collection');
-  const urgentOps = await safeDigestCollect(() => collectUrgentVendorAndAccountItems(now), [], 'urgent ops collection');
-  const quarantine = await safeDigestCollect(() => collectPendingQuarantinePreview(5), { total: 0, items: [] }, 'quarantine preview');
-  const weeklyGovDigest = await safeDigestCollect(() => collectWeeklyGovDigestSummary(now), { total: 0, items: [] }, 'weekly gov digest collection');
+async function collectApprovedCleanupSummary(now = new Date(), limit = 5) {
+  const since = addETDaysAtWallClock(now, -1);
+  const cleanupSinceSql = "CASE WHEN COALESCE(extracted_data->>'approved_cleanup_at', '') ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}' THEN (extracted_data->>'approved_cleanup_at')::timestamptz ELSE received_at END >= ?";
+  const [countRow] = await db('emails')
+    .whereIn('auto_action', APPROVED_CLEANUP_TRASHED_ACTIONS)
+    .whereRaw(cleanupSinceSql, [since])
+    .count('* as c');
+  const total = parseInt(countRow?.c || 0, 10) || 0;
+  if (total === 0) return { total: 0, items: [] };
+  const items = await db('emails')
+    .whereIn('auto_action', APPROVED_CLEANUP_TRASHED_ACTIONS)
+    .whereRaw(cleanupSinceSql, [since])
+    .orderBy('received_at', 'desc')
+    .limit(limit)
+    .select('id', 'from_address', 'from_name', 'subject', 'gmail_id');
+  return { total, items: Array.isArray(items) ? items : [] };
+}
 
+function formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest }) {
   const segments = [];
   if (nudges.length) {
     segments.push(`Awaiting your reply: ${nudges.slice(0, 5).map(shortEmailLine).join('; ')}.`);
@@ -974,13 +999,34 @@ async function collectMorningDigestActionSections(now = new Date()) {
     const more = quarantine.total > quarantine.items.length ? ` (+${quarantine.total - quarantine.items.length} more)` : '';
     segments.push(`Spam Hold (trashes 8 PM): ${preview}${more}.`);
   }
+  if (approvedCleanup.total > 0) {
+    const senders = [...new Set(approvedCleanup.items.map((r) => r.from_name || r.from_address).filter(Boolean))].slice(0, 4);
+    const senderText = senders.length ? ` (${senders.join(', ')})` : '';
+    segments.push(`Approved cleanup (Trash, 30d undo): ${approvedCleanup.total} trashed${senderText}.`);
+  }
   if (weeklyGovDigest.total > 0) {
     segments.push(`Gov broadcasts (weekly): ${weeklyGovDigest.items.slice(0, 5).map(shortEmailLine).join('; ')}.`);
   }
+  return segments;
+}
+
+/**
+ * Collects the morning action sections in isolation (a single query
+ * failure degrades that section to empty without blocking the digest).
+ */
+async function collectMorningDigestActionSections(now = new Date()) {
+  const nudges = await safeDigestCollect(() => collectUnansweredNudges(now), [], 'nudge collection');
+  const urgentOps = await safeDigestCollect(() => collectUrgentVendorAndAccountItems(now), [], 'urgent ops collection');
+  const quarantine = await safeDigestCollect(() => collectPendingQuarantinePreview(5), { total: 0, items: [] }, 'quarantine preview');
+  const weeklyGovDigest = await safeDigestCollect(() => collectWeeklyGovDigestSummary(now), { total: 0, items: [] }, 'weekly gov digest collection');
+  const approvedCleanup = await safeDigestCollect(() => collectApprovedCleanupSummary(now), { total: 0, items: [] }, 'approved cleanup summary');
+
+  const segments = formatMorningDigestSegments({ nudges, urgentOps, quarantine, approvedCleanup, weeklyGovDigest });
   return {
     nudges,
     urgentOps,
     quarantine,
+    approvedCleanup,
     weeklyGovDigest,
     hasActionItems: nudges.length > 0 || urgentOps.length > 0 || quarantine.total > 0,
     text: segments.length ? ` ${segments.join(' ')}` : '',
@@ -1140,9 +1186,9 @@ async function reconcilePendingDrafts(now = new Date()) {
   // handleNewsletter, whose claim predicate accepts hour-old 'processing'
   // rows (the unsubscribe attempt log keeps live requests once-per-email).
   const staleNewsletters = await db('emails')
-    .where('auto_action', 'newsletter_processing')
+    .whereIn('auto_action', ['newsletter_processing', 'owner_approved_unsub_processing', 'owner_approved_unsub_trash_failed'])
     .where('updated_at', '<', new Date(now.getTime() - 3600000))
-    .select('id', 'gmail_id', 'from_address', 'from_name', 'subject', 'body_text', 'body_html', 'snippet', 'list_unsubscribe', 'list_unsubscribe_post', 'authentication_results', 'auto_action');
+    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'subject', 'body_text', 'body_html', 'snippet', 'list_unsubscribe', 'list_unsubscribe_post', 'authentication_results', 'extracted_data', 'received_at', 'auto_action', 'is_archived', 'label_ids');
   for (const row of staleNewsletters) {
     try {
       const { executeAutoAction } = require('./email-actions');
@@ -1171,6 +1217,7 @@ module.exports = {
   hasStrictDmarcPass,
   quarantineMessage,
   cancelQuarantine,
+  shouldRestoreInboxAfterCancel,
   settleDeferredBlock,
   sweepQuarantine,
   rescueSpamFolder,
@@ -1178,6 +1225,7 @@ module.exports = {
   collectUrgentVendorAndAccountItems,
   collectPendingQuarantinePreview,
   collectWeeklyGovDigestSummary,
+  collectApprovedCleanupSummary,
   collectMorningDigestActionSections,
   reconcilePendingDrafts,
 };
