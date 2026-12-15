@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CHECK_DEPOSIT_RECEIPTS=true (owner 2026-12-15 "do your picks", est. ~$0.07-$0.13/mo Twilio SMS at ~6.6 checks/mo, dark by default [modes: off | shadow | true]: controls whether check-deposit-reconciler enqueues paid invoice receipts via receipt-delivery-queue when a recorded paper check matches a posted Capital One Mobile Deposit in Plaid; off = match/GL only with zero receipts [$0 spend], shadow = log matched checks only with zero receipts [$0 spend], true = enqueue self-pay paid invoice receipts. Owner-flip only. Kill = unset.)
  *   GATE_CUSTOMER_GPS_VISIT_TIMES=true (owner 2026-12-15 "gps when matching", $0/mo, dark by default: allows customer-facing visit-proof drafts from server/services/visit-gps-proof.js to state technician arrival and departure clock times ONLY when Bouncie GPS stops and the visit record agree within 15 minutes; disagreement returns a "checking with the tech" fallback and raises a deduped Schedule admin alert, and coordinates, IMEIs, live truck location, and other customers' stops are never exposed. Read at call time via customerGpsVisitTimesLive(), strict 'true'. Off = returns {enabled:false,status:'gate_off'} with zero DB or Bouncie queries. Kill = unset.)
  *   GATE_PAYMENT_DECLINE_DIAGNOSIS=true (owner 2026-12-15 "ok go" / "do your picks", $0/mo deterministic templates, dark by default: enables Three-Class Stripe decline diagnosis in payment-status-contract.js and email-draft-facts.js using persisted payments.metadata.stripe_decline — Class A states exact safe causes [wallet Apple/Google Pay closed token with physical last4 only, expired card, CVC/number/ZIP mismatch, 3DS verification], Class B and Class C [fraud/stolen/radar/stop-payment] both render identical generic bank-decline copy while Class C raises an admin alert, and insufficient_funds stays generic in automated/unverified contexts and reveals only in staff-approved replies when the verified Bill-To payer asks why. Read at call time via paymentDeclineDiagnosisLive(). Off = legacy generic payment-failed wording byte-identically. Kill = unset.)
  *   GATE_COLD_TEXT_AUTO_REPLY=true (owner 2026-12-14 "do auto text", ~$0.06/mo Twilio SMS, dark by default: sends one immediate 1-segment GSM-7 auto-reply asking for name and street address [plus wavespestcontrol.com/quote only when the texter asked for a quote/price] to verified clean unknown US/NANP non-toll-free service inquiries on non-spoke Waves lines [all 16 spoke domains, lawn spokes, AI chat, tech, and internal lines excluded; daily cap 5/ET day; thread stays unread/needs-reply with bell intact]. Read at call time via coldTextAutoReplyLive(), strict 'true'. Off = no-op [$0 spend]. Owner-flip only. Kill = unset.)
@@ -9593,3 +9594,24 @@ function customerGpsVisitTimesLive(env = process.env) {
 }
 // GATE_CUSTOMER_GPS_VISIT_TIMES reader, on its own line so gate PRs never conflict.
 module.exports.customerGpsVisitTimesLive = customerGpsVisitTimesLive;
+
+// GATE_CHECK_DEPOSIT_RECEIPTS read at CALL time (owner 2026-12-15 "do your picks", DARK by default).
+// Values: 'shadow' (log matched check deposits only, 0 customer receipts), 'true' (enqueue paid
+// self-pay invoice receipts via receipt-delivery-queue when a recorded check matches a posted
+// Capital One Mobile Deposit in Plaid), or unset/'false' (off). Est. ~$0.07-$0.13/mo SMS.
+// Owner-flip only. Kill = unset.
+function checkDepositReceiptsMode(env = process.env) {
+  const raw = String(env.GATE_CHECK_DEPOSIT_RECEIPTS || '').trim().toLowerCase();
+  if (raw === 'true' || raw === 'shadow') return raw;
+  return 'off';
+}
+function checkDepositReceiptsLive(env = process.env) {
+  return checkDepositReceiptsMode(env) === 'true';
+}
+function checkDepositReceiptsShadow(env = process.env) {
+  return checkDepositReceiptsMode(env) === 'shadow';
+}
+// GATE_CHECK_DEPOSIT_RECEIPTS readers, on their own lines so gate PRs never conflict.
+module.exports.checkDepositReceiptsMode = checkDepositReceiptsMode;
+module.exports.checkDepositReceiptsLive = checkDepositReceiptsLive;
+module.exports.checkDepositReceiptsShadow = checkDepositReceiptsShadow;
