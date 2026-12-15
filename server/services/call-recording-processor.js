@@ -11670,9 +11670,8 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
     }
     // One bad-call reason per call (call_log.invalid_reason), read from the signals above. Fail soft.
     await stampInvalidReason(db, call.id, { legacy: extracted, v2: v2ForDisposition, spamVerdict: spamVerdictResult, disposition: decidedDisposition });
-    const enrichCustomerId = verifiedCustomerIdForCall(call, customerId, pendingCrmAddressLink);
-    if (enrichCustomerId) {
-      await enrichFromCall({ customerId: enrichCustomerId, extraction: v2ForDisposition, legacy: extracted, callCreatedAt: call.created_at, callerPhone: clarifyAskTargetPhone(call) });
+    if (customerId) {
+      await enrichFromCall({ customerId: verifiedCustomerIdForCall(call, customerId, pendingCrmAddressLink), extraction: v2ForDisposition, legacy: extracted, callCreatedAt: call.created_at, callerPhone: clarifyAskTargetPhone(call) });
     }
   } catch (zeroTriageErr) {
     logger.warn(`[call-proc] zero-triage layer error for ${maskSid(callSid)}: ${zeroTriageErr.message}`);
@@ -21160,7 +21159,7 @@ const CallRecordingProcessor = {
       try {
         let customer = await db('customers').where({ id: customerId }).first();
         if (customer) {
-          customer = await backfillCustomerFromAppointmentContact(pendingCrmLink.verifiedCustomerId, customer, extracted, contactPhone, { suppressPhone: callerPhoneUnverified });
+          if (!pendingCrmLink.pending) customer = await backfillCustomerFromAppointmentContact(customerId, customer, extracted, contactPhone, { suppressPhone: callerPhoneUnverified });
           const customerValidation = validatePhoneCallAppointmentCustomer(customer, extracted, contactPhone);
           // Email advisory (owner ruling 2026-07-31): file the "collect the
           // email" card whenever the email is missing — INDEPENDENT of the
