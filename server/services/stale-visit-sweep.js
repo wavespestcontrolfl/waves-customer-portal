@@ -219,16 +219,8 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
       `${summary}. Each is a past day the schedule still shows as open — complete (backfill), reschedule, or cancel them from the dashboard's Stale visits card.`,
       {
         link: '/admin/dashboard',
-        // Admit the Activity-only row past default-off bell policy so stale-visit
-        // history lands in Activity and supersedes older rows without ringing the bell.
-        bell: true,
         metadata: {
           dedupeKey: `${CATEGORY}:${signature}`.slice(0, 200),
-          // Owner 2026-12-15 ("ok go", Noise Factory Shutdown): closeout-sweeper
-          // already rings for open/unbilled visits and the Dashboard Stale visits
-          // card stays live, so keep this duplicate sweep as an Activity-only FYI.
-          feed: 'activity',
-          severity: 'fyi',
           summary_signature: signature,
           counts: countsByStatus(visits),
           total: visits.length,
