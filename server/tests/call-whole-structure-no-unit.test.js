@@ -850,6 +850,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       extracted: slabExtracted,
       preAdoptionExtracted: { ...slabExtracted },
       services: CATALOG,
+      transcription: 'Caller: We are building a new home and need a slab pre-treat; crawl space a little tight.',
       v2Extraction: baseV2({
         property: { property_type: 'single_family', service_address: { raw_text: '210 Pine Rd' } },
         service_request: { primary_service_category: 'termite', specific_service_name: 'Slab Pre-Treat Termite Service' },
@@ -933,9 +934,17 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2({
       property: { property_type: 'mobile_home', service_address: { raw_text: 'Lot 12, 100 Example Loop', street_line_1: 'Lot 12, 100 Example Loop' } },
     }))).toBe(AV_UNIT_MISSING);
-    for (const compactLine of ['100 Example Loop Apt2B', '100 Example Loop UnitB', '100 Example Loop Ste12']) {
+    for (const embeddedLine of [
+      '100 Example Loop Apt2B',
+      '100 Example Loop UnitB',
+      '100 Example Loop Ste12',
+      '100 Example Loop Lot B Parrish FL 34219',
+      '100 Example Loop Space A Parrish FL 34219',
+      '100 Example Loop Bldg 3 Parrish FL 34219',
+      '100 Example Loop Building A Parrish FL 34219',
+    ]) {
       expect(run(baseV2({
-        property: { property_type: 'multi_family', service_address: { raw_text: compactLine, street_line_1: compactLine } },
+        property: { property_type: 'multi_family', service_address: { raw_text: embeddedLine, street_line_1: embeddedLine } },
       }))).toBe(AV_UNIT_MISSING);
     }
     expect(run(baseV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(AV_UNIT_MISSING);
@@ -956,6 +965,9 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', whole_building_occupancy: false } }), { scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address_occupancy: 'commercial' } }), { scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { street_line_1: '100 Example Loop', street_line_2: 'B' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Lot B Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Space A Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop Bldg 3 Parrish FL 34219', street_line_1: '100 Example Loop' } } }), { scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ triage_flags: ['multi_property_call'] }), { scalarInputsMatch: true })).toBe(false);
     // Legacy V1-present waivers match live V1 routing (do not apply V1-retired-only secondary_categories rejection).

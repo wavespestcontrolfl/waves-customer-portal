@@ -1456,23 +1456,29 @@ describe('codex #6046 round 11', () => {
       });
       expect(checkDeclinedWdo(declinedWdoV2)).toBe(false);
 
-      // Placeholder specific_service_name ("unknown") for stinging_insect MUST NOT clobber matched_service,
-      // while an unmatched concrete V2 termite service MUST still overwrite a stale V1 WDO match.
+      // Placeholder specific_service_name ("unknown") for stinging_insect (no coarse V2 match) MUST NOT clobber matched_service,
+      // while a conflicting V2 category ("pest_general" + "unknown") MUST overwrite stale V1 WDO with the V2 coarse match,
+      // and an unmatched concrete V2 termite service MUST overwrite a stale V1 WDO match.
       const { v2BookingServiceView } = require('../services/call-recording-processor')._test;
-      if (typeof v2BookingServiceView === 'function') {
-        const view = v2BookingServiceView(
-          { matched_service: 'Bee / Wasp Nest Removal Service', specific_service_name: null },
-          makeV2({ service_request: { primary_service_category: 'stinging_insect', specific_service_name: 'unknown' } }),
-          CATALOG,
-        );
-        expect(view.matched_service).toBe('Bee / Wasp Nest Removal Service');
-        const termiteView = v2BookingServiceView(
-          { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: null },
-          makeV2({ service_request: { primary_service_category: 'termite', specific_service_name: 'Termite Spot Treatment' } }),
-          [...CATALOG, WDO_ROW],
-        );
-        expect(termiteView.matched_service).toBe('Termite Spot Treatment');
-      }
+      expect(typeof v2BookingServiceView).toBe('function');
+      const view = v2BookingServiceView(
+        { matched_service: 'Bee / Wasp Nest Removal Service', specific_service_name: null },
+        makeV2({ service_request: { primary_service_category: 'stinging_insect', specific_service_name: 'unknown' } }),
+        CATALOG,
+      );
+      expect(view.matched_service).toBe('Bee / Wasp Nest Removal Service');
+      const conflictPlaceholderView = v2BookingServiceView(
+        { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: null },
+        makeV2({ service_request: { primary_service_category: 'pest_general', specific_service_name: 'unknown' } }),
+        [...CATALOG, WDO_ROW],
+      );
+      expect(conflictPlaceholderView.matched_service).toBe('General Pest Control');
+      const termiteView = v2BookingServiceView(
+        { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: null },
+        makeV2({ service_request: { primary_service_category: 'termite', specific_service_name: 'Termite Spot Treatment' } }),
+        [...CATALOG, WDO_ROW],
+      );
+      expect(termiteView.matched_service).toBe('Termite Spot Treatment');
     });
   });
 });

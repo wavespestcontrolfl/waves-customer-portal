@@ -8594,11 +8594,10 @@ function adoptedV2MatchedService(extracted, v2Flat, v2Extraction, services) {
     return rawSpecific;
   }
   if (!v2Flat.matched_service) return null;
+  if (v2Flat.specific_service_name) return rawSpecific || v2Flat.matched_service;
   const v2Category = v2Flat.primary_service_category || v2Extraction?.service_request?.primary_service_category;
-  if (!rawSpecific && extracted?.matched_service && !PRECISE_V2_MATCH_CATEGORIES.has(v2Category)) {
-    return null;
-  }
-  return rawSpecific || v2Flat.matched_service;
+  if (!extracted?.matched_service || PRECISE_V2_MATCH_CATEGORIES.has(v2Category)) return v2Flat.matched_service;
+  return null;
 }
 
 function v2BookingServiceView(extracted = {}, v2Extraction = null, services) {
@@ -27708,6 +27707,7 @@ CallRecordingProcessor._test = {
   voicemailChannelFor,
   summarizeCustomerServiceContext,
   resolveSchedulableCallService,
+  v2BookingServiceView,
   wholeStructureUnitWaiverForCall,
   callIsPreConstructionPretreat,
   businessWholeBuildingUnitWaiverForCall,

@@ -1257,11 +1257,17 @@ const FLOOR_SCOPE_RE = '(?:(?:first|second|third|fourth|1st|2nd|3rd|4th|top|bott
 const BUILDING_DET_RE = '(?:(?:the|a|an|this|that|our|my)\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)';
 const EQUIPMENT_UNIT_PREFIX_RE = '(?<!\\b(?:a\\/?c|hvac|air(?:\\s+conditioning)?|cooling|heating|heat\\s+pump|condenser|compressor|handler|window|wall|roof(?:top)?|garage|storage|shed|pool|pump|filter|control|power|main|backup|generator)\\s+)';
 const ADDRESS_HASH_UNIT_RE = /#\s*[a-z0-9]+\b/i;
+const ADDRESS_EMBEDDED_UNIT_RE = /(?:#\s*[a-z0-9]+|\b(?:lot|spc|space|bldg|building|trlr|trailer|slip|rm|room|flr|floor|ste|suite|apt|apartment|unit|bay)\.?\s*#?\s*(?:\d+[a-z]?|[a-z])|\b(?:lot|spc|bldg|trlr|rm|flr|ste|apt|unit|bay)\d+[a-z]?|\b(?:apt|unit|bldg)[a-z])\b/i;
 const ACCESS_CODE_HASH_RE = /\b(?:gate|access|door|entry|alarm|lockbox|lock\s+box|keypad|security|pin|box)\s*(?:code|pin|number|#)?\s*(?:is\s*)?#\s*[a-z0-9]+\b/gi;
 const UNIT_LEVEL_WORDING_RE = new RegExp(
-  `\\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\\.\\s*#?|\\s+#?)[a-z0-9]+|(?:apt|unit|ste|suite|lot|spc|bay)\\d+[a-z]?|(?:apt|unit)[a-z]\\b|${EQUIPMENT_UNIT_PREFIX_RE}units?|(?:lot|spc|space)\\s*#?\\s*\\d+[a-z]?|bay\\s*#?\\s*\\d+[a-z]?|bay\\s+[a-z]\\b|(?:our|my|the|this|that|each|single|one)\\s+bay\\b|side\\s*#?\\s*(?:[a-z0-9]|one|two|three|four)\\b|the\\s+[a-z0-9]\\s+side\\b|[a-z0-9]\\s+side\\s+of\\s+${BUILDING_DET_RE}\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|half)\\s+of\\s+${BUILDING_DET_RE}\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half)\\s+only\\b|${FLOOR_SCOPE_RE}\\s+(?:only|of\\s+${BUILDING_DET_RE})\\b|(?:only|just)\\s+(?:(?:own|rent|lease|buy|buying|need|want)\\s+)?(?:the\\s+)?(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|${FLOOR_SCOPE_RE})\\b|(?:for|on|in|inspect|treat|check|spray)\\s+(?:the\\s+)?${FLOOR_SCOPE_RE}\\b|(?:for|on|in|inspect|treat|check|spray|do)\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half)\\b(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b`,
+  `\\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\\.\\s*#?|\\s+#?)[a-z0-9]+|(?:apt|unit|ste|suite|lot|spc|bldg|trlr|bay)\\d+[a-z]?|(?:apt|unit|bldg)[a-z]\\b|${EQUIPMENT_UNIT_PREFIX_RE}units?|(?:lot|spc)\\s*#?\\s*(?:\\d+[a-z]?|[a-z])\\b(?!\\s+(?:day|week|month|year|time|more|less|bit|little|lot))|(?<!crawl\\s+)space\\s*#?\\s*(?:\\d+[a-z]?|[a-z])\\b(?!\\s+(?:little|bit|few|lot|couple|problem|issue|to|for|with|and|or|that|is|was|very|pretty|really|more|less))|bldg\\.?\\s*#?\\s*(?:\\d+[a-z]?|[a-z])\\b|building\\s*#?\\s*(?:\\d+[a-z]?|[b-z])\\b|building\\s+#a\\b|(?:trlr|trailer)\\s*#?\\s*(?:\\d+[a-z]?|[a-z])\\b|bay\\s*#?\\s*\\d+[a-z]?|bay\\s+[a-z]\\b|(?:our|my|the|this|that|each|single|one)\\s+bay\\b|side\\s*#?\\s*(?:[a-z0-9]|one|two|three|four)\\b|the\\s+[a-z0-9]\\s+side\\b|[a-z0-9]\\s+side\\s+of\\s+${BUILDING_DET_RE}\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|half)\\s+of\\s+${BUILDING_DET_RE}\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half)\\s+only\\b|${FLOOR_SCOPE_RE}\\s+(?:only|of\\s+${BUILDING_DET_RE})\\b|(?:only|just)\\s+(?:(?:own|rent|lease|buy|buying|need|want)\\s+)?(?:the\\s+)?(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|${FLOOR_SCOPE_RE})\\b|(?:for|on|in|inspect|treat|check|spray)\\s+(?:the\\s+)?${FLOOR_SCOPE_RE}\\b|(?:for|on|in|inspect|treat|check|spray|do)\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half)\\b(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b`,
   'i',
 );
+
+function addressLineHasUnit(line) {
+  const s = String(line || '');
+  return Boolean(unitAnywhereOnLine(s)) || ADDRESS_EMBEDDED_UNIT_RE.test(s);
+}
 
 function isWholeStructureService({ serviceKey = null } = {}) {
   return !!serviceKey && WHOLE_STRUCTURE_SERVICE_KEYS.has(String(serviceKey));
@@ -1289,7 +1295,7 @@ function applyWholeStructureUnitWaiver(av, opts = {}) {
   if (!isWholeStructureService(opts) || !isMissingUnitNumber(av)) return av;
   const confirmedBusiness = av.addressUse?.business === true && av.addressUse?.residential === false;
   if ([av.inServiceArea !== true, Boolean(av.hasUnconfirmed), Boolean(av.hasReplaced), opts.commercial === true, opts.partialOccupancy === true, opts.hasUnitLine === true, confirmedBusiness].includes(true)) return av;
-  if ((opts.addressLines || []).some((l) => Boolean(unitAnywhereOnLine(String(l || ''))) || ADDRESS_HASH_UNIT_RE.test(String(l || '')))) return av;
+  if ((opts.addressLines || []).some(addressLineHasUnit)) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
   const cleanText = String(opts.text || '').replace(ACCESS_CODE_HASH_RE, ' ');
   if (UNIT_LEVEL_WORDING_RE.test(cleanText) || ADDRESS_HASH_UNIT_RE.test(cleanText)) return av;
@@ -1450,7 +1456,7 @@ function residentialWaiverCarriesToCandidate(stored, candidate, transcript) {
     [prop.whole_building_occupancy, prop.whole_building_occupancy_final].includes(false),
     prop.service_address_occupancy === 'commercial',
     Boolean(String(addr.street_line_2 || '').trim()),
-    lines.some((l) => Boolean(unitAnywhereOnLine(String(l)))),
+    lines.some(addressLineHasUnit),
   ].includes(true);
   if (hasDisqualifier) return false;
   const serviceKey = waiver.service;
