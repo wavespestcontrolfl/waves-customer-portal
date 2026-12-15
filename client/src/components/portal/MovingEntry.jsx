@@ -7,6 +7,7 @@
 // and nothing renders.
 import { useEffect, useState } from 'react';
 import api from '../../utils/api';
+import useOptionalNavigate from '../../hooks/useOptionalNavigate';
 import { showCustomerAlert } from '../brand/CustomerDialogHost';
 
 // The live cancel-card promise (cancellation-resolution templates.js moving_transfer).
@@ -14,11 +15,12 @@ export const MOVING_HEADLINE = 'Take WaveGuard with you';
 export const MOVING_BODY = 'Your history and your WaveGuard level come along, with no setup fee at the new place.';
 
 // Opens the customer's moving page. Returns false when it could not.
-export async function openMovingPage() {
+export async function openMovingPage(navigate = null) {
   try {
     const { path } = await api.startMove();
     if (!path || !String(path).startsWith('/moving/')) throw new Error('No moving page');
-    window.location.assign(path);
+    if (typeof navigate === 'function') navigate(path);
+    else window.location.assign(path);
     return true;
   } catch (err) {
     showCustomerAlert(err?.message || 'We could not open the moving page. Please try again, or call us.');
@@ -51,10 +53,11 @@ export function useMovingEntry(ask = true) {
 // smallLinkButton are style objects.
 export default function MovingEntry({ enabled, variant = 'section', styles = {} }) {
   const [busy, setBusy] = useState(false);
+  const routerNavigate = useOptionalNavigate();
   if (!enabled) return null;
   const open = async () => {
     setBusy(true);
-    const opened = await openMovingPage();
+    const opened = await openMovingPage(routerNavigate);
     if (!opened) setBusy(false);
   };
   if (variant === 'link') {

@@ -14,11 +14,11 @@ import api from '../../utils/api';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
 import useIsMobile from '../../hooks/useIsMobile';
+import { useBiometricLock } from '../BiometricGate';
 import { fmtMoney } from '../../lib/money';
 import { formatETDateOnly } from '../../lib/timezone';
 import { COLORS as B, FONTS } from '../../theme-brand';
-import { WAVES_SUPPORT_PHONE_DISPLAY } from '../../constants/business';
-import { makeRequestId } from './PortalMessages';
+import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL, WAVES_SUPPORT_SMS_TEL } from '../../constants/business';
 
 const CADENCE = {
   quarterly: 'every three months',
@@ -34,7 +34,7 @@ const STEP_TITLE = {
   review: 'Review your new plan',
   done: 'Your plan is changed',
 };
-const FEWER_VISITS_SENTENCE = "I'd like fewer pest control visits.";
+const WAVES_SUPPORT_EMAIL = 'contact@wavespestcontrol.com';
 const GENERIC_ERROR = 'Something went wrong — please try again.';
 const CHANGED_SENTENCE = 'Your schedule changed — please review the new dates.';
 const UNAVAILABLE_SENTENCE = "We can't make this change online for your plan.";
@@ -71,48 +71,37 @@ export function usePestFrequency(enabled) {
   return { data, reload };
 }
 
-// The "send this to the office" action. Nothing is sent until the customer
-// taps "Send message". One request id per sentence, kept across retries, so a
-// retry never saves the message twice.
-function OfficeMessage({ sentence, linkLabel, ui }) {
-  const [state, setState] = useState('idle'); // idle | ask | sending | sent | failed
-  const requestRef = useRef(null);
-  const linkStyle = {
-    background: 'none', border: 'none', padding: '8px 0', minHeight: 44, color: B.glassNavy,
-    fontWeight: 700, fontSize: 14, fontFamily: FONTS.body, cursor: 'pointer', textDecoration: 'underline', textAlign: 'left',
+// Direct office contact links matching PortalMessages (Dec 3 #9198) —
+// /portal-messages compose is retired, so fewer-visit and unavailable-plan
+// requests go through SMS, phone, or email directly.
+function OfficeContactLinks({ note, ui }) {
+  const linkBtn = {
+    ...ui.secondaryAction,
+    textDecoration: 'none',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
   };
-  const send = async () => {
-    if (state === 'sending') return;
-    setState('sending');
-    try {
-      if (requestRef.current?.text !== sentence) requestRef.current = { id: makeRequestId(), text: sentence };
-      await api.sendPortalMessage(sentence, requestRef.current.id);
-      setState('sent');
-    } catch {
-      setState('failed');
-    }
-  };
-  if (state === 'sent') {
-    return <div role="status" style={{ fontSize: 14, color: ui.shell.text, lineHeight: 1.5 }}>Sent. We&apos;ll answer in Messages.</div>;
-  }
-  if (state === 'idle') {
-    return <button type="button" style={linkStyle} onClick={() => setState('ask')}>{linkLabel}</button>;
-  }
   return (
     <div style={{ display: 'grid', gap: 10 }}>
-      <div style={{ fontSize: 14, color: ui.shell.muted, lineHeight: 1.5 }}>
-        We&apos;ll send this to the office: &quot;{sentence}&quot;
+      {note && <div style={{ fontSize: 14, color: ui.shell.muted, lineHeight: 1.5 }}>{note}</div>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <a
+          href={WAVES_SUPPORT_SMS_TEL}
+          data-glass-accent=""
+          data-glass-size="primary"
+          style={{ ...ui.primaryAction, width: 'auto', minHeight: 44, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+        >
+          Text Waves
+        </a>
+        <a href={WAVES_SUPPORT_PHONE_TEL} style={linkBtn}>
+          Call {WAVES_SUPPORT_PHONE_DISPLAY}
+        </a>
+        <a href={`mailto:${WAVES_SUPPORT_EMAIL}`} style={linkBtn}>
+          Email Us
+        </a>
       </div>
-      {state === 'failed' && <div role="alert" style={ERROR_TEXT}>{GENERIC_ERROR}</div>}
-      <button
-        type="button"
-        data-glass-accent=""
-        style={{ ...ui.secondaryAction, opacity: state === 'sending' ? 0.55 : 1 }}
-        disabled={state === 'sending'}
-        onClick={send}
-      >
-        {state === 'sending' ? 'Sending…' : 'Send message'}
-      </button>
     </div>
   );
 }
@@ -130,27 +119,21 @@ function sheetStyles(ui) {
 }
 
 // A failed step. The server's "not available for this plan" keeps the office
-// path: a message for the frequency the customer chose, or the phone number
-// when Messages is off for this account.
-function StepError({ error, chosen, ui, messagesEnabled }) {
+// path through direct Text, Call, or Email links.
+function StepError({ error, ui }) {
   if (!error) return null;
   if (error.kind !== 'unavailable') return <div role="alert" style={ERROR_TEXT}>{error.text}</div>;
   const { softBox, prose } = sheetStyles(ui);
-  if (!messagesEnabled) {
-    return <div role="alert" style={{ ...softBox, ...prose }}>{UNAVAILABLE_SENTENCE} Call us at {WAVES_SUPPORT_PHONE_DISPLAY}.</div>;
-  }
   return (
-    <div role="alert" style={softBox}>
-      <div style={prose}>{UNAVAILABLE_SENTENCE} Send us a message and we&apos;ll take care of it.</div>
-      <div style={{ marginTop: 6 }}>
-        <OfficeMessage sentence={`I'd like pest control visits ${cadenceOf(chosen)}.`} linkLabel="Send us a message" ui={ui} />
-      </div>
+    <div role="alert" style={{ ...softBox, display: 'grid', gap: 10 }}>
+      <div style={prose}>{UNAVAILABLE_SENTENCE} Text, call, or email us and we&apos;ll take care of it.</div>
+      <OfficeContactLinks ui={ui} />
     </div>
   );
 }
 
 // Step 1: the plan today and each plan with more visits, priced.
-function ChooseStep({ data, ui, busy, messagesEnabled, onChoose, children }) {
+function ChooseStep({ data, ui, busy, onChoose, children }) {
   const { softBox, heading, line, prose } = sheetStyles(ui);
   const current = data.current || {};
   const options = listOf(data.options);
@@ -178,9 +161,10 @@ function ChooseStep({ data, ui, busy, messagesEnabled, onChoose, children }) {
           ))}
         </div>
       )}
-      {messagesEnabled && (
-        <OfficeMessage sentence={FEWER_VISITS_SENTENCE} linkLabel="Want fewer visits? Send us a message." ui={ui} />
-      )}
+      <div style={{ ...softBox, display: 'grid', gap: 8 }}>
+        <div style={heading}>Want fewer visits?</div>
+        <OfficeContactLinks note="Text, call, or email our local team and we'll adjust your plan." ui={ui} />
+      </div>
     </>
   );
 }
@@ -337,8 +321,9 @@ function SheetFrame({ title, ui, dialogRef, onClose, children }) {
   );
 }
 
-function PestFrequencyOverlay({ data, ui, messagesEnabled, onClose, onChanged }) {
-  useLockBodyScroll(true);
+function PestFrequencyOverlay({ data, ui, onClose, onChanged }) {
+  const unlocked = !useBiometricLock();
+  useLockBodyScroll(unlocked);
   const [step, setStep] = useState('choose'); // choose | review | done
   const [chosen, setChosen] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -355,7 +340,7 @@ function PestFrequencyOverlay({ data, ui, messagesEnabled, onClose, onChanged })
     onClose();
     if (step === 'done') onChanged();
   };
-  const dialogRef = useModalFocus(true, closeOverlay);
+  const dialogRef = useModalFocus(unlocked, closeOverlay);
 
   // One look at a time. While a look at a plan still runs, the server answers
   // a second one with "try again", so a new choice waits for the last request
@@ -421,15 +406,12 @@ function PestFrequencyOverlay({ data, ui, messagesEnabled, onClose, onChanged })
     setStep('choose');
   };
 
-  const stepError = <StepError error={error} chosen={chosen} ui={ui} messagesEnabled={messagesEnabled} />;
+  if (!unlocked) return null;
+  const stepError = <StepError error={error} ui={ui} />;
   return (
     <SheetFrame title={STEP_TITLE[step]} ui={ui} dialogRef={dialogRef} onClose={closeOverlay}>
-      {step === 'choose' && (
-        <ChooseStep data={data} ui={ui} busy={previewing} messagesEnabled={messagesEnabled} onChoose={runPreview}>{stepError}</ChooseStep>
-      )}
-      {step === 'review' && (
-        <ReviewStep preview={preview} ui={ui} busy={confirming || previewing} confirming={confirming} onConfirm={confirm} onBack={back}>{stepError}</ReviewStep>
-      )}
+      {step === 'choose' && <ChooseStep data={data} ui={ui} busy={previewing} onChoose={runPreview}>{stepError}</ChooseStep>}
+      {step === 'review' && <ReviewStep preview={preview} ui={ui} busy={confirming || previewing} confirming={confirming} onConfirm={confirm} onBack={back}>{stepError}</ReviewStep>}
       {step === 'done' && <DoneStep result={result} ui={ui} onDone={closeOverlay} />}
     </SheetFrame>
   );
@@ -437,7 +419,7 @@ function PestFrequencyOverlay({ data, ui, messagesEnabled, onClose, onChanged })
 
 // The My Plan entry plus its sheet. data = usePestFrequency().data; renders
 // nothing unless the server said available. onChanged re-runs the tab's loads.
-export default function PestFrequencyChange({ data, ui, messagesEnabled = false, onChanged = () => {} }) {
+export default function PestFrequencyChange({ data, ui, onChanged = () => {} }) {
   const [open, setOpen] = useState(false);
   if (data?.available !== true) return null;
   return (
@@ -449,7 +431,6 @@ export default function PestFrequencyChange({ data, ui, messagesEnabled = false,
         <PestFrequencyOverlay
           data={data}
           ui={ui}
-          messagesEnabled={messagesEnabled}
           onClose={() => setOpen(false)}
           onChanged={onChanged}
         />

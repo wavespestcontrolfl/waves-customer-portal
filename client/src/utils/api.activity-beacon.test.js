@@ -26,4 +26,16 @@ describe('activity beacon transport', () => {
     const { default: api } = await import('./api.js');
     expect(await api.sendActivityBeacon('/customer/activity/page-view', { route: '!' })).toBeNull();
   });
+
+  it('keeps the /feed/ GET cache across non-cacheable GETs and clears it only on mutations', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })));
+    const { default: api } = await import('./api.js');
+    api.getCache.set('anon:/feed/weather', { data: { temp: 82 }, ts: Date.now() });
+
+    await api.request('/customer-notifications/unread-count');
+    expect(api.getCache.has('anon:/feed/weather')).toBe(true);
+
+    await api.request('/customer/profile', { method: 'PUT', body: JSON.stringify({ ok: true }) });
+    expect(api.getCache.size).toBe(0);
+  });
 });

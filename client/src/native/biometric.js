@@ -4,6 +4,7 @@ import { isNativeApp } from './platform';
 // An older app build can lack the native side while the JS package still
 // imports; the probe then never settles. Cap it so the lock cannot hang.
 const PROBE_TIMEOUT_MS = 5000;
+const PROBE_TIMEOUT = Symbol('probe-timeout');
 
 function nativePluginPresent() {
   try { return Capacitor.isPluginAvailable('BiometricAuthNative'); } catch { return false; }
@@ -30,6 +31,26 @@ export const NEEDS_PHONE_CODE = 'needs-phone-code';
 let biometryUnavailable = false;
 let pluginBroken = false;
 
+function isBiometryLockout(info, BiometryErrorType) {
+  const code = info?.code;
+  return (BiometryErrorType && code === BiometryErrorType.biometryLockout)
+    || /lockout/i.test(`${code ?? ''} ${info?.reason ?? ''}`);
+}
+
+async function probeBiometry(BiometricAuth) {
+  let timer;
+  try {
+    const info = await Promise.race([
+      BiometricAuth.checkBiometry(),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(PROBE_TIMEOUT), PROBE_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    return info === PROBE_TIMEOUT ? { status: 'timeout' } : { status: 'ok', info };
+  } catch {
+    pluginBroken = true;
+    return { status: 'broken' };
+  }
+}
+
 export async function authenticateBiometric(reason = 'Unlock Waves') {
   if (!isNativeApp()) return true;
   if (pluginBroken) return NEEDS_PHONE_CODE;
@@ -52,32 +73,17 @@ export async function authenticateBiometric(reason = 'Unlock Waves') {
     return NEEDS_PHONE_CODE;
   }
 
-  // Probe availability. A throw here means the plugin isn't implemented in this
-  // build → phone code sign-in.
-  let info;
-  try {
-    let timer;
-    info = await Promise.race([
-      BiometricAuth.checkBiometry(),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('probe timeout')), PROBE_TIMEOUT_MS); }),
-    ]).finally(() => clearTimeout(timer));
-  } catch {
-    pluginBroken = true;
-    return NEEDS_PHONE_CODE;
-  }
+  // Probe availability. A throw means the plugin isn't implemented in this
+  // build → phone code sign-in. A 5s timeout is transient bridge slowness:
+  // stay locked (fail-closed) and let the customer tap Unlock to retry.
+  const probe = await probeBiometry(BiometricAuth);
+  if (probe.status !== 'ok') return probe.status === 'broken' ? NEEDS_PHONE_CODE : false;
 
-  if (!info?.isAvailable) {
+  if (!probe.info?.isAvailable && !isBiometryLockout(probe.info, BiometryErrorType)) {
     // "Never had biometry" (unsupported / not enrolled) → fail open so a customer
-    // without Face ID isn't trapped. But LOCKOUT (too many failed attempts) must
-    // NOT open — fall through to a passcode prompt instead.
-    const code = info?.code;
-    const lockedOut = (BiometryErrorType && code === BiometryErrorType.biometryLockout)
-      || /lockout/i.test(`${code ?? ''} ${info?.reason ?? ''}`);
-    if (!lockedOut) {
-      biometryUnavailable = true;
-      return true;
-    }
-    // locked out → continue to authenticate() with the device-credential fallback.
+    // without Face ID isn't trapped. LOCKOUT falls through to passcode prompt.
+    biometryUnavailable = true;
+    return true;
   }
 
   // Prompt: biometric when available, else (lockout) the OS falls back to the

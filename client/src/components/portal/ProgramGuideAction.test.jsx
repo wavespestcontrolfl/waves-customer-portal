@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProgramGuideAction from './ProgramGuideAction';
+import { BiometricLockContext } from '../BiometricGate';
 import { api } from '../../utils/api';
 
 vi.mock('../../utils/api', () => ({
@@ -15,6 +16,7 @@ vi.mock('../../utils/api', () => ({
 describe('ProgramGuideAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.scrollTo = vi.fn();
   });
 
   afterEach(() => {
@@ -127,5 +129,30 @@ describe('ProgramGuideAction', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('suppresses the portaled modal while Face ID is locked and restores it when unlocked', () => {
+    api.getProgramGuide.mockResolvedValue({ available: false });
+    const { rerender } = render(
+      <BiometricLockContext.Provider value={false}>
+        <ProgramGuideAction serviceId="pest_control" />
+      </BiometricLockContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal program guide/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    rerender(
+      <BiometricLockContext.Provider value={true}>
+        <ProgramGuideAction serviceId="pest_control" />
+      </BiometricLockContext.Provider>,
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    rerender(
+      <BiometricLockContext.Provider value={false}>
+        <ProgramGuideAction serviceId="pest_control" />
+      </BiometricLockContext.Provider>,
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });
