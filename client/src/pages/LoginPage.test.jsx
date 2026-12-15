@@ -31,12 +31,13 @@ vi.mock('../hooks/useAuth', async () => {
   };
 });
 
+const nativeState = vi.hoisted(() => ({ native: false }));
 vi.mock('../glass/glass-engine', () => ({ useGlassSurface: vi.fn() }));
-vi.mock('../native/platform', () => ({ isNativeApp: () => false }));
+vi.mock('../native/platform', () => ({ isNativeApp: () => nativeState.native, hasSessionToken: () => false }));
 vi.mock('../components/Icon', () => ({ default: () => null }));
 
 describe('customer login recovery', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { nativeState.native = false; vi.clearAllMocks(); });
   afterEach(cleanup);
 
   async function reachCodeStep() {
@@ -149,6 +150,27 @@ describe('customer login recovery', () => {
       await act(async () => {});
       expect(screen.queryByText(/Resend requested. If a new code arrives, enter the newest one./)).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Resend code' })).toBeEnabled();
+    });
+  });
+
+  describe('native app login header & external estimate link', () => {
+    it('opens Estimate externally to wavespestcontrol.com/quote/, hides app store header icons, and keeps 44x44 header tap targets in native app', () => {
+      nativeState.native = true;
+      render(<MemoryRouter><LoginPage /></MemoryRouter>);
+
+      const estimate = screen.getByRole('link', { name: 'Estimate' });
+      expect(estimate).toHaveAttribute('href', 'https://www.wavespestcontrol.com/quote/');
+      expect(estimate).toHaveAttribute('target', '_blank');
+      expect(estimate).toHaveAttribute('rel', 'noopener noreferrer');
+
+      expect(screen.queryByRole('link', { name: /Download on the App Store/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Get it on Google Play/i })).not.toBeInTheDocument();
+
+      const headerIcons = document.querySelectorAll('.waves-shell-icon-link');
+      expect(headerIcons.length).toBeGreaterThan(0);
+      for (const link of headerIcons) {
+        expect(link).toHaveStyle({ minWidth: '44px', minHeight: '44px' });
+      }
     });
   });
 });

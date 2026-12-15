@@ -32,7 +32,60 @@ import { reportNativeLink } from '../lib/reportError';
 import { markPageNavigating } from '../lib/staleChunkReload';
 
 const STAFF_OR_API_PATH = /^\/(admin|tech|api)(\/|$)/;
+const SERVER_REDIRECT_PATH = /^\/(l|r|go|estimate|book)(\/|$)/;
+const DOCUMENT_NAV_PARAMS = ['stripe_setup_flow', 'setup_intent', 'payment_intent', 'redirect_status', 'requestEvent'];
+const EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:', 'sms:']);
 const LINK_ROUTES = new Map([['', 'home'], ['l', 'shortlink'], ['estimate', 'estimate']]);
+const ERROR_OUTCOMES = new Set([
+  'plugin-error', 'listener-error', 'lookup-timeout', 'lookup-error',
+  'storage-unavailable', 'navigation-failed',
+]);
+export const NATIVE_LINK_REFRESH_EVENT = 'waves:native-link-refresh';
+
+let spaNavigator = null;
+
+export function registerNativeNavigator(fn) {
+  spaNavigator = typeof fn === 'function' ? fn : null;
+  return () => { if (spaNavigator === fn) spaNavigator = null; };
+}
+
+export function safeExternalUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const value = rawUrl.trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return EXTERNAL_PROTOCOLS.has(parsed.protocol) ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function openExternalUrl(rawUrl) {
+  const href = safeExternalUrl(rawUrl);
+  if (!href) return false;
+  if (typeof document !== 'undefined' && document.body) {
+    const link = document.createElement('a');
+    link.href = href;
+    if (href.startsWith('http:') || href.startsWith('https:')) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    try {
+      link.click();
+      return true;
+    } finally {
+      link.remove();
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(href, '_blank', 'noopener,noreferrer');
+    return true;
+  }
+  return false;
+}
 
 // http://portal.wavespestcontrol.com/... is our own page reached without TLS;
 // hand it over as its https form. Any other host, scheme, or port is left for
@@ -51,6 +104,7 @@ function upgradeOwnHostHttp(target, loc) {
 }
 
 function traceLink(source, outcome, target) {
+  if (!ERROR_OUTCOMES.has(outcome)) return;
   reportNativeLink({
     platform: nativePlatform(),
     source,
@@ -58,6 +112,27 @@ function traceLink(source, outcome, target) {
     route: LINK_ROUTES.get(window.location.pathname.split('/')[1]) || 'other',
     target: target ? LINK_ROUTES.get(target.pathname.split('/')[1]) || 'other' : 'none',
   });
+}
+
+function dispatchLinkRefresh(target) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent(NATIVE_LINK_REFRESH_EVENT, {
+    detail: { path: `${target.pathname}${target.search}${target.hash}` },
+  }));
+}
+
+function requiresDocumentNavigation(target, loc) {
+  if (SERVER_REDIRECT_PATH.test(target.pathname)) return true;
+  if (target.hash && (target.pathname === loc.pathname || /^\/(report\/|$)/.test(target.pathname))) return true;
+  const tab = target.searchParams.get('tab');
+  if (tab === 'request' || tab === 'billing') return true;
+  return DOCUMENT_NAV_PARAMS.some((k) => target.searchParams.has(k));
+}
+
+function canUseSpaNavigator(target, loc) {
+  return typeof spaNavigator === 'function'
+    && loc === window.location
+    && !requiresDocumentNavigation(target, loc);
 }
 
 export function sameOriginUrl(rawUrl, loc = window.location) {
@@ -101,7 +176,18 @@ export function customerAppUrl(rawUrl, loc = window.location) {
 export function navigateToCustomerUrl(rawUrl, loc = window.location) {
   const target = customerAppUrl(rawUrl, loc);
   if (!target) return false;
-  if (isCurrentUrl(target, loc)) return false;
+  if (isCurrentUrl(target, loc)) {
+    dispatchLinkRefresh(target);
+    return false;
+  }
+  if (canUseSpaNavigator(target, loc)) {
+    try {
+      spaNavigator(`${target.pathname}${target.search}${target.hash}`);
+      return true;
+    } catch {
+      /* fall back to document navigation */
+    }
+  }
   // WebKit cancels this page's in-flight chunk loads as the navigation starts;
   // the mark stops the stale-chunk handler from reloading over it.
   const closeNavigationWindow = markPageNavigating();
@@ -129,11 +215,7 @@ export const LAUNCH_URL_CONSUMED_KEY = 'waves-native-launch-url-consumed';
 
 function navigateTo(rawUrl, source) {
   const target = customerAppUrl(rawUrl);
-  if (!target) {
-    traceLink(source, 'rejected');
-    return false;
-  }
-  traceLink(source, 'received', target);
+  if (!target) return false;
 
   let previousUrl;
   let markerWritten = false;
@@ -143,10 +225,7 @@ function navigateTo(rawUrl, source) {
   if (source === 'launch' || nativePlatform() === 'ios') {
     try {
       previousUrl = sessionStorage.getItem(LAUNCH_URL_CONSUMED_KEY);
-      if (source === 'launch' && previousUrl === target.href) {
-        traceLink(source, 'replay-skipped', target);
-        return false;
-      }
+      if (source === 'launch' && previousUrl === target.href) return false;
       sessionStorage.setItem(LAUNCH_URL_CONSUMED_KEY, target.href);
       markerWritten = true;
     } catch {
@@ -157,12 +236,9 @@ function navigateTo(rawUrl, source) {
   }
 
   if (isCurrentUrl(target)) {
-    traceLink(source, 'already-current', target);
+    dispatchLinkRefresh(target);
     return true;
   }
-  // This records an attempt, not proof that the destination loaded. A later
-  // boot/replay event reports the new document's route family separately.
-  traceLink(source, 'navigation-requested', target);
   if (navigateToCustomerUrl(target.href)) return true;
 
   // A synchronous navigation failure must not burn a valid URL. Restore only
@@ -183,7 +259,6 @@ function navigateTo(rawUrl, source) {
 
 export async function initNativeLinks() {
   if (!isNativeApp()) return;
-  traceLink('boot', 'started');
 
   let App;
   try {
@@ -207,8 +282,7 @@ export async function initNativeLinks() {
         return;
       }
       handledEvent = navigateTo(event?.url, 'event') || handledEvent;
-    }).then(() => traceLink('boot', 'listener-ready'))
-      .catch(() => traceLink('boot', 'listener-error'));
+    }).catch(() => traceLink('boot', 'listener-error'));
   } catch {
     traceLink('boot', 'listener-error');
   }
@@ -230,9 +304,9 @@ export async function initNativeLinks() {
         traceLink('launch', 'storage-unavailable', supersededAndroidUrl);
       }
     }
-    if (handledEvent || pendingAndroidEvent) traceLink('launch', 'superseded');
-    else if (launch?.url) navigateTo(launch.url, 'launch');
-    else traceLink('launch', 'empty');
+    if (!handledEvent && !pendingAndroidEvent && launch?.url) {
+      navigateTo(launch.url, 'launch');
+    }
   } catch {
     traceLink('launch', 'lookup-error');
   } finally {

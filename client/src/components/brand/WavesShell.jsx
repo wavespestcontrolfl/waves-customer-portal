@@ -24,6 +24,83 @@ import { WavesShellContext } from './WavesShellContext';
 //                      his phone to a customer, so nothing in the chrome may
 //                      leave the page. The header keeps only the logo, and the
 //                      footer drops the brand block and shows its lines as text.
+const WAVES_SHELL_STYLES = `
+  .waves-shell-nav {
+    width: min(100%, 1120px);
+    margin: 0 auto;
+    padding: 8px calc(16px + env(safe-area-inset-right, 0px)) 8px calc(16px + env(safe-area-inset-left, 0px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-sizing: border-box;
+    position: relative;
+    min-height: 60px;
+  }
+  .waves-shell-logo {
+    height: 36px;
+    width: auto;
+    display: block;
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .waves-shell-icon-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    position: relative;
+    z-index: 1;
+  }
+  .waves-shell-icon-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px 8px;
+    margin: 0;
+    box-sizing: border-box;
+    line-height: 1;
+    text-decoration: none;
+  }
+  .waves-shell-right {
+    margin-left: auto;
+  }
+  @media (max-width: 420px) {
+    .waves-shell-nav {
+      padding-left: calc(4px + env(safe-area-inset-left, 0px));
+      padding-right: calc(4px + env(safe-area-inset-right, 0px));
+      gap: 4px;
+    }
+    .waves-shell-nav > :not(.waves-shell-logo):not(.waves-shell-right) {
+      order: 1;
+    }
+    .waves-shell-logo {
+      height: 28px;
+      position: static;
+      left: auto;
+      transform: none;
+      order: 2;
+      margin: 0 auto;
+      flex-shrink: 0;
+    }
+    .waves-shell-right {
+      order: 3;
+      margin-left: 0;
+    }
+    .waves-shell-icon-row {
+      gap: 0;
+    }
+    .waves-shell-icon-link {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 10px 6px;
+    }
+  }
+`;
+
 export default function WavesShell({
   children,
   variant = 'customer',
@@ -72,66 +149,7 @@ export default function WavesShell({
             NOT pill-compact the standard shell bar (it hides the icon row
             behind the centered logo). */}
         <header data-waves-shell-header="" style={topBarStyle}>
-          <style>{`
-            .waves-shell-nav {
-              width: min(100%, 1120px);
-              margin: 0 auto;
-              padding: 8px calc(16px + env(safe-area-inset-right, 0px)) 8px calc(16px + env(safe-area-inset-left, 0px));
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              gap: 12px;
-              box-sizing: border-box;
-              position: relative;
-              min-height: 60px;
-            }
-            .waves-shell-logo {
-              height: 36px;
-              width: auto;
-              display: block;
-              position: absolute;
-              left: 50%;
-              transform: translateX(-50%);
-              pointer-events: none;
-            }
-            .waves-shell-icon-row {
-              display: inline-flex;
-              align-items: center;
-              gap: 2px;
-              position: relative;
-              z-index: 1;
-            }
-            .waves-shell-icon-link {
-              display: inline-flex;
-              align-items: center;
-              justify-content: center;
-              min-width: 40px;
-              min-height: 44px;
-              padding: 10px 8px;
-              margin: 0;
-              box-sizing: border-box;
-              line-height: 1;
-              text-decoration: none;
-            }
-            @media (max-width: 420px) {
-              .waves-shell-nav {
-                padding-left: calc(8px + env(safe-area-inset-left, 0px));
-                padding-right: calc(8px + env(safe-area-inset-right, 0px));
-                gap: 6px;
-              }
-              .waves-shell-logo {
-                height: 30px;
-              }
-              .waves-shell-icon-row {
-                gap: 2px;
-              }
-              .waves-shell-icon-link {
-                min-width: 30px;
-                min-height: 44px;
-                padding: 10px 6px;
-              }
-            }
-          `}</style>
+          <style>{WAVES_SHELL_STYLES}</style>
           <nav aria-label="Waves" className="waves-shell-nav">
             {/* Logo first in DOM so reading order matches the visual
                 hierarchy; absolute positioning keeps the flex layout of the
@@ -154,7 +172,7 @@ export default function WavesShell({
                 logo is absolutely positioned, so space-between alone would
                 pull the lone in-flow child to the left edge). */}
             {locked ? null : (
-              <span style={{ marginLeft: 'auto' }}>
+              <span className="waves-shell-right">
                 <HelpPhoneLink tone={phoneTone} />
               </span>
             )}

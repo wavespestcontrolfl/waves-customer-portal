@@ -213,7 +213,9 @@ describe('identify flow', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
     fireEvent.click(screen.getByText('Lawn spot'));
-    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
+    const fileInput = document.querySelector('input[type="file"]');
+    expect(fileInput).not.toHaveAttribute('capture');
+    fireEvent.change(fileInput, { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
     const err = new Error('Please wait a bit before trying another Photo ID.');
@@ -1095,7 +1097,9 @@ describe('request handoff falls back to live inputs (Codex r7 P2)', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
     fireEvent.click(screen.getByText('Lawn spot'));
-    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
+    const fileInput = document.querySelector('input[type="file"]');
+    expect(fileInput).not.toHaveAttribute('capture');
+    fireEvent.change(fileInput, { target: { files: [photoFile()] } });
     await screen.findByRole('img');
     fireEvent.change(screen.getByPlaceholderText('Anything else worth mentioning?'), {
       target: { value: 'Yellow patches by the driveway' },
@@ -1204,7 +1208,9 @@ describe('lawn/tree_shrub/palm subject: picker, chips, guided shots (L5 — dark
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
     fireEvent.click(screen.getByText('Lawn spot'));
-    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
+    const fileInput = document.querySelector('input[type="file"]');
+    expect(fileInput).not.toHaveAttribute('capture');
+    fireEvent.change(fileInput, { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
     expect(screen.getByText('Three photos that help most')).toBeInTheDocument();
@@ -1318,7 +1324,9 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
     fireEvent.click(screen.getByText('Lawn spot'));
-    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
+    const fileInput = document.querySelector('input[type="file"]');
+    expect(fileInput).not.toHaveAttribute('capture');
+    fireEvent.change(fileInput, { target: { files: [photoFile()] } });
     await screen.findByRole('img');
     api.createPhotoId.mockResolvedValueOnce({
       id: 'w1', type: 'lawn', created_at: '2026-09-28T00:00:00Z',
@@ -1380,7 +1388,9 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     render(<Harness onOpenRequest={onOpenRequest} />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
     fireEvent.click(screen.getByText('Lawn spot'));
-    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
+    const fileInput = document.querySelector('input[type="file"]');
+    expect(fileInput).not.toHaveAttribute('capture');
+    fireEvent.change(fileInput, { target: { files: [photoFile()] } });
     await screen.findByRole('img');
     api.createPhotoId.mockResolvedValueOnce({
       id: 'w1', type: 'lawn', created_at: '2026-09-28T00:00:00Z', result: {}, v2: workupSymptom,
@@ -1562,7 +1572,9 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
     fireEvent.click(screen.getByText('Lawn spot'));
-    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
+    const fileInput = document.querySelector('input[type="file"]');
+    expect(fileInput).not.toHaveAttribute('capture');
+    fireEvent.change(fileInput, { target: { files: [photoFile()] } });
     await screen.findByRole('img');
     api.createPhotoId.mockResolvedValueOnce({
       id: 'w2', type: 'lawn', created_at: '2026-09-28T00:00:00Z',

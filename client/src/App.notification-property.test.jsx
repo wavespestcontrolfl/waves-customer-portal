@@ -309,3 +309,23 @@ test('returning to a notification URL after a manual switch away switches again'
   await waitFor(() => expect(state.auth.switchProperty).toHaveBeenCalledTimes(2));
   expect(state.auth.switchProperty).toHaveBeenLastCalledWith({ customerId: 'property-1', propertyId: 'prop-b' });
 });
+
+test('a transient targetError clears when a new notification target arrives', async () => {
+  window.history.replaceState({}, '', '/?tab=visits&notificationProperty=property-2');
+  state.auth.switchProperty.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const view = render(<App />);
+  expect(await screen.findByText('This property could not be opened. Try again.')).toBeInTheDocument();
+
+  // New notification target arrives for property-3: stale error clears and switch runs.
+  state.auth = {
+    ...state.auth,
+    properties: [{ id: 'property-1' }, { id: 'property-2' }, { id: 'property-3' }],
+  };
+  await act(async () => {
+    window.history.pushState({}, '', '/?tab=visits&notificationProperty=property-3');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    view.rerender(<App />);
+  });
+  await waitFor(() => expect(state.auth.switchProperty).toHaveBeenCalledWith('property-3'));
+  expect(screen.queryByText('This property could not be opened. Try again.')).not.toBeInTheDocument();
+});

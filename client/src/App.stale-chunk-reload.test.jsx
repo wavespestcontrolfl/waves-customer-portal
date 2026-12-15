@@ -266,6 +266,22 @@ test('with no reload pending, a real page crash still shows the crash screen and
   expect(reported.calls[0][1]).toMatchObject({ context: 'PageErrorBoundary' });
 });
 
+test('customer-facing PageErrorBoundary hides raw JS error.message while still reporting the error', async () => {
+  function Broken() { throw new TypeError('Cannot read properties of undefined (reading secretToken)'); }
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <PageErrorBoundary customerGlass>
+        <Broken />
+      </PageErrorBoundary>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
+  expect(screen.getByText('This page could not be displayed. Please try again.')).toBeInTheDocument();
+  expect(screen.queryByText(/secretToken|Cannot read properties/)).not.toBeInTheDocument();
+  expect(reported.calls).toHaveLength(1);
+  expect(reported.calls[0][1]).toMatchObject({ context: 'PageErrorBoundary' });
+});
+
 test('with no reload pending, a lazy page that loads normally clears the one-shot flag', async () => {
   sessionStorage.setItem(CHUNK_RELOAD_FLAG, '1');
   const Page = lazyWithRetry(() => Promise.resolve({ default: () => <div>Loaded page</div> }));
