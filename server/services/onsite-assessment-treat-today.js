@@ -744,6 +744,7 @@ async function alertOpenAssessmentFallback({ assessment, freshVisit1, estimate, 
         link: `/admin/schedule?date=${schedDate}`,
       },
       {
+        bell: true,
         dedupeKey: `onsite-assess-open:${assessment.id}`,
         metadata: { customerId, estimateId: estimate?.id, assessmentId: assessment.id, visitId: freshVisit1.id, closeoutReason: reason },
       },

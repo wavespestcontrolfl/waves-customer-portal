@@ -66,6 +66,7 @@ async function raiseFailing({ key, label, reason }) {
     doneWhen: 'model_answers',
     who: 'person',
   }, {
+    bell: true,
     detail: `${key} (${label}) failed the canary: ${reason}. Drafts are falling back to ${MODELS.FLAGSHIP} (flagship rates) until this clears. `
       + 'openai_404 = bad model ID, openai_401 or openai_403 = key or access, openai_429 = rate limit, no_key = env var missing.',
     dedupeKey,

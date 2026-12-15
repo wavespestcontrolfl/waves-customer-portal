@@ -643,9 +643,9 @@ describe('route-fill live push guards and flows', () => {
       expect.objectContaining({ requireLivePush: true }),
     );
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
-      'Leads',
+      'lead',
       expect.objectContaining({ action: 'Pause Route Fill search ad', severity: 'needs-you' }),
-      { dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-11' },
+      { bell: true, dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-11' },
     );
   });
 
@@ -745,9 +745,9 @@ describe('route-fill live push guards and flows', () => {
       push: { attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } },
     });
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
-      'Leads',
+      'lead',
       expect.objectContaining({ action: 'Monthly Google Ads + LSA spend cap reached', severity: 'needs-you' }),
-      { dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
+      { bell: true, dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
     );
   });
 
@@ -760,9 +760,9 @@ describe('route-fill live push guards and flows', () => {
     const out = await routeFill.recordRun({ now: NOW, conn });
     expect(out.campaigns[0].push).toMatchObject({ attempted: false, skipped: 'no_change' });
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
-      'Leads',
+      'lead',
       expect.objectContaining({ action: 'Monthly Google Ads + LSA spend cap reached', severity: 'needs-you' }),
-      { dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
+      { bell: true, dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
     );
   });
 
