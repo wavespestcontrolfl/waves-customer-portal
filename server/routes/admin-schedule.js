@@ -9718,7 +9718,7 @@ async function scheduleCreateHandler(req, res, next) {
 
     const customer = await db('customers').where({ id: customerId }).first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
-    const parsedOnSiteContact = require('../services/onsite-contact').parseOrThrowOnSiteContact(req.body.onSiteContact, { customerPhone: customer.phone });
+    const parsedOnSiteContact = require('../services/onsite-contact').parseOrThrowOnSiteContact(req.body.onSiteContact, { customerPhone: customer.phone, autoTextOnSiteContact: req.body.autoTextOnSiteContact });
 
     // Lawn 9x rounds: decided ONCE, before the prepay
     // preflight, the date plan and every insert, so the parent and all of its
@@ -15494,8 +15494,8 @@ async function sendMakeRecurringWelcome({ customerId, spawned, serviceId, recurr
   }
 }
 
-async function parseEditOnSiteContact(conn, serviceId, raw) {
-  if (raw === undefined) return { action: 'omit' };
+async function parseEditOnSiteContact(conn, serviceId, raw, autoTextOnSiteContact) {
+  if (raw === undefined && autoTextOnSiteContact === undefined) return { action: 'omit' };
   const visit = await conn('scheduled_services as s')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
     .where('s.id', serviceId)
@@ -15503,6 +15503,7 @@ async function parseEditOnSiteContact(conn, serviceId, raw) {
   if (!visit) throw httpError(404, 'Service not found');
   const parsed = require('../services/onsite-contact').parseOnSiteContactInput(raw, {
     customerPhone: visit.customer_phone,
+    autoTextOnSiteContact,
   });
   if (parsed.action === 'error') {
     throw Object.assign(httpError(parsed.status, parsed.error), { code: parsed.code });
@@ -16216,7 +16217,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     }
     const addonsReplaced = Array.isArray(replaceAddons);
     const detailsChanged = Object.keys(updates).length > 0;
-    const parsedEditOnSiteContact = await parseEditOnSiteContact(db, req.params.id, req.body.onSiteContact);
+    const parsedEditOnSiteContact = await parseEditOnSiteContact(db, req.params.id, req.body.onSiteContact, req.body.autoTextOnSiteContact);
     let onSiteContactChanged = false;
     let dispatchBoardBroadcastDone = false;
     // Set by the series-scope propagation block below when a 'following'
@@ -26365,10 +26366,11 @@ router.get('/card-request-availability', async (req, res, next) => {
     // Book at the Table (owner 2026-11-02, GATE_IN_PERSON_CARD): `inPerson`
     // is present ONLY while that gate is on, so a dark gate answers the
     // exact body it always did. It follows the same lane readiness.
-    if (require('../config/feature-gates').inPersonCardLive()) {
-      return res.json({ enabled, inPerson: enabled });
-    }
-    res.json({ enabled });
+    const gates = require('../config/feature-gates');
+    const payload = { enabled };
+    if (gates.inPersonCardLive()) payload.inPerson = enabled;
+    if (gates.onsiteContactAutoTextsLive()) payload.onsiteContactAutoTextsEnabled = true;
+    res.json(payload);
   } catch (err) { next(err); }
 });
 

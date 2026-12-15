@@ -22,25 +22,23 @@ const { toE164 } = require('../../../utils/phone');
  * @param {Object} contactState - { prefs?, customer?, suppression? } loaded by load_contact_state
  * @returns {Promise<{ ok: boolean, code?: string, reason?: string }>}
  */
-async function checkConsentForPurpose(input, policy, contactState) {
-  // Bypass — internal briefings / admin-operator-only flows.
-  if (policy.requireConsent === 'none') {
+const ADMIN_ONSITE_VISIT_PURPOSES = new Set([
+  'appointment_confirmation', 'appointment_reminder_72h', 'appointment_reminder_24h', 'tech_en_route',
+]);
+const isAdminOnSiteVisitText = (input) => input.channel === 'sms'
+  && input.metadata?.appointment_contact_role === 'visit_text_recipient'
+  && input.metadata?.visit_recipient_source === 'admin_onsite_contact'
+  && ADMIN_ONSITE_VISIT_PURPOSES.has(input.purpose);
+
+function earlyConsentDecision(input, policy, contactState) {
+  if (policy.requireConsent === 'none') return { ok: true };
+  if (input.audience === 'internal' || input.audience === 'tech' || input.audience === 'admin') return { ok: true };
+  if (isAdminOnSiteVisitText(input)) {
+    if (contactState?.suppressionLoaded !== true) {
+      return { ok: false, code: 'CONSENT_LOOKUP_FAILED', reason: 'messaging_suppression state not positively loaded — retry advised', retryable: true };
+    }
     return { ok: true };
   }
-
-  // Internal/tech audiences never need customer consent.
-  if (input.audience === 'internal' || input.audience === 'tech' || input.audience === 'admin') {
-    return { ok: true };
-  }
-
-  // If the lookup itself FAILED (DB error inside loadContactState) we
-  // can't tell whether the recipient has a consent record or not.
-  // Surface a distinct CONSENT_LOOKUP_FAILED code so callers can retry
-  // instead of permanently suppressing — NO_CONSENT_RECORD means
-  // "lookup succeeded, no record found", which is a legitimate denial.
-  // Codex P1 on PR #545: previously a DB blip during consent lookup
-  // silently dropped legitimate sends as NO_CONSENT_RECORD with no
-  // retry path. Callers like review-request now re-queue on this code.
   if (contactState && contactState.lookupFailed) {
     return {
       ok: false,
@@ -48,6 +46,12 @@ async function checkConsentForPurpose(input, policy, contactState) {
       reason: 'Could not load notification_prefs / customer record (DB error during lookup) — retry advised',
     };
   }
+  return null;
+}
+
+async function checkConsentForPurpose(input, policy, contactState) {
+  const early = earlyConsentDecision(input, policy, contactState);
+  if (early) return early;
 
   // Recipients with no notification_prefs row can still receive transactional
   // conversational REPLIES — they wrote in, they expect a reply. A missing

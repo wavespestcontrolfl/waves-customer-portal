@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ONSITE_CONTACT_AUTO_TEXTS=true (owner 2026-12-15 "add auto text", est. ~$0.10-$0.95/mo Twilio SMS, dark by default: enables automatic single-visit booking confirmation, 72h/24h reminders, and en-route map-only vr_... tracker texts via visit_text_recipients [source='admin_onsite_contact', consent_version='third-party-provided-admin-entered'] to a manually added visit_onsite_contacts person [server API PR 2a; Create/Edit checkbox UI ships in PR #9517] while keeping invoices, pay links, portal logins, and service reports strictly with the buyer; bypasses buyer-only SMS prefs for this source only, enforces fail-closed opt-out/pending/disclaimed blocks, pre-claims already-passed stages on Edit so Edit sends zero immediate texts, and revalidates live visit_onsite_contacts phone match on send and tracker GET. Read at call time via onsiteContactAutoTextsLive(), strict 'true'. Off = checkbox hidden, API refuses autoText with 409, clearing/editing still revokes any row, and cron/en-route/tracker ignore admin_onsite_contact [$0 spend]. Owner-flip only. Kill = unset.)
  *   GATE_CARD_ASK_RETURNING_ONETIME=true (owner 2026-12-15 "ok do your piocks", est. ~$0.10-$0.18/mo Twilio SMS, dark by default [modes: off | shadow | live], paired with GATE_CARD_ASK_RETURNING_ONETIME_SINCE ISO cutoff: lets returning self-pay cardless customers receive a card-on-file link on priced one-time bookings created at/after the cutoff, skipping recurring visits, active plan/recurring members, callbacks/always-free services, payer/Auto Pay/hold visits, saved-card lookup errors [fail closed], and any customer invited in the last 30 days. Off = legacy July 30 first-timer-only rule byte-identically. Kill = unset.)
  *   GATE_CARD_ASK_RETURNING_ONETIME_SINCE=true (ISO timestamp cutoff paired with GATE_CARD_ASK_RETURNING_ONETIME so flip day skips pre-flip backlog; missing/invalid fails closed. Owner 2026-12-15. Kill: unset GATE_CARD_ASK_RETURNING_ONETIME.)
  *   GATE_CUSTOMER_DOC_UPLOAD_EMAIL=true (owner 2026-12-15 "EMAIL TOO", $0/mo existing SendGrid plan, dark by default: enables the admin-only manual email endpoint POST /api/admin/customers/:customerId/documents/:docId/email for already-uploaded customer_documents rows [backend API PR 1; Customer 360 UI ships in follow-up PR 2] — uploads stay silent, wdo_inspection/service_report/invoice stay blocked, requires expectedEmail match under customer-comms + email locks, fail-closed suppression check, <=7 MB attachment cap, and atomic send-once claim. Read at call time via customerDocUploadEmailLive(), strict 'true'. Off = email route returns 403 [$0 spend]. Owner-flip only after sample email review. Kill = unset.)
@@ -7675,6 +7676,14 @@ function walletCardSaveLive() {
   return process.env.GATE_WALLET_CARD_SAVE === 'true';
 }
 module.exports.walletCardSaveLive = walletCardSaveLive;
+// GATE_ONSITE_CONTACT_AUTO_TEXTS read at CALL time (so a flip needs no redeploy). Strict `=== 'true'`, dark (owner 2026-12-15 "add auto text").
+// On, shows the optional admin checkbox on Create/Edit Appointment to auto-send booking confirmation, 72h/24h reminders, and en-route map-only
+// (`vr_...`) texts to a manually added single-visit on-site contact via `visit_text_recipients` (source `admin_onsite_contact`). Off = checkbox
+// hidden, `autoText: true` returns 409, and `admin_onsite_contact` rows never send or open map links. Kill = unset.
+function onsiteContactAutoTextsLive() {
+  return process.env.GATE_ONSITE_CONTACT_AUTO_TEXTS === 'true';
+}
+module.exports.onsiteContactAutoTextsLive = onsiteContactAutoTextsLive;
 // GATE_PARTIAL_PAYMENTS reader, on its own line so gate PRs never conflict.
 module.exports.partialPaymentsLive = partialPaymentsLive;
 // GATE_IB_RECORD_PAYMENT_PARTIAL reader, on its own line.

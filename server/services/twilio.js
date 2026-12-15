@@ -68,6 +68,40 @@ function smsHandoffContext(reservation) {
   return { reservationId: (reservation && reservation.reservationId) || null };
 }
 
+async function buildVisitRecipientTrackUrl(origin, recipientToken) {
+  try {
+    const { shortUrl } = await require('./short-url').createShortCode(`${origin}/track/${recipientToken}`, {
+      kind: 'tracking',
+      entityType: 'visit_text_recipients',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    return shortUrl || null;
+  } catch (err) {
+    logger.warn(`[twilio] visit recipient tracker link not shortened (code=${(err && err.code) || 'none'})`);
+    return null;
+  }
+}
+
+async function dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive }) {
+  const visitRecipients = require('./call-visit-recipient');
+  if (!scheduledServiceId || !visitRecipients.onsiteAutoTextsGateLive()) return;
+  let held = callbackNumberHoldActive === true;
+  if (!held && callbackNumberHoldActive === undefined) {
+    const fn = require('./appointment-reminders').callbackNumberHoldActiveForVisit;
+    held = typeof fn === 'function' ? await fn(scheduledServiceId) : false;
+  }
+  if (held) return;
+  const origin = publicPortalUrl();
+  await visitRecipients.notifyVisitRecipients({
+    scheduledServiceId, kind: 'en_route', customerId, excludePhones: [], adminOnSiteOnly: true,
+    context: {
+      techName: formatTechnicianForCustomer({ name: techName }),
+      etaMinutes,
+      trackUrlFor: (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken),
+    },
+  });
+}
+
 function enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl) {
   return customerContact.enRouteTrackerVarsForContact(customer, contact, { trackClause, trackUrl });
 }
@@ -2065,7 +2099,8 @@ const fallbackProvenanceStamp = (opts) => ({
     // logged otherwise). A failed property read under enforcement throws —
     // the caller retries rather than texting on the customer row's answer.
     const prefs = await this._visitPrefsFor(customerId, scheduledServiceId, 'en_route');
-    if (!customer || !prefs?.tech_en_route) return;
+    if (!customer) return;
+    if (!prefs?.tech_en_route) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes }); return; }
 
     // Honor the customer's delivery-channel choice (portal Settings dropdown,
     // notification_prefs.en_route_channel). Account-level — resolved from the
@@ -2095,7 +2130,7 @@ const fallbackProvenanceStamp = (opts) => ({
     const smsAllowed = !!prefs?.sms_enabled;
     // Legacy gate, unchanged for text-first customers: SMS disabled with no
     // email preference means there is nothing to send.
-    if (channel === "sms" && !smsAllowed) return;
+    if (channel === "sms" && !smsAllowed) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive }); return; }
 
     // No tilde: `~` is a GSM-7 EXTENSION character costing TWO slots
     // instead of one, and it was the only extension char anywhere in the
@@ -2133,10 +2168,8 @@ const fallbackProvenanceStamp = (opts) => ({
     // decides whether the notice counts as delivered for the account holder. Same entry rule as the
     // confirmation and reminders: a notice with no account contact at all sends no visit-only text either,
     // and a callback-number hold keeps every other contact out.
-    const visitRecipients = scheduledServiceId && enRouteUnfiltered.length && !callbackNumberHoldActive
-      && require("./call-visit-recipient").gateLive()
-      ? require("./call-visit-recipient")
-      : null;
+    const visitRecipientMode = scheduledServiceId && !callbackNumberHoldActive ? require("./call-visit-recipient").dispatchModeForContacts(enRouteUnfiltered.length) : null;
+    const visitRecipients = visitRecipientMode ? require("./call-visit-recipient") : null;
 
     const origin = publicPortalUrl();
     const longTrackUrl = trackToken ? `${origin}/track/${trackToken}` : null;
@@ -2335,33 +2368,13 @@ const fallbackProvenanceStamp = (opts) => ({
     } finally {
       if (visitRecipients) {
         await visitRecipients.notifyVisitRecipients({
-          scheduledServiceId,
-          kind: "en_route",
-          customerId,
-          excludePhones: servedPhones,
+          scheduledServiceId, kind: "en_route", customerId, excludePhones: servedPhones, ...visitRecipients.adminOnlyOpt(visitRecipientMode),
           // The person's OWN map-only link (a token minted on their row), never the holder's tracker link: that one
           // opens the report, the invoice and the cards after the visit.
           context: {
             techName: customerTechName,
             etaMinutes,
-            trackUrlFor: async (recipientToken) => {
-              // createShortCode, not shortenOrPassthrough: that one logs the error message (a knex message carries the
-              // bound URL, which holds the token) and falls back to the long URL. Any failure here sends no link and
-              // logs a code only.
-              try {
-                const { shortUrl } = await require("./short-url").createShortCode(`${origin}/track/${recipientToken}`, {
-                  kind: "tracking",
-                  entityType: "visit_text_recipients",
-                  // No customerId: the timeline counts a click on a customer's short code as that customer's own
-                  // engagement, and this link is clicked by a third party.
-                  expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-                });
-                return shortUrl || null;
-              } catch (err) {
-                logger.warn(`[twilio] visit recipient tracker link not shortened (code=${(err && err.code) || "none"})`);
-                return null;
-              }
-            },
+            trackUrlFor: (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken),
           },
         });
       }

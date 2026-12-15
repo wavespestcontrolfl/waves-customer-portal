@@ -864,9 +864,43 @@ function cancellationNoticeReport(noticeSent, emailed) {
 // call-visit-recipient.js decides who is owed the text, writes its informational copy (no reschedule or tracker link,
 // the same day-only promise as the holder's), honors their existing declines and the send window, and persists a held
 // text; no customer, slot, consent stamp or opt-in row is written. Never throws.
+async function closePreferenceSkippedConfirmation(record, { scheduledServiceId, customerId, apptTime, prefs, recheckBeforeSend }) {
+  if (require('./call-visit-recipient').onsiteAutoTextsGateLive() && scheduledServiceId) {
+    if (recheckBeforeSend) {
+      const fresh = await db('appointment_reminders').where({ id: record.id }).first('appointment_time', 'cancelled', 'confirmation_sent', 'move_hold_until');
+      if (!fresh || fresh.cancelled || fresh.confirmation_sent) return false;
+      if (fresh.move_hold_until && new Date(fresh.move_hold_until).getTime() > Date.now()) return false;
+      const freshAt = fresh.appointment_time ? new Date(fresh.appointment_time).getTime() : null;
+      if (freshAt != null && freshAt !== apptTime.getTime()) return false;
+    }
+    const dayOnly = await confirmationDayOnly(record, { scheduledServiceId, apptTime, prefs });
+    await dispatchAdminOnSiteOnlyLeg({ kind: 'confirmation', customerId, scheduledServiceId, dayOnly });
+  }
+  await db('appointment_reminders').where({ id: record.id }).update({ confirmation_sent: true, confirmation_sent_at: new Date() });
+  logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
+  return false;
+}
+
+async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, eligible = true }) {
+  const visitRecipients = require('./call-visit-recipient');
+  const recipientKind = eligible && visitRecipients.onsiteAutoTextsGateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
+  if (!recipientKind) return;
+  try {
+    if (await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
+    await visitRecipients.notifyVisitRecipients({
+      scheduledServiceId, kind: recipientKind, customerId, excludePhones: [], dayOnly: dayOnly === true, adminOnSiteOnly: true,
+      ...(recipientKind === 'confirmation'
+        ? { gate: async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') }
+        : {}),
+    });
+  } catch (err) {
+    logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
+  }
+}
+
 async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, servedPhones = [] }) {
   const visitRecipients = require('./call-visit-recipient');
-  const recipientKind = visitRecipients.gateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
+  const recipientKind = visitRecipients.anyGateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
   if (!recipientKind) return;
   try {
     if (stillOwnsClaim && !(await stillOwnsClaim())) return;
@@ -876,7 +910,8 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
     if (!customer || prefs === PREFS_UNAVAILABLE || prefs.__prefsUnavailable === true) return;
     if (await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
     const { contacts } = await resolveNoticeContacts(customer, prefs, visitRecipients.messageTypeFor(recipientKind), visitRecipients.purposeFor(recipientKind));
-    if (!contacts.length) return;
+    const mode = visitRecipients.dispatchModeForContacts(contacts.length);
+    if (!mode) return;
     await visitRecipients.notifyVisitRecipients({
       scheduledServiceId,
       kind: recipientKind,
@@ -884,6 +919,7 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
       // Only the numbers the notice really TEXTED: a holder on email, or a contact whose text was held or failed, is not covered.
       excludePhones: servedPhones,
       dayOnly: dayOnly === true,
+      ...visitRecipients.adminOnlyOpt(mode),
       // A confirmation another sender already logged to this number (the call pipeline's own contact fan-out) is not sent twice.
       ...(recipientKind === 'confirmation'
         ? { gate: async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') }
@@ -3338,11 +3374,7 @@ async function deliverConfirmation(record, { scheduledServiceId, customerId, app
       return false;
     }
     if (!prefs.appointmentConfirmation) {
-      await db('appointment_reminders')
-        .where({ id: record.id })
-        .update({ confirmation_sent: true, confirmation_sent_at: new Date() });
-      logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
-      return false;
+      return closePreferenceSkippedConfirmation(record, { scheduledServiceId, customerId, apptTime, prefs, recheckBeforeSend });
     }
     // New-client promotion: every later read
     // of the channel below uses this value, so the send-window hold, the held
@@ -5143,18 +5175,8 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!prefs.serviceReminder72h || (channel72 === 'sms' && !prefs.smsEnabled)) {
-            // Close the window like the neighboring skip branches — an
-            // unmarked preference skip re-enters every 15-minute scan forever.
-            // Guarded on appointment_time like the post-send flag update
-            // below: a concurrent move re-arms this row with the NEW time,
-            // and an unguarded close by id would stomp the re-arm and
-            // silently close the new appointment's reminder. 0 rows matched
-            // = the row moved out from under us; skip the bookkeeping and
-            // leave the re-armed row alone.
-            const closed72 = await db('appointment_reminders')
-              .where({ id: r.id })
-              .where('appointment_time', r.appointment_time)
-              .update({ reminder_72h_sent: true, reminder_72h_sent_at: new Date() });
+            await dispatchAdminOnSiteOnlyLeg({ kind: '72h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, eligible: hoursFromBookingToAppt >= 72 });
+            const closed72 = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update({ reminder_72h_sent: true, reminder_72h_sent_at: new Date() });
             if (closed72 === 0) {
               logger.info(`[appt-remind] 72h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
             } else {
@@ -5399,14 +5421,8 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!reminder24hWillSend(prefs)) {
-            // Close the window like the neighboring skip branches — see the
-            // 72h twin above: guarded on appointment_time so a concurrent
-            // move's re-arm is never stomped; 0 rows matched = the row
-            // moved, skip the bookkeeping and leave the re-armed row alone.
-            const closed24 = await db('appointment_reminders')
-              .where({ id: r.id })
-              .where('appointment_time', r.appointment_time)
-              .update({ reminder_24h_sent: true, reminder_24h_sent_at: new Date() });
+            await dispatchAdminOnSiteOnlyLeg({ kind: '24h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, eligible: etDateString(apptTime) === etDateString(addETDays(now, 1)) });
+            const closed24 = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update({ reminder_24h_sent: true, reminder_24h_sent_at: new Date() });
             if (closed24 === 0) {
               logger.info(`[appt-remind] 24h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
             } else {
