@@ -21,6 +21,7 @@
 const { AsyncLocalStorage } = require('async_hooks');
 const rootDb = require('../models/db');
 const logger = require('./logger');
+const agentContext = require('./agent-control/context');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
 
@@ -85,22 +86,42 @@ function parseCounterRow(rawValue) {
   }
 }
 
-function buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, runExceeded, ageExceeded, nowIso }) {
+const VALID_OBJ_SQL = `system_settings.value IS NOT NULL
+  AND pg_input_is_valid(system_settings.value, 'jsonb')
+  AND jsonb_typeof(system_settings.value::jsonb) = 'object'
+  AND (system_settings.value::jsonb ->> 'day') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`;
+
+function incCounterJsonExpr(target) {
+  return `jsonb_build_object(
+    'day', ?::text,
+    'count', COALESCE(CASE WHEN (${target} ->> 'count') ~ '^[0-9]+$' THEN (${target} ->> 'count')::int END, 0) + 1,
+    'cap', ?::int,
+    'maxRun', ?::int,
+    'maxAgeDays', ?::int,
+    'runExceeded', COALESCE(CASE WHEN (${target} ->> 'runExceeded') ~ '^[0-9]+$' THEN (${target} ->> 'runExceeded')::int END, 0) + ?::int,
+    'ageExceeded', COALESCE(CASE WHEN (${target} ->> 'ageExceeded') ~ '^[0-9]+$' THEN (${target} ->> 'ageExceeded')::int END, 0) + ?::int,
+    'lastBreachAt', CASE
+      WHEN (COALESCE(CASE WHEN (${target} ->> 'count') ~ '^[0-9]+$' THEN (${target} ->> 'count')::int END, 0) + 1) > ?::int
+        OR ?::int > 0 OR ?::int > 0
+      THEN ?::text
+      ELSE ${target} ->> 'lastBreachAt'
+    END`;
+}
+
+function buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, tomorrowEt, runExceeded, ageExceeded, nowIso }) {
   const settingKey = `${SETTING_PREFIX}${budgetKey}`;
   const runDelta = runExceeded ? 1 : 0;
   const ageDelta = ageExceeded ? 1 : 0;
   const initialBreach = (1 > spec.maxPerDay || runDelta > 0 || ageDelta > 0) ? nowIso : null;
   const initialJson = JSON.stringify({
-    day: todayEt,
-    count: 1,
-    cap: spec.maxPerDay,
-    maxRun: spec.maxPerRun,
-    maxAgeDays: spec.maxSourceAgeDays,
-    runExceeded: runDelta,
-    ageExceeded: ageDelta,
-    lastBreachAt: initialBreach,
-    prev: null,
+    day: todayEt, count: 1, cap: spec.maxPerDay, maxRun: spec.maxPerRun,
+    maxAgeDays: spec.maxSourceAgeDays, runExceeded: runDelta, ageExceeded: ageDelta,
+    lastBreachAt: initialBreach, prev: null,
   });
+  const incBindings = [
+    todayEt, spec.maxPerDay, spec.maxPerRun, spec.maxSourceAgeDays,
+    runDelta, ageDelta, spec.maxPerDay, runDelta, ageDelta, nowIso,
+  ];
   return {
     sql: `
       INSERT INTO system_settings (key, value, category, updated_at)
@@ -108,36 +129,28 @@ function buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, runExceeded, a
       ON CONFLICT (key) DO UPDATE SET
         value = (
           CASE
-            WHEN system_settings.value IS NOT NULL
-              AND pg_input_is_valid(system_settings.value, 'jsonb')
-              AND jsonb_typeof(system_settings.value::jsonb) = 'object'
-              AND (system_settings.value::jsonb ->> 'day') = ?::text
-            THEN jsonb_build_object(
-              'day', ?::text,
-              'count', COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'count') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'count')::int END, 0) + 1,
-              'cap', ?::int,
-              'maxRun', ?::int,
-              'maxAgeDays', ?::int,
-              'runExceeded', COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'runExceeded') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'runExceeded')::int END, 0) + ?::int,
-              'ageExceeded', COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'ageExceeded') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'ageExceeded')::int END, 0) + ?::int,
-              'lastBreachAt', CASE
-                WHEN (COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'count') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'count')::int END, 0) + 1) > ?::int
-                  OR ?::int > 0 OR ?::int > 0
-                THEN ?::text
-                ELSE system_settings.value::jsonb ->> 'lastBreachAt'
-              END,
+            WHEN ${VALID_OBJ_SQL} AND (system_settings.value::jsonb ->> 'day') = ?::text
+            THEN (${incCounterJsonExpr('system_settings.value::jsonb')},
               'prev', CASE
                 WHEN jsonb_typeof(system_settings.value::jsonb -> 'prev') = 'object'
                   AND (system_settings.value::jsonb -> 'prev' ->> 'day') = ?::text
                 THEN system_settings.value::jsonb -> 'prev'
                 ELSE NULL
               END
-            )::text
-            WHEN system_settings.value IS NOT NULL
-              AND pg_input_is_valid(system_settings.value, 'jsonb')
-              AND jsonb_typeof(system_settings.value::jsonb) = 'object'
-              AND (system_settings.value::jsonb ->> 'day') = ?::text
+            ))::text
+            WHEN ${VALID_OBJ_SQL} AND (system_settings.value::jsonb ->> 'day') = ?::text
             THEN (EXCLUDED.value::jsonb || jsonb_build_object('prev', system_settings.value::jsonb - 'prev'))::text
+            WHEN ${VALID_OBJ_SQL} AND (system_settings.value::jsonb ->> 'day') > ?::text
+            THEN (
+              CASE
+                WHEN jsonb_typeof(system_settings.value::jsonb -> 'prev') = 'object'
+                  AND (system_settings.value::jsonb -> 'prev' ->> 'day') = ?::text
+                THEN (system_settings.value::jsonb || jsonb_build_object('prev', ${incCounterJsonExpr("(system_settings.value::jsonb -> 'prev')")})))
+                WHEN (system_settings.value::jsonb ->> 'day') = ?::text
+                THEN (system_settings.value::jsonb || jsonb_build_object('prev', EXCLUDED.value::jsonb - 'prev'))
+                ELSE system_settings.value::jsonb
+              END
+            )::text
             ELSE EXCLUDED.value
           END
         ),
@@ -146,11 +159,9 @@ function buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, runExceeded, a
     `,
     bindings: [
       settingKey, initialJson,
-      todayEt, todayEt,
-      spec.maxPerDay, spec.maxPerRun, spec.maxSourceAgeDays,
-      runDelta, ageDelta,
-      spec.maxPerDay, runDelta, ageDelta, nowIso,
-      yesterdayEt, yesterdayEt,
+      todayEt, ...incBindings, yesterdayEt,
+      yesterdayEt,
+      todayEt, todayEt, ...incBindings, tomorrowEt,
     ],
   };
 }
@@ -176,14 +187,15 @@ function logShadowBreach(budgetKey, todayEt, count, spec, runCount, ageDays) {
   );
 }
 
-async function persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, runCount, ageDays, runExceeded, ageExceeded, now }) {
-  const { sql, bindings } = buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, runExceeded, ageExceeded, nowIso: now.toISOString() });
+async function persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, tomorrowEt, runCount, ageDays, runExceeded, ageExceeded, now }) {
+  const { sql, bindings } = buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, tomorrowEt, runExceeded, ageExceeded, nowIso: now.toISOString() });
   const res = await targetConn.raw(sql, bindings);
   const parsed = parseCounterRow(res?.rows?.[0]?.value) || { day: todayEt, count: 1 };
-  const dayExceeded = parsed.count > spec.maxPerDay;
+  const active = parsed.day === todayEt ? parsed : (parsed.prev?.day === todayEt ? parsed.prev : { day: todayEt, count: 1 });
+  const dayExceeded = active.count > spec.maxPerDay;
   const breached = dayExceeded || runExceeded || ageExceeded;
-  if (breached) logShadowBreach(budgetKey, todayEt, parsed.count, spec, runCount, ageDays);
-  return { count: parsed.count, dayExceeded, breached };
+  if (breached) logShadowBreach(budgetKey, todayEt, active.count, spec, runCount, ageDays);
+  return { count: active.count, dayExceeded, breached };
 }
 
 async function recordShadowUsage(budgetKey, opts = {}) {
@@ -192,13 +204,14 @@ async function recordShadowUsage(budgetKey, opts = {}) {
   const now = opts.now || new Date();
   const todayEt = etDateString(now);
   const yesterdayEt = etDateString(addETDays(now, -1));
+  const tomorrowEt = etDateString(addETDays(now, 1));
   const { runExceeded, ageDays, ageExceeded } = evalLocalBreaches(spec, { runCount: opts.runCount ?? null, sourceDate: opts.sourceDate ?? null, todayEt });
   const targetConn = opts.conn || rootDb;
   const base = { allowed: true, shadowed: true, day: todayEt, count: null, cap: spec.maxPerDay, runExceeded, ageExceeded, ageDays };
 
   if (shouldSkipDbWrite(targetConn, opts)) return { ...base, breached: runExceeded || ageExceeded };
   try {
-    const persisted = await persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, runCount: opts.runCount ?? null, ageDays, runExceeded, ageExceeded, now });
+    const persisted = await persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, tomorrowEt, runCount: opts.runCount ?? null, ageDays, runExceeded, ageExceeded, now });
     return { ...base, ...persisted };
   } catch (err) {
     warnRateLimited(budgetKey, err, now.getTime());
@@ -206,11 +219,15 @@ async function recordShadowUsage(budgetKey, opts = {}) {
   }
 }
 
+function resolveLlmLane(route, payload) {
+  if (typeof route === 'string') return route.trim();
+  const explicit = payload && typeof payload === 'object' ? payload.laneId : null;
+  const ambient = agentContext.current()?.laneId || null;
+  return String(explicit || ambient || route?.policy || route?.model || '').trim();
+}
+
 function observeLlmDispatch(route, payload, opts = {}) {
-  const laneOrPolicy = (payload && typeof payload === 'object')
-    ? (payload.laneId || route?.policy || route?.model)
-    : (typeof route === 'string' ? route : (route?.policy || route?.model));
-  const rawLane = String(laneOrPolicy || '').trim();
+  const rawLane = resolveLlmLane(route, payload);
   if (DELEGATED_LLM_LANES.has(rawLane)) return;
   const budgetKey = `llm:${sanitizeLaneKey(rawLane)}`;
   // Fire-and-forget on hot LLM path so shadow tracking never adds latency or throws.

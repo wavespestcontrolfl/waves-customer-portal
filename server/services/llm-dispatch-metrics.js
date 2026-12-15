@@ -669,6 +669,7 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
   // not dilute the live lane's failure rate or keep a silent live lane
   // looking active (Codex r15 on #4884).
   const policy = applyReplayLane(label || laneId || agentContext.current().laneId || `${provider}/${requestedModel}`);
+  require('./spend-write-guard').observeLlmDispatch({ provider, model: requestedModel, policy }, { laneId });
   let value;
   try {
     value = await fn();

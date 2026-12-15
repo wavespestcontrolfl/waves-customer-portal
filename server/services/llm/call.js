@@ -885,7 +885,6 @@ async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTok
   if (!anthropicClient && (!Anthropic || !process.env.ANTHROPIC_API_KEY)) return { ok: false, reason: 'no_key' };
   try {
     const client = anthropicClient || new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: DEFAULT_TIMEOUT_MS });
-    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId });
     const resp = (await require('./deep').createDeepMessage(
       client,
       { laneId, effort, cacheTtl, model, max_tokens: maxTokens, ...(system ? { system } : {}), messages: [{ role: 'user', content: text }] },

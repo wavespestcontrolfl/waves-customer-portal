@@ -180,4 +180,35 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
       spy.mockRestore();
     }
   });
+
+  test('direct createDeepMessage calls observe shadow_judge via ledgerCall and resolve ambient laneId', async () => {
+    const { createDeepMessage } = require('../services/llm/deep');
+    const guard = require('../services/spend-write-guard');
+    const spy = jest.spyOn(guard, 'observeLlmDispatch');
+    const mockClient = {
+      messages: {
+        create: jest.fn().mockResolvedValue({
+          id: 'msg_test',
+          model: 'claude-opus-4-6',
+          stop_reason: 'end_turn',
+          content: [{ type: 'text', text: 'ok' }],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+      },
+    };
+    try {
+      await createDeepMessage(mockClient, {
+        laneId: 'shadow_judge',
+        max_tokens: 100,
+        messages: [{ role: 'user', content: 'hi' }],
+      }, { noFallback: true });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'anthropic', policy: 'shadow_judge' }),
+        expect.objectContaining({ laneId: null }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

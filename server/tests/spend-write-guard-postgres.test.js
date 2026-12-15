@@ -75,6 +75,21 @@ function parseSafeLocalTestDb(urlStr) {
     expect(r3a).toMatchObject({ day: '2026-12-17', count: 1, breached: false });
     expect(r3b).toMatchObject({ day: '2026-12-17', count: 2, breached: false });
 
+    // Out-of-order late write from day2 arriving AFTER day3 rollover must increment prev without wiping day3 or day2
+    const lateDay2 = await recordShadowUsage(laneKey, { now: day2, conn: db });
+    expect(lateDay2).toMatchObject({ day: '2026-12-16', count: 502, dayExceeded: true, breached: true });
+    const rowAfterLate = await db('system_settings').where({ key: settingKey }).first('value');
+    const parsedAfterLate = JSON.parse(rowAfterLate.value);
+    expect(parsedAfterLate).toMatchObject({ day: '2026-12-17', count: 2 });
+    expect(parsedAfterLate.prev).toMatchObject({ day: '2026-12-16', count: 502 });
+
+    // Even older stale write (day1 arriving during day3) must not overwrite day3 or day2
+    await recordShadowUsage(laneKey, { now: day1, conn: db });
+    const rowAfterStale = await db('system_settings').where({ key: settingKey }).first('value');
+    const parsedAfterStale = JSON.parse(rowAfterStale.value);
+    expect(parsedAfterStale).toMatchObject({ day: '2026-12-17', count: 2 });
+    expect(parsedAfterStale.prev).toMatchObject({ day: '2026-12-16', count: 502 });
+
     const foundDay3Morning = await findRecentSpendWriteBreaches(db, { now: new Date('2026-12-17T11:55:00Z') });
     expect(foundDay3Morning.itemKeys).toContain(`2026-12-16:${laneKey}`);
     expect(foundDay3Morning.itemKeys).not.toContain(`2026-12-17:${laneKey}`);
