@@ -2,6 +2,7 @@
 const mockInserts = [];
 const mockWhereArgs = [];
 let mockQueries = [];
+let mockInsertError = null;
 jest.mock('../models/db', () => {
   const builder = {
     where(...a) {
@@ -12,7 +13,7 @@ jest.mock('../models/db', () => {
     orderBy: () => Promise.resolve(mockQueries),
   };
   const db = jest.fn((table) => (table === 'seo_aio_captures'
-    ? { insert: (row) => { mockInserts.push(row); return Promise.resolve(); } }
+    ? { insert: (row) => (mockInsertError ? Promise.reject(mockInsertError) : (mockInserts.push(row), Promise.resolve())) }
     : builder));
   return db;
 });
@@ -36,6 +37,7 @@ beforeEach(() => {
   mockInserts.length = 0;
   mockWhereArgs.length = 0;
   mockQueries = [];
+  mockInsertError = null;
 });
 
 test('no pinned rows: zero DataForSEO calls and zero inserts', async () => {
@@ -262,4 +264,13 @@ test('stops immediately with zero request_error inserts when a call hits 402', a
   expect(dataforseo.request).toHaveBeenCalledTimes(1);
   expect(mockInserts).toHaveLength(0);
   expect(summary).toMatchObject({ pinned: 2, attempted: 0, errors: 0, costUsd: 0 });
+});
+
+test('counts each capture attempt only once when inserting into seo_aio_captures fails', async () => {
+  mockQueries = Array.from({ length: 6 }, (_, i) => q({ id: `q${i}`, query: `query ${i}` }));
+  dataforseo.request.mockResolvedValue(serp([]));
+  mockInsertError = new Error('db write failed');
+  const summary = await runPinnedCaptures({ pass: 'am' });
+  expect(dataforseo.request).toHaveBeenCalledTimes(12);
+  expect(summary).toMatchObject({ pinned: 6, attempted: 12, errors: 12, costUsd: 0 });
 });

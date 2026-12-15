@@ -166,22 +166,24 @@ async function captureOne(queryRow, device, pass) {
 }
 
 async function recordPinnedCapture(queryRow, device, pass, summary) {
+  let skipped = false;
   try {
     const row = await captureOne(queryRow, device, pass);
     if (row.skipped === 'payment_required') {
+      skipped = true;
       logger.warn(`[aio-capture] stopping ${pass} pass: DataForSEO returned 402 Payment Required`);
       return false;
     }
-    summary.attempted += 1;
     await db('seo_aio_captures').insert(row);
     summary.costUsd += Number(row.cost_usd) || 0;
     if (row.status === 'shown') summary.shown += 1;
     else if (row.status === 'none') summary.none += 1;
     else summary.errors += 1;
   } catch (err) {
-    summary.attempted += 1;
     summary.errors += 1;
     logger.error(`[aio-capture] "${queryRow.query}" ${device} failed: ${err.message}`);
+  } finally {
+    if (!skipped) summary.attempted += 1;
   }
   return true;
 }
