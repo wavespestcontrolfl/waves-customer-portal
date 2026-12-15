@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui';
+import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import { CollapsibleWrapUp } from './FastCompleteSpeedParts';
 import VisitFollowUpComposer from './VisitFollowUpComposer';
 import SawSomethingButton from './SawSomethingButton';
@@ -83,7 +84,7 @@ export function useFlushClearsBeforeSubmit({ clearFlushRef, onLock, onReady }) {
   };
 }
 
-export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior, disabled, onOpen }) {
+export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior, reusableOutline = null, outlineReuse, disabled, onOpen }) {
   if (!eligible) return null;
   const savedHere = traced || hasCurrent === true;
   return (
@@ -92,6 +93,12 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
         <h3 className="tech-visit-section-title">Treatment zone map</h3>
         {(savedHere || hasPrior) && <span className="tech-visit-muted">{savedHere ? 'Saved' : 'Prior outline on file'}</span>}
       </div>
+      <OptionalOutlineReuseBanner
+        reusableOutline={!savedHere ? reusableOutline : null}
+        outlineReuse={outlineReuse}
+        disabled={disabled}
+        onEdit={onOpen}
+      />
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
         {savedHere ? 'Edit saved lawn outline (optional)' : 'Outline the treated lawn (optional)'}
       </Button>

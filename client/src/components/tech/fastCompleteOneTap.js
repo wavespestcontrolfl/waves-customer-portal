@@ -176,6 +176,8 @@ function extraOneTapHold(trace, voiceHolds) {
   return '';
 }
 
+const outlineReusePayload = (field) => (field && typeof field === 'object' ? field : {});
+
 const oneTapSubmitFeedback = (submission) => ({
   error: submission.error || submission.storageWarning || '',
   label: submission.storageBypassPending ? 'Send anyway' : 'Complete & send',
@@ -185,7 +187,7 @@ export function buildVisitFooterConfig({
   ctx, mode, lane, draft, submission, restoredFromUndo = null, holdInputs, voiceHolds, generateMissing, asks, addonCheck,
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
   promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
-  reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate,
+  reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField,
 }) {
   const draftBusy = writing || preReading;
   if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace })) {
@@ -209,6 +211,7 @@ export function buildVisitFooterConfig({
     }),
     ...asks.field(),
     ...addonCheck.notDoneField(),
+    ...outlineReusePayload(outlineReuseField),
   });
   const submitBusy = submission.submitting || submission.stageBusy || draftBusy;
   const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(restoredFromUndo));

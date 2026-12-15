@@ -1240,23 +1240,35 @@ async function buildReportCrossSell(service, database, {
 // the shared money-bearing path stays reviewable. This function is just
 // their orchestration; every gate, ordering rule, and early return lives in
 // its stage, unchanged.
-async function composePortalOffer(customerId, database, { propertyLookup = cacheOnlyPropertyLookup, targetKey: requestedTargetKey = null, throwOnError = false } = {}) {
+async function readShared(sharedContext, key, loader) {
+  if (sharedContext && key in sharedContext) return sharedContext[key];
+  const value = await loader();
+  if (sharedContext) sharedContext[key] = value;
+  return value;
+}
+
+async function composePortalOffer(customerId, database, { propertyLookup = cacheOnlyPropertyLookup, targetKey: requestedTargetKey = null, throwOnError = false, sharedContext } = {}) {
   if (!customerId || !database) return null;
   if (requestedTargetKey && !OFFER_PROMPTS[requestedTargetKey]) return null;
 
   // No provable single premises → ownership cannot be scoped: a requested
   // family fails closed rather than reading as "nothing owned" (codex #4810
   // r12 — a multi-property customer may own it at another address).
-  const premises = await resolvePortalOfferPremises(database, customerId);
+  // Live portal offers & one-tap purchase evaluate active properties and live
+  // visits only so moved customers whose old home was deactivated can still
+  // add services at their current active primary home.
+  const premises = await readShared(sharedContext, 'premises', () => (
+    resolvePortalOfferPremises(database, customerId, { activePropertiesOnly: true })
+  ));
   if (!premises) return requestedTargetKey ? unavailableBasis(requestedTargetKey) : null;
-  const { customer, primaryStreet } = premises;
+  const { customer, primaryStreet, movedFromPriorPremises } = premises;
 
-  const target = await resolvePortalOfferTarget(database, customerId, customer, primaryStreet, requestedTargetKey);
+  const target = await resolvePortalOfferTarget(database, customerId, customer, primaryStreet, requestedTargetKey, sharedContext);
   if (target.done) return target.basis;
   const { targetKey, ownedKeys, evidencedOwnedKeys } = target;
 
   const pricing = await resolvePortalOfferPricingResult({
-    database, customerId, customer, targetKey, primaryStreet, propertyLookup, throwOnError,
+    database, customerId, customer, targetKey, primaryStreet, propertyLookup, throwOnError, sharedContext, movedFromPriorPremises,
   });
   if (!pricing) return null;
   if (pricing.refusal) {
@@ -1282,7 +1294,7 @@ async function composePortalOffer(customerId, database, { propertyLookup = cache
 // unresolvedFails (buildStartOffer alone asks for it): the strict form of the
 // single-premises proof. A visit whose link cannot be resolved might be at a
 // second home, and it then fails the proof. The cards keep the default form.
-async function resolvePortalOfferPremises(database, customerId, { unresolvedFails = false } = {}) {
+async function resolvePortalOfferPremises(database, customerId, { unresolvedFails = false, activePropertiesOnly = false } = {}) {
   const customer = await database('customers').where({ id: customerId }).first();
   if (!customer || customer.active === false || customer.deleted_at) return null;
 
@@ -1298,11 +1310,44 @@ async function resolvePortalOfferPremises(database, customerId, { unresolvedFail
   );
   if (!primaryStreet) return null;
   if (linkage.scopeKeyLacksLocality(primaryStreet)) return null;
-  if (!(await customerHasOnlyPrimaryPremises(database, customerId, customer, primaryStreet, { unresolvedFails }))) {
+  const strictSingle = await customerHasOnlyPrimaryPremises(database, customerId, customer, primaryStreet, { unresolvedFails });
+  if (strictSingle) return { customer, primaryStreet, movedFromPriorPremises: false };
+  if (!activePropertiesOnly) return null;
+  if (!(await customerHasOnlyPrimaryPremises(database, customerId, customer, primaryStreet, { unresolvedFails, activePropertiesOnly: true }))) {
     return null;
   }
+  return { customer, primaryStreet, movedFromPriorPremises: true };
+}
 
-  return { customer, primaryStreet };
+// Moved customers (inactive prior property or historical visits at a former
+// address) can retain customer-level measurements (customer_turf_profiles or
+// customer.*_sqft) from their old house because those columns are not
+// property-scoped. Fail closed to quote_cta whenever any unverified
+// customer-level measurement is present or unreadable.
+const MOVED_CUSTOMER_NUMERIC_KEYS = ['lot_sqft', 'property_sqft', 'bed_sqft', 'palm_count'];
+
+async function checkUnverifiedMovedMeasurements(database, customerId, customer, movedFromPriorPremises, sharedContext, priorUnverified, throwOnError) {
+  if (priorUnverified) return true;
+  if (!movedFromPriorPremises) return false;
+  if (
+    customer && (
+      MOVED_CUSTOMER_NUMERIC_KEYS.some((key) => customer[key] != null)
+      || Boolean(customer.lawn_type)
+      || (customer.property_type && customer.property_type !== 'single_family')
+    )
+  ) {
+    return true;
+  }
+  try {
+    const turf = await readShared(sharedContext, 'turfProfileForMovedGuard', () => (
+      require('../customer-pricing-ai').loadTurfProfile(database, customerId, { strict: true })
+    ));
+    return Boolean(turf);
+  } catch (err) {
+    if (throwOnError) throw err;
+    logger.warn(`[portal-offer] moved-home turf profile check failed, demoting to CTA (${err.message})`);
+    return true;
+  }
 }
 
 // Stage 2 — target: resolve owned-family authority and pick (or validate)
@@ -1313,28 +1358,31 @@ async function resolvePortalOfferPremises(database, customerId, { unresolvedFail
 // the ladder path never produces the latter two), or
 // { done: false, targetKey, ownedKeys, evidencedOwnedKeys } once a
 // re-priceable, not-yet-owned target family is settled.
-async function resolvePortalOfferTarget(database, customerId, customer, primaryStreet, requestedTargetKey) {
-  // FAIL CLOSED on ownership (same doctrine as customer-pricing-ai's
-  // PRICING_UNAVAILABLE): a thrown catalog join means we cannot know what
-  // the customer already buys, so no recommendation may render.
-  const { loadOwnedRecurringServiceKeys } = require('../waveguard-existing-services');
-  const streetScope = {
-    estimateStreet: primaryStreet,
-    customerPrimaryStreet: primaryStreet,
-    requireSharedLocality: true,
-  };
-  const ownedKeys = await loadOwnedRecurringServiceKeys(database, customerId, { streetScope });
+async function resolvePortalOfferTarget(database, customerId, customer, primaryStreet, requestedTargetKey, sharedContext) {
+  const { ownedKeys, planRateFamilies } = await readShared(sharedContext, 'ownership', async () => {
+    // FAIL CLOSED on ownership (same doctrine as customer-pricing-ai's
+    // PRICING_UNAVAILABLE): a thrown catalog join means we cannot know what
+    // the customer already buys, so no recommendation may render.
+    const { loadOwnedRecurringServiceKeys } = require('../waveguard-existing-services');
+    const streetScope = {
+      estimateStreet: primaryStreet,
+      customerPrimaryStreet: primaryStreet,
+      requireSharedLocality: true,
+    };
+    const owned = await loadOwnedRecurringServiceKeys(database, customerId, { streetScope });
 
-  // Plan-rate ledger evidence: suppress/demote only, never advance —
-  // identical role to the report path. Loaded BEFORE the empty-ownership
-  // return so a requested family with a live plan rate but no seeded
-  // visit row still fails closed instead of reading as "nothing owned,
-  // go ahead and ask for a quote" (codex #4810 r5).
-  const { loadComponents } = require('../plan-rate-ledger');
-  const planRateFamilies = (await loadComponents(database, customerId))
-    .filter((row) => Number(row.monthly_rate) > 0)
-    .map((row) => String(row.family_key || ''))
-    .filter((key) => key && key !== 'unattributed');
+    // Plan-rate ledger evidence: suppress/demote only, never advance —
+    // identical role to the report path. Loaded BEFORE the empty-ownership
+    // return so a requested family with a live plan rate but no seeded
+    // visit row still fails closed instead of reading as "nothing owned,
+    // go ahead and ask for a quote" (codex #4810 r5).
+    const { loadComponents } = require('../plan-rate-ledger');
+    const planRates = (await loadComponents(database, customerId))
+      .filter((row) => Number(row.monthly_rate) > 0)
+      .map((row) => String(row.family_key || ''))
+      .filter((key) => key && key !== 'unattributed');
+    return { ownedKeys: owned, planRateFamilies: planRates };
+  });
   if (requestedTargetKey && offerVocabulary(planRateFamilies).has(requestedTargetKey)) {
     return { done: true, basis: unavailableBasis(requestedTargetKey, customer, ownedKeys, primaryStreet) };
   }
@@ -1376,12 +1424,14 @@ async function resolvePortalOfferTarget(database, customerId, customer, primaryS
 // route leaves the draft pending with a 503.
 // Returns { result, propertySeed, correctionsUnapplied } to hand to the
 // outcome stage, or null for every fail-closed/refused exit this stage owns.
-async function resolvePortalOfferPricingResult({ database, customerId, customer, targetKey, primaryStreet, propertyLookup, throwOnError, strictPriceSettings = false }) {
+async function resolvePortalOfferPricingResult({ database, customerId, customer, targetKey, primaryStreet, propertyLookup, throwOnError, strictPriceSettings = false, sharedContext, movedFromPriorPremises }) {
   // Best-effort seed — a failed estimate read must not kill the card, it
   // just prices without the seed (and likely degrades to the CTA).
   let propertySeed = null;
   try {
-    propertySeed = await loadEstimateSeed(database, customerId, primaryStreet);
+    propertySeed = await readShared(sharedContext, 'propertySeed', () => (
+      loadEstimateSeed(database, customerId, primaryStreet)
+    ));
   } catch (err) {
     if (throwOnError) throw err;
     logger.warn(`[portal-offer] estimate seed skipped (${err.message})`);
@@ -1446,7 +1496,10 @@ async function resolvePortalOfferPricingResult({ database, customerId, customer,
   const { isCommercialProperty } = require('../pricing-engine/commercial-helpers');
   if (isCommercialProperty({ propertyType: result.property?.propertyType })) return null;
 
-  return { result, propertySeed, correctionsUnapplied };
+  const demoteForUnverified = await checkUnverifiedMovedMeasurements(
+    database, customerId, customer, movedFromPriorPremises, sharedContext, correctionsUnapplied, throwOnError,
+  );
+  return { result, propertySeed, correctionsUnapplied: demoteForUnverified };
 }
 
 // Stage 3b — outcome: turn a resolved pricing result into the same payload

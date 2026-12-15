@@ -3,11 +3,12 @@
  *
  * The weekly "series" job on the owner's other Mac used to push its numbered
  * Facebook, Instagram and Google Business posts through Zernio, a paid posting
- * API (owner decision 2026-11-01). The portal posts to those three networks
- * for free, so the job now hands them here: /media hosts the picture or video
- * on the social CDN, /posts stores one scheduled social_media_posts row that
- * the existing scheduler publishes (services/social-series-intake.js). TikTok
- * and X stay on Zernio and are refused here.
+ * API (owner decision 2026-11-01). The portal posts to Facebook, Instagram,
+ * Google Business and LinkedIn for free, so the job now hands them here: /media
+ * hosts the picture or video on the social CDN, /posts stores one scheduled
+ * social_media_posts row that the existing scheduler publishes
+ * (services/social-series-intake.js). TikTok and X stay on Zernio and are
+ * refused here.
  *
  * Built like /api/ops/digest (routes/ops-digest-ingest.js): token-only auth,
  * unobservable while dark, body parsed only after auth.
@@ -132,17 +133,53 @@ router.post('/media', darkUnlessConfigured, ingestAuth, async (req, res) => {
 });
 
 // Channel -> its own SOCIAL_FLAGS switch (social-media.js).
-const CHANNEL_FLAGS = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled' };
+const CHANNEL_FLAGS = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled', linkedin: 'linkedinEnabled' };
+
+// Content scheduler runs every 15 min (+ 5 min LinkedIn refresh skew): require
+// token validity through the next eligible publish tick.
+const LINKEDIN_PUBLISH_TICK_BUFFER_MS = 20 * 60 * 1000;
+const LINKEDIN_PUBLISH_SCOPE = 'w_organization_social';
+
+function hasUsableLinkedinToken(status, checkAtMs = Date.now()) {
+  if (!status || !status.connected) return false;
+  if (!String(status.scope || '').split(/[\s,]+/).includes(LINKEDIN_PUBLISH_SCOPE)) return false;
+  const accessExp = status.tokenExpiresAt ? Date.parse(status.tokenExpiresAt) : NaN;
+  if (!Number.isFinite(accessExp) || accessExp > checkAtMs) return true;
+  if (!status.hasRefreshToken) return false;
+  const refreshExp = status.refreshTokenExpiresAt ? Date.parse(status.refreshTokenExpiresAt) : NaN;
+  return !Number.isFinite(refreshExp) || refreshExp > checkAtMs;
+}
+
+// Mirrors publishToAll's LinkedIn readiness check (services/social-media.js)
+// and rejects grants without w_organization_social or expired, unrefreshable
+// OAuth tokens (at max(now, scheduled_for) + 20m tick buffer) so /posts fails
+// closed instead of storing a row the scheduler would fail to publish.
+async function linkedinPublishReady(scheduledFor) {
+  try {
+    const linkedinSvc = require('../services/linkedin');
+    if (!linkedinSvc.configured) return false;
+    const status = await linkedinSvc.getStatus();
+    const scheduledMs = scheduledFor ? Date.parse(scheduledFor) : NaN;
+    const targetMs = Number.isFinite(scheduledMs) ? Math.max(Date.now(), scheduledMs) : Date.now();
+    return !!(hasUsableLinkedinToken(status, targetMs + LINKEDIN_PUBLISH_TICK_BUFFER_MS) && status.companyId && status.orgVerified !== false);
+  } catch {
+    return false;
+  }
+}
 
 // Fail closed: a row the scheduler would never post must not be stored (it
 // would sit 'scheduled' and look handled). Read at call time. A temporary
 // admin pause (isPausedByAdmin) is deliberately NOT checked: the scheduler
 // waits a pause out and posts the row afterwards.
-function disabledRefusal(channels) {
+async function disabledRefusal(channels, scheduledFor) {
   const { SOCIAL_FLAGS } = require('../services/social-media');
   if (!SOCIAL_FLAGS.automationEnabled || !SOCIAL_FLAGS.scheduledPosts) return { reason: 'scheduled_posts_disabled' };
   const off = channels.find((channel) => !SOCIAL_FLAGS[CHANNEL_FLAGS[channel]]);
-  return off ? { reason: 'platform_disabled', detail: off } : null;
+  if (off) return { reason: 'platform_disabled', detail: off };
+  if (channels.includes('linkedin') && !(await linkedinPublishReady(scheduledFor))) {
+    return { reason: 'platform_disabled', detail: 'linkedin' };
+  }
+  return null;
 }
 
 // An id that is already stored answers deduped FIRST, before the time window,
@@ -165,7 +202,7 @@ router.post('/posts', darkUnlessConfigured, ingestAuth, async (req, res) => {
   if (existing) return res.status(200).json({ ok: true, ...existing, deduped: true });
   const { error, value } = validateSeriesPost(req.body);
   if (error) return res.status(400).json({ ok: false, reason: error.reason, detail: error.detail });
-  const disabled = disabledRefusal(value.row.platforms_posted);
+  const disabled = await disabledRefusal(value.row.platforms_posted, value.row.scheduled_for);
   if (disabled) return res.status(409).json({ ok: false, ...disabled });
   const itemId = value.row.source_guid;
   if (value.dryRun) {

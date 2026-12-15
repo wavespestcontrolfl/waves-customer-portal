@@ -364,12 +364,6 @@ function firstUnlockedHour(dateStr, now, openMin) {
 }
 
 /** Why a stop stays fixed at its hour, or null when it may move. */
-/** True for a pending office-review booking (call-booking-source-actions.OFFICE_REVIEW_PENDING_SOURCE_ACTIONS) that
- *  nobody confirmed yet. */
-function officeReviewPending(row) {
-  const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('../call-booking-source-actions');
-  return OFFICE_REVIEW_PENDING_SOURCE_ACTIONS.includes(row.source_action) && row.customer_confirmed !== true;
-}
 
 /**
  * Told-lock reasons, checked after the existing ones: a time the customer was told or chose does not change. A
@@ -378,6 +372,8 @@ function officeReviewPending(row) {
  * the `setTime` map) fixes the stop first, whatever the customer was told, so a day-only notice does not free it; a
  * context without `askRecorded` (a hand-built one) ignores `setTime`.
  */
+const { intrinsicProtectionReason, withinToldShiftMinutes } = require('../scheduling/visit-promise-chokepoint');
+
 /** The latest start (ET minutes) a told stop may take: TOLD_SHIFT_MIN after the EARLIEST hour told for this date
  *  (toldCap; owner 2026-11-25 *cap 2*, so 9 -> 11 -> 1 PM cannot happen), never more than TOLD_SHIFT_MIN after the
  *  current told slot. No cap entry = the current told slot (a hand-built context). */
@@ -390,8 +386,8 @@ function toldShiftEnd(id, told, toldCap) {
 function withinToldShift(row, toldStart, toldCap) {
   const told = toldStart ? toldStart.get(row.id) : undefined;
   if (!Number.isFinite(told) || row.window_start == null) return false;
-  const start = hhmmToMin(row.window_start);
-  return start >= told && start <= toldShiftEnd(row.id, told, toldCap);
+  const first = toldCap ? toldCap.get(row.id) : undefined;
+  return withinToldShiftMinutes(hhmmToMin(row.window_start), told, Number.isFinite(first) ? first : null);
 }
 
 function unifiedToldLockReason(row, { told, personPlaced, toldStart, toldCap }) {
@@ -446,16 +442,7 @@ function reminderOrPromiseLockReason(row, ctx) {
 }
 
 function rowIntrinsicFixedReason(row) {
-  if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
-  if (row.reservation_expires_at) return 'hold';
-  if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
-  const eligMod = require('../auto-dispatch/eligibility');
-  if (eligMod.isMultiHourDedicatedBlock(row)) return 'multi_hour_block';
-  if (eligMod.isRecurringFirstVisit(row)) return 'recurring_first_visit';
-  // A booking still waiting for the office's review (a voice-agent or legacy outbound-review row, not yet confirmed)
-  // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
-  if (officeReviewPending(row)) return 'office_review_pending';
-  return null;
+  return intrinsicProtectionReason(row);
 }
 
 function fixedReason(row, ctx) {

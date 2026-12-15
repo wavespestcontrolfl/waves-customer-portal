@@ -109,28 +109,21 @@ function parseSerp(items) {
   return { aio, organicTop, paa, localPack, elements, references, markdown, wavesCited };
 }
 
-async function captureOne(queryRow, device, pass) {
-  const location = queryRow.pin_location || DEFAULT_LOCATION;
-  const base = { query_id: queryRow.id, query: queryRow.query, pass, device, location };
-  const data = await dataforseo.request(SERP_PATH, [{
-    keyword: queryRow.query,
-    ...serpPoint(location),
-    language_name: 'English',
-    device,
-    os: osFor(device),
-    load_async_ai_overview: true,
-  }]);
-
-  if (data == null) return { ...base, status: 'request_error' };
-
-  const task = data.tasks?.[0];
+function formatCaptureTaskError(base, task, queryRow, device) {
   const cost = Number(task?.cost) || 0;
-  if (task?.status_code !== 20000) {
-    logger.warn(`[aio-capture] task error ${task?.status_code} (${task?.status_message}) for "${queryRow.query}" ${device}`);
-    return { ...base, status: 'task_error', cost_usd: cost, raw_item: json({ status_code: task?.status_code ?? null, status_message: task?.status_message ?? null }) };
-  }
+  logger.warn(`[aio-capture] task error ${task?.status_code} (${task?.status_message}) for "${queryRow.query}" ${device}`);
+  return {
+    ...base,
+    status: 'task_error',
+    cost_usd: cost,
+    raw_item: json({ status_code: task?.status_code ?? null, status_message: task?.status_message ?? null }),
+  };
+}
 
-  const result = task.result?.[0] || {};
+function formatCaptureResult(base, task, queryRow, device) {
+  if (!task || task.status_code !== 20000) return formatCaptureTaskError(base, task, queryRow, device);
+  const cost = Number(task.cost) || 0;
+  const result = (task.result && task.result[0]) || {};
   const parsed = parseSerp(result.items);
   const row = {
     ...base,
@@ -153,6 +146,48 @@ async function captureOne(queryRow, device, pass) {
   };
 }
 
+async function captureOne(queryRow, device, pass) {
+  if (dataforseo.isPaymentRequired()) return { skipped: 'payment_required' };
+  const location = queryRow.pin_location || DEFAULT_LOCATION;
+  const base = { query_id: queryRow.id, query: queryRow.query, pass, device, location };
+  let paymentRequired = false;
+  const data = await dataforseo.request(SERP_PATH, [{
+    keyword: queryRow.query,
+    ...serpPoint(location),
+    language_name: 'English',
+    device,
+    os: osFor(device),
+    load_async_ai_overview: true,
+  }], 3, { onPaymentRequired: () => { paymentRequired = true; } });
+
+  if (paymentRequired) return { skipped: 'payment_required' };
+  if (data == null) return { ...base, status: 'request_error' };
+  return formatCaptureResult(base, data.tasks?.[0], queryRow, device);
+}
+
+async function recordPinnedCapture(queryRow, device, pass, summary) {
+  let skipped = false;
+  try {
+    const row = await captureOne(queryRow, device, pass);
+    if (row.skipped === 'payment_required') {
+      skipped = true;
+      logger.warn(`[aio-capture] stopping ${pass} pass: DataForSEO returned 402 Payment Required`);
+      return false;
+    }
+    await db('seo_aio_captures').insert(row);
+    summary.costUsd += Number(row.cost_usd) || 0;
+    if (row.status === 'shown') summary.shown += 1;
+    else if (row.status === 'none') summary.none += 1;
+    else summary.errors += 1;
+  } catch (err) {
+    summary.errors += 1;
+    logger.error(`[aio-capture] "${queryRow.query}" ${device} failed: ${err.message}`);
+  } finally {
+    if (!skipped) summary.attempted += 1;
+  }
+  return true;
+}
+
 async function runPinnedCaptures({ pass = 'am' } = {}) {
   const summary = { pinned: 0, attempted: 0, shown: 0, none: 0, errors: 0, costUsd: 0 };
   if (pass !== 'am' && pass !== 'pm') throw new Error(`runPinnedCaptures: pass must be 'am' or 'pm', got ${pass}`);
@@ -164,6 +199,10 @@ async function runPinnedCaptures({ pass = 'am' } = {}) {
     .orderBy('created_at', 'asc');
   summary.pinned = queries.length;
   if (!queries.length) return summary;
+  if (dataforseo.isPaymentRequired()) {
+    logger.warn(`[aio-capture] skipping ${pass} pass: DataForSEO 402 Payment Required cooldown active`);
+    return summary;
+  }
 
   // When more pins exist than one pass can take, rotate the starting pin by
   // pass number so every pin is captured over time instead of the oldest
@@ -183,18 +222,7 @@ async function runPinnedCaptures({ pass = 'am' } = {}) {
         logger.warn(`[aio-capture] hit the ${MAX_PINNED_CALLS_PER_PASS}-call cap on the ${pass} pass; remaining pinned queries skipped`);
         break outer;
       }
-      summary.attempted += 1;
-      try {
-        const row = await captureOne(queryRow, device, pass);
-        await db('seo_aio_captures').insert(row);
-        summary.costUsd += Number(row.cost_usd) || 0;
-        if (row.status === 'shown') summary.shown += 1;
-        else if (row.status === 'none') summary.none += 1;
-        else summary.errors += 1;
-      } catch (err) {
-        summary.errors += 1;
-        logger.error(`[aio-capture] "${queryRow.query}" ${device} failed: ${err.message}`);
-      }
+      if (!(await recordPinnedCapture(queryRow, device, pass, summary))) break outer;
     }
   }
   logger.info(`[aio-capture] ${pass} pass: ${JSON.stringify(summary)}`);

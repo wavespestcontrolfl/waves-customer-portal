@@ -15,6 +15,7 @@ import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
+import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
 import { rodentTrapCountOutWarning, typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
@@ -395,19 +396,19 @@ export function PromisesSection({ promises, total, marks, locked, onChange }) {
 // the send (a saved perimeter would still show on the customer's report)
 // until reload reads it again.
 export function useVisitTrace({ serviceId, request }) {
-  const [state, setState] = useState({ loaded: false, failed: false, enabled: false, zone: null });
+  const [state, setState] = useState({ loaded: false, failed: false, enabled: false, zone: null, reusableOutline: null });
   const [reads, setReads] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setState((prev) => ({ ...prev, loaded: false, failed: false }));
     request(`/tech/services/${serviceId}/treatment-zone`)
       .then((data) => {
-        if (!cancelled) setState({ loaded: true, failed: false, enabled: data?.enabled === true, zone: data?.treatmentZone || null });
+        if (!cancelled) setState({ loaded: true, failed: false, enabled: data?.enabled === true, zone: data?.treatmentZone || null, reusableOutline: data?.reusableOutline || null });
       })
-      .catch(() => { if (!cancelled) setState({ loaded: true, failed: true, enabled: false, zone: null }); });
+      .catch(() => { if (!cancelled) setState({ loaded: true, failed: true, enabled: false, zone: null, reusableOutline: null }); });
     return () => { cancelled = true; };
   }, [request, serviceId, reads]);
-  const saved = useCallback((zone) => setState((prev) => ({ ...prev, zone: zone || prev.zone })), []);
+  const saved = useCallback((zone) => setState((prev) => ({ ...prev, zone: zone || prev.zone, reusableOutline: null })), []);
   const reload = useCallback(() => setReads((n) => n + 1), []);
   return { ...state, saved, reload };
 }
@@ -429,17 +430,26 @@ export function perimeterFeetOf(zone) {
 // tracer never opens just before the sheet moves to the report step. No trace offered: nothing renders, except an
 // open tracer, which stays mounted in the same place when the offer goes (a product changed while tracing), so its
 // points and a save in flight stay and its Done or × still closes it.
-export function TraceSection({ trace, locked, busy = false, onTrace, optional = false, tracer = null }) {
-  if (!trace && !tracer) return null;
+export function TraceSection({ trace, locked, busy = false, onTrace, optional = false, tracer = null, outlineReuse }) {
+  const standaloneReuse = !trace ? outlineReuse?.reusableOutline : null;
+  if (!trace && !tracer && !standaloneReuse) return null;
   return (
     <section className="tech-visit-choice-section">
-      {trace && <TraceOffer trace={trace} locked={locked || busy} onTrace={onTrace} optional={optional} />}
+      {trace && <TraceOffer trace={trace} locked={locked || busy} onTrace={onTrace} optional={optional} outlineReuse={outlineReuse} />}
+      {standaloneReuse && (
+        <OptionalOutlineReuseBanner
+          reusableOutline={standaloneReuse}
+          outlineReuse={outlineReuse}
+          disabled={locked || busy}
+          onEdit={onTrace}
+        />
+      )}
       {tracer}
     </section>
   );
 }
 
-function TraceOffer({ trace, locked, onTrace, optional }) {
+function TraceOffer({ trace, locked, onTrace, optional, outlineReuse }) {
   const feet = perimeterFeetOf(trace.zone);
   return (
     <>
@@ -449,6 +459,12 @@ function TraceOffer({ trace, locked, onTrace, optional }) {
           ? <span className="tech-visit-muted">{feet ? `Perimeter traced · ${feet} ft` : 'Traced'}</span>
           : optional && <span className="tech-visit-muted">Optional</span>}
       </div>
+      <OptionalOutlineReuseBanner
+        reusableOutline={!trace.zone ? trace.reusableOutline : null}
+        outlineReuse={outlineReuse}
+        disabled={locked}
+        onEdit={onTrace}
+      />
       <p className="tech-visit-muted">Drag along where you sprayed on the satellite photo of the home. The line shows on the customer’s report.</p>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
         {trace.zone ? 'Trace again' : 'Trace where we sprayed'}

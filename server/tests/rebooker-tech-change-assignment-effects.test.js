@@ -33,6 +33,10 @@ jest.mock('../services/dispatch-assignment', () => ({
   ...jest.requireActual('../services/dispatch-assignment'),
   emitDispatchJobUpdate: jest.fn().mockResolvedValue(null),
 }));
+jest.mock('../services/scheduling/visit-promise-chokepoint', () => ({
+  ...jest.requireActual('../services/scheduling/visit-promise-chokepoint'),
+  assertAutomatedVisitMovesAllowed: jest.fn().mockResolvedValue({ checked: true, changed: 1 }),
+}));
 const mockIoEmit = jest.fn();
 jest.mock('../sockets', () => ({ getIo: jest.fn(() => ({ to: jest.fn(() => ({ emit: mockIoEmit })) })) }));
 

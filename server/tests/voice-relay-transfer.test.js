@@ -596,11 +596,10 @@ describe('codex r5 follow-ups', () => {
     expect(builder.whereRaw).toHaveBeenCalledWith("(status IS NULL OR status NOT IN ('completed', 'failed', 'busy', 'no-answer', 'canceled'))");
   });
 
-  test('the CSR coach is skipped when the recorded leg was rejected (P1)', () => {
+  test('the CSR coach is retired in call-recording-processor (never runs on rejected or live calls)', () => {
     const src = require('fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
-    expect(src).toContain('const csrTranscript = recordedPartOfComposite(transcription) || transcription;');
-    expect(src).toContain("if (csrTranscript && csrTranscript.length > 50 && csrTranscript !== TRANSCRIPTION_REJECTED_SENTINEL) {"); // the length gate reads the HUMAN leg (codex r6 P1)
-    expect(src).toContain('transcript: csrTranscript,');
+    expect(src).not.toContain('CSRCoach.scoreCallIfApplicable(');
+    expect(src).not.toContain('CSRCoach.scoreCall(');
   });
 });
 

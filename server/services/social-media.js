@@ -934,9 +934,14 @@ function ensureGbpNeighborhoodLead(text, neighborhood, { preserveLeadingEmoji = 
 // createPost sends (linkedin-article.js). A phone number in its title or
 // description gets the same check as the post text. A post with no link has
 // no card, so its title and description are not shown and not checked.
-const linkedinCardIssues = (platform, link, title, description) => {
+const linkedinArticleMetaText = (platform, link, title, description) => {
   const card = platform === 'linkedin' ? linkedinArticleCard({ link, title, description }) : null;
-  return card ? unknownPhoneIssues([card.title, card.description].filter(Boolean).join('\n')) : [];
+  return card ? [card.title, card.description].filter(Boolean).join('\n') : '';
+};
+
+const linkedinCardIssues = (platform, link, title, description) => {
+  const text = linkedinArticleMetaText(platform, link, title, description);
+  return text ? unknownPhoneIssues(text) : [];
 };
 
 const PLATFORM_LENGTH_LIMITS = { facebook: 500, instagram: 2200, linkedin: 3000, gbp: 1500, tiktok: 2200, twitter: 250 };
@@ -3014,12 +3019,12 @@ const SocialMediaService = {
         // judge (ok:false) never blocks the lane; a definitive non-compliant
         // verdict skips this platform exactly like a validation failure.
         const verdict = await judgeCopyOnce(content);
-        // LinkedIn additionally forwards title/description as the article
-        // card metadata — judge that surface too (memoized; identical to the
-        // seed string, so generated-copy runs reuse the seed verdict).
-        const linkedinMetaVerdict = p.key === 'linkedin'
-          ? await judgeCopyOnce([title, description].filter(Boolean).join('\n'))
-          : null;
+        // LinkedIn forwards title/description only when an article link card is
+        // attached — judge that surface only when linkedinArticleCard builds a
+        // card (avoids rejecting compliant link-less posts or spending a judge
+        // call on text LinkedIn never displays).
+        const linkedinMetaText = linkedinArticleMetaText(p.key, link, title, description);
+        const linkedinMetaVerdict = linkedinMetaText ? await judgeCopyOnce(linkedinMetaText) : null;
         if (linkedinMetaVerdict && linkedinMetaVerdict.ok && !linkedinMetaVerdict.compliant) {
           logger.warn(`[social] Compliance judge rejected linkedin article metadata: ${linkedinMetaVerdict.violations.join('; ')}`);
           platformResults.push({ platform: 'linkedin', success: false, skipped: true, error: `Compliance judge: ${linkedinMetaVerdict.violations[0] || 'violation'}` });

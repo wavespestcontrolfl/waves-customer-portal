@@ -105,6 +105,7 @@ import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold }
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
+import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import {
   CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
@@ -2230,7 +2231,7 @@ function ReportFlowForm({
   // The inline tracer sits inside each step, so while it is open the report, the send and every way to another step
   // wait (a step change would remount it and drop its points, or a save in flight), and so do the header's Full form
   // and Close.
-  const [tracerOpen, setTracerOpen] = useState(false);
+  const [tracerOpen, setTracerOpen] = useState(false); const outlineReuse = useOutlineReuseSkip(trace, traceAvailable);
   const traceHold = tracerOpen ? 'Finish the trace first.' : '';
   useEffect(() => { onTracing?.(tracerOpen); }, [tracerOpen, onTracing]);
   useEffect(() => () => onTracing?.(false), [onTracing]);
@@ -2343,8 +2344,8 @@ function ReportFlowForm({
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport,
     visitPhotos,
-  }), ...asks.field(), ...addonCheck.notDoneField() });
-  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate });
+  }), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field() });
+  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field() });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
   const completeHeld = { ...baseCompleteHeld, reason: addonCheck.holdReason(baseCompleteHeld.reason) };
@@ -2363,7 +2364,7 @@ function ReportFlowForm({
       inline
       serviceId={service.id}
       expectedPropertyId={loadedPropertyId}
-      openVisitOnly
+      openVisitOnly lawnMode={outlineReuse.lawnMode} yardMode={outlineReuse.yardMode}
       customerName={customerNameOf(ctx.visit, service) || 'Customer'}
       address={service.routedAddress || service.address || ''}
       lat={service.lat}
@@ -2456,7 +2457,7 @@ function ReportFlowForm({
         onWrite={write}
         onSubmit={submit}
         onTrace={() => openTracer()}
-        tracer={tracer}
+        tracer={tracer} outlineReuse={outlineReuse}
         onBack={() => setStep('visit')}
         onConfirm={() => submission.confirm(summary())}
         // A promise that changed after the report was written: the list
@@ -2503,7 +2504,7 @@ function ReportFlowForm({
       stockNotices={stockNotices}
       trace={stepTrace}
       tracer={tracer}
-      onTrace={() => openTracer()}
+      onTrace={() => openTracer()} outlineReuse={outlineReuse}
       footer={visitFooter.footer}
       writing={writing || preReading}
       warn={visitFooter.warn}
@@ -2534,7 +2535,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 function ReportStep({
   wrapUp, service, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
   blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
-  onBackFromPrompt, feetField, stockNotices,
+  onBackFromPrompt, feetField, stockNotices, outlineReuse,
 }) {
   const { draft, writing, writeError } = report;
   const [editing, setEditing] = useState(false);
@@ -2594,7 +2595,7 @@ function ReportStep({
         {showDraft && <VoiceFillReview voice={productVoice} locked={locked} />}
         {laneCard}
         {stationBaitCard}
-        {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} />}
+        {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
         {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} /></fieldset>}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -2624,7 +2625,7 @@ function VisitStep({
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, stockNotices, trace, tracer, onTrace,
-  stationServicedCount = 0, baitAutoAdded = false,
+  stationServicedCount = 0, baitAutoAdded = false, outlineReuse,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const photoPrompt = useMemo(() => resolveVisitPhotoPrompt(service, ctx, form), [service, ctx, form]);
@@ -2726,7 +2727,7 @@ function VisitStep({
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} />}
-          <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional />
+          <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           {tips && (

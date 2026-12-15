@@ -12,7 +12,7 @@ const mockChain = {
 };
 jest.mock('../models/db', () => jest.fn(() => mockChain));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: jest.fn() }));
+jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: jest.fn(), isPaymentRequired: jest.fn(() => false) }));
 
 const dataforseo = require('../services/seo/dataforseo');
 const tracker = require('../services/seo/rank-tracker');
@@ -25,6 +25,7 @@ beforeEach(() => {
   mockInserted.length = 0;
   jest.clearAllMocks();
   mockChain.first.mockResolvedValue(null);
+  dataforseo.isPaymentRequired.mockReturnValue(false);
 });
 
 describe('pageFacts', () => {
@@ -210,5 +211,33 @@ describe('checkKeyword', () => {
     expect(resolveTargetUrlForKeyword({ keyword: 'termite inspection venice fl', primary_city: 'Venice' })).toBe('/termite-control-venice-fl/');
     expect(resolveTargetUrlForKeyword({ keyword: 'lawn care lakewood ranch', primary_city: 'Lakewood Ranch' })).toBe('/lawn-care-lakewood-ranch-fl/');
     expect(resolveTargetUrlForKeyword({ keyword: 'pest control near me', primary_city: null })).toBe('/pest-control-services/');
+  });
+
+  test('skips rank-history upsert and stops trackRanks when DataForSEO 402 payment cooldown is active', async () => {
+    dataforseo.isPaymentRequired
+      .mockReturnValueOnce(false) // before serpOrganic
+      .mockReturnValueOnce(true); // after serpOrganic returns null on 402
+    dataforseo.serpOrganic.mockResolvedValueOnce(null);
+
+    const res = await tracker.checkKeyword(keyword, '2026-12-15');
+    expect(res.skipped).toBe('payment_required');
+    expect(mockInserted).toHaveLength(0);
+
+    // When already paused before checkKeyword, does not even call serpOrganic.
+    dataforseo.isPaymentRequired.mockReturnValue(true);
+    const res2 = await tracker.checkKeyword(keyword, '2026-12-15');
+    expect(res2.skipped).toBe('payment_required');
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
+    expect(mockInserted).toHaveLength(0);
+
+    // trackRanks stops on payment_required without incrementing tracked or writing rows.
+    const db = require('../models/db');
+    const kwList = [keyword, { id: 'kw-2', keyword: 'termite control', primary_city: 'Sarasota' }];
+    db.mockImplementationOnce(() => ({
+      where: jest.fn(() => Promise.resolve(kwList)),
+    }));
+    const runRes = await tracker.trackRanks(1);
+    expect(runRes).toEqual({ tracked: 0, alerts: [] });
+    expect(mockInserted).toHaveLength(0);
   });
 });
