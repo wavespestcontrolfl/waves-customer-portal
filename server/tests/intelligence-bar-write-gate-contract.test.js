@@ -385,7 +385,7 @@ const READ_ONLY = [
   'get_email_suppressions', 'check_email_suppression',
   'get_dataforseo_balance', 'get_gbp_status', 'get_ga4_snapshot',
   'get_meta_ads_delivery_status', 'get_meta_ads_issues',
-  'get_truck_status', 'get_truck_trips',
+  'get_truck_status', 'get_truck_trips', 'get_customer_visit_gps_proof',
   'get_apify_status', 'get_social_channel_status', 'get_managed_agent_runs',
   'get_scheduled_job_health',
   'search_call_research',
