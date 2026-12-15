@@ -249,6 +249,11 @@ const ALLOWLIST = [
     reason: 'status filtered to \'scheduled\', which excludes \'sending\' — an unresolved reservation cannot match (once promoted to \'sent\' it is real delivery evidence by design, not a reservation).',
   },
   {
+    file: 'services/sms-household-link.js',
+    snippet: "let q = excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)",
+    reason: "inbound-only (direction: 'inbound') 7-day same-line thread context read for household auto-linking — a send reservation is always an outbound placeholder and can never match.",
+  },
+  {
     file: 'services/scheduled-sms-cancel.js',
     snippet: 'const sentSibling = await trx(\'sms_log\')',
     reason: 'status filtered to queued/sent/delivered, which excludes \'sending\' — an unresolved reservation cannot match (once promoted to \'sent\' it is real delivery evidence by design, not a reservation).',

@@ -62,7 +62,8 @@ const logger = require('../logger');
 const { getNwsHourlyRain, getNwsHourlyRainPatient } = require('../weather-forecast');
 const rainPass = require('../auto-dispatch/rain-pass');
 const workHours = require('./work-hour-rain');
-const { withCatalogKeys, normalizeAfterHours, RAIN_AFTER_HOURS } = require('./rain-fit');
+const { withCatalogKeys, rainBookingWindowFor, isWetWindow, normalizeAfterHours, RAIN_AFTER_HOURS } = require('./rain-fit');
+const { loadRecentObservedRain, isObservedRainWetBefore } = require('./recent-observed-rain');
 const { loadSeriesRows, planMovesOf } = require('./rain-plan-moves');
 const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
 const { ZONE_COORDS } = require('./forecast-zones');
@@ -259,6 +260,25 @@ function baseOf(row) {
   return base;
 }
 
+// Shadow-only 24-hour lawn rain verdict for July review telemetry ($0, 0 cards,
+// never alters the 4-hour day-of rain-pass decision).
+function shadowLawn24hWet(row, hourly, ctx) {
+  const resolved = ctx.resolvedServices?.get(row.visit.services) || row.visit.services;
+  const win = rainBookingWindowFor(resolved);
+  if (!win.isLawn24h) return null;
+  const slot = { date: ctx.day, start_time: toHHMM(row.visit.reach.startMin), end_time: toHHMM(row.visit.reach.endMin) };
+  if (ctx.observedRain && row.visit.point && isObservedRainWetBefore(ctx.observedRain, row.visit.point, slot, { beforeHours: win.beforeHours, now: ctx.now })) {
+    return true;
+  }
+  return isWetWindow(hourly, slot, ctx.today, win.afterHours, { beforeHours: win.beforeHours, nowMs: ctx.now ? ctx.now.getTime() : null });
+}
+
+function attachShadowLawn24h(base, row, hourly, ctx, early = false) {
+  if (early && row.reason !== 'no_forecast') return;
+  const lawn24hWet = shadowLawn24hWet(row, hourly, ctx);
+  if (lawn24hWet !== null) base.lawn_24h_wet = lawn24hWet;
+}
+
 /**
  * One visit's proposal (a dry visit is none/forecast_dry), or null when it is not outdoor. `open` is false once the day's cap is used.
  */
@@ -267,7 +287,10 @@ async function proposeFor(row, ctx) {
   const afterHours = normalizeAfterHours(row.afterHours);
   const base = baseOf(row);
   const earlyReason = { no_point: 'no_point', no_forecast: 'unread_forecast', error: 'error' }[row.reason];
-  if (earlyReason) return { ...base, decision: 'none', reason: earlyReason };
+  if (earlyReason) {
+    attachShadowLawn24h(base, row, null, ctx, true);
+    return { ...base, decision: 'none', reason: earlyReason };
+  }
   Object.assign(base, Object.fromEntries([
     ['advisories', row.advisories],
     ['storm_hazard', row.stormLabel],
@@ -279,6 +302,7 @@ async function proposeFor(row, ctx) {
   if (Array.isArray(hourly)) {
     base.span_chances = workHours.spanChances(hourly, day, base.span[0], base.span[1], afterHours);
   }
+  attachShadowLawn24h(base, row, hourly, ctx);
   if (!row.wet) {
     // A visit the forecast reads dry is stored too, as none/forecast_dry: a rain the forecast missed scores as a miss.
     // Only a span read in full is dry; an hour with no reading is unread. The peak is kept for the replay.
@@ -383,9 +407,12 @@ async function planDay({ now, conn, day, today, read, deps }) {
   // Every service is classed by the catalog (catalogGate null), not by name while the rain-pass gate is off, and a
   // catalog read that fails is the run's problem (strict), never a silent fall back to the name rules.
   let catalogFailure = null;
+  const resolvedServices = new WeakMap();
   const catalogKeys = async (items, dbh, opts) => {
     try {
-      return await (deps.withCatalogKeys || withCatalogKeys)(items, dbh, { ...opts, strict: true });
+      const resolved = await (deps.withCatalogKeys || withCatalogKeys)(items, dbh, { ...opts, strict: true });
+      if (items && typeof items === 'object') resolvedServices.set(items, resolved);
+      return resolved;
     } catch (err) {
       catalogFailure = err;
       throw err;
@@ -426,8 +453,11 @@ async function planDay({ now, conn, day, today, read, deps }) {
     if (!seriesRead) seriesRead = Promise.resolve().then(() => (deps.loadSeries || loadSeriesRows)(conn, members)).catch((err) => { err.planning = true; throw err; });
     return seriesRead;
   };
+  const observedRain = await Promise.resolve(deps.recentObservedRain
+    ? deps.recentObservedRain(conn, { now })
+    : loadRecentObservedRain(conn, { now })).catch(() => null);
   const decided = await decideDay(rows, {
-    day, today, read: readHourly, readAlerts, occupied, blackouts: closedDays(conn, deps), seriesRows,
+    day, today, now, observedRain, resolvedServices, read: readHourly, readAlerts, occupied, blackouts: closedDays(conn, deps), seriesRows,
     dayHours: rainPass.serviceDay(deps),
     earliestMin: day === today ? parts.hour * 60 + parts.minute : 0,
   });

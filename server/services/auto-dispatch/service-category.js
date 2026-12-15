@@ -159,16 +159,100 @@ function classifyServiceCategory(serviceType) {
   return 'general';
 }
 
-function serviceFamily(serviceType) {
+function serviceFamilies(serviceType) {
   const text = String(serviceType || '').replace(/_/g, ' ');
-  const hasLawn = CATEGORY_PATTERNS.find(([key]) => key === 'lawn')[1].test(text);
-  const hasPest = /pest|insect|\bant\b|roach|spider|flea|tick/i.test(text)
-    || CATEGORY_PATTERNS.some(([key, pattern]) => key !== 'lawn' && pattern.test(text));
-  if (hasLawn && hasPest) return null;
+  const out = new Set();
+  if (CATEGORY_PATTERNS.find(([key]) => key === 'lawn')[1].test(text)) out.add('lawn');
+  if (/pest|insect|\bant\b|roach|spider|flea|tick/i.test(text)
+    || CATEGORY_PATTERNS.some(([key, pattern]) => key !== 'lawn' && pattern.test(text))) {
+    out.add('pest');
+  }
+  if (out.size) return out;
   const category = classifyServiceCategory(text);
-  if (category === 'lawn') return 'lawn';
-  if (category !== 'general' || /pest|insect|\bant\b|roach|spider|flea|tick/i.test(text)) return 'pest';
-  return null;
+  if (category === 'lawn') out.add('lawn');
+  else if (category !== 'general') out.add('pest');
+  return out;
+}
+
+function serviceFamily(serviceType) {
+  const families = serviceFamilies(serviceType);
+  return families.size === 1 ? [...families][0] : null;
+}
+
+// Bounded soft same-service-family tie-break (owner 2026-12-14): at most
+// +-1.5 min (<= 3.0 min max swing between a 100%-matching day and a 100%-opposite
+// day), rounded to 0.5-min steps. Excludes `excludeId` so a stop never counts
+// itself; empty, unknown, and combined lawn+pest work stay 0.
+const FAMILY_TIE_BREAK_MAX_MIN = 1.5;
+
+function normalizeExcludeIds(excludeId, excludeIds) {
+  const out = new Set();
+  if (excludeId != null) out.add(String(excludeId));
+  for (const id of excludeIds || []) {
+    if (id != null) out.add(String(id));
+  }
+  return out;
+}
+
+function serviceDescriptorText(item) {
+  if (typeof item === 'string') return item.trim();
+  if (!item || typeof item !== 'object') return '';
+  return String(item.service_type || item.serviceType || item.service_name || item.name || item.service_key || item.serviceKey || '').trim();
+}
+
+function combineServiceTypes(items) {
+  const seen = new Set();
+  const parts = [];
+  for (const item of items || []) {
+    const text = serviceDescriptorText(item);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parts.push(text);
+  }
+  return parts.length ? parts.join(' + ') : null;
+}
+
+const rowFamilies = (row) => (row?.service_family === 'lawn' || row?.service_family === 'pest' ? new Set([row.service_family]) : serviceFamilies(row?.service_type));
+
+function rowFamily(row) {
+  const fams = new Set();
+  for (const item of Array.isArray(row) ? row : [row]) for (const fam of rowFamilies(item)) fams.add(fam);
+  return fams.size === 1 ? [...fams][0] : null;
+}
+
+function familyWorkDominance(rows, family, excludeId, excludeIds) {
+  const work = { lawn: 0, pest: 0 };
+  const skip = normalizeExcludeIds(excludeId, excludeIds);
+  for (const row of rows || []) {
+    if (skip.size && row?.id != null && skip.has(String(row.id))) continue;
+    const key = rowFamily(row);
+    if (key) work[key] += Math.max(0, Number(row.estimated_duration_minutes) || 60);
+  }
+  const total = work.lawn + work.pest;
+  if (!total) return 0;
+  const other = family === 'lawn' ? 'pest' : 'lawn';
+  return (work[family] - work[other]) / total;
+}
+
+function familyNeighborSwitches(family, before, after) {
+  const previous = rowFamily(before);
+  const next = rowFamily(after);
+  const prevDiff = previous && previous !== family ? 1 : 0;
+  const nextDiff = next && next !== family ? 1 : 0;
+  const split = previous && next && previous !== next ? 1 : 0;
+  return prevDiff + nextDiff - split;
+}
+
+function serviceFamilyTieBreak(rows, serviceType, { before, after, excludeId, excludeIds } = {}) {
+  const family = serviceFamily(serviceType);
+  if (!family) return 0;
+  const dominance = familyWorkDominance(rows, family, excludeId, excludeIds);
+  const switches = familyNeighborSwitches(family, before, after);
+  const raw = FAMILY_TIE_BREAK_MAX_MIN * dominance - 0.3 * switches;
+  const clamped = Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
+  return Math.round(clamped * 2) / 2;
 }
 
 // A finite preference, measured in route-score minutes. Work rows contribute
@@ -177,18 +261,8 @@ function serviceFamily(serviceType) {
 function serviceFamilyPreference(rows, serviceType, { before, after } = {}) {
   const family = serviceFamily(serviceType);
   if (!family) return 0;
-  const work = { lawn: 0, pest: 0 };
-  for (const row of rows) {
-    const key = serviceFamily(row.service_type);
-    if (key) work[key] += Math.max(0, Number(row.estimated_duration_minutes) || 60);
-  }
-  const total = work.lawn + work.pest;
-  const other = family === 'lawn' ? 'pest' : 'lawn';
-  const dominance = total ? (work[family] - work[other]) / total : 0;
-  const previous = serviceFamily(before?.service_type);
-  const next = serviceFamily(after?.service_type);
-  const switches = Number(!!previous && previous !== family) + Number(!!next && next !== family)
-    - Number(!!previous && !!next && previous !== next);
+  const dominance = familyWorkDominance(rows, family, null, null);
+  const switches = familyNeighborSwitches(family, before, after);
   return 8 * dominance - 3 * switches;
 }
 
@@ -219,8 +293,12 @@ module.exports = {
   categoryForCatalogCategory,
   lineForCatalogRow,
   classifyServiceCategory,
+  serviceFamilies,
   serviceFamily,
   serviceFamilyPreference,
+  serviceFamilyTieBreak,
+  combineServiceTypes,
+  FAMILY_TIE_BREAK_MAX_MIN,
   defaultTimeWindow,
   timeWindowForPreferenceKey,
 };

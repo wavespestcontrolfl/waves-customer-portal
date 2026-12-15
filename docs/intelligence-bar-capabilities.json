@@ -14,6 +14,54 @@
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
     {
+      "id": "ee542f4900aa942100ee6ed4",
+      "module": "HouseholdLinkStrip.jsx",
+      "ui": {
+        "file": "client/src/components/admin/HouseholdLinkStrip.jsx",
+        "line": 92,
+        "handler": "fetchThreadLog"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/communications/log",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "vjN5RBbbm2A_8wa8lYnxoQTOXytb0-S3lRTrcvvQP6U",
+      "evidence": [
+        "server/tests/sms-household-link-admin.test.js",
+        "client/src/pages/admin/CommunicationsPageV2.household-link.test.jsx"
+      ],
+      "exception": {
+        "review": "Household contact SMS linking Part 3A (owner 2026-12-14): source review plus route/service guard tests (admin-only suggestion, UUID/action validation, durable tenant role guard, unconsented + no-login invariant) and client interaction tests.",
+        "reason": "Read-only lookup (GET /admin/communications/log?phone=...) inside HouseholdLinkStrip to fetch deterministic address-match suggestions and refresh the current thread after link/confirm/unlink; zero mutations. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "c111afa38c4e241c141e7d94",
+      "module": "HouseholdLinkStrip.jsx",
+      "ui": {
+        "file": "client/src/components/admin/HouseholdLinkStrip.jsx",
+        "line": 138,
+        "handler": "runAction"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/household-link",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "go675cW3hITk03zyAfgVvw0Td2ErnGh5at91CKP-zZY",
+      "evidence": [
+        "server/tests/sms-household-link-admin.test.js",
+        "client/src/pages/admin/CommunicationsPageV2.household-link.test.jsx"
+      ],
+      "exception": {
+        "review": "Household contact SMS linking Part 3A (owner 2026-12-14): source review plus route/service guard tests (admin-only requireAdmin, UUID/action validation, stale-confirm 409 guard, duplicate-slot unlink + session revocation, durable tenantPhoneKeys guard) and client interaction tests.",
+        "reason": "Admin-only Communications thread action (POST /admin/communications/household-link, requireAdmin) to link, confirm, or unlink a household contact on a customer account ($0/mo; never mutates service_contacts_consent_at or login_attested_phone_keys). Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "001213f23b5a7f53164e5987",
       "module": "SEOPage.jsx",
       "ui": {

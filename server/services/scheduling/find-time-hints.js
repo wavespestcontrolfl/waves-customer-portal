@@ -11,17 +11,26 @@
  * enforcer).
  */
 
-const { rainFitFor, rainAfterHoursFor, rainTierOf, rankingNeedsForecast, boundedHourlyRain } = require('./rain-fit');
+const { rainFitFor, rainBookingWindowFor, rainTierOf, rankingNeedsForecast, boundedHourlyRain } = require('./rain-fit');
+const { loadRecentObservedRain, isObservedRainWetBefore } = require('./recent-observed-rain');
 const logger = require('../logger');
 const { loadOccupancy, conflictsForTarget } = require('../rain-out');
 const { checkArrivalPlacement } = require('./arrival-route');
-const { DAY_START_HOUR, DAY_END_HOUR, GAP_LEGS } = require('./find-time');
+const { DAY_START_HOUR, DAY_END_HOUR, GAP_LEGS, STAFF_FAMILY_TIE } = require('./find-time');
 const {
   BLOCK_METRICS, BLOCK_RANK_SCORE, BLOCK_RANK_POS, DAY_STOP_CONTEXT,
   blockMetricsFromStops, rankSlotsWithBlockSteering,
 } = require('./block-rank');
 const { ADMIN_DAY_END_MINUTES } = require('./window-rules');
-const { etParts } = require('../../utils/datetime-et');
+const { FAMILY_TIE_BREAK_MAX_MIN } = require('../auto-dispatch/service-category');
+const { etParts, etDateString } = require('../../utils/datetime-et');
+
+const FAMILY_TIE_SCORE = Symbol('familyTieScore');
+
+function familyTieSymbolField(slot) {
+  const raw = slot && STAFF_FAMILY_TIE in slot ? slot[STAFF_FAMILY_TIE] : slot?.service_family_score;
+  return Number.isFinite(raw) && raw !== 0 ? { [FAMILY_TIE_SCORE]: raw } : {};
+}
 
 function toMin(hhmm) {
   const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
@@ -522,6 +531,7 @@ function summarizeHintDays(slots, { from, to, rejectionsByDate, closedDates, off
       // The day's existing stops already arrive late; this hour adds no new late stop.
       ...(slot.day_already_late === true ? { day_already_late: true } : {}),
       ...(slot[BLOCK_METRICS] ? { [BLOCK_METRICS]: slot[BLOCK_METRICS] } : {}),
+      ...familyTieSymbolField(slot),
       [GAP_LEGS]: slot[GAP_LEGS],
     });
   }
@@ -556,8 +566,20 @@ function compareNum(a, b) {
   return a < b ? -1 : 1;
 }
 
+function familyTieOf(chip) {
+  const raw = Number(chip?.[FAMILY_TIE_SCORE] ?? chip?.service_family_score);
+  if (!Number.isFinite(raw)) return 0;
+  return Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
+}
+
+function effectiveDetourOf(chip) {
+  const detour = finiteOr(chip?.detour_minutes);
+  return Number.isFinite(detour) ? detour - familyTieOf(chip) : Infinity;
+}
+
 function byBest(a, b) {
-  return compareNum(finiteOr(a.detour_minutes), finiteOr(b.detour_minutes))
+  return compareNum(effectiveDetourOf(a), effectiveDetourOf(b))
+    || compareNum(finiteOr(a.detour_minutes), finiteOr(b.detour_minutes))
     || compareNum(finiteOr(a.drive_in_minutes), finiteOr(b.drive_in_minutes))
     || a.date.localeCompare(b.date)
     || a.start_time.localeCompare(b.start_time);
@@ -572,7 +594,7 @@ function sortBestChips(chips, { tierOf = null } = {}) {
   const tierVal = (c) => (tierOf ? tierOf(c) : 0);
   const detourOf = (c) => finiteOr(c.detour_minutes);
   const ranked = rankSlotsWithBlockSteering(chips, {
-    scoreOf: detourOf,
+    scoreOf: effectiveDetourOf,
     detourOf,
     groupKey: (c) => `${tierVal(c)}|${c.date}|${c.technician?.id ?? ''}`,
     tieBreak: byBest,
@@ -644,6 +666,38 @@ function publicChip(chip) {
  * chance of rain for each chip's hour. Both lookups fail open: a chip keeps
  * the model's numbers, or shows no rain.
  */
+const isFiniteCoord = (v) => v != null && v !== '' && Number.isFinite(Number(v));
+
+function hintNowDate(today, deps) {
+  if (deps?.now instanceof Date) return deps.now;
+  if (today instanceof Date) return today;
+  return new Date();
+}
+
+function hintNowMs(today, deps) {
+  if (deps?.now instanceof Date) return deps.now.getTime();
+  if (today instanceof Date) return today.getTime();
+  if (typeof today === 'string' && today === etDateString(new Date())) return Date.now();
+  return null;
+}
+
+function readHintForecast(rainLookup, lat, lng, { ranking, coreRanking }) {
+  // Day-4-only lawn checks (beforeHours=24 carrying Day-3 storms) use free NWS only — never widen paid Open-Meteo fallback.
+  if (ranking && !coreRanking) return rainLookup(lat, lng, true, { nwsOnly: true }).catch(() => null);
+  return rainLookup(lat, lng, ranking).catch(() => null);
+}
+
+async function resolveHintObservedWet({ enabled = true, isLawn24h, beforeHours, lat, lng, today, deps }) {
+  if (!enabled || !isLawn24h || !isFiniteCoord(lat) || !isFiniteCoord(lng)) return null;
+  const now = hintNowDate(today, deps);
+  const load = deps?.recentObservedRain || loadRecentObservedRain;
+  const conn = deps?.db !== undefined ? deps.db : require('../../models/db');
+  const snapshot = await Promise.resolve(load(conn, { now })).catch(() => null);
+  if (!snapshot) return null;
+  const point = { lat: Number(lat), lng: Number(lng) };
+  return (slot) => isObservedRainWetBefore(snapshot, point, slot, { beforeHours, now });
+}
+
 async function buildBestRows(days, {
   pickedDate, today, lat, lng, picked = null, spanMin = 60, pickedEnd, serviceTypes, rainSpan = null,
   paidRoads, roadSpender, deps = {},
@@ -651,10 +705,17 @@ async function buildBestRows(days, {
   const rainLookup = deps.hourlyRain || boundedHourlyRain;
   // One forecast read serves the labels and the ranking. No hour on screen: no lookup (Codex #6045 r1).
   const fit = rainFitFor(serviceTypes);
-  const ranking = rankingNeedsForecast(fit, days, today, pickedDate);
+  const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(serviceTypes);
+  const ranking = rankingNeedsForecast(fit, days, today, pickedDate, beforeHours);
+  const coreRanking = rankingNeedsForecast(fit, days, today, pickedDate, 0);
   const forecast = days.some((day) => day.hours.length) || picked?.fits === true
-    ? rainLookup(lat, lng, ranking).catch(() => null) : Promise.resolve(null);
-  const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan, rainAfterHoursFor(serviceTypes));
+    ? readHintForecast(rainLookup, lat, lng, { ranking, coreRanking }) : Promise.resolve(null);
+  const observedWet = await resolveHintObservedWet({ enabled: ranking, isLawn24h, beforeHours, lat, lng, today, deps });
+  const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan, afterHours, {
+    beforeHours,
+    nowMs: hintNowMs(today, deps),
+    observedWet,
+  });
   const rows = pickBestRows(days, { pickedDate, today, tierOf });
   // The picked hour's verdict gets the same treatment, so its sentence and
   // its own chip never disagree. Its window is the one scorePickedHour
@@ -803,14 +864,35 @@ function withChipValues(days, rows, hourly) {
 // first), so the box's Best order puts an outdoor job's wet hours after its
 // dry ones, as the best-times rows do. The forecast lookup fails open: no
 // tiers, drive order only.
+function openTimeHour(h, date, tierOf) {
+  const tie = familyTieOf(h);
+  return {
+    ...h,
+    rain_tier: tierOf ? tierOf({ ...h, date }) : null,
+    ...(tie ? { service_family_score: tie } : {}),
+  };
+}
+
 async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSpan = null, deps = {} }) {
   const fit = rainFitFor(serviceTypes);
-  const hourly = rankingNeedsForecast(fit, days, today, null)
-    ? await (deps.hourlyRain || boundedHourlyRain)(lat, lng, true).catch(() => null) : null;
-  const tierOf = rainTierOf(fit, hourly, today, rainSpan, rainAfterHoursFor(serviceTypes));
+  const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(serviceTypes);
+  const needs = rankingNeedsForecast(fit, days, today, null, beforeHours);
+  const coreNeeds = rankingNeedsForecast(fit, days, today, null, 0);
+  const rainLookup = deps.hourlyRain || boundedHourlyRain;
+  const [hourly, observedWet] = needs
+    ? await Promise.all([
+      readHintForecast(rainLookup, lat, lng, { ranking: true, coreRanking: coreNeeds }),
+      resolveHintObservedWet({ isLawn24h, beforeHours, lat, lng, today, deps }),
+    ])
+    : [null, null];
+  const tierOf = rainTierOf(fit, hourly, today, rainSpan, afterHours, {
+    beforeHours,
+    nowMs: hintNowMs(today, deps),
+    observedWet,
+  });
   return days.map((day) => ({
     ...day,
-    hours: day.hours.map((h) => ({ ...h, rain_tier: tierOf ? tierOf({ ...h, date: day.date }) : null })),
+    hours: day.hours.map((h) => openTimeHour(h, day.date, tierOf)),
   }));
 }
 
@@ -848,5 +930,5 @@ async function buildHintSummary(plan, everyStart, {
 module.exports = {
   validateHintParams, markUnknownDetours, guardHintStarts, scorePickedHour, scorePickedHourByTech,
   hintSearchPlan, buildHintSummary, summarizeHintDays, summaryRangeEnd, SUMMARY_MAX_DAYS, OPEN_TIMES_MAX_DAYS, loadSummaryDayFacts, openTimesBoxLive,
-  pickBestRows, buildBestRows, buildOpenTimes, rainForWindow,
+  pickBestRows, buildBestRows, buildOpenTimes, rainForWindow, FAMILY_TIE_SCORE,
 };

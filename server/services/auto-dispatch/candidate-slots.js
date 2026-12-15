@@ -69,6 +69,8 @@ const {
   routeFitsSharedHour,
 } = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
+const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
+const { loadStoredAddonsForIds, resolveCatalogFamilyLabel, attachStopCatalogFamilies } = require('../scheduling/family-tie-break');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
 const territory = require('../territory');
@@ -123,6 +125,8 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.status',
   'scheduled_services.reservation_expires_at',
   'scheduled_services.service_type',
+  'scheduled_services.service_id',
+  'scheduled_services.service_key_snapshot',
   'scheduled_services.is_recurring',
   'scheduled_services.is_callback',
   'scheduled_services.followup_included',
@@ -195,6 +199,8 @@ function rowToDayStop(r) {
     status: r.status,
     reservation_expires_at: r.reservation_expires_at,
     service_type: r.service_type,
+    service_id: r.service_id,
+    service_key_snapshot: r.service_key_snapshot,
     is_recurring: r.is_recurring,
     is_callback: r.is_callback,
     followup_included: r.followup_included,
@@ -414,7 +420,7 @@ async function loadGroupContext(db, service) {
           'id', 'customer_id', 'property_id', 'source_estimate_id', 'recurring_parent_id',
           'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
           'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
-          'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
+          'estimated_duration_minutes', 'service_type', 'service_id', 'service_key_snapshot', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
         ),
       db('service_visits').where({ id: service.visit_id }).first('window_start'),
     ]);
@@ -955,7 +961,7 @@ function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
     || nextIds.some((id) => adjacentPartnerIds.has(String(id)));
 }
 
-function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {
+function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = [], unitFamilyTarget = undefined) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
   const visitStop = serviceToRouteStop(
@@ -976,6 +982,21 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
   const nearbyMultiProperty = hasNearbyMultiProperty(service, cand.technician_id, stops);
   const adjacentNearbyMultiProperty = nearbyMultiProperty
     && hasAdjacentNearbyMultiProperty(service, cand.technician_id, stops, visitStop);
+  const unitRows = [service, ...(moved || [])];
+  const familyTarget = unitFamilyTarget !== undefined
+    ? unitFamilyTarget
+    : combineServiceTypes([...unitRows, ...(Array.isArray(unitAddons) ? unitAddons : [])]);
+  const excludeIds = unitRows.map((row) => row?.id);
+  const skip = new Set(excludeIds.filter((id) => id != null).map(String));
+  const { prevIds, nextIds } = adjacentRouteStopIds(stops, visitStop);
+  const neighborFor = (ids) => stops.filter((s) => s?.id != null && ids.includes(String(s.id)) && !skip.has(String(s.id)));
+  const rawFamilyTie = serviceFamilyTieBreak(stops, familyTarget, {
+    before: neighborFor(prevIds),
+    after: neighborFor(nextIds),
+    excludeIds,
+  });
+  // A same-house co-visit never takes an opposite-family penalty for pairing with the customer's other service.
+  const serviceFamilyTie = sameTechCoVisit ? Math.max(0, rawFamilyTie) : rawFamilyTie;
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,
@@ -990,6 +1011,7 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     same_hour_co_visit: sameHourCoVisit,
     nearby_multi_property: nearbyMultiProperty,
     adjacent_nearby_multi_property: adjacentNearbyMultiProperty,
+    ...(serviceFamilyTie ? { service_family_tie: serviceFamilyTie } : {}),
     model: 'shared_v1',
     [ROAD_LEGS]: roadLegsOf(cost, cand.date, hhmmToMin(cand.start_time)),
   };
@@ -1059,10 +1081,15 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
   const dates = candidates.map((c) => c.date);
   const techIds = candidates.map((c) => c.technician_id);
   const includeMeta = sharedArrivalWindowsLive() || ctx.coVisitPairingEnabled === true;
-  const [occupiedByDate, dayStops, sharedTech] = await Promise.all([
+  const [occupiedByDate, dayStops, sharedTech, unitAddons] = await Promise.all([
     loadOccupiedSpansByDate(ctx.db, dates, excludeIds, includeMeta),
     loadDayStopRows(ctx.db, { technicianIds: techIds, dates, excludeIds }),
     loadSharedTechContext(ctx.db, techIds, ctx, dates),
+    loadStoredAddonsForIds(ctx.db, excludeIds),
+  ]);
+  const [unitFamilyTarget] = await Promise.all([
+    resolveCatalogFamilyLabel(ctx.db, [service, ...siblings, ...unitAddons]),
+    attachStopCatalogFamilies(ctx.db, dayStops),
   ]);
   await loadStartPoints(ctx, techIds);
   await loadRampMinutes(ctx, techIds);
@@ -1101,7 +1128,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       && !certifiedRouteOrderIds(service, effectiveCand, dayStopList, siblings)) {
       continue;
     }
-    kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id)));
+    kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id), unitAddons, unitFamilyTarget));
   }
   return kept;
 }

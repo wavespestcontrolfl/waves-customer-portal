@@ -33,6 +33,7 @@ const featureGates = require('../../config/feature-gates');
 // Tolerates a test that partially mocks feature-gates (reader missing = gate off).
 const emailAuthStrictLive = () => typeof featureGates.emailAuthStrictLive === 'function' && featureGates.emailAuthStrictLive();
 const { isOperationalDomain, domainFromAddress, normalizeAddress } = require('./spam-blocker');
+const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 
 const QUARANTINE_LABEL = 'Quarantine';
 const LEGACY_ARCHIVED_NEWSLETTER_RE = /^newsletter_(unsubscribed|unsub_attempted|archived|processing)/;
@@ -826,6 +827,20 @@ function parseExtractedSafe(raw) {
   }
 }
 
+const SILENCED_REGULATORY_ACTIONS = new Set([
+  'regulatory_alert_suppressed',
+  'regulatory_alert_stale_skipped',
+  'regulatory_digest_only',
+]);
+
+function urgentOpsReasonFor(row) {
+  if (row.classification === 'regulatory' && SILENCED_REGULATORY_ACTIONS.has(row.auto_action)) return null;
+  if (row.classification === 'vendor_invoice' && !row.expense_id) return 'unlogged_invoice';
+  if (parseExtractedSafe(row.extracted_data).is_urgent === true) return 'urgent';
+  if (URGENT_OPS_SUBJECT_RE.test(String(row.subject || ''))) return 'action_subject';
+  return null;
+}
+
 /**
  * Non-archived vendor, regulatory, review, or account emails from the last 24h
  * that need owner/office attention (urgent flag, unlogged vendor invoice, or
@@ -841,6 +856,10 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT')")
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')")
     .whereRaw('LOWER(from_address) <> ?', [ownAddress])
+    .whereRaw(
+      "(classification <> 'regulatory' OR COALESCE(auto_action, '') NOT IN (?, ?, ?))",
+      ['regulatory_alert_suppressed', 'regulatory_alert_stale_skipped', 'regulatory_digest_only'],
+    )
     .where((q) => {
       q.whereRaw("COALESCE(extracted_data->>'is_urgent', '') = 'true'")
         .orWhere((inv) => inv.where('classification', 'vendor_invoice').whereNull('expense_id'))
@@ -853,11 +872,8 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
   const picked = [];
   for (const row of rows || []) {
     if (picked.length >= limit) break;
-    const data = parseExtractedSafe(row.extracted_data);
-    const isUrgent = data.is_urgent === true;
-    const unloggedInvoice = row.classification === 'vendor_invoice' && !row.expense_id;
-    const urgentSubject = URGENT_OPS_SUBJECT_RE.test(String(row.subject || ''));
-    if (isUrgent || unloggedInvoice || urgentSubject) {
+    const reason = urgentOpsReasonFor(row);
+    if (reason) {
       picked.push({
         id: row.id,
         from_address: row.from_address,
@@ -865,7 +881,7 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
         subject: row.subject,
         classification: row.classification,
         received_at: row.received_at,
-        reason: unloggedInvoice ? 'unlogged_invoice' : (isUrgent ? 'urgent' : 'action_subject'),
+        reason,
       });
     }
   }
@@ -896,20 +912,55 @@ function shortEmailLine(row) {
   return `${who} ("${subj}")`;
 }
 
+function isMondayEastern(now = new Date()) {
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+  }).format(now);
+  return weekday === 'Mon';
+}
+
 /**
- * Collects the three morning action sections in isolation (a single query
+ * Quiet weekly summary of non-urgent government broadcasts routed to
+ * regulatory_digest_only in the past 7 days. Uses immutable
+ * regulatory_digest_routed_at (falling back to received_at) so late-classified
+ * emails are captured on the next Monday and Gmail resyncs bumping updated_at
+ * never repeat previously summarized broadcasts.
+ */
+async function collectWeeklyGovDigestSummary(now = new Date(), { limit = 8, force = false } = {}) {
+  if (!force && !isMondayEastern(now)) return { total: 0, items: [] };
+  const sevenDaysAgo = addETDaysAtWallClock(now, -7);
+  const items = await db('emails')
+    .where({ classification: 'regulatory', auto_action: 'regulatory_digest_only' })
+    .whereRaw(
+      "COALESCE(NULLIF(extracted_data->>'regulatory_digest_routed_at', '')::timestamptz, received_at) >= ?",
+      [sevenDaysAgo],
+    )
+    .orderBy('received_at', 'desc')
+    .limit(limit)
+    .select('id', 'from_address', 'from_name', 'subject', 'received_at');
+  const list = Array.isArray(items) ? items : [];
+  return { total: list.length, items: list };
+}
+
+async function safeDigestCollect(fn, fallback, label) {
+  try {
+    return await fn();
+  } catch (e) {
+    logger.warn(`[email-digest] ${label} failed: ${e.message}`);
+    return fallback;
+  }
+}
+
+/**
+ * Collects the morning action sections in isolation (a single query
  * failure degrades that section to empty without blocking the digest).
  */
 async function collectMorningDigestActionSections(now = new Date()) {
-  let nudges = [];
-  let urgentOps = [];
-  let quarantine = { total: 0, items: [] };
-  try { nudges = await collectUnansweredNudges(now); }
-  catch (e) { logger.warn(`[email-digest] nudge collection failed: ${e.message}`); }
-  try { urgentOps = await collectUrgentVendorAndAccountItems(now); }
-  catch (e) { logger.warn(`[email-digest] urgent ops collection failed: ${e.message}`); }
-  try { quarantine = await collectPendingQuarantinePreview(5); }
-  catch (e) { logger.warn(`[email-digest] quarantine preview failed: ${e.message}`); }
+  const nudges = await safeDigestCollect(() => collectUnansweredNudges(now), [], 'nudge collection');
+  const urgentOps = await safeDigestCollect(() => collectUrgentVendorAndAccountItems(now), [], 'urgent ops collection');
+  const quarantine = await safeDigestCollect(() => collectPendingQuarantinePreview(5), { total: 0, items: [] }, 'quarantine preview');
+  const weeklyGovDigest = await safeDigestCollect(() => collectWeeklyGovDigestSummary(now), { total: 0, items: [] }, 'weekly gov digest collection');
 
   const segments = [];
   if (nudges.length) {
@@ -923,10 +974,14 @@ async function collectMorningDigestActionSections(now = new Date()) {
     const more = quarantine.total > quarantine.items.length ? ` (+${quarantine.total - quarantine.items.length} more)` : '';
     segments.push(`Spam Hold (trashes 8 PM): ${preview}${more}.`);
   }
+  if (weeklyGovDigest.total > 0) {
+    segments.push(`Gov broadcasts (weekly): ${weeklyGovDigest.items.slice(0, 5).map(shortEmailLine).join('; ')}.`);
+  }
   return {
     nudges,
     urgentOps,
     quarantine,
+    weeklyGovDigest,
     hasActionItems: nudges.length > 0 || urgentOps.length > 0 || quarantine.total > 0,
     text: segments.length ? ` ${segments.join(' ')}` : '',
   };
@@ -1122,6 +1177,7 @@ module.exports = {
   collectUnansweredNudges,
   collectUrgentVendorAndAccountItems,
   collectPendingQuarantinePreview,
+  collectWeeklyGovDigestSummary,
   collectMorningDigestActionSections,
   reconcilePendingDrafts,
 };

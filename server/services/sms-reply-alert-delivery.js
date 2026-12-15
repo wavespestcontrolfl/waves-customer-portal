@@ -183,16 +183,18 @@ const trackingThreadBellKey = (From, MessageSid) => {
 };
 
 async function ringTrackingLineTextBell({
-  From, To = null, MessageSid, source, message, arrivedAtMs: precomputedArrivedAtMs = null, displayNameOverride = null,
+  From, To = null, toPhone, MessageSid, source, message, arrivedAtMs: precomputedArrivedAtMs = null, displayNameOverride = null,
 }) {
   const arrivedAtMs = precomputedArrivedAtMs ?? await receivedAtMs(MessageSid);
   const resolvedSource = To ? await resolveUnknownOfficeSource(From, To, source, arrivedAtMs) : source;
   const { triggerNotification } = require('./notification-triggers');
-  // Saved household contact attribution (owner 2026-12-14, display-only) applies across
-  // both office and website/van tracking lines before falling back to nameOnFileForPhone.
+  // Household contact attribution (owner 2026-12-14): saved contacts always resolve;
+  // gated deterministic auto-link (GATE_SMS_HOUSEHOLD_AUTO_LINK=shadow|true) also runs here.
   let name = displayNameOverride;
   if (!name && From) {
-    const hh = await require('./sms-household-link').resolveSavedHouseholdSmsContact(db, From).catch(() => null);
+    const hh = await require('./sms-household-link')
+      .resolveOrAutoLinkHouseholdForInbound(db, { phone: From, toPhone: To || toPhone || null, body: message, smsSid: MessageSid })
+      .catch(() => null);
     name = hh?.displayLabel || null;
   }
   if (!name) name = await require('./admin-alert-names').nameOnFileForPhone(db, From).catch(() => null);
@@ -313,7 +315,7 @@ async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0
     if (!isRingableUnknownText({ ...rest, message, mediaCount })) return false;
     const arrivedAtMs = await receivedAtMs(MessageSid);
     const source = await resolveUnknownOfficeSource(From, rest.To, officeLineWords(rest.numberConfig), arrivedAtMs);
-    const stats = await ringTrackingLineTextBell({ From, MessageSid, source, message, arrivedAtMs, displayNameOverride });
+    const stats = await ringTrackingLineTextBell({ From, toPhone: rest.To, MessageSid, source, message, arrivedAtMs, displayNameOverride });
     return isBellDelivered(stats);
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office text ring failed', { code: err?.code || err?.name || 'error' });

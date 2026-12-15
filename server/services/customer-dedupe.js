@@ -2947,6 +2947,12 @@ function unverifiedIntakeEmailSkip(winner, loser) {
   return null;
 }
 
+const {
+  revertWouldLiftSlotRestrictions: checkRevertSlotRestrictions,
+  carrySlotPreferenceArrays,
+} = require('./customer-dedupe-slot-guards');
+const revertWouldLiftSlotRestrictions = (args) => checkRevertSlotRestrictions({ ...args, phone10, mergeWrittenValueUnchanged });
+
 function predictWinnerBackfills(winner, loser, { derivedStripeCustomerId = null } = {}) {
   const winnerPriorValues = {};
   const backfills = {};
@@ -3141,11 +3147,7 @@ function predictWinnerBackfills(winner, loser, { derivedStripeCustomerId = null 
     ...CONTACT_SLOTS.map((slot) => ten(winner[slot[1]])).filter(Boolean),
     ...movedPhoneKeys,
   ]);
-  const carried = {};
-  for (const key of ['unconsented_slot_phone_keys', 'consent_covered_phone_keys']) {
-    const moving = (Array.isArray(loserPrefs[key]) ? loserPrefs[key] : []).filter((k) => finalSlotKeys.has(k));
-    if (moving.length) carried[key] = [...new Set([...(Array.isArray(winnerPrefs[key]) ? winnerPrefs[key] : []), ...moving])];
-  }
+  const carried = carrySlotPreferenceArrays(loserPrefs, winnerPrefs, finalSlotKeys, winner, backfills);
   if (carriedPhoneKey) {
     carried.unconsented_slot_phone_keys = [...new Set([
       ...(carried.unconsented_slot_phone_keys || (Array.isArray(winnerPrefs.unconsented_slot_phone_keys) ? winnerPrefs.unconsented_slot_phone_keys : [])),
@@ -7390,15 +7392,10 @@ async function revertMerge({ journalId, performedBy, performedById }) {
     const carriedNumberOnWinner = (onlySlot) => carryActive && [1, 2, 3].some((n) =>
       (onlySlot === undefined || n === onlySlot)
       && phone10(winner[ATOMIC_FIELD_GROUPS[n].fields[1]]) === phoneCarry.phone_key);
-    // The kept customer's own phone fields are SMS-resolved WITHOUT the slot hold
-    // (unconsented_slot_phone_keys guards contact slots only): a carried number moved into
-    // `phone` / `secondary_phone` is still on the customer, so the undo must not lift its
-    // hold and reactivate the other record around it (codex #5737 r4).
-    const carriedNumberOnWinnerOwnPhone = carryActive
-      && [winner.phone, winner.secondary_phone].some((v) => phone10(v) === phoneCarry.phone_key);
-    if (carryActive && (carriedNumberOnWinnerOwnPhone
-      || (carriedSlotFrozen && carriedNumberOnWinner())
-      || [1, 2, 3].some((n) => n !== phoneCarry.slot && carriedNumberOnWinner(n)))) {
+    if (revertWouldLiftSlotRestrictions({
+      phoneCarry, carryActive, carriedSlotFrozen, carriedNumberOnWinner,
+      backfills, priorValues, winner, frozenGroupFields, atomicGroups: ATOMIC_FIELD_GROUPS,
+    })) {
       refuse("The merged-in phone number is still saved on the kept customer (as its own phone, in a contact that was edited since the merge, or in another contact slot), and undoing now would lift its text hold. Remove that number from the kept customer, then revert");
     }
     for (const [field, value] of Object.entries(backfills)) {
@@ -8718,6 +8715,8 @@ module.exports = {
     UNIQUE_COLLISION_HANDLERS,
     stableStringify,
     normalizeDisclosedTimestamps,
+    revertWouldLiftSlotRestrictions,
+    carrySlotPreferenceArrays,
     resetFkCache: () => { fkColumnsCache = null; },
   },
 };

@@ -47,7 +47,7 @@ const {
 const { resolveFreshTechPosition } = require('../services/tracking-vehicle-location');
 const { ensureCustomerGeocoded } = require('../services/geocoder');
 const { stampedDivergesSql, stampedLine2Sql } = require('../services/stamped-address');
-const { SERVICE_CONTACT_COLUMNS, getServiceContactSlots } = require('../services/customer-contact');
+const { SERVICE_CONTACT_COLUMNS, publicServiceContactNamesOf } = require('../services/customer-contact');
 const {
   computeStopsAhead,
   isServiceDateToday,
@@ -119,14 +119,9 @@ function firstNameOf(fullName) {
 }
 
 // Full names of the configured service-contact slots (tenant, home buyer,
-// property manager) for the card's identity block.
+// property manager) for the card's identity block, excluding unconfirmed SMS auto-links.
 function serviceContactNamesOf(customerRow) {
-  return [...new Set(
-    getServiceContactSlots(customerRow)
-      .filter((slot) => slot.phone || slot.email)
-      .map((slot) => slot.name)
-      .filter(Boolean),
-  )];
+  return publicServiceContactNamesOf(customerRow);
 }
 
 function composeWindowIso(scheduledDate, windowTime) {
@@ -822,6 +817,7 @@ function readTrackVisit(where, narrow = (query) => query) {
       // for the identity block. Deliberately NOT selecting c.email or
       // c.phone: contact PII never enters this tokenized payload.
       ...SERVICE_CONTACT_COLUMNS.map((col) => `c.${col}`),
+      'c.service_preferences',
       db.raw('COALESCE(s.service_address_line1, c.address_line1) as address_line1'),
       db.raw(`${stampedLine2Sql('s', 'c')} as address_line2`),
       db.raw('COALESCE(s.service_address_city, c.city) as city'),
@@ -1185,6 +1181,7 @@ async function trackCardCustomerId(token) {
       's.payer_id as job_payer_id', 'c.payer_id as customer_payer_id',
       'c.active as customer_active', 'c.deleted_at as customer_deleted_at',
       ...SERVICE_CONTACT_COLUMNS.map((col) => `c.${col}`),
+      'c.service_preferences',
     );
   if (!row?.customer_id || !isTrackTokenLive(row.track_token_expires_at)) return null;
   // The cards live only as long as the link does (it expires a day after the

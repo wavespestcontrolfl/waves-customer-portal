@@ -105,6 +105,22 @@ ${bodyPreview}`,
   return result;
 }
 
+const REGULATORY_SKIP_PENDING_ACTIONS = new Set([
+  'regulatory_alerted',
+  'regulatory_alert_suppressed',
+  'regulatory_alert_stale_skipped',
+]);
+
+function shouldStageRegulatoryPending(validated, email, emailActions) {
+  if (validated.category !== 'regulatory') return false;
+  if (emailActions.isStaleRegulatoryEmail(email)) return false;
+  const action = email.auto_action || '';
+  if (action === 'regulatory_digest_only') return validated.is_urgent === true;
+  return !/^spam_/.test(action) && !REGULATORY_SKIP_PENDING_ACTIONS.has(action);
+}
+
+const { mergePreservedDigestMeta } = require('./regulatory-email-rules');
+
 async function classifyEmail(email) {
   try {
     const result = await classifyEmailContent(email);
@@ -128,28 +144,28 @@ async function classifyEmail(email) {
       confidence: result.confidence,
     };
 
-    // Update email record. For regulatory mail, durably stage
+    // Update email record. For fresh regulatory mail, durably stage
     // auto_action='regulatory_alert_pending' in the same write so a transient
     // notification failure (or crash before executeAutoAction runs) is picked
     // up by syncEmails's sweepPendingRegulatoryAlerts instead of losing the alert.
-    const stageRegulatoryPending = validated.category === 'regulatory'
-      && !/^spam_/.test(email.auto_action || '')
-      && email.auto_action !== 'regulatory_alerted'
-      && email.auto_action !== 'regulatory_alert_suppressed';
+    const emailActions = require('./email-actions');
+    const stageRegulatoryPending = shouldStageRegulatoryPending(validated, email, emailActions);
+    const storedExtracted = JSON.stringify(mergePreservedDigestMeta(email.extracted_data, validated));
     await db('emails').where({ id: email.id }).update({
       classification: validated.category,
       classification_confidence: validated.confidence,
-      extracted_data: JSON.stringify(validated),
+      extracted_data: storedExtracted,
       ...(stageRegulatoryPending ? { auto_action: 'regulatory_alert_pending' } : {}),
       updated_at: new Date(),
     });
 
     // Execute auto-actions
-    const { executeAutoAction } = require('./email-actions');
-    const actionEmail = stageRegulatoryPending
-      ? { ...email, auto_action: 'regulatory_alert_pending' }
-      : email;
-    await executeAutoAction(actionEmail, validated);
+    const actionEmail = {
+      ...email,
+      extracted_data: storedExtracted,
+      ...(stageRegulatoryPending ? { auto_action: 'regulatory_alert_pending' } : {}),
+    };
+    await emailActions.executeAutoAction(actionEmail, validated);
 
     logger.info(`[email-classifier] ${email.id}: ${validated.category} (${validated.confidence})`);
     return validated;

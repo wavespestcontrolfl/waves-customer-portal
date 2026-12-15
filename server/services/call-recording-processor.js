@@ -5399,16 +5399,73 @@ function slotOnlyLinkAllowed(customer, phone, extracted = {}) {
 }
 
 // A slot the family-account card's Attach filed is identity only on the office's own
-// confirmation: its service_preferences.office_confirmed_slot_phones entry must name who confirmed it and when. A
-// slot with no such entry (every pre-existing slot) is untouched.
+// confirmation: its service_preferences.office_confirmed_slot_phones entry must name who confirmed it and when.
+// An SMS auto-linked slot (auto_linked_sms_slot_phones) is likewise held out of voice identity
+// until office-confirmed, preventing unverified SMS senders from bypassing call identity rules.
+// A pre-existing slot with neither entry is untouched.
 function attachSlotOfficeConfirmed(customer, phone) {
   let prefs = customer.service_preferences;
   if (typeof prefs === 'string') {
     try { prefs = JSON.parse(prefs); } catch { prefs = null; }
   }
-  const key = phoneKey(phone).slice(-10);
-  const entry = ((prefs && prefs.office_confirmed_slot_phones) || []).find((e) => e && e.source === 'family_card_attach' && e.phone_key === key);
+  const { phoneIdentityKey } = require('../utils/phone');
+  const key = phoneIdentityKey(String(phone || ''));
+  if (!key) return false;
+  const confirmed = (prefs && Array.isArray(prefs.office_confirmed_slot_phones)) ? prefs.office_confirmed_slot_phones : [];
+  const autoLinked = (prefs && Array.isArray(prefs.auto_linked_sms_slot_phones)) ? prefs.auto_linked_sms_slot_phones : [];
+  const hasConfirmed = confirmed.some((e) => e && phoneIdentityKey(String(e.phone_key || '')) === key && Boolean(e.by && e.at));
+  if (autoLinked.some((e) => e && phoneIdentityKey(String(e.phone_key || '')) === key) && !hasConfirmed) return false;
+  const entry = confirmed.find((e) => e && e.source === 'family_card_attach' && phoneIdentityKey(String(e.phone_key || '')) === key);
   return !entry || Boolean(entry.by && entry.at);
+}
+
+function isUnconfirmedSmsAutoLinkedOnly(customer, phone) {
+  if (!customer) return true;
+  const { phoneIdentityKey } = require('../utils/phone');
+  const key = phoneIdentityKey(String(phone || ''));
+  if (!key) return true;
+  if ([customer.phone, customer.secondary_phone].some((p) => phoneIdentityKey(String(p || '')) === key)) return false;
+  const { SERVICE_CONTACT_SLOTS } = require('./customer-contact');
+  const hasCanonSlot = SERVICE_CONTACT_SLOTS.some((s) => phoneIdentityKey(String(customer[s.phone] || '')) === key);
+  if (!hasCanonSlot) return true;
+  return !attachSlotOfficeConfirmed(customer, phone);
+}
+
+function voiceEligiblePreferred(preferred, phone) {
+  return Boolean(preferred && customerPhoneMatches(phone, preferred) && !isUnconfirmedSmsAutoLinkedOnly(preferred, phone));
+}
+
+function voiceEligibleNamedMatch(named, phone, extracted) {
+  return Boolean(named && !isUnconfirmedSmsAutoLinkedOnly(named, phone) && extractedNameMatchesCustomer(extracted, named));
+}
+
+function voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols) {
+  return Boolean(linked && identityPhoneCols.some((col) => samePhone(verifiableAni, linked[col])) && !isUnconfirmedSmsAutoLinkedOnly(linked, verifiableAni));
+}
+
+async function loadVoiceEligibleMatches(base, phone, opts = {}) {
+  const rawMatches = await base().orderBy('updated_at', 'desc').limit(25);
+  const matches = rawMatches.filter((c) => !isUnconfirmedSmsAutoLinkedOnly(c, phone));
+  // If filtering dropped unconfirmed/cross-country rows from a full 25-row sample
+  // leaving 0 or 1 eligible rows, check if more rows exist beyond the cap and
+  // preserve multiMatchOut ambiguity so callers never create a duplicate customer.
+  if (rawMatches.length >= 25 && matches.length <= 1) {
+    const shareCount = await Promise.resolve()
+      .then(() => base().count('* as n').first())
+      .then((r) => parseInt(r?.n || 0, 10) || rawMatches.length)
+      .catch(() => rawMatches.length + 1);
+    if (shareCount > rawMatches.length) {
+      if (opts.multiMatchOut && typeof opts.multiMatchOut === 'object') {
+        opts.multiMatchOut.candidates = matches.map((m) => ({
+          id: m.id,
+          name: [m.first_name, m.last_name].filter(Boolean).join(' ') || null,
+        }));
+        opts.multiMatchOut.shareCount = shareCount;
+      }
+      return { rawMatches, matches: [] };
+    }
+  }
+  return { rawMatches, matches };
 }
 
 function matchedSlotEntry(customer, phone) {
@@ -5725,7 +5782,7 @@ async function findCustomerForCallContact(phone, extracted = {}, opts = {}) {
       .where({ id: opts.preferredCustomerId })
       .whereNull('deleted_at')
       .first();
-    if (preferred && customerPhoneMatches(phone, preferred)) return preferred;
+    if (voiceEligiblePreferred(preferred, phone)) return preferred;
   }
 
   // A name-agreeing slot match found by the fast path but deferred until the
@@ -5759,7 +5816,7 @@ async function findCustomerForCallContact(phone, extracted = {}, opts = {}) {
     // even a role-passing slot match must not outrank the number's sole
     // PRIMARY owner (cascade leg (a)) — defer it into the multi-match
     // branch so the owner check runs first (codex round-6 P2).
-    if (named && extractedNameMatchesCustomer(extracted, named)) {
+    if (voiceEligibleNamedMatch(named, phone, extracted)) {
       if (matchedViaPrimary(named)) return named;
       if (slotOnlyLinkAllowed(named, phone, extracted)) deferredSlotNamed = named;
     }
@@ -5772,7 +5829,7 @@ async function findCustomerForCallContact(phone, extracted = {}, opts = {}) {
     // active customer") and keeps the genuine shared-phone case (2+ matches) safe.
   }
 
-  const matches = await base().orderBy('updated_at', 'desc').limit(25);
+  const { rawMatches, matches } = await loadVoiceEligibleMatches(base, phone, opts);
   if (matches.length === 1) {
     const only = matches[0];
     if (matchedViaPrimary(only)) return only;
@@ -5795,7 +5852,7 @@ async function findCustomerForCallContact(phone, extracted = {}, opts = {}) {
       .then(() => base().count('* as n').first())
       .then((r) => parseInt(r?.n || 0, 10) || matches.length)
       .catch(() => matches.length);
-    const cascadeSound = shareCount === matches.length;
+    const cascadeSound = shareCount === rawMatches.length;
     // ── Multi-match disambiguation cascade (audit #7) — each leg is a
     // deterministic second signal; anything weaker stays ambiguous. Legs run
     // only when the fetched set IS the full population. ──
@@ -17334,8 +17391,8 @@ const CallRecordingProcessor = {
         // office to save a number the account already has (codex round-2 P2).
         const identityPhoneCols = [...CONTACT_MATCH_PHONE_COLS, 'secondary_phone'];
         const linked = await db('customers').where({ id: customerId })
-          .first(['first_name', 'last_name', ...identityPhoneCols]);
-        const phoneOnFile = !!linked && identityPhoneCols.some((col) => samePhone(verifiableAni, linked[col]));
+          .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
+        const phoneOnFile = voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask
         // (the text_number_differs card above covers the phones).
         if (linked && !phoneOnFile && !callAniCannotText) {

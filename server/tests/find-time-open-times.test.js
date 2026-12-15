@@ -173,16 +173,23 @@ test('an outdoor booking carries the rain tier for hours the forecast reads', as
     ] },
     { date: '2026-09-20', status: 'open', hours: [{ start_time: '14:00', end_time: '15:00', detour_minutes: 6, technician: ADAM }] },
   ];
-  const lawn = [{ name: 'Lawn Fertilization' }];
-  const listed = await buildOpenTimes(days, {
-    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn, deps: { hourlyRain: jest.fn(async () => hourly) },
+  const pest = [{ name: 'Pest Control' }];
+  const pestListed = await buildOpenTimes(days, {
+    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: pest, deps: { hourlyRain: jest.fn(async () => hourly) },
   });
-  // Sep 1 9 AM reads wet (tier 2), 2 PM dry (tier 0); Sep 20 is past the
-  // three-day horizon and competes on drive alone (tier 0).
-  expect(listed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 0], [0]]);
+  // Pest (2h tail): Sep 1 9 AM reads wet (tier 2), 2 PM dry (tier 0); Sep 20 is past the 3-day horizon (tier 0).
+  expect(pestListed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 0], [0]]);
+  // Lawn (24h before/after): morning rain on Sep 1 also makes Sep 1 2 PM wet (tier 2), while Sep 20 stays clear (tier 0).
+  const lawn = [{ name: 'Lawn Fertilization' }];
+  const lawnListed = await buildOpenTimes(days, {
+    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn,
+    deps: { hourlyRain: jest.fn(async () => hourly), recentObservedRain: async () => null },
+  });
+  expect(lawnListed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 2], [0]]);
   // No forecast: no tiers.
   const blind = await buildOpenTimes(days, {
-    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn, deps: { hourlyRain: jest.fn(async () => null) },
+    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn,
+    deps: { hourlyRain: jest.fn(async () => null), recentObservedRain: async () => null },
   });
   expect(blind.flatMap((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([null, null, null]);
 });
@@ -208,11 +215,25 @@ test('the Dispatch grid\'s lit hours: the open-times search answers the board\'s
   expect(body.summary.days[0].hours.map((hour) => hour.technician.id)).toEqual(['t1', 't2']);
 });
 
-test('New Appointment (no visit yet): the box\'s search runs as the route check on a new stop', async () => {
+test('New Appointment (no visit yet): the box\'s search runs as the route check on a new stop and forwards serviceTypes + service_family_score', async () => {
   process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
   const asked = () => findAvailableSlots.mock.calls.at(-1)[0];
-  await post({ ...LIST, arrivalWindows: true });
+  findAvailableSlots.mockResolvedValueOnce({
+    slots: [
+      { date: '2026-09-01', start_time: '09:00', end_time: '10:00', detour_minutes: 12, service_family_score: 1.5, stops_that_day: 2, technician: ADAM },
+      { date: '2026-09-02', start_time: '09:00', end_time: '10:00', detour_minutes: 10, service_family_score: -1.5, stops_that_day: 2, technician: ADAM },
+    ],
+    evaluated: 2,
+  });
+  const res = await post({ ...LIST, arrivalWindows: true, serviceTypes: ['Pest Control', 'Top Dress'], serviceKeys: ['', 'top_dress'] });
+  const body = await res.json();
   expect(asked().arrivalWindow).toEqual({ prospective: { lat: 27.4, lng: -82.5, estimated_duration_minutes: 60 } });
+  expect(asked().serviceTypes).toEqual(['Pest Control', 'Top Dress']);
+  expect(asked().serviceKeys).toEqual(['', 'top_dress']);
+  const sep1 = body.summary.days.find((day) => day.date === '2026-09-01');
+  const sep2 = body.summary.days.find((day) => day.date === '2026-09-02');
+  expect(sep1.hours[0]).toMatchObject({ detour_minutes: 12, service_family_score: 1.5 });
+  expect(sep2.hours[0]).toMatchObject({ detour_minutes: 10, service_family_score: -1.5 });
   // Only the open-times box asks it: the strip's summary keeps the gap check.
   const { openTimes: _asked, ...strip } = LIST;
   await post({ ...strip, arrivalWindows: true });

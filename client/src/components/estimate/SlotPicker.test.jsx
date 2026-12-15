@@ -1141,4 +1141,89 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
     expect(await screen.findByRole('listbox', { name: 'Days with open times' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /hide extra days & times/i })).toHaveAttribute('aria-expanded', 'true');
   });
+
+  it('refreshes via GET /available-slots and excludes refused slot keys across refresh responses', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        primary: [
+          slot('2099-06-01_13-00_tech-1.111.120.sig1', '2099-06-01', { windowStart: '13:00', routeOptimal: true }),
+          slot('2099-06-05_13-00_tech-1.111.0.sig2', '2099-06-05', { windowStart: '13:00', routeOptimal: false }),
+        ],
+        expander: [],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        primary: [
+          slot('2099-06-01_13-00_tech-1.222.120.newsig', '2099-06-01', { windowStart: '13:00', routeOptimal: true }),
+          slot('2099-06-05_13-00_tech-1.222.0.newsig', '2099-06-05', { windowStart: '13:00', routeOptimal: false }),
+        ],
+        expander: [],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { rerender } = render(
+      <SlotPicker
+        website
+        token="estimate-token"
+        selectedSlotId={null}
+        onSelect={vi.fn()}
+        refreshSignal={0}
+        serviceMode="recurring"
+        selectedFrequency="quarterly"
+      />,
+    );
+
+    expect(await screen.findByRole('button', { name: /Monday, June 1 · 1:00 PM–3:00 PM/i })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SlotPicker
+        website
+        token="estimate-token"
+        selectedSlotId={null}
+        onSelect={vi.fn()}
+        refreshSignal={1}
+        excludedSlotKeys={['2099-06-01_13-00_tech-1']}
+        serviceMode="recurring"
+        selectedFrequency="quarterly"
+      />,
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: /Monday, June 1 · 1:00 PM–3:00 PM/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Friday, June 5 · 1:00 PM–3:00 PM/i })).toBeInTheDocument();
+  });
+
+  it('reconciles onFirstSlotDate and triggers 90-day look-ahead when excludedSlotKeys removes the sole 14-day opening', async () => {
+    const fetchMock = vi.fn((url) => {
+      if (String(url).includes('windowDays=90')) {
+        return Promise.resolve(jsonResponse({
+          primary: [slot('2099-07-10_09-00_tech-1.333.0.sig3', '2099-07-10', { windowStart: '09:00', routeOptimal: false })],
+          expander: [],
+        }));
+      }
+      return Promise.resolve(jsonResponse({
+        primary: [slot('2099-06-01_13-00_tech-1.111.120.sig1', '2099-06-01', { windowStart: '13:00', routeOptimal: true })],
+        expander: [],
+        metadata: { firstDayAvailability: { date: '2099-06-01', openCount: 1 } },
+      }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onFirstSlotDate = vi.fn();
+
+    render(
+      <SlotPicker
+        token="estimate-token"
+        selectedSlotId={null}
+        onSelect={vi.fn()}
+        onFirstSlotDate={onFirstSlotDate}
+        refreshSignal={0}
+        excludedSlotKeys={['2099-06-01_13-00_tech-1']}
+        serviceMode="recurring"
+        selectedFrequency="quarterly"
+      />,
+    );
+
+    await waitFor(() => expect(onFirstSlotDate).toHaveBeenLastCalledWith(null));
+    expect(await screen.findByText(/The next 2 weeks are full/i)).toBeInTheDocument();
+  });
 });

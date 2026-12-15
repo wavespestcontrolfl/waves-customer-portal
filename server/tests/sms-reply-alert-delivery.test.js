@@ -444,12 +444,17 @@ describe('unknown-sender text to an office line', () => {
     expect(await ring({ MessageSid: 'SM-hh-1', displayNameOverride: 'Jordan Rivera (Alex Rivera)' })).toBe(true);
     expect(triggerNotification.mock.calls.at(-1)[1].name).toBe('Jordan Rivera (Alex Rivera)');
 
-    // Direct website/van tracking-line entry point also resolves saved household attribution.
+    // Direct website/van tracking-line entry point AND office-line ringUnknownOfficeText forward toPhone.
     const hhLink = require('../services/sms-household-link');
-    const spy = jest.spyOn(hhLink, 'resolveSavedHouseholdSmsContact').mockResolvedValueOnce({ displayLabel: 'Jordan Rivera (Alex Rivera)' });
+    const spy = jest.spyOn(hhLink, 'resolveOrAutoLinkHouseholdForInbound')
+      .mockResolvedValueOnce({ displayLabel: 'Jordan Rivera (Alex Rivera)' })
+      .mockResolvedValueOnce({ displayLabel: 'Jordan Rivera (Alex Rivera)' });
     try {
-      await delivery.ringTrackingLineTextBell({ From: '+19415550142', MessageSid: 'SM-hh-track', source: 'the website line', message: 'Checking schedule' });
+      await delivery.ringTrackingLineTextBell({ From: '+19415550142', To: parrish.number, MessageSid: 'SM-hh-track', source: 'the website line', message: 'Checking schedule' });
       expect(triggerNotification.mock.calls.at(-1)[1].name).toBe('Jordan Rivera (Alex Rivera)');
+      expect(spy).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ toPhone: parrish.number }));
+      await ring({ MessageSid: 'SM-hh-office' });
+      expect(spy).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ toPhone: parrish.number }));
     } finally {
       spy.mockRestore();
     }

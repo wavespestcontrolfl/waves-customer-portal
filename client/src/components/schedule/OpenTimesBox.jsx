@@ -31,11 +31,19 @@ const BANDS = [
 ];
 
 const finite = (v) => (Number.isFinite(v) ? v : Infinity);
+const FAMILY_TIE_MAX = 1.5;
+const rankDetour = (hour) => {
+  if (!Number.isFinite(hour.detourMinutes)) return Infinity;
+  const tie = Number.isFinite(hour.serviceFamilyScore)
+    ? Math.max(-FAMILY_TIE_MAX, Math.min(FAMILY_TIE_MAX, hour.serviceFamilyScore))
+    : 0;
+  return hour.detourMinutes - tie;
+};
 const sameStart = (a, b) => !!a && !!b && String(a).slice(0, 5) === String(b).slice(0, 5);
 // The rain tier (0 sorts first) only orders an outdoor booking's hours; none = drive order.
 const tier = (hour) => (Number.isFinite(hour.rainTier) ? hour.rainTier : 0);
-const byBestHour = (a, b) => tier(a) - tier(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.start.localeCompare(b.start);
-const byBestDate = (a, b) => tier(a) - tier(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.date.localeCompare(b.date);
+const byBestHour = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.start.localeCompare(b.start);
+const byBestDate = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.date.localeCompare(b.date);
 const bySoonestHour = (a, b) => a.start.localeCompare(b.start) || finite(a.detourMinutes) - finite(b.detourMinutes);
 
 // What the hour adds to the day's driving. "~" marks the straight-line

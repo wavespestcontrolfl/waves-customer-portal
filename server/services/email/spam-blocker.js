@@ -134,10 +134,12 @@ const GOVERNMENT_SUFFIX_RE = /\.(?:gov|mil)$|\.fed\.us$|\.fl\.us$|\.state\.[a-z]
 const GOVERNMENT_EMAIL_DOMAINS = new Set([
   'freshfromflorida.com', // FDACS — pest control licensing and inspections
   'myflorida.com', // State of Florida agencies
+  'myfloridacfo.com', // Florida Department of Financial Services / CFO
   'floridarevenue.com', // Florida Department of Revenue
   'myfloridalicense.com', // Florida DBPR
   'sunbiz.org', // Florida Division of Corporations
   'floridajobs.org', // FloridaCommerce (reemployment tax)
+  'govdelivery.com', // Government agency mailing platform (DHS, state & local)
   'mymanatee.org', // Manatee County Government
   'scgov.net', // Sarasota County Government
   'taxcollector.com', // Manatee County Tax Collector

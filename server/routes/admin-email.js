@@ -6,6 +6,7 @@ const gmailClient = require('../services/email/gmail-client');
 const { syncEmails } = require('../services/email/email-sync');
 const { classifyEmail } = require('../services/email/email-classifier');
 const { executeAutoAction } = require('../services/email/email-actions');
+const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
 const { sendEmailMessage } = require('../services/email/send-message');
 const logger = require('../services/logger');
@@ -914,7 +915,7 @@ router.post('/message/:id/reclassify', async (req, res) => {
     await db('emails').where('id', email.id).update({
       classification: classification.category,
       classification_confidence: classification.confidence,
-      extracted_data: JSON.stringify(classification),
+      extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, classification)),
       updated_at: new Date(),
     });
     if (staffPick) {

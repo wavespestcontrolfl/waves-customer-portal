@@ -57,9 +57,10 @@ jest.mock('../models/db', () => {
           const m = sqlJoined.match(/COALESCE\((\w+),/);
           if (m && String(row[m[1]] || '').trim()) return false;
         } else if (state.whereRawBindings.length) {
+          const { phoneIdentityKey } = require('../utils/phone');
           const keys = new Set(state.whereRawBindings);
           const cols = ['phone', 'service_contact_phone', 'service_contact2_phone', 'service_contact3_phone', 'secondary_phone'];
-          if (!cols.some((c) => keys.has(digits(row[c])))) return false;
+          if (!cols.some((c) => keys.has(digits(row[c])) || keys.has(phoneIdentityKey(String(row[c] || ''))))) return false;
         }
       }
       return true;
