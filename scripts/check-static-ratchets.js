@@ -138,190 +138,131 @@ function stripComments(src) {
 const propKey = (n, computed) => (!computed && n?.type === 'Identifier' ? n.name : (n?.type === 'Literal' ? String(n.value) : null));
 const reqSpec = (n) => (n?.type === 'CallExpression' && n.callee?.name === 'require' && n.arguments.length === 1 && n.arguments[0]?.type === 'Literal' && typeof n.arguments[0].value === 'string' ? n.arguments[0].value : null);
 const isModExports = (n) => Boolean(n?.type === 'MemberExpression' && !n.computed && n.object?.name === 'module' && n.property?.name === 'exports');
-const isExportsObj = (n) => isModExports(n) || (n?.type === 'Identifier' && n.name === 'exports');
-const isObjMethodCall = (n, method) => Boolean(n?.type === 'CallExpression' && n.callee?.type === 'MemberExpression' && !n.callee.computed && n.callee.object?.name === 'Object' && n.callee.property?.name === method);
-const unwrapObj = (n) => (n?.arguments?.length === 1 && (isObjMethodCall(n, 'freeze') || isObjMethodCall(n, 'seal')) ? n.arguments[0] : n);
+const isObjWrapper = (n) => Boolean(n?.type === 'CallExpression' && n.arguments.length === 1 && n.callee?.type === 'MemberExpression' && !n.callee.computed && n.callee.object?.name === 'Object' && (n.callee.property?.name === 'freeze' || n.callee.property?.name === 'seal'));
+const isRequireMain = (n) => Boolean(n?.type === 'MemberExpression' && !n.computed && n.object?.name === 'require' && n.property?.name === 'main');
+const isReadOnlyMainCmp = (node, parent) => Boolean(
+  parent?.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(parent.operator)
+  && ((parent.left === node && isRequireMain(parent.right)) || (parent.right === node && isRequireMain(parent.left))),
+);
+const isPropertyKeyRef = (node, parent) => Boolean(
+  parent && !parent.computed
+  && ((parent.type === 'MemberExpression' && parent.property === node) || ((parent.type === 'Property' || parent.type === 'MethodDefinition') && parent.key === node)),
+);
 
-function isFnValue(node, st) {
-  if (!node) return false;
-  if (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') return true;
-  if (node.type === 'Identifier') return st.fns.has(node.name);
-  if (node.type !== 'MemberExpression') return false;
-  const prop = propKey(node.property, node.computed);
-  if (!prop) return false;
-  if (node.object.type === 'Identifier') {
-    if (st.objs.has(node.object.name)) { st.exportedObjVars.add(node.object.name); st.safeReadNodes.add(node.object); }
-    return st.objs.get(node.object.name)?.get(prop) === true;
-  }
-  const spec = reqSpec(node.object);
-  return Boolean(spec && st.resolve(spec).get(prop) === true);
-}
-
-function applyObjProps(target, rawNode, st, markExported = false) {
-  const node = unwrapObj(rawNode);
+function isNonJsonRequire(node) {
   const spec = reqSpec(node);
-  if (spec) { st.resolve(spec).forEach((isFn, k) => target.set(k, isFn)); return true; }
-  if (node?.type === 'Identifier' && st.objs.has(node.name)) {
-    if (markExported) st.exportedObjVars.add(node.name);
-    st.safeReadNodes.add(node);
-    st.objs.get(node.name).forEach((isFn, k) => target.set(k, isFn));
-    return true;
-  }
-  if (node?.type !== 'ObjectExpression') return false;
-  for (const prop of node.properties) {
-    if (prop.type === 'SpreadElement') { if (!applyObjProps(target, prop.argument, st, markExported)) return false; }
-    else if (prop.type === 'Property') {
-      const k = propKey(prop.key, prop.computed);
-      if (!k) return false;
-      target.set(k, Boolean(prop.method || isFnValue(prop.value, st)));
-    }
-  }
-  return true;
+  return Boolean(spec && !spec.endsWith('.json'));
 }
 
-function objPropMap(rawNode, st, markExported = false) {
-  const out = new Map();
-  return applyObjProps(out, rawNode, st, markExported) ? out : null;
+function recordPatternImports(pattern, imported) {
+  for (const p of pattern.properties) {
+    const target = p.type === 'Property' ? (p.value.type === 'AssignmentPattern' ? p.value.left : p.value) : null;
+    if (target?.type === 'Identifier') imported.add(target.name);
+  }
 }
 
-function recordDeclarator(decl, st) {
-  if (!decl.init) return;
-  if (decl.id.type === 'Identifier') {
-    const spec = reqSpec(decl.init);
-    if (spec) { st.objs.set(decl.id.name, st.resolve(spec)); return; }
-    if (isFnValue(decl.init, st)) { st.fns.add(decl.id.name); return; }
-    const props = objPropMap(decl.init, st, false);
-    if (props) st.objs.set(decl.id.name, props);
+function isImportedInit(init, imported) {
+  if (isNonJsonRequire(init)) return true;
+  if (init.type === 'Identifier') return imported.has(init.name);
+  return init.type === 'MemberExpression' && isImportedInit(init.object, imported);
+}
+
+function recordTopDeclarator(d, fns, imported) {
+  if (!d.init) return;
+  if (d.id.type === 'ObjectPattern') {
+    if (isNonJsonRequire(d.init)) recordPatternImports(d.id, imported);
     return;
   }
-  if (decl.id.type !== 'ObjectPattern') return;
-  const srcProps = objPropMap(decl.init, st, false) || new Map();
-  for (const prop of decl.id.properties) {
-    if (prop.type !== 'Property') continue;
-    const k = propKey(prop.key, prop.computed);
-    const target = prop.value.type === 'AssignmentPattern' ? prop.value.left : prop.value;
-    if (k && target.type === 'Identifier' && srcProps.get(k) === true) st.fns.add(target.name);
+  if (d.id.type !== 'Identifier') return;
+  if (isImportedInit(d.init, imported)) { imported.add(d.id.name); return; }
+  if (d.init.type === 'FunctionExpression' || d.init.type === 'ArrowFunctionExpression' || (d.init.type === 'Identifier' && fns.has(d.init.name))) {
+    fns.add(d.id.name);
   }
 }
 
-const setMembership = (set, key, add) => (add ? set.add(key) : set.delete(key));
-const isLiveExports = (node, st) => (st.reassigned ? isModExports(node) : isExportsObj(node));
-
-function recordExportMemberOp(expr, st, isDelete) {
-  const target = isDelete ? expr.argument : expr.left;
-  if (target?.type !== 'MemberExpression' || !isLiveExports(target.object, st)) return false;
-  const k = propKey(target.property, target.computed);
-  if (!k) return false;
-  st.allowedTargets.add(target.object);
-  if (isDelete) st.exported.delete(k);
-  else st.exported.set(k, isFnValue(expr.right, st));
-  return true;
-}
-
-function recordAssignmentExpr(expr, st) {
-  if (isModExports(expr.left)) {
-    const next = objPropMap(expr.right, st, true);
-    if (next) { st.exported = next; st.reassigned = true; st.allowedTargets.add(expr.left); }
-    return;
+function collectTopBindings(body) {
+  const fns = new Set();
+  const imported = new Set();
+  for (const s of body) { if (s.type === 'FunctionDeclaration' && s.id) fns.add(s.id.name); }
+  for (const s of body) {
+    if (s.type === 'VariableDeclaration') s.declarations.forEach((d) => recordTopDeclarator(d, fns, imported));
   }
-  if (recordExportMemberOp(expr, st, false)) return;
-  if (expr.left.type === 'Identifier' && !st.objs.has(expr.left.name)) setMembership(st.fns, expr.left.name, isFnValue(expr.right, st));
+  return { fns, imported };
 }
 
-function recordExportExpr(expr, st) {
-  if (expr.type === 'UnaryExpression' && expr.operator === 'delete') { recordExportMemberOp(expr, st, true); return; }
-  if (expr.type === 'AssignmentExpression' && expr.operator === '=') { recordAssignmentExpr(expr, st); return; }
-  const target = expr.arguments?.[0];
-  if (isObjMethodCall(expr, 'assign') && expr.arguments.length >= 2 && isLiveExports(target, st)
-    && expr.arguments.slice(1).every((a) => applyObjProps(st.exported, a, st, true))) {
-    st.allowedTargets.add(target);
-  }
-}
-
-function isPropertyKeyRef(node, parent) {
-  if (!parent || parent.computed) return false;
-  if (parent.type === 'MemberExpression') return parent.property === node;
-  return (parent.type === 'Property' || parent.type === 'MethodDefinition') && parent.key === node;
-}
-
-function isSafeObjVarUse(node, ancestors, st) {
-  const parent = ancestors[ancestors.length - 2];
-  if (st.safeReadNodes.has(node) || (parent?.type === 'VariableDeclarator' && parent.id === node)) return true;
-  if (parent?.type !== 'MemberExpression' || parent.object !== node) return false;
-  const grand = ancestors[ancestors.length - 3];
-  return !(grand?.type === 'AssignmentExpression' && grand.left === parent)
-    && !(grand?.type === 'UnaryExpression' && grand.operator === 'delete' && grand.argument === parent);
-}
-
-function auditDynamicExports(ast, rel, st, errors) {
-  let reported = false;
+function auditModuleAst(ast, rel, allowedModNode, errors) {
+  const mutated = new Set();
+  let badExport = false;
   walk.ancestor(ast, {
+    AssignmentExpression(node) { if (node.left.type === 'Identifier') mutated.add(node.left.name); },
     Identifier(node, ancestors) {
-      if (reported || isPropertyKeyRef(node, ancestors[ancestors.length - 2])) return;
-      if ((node.name === 'module' || node.name === 'exports') && !ancestors.some((a) => st.allowedTargets.has(a))) {
-        errors.push(`[date-arithmetic-home] ${rel}: unsupported dynamic export mutation involving "${node.name}"`);
-        reported = true;
-      } else if (st.exportedObjVars.has(node.name) && !isSafeObjVarUse(node, ancestors, st)) {
-        errors.push(`[date-arithmetic-home] ${rel}: unsupported mutation or aliasing of exported object "${node.name}"`);
-        reported = true;
+      const parent = ancestors[ancestors.length - 2];
+      if (badExport || isPropertyKeyRef(node, parent)) return;
+      if (node.name === 'exports') {
+        errors.push(`[date-arithmetic-home] ${rel}: unsupported dynamic export using "exports" — use a single top-level module.exports = { ... }`);
+        badExport = true;
+      } else if (node.name === 'module' && node !== allowedModNode && !isReadOnlyMainCmp(node, parent)) {
+        errors.push(`[date-arithmetic-home] ${rel}: unsupported dynamic export using "module" — use a single top-level module.exports = { ... }`);
+        badExport = true;
       }
     },
   });
+  return { mutated, badExport };
 }
 
-function resolveRelativeExports(ctx, fromRel, spec) {
-  if (!spec || !spec.startsWith('.')) return new Map();
-  const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec));
-  if (base === '..' || base.startsWith('../')) return new Map();
-  const candidates = [base, `${base}.js`, `${base}.json`, `${base}/index.js`, `${base}/index.json`];
-  const uncached = candidates.filter((c) => !ctx.blobs.has(c));
-  if (uncached.length > 0) batchReadBlobs(ctx.cwd, ctx.head, uncached).forEach((v, k) => ctx.blobs.set(k, v));
-  const hit = candidates.find((c) => ctx.blobs.get(c) != null);
-  if (!hit) return new Map();
-  if (hit.endsWith('.json')) {
-    const parsed = tryParseJsonObj(ctx.blobs.get(hit));
-    return parsed.ok ? new Map(Object.keys(parsed.value).map((k) => [k, false])) : new Map();
+function readLiteralExportMap(objExpr, rel, bindings, mutated, errors) {
+  const exportMap = new Map();
+  for (const prop of objExpr.properties) {
+    if (prop.type !== 'Property') {
+      errors.push(`[date-arithmetic-home] ${rel}: unsupported spread in module.exports — list exports explicitly`);
+      return new Map();
+    }
+    const k = propKey(prop.key, prop.computed);
+    if (!k) {
+      errors.push(`[date-arithmetic-home] ${rel}: unsupported computed key in module.exports`);
+      return new Map();
+    }
+    const val = prop.value;
+    if (prop.method || val.type === 'FunctionExpression' || val.type === 'ArrowFunctionExpression') exportMap.set(k, true);
+    else if (val.type === 'Identifier' && bindings.imported.has(val.name)) {
+      if (/date|day/i.test(k)) errors.push(`[date-arithmetic-home] ${rel}: cannot statically verify re-exported date/day import "${k}"`);
+      exportMap.set(k, false);
+    } else if (val.type === 'Identifier' && bindings.fns.has(val.name) && !mutated.has(val.name)) exportMap.set(k, true);
+    else exportMap.set(k, false);
   }
-  return extractExportMap(ctx, hit) || new Map();
+  return exportMap;
 }
 
-function extractExportMap(ctx, rel) {
+function extractExportedFunctions(ctx, rel) {
   if (ctx.cache.has(rel)) return ctx.cache.get(rel);
-  if (ctx.visiting.has(rel)) return new Map();
   const src = ctx.blobs.get(rel);
   if (src == null) return null;
   let ast;
   try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true }); } catch (err) {
     ctx.errors.push(`[date-arithmetic-home] failed to parse ${rel}: ${err.message}`);
-    ctx.cache.set(rel, new Map());
+    ctx.cache.set(rel, new Set());
     return ctx.cache.get(rel);
   }
-  ctx.visiting.add(rel);
-  const st = {
-    fns: new Set(), objs: new Map(), exportedObjVars: new Set(), exported: new Map(), reassigned: false,
-    allowedTargets: new Set(), safeReadNodes: new Set(), resolve: (spec) => resolveRelativeExports(ctx, rel, spec),
-  };
-  for (const s of ast.body) { if (s.type === 'FunctionDeclaration' && s.id) st.fns.add(s.id.name); }
-  for (const s of ast.body) {
-    if (s.type === 'VariableDeclaration') s.declarations.forEach((d) => recordDeclarator(d, st));
-    else if (s.type === 'ExpressionStatement') recordExportExpr(s.expression, st);
+  const exportAssignments = ast.body
+    .filter((s) => s.type === 'ExpressionStatement' && s.expression.type === 'AssignmentExpression' && s.expression.operator === '=' && isModExports(s.expression.left))
+    .map((s) => s.expression);
+  const rhs = exportAssignments.length === 1 ? (isObjWrapper(exportAssignments[0].right) ? exportAssignments[0].right.arguments[0] : exportAssignments[0].right) : null;
+  if (!rhs || rhs.type !== 'ObjectExpression') {
+    ctx.errors.push(`[date-arithmetic-home] ${rel}: unsupported export form — use a single top-level module.exports = { ... } literal`);
+    ctx.cache.set(rel, new Set());
+    return ctx.cache.get(rel);
   }
-  auditDynamicExports(ast, rel, st, ctx.errors);
-  ctx.visiting.delete(rel);
-  ctx.cache.set(rel, st.exported);
-  return st.exported;
-}
-
-function extractExportedFunctions(ctx, rel) {
-  const map = extractExportMap(ctx, rel);
-  if (!map) return null;
+  const bindings = collectTopBindings(ast.body);
+  const { mutated, badExport } = auditModuleAst(ast, rel, exportAssignments[0].left.object, ctx.errors);
+  const exportMap = badExport ? new Map() : readLiteralExportMap(rhs, rel, bindings, mutated, ctx.errors);
   const out = new Set();
-  map.forEach((isFn, k) => { if (isFn) out.add(k); });
+  exportMap.forEach((isFn, k) => { if (isFn) out.add(k); });
+  ctx.cache.set(rel, out);
   return out;
 }
 
 function buildDateRules(cwd, head, blobs) {
-  const ctx = { cwd, head, blobs, cache: new Map(), visiting: new Set(), errors: [] };
+  const ctx = { cwd, head, blobs, cache: new Map(), errors: [] };
   const sinkSet = new Set();
   for (const home of DATE_HOMES) {
     const rel = `server/${home}`;

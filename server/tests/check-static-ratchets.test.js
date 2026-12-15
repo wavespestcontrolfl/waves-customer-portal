@@ -228,17 +228,20 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('[invoice-amount-owed] server/services/ghost.js: missing file still listed');
   });
 
-  test('catches deleted billing homes, protected invoice readers losing amount_paid, and allows JSON requires in date helpers', () => {
+  test('catches deleted billing homes, protected invoice readers losing amount_paid, and allows JSON requires and require.main === module in date helpers', () => {
     const { dir, baseSha } = makeFixtureRepo();
     dirs.push(dir);
     writeRel(dir, 'server/utils/holidays.json', '{"newYears":"01-01"}\n');
+    writeRel(dir, 'server/utils/helper-fn.js', 'module.exports = () => "helper";\n');
     writeRel(
       dir,
       'server/utils/datetime-et.js',
       [
         "const h1 = require('./holidays.json');",
         "const h2 = require('./holidays');",
-        'module.exports = { h1, h2, addETDays: () => "", etDateString: () => "", formatETDate: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
+        "const helperFn = require('./helper-fn');",
+        'if (require.main === module) { console.log(h1, h2, helperFn()); }',
+        'module.exports = { h1, addETDays: () => "", etDateString: () => "", formatETDate: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
       ].join('\n'),
     );
     git(dir, ['add', '.']);
@@ -268,7 +271,7 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('[date-arithmetic-home] server/utils/staff-time-work-date.js: missing required export staffWorkDate');
   });
 
-  test('handles filenames containing newlines without desynchronizing batch blob reads and drops overwritten date helper exports', () => {
+  test('handles filenames containing newlines without desynchronizing batch blob reads and drops overwritten duplicate date helper exports', () => {
     const { dir, baseSha } = makeFixtureRepo();
     dirs.push(dir);
     writeRel(dir, 'server/services/odd\nname.js', 'module.exports = { ok: true };\n');
@@ -277,9 +280,9 @@ describe('scripts/check-static-ratchets.js', () => {
       dir,
       'server/utils/datetime-et.js',
       [
-        'const base = { addETDays: () => "", etDateString: () => "", formatETDate: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
-        'module.exports = { ...base, etDateString: "not-a-function" };',
-        'Object.assign(module.exports, { formatETDate: null });',
+        'let formatETDate = () => "";',
+        'formatETDate = null;',
+        'module.exports = { addETDays: () => "", etDateString: () => "", etDateString: "not-a-function", formatETDate, etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
       ].join('\n'),
     );
     git(dir, ['add', '.']);
@@ -294,16 +297,14 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export formatETDate');
   });
 
-  test('triggers full repo scan when ratchet rule sources change, and rejects delete/aliased export mutations in date helpers', () => {
+  test('triggers full repo scan when ratchet rule sources change, and rejects delete/aliased/dynamic export mutations in date helpers', () => {
     const { dir, baseSha } = makeFixtureRepo();
     dirs.push(dir);
-    // Pre-existing violation in untouched file committed before base2
     writeRel(dir, 'server/services/preexisting-bad.js', 'notifyAdmin("preexisting");\n');
     git(dir, ['add', '.']);
     git(dir, ['commit', '-m', 'add preexisting violation']);
     const base2 = git(dir, ['rev-parse', 'HEAD']);
 
-    // Editing a ratchet rule source file without touching app code must trigger a full scan
     writeRel(dir, 'server/tests/billing-rule-home-ratchet.test.js', '// rule tweak\n');
     git(dir, ['add', '.']);
     git(dir, ['commit', '-m', 'touch authoritative ratchet suite']);
@@ -312,7 +313,7 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(ruleRes.ok).toBe(false);
     expect(ruleRes.failures.join('\n')).toContain('[admin-alert-raw-callsite] services/preexisting-bad.js');
 
-    // delete module.exports.addETDays must drop addETDays from exported functions
+    // delete module.exports.addETDays must fail closed
     writeRel(
       dir,
       'server/utils/datetime-et.js',
@@ -326,16 +327,17 @@ describe('scripts/check-static-ratchets.js', () => {
     const delHead = git(dir, ['rev-parse', 'HEAD']);
     const delRes = runStaticRatchets({ cwd: dir, base: baseSha, head: delHead });
     expect(delRes.ok).toBe(false);
-    expect(delRes.failures.join('\n')).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export addETDays');
+    expect(delRes.failures.join('\n')).toContain('unsupported dynamic export using "module"');
 
-    // Mutating an exported object through its original variable must fail closed
+    // Aliased object export and mutation (`const alias = api; module.exports = api; delete alias.addETDays`) must fail closed
     writeRel(
       dir,
       'server/utils/datetime-et.js',
       [
         'const api = { addETDays() {}, etDateString() {}, formatETDate() {}, etCalendarDaysUntil() {}, validCalendarDate() {} };',
+        'const alias = api;',
         'module.exports = api;',
-        'api.addETDays = null;',
+        'delete alias.addETDays;',
       ].join('\n'),
     );
     git(dir, ['add', '.']);
@@ -343,7 +345,7 @@ describe('scripts/check-static-ratchets.js', () => {
     const aliasHead = git(dir, ['rev-parse', 'HEAD']);
     const aliasRes = runStaticRatchets({ cwd: dir, base: baseSha, head: aliasHead });
     expect(aliasRes.ok).toBe(false);
-    expect(aliasRes.failures.join('\n')).toContain('unsupported mutation or aliasing of exported object "api"');
+    expect(aliasRes.failures.join('\n')).toContain('unsupported export form');
   });
 
   test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {

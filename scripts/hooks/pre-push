@@ -375,7 +375,15 @@ fi
 #   SKIP_STATIC_RATCHETS=1 git push   — skip this check
 if [ "${SKIP_STATIC_RATCHETS:-0}" = "1" ]; then
   echo "[static-ratchets] SKIP_STATIC_RATCHETS=1 set — skipping static ratchet check." >&2
-elif [ "$TG_APPLIES" = "1" ] && command -v node >/dev/null 2>&1 && [ -n "$TG_SCRIPT_DIR" ] && [ -f "$TG_SCRIPT_DIR/check-static-ratchets.js" ] && git -C "$REPO_ROOT" rev-parse --verify "$GUARD_BASE" >/dev/null 2>&1; then
+elif [ "$TG_APPLIES" = "1" ] && [ "${#GUARD_SHAS[@]}" -gt 0 ]; then
+  if ! command -v node >/dev/null 2>&1 || [ -z "$TG_SCRIPT_DIR" ] || [ ! -f "$TG_SCRIPT_DIR/check-static-ratchets.js" ]; then
+    echo "[static-ratchets] BLOCKED — node or scripts/check-static-ratchets.js is unavailable; cannot verify static ratchets (bypass: SKIP_STATIC_RATCHETS=1)." >&2
+    exit 1
+  fi
+  if ! git -C "$REPO_ROOT" rev-parse --verify "$GUARD_BASE" >/dev/null 2>&1; then
+    echo "[static-ratchets] BLOCKED — $GUARD_BASE is unavailable locally; run git fetch origin main and retry (bypass: SKIP_STATIC_RATCHETS=1)." >&2
+    exit 1
+  fi
   SR_SEEN=" "
   for sr_sha in "${GUARD_SHAS[@]}"; do
     case "$SR_SEEN" in *" $sr_sha "*) continue ;; esac
