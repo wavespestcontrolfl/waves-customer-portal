@@ -843,9 +843,7 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
           dateStr={d.date}
           weekDay
           rainChance={typeof d.rainChance === 'number' ? d.rainChance : null}
-          services={d.services || []}
-          reminders={d.calendarReminders || []}
-          scheduleBlocks={d.scheduleBlocks || []}
+          services={d.services || []} reminders={d.calendarReminders || []} scheduleBlocks={d.scheduleBlocks || []}
           onEdit={onEdit}
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}
