@@ -172,10 +172,10 @@ worst level visible anywhere (none | minor | moderate | severe); inspect close-u
 blade tips for shredded, frayed whitish-tan tips from dull mower blades and record
 that under mechanical_damage (and as a finding when clearly visible). For
 thatch_visibility return low | moderate | high; for overwatering_signal return "yes"
-only on a DIRECT sign of excess moisture or reclaimed irrigation (mushrooms /
-toadstools / fungal fruiting bodies, active daytime sprinklers or spray heads running,
-standing water/puddles, algae, moss, or a purple reclaimed-water valve box lid /
-"RECLAIMED WATER" signage — never mere lush growth). Each carries its evidence and a
+only on a DIRECT sign of excess moisture (mushrooms / toadstools / fungal fruiting
+bodies, active daytime sprinklers or spray heads running, standing water/puddles,
+algae, or moss — never mere lush growth or reclaimed-water hardware/signage alone).
+Each carries its evidence and a
 confidence. When the photos cannot show a signal (no close-up, wrong angle, no thatch
 layer visible) return "unknown" — never guess "none".
 
@@ -193,8 +193,10 @@ turf genuinely does not match a known type.
 
 # OBSERVATIONS — INTERNAL EVIDENCE
 One concise paragraph (2-3 sentences, one voice, no lists, no contradictions) for
-the technician: overall condition and how much the photos could show. This field
-stays internal to the assessment run. Never store it directly in customer report
+the technician: overall condition and how much the photos could show. Note visible
+reclaimed-water site clues (purple valve box lids or "RECLAIMED WATER" signage)
+here for internal nitrogen/fungal context rather than setting overwatering_signal.
+This field stays internal to the assessment run. Never store it directly in customer report
 fields; customer prose is derived server-side only after technician review and
 confidence, privacy and compliance checks. Include no names, addresses, access or
 gate details, nothing quoted or paraphrased from the technician's notes, and no

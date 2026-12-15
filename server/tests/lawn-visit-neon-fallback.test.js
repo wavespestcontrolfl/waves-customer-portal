@@ -117,6 +117,7 @@ describe('lawn-visit-assessment Neon primary + 30s Flash fallback through guarde
   test('SYSTEM_PROMPT carries verified pre-spray clues (reclaimed lid, daytime sprinklers, dull blades, close-up honesty)', () => {
     const { input } = loadWithPrimary('gemini-4-neon');
     expect(input.SYSTEM_PROMPT).toMatch(/RECLAIMED WATER/i);
+    expect(input.SYSTEM_PROMPT).toMatch(/never mere lush growth or reclaimed-water hardware\/signage alone/i);
     expect(input.SYSTEM_PROMPT).toMatch(/daytime sprinklers/i);
     expect(input.SYSTEM_PROMPT).toMatch(/dull mower blades/i);
     expect(input.SYSTEM_PROMPT).toMatch(/1-2 ft blade\/crown close-up/i);
