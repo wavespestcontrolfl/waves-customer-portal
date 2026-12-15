@@ -26,12 +26,26 @@ const RAW_OPEN_DISPUTE_SQL = `
   SELECT (
     EXISTS (
       SELECT 1 FROM payments
-      WHERE customer_id = ? AND status = 'disputed'
+      WHERE status = 'disputed'
         AND (metadata IS NULL OR metadata->>'dispute_final' IS NULL)
+        AND (
+          customer_id = ?
+          OR (
+            customer_id IS NULL
+            AND (
+              metadata->>'waves_customer_id' = ?::text
+              OR EXISTS (
+                SELECT 1 FROM invoices i
+                WHERE i.id::text = metadata->>'combined_anchor_invoice_id'
+                  AND i.customer_id = ?
+              )
+            )
+          )
+        )
     )
     OR EXISTS (
       SELECT 1 FROM collections_flags
-      WHERE customer_id = ? AND flag_type = 'collection_hold'
+      WHERE customer_id = ? AND flag = 'collection_hold'
         AND released_at IS NULL
         AND LOWER(COALESCE(reason, '')) LIKE 'dispute%'
     )
@@ -40,9 +54,23 @@ const RAW_OPEN_DISPUTE_SQL = `
       WHERE customer_id = ? AND dispute_suspended_at IS NOT NULL
     )
     OR EXISTS (
-      SELECT 1 FROM stripe_orphan_charges
-      WHERE customer_id = ? AND COALESCE(resolved, false) = false
-        AND stripe_payment_intent_id LIKE '%:partial-dispute:%'
+      SELECT 1 FROM stripe_orphan_charges soc
+      WHERE COALESCE(soc.resolved, false) = false
+        AND soc.stripe_payment_intent_id LIKE '%:partial-dispute:%'
+        AND (
+          soc.customer_id = ?
+          OR (
+            soc.customer_id IS NULL
+            AND EXISTS (
+              SELECT 1 FROM payments p
+              WHERE p.customer_id = ?
+                AND (
+                  (soc.stripe_charge_id IS NOT NULL AND p.stripe_charge_id = soc.stripe_charge_id)
+                  OR p.stripe_payment_intent_id = SPLIT_PART(soc.stripe_payment_intent_id, ':partial-dispute:', 1)
+                )
+            )
+          )
+        )
     )
   ) AS open_dispute
 `;
@@ -53,14 +81,24 @@ async function hasOpenCustomerDispute(customerId, conn = db) {
   }
   try {
     if (typeof conn !== 'function' && conn && typeof conn.raw === 'function') {
-      const res = await conn.raw(RAW_OPEN_DISPUTE_SQL, [customerId, customerId, customerId, customerId]);
-      const open = res?.rows?.[0]?.open_dispute === true;
-      return { open, reasons: open ? ['open_dispute_raw'] : [] };
+      const res = await conn.raw(RAW_OPEN_DISPUTE_SQL, [
+        customerId, customerId, customerId, customerId, customerId, customerId, customerId,
+      ]);
+      const val = res?.rows?.[0]?.open_dispute;
+      if (typeof val !== 'boolean') {
+        return { open: true, reasons: ['lookup_failed'] };
+      }
+      return { open: val, reasons: val ? ['open_dispute_raw'] : [] };
     }
+    const cidText = String(customerId);
     const [disputedPayment, collectionHold, prepaySuspended, partialDispute] = await Promise.all([
       conn('payments')
-        .where({ customer_id: customerId, status: 'disputed' })
+        .where({ status: 'disputed' })
         .whereRaw("(metadata IS NULL OR metadata->>'dispute_final' IS NULL)")
+        .whereRaw(
+          `(customer_id = ? OR (customer_id IS NULL AND (metadata->>'waves_customer_id' = ? OR EXISTS (SELECT 1 FROM invoices i WHERE i.id::text = metadata->>'combined_anchor_invoice_id' AND i.customer_id = ?))))`,
+          [customerId, cidText, customerId],
+        )
         .first('id'),
       customerHasActiveCollectionHold(customerId, conn),
       conn('annual_prepay_terms')
@@ -68,9 +106,12 @@ async function hasOpenCustomerDispute(customerId, conn = db) {
         .whereNotNull('dispute_suspended_at')
         .first('id'),
       conn('stripe_orphan_charges')
-        .where({ customer_id: customerId })
         .whereRaw('COALESCE(resolved, false) = false')
         .whereRaw("stripe_payment_intent_id LIKE '%:partial-dispute:%'")
+        .whereRaw(
+          `(customer_id = ? OR (customer_id IS NULL AND EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = ? AND ((stripe_orphan_charges.stripe_charge_id IS NOT NULL AND p.stripe_charge_id = stripe_orphan_charges.stripe_charge_id) OR p.stripe_payment_intent_id = SPLIT_PART(stripe_orphan_charges.stripe_payment_intent_id, ':partial-dispute:', 1)))))`,
+          [customerId, customerId],
+        )
         .first('id'),
     ]);
 

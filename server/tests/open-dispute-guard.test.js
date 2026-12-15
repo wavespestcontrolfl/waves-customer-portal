@@ -36,8 +36,29 @@ describe('open-dispute-guard (AI kill-switch)', () => {
     const mockDb = makeMockDb();
     const res = await hasOpenCustomerDispute('cust-clean', mockDb);
     expect(res).toEqual({ open: false, reasons: [] });
-    // Excludes closed lost disputes (metadata.dispute_final IS NULL)
+    // Excludes closed lost disputes (metadata.dispute_final IS NULL) and matches pre-settlement combined markers (customer_id IS NULL)
     expect(mockDb._calls.some((c) => c.table === 'payments' && c.m === 'whereRaw' && String(c.a[0]).includes('dispute_final'))).toBe(true);
+    expect(mockDb._calls.some((c) => c.table === 'payments' && c.m === 'whereRaw' && String(c.a[0]).includes("waves_customer_id"))).toBe(true);
+    expect(mockDb._calls.some((c) => c.table === 'stripe_orphan_charges' && c.m === 'whereRaw' && String(c.a[0]).includes('SPLIT_PART'))).toBe(true);
+  });
+
+  test('raw handoff query checks collections_flags.flag, pre-settlement combined disputes, and fails closed on non-boolean results', async () => {
+    let seenSql = '';
+    const rawTrue = {
+      raw: jest.fn(async (sql) => { seenSql = String(sql); return { rows: [{ open_dispute: true }] }; }),
+    };
+    expect(await hasOpenCustomerDispute('cust-raw', rawTrue)).toEqual({ open: true, reasons: ['open_dispute_raw'] });
+    expect(seenSql).toContain("flag = 'collection_hold'");
+    expect(seenSql).not.toContain('flag_type');
+    expect(seenSql).toContain("waves_customer_id");
+    expect(seenSql).toContain('SPLIT_PART');
+
+    const rawFalse = { raw: jest.fn(async () => ({ rows: [{ open_dispute: false }] })) };
+    expect(await hasOpenCustomerDispute('cust-raw', rawFalse)).toEqual({ open: false, reasons: [] });
+
+    // Non-boolean / unexpected row shape fails closed
+    const rawMissingBool = { raw: jest.fn(async () => ({ rows: [{ other: 1 }] })) };
+    expect(await hasOpenCustomerDispute('cust-raw', rawMissingBool)).toEqual({ open: true, reasons: ['lookup_failed'] });
   });
 
   test('blocks on open disputed payment, collection dispute hold, prepay suspension, or unresolved partial combined dispute', async () => {

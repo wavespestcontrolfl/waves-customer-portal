@@ -8,18 +8,21 @@ const {
 const { OPEN_CALENDAR } = require('../services/followup-sla-watcher');
 
 function makeMockConn({ outbounds = [], calls = [] } = {}) {
-  return jest.fn((table) => {
+  const whereRaws = [];
+  const fn = jest.fn((table) => {
     const chain = {
       where: () => chain,
       whereIn: () => chain,
       whereNotNull: () => chain,
-      whereRaw: () => chain,
+      whereRaw: (sql) => { whereRaws.push({ table, sql: String(sql) }); return chain; },
       modify: () => chain,
       orderBy: () => chain,
       select: async () => (table === 'sms_log' ? outbounds : calls),
     };
     return chain;
   });
+  fn._whereRaws = whereRaws;
+  return fn;
 }
 
 describe('sms-stall-tracker', () => {
@@ -50,6 +53,10 @@ describe('sms-stall-tracker', () => {
     const overdue = await findOverdueStallThreads({ conn, now, openMinutes: 30, calendar: OPEN_CALENDAR });
     expect(overdue).toHaveLength(1);
     expect(overdue[0].smsLogId).toBe('sms-overdue');
+    // Card-leg callbacks require completed >=60s customer leg + verified non-voicemail extraction
+    const callFilter = conn._whereRaws.find((r) => r.table === 'call_log')?.sql || '';
+    expect(callFilter).toContain("is_voicemail");
+    expect(callFilter).toContain("customer_leg");
 
     const mockNotif = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValue({ id: 'n-1' });
     try {

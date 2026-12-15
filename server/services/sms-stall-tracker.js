@@ -13,6 +13,7 @@
  */
 
 const db = require('../models/db');
+const logger = require('./logger');
 const { followUpDueAt, loadSlaCalendar } = require('./followup-sla-watcher');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { phoneIdentityKey } = require('../utils/phone');
@@ -93,7 +94,19 @@ async function findOverdueStallThreads({
     .whereIn('customer_id', customerIds)
     .where('created_at', '>=', since)
     .modify((q) => whereNotSandboxCall(q))
-    .whereRaw(`(${personCallBackSql('call_log')} OR (call_log.source IN (${STAFF_CALL_SOURCES.map((s) => `'${s}'`).join(', ')}) AND ${connectedOutboundCallSql('call_log')}))`)
+    .whereRaw(`(
+      (
+        metadata->'customer_leg'->>'status' = 'completed'
+        AND CASE WHEN metadata->'customer_leg'->>'duration_seconds' ~ '^[0-9]+$' THEN (metadata->'customer_leg'->>'duration_seconds')::numeric >= 60 ELSE FALSE END
+        AND v2_extraction_status = 'valid'
+        AND ai_extraction_enriched->'meta'->>'is_voicemail' = 'false'
+      )
+      OR (
+        metadata->>'relatedCommitmentId' IS NULL
+        AND COALESCE(metadata->>'callback_policy', '') <> 'card'
+        AND (${personCallBackSql('call_log')} OR (call_log.source IN (${STAFF_CALL_SOURCES.map((s) => `'${s}'`).join(', ')}) AND ${connectedOutboundCallSql('call_log')}))
+      )
+    )`)
     .select('id', 'customer_id', 'created_at');
 
   const overdue = [];
@@ -156,9 +169,20 @@ async function notifyOverdueStallThreads({
   return { checked: overdue.length, alerted };
 }
 
+async function runSmsStallTrackerTick() {
+  try {
+    const { runExclusive } = require('../utils/cron-lock');
+    return await runExclusive('sms-stall-tracker', () => notifyOverdueStallThreads());
+  } catch (err) {
+    logger.warn(`[sms-stall-tracker] tick failed: ${err.message}`);
+    return { checked: 0, alerted: 0, error: true };
+  }
+}
+
 module.exports = {
   DEFAULT_OPEN_MINUTES,
   isUnresolvedStallText,
   findOverdueStallThreads,
   notifyOverdueStallThreads,
+  runSmsStallTrackerTick,
 };

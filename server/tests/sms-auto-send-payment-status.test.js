@@ -199,7 +199,11 @@ describe('auto-send billing fingerprint at the provider boundary', () => {
     await expect(attempt()).resolves.toMatchObject({ sent: true });
     expect(order[0]).toBe('fingerprint'); // BEFORE the full recheck's billing read
     const check = sendCustomerMessage.mock.calls[0][0].providerPreSendCheck;
-    const dbiWith = (fp) => ({ raw: async () => ({ rows: [{ fingerprint: fp }] }) });
+    const dbiWith = (fp) => ({
+      raw: async (sql) => (/open_dispute/i.test(String(sql))
+        ? { rows: [{ open_dispute: false }] }
+        : { rows: [{ fingerprint: fp }] }),
+    });
     await expect(check({ dbi: dbiWith('fp-a') })).resolves.toMatchObject({ ok: true });
     await expect(check({ dbi: dbiWith('fp-b') })).resolves.toMatchObject({ ok: false, code: 'BILLING_CHANGED_AT_BOUNDARY', retryable: true });
     await expect(check.afterMarker({ dbi: dbiWith('fp-b') })).resolves.toMatchObject({ ok: false, code: 'BILLING_CHANGED_AT_BOUNDARY' });
