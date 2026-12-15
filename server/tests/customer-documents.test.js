@@ -46,7 +46,7 @@ jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
     req.technicianId = '11111111-1111-4111-8111-111111111111';
     req.techRole = mockAuthRole;
-    req.technician = { id: req.technicianId, name: 'Adam Benetti', email: 'contact@wavespestcontrol.com', role: mockAuthRole };
+    req.technician = { id: req.technicianId, name: 'Taylor Admin', email: 'contact@wavespestcontrol.com', role: mockAuthRole };
     next();
   },
   requireAdmin: (req, res, next) => (
@@ -54,9 +54,9 @@ jest.mock('../middleware/admin-auth', () => ({
   ),
 }));
 
-const mockState = { customers: [], docs: [], failInsert: false };
+const mockState = { customers: [], docs: [], failInsert: false, failAcceptUpdate: false };
 
-function makeQuery(table) {
+function makeQuery(table, isTrx = false) {
   const filters = [];
   const likes = [];
   const nulls = [];
@@ -96,6 +96,7 @@ function makeQuery(table) {
     },
     whereNull(col) { nulls.push(col); return q; },
     forShare() { mockLockTrace.push(`forShare:${table}`); return q; },
+    forUpdate() { mockLockTrace.push(`forUpdate:${table}`); return q; },
     orderBy(_col, dir) { sortDesc = String(dir).toLowerCase() === 'desc'; return q; },
     limit(n) { limitN = n; return q; },
     offset(n) { offsetN = n; return q; },
@@ -117,6 +118,10 @@ function makeQuery(table) {
     },
     update(patch) {
       const exec = async () => {
+        if (isTrx) mockLockTrace.push(`trx:update:${table}`);
+        if (isTrx && table === 'customer_documents' && patch.email_send_state === 'sent' && mockState.failAcceptUpdate) {
+          return [];
+        }
         const updated = [];
         for (const r of rowsRef()) {
           if (!matches(r)) continue;
@@ -149,14 +154,18 @@ function makeQuery(table) {
 
 const mockRawCalls = [];
 const mockLockTrace = [];
-const mockDb = (table) => makeQuery(table);
+const mockDb = (table) => makeQuery(table, false);
 mockDb.fn = { now: () => '__NOW__' };
 mockDb.raw = async (sql, bindings) => {
   mockRawCalls.push({ sql, bindings });
   if (bindings?.[0]) mockLockTrace.push(`lock:${bindings[0]}`);
   return { rows: [] };
 };
-mockDb.transaction = async (fn) => fn(mockDb);
+const mockTrx = (table) => makeQuery(table, true);
+mockTrx.isTrx = true;
+mockTrx.fn = { now: () => '__NOW__' };
+mockTrx.raw = mockDb.raw;
+mockDb.transaction = async (fn) => fn(mockTrx);
 jest.mock('../models/db', () => mockDb);
 
 const router = require('../routes/admin-customer-documents');
@@ -233,8 +242,9 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     mockAuthRole = 'admin';
     delete process.env.GATE_CUSTOMER_DOC_UPLOAD_EMAIL;
     mockState.failInsert = false;
+    mockState.failAcceptUpdate = false;
     mockState.customers = [{
-      id: CUST_ID, first_name: 'Dale', last_name: 'Brush', email: 'dale@example.com', deleted_at: null,
+      id: CUST_ID, first_name: 'Alex', last_name: 'Morgan', email: 'alex@example.com', deleted_at: null,
     }];
     mockState.docs = [];
     mockRawCalls.length = 0;
@@ -343,7 +353,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
   test('GUARD: refuses email with 403 when GATE_CUSTOMER_DOC_UPLOAD_EMAIL is off (default)', async () => {
     seedDoc();
     const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(res.status).toBe(403);
     expect(mockSendOne).not.toHaveBeenCalled();
@@ -353,7 +363,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     process.env.GATE_CUSTOMER_DOC_UPLOAD_EMAIL = 'true';
     seedDoc({ document_type: 'wdo_inspection', s3_key: 'documents/wdo/legacy.pdf' });
     const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/Reports/i);
@@ -376,7 +386,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
 
     mockSuppression.mockResolvedValueOnce({ suppression_type: 'do_not_email' });
     const blocked = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(blocked.status).toBe(409);
     expect(mockAlertBlocked).toHaveBeenCalledTimes(1);
@@ -384,7 +394,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
 
     mockSuppression.mockRejectedValueOnce(new Error('db down'));
     const errRes = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(errRes.status).toBe(503);
     expect(mockSendOne).not.toHaveBeenCalled();
@@ -395,17 +405,17 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     seedDoc();
 
     const first = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'DALE@EXAMPLE.COM',
+      expectedEmail: 'ALEX@EXAMPLE.COM',
     });
     expect(first.status).toBe(200);
     expect(first.body.document.emailSendState).toBe('sent');
-    expect(first.body.document.emailedTo).toBe('dale@example.com');
+    expect(first.body.document.emailedTo).toBe('alex@example.com');
     expect(first.body.document.canEmail).toBe(false);
     expect(first.body.document.canDelete).toBe(false);
 
     expect(mockSendOne).toHaveBeenCalledTimes(1);
     const sent = mockSendOne.mock.calls[0][0];
-    expect(sent.to).toBe('dale@example.com');
+    expect(sent.to).toBe('alex@example.com');
     expect(sent.fromEmail).toBe('contact@wavespestcontrol.com');
     expect(sent.html).toContain('Open Customer Portal');
     expect(sent.html).toContain('/?tab=documents');
@@ -414,20 +424,22 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     expect(sent.attachments[0].type).toBe('application/pdf');
     expect(sent.suppressErrorLog).toBe(true);
     expect(sent.timeoutMs).toBe(30000);
-    // Verify strict lock order: customer-comms -> customers FOR SHARE -> customer_documents FOR SHARE -> customer-email.
+    // Verify strict lock order: customer-comms -> customers FOR SHARE -> customer_documents FOR UPDATE -> customer-email -> trx persist.
     const idxComms = mockLockTrace.indexOf(`lock:customer-comms:${CUST_ID}`);
     const idxCust = mockLockTrace.indexOf('forShare:customers');
-    const idxDoc = mockLockTrace.indexOf('forShare:customer_documents');
-    const idxEmail = mockLockTrace.indexOf('lock:customer-email:dale@example.com');
+    const idxDoc = mockLockTrace.indexOf('forUpdate:customer_documents');
+    const idxEmail = mockLockTrace.indexOf('lock:customer-email:alex@example.com');
+    const idxPersist = mockLockTrace.indexOf('trx:update:customer_documents');
     expect(idxComms).toBeGreaterThanOrEqual(0);
     expect(idxCust).toBeGreaterThan(idxComms);
     expect(idxDoc).toBeGreaterThan(idxCust);
     expect(idxEmail).toBeGreaterThan(idxDoc);
-    // Final suppression recheck must read through the handoff transaction.
-    expect(mockSuppression).toHaveBeenCalledWith(expect.any(Object), 'dale@example.com', mockDb);
+    expect(idxPersist).toBeGreaterThan(idxEmail);
+    // Final suppression recheck must read through the distinct handoff transaction, not bare mockDb.
+    expect(mockSuppression).toHaveBeenCalledWith(expect.any(Object), 'alex@example.com', mockTrx);
 
     const second = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(second.status).toBe(409);
     expect(mockSendOne).toHaveBeenCalledTimes(1);
@@ -445,7 +457,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
       throw Object.assign(new Error('SendGrid 400'), { status: 400 });
     });
     const r1 = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(r1.status).toBe(502);
     expect(mockState.docs[0].email_send_state).toBeNull();
@@ -456,13 +468,13 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
       throw Object.assign(new Error('SendGrid 408'), { status: 408 });
     });
     const r2 = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(r2.status).toBe(502);
     expect(mockState.docs[0].email_send_state).toBe('uncertain');
 
     const r3 = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(r3.status).toBe(409);
     expect(mockSendOne).toHaveBeenCalledTimes(2);
@@ -478,7 +490,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     });
 
     const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(res.status).toBe(409);
     expect(mockState.docs[0].email_send_state).toBeNull();
@@ -504,7 +516,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
       return { buffer: VALID_PDF, contentType: 'application/pdf' };
     });
     const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(res.status).toBe(404);
     expect(mockState.docs[0].email_send_state).toBeNull();
@@ -516,7 +528,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     seedDoc({ file_name: 'signed_bond.png', s3_key: `documents/uploads/${CUST_ID}/abc.png` });
     mockGetPhotoBuffer.mockResolvedValueOnce({ buffer: VALID_PNG, contentType: 'image/png' });
     const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(res.status).toBe(200);
     const sent = mockSendOne.mock.calls[0][0];
@@ -545,10 +557,114 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     });
 
     const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
-      expectedEmail: 'dale@example.com',
+      expectedEmail: 'alex@example.com',
     });
     expect(res.status).toBe(400);
     expect(mockState.docs[0].email_send_state).toBeNull();
+    expect(mockSendOne).not.toHaveBeenCalled();
+  });
+
+  test('GUARD: stops delivery and releases claim when suppression appears at the provider boundary', async () => {
+    process.env.GATE_CUSTOMER_DOC_UPLOAD_EMAIL = 'true';
+    seedDoc();
+    let trxChecks = 0;
+    mockSuppression.mockImplementation(async (_kind, _email, database) => {
+      if (database === mockTrx) {
+        trxChecks += 1;
+        // First trx check passes; second check inside providerBoundaryCheck sees a new suppression row.
+        return trxChecks >= 2 ? { suppression_type: 'do_not_email' } : null;
+      }
+      return null;
+    });
+
+    let delivered = false;
+    mockSendOne.mockImplementationOnce(async (opts = {}) => {
+      if (typeof opts.providerBoundaryCheck === 'function') await opts.providerBoundaryCheck({});
+      delivered = true;
+      return { messageId: 'sg-should-not-deliver' };
+    });
+
+    const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
+      expectedEmail: 'alex@example.com',
+    });
+    expect(res.status).toBe(409);
+    expect(delivered).toBe(false);
+    expect(mockAlertBlocked).toHaveBeenCalledTimes(1);
+    expect(mockState.docs[0].email_send_state).toBeNull();
+    expect(mockState.docs[0].emailed_at).toBeNull();
+  });
+
+  test('GUARD: cleans up S3 and refuses insert if a merge retires the customer during S3 upload', async () => {
+    mockPutPhotoBuffer.mockImplementationOnce(async () => {
+      mockState.customers[0].deleted_at = '2026-12-15T12:00:00.000Z';
+      return 'uploaded';
+    });
+
+    const res = await apiUpload(
+      `/api/admin/customers/${CUST_ID}/documents`,
+      { documentType: 'service_agreement', title: 'WaveGuard Service Agreement & Termite Guarantee' },
+      { buffer: VALID_PDF, filename: 'bond.pdf', contentType: 'application/pdf' },
+    );
+    expect(res.status).toBe(404);
+    expect(mockDeletePhoto).toHaveBeenCalledTimes(1);
+    expect(mockState.docs).toHaveLength(0);
+    expect(mockLockTrace).toContain('forShare:customers');
+  });
+
+  test('GUARD: locks uncertain (502) if recording acceptance inside handoff transaction fails after SendGrid accepted', async () => {
+    process.env.GATE_CUSTOMER_DOC_UPLOAD_EMAIL = 'true';
+    seedDoc();
+    mockState.failAcceptUpdate = true;
+
+    const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
+      expectedEmail: 'alex@example.com',
+    });
+    expect(res.status).toBe(502);
+    expect(mockState.docs[0].email_send_state).toBe('uncertain');
+    expect(mockState.docs[0].email_provider_message_id).toBe('sg-msg-1');
+  });
+
+  test('GUARD: screens pesticide_record title/description with customerCopyViolations on upload and email', async () => {
+    process.env.GATE_CUSTOMER_DOC_UPLOAD_EMAIL = 'true';
+
+    const badTitle = await apiUpload(
+      `/api/admin/customers/${CUST_ID}/documents`,
+      { documentType: 'pesticide_record', title: 'Pet-safe treatment log' },
+      { buffer: VALID_PDF, filename: 'log.pdf', contentType: 'application/pdf' },
+    );
+    expect(badTitle.status).toBe(400);
+    expect(mockPutPhotoBuffer).not.toHaveBeenCalled();
+
+    const badDesc = await apiUpload(
+      `/api/admin/customers/${CUST_ID}/documents`,
+      { documentType: 'pesticide_record', title: 'EPA-registered treatment log', description: 'Gate code 4417 used' },
+      { buffer: VALID_PDF, filename: 'log.pdf', contentType: 'application/pdf' },
+    );
+    expect(badDesc.status).toBe(400);
+    expect(mockPutPhotoBuffer).not.toHaveBeenCalled();
+
+    // Compliant pesticide_record AND signed service_agreement with "Guarantee" both pass.
+    const goodPest = await apiUpload(
+      `/api/admin/customers/${CUST_ID}/documents`,
+      { documentType: 'pesticide_record', title: 'EPA-registered application log', description: 'Annual exterior record' },
+      { buffer: VALID_PDF, filename: 'log.pdf', contentType: 'application/pdf' },
+    );
+    expect(goodPest.status).toBe(201);
+
+    const goodBond = await apiUpload(
+      `/api/admin/customers/${CUST_ID}/documents`,
+      { documentType: 'service_agreement', title: 'WaveGuard Service Agreement & Termite Guarantee' },
+      { buffer: VALID_PDF, filename: 'bond.pdf', contentType: 'application/pdf' },
+    );
+    expect(goodBond.status).toBe(201);
+
+    // Legacy pesticide_record with banned title refuses email send.
+    mockState.docs = [];
+    seedDoc({ document_type: 'pesticide_record', title: 'Safe spray record' });
+    const badEmail = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
+      expectedEmail: 'alex@example.com',
+    });
+    expect(badEmail.status).toBe(400);
     expect(mockSendOne).not.toHaveBeenCalled();
   });
 });

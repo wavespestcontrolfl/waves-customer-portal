@@ -15,6 +15,7 @@ const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const {
   CUSTOMER_DOCUMENT_EMAIL, documentEmailSuppression, alertBlockedDocumentEmail, suppressionReason,
 } = require('./document-email-suppression');
+const { customerCopyViolations } = require('./service-report/technician-report-copy');
 
 const MAX_FILE_BYTES = 7 * 1024 * 1024;
 const SEND_TIMEOUT_MS = 30_000;
@@ -74,6 +75,15 @@ function validateDocumentType(rawType) {
   return type;
 }
 
+function assertCompliantDocumentCopy(documentType, title, description = null) {
+  // Free-text pesticide/treatment metadata screens through customerCopyViolations
+  // before store and customer render (AGENTS.md); state forms and signed agreements stay exempt.
+  if (documentType !== 'pesticide_record') return;
+  if (customerCopyViolations(title).length || (description && customerCopyViolations(description).length)) {
+    throw docError('Pesticide record titles and descriptions cannot contain banned safety claims, guarantees, or access codes.');
+  }
+}
+
 function parseDocumentDateIso(rawDate) {
   const trimmed = String(rawDate || '').trim();
   if (!trimmed) return new Date().toISOString();
@@ -98,37 +108,23 @@ function serializeCustomerDocument(row) {
   const sendState = resolveSendState(row);
   const canManage = ALLOWED_UPLOAD_TYPES.includes(row.document_type) && !sendState;
   return {
-    id: row.id,
-    customerId: row.customer_id,
-    documentType: row.document_type,
+    id: row.id, customerId: row.customer_id, documentType: row.document_type,
     documentTypeLabel: DOCUMENT_TYPE_LABELS[row.document_type] || row.document_type,
-    title: row.title,
-    description: orNull(row.description),
-    fileName: row.file_name,
-    fileSizeBytes: toNumberOrNull(row.file_size_bytes),
-    uploadedBy: orNull(row.uploaded_by),
-    createdAt: toIso(row.created_at),
-    updatedAt: toIso(row.updated_at),
-    hasFile,
-    emailSendState: sendState,
-    emailedAt: toIso(row.emailed_at),
-    emailedTo: orNull(row.emailed_to),
-    emailedBy: orNull(row.emailed_by),
-    canEmail: canManage && hasFile,
-    canDelete: canManage && isManualUploadRow(row),
+    title: row.title, description: orNull(row.description), fileName: row.file_name,
+    fileSizeBytes: toNumberOrNull(row.file_size_bytes), uploadedBy: orNull(row.uploaded_by),
+    createdAt: toIso(row.created_at), updatedAt: toIso(row.updated_at), hasFile,
+    emailSendState: sendState, emailedAt: toIso(row.emailed_at),
+    emailedTo: orNull(row.emailed_to), emailedBy: orNull(row.emailed_by),
+    canEmail: canManage && hasFile, canDelete: canManage && isManualUploadRow(row),
   };
 }
 
 async function listCustomerDocuments(customerId, { limit = 100, offset = 0 } = {}, conn = db) {
   const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 100, 1), 200);
   const safeOffset = Math.max(Number.parseInt(offset, 10) || 0, 0);
-  const rows = await conn('customer_documents')
-    .where({ customer_id: customerId })
-    .orderBy('updated_at', 'desc')
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .limit(safeLimit)
-    .offset(safeOffset);
+  const rows = await conn('customer_documents').where({ customer_id: customerId })
+    .orderBy('updated_at', 'desc').orderBy('created_at', 'desc').orderBy('id', 'desc')
+    .limit(safeLimit).offset(safeOffset);
   return rows.map(serializeCustomerDocument);
 }
 
@@ -137,6 +133,7 @@ async function uploadCustomerDocument(customerId, { file, documentType, title, d
   const cleanTitle = stripLineBreaks(title);
   if (!cleanTitle || cleanTitle.length > 200) throw docError('Enter a document title (up to 200 characters).');
   const cleanDesc = String(description || '').trim().slice(0, 500) || null;
+  assertCompliantDocumentCopy(validType, cleanTitle, cleanDesc);
   const createdAt = parseDocumentDateIso(documentDate);
   const { mimeType, extension } = validateUploadFile(file);
 
@@ -149,13 +146,20 @@ async function uploadCustomerDocument(customerId, { file, documentType, title, d
 
   let inserted;
   try {
-    [inserted] = await db('customer_documents').insert({
-      customer_id: customerId, document_type: validType, title: cleanTitle, description: cleanDesc,
-      s3_key: s3Key, file_name: safeName, file_size_bytes: file.buffer.length,
-      uploaded_by: 'admin',
-      linked_service_record_id: null, expiration_date: null, is_shared_with_third_party: false,
-      created_at: createdAt, updated_at: new Date().toISOString(),
-    }).returning('*');
+    // Recheck the live customer under FOR SHARE inside the insert transaction
+    // so a concurrent merge retiring this customer cannot strand the new row.
+    inserted = await db.transaction(async (trx) => {
+      const liveCustomer = await trx('customers').where({ id: customerId }).whereNull('deleted_at').forShare().first('id');
+      if (!liveCustomer) throw docError('Customer not found.', 404);
+      const [row] = await trx('customer_documents').insert({
+        customer_id: customerId, document_type: validType, title: cleanTitle, description: cleanDesc,
+        s3_key: s3Key, file_name: safeName, file_size_bytes: file.buffer.length,
+        uploaded_by: 'admin',
+        linked_service_record_id: null, expiration_date: null, is_shared_with_third_party: false,
+        created_at: createdAt, updated_at: new Date().toISOString(),
+      }).returning('*');
+      return row;
+    });
   } catch (err) {
     await PhotoService.deletePhoto(s3Key).catch((e) => logger.warn(`[customer-documents] S3 cleanup failed (${e.code || e.name})`));
     throw err;
@@ -185,12 +189,8 @@ async function deleteCustomerDocument(customerId, docId, { adminId } = {}) {
 
   const expectedPrefix = `${UPLOAD_KEY_PREFIX}${customerId}/%`;
   const deleted = await db('customer_documents')
-    .where({ id: docId, customer_id: customerId })
-    .where('s3_key', 'like', expectedPrefix)
-    .whereNull('emailed_at')
-    .whereNull('email_send_state')
-    .del()
-    .returning('*');
+    .where({ id: docId, customer_id: customerId }).where('s3_key', 'like', expectedPrefix)
+    .whereNull('emailed_at').whereNull('email_send_state').del().returning('*');
   if (!deleted.length) throw docError('Document could not be removed.', 409);
 
   await PhotoService.deletePhoto(deleted[0].s3_key).catch((e) => logger.warn(`[customer-documents] S3 delete failed for ${docId} (${e.code || e.name})`));
@@ -203,19 +203,18 @@ async function deleteCustomerDocument(customerId, docId, { adminId } = {}) {
 
 function buildCustomerDocumentEmail(doc, customer, fileBuffer, mimeType) {
   const firstName = stripLineBreaks(customer?.first_name) || 'there';
-  const title = stripLineBreaks(doc.title) || 'Your Waves Document';
   const typeLabel = DOCUMENT_TYPE_LABELS[doc.document_type] || 'Document';
+  const rawTitle = stripLineBreaks(doc.title) || 'Your Waves Document';
+  const title = (doc.document_type === 'pesticide_record' && customerCopyViolations(rawTitle).length) ? typeLabel : rawTitle;
   const portalUrl = `${publicPortalUrl().replace(/\/+$/, '')}/?tab=documents`;
   const ext = EXTENSIONS_BY_MIME[mimeType]?.[0] || 'pdf';
   const fileName = sanitizeFileName(doc.file_name, ext);
 
   const html = wrapEmail({
-    preheader: `${escapeHtml(title)} from Waves Pest Control`,
-    heading: 'Your document is ready',
+    preheader: `${escapeHtml(title)} from Waves Pest Control`, heading: 'Your document is ready',
     intro: `Hi ${escapeHtml(firstName)}, your copy of <strong>${escapeHtml(title)}</strong> is attached to this email and saved in your Waves Customer Portal.`,
     lines: [['Document', escapeHtml(title)], ['Category', escapeHtml(typeLabel)]],
-    ctaHref: portalUrl,
-    ctaLabel: 'Open Customer Portal',
+    ctaHref: portalUrl, ctaLabel: 'Open Customer Portal',
     footerNote: `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
   });
   const text = plainText([
@@ -252,6 +251,7 @@ async function loadValidatedEmailTarget(customerId, docId, expectedEmail) {
   if (!customer) throw docError('Customer not found.', 404);
   if (!doc) throw docError('Document not found.', 404);
   validateDocumentType(doc.document_type);
+  assertCompliantDocumentCopy(doc.document_type, doc.title);
   const liveEmail = String(customer.email || '').trim();
   if (!liveEmail) throw docError('This customer does not have an email address on file.', 409);
   if (liveEmail.toLowerCase() !== expected) throw docError('The customer email address changed. Refresh and confirm the updated address before sending.', 409);
@@ -297,7 +297,7 @@ async function claimDocumentEmailSend(conn, customerId, docId) {
 }
 
 async function verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, expectedEmail) {
-  // Lock order: customer-comms -> customers FOR SHARE -> customer_documents FOR SHARE -> customer-email.
+  // Lock order: customer-comms -> customers FOR SHARE -> customer_documents FOR UPDATE -> customer-email.
   const customer = await trx('customers').where({ id: customerId }).whereNull('deleted_at').forShare().first('id', 'email');
   if (!customer) throw Object.assign(docError('Customer not found.', 404), { preSendAbort: true });
   const liveEmail = String(customer.email || '').trim();
@@ -308,7 +308,7 @@ async function verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, expect
     );
   }
   const liveDoc = await trx('customer_documents')
-    .where({ id: doc.id, customer_id: customerId }).forShare()
+    .where({ id: doc.id, customer_id: customerId }).forUpdate()
     .first('id', 'customer_id', 'document_type', 's3_key', 'email_send_state', 'emailed_at');
   if (!liveDoc || liveDoc.s3_key !== doc.s3_key || !ALLOWED_UPLOAD_TYPES.includes(liveDoc.document_type)
       || liveDoc.email_send_state !== 'sending' || liveDoc.emailed_at) {
@@ -318,22 +318,53 @@ async function verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, expect
   await checkSuppressionOrThrow(liveEmail, doc.id, trx);
 }
 
-async function releaseClaimIfPossible(docId, nextState) {
-  await db('customer_documents')
-    .where({ id: docId, email_send_state: 'sending' })
-    .update({ email_send_state: nextState, updated_at: db.fn.now() })
-    .catch(() => {});
+async function releaseClaimIfPossible(docId, nextState, extraPatch = {}) {
+  await db('customer_documents').where({ id: docId, email_send_state: 'sending' })
+    .update({ ...extraPatch, email_send_state: nextState, updated_at: db.fn.now() }).catch(() => {});
 }
 
-async function dispatchDocumentEmail(customerId, doc, to, payload) {
+async function persistAcceptedEmail(trx, customerId, docId, to, actorName, messageId) {
+  const [updated] = await trx('customer_documents')
+    .where({ id: docId, customer_id: customerId, email_send_state: 'sending' }).whereNull('emailed_at')
+    .update({
+      email_send_state: 'sent', emailed_at: trx.fn.now(), emailed_to: to,
+      emailed_by: String(actorName || 'admin').slice(0, 120),
+      email_provider_message_id: messageId || null, updated_at: trx.fn.now(),
+    }).returning('*');
+  if (!updated) throw new Error('accepted_email_row_missing');
+  return updated;
+}
+
+async function handleDispatchFailure(docId, to, err, { handoffStarted, providerAccepted, acceptedMessageId }) {
+  if (!handoffStarted) {
+    await releaseClaimIfPossible(docId, null);
+    if (err?.preSendAbort) throw err;
+    logger.warn(`[customer-documents] pre-handoff failure for doc ${docId} (${err.code || err.name || 'error'})`);
+    throw docError('Could not confirm recipient before sending. Nothing was delivered.', 503);
+  }
+  if (providerAccepted) {
+    logger.warn(`[customer-documents] failed to record accepted email for doc ${docId} (${err.code || err.name || 'error'})`);
+    await releaseClaimIfPossible(docId, 'uncertain', { emailed_to: to, email_provider_message_id: acceptedMessageId });
+    throw docError('Email was accepted by the provider, but recording delivery failed. Check email history before trying again.', 502);
+  }
+  logger.warn(`[customer-documents] SendGrid send failed for doc ${docId} (status ${err.status || err.code || 'unknown'})`);
+  const nextState = isDefinitePreSendOrRejectError(err) ? null : 'uncertain';
+  await releaseClaimIfPossible(docId, nextState);
+  throw docError(
+    nextState === null ? 'Email provider rejected the send. Nothing was delivered.' : 'Email delivery could not be confirmed. Check email history before trying again.',
+    502,
+  );
+}
+
+async function dispatchDocumentEmail(customerId, doc, to, payload, actorName) {
   // Persist the send-once claim before opening the handoff lock transaction so
   // an ambiguous network timeout never rolls back the 'sending' fence.
   await claimDocumentEmailSend(db, customerId, doc.id);
-  let handoffStarted = false;
+  const state = { handoffStarted: false, providerAccepted: false, acceptedMessageId: null };
   try {
     return await withCustomerCommsLock(db, customerId, async (trx) => {
       await verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, to);
-      return sendgrid.sendOne({
+      const sendResult = await sendgrid.sendOne({
         to, fromEmail: 'contact@wavespestcontrol.com', fromName: 'Waves Pest Control',
         replyTo: 'contact@wavespestcontrol.com', subject: payload.subject, html: payload.html, text: payload.text,
         categories: ['customer_document_uploaded'], asmGroupId: sendgrid.serviceGroupId(),
@@ -341,25 +372,17 @@ async function dispatchDocumentEmail(customerId, doc, to, payload) {
         database: trx, timeoutMs: SEND_TIMEOUT_MS,
         providerBoundaryCheck: async () => {
           await verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, to);
-          handoffStarted = true;
+          state.handoffStarted = true;
           return { ok: true };
         },
       });
+      state.providerAccepted = true;
+      state.acceptedMessageId = sendResult?.messageId || null;
+      const updated = await persistAcceptedEmail(trx, customerId, doc.id, to, actorName, state.acceptedMessageId);
+      return { sendResult, updated };
     });
   } catch (err) {
-    if (!handoffStarted) {
-      await releaseClaimIfPossible(doc.id, null);
-      if (err?.preSendAbort) throw err;
-      logger.warn(`[customer-documents] pre-handoff failure for doc ${doc.id} (${err.code || err.name || 'error'})`);
-      throw docError('Could not confirm recipient before sending. Nothing was delivered.', 503);
-    }
-    logger.warn(`[customer-documents] SendGrid send failed for doc ${doc.id} (status ${err.status || err.code || 'unknown'})`);
-    const nextState = isDefinitePreSendOrRejectError(err) ? null : 'uncertain';
-    await releaseClaimIfPossible(doc.id, nextState);
-    throw docError(
-      nextState === null ? 'Email provider rejected the send. Nothing was delivered.' : 'Email delivery could not be confirmed. Check email history before trying again.',
-      502,
-    );
+    return handleDispatchFailure(doc.id, to, err, state);
   }
 }
 
@@ -371,12 +394,7 @@ async function emailCustomerDocument(customerId, docId, { expectedEmail, actorNa
   const { buffer, mimeType } = await loadAttachmentBuffer(doc.s3_key, docId);
 
   const payload = buildCustomerDocumentEmail(doc, customer, buffer, mimeType);
-  const sendResult = await dispatchDocumentEmail(customerId, doc, to, payload);
-  const [updated] = await db('customer_documents').where({ id: docId, customer_id: customerId }).update({
-    email_send_state: 'sent', emailed_at: db.fn.now(), emailed_to: to,
-    emailed_by: String(actorName || 'admin').slice(0, 120),
-    email_provider_message_id: sendResult?.messageId || null, updated_at: db.fn.now(),
-  }).returning('*');
+  const { sendResult, updated } = await dispatchDocumentEmail(customerId, doc, to, payload, actorName);
   await recordAuditEvent({
     actor_type: 'admin', actor_id: adminId || null, action: 'customer_document.emailed',
     resource_type: 'customer_documents', resource_id: docId,

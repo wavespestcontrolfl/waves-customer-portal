@@ -45,10 +45,7 @@ const actorOf = (req) => req.technician?.name || req.technician?.email || req.te
 
 router.get('/', async (req, res, next) => {
   try {
-    const documents = await docs.listCustomerDocuments(req.params.customerId, {
-      limit: req.query.limit,
-      offset: req.query.offset,
-    });
+    const documents = await docs.listCustomerDocuments(req.params.customerId, { limit: req.query.limit, offset: req.query.offset });
     res.json({ documents, emailEnabled: featureGates.customerDocUploadEmailLive() });
   } catch (err) { sendErr(err, res, next); }
 });
@@ -56,13 +53,10 @@ router.get('/', async (req, res, next) => {
 router.post('/', receiveFile, async (req, res, next) => {
   try {
     const document = await docs.uploadCustomerDocument(req.params.customerId, {
-      file: req.file,
-      documentType: req.body?.documentType ?? req.body?.document_type,
-      title: req.body?.title,
-      description: req.body?.description,
+      file: req.file, documentType: req.body?.documentType ?? req.body?.document_type,
+      title: req.body?.title, description: req.body?.description,
       documentDate: req.body?.documentDate ?? req.body?.document_date,
-      uploadedBy: actorOf(req),
-      adminId: req.technicianId || null,
+      uploadedBy: actorOf(req), adminId: req.technicianId || null,
     });
     res.status(201).json({ document });
   } catch (err) { sendErr(err, res, next); }
@@ -81,9 +75,7 @@ router.delete('/:docId', async (req, res, next) => {
 router.post('/:docId/email', async (req, res, next) => {
   try {
     const document = await docs.emailCustomerDocument(req.params.customerId, req.params.docId, {
-      expectedEmail: req.body?.expectedEmail,
-      actorName: actorOf(req),
-      adminId: req.technicianId || null,
+      expectedEmail: req.body?.expectedEmail, actorName: actorOf(req), adminId: req.technicianId || null,
     });
     res.json({ ok: true, document });
   } catch (err) { sendErr(err, res, next); }
