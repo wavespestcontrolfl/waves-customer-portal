@@ -18,6 +18,7 @@ const {
 } = require('../services/lead-estimate-auto-send');
 const {
   SELF_BOOKED_ASSESSMENT_SOURCES,
+  assessmentIntakeBookingSql,
   visitFilter,
   staffActionExistsSql,
 } = require('../services/sms-staff-action-answers');
@@ -35,7 +36,9 @@ const {
   isInMorningRunWindowET,
   selectUntouchedLeads,
   composeUntouchedLeadsAlert,
+  findTouchedLeadIds,
   KEY_PREFIX,
+  PAGE_SIZE,
 } = require('../services/untouched-leads-morning-bell');
 
 function makeChain(resultFn, state = {}) {
@@ -108,6 +111,44 @@ describe('Fix 1: bookingMatchesDraft matches null-property_id drafts against cus
     expect(bookingMatchesDraft(hydrated, otherDraft)).toBe(false);
   });
 
+  test('hydrates missing fields on partial visit stamps when populated fields agree, and refuses merge on disagreement', async () => {
+    const draft = {
+      id: 'est-partial',
+      customer_id: 'cust-1',
+      property_id: null,
+      address: '1000 Baycross Dr, Lakewood Ranch, FL 34202',
+      created_at: '2026-12-11T17:33:10Z',
+    };
+    const conn = makeFakeConn({
+      customer_properties: () => [
+        { id: 'prop-1', address_line1: '1000 Baycross Drive', address_line2: null, city: 'Lakewood Ranch', state: 'FL', zip: '34202' },
+      ],
+    });
+    const partialAgree = {
+      id: 'visit-partial',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      service_address_line1: null,
+      service_address_state: 'FL',
+      created_at: '2026-12-11T18:12:29Z',
+    };
+    const partialDisagree = {
+      id: 'visit-disagree',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      service_address_line1: '9999 Different Way',
+      service_address_state: 'FL',
+      created_at: '2026-12-11T18:12:29Z',
+    };
+    const [hydratedAgree, hydratedDisagree] = await attachVisitPropertyAddresses(conn, [partialAgree, partialDisagree]);
+    expect(visitDisplayAddress(hydratedAgree)).toBe('1000 Baycross Drive, Lakewood Ranch, FL 34202');
+    expect(bookingMatchesDraft(hydratedAgree, draft)).toBe(true);
+
+    // Disagreeing partial stamp must fail closed (never merge unrelated customer_properties fields)
+    expect(hydratedDisagree.cp_address_line1).toBeUndefined();
+    expect(bookingMatchesDraft(hydratedDisagree, draft)).toBe(false);
+  });
+
   test('runUnsentDraftQuotesAlarm excludes draft when self-booked Waves Assessment matches via customer_properties', async () => {
     const now = new Date('2026-12-12T22:30:00Z');
     let estCalls = 0;
@@ -171,17 +212,25 @@ describe('Fix 1: bookingMatchesDraft matches null-property_id drafts against cus
 });
 
 describe('Fix 2: inspection_link self-booked Waves Assessment resolves prior intake SMS thread', () => {
-  test('visitFilter and staffActionExistsSql allow inspection_link alongside staff source_action while excluding generic self_booked', () => {
+  test('visitFilter and staffActionExistsSql share strict Waves Assessment prospect intake predicate', () => {
     expect(SELF_BOOKED_ASSESSMENT_SOURCES).toEqual(['inspection_link']);
+    const predicate = assessmentIntakeBookingSql('staff_visit');
+    expect(predicate).toContain("staff_visit.source IN ('inspection_link')");
+    expect(predicate).toContain("staff_visit.service_type = 'Waves Assessment'");
+    expect(predicate).toContain("COALESCE(intake_cust.pipeline_stage, '') NOT IN (");
+    expect(predicate).toContain("'active_customer'");
+    expect(predicate).toContain('intake_lead.converted_at IS NULL');
+    expect(predicate).toContain("intake_sms.message_type IN ('auto_reply', 'voicemail_quote_link', 'missed_call')");
+
     const sql = staffActionExistsSql('li.customer_id', 'li.created_at');
-    expect(sql).toContain("staff_visit.source IN ('inspection_link')");
+    expect(sql).toContain(predicate);
     expect(sql).toContain("staff_visit.source_action IN ('admin_manual', 'admin_ib', 'admin_new_caller')");
     expect(sql).not.toContain("'self_booked'");
 
     const ops = [];
     const sub = {
       whereIn: (c, v) => { ops.push(['whereIn', c, v]); return sub; },
-      orWhereIn: (c, v) => { ops.push(['orWhereIn', c, v]); return sub; },
+      orWhereRaw: (raw) => { ops.push(['orWhereRaw', raw]); return sub; },
       whereNull: (c) => { ops.push(['whereNull', c]); return sub; },
       orWhereNotIn: (c, v) => { ops.push(['orWhereNotIn', c, v]); return sub; },
     };
@@ -190,7 +239,7 @@ describe('Fix 2: inspection_link self-booked Waves Assessment resolves prior int
       where: (fn) => { fn(sub); return root; },
     };
     visitFilter(root);
-    expect(ops).toContainEqual(['orWhereIn', 'ss.source', ['inspection_link']]);
+    expect(ops).toContainEqual(['orWhereRaw', assessmentIntakeBookingSql('ss')]);
   });
 });
 
@@ -271,15 +320,9 @@ describe('Fix 4: untouched-leads-morning-bell catches 24h–14d leads with zero 
       ['CA-spam', { disposition: 'spam_discarded', source: 'twilio' }],
       ['CA-human', { disposition: 'callback_task_created', source: 'twilio', answered_by: 'human', status: 'completed' }],
     ]);
-    const events = {
-      byOwner: new Map([
-        ['c:c-booked', [{ atMs: new Date('2026-12-11T18:12:00Z').getTime(), originOf: [] }]],
-        ['c:c-replied', [{ atMs: new Date('2026-12-11T19:00:00Z').getTime(), originOf: [] }]],
-      ]),
-      byEstimateId: new Map(),
-    };
+    const touchedIds = new Set(['l-booked', 'l-replied']);
 
-    const picked = selectUntouchedLeads(leads, { now: NOW, callLogBySid, events });
+    const picked = selectUntouchedLeads(leads, { now: NOW, callLogBySid, touchedIds });
     expect(picked.map((l) => l.id)).toEqual(['l-qw', 'l-auto', 'l-vm']);
 
     const alert = composeUntouchedLeadsAlert(picked, NOW);
@@ -288,8 +331,94 @@ describe('Fix 4: untouched-leads-morning-bell catches 24h–14d leads with zero 
     expect(alert.detail).toContain('Pat Caller · voicemail');
   });
 
+  test('findTouchedLeadIds respects verified staff email replies and enforces customer-scoped ownership on shared phones', async () => {
+    const leads = [
+      { id: 'l-emailed', customer_id: 'c-emailed', phone: '9415550201', email: 'emailed@example.com', first_contact_at: '2026-12-10T12:00:00Z' },
+      { id: 'l-shared-uncontacted', customer_id: 'c-shared-a', phone: '9415550202', first_contact_at: '2026-12-10T12:00:00Z' },
+      { id: 'l-shared-quoted', customer_id: 'c-shared-b', phone: '9415550202', first_contact_at: '2026-12-10T12:00:00Z' },
+    ];
+    const judgeLeadsFn = jest.fn(async () => new Map([
+      ['l-emailed', { evidenceType: 'staff_email', evidenceId: 'gmail-1', at: new Date('2026-12-10T15:00:00Z') }],
+      ['l-shared-uncontacted', { skip: 'shared_phone' }],
+      ['l-shared-quoted', { skip: 'shared_phone' }],
+    ]));
+    const conn = makeFakeConn({
+      scheduled_services: () => [],
+      estimates: () => [
+        { id: 'est-b', owner_customer_id: 'c-shared-b', sent_at: '2026-12-11T12:00:00Z', handed_off_at: '2026-12-11T12:00:00Z' },
+      ],
+      'call_log as cl': () => [],
+      'sms_log as os': () => [],
+    });
+
+    const touched = await findTouchedLeadIds(conn, leads, { judgeLeadsFn });
+    expect(judgeLeadsFn).toHaveBeenCalledWith(conn, expect.any(Array), { humanOnlyCalls: true, allowPostReopenContact: true });
+    expect(touched.has('l-emailed')).toBe(true);
+    expect(touched.has('l-shared-quoted')).toBe(true);
+    // Shared-phone lead with no customer-owned contact or quote stays untouched!
+    expect(touched.has('l-shared-uncontacted')).toBe(false);
+  });
+
+  test('runUntouchedLeadsMorningBell keyset-paginates past 200 contacted rows to catch untouched row #201', async () => {
+    const page1 = Array.from({ length: PAGE_SIZE }, (_, idx) => ({
+      id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+      first_name: `Contacted${idx}`,
+      last_name: 'Lead',
+      phone: `941555${String(1000 + idx).slice(-4)}`,
+      customer_id: `c-${idx}`,
+      lead_type: 'form_submission',
+      first_contact_channel: 'form',
+      status: 'contacted',
+      first_contact_at: '2026-12-09T12:00:00Z',
+      cursor_at: '2026-12-09T12:00:00.000000+00',
+    }));
+    const page2 = [{
+      id: '00000000-0000-4000-8000-000000009999',
+      first_name: 'Overlooked',
+      last_name: 'Lead',
+      phone: '9415559999',
+      customer_id: 'c-9999',
+      lead_type: 'quote_wizard',
+      first_contact_channel: 'website_quote',
+      service_interest: 'Recurring Lawn Care',
+      status: 'new',
+      first_contact_at: '2026-12-10T12:00:00Z',
+      cursor_at: '2026-12-10T12:00:00.000000+00',
+    }];
+    let leadPage = 0;
+    const judgeLeadsFn = jest.fn(async (_c, batch) => {
+      const m = new Map();
+      for (const l of batch) {
+        if (l.id === '00000000-0000-4000-8000-000000009999') m.set(l.id, { skip: 'no_contact' });
+        else m.set(l.id, { evidenceType: 'staff_sms', evidenceId: 'sms-1', at: new Date('2026-12-10T00:00:00Z') });
+      }
+      return m;
+    });
+    const conn = makeFakeConn({
+      leads: () => {
+        leadPage += 1;
+        return leadPage === 1 ? page1 : page2;
+      },
+      call_log: () => [],
+      scheduled_services: () => [],
+      estimates: () => [],
+      notifications: () => [],
+    });
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-page-2', suppressed: false });
+
+    const res = await runUntouchedLeadsMorningBell({ now: NOW, conn, calendar: { closed: new Set() }, judgeLeadsFn });
+    expect(leadPage).toBe(2);
+    expect(res).toEqual({ skipped: false, scanned: PAGE_SIZE + 1, count: 1, alerted: true });
+    expect(raiseAdminAlert).toHaveBeenCalledWith(
+      'alert',
+      expect.objectContaining({ link: '/admin/leads?lead=00000000-0000-4000-8000-000000009999' }),
+      expect.objectContaining({ metadata: { untouched_lead_ids: ['00000000-0000-4000-8000-000000009999'] } }),
+    );
+  });
+
   test('runUntouchedLeadsMorningBell raises dated bell and retires prior open morning bells', async () => {
     const updates = [];
+    const judgeLeadsFn = jest.fn(async () => new Map([['l-1', { skip: 'no_contact' }]]));
     const conn = makeFakeConn({
       leads: () => [{
         id: 'l-1',
@@ -305,8 +434,6 @@ describe('Fix 4: untouched-leads-morning-bell catches 24h–14d leads with zero 
         created_at: '2026-12-10T12:00:00Z',
       }],
       call_log: () => [],
-      'call_log as cl': () => [],
-      'sms_log as os': () => [],
       scheduled_services: () => [],
       estimates: () => [],
       notifications: (op, state, patch) => {
@@ -316,7 +443,7 @@ describe('Fix 4: untouched-leads-morning-bell catches 24h–14d leads with zero 
     });
     raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-morning-1', suppressed: false });
 
-    const res = await runUntouchedLeadsMorningBell({ now: NOW, conn, calendar: { closed: new Set() } });
+    const res = await runUntouchedLeadsMorningBell({ now: NOW, conn, calendar: { closed: new Set() }, judgeLeadsFn });
     expect(res).toEqual({ skipped: false, scanned: 1, count: 1, alerted: true });
     expect(raiseAdminAlert).toHaveBeenCalledWith(
       'alert',

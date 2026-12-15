@@ -19,8 +19,13 @@
  */
 
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
+const { CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES } = require('./customer-stages');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 
 const STAFF_ACTION_WINDOW_HOURS = 24;
+const ASSESSMENT_INTAKE_LOOKBACK_DAYS = 14;
+const ASSESSMENT_SERVICE_TYPE = 'Waves Assessment';
+const ASSESSMENT_INTAKE_SMS_TYPES = Object.freeze(['auto_reply', 'voicemail_quote_link', 'missed_call']);
 
 // scheduled_services.source_action values that mean a PERSON booked the visit
 // in the admin. Every other value is automatic or customer-driven and is NOT a
@@ -40,10 +45,12 @@ const STAFF_ACTION_WINDOW_HOURS = 24;
 const STAFF_VISIT_SOURCE_ACTIONS = Object.freeze(['admin_manual', 'admin_ib', 'admin_new_caller']);
 // Self-booked free Waves Assessments via the lead consultation link
 // (routes/inspection-public.js) also resolve a prior lead-intake text thread
-// within 24 hours: the prospect booked the assessment the intake flow asked for.
-// Other self-booked sources stay excluded so existing-customer text questions
-// are never hidden by an unrelated portal booking.
+// within 24 hours ONLY when the row is a server-verified Waves Assessment for a
+// non-customer prospect with an open unconverted lead and recent lead-intake
+// outbound SMS before the booking. Existing/former customers and unrelated
+// portal bookings stay excluded so billing/service questions never disappear.
 const SELF_BOOKED_ASSESSMENT_SOURCES = Object.freeze(['inspection_link']);
+const NON_PROSPECT_STAGES = Object.freeze([...CUSTOMER_STAGES, ...FORMER_CUSTOMER_STAGES]);
 
 // invoices.payment_recorded_by values written by a SYSTEM recorder, not a
 // person. The Zelle notice reconciler (services/zelle-notice-reconciler.js
@@ -64,6 +71,34 @@ const STAFF_ACTION_REASONS = Object.freeze({
 
 const literal = (list) => list.map((value) => `'${String(value).replace(/'/g, "''")}'`).join(', ');
 
+// Shared SQL predicate for a server-verified lead-intake Waves Assessment self-booking.
+// Used identically by visitFilter (Knex) and staffActionExistsSql (raw SQL).
+function assessmentIntakeBookingSql(alias) {
+  return `(${alias}.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)})
+    AND ${alias}.service_type = '${ASSESSMENT_SERVICE_TYPE}'
+    AND EXISTS (
+      SELECT 1 FROM customers intake_cust
+      WHERE intake_cust.id = ${alias}.customer_id
+        AND intake_cust.deleted_at IS NULL
+        AND COALESCE(intake_cust.pipeline_stage, '') NOT IN (${literal(NON_PROSPECT_STAGES)})
+    )
+    AND EXISTS (
+      SELECT 1 FROM leads intake_lead
+      WHERE intake_lead.customer_id = ${alias}.customer_id
+        AND intake_lead.deleted_at IS NULL
+        AND intake_lead.converted_at IS NULL
+        AND intake_lead.status IN (${literal(OPEN_LEAD_STATUSES)})
+    )
+    AND EXISTS (
+      SELECT 1 FROM sms_log intake_sms
+      WHERE intake_sms.customer_id = ${alias}.customer_id
+        AND intake_sms.direction = 'outbound'
+        AND intake_sms.message_type IN (${literal(ASSESSMENT_INTAKE_SMS_TYPES)})
+        AND intake_sms.created_at <= ${alias}.created_at
+        AND intake_sms.created_at >= ${alias}.created_at - INTERVAL '${ASSESSMENT_INTAKE_LOOKBACK_DAYS} days'
+    ))`;
+}
+
 // Visit and payment rows, as the knex queries of the alert witness read them.
 // `visitFilter(query)` / `paymentFilter(query)` narrow a scheduled_services
 // (alias ss) / invoices (alias inv) query to the rows that are a staff action;
@@ -73,7 +108,7 @@ function visitFilter(query) {
     .whereNull('ss.recurring_parent_id')
     .where((w) => w
       .whereIn('ss.source_action', STAFF_VISIT_SOURCE_ACTIONS)
-      .orWhereIn('ss.source', SELF_BOOKED_ASSESSMENT_SOURCES))
+      .orWhereRaw(assessmentIntakeBookingSql('ss')))
     .where((w) => w.whereNull('ss.status').orWhereNotIn('ss.status', VISIT_NEVER_RAN_STATUSES));
 }
 
@@ -94,7 +129,7 @@ function staffActionExistsSql(customerSql, afterSql) {
       WHERE staff_visit.customer_id = ${customerSql}
         AND ${within('staff_visit.created_at')}
         AND staff_visit.recurring_parent_id IS NULL
-        AND (staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) OR staff_visit.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)}))
+        AND (staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) OR ${assessmentIntakeBookingSql('staff_visit')})
         AND (staff_visit.status IS NULL OR staff_visit.status NOT IN (${literal(VISIT_NEVER_RAN_STATUSES)}))
     ) OR EXISTS (
       SELECT 1 FROM invoices staff_payment
@@ -113,6 +148,7 @@ module.exports = {
   KIND_VISIT,
   KIND_PAYMENT,
   STAFF_ACTION_REASONS,
+  assessmentIntakeBookingSql,
   visitFilter,
   paymentFilter,
   staffActionExistsSql,

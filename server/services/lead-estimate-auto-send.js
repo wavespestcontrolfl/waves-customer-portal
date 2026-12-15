@@ -555,37 +555,62 @@ async function updateAutoSendMetadata(database, estimate, patch, status = estima
   return updated;
 }
 
+const cleanStr = (v) => String(v || '').trim();
+const normText = (v) => cleanStr(v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const zip5 = (v) => (cleanStr(v).match(/\d{5}/) || [''])[0];
+
 function formatAddressParts(line1, line2, city, state, zip) {
-  const street = [line1, line2].map((v) => String(v || '').trim()).filter(Boolean).join(' ');
-  const stateZip = [state, zip].map((v) => String(v || '').trim()).filter(Boolean).join(' ');
-  return [street, String(city || '').trim(), stateZip].filter(Boolean).join(', ');
+  const street = [line1, line2].map(cleanStr).filter(Boolean).join(' ');
+  const stateZip = [state, zip].map(cleanStr).filter(Boolean).join(' ');
+  return [street, cleanStr(city), stateZip].filter(Boolean).join(', ');
+}
+
+function hasCompleteServiceAddress(visit) {
+  return Boolean(visit && cleanStr(visit.service_address_line1) && cleanStr(visit.service_address_city) && zip5(visit.service_address_zip));
+}
+
+function fieldAgreesWithProperty(kind, visitVal, propVal) {
+  if (!cleanStr(visitVal)) return true;
+  if (!cleanStr(propVal)) return false;
+  if (kind === 'zip') return zip5(visitVal) === zip5(propVal);
+  if (kind === 'line1') {
+    const { parseDisplayAddress } = require('./lead-address-unverified');
+    const a = parseDisplayAddress(visitVal).street || normText(visitVal);
+    const b = parseDisplayAddress(propVal).street || normText(propVal);
+    return Boolean(a && b && a === b);
+  }
+  if (kind === 'line2') {
+    const { normalizeUnitLine, unitLineValueKey } = require('../utils/address-normalizer');
+    return unitLineValueKey(normalizeUnitLine(visitVal)) === unitLineValueKey(normalizeUnitLine(propVal));
+  }
+  return normText(visitVal) === normText(propVal);
+}
+
+function partialServiceAgreesWithProperty(visit, prop) {
+  return fieldAgreesWithProperty('line1', visit.service_address_line1, prop.address_line1)
+    && fieldAgreesWithProperty('line2', visit.service_address_line2, prop.address_line2)
+    && fieldAgreesWithProperty('city', visit.service_address_city, prop.city)
+    && fieldAgreesWithProperty('state', visit.service_address_state, prop.state)
+    && fieldAgreesWithProperty('zip', visit.service_address_zip, prop.zip);
 }
 
 function visitDisplayAddress(visit) {
   if (!visit) return '';
-  const serviceAddr = formatAddressParts(
-    visit.service_address_line1,
-    visit.service_address_line2,
-    visit.service_address_city,
-    visit.service_address_state,
-    visit.service_address_zip,
+  const merged = formatAddressParts(
+    cleanStr(visit.service_address_line1) || visit.cp_address_line1,
+    cleanStr(visit.service_address_line2) || visit.cp_address_line2,
+    cleanStr(visit.service_address_city) || visit.cp_city,
+    cleanStr(visit.service_address_state) || visit.cp_state,
+    cleanStr(visit.service_address_zip) || visit.cp_zip,
   );
-  if (serviceAddr) return serviceAddr;
-  const propAddr = formatAddressParts(
-    visit.cp_address_line1,
-    visit.cp_address_line2,
-    visit.cp_city,
-    visit.cp_state,
-    visit.cp_zip,
-  );
-  if (propAddr) return propAddr;
-  return String(visit.address || '').trim();
+  if (merged) return merged;
+  return cleanStr(visit.address);
 }
 
 async function attachVisitPropertyAddresses(database, visits) {
   const list = Array.isArray(visits) ? visits : [];
   const propIds = [...new Set(
-    list.filter((v) => v?.property_id && !visitDisplayAddress(v)).map((v) => String(v.property_id)),
+    list.filter((v) => v?.property_id && !hasCompleteServiceAddress(v)).map((v) => String(v.property_id)),
   )];
   if (!propIds.length) return list;
   const propQuery = typeof database === 'function' ? database('customer_properties') : null;
@@ -596,8 +621,8 @@ async function attachVisitPropertyAddresses(database, visits) {
   const byId = new Map((Array.isArray(propRows) ? propRows : []).map((p) => [String(p.id), p]));
   if (!byId.size) return list;
   return list.map((v) => {
-    const prop = v?.property_id && !visitDisplayAddress(v) ? byId.get(String(v.property_id)) : null;
-    if (!prop) return v;
+    const prop = v?.property_id && !hasCompleteServiceAddress(v) ? byId.get(String(v.property_id)) : null;
+    if (!prop || !partialServiceAgreesWithProperty(v, prop)) return v;
     return {
       ...v,
       cp_address_line1: prop.address_line1,
