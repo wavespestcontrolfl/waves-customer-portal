@@ -3,15 +3,40 @@
 const {
   parseArgs,
   planAndBackfill,
+  piMatchesFailedRow,
 } = require('../../ops/agents/backfill-failed-payment-stripe-details');
 
 describe('backfill-failed-payment-stripe-details', () => {
-  test('defaults to dry-run and 90 days; parses --apply and --days', () => {
-    expect(parseArgs([])).toEqual({ days: 90, apply: false });
-    expect(parseArgs(['--days', '30', '--apply'])).toEqual({ days: 30, apply: true });
+  test('defaults to dry-run and 90 days; requires --execute and rejects invalid arguments', () => {
+    expect(parseArgs([])).toEqual({ days: 90, execute: false });
+    expect(parseArgs(['--days', '30', '--execute'])).toEqual({ days: 30, execute: true });
+    expect(parseArgs(['--days=14'])).toEqual({ days: 14, execute: false });
+    expect(() => parseArgs(['--apply'])).toThrow(/Unknown or unsupported/);
+    expect(() => parseArgs(['--days', '0'])).toThrow(/between 1 and 365/);
+    expect(() => parseArgs(['--days', 'abc'])).toThrow(/between 1 and 365/);
+    expect(() => parseArgs(['--days', '400'])).toThrow(/between 1 and 365/);
   });
 
-  test('dry-run matches unlinked card-on-file failed row via Stripe PI window and writes nothing', async () => {
+  test('piMatchesFailedRow rejects processing intents, missing errors, and mismatched attempt/PM ids', () => {
+    const criteria = { targetCents: 5502, invoiceId: 'inv-1', attemptId: 'att-1', expectedPmId: 'pm_1' };
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'processing', metadata: { saved_card_attempt_id: 'att-1' }, last_payment_error: { code: 'x' },
+    }, criteria)).toBe(false);
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-other' }, last_payment_error: { code: 'x' },
+    }, criteria)).toBe(false);
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1' },
+      last_payment_error: { code: 'x', payment_method: { id: 'pm_other' } },
+    }, criteria)).toBe(false);
+    expect(piMatchesFailedRow({
+      amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' },
+      last_payment_error: { code: 'card_declined', payment_method: { id: 'pm_1' } },
+    }, criteria)).toBe(true);
+  });
+
+  test('dry-run writes nothing, --execute respects actual affected-row count (including zero-row concurrent race)', async () => {
+    let updateReturn = 1;
     const updates = [];
     const failedRows = [{
       id: 'pay-1',
@@ -46,7 +71,7 @@ describe('backfill-failed-payment-stripe-details', () => {
         whereRaw: () => chain,
         select: () => chain,
         orderBy: () => chain,
-        update: (patch) => { updates.push({ table, patch }); return Promise.resolve(1); },
+        update: (patch) => { updates.push({ table, patch }); return Promise.resolve(updateReturn); },
         then: (resolve) => {
           if (table === 'payments as p') return resolve(failedRows);
           if (table === 'payment_methods') return resolve(pmRows);
@@ -64,16 +89,18 @@ describe('backfill-failed-payment-stripe-details', () => {
         return {
           ok: true,
           json: async () => ({
+            has_more: false,
             data: [{
               id: 'pi_synthetic_match',
               amount: 5502,
               status: 'requires_payment_method',
-              metadata: { waves_invoice_id: 'inv-1' },
+              metadata: { waves_invoice_id: 'inv-1', saved_card_attempt_id: 'att-1' },
               last_payment_error: {
                 code: 'card_declined',
                 decline_code: 'invalid_account',
                 network_decline_code: '46',
                 payment_method: {
+                  id: 'pm_synthetic_1',
                   type: 'card',
                   created: 1754500000,
                   card: { brand: 'visa', last4: '6412', funding: 'debit', wallet: { type: 'apple_pay', dynamic_last4: '5401' } },
@@ -86,7 +113,7 @@ describe('backfill-failed-payment-stripe-details', () => {
       throw new Error(`Unexpected fetch: ${href}`);
     });
 
-    const dry = await planAndBackfill(mockDb, { days: 90, apply: false, fetchImpl });
+    const dry = await planAndBackfill(mockDb, { days: 90, execute: false, fetchImpl });
     expect(dry.mode).toBe('dry-run');
     expect(dry.updated).toBe(0);
     expect(updates).toHaveLength(0);
@@ -99,12 +126,17 @@ describe('backfill-failed-payment-stripe-details', () => {
       wallet_type: 'apple_pay',
     });
 
-    const applied = await planAndBackfill(mockDb, { days: 90, apply: true, fetchImpl });
-    expect(applied.mode).toBe('apply');
-    expect(applied.updated).toBe(1);
-    expect(updates).toHaveLength(1);
-    // Guard: backfill ONLY updates metadata JSONB, never stripe_payment_intent_id or status
+    const executed = await planAndBackfill(mockDb, { days: 90, execute: true, fetchImpl });
+    expect(executed.mode).toBe('execute');
+    expect(executed.updated).toBe(1);
+    expect(executed.results[0].applied).toBe(true);
     expect(Object.keys(updates[0].patch)).toEqual(['metadata']);
     expect(updates[0].patch.metadata.bindings[0]).not.toContain('5401');
+
+    // Zero-row update (concurrent webhook/backfill already populated stripe_decline) must report applied: false, updated: 0
+    updateReturn = 0;
+    const raced = await planAndBackfill(mockDb, { days: 90, execute: true, fetchImpl });
+    expect(raced.updated).toBe(0);
+    expect(raced.results[0].applied).toBe(false);
   });
 });

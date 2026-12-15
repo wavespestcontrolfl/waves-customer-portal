@@ -1,16 +1,17 @@
 #!/usr/bin/env node
+// MUTATES (dry-run default: only `--execute` writes `payments.metadata.stripe_decline`)
 'use strict';
 
 /**
  * Backfill `payments.metadata.stripe_decline` on recent failed Stripe payment
- * rows (dry-run by default; pass `--apply` to write).
+ * rows (dry-run by default; pass `--execute` to write).
  *
  * Security & DB connection contract (same pinned TLS + SCRAM-SHA-256-PLUS
  * rules as ops/agents/second-tech-handover.js):
  *   PG_CA_FILE=~/ops-oneshots/certs/railway-pg-root.pem \
  *     railway run --service Postgres -- \
  *     railway run --service waves-customer-portal \
- *     node ops/agents/backfill-failed-payment-stripe-details.js [--days 90] [--apply]
+ *     node ops/agents/backfill-failed-payment-stripe-details.js [--days 90] [--execute]
  *
  * Strictly merges ONLY `metadata.stripe_decline` into `payments.metadata` JSONB.
  * Never mutates `status`, `amount`, `stripe_payment_intent_id`, or `failure_reason`.
@@ -25,18 +26,34 @@ const DEFAULT_DAYS = 90;
 const MAX_DAYS = 365;
 const MATCH_WINDOW_SECONDS = 300; // ±5 min window for matching an unlinked PI to a failed attempt row
 
+function parseDaysValue(raw) {
+  if (raw === undefined || !/^\d+$/.test(String(raw))) {
+    throw new Error(`--days must be an integer between 1 and ${MAX_DAYS}`);
+  }
+  const n = Number(raw);
+  if (n < 1 || n > MAX_DAYS) {
+    throw new Error(`--days must be an integer between 1 and ${MAX_DAYS}`);
+  }
+  return n;
+}
+
 function parseArgs(argv) {
   let days = DEFAULT_DAYS;
-  let apply = false;
+  let execute = false;
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--apply') apply = true;
-    else if (argv[i] === '--days' && argv[i + 1]) {
-      const n = Number(argv[i + 1]);
-      if (Number.isFinite(n) && n >= 1 && n <= MAX_DAYS) days = Math.round(n);
+    const arg = argv[i];
+    if (arg === '--execute') {
+      execute = true;
+    } else if (arg === '--days') {
+      days = parseDaysValue(argv[i + 1]);
       i += 1;
+    } else if (arg.startsWith('--days=')) {
+      days = parseDaysValue(arg.slice('--days='.length));
+    } else {
+      throw new Error(`Unknown or unsupported argument: ${arg}`);
     }
   }
-  return { days, apply };
+  return { days, execute };
 }
 
 function buildDb(connectionString, { readOnly }) {
@@ -70,43 +87,74 @@ async function stripeGet(path, params = {}, fetchImpl = global.fetch) {
   return res.json();
 }
 
-function piMatchesFailedRow(pi, targetCents, invoiceId) {
-  if (pi.amount !== targetCents) return false;
-  if (invoiceId && pi.metadata && pi.metadata.waves_invoice_id && pi.metadata.waves_invoice_id !== invoiceId) return false;
-  return Boolean(pi.last_payment_error || pi.status !== 'succeeded');
+function piPaymentMethodId(pi) {
+  const errPm = pi && pi.last_payment_error && pi.last_payment_error.payment_method;
+  if (errPm && typeof errPm === 'object' && errPm.id) return String(errPm.id);
+  if (typeof errPm === 'string') return errPm;
+  if (typeof pi?.payment_method === 'string') return pi.payment_method;
+  return pi?.payment_method?.id ? String(pi.payment_method.id) : null;
+}
+
+function piMetaMatches(piMeta, invoiceId, attemptId) {
+  if (attemptId && piMeta.saved_card_attempt_id !== attemptId) return false;
+  if (invoiceId && piMeta.waves_invoice_id && piMeta.waves_invoice_id !== invoiceId) return false;
+  return true;
+}
+
+function piMatchesFailedRow(pi, { targetCents, invoiceId, attemptId, expectedPmId }) {
+  if (!pi || pi.amount !== targetCents || !pi.last_payment_error) return false;
+  if (pi.status === 'processing' || pi.status === 'succeeded') return false;
+  if (!piMetaMatches(pi.metadata || {}, invoiceId, attemptId)) return false;
+  const pmId = piPaymentMethodId(pi);
+  return !(expectedPmId && pmId && pmId !== expectedPmId);
 }
 
 async function resolveStripePiForRow(row, meta, cardRow, attemptRow, fetchImpl) {
-  const directPiId = row.stripe_payment_intent_id || (attemptRow && attemptRow.stripe_payment_intent_id) || null;
+  const directPiId = row.stripe_payment_intent_id || (attemptRow ? attemptRow.stripe_payment_intent_id : null);
   if (directPiId) {
     return stripeGet(`/v1/payment_intents/${encodeURIComponent(directPiId)}`, { 'expand[]': ['latest_charge'] }, fetchImpl);
   }
-  const stripeCustomerId = (cardRow && cardRow.stripe_customer_id) || row.customer_stripe_id || null;
+  const stripeCustomerId = (cardRow ? cardRow.stripe_customer_id : null) || row.customer_stripe_id;
   const createdSec = Math.floor(new Date(row.created_at).getTime() / 1000);
   if (!stripeCustomerId || !Number.isFinite(createdSec)) return null;
-  const targetCents = Math.round(Number(row.amount) * 100);
   const list = await stripeGet('/v1/payment_intents', {
     customer: stripeCustomerId,
     'created[gte]': createdSec - MATCH_WINDOW_SECONDS,
     'created[lte]': createdSec + MATCH_WINDOW_SECONDS,
-    limit: 10,
+    limit: 25,
     'expand[]': ['data.latest_charge'],
   }, fetchImpl);
-  const candidates = (list.data || []).filter((pi) => piMatchesFailedRow(pi, targetCents, meta.invoice_id));
+  if (list.has_more) return null;
+  const criteria = {
+    targetCents: Math.round(Number(row.amount) * 100),
+    invoiceId: meta.invoice_id || null,
+    attemptId: meta.saved_card_attempt_id || null,
+    expectedPmId: cardRow ? cardRow.stripe_payment_method_id : null,
+  };
+  const candidates = (list.data || []).filter((pi) => piMatchesFailedRow(pi, criteria));
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+function pmCreatedIso(pm) {
+  const sec = Number(pm && pm.created);
+  return Number.isFinite(sec) && sec > 0 ? new Date(sec * 1000).toISOString() : null;
+}
+
 function mergePmIntoDecline(decline, pm) {
-  const card = pm && pm.card ? pm.card : {};
+  const pmCreated = pmCreatedIso(pm) || decline.pm_created_at;
+  if (!pm || pm.type !== 'card') {
+    return { ...decline, payment_method_type: (pm && pm.type) || decline.payment_method_type, pm_created_at: pmCreated };
+  }
+  const card = pm.card || {};
   const wallet = card.wallet && typeof card.wallet.type === 'string' ? card.wallet.type.trim().toLowerCase() : null;
-  const pmCreated = typeof pm?.created === 'number' && pm.created > 0 ? new Date(pm.created * 1000).toISOString() : null;
   return {
     ...decline,
+    payment_method_type: 'card',
     wallet_type: wallet || decline.wallet_type,
     card_brand: card.brand || decline.card_brand,
     card_last4: card.last4 || decline.card_last4,
     card_funding: card.funding || decline.card_funding,
-    pm_created_at: pmCreated || decline.pm_created_at,
+    pm_created_at: pmCreated,
   };
 }
 
@@ -141,7 +189,7 @@ function fallbackSourceForRow(meta, attemptRow) {
   return declineCode ? { decline_code: declineCode, code: meta.code || null } : null;
 }
 
-async function processBackfillRow(db, row, { pmById, attemptById, apply, fetchImpl }) {
+async function processBackfillRow(db, row, { pmById, attemptById, execute, fetchImpl }) {
   const meta = parsePaymentMetadata(row.metadata);
   const cardRow = row.payment_method_id ? pmById.get(String(row.payment_method_id)) || null : null;
   const attemptRow = meta.saved_card_attempt_id ? attemptById.get(String(meta.saved_card_attempt_id)) || null : null;
@@ -151,18 +199,20 @@ async function processBackfillRow(db, row, { pmById, attemptById, apply, fetchIm
   const decline = rawDecline ? await enrichFromPaymentMethod(rawDecline, cardRow, fetchImpl) : null;
   if (!decline) return { payment_id: row.id, matched: false, applied: false };
 
-  if (apply) {
-    await db('payments')
-      .where({ id: row.id, status: 'failed' })
+  let applied = false;
+  if (execute) {
+    const affected = await db('payments')
+      .where({ id: row.id, status: 'failed', processor: 'stripe' })
       .whereRaw("(metadata IS NULL OR metadata->'stripe_decline' IS NULL)")
       .update({
         metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ stripe_decline: decline })]),
       });
+    applied = Number(affected) > 0;
   }
   return {
     payment_id: row.id,
     matched: Boolean(pi),
-    applied: apply,
+    applied,
     decline_code: decline.decline_code,
     network_decline_code: decline.network_decline_code,
     wallet_type: decline.wallet_type,
@@ -170,10 +220,10 @@ async function processBackfillRow(db, row, { pmById, attemptById, apply, fetchIm
   };
 }
 
-async function planAndBackfill(db, { days = DEFAULT_DAYS, apply = false, fetchImpl = global.fetch } = {}) {
+async function planAndBackfill(db, { days = DEFAULT_DAYS, execute = false, fetchImpl = global.fetch } = {}) {
   const rows = await db('payments as p')
     .leftJoin('customers as c', 'p.customer_id', 'c.id')
-    .where('p.status', 'failed')
+    .where({ 'p.status': 'failed', 'p.processor': 'stripe' })
     .where('p.created_at', '>=', db.raw("NOW() - (? || ' days')::interval", [String(days)]))
     .whereRaw("(p.metadata IS NULL OR p.metadata->'stripe_decline' IS NULL)")
     .select(
@@ -187,28 +237,28 @@ async function planAndBackfill(db, { days = DEFAULT_DAYS, apply = false, fetchIm
   const results = [];
   let updated = 0;
   for (const row of rows) {
-    const item = await processBackfillRow(db, row, { pmById, attemptById, apply, fetchImpl });
+    const item = await processBackfillRow(db, row, { pmById, attemptById, execute, fetchImpl });
     if (item.applied) updated += 1;
     results.push(item);
   }
-  return { mode: apply ? 'apply' : 'dry-run', days, scanned: rows.length, updated, results };
+  return { mode: execute ? 'execute' : 'dry-run', days, scanned: rows.length, updated, results };
 }
 
 async function main() {
-  const { days, apply } = parseArgs(process.argv.slice(2));
+  const { days, execute } = parseArgs(process.argv.slice(2));
   const conn = process.env.DATABASE_PUBLIC_URL;
   if (!conn) throw new Error('DATABASE_PUBLIC_URL is required');
   if (!process.env.STRIPE_SECRET_KEY) throw new Error('STRIPE_SECRET_KEY is required');
-  const db = buildDb(conn, { readOnly: !apply });
+  const db = buildDb(conn, { readOnly: !execute });
   try {
-    const summary = await planAndBackfill(db, { days, apply });
+    const summary = await planAndBackfill(db, { days, execute });
     console.log(JSON.stringify(summary, null, 2));
   } finally {
     await db.destroy();
   }
 }
 
-module.exports = { parseArgs, planAndBackfill, resolveStripePiForRow, enrichFromPaymentMethod };
+module.exports = { parseArgs, planAndBackfill, resolveStripePiForRow, enrichFromPaymentMethod, piMatchesFailedRow };
 
 if (require.main === module) {
   main().catch((err) => { console.error(err.message || err); process.exit(1); });

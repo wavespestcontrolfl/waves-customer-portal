@@ -93,29 +93,50 @@ function extractCodes(source, lastErr, outcome) {
       raw.network_decline_code,
       outcome.network_decline_code,
     ], 40),
-    network_advice_code: firstStr([
+    advice_code: firstStr([
       lastErr.advice_code,
-      lastErr.network_advice_code,
       source.advice_code,
       raw.advice_code,
       outcome.advice_code,
     ], 40),
+    network_advice_code: firstStr([
+      lastErr.network_advice_code,
+      source.network_advice_code,
+      raw.network_advice_code,
+      outcome.network_advice_code,
+    ], 40),
   };
+}
+
+function isCardMethod(pmType) {
+  return typeof pmType === 'string' && pmType.trim().toLowerCase() === 'card';
 }
 
 function extractCardSummary(pm, cardRow) {
   const row = asObj(cardRow) || {};
+  const pmType = firstStr([pm && pm.type, row.method_type], 40);
+  const pmCreatedAt = toIsoTimestamp(pm && pm.created) || toIsoTimestamp(row.created_at);
+  if (!isCardMethod(pmType)) {
+    return {
+      payment_method_type: pmType,
+      card_brand: null,
+      card_last4: null,
+      card_funding: null,
+      wallet_type: null,
+      pm_created_at: pmCreatedAt,
+    };
+  }
   const card = asObj(pm && pm.card) || {};
   const wallet = asObj(card.wallet) || {};
   const walletType = cleanStr(wallet.type, 40);
   // Physical funding card last4 ONLY — never wallet.dynamic_last4 (device token).
   return {
-    payment_method_type: firstStr([pm && pm.type, row.method_type], 40),
+    payment_method_type: pmType,
     card_brand: firstStr([card.brand, row.card_brand], 40),
     card_last4: cleanLast4(card.last4) || cleanLast4(row.last_four),
     card_funding: firstStr([card.funding, row.card_funding], 20),
     wallet_type: walletType ? walletType.toLowerCase() : null,
-    pm_created_at: toIsoTimestamp(pm && pm.created) || toIsoTimestamp(row.created_at),
+    pm_created_at: pmCreatedAt,
   };
 }
 
