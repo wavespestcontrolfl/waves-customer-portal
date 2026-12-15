@@ -864,7 +864,7 @@ function isPromotedCallerOptinEligible({ customerId, secondaryEntry, persistResu
 async function recordPromotedCallerSlotPhone(db, customerId, phoneKey) {
   await db('customers')
     .where({ id: customerId })
-    .whereRaw("NOT (COALESCE(service_preferences -> 'promoted_caller_slot_phone_keys', '[]'::jsonb) ? ?)", [phoneKey])
+    .whereRaw("NOT (COALESCE(service_preferences -> 'promoted_caller_slot_phone_keys', '[]'::jsonb) @> jsonb_build_array(?::text))", [phoneKey])
     .update({
       service_preferences: db.raw(
         "jsonb_set(COALESCE(service_preferences, '{}'::jsonb), '{promoted_caller_slot_phone_keys}', COALESCE(service_preferences -> 'promoted_caller_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text))",

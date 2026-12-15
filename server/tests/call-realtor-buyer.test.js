@@ -641,12 +641,14 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
   test('confirms promoted realtor caller opt-in without overwriting declined, routes buyer SMS directly, and wires processor guards', async () => {
     const upserts = [];
     const prefUpdates = [];
+    const rawPredicates = [];
+    const pgKnex = require('knex')({ client: 'pg' });
     const makeOptinDb = (existingStatus) => {
       const db = jest.fn((table) => {
         if (table === 'customers') {
           const q = {
             where: () => q,
-            whereRaw: () => q,
+            whereRaw: (sql, binds) => { rawPredicates.push({ sql, binds }); return q; },
             update: async (payload) => { prefUpdates.push(payload); return 1; },
           };
           return q;
@@ -667,6 +669,12 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     })).toBe(true);
     expect(prefUpdates).toHaveLength(1);
     expect(prefUpdates[0].service_preferences.sql).toContain('promoted_caller_slot_phone_keys');
+    // Compile both the WHERE predicate and UPDATE expression through real Knex PG dialect (catches unescaped '?' bugs).
+    expect(rawPredicates).toHaveLength(1);
+    const compiledWhere = pgKnex.raw(rawPredicates[0].sql, rawPredicates[0].binds).toSQL();
+    expect(compiledWhere.bindings).toEqual(['5550111111']);
+    const compiledUpdate = pgKnex.raw(prefUpdates[0].service_preferences.sql, prefUpdates[0].service_preferences.binds).toSQL();
+    expect(compiledUpdate.bindings).toEqual(['5550111111']);
     expect(upserts[0]).toMatchObject({ customer_id: 'buyer-1', phone_key: '5550111111', status: 'confirmed', requested_by: CALLER_REALTOR_OPTIN_SOURCE });
     expect(restoreConfirmedPhone).toHaveBeenCalledWith('buyer-1', '5550111111');
 
