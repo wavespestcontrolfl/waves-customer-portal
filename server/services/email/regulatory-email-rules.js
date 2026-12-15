@@ -122,6 +122,7 @@ module.exports = {
   REGULATORY_ALERT_STALE_SKIPPED,
   REGULATORY_DIGEST_ONLY,
   REGULATORY_ALLOWLIST_DOMAINS,
+  GOV_BROADCAST_BULLETIN_DOMAINS,
   isStaleRegulatoryEmail,
   classifyRegulatoryDigestOnly,
   mergePreservedDigestMeta,

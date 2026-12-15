@@ -15,6 +15,12 @@ const UNLOGGED_INVOICE_REVIEW_LABELS = {
 };
 
 function newsletterActionNote(action) {
+  if (action === "owner_approved_unsub_confirmed_trashed") {
+    return { text: "Unsubscribed & trashed (approved)", needsReview: false };
+  }
+  if (action === "owner_approved_unsub_trashed") {
+    return { text: "Trashed (approved sender)", needsReview: false };
+  }
   if (action === "newsletter_kept") return { text: "Kept in inbox", needsReview: false };
   if (action === "operational_sender_skipped" || action.startsWith("newsletter_skipped_known_")) {
     return { text: "Known sender — kept", needsReview: false };
@@ -49,10 +55,16 @@ const REGULATORY_ACTION_NOTES = {
   regulatory_digest_only: { text: "Weekly gov summary", needsReview: false },
 };
 
+const APPROVED_CLEANUP_NOTES = {
+  owner_approved_unsub_confirmed_trashed: { text: "Unsubscribed & trashed (approved)", needsReview: false },
+  owner_approved_unsub_trashed: { text: "Trashed (approved sender)", needsReview: false },
+};
+
 // Returns { text, needsReview } or null.
 export function autoActionNote(email) {
   const classification = email?.classification;
   const action = String(email?.auto_action || "");
+  if (APPROVED_CLEANUP_NOTES[action]) return APPROVED_CLEANUP_NOTES[action];
   if (classification === "marketing_newsletter") return newsletterActionNote(action);
   if (classification === "spam") return spamActionNote(action);
   if (classification === "regulatory") return REGULATORY_ACTION_NOTES[action] || null;
