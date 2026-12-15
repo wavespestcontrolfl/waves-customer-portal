@@ -226,8 +226,9 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
           dedupeKey: `${CATEGORY}:${signature}`.slice(0, 200),
           // Owner 2026-12-15 ("ok go", Noise Factory Shutdown): closeout-sweeper
           // already rings for open/unbilled visits and the Dashboard Stale visits
-          // card stays live, so keep this duplicate sweep in Activity only.
+          // card stays live, so keep this duplicate sweep as an Activity-only FYI.
           feed: 'activity',
+          severity: 'fyi',
           summary_signature: signature,
           counts: countsByStatus(visits),
           total: visits.length,

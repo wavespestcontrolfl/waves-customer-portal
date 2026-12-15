@@ -322,7 +322,7 @@ describe('processDueAutoReplies — state machine', () => {
     expect(mockNotify).toHaveBeenCalledWith('review', 'Auto-replied to a review', expect.stringContaining('5★'), expect.objectContaining({
       bell: true,
       dedupeKey: 'review-auto-reply:rev-1:auto_posted',
-      metadata: expect.objectContaining({ feed: 'activity', needsAction: false }),
+      metadata: expect.objectContaining({ feed: 'activity', severity: 'fyi', needsAction: false }),
     }));
   });
 

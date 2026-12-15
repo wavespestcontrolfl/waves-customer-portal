@@ -166,6 +166,7 @@ describe('runStaleVisitSweep', () => {
     expect(opts.link).toBe('/admin/dashboard');
     expect(opts.bell).toBe(true);
     expect(opts.metadata.feed).toBe('activity');
+    expect(opts.metadata.severity).toBe('fyi');
     expect(opts.metadata.summary_signature).toBe(_private.summarySignature(BACKLOG));
     expect(opts.metadata.counts).toEqual({ pending: 2, confirmed: 0, en_route: 0, on_site: 1 });
     expect(opts.metadata.recent_count).toBe(2);

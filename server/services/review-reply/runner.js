@@ -499,8 +499,9 @@ async function bellOnce(row, { title, body, reason, action = false, extra = {}, 
         starRating: row.star_rating,
         needsAction: action,
         // Owner 2026-12-15 ("ok go", Noise Factory Shutdown): routine FYI
-        // review auto-replies stay in Activity; action-needed alerts still ring.
-        ...(!action ? { feed: 'activity' } : {}),
+        // review auto-replies stay in Activity and expire under 7-day FYI
+        // retention (excluded from Needs Me); action-needed alerts still ring.
+        ...(!action ? { feed: 'activity', severity: 'fyi' } : {}),
         ...extra,
       },
     });
