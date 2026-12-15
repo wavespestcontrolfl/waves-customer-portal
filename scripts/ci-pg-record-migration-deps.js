@@ -42,7 +42,7 @@ function isLocalModuleRequest(request, parent) {
     const parentFile = parent && typeof parent.filename === 'string' ? parent.filename : null;
     return !parentFile || toRepoRelative(parentFile) !== null;
   }
-  return toRepoRelative(request) !== null;
+  return path.isAbsolute(request) && toRepoRelative(request) !== null;
 }
 
 function writeAtomic(filePath, content) {

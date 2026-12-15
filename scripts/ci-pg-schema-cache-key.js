@@ -14,13 +14,26 @@ const path = require('node:path');
 
 const CACHE_FORMAT_VERSION = 'v1';
 const DEFAULT_PG_IMAGE = 'pgvector/pgvector:pg18';
+const MANIFEST_FILES = ['package.json', 'package-lock.json', 'server/package.json'];
 const PLUMBING_FILES = [
-  'package-lock.json',
+  ...MANIFEST_FILES,
   '.github/actions/pg-migrate-cached/action.yml',
   'scripts/ci-pg-schema-cache-key.js',
   'scripts/ci-pg-record-migration-deps.js',
   'scripts/ci-pg-schema-cache.sh',
 ];
+
+function collectWorkspaceManifests(repoRoot) {
+  const packagesDir = path.join(repoRoot, 'packages');
+  if (!fs.existsSync(packagesDir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory()) continue;
+    const rel = `packages/${entry.name}/package.json`;
+    if (fs.existsSync(path.join(repoRoot, rel))) out.push(rel);
+  }
+  return out;
+}
 
 const toPosix = (p) => String(p || '').replace(/\\/g, '/');
 
@@ -52,13 +65,9 @@ function computeSchemaCacheKey(options = {}) {
     return { cacheable: false, reason: 'no migration files found', cacheKey: '', fileCount: 0, files: [] };
   }
 
-  const files = new Set(['server/knexfile.js', ...migrationFiles]);
-  if (includePlumbing) {
-    for (const rel of PLUMBING_FILES) {
-      if (fs.existsSync(path.join(repoRoot, rel))) files.add(rel);
-    }
-  } else if (fs.existsSync(path.join(repoRoot, 'package-lock.json'))) {
-    files.add('package-lock.json');
+  const files = new Set(['server/knexfile.js', ...migrationFiles, ...collectWorkspaceManifests(repoRoot)]);
+  for (const rel of (includePlumbing ? PLUMBING_FILES : MANIFEST_FILES)) {
+    if (fs.existsSync(path.join(repoRoot, rel))) files.add(rel);
   }
 
   const sortedFiles = [...files].sort();

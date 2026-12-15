@@ -29,7 +29,10 @@ describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
     expect(res.cacheable).toBe(true);
     expect(res.cacheKey).toMatch(/^pg-schema-v1-pgvector_pgvector_pg18-[0-9a-f]{24}$/);
     expect(res.files).toContain('server/knexfile.js');
+    expect(res.files).toContain('package.json');
     expect(res.files).toContain('package-lock.json');
+    expect(res.files).toContain('server/package.json');
+    expect(res.files).toContain('packages/report-redaction/package.json');
     expect(res.files).toContain('scripts/ci-pg-record-migration-deps.js');
     expect(res.files).toContain('scripts/ci-pg-schema-cache.sh');
   });
@@ -50,6 +53,14 @@ describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
       write('server/models/migrations/20260101000002_next.js', 'exports.up = async () => {};\n');
       const migAdded = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
       expect(migAdded.cacheKey).not.toBe(lockChanged.cacheKey);
+
+      write('packages/sample/package.json', '{"name":"@waves/sample","main":"index.js"}\n');
+      const wsAdded = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
+      expect(wsAdded.cacheKey).not.toBe(migAdded.cacheKey);
+
+      write('packages/sample/package.json', '{"name":"@waves/sample","main":"v2.js"}\n');
+      const wsEntryChanged = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
+      expect(wsEntryChanged.cacheKey).not.toBe(wsAdded.cacheKey);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -116,6 +127,30 @@ describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
         },
       );
       expect(fs.existsSync(manifest)).toBe(false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('missing optional bare npm packages (e.g. bufferutil, pg-native) do not disable manifest', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-deps-opt-npm-'));
+    try {
+      const manifest = path.join(tmpDir, 'deps-sha256.txt');
+      execFileSync(
+        process.execPath,
+        [
+          '-r', path.join(REPO_ROOT, 'scripts/ci-pg-record-migration-deps.js'),
+          '-e',
+          "require('./server/knexfile'); try { require('bufferutil'); } catch {} try { require('pg-native'); } catch {}",
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, PG_DEPS_MANIFEST: manifest, PG_DEPS_REPO_ROOT: REPO_ROOT },
+          stdio: 'pipe',
+        },
+      );
+      expect(fs.existsSync(manifest)).toBe(true);
+      expect(fs.readFileSync(manifest, 'utf8')).toMatch(/  server\/knexfile\.js$/m);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
