@@ -1245,13 +1245,7 @@ function ApplicationDetailContent({
         <StatusHistoryList history={detail.status_history} />
         <MessagesList history={detail.comms_history} replyMedia={replyMedia} />
       </DialogBody>
-      <StageActionFooter
-        status={detail.status}
-        refreshError={refreshError}
-        offerPending={offerPending}
-        onStageButton={onStageButton}
-        onClose={onClose}
-      />
+      <StageActionFooter status={detail.status} refreshError={refreshError} offerPending={offerPending} onStageButton={onStageButton} onClose={onClose} />
     </>
   );
 }
@@ -1566,10 +1560,7 @@ export default function RecruitingPage() {
     load(tabRef.current);
   }, [applyStageAnswer, load]);
 
-  const savePrehireCheck = useCallback((id, updatedApp) => {
-    if (detailIdRef.current === id) applyStageAnswer(updatedApp);
-    load(tabRef.current);
-  }, [applyStageAnswer, load]);
+  const savePrehireCheck = useCallback((id, updatedApp) => { if (detailIdRef.current === id) applyStageAnswer(updatedApp); load(tabRef.current); }, [applyStageAnswer, load]);
 
   const rescreenApplication = useCallback(async (id) => {
     const seq = detailSeq.current;
@@ -1663,16 +1654,7 @@ export default function RecruitingPage() {
           {error}
         </ActionFeedback>
       )}
-      <ApplicationListSection
-        loading={loading}
-        loadedStatus={loadedStatus}
-        tab={tab}
-        applications={applications}
-        counts={counts}
-        loadingMore={loadingMore}
-        onOpen={openDetail}
-        onLoadMore={() => load(tab, { offset: applications.length, append: true })}
-      />
+      <ApplicationListSection loading={loading} loadedStatus={loadedStatus} tab={tab} applications={applications} counts={counts} loadingMore={loadingMore} onOpen={openDetail} onLoadMore={() => load(tab, { offset: applications.length, append: true })} />
 
       <Dialog open={Boolean(detail)} onClose={closeDetail}>
         {detail && (
