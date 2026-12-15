@@ -9,6 +9,7 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 
 const {
   lawnPreSprayBriefForVisit,
+  buildPreSprayPhotoBrief,
   consecutiveGroup11Dates,
   parseWateringDays,
   hasUnnegatedFungicideMention,
@@ -25,6 +26,8 @@ function makeFakeKnex({
   recentVisits = [],
   recentProducts = [],
   prefsRow = null,
+  assessmentRow = null,
+  runRow = null,
   throws = {},
 } = {}) {
   const knex = (table) => {
@@ -56,6 +59,8 @@ function makeFakeKnex({
       if (table === 'customer_properties') return propertyRow;
       if (table === 'property_preferences') return prefsRow;
       if (table === 'property_preference_overrides') return overrideRow;
+      if (table === 'lawn_assessments') return assessmentRow;
+      if (table === 'lawn_assessment_runs') return runRow;
       return undefined;
     };
     return q;
@@ -338,5 +343,48 @@ describe('lawnPreSprayBriefForVisit end-to-end checks', () => {
     const facts = await deterministicVisitFacts(LAWN_SVC, knex);
     expect(facts.lawnPreSprayBrief).toBeTruthy();
     expect(facts.lawnPreSprayBrief.alerts.map((a) => a.code)).toContain('overwatering');
+  });
+
+  test('buildPreSprayPhotoBrief summarizes completed AI runs, ignores tech_scored runs, and attaches to visit brief', async () => {
+    expect(buildPreSprayPhotoBrief({ status: 'tech_scored' })).toBeNull();
+    expect(buildPreSprayPhotoBrief({ status: 'unavailable', photo_quality: [{ photo: 1 }] })).toMatchObject({
+      status: 'unavailable',
+      photoCount: 1,
+    });
+    const run = {
+      assessment_id: 'la-10',
+      status: 'complete',
+      requested_model: 'gemini-4-neon',
+      fallback_used: false,
+      photo_quality: [{ photo: 1, quality: 'adequate' }, { photo: 2, quality: 'limited' }],
+      findings: [
+        { name: 'Gray leaf spot', label: 'Gray leaf spot', confidence: 'moderate', severity: 'moderate', confirmation_step: 'Check oval lesions on new blades' },
+        { name: 'Dull mower blades', label: 'Mower damage', confidence: 'moderate', severity: 'minor', confirmation_step: 'Check oval lesions on new blades' },
+      ],
+      severities: {
+        fungal_activity: { level: 'moderate', evidence: 'Oval tan spots on close-up blades' },
+        overwatering_signal: { level: 'yes', evidence: 'Purple reclaimed lid visible' },
+        mechanical_damage: { level: 'minor', evidence: 'Frayed tips' },
+      },
+      observations: 'Close-up shows Gray Leaf Spot and reclaimed water box.',
+    };
+    const photoBrief = buildPreSprayPhotoBrief(run, { id: 'la-10' });
+    expect(photoBrief).toMatchObject({
+      assessmentId: 'la-10',
+      status: 'complete',
+      model: 'gemini-4-neon',
+      fallbackUsed: false,
+      photoCount: 2,
+      needsCloseup: false,
+      handChecks: ['Check oval lesions on new blades'],
+    });
+    expect(photoBrief.signals.map((s) => s.code)).toEqual(['fungal', 'overwatering', 'mechanical']);
+
+    const knex = makeFakeKnex({
+      assessmentRow: { id: 'la-10' },
+      runRow: run,
+    });
+    const brief = await lawnPreSprayBriefForVisit(LAWN_SVC, { knex });
+    expect(brief?.photoBrief).toMatchObject({ assessmentId: 'la-10', model: 'gemini-4-neon' });
   });
 });

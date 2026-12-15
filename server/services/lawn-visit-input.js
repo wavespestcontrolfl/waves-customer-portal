@@ -158,16 +158,26 @@ finding it contradicts.
 Describe what is visible; infer cautiously; never diagnose past what the pixels
 support. Account for capture artifacts: white-balance can mimic color stress; mow
 stripes / scalping can mimic disease; shade can mimic thinning; a wet sheen can mimic
-drought. Require a close-up AND a wide/context shot to exceed low confidence.
+drought. Require a true 1-2 ft blade/crown close-up AND a wide/context shot to exceed
+low confidence or confirm foliar lesions or dull-mower fraying; when only wide/curb
+shots are provided, name the visual stress only and put a 1-2 ft close-up + hands-on
+check in confirmation_step before any curative spray. Make every confirmation_step one
+concrete pre-spray field check (for example: 3-second blade tug at a patch margin for
+Large Patch sheath rot, parting sunny concrete-edge turf for chinch bugs, or taking a
+close-up of affected blades).
 
 # SEVERITIES (whole visit)
 For fungal_activity, insect_damage, drought_stress and mechanical_damage return the
-worst level visible anywhere (none | minor | moderate | severe); for thatch_visibility
-low | moderate | high; for overwatering_signal "yes" only on a DIRECT sign of excess
-water (mushrooms / toadstools / fungal fruiting bodies, standing water, algae, moss —
-never mere lush growth). Each carries its evidence and a confidence. When the photos
-cannot show a signal (no close-up, wrong angle, no thatch layer visible) return
-"unknown" — never guess "none".
+worst level visible anywhere (none | minor | moderate | severe); inspect close-up
+blade tips for shredded, frayed whitish-tan tips from dull mower blades and record
+that under mechanical_damage (and as a finding when clearly visible). For
+thatch_visibility return low | moderate | high; for overwatering_signal return "yes"
+only on a DIRECT sign of excess moisture or reclaimed irrigation (mushrooms /
+toadstools / fungal fruiting bodies, active daytime sprinklers or spray heads running,
+standing water/puddles, algae, moss, or a purple reclaimed-water valve box lid /
+"RECLAIMED WATER" signage — never mere lush growth). Each carries its evidence and a
+confidence. When the photos cannot show a signal (no close-up, wrong angle, no thatch
+layer visible) return "unknown" — never guess "none".
 
 # SCORES (whole visit — the units the technician reviews today)
 - turf_density 0-100: canopy fill and stand density across the lawn shown.

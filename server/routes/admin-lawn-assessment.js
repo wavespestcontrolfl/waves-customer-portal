@@ -44,6 +44,7 @@ const { applyCustomerSearchFilter, normalizedSearch } = require('../services/cus
 const photoLightMatch = require('../services/lawn-photo-light-match');
 const { NO_OBSERVATIONS } = require('../services/lawn-visit-customer-copy');
 const lightingTagger = require('../services/lawn-visit-lighting-tagger');
+const { buildPreSprayPhotoBrief } = require('../services/lawn-prespray-brief');
 
 function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 }) {
   const promptVersion = shotListEnabled ? 'lawn-visit-v1-shot-list-lighting-scale2' : 'lawn-visit-v1-lighting-scale2';
@@ -113,11 +114,21 @@ async function resolveScaleStamp({ db, scale2Live, visitAnalysis, techScoringMod
   return {};
 }
 
-async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs }) {
+function parseAssessModes(body = {}) {
+  const preSprayMode = body.preSpray === true;
+  return { preSprayMode, techScoringMode: !preSprayMode && body.scoringMode === 'tech' };
+}
+
+function preSprayPhotoBriefField(visitRun, assessment) {
+  const brief = visitRun ? buildPreSprayPhotoBrief(visitRun, assessment) : null;
+  return brief ? { preSprayPhotoBrief: brief } : {};
+}
+
+async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs, skipReferee = false }) {
   const scale2 = scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale');
   const visitAnalysis = techScoringMode
     ? buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 })
-    : await visitAssessment.analyzeVisit({ photos, visionContext, shotList: shotListEnabled, scale2, timeoutMs });
+    : await visitAssessment.analyzeVisit({ photos, visionContext, shotList: shotListEnabled, scale2, timeoutMs, skipReferee });
   return { visitAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
 }
 
@@ -681,8 +692,8 @@ const LAWN_ASSESS_AI_BUDGET_MS = 70 * 1000;
 
 router.post('/assess', async (req, res, next) => {
   try {
-    const { customerId, serviceId, photos, scoringMode } = req.body;
-    const techScoringMode = scoringMode === 'tech';
+    const { customerId, serviceId, photos } = req.body;
+    const { preSprayMode, techScoringMode } = parseAssessModes(req.body);
     // What is left of the budget when a call starts; zero or less once it has
     // run out, which the services read as "skip the call" (a queued photo in
     // the pool below then takes the manual-scores path instead of a fresh call).
@@ -1024,9 +1035,7 @@ router.post('/assess', async (req, res, next) => {
         serviceId,
         photos,
         shotListEnabled,
-        techScoringMode,
-        visionContext,
-        timeoutMs: aiTimeoutMs(),
+        techScoringMode, visionContext, timeoutMs: aiTimeoutMs(), skipReferee: preSprayMode,
       }));
       if (allPoor) return allPhotosFailed(qualityResults);
     } else if (!techScoringMode) {
@@ -1394,7 +1403,7 @@ router.post('/assess', async (req, res, next) => {
         .filter(Boolean),
       ...(visitAssessmentEnabled ? {
         aiAvailable: visitAnalysis.status === 'complete',
-        visitAssessment: visitRuns.responseForRun(visitRun),
+        visitAssessment: visitRuns.responseForRun(visitRun), ...preSprayPhotoBriefField(visitRun, assessment),
       } : {}),
     });
   } catch (err) {
@@ -1772,6 +1781,7 @@ router.get('/service/:serviceId', async (req, res, next) => {
         photo_records: photos,
       },
       visitAssessment: visitRuns.responseForRun(visitRun),
+      ...preSprayPhotoBriefField(visitRun, assessment),
       // Legacy rows: the server's own AI read, shown beside a score the
       // technician changed (run-backed rows carry visitAssessment.aiScores).
       ...(visitRun ? {} : { aiScores: legacyAiScores(assessment) }),
