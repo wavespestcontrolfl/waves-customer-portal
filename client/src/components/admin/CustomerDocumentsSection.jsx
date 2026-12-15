@@ -1,0 +1,379 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+import { Download, FileText, Mail, Trash2, Upload } from "lucide-react";
+import { adminFetch } from "../../lib/adminFetch";
+import {
+  Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea,
+} from "../ui";
+
+const MAX_FILE_BYTES = 7 * 1024 * 1024;
+const UPLOAD_CATEGORIES = [
+  { value: "service_agreement", label: "Agreement / Termite Bond" },
+  { value: "insurance_cert", label: "Certificate of Insurance" },
+  { value: "pesticide_record", label: "Compliance / Pesticide Record" },
+  { value: "annual_summary", label: "Annual Summary" },
+  { value: "proposal", label: "Proposal" },
+  { value: "other", label: "Other Paperwork" },
+];
+
+async function readJsonOrThrow(res, fallback) {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || fallback);
+  return data;
+}
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+function formatDateLabel(value) {
+  if (!value) return "—";
+  const dt = new Date(value);
+  return Number.isNaN(dt.getTime()) ? "—" : dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
+}
+const titleFromFilename = (name) =>
+  String(name || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+function recipientOf(customer) {
+  const email = String(customer?.email || "").trim();
+  const fullName = `${customer?.firstName || ""} ${customer?.lastName || ""}`.trim();
+  return { email, label: `${fullName || "Customer"} (${email || "No email on file"})` };
+}
+function AlertBanner({ message, className = "" }) {
+  return message ? <div role="alert" className={`rounded-sm border-hairline border-alert-fg/30 bg-alert-bg px-3 py-2 text-14 text-alert-fg ${className}`}>{message}</div> : null;
+}
+
+function UploadDocumentFields({
+  fileInputRef, documentType, setDocumentType, file, onFileChange,
+  title, setTitle, documentDate, setDocumentDate, description, setDescription, disabled,
+}) {
+  const fileHelp = file ? `${file.name} · ${formatBytes(file.size)}` : "Supported files: PDF, JPG, or PNG up to 7 MB.";
+  return (
+    <>
+      <Field label="Category" help="WDO inspection reports stay in Reports so payment holds stay enforced.">
+        <Select aria-label="Category" value={documentType} onChange={(e) => setDocumentType(e.target.value)} disabled={disabled}>
+          {UPLOAD_CATEGORIES.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+        </Select>
+      </Field>
+      <Field label="File (PDF, JPG, or PNG — max 7 MB)" help={fileHelp}>
+        <input
+          ref={fileInputRef} type="file" aria-label="Document file"
+          accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+          onChange={onFileChange} disabled={disabled}
+          className="block w-full text-14 text-ink-primary file:mr-3 file:rounded-sm file:border file:border-zinc-300 file:bg-zinc-50 file:px-3 file:py-1.5 file:text-14 file:font-medium file:text-zinc-900 hover:file:bg-zinc-100"
+        />
+      </Field>
+      <Field label="Title">
+        <Input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder="e.g. WaveGuard Termite Bond" disabled={disabled} />
+      </Field>
+      <Field label="Document or signed date (optional)" help="Leave blank to use today's date.">
+        <Input aria-label="Document date" type="date" value={documentDate} onChange={(e) => setDocumentDate(e.target.value)} disabled={disabled} />
+      </Field>
+      <Field label="Notes shown in customer portal (optional)">
+        <Textarea aria-label="Description" rows={2} maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional short summary for the customer's Documents tab." disabled={disabled} />
+      </Field>
+      <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-secondary">
+        Uploading saves this file silently with zero customer emails or texts.
+      </div>
+    </>
+  );
+}
+
+function UploadDocumentDialog({ open, onClose, customerId, onUploaded }) {
+  const [documentType, setDocumentType] = useState("service_agreement");
+  const [title, setTitle] = useState("");
+  const [documentDate, setDocumentDate] = useState("");
+  const [description, setDescription] = useState("");
+  const [file, setFile] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const fileInputRef = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    setDocumentType("service_agreement"); setTitle(""); setDocumentDate(""); setDescription(""); setFile(null); setError("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }, [open, customerId]);
+  const handleFileChange = (e) => {
+    const picked = e.target.files?.[0] || null;
+    setError("");
+    if (picked && picked.size > MAX_FILE_BYTES) {
+      setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setError("File must be 7 MB or smaller.");
+      return;
+    }
+    setFile(picked);
+    if (picked && !title.trim()) setTitle(titleFromFilename(picked.name));
+  };
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting || !file || !title.trim()) return;
+    const targetCustomerId = customerId;
+    setSubmitting(true); setError("");
+    try {
+      const form = new FormData();
+      form.append("file", file); form.append("documentType", documentType); form.append("title", title.trim());
+      if (documentDate) form.append("documentDate", documentDate);
+      if (description.trim()) form.append("description", description.trim());
+      const res = await adminFetch(`/admin/customers/${targetCustomerId}/documents`, { method: "POST", body: form });
+      const data = await readJsonOrThrow(res, "Could not upload document.");
+      onUploaded(targetCustomerId, data.document || null);
+      onClose();
+    } catch (err) { setError(err.message || "Could not upload document."); }
+    finally { setSubmitting(false); }
+  };
+  return (
+    <Dialog open={open} onClose={submitting ? () => {} : onClose} size="md" layer={1100}>
+      <form onSubmit={handleSubmit}>
+        <DialogHeader onClose={submitting ? undefined : onClose}><DialogTitle>Upload Customer Document</DialogTitle></DialogHeader>
+        <DialogBody className="space-y-4">
+          <AlertBanner message={error} />
+          <UploadDocumentFields
+            fileInputRef={fileInputRef} documentType={documentType} setDocumentType={setDocumentType}
+            file={file} onFileChange={handleFileChange} title={title} setTitle={setTitle}
+            documentDate={documentDate} setDocumentDate={setDocumentDate}
+            description={description} setDescription={setDescription} disabled={submitting}
+          />
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button>
+          <Button type="submit" disabled={submitting || !file || !title.trim()}>{submitting ? "Uploading…" : "Upload silently"}</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
+
+function EmailDocumentConfirmDialog({ doc, customer, onClose, onSent }) {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const recipient = recipientOf(customer);
+  const docId = doc ? doc.id : "";
+  const customerId = customer ? customer.id : "";
+  useEffect(() => { setError(""); setSending(false); }, [docId, customerId]);
+  const handleConfirm = async () => {
+    if (!docId || !customerId || !recipient.email || sending) return;
+    setSending(true); setError("");
+    try {
+      const res = await adminFetch(`/admin/customers/${customerId}/documents/${docId}/email`, {
+        method: "POST",
+        body: { expectedEmail: recipient.email },
+      });
+      const data = await readJsonOrThrow(res, "Could not send document email.");
+      onSent(customerId, data.document || null, recipient.email);
+      onClose();
+    } catch (err) { setError(err.message || "Could not send document email."); }
+    finally { setSending(false); }
+  };
+  const sizeLabel = doc?.fileSizeBytes ? ` · ${formatBytes(doc.fileSizeBytes)}` : "";
+  return (
+    <Dialog open={Boolean(doc)} onClose={sending ? () => {} : onClose} size="sm" layer={1100}>
+      <DialogHeader onClose={sending ? undefined : onClose}><DialogTitle>Email document to customer?</DialogTitle></DialogHeader>
+      <DialogBody className="space-y-3">
+        <AlertBanner message={error} />
+        <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 space-y-1.5 text-14">
+          <div><span className="text-ink-secondary">To: </span><span className="font-medium text-ink-primary break-all">{recipient.label}</span></div>
+          <div><span className="text-ink-secondary">Document: </span><span className="font-medium text-ink-primary break-words">{doc?.title}</span></div>
+          <div className="text-14 text-ink-secondary break-all">{doc?.fileName}{sizeLabel}</div>
+        </div>
+        <p className="text-14 text-ink-secondary">
+          Waves will email this file as an attachment with a link to the customer portal. Each document can be emailed once.
+        </p>
+      </DialogBody>
+      <DialogFooter>
+        <Button type="button" variant="secondary" onClick={onClose} disabled={sending}>Cancel</Button>
+        <Button type="button" onClick={handleConfirm} disabled={sending || !recipient.email}>{sending ? "Sending…" : "Send email"}</Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+function DeleteDocumentConfirmDialog({ doc, busy, onClose, onConfirm }) {
+  return (
+    <Dialog open={Boolean(doc)} onClose={busy ? () => {} : onClose} size="sm" layer={1100}>
+      <DialogHeader onClose={busy ? undefined : onClose}><DialogTitle>Remove document?</DialogTitle></DialogHeader>
+      <DialogBody className="space-y-2 text-14 text-ink-secondary">
+        <p className="break-words">Remove <span className="font-medium text-ink-primary">{doc?.title}</span> from this customer&apos;s portal?</p>
+        <p>This deletes the uploaded file permanently. Already-emailed documents cannot be removed.</p>
+      </DialogBody>
+      <DialogFooter>
+        <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button type="button" variant="danger" onClick={() => onConfirm(doc)} disabled={busy}>{busy ? "Removing…" : "Remove document"}</Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+function EmailStatusBadge({ state }) {
+  if (state === "sent") return <Badge tone="neutral">Emailed</Badge>;
+  if (state === "sending") return <Badge tone="warn">Sending</Badge>;
+  if (state === "uncertain") return <Badge tone="alert">Email unconfirmed</Badge>;
+  return null;
+}
+
+function DocumentRow({ doc, customerEmail, emailEnabled, busyId, onView, onEmailClick, onDeleteClick }) {
+  const isBusy = busyId === doc.id;
+  const emailTitle = customerEmail ? "Email this document to the customer" : "Customer has no email address on file";
+  return (
+    <article className="rounded-sm border-hairline border-zinc-200 bg-white p-3.5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex min-w-0 items-start gap-1.5 text-14 font-semibold text-ink-primary">
+              <FileText size={14} className="mt-1 shrink-0 text-ink-secondary" /><span className="min-w-0 [overflow-wrap:anywhere]">{doc.title}</span>
+            </span>
+            <Badge tone="neutral">{doc.documentTypeLabel || doc.documentType}</Badge>
+            <EmailStatusBadge state={doc.emailSendState} />
+          </div>
+          <div className="text-14 text-ink-secondary break-all">
+            {formatDateLabel(doc.createdAt)} · {doc.fileName}{doc.fileSizeBytes ? ` · ${formatBytes(doc.fileSizeBytes)}` : ""}
+          </div>
+          {doc.description && <p className="text-14 text-ink-secondary break-words">{doc.description}</p>}
+          {doc.emailedAt && doc.emailedTo && (
+            <div className="text-14 text-ink-secondary break-all">Emailed to {doc.emailedTo} on {formatDateLabel(doc.emailedAt)}</div>
+          )}
+          {doc.emailSendState === "uncertain" && (
+            <div className="text-14 text-alert-fg">Previous email send could not be confirmed. Check email logs before resending.</div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {doc.hasFile && <Button size="sm" variant="secondary" onClick={() => onView(doc)} disabled={isBusy}><Download size={14} className="mr-1" />View</Button>}
+          {emailEnabled && doc.canEmail && (
+            <Button size="sm" variant="secondary" onClick={() => onEmailClick(doc)} disabled={isBusy || !customerEmail} title={emailTitle}><Mail size={14} className="mr-1" />Email</Button>
+          )}
+          {doc.canDelete && <Button size="sm" variant="secondary" onClick={() => onDeleteClick(doc)} disabled={isBusy}><Trash2 size={14} className="mr-1" />Remove</Button>}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function useCustomerDocuments(customerId, adminOnly) {
+  const [documents, setDocuments] = useState([]);
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const seqRef = useRef(0);
+
+  const loadDocuments = useCallback(async (targetId) => {
+    if (!targetId) return;
+    const seq = ++seqRef.current;
+    setLoading(true); setLoadError("");
+    try {
+      const res = await adminFetch(`/admin/customers/${targetId}/documents`);
+      const data = await readJsonOrThrow(res, "Could not load customer documents.");
+      if (seqRef.current !== seq) return;
+      setDocuments(Array.isArray(data.documents) ? data.documents : []);
+      setEmailEnabled(data.emailEnabled === true);
+    } catch (err) {
+      if (seqRef.current === seq) setLoadError(err.message || "Could not load customer documents.");
+    } finally {
+      if (seqRef.current === seq) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    seqRef.current += 1;
+    setDocuments([]); setEmailEnabled(false); setLoadError("");
+    if (adminOnly && customerId) loadDocuments(customerId);
+    return () => { seqRef.current += 1; };
+  }, [adminOnly, customerId, loadDocuments]);
+
+  return { documents, emailEnabled, loading, loadError, loadDocuments };
+}
+
+function DocumentsListBody({
+  documents, loading, loadError, customerEmail, emailEnabled, busyId, onRetry, onView, onEmailClick, onDeleteClick,
+}) {
+  if (loadError) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-alert-fg/30 bg-alert-bg px-3 py-2 text-14 text-alert-fg" role="alert">
+        <span>{loadError}</span>
+        <Button size="sm" variant="secondary" onClick={onRetry}>Retry</Button>
+      </div>
+    );
+  }
+  if (loading && documents.length === 0) return <div className="text-14 text-ink-secondary">Loading uploaded documents…</div>;
+  if (documents.length === 0) return <div className="text-14 text-ink-secondary">No uploaded customer documents on file yet.</div>;
+  return (
+    <div className="space-y-2.5">
+      {documents.map((doc) => (
+        <DocumentRow
+          key={doc.id} doc={doc} customerEmail={customerEmail} emailEnabled={emailEnabled}
+          busyId={busyId} onView={onView} onEmailClick={onEmailClick} onDeleteClick={onDeleteClick}
+        />
+      ))}
+    </div>
+  );
+}
+
+export default function CustomerDocumentsSection({ customer, adminOnly = false }) {
+  const customerId = customer?.id || "";
+  const customerIdRef = useRef(customerId);
+  customerIdRef.current = customerId;
+  const { documents, emailEnabled, loading, loadError, loadDocuments } = useCustomerDocuments(customerId, adminOnly);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [emailTarget, setEmailTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busyId, setBusyId] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setUploadOpen(false); setEmailTarget(null); setDeleteTarget(null);
+    setBusyId(""); setNotice(""); setError("");
+  }, [customerId]);
+  if (!adminOnly || !customerId) return null;
+  const handleView = async (doc) => {
+    if (busyId) return;
+    const activeId = customerId;
+    setBusyId(doc.id); setError("");
+    try {
+      const res = await adminFetch(`/admin/customers/${activeId}/documents/${doc.id}/download-url`);
+      const data = await readJsonOrThrow(res, "Could not open document.");
+      if (customerIdRef.current !== activeId) return;
+      if (!data.url) throw new Error("Download link was not returned.");
+      window.open(data.url, "_blank", "noopener,noreferrer");
+    } catch (err) { if (customerIdRef.current === activeId) setError(err.message || "Could not open document."); }
+    finally { if (customerIdRef.current === activeId) setBusyId(""); }
+  };
+  const handleDeleteConfirm = async (doc) => {
+    if (!doc?.id || busyId) return;
+    const activeId = customerId;
+    setBusyId(doc.id); setError(""); setNotice("");
+    try {
+      const res = await adminFetch(`/admin/customers/${activeId}/documents/${doc.id}`, { method: "DELETE" });
+      await readJsonOrThrow(res, "Could not remove document.");
+      if (customerIdRef.current !== activeId) return;
+      setDeleteTarget(null); setNotice(`Removed "${doc.title}".`);
+      await loadDocuments(activeId);
+    } catch (err) { if (customerIdRef.current === activeId) setError(err.message || "Could not remove document."); }
+    finally { if (customerIdRef.current === activeId) setBusyId(""); }
+  };
+  const finishMutation = async (targetId, msg) => {
+    if (customerIdRef.current !== targetId) return;
+    setError(""); setNotice(msg); await loadDocuments(targetId);
+  };
+  return (
+    <section aria-label="Customer Documents" className="mb-6 rounded-sm border-hairline border-zinc-200 bg-white p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between mb-3">
+        <div className="min-w-0">
+          <h3 className="text-16 font-semibold text-ink-primary">Uploaded Documents</h3>
+          <p className="text-14 text-ink-secondary">Files here appear in the customer&apos;s portal Documents tab. Uploads are always silent.</p>
+        </div>
+        <Button size="sm" onClick={() => setUploadOpen(true)} className="shrink-0 self-start">
+          <Upload size={14} className="mr-1.5" />Upload document
+        </Button>
+      </div>
+      {notice && <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-primary">{notice}</div>}
+      <AlertBanner message={error} className="mb-3" />
+      <DocumentsListBody
+        documents={documents} loading={loading} loadError={loadError}
+        customerEmail={String(customer.email || "").trim()} emailEnabled={emailEnabled}
+        busyId={busyId} onRetry={() => loadDocuments(customerId)}
+        onView={handleView} onEmailClick={setEmailTarget} onDeleteClick={setDeleteTarget}
+      />
+      <UploadDocumentDialog open={uploadOpen} onClose={() => setUploadOpen(false)} customerId={customerId} onUploaded={(id, d) => finishMutation(id, d?.title ? `Uploaded "${d.title}" silently.` : "Document uploaded silently.")} />
+      <EmailDocumentConfirmDialog doc={emailTarget} customer={customer} onClose={() => setEmailTarget(null)} onSent={(id, d, to) => finishMutation(id, `Emailed "${d?.title || "document"}" to ${to}.`)} />
+      <DeleteDocumentConfirmDialog doc={deleteTarget} busy={Boolean(deleteTarget && busyId === deleteTarget.id)} onClose={() => setDeleteTarget(null)} onConfirm={handleDeleteConfirm} />
+    </section>
+  );
+}
