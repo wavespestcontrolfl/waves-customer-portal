@@ -3,9 +3,10 @@
 /**
  * Owner-approved exact-sender cleanup (owner ruling 2026-12-15):
  * - ONLY exact senders in blocked_email_senders with reason='owner_approved_unsub'
- *   and domain IS NULL, with strict Gmail authentication and explicit INBOX label,
- *   are claimed atomically, unsubscribed (best-effort), and moved to Gmail Trash
- *   (30-day undo, never permanent delete).
+ *   and domain IS NULL, with strict Gmail authentication and explicit INBOX or SPAM
+ *   delivery label (never TRASH/SENT/DRAFT/archived), are claimed atomically,
+ *   unsubscribed (best-effort), and moved to Gmail Trash (30-day undo, never
+ *   permanent delete).
  * - Refuses backfill/archived/empty-label mail, unauthenticated spoofs, .gov and
  *   protected regulatory domains, operational senders, vendors, customers, open
  *   leads, and Waves outbound threads.
@@ -170,7 +171,8 @@ describe('Owner-approved exact-sender cleanup', () => {
     expect(state.updates[1].patch.extracted_data.__bindings[0]).toBe(NOW.toISOString());
     expect(state.increments).toContainEqual({ table: 'blocked_email_senders', col: 'blocked_count', amt: 1 });
 
-    // Unconfirmed unsubscribe records owner_approved_unsub_trashed
+    // Unconfirmed unsubscribe records owner_approved_unsub_trashed (also covers
+    // Gmail SPAM-labeled arrivals that sync into the portal with is_archived=false)
     jest.clearAllMocks();
     autoUnsubscribe.mockResolvedValueOnce({ method: 'none', confirmed: false });
     const state2 = setupDb({
@@ -180,7 +182,14 @@ describe('Owner-approved exact-sender cleanup', () => {
         ],
       },
     });
-    await maybeHandleOwnerApprovedCleanup({ ...email, id: 'em-approved-2', gmail_id: 'g-approved-2' }, { now: NOW });
+    const spamOutcome = await maybeHandleOwnerApprovedCleanup({
+      ...email,
+      id: 'em-approved-2',
+      gmail_id: 'g-approved-2',
+      label_ids: ['UNREAD', 'CATEGORY_UPDATES', 'SPAM'],
+    }, { now: NOW });
+    expect(spamOutcome).toEqual({ matched: true, settled: true });
+    expect(gmailClient.trashMessage).toHaveBeenCalledWith('g-approved-2');
     expect(state2.updates[1].patch.auto_action).toBe(OWNER_APPROVED_UNSUB_TRASHED);
   });
 
@@ -205,18 +214,21 @@ describe('Owner-approved exact-sender cleanup', () => {
     expect(autoUnsubscribe).not.toHaveBeenCalled();
     expect(gmailClient.trashMessage).not.toHaveBeenCalled();
 
-    // 2. Empty label_ids (unlabeled archived mail) refused
-    setupDb({ first: baseApproved });
-    const unlabeled = await maybeHandleOwnerApprovedCleanup({
-      id: 'em-archived-empty',
-      gmail_id: 'g-archived-empty',
-      from_address: 'digest@example-news.com',
-      authentication_results: AUTH_FOR('example-news.com'),
-      is_archived: false,
-      label_ids: [],
-    });
-    expect(unlabeled).toEqual({ matched: false, settled: false });
-    expect(gmailClient.trashMessage).not.toHaveBeenCalled();
+    // 2. Empty label_ids, manually archived (no INBOX/SPAM), TRASH, SENT, and DRAFT refused
+    for (const badLabels of [[], ['CATEGORY_UPDATES'], ['INBOX', 'TRASH'], ['SPAM', 'SENT'], ['INBOX', 'DRAFT']]) {
+      jest.clearAllMocks();
+      setupDb({ first: baseApproved });
+      const refused = await maybeHandleOwnerApprovedCleanup({
+        id: `em-bad-labels-${badLabels.join('-') || 'empty'}`,
+        gmail_id: `g-bad-labels-${badLabels.join('-') || 'empty'}`,
+        from_address: 'digest@example-news.com',
+        authentication_results: AUTH_FOR('example-news.com'),
+        is_archived: false,
+        label_ids: badLabels,
+      });
+      expect(refused).toEqual({ matched: false, settled: false });
+      expect(gmailClient.trashMessage).not.toHaveBeenCalled();
+    }
 
     // 3. Backfill exclusion propagates through executeAutoAction -> handleNewsletter
     const stateBackfill = setupDb({ first: baseApproved });

@@ -52,7 +52,10 @@ function isEligibleInboxStateForCleanup(email) {
   if (RECOVERABLE_OR_RECLASS_ACTIONS.has(String(email.auto_action || ''))) return true;
   if (email.is_archived === true) return false;
   const labels = parseLabelIds(email.label_ids);
-  return Boolean(labels && labels.includes('INBOX') && !labels.includes('TRASH'));
+  if (!labels) return false;
+  const hasActiveDeliveryLabel = labels.includes('INBOX') || labels.includes('SPAM');
+  const hasExcludedLabel = labels.includes('TRASH') || labels.includes('SENT') || labels.includes('DRAFT');
+  return hasActiveDeliveryLabel && !hasExcludedLabel;
 }
 
 function isProtectedRegulatoryDomain(domain) {
