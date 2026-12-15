@@ -1438,4 +1438,141 @@ describe('a target on a spot fungicide or insecticide row', () => {
       vi.useRealTimers();
     }
   });
+
+  test('tapping Treat on unsupported trouble area focuses inline search, preserves multi-weed places, and awaits in-flight clear before Complete', async () => {
+    let resolveClear;
+    const order = [];
+    const known = [
+      { id: 'ta-fung', place: 'front', placeLabel: 'Front', type: 'fungus', typeLabel: 'Fungus', lastTreatedOn: '2026-10-26' },
+      { id: 'ta-weed-1', place: 'front', placeLabel: 'Front', type: 'weeds', typeLabel: 'Weeds', lastTreatedOn: '2026-10-26' },
+      { id: 'ta-weed-2', place: 'back', placeLabel: 'Back', type: 'weeds', typeLabel: 'Weeds', lastTreatedOn: '2026-10-26' },
+    ];
+    const LEAD_ITEM = { productId: P_LEAD, name: 'Lead WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
+    const weedMix = {
+      productIds: [P_LEAD],
+      groupProductIds: [P_LEAD],
+      byPlace: {
+        front: { mode: 'lead', productIds: [P_LEAD] },
+        back: { mode: 'lead', productIds: [P_LEAD] },
+      },
+    };
+    const base = makeRequest({
+      ctx: placeContext({
+        fastCompletePhase1: true,
+        addOns: [...ADD_ONS, LEAD_ITEM],
+        weedMix,
+        troubleAreas: areasBlock({ known }),
+      }),
+    });
+    const request = vi.fn((path, opts) => {
+      if (path.includes('/trouble-areas/ta-fung/clear')) {
+        order.push('clear:start');
+        return new Promise((resolve) => { resolveClear = () => { order.push('clear:end'); resolve({ ok: true }); }; });
+      }
+      if (path.includes('/complete')) { order.push('complete'); }
+      return base(path, opts);
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openSheet({ request, props: { catalog: [...CAT, { id: P_LEAD, name: 'Lead WG', category: 'herbicide', formulation: 'WG' }] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Treat Front, fungus' }));
+      expect(document.activeElement?.getAttribute('placeholder')).toBe('Search products');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Treat Front, weeds' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Treat Back, weeds' }));
+      const weedGroup = screen.getByRole('group', { name: 'Weed spots' });
+      expect(within(weedGroup).getByRole('button', { name: /^Front/ }).getAttribute('aria-pressed')).toBe('true');
+      expect(within(weedGroup).getByRole('button', { name: /^Back/ }).getAttribute('aria-pressed')).toBe('true');
+      typeArea(weedGroup, '100');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear Front, fungus' }));
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(order).toEqual(['clear:start']);
+      await analyze();
+      await waitFor(() => expect(completeButton().disabled).toBe(false));
+      fireEvent.click(completeButton());
+      await Promise.resolve();
+      expect(order).toEqual(['clear:start']);
+      resolveClear();
+      await waitFor(() => expect(order).toEqual(['clear:start', 'clear:end', 'complete']));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('Treat merges a second chinch place, refuses incompatible weed mixes or capped places, and failed clear halts Complete', async () => {
+    const BIF_ITEM = { productId: P_BIF, name: 'Atticus Talak 7.9 F', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000: 0.5, rateUnit: 'fl_oz', gateNotes: [] };
+    const LEAD_ITEM = { productId: P_LEAD, name: 'Lead WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
+    const BLIND_ITEM = { productId: P_BLIND, name: 'Blind Herbicide', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.149, rateUnit: 'oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
+    const known = [
+      { id: 'ta-ch-1', place: 'front', placeLabel: 'Front', type: 'chinch', typeLabel: 'Chinch bugs', lastTreatedOn: '2026-10-26' },
+      { id: 'ta-ch-2', place: 'back', placeLabel: 'Back', type: 'chinch', typeLabel: 'Chinch bugs', lastTreatedOn: '2026-10-26' },
+      { id: 'ta-ch-cap', place: 'left_side', placeLabel: 'Left side', type: 'chinch', typeLabel: 'Chinch bugs', lastTreatedOn: '2026-10-26' },
+      { id: 'ta-wd-1', place: 'front', placeLabel: 'Front', type: 'weeds', typeLabel: 'Weeds', lastTreatedOn: '2026-10-26' },
+      { id: 'ta-wd-2', place: 'back', placeLabel: 'Back', type: 'weeds', typeLabel: 'Weeds', lastTreatedOn: '2026-10-26' },
+    ];
+    const chinch = {
+      item: BIF_ITEM, note: null, rungIds: [P_ARENA, P_BIF], unreadableIds: [],
+      byPlace: {
+        front: { item: BIF_ITEM, note: null, unreadableIds: [] },
+        back: { item: BIF_ITEM, note: null, unreadableIds: [] },
+        left_side: { item: null, note: 'Limit reached', unreadableIds: [] },
+      },
+    };
+    const weedMix = {
+      productIds: [P_LEAD], groupProductIds: [P_LEAD, P_BLIND],
+      byPlace: {
+        front: { mode: 'replacement', productIds: [P_BLIND] },
+        back: { mode: 'lead', productIds: [P_LEAD] },
+      },
+    };
+    let completeHit = 0;
+    const base = makeRequest({
+      ctx: placeContext({
+        fastCompletePhase1: true,
+        treatmentGuide: true,
+        addOns: [...ADD_ONS, LEAD_ITEM, BLIND_ITEM],
+        chinch,
+        weedMix,
+        troubleAreas: areasBlock({ known }),
+      }),
+    });
+    const request = vi.fn((path, opts) => {
+      if (path.includes('/trouble-areas/ta-ch-1/clear')) return Promise.reject(new Error('network error'));
+      if (path.includes('/complete')) completeHit += 1;
+      return base(path, opts);
+    });
+    await openSheet({
+      request,
+      props: {
+        catalog: [
+          ...CAT,
+          { id: P_LEAD, name: 'Lead WG', category: 'herbicide', formulation: 'WG' },
+          { id: P_BLIND, name: 'Blind Herbicide', category: 'herbicide', formulation: 'WG' },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Treat Front, chinch bugs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Treat Back, chinch bugs' }));
+    const chinchRow = screen.getByRole('group', { name: 'Atticus Talak 7.9 F' });
+    expect(within(chinchRow).getByRole('button', { name: /^Front/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(chinchRow).getByRole('button', { name: /^Back/ }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Treat Left side, chinch bugs' }));
+    expect(document.activeElement?.getAttribute('placeholder')).toBe('Search products');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Treat Front, weeds' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Treat Back, weeds' }));
+    const weedGroup = screen.getByRole('group', { name: 'Weed spots' });
+    expect(within(weedGroup).getByRole('button', { name: /^Front/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(weedGroup).getByRole('button', { name: /^Back/ }).getAttribute('aria-pressed')).toBe('false');
+
+    typeArea(chinchRow, '100');
+    typeArea(weedGroup, '100');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Front, chinch bugs' }));
+    await analyze();
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    fireEvent.click(completeButton());
+    await screen.findByText('Could not clear it. Try again.');
+    expect(completeHit).toBe(0);
+  });
 });

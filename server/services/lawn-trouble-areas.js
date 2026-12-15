@@ -371,10 +371,10 @@ function ledgerPlace(serviceProduct) {
 const CLEAN_VISITS_TO_AUTO_EXPIRE = 2;
 
 function isRegularLawnVisit(svc) {
-  if (!svc) return false;
-  const raw = String(svc.service_type || '').toLowerCase();
-  if (!raw.includes('lawn')) return false;
-  return !svc.is_callback && !/re-?service|assessment|estimate/.test(raw);
+  if (!svc || svc.is_callback === true) return false;
+  const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
+  if (!isLawnTreatmentServiceType(svc.service_type)) return false;
+  return !/\b(re-?service|callback)\b/i.test(String(svc.service_type || ''));
 }
 
 function expiredAreaIds(candidates, priorDays, visitDay) {
@@ -404,17 +404,20 @@ async function autoExpireCleanAreas(trx, { svc, record, propertyId, treatedRows 
   const treatedKeys = new Set((treatedRows || []).map((r) => `${r.place}:${r.type}`));
   const candidates = active.filter((area) => !treatedKeys.has(`${area.place}:${area.type}`));
   if (!candidates.length) return 0;
-  const priorLawnDays = await trx('service_records as sr')
+  const priorLawnRows = await trx('service_records as sr')
     .join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
     .where('ss.property_id', propertyId)
     .where('sr.status', 'completed')
     .where('sr.id', '<>', record.id)
-    .whereRaw("LOWER(COALESCE(ss.service_type, '')) LIKE '%lawn%'")
-    .whereRaw("LOWER(COALESCE(ss.service_type, '')) NOT SIMILAR TO '%(re-?service|assessment|estimate)%'")
-    .whereRaw('COALESCE(ss.is_callback, false) = false')
     .where('sr.service_date', '<=', visitDay)
-    .select('sr.service_date');
-  const priorDays = [...new Set(priorLawnDays.map((r) => dayOf(r.service_date)).filter(Boolean))];
+    .whereRaw('COALESCE(ss.is_callback, false) = false')
+    .select('sr.service_date', 'ss.service_type', 'ss.is_callback');
+  const priorDays = [...new Set(
+    priorLawnRows
+      .filter((row) => isRegularLawnVisit(row))
+      .map((row) => dayOf(row.service_date))
+      .filter(Boolean),
+  )];
   const toExpireIds = expiredAreaIds(candidates, priorDays, visitDay);
   if (!toExpireIds.length) return 0;
   await trx('lawn_trouble_areas')
@@ -430,9 +433,9 @@ async function autoExpireCleanAreas(trx, { svc, record, propertyId, treatedRows 
  * Secondary to the completion: nothing happens while the gate is off, and a failed write is logged and never
  * fails the visit (savepointScope keeps the transaction usable).
  */
-async function recordStore(trx, { svc, record, products, inserted, catalog, confirm = null }) {
+async function recordStore(trx, { svc, record, products, inserted, catalog, confirm = null, resuming = false }) {
   const hasPlaced = Array.isArray(inserted) && inserted.some((sp) => sp.treated_place);
-  if (!live() || (!hasPlaced && !isRegularLawnVisit(svc))) return;
+  if (resuming || !live() || (!hasPlaced && !isRegularLawnVisit(svc))) return;
   const { savepointScope } = require('../utils/savepoint-read');
   try {
     // The server's staged sets (take-all rows, chinch rungs) classify the special products whatever the sheet said. They are read once, and
@@ -462,7 +465,7 @@ async function recordStore(trx, { svc, record, products, inserted, catalog, conf
       }
     });
   } catch (err) {
-    logger.warn(`[dispatch] trouble-area store write failed (non-blocking) for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
+    logger.warn(`[dispatch] trouble-area store write failed (non-blocking) for ${svc.id}: ${err?.code || 'Error'}`);
   }
 }
 

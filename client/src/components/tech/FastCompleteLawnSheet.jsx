@@ -111,14 +111,14 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
 import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
-import VisitFollowUpComposer from './VisitFollowUpComposer';
 import TechIrrigationCaptureCard from './TechIrrigationCaptureCard';
 import { LAWN_FINDINGS_TYPE } from '../../lib/lawn-fast-complete';
 import { detectServiceCategory } from '../../lib/service-colors';
@@ -147,7 +147,6 @@ import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
 import { Button, ActionFeedback, Input } from '../ui';
-import SawSomethingButton from './SawSomethingButton';
 import '../../styles/tech-workflow.css';
 
 // Mowing height the server accepts (turf_height_invalid outside it).
@@ -1951,69 +1950,6 @@ function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, lock
   );
 }
 
-function treatKnownWeedArea(place, { weedMix, addOns, catalog, setWeedPlaces, addProduct }) {
-  const placeDecision = weedMix.byPlace?.[place];
-  const ids = Array.isArray(placeDecision?.productIds) && placeDecision.productIds.length ? placeDecision.productIds : (weedMix.productIds || []);
-  const split = splitAddOns(addOns, weedMix, catalog);
-  setWeedPlaces([place]);
-  ids.map((id) => split.withProduct.find((item) => sameId(item.productId, id))).filter(Boolean)
-    .forEach((item) => addProduct(item.product, { planned: item, weedGroup: true, guided: 'weeds', source: 'tech_tap', place }));
-}
-
-function findChinchOffer(chinchDecision, place, catalog) {
-  const item = chinchDecision?.byPlace?.[place]?.item || chinchDecision?.item;
-  if (!item) return null;
-  const prod = (catalog || []).find((p) => sameId(p.id, item.productId));
-  return prod ? { prod, item } : null;
-}
-
-function treatKnownArea(area, deps) {
-  if (!area?.place) return;
-  if (area.type === 'weeds' && deps.weedMix) { treatKnownWeedArea(area.place, deps); return; }
-  if (area.type === 'chinch') {
-    const found = findChinchOffer(deps.chinchDecision, area.place, deps.catalog);
-    if (found) { deps.addProduct(found.prod, { planned: found.item, guided: 'chinch', source: 'tech_tap', place: area.place }); return; }
-  }
-  document.querySelector('[aria-label="Search lawn products"]')?.focus?.();
-}
-
-function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior, disabled, onOpen }) {
-  if (!eligible) return null;
-  const savedHere = traced || hasCurrent === true;
-  return (
-    <section className="tech-visit-choice-section" aria-label="Treatment zone map">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Treatment zone map</h3>
-        {(savedHere || hasPrior) && <span className="tech-visit-muted">{savedHere ? 'Saved' : 'Prior outline on file'}</span>}
-      </div>
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
-        {savedHere ? 'Edit saved lawn outline (optional)' : 'Outline the treated lawn (optional)'}
-      </Button>
-    </section>
-  );
-}
-
-function LawnWrapUpFooter({ service, phase1, wrapUp, locked }) {
-  const inlineComposer = Boolean(wrapUp.enabled && wrapUp.view.composerMeta?.enabled);
-  return (
-    <>
-      {inlineComposer && (
-        <VisitFollowUpComposer
-          meta={wrapUp.view.composerMeta}
-          state={wrapUp.view.composer}
-          willReview={wrapUp.view.willReview}
-          reviewHint={wrapUp.view.hint}
-          disabled={locked}
-        />
-      )}
-      <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} hideComposer={inlineComposer} />
-      <div className="mt-2 flex justify-start">
-        <SawSomethingButton service={service} disabled={locked} />
-      </div>
-    </>
-  );
-}
-
 function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, refreshPlaces, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   // From the context's findingsType only (the live profile), never the schedule row.
@@ -2118,10 +2054,6 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     if (gone?.type === 'take_all') setClearedPlaces((prev) => [...prev, gone.place]);
   }, [request, base, placeCtx]);
   const chinchDecision = effectiveChinch(guide, placeCtx);
-  const treatArea = useCallback(
-    (area) => treatKnownArea(area, { weedMix, addOns: sheetCtx.addOns, catalog, chinchDecision, setWeedPlaces, addProduct: products.addProduct }),
-    [weedMix, sheetCtx.addOns, catalog, chinchDecision, products.addProduct],
-  );
   const rows = useMemo(
     () => {
       const spotted = products.rows.map((row) => withSpotArea(row, { spotRules: ctx.spotRules, weedMix, weedArea }));
@@ -2138,8 +2070,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   useEffect(() => { pruneRefused(JSON.parse(doseKey)); }, [doseKey, pruneRefused]);
   // The Wrap-up: the full form's bottom section.
   const phase1 = ctx.fastCompletePhase1 === true;
-  // SawSomethingButton renders once for off-camera flags; keep spotFlagEnabled off to avoid a duplicate button in Wrap-up.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows, (row) => row.method), spotFlagEnabled: false, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows, (row) => row.method), spotFlagEnabled: phase1, onChecking: onWrapChecking });
   // Why the property areas hold Complete: the first read has not answered, or a
   // refresh after a refused completion has not brought a fresh version yet (or
   // failed: PropertyServiceAreas shows the error with Retry).
@@ -2204,6 +2135,10 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     // With a catalog the search sits in the Products section: no sheet to open.
     inline: true,
   });
+  const treatArea = useCallback(
+    (area) => treatKnownArea(area, { weedMix, areas, addOns: sheetCtx.addOns, catalog, chinchDecision, rows, setWeedPlaces, addProduct: products.addProduct, updateRow: products.updateRow, openPicker: picker.button.onClick, splitAddOns, weedPlaceChoices, chinchPlaceChoices, catalogProductFor }),
+    [weedMix, areas, sheetCtx.addOns, catalog, chinchDecision, rows, products.addProduct, products.updateRow, picker.button.onClick],
+  );
 
   const guideHold = guideHoldReason({ gov, status: guideStatus });
   const tetrinoRecorded = !sheetCtx.tetrinoScout || tetrinoScoutSaved === tetrinoScoutSignature;
@@ -2220,14 +2155,14 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const footerWarnings = [...limitWarningsOf(rows), ...heldPlaceWarningsOf(rows), ...tetrinoWarnings, ...missingAreaWarningsOf(rows, lawnSqft)];
   const buildBody = () => ({ ...completionBody({ newSod, form: addonCheck.withNote(form), rows, ctx: sheetCtx, assessmentId, gaugeHeightIn, lawnSqft, propertyAreas: propertyAreas.data, explicitArea: propertyAreas.explicit, typed, tipsAvailable, guideCards: guideCardsOf(guide), guideChecks, chinchTap, tetrinoScout: sheetCtx.tetrinoScout && tetrinoRecorded ? tetrinoScout : null, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...addonCheck.notDoneField() });
   usePrepareRecommendations({ base, request, ctx: sheetCtx, missingReason, locked, assessmentId, rows });
-  const submit = async () => {
+  const submitAfterClears = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
-    await clearFlushRef.current?.();
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.map((row) => row.name).join(', ');
     submission.submit(buildBody, [names, 'Lawn assessment confirmed'].filter(Boolean).join(' · '));
   };
+  const submit = useFlushClearsBeforeSubmit({ clearFlushRef, onLock: onWrapChecking, onReady: submitAfterClears });
   // The tracer opens over the sheet, as the pest sheet's does.
   const openTracer = () => onOverlay(
     <TechTreatmentZoneModal

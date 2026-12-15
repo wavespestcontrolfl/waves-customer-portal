@@ -33,7 +33,11 @@ function makeFakeTrx({ activeAreas = [], priorLawnDates = [] }) {
         where(...args) { whereCalls.push(args); return q; },
         whereRaw() { return q; },
         select() {
-          return Promise.resolve(priorLawnDates.map((d) => ({ service_date: d })));
+          return Promise.resolve(priorLawnDates.map((d) => (
+            typeof d === 'string'
+              ? { service_date: d, service_type: 'Every 6 Weeks Lawn Care Service', is_callback: false }
+              : d
+          )));
         },
       };
       return q;
@@ -126,8 +130,8 @@ describe('lawn-trouble-areas autoExpireCleanAreas', () => {
   });
 
   test('recordStore skips auto-expiration when treatment classification confirmation fails', async () => {
-    const prevGate = process.env.GATE_LAWN_TROUBLE_AREAS;
-    process.env.GATE_LAWN_TROUBLE_AREAS = 'on';
+    const featureGates = require('../config/feature-gates');
+    const gateSpy = jest.spyOn(featureGates, 'lawnTroubleAreasLive').mockReturnValue(true);
     try {
       const { trx, updates } = makeFakeTrx({
         activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
@@ -138,14 +142,95 @@ describe('lawn-trouble-areas autoExpireCleanAreas', () => {
         svc: regularSvc,
         record,
         products: [{ productId: prodId, treatedPlace: 'front' }],
-        inserted: [{ product_id: prodId, treated_place: 'front' }],
+        inserted: [{ product_id: prodId, treated_place: 'front', application_method: 'spot_treatment' }],
         catalog: new Map([[prodId, { id: prodId, name: 'Artavia 2 SC', category: 'fungicide' }]]),
         confirm: () => Promise.reject(new Error('plan unavailable')),
       });
       expect(updates).toEqual([]);
     } finally {
-      if (prevGate === undefined) delete process.env.GATE_LAWN_TROUBLE_AREAS;
-      else process.env.GATE_LAWN_TROUBLE_AREAS = prevGate;
+      gateSpy.mockRestore();
     }
+  });
+
+  test('recordStore auto-expires on 0-product completed regular lawn visits and skips on resume', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const featureGates = require('../config/feature-gates');
+    const gateSpy = jest.spyOn(featureGates, 'lawnTroubleAreasLive').mockReturnValue(true);
+    try {
+      const { trx, updates } = makeFakeTrx({
+        activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
+        priorLawnDates: ['2026-09-11', '2026-10-26'],
+      });
+      await recordStore(trx, { svc: regularSvc, record, products: [], inserted: [], catalog: new Map() });
+      expect(updates).toHaveLength(1);
+      expect(updates[0].ids).toEqual(['a1']);
+
+      const { trx: resumeTrx, updates: resumeUpdates } = makeFakeTrx({
+        activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
+        priorLawnDates: ['2026-09-11', '2026-10-26'],
+      });
+      await recordStore(resumeTrx, { svc: regularSvc, record, products: [], inserted: [], catalog: new Map(), resuming: true });
+      expect(resumeUpdates).toEqual([]);
+
+      const completionSrc = fs.readFileSync(path.join(__dirname, '../services/complete-scheduled-service.js'), 'utf8');
+      expect(completionSrc).toMatch(/createComplianceRecords\(record\.id,\s*\{\s*trx\s*\}\);\s*\}\s*\/\/[^\n]*\n\s*await require\('\.\.\/services\/lawn-trouble-areas'\)\.recordStore\(/);
+    } finally {
+      gateSpy.mockRestore();
+    }
+  });
+
+  test('non-treatment lawn visits (dethatching, plugging, top dressing, inspection) never trigger or count toward auto-expiration', async () => {
+    const nonTreatments = ['Lawn Dethatching', 'Lawn Plugging', 'Lawn Top Dressing', 'Lawn Health Inspection'];
+    for (const serviceType of nonTreatments) {
+      const { trx, updates } = makeFakeTrx({
+        activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
+        priorLawnDates: ['2026-09-11', '2026-10-26'],
+      });
+      expect(await autoExpireCleanAreas(trx, {
+        svc: { ...regularSvc, service_type: serviceType },
+        record,
+        propertyId: propId,
+        treatedRows: [],
+      })).toBe(0);
+      expect(updates).toEqual([]);
+    }
+
+    const { trx: histTrx, updates: histUpdates } = makeFakeTrx({
+      activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
+      priorLawnDates: [
+        { service_date: '2026-10-26', service_type: 'Lawn Dethatching', is_callback: false },
+        { service_date: '2026-11-15', service_type: 'Lawn Health Inspection', is_callback: false },
+      ],
+    });
+    expect(await autoExpireCleanAreas(histTrx, { svc: regularSvc, record, propertyId: propId, treatedRows: [] })).toBe(0);
+    expect(histUpdates).toEqual([]);
+  });
+
+  test('autoExpireCleanAreas compiles valid PostgreSQL SQL with matching bindings (no stray ? placeholder in whereRaw)', async () => {
+    const knexLib = require('knex');
+    const pgBuilder = knexLib({ client: 'pg' });
+    const compiled = [];
+    const spyTrx = (table) => {
+      const qb = pgBuilder(table);
+      const origSelect = qb.select.bind(qb);
+      qb.select = (...cols) => {
+        const resQb = origSelect(...cols);
+        const sqlObj = resQb.toSQL().toNative();
+        compiled.push({ table, sql: sqlObj.sql, bindings: sqlObj.bindings });
+        if (table === 'lawn_trouble_areas') {
+          return Promise.resolve([{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }]);
+        }
+        return Promise.resolve([]);
+      };
+      return qb;
+    };
+    spyTrx.fn = { now: () => pgBuilder.fn.now() };
+    await autoExpireCleanAreas(spyTrx, { svc: regularSvc, record, propertyId: propId, treatedRows: [] });
+    const priorQuery = compiled.find((c) => c.table === 'service_records as sr');
+    expect(priorQuery).toBeTruthy();
+    const placeholders = priorQuery.sql.match(/\$\d+/g) || [];
+    expect(placeholders).toHaveLength(priorQuery.bindings.length);
+    expect(priorQuery.sql).not.toMatch(/SIMILAR TO/i);
   });
 });

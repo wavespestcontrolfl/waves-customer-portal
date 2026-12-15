@@ -143,7 +143,6 @@ describe('wrapUp key in the context', () => {
     const wrap = await screen.findByRole('heading', { name: 'Wrap-up' });
     const map = screen.getByRole('heading', { name: 'Treatment zone map' });
     expect(map.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
     await confirmAssessment();
     const body = await complete();
     expect(body).toMatchObject(FOUR_FLAGS);
@@ -173,14 +172,14 @@ describe('wrapUp key in the context', () => {
     await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
   });
 
-  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line and keeps a single office-flag button without duplicating Spot & Flag', async () => {
+  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line, renders one Saw something button, and preserves Spot & flag inside Wrap-up', async () => {
     await openSheet({ request: makeRequest({ contextExtra: { fastCompletePhase1: true } }) });
     const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
     const zoneMap = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(zoneMap.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /Saw something/i })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
-    expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
   });
 
   test('inline follow-up & review composer stays aligned above Wrap-up without extra expand click and untouched payload/SMS stay byte-identical', async () => {

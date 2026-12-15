@@ -94,7 +94,7 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   const [failedId, setFailedId] = useState(null);
   const [committingIds, setCommittingIds] = useState({});
   const timersRef = useRef(new Map());
-  const committingRef = useRef(new Set());
+  const inFlightRef = useRef(new Map());
   const clearRef = useRef(clear);
   clearRef.current = clear;
 
@@ -108,8 +108,6 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   }, []);
 
   const setCommitting = useCallback((id, active) => {
-    if (active) committingRef.current.add(id);
-    else committingRef.current.delete(id);
     setCommittingIds((prev) => {
       if (active) return { ...prev, [id]: true };
       if (!prev[id]) return prev;
@@ -119,32 +117,39 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
     });
   }, []);
 
-  const commitClear = useCallback(async (id) => {
-    if (committingRef.current.has(id)) return;
+  const commitClear = useCallback((id) => {
+    const existing = inFlightRef.current.get(id);
+    if (existing) return existing;
     const timer = timersRef.current.get(id);
     if (timer) {
       clearTimeout(timer);
       timersRef.current.delete(id);
     }
     setCommitting(id, true);
-    try {
-      await clearRef.current(id);
-      dropPending(id);
-    } catch {
-      dropPending(id);
-      setFailedId(id);
-    } finally {
-      setCommitting(id, false);
-    }
+    const request = Promise.resolve()
+      .then(() => clearRef.current(id))
+      .then(() => { dropPending(id); return true; })
+      .catch(() => { dropPending(id); setFailedId(id); return false; })
+      .finally(() => { inFlightRef.current.delete(id); setCommitting(id, false); });
+    inFlightRef.current.set(id, request);
+    return request;
   }, [dropPending, setCommitting]);
 
   const flushPending = useCallback(async () => {
-    const ids = [...timersRef.current.keys()];
-    if (ids.length) await Promise.allSettled(ids.map((id) => commitClear(id)));
+    const started = [...timersRef.current.keys()].map((id) => commitClear(id));
+    const all = [...new Set([...started, ...inFlightRef.current.values()])];
+    if (!all.length) return true;
+    const outcomes = await Promise.all(all);
+    return outcomes.every(Boolean);
   }, [commitClear]);
 
   useEffect(() => {
-    if (flushRef) flushRef.current = flushPending;
+    if (flushRef) {
+      flushRef.current = {
+        hasPending: () => timersRef.current.size > 0 || inFlightRef.current.size > 0,
+        flush: flushPending,
+      };
+    }
     return () => { if (flushRef) flushRef.current = null; };
   }, [flushRef, flushPending]);
 
@@ -157,7 +162,7 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   }, []);
 
   const startClear = (id) => {
-    if (timersRef.current.has(id) || committingRef.current.has(id)) return;
+    if (timersRef.current.has(id) || inFlightRef.current.has(id)) return;
     setFailedId((prev) => (prev === id ? null : prev));
     setPendingIds((prev) => ({ ...prev, [id]: true }));
     if (clearDelayMs <= 0) { void commitClear(id); return; }
@@ -165,7 +170,7 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   };
 
   const undoClear = (id) => {
-    if (committingRef.current.has(id)) return;
+    if (inFlightRef.current.has(id)) return;
     const timer = timersRef.current.get(id);
     if (timer) { clearTimeout(timer); timersRef.current.delete(id); }
     dropPending(id);
