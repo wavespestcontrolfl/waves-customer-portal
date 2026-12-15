@@ -256,14 +256,42 @@ postgres('same-start visits check on Postgres', () => {
       created_at: new Date('2040-01-08T12:00:00Z'),
     });
 
-    // 5. Adding a 3rd live visit onto the intentional pair (p1, p2) -> ALL 3 must alert.
+    // 5. Date-only move (new_window null) matches only its preserved original_window, never a different later start time.
+    const dateOnlyMismatch = await pair(cust, {
+      scheduled_date: '2040-01-22', window_start: '13:00', window_end: '14:00', technician_id: tech, property_id: propA,
+      created_at: new Date('2040-01-01T12:00:00Z'),
+    });
+    await trx('reschedule_log').insert({
+      scheduled_service_id: dateOnlyMismatch[1].id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-22',
+      original_window: '09:00-10:00', new_window: null, initiated_by: 'admin', reason_code: 'manual', created_at: new Date('2040-01-05T12:00:00Z'),
+    });
+
+    // 6. Superseded intentional placement followed by a later customer move -> MUST alert.
+    const supersededPair = await pair(cust, {
+      scheduled_date: '2040-01-23', window_start: '14:00', window_end: '15:00', technician_id: tech, property_id: propA,
+      created_at: new Date('2040-01-01T12:00:00Z'),
+    });
+    await trx('reschedule_log').insert([
+      {
+        scheduled_service_id: supersededPair[1].id, customer_id: cust, original_date: '2040-01-14', new_date: '2040-01-23',
+        original_window: '10:00-11:00', new_window: '14:00-15:00', initiated_by: 'auto_dispatch', reason_code: 'co_visit',
+        created_at: new Date('2040-01-04T12:00:00Z'),
+      },
+      {
+        scheduled_service_id: supersededPair[1].id, customer_id: cust, original_date: '2040-01-23', new_date: '2040-01-23',
+        original_window: '14:00-15:00', new_window: '15:00-16:00', initiated_by: 'customer_self_serve', reason_code: 'customer',
+        created_at: new Date('2040-01-06T12:00:00Z'),
+      },
+    ]);
+
+    // 7. Adding a 3rd live visit onto the intentional pair (p1, p2) -> ALL 3 must alert.
     const thirdVisit = await visit(cust, {
       scheduled_date: '2040-01-18', window_start: '11:00', window_end: '12:00', technician_id: tech, property_id: propA,
       service_type: 'Mosquito Service',
     });
 
     const rows = (await _findSameStartVisits(TODAY)).filter((r) => String(r.customer_id) === cust);
-    expect(ids(rows)).toEqual(ids([...twoProps, ...dupService, olderMoved, laterAccidental, p1, p2, thirdVisit]));
+    expect(ids(rows)).toEqual(ids([...twoProps, ...dupService, olderMoved, laterAccidental, ...dateOnlyMismatch, ...supersededPair, p1, p2, thirdVisit]));
   });
 
   test('one bell through the watchdog: raised, a new day rings, a fixed day is quiet, the split closes it, a comeback rings', async () => {

@@ -86,12 +86,22 @@ function excludeIntentionalCoVisitPair(query, { TERMINAL_TRACK_STATES, heldVisit
       .whereRaw('a.property_id = b.property_id')
       .whereRaw("LOWER(BTRIM(COALESCE(a.service_type, ''))) <> LOWER(BTRIM(COALESCE(b.service_type, '')))")
       .whereExists(function intentionalPlacement() {
+        const placementSql = "(r2.original_date IS DISTINCT FROM r2.new_date OR (NULLIF(r2.new_window, '') IS NOT NULL"
+          + " AND LEFT(SPLIT_PART(COALESCE(r2.original_window, ''), '-', 1), 5) IS DISTINCT FROM LEFT(SPLIT_PART(r2.new_window, '-', 1), 5)))";
         this.select(1)
           .from('reschedule_log as rl')
           .whereRaw('rl.new_date = a.scheduled_date')
           .whereIn('rl.initiated_by', INTENTIONAL_CO_VISIT_INITIATORS)
-          .whereRaw('(rl.new_window IS NULL OR LEFT(rl.new_window, 5) = LEFT(a.window_start::text, 5))')
-          .whereRaw('((rl.scheduled_service_id = a.id AND rl.created_at >= b.created_at) OR (rl.scheduled_service_id = b.id AND rl.created_at >= a.created_at))');
+          .whereRaw("LEFT(SPLIT_PART(COALESCE(NULLIF(rl.new_window, ''), rl.original_window, ''), '-', 1), 5) = LEFT(a.window_start::text, 5)")
+          .whereRaw('((rl.scheduled_service_id = a.id AND rl.created_at >= b.created_at) OR (rl.scheduled_service_id = b.id AND rl.created_at >= a.created_at))')
+          .whereNotExists(function supersededPlacement() {
+            this.select(1)
+              .from('reschedule_log as r2')
+              .whereRaw('r2.scheduled_service_id = rl.scheduled_service_id')
+              .whereNotNull('r2.new_date')
+              .whereRaw('r2.created_at > rl.created_at')
+              .whereRaw(placementSql);
+          });
       })
       .whereNotExists(function thirdVisitOnSameSlot() {
         const third = this.select(1)
