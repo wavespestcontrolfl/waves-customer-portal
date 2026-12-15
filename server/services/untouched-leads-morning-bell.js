@@ -383,7 +383,7 @@ const trackedMorningIds = (meta) => {
   return Array.isArray(tracked) ? tracked.map(String) : [];
 };
 
-function buildQuietRefreshPatch(row, meta, remainingLeads, trackedIds, now) {
+function buildQuietRefreshPatch(conn, row, meta, remainingLeads, trackedIds, now) {
   const alert = composeUntouchedLeadsAlert(remainingLeads, now);
   const composed = composeMorningQuiet(alert.spec);
   const stored = NotificationService.normalizeAdminText({
@@ -398,12 +398,14 @@ function buildQuietRefreshPatch(row, meta, remainingLeads, trackedIds, now) {
     && (row.detail ?? null) === nextDetail
     && (row.link ?? null) === (composed.link ?? null));
   if (sameDisplay && sameIdList(prevIds, nextIds)) return null;
+  const metaPatch = { tracked_untouched_lead_ids: trackedIds, untouched_lead_ids: nextIds };
+  // Atomic jsonb merge so concurrent Reopen quietHoldFrom / rungAt updates are never clobbered.
   return {
     title: stored.title,
     body: stored.body,
     detail: nextDetail,
     link: composed.link,
-    metadata: JSON.stringify({ ...meta, tracked_untouched_lead_ids: trackedIds, untouched_lead_ids: nextIds }),
+    metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(metaPatch)]),
   };
 }
 
@@ -428,7 +430,7 @@ async function settleUntouchedLeadsMorningBell({ now = new Date(), conn = db, ju
       continue;
     }
     if (row.done_at) continue;
-    const patch = buildQuietRefreshPatch(row, meta, remaining, listed, now);
+    const patch = buildQuietRefreshPatch(conn, row, meta, remaining, listed, now);
     if (!patch) continue;
     const updated = await conn('notifications').where({ id: row.id }).whereNull('done_at').update(patch);
     if (updated) refreshed += 1;

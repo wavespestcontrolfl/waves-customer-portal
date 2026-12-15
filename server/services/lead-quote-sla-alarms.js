@@ -23,7 +23,7 @@ const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { isInternalTestCustomerId, INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-queue');
-const { raiseAdminAlert, composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { raiseAdminAlert, composeAdminAlert, breaksAlertRules, cutAtWord, MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName, fitAction, listWords } = require('./admin-alert-names');
 const { sameProperty } = require('./estimate-draft-retire');
 const { phoneIdentityKey } = require('../utils/phone');
@@ -87,7 +87,7 @@ function safeAlertName(raw, fallback) {
     .replace(/\b[0-9a-f]{12,}\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned || fallback;
+  return cleaned && !breaksAlertRules(cleaned) ? cleaned : fallback;
 }
 
 function isWithinOfficeHoursET(now = new Date(), calendar = OPEN_CALENDAR) {
@@ -776,6 +776,19 @@ function composeEodCopyFields(drafts, unquotedCalls, moneyPart) {
   };
 }
 
+function composeEodSafe(spec) {
+  try {
+    return composeAdminAlert(spec);
+  } catch (err) {
+    if (err.code !== 'ADMIN_ALERT_RULE') throw err;
+    return {
+      headline: cutAtWord([spec.area, spec.action].filter(Boolean).join(' — '), MAX_HEADLINE_CHARS),
+      why: spec.why,
+      link: spec.link,
+    };
+  }
+}
+
 function composeUnsentDraftsAlert(drafts = [], unquotedCalls = []) {
   const total = drafts.reduce((sum, d) => sum + estimateDollarValue(d), 0);
   const fields = composeEodCopyFields(drafts, unquotedCalls, total > 0 ? ` (${formatWholeDollars(total)})` : '');
@@ -789,7 +802,7 @@ function composeUnsentDraftsAlert(drafts = [], unquotedCalls = []) {
     doneWhen: 'count_zero',
     link: fields.link,
   };
-  const composed = composeAdminAlert(spec);
+  const composed = composeEodSafe(spec);
   const detail = [
     ...drafts.map((d) => {
       const val = estimateDollarValue(d);
@@ -1006,9 +1019,9 @@ function eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds
   ].every(([a, b]) => a === b);
 }
 
-function buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls, trackedDraftIds, trackedCallIds) {
+function buildQuietEodRefreshPatch(conn, row, meta, remainingDrafts, remainingCalls, trackedDraftIds, trackedCallIds) {
   const sortedDrafts = [...remainingDrafts].sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a)
-    || asTime(a.created_at) - asTime(b.created_at));
+    || asTime(b.created_at) - asTime(a.created_at));
   const alert = composeUnsentDraftsAlert(sortedDrafts, remainingCalls);
   const stored = NotificationService.normalizeAdminText({
     category: 'alert', title: alert.composed.headline, body: alert.composed.why, detail: alert.detail,
@@ -1016,17 +1029,20 @@ function buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls, t
   const nextDraftIds = sortedDrafts.map((d) => String(d.id));
   const nextCallIds = remainingCalls.map((c) => String(c.id));
   if (eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds)) return null;
-  const nextMeta = { ...meta, unsent_draft_ids: nextDraftIds, total_dollars: alert.total };
-  if (trackedDraftIds.length) nextMeta.tracked_unsent_draft_ids = trackedDraftIds;
-  if (trackedCallIds.length) nextMeta.tracked_unquoted_call_lead_ids = trackedCallIds;
-  if (nextCallIds.length) nextMeta.unquoted_call_lead_ids = nextCallIds;
-  else delete nextMeta.unquoted_call_lead_ids;
+  const metaPatch = { unsent_draft_ids: nextDraftIds, total_dollars: alert.total };
+  if (trackedDraftIds.length) metaPatch.tracked_unsent_draft_ids = trackedDraftIds;
+  if (trackedCallIds.length) metaPatch.tracked_unquoted_call_lead_ids = trackedCallIds;
+  if (nextCallIds.length) metaPatch.unquoted_call_lead_ids = nextCallIds;
+  // Atomic jsonb merge so concurrent Reopen quietHoldFrom / rungAt updates are never clobbered.
+  const metadata = nextCallIds.length
+    ? conn.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(metaPatch)])
+    : conn.raw("(COALESCE(metadata, '{}'::jsonb) - 'unquoted_call_lead_ids') || ?::jsonb", [JSON.stringify(metaPatch)]);
   return {
     title: stored.title,
     body: stored.body,
     detail: stored.detail ?? null,
     link: alert.composed.link,
-    metadata: JSON.stringify(nextMeta),
+    metadata,
   };
 }
 
@@ -1064,7 +1080,7 @@ async function settleOneEodBell(conn, row, ctx) {
     await closeOpenEodBell(conn, row.id, settledEodResolution(listed, listedCalls), ctx.now);
     return 'closed';
   }
-  const patch = buildQuietEodRefreshPatch(row, meta, remainingDrafts, remainingCalls, listed, listedCalls);
+  const patch = buildQuietEodRefreshPatch(conn, row, meta, remainingDrafts, remainingCalls, listed, listedCalls);
   if (!patch) return 'open';
   const updated = await conn('notifications').where({ id: row.id }).whereNull('done_at').update(patch);
   return updated ? 'refreshed' : 'open';

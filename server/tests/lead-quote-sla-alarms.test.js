@@ -951,13 +951,17 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(patch.title).toContain('$868');
     expect(patch.title).not.toContain('Alex');
     expect(patch.link).toBe('/admin/estimates?editEstimateId=est-open');
-    const nextMeta = JSON.parse(patch.metadata);
-    expect(nextMeta.unsent_draft_ids).toEqual(['est-open']);
-    expect(nextMeta.tracked_unsent_draft_ids).toEqual(['est-sent', 'est-open']);
-    expect(nextMeta.total_dollars).toBe(868);
-    expect(nextMeta.rungAt).toBe(rungAt);
+    expect(patch.metadata.sql).toContain("COALESCE(metadata, '{}'::jsonb)");
+    const metaPatch = JSON.parse(patch.metadata.binds[0]);
+    expect(metaPatch).toEqual({
+      unsent_draft_ids: ['est-open'],
+      tracked_unsent_draft_ids: ['est-sent', 'est-open'],
+      total_dollars: 868,
+    });
+    const nextMeta = { dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-14`, rungAt, ...metaPatch };
 
-    // If a previously booked draft's booking is later cancelled, tracked_unsent_draft_ids rediscovers it on the next sweep.
+    // If a previously booked draft's booking is later cancelled, tracked_unsent_draft_ids rediscovers it on the next sweep
+    // and forbidden tokens in a customer name fall back safely without throwing ADMIN_ALERT_RULE.
     const rediscoveredUpdates = [];
     let estCallRe = 0;
     const connRediscovered = makeFakeConn({
@@ -970,7 +974,7 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
         estCallRe += 1;
         return estCallRe === 1
           ? [
-            { id: 'est-sent', status: 'draft', customer_id: 'c-1', customer_name: 'Alex Sample', annual_total: 700, sent_at: null, archived_at: null, created_at: '2026-12-14T18:00:00Z' },
+            { id: 'est-sent', status: 'draft', customer_id: 'c-1', customer_name: 'Alex bad_snake_name', annual_total: 700, sent_at: null, archived_at: null, created_at: '2026-12-14T18:00:00Z' },
             { id: 'est-open', status: 'draft', customer_id: 'c-2', customer_name: 'Jordan Example', service_interest: 'Lawn Care', annual_total: 868, sent_at: null, archived_at: null, created_at: '2026-12-14T19:00:00Z' },
           ]
           : [];
@@ -979,8 +983,8 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     });
     const resRediscovered = await settleUnsentDraftQuotesAlarm({ now, conn: connRediscovered });
     expect(resRediscovered).toEqual({ checked: 1, closed: 0, refreshed: 1 });
-    expect(JSON.parse(rediscoveredUpdates[0].metadata).unsent_draft_ids).toEqual(['est-open', 'est-sent']);
-    expect(JSON.parse(rediscoveredUpdates[0].metadata).total_dollars).toBe(1568);
+    expect(JSON.parse(rediscoveredUpdates[0].metadata.binds[0]).unsent_draft_ids).toEqual(['est-open', 'est-sent']);
+    expect(JSON.parse(rediscoveredUpdates[0].metadata.binds[0]).total_dollars).toBe(1568);
 
     // Same-count dollar edit refreshes text + total quietly too.
     const sameCountUpdates = [];
@@ -1015,7 +1019,7 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     });
     const resSameCount = await settleUnsentDraftQuotesAlarm({ now, conn: connSameCount });
     expect(resSameCount).toEqual({ checked: 1, closed: 0, refreshed: 1 });
-    expect(JSON.parse(sameCountUpdates[0].metadata).total_dollars).toBe(868);
+    expect(JSON.parse(sameCountUpdates[0].metadata.binds[0]).total_dollars).toBe(868);
 
     // Concurrent dismissal between select and update affects 0 rows and never creates a replacement bell.
     let estCall3 = 0;

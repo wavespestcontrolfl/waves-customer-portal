@@ -288,16 +288,19 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
     expect(updates[0].read_at).toBeUndefined();
     expect(updates[0].done_at).toBeUndefined();
     expect(updates[0].created_at).toBeUndefined();
-    const meta = JSON.parse(updates[0].metadata);
-    expect(meta.untouched_lead_ids).toEqual(['l-viewed']);
-    expect(meta.tracked_untouched_lead_ids).toEqual(['l-called', 'l-viewed']);
-    expect(meta.rungAt).toBe('2026-12-15T13:35:00Z');
+    expect(updates[0].metadata.sql).toContain("COALESCE(metadata, '{}'::jsonb) || ?::jsonb");
+    const metaPatch = JSON.parse(updates[0].metadata.binds[0]);
+    expect(metaPatch).toEqual({
+      tracked_untouched_lead_ids: ['l-called', 'l-viewed'],
+      untouched_lead_ids: ['l-viewed'],
+    });
+    const mergedMeta = { ...openBells[0].metadata, ...metaPatch };
 
     // If staff reopen l-called on a later sweep, tracked_untouched_lead_ids rediscovers it and mixed lists use neutral staff-follow-up copy.
     const reopenUpdates = [];
     const reopenConn = makeFakeConn({
       notifications: (op, _state, patch) => {
-        if (op === 'select') return [{ ...openBells[0], ...updates[0], metadata: meta }];
+        if (op === 'select') return [{ ...openBells[0], ...updates[0], metadata: mergedMeta }];
         if (op === 'update') { reopenUpdates.push(patch); return 1; }
         return [];
       },
@@ -317,7 +320,7 @@ describe('Daily morning untouched-leads bell (24h–14d, cross-channel, $0, zero
     expect(reopenRes).toEqual({ checked: 1, closed: 0, refreshed: 1 });
     expect(reopenUpdates[0].body).toMatch(/^No staff follow-up yet:/);
     expect(reopenUpdates[0].body).toContain('Unnamed lead');
-    expect(JSON.parse(reopenUpdates[0].metadata).untouched_lead_ids).toEqual(['l-called', 'l-viewed']);
+    expect(JSON.parse(reopenUpdates[0].metadata.binds[0]).untouched_lead_ids).toEqual(['l-called', 'l-viewed']);
   });
 
   test('shared-customer callback fallback counts outbound callbacks carrying origin_lead_id while still excluding inbound origin calls and matching CallSid', async () => {
