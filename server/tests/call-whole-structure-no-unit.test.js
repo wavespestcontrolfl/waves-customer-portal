@@ -902,6 +902,12 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2({ property: { property_type: 'multi_family', whole_building_occupancy_final: false } }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We need WDO for just our unit in the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We need WDO for just the left side of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: This is a duplex. Please inspect the left side only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We are in Lot 12 and need a WDO inspection.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', service_address_occupancy: 'commercial' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'mobile_home', service_address: { raw_text: '100 Example Loop lot 12 Parrish FL 34219', street_line_1: '100 Example Loop' } },
+    }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({
       property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop', street_line_1: '100 Example Loop', street_line_2: 'B' } },
     }))).toBe(AV_UNIT_MISSING);

@@ -1252,7 +1252,7 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\.\s*#?|\s+#?)[a-z0-9]+|units?|bay\s*#?\s*\d+[a-z]?|bay\s+[a-z]\b|(?:our|my|the|this|that|each|single|one)\s+bay\b|(?:(?:left|right|north|south|east|west|front|back|one|our|my|this|that|just\s+the)\s+(?:side|half)|half)\s+of\s+(?:the\s+)?(?:duplex|triplex|fourplex|building|house|property)\b|strip\s+(?:mall|center|centre)|shopping\s+(?:center|centre)|multi-tenant|tenant\s+space|space\s*#?\s*\d+)\b|#\s*[a-z0-9]+\b/i;
+const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\.\s*#?|\s+#?)[a-z0-9]+|units?|(?:lot|spc|space)\s*#?\s*\d+[a-z]?|bay\s*#?\s*\d+[a-z]?|bay\s+[a-z]\b|(?:our|my|the|this|that|each|single|one)\s+bay\b|(?:left|right|north|south|east|west|front|back|one|our|my|this|that)\s+(?:side|half)\b|half\s+of\s+(?:the\s+)?(?:duplex|triplex|fourplex|building|house|property)\b|strip\s+(?:mall|center|centre)|shopping\s+(?:center|centre)|multi-tenant|tenant\s+space)\b|#\s*[a-z0-9]+\b/i;
 
 function isWholeStructureService({ serviceKey = null } = {}) {
   return !!serviceKey && WHOLE_STRUCTURE_SERVICE_KEYS.has(String(serviceKey));
