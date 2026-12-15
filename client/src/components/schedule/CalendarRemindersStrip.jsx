@@ -549,7 +549,7 @@ export function EditReminderModal({
       role="dialog"
       aria-modal="true"
       aria-label="Edit reminder"
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-3 pt-8 pb-44"
+      className="fixed inset-0 z-[120] flex items-start justify-center overflow-y-auto bg-black/40 px-3 pt-8 pb-44"
       onClick={onClose}
     >
       <div
