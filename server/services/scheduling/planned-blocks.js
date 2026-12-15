@@ -28,8 +28,9 @@ const RouteOptimizer = require('../route-optimizer');
 const { driveMin } = require('../auto-dispatch/geo');
 const { simulateArrivalRoute, effectiveWindowRange, baseWorkDuration } = require('../route-reorder-window-fit');
 const {
-  buildStops, planRoute, legBetween, hasGeo, minutesOf, NOT_A_STOP,
+  buildStopUnits, planRoute, legBetween, hasGeo, minutesOf, NOT_A_STOP,
 } = require('./stop-drive-legs');
+const { hasBlockCoords } = require('./day-blocks');
 
 // The office's departure when the caller gives none: day-quality's legacy 08:00.
 const DEFAULT_DEPARTURE_MIN = 8 * 60;
@@ -54,26 +55,61 @@ function isPlaceable(s) {
 // under one key. The key is the stop's position in that grouping, so it does
 // not depend on the route being timed: a stop the model cannot place (no pin,
 // past an unmeasurable leg) is still one stop.
-function physicalStops(services) {
-  const stops = buildStops(services.filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart))));
+function hasLocatedBlockBetween(locatedBlocks, prevMin, curMin) {
+  return locatedBlocks.some((b) => {
+    const start = Number.isFinite(b.reminderStartMin) ? b.reminderStartMin : b.startMin;
+    return start > prevMin && start <= curMin;
+  });
+}
+
+function samePhysicalPin(a, b) {
+  return hasGeo(a) && hasGeo(b) && Number(a.lat) === Number(b.lat) && Number(a.lng) === Number(b.lng);
+}
+
+function physicalStops(services, blockedIntervals = []) {
+  const located = (blockedIntervals || []).filter(hasBlockCoords);
+  const locatedMins = located.map((b) => (Number.isFinite(b.reminderStartMin) ? b.reminderStartMin : b.startMin)).filter(Number.isFinite);
+  const units = buildStopUnits(services.filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart))), locatedMins);
+  const stops = [];
+  for (const unit of units) {
+    const last = stops[stops.length - 1];
+    const prevMin = last ? minutesOf(last.members[last.members.length - 1].windowStart) : null;
+    const curMin = minutesOf(unit.members[0].windowStart);
+    const splitByErrand = last && located.length > 0 && hasLocatedBlockBetween(located, prevMin, curMin);
+    if (last && !splitByErrand && samePhysicalPin(last.anchor, unit.anchor)) {
+      last.members.push(...unit.members);
+      last.legs.push(...unit.legs);
+    } else stops.push(unit);
+  }
   stops.forEach((stop, i) => stop.members.forEach((s) => { s.plannedStopKey = `stop-${i}`; }));
   return stops;
 }
 
+function filterBlocksBeforeUnknownLeg(blockedIntervals, stops, legs) {
+  const unknownIdx = legs.findIndex((l) => l == null);
+  if (unknownIdx === -1) return blockedIntervals;
+  const cutoffMin = minutesOf(stops[unknownIdx + 1]?.anchor?.windowStart);
+  if (!Number.isFinite(cutoffMin)) return (blockedIntervals || []).filter((b) => !hasBlockCoords(b));
+  return (blockedIntervals || []).filter((b) => !hasBlockCoords(b) || (b.reminderStartMin ?? b.startMin) < cutoffMin);
+}
+
 function simulateDay(stops, { departureMin, home, blockedIntervals }) {
-  if (!stops.length || !hasGeo(stops[0].anchor)) return null;
+  const hasLocatedBlocks = (blockedIntervals || []).some(hasBlockCoords);
+  if (!stops.length && !hasLocatedBlocks) return null;
+  if (stops.length && !hasGeo(stops[0].anchor)) return null;
   const legs = stops.slice(1).map((st, i) => legBetween(stops[i], st));
-  const route = planRoute(stops, legs);
+  const route = stops.length ? planRoute(stops, legs) : { seq: [], legIn: new Map(), membersOf: new Map(), pieceOf: new Map() };
   if (!route) return null;
-  const firstId = route.seq[0].id;
-  const firstLeg = driveMin(home, stops[0].anchor);
+  const simBlocks = filterBlocksBeforeUnknownLeg(blockedIntervals, stops, legs);
+  const firstId = route.seq[0]?.id ?? null;
+  const firstLeg = stops.length ? driveMin(home, stops[0].anchor) : 0;
   const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
   const sim = simulateArrivalRoute(RouteOptimizer, rangeFor, route.seq, {
     startMin: departureMin,
     origin: home,
     end: home,
     reportLate: true,
-    blockedIntervals,
+    blockedIntervals: simBlocks,
     legMinutes: (_prev, stop) => (stop.id === firstId ? firstLeg : route.legIn.get(stop.id) ?? 0),
   });
   return sim ? { sim, membersOf: route.membersOf, pieceOf: route.pieceOf } : null;
@@ -105,20 +141,35 @@ function memberSlots(piece, arrival, members) {
  * (tech-start-point.js, the office by default); `blockedIntervals` the tech's
  * unavailable time (arrival-route.js blockedIntervalsFor).
  */
+function collectReminderPlans(locatedBlockArrivals) {
+  const reminderPlans = new Map();
+  for (const b of locatedBlockArrivals || []) {
+    if (!b.reminderId || !Number.isFinite(b.arrivalMin) || !(b.departureMin > b.arrivalMin)) continue;
+    reminderPlans.set(String(b.reminderId), {
+      plannedArrivalMin: Math.round(b.arrivalMin),
+      plannedMinutes: Math.round(b.departureMin - b.arrivalMin),
+    });
+  }
+  return reminderPlans;
+}
+
+function runPlannedDaySimulation(services, { departureMin, home, blockedIntervals }) {
+  try {
+    const stops = physicalStops(services || [], blockedIntervals);
+    if (!(services || []).some(isPlaceable) && !(blockedIntervals || []).some(hasBlockCoords)) return null;
+    return simulateDay(stops, { departureMin, home, blockedIntervals });
+  } catch {
+    return null;
+  }
+}
+
 function attachPlannedBlocks(services, { departureMin = DEFAULT_DEPARTURE_MIN, home = RouteOptimizer.HQ, blockedIntervals = [] } = {}) {
   clearPlanned(services);
   // Display only: a model error must never fail the day feed, so the rows
   // keep null fields and draw as before.
-  let day = null;
-  try {
-    const stops = physicalStops(services || []);
-    if (!(services || []).some(isPlaceable)) return;
-    day = simulateDay(stops, { departureMin, home, blockedIntervals });
-  } catch {
-    day = null;
-  }
-  if (!day) return;
-  const byId = new Map(services.map((s) => [s.id, s]));
+  const day = runPlannedDaySimulation(services, { departureMin, home, blockedIntervals });
+  if (!day) return new Map();
+  const byId = new Map((services || []).map((s) => [s.id, s]));
   for (const a of day.sim.arrivals) {
     if (!Number.isFinite(a.arrivalMin) || !(a.departureMin > a.arrivalMin)) continue;
     const members = day.membersOf.get(a.id) || [];
@@ -132,6 +183,7 @@ function attachPlannedBlocks(services, { departureMin = DEFAULT_DEPARTURE_MIN, h
       s.plannedStopArrivalMin = Math.round(a.arrivalMin);
     }
   }
+  return collectReminderPlans(day.sim.locatedBlockArrivals);
 }
 
 module.exports = { attachPlannedBlocks };

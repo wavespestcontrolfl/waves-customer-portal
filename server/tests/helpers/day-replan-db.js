@@ -54,15 +54,15 @@ const zigzagRows = (extra = {}) => [
   row('a', 0.30, 8, extra.a), row('b', 0.02, 9, extra.b), row('c', 0.31, 10, extra.c), row('d', 0.03, 11, extra.d),
 ];
 
-function makeDb({ rows = [], reminders = [], blocks = [] } = {}) {
-  const db = { rows, reminders, blocks, plans: [], inserts: [], updates: [], reads: { stops: 0 } };
+function makeDb({ rows = [], reminders = [], blocks = [], calendarReminders = [] } = {}) {
+  const db = { rows, reminders, blocks, calendarReminders, plans: [], inserts: [], updates: [], reads: { stops: 0 } };
   const eq = (a, b) => (a == null && b == null) || String(a) === String(b);
   const colOf = (c) => String(c).replace(/^[a-z_]+\./, '');
   const copy = (r) => ({ ...r });
 
   const conn = (table) => {
     const preds = [];
-    const source = () => ({ scheduled_services: db.rows, appointment_reminders: db.reminders, tech_schedule_blocks: db.blocks, day_replan_plans: db.plans }[table] || []);
+    const source = () => ({ scheduled_services: db.rows, appointment_reminders: db.reminders, tech_schedule_blocks: db.blocks, calendar_reminders: db.calendarReminders, day_replan_plans: db.plans }[table] || []);
     const match = () => source().filter((r) => preds.every((p) => p(r)));
     const chain = new Proxy({}, {
       get(_t, prop) {

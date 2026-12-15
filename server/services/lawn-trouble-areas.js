@@ -368,20 +368,138 @@ function ledgerPlace(serviceProduct) {
   return { treated_place: places[0], treated_places: places };
 }
 
+const CLEAN_VISITS_TO_AUTO_EXPIRE = 2;
+
+function isRegularLawnVisit(svc) {
+  if (!svc || svc.is_callback === true) return false;
+  const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
+  if (!isLawnTreatmentServiceType(svc.service_type)) return false;
+  return !/\b(re-?service|callback)\b/i.test(String(svc.service_type || ''));
+}
+
+function cleanDaysForPlace(priorVisits, spotsByRecord, place, anchorDay, visitDay) {
+  let effectiveAnchor = anchorDay;
+  for (const visit of priorVisits) {
+    if (!visit.day || visit.day <= anchorDay || visit.day >= visitDay) continue;
+    const spots = spotsByRecord.get(String(visit.id));
+    if (spots && (spots.hasUnplaced || spots.places.has(place)) && visit.day > effectiveAnchor) {
+      effectiveAnchor = visit.day;
+    }
+  }
+  const days = new Set();
+  for (const visit of priorVisits) {
+    if (visit.day && visit.day > effectiveAnchor && visit.day < visitDay) days.add(visit.day);
+  }
+  return [...days];
+}
+
+function expiredAreaIds(candidates, priorVisits, spotsByRecord, visitDay) {
+  const ids = [];
+  for (const area of candidates) {
+    const anchorDay = dayOf(area.last_treated_on) || dayOf(area.last_seen_on) || dayOf(area.first_seen_on);
+    if (!anchorDay || anchorDay >= visitDay) continue;
+    const cleanVisitsAfter = cleanDaysForPlace(priorVisits, spotsByRecord, area.place, anchorDay, visitDay).length + 1;
+    if (cleanVisitsAfter >= CLEAN_VISITS_TO_AUTO_EXPIRE) ids.push(area.id);
+  }
+  return ids;
+}
+
+async function isSoleCustomerProperty(trx, customerId, propertyId) {
+  if (!customerId) return false;
+  try {
+    const homes = await trx('customer_properties').where({ customer_id: customerId, active: true }).select('id');
+    return homes.length === 1 && String(homes[0].id) === String(propertyId);
+  } catch {
+    return false;
+  }
+}
+
+async function loadPriorSpotEvidence(trx, recordIds) {
+  const byRecord = new Map();
+  if (!recordIds.length) return byRecord;
+  try {
+    const spotRows = await trx('service_products')
+      .whereIn('service_record_id', recordIds)
+      .where('application_method', 'spot_treatment')
+      .select('service_record_id', 'treated_place', 'treated_places');
+    for (const row of spotRows) {
+      const key = String(row.service_record_id);
+      if (!byRecord.has(key)) byRecord.set(key, { hasUnplaced: false, places: new Set() });
+      const entry = byRecord.get(key);
+      const places = placesOfRecord(row);
+      if (!places.length) entry.hasUnplaced = true;
+      else places.forEach((p) => entry.places.add(p));
+    }
+  } catch {
+    // Minimal mocks without service_products table fall back to empty spot map.
+  }
+  return byRecord;
+}
+
 /**
- * The completion's store write (inside its transaction, after the ledger): the spot rows that carry a place become trouble areas.
- * Secondary to the completion: nothing happens while the gate is off or no row carries a place, and a failed write is logged and never
+ * Auto-expires active trouble areas for a property after 2 consecutive completed regular
+ * lawn visits with no treatment on that (place, type). Runs inside recordStore's savepoint;
+ * never touches customer reports, invoices, or inventory.
+ */
+async function autoExpireCleanAreas(trx, { svc, record, propertyId, treatedRows = [] }) {
+  const visitDay = record?.id && record.status === 'completed' && isRegularLawnVisit(svc)
+    ? (dayOf(record.service_date) || dayOf(svc.scheduled_date))
+    : null;
+  if (!propertyId || !visitDay) return 0;
+  const active = await trx('lawn_trouble_areas')
+    .where({ property_id: propertyId, status: 'active' })
+    .select('id', 'place', 'type', 'first_seen_on', 'last_seen_on', 'last_treated_on');
+  const treatedKeys = new Set((treatedRows || []).map((r) => `${r.place}:${r.type}`));
+  const candidates = active.filter((area) => !treatedKeys.has(`${area.place}:${area.type}`));
+  if (!candidates.length) return 0;
+  const soleProperty = await isSoleCustomerProperty(trx, svc.customer_id, propertyId);
+  const priorLawnRows = await trx('service_records as sr')
+    .join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
+    .where((q) => {
+      q.where('ss.property_id', propertyId);
+      if (soleProperty && svc.customer_id) q.orWhere((u) => u.whereNull('ss.property_id').where('sr.customer_id', svc.customer_id));
+    })
+    .where('sr.status', 'completed')
+    .where('sr.id', '<>', record.id)
+    .where('sr.service_date', '<=', visitDay)
+    .whereRaw('COALESCE(ss.is_callback, false) = false')
+    .select('sr.id', 'sr.service_date', 'ss.service_type', 'ss.is_callback');
+  const priorVisits = priorLawnRows
+    .filter((row) => isRegularLawnVisit(row))
+    .map((row) => ({ id: row.id, day: dayOf(row.service_date) }))
+    .filter((v) => v.day);
+  const spotsByRecord = await loadPriorSpotEvidence(trx, priorVisits.map((v) => v.id).filter(Boolean));
+  const toExpireIds = expiredAreaIds(candidates, priorVisits, spotsByRecord, visitDay);
+  if (!toExpireIds.length) return 0;
+  await trx('lawn_trouble_areas')
+    .whereIn('id', toExpireIds)
+    .where({ property_id: propertyId, status: 'active' })
+    .update({ status: 'cleared', cleared_at: trx.fn.now(), updated_at: trx.fn.now() });
+  return toExpireIds.length;
+}
+
+function shouldSkipAutoExpire({ needs, confirmed, inserted }) {
+  if (needs && !confirmed) return true;
+  return Array.isArray(inserted) && inserted.some((sp) => sp.application_method === 'spot_treatment' && !sp.treated_place);
+}
+
+/**
+ * The completion's store write (inside its transaction, after the ledger): the spot rows that carry a place become trouble areas,
+ * and untouched active spots auto-expire after 2 consecutive clean regular lawn visits.
+ * Secondary to the completion: nothing happens while the gate is off, and a failed write is logged and never
  * fails the visit (savepointScope keeps the transaction usable).
  */
-async function recordStore(trx, { svc, record, products, inserted, catalog, confirm = null }) {
-  if (!live() || !inserted.some((sp) => sp.treated_place)) return;
+async function recordStore(trx, { svc, record, products, inserted, catalog, confirm = null, resuming = false }) {
+  const hasPlaced = Array.isArray(inserted) && inserted.some((sp) => sp.treated_place);
+  if (resuming || !live() || (!hasPlaced && !isRegularLawnVisit(svc))) return;
   const { savepointScope } = require('../utils/savepoint-read');
   try {
     // The server's staged sets (take-all rows, chinch rungs) classify the special products whatever the sheet said. They are read once, and
     // only when a placed row could need them; a read that fails stores nothing for such a row (areaRowsOf). The read runs on its own
     // connection (a pure read of the plan, never on the completion's transaction).
-    const needs = placedSpotRows({ requestRows: products, inserted, catalog }).some(needsSets);
+    const needs = hasPlaced && placedSpotRows({ requestRows: products, inserted, catalog }).some(needsSets);
     const confirmed = needs && confirm ? await confirm().catch(() => null) : null;
+    const skipExpire = shouldSkipAutoExpire({ needs, confirmed, inserted });
     // EVERY read and write this store makes on the completion's transaction sits in ONE savepoint: a statement that fails (a missing table,
     // a lock) aborts only the savepoint, the store is skipped, and the completion's other writes still commit.
     await savepointScope(trx, async (k) => {
@@ -389,16 +507,20 @@ async function recordStore(trx, { svc, record, products, inserted, catalog, conf
       // once per visit, so this is the cached answer).
       const propertyId = await propertyOf(k, svc);
       if (!propertyId) return;
-      let rows = areaRowsOf({ requestRows: products, inserted, catalog, confirmed, readFailed: needs && !confirmed });
-      // A take-all row from the guide CARD maps nothing new (the preflight holds it to a mapped place): never store one at an unmapped place.
-      if (rows.some((row) => row.type === 'take_all' && row.source === 'guide_card')) {
-        const mapped = new Set((await loadActive(k, propertyId)).filter((area) => area.type === 'take_all').map((area) => area.place));
-        rows = rows.filter((row) => !(row.type === 'take_all' && row.source === 'guide_card' && !mapped.has(row.place)));
+      let rows = [];
+      if (hasPlaced) {
+        rows = areaRowsOf({ requestRows: products, inserted, catalog, confirmed, readFailed: needs && !confirmed });
+        // A take-all row from the guide CARD maps nothing new (the preflight holds it to a mapped place): never store one at an unmapped place.
+        if (rows.some((row) => row.type === 'take_all' && row.source === 'guide_card')) {
+          const mapped = new Set((await loadActive(k, propertyId)).filter((area) => area.type === 'take_all').map((area) => area.place));
+          rows = rows.filter((row) => !(row.type === 'take_all' && row.source === 'guide_card' && !mapped.has(row.place)));
+        }
+        await module.exports.recordFromCompletion(k, { svc: { ...svc, property_id: propertyId }, record, rows });
       }
-      await module.exports.recordFromCompletion(k, { svc: { ...svc, property_id: propertyId }, record, rows });
+      if (!skipExpire) await autoExpireCleanAreas(k, { svc, record, propertyId, treatedRows: rows });
     });
   } catch (err) {
-    logger.warn(`[dispatch] trouble-area store write failed (non-blocking) for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
+    logger.warn(`[dispatch] trouble-area store write failed (non-blocking) for ${svc.id}: ${err?.code || 'Error'}`);
   }
 }
 
@@ -638,6 +760,7 @@ module.exports = {
   isLargePatchTarget,
   hasAreaOfType,
   recordFromCompletion,
+  autoExpireCleanAreas,
   clearArea,
   areaRowsOf,
   placesOfRecord,

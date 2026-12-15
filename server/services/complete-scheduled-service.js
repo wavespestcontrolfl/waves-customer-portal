@@ -9514,9 +9514,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
         if (insertedServiceProducts.length) {
           const ComplianceService = require('../services/compliance');
           await ComplianceService.createComplianceRecords(record.id, { trx });
-          // GATE_LAWN_TROUBLE_AREAS: the lawn's trouble-area store, from the spot rows that carry a place (secondary; never fails the visit).
-          await require('../services/lawn-trouble-areas').recordStore(trx, { svc, record, products, inserted: insertedServiceProducts, catalog: completionCatalogRowsById, confirm: () => require('./lawn-fast-complete').troubleTypeIdsFor(svc) });
         }
+        // GATE_LAWN_TROUBLE_AREAS: the lawn's trouble-area store (runs on product visits and 0-product completed regular lawn visits so clean visits still auto-expire; skipped on resume; never fails the visit).
+        await require('../services/lawn-trouble-areas').recordStore(trx, { svc, record, products, inserted: insertedServiceProducts, catalog: completionCatalogRowsById, confirm: () => require('./lawn-fast-complete').troubleTypeIdsFor(svc), resuming: resumingCommittedCompletion });
 
         // Ledger row: legacy = completed WaveGuard visits with a structured
         // plan; under GATE_LAWN_ACTUALS_LEDGER = every completed lawn visit,

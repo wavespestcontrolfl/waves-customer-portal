@@ -262,14 +262,16 @@ export function CustomerRequestStrip({ request, enabled = true, suppressed = fal
   return <div className="tech-handoff-strip tech-customer-request-strip" role="note" aria-label="Customer request"><span className="tech-handoff-strip-meta">Customer asked: </span><span>{`${body}${pests.length ? `${body ? ' · ' : ''}${pests.join(', ')}` : ''}`}</span></div>;
 }
 
-export function CollapsibleWrapUp({ wrapUp, enabled = true }) {
+const wrapUpToggleText = (composerMeta, hideComposer) => (hideComposer ? 'Edit wrap-up' : wrapUpExpandLabel(composerMeta));
+
+export function CollapsibleWrapUp({ wrapUp, enabled = true, hideComposer }) {
   const [open, setOpen] = useState(() => Boolean(wrapUp?.view?.payerBanner || wrapUp?.view?.notice));
   const alertOpen = Boolean(wrapUp?.view?.payerBanner || wrapUp?.view?.notice);
   useEffect(() => {
     if (alertOpen) setOpen(true);
   }, [alertOpen]);
   if (!wrapUp?.enabled) return null;
-  if (!enabled) return <FastCompleteWrapUp wrapUp={wrapUp} />;
+  if (!enabled) return <FastCompleteWrapUp wrapUp={wrapUp} hideComposer={hideComposer} />;
   const { choice, nextVisit, willReview, composerMeta } = wrapUp.view;
   const nextDate = nextVisit?.date ? formatETDateOnly(nextVisit.date, { month: 'short', day: 'numeric' }) : '';
   const summary = [
@@ -288,7 +290,7 @@ export function CollapsibleWrapUp({ wrapUp, enabled = true }) {
             Hide wrap-up
           </Button>
         </div>
-        <FastCompleteWrapUp wrapUp={wrapUp} />
+        <FastCompleteWrapUp wrapUp={wrapUp} hideComposer={hideComposer} />
       </div>
     );
   }
@@ -299,7 +301,7 @@ export function CollapsibleWrapUp({ wrapUp, enabled = true }) {
         <span className="tech-visit-muted">{summary}</span>
       </div>
       <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="false" onClick={() => setOpen(true)}>
-        {wrapUpExpandLabel(composerMeta)}
+        {wrapUpToggleText(composerMeta, hideComposer)}
       </Button>
     </section>
   );

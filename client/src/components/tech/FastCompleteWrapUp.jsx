@@ -395,7 +395,7 @@ export function Visit1TrappingExclusionPrompt({ service }) {
   );
 }
 
-export default function FastCompleteWrapUp({ wrapUp }) {
+export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
   const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt, composerMeta, composer } = wrapUp.view;
   return (
@@ -413,7 +413,7 @@ export default function FastCompleteWrapUp({ wrapUp }) {
         {reviewLabel}
       </Toggle>
       {willReview && !composerReplacesReviewTiming(composerMeta) && <ReviewTiming choice={choice} set={set} hint={hint} />}
-      <VisitFollowUpComposer meta={composerMeta} state={composer} willReview={willReview} reviewHint={hint} />
+      {!hideComposer && <VisitFollowUpComposer meta={composerMeta} state={composer} willReview={willReview} reviewHint={hint} />}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
       {spotFlagEnabled && <SpotFlagBlock spotFlag={choice.spotFlag} onChange={set('spotFlag')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}

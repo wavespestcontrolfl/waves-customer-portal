@@ -502,8 +502,11 @@ async function readDays(conn, blocks, today = null) {
       .where(bookedVisitOrLiveHold);
     await annotateRowRamps(conn, rows);
     const stops = rows.map((row) => (row.customer_id != null && row.reservation_expires_at != null ? { ...row, reservation_expires_at: null } : row));
-    const scheduleBlocks = await conn('tech_schedule_blocks').where({ date: day }).whereNot('block_type', 'available')
-      .select('id', 'technician_id', 'start_time', 'end_time', 'updated_at');
+    const scheduleBlocks = await require('../scheduling/day-blocks').loadDayBlocks(conn, {
+      date: day,
+      includeScheduleBlocks: true,
+      includeReminders: true,
+    });
     out.set(day, { stops, scheduleBlocks });
   }
   return out;

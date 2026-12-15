@@ -265,10 +265,12 @@ describe('placement-guards: same-house moved-row integrity', () => {
     };
 
     const fakeConn = (table) => {
-      if (table !== 'tech_schedule_blocks') throw new Error(`unexpected db table ${table}`);
+      if (table !== 'tech_schedule_blocks' && table !== 'calendar_reminders') throw new Error(`unexpected db table ${table}`);
       const chain = {
         where: () => chain,
         whereNot: () => chain,
+        whereNotNull: () => chain,
+        whereIn: () => chain,
         select: async () => [],
       };
       return chain;

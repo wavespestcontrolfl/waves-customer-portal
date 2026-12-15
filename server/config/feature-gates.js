@@ -7,6 +7,8 @@
  *
  * Set these as environment variables on Railway:
  *   GATE_CHECK_DEPOSIT_RECEIPTS=true (owner 2026-12-15 "do your picks", est. ~$0.07-$0.13/mo Twilio SMS at ~6.6 checks/mo, dark by default [modes: off | shadow | true]: controls whether check-deposit-reconciler enqueues paid invoice receipts via receipt-delivery-queue when a recorded paper check matches a posted Capital One Mobile Deposit in Plaid; off = match/GL only with zero receipts [$0 spend], shadow = log matched checks only with zero receipts [$0 spend], true = enqueue self-pay paid invoice receipts. Owner-flip only. Kill = unset.)
+ *   GATE_CUSTOMER_GPS_VISIT_TIMES=true (owner 2026-12-15 "gps when matching", $0/mo, dark by default: allows customer-facing visit-proof drafts from server/services/visit-gps-proof.js to state technician arrival and departure clock times ONLY when Bouncie GPS stops and the visit record agree within 15 minutes; disagreement returns a "checking with the tech" fallback and raises a deduped Schedule admin alert, and coordinates, IMEIs, live truck location, and other customers' stops are never exposed. Read at call time via customerGpsVisitTimesLive(), strict 'true'. Off = returns {enabled:false,status:'gate_off'} with zero DB or Bouncie queries. Kill = unset.)
+ *   GATE_PAYMENT_DECLINE_DIAGNOSIS=true (owner 2026-12-15 "ok go" / "do your picks", $0/mo deterministic templates, dark by default: enables Three-Class Stripe decline diagnosis in payment-status-contract.js and email-draft-facts.js using persisted payments.metadata.stripe_decline — Class A states exact safe causes [wallet Apple/Google Pay closed token with physical last4 only, expired card, CVC/number/ZIP mismatch, 3DS verification], Class B and Class C [fraud/stolen/radar/stop-payment] both render identical generic bank-decline copy while Class C raises an admin alert, and insufficient_funds stays generic in automated/unverified contexts and reveals only in staff-approved replies when the verified Bill-To payer asks why. Read at call time via paymentDeclineDiagnosisLive(). Off = legacy generic payment-failed wording byte-identically. Kill = unset.)
  *   GATE_COLD_TEXT_AUTO_REPLY=true (owner 2026-12-14 "do auto text", ~$0.06/mo Twilio SMS, dark by default: sends one immediate 1-segment GSM-7 auto-reply asking for name and street address [plus wavespestcontrol.com/quote only when the texter asked for a quote/price] to verified clean unknown US/NANP non-toll-free service inquiries on non-spoke Waves lines [all 16 spoke domains, lawn spokes, AI chat, tech, and internal lines excluded; daily cap 5/ET day; thread stays unread/needs-reply with bell intact]. Read at call time via coldTextAutoReplyLive(), strict 'true'. Off = no-op [$0 spend]. Owner-flip only. Kill = unset.)
  *   GATE_SMS_HOUSEHOLD_AUTO_LINK=true (owner 2026-12-14 "ok do your picks,m i want auto for all thiugh", $0/mo, dark by default [modes: off | shadow | true]: enables deterministic non-LLM 2-factor household SMS contact auto-linking when an unknown inbound SMS matches exactly 1 active customer by exact unique street address [sameHouseNumberStreet] AND account-holder name agreement with zero unit/ZIP/directional conflicts; shadow logs activity_log only, true stores the unconfirmed link ONLY in server-owned service_preferences.auto_linked_sms_contacts [for admin inbox/bell attribution only — never touches service_contact*_phone, service_contacts_consent_at, conversations.customer_id, voice screening, portal preferences, login, emails, or visit-tech relay until staff confirm]. Read at call time via smsHouseholdAutoLinkMode(). Kill = unset.)
  *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
@@ -9572,6 +9574,26 @@ function estimateConvertOnsiteAssessmentLive(env = process.env) {
 }
 // GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT reader, on its own line so gate PRs never conflict.
 module.exports.estimateConvertOnsiteAssessmentLive = estimateConvertOnsiteAssessmentLive;
+
+// GATE_PAYMENT_DECLINE_DIAGNOSIS read at CALL time (owner 2026-12-15 "ok go" / "do your picks", DARK by default).
+// When true: enables deterministic Class A/B decline diagnosis copy in payment-status-contract and
+// SPF/DKIM-verified email draft facts; Class C stays byte-identical to Class B + admin bell;
+// insufficient_funds stays staff-reply-only. Unset/'false' = byte-identical legacy. $0/mo. Kill = unset.
+function paymentDeclineDiagnosisLive(env = process.env) {
+  return String(env.GATE_PAYMENT_DECLINE_DIAGNOSIS || '').trim().toLowerCase() === 'true';
+}
+// GATE_PAYMENT_DECLINE_DIAGNOSIS reader, on its own line so gate PRs never conflict.
+module.exports.paymentDeclineDiagnosisLive = paymentDeclineDiagnosisLive;
+
+// GATE_CUSTOMER_GPS_VISIT_TIMES read at CALL time (owner 2026-12-15 "gps when matching", DARK by default).
+// Strict 'true'. States technician arrival and departure clock times ONLY when Bouncie GPS and the visit
+// record agree within tolerance; mismatch falls back to "checking with the tech" + raises a deduped Schedule
+// admin alert; never exposes coordinates, IMEIs, live truck position, or other stops. $0/mo. Kill = unset.
+function customerGpsVisitTimesLive(env = process.env) {
+  return env.GATE_CUSTOMER_GPS_VISIT_TIMES === 'true';
+}
+// GATE_CUSTOMER_GPS_VISIT_TIMES reader, on its own line so gate PRs never conflict.
+module.exports.customerGpsVisitTimesLive = customerGpsVisitTimesLive;
 
 // GATE_CHECK_DEPOSIT_RECEIPTS read at CALL time (owner 2026-12-15 "do your picks", DARK by default).
 // Values: 'shadow' (log matched check deposits only, 0 customer receipts), 'true' (enqueue paid

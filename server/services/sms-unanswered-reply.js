@@ -414,6 +414,9 @@ async function readinessRefusal({ row, meta, snapshot, requireFingerprint = true
   });
   if (owner) return { reason: owner };
 
+  const disputeState = await require('./open-dispute-guard').hasOpenCustomerDispute(row.customer_id, db);
+  if (disputeState.open) return { reason: 'open_dispute_hold' };
+
   const threadLast10 = String(row.inbound_from_phone || '').replace(/\D/g, '').slice(-10);
   if (await confirmationLinkSentSinceInbound(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id })) {
     return { reason: 'confirmation_link_sent' };
