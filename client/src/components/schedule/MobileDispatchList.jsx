@@ -18,7 +18,7 @@ import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib
 import InlineTechPicker from './InlineTechPicker';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
-import { openHoursForDay, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
+import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
 import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { paidReportNotSent } from './visitInvoice';
@@ -650,7 +650,7 @@ function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminder
   );
 }
 
-function DaySegment({ dateStr, services, reminders, onReminderStatusChange, reminderBusyId, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, services, reminders, scheduleBlocks, onReminderStatusChange, reminderBusyId, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -665,20 +665,20 @@ function DaySegment({ dateStr, services, reminders, onReminderStatusChange, remi
   // roster, the whole day's visits decide.
   const { openHours, freeTechs } = useMemo(() => {
     if (!onCreateSlot || allOut) return { openHours: [], freeTechs: new Map() };
-    const opts = { now, bookingHours };
-    if (!working.length) return { openHours: openHoursForDay(dateStr, services || [], opts), freeTechs: new Map() };
+    const opts = { now, bookingHours, reminders, scheduleBlocks };
+    if (!working.length) return { openHours: openHoursForTech(dateStr, services || [], null, opts), freeTechs: new Map() };
     const unassigned = (services || []).filter((s) => !s.technicianId);
     const free = new Map();
     for (const t of working) {
       const own = (services || []).filter((s) => s.technicianId === t.id);
-      for (const h of openHoursForDay(dateStr, [...own, ...unassigned], opts)) {
+      for (const h of openHoursForTech(dateStr, [...own, ...unassigned], t.id, opts)) {
         if (!free.has(h)) free.set(h, []);
         free.get(h).push(t.id);
       }
     }
     return { openHours: [...free.keys()].sort((a, b) => a - b), freeTechs: free };
     // workingKey stands in for the filtered roster array.
-  }, [onCreateSlot, allOut, dateStr, services, now, bookingHours, workingKey]);
+  }, [onCreateSlot, allOut, dateStr, services, reminders, scheduleBlocks, now, bookingHours, workingKey]);
   const rows = useMemo(() => withOpenHours(sorted, openHours), [sorted, openHours]);
   const displayRows = useMemo(
     () => interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTime: parseHHMM }),
@@ -748,7 +748,7 @@ function DaySegment({ dateStr, services, reminders, onReminderStatusChange, remi
   );
 }
 
-export default function MobileDispatchList({ mode, date, services, reminders, onReminderStatusChange, reminderBusyId, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+export default function MobileDispatchList({ mode, date, services, reminders, scheduleBlocks, onReminderStatusChange, reminderBusyId, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -803,7 +803,7 @@ export default function MobileDispatchList({ mode, date, services, reminders, on
       <div className="bg-white [&_button]:appearance-none">
         <DaySegment
           dateStr={date} services={services || []}
-          reminders={reminders} onReminderStatusChange={onReminderStatusChange} reminderBusyId={reminderBusyId}
+          reminders={reminders} scheduleBlocks={scheduleBlocks} onReminderStatusChange={onReminderStatusChange} reminderBusyId={reminderBusyId}
           onEdit={onEdit}
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}
@@ -844,6 +844,8 @@ export default function MobileDispatchList({ mode, date, services, reminders, on
           weekDay
           rainChance={typeof d.rainChance === 'number' ? d.rainChance : null}
           services={d.services || []}
+          reminders={d.calendarReminders || []}
+          scheduleBlocks={d.scheduleBlocks || []}
           onEdit={onEdit}
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatOpenHour, openHoursForDay } from './openHours';
+import { formatOpenHour, openHoursForDay, openHoursForTech } from './openHours';
 
 // 2026-10-03 06:00 ET (EDT, UTC-4) — before the open-hours day starts.
 const EARLY = new Date('2026-10-03T10:00:00Z');
@@ -54,6 +54,21 @@ describe('openHoursForDay', () => {
     ];
     expect(openHoursForDay('2026-10-04', [], { now: EARLY, reminders, scheduleBlocks }))
       .toEqual([7, 8, 9, 10, 12, 15, 17, 18]);
+  });
+
+  it('scopes reminders per tech while keeping company-wide schedule blocks in openHoursForTech', () => {
+    const reminders = [
+      { id: 'r1', status: 'active', reminderDate: '2026-10-04', reminderTime: '11:00', durationMinutes: 30, assignedToId: 't1' },
+      { id: 'r2', status: 'active', reminderDate: '2026-10-04', reminderTime: '14:00', durationMinutes: 30, assignedToId: 't2' },
+    ];
+    const scheduleBlocks = [
+      { id: 'b-all', date: '2026-10-04', startTime: '16:00', endTime: '17:00', technicianId: null },
+      { id: 'b-t2', date: '2026-10-04', startTime: '10:00', endTime: '11:00', technicianId: 't2' },
+    ];
+    expect(openHoursForTech('2026-10-04', [], 't1', { now: EARLY, reminders, scheduleBlocks }))
+      .toEqual([7, 8, 9, 10, 12, 13, 14, 15, 17, 18]);
+    expect(openHoursForTech('2026-10-04', [], 't2', { now: EARLY, reminders, scheduleBlocks }))
+      .toEqual([7, 8, 9, 11, 12, 13, 15, 17, 18]);
   });
 });
 

@@ -90,6 +90,21 @@ export function openHoursForDay(
   return open;
 }
 
+export function openHoursForTech(
+  dateStr,
+  services,
+  techId,
+  { now = new Date(), bookingHours = null, reminders = [], scheduleBlocks = [] } = {},
+) {
+  const tid = techId != null ? String(techId) : null;
+  const techReminders = tid == null ? reminders : (reminders || []).filter((r) => String(r?.assignedToId ?? r?.assigned_to_id ?? '') === tid);
+  const techBlocks = tid == null ? scheduleBlocks : (scheduleBlocks || []).filter((b) => {
+    const owner = b?.technicianId ?? b?.technician_id ?? null;
+    return owner == null || String(owner) === tid;
+  });
+  return openHoursForDay(dateStr, services, { now, bookingHours, reminders: techReminders, scheduleBlocks: techBlocks });
+}
+
 // "Now", refreshed at each hour boundary so a list left open past 10:00
 // stops offering the 10 AM hour.
 export function useHourClock() {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, MapPin, MoreHorizontal } from 'lucide-react';
+import { Check, MapPin, MoreHorizontal, X } from 'lucide-react';
 import { Badge, cn } from '../ui';
 import { directionsHref } from '../../lib/directionsHref';
 import {
@@ -56,11 +56,8 @@ function ReminderTechPickerButton({ reminder, technicians, busy, onReassign }) {
   return (
     <div className="relative flex" style={{ flex: '1 1 72px', minWidth: 72 }}>
       <button
-        type="button"
-        disabled={busy}
-        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-        className={PRIMARY_BTN_CLASS}
-        style={{ ...BTN_STYLE, fontSize: 14 }}
+        type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        className={PRIMARY_BTN_CLASS} style={{ ...BTN_STYLE, fontSize: 14 }}
         title={reminder.assignedToName ? `${reminder.assignedToName}, tap to reassign` : 'Assign teammate'}
         aria-label={reminder.assignedToName ? `Technician: ${reminder.assignedToName}` : 'Assign teammate'}
       >
@@ -68,21 +65,11 @@ function ReminderTechPickerButton({ reminder, technicians, busy, onReassign }) {
         <ButtonLabel>{techInitial ? 'Tech' : 'Assign'}</ButtonLabel>
       </button>
       {open && (
-        <div
-          role="menu"
-          className="absolute left-0 top-full z-30 mt-1 min-w-[180px] rounded-xs border border-zinc-200 bg-white py-1 shadow-lg"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div role="menu" className="absolute left-0 top-full z-30 mt-1 min-w-[180px] rounded-xs border border-zinc-200 bg-white py-1 shadow-lg" onClick={(e) => e.stopPropagation()}>
           {(technicians || []).map((t) => (
             <button
-              key={t.id}
-              type="button"
-              role="menuitem"
-              onClick={() => { setOpen(false); onReassign?.(reminder.id, t.id); }}
-              className={cn(
-                'flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-50',
-                String(t.id) === String(reminder.assignedToId) ? 'font-bold text-[#065A8C]' : 'text-zinc-900',
-              )}
+              key={t.id} type="button" role="menuitem" onClick={() => { setOpen(false); onReassign?.(reminder.id, t.id); }}
+              className={cn('flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-50', String(t.id) === String(reminder.assignedToId) ? 'font-bold text-[#065A8C]' : 'text-zinc-900')}
             >
               <span>{t.name}</span>
               {String(t.id) === String(reminder.assignedToId) && <Check className="h-4 w-4" aria-hidden="true" />}
@@ -163,53 +150,58 @@ export function TimeGridReminderBlock({
     >
       <GridReminderBody reminder={reminder} serviceLine={serviceLine} windowLabel={windowLabel} done={done} multiLine={blockHeight >= 48} />
       {onStatusChange && !done && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={(e) => { e.stopPropagation(); onStatusChange(reminder.id, 'completed'); }}
-          aria-label={`Mark ${reminder.title} done`}
-          title="Mark done"
-          className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded border border-zinc-300 bg-white px-1.5 text-14 font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
-        >
-          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-          Done
-        </button>
+        <span className="inline-flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'completed')}
+            aria-label={`Mark ${reminder.title} done`} title="Mark done"
+            className="inline-flex h-6 items-center gap-0.5 rounded border border-zinc-300 bg-white px-1.5 text-14 font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+          >
+            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            Done
+          </button>
+          <button
+            type="button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'dismissed')}
+            aria-label={`Dismiss ${reminder.title}`} title="Dismiss"
+            className="inline-flex h-6 w-6 items-center justify-center rounded border border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </span>
       )}
     </div>
   );
 }
 
-function MobileMapAndEditGroup({ reminder, busy, onEdit }) {
+function MobileMapAndEditGroup({ reminder, busy, onEdit, onStatusChange, done }) {
   const showMap = Boolean(reminder.address);
   const showMore = Boolean(onEdit);
-  if (!showMap && !showMore) return null;
+  const showDismiss = Boolean(onStatusChange) && !done;
+  if (!showMap && !showMore && !showDismiss) return null;
+  const iconCount = (showMore ? 1 : 0) + (showDismiss ? 1 : 0);
   return (
-    <span className="flex items-stretch gap-2" style={{ flex: showMap ? '1 1 124px' : '0 0 44px' }}>
+    <span className="flex items-stretch gap-2" style={{ flex: showMap ? '1 1 124px' : `0 0 ${iconCount * 44 + Math.max(0, iconCount - 1) * 8}px` }}>
       {showMap && (
         <a
-          href={directionsHref(reminder.address)}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className={PRIMARY_BTN_CLASS}
-          style={BTN_STYLE}
-          title="Open in Google Maps"
-          aria-label={`Open ${reminder.address} in Google Maps`}
+          href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+          className={PRIMARY_BTN_CLASS} style={BTN_STYLE} title="Open in Google Maps" aria-label={`Open ${reminder.address} in Google Maps`}
         >
           <ButtonLabel>Map</ButtonLabel>
         </a>
       )}
       {showMore && (
         <button
-          type="button"
-          disabled={busy}
-          onClick={(e) => { e.stopPropagation(); onEdit(reminder); }}
-          className={ACTION_BTN_CLASS}
-          style={{ height: 56, width: 44, flex: '0 0 44px' }}
-          aria-label={`Edit ${reminder.title}`}
-          title="Edit reminder"
+          type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); onEdit(reminder); }}
+          className={ACTION_BTN_CLASS} style={{ height: 56, width: 44, flex: '0 0 44px' }} aria-label={`Edit ${reminder.title}`} title="Edit reminder"
         >
           <MoreHorizontal size={20} strokeWidth={2} aria-hidden />
+        </button>
+      )}
+      {showDismiss && (
+        <button
+          type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); onStatusChange(reminder.id, 'dismissed'); }}
+          className={ACTION_BTN_CLASS} style={{ height: 56, width: 44, flex: '0 0 44px' }} aria-label={`Dismiss ${reminder.title}`} title="Dismiss"
+        >
+          <X size={18} strokeWidth={2} aria-hidden />
         </button>
       )}
     </span>
@@ -227,83 +219,37 @@ function MobileReminderActions({ reminder, busy, onStatusChange, onEdit, onReass
       )}
       {showDone && (
         <button
-          type="button"
-          disabled={busy}
-          onClick={(e) => { e.stopPropagation(); onStatusChange(reminder.id, 'completed'); }}
-          className={ACTION_BTN_CLASS}
-          style={BTN_STYLE}
+          type="button" disabled={busy} onClick={(e) => { e.stopPropagation(); onStatusChange(reminder.id, 'completed'); }}
+          className={ACTION_BTN_CLASS} style={BTN_STYLE}
         >
           <ButtonLabel>Done</ButtonLabel>
         </button>
       )}
-      <MobileMapAndEditGroup reminder={reminder} busy={busy} onEdit={onEdit} />
+      <MobileMapAndEditGroup reminder={reminder} busy={busy} onEdit={onEdit} onStatusChange={onStatusChange} done={done} />
     </div>
   );
 }
 
-function MobileReminderCard({
-  reminder,
-  busy = false,
-  onStatusChange,
-  onEdit,
-  onReassign,
-  technicians = [],
-  canAssign = false,
-}) {
+function MobileReminderCard({ reminder, busy = false, onStatusChange, onEdit, onReassign, technicians = [], canAssign = false }) {
   const { accent, serviceLine, done } = kindMeta(reminder);
-  const fallback = reminder.placement === 'nearby' ? 'Nearby' : 'Along route';
-  const windowLabel = formatReminderWindow(reminder) || fallback;
+  const windowLabel = formatReminderWindow(reminder) || (reminder.placement === 'nearby' ? 'Nearby' : 'Along route');
 
   return (
-    <div
-      data-testid="inline-reminder-row"
-      className="flex items-stretch bg-white border-b border-hairline border-zinc-200"
-    >
+    <div data-testid="inline-reminder-row" className="flex items-stretch bg-white border-b border-hairline border-zinc-200">
       <span aria-hidden style={{ width: 4, background: accent, borderRadius: 2, flexShrink: 0 }} />
       <div className="flex-1 min-w-0" style={{ padding: '12px 14px' }}>
-        <button
-          type="button"
-          onClick={() => onEdit?.(reminder)}
-          className="block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring"
-        >
+        <button type="button" onClick={() => onEdit?.(reminder)} className="block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring">
           <span className="flex items-baseline gap-2 flex-wrap">
-            <span className={cn('font-bold', done ? 'text-ink-tertiary' : 'text-zinc-900')} style={{ fontSize: 16 }}>
-              {reminder.title}
-            </span>
+            <span className={cn('font-bold', done ? 'text-ink-tertiary' : 'text-zinc-900')} style={{ fontSize: 16 }}>{reminder.title}</span>
             {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
           </span>
-          {reminder.address && (
-            <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 2, wordBreak: 'break-word' }}>
-              {reminder.address}
-            </span>
-          )}
-          <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 1 }}>
-            {serviceLine}
-          </span>
-          <span className="block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>
-            {windowLabel}
-          </span>
-          {reminder.notes && (
-            <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 4, wordBreak: 'break-word' }}>
-              {reminder.notes}
-            </span>
-          )}
-          {showMissingPinHint(reminder) && (
-            <span className="block text-amber-700" style={{ fontSize: 14, marginTop: 4 }}>
-              No map pin — drive time not counted
-            </span>
-          )}
+          {reminder.address && <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 2, wordBreak: 'break-word' }}>{reminder.address}</span>}
+          <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 1 }}>{serviceLine}</span>
+          <span className="block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>{windowLabel}</span>
+          {reminder.notes && <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 4, wordBreak: 'break-word' }}>{reminder.notes}</span>}
+          {showMissingPinHint(reminder) && <span className="block text-amber-700" style={{ fontSize: 14, marginTop: 4 }}>No map pin — drive time not counted</span>}
         </button>
-        <MobileReminderActions
-          reminder={reminder}
-          busy={busy}
-          onStatusChange={onStatusChange}
-          onEdit={onEdit}
-          onReassign={onReassign}
-          technicians={technicians}
-          canAssign={canAssign}
-          done={done}
-        />
+        <MobileReminderActions reminder={reminder} busy={busy} onStatusChange={onStatusChange} onEdit={onEdit} onReassign={onReassign} technicians={technicians} canAssign={canAssign} done={done} />
       </div>
     </div>
   );
@@ -312,37 +258,58 @@ function MobileReminderCard({
 function DesktopRouteReminderRow({ reminder, busy, onStatusChange, onEdit, showGutter }) {
   const { accent, serviceLine, done } = kindMeta(reminder);
   const timeLabel = formatReminderTime12(reminder.reminderTime) || (reminder.placement === 'nearby' ? 'Nearby' : 'Along route');
-  const driveText = reminder.driveInShown && Number.isFinite(reminder.driveFromPrevMin)
-    ? `${reminder.driveFromPrevMin} min drive`
-    : null;
+  const driveText = reminder.driveInShown && Number.isFinite(reminder.driveFromPrevMin) ? `${reminder.driveFromPrevMin} min drive` : null;
 
   return (
     <div data-testid="inline-reminder-row" className="flex items-stretch bg-white border-b border-zinc-100 last:border-b-0">
       {showGutter && <span className="shrink-0 w-8 pl-3 py-2 text-14 text-ink-tertiary" aria-hidden="true">·</span>}
-      <button
-        type="button"
-        onClick={() => onEdit?.(reminder)}
+      <div
+        role={onEdit ? 'button' : undefined}
+        tabIndex={onEdit ? 0 : undefined}
+        onClick={onEdit ? () => onEdit(reminder) : undefined}
+        onKeyDown={gridKeyDown(onEdit, reminder)}
         className={cn(
-          'min-w-0 flex-1 text-left flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-2 pr-2 py-2 text-14 leading-tight border-0 border-l-[3px] u-focus-ring bg-white hover:bg-zinc-50',
-          done && 'text-ink-tertiary line-through',
+          'min-w-0 flex-1 text-left pl-2 pr-2 py-2 text-14 leading-tight border-l-[3px] bg-white',
+          onEdit && 'cursor-pointer hover:bg-zinc-50 u-focus-ring',
+          done && 'text-ink-tertiary',
         )}
         style={{ borderLeftColor: accent }}
       >
-        <span className="u-nums shrink-0 text-zinc-900">{timeLabel}</span>
-        <span className="font-medium truncate min-w-0 flex-1 basis-40 text-zinc-900">{reminder.title}</span>
-        <span className="opacity-80 truncate min-w-0 basis-32 shrink text-ink-secondary">{serviceLine}</span>
-        {driveText && <span className="u-nums shrink-0 opacity-70">{driveText}</span>}
-      </button>
+        <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-0.5', done && 'line-through')}>
+          <span className="u-nums shrink-0 text-zinc-900">{timeLabel}</span>
+          <span className="font-medium truncate min-w-0 flex-1 basis-40 text-zinc-900">{reminder.title}</span>
+          <span className="opacity-80 truncate min-w-0 basis-32 shrink text-ink-secondary">{serviceLine}</span>
+          {driveText && <span className="u-nums shrink-0 opacity-70">{driveText}</span>}
+        </div>
+        {reminder.address && (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-14 text-ink-secondary break-words">
+            <span>{reminder.address}</span>
+            <a
+              href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+              className="shrink-0 font-medium text-[#065A8C] underline hover:no-underline"
+            >
+              Open Maps
+            </a>
+          </div>
+        )}
+        {reminder.notes && <div className="mt-0.5 text-14 text-ink-secondary break-words">{reminder.notes}</div>}
+        {showMissingPinHint(reminder) && <div className="mt-0.5 text-14 text-amber-700">No map pin — drive time not counted</div>}
+      </div>
       {onStatusChange && !done && (
-        <span className="shrink-0 self-center pr-3">
+        <span className="shrink-0 self-center pr-3 inline-flex items-center gap-1.5">
           <button
-            type="button"
-            disabled={busy}
-            onClick={() => onStatusChange(reminder.id, 'completed')}
+            type="button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'completed')}
             className="inline-flex h-8 items-center gap-1 rounded border border-zinc-300 bg-white px-2.5 text-14 font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
             Done
+          </button>
+          <button
+            type="button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'dismissed')}
+            aria-label={`Dismiss ${reminder.title}`} title="Dismiss"
+            className="inline-flex h-8 w-8 items-center justify-center rounded border border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-50"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </span>
       )}
@@ -350,39 +317,11 @@ function DesktopRouteReminderRow({ reminder, busy, onStatusChange, onEdit, showG
   );
 }
 
-export function RouteReminderRow({
-  reminder,
-  busy = false,
-  onStatusChange,
-  onEdit,
-  onReassign,
-  technicians = [],
-  canAssign = false,
-  showGutter = false,
-  mobile = false,
-}) {
+export function RouteReminderRow({ reminder, busy = false, onStatusChange, onEdit, onReassign, technicians = [], canAssign = false, showGutter = false, mobile = false }) {
   if (mobile) {
-    return (
-      <MobileReminderCard
-        reminder={reminder}
-        busy={busy}
-        onStatusChange={onStatusChange}
-        onEdit={onEdit}
-        onReassign={onReassign}
-        technicians={technicians}
-        canAssign={canAssign}
-      />
-    );
+    return <MobileReminderCard reminder={reminder} busy={busy} onStatusChange={onStatusChange} onEdit={onEdit} onReassign={onReassign} technicians={technicians} canAssign={canAssign} />;
   }
-  return (
-    <DesktopRouteReminderRow
-      reminder={reminder}
-      busy={busy}
-      onStatusChange={onStatusChange}
-      onEdit={onEdit}
-      showGutter={showGutter}
-    />
-  );
+  return <DesktopRouteReminderRow reminder={reminder} busy={busy} onStatusChange={onStatusChange} onEdit={onEdit} showGutter={showGutter} />;
 }
 
 export function TechRouteReminderCard({ reminder, busy = false, onStatusChange, onEdit }) {
@@ -413,10 +352,16 @@ export function TechRouteReminderCard({ reminder, busy = false, onStatusChange, 
             </a>
           )}
           {onStatusChange && !done && (
-            <button type="button" className="tf-button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'completed')} style={{ minHeight: 44 }}>
-              <Check size={16} aria-hidden="true" />
-              Done
-            </button>
+            <>
+              <button type="button" className="tf-button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'completed')} style={{ minHeight: 44 }}>
+                <Check size={16} aria-hidden="true" />
+                Done
+              </button>
+              <button type="button" className="tf-button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'dismissed')} aria-label={`Dismiss ${reminder.title}`} style={{ minHeight: 44 }}>
+                <X size={16} aria-hidden="true" />
+                Dismiss
+              </button>
+            </>
           )}
         </span>
       </span>
