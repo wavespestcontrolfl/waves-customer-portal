@@ -15,7 +15,8 @@
  * trigger).
  */
 const logger = require('../logger');
-const { fetchHourlyObs, stationsNear } = require('./work-hour-rain');
+const { fetchHourlyObs, stationsNear, STATIONS } = require('./work-hour-rain');
+const { isInServiceAreaCoarseBox } = require('../service-area');
 const { etDateString, addETDays, etParts, parseETDateTime } = require('../../utils/datetime-et');
 
 const SETTINGS_KEY = 'weather.asos_observed_recent';
@@ -118,6 +119,20 @@ async function upsertSnapshot(conn, snapshot, now) {
     .merge({ value: JSON.stringify(snapshot), updated_at: now });
 }
 
+const STATION_COUNT = Object.keys(STATIONS).length;
+
+function stationDayComplete(hours) {
+  if (!hours || typeof hours !== 'object') return false;
+  const keys = Object.keys(hours).map(Number).filter(Number.isFinite);
+  return keys.length >= 18 && keys.some((hr) => hr >= 20);
+}
+
+function hasCompleteYesterdayCoverage(obs) {
+  if (!obs || typeof obs !== 'object') return false;
+  const completeStations = Object.keys(STATIONS).filter((st) => stationDayComplete(obs[st]));
+  return completeStations.length >= Math.max(1, STATION_COUNT - 1);
+}
+
 async function resolveYesterdayObs({ prior, yesterday, now, readDay }) {
   const existing = prior?.days?.[yesterday] || null;
   const alreadyFinalized = prior?.finalizedDays?.[yesterday] === true;
@@ -126,9 +141,9 @@ async function resolveYesterdayObs({ prior, yesterday, now, readDay }) {
   }
   const fresh = await readDaySafe(readDay, yesterday);
   const obs = mergeDayObs(existing, fresh);
-  // Mark finalized only after a successful read on the next calendar day (>= 1 AM ET)
-  // so yesterday's late-evening reports are guaranteed included before skipping later ticks.
-  const finalized = Boolean(fresh && etParts(now).hour >= 1) || alreadyFinalized;
+  // Mark finalized only after a next-day read (>= 1 AM ET) yields near-full
+  // station & evening coverage so partial IEM replies keep retrying.
+  const finalized = alreadyFinalized || Boolean(fresh && etParts(now).hour >= 1 && hasCompleteYesterdayCoverage(obs));
   return { obs, finalized };
 }
 
@@ -203,10 +218,10 @@ function floorHourMs(ms) {
 const EMPTY_OBSERVED = Object.freeze({ station: null, inches: 0, wet: false });
 
 function validPoint(point) {
-  if (!point) return null;
+  if (!point || point.lat == null || point.lng == null || point.lat === '' || point.lng === '') return null;
   const lat = Number(point.lat);
   const lng = Number(point.lng);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  return Number.isFinite(lat) && Number.isFinite(lng) && isInServiceAreaCoarseBox(lat, lng) ? { lat, lng } : null;
 }
 
 function readStationHourInches(days, day, station, hour) {

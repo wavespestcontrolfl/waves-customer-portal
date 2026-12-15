@@ -40,6 +40,16 @@ describe('recent-observed-rain (24h lawn post-rain guard)', () => {
     expect(observedRainInchesBefore(snapshot, PUNTA_GORDA, nextMorning, { beforeHours: 24, now })).toEqual({
       station: 'PGD', inches: 1.85, wet: true,
     });
+    // Missing, blank, or out-of-area coordinates never select a station (Number(null) === 0 guard).
+    expect(observedRainInchesBefore(snapshot, { lat: null, lng: null }, nextMorning, { beforeHours: 24, now })).toEqual({
+      station: null, inches: 0, wet: false,
+    });
+    expect(observedRainInchesBefore(snapshot, { lat: '', lng: '' }, nextMorning, { beforeHours: 24, now })).toEqual({
+      station: null, inches: 0, wet: false,
+    });
+    expect(observedRainInchesBefore(snapshot, { lat: 47.6, lng: -122.3 }, nextMorning, { beforeHours: 24, now })).toEqual({
+      station: null, inches: 0, wet: false,
+    });
     expect(OBSERVED_LAWN_RAIN_INCHES).toBe(0.10);
   });
 
@@ -154,9 +164,20 @@ describe('recent-observed-rain (24h lawn post-rain guard)', () => {
     expect((await refreshRecentObservedRain({ db: mergeConn, now, fetchObs: partialFetch })).ok).toBe(true);
     const mergedSaved = JSON.parse(mergeInsert.mock.calls[0][0].value);
     expect(mergedSaved.days['2026-12-14'].SRQ).toEqual({ 11: 0.40, 14: 0.15 });
-    // Without finalizedDays['2026-12-13'], yesterday IS refreshed and marked finalized so evening rain is never missed.
+    // Partial single-station yesterday fetch does NOT prematurely finalize yesterday.
     expect(partialFetch).toHaveBeenCalledWith('2026-12-13');
-    expect(mergedSaved.finalizedDays).toEqual({ '2026-12-13': true });
+    expect(mergedSaved.finalizedDays).toEqual({});
+
+    // Full multi-station yesterday coverage (>=18h + evening hour >=20 on >=3 stations) finalizes yesterday.
+    const fullDayHours = Object.fromEntries(Array.from({ length: 24 }, (_, hr) => [hr, hr === 21 ? 0.12 : 0]));
+    const fullFetch = jest.fn(async () => ({ SRQ: fullDayHours, VNC: fullDayHours, PGD: fullDayHours, SPG: fullDayHours }));
+    const fullInsert = jest.fn(() => ({ onConflict: jest.fn(() => ({ merge: jest.fn(async () => {}) })) }));
+    const fullConn = jest.fn(() => ({
+      where: () => ({ first: async () => ({ value: JSON.stringify(priorToday) }) }),
+      insert: fullInsert,
+    }));
+    expect((await refreshRecentObservedRain({ db: fullConn, now, fetchObs: fullFetch })).ok).toBe(true);
+    expect(JSON.parse(fullInsert.mock.calls[0][0].value).finalizedDays).toEqual({ '2026-12-13': true });
 
     // DB read error during refresh aborts instead of overwriting confirmed rainfall.
     const failingInsert = jest.fn();
