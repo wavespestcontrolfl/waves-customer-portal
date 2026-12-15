@@ -67,15 +67,7 @@ function ReminderEditButton({ item, isBusy, onEdit }) {
   );
 }
 
-function ReminderCard({
-  item,
-  selectedDate,
-  isAdmin,
-  busyId,
-  onApprove,
-  onStatusChange,
-  onEdit,
-}) {
+function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatusChange, onEdit }) {
   const isBusy = busyId === item.id;
   const isDriveBy = item.kind === "drive_by";
   const isPending = item.status === "pending_approval";
