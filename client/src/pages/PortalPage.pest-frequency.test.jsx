@@ -274,29 +274,28 @@ describe('pest frequency retry and one look at a time', () => {
 describe('pest frequency unavailable plan', () => {
   const unavailable = () => apiError('no', { status: 409, code: 'FREQUENCY_CHANGE_UNAVAILABLE' });
 
-  it('shows the sentence and the send-message action; nothing is sent until Send message', async () => {
+  it('shows direct Text, Call, and Email links and never calls retired sendPortalMessage', async () => {
     api.getPestFrequency.mockResolvedValue(available());
     api.previewPestFrequency.mockImplementation(() => sentinel(unavailable()));
-    api.sendPortalMessage.mockResolvedValue({ message: { id: 'm1' } });
     const dialog = await openSheet({ messagesEnabled: true });
     fireEvent.click(within(dialog).getByText('Every two months'));
-    expect(await within(dialog).findByText('We can\'t make this change online for your plan. Send us a message and we\'ll take care of it.')).toBeInTheDocument();
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('We can\'t make this change online for your plan.');
+    expect(within(alert).getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
+    expect(within(alert).getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
+    expect(within(alert).getByRole('link', { name: 'Email Us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
     expect(api.sendPortalMessage).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByText('Send us a message'));
-    expect(api.sendPortalMessage).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByText('Send message'));
-    await within(dialog).findByText('Sent. We\'ll answer in Messages.');
-    expect(api.sendPortalMessage).toHaveBeenCalledTimes(1);
-    expect(api.sendPortalMessage.mock.calls[0][0]).toBe('I\'d like pest control visits every two months.');
   });
 
-  it('without Messages it shows the phone number and no send action', async () => {
+  it('shows direct contact links even when messagesEnabled is false', async () => {
     api.getPestFrequency.mockResolvedValue(available());
     api.previewPestFrequency.mockRejectedValue(unavailable());
     const dialog = await openSheet({ messagesEnabled: false });
     fireEvent.click(within(dialog).getByText('Every month'));
-    expect(await within(dialog).findByText('We can\'t make this change online for your plan. Call us at (941) 297-5749.')).toBeInTheDocument();
-    expect(within(dialog).queryByText(/Send us a message/)).not.toBeInTheDocument();
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('We can\'t make this change online for your plan.');
+    expect(within(alert).getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
+    expect(within(dialog).queryByText(/Send message/i)).not.toBeInTheDocument();
   });
 
   it('the same error on confirm returns to the choice with the sentence', async () => {
@@ -312,35 +311,21 @@ describe('pest frequency unavailable plan', () => {
 });
 
 describe('pest frequency fewer visits', () => {
-  it('sends nothing until Send message, then calls the Messages helper once with the exact sentence', async () => {
+  it('offers direct Text, Call, and Email links with zero writes to retired /portal-messages', async () => {
     api.getPestFrequency.mockResolvedValue(available());
-    api.sendPortalMessage.mockResolvedValue({ message: { id: 'm1' } });
     const dialog = await openSheet({ messagesEnabled: true });
-    fireEvent.click(within(dialog).getByText('Want fewer visits? Send us a message.'));
-    expect(within(dialog).getByText('We\'ll send this to the office: "I\'d like fewer pest control visits."')).toBeInTheDocument();
+    expect(within(dialog).getByText('Want fewer visits?')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
+    expect(within(dialog).getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
+    expect(within(dialog).getByRole('link', { name: 'Email Us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
+    expect(within(dialog).queryByRole('button', { name: /Send message/i })).not.toBeInTheDocument();
     expect(api.sendPortalMessage).not.toHaveBeenCalled();
-
-    const send = within(dialog).getByText('Send message');
-    fireEvent.click(send);
-    fireEvent.click(send);
-    expect(await within(dialog).findByText('Sent. We\'ll answer in Messages.')).toBeInTheDocument();
-    expect(api.sendPortalMessage).toHaveBeenCalledTimes(1);
-    expect(api.sendPortalMessage.mock.calls[0][0]).toBe('I\'d like fewer pest control visits.');
   });
 
-  it('a failed send shows the generic sentence and keeps the button for a retry', async () => {
-    api.getPestFrequency.mockResolvedValue(available());
-    api.sendPortalMessage.mockRejectedValue(apiError('x', { status: 500 }));
-    const dialog = await openSheet({ messagesEnabled: true });
-    fireEvent.click(within(dialog).getByText('Want fewer visits? Send us a message.'));
-    fireEvent.click(within(dialog).getByText('Send message'));
-    expect(await within(dialog).findByText('Something went wrong — please try again.')).toBeInTheDocument();
-    expect(within(dialog).getByText('Send message')).toBeInTheDocument();
-  });
-
-  it('is hidden when Messages is not available', async () => {
+  it('still offers direct contact links when messagesEnabled is false', async () => {
     api.getPestFrequency.mockResolvedValue(available());
     const dialog = await openSheet({ messagesEnabled: false });
-    expect(within(dialog).queryByText('Want fewer visits? Send us a message.')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Want fewer visits?')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
   });
 });

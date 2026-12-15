@@ -2362,25 +2362,86 @@ describe('NotificationBell customer alerts strip, tabs and link taps', () => {
       return seen;
     }
 
-    it('keeps a full page load for every link, a plain tab link included', async () => {
+    it('routes same-origin SPA links via React Router and falls back to document navigation for external or server paths', async () => {
       const original = window.location;
-      const assign = vi.fn();
-      for (const link of ['/?tab=billing', 'https://example.org/x', '/api/files/report.pdf', '/?tab=messages&requestId=42', '/?tab=property#irrigation', '/?requestId=42', '/pay/abc123']) {
-        mockList(link);
-        const hrefSetter = vi.fn();
-        Object.defineProperty(window, 'location', {
-          configurable: true,
-          value: { origin: original.origin, get href() { return original.href; }, set href(v) { hrefSetter(v); assign(v); } },
-        });
-        const seen = renderInRouter();
-        fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-        const row = await screen.findByRole('link', { name: /Report ready/ });
-        await act(async () => { fireEvent.click(row); });
-        expect(hrefSetter).toHaveBeenCalledWith(link);
-        expect(seen.path).toBe('/');
-        cleanup();
+      const spaLinks = ['/?tab=billing', '/?tab=messages&requestId=42', '/?tab=property#irrigation', '/?requestId=42', '/pay/abc123'];
+      const fullLoadLinks = ['https://example.org/x', '/api/files/report.pdf', '/l/short123'];
+      try {
+        for (const link of spaLinks) {
+          mockList(link);
+          const hrefSetter = vi.fn();
+          Object.defineProperty(window, 'location', {
+            configurable: true,
+            value: { origin: original.origin, get href() { return original.href; }, set href(v) { hrefSetter(v); } },
+          });
+          const seen = renderInRouter();
+          fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+          const row = await screen.findByRole('link', { name: /Report ready/ });
+          await act(async () => { fireEvent.click(row); });
+          expect(hrefSetter).not.toHaveBeenCalled();
+          expect(seen.path).toBe(link);
+          cleanup();
+        }
+        for (const link of fullLoadLinks) {
+          mockList(link);
+          const hrefSetter = vi.fn();
+          Object.defineProperty(window, 'location', {
+            configurable: true,
+            value: { origin: original.origin, get href() { return original.href; }, set href(v) { hrefSetter(v); } },
+          });
+          const seen = renderInRouter();
+          fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+          const row = await screen.findByRole('link', { name: /Report ready/ });
+          await act(async () => { fireEvent.click(row); });
+          expect(hrefSetter).toHaveBeenCalledWith(link);
+          expect(seen.path).toBe('/');
+          cleanup();
+        }
+      } finally {
+        Object.defineProperty(window, 'location', { configurable: true, value: original });
       }
-      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    });
+
+    it('suppresses the portaled panel and pauses 30s unread-count polling while biometricLocked or hidden', async () => {
+      vi.useFakeTimers();
+      const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      let unreadCalls = 0;
+      global.fetch = vi.fn(async (url) => {
+        if (String(url).includes('/unread-count')) { unreadCalls += 1; return jsonResponse({ count: 2 }); }
+        return jsonResponse({ notifications: NOTIFICATIONS });
+      });
+      try {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        const { rerender } = render(<NotificationBell type="customer" customerId="c1" />);
+        await act(async () => {});
+        expect(unreadCalls).toBe(1);
+
+        // Open panel, then lock biometrics: portal must disappear and interval must stop.
+        fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+        expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
+        native.locked = true;
+        rerender(<NotificationBell type="customer" customerId="c1" />);
+        expect(screen.queryByRole('dialog', { name: 'Notifications' })).not.toBeInTheDocument();
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect(unreadCalls).toBe(1);
+
+        // Unlock while hidden: interval must skip polls while document is hidden.
+        native.locked = false;
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        rerender(<NotificationBell type="customer" customerId="c1" />);
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect(unreadCalls).toBe(1);
+
+        // Return to visible: immediate fetch resumes.
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+        await act(async () => {});
+        expect(unreadCalls).toBe(2);
+      } finally {
+        vi.useRealTimers();
+        if (visibilityDescriptor) Object.defineProperty(document, 'visibilityState', visibilityDescriptor);
+        else delete document.visibilityState;
+      }
     });
   });
 });

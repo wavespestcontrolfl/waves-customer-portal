@@ -45,25 +45,31 @@ it('asks for the phone code when the app build has no native Face ID side', asyn
   expect(checkBiometry).not.toHaveBeenCalled();
 });
 
-it('asks for the phone code when the probe never answers', async () => {
+it('stays locked and retryable without poisoning the plugin when the probe times out', async () => {
+  const checkBiometry = vi.fn()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce({ isAvailable: true });
+  const authenticate = vi.fn(async () => {});
   vi.doMock('@aparajita/capacitor-biometric-auth', () => ({
-    BiometricAuth: { checkBiometry: vi.fn(() => new Promise(() => {})), authenticate: vi.fn() },
+    BiometricAuth: { checkBiometry, authenticate },
     BiometryErrorType: {},
   }));
-  const { authenticateBiometric, NEEDS_PHONE_CODE } = await import('./biometric');
+  const { authenticateBiometric } = await import('./biometric');
   // Load the plugin first, then stall the probe on a fake clock.
   await import('@aparajita/capacitor-biometric-auth');
   const realSetTimeout = globalThis.setTimeout;
   vi.useFakeTimers();
   let settled = false;
   const result = authenticateBiometric().finally(() => { settled = true; });
-  // The plugin import inside authenticateBiometric resolves on the real event loop, so on a busy runner the probe timer can
-  // start after any fixed count of fake-clock steps and then never fire. Step the fake clock and yield to the real loop
-  // until the call settles (3 s of real time at most).
   for (let i = 0; i < 600 && !settled; i += 1) {
     await vi.advanceTimersByTimeAsync(500);
     await new Promise((resolve) => realSetTimeout(resolve, 5));
   }
   expect(settled).toBe(true);
-  expect(await result).toBe(NEEDS_PHONE_CODE);
+  expect(await result).toBe(false);
+
+  // Subsequent Unlock tap still retries Face ID and succeeds.
+  vi.useRealTimers();
+  expect(await authenticateBiometric()).toBe(true);
+  expect(authenticate).toHaveBeenCalledTimes(1);
 }, 15000);

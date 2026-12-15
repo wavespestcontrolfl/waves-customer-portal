@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../../utils/api';
+import useOptionalNavigate, { handleSpaAnchorClick, navigateSpaOrFallback } from '../../hooks/useOptionalNavigate';
 import { formatETDateOnly } from '../../lib/timezone';
 import { COLORS as B, FONTS } from '../../theme-brand';
 import { WAVES_PHONE_DISPLAY, WAVES_PHONE_TEL } from '../../theme-customer';
@@ -19,6 +20,8 @@ import { WAVES_PHONE_DISPLAY, WAVES_PHONE_TEL } from '../../theme-customer';
 // =========================================================================
 
 const fmtDate = (value) => formatETDateOnly(value, { month: 'long', day: 'numeric', year: 'numeric' });
+const assignUrl = (url) => window.location.assign(url);
+const resolvePlanNavigator = (navigate, routerNavigate) => navigate || ((url) => navigateSpaOrFallback(routerNavigate, url, assignUrl));
 // Give the "ready" state a beat on screen before the hand-off so the
 // customer sees where they are going; the explicit link covers a blocked
 // navigation.
@@ -54,7 +57,7 @@ export function CancelledBanner({ cancelledAt, onOpenBilling }) {
 
 export default function CancelledPlanPanel({ customer, compact, styles, navigate }) {
   const { card, muted, subtle, sectionTitle, primaryButton, secondaryButton } = styles;
-  const goTo = navigate || ((url) => window.location.assign(url));
+  const goTo = resolvePlanNavigator(navigate, useOptionalNavigate());
   // idle → busy → ready | unavailable | error
   const [state, setState] = useState('idle');
   const [handoff, setHandoff] = useState(null);
@@ -132,7 +135,7 @@ export default function CancelledPlanPanel({ customer, compact, styles, navigate
           <div role="status" style={{ marginTop: 16, padding: 16, borderRadius: 10, background: subtle, border: '1px solid #E7E2D7' }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>Your estimate is ready.</div>
             <div style={{ marginTop: 4, fontSize: 14, color: muted }}>Opening it now. If it does not open, use the button below.</div>
-            <a data-glass-accent="" data-glass-size="primary" href={handoff} style={{ ...primaryButton, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', marginTop: 12 }}>
+            <a data-glass-accent="" data-glass-size="primary" href={handoff} onClick={handleSpaAnchorClick(goTo, handoff)} style={{ ...primaryButton, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', marginTop: 12 }}>
               Review and approve my estimate
             </a>
           </div>
