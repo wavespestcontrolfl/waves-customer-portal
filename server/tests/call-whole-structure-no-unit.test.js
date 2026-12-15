@@ -916,6 +916,8 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: Please inspect just the upstairs.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I only own the left side. I need a WDO for closing.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: This is a duplex. I need the left side inspected for closing.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Only inspect half the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: I only own half the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We only need the upstairs inspected.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO at 100 Example Loop #B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: WDO for the B side of the duplex.' })).toBe(AV_UNIT_MISSING);
@@ -940,11 +942,14 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       '100 Example Loop UnitB',
       '100 Example Loop Ste12',
       '100 Example Loop Lot B Parrish FL 34219',
+      '100 Example Loop Lot A12 Parrish FL 34219',
       '100 Example Loop Lot Number 12 Parrish FL 34219',
       '100 Example Loop Space A Parrish FL 34219',
+      '100 Example Loop Space B12 Parrish FL 34219',
       '100 Example Loop Space Number 23 Parrish FL 34219',
       '100 Example Loop Bldg 3 Parrish FL 34219',
       '100 Example Loop Building A Parrish FL 34219',
+      '100 Example Loop Building A12 Parrish FL 34219',
     ]) {
       expect(run(baseV2({
         property: { property_type: 'multi_family', service_address: { raw_text: embeddedLine, street_line_1: embeddedLine } },
