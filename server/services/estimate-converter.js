@@ -4221,6 +4221,48 @@ const LAWN_CADENCE_CATALOG_KEYS = {
   monthly: 'lawn_care_monthly',
 };
 
+function assertPalmCatalogPresent(catalogRow, reservedCatalogKey) {
+  if (!catalogRow && reservedCatalogKey === 'palm_injection_semiannual') {
+    throw palmCatalogMissingError();
+  }
+}
+
+function handleReservedParentRelinkError(relinkErr, { protectV2Parent, reservedCatalogKey }) {
+  if (isCatalogCapacityError(relinkErr)) throw relinkErr;
+  if (relinkErr.code === 'PALM_RECURRING_CATALOG_MISSING') throw relinkErr;
+  if (protectV2Parent) throw require('./scheduling/arrival-route').capacityError('catalog_unavailable');
+  logger.warn(`[estimate-converter] reserved-parent catalog relink failed for ${reservedCatalogKey} (existing identity kept): ${relinkErr.message}`);
+  if (reservedCatalogKey === 'palm_injection_semiannual') throw palmCatalogMissingError();
+}
+
+const {
+  upgradeableProgramFamilyForCatalogKey,
+  sameUpgradeableProgram,
+  promotedUnitDuplicatesReservedOnDate,
+  shouldRenameStandardOneTimeVisit,
+  isCrossProgramOneTimeRelinkMismatch,
+  relinkReservedParentCatalog,
+  shouldPrePassPestLock,
+  resolveReservedRowIdentity,
+  guardCrossProgramSeedBinding,
+  adoptedChildNotesForEstimate,
+  matchesReservedOrUpgradeable,
+} = require('./estimate-adopted-upgrade').createAdoptedUpgradeHelpers({
+  pestCadenceCatalogKeys: PEST_CADENCE_CATALOG_KEYS,
+  lawnCadenceCatalogKeys: LAWN_CADENCE_CATALOG_KEYS,
+  treeShrubCadenceCatalogKeys: TREE_SHRUB_CADENCE_CATALOG_KEYS,
+  comboRouteFamiliesFromCatalogKey,
+  seedingFamilyKey,
+  scheduledDateOnly,
+  isPalmInjectionFamily,
+  seedFamilyForReservedIdentity,
+  recurringServiceForScheduledRow,
+  assertV2CatalogAllowance,
+  assertPalmCatalogPresent,
+  lockCatalogForRelink: (trx) => require('./scheduling/catalog-lock').lockCatalogIdentity(trx),
+  handleReservedParentRelinkError,
+});
+
 // Each sold lawn visit count maps to exactly one cadence (quarterly/4 is
 // retired) — the forced-lawn resolution and its prepay mirror share this.
 const LAWN_VISITS_PATTERNS = { 6: 'bimonthly', 9: 'every_6_weeks', 12: 'monthly' };
@@ -5220,6 +5262,7 @@ async function seedRecurringFollowUpsForParent(database, parentRow, svc = {}, op
     weekendShift: 'forward',
     durationMinutes: serviceDurationMinutes || parentRow?.estimated_duration_minutes || undefined,
     ...(childWindowEnd ? { windowEnd: childWindowEnd } : {}),
+    childNotes: opts.childNotes,
     // undefined = the seeder's parent-copy price (every caller but the
     // multi-program reserved accept).
     estimatedPrice: opts.estimatedPrice,
@@ -7015,7 +7058,7 @@ const EstimateConverter = {
               // Mirrors promotedRetiredPestUnits below (audit P0): the
               // promoted pest program takes its series lock in the sorted
               // pre-pass union like every other promotion.
-              if (key === 'pest_control' && (prePassRetiredPestPair || combinedCapacity)) {
+              if (shouldPrePassPestLock({ key, prePassRetiredPestPair, combinedCapacity, opts })) {
                 const svcName = svc.name || svc.serviceName || svc.service_name || 'Pest Control';
                 const pestPattern = converterFollowUpSeedingPattern(
                   svc, { service_type: svcName }, inferredFrequencyKey, acceptedPlanFrequency,
@@ -7436,10 +7479,13 @@ const EstimateConverter = {
             // for lawn/T&S). The label stays the fallback for
             // identity-less legacy rows; pre-gate keeps the r20
             // label-or-identity contract byte-for-byte.
+            const coveredByIdentity = matchesReservedOrUpgradeable(
+              identityMatch, reservedKey, unit.catalogServiceKey,
+            );
             if (separateReservedPrograms && reservedKey) {
-              return identityMatch;
+              return coveredByIdentity;
             }
-            return identityMatch || recurringServiceKey({ name: row.service_type }) === unitKey;
+            return coveredByIdentity || recurringServiceKey({ name: row.service_type }) === unitKey;
           });
         };
         const promotedUnits = [...(reservedStandalone || []), ...promotedComboUnits, ...promotedTermiteUnits, ...promotedMosquitoUnits, ...promotedLawnPalmUnits, ...promotedRetiredPestUnits];
@@ -7524,6 +7570,22 @@ const EstimateConverter = {
             const unitDate = unit.seasonalMosquito
               ? await rolledSeasonalFirstDate(scheduledDateOnly(reservedStart.scheduled_date))
               : scheduledDateOnly(reservedStart.scheduled_date);
+            // Hard same-date duplicate stop: never insert a promoted unit
+            // whose program family already has a reserved row on unitDate
+            // (distinct programs and explicitly-sold one-time+recurring palm
+            // disambiguation still proceed).
+            if (promotedUnitDuplicatesReservedOnDate({
+              unit,
+              unitDate,
+              reservedRows,
+              reservedServiceKeyById,
+              pendingRewriteKeyByRowId,
+              separateReservedPrograms,
+              estimateHasOneTimePalmItem,
+            })) {
+              logger.warn(`[estimate-converter] skipped duplicate same-day promotion "${unit.service.name}" on ${unitDate} — already covered by reserved visit`);
+              continue;
+            }
             // A primary-only capacity hold certifies no companion work.
             // Keep those programs unassigned and without a promised window
             // until an independent scheduling writer certifies their route.
@@ -7935,14 +7997,17 @@ const EstimateConverter = {
         // THAT family's line, not its stale label — a pest-identified row
         // labeled bait would otherwise bind the bait line, termite seeding
         // declines, and the sold pest series stops after one visit.
-        const reservedIdentityFamily = separateReservedPrograms
-          ? seedFamilyForReservedIdentity(
-            reservedServiceKeyById.get(reservedStart.service_id)
-              || String(reservedStart.service_key_snapshot || '') || null,
-          )
-          : null;
-        let reservedGuardSvc = reservedSeedSvc
-          || recurringServiceForScheduledRow(recurringServicesForConversion, reservedStart, reservedIdentityFamily);
+        const { reservedKeyForSeed, reservedIdentityFamily } = resolveReservedRowIdentity({
+          reservedStart,
+          reservedServiceKeyById,
+          separateReservedPrograms,
+        });
+        let reservedGuardSvc = guardCrossProgramSeedBinding(
+          reservedSeedSvc
+            || recurringServiceForScheduledRow(recurringServicesForConversion, reservedStart, reservedIdentityFamily),
+          reservedStart,
+          reservedKeyForSeed,
+        );
         // With a separately-sold one-time palm item, a one-time-keyed
         // reserved row is the ONE-TIME item's visit (codex r23 P1) — the
         // recurring palm line must not bind to it (no relink, no seeding
@@ -8016,77 +8081,13 @@ const EstimateConverter = {
               // instead of the one-time posture (codex #3349 r2 P1).
               // Fail-open: an absent row (env not yet migrated) keeps
               // today's behavior, id included.
-              {
-                // Family from the ACCEPTED LINE first, row label as
-                // fallback (codex r18 pre-push P0): the seeding pattern is
-                // derived from the line, so a slot reserved under a
-                // generic/other label with a semiannual palm line accepted
-                // must still relink — deriving from the row alone resolved
-                // no palm key and seeded children from the stale/null
-                // parent identity. seedingFamilyKey keeps the r8 palm
-                // corrections (tree-first alias, Palmetto substring) in
-                // both directions.
-                const reservedFam = seedingFamilyKey(seedSvc || {}, reservedStart);
-                const reservedCatalogKey = reservedFam === 'palm_injection'
-                  ? ((reservedSeedingPattern === 'semiannual' && isPalmInjectionFamily(seedSvc || {}, reservedStart)) ? 'palm_injection_semiannual' : null)
-                  : reservedFam === 'lawn_care'
-                    ? (LAWN_CADENCE_CATALOG_KEYS[reservedSeedingPattern] || null)
-                    : reservedFam === 'pest_control'
-                      ? (PEST_CADENCE_CATALOG_KEYS[reservedSeedingPattern] || null)
-                      : null;
-                if (reservedCatalogKey) {
-                  const protectV2Parent = reservedStart.reservation_policy_version === 2
-                    && capacitySnapshot?.version !== 1;
-                  try {
-                    const catalogQuery = trx('services').where({ service_key: reservedCatalogKey });
-                    // Table SHARE lock instead of FOR SHARE (scheduling/catalog-lock.js):
-                    // a row lock here deadlocks against the SHARE lock the same accept
-                    // transaction holds through commitReservation (codex #4369 r2).
-                    if (protectV2Parent) await require('./scheduling/catalog-lock').lockCatalogIdentity(trx);
-                    const catalogRow = await catalogQuery.first('id', 'service_key', 'default_duration_minutes', 'min_duration_minutes',
-                        'max_duration_minutes', 'scheduling_duration_policy');
-                    if (catalogRow && protectV2Parent) {
-                      assertV2CatalogAllowance(catalogRow, reservedStart.estimated_duration_minutes);
-                    }
-                    if (catalogRow && reservedStart.service_id !== catalogRow.id) {
-                      // Snapshot rides along (durable identity — completion
-                      // trusts id, then snapshot). service_type is NEVER
-                      // relabeled (standing doctrine): id + snapshot alone
-                      // route completion to the right profile.
-                      const relinkPatch = { service_id: catalogRow.id };
-                      if (await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot')) {
-                        relinkPatch.service_key_snapshot = catalogRow.service_key;
-                      }
-                      await trx('scheduled_services').where({ id: reservedStart.id }).update(relinkPatch);
-                      reservedStart.service_id = catalogRow.id;
-                    }
-                    // Palm follow-ups never seed without the recurring
-                    // identity (codex r15 pre-push P0), and skipping the
-                    // series is NOT enough here (codex r17 pre-push P0):
-                    // the reserved parent already exists — possibly
-                    // carrying the stale one-time palm_injection id an
-                    // adoption preserved — and completing it would invoice
-                    // one-time work against the billed recurring plan.
-                    // ABORT the acceptance (operational 422): the whole
-                    // conversion rolls back with the caller's transaction,
-                    // so no completable palm visit is left behind.
-                    if (!catalogRow && reservedCatalogKey === 'palm_injection_semiannual') {
-                      throw palmCatalogMissingError();
-                    }
-                  } catch (relinkErr) {
-                    if (isCatalogCapacityError(relinkErr)) throw relinkErr;
-                    // Unknown identity state = fail closed for palm too.
-                    if (relinkErr.code === 'PALM_RECURRING_CATALOG_MISSING') throw relinkErr;
-                    if (protectV2Parent) {
-                      throw require('./scheduling/arrival-route').capacityError('catalog_unavailable');
-                    }
-                    logger.warn(`[estimate-converter] reserved-parent catalog relink failed for ${reservedCatalogKey} (existing identity kept): ${relinkErr.message}`);
-                    if (reservedCatalogKey === 'palm_injection_semiannual') {
-                      throw palmCatalogMissingError();
-                    }
-                  }
-                }
-              }
+              await relinkReservedParentCatalog(trx, {
+                reservedStart,
+                seedSvc,
+                reservedSeedingPattern,
+                reservedKeyForSeed,
+                capacitySnapshot,
+              });
               const { matches, guardError } = await RecurringAppointmentSeeder.checkActiveSeriesLocked(trx, {
                 customerId,
                 serviceId: reservedStart.service_id || null,
@@ -8104,6 +8105,7 @@ const EstimateConverter = {
                 // and invoiced at; its follow-ups bill only this line.
                 estimatedPrice: reservedPerVisitSplit?.reserved,
                 annualPrepay: billingTerm === 'prepay_annual',
+                childNotes: adoptedChildNotesForEstimate(opts, reservedStart, estimateId),
               });
               return { seedResult };
             });
@@ -9932,6 +9934,11 @@ module.exports.comboRouteFamiliesFromCatalogKey = comboRouteFamiliesFromCatalogK
 module.exports.durationMinutesForRecurringService = durationMinutesForRecurringService;
 module.exports.remainingUnitCatalogKey = remainingUnitCatalogKey;
 module.exports.seedFamilyForReservedIdentity = seedFamilyForReservedIdentity;
+module.exports.upgradeableProgramFamilyForCatalogKey = upgradeableProgramFamilyForCatalogKey;
+module.exports.sameUpgradeableProgram = sameUpgradeableProgram;
+module.exports.promotedUnitDuplicatesReservedOnDate = promotedUnitDuplicatesReservedOnDate;
+module.exports.shouldRenameStandardOneTimeVisit = shouldRenameStandardOneTimeVisit;
+module.exports.isCrossProgramOneTimeRelinkMismatch = isCrossProgramOneTimeRelinkMismatch;
 module.exports.supportsConverterFollowUpSeeding = supportsConverterFollowUpSeeding;
 module.exports.isPromotableTermiteLine = isPromotableTermiteLine;
 module.exports.buildPromotedTermiteUnit = buildPromotedTermiteUnit;
