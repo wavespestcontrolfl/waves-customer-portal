@@ -855,6 +855,10 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT')")
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')")
     .whereRaw('LOWER(from_address) <> ?', [ownAddress])
+    .whereRaw(
+      "(classification <> 'regulatory' OR COALESCE(auto_action, '') NOT IN (?, ?, ?))",
+      ['regulatory_alert_suppressed', 'regulatory_alert_stale_skipped', 'regulatory_digest_only'],
+    )
     .where((q) => {
       q.whereRaw("COALESCE(extracted_data->>'is_urgent', '') = 'true'")
         .orWhere((inv) => inv.where('classification', 'vendor_invoice').whereNull('expense_id'))
@@ -917,14 +921,18 @@ function isMondayEastern(now = new Date()) {
 
 /**
  * Quiet weekly summary of non-urgent government broadcasts routed to
- * regulatory_digest_only over the past 7 days (runs on Mondays ET).
+ * regulatory_digest_only. Matches rows received within the 14-day regulatory
+ * window that arrived or were routed within the past 7 days, so an 8-14 day
+ * old email classified late is never skipped on Monday.
  */
 async function collectWeeklyGovDigestSummary(now = new Date(), { limit = 8, force = false } = {}) {
   if (!force && !isMondayEastern(now)) return { total: 0, items: [] };
-  const since = new Date(now.getTime() - 7 * 24 * 3600000);
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 3600000);
+  const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 3600000);
   const items = await db('emails')
     .where('auto_action', 'regulatory_digest_only')
-    .where('received_at', '>=', since)
+    .where('received_at', '>=', fourteenDaysAgo)
+    .where((q) => q.where('received_at', '>=', sevenDaysAgo).orWhere('updated_at', '>=', sevenDaysAgo))
     .orderBy('received_at', 'desc')
     .limit(limit)
     .select('id', 'from_address', 'from_name', 'subject', 'received_at');

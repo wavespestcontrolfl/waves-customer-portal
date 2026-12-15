@@ -503,7 +503,6 @@ const REGULATORY_TERMINAL_ACTIONS = new Set([
   REGULATORY_ALERTED,
   REGULATORY_ALERT_SUPPRESSED,
   REGULATORY_ALERT_STALE_SKIPPED,
-  REGULATORY_DIGEST_ONLY,
 ]);
 const REGULATORY_RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -513,11 +512,10 @@ async function persistRegulatoryAlertPending(email, database = db) {
   if (/^spam_/.test(email.auto_action || '')) return;
   let query = database('emails').where({ id: email.id });
   if (typeof query.whereRaw === 'function') {
-    query = query.whereRaw("COALESCE(auto_action, '') NOT IN (?, ?, ?, ?)", [
+    query = query.whereRaw("COALESCE(auto_action, '') NOT IN (?, ?, ?)", [
       REGULATORY_ALERTED,
       REGULATORY_ALERT_SUPPRESSED,
       REGULATORY_ALERT_STALE_SKIPPED,
-      REGULATORY_DIGEST_ONLY,
     ]);
   }
   await query.update({
@@ -636,9 +634,13 @@ function regulatoryDigestOnlyReason(email, classification = {}) {
   });
 }
 
+function shouldSkipRegulatoryEmail(email, classification) {
+  if (REGULATORY_TERMINAL_ACTIONS.has(email.auto_action)) return true;
+  return email.auto_action === REGULATORY_DIGEST_ONLY && !isUrgentClassification(classification);
+}
+
 async function handleRegulatoryEmail(email, classification = {}, { database = db, now = new Date() } = {}) {
-  if (!email?.id) return;
-  if (REGULATORY_TERMINAL_ACTIONS.has(email.auto_action)) return;
+  if (!email?.id || shouldSkipRegulatoryEmail(email, classification)) return;
   if (isStaleRegulatoryEmail(email, now)) {
     await database('emails').where({ id: email.id }).update({
       auto_action: REGULATORY_ALERT_STALE_SKIPPED,

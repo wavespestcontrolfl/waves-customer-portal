@@ -109,13 +109,13 @@ const REGULATORY_SKIP_PENDING_ACTIONS = new Set([
   'regulatory_alerted',
   'regulatory_alert_suppressed',
   'regulatory_alert_stale_skipped',
-  'regulatory_digest_only',
 ]);
 
-function shouldStageRegulatoryPending(category, email, emailActions) {
-  if (category !== 'regulatory') return false;
+function shouldStageRegulatoryPending(validated, email, emailActions) {
+  if (validated.category !== 'regulatory') return false;
   if (emailActions.isStaleRegulatoryEmail(email)) return false;
   const action = email.auto_action || '';
+  if (action === 'regulatory_digest_only') return validated.is_urgent === true;
   return !/^spam_/.test(action) && !REGULATORY_SKIP_PENDING_ACTIONS.has(action);
 }
 
@@ -147,7 +147,7 @@ async function classifyEmail(email) {
     // notification failure (or crash before executeAutoAction runs) is picked
     // up by syncEmails's sweepPendingRegulatoryAlerts instead of losing the alert.
     const emailActions = require('./email-actions');
-    const stageRegulatoryPending = shouldStageRegulatoryPending(validated.category, email, emailActions);
+    const stageRegulatoryPending = shouldStageRegulatoryPending(validated, email, emailActions);
     await db('emails').where({ id: email.id }).update({
       classification: validated.category,
       classification_confidence: validated.confidence,

@@ -41,7 +41,8 @@ const REGULATORY_ALLOWLIST_DOMAINS = new Set([
 
 const GOV_BROADCAST_BULLETIN_DOMAINS = new Set(['messages.dhs.gov', 'govdelivery.com']);
 const WAVES_ENTITY_ID_RE = /\b(L24000068475|JB351547)\b/i;
-const GOV_PURCHASING_SENDER_RE = /\b(purchasing|procurement|solicitations?|bids?)\b/i;
+const DIRECT_DEADLINE_GUARD_RE = /\b(annual\s+report|past\s+due|overdue|dissolution|delinquent|late\s+fee|file\s+by|due\s+(?:date|by|tomorrow|friday|today|soon)|action\s+needed|final\s+notice|awarded|contract\s+award|intent\s+to\s+award|waves\s+pest\s+control)\b/i;
+const GOV_BULLETIN_POSITIVE_RE = /\b(temporary\s+protected\s+status|\btps\b|training\s+schedule|webinar|newsletter|bulletin|subscribe|unsubscribe)\b/i;
 const GOV_PURCHASING_SUBJECT_RE = /\b(request\s+for\s+(?:bids?|proposals?|qualifications?|quotes?)|invitation\s+to\s+bid|(?:rfb|rfp|rfq|itb)\s*#?\s*\d|bid\s+(?:notice|opportunity|solicitation|advertisement))\b/i;
 
 function isStaleRegulatoryEmail(email, now = new Date()) {
@@ -60,34 +61,31 @@ function regulatorySenderDomain(email) {
 function isGovPurchasingSolicitation(email, haystack, guards) {
   const domain = regulatorySenderDomain(email);
   if (!isGovernmentDomain(domain) || domainMatches(domain, REGULATORY_ALLOWLIST_DOMAINS)) return false;
-  const sender = [email?.from_address, email?.from_name].filter(Boolean).join(' ');
   const subject = String(email?.subject || '');
-  const matchesSolicitation = GOV_PURCHASING_SUBJECT_RE.test(subject)
-    || (GOV_PURCHASING_SENDER_RE.test(sender) && /\b(bid|solicitation|procurement)\b/i.test(subject));
-  if (!matchesSolicitation) return false;
+  if (!GOV_PURCHASING_SUBJECT_RE.test(subject)) return false;
   return !guards.realRegulatoryRe.test(haystack) && !guards.everifyComplianceRe.test(haystack);
 }
 
 function isGovBroadcastBulletin(email, haystack, guards) {
   const domain = regulatorySenderDomain(email);
   if (!domainMatches(domain, GOV_BROADCAST_BULLETIN_DOMAINS)) return false;
-  return !guards.realRegulatoryRe.test(haystack)
-    && !guards.everifyComplianceRe.test(haystack)
-    && !/\bwaves\s+pest\s+control\b/i.test(haystack);
+  const hasBroadcastSignal = Boolean(email?.list_unsubscribe) || GOV_BULLETIN_POSITIVE_RE.test(haystack);
+  if (!hasBroadcastSignal) return false;
+  return !guards.realRegulatoryRe.test(haystack) && !guards.everifyComplianceRe.test(haystack);
 }
 
 function isNonAllowlistedGovBlast(email, haystack, guards) {
   if (!email?.list_unsubscribe) return false;
   const domain = regulatorySenderDomain(email);
   if (!isGovernmentDomain(domain) || domainMatches(domain, REGULATORY_ALLOWLIST_DOMAINS)) return false;
-  return !guards.realRegulatoryRe.test(haystack)
-    && !guards.everifyComplianceRe.test(haystack)
-    && !/\bwaves\s+pest\s+control\b/i.test(haystack);
+  return !guards.realRegulatoryRe.test(haystack) && !guards.everifyComplianceRe.test(haystack);
 }
 
 function classifyRegulatoryDigestOnly(email, { haystack, isUrgent, realRegulatoryRe, everifyComplianceRe }) {
   if (!email || email.has_attachments === true || isUrgent) return null;
-  if (WAVES_ENTITY_ID_RE.test(haystack) || everifyComplianceRe.test(haystack)) return null;
+  if (WAVES_ENTITY_ID_RE.test(haystack) || DIRECT_DEADLINE_GUARD_RE.test(haystack) || everifyComplianceRe.test(haystack)) {
+    return null;
+  }
   const guards = { realRegulatoryRe, everifyComplianceRe };
   const rules = [
     [isGovPurchasingSolicitation, 'gov purchasing solicitation'],

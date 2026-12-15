@@ -205,6 +205,18 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
         subject: 'Tax filing due tomorrow',
         body_text: 'Complete your quarterly filing.',
       },
+      {
+        id: 'em-govdel-past-due',
+        from_address: 'alerts@public.govdelivery.com',
+        subject: 'Annual report past due',
+        body_text: 'Please file by tomorrow to avoid dissolution.',
+      },
+      {
+        id: 'em-purchasing-award',
+        from_address: 'bcc-purchasing@charlottecountyfl.gov',
+        subject: 'Bid awarded to Waves Pest Control',
+        body_text: 'Please review the attached contract paperwork.',
+      },
     ];
 
     for (const c of complianceCases) {
@@ -215,6 +227,27 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
       expect(triggerNotification).toHaveBeenCalledTimes(1);
       jest.clearAllMocks();
     }
+  });
+
+  test('allows urgent reclassification of a fresh regulatory_digest_only email to fire an owner alert', async () => {
+    const state = setupDb();
+    const email = {
+      id: 'em-reclass-urgent',
+      from_address: 'alerts@public.govdelivery.com',
+      subject: 'Update on state registry',
+      body_text: 'See details.',
+      received_at: '2026-12-14T18:00:00Z',
+      auto_action: REGULATORY_DIGEST_ONLY,
+    };
+
+    // Non-urgent replay stays quiet
+    await handleRegulatoryEmail(email, { category: 'regulatory', is_urgent: false }, { now: NOW });
+    expect(triggerNotification).not.toHaveBeenCalled();
+
+    // Urgent reclassification fires the owner alert and settles to regulatory_alerted
+    await handleRegulatoryEmail(email, { category: 'regulatory', is_urgent: true, summary: 'Urgent update.' }, { now: NOW });
+    expect(triggerNotification).toHaveBeenCalledTimes(1);
+    expect(state.updates[0].patch.auto_action).toBe('regulatory_alerted');
   });
 
   test('routes county purchasing RFB solicitation to regulatory_digest_only while alerting on county violation notice', async () => {
