@@ -15,7 +15,7 @@
  * at tier 0, the order it has today.
  */
 const logger = require('../logger');
-const { rainFitFor, rainBookingWindowFor, rainTierOf, withCatalogKeys, storedVisitServices, widenToSpan, boundedHourlyRain, inRainHorizon, inRainCheckHorizon, LAWN_BOOKING_RAIN_HOURS } = require('./rain-fit');
+const { rainFitFor, rainBookingWindowFor, rainTierOf, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, storedVisitServices, widenToSpan, boundedHourlyRain, inRainHorizon, inRainCheckHorizon, LAWN_BOOKING_RAIN_HOURS } = require('./rain-fit');
 const { loadRecentObservedRain, isObservedRainWetBefore, filterObservedWetSlots } = require('./recent-observed-rain');
 const { etDateString, validCalendarDate } = require('../../utils/datetime-et');
 
@@ -69,9 +69,11 @@ async function resolveServicesForRain({ serviceIdentity, serviceLabels, excludeS
   const read = deps.storedVisitServices || (db ? storedVisitServices : null);
   if (visitId && read) {
     const stored = await read(visitId, { moveAlone: false }, db);
-    const rows = stored ? [...stored.own, ...stored.siblings] : [];
-    const items = rows.map((r) => ({ name: r?.name || r?.key, serviceKey: r?.key || null })).filter((r) => r.name);
-    if (items.length) return { services: await withCatalogKeys(items, db), span: stored?.span || null };
+    const { services: capped, overflow } = bookingServiceList(stored ? [...stored.own, ...stored.siblings] : []);
+    if (capped.length) {
+      const resolved = await withCatalogKeys(capped, db);
+      return { services: overflow ? [...resolved, OVERFLOW_SERVICE] : resolved, span: stored?.span || null };
+    }
   }
   return { services: await withCatalogKeys(servicesToClassify({ serviceIdentity, serviceLabels }), db), span: null };
 }

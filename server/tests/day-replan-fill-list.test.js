@@ -1240,4 +1240,17 @@ describe('fillList', () => {
     // Non-lawn visit is unaffected by observed lawn snapshot.
     expect(_internals.rainVerdict({ ...rule, isLawn24h: false }, '2026-12-15', fit, '2026-12-14', now)).toBeNull();
   });
+
+  test('rainRules conservatively blocks fill-in on observed rain when strict catalog lookup fails', async () => {
+    const now = new Date('2026-12-14T22:00:00Z');
+    const obsSnap = { updatedAt: now.toISOString(), days: { '2026-12-14': { SRQ: { 15: 0.30 } } } };
+    const candidate = {
+      service: { lat: 27.3364, lng: -82.5307 },
+      rainServices: async () => { throw new Error('catalog down'); },
+    };
+    const rules = await _internals.rainRules({}, [{ kind: 'estimate', id: 'e-fail', candidate }], null, obsSnap);
+    const rule = rules.get(candidate);
+    expect(rule).toBeTruthy();
+    expect(_internals.rainVerdict(rule, '2026-12-15', { windowStart: '09:00', length: 60, endMin: 600 }, '2026-12-14', now)).toBe('out');
+  });
 });

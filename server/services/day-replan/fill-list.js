@@ -74,7 +74,7 @@ const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { shiftDateStr } = require('../auto-dispatch/dates');
 const { isUnplacedDueDate } = require('../auto-dispatch/move-rules');
 const mowingDays = require('../auto-dispatch/mowing-days');
-const { RAIN_OK_KEYS, RAIN_AFTER_HOURS, rainFitFor, rainAfterHoursFor, rainBookingWindowFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
+const { RAIN_OK_KEYS, RAIN_AFTER_HOURS, LAWN_BOOKING_RAIN_HOURS, rainFitFor, rainAfterHoursFor, rainBookingWindowFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
 const { loadRecentObservedRain, isObservedRainWetBefore } = require('../scheduling/recent-observed-rain');
 const { ZONE_COORDS } = require('../scheduling/forecast-zones');
 const { loadReminderOffIds } = require('../auto-dispatch/reminder-off');
@@ -442,6 +442,8 @@ async function rainRules(conn, candidates, outlooks, observedRain = null) {
       beforeHours = win.beforeHours;
     } catch (err) {
       logger.warn(`[fill-list] ${kind} ${id}: rain class unread (${err.message}); kept out of rain hours`);
+      isLawn24h = Boolean(observedRain);
+      beforeHours = LAWN_BOOKING_RAIN_HOURS;
     }
     if (!hasForecastRain && !isLawn24h) continue;
     rules.set(candidate, {
@@ -629,5 +631,5 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
 
 module.exports = {
   fillList, MAX_PER_BLOCK, MOVE_UP_DAYS,
-  _internals: { openEstimates, openLeads, leadVisit, movableVisits, fitInside, pickLines, rainArea, rainVerdict, MAX_ESTIMATES, MAX_LEADS, MAX_VISITS, LEAD_DAYS },
+  _internals: { openEstimates, openLeads, leadVisit, movableVisits, fitInside, pickLines, rainArea, rainVerdict, rainRules, MAX_ESTIMATES, MAX_LEADS, MAX_VISITS, LEAD_DAYS },
 };
