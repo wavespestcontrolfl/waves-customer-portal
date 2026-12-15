@@ -2102,6 +2102,7 @@ async function maybeDraftEstimateForCall({
   // evidence lives there, not in the SMS thread) with the customer's
   // answer applied; the stale draft is retired atomically on insert.
   supersedeEstimateId = null, supersedeReason = null, supersedeAttempt = null, bedroomCountOverride = null,
+  deferredStreetClarifyPhone = null,
 }) {
   const result = { callLogId, dryRun, lane: null, created: false };
   // Downstream notify/draft branches keep the historical default (true)…
@@ -2459,12 +2460,12 @@ async function maybeDraftEstimateForCall({
         title: CALL_ORIGIN.strings.redTitle,
         body: CALL_ORIGIN.strings.errorBody,
       });
-      await parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin: CALL_ORIGIN, context });
+      await parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin: CALL_ORIGIN, context, deferredStreetClarifyPhone });
     }
     return result;
   }
   const pipelineResult = await runDraftPipeline({
-    context, origin: CALL_ORIGIN, result, dryRun, refreshLookup, quotePromised,
+    context, origin: CALL_ORIGIN, result, dryRun, refreshLookup, quotePromised, deferredStreetClarifyPhone,
   });
   // codex #4815 r5 P1 (scoped r6): a ROW-SCOPED (agreed-price) verdict —
   // estimator_draft_block and a queued estimator_quarantine_pending alike —
@@ -2516,26 +2517,24 @@ async function retirePendingStreetClarifyAfterDraft({ dryRun, context, addressRe
     const { hasStreetHouseNumber, recordClarifyAnswer } = require('../estimate-clarify-asks');
     if (!hasStreetHouseNumber(intentAddress)) return;
     const { leadId, callLogId } = clarifyPartyIds(context);
-    await recordClarifyAnswer({ phone: context.phone, items: ['street_address'], leadId, callLogId });
+    await recordClarifyAnswer({ phone: context.phone, items: ['street_address'], leadId, callLogId, requireLinkageMatch: true });
   } catch (retireErr) {
     logger.warn(`[estimator-engine] clarify street retire failed (non-blocking): ${retireErr.message}`);
   }
 }
 
-async function parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin, context, gatheredAddress }) {
-  // When call-recording-processor deferred street_address clarify to the
-  // estimator engine on a promised quote, preserve the ask if the estimator
-  // exits via composer schema failure or unexpected error without an address.
-  if (dryRun || !quotePromised || origin?.channel !== 'call' || !context?.phone) return;
-  if (context.customer?.address_line1) return;
+async function parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin, context, gatheredAddress, deferredStreetClarifyPhone }) {
+  // Preserve street_address clarify ONLY when call-recording-processor already
+  // verified completed-call SMS consent/DNC/direction and deferred the ask.
+  if (dryRun || !quotePromised || !deferredStreetClarifyPhone || origin?.channel !== 'call') return;
   try {
     const { hasStreetHouseNumber, parkClarifyAsk } = require('../estimate-clarify-asks');
     if (hasStreetHouseNumber(gatheredAddress)) return;
     await parkClarifyAsk({
       missing: ['street_address'],
-      phone: context.phone,
-      ...clarifyPartyIds(context),
-      source: 'estimator_engine_fallback',
+      phone: deferredStreetClarifyPhone,
+      ...clarifyPartyIds(context || {}),
+      source: 'call_estimator_fallback',
       channelProvenance: 'voice',
     });
   } catch (fallbackErr) {
@@ -2543,7 +2542,7 @@ async function parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromis
   }
 }
 
-async function runDraftPipeline({ context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true }) {
+async function runDraftPipeline({ context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true, deferredStreetClarifyPhone = null }) {
   const S = origin.strings;
   const threadKey = origin.threadKey || null;
   try {
@@ -2580,7 +2579,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
           title: S.redTitle,
           body: S.composerFailBody(callerLabel(null, context)),
         });
-        await parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin, context, gatheredAddress: address });
+        await parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin, context, gatheredAddress: address, deferredStreetClarifyPhone });
       }
       return result;
     }
@@ -3597,7 +3596,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
         title: S.redTitle,
         body: S.errorBody,
       });
-      await parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin, context, gatheredAddress: result.addressUsed });
+      await parkStreetClarifyFallbackOnEstimatorFailure({ dryRun, quotePromised, origin, context, gatheredAddress: result.addressUsed, deferredStreetClarifyPhone });
     }
     return result;
   }

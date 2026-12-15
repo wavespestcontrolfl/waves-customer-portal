@@ -768,20 +768,17 @@ function distinctCallerEmail(v2CallerEmail, secList) {
  * slips (local or domain typos, <= 2 edits) while protecting distinct caller
  * addresses when V2 extracted both (e.g. bsmith@ vs rsmith@ at the same firm).
  */
-function emailBelongsToSecondaryContact({ email, v2CallerEmail = null, secondaryEmails = [] } = {}) {
+function emailBelongsToSecondaryContact({ email, v2CallerEmail = null, secondaryEmails = [], allowFuzzy = true } = {}) {
   const cand = cleanValidEmailOrNull(email);
   const secList = normalizeEmailList(secondaryEmails);
   if (!cand || !secList.length) return false;
   // Exact / Gmail-equivalent match to a secondary contact ALWAYS wins, even if
   // V2 mistakenly duplicated the secondary email onto caller.email too.
-  let minSecDist = SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1;
-  for (const sec of secList) {
-    if (sameEmailOrGmail(cand, sec)) return true;
-    const dist = boundedEditDistance(cand, sec, SECONDARY_EMAIL_MAX_EDIT_DISTANCE);
-    if (dist < minSecDist) minSecDist = dist;
-  }
+  if (secList.some((sec) => sameEmailOrGmail(cand, sec))) return true;
+  if (!allowFuzzy) return false;
   const caller = distinctCallerEmail(v2CallerEmail, secList);
   if (caller && sameEmailOrGmail(cand, caller)) return false;
+  const minSecDist = Math.min(...secList.map((sec) => boundedEditDistance(cand, sec, SECONDARY_EMAIL_MAX_EDIT_DISTANCE)));
   if (minSecDist > SECONDARY_EMAIL_MAX_EDIT_DISTANCE) return false;
   if (caller) {
     return minSecDist < boundedEditDistance(cand, caller, SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1);

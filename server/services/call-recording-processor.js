@@ -16060,6 +16060,7 @@ const CallRecordingProcessor = {
         email: extracted.email,
         v2CallerEmail: v2CanonicalExtraction?.caller?.email || null,
         secondaryEmails: secondaryEmailsForScrub,
+        allowFuzzy: false,
       })) {
         extracted.email = null;
         logger.info(`[call-proc] Scrubbed secondary contact's email off the caller fields for ${maskSid(callSid)}`);
@@ -18308,6 +18309,7 @@ const CallRecordingProcessor = {
     // because Step 3 already created the customer — attribution would find the customer
     // and skip lead creation (race condition).
     let leadId = null;
+    let deferredStreetClarifyPhone = null;
     // The composed service_interest the enrichment pass actually wrote (null
     // when it wrote nothing) — the V2 recurring-default backfill's ownership
     // predicate must match THIS persisted value, not a label recomputed after
@@ -20211,11 +20213,15 @@ const CallRecordingProcessor = {
             // The street ask is a NEW-prospect ask: defer to the estimator
             // engine on promised quotes (it reads the SMS thread first) and
             // skip if a lead or active estimate already has a house number.
-            const streetOwed = await resolveStreetClarifyOwed({
+            const streetCheck = await resolveStreetClarifyOwed({
               clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid,
               callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction,
               voicemailLeadPath, v2DoNotContact,
             });
+            const streetOwed = streetCheck.owed;
+            if (!unitOwed && streetCheck.deferredToEstimator && clarifyAni) {
+              deferredStreetClarifyPhone = clarifyAni;
+            }
             const clarifyMissing = unitOwed ? ['unit_number'] : (streetOwed ? ['street_address'] : []);
             if (clarifyUnitOwed && !unitOwed) {
               logger.info(`[call-proc] clarify unit ask skipped for ${maskSid(callSid)}: ${unitCard ? 'customer already replied on the card' : 'no active card'}`);
@@ -20451,6 +20457,7 @@ const CallRecordingProcessor = {
         // claimed the call since (same generation).
         ownerProcToken: procToken,
         ownerProcGeneration: procGeneration,
+        deferredStreetClarifyPhone,
       })
         .then((engineOutcome) => {
           logger.info(`[call-proc] estimator engine lane=${engineOutcome.lane} created=${engineOutcome.created} for ${callSid}`);

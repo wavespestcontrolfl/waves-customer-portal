@@ -69,26 +69,14 @@ async function hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, ma
 }
 
 async function resolveStreetClarifyOwed({
-  db,
-  clarifyUnitOwed,
-  hasStreet,
-  customerId,
-  createdCustomerFromCall,
-  leadId,
-  callSid,
-  callQuotePromised,
-  callQuoteRequested,
-  callAgreedPrice,
-  extracted,
-  v2CanonicalExtraction,
-  voicemailLeadPath,
-  v2DoNotContact,
-  estimatorEngineOn,
-  voicemailAddressDraftOn,
-  shouldTriggerEstimatorForCall,
-  maskSid,
+  db, clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid,
+  callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction,
+  voicemailLeadPath, v2DoNotContact, estimatorEngineOn, voicemailAddressDraftOn,
+  shouldTriggerEstimatorForCall, maskSid,
 }) {
-  if (clarifyUnitOwed || hasStreet || (customerId && createdCustomerFromCall !== true)) return false;
+  if (clarifyUnitOwed || hasStreet || (customerId && createdCustomerFromCall !== true)) {
+    return { owed: false, deferredToEstimator: false };
+  }
   const estimatorOwnsStreetAsk = callQuotePromised === true && shouldTriggerEstimatorForCall({
     estimatorOn: estimatorEngineOn(),
     voicemailAddressDraftOn: voicemailAddressDraftOn(),
@@ -97,20 +85,18 @@ async function resolveStreetClarifyOwed({
     callQuotePromised,
     callQuoteRequested,
     agreedPriceSuppressesDraft: shouldSuppressDraftForAgreedPrice({
-      agreedPrice: callAgreedPrice,
-      quotePromised: callQuotePromised,
-      extracted,
-      v2Extraction: v2CanonicalExtraction,
+      agreedPrice: callAgreedPrice, quotePromised: callQuotePromised, extracted, v2Extraction: v2CanonicalExtraction,
     }),
     voicemailLeadPath,
     doNotContact: v2DoNotContact,
   });
   if (estimatorOwnsStreetAsk) {
     logger.info(`[call-proc] clarify street ask deferred to estimator engine for ${maskSid(callSid)}`);
-    return false;
+    return { owed: false, deferredToEstimator: true };
   }
-  if (!leadId && !customerId) return true;
-  return !(await hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid }));
+  if (!leadId && !customerId) return { owed: true, deferredToEstimator: false };
+  const hasCrm = await hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid });
+  return { owed: !hasCrm, deferredToEstimator: false };
 }
 
 module.exports = {

@@ -1869,6 +1869,7 @@ describe('post-draft street_address clarify retirement', () => {
       items: ['street_address'],
       leadId: null,
       callLogId: null,
+      requireLinkageMatch: true,
     });
   });
 
@@ -1916,25 +1917,39 @@ describe('post-draft street_address clarify retirement', () => {
       items: ['street_address'],
       leadId: 'lead-99',
       callLogId: 'call-99',
+      requireLinkageMatch: true,
     });
   });
 
-  test('parks a street_address clarify fallback when composer schema validation fails on a promised call without an address', async () => {
+  test('parks a call_estimator_fallback street ask ONLY when processor verified eligibility via deferredStreetClarifyPhone', async () => {
     mockComposeIntent.mockResolvedValue({ intent: null, errors: ['invalid schema'] });
-    const result = await runDraftPipeline({
-      context: {
-        call: { id: 'call-fail-1', twilio_call_sid: 'CA-synthetic-fail' },
-        phone: '+19415550142',
-        lead: { id: 'lead-fail-1', first_name: 'Pat' },
-        leadIsForThisCall: true,
-        customer: null,
-        customerPhoneAmbiguous: false,
-        extraction: {},
-        transcript: 'synthetic transcript',
-      },
+    const ctx = {
+      call: { id: 'call-fail-1', twilio_call_sid: 'CA-synthetic-fail' },
+      phone: '+19415550142',
+      lead: { id: 'lead-fail-1', first_name: 'Pat' },
+      leadIsForThisCall: true,
+      customer: null,
+      customerPhoneAmbiguous: false,
+      extraction: {},
+      transcript: 'synthetic transcript',
+    };
+    // Without processor-verified deferredStreetClarifyPhone (e.g., DNC/outbound), fallback does NOT park
+    await runDraftPipeline({
+      context: ctx,
       origin: enginePrivate.CALL_ORIGIN,
       result: { lane: null, created: false },
       quotePromised: true,
+      deferredStreetClarifyPhone: null,
+    });
+    expect(mockParkClarify).not.toHaveBeenCalled();
+
+    // With processor-verified deferredStreetClarifyPhone, fallback parks with call_-prefixed source
+    const result = await runDraftPipeline({
+      context: ctx,
+      origin: enginePrivate.CALL_ORIGIN,
+      result: { lane: null, created: false },
+      quotePromised: true,
+      deferredStreetClarifyPhone: '+19415550142',
     });
     expect(result.lane).toBe('red');
     expect(mockParkClarify).toHaveBeenCalledWith(expect.objectContaining({
@@ -1942,7 +1957,7 @@ describe('post-draft street_address clarify retirement', () => {
       phone: '+19415550142',
       leadId: 'lead-fail-1',
       callLogId: 'call-fail-1',
-      source: 'estimator_engine_fallback',
+      source: 'call_estimator_fallback',
     }));
   });
 

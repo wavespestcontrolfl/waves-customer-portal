@@ -313,6 +313,20 @@ describe('emailBelongsToSecondaryContact & selectCallerEmailDictationEntry', () 
       v2CallerEmail: null,
       secondaryEmails: ['rob@firm.com'],
     })).toBe(false);
+    // allowFuzzy:false (pre-save scrub) never clears a 1-edit coworker mailbox when V2 is null,
+    // while still scrubbing exact and Gmail-canonical matches
+    expect(emailBelongsToSecondaryContact({
+      email: 'bsmith@firm.com',
+      v2CallerEmail: null,
+      secondaryEmails: ['rsmith@firm.com'],
+      allowFuzzy: false,
+    })).toBe(false);
+    expect(emailBelongsToSecondaryContact({
+      email: 'jane.doe@gmail.com',
+      v2CallerEmail: null,
+      secondaryEmails: ['janedoe@gmail.com'],
+      allowFuzzy: false,
+    })).toBe(true);
   });
 
   test('selectCallerEmailDictationEntry returns null when V2 has no caller email and entries <= secondaries', () => {

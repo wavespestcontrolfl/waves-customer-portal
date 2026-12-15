@@ -641,6 +641,10 @@ async function unitOnFileAtBuilding(trx, flags) {
 // (ambiguous shared phone) must not inherit the old draft's customer — a
 // later reply would overwrite the wrong CRM record. Guarded on status so
 // a claim landing before the lock wins.
+function streetAskFlags(askable, callLogId) {
+  return askable.includes('street_address') && callLogId ? { street_call_log_id: String(callLogId) } : {};
+}
+
 async function mergePendingClarify(trx, existing, { askable, firstName, linkage }) {
   let existingFlags = {};
   try {
@@ -673,6 +677,7 @@ async function mergePendingClarify(trx, existing, { askable, firstName, linkage 
         // The bedroom item binds to ITS unit draft, independent of the
         // generic linkage a later merged ask may re-point.
         ...(askable.includes('bedroom_count') && linkage.estimateId ? { bedroom_estimate_id: String(linkage.estimateId) } : {}),
+        ...streetAskFlags(askable, linkage.callLogId),
         source: linkage.source,
         channel_provenance: linkage.channelProvenance || null,
         refreshed_at: new Date().toISOString(),
@@ -841,6 +846,7 @@ async function parkClarifyAsk({
           ...(askable.includes('unit_number') ? unitAskFlags({ callLogId, unitAskBuilding, leadId, customerId }) : {}),
           // Item-specific target for the bedroom re-price (see mergePendingClarify).
           ...(askable.includes('bedroom_count') && estimateId ? { bedroom_estimate_id: String(estimateId) } : {}),
+          ...streetAskFlags(askable, callLogId),
           source,
           channel_provenance: channelProvenance || null,
         }),
@@ -1052,7 +1058,7 @@ function extractBedroomReply(body, { bareNumberOk = false } = {}) {
   return null;
 }
 
-const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|pass|run|trace|bend|cove|path|walk|xing|crossing|plz|plaza|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
+const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|plz|plaza|xing|crossing|cove|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
 const STREET_HOUSE_NUMBER_START_RE = /^\s*\d{1,6}(?:-[A-Za-z0-9]+)?\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/i;
 const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/gi;
 
@@ -1703,12 +1709,13 @@ function clarifyLinkageMatches(flags, ref) {
   const leadId = ref.leadId ? String(ref.leadId) : '';
   const callLogId = ref.callLogId ? String(ref.callLogId) : '';
   const draftLead = flags.lead_id ? String(flags.lead_id) : '';
-  const draftCall = flags.call_log_id ? String(flags.call_log_id) : '';
-  if ((!leadId && !callLogId) || (!draftLead && !draftCall)) return true;
+  const draftCall = String(flags.street_call_log_id || flags.call_log_id || '');
+  if (!ref.requireLinkageMatch && !leadId && !callLogId) return true;
+  if (!draftLead && !draftCall) return !ref.requireLinkageMatch;
   return (Boolean(leadId) && leadId === draftLead) || (Boolean(callLogId) && callLogId === draftCall);
 }
 
-async function recordClarifyAnswer({ phone, items = [], leadId = null, callLogId = null }) {
+async function recordClarifyAnswer({ phone, items = [], leadId = null, callLogId = null, requireLinkageMatch = false }) {
   try {
     if (!clarifyAsksEnabled() || !items.length) return { recorded: false };
     const allDigits = String(phone || '').replace(/\D/g, '');
@@ -1742,7 +1749,7 @@ async function recordClarifyAnswer({ phone, items = [], leadId = null, callLogId
         .first();
       if (!awaiting) return { recorded: false };
       const flags = parseDraftFlags(awaiting.flags);
-      if (!clarifyLinkageMatches(flags, { leadId, callLogId })) return { recorded: false };
+      if (!clarifyLinkageMatches(flags, { leadId, callLogId, requireLinkageMatch })) return { recorded: false };
       const missing = Array.isArray(flags.missing) ? flags.missing : [];
       const recorded = missing.filter((item) => items.includes(item));
       if (!recorded.length) return { recorded: false };
@@ -1911,7 +1918,7 @@ async function claimClarifyDispatch({ draft, isRevision = false, releaseFields =
       // directly on the estimate row. ONLY the lead row answers a service
       // ask: customers.lead_service_interest is leftover intake state.
       const hasAddressNow = [lead?.address, customer?.address_line1, estimate?.address]
-        .some((value) => value && /\d/.test(String(value)));
+        .some((value) => hasStreetHouseNumber(value));
       const { hasConcreteServiceInterest } = require('./lead-estimate-automation');
       const hasServiceNow = hasConcreteServiceInterest(lead?.service_interest);
       // The unit ask's ONLY staleness evidence is its Triage Inbox card: the

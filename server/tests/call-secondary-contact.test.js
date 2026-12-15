@@ -1125,7 +1125,7 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
         voicemailLeadPath: false,
         v2DoNotContact: false,
       });
-      expect(deferred).toBe(false);
+      expect(deferred).toEqual({ owed: false, deferredToEstimator: true });
     } finally {
       if (prevGate === undefined) delete process.env.GATE_ESTIMATOR_ENGINE;
       else process.env.GATE_ESTIMATOR_ENGINE = prevGate;
@@ -1160,7 +1160,7 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
       voicemailLeadPath: false,
       v2DoNotContact: false,
     });
-    expect(skippedLead).toBe(false);
+    expect(skippedLead).toEqual({ owed: false, deferredToEstimator: false });
 
     // ZIP-only lead + directly linked leads.estimate_id with real street skips street clarify
     const estWhereCalls = [];
@@ -1201,7 +1201,7 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
       voicemailLeadPath: false,
       v2DoNotContact: false,
     });
-    expect(skippedViaLeadEstimateFk).toBe(false);
+    expect(skippedViaLeadEstimateFk).toEqual({ owed: false, deferredToEstimator: false });
     expect(estWhereCalls).toContainEqual({ id: 'est-linked-1' });
 
     // Locality-only lead + no estimate address still owes street clarify
@@ -1221,7 +1221,7 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
       voicemailLeadPath: false,
       v2DoNotContact: false,
     });
-    expect(owedZipOnly).toBe(true);
+    expect(owedZipOnly).toEqual({ owed: true, deferredToEstimator: false });
   });
 
   test('processRecording wires dictation guard, arbiter guard, pre-save scrub, and street clarify helper', () => {
@@ -1229,6 +1229,6 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
     expect(procSrc).toContain('if (callerDictationEntry && dictationEmailPayload?.email_candidates?.length && !extracted.email)');
     expect(procSrc).toContain('const arbiterMatchesSecondary = arbiter.chosenValue && emailBelongsToSecondaryContact({');
     expect(procSrc).toContain('if (extracted.email && emailBelongsToSecondaryContact({');
-    expect(procSrc).toContain('const streetOwed = await resolveStreetClarifyOwed({');
+    expect(procSrc).toContain('const streetCheck = await resolveStreetClarifyOwed({');
   });
 });

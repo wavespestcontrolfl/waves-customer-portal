@@ -571,19 +571,43 @@ describe('recordClarifyAnswer', () => {
     expect(flags.copy_stale).toBe(true);
   });
 
-  test('recordClarifyAnswer refuses to retire a different lead/call ask when linkage mismatches', async () => {
+  test('recordClarifyAnswer refuses to retire a different lead/call ask or unlinked ask when requireLinkageMatch is set', async () => {
     mockState.existingDraft = {
       id: 'pending-prop-b',
       status: 'pending',
       sent_at: null,
-      flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-B', call_log_id: 'call-B' }),
+      flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-B', street_call_log_id: 'call-B' }),
     };
-    const mismatch = await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'], leadId: 'lead-A', callLogId: 'call-A' });
+    const mismatch = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: 'lead-A', callLogId: 'call-A', requireLinkageMatch: true,
+    });
     expect(mismatch).toEqual({ recorded: false });
     expect(mockState.updates).toHaveLength(0);
     expect(mockCloseAdminAlertKeys).not.toHaveBeenCalled();
 
-    const matched = await recordClarifyAnswer({ phone: '9415550142', items: ['street_address'], leadId: 'lead-B', callLogId: 'call-B' });
+    // Unlinked draft must not be retired when requireLinkageMatch is true
+    mockState.existingDraft = {
+      id: 'pending-unlinked',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'] }),
+    };
+    const unlinked = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: 'lead-A', callLogId: 'call-A', requireLinkageMatch: true,
+    });
+    expect(unlinked).toEqual({ recorded: false });
+    expect(mockState.updates).toHaveLength(0);
+
+    // Matching street_call_log_id retires and closes bell
+    mockState.existingDraft = {
+      id: 'pending-prop-b',
+      status: 'pending',
+      sent_at: null,
+      flags: JSON.stringify({ missing: ['street_address'], street_call_log_id: 'call-B' }),
+    };
+    const matched = await recordClarifyAnswer({
+      phone: '9415550142', items: ['street_address'], leadId: null, callLogId: 'call-B', requireLinkageMatch: true,
+    });
     expect(matched).toEqual({ recorded: true, items: ['street_address'] });
     expect(mockCloseAdminAlertKeys).toHaveBeenCalledWith(
       expect.anything(),
@@ -591,6 +615,39 @@ describe('recordClarifyAnswer', () => {
       'clarify_answered',
       expect.any(Object),
     );
+  });
+
+  test('parkClarifyAsk persists street_call_log_id and sets call_origin for call_estimator_fallback', async () => {
+    const res = await parkClarifyAsk({
+      missing: ['street_address'],
+      phone: '+19415550142',
+      firstName: 'Pat',
+      callLogId: 'call-77',
+      source: 'call_estimator_fallback',
+      channelProvenance: 'voice',
+    });
+    expect(res.parked).toBe(true);
+    const flags = JSON.parse(mockState.inserts[0].flags);
+    expect(flags.street_call_log_id).toBe('call-77');
+    expect(flags.call_origin).toBe(true);
+  });
+
+  test('claimClarifyDispatch does not retire a street ask on a ZIP-only lead address', async () => {
+    mockState.firstQueue = [
+      {
+        id: 'draft-zip',
+        source_ref: 'clarify:9415550142',
+        customer_id: null,
+        status: 'approved',
+        sent_at: null,
+        draft_response: 'What is the service address?',
+        final_response: null,
+        flags: JSON.stringify({ missing: ['street_address'], lead_id: 'lead-zip', toPhone: '+19415550142' }),
+      },
+      { id: 'lead-zip', status: 'new', address: 'Parrish FL 34219', service_interest: 'pest', first_name: 'Pat' },
+    ];
+    const out = await claimClarifyDispatch({ draft: { id: 'draft-zip', source_ref: 'clarify:9415550142' } });
+    expect(out.outcome).toBe('send');
   });
 
   test('irrelevant items or no awaiting ask record nothing', async () => {
@@ -643,6 +700,8 @@ describe('hasStreetHouseNumber & Florida numbered-street extractAddressReply', (
     expect(extractAddressReply('1200 SR 70, Bradenton FL 34203')).toBe('1200 SR 70, Bradenton FL 34203');
     expect(extractAddressReply('5400 US 301 Ellenton FL')).toBe('5400 US 301 Ellenton FL');
     expect(extractAddressReply('2 dogs and pest control')).toBeNull();
+    expect(extractAddressReply('2 dogs run around the yard')).toBeNull();
+    expect(hasStreetHouseNumber('2 dogs run around the yard')).toBe(false);
     expect(extractAddressReply('34219 FL')).toBeNull();
     expect(extractAddressReply('34219 Parrish FL')).toBeNull();
     expect(extractAddressReply('Parrish FL 34219')).toBeNull();
