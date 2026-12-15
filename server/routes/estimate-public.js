@@ -28398,6 +28398,18 @@ function measuredBasisForSection(sectionKey, estResult = {}) {
   };
 }
 
+function buildMeasuredBasisAnchor(anchorEngineResult) {
+  const anchorBasis = {};
+  for (const key of MEASURED_BASIS_SECTION_KEYS) {
+    const basis = measuredBasisForSection(key, anchorEngineResult);
+    // Omit absent lawn/commercial_lawn keys so residential snapshots never carry
+    // a "commercial_lawn" key (which commercial-service scanners inspect);
+    // keep explicit tree_shrub: null so post-deploy anchors outrank stale estData.
+    if (basis || key === 'tree_shrub') anchorBasis[key] = basis || null;
+  }
+  return Object.values(anchorBasis).some(Boolean) ? anchorBasis : null;
+}
+
 // Mutates in place, mirroring attachTermiteBondSelector. Never touches the
 // synthetic 'bundle' section: it carries a combined total, so one member
 // service's area hung off it would read as the basis for the whole plan.
@@ -29881,11 +29893,7 @@ function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts =
   // computed from the new one. Stamped onto the payload as plain JSON so
   // pricing-cache replays keep the anchor-derived basis too.
   if (opts.anchorEngineResult) {
-    const anchorBasis = {};
-    for (const key of MEASURED_BASIS_SECTION_KEYS) {
-      anchorBasis[key] = measuredBasisForSection(key, opts.anchorEngineResult) || null;
-    }
-    payload.measuredBasisAnchor = Object.values(anchorBasis).some(Boolean) ? anchorBasis : null;
+    payload.measuredBasisAnchor = buildMeasuredBasisAnchor(opts.anchorEngineResult);
   }
   const alignedPayload = alignOneTimeChoiceBreakdown(stripStaleWaveGuardSetupFromBundle(payload, estData), estimate, estData);
   let withQuoteState = attachQuoteRequirement(alignedPayload, estData);

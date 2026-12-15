@@ -357,18 +357,27 @@ describe('createEstimateMeasurementReview', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
-  test('404s a non-viewable estimate BEFORE any write (codex r2: leaked/archived/expired tokens)', async () => {
+  test('404s a non-viewable or accepted estimate BEFORE invoking basisFor (no wasted pricing rebuild)', async () => {
     const database = mockDb();
+    const basisFor = jest.fn(() => ({ sqft: 7500, source: 'AI satellite measurement' }));
     await expect(createEstimateMeasurementReview({
       estimateToken: 'tok-1',
       reasons: ['bigger'],
       database,
       // Full customer-viewability contract says no (archived / past expiry /
       // linkage-invalidated / unpublished) even though the status string is
-      // 'sent' — must 404 with zero rows written and zero notifications.
+      // 'sent' — must 404 with zero rows written, zero basisFor calls, and zero notifications.
       viewabilityCheck: () => false,
-      basisFor: () => ({ sqft: 7500, source: 'AI satellite measurement' }),
+      basisFor,
     })).rejects.toMatchObject({ status: 404, message: 'Estimate not found' });
+    await expect(createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      reasons: ['bigger'],
+      database: mockDb({ estimate: { ...ESTIMATE_ROW, status: 'accepted' } }),
+      viewabilityCheck: viewable,
+      basisFor,
+    })).rejects.toMatchObject({ status: 404, message: 'Estimate not found' });
+    expect(basisFor).not.toHaveBeenCalled();
     expect(database.inserts).toHaveLength(0);
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });

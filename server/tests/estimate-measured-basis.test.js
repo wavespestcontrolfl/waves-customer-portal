@@ -404,6 +404,29 @@ describe('attachMeasuredBasis', () => {
     clearAllEstimatePricingCache();
   });
 
+  test('residential Tree & Shrub anchor never emits commercial_lawn key (protects residential termite classification)', async () => {
+    clearAllEstimatePricingCache();
+    const resEstimate = {
+      id: 'est-res-ts-termite',
+      updated_at: '2026-12-15T05:05:00.000Z',
+      estimate_data: JSON.stringify({
+        engineInputs: {
+          property: { sqft: 2200, lotSize: 7500, bedArea: 600 },
+          services: {
+            treeShrub: { enabled: true, tier: 'standard', palmCount: 4 },
+            termiteBait: { enabled: true, linearFeet: 200 },
+          },
+        },
+      }),
+    };
+    const bundle = await buildPricingBundle(resEstimate);
+    if (bundle.measuredBasisAnchor) {
+      expect(Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'commercial_lawn')).toBe(false);
+    }
+    expect(JSON.stringify(bundle.measuredBasisAnchor || {})).not.toContain('commercial_');
+    clearAllEstimatePricingCache();
+  });
+
   test('is a no-op on malformed input rather than throwing', () => {
     expect(() => attachMeasuredBasis([null, {}, { key: 'lawn_care' }], v1Result({ lsf: 5000 }))).not.toThrow();
     expect(() => attachMeasuredBasis([], {})).not.toThrow();

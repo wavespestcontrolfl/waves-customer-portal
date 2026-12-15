@@ -109,8 +109,9 @@ function defaultViewabilityCheck(estimate) {
   return isEstimateCustomerViewable(estimate);
 }
 
-function isReviewableForBasis(estimate, basis, viewabilityCheck) {
-  return !!estimate && !!basis && viewabilityCheck(estimate) && isMeasurementReviewEligible(estimate);
+async function resolveReviewableBasis(estimate, scope, viewabilityCheck, basisFor) {
+  if (!estimate || !viewabilityCheck(estimate) || !isMeasurementReviewEligible(estimate)) return null;
+  return basisFor(estimate, scope);
 }
 
 async function createEstimateMeasurementReview({
@@ -157,8 +158,8 @@ async function createEstimateMeasurementReview({
   // customer who accepted the price challenges through the office, not the
   // sheet — viewability alone still renders accepted estimates); and the
   // scope's basis requirement (no basis for this scope, no challenge).
-  const preLockBasis = estimate ? await basisFor(estimate, normalizedScope) : null;
-  if (!isReviewableForBasis(estimate, preLockBasis, viewabilityCheck)) {
+  const preLockBasis = await resolveReviewableBasis(estimate, normalizedScope, viewabilityCheck, basisFor);
+  if (!preLockBasis) {
     const err = new Error('Estimate not found');
     err.status = 404;
     throw err;
@@ -198,8 +199,8 @@ async function createEstimateMeasurementReview({
     // request waited on the lock. Status checks and the basis both re-derive
     // from the locked row; the stored metadata is the locked basis, never
     // the pre-lock read.
-    const lockedBasis = await basisFor(lockedEstimate, normalizedScope);
-    if (!isReviewableForBasis(lockedEstimate, lockedBasis, viewabilityCheck)) {
+    const lockedBasis = await resolveReviewableBasis(lockedEstimate, normalizedScope, viewabilityCheck, basisFor);
+    if (!lockedBasis) {
       const err = new Error('Estimate not found');
       err.status = 404;
       throw err;
