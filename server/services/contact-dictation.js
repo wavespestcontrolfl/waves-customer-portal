@@ -801,16 +801,21 @@ function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = nul
   const v2Caller = distinctCallerEmail(v2CallerEmail, secList);
   if (!v2Caller && entries.length <= secList.length) return null;
 
-  for (const entry of entries) {
+  const eligible = entries.filter((entry) => {
     const candidates = Array.isArray(entry.candidates) ? entry.candidates : [];
-    const belongsToSecondary = candidates.some((c) => emailBelongsToSecondaryContact({
+    return !candidates.some((c) => emailBelongsToSecondaryContact({
       email: c?.value,
       v2CallerEmail: v2Caller,
       secondaryEmails: secList,
     }));
-    if (!belongsToSecondary) return entry;
+  });
+  if (!eligible.length) return null;
+  if (v2Caller) {
+    const exactMatch = eligible.find((entry) => (Array.isArray(entry.candidates) ? entry.candidates : [])
+      .some((c) => sameEmailOrGmail(cleanValidEmailOrNull(c?.value), v2Caller)));
+    if (exactMatch) return exactMatch;
   }
-  return null;
+  return eligible[0];
 }
 
 function shouldHoldRejectedSecondaryEmail({ extracted, dictation, v2CallerEmail, secondaryEmails }) {

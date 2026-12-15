@@ -1107,31 +1107,6 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
   });
 
   test('resolveStreetClarifyOwed defers to estimator engine on promised quotes and skips when CRM lead/estimate has house number', async () => {
-    const prevGate = process.env.GATE_ESTIMATOR_ENGINE;
-    process.env.GATE_ESTIMATOR_ENGINE = 'true';
-    try {
-      const deferred = await resolveStreetClarifyOwed({
-        clarifyUnitOwed: false,
-        hasStreet: false,
-        customerId: null,
-        createdCustomerFromCall: false,
-        leadId: 'lead-1',
-        callSid: 'CA-synthetic-guard-2',
-        callQuotePromised: true,
-        callQuoteRequested: true,
-        callAgreedPrice: null,
-        extracted: { service_interest: 'pest', quote_promised: true },
-        v2CanonicalExtraction: null,
-        voicemailLeadPath: false,
-        v2DoNotContact: false,
-      });
-      expect(deferred).toEqual({ owed: false, deferredToEstimator: true });
-    } finally {
-      if (prevGate === undefined) delete process.env.GATE_ESTIMATOR_ENGINE;
-      else process.env.GATE_ESTIMATOR_ENGINE = prevGate;
-    }
-
-    // When estimator does not own the ask, existing CRM lead house number suppresses street clarify
     const makeChain = (row) => {
       const c = {
         where: () => c,
@@ -1148,6 +1123,74 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
       };
       return c;
     };
+    const prevGate = process.env.GATE_ESTIMATOR_ENGINE;
+    process.env.GATE_ESTIMATOR_ENGINE = 'true';
+    try {
+      db.mockImplementation(() => makeChain(null));
+      const deferred = await resolveStreetClarifyOwed({
+        clarifyUnitOwed: false,
+        hasStreet: false,
+        customerId: null,
+        createdCustomerFromCall: false,
+        leadId: 'lead-1',
+        callSid: 'CA-synthetic-guard-2',
+        callQuotePromised: true,
+        callQuoteRequested: true,
+        callAgreedPrice: null,
+        extracted: { service_interest: 'pest', quote_promised: true },
+        v2CanonicalExtraction: null,
+        voicemailLeadPath: false,
+        v2DoNotContact: false,
+      });
+      expect(deferred).toEqual({ owed: false, deferredToEstimator: true });
+
+      // ZIP-only lead + directly linked leads.estimate_id with real street skips street clarify even on promised quote
+      const estWhereCalls = [];
+      db.mockImplementation((table) => {
+        const c = {
+          where: (arg) => {
+            if (table === 'estimates' && typeof arg === 'function') arg.call(c);
+            else if (table === 'estimates') estWhereCalls.push(arg);
+            return c;
+          },
+          whereNull: () => c,
+          whereNotIn: () => c,
+          whereRaw: () => c,
+          orWhereRaw: () => c,
+          orWhere: (arg) => {
+            if (table === 'estimates') estWhereCalls.push(arg);
+            return c;
+          },
+          orderBy: () => c,
+          first: async () => (table === 'leads'
+            ? { address: '34219 Parrish FL', estimate_id: 'est-linked-1' }
+            : { address: '12345 Florida Ave, Bradenton FL' }),
+        };
+        return c;
+      });
+      const skippedViaLeadEstimateFk = await resolveStreetClarifyOwed({
+        clarifyUnitOwed: false,
+        hasStreet: false,
+        customerId: null,
+        createdCustomerFromCall: false,
+        leadId: 'lead-fk',
+        callSid: 'CA-synthetic-guard-3b',
+        callQuotePromised: true,
+        callQuoteRequested: true,
+        callAgreedPrice: null,
+        extracted: { service_interest: 'pest', quote_promised: true },
+        v2CanonicalExtraction: null,
+        voicemailLeadPath: false,
+        v2DoNotContact: false,
+      });
+      expect(skippedViaLeadEstimateFk).toEqual({ owed: false, deferredToEstimator: false });
+      expect(estWhereCalls).toContainEqual({ id: 'est-linked-1' });
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_ESTIMATOR_ENGINE;
+      else process.env.GATE_ESTIMATOR_ENGINE = prevGate;
+    }
+
+    // When estimator does not own the ask, existing CRM lead house number suppresses street clarify
     db.mockImplementation((table) => makeChain(table === 'leads' ? { address: '1420 118th Terrace E Parrish FL 34219' } : null));
     const skippedLead = await resolveStreetClarifyOwed({
       clarifyUnitOwed: false,
@@ -1165,48 +1208,6 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
       v2DoNotContact: false,
     });
     expect(skippedLead).toEqual({ owed: false, deferredToEstimator: false });
-
-    // ZIP-only lead + directly linked leads.estimate_id with real street skips street clarify
-    const estWhereCalls = [];
-    db.mockImplementation((table) => {
-      const c = {
-        where: (arg) => {
-          if (table === 'estimates' && typeof arg === 'function') arg.call(c);
-          else if (table === 'estimates') estWhereCalls.push(arg);
-          return c;
-        },
-        whereNull: () => c,
-        whereNotIn: () => c,
-        whereRaw: () => c,
-        orWhereRaw: () => c,
-        orWhere: (arg) => {
-          if (table === 'estimates') estWhereCalls.push(arg);
-          return c;
-        },
-        orderBy: () => c,
-        first: async () => (table === 'leads'
-          ? { address: '34219 Parrish FL', estimate_id: 'est-linked-1' }
-          : { address: '12345 Florida Ave, Bradenton FL' }),
-      };
-      return c;
-    });
-    const skippedViaLeadEstimateFk = await resolveStreetClarifyOwed({
-      clarifyUnitOwed: false,
-      hasStreet: false,
-      customerId: null,
-      createdCustomerFromCall: false,
-      leadId: 'lead-fk',
-      callSid: 'CA-synthetic-guard-3b',
-      callQuotePromised: false,
-      callQuoteRequested: false,
-      callAgreedPrice: null,
-      extracted: {},
-      v2CanonicalExtraction: null,
-      voicemailLeadPath: false,
-      v2DoNotContact: false,
-    });
-    expect(skippedViaLeadEstimateFk).toEqual({ owed: false, deferredToEstimator: false });
-    expect(estWhereCalls).toContainEqual({ id: 'est-linked-1' });
 
     // Locality-only lead + no estimate address still owes street clarify
     db.mockImplementation((table) => makeChain(table === 'leads' ? { address: '34219 Parrish FL', estimate_id: null } : null));

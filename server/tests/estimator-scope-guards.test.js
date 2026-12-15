@@ -1998,6 +1998,48 @@ describe('post-draft street_address clarify retirement', () => {
     }));
   });
 
+  test('red-lane deferred clarify uses deferred phone when context.phone is null and fences stale/spam generations', async () => {
+    const { parkEstimatorRedClarifyAsk } = require('../services/call-contact-clarify-guards');
+    const makeGenDb = (genRow) => (table) => ({
+      where: () => ({
+        whereNull: () => ({
+          first: async () => (table === 'leads' ? { id: 'lead-bridge-1' } : { id: 'cust-bridge-1' }),
+        }),
+        first: async () => genRow,
+      }),
+    });
+    // Outbound bridge: context.phone is null, deferred phone carries verified prospect callback number
+    await parkEstimatorRedClarifyAsk({
+      db: makeGenDb({ processing_generation: 4, status: 'processing' }),
+      context: { phone: null, call: { id: 'call-bridge-1' }, lead: null, customer: null },
+      origin: { channel: 'call' },
+      missing: ['street_address'],
+      deferredStreetClarifyPhone: { phone: '+19415550199', leadId: 'lead-bridge-1', customerId: 'cust-bridge-1', firstName: 'Casey' },
+      ownerProcGeneration: 4,
+    });
+    expect(mockParkClarify).toHaveBeenCalledWith(expect.objectContaining({
+      missing: ['street_address'],
+      phone: '+19415550199',
+      leadId: 'lead-bridge-1',
+      customerId: 'cust-bridge-1',
+      firstName: 'Casey',
+      callLogId: 'call-bridge-1',
+      source: 'call_estimator_red',
+    }));
+
+    mockParkClarify.mockClear();
+    // Stale generation / spam call: deferred red-lane ask must NOT park
+    await parkEstimatorRedClarifyAsk({
+      db: makeGenDb({ processing_generation: 5, status: 'spam' }),
+      context: { phone: '+19415550199', call: { id: 'call-bridge-1' }, lead: null, customer: null },
+      origin: { channel: 'call' },
+      missing: ['street_address'],
+      deferredStreetClarifyPhone: { phone: '+19415550199', leadId: 'lead-bridge-1' },
+      ownerProcGeneration: 4,
+    });
+    expect(mockParkClarify).not.toHaveBeenCalled();
+  });
+
   test('dryRun never retires clarify asks', async () => {
     mockComposeIntent.mockResolvedValue({ intent: draftIntent(), model: 'test-model' });
     await runDraftPipeline({

@@ -359,6 +359,21 @@ describe('emailBelongsToSecondaryContact & selectCallerEmailDictationEntry', () 
       secondaryEmails: ['ellena.reed@acme.biz'],
     })).toBeNull();
   });
+
+  test('selectCallerEmailDictationEntry prefers exact/Gmail caller match over an earlier misheard entry', () => {
+    const dictation = {
+      emails: [
+        { raw_spoken: 'misheard', candidates: [{ value: 'alx.red@acme.biz', confidence: 0.9 }] },
+        { raw_spoken: 'caller', candidates: [{ value: 'j.smith@gmail.com', confidence: 0.9 }] },
+      ],
+    };
+    const picked = selectCallerEmailDictationEntry({
+      dictation,
+      v2CallerEmail: 'jsmith@gmail.com',
+      secondaryEmails: ['elena.reed@acme.biz'],
+    });
+    expect(picked.raw_spoken).toBe('caller');
+  });
 });
 
 describe('decodeDictatedContacts', () => {

@@ -90,6 +90,9 @@ async function resolveStreetClarifyOwed({
   if (clarifyUnitOwed || hasStreet || (customerId && createdCustomerFromCall !== true)) {
     return { owed: false, deferredToEstimator: false };
   }
+  if ((leadId || customerId) && await hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid })) {
+    return { owed: false, deferredToEstimator: false };
+  }
   const estimatorOwnsStreetAsk = callQuotePromised === true && shouldTriggerEstimatorForCall({
     estimatorOn: estimatorEngineOn(),
     voicemailAddressDraftOn: voicemailAddressDraftOn(),
@@ -107,9 +110,7 @@ async function resolveStreetClarifyOwed({
     logger.info(`[call-proc] clarify street ask deferred to estimator engine for ${maskSid(callSid)}`);
     return { owed: false, deferredToEstimator: true };
   }
-  if (!leadId && !customerId) return { owed: true, deferredToEstimator: false };
-  const hasCrm = await hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, maskSid });
-  return { owed: !hasCrm, deferredToEstimator: false };
+  return { owed: true, deferredToEstimator: false };
 }
 
 function clarifyPartyIds(context) {
@@ -121,6 +122,11 @@ function clarifyPartyIds(context) {
     leadId: context.leadIsForThisCall ? (lead.id || null) : null,
     callLogId: (context.call && context.call.id) || null,
   };
+}
+
+function normalizeDeferredClarify(deferredStreetClarifyPhone) {
+  if (typeof deferredStreetClarifyPhone === 'string') return { phone: deferredStreetClarifyPhone };
+  return deferredStreetClarifyPhone && typeof deferredStreetClarifyPhone === 'object' ? deferredStreetClarifyPhone : null;
 }
 
 async function retirePendingStreetClarifyAfterDraft({ dryRun, context, addressRegathered, intentAddress, sameStreetAddress }) {
@@ -158,24 +164,56 @@ async function resolveLiveDeferredLinkage(db, deferred, partyIds) {
   return { firstName, customerId, leadId };
 }
 
+function buildEstimatorRedClarifyPlan({ context = {}, origin = {}, missing = [], deferred = null }) {
+  const isCall = origin?.channel === 'call';
+  const isSms = origin?.channel === 'sms_thread';
+  const delegatedCallStreet = Boolean(deferred?.phone && isCall && missing.includes('street_address'));
+  const targetPhone = delegatedCallStreet ? deferred.phone : (context?.phone || null);
+  const callLogId = isCall ? (context?.call?.id || null) : null;
+  const source = isSms ? 'estimator_engine_sms_red' : (delegatedCallStreet ? 'call_estimator_red' : 'estimator_engine_red');
+  return { delegatedCallStreet, targetPhone, callLogId, source, channelProvenance: isSms ? 'sms' : 'voice' };
+}
+
+async function parkEstimatorRedClarifyAsk({
+  db, context, origin, missing, deferredStreetClarifyPhone, ownerProcGeneration,
+}) {
+  const deferred = normalizeDeferredClarify(deferredStreetClarifyPhone);
+  const plan = buildEstimatorRedClarifyPlan({ context, origin, missing, deferred });
+  if (!missing.length || !plan.targetPhone) return;
+  if (plan.delegatedCallStreet && !(await callGenerationStillValidForFallback(db, plan.callLogId, ownerProcGeneration))) return;
+  const party = clarifyPartyIds(context || {});
+  const linkage = plan.delegatedCallStreet ? await resolveLiveDeferredLinkage(db, deferred, party) : party;
+  const { parkClarifyAsk } = require('./estimate-clarify-asks');
+  await parkClarifyAsk({
+    missing,
+    phone: plan.targetPhone,
+    firstName: linkage.firstName,
+    customerId: linkage.customerId,
+    leadId: linkage.leadId,
+    ...(plan.callLogId ? { callLogId: plan.callLogId } : {}),
+    source: plan.source,
+    channelProvenance: plan.channelProvenance,
+  });
+}
+
+function shouldSkipFallbackPark({ dryRun, quotePromised, deferred, origin }) {
+  return Boolean(dryRun || !quotePromised || !deferred || !deferred.phone || !origin || origin.channel !== 'call');
+}
+
 async function parkStreetClarifyFallbackOnEstimatorFailure({
   db, dryRun, quotePromised, origin, context, gatheredAddress, deferredStreetClarifyPhone, callLogId, ownerProcGeneration,
 }) {
-  const deferred = typeof deferredStreetClarifyPhone === 'string'
-    ? { phone: deferredStreetClarifyPhone }
-    : (deferredStreetClarifyPhone || null);
-  if (dryRun || !quotePromised || !deferred?.phone || origin?.channel !== 'call') return;
+  const deferred = normalizeDeferredClarify(deferredStreetClarifyPhone);
+  if (shouldSkipFallbackPark({ dryRun, quotePromised, deferred, origin })) return;
   try {
     const { hasStreetHouseNumber: hasHouseNum, parkClarifyAsk } = require('./estimate-clarify-asks');
     if (hasHouseNum(gatheredAddress)) return;
-    const effectiveCallId = callLogId || context?.call?.id || null;
+    const effectiveCallId = callLogId || (context && context.call && context.call.id) || null;
     if (!(await callGenerationStillValidForFallback(db, effectiveCallId, ownerProcGeneration))) return;
-    const party = clarifyPartyIds(context || {});
-    const linkage = await resolveLiveDeferredLinkage(db, deferred, party);
+    const linkage = await resolveLiveDeferredLinkage(db, deferred, clarifyPartyIds(context || {}));
     await parkClarifyAsk({
       missing: ['street_address'],
       phone: deferred.phone,
-      ...party,
       ...linkage,
       ...(effectiveCallId ? { callLogId: effectiveCallId } : {}),
       source: 'call_estimator_fallback',
@@ -190,5 +228,6 @@ module.exports = {
   resolveDictationSecondaryGuard,
   resolveStreetClarifyOwed,
   retirePendingStreetClarifyAfterDraft,
+  parkEstimatorRedClarifyAsk,
   parkStreetClarifyFallbackOnEstimatorFailure,
 };

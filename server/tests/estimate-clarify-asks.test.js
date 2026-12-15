@@ -2300,4 +2300,11 @@ describe('clarifyPreDispatchCheck — write-back evidence', () => {
     expect(verdict.ok).toBe(false);
     expect(verdict.reason).toMatch(/unit was recorded/);
   });
+
+  test('hasStreetHouseNumber recognizes unit-first addresses while rejecting unit-first locality-only strings', () => {
+    const { hasStreetHouseNumber } = require('../services/estimate-clarify-asks');
+    expect(hasStreetHouseNumber('Bldg 9, 123 Main St')).toBe(true);
+    expect(hasStreetHouseNumber('Apt 204, 1420 118th Terrace E')).toBe(true);
+    expect(hasStreetHouseNumber('Bldg 9, Parrish FL 34219')).toBe(false);
+  });
 });

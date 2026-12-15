@@ -1072,7 +1072,10 @@ const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s
  * 34219", "34219 FL", or "34219 Parrish FL".
  */
 function hasStreetHouseNumber(address) {
-  const text = String(address || '').trim();
+  const raw = String(address || '').trim();
+  if (raw.length < 5) return false;
+  const { splitUnitFirstLine } = require('../utils/address-normalizer');
+  const text = (splitUnitFirstLine(raw)?.rest || raw).trim();
   if (text.length < 5 || !STREET_HOUSE_NUMBER_START_RE.test(text)) return false;
   if (ZIP_LOCALITY_ONLY_RE.test(text) && !CLARIFY_STREET_SUFFIX_RE.test(text)) return false;
   return true;

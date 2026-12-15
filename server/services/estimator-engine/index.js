@@ -3395,24 +3395,10 @@ async function runDraftPipeline({
               && intent.decision === 'skip'
               && (['out_of_scope', 'not_a_quote', 'existing_job'].includes(intent.skip_category)
                 || !intent.skip_category);
-            if (missing.length && context.phone && !unclarifiableSkip) {
-              const { parkClarifyAsk } = require('../estimate-clarify-asks');
-              const deferredPhone = typeof deferredStreetClarifyPhone === 'string'
-                ? deferredStreetClarifyPhone
-                : (deferredStreetClarifyPhone?.phone || null);
-              const delegatedCallStreet = Boolean(deferredPhone && origin.channel === 'call' && missing.includes('street_address'));
-              await parkClarifyAsk({
-                missing,
-                phone: delegatedCallStreet ? deferredPhone : context.phone,
-                firstName: context.lead?.first_name || context.customer?.first_name || null,
-                customerId: (!context.customerPhoneAmbiguous && context.customer?.id) || null,
-                leadId: (context.leadIsForThisCall && context.lead?.id) || null,
-                ...(origin.channel === 'call' && context.call?.id ? { callLogId: context.call.id } : {}),
-                source: origin.channel === 'sms_thread'
-                  ? 'estimator_engine_sms_red'
-                  : (delegatedCallStreet ? 'call_estimator_red' : 'estimator_engine_red'),
-                // They texted or called Waves from this number themselves.
-                channelProvenance: origin.channel === 'sms_thread' ? 'sms' : 'voice',
+            if (missing.length && !unclarifiableSkip) {
+              const { parkEstimatorRedClarifyAsk } = require('../call-contact-clarify-guards');
+              await parkEstimatorRedClarifyAsk({
+                db, context, origin, missing, deferredStreetClarifyPhone, ownerProcGeneration,
               });
             }
           } catch (askErr) {
