@@ -1585,7 +1585,7 @@ async function loadStaffCcEstimateEvidence(conn, items, flag) {
         customerId: item.call_customer_id,
         leadIds: [],
         associated: { after: cardBoundary(item), until: new Date(created.getTime() + STAFF_WORK_MAX_AGE_DAYS * 86400000) },
-      }, (row) => estimateCoversAsk(item, row, [], { sentAt: row._hit?.msg?.sent_at }), { keepEstimateData: true });
+      }, (row, siblings = []) => estimateCoversAsk(item, row, siblings, { sentAt: row._hit?.msg?.sent_at }), { keepEstimateData: true });
       if (hit && !hit.hintOnly && strictlyAfter(hit.at, item.created_at)
         && ageDays(item.created_at, toDate(hit.at)) <= STAFF_WORK_MAX_AGE_DAYS) {
         flag(item.id, 'estimate_sent_to_customer');
@@ -2503,15 +2503,20 @@ function deliveredScopesOf(row, after, { sentAt = null } = {}) {
   const snap = (require('./estimate-service-lines').parseEstimateData(row.estimate_data) || {}).sendSnapshot;
   const valid = (scope) => Boolean(scope && typeof scope === 'object' && Array.isArray(scope.lines));
   const rawHistory = Array.isArray(snap?.scopeHistory) ? snap.scopeHistory : [];
-  const sentDate = sentAt ? toDate(sentAt) : null;
-  if (sentDate && rawHistory.length) {
-    return rawHistory
+  if (sentAt !== null && sentAt !== undefined) {
+    const sentDate = toDate(sentAt);
+    if (!sentDate || !rawHistory.length) return [];
+    // Require a single revision uniquely attributable to this verified email
+    // send: two sends within the tolerance window or a missing history stay
+    // ambiguous and fail closed.
+    const matching = rawHistory
       .filter((h) => {
         if (!h || typeof h !== 'object' || !valid(h.scope) || !strictlyAfter(h.deliveredAt, after)) return false;
         const d = toDate(h.deliveredAt);
         return Boolean(d && Math.abs(d.getTime() - sentDate.getTime()) <= CC_SCOPE_MATCH_TOLERANCE_MS);
       })
       .map((h) => ({ deliveredAt: h.deliveredAt, scope: h.scope }));
+    return matching.length === 1 ? matching : [];
   }
   const revisions = rawHistory
     .filter((h) => h && typeof h === 'object' && valid(h.scope) && strictlyAfter(h.deliveredAt, after))

@@ -386,19 +386,34 @@ function cleanCallEvidenceRow(raw, callIn) {
     ...(direction === 'inbound' ? { direction, answered_by: answeredBy } : {}), ...(card ? { card_attempt: true } : {}) };
 }
 
+const OTHER_CUSTOMER_EMAIL_COLS = ['email', 'service_contact_email', 'service_contact2_email', 'service_contact3_email'];
+function customerRowOwnsMailbox(row, targetEmail) {
+  if (OTHER_CUSTOMER_EMAIL_COLS.some((col) => extractEmailAddresses(row[col]).includes(targetEmail))) return true;
+  if (!row.irrigation_email_contacts) return false;
+  const raw = typeof row.irrigation_email_contacts === 'string'
+    ? row.irrigation_email_contacts : JSON.stringify(row.irrigation_email_contacts);
+  return extractEmailAddresses(raw).includes(targetEmail);
+}
+
 // Inbound customer emails (context only), including rows synced with
 // customer_id NULL before a customer's email typo was fixed — matched by
-// from_address only when this mailbox belongs solely to this active customer.
+// from_address only when no other active customer owns that mailbox in any
+// contact field.
 async function loadCustomerEmails(conn, customerId, after, now) {
   const linked = await conn('emails').where({ customer_id: customerId }).where('received_at', '>', after)
     .where('received_at', '<=', now).orderBy('received_at', 'desc').limit(LIMIT + 1)
     .select('id', 'label_ids', 'body_text', 'subject', 'has_attachments', 'received_at');
   const [customer] = await conn('customers').where({ id: customerId }).whereNull('deleted_at').limit(1).select('email');
-  const customerEmail = customer?.email ? extractEmailAddresses(customer.email)[0] : null;
+  const parsedOwn = customer?.email ? extractEmailAddresses(customer.email) : [];
+  const customerEmail = parsedOwn.length === 1 ? parsedOwn[0] : null;
   if (!customerEmail) return linked;
-  const shared = await conn('customers').whereNull('deleted_at').whereNot('id', customerId)
-    .whereNotNull('email').whereRaw('LOWER(TRIM(email)) = ?', [customerEmail]).limit(1).select('id');
-  if (shared.length) return linked;
+  const otherRows = await conn('customers').whereNull('deleted_at').whereNot('id', customerId)
+    .whereRaw(
+      `strpos(LOWER(CONCAT_WS(' ', ${OTHER_CUSTOMER_EMAIL_COLS.join(', ')}, COALESCE(irrigation_email_contacts::text, ''))), ?) > 0`,
+      [customerEmail],
+    )
+    .select(...OTHER_CUSTOMER_EMAIL_COLS, 'irrigation_email_contacts');
+  if (otherRows.some((r) => customerRowOwnsMailbox(r, customerEmail))) return linked;
   const unlinkedRaw = await conn('emails').whereNull('customer_id')
     .whereRaw(`NOT (${personSentFilter('emails')})`)
     .where('received_at', '>', after).where('received_at', '<=', now)

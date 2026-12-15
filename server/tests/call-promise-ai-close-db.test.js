@@ -238,11 +238,15 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
         await cc.refreshFulfillment(db, byReply.call.id);
         expect((await row(byReply.commitment.id)).status).toBe('fulfilled');
 
-        // 2. Shared mailbox never pulls unlinked inbound emails into another customer's evidence.
+        // 2. Shared mailbox (primary OR service-contact / display-name field on another customer) never pulls unlinked inbound emails.
         const sharedA = await world({ kind: 'callback' });
         const sharedEmail = `shared-${sharedA.n}@example.invalid`;
         await db('customers').where({ id: sharedA.customerId }).update({ email: sharedEmail });
-        const [sharedOther] = await db('customers').insert({ first_name: 'SharedOther', phone: `+1555999${sharedA.n.slice(-4)}`, email: sharedEmail }).returning('id');
+        const [sharedOther] = await db('customers').insert({
+          first_name: 'SharedOther', phone: `+1555999${sharedA.n.slice(-4)}`,
+          email: `other-primary-${sharedA.n}@example.invalid`,
+          service_contact_email: `Contact <${sharedEmail}>`,
+        }).returning('id');
         made.customerIds.push(sharedOther.id);
         const [sharedInbound] = await db('emails').insert({
           gmail_id: `gm-sh-${sharedA.n}`,

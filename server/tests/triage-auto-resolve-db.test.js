@@ -586,6 +586,49 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
       occurred_at: ccSentAt,
     });
 
+    // 5. Grouped CC estimate (anchor + sibling published in the same handoff) closes a multi-service ask.
+    const grouped = await seedStaffCall(SID.replace(/e2$/, 'c5'), {
+      reason: 'quote_promised',
+      cardAges: [90],
+      categories: ['pest_control', 'lawn_care'],
+      onFile: { address_line1: '10106 Florida 64 East', address_line2: null, city: 'Bradenton', zip: '34212' },
+    });
+    const grpEmail = 'buyer-c5@corp-group.invalid';
+    await db('customers').where({ id: grouped.customerId }).update({ email: grpEmail });
+    const groupId = require('crypto').randomUUID();
+    const grpSentAt = new Date(now - 10 * 60000);
+    const pestRow = { service_interest: 'Pest Control', onetime_total: 400, address: '10106 SR 64 E, Bradenton, FL' };
+    const lawnRow = { service_interest: 'Lawn Care', onetime_total: 600, address: '10106 SR 64 E, Bradenton, FL' };
+    const pestScope = deliveredEstimateScope({ ...pestRow, estimate_data: {} });
+    const lawnScope = deliveredEstimateScope({ ...lawnRow, estimate_data: {} });
+    const grpCreatedAt = new Date(now - 20 * 60000);
+    const [grpAnchor] = await db('estimates').insert({
+      customer_id: null, estimate_group_id: groupId, status: 'sent', source: 'manual', ...pestRow, created_at: grpCreatedAt, sent_at: grpSentAt,
+      estimate_data: JSON.stringify({
+        sendSnapshot: { scope: pestScope, scopeHistory: [{ deliveredAt: grpSentAt.toISOString(), scope: pestScope }] },
+        deliveryState: { lastDeliveredAt: grpSentAt.toISOString() },
+      }),
+    }).returning('id');
+    const [grpSibling] = await db('estimates').insert({
+      customer_id: null, estimate_group_id: groupId, status: 'sent', source: 'manual', ...lawnRow, created_at: grpCreatedAt, sent_at: grpSentAt,
+      estimate_data: JSON.stringify({
+        sendSnapshot: { scope: lawnScope, scopeHistory: [{ deliveredAt: grpSentAt.toISOString(), scope: lawnScope }] },
+        deliveryState: { lastDeliveredAt: grpSentAt.toISOString() },
+      }),
+    }).returning('id');
+    ids.estimates.push(grpAnchor.id, grpSibling.id);
+    const grpProviderId = `sg-cc-c5-${now}`;
+    ids.webhookMessageIds.push(grpProviderId);
+    const [grpMsg] = await db('email_messages').insert({
+      template_key: 'estimate.delivery', estimate_id: grpAnchor.id, status: 'delivered', provider_message_id: grpProviderId,
+      recipient_email_snapshot: 'colleague-c5@corp-group.invalid', cc_email_snapshot: JSON.stringify([grpEmail]),
+      sent_at: grpSentAt, delivered_at: grpSentAt,
+    }).returning('id');
+    ids.emails.push(grpMsg.id);
+    await db('sendgrid_webhook_events').insert({
+      event_id: `ev-cc-c5-${now}`, message_id: grpProviderId, email: grpEmail, event_type: 'delivered', occurred_at: grpSentAt,
+    });
+
     await sweep.runTriageAutoResolve({ now: new Date() });
 
     expect((await cardRow(mixed.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
@@ -595,6 +638,7 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
     expect((await cardRow(ccCase.calls[1].cardId)).resolution_rule).toBe('quote_sent_to_customer');
     expect((await cardRow(ccCase.calls[2].cardId)).status).toBe('open');
     expect((await cardRow(fuzzy.calls[0].cardId)).status).toBe('open');
+    expect((await cardRow(grouped.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
   });
 
   test('not_confirmed closes on a hand-made booking that ANSWERS the card\'s ask — not another service or cadence, not two cards, not another call\'s or a cancelled booking', async () => {

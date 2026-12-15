@@ -2547,5 +2547,27 @@ describe('Florida state highway normalization in addressKey and CC scopeHistory 
     expect(estimateCoversAsk(card, est, [], { sentAt: '2026-12-03T15:54:10Z' })).toBe(false);
     // With sentAt matching Dec 1, covers the pest ask (and equates Florida 64 East == SR 64 E).
     expect(estimateCoversAsk(card, est, [], { sentAt: '2026-12-01T12:00:05Z' })).toBe(true);
+    // Two sends within 5 minutes are ambiguous for a CC recipient: fail closed.
+    const ambiguous = {
+      estimate_data: {
+        sendSnapshot: {
+          scope: est.estimate_data.sendSnapshot.scope,
+          scopeHistory: [
+            { deliveredAt: '2026-12-03T15:52:00Z', scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Pest Control'], oneTime: true, recurring: false }] } },
+            { deliveredAt: '2026-12-03T15:54:00Z', scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Lawn Care'], oneTime: true, recurring: false }] } },
+          ],
+        },
+      },
+    };
+    expect(estimateCoversAsk(card, ambiguous, [], { sentAt: '2026-12-03T15:53:00Z' })).toBe(false);
+    // Missing scopeHistory cannot uniquely attribute a CC email to a revision: fail closed.
+    const noHistory = {
+      estimate_data: {
+        sendSnapshot: {
+          scope: { address: '10106 SR 64 E, Bradenton, FL', property: null, lines: [{ names: ['Pest Control'], oneTime: true, recurring: false }] },
+        },
+      },
+    };
+    expect(estimateCoversAsk(card, noHistory, [], { sentAt: '2026-12-03T15:54:00Z' })).toBe(false);
   });
 });

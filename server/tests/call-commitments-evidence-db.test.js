@@ -1118,7 +1118,8 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
         expect(result).toMatchObject({ fulfilled: 0 });
         expect(saved).toMatchObject({ status: 'open', fulfillment: null });
       }
-      // Positive 51 s conversation (39 s recording, AMD human): closes directly.
+      // Positive 51 s conversation (39 s recording, AMD human): closes directly
+      // and stays out of the direct lapse scan until AMD changes.
       const { w, record, result, saved } = await closesWith((worldRow) => outboundCall(worldRow, {
         duration_seconds: 51,
         recording_duration_seconds: 39,
@@ -1126,6 +1127,12 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       }));
       expect(result).toMatchObject({ fulfilled: 1 });
       expect(saved).toMatchObject({ status: 'fulfilled', fulfillment: { record_id: record.id, strength: 'direct', basis: 'callback_returned_connected_outbound_call' } });
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(w.call.id);
+      await db('call_log').where({ id: record.id }).update({
+        metadata: JSON.stringify({ amd: { answered_by: 'machine_start' } }),
+        updated_at: new Date(),
+      });
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).toContain(w.call.id);
       // Also verify the association close + lapse scan keeps a short human outbound close standing until AMD/recording lapses.
       const assoc = await world({ kind: 'other', channel: 'call', description: 'Call them back with the gate code' });
       const shortCall = await outboundCall(assoc, {

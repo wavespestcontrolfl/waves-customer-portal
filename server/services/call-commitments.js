@@ -2782,10 +2782,31 @@ function selectCoveringEmailHit(items, estById, accept, requireSendTimeService =
     if (est) orderedRows.push(vetRowForEmailHit(v, est, requireSendTimeService, opts));
   }
   if (!orderedRows.length) return null;
+  const siblingsByGroup = opts.siblingsByGroup || null;
+  const siblingsFor = (row) => (siblingsByGroup && row.estimate_group_id
+    ? (siblingsByGroup.get(String(row.estimate_group_id)) || []).filter((s) => String(s.id) !== String(row.id))
+    : []);
   const chosen = accept
-    ? (typeof accept === "function" ? orderedRows.find(accept) : accept.selectCovering(orderedRows))
+    ? (typeof accept === "function" ? orderedRows.find((r) => accept(r, siblingsFor(r))) : accept.selectCovering(orderedRows))
     : orderedRows[0];
   return chosen ? { id: chosen.id, at: chosen._hit.msg.sent_at } : null;
+}
+
+async function loadEstimateGroupSiblings(conn, estRows, after) {
+  const groupIds = [...new Set(estRows.map((r) => r.estimate_group_id).filter(Boolean))];
+  if (!groupIds.length) return null;
+  const siblingRows = await conn("estimates")
+    .whereIn("estimate_group_id", groupIds)
+    .whereNull("archived_at")
+    .select(...HANDOFF_COLS(conn), "estimate_group_id", "estimate_data", "created_at");
+  const byGroup = new Map();
+  for (const s of siblingRows) {
+    const w = witnessAt(s, after);
+    if (!w || !s.created_at || new Date(s.created_at) > w) continue;
+    const key = String(s.estimate_group_id);
+    byGroup.set(key, [...(byGroup.get(key) || []), s]);
+  }
+  return byGroup;
 }
 
 async function loadSharedCustomerMailboxes(conn, emails) {
@@ -2837,17 +2858,18 @@ async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, assoc
   const estIds = [...new Set(verified.map((v) => String(v.msg.estimate_id)))];
   const estRows = await conn("estimates")
     .whereIn("id", estIds)
-    .select(...HANDOFF_COLS(conn), "customer_id", "service_interest", "estimate_data");
+    .select(...HANDOFF_COLS(conn), "customer_id", "service_interest", "estimate_data", ...(keepEstimateData ? ["estimate_group_id"] : []));
   const estById = new Map(estRows.map((r) => [String(r.id), r]));
+  const siblingsByGroup = keepEstimateData ? await loadEstimateGroupSiblings(conn, estRows, new Date(after)) : null;
   const unownedExactEmails = verified
     .filter((v) => !v.hintOnly && estById.get(String(v.msg.estimate_id))?.customer_id == null)
     .map((v) => v.match.addr);
   const sharedMailboxes = await loadSharedCustomerMailboxes(conn, unownedExactEmails);
   const requireSendTimeService = Boolean(accept) && !keepEstimateData;
   const exactItems = verified.filter((v) => isVerifiedExactEmailHit(v, estById.get(String(v.msg.estimate_id)), { customerId, sharedMailboxes, requireSendTimeService }));
-  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService, { keepEstimateData });
+  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService, { keepEstimateData, siblingsByGroup });
   if (exact) return { ...exact, hintOnly: false };
-  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService, { keepEstimateData });
+  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService, { keepEstimateData, siblingsByGroup });
   return hinted ? { ...hinted, hintOnly: true } : null;
 }
 
@@ -3757,7 +3779,11 @@ async function listLapsedEvidenceClosedCallIds(conn) {
         AND COALESCE(ev.source, '') <> ?
         -- IS NOT TRUE, not NOT: a status NULL row with a recording waiting
         -- (adoption) makes the predicate NULL, and that row is unsettled too.
-        AND (${settledNonSpamCallbackSql("ev")}) IS NOT TRUE`,
+        -- Also recheck the connection / person-callback bar so a short human
+        -- callback whose AMD or extraction later changes reopens promptly.
+        AND ((${settledNonSpamCallbackSql("ev")}) IS NOT TRUE
+          OR (CASE WHEN ev.metadata->>'callback_policy' = 'card' THEN (${cardLegSql('ev')})
+            ELSE (${connectedOutboundCallSql('ev')} AND ${personCallBackSql('ev')}) END) IS NOT TRUE)`,
     [new Date(Date.now() - LAPSE_SCAN_DAYS * 24 * 60 * 60 * 1000), require("./voice-agent/relay-protocol").VOICE_RELAY_SANDBOX_SOURCE],
   );
   for (const r of direct?.rows || []) if (!ids.includes(r.call_log_id)) ids.push(r.call_log_id);
