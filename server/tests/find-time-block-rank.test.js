@@ -356,8 +356,80 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
       rows: lawnRows,
     };
     expect(arrivalSlotFamilyTie(separatedCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Pest Control'] })).toBe(-1.5);
+    // Prospective booking with primary serviceType='Lawn Care' + Pest Control addon stays neutral (0).
+    expect(arrivalSlotFamilyTie(
+      prospectiveCtx,
+      't1',
+      { routeOrder: ['l1', 'l2', '__prospective__'] },
+      { serviceType: 'Lawn Care', serviceAddons: [{ service_type: 'Pest Control' }] },
+    )).toBe(0);
     // Customer-facing callers always stay neutral (0).
     expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Lawn Care', customerFacing: true })).toBe(0);
+  });
+
+  test('catalog-keyed family resolution classifies Top Dress as lawn and honors pending edit removal of stored add-ons', async () => {
+    const { optsWithStoredAddons, resolveStaffFamilyTarget } = require('../services/scheduling/family-tie-break');
+    const { arrivalSlotFamilyTie } = findTimeInternals;
+    const fakeDb = (table) => {
+      let queryIds = [];
+      let queryKeys = [];
+      const chain = {
+        where(fn) {
+          fn({
+            whereIn(_col, vals) { queryIds = vals; },
+            orWhereIn(_col, vals) { queryKeys = vals; },
+          });
+          return chain;
+        },
+        whereIn(_col, vals) { queryIds = vals; return chain; },
+        select: async () => {
+          if (table === 'services') {
+            return queryKeys.includes('top_dress')
+              ? [{ id: 'cat-td', service_key: 'top_dress', category: 'lawn_care', name: 'Top Dress' }]
+              : [];
+          }
+          if (table === 'scheduled_service_addons') {
+            return queryIds.includes('edited-lawn')
+              ? [{ service_type: 'Pest Control', service_id: null }]
+              : [];
+          }
+          return [];
+        },
+      };
+      return chain;
+    };
+
+    // Pest Control + Top Dress (key top_dress -> lawn_care catalog category) resolves to neutral (null).
+    await expect(resolveStaffFamilyTarget(fakeDb, {
+      serviceTypes: ['Pest Control', 'Top Dress'],
+      serviceKeys: ['', 'top_dress'],
+    }, false)).resolves.toBeNull();
+    // Top Dress alone resolves to Lawn Care via catalog key.
+    await expect(resolveStaffFamilyTarget(fakeDb, {
+      serviceTypes: ['Top Dress'],
+      serviceKeys: ['top_dress'],
+    }, false)).resolves.toBe('Lawn Care');
+
+    // Editing a Lawn Care visit that previously had a stored Pest Control add-on:
+    // pending serviceTypes=['Lawn Care'] removes the add-on so the visit scores +1.5 on an all-lawn day.
+    const lawnRows = [
+      { id: 'l2', technician_id: 't1', service_type: 'Lawn Care', estimated_duration_minutes: 60 },
+    ];
+    const editCtx = { target: { id: 'edited-lawn', service_type: 'Lawn Care' }, rows: lawnRows };
+    const preparedEdit = await optsWithStoredAddons(
+      fakeDb,
+      { arrivalWindow: { serviceId: 'edited-lawn' }, serviceTypes: ['Lawn Care'] },
+      [{ context: editCtx }],
+    );
+    expect(arrivalSlotFamilyTie(editCtx, 't1', { routeOrder: ['edited-lawn', 'l2'] }, preparedEdit)).toBe(1.5);
+
+    // Without pending serviceTypes (board drag / reschedule), stored Pest Control add-on keeps it neutral (0).
+    const preparedMove = await optsWithStoredAddons(
+      fakeDb,
+      { arrivalWindow: { serviceId: 'edited-lawn' } },
+      [{ context: editCtx }],
+    );
+    expect(arrivalSlotFamilyTie(editCtx, 't1', { routeOrder: ['edited-lawn', 'l2'] }, preparedMove)).toBe(0);
   });
 
   test('resolveCapacityRequestedServices preserves positional catalog keys when serviceTypes is forwarded', async () => {

@@ -328,13 +328,15 @@ function attachEarliestLongSlots(ctx) {
 
 function morningOrderPenaltyMin(ctx, slots) {
   if (!ctx.hasMixedMorning) return 0;
-  let outOfOrderLong = 0;
+  // Strictly monotone in each movable long stop's own start hour relative to its
+  // earliest feasible slot: leaving 8 AM idle by shifting short stops later can
+  // never reduce the penalty under maxPerHour=1 or maxPerHour=2.
+  let lateHours = 0;
   for (const i of ctx.longIndices) {
-    const minSlot = ctx.earliestLongSlot ? (ctx.earliestLongSlot.get(i) ?? -Infinity) : -Infinity;
-    const displaced = ctx.shortIndices.some((j) => slots[j] < slots[i] && slots[j] >= minSlot);
-    if (displaced) outOfOrderLong += 1;
+    const earliest = ctx.earliestLongSlot ? (ctx.earliestLongSlot.get(i) ?? Infinity) : Infinity;
+    if (slots[i] > earliest) lateHours += Math.floor((slots[i] - earliest) / 60);
   }
-  return Math.min(MAX_LAWN_MORNING_PENALTY_MIN, outOfOrderLong * LAWN_MORNING_PENALTY_MIN);
+  return Math.min(MAX_LAWN_MORNING_PENALTY_MIN, lateHours * LAWN_MORNING_PENALTY_MIN);
 }
 
 function effectivePlanCost(plan) {

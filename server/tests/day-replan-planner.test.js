@@ -762,10 +762,8 @@ describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
     expect(bothQualify.best.order).toEqual(['b_lawn', 'a_pest', 'c_mid']);
   });
 
-  test('never leaves a usable 8 AM slot idle when the lawn stop cannot start until 9 AM', () => {
-    // b_lawn is constrained to 09:00-11:00; a_pest can start at 08:00.
-    // Both [a_pest @ 8, b_lawn @ 9] and [b_lawn @ 9, a_pest @ 10] drive the same,
-    // so penalizing an unavoidable inversion would leave 8 AM empty and finish an hour later.
+  test('never leaves a usable 8 AM slot idle when the lawn stop cannot start until 9 AM or under maxPerHour=2', () => {
+    // Case 1: b_lawn is constrained to 09:00-11:00; a_pest can start at 08:00.
     const stops = [
       stop('a_pest', 10, 10, { pref: DRY_SHORT, dryMorningClass: 'short' }),
       stop('b_lawn', 10, 9, { pref: { startMin: 9 * 60, endMin: 11 * 60 }, dryMorningClass: 'long' }),
@@ -774,5 +772,17 @@ describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
     expect(r.best.order).toEqual(['a_pest', 'b_lawn']);
     expect(r.best.slots).toEqual({ a_pest: 8 * 60, b_lawn: 9 * 60 });
     expect(r.best.endMin).toBe(9 * 60 + 30);
+
+    // Case 2: under maxPerHour=2, a fixed 08:00 stop + a 65-min unshareable long lawn stop that
+    // cannot share 08:00 while a 30-min shareable short pest stop CAN share 08:00:
+    // putting short at 08:00 and long at 09:00 must beat leaving 08:00 half-idle and pushing short after long.
+    const sharedStops = [
+      stop('f_fixed', 10, 8, { movable: false, workMin: 20 }),
+      stop('a_pest', 10, 10, { pref: DRY_SHORT, dryMorningClass: 'short', workMin: 20 }),
+      stop('b_lawn', 10, 9, { pref: DRY_LONG, dryMorningClass: 'long', slotWidthMin: 90, workMin: 30 }),
+    ];
+    const rShared = planDay(input(sharedStops, { options: { minSavingMin: 0, maxPerHour: 2 } }));
+    expect(rShared.best.slots.a_pest).toBe(8 * 60);
+    expect(rShared.best.slots.b_lawn).toBe(9 * 60);
   });
 });

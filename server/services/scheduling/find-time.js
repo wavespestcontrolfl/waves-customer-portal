@@ -29,7 +29,7 @@ const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
 const {
   STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacityStaffTieField, gapFamilyTie,
-  requestedServiceEntries, optsWithStoredAddons,
+  requestedServiceEntries, optsWithStoredAddons, attachCapacityFamilyTarget, resolveStaffFamilyTarget,
 } = require('./family-tie-break');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
@@ -243,7 +243,7 @@ async function resolveCapacityRequestedServices(opts) {
       .select('service_name as service_type', 'service_id');
     if (addonRows.length) requested.push(...addonRows);
   }
-  return requested;
+  return attachCapacityFamilyTarget(db, opts, requested);
 }
 
 async function arrivalTargetServicesForCapabilityCheck(baseServices, opts, target) {
@@ -1771,7 +1771,7 @@ async function findAvailableSlots(opts) {
   const geo = {
     newStop, dateFrom, stopBuffer, candidateExpectedMinutes, durationMinutes, dayOpen, earliestStartMin, startFloorByDate,
     todayEt, todayFloorMin, arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0,
-    staffFamilyServiceType: staffFamilyServiceTypeFor(opts, wantsPackedEnds),
+    staffFamilyServiceType: await resolveStaffFamilyTarget(db, opts, wantsPackedEnds),
   };
 
   const dayParams = {

@@ -70,7 +70,7 @@ const {
 } = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
 const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
-const { loadStoredAddonsForIds } = require('../scheduling/family-tie-break');
+const { loadStoredAddonsForIds, resolveCatalogFamilyLabel } = require('../scheduling/family-tie-break');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
 const territory = require('../territory');
@@ -957,7 +957,7 @@ function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
     || nextIds.some((id) => adjacentPartnerIds.has(String(id)));
 }
 
-function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = []) {
+function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = [], unitFamilyTarget = undefined) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
   const visitStop = serviceToRouteStop(
@@ -979,9 +979,12 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
   const adjacentNearbyMultiProperty = nearbyMultiProperty
     && hasAdjacentNearbyMultiProperty(service, cand.technician_id, stops, visitStop);
   const unitRows = [service, ...(moved || [])];
+  const familyTarget = unitFamilyTarget !== undefined
+    ? unitFamilyTarget
+    : combineServiceTypes([...unitRows, ...(Array.isArray(unitAddons) ? unitAddons : [])]);
   const serviceFamilyTie = serviceFamilyTieBreak(
     stops,
-    combineServiceTypes([...unitRows, ...(Array.isArray(unitAddons) ? unitAddons : [])]),
+    familyTarget,
     { excludeIds: unitRows.map((row) => row?.id) },
   );
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
@@ -1074,6 +1077,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     loadSharedTechContext(ctx.db, techIds, ctx, dates),
     loadStoredAddonsForIds(ctx.db, excludeIds),
   ]);
+  const unitFamilyTarget = await resolveCatalogFamilyLabel(ctx.db, [service, ...siblings, ...unitAddons]);
   await loadStartPoints(ctx, techIds);
   await loadRampMinutes(ctx, techIds);
   const stopsByTechDay = new Map();
@@ -1111,7 +1115,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       && !certifiedRouteOrderIds(service, effectiveCand, dayStopList, siblings)) {
       continue;
     }
-    kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id), unitAddons));
+    kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id), unitAddons, unitFamilyTarget));
   }
   return kept;
 }
