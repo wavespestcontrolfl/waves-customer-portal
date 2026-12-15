@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import CheckDepositsSection from "./CheckDepositsSection";
+
+beforeEach(() => {
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "u1", role: "admin", name: "Fixture Admin" }));
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+describe("CheckDepositsSection & RecordCheckDepositModal", () => {
+  const sampleChecks = [
+    {
+      id: "chk-1",
+      customer_id: "cust-1",
+      customer_name: "Avery Example",
+      check_number: "1042",
+      amount_cents: 26030,
+      received_date: "2026-12-15",
+      status: "received",
+      has_photo: true,
+      deposit_txn_date: null,
+      notes: "Front office mail",
+      invoices: [
+        { invoice_id: "inv-1", invoice_number: "WPC-TEST-1001", amount_cents: 15500, status: "paid" },
+        { invoice_id: "inv-2", invoice_number: "WPC-TEST-1002", amount_cents: 10530, status: "paid" },
+      ],
+    },
+    {
+      id: "chk-2",
+      customer_id: "cust-2",
+      customer_name: "Jordan Example",
+      check_number: "2099",
+      amount_cents: 17500,
+      received_date: "2026-12-10",
+      status: "deposited",
+      has_photo: false,
+      deposit_txn_date: "2026-12-12",
+      notes: null,
+      invoices: [{ invoice_id: "inv-3", invoice_number: "WPC-TEST-1003", amount_cents: 17500, status: "paid" }],
+    },
+    {
+      id: "chk-3",
+      customer_id: "cust-4",
+      customer_name: "Casey Void",
+      check_number: "3001",
+      amount_cents: 9500,
+      received_date: "2026-12-08",
+      status: "voided",
+      has_photo: false,
+      deposit_txn_date: null,
+      notes: null,
+      invoices: [{ invoice_id: "inv-4", invoice_number: "WPC-TEST-1004", amount_cents: 9500, status: "sent" }],
+    },
+  ];
+  const sampleOrphans = [
+    {
+      id: "orp-1",
+      txn_date: "2026-12-14",
+      amount_cents: 17500,
+      account_label: "Capital One Checking 3965",
+      description: "Mobile Deposit",
+      candidates: [
+        { invoice_id: "inv-open-1", invoice_number: "WPC-TEST-2001", customer_id: "cust-3", customer_name: "Taylor Example", amount_due_cents: 17500, status: "overdue" },
+      ],
+    },
+  ];
+
+  test("renders orphan card with NO candidate preselected, allows opening prefilled check modal, dismisses orphan, and views private signed check photo", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const adminFetch = vi.fn(async (url) => {
+      if (url.startsWith("/admin/invoices/check-deposits?")) return { checks: sampleChecks, orphans: sampleOrphans };
+      if (url === "/admin/invoices/check-deposits/chk-1/photo-url") return { url: "https://signed.example.invalid/check.jpg", expiresInSeconds: 60 };
+      if (url.startsWith("/admin/invoices?customer_id=cust-3")) {
+        return { invoices: [{ id: "inv-open-1", invoice_number: "WPC-TEST-2001", title: "Quarterly pest", status: "overdue", total: "175.00", credit_applied: "0", amount_paid: "0" }] };
+      }
+      if (url === "/admin/invoices/check-deposits/orphans/orp-1/dismiss") return { ok: true };
+      return {};
+    });
+    const adminUpload = vi.fn(async () => ({ ok: true, check: { id: "chk-new", invoices: [{ invoiceId: "inv-open-1" }] } }));
+    const showToast = vi.fn();
+
+    render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} isMobile={false} />);
+
+    await waitFor(() => expect(screen.getByTestId("orphan-check-deposits-card")).toBeInTheDocument());
+    expect(screen.getByText("Voided")).toBeInTheDocument();
+    const select = screen.getByLabelText(/Select invoice for \$175\.00 bank deposit/i);
+    expect(select.value).toBe("");
+    const recordBtn = screen.getByRole("button", { name: /^Record check$/i });
+    expect(recordBtn).toBeDisabled();
+
+    fireEvent.change(select, { target: { value: "inv-open-1" } });
+    expect(recordBtn).not.toBeDisabled();
+    fireEvent.click(recordBtn);
+    await waitFor(() => expect(screen.getByText(/Record paper check/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Selected total: \$175\.00/i)).toBeInTheDocument());
+    expect(screen.queryByLabelText(/Check amount/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Record check \(\$175\.00\)/i }));
+    await waitFor(() => expect(adminUpload).toHaveBeenCalledTimes(1));
+    expect(adminUpload.mock.calls[0][1].get("orphanId")).toBe("orp-1");
+
+    fireEvent.click(screen.getByRole("button", { name: /View photo/i }));
+    await waitFor(() => expect(screen.getByAltText(/Front of check 1042/i)).toHaveAttribute("src", "https://signed.example.invalid/check.jpg"));
+    fireEvent.click(screen.getByRole("button", { name: /^Close$/i }));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Dismiss$/i }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/invoices/check-deposits/orphans/orp-1/dismiss", { method: "POST" }));
+    confirmSpy.mockRestore();
+  });
+
+  test("records multi-invoice check with optional front photo and handles 409 duplicate check confirmation retry", async () => {
+    const adminFetch = vi.fn(async (url) => {
+      if (url.startsWith("/admin/invoices/check-deposits?")) return { checks: [], orphans: [] };
+      if (url.startsWith("/admin/invoices/customers/search")) return { customers: [{ id: "cust-1", first_name: "Avery", last_name: "Example", phone: "9415550100" }] };
+      if (url.startsWith("/admin/invoices?customer_id=cust-1")) {
+        return {
+          invoices: [
+            { id: "inv-1", invoice_number: "WPC-TEST-1001", title: "Pest service", status: "sent", total: "155.00", credit_applied: "0", amount_paid: "0" },
+            { id: "inv-2", invoice_number: "WPC-TEST-1002", title: "Lawn service", status: "overdue", total: "105.30", credit_applied: "0", amount_paid: "0" },
+            { id: "inv-draft", invoice_number: "WPC-TEST-DRAFT", title: "Draft", status: "draft", total: "99.00", credit_applied: "0", amount_paid: "0" },
+            { id: "inv-proc", invoice_number: "WPC-TEST-PROC", title: "Processing", status: "processing", total: "80.00", credit_applied: "0", amount_paid: "0" },
+            { id: "inv-held", invoice_number: "WPC-TEST-HELD", title: "Held", status: "sent", scheduled_send_error: "chemical_addon_review:svc-1", total: "80.00", credit_applied: "0", amount_paid: "0" },
+            { id: "inv-withdrawn", invoice_number: "WPC-TEST-PAYER", title: "Withdrawn", status: "sent", scheduled_send_error: "payer_billed:9", total: "80.00", credit_applied: "0", amount_paid: "0" },
+          ],
+        };
+      }
+      return {};
+    });
+    const dupErr = Object.assign(new Error("A check with that number is already recorded for this customer — confirm duplicate check to proceed"), { status: 409 });
+    const adminUpload = vi.fn()
+      .mockRejectedValueOnce(dupErr)
+      .mockResolvedValueOnce({ ok: true, check: { id: "chk-9", invoices: [{ invoiceId: "inv-1" }, { invoiceId: "inv-2" }] } });
+    const showToast = vi.fn();
+    const onCloseModal = vi.fn();
+
+    render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} modalOpen={true} onCloseModal={onCloseModal} isMobile={false} />);
+
+    fireEvent.change(screen.getByLabelText(/^Customer$/i), { target: { value: "Avery" } });
+    await waitFor(() => expect(screen.getByText("Avery Example")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Avery Example"));
+
+    await waitFor(() => expect(screen.getByText("WPC-TEST-1001")).toBeInTheDocument());
+    expect(screen.queryByText("WPC-TEST-DRAFT")).not.toBeInTheDocument();
+    expect(screen.queryByText("WPC-TEST-PROC")).not.toBeInTheDocument();
+    expect(screen.queryByText("WPC-TEST-HELD")).not.toBeInTheDocument();
+    expect(screen.queryByText("WPC-TEST-PAYER")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("WPC-TEST-1001"));
+    fireEvent.click(screen.getByText("WPC-TEST-1002"));
+    expect(screen.getByText(/Selected total: \$260\.30/i)).toBeInTheDocument();
+
+    // Ordinary check MUST require an independently entered face amount matching selected invoices.
+    expect(screen.getByRole("button", { name: /Record check \(\$260\.30\)/i })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Check amount/i), { target: { value: "250.00" } });
+    expect(screen.getByText(/Check amount \(\$250\.00\) must match selected invoices \(\$260\.30\)/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Record check \(\$250\.00\)/i })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/Check amount/i), { target: { value: "260.30" } });
+    fireEvent.change(screen.getByLabelText(/Check number/i), { target: { value: "1042" } });
+    fireEvent.click(screen.getByRole("button", { name: /Record check \(\$260\.30\)/i }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Record duplicate anyway/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Record duplicate anyway/i }));
+
+    await waitFor(() => expect(adminUpload).toHaveBeenCalledTimes(2));
+    const retryForm = adminUpload.mock.calls[1][1];
+    expect(retryForm.get("amountCents")).toBe("26030");
+    expect(retryForm.get("allowDuplicateCheck")).toBe("true");
+    expect(JSON.parse(retryForm.get("invoiceIds"))).toEqual(["inv-1", "inv-2"]);
+    expect(onCloseModal).toHaveBeenCalled();
+  });
+});

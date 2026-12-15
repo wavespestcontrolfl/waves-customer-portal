@@ -33,6 +33,7 @@ function fixtures(state) {
     ['POST /api/admin/usage/track', () => ({ ok: true })],
     ['GET /api/admin/invoices/stats', () => ({ paid: 1, outstanding: 1, overdue: 0, deposits: { onHand: 0, onHandCount: 0 } })],
     ['GET /api/admin/invoices/payment-notices', () => ({ notices: state.notices ? [notice] : [] })],
+    ['GET /api/admin/invoices/check-deposits', () => ({ checks: [], orphans: [] })],
     ['GET /api/admin/invoices', (url) => {
       const search = (url.searchParams.get('search') || '').toLowerCase();
       const status = url.searchParams.get('status');

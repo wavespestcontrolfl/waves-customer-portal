@@ -132,6 +132,7 @@ function makeHandle(user) {
     if (method === 'GET' && path.startsWith('/api/admin/ads/')) return { body: { items: [] } };
     if (method === 'GET' && path.startsWith('/api/admin/pricing-config/')) return { body: { data: null, featureAvailable: false, subFeaturesAvailable: {} } };
     if (method === 'GET' && path.startsWith('/api/admin/invoices/payment-notices')) return { body: { notices: [] } };
+    if (method === 'GET' && path.startsWith('/api/admin/invoices/check-deposits')) return { body: { checks: [], orphans: [] } };
     if (method === 'GET' && path.startsWith('/api/admin/protocols/')) return { body: { photos: [], scripts: [], protocols: [] } };
     return null; // unmatched → 404 JSON, recorded by the harness
   };

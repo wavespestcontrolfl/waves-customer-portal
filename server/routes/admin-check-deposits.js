@@ -33,6 +33,7 @@ function parseCheckBody(body = {}) {
     checkNumber: body.checkNumber ?? body.check_number ?? null,
     receivedDate: body.receivedDate ?? body.received_date ?? null,
     note: body.note ?? null,
+    orphanId: body.orphanId ?? body.orphan_id ?? null,
     allowDuplicateCheck: dup === true || dup === 'true',
   };
 }

@@ -388,4 +388,23 @@ async function reconcileCheckDeposits(opts = {}) {
   const returnAlerts = await alertPossibleReturnedChecks({ database: cfg.database, today, watchFrom: effectiveWatchFrom, raiseAlertFn: cfg.raiseAlertFn, env, metaById, designatedAccountId });
   return { matched, receiptsQueued, ambiguousAlerts, orphansCreated, notDepositedAlerts, returnAlerts };
 }
-module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, computeDepositScanFloor, buildUnambiguousMatches, reconcileCheckDeposits };
+function btMatchesOrphanBasics(bt, orphan, amountCents) {
+  if (!bt || bt.status !== 'unmatched' || bt.direction !== 'credit' || Math.round(Number(bt.amount || 0) * 100) !== amountCents) return false;
+  return Boolean(bt.plaid_transaction_id && orphan?.plaid_transaction_id && String(bt.plaid_transaction_id) === String(orphan.plaid_transaction_id));
+}
+async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents, { env = process.env, nowMs = Date.now() } = {}) {
+  if (!btMatchesOrphanBasics(bt, orphan, amountCents)) return { ok: false, reason: 'This bank deposit changed or was already claimed — refresh the page' };
+  const [accounts, claimedIds, pendingChecks] = await Promise.all([
+    loadPlaidBankAccounts(conn), loadClaimedPlaidIds(conn),
+    conn('check_deposits').where({ status: 'received', amount_cents: amountCents }).select('id', 'received_date'),
+  ]);
+  const designated = resolveDesignatedDepositAccount(accounts, env);
+  if (!designated || !designatedDepositSyncFresh(designated, nowMs)) return { ok: false, reason: 'Capital One checking feed is unavailable, ambiguous, or stale — wait for sync before matching' };
+  const metaById = new Map(accounts.map((a) => [String(a.account_id), a]));
+  const bankRow = { ...withAccountMeta(bt, metaById), suggestion: parseMeta(bt.suggestion) };
+  if (!isMobileDepositCredit(bankRow, env, String(designated.account_id)) || claimedIds.has(bt.plaid_transaction_id)) return { ok: false, reason: 'This bank deposit changed or was already claimed — refresh the page' };
+  const depDate = toDay(bt.txn_date) || toDay(orphan.txn_date);
+  if (pendingChecks.some((c) => inCheckWindow(depDate, toDay(c.received_date)))) return { ok: false, reason: 'A pending paper check for this amount is already awaiting Capital One match — wait for reconciliation first' };
+  return { ok: true, depDate };
+}
+module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, loadClaimedPlaidIds, validateBankDepositForManualOrphan, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, computeDepositScanFloor, buildUnambiguousMatches, reconcileCheckDeposits };
