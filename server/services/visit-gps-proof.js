@@ -37,9 +37,13 @@ function formatDayET(dayStr) {
   return !d || Number.isNaN(d.getTime()) ? null : formatETDate(d);
 }
 
-async function raiseGpsMismatchAlert({ customerId, visitId, raiseAlert = null }) {
+async function raiseGpsMismatchAlert({ customerId, visitId, scheduledDate = null, raiseAlert = null }) {
   try {
     const emit = raiseAlert || require('./admin-alert-compose').raiseAdminAlert;
+    const dateParam = scheduledDate ? `&date=${encodeURIComponent(String(scheduledDate))}` : '';
+    const link = visitId
+      ? `/admin/dispatch?tab=schedule${dateParam}&appointment=${encodeURIComponent(String(visitId))}`
+      : '/admin/dispatch?tab=schedule';
     const written = await emit(
       'schedule',
       {
@@ -51,14 +55,12 @@ async function raiseGpsMismatchAlert({ customerId, visitId, raiseAlert = null })
         subject: { type: 'visit', id: String(visitId || customerId) },
         doneWhen: 'staff_verified',
         promise: true,
-        link: customerId
-          ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}&tab=services`
-          : '/admin/schedule',
+        link,
       },
       {
         customerId: customerId || null,
         dedupeKey: `visit-gps-mismatch:${visitId || customerId}`,
-        metadata: { visitId: visitId ? String(visitId) : null },
+        metadata: { scheduledServiceId: visitId ? String(visitId) : null },
       },
     );
     return Boolean(written && written.suppressed !== true && written.id !== null);
@@ -83,17 +85,29 @@ function formatMatchedVisitCopy(visit) {
   return `Our visit record and truck log show your technician arrived at ${arrived} and departed at ${departed}${onDay}.`;
 }
 
+function visitCandidateDays(visit) {
+  const days = new Set();
+  for (const ts of [visit.gps_arrived_at, visit.visit_arrived_at, visit.visit_completed_at]) {
+    const d = toValidDate(ts);
+    if (d) days.add(etDateString(d));
+  }
+  if (visit.scheduled_date) days.add(String(visit.scheduled_date).slice(0, 10));
+  return days;
+}
+
 function selectTargetVisit(proof, visitId) {
   const visits = Array.isArray(proof?.visits) ? proof.visits : [];
-  if (!visits.length) return { visit: null, ambiguous: false };
-  if (visitId) {
-    return { visit: visits.find((v) => String(v.visit_id) === String(visitId)) || null, ambiguous: false };
-  }
   const active = visits.filter((v) => !EXCLUDED_VISIT_STATUSES.has(String(v.status || '').toLowerCase()));
   if (!active.length) return { visit: null, ambiguous: false };
-  const topDay = active[0].scheduled_date || null;
-  const sameDay = topDay ? active.filter((v) => v.scheduled_date === topDay) : active;
-  if (sameDay.length > 1) return { visit: null, ambiguous: true };
+  if (visitId) {
+    return { visit: active.find((v) => String(v.visit_id) === String(visitId)) || null, ambiguous: false };
+  }
+  const topDays = visitCandidateDays(active[0]);
+  const hasSameDayPeer = active.slice(1).some((v) => {
+    for (const day of visitCandidateDays(v)) if (topDays.has(day)) return true;
+    return false;
+  });
+  if (hasSameDayPeer) return { visit: null, ambiguous: true };
   return { visit: active[0], ambiguous: false };
 }
 
@@ -138,7 +152,12 @@ async function buildCustomerVisitGpsProof({
   const outcome = resolveVisitCopyOutcome(visit);
   let alertDelivered = false;
   if (outcome.mismatch) {
-    alertDelivered = await raiseGpsMismatchAlert({ customerId, visitId: visit.visit_id, raiseAlert });
+    alertDelivered = await raiseGpsMismatchAlert({
+      customerId,
+      visitId: visit.visit_id,
+      scheduledDate: visit.scheduled_date || null,
+      raiseAlert,
+    });
   }
   return {
     enabled: true,

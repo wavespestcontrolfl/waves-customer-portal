@@ -124,6 +124,8 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         expect.objectContaining({
           customerId: 'cust-1',
           dedupeKey: 'visit-gps-mismatch:v-mismatch',
+          link: '/admin/dispatch?tab=schedule&date=2026-12-10&appointment=v-mismatch',
+          metadata: expect.objectContaining({ scheduledServiceId: 'v-mismatch' }),
         }),
       );
 
@@ -137,7 +139,7 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
     }
   });
 
-  test('skips cancelled visits and refuses ambiguous same-day visits unless explicit visitId is supplied', async () => {
+  test('skips cancelled/skipped visits (even by explicit visitId) and refuses same-worked-day ambiguity unless explicit visitId is supplied', async () => {
     process.env.GATE_CUSTOMER_GPS_VISIT_TIMES = 'true';
     getCustomerVisitGpsProof.mockResolvedValue({
       visits: [
@@ -155,7 +157,7 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         {
           visit_id: 'v-prop-a',
           status: 'completed',
-          scheduled_date: '2026-12-11',
+          scheduled_date: '2026-12-10', // scheduled Dec 10, actually worked Dec 11
           visit_arrived_at: '2026-12-11T15:00:00.000Z',
           visit_completed_at: '2026-12-11T15:25:00.000Z',
           gps_arrived_at: '2026-12-11T15:00:00.000Z',
@@ -166,7 +168,7 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         {
           visit_id: 'v-prop-b',
           status: 'completed',
-          scheduled_date: '2026-12-11',
+          scheduled_date: '2026-12-11', // different scheduled_date, SAME actual worked ET day Dec 11
           visit_arrived_at: '2026-12-11T18:00:00.000Z',
           visit_completed_at: '2026-12-11T18:30:00.000Z',
           gps_arrived_at: '2026-12-11T18:00:00.000Z',
@@ -176,6 +178,9 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         },
       ],
     });
+    const cancelledExplicit = await buildCustomerVisitGpsProof({ customerId: 'cust-1', visitId: 'v-cancelled' });
+    expect(cancelledExplicit).toMatchObject({ status: 'no_visit', customerCopy: CHECKING_WITH_TECH_COPY, visitId: null });
+
     const ambiguous = await buildCustomerVisitGpsProof({ customerId: 'cust-1' });
     expect(ambiguous).toMatchObject({ status: 'ambiguous_visit', customerCopy: CHECKING_WITH_TECH_COPY, visitId: null });
 
