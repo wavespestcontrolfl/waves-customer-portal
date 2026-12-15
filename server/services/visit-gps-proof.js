@@ -18,16 +18,16 @@
  *   ($0 extra spend).
  */
 
-const { formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
+const { etDateString, formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
 const { customerGpsVisitTimesLive } = require('../config/feature-gates');
 const { getCustomerVisitGpsProof } = require('./bouncie-visit-proof');
 
 const CHECKING_WITH_TECH_COPY = "I'm checking with the tech on the exact visit times and will follow up once confirmed.";
 
-function formatClockET(iso) {
+function toValidDate(iso) {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : formatETTime(d);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 function formatDayET(dayStr) {
@@ -39,7 +39,7 @@ function formatDayET(dayStr) {
 async function raiseGpsMismatchAlert({ customerId, visitId, raiseAlert = null }) {
   try {
     const emit = raiseAlert || require('./admin-alert-compose').raiseAdminAlert;
-    await emit(
+    const written = await emit(
       'schedule',
       {
         area: 'Schedule',
@@ -59,17 +59,24 @@ async function raiseGpsMismatchAlert({ customerId, visitId, raiseAlert = null })
         metadata: { visitId: visitId ? String(visitId) : null },
       },
     );
-    return true;
+    return Boolean(written && written.suppressed !== true && written.id !== null);
   } catch {
     return false;
   }
 }
 
 function formatMatchedVisitCopy(visit) {
-  const arrived = formatClockET(visit.gps_arrived_at);
-  const departed = formatClockET(visit.gps_departed_at);
-  const day = formatDayET(visit.scheduled_date);
-  if (!arrived || !departed) return null;
+  // Require BOTH recorded visit timestamps and BOTH GPS timestamps before stating both times.
+  if (!toValidDate(visit.visit_arrived_at) || !toValidDate(visit.visit_completed_at)) return null;
+  const gpsArrived = toValidDate(visit.gps_arrived_at);
+  const gpsDeparted = toValidDate(visit.gps_departed_at);
+  if (!gpsArrived || !gpsDeparted) return null;
+  const arrivedDay = etDateString(gpsArrived);
+  const departedDay = etDateString(gpsDeparted);
+  if (arrivedDay !== departedDay) return null;
+  const arrived = formatETTime(gpsArrived);
+  const departed = formatETTime(gpsDeparted);
+  const day = formatDayET(arrivedDay);
   const onDay = day ? ` on ${day}` : '';
   return `Our visit record and truck log show your technician arrived at ${arrived} and departed at ${departed}${onDay}.`;
 }
@@ -112,14 +119,16 @@ async function buildCustomerVisitGpsProof({
     return { enabled: true, status: 'no_visit', customerCopy: CHECKING_WITH_TECH_COPY, raiseAdminAlert: false, visitId: null };
   }
   const outcome = resolveVisitCopyOutcome(visit);
+  let alertDelivered = false;
   if (outcome.mismatch) {
-    await raiseGpsMismatchAlert({ customerId, visitId: visit.visit_id, raiseAlert });
+    alertDelivered = await raiseGpsMismatchAlert({ customerId, visitId: visit.visit_id, raiseAlert });
   }
   return {
     enabled: true,
     status: outcome.status,
     customerCopy: outcome.customerCopy,
     raiseAdminAlert: outcome.mismatch,
+    alertDelivered,
     visitId: visit.visit_id,
   };
 }

@@ -32,14 +32,16 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
     expect(getCustomerVisitGpsProof).not.toHaveBeenCalled();
   });
 
-  test('states ET arrival and departure clock times ONLY when GPS and visit record agree, exposing zero coordinates or IMEIs', async () => {
+  test('states ET arrival and departure clock times ONLY when BOTH visit and GPS timestamps agree, using actual worked ET date and zero coordinates', async () => {
     process.env.GATE_CUSTOMER_GPS_VISIT_TIMES = 'true';
     getCustomerVisitGpsProof.mockResolvedValue({
       visits: [{
         visit_id: 'v-101',
-        scheduled_date: '2026-12-10',
-        gps_arrived_at: '2026-12-10T15:00:00.000Z', // 10:00 AM EST
-        gps_departed_at: '2026-12-10T15:28:00.000Z', // 10:28 AM EST
+        scheduled_date: '2026-12-10', // scheduled Dec 10, actually worked Dec 11
+        visit_arrived_at: '2026-12-11T15:02:00.000Z',
+        visit_completed_at: '2026-12-11T15:30:00.000Z',
+        gps_arrived_at: '2026-12-11T15:00:00.000Z', // 10:00 AM EST Dec 11
+        gps_departed_at: '2026-12-11T15:28:00.000Z', // 10:28 AM EST Dec 11
         gps_status: 'matched',
         gps_matches_visit_record: true,
         lat: 27.3364,
@@ -51,16 +53,38 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
       enabled: true,
       status: 'matched',
       raiseAdminAlert: false,
+      alertDelivered: false,
       visitId: 'v-101',
     });
     expect(res.customerCopy).toContain('10:00 AM');
     expect(res.customerCopy).toContain('10:28 AM');
-    expect(res.customerCopy).toContain('December 10');
+    expect(res.customerCopy).toContain('December 11');
+    expect(res.customerCopy).not.toContain('December 10');
     expect(res.customerCopy).not.toContain('27.33');
     expect(res.customerCopy).not.toContain('-82.53');
+
+    // Arrival-only or completion-only visit records must NOT claim both GPS times agreed
+    for (const partial of [
+      { visit_arrived_at: '2026-12-11T15:02:00.000Z', visit_completed_at: null },
+      { visit_arrived_at: null, visit_completed_at: '2026-12-11T15:30:00.000Z' },
+    ]) {
+      getCustomerVisitGpsProof.mockResolvedValueOnce({
+        visits: [{
+          visit_id: 'v-partial',
+          scheduled_date: '2026-12-11',
+          ...partial,
+          gps_arrived_at: '2026-12-11T15:00:00.000Z',
+          gps_departed_at: '2026-12-11T15:28:00.000Z',
+          gps_status: 'matched',
+          gps_matches_visit_record: true,
+        }],
+      });
+      const out = await buildCustomerVisitGpsProof({ customerId: 'cust-1' });
+      expect(out.customerCopy).toBe(CHECKING_WITH_TECH_COPY);
+    }
   });
 
-  test('disagreement falls back to checking with the tech and fires a deduped Schedule admin alert', async () => {
+  test('disagreement falls back to checking with the tech, fires a deduped Schedule admin alert, and surfaces alert persistence failures', async () => {
     process.env.GATE_CUSTOMER_GPS_VISIT_TIMES = 'true';
     getCustomerVisitGpsProof.mockResolvedValue({
       visits: [{
@@ -72,7 +96,7 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         gps_matches_visit_record: false,
       }],
     });
-    const notifySpy = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValue({ id: 'a-1' });
+    const notifySpy = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValueOnce({ id: 'a-1' }).mockResolvedValueOnce(null);
     try {
       const res = await buildCustomerVisitGpsProof({ customerId: 'cust-1' });
       expect(res).toEqual({
@@ -80,6 +104,7 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         status: 'mismatch',
         customerCopy: CHECKING_WITH_TECH_COPY,
         raiseAdminAlert: true,
+        alertDelivered: true,
         visitId: 'v-mismatch',
       });
       expect(res.customerCopy).not.toMatch(/\d{1,2}:\d{2}/);
@@ -92,6 +117,10 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
           dedupeKey: 'visit-gps-mismatch:v-mismatch',
         }),
       );
+
+      // Persistence failure (notifyAdmin returns null) sets alertDelivered: false so callers can retry
+      const failedAlert = await buildCustomerVisitGpsProof({ customerId: 'cust-1' });
+      expect(failedAlert).toMatchObject({ status: 'mismatch', raiseAdminAlert: true, alertDelivered: false });
     } finally {
       notifySpy.mockRestore();
     }
@@ -116,6 +145,7 @@ describe('visit-gps-proof (GATE_CUSTOMER_GPS_VISIT_TIMES)', () => {
         status,
         customerCopy: CHECKING_WITH_TECH_COPY,
         raiseAdminAlert: false,
+        alertDelivered: false,
         visitId: `v-${status}`,
       });
     }
