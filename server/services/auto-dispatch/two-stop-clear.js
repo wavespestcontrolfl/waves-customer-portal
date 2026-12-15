@@ -39,6 +39,7 @@ const { currentOrder } = require('../route-reorder-window-fit');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadArrivalRouteContext, evaluateArrivalPlacement, hasInsertionIncompatibleRow } = require('../scheduling/arrival-route');
+const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
 const { loadTechShifts, shiftBounds } = require('../technician-eligibility');
 const { SHIFT, capacityEnabled } = require('../scheduling/policy');
 const { toDateStr } = require('./dates');
@@ -208,7 +209,7 @@ function sameDestRoadSpecFor(finalChain, idA, idB, { date, startMinA, startMinB,
 // grouped member row so physicalStops/routeCost/routeOrderCovers keep full
 // sibling durations and member IDs without double-collapsing). If A carries
 // a certified insertion order that no longer covers destStops, reject (null).
-function buildRawDestWithA(destStops, aStop, aCand) {
+function buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon = false } = {}) {
   const placedA = {
     ...aStop,
     startMin: hhmmToMin(aCand.start_time),
@@ -216,8 +217,11 @@ function buildRawDestWithA(destStops, aStop, aCand) {
     window_end: aCand.end_time || null,
     route_order: null,
   };
+  if (Array.isArray(aCand.route_order_ids) && !routeOrderCovers(destStops, aCand.route_order_ids)) return null;
+  if (beyondHorizon) {
+    return [...destStops, placedA].map((s) => (s && s.route_order != null ? { ...s, route_order: null } : s));
+  }
   if (Array.isArray(aCand.route_order_ids)) {
-    if (!routeOrderCovers(destStops, aCand.route_order_ids)) return null;
     const rank = new Map();
     aCand.route_order_ids.forEach((raw, idx) => {
       const id = raw === '__candidate__' ? String(placedA.id) : String(raw);
@@ -231,10 +235,10 @@ function buildRawDestWithA(destStops, aStop, aCand) {
 }
 
 function jointDestinationMetrics({
-  destStops, destHome, aStop, bStop, aCand, bCand, bRouteOrderIds, currentScoreA, currentScoreB, vanDepartureMin, rampExtraMinutes = 0,
+  destStops, destHome, aStop, bStop, aCand, bCand, bRouteOrderIds, currentScoreA, currentScoreB, vanDepartureMin, rampExtraMinutes = 0, beyondHorizon,
 }) {
   if (!Array.isArray(destStops) || destStops.length === 0) return null;
-  const rawDestWithA = buildRawDestWithA(destStops, aStop, aCand);
+  const rawDestWithA = buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon });
   if (!rawDestWithA) return null;
   const useRouteOrder = Array.isArray(bRouteOrderIds);
   if (useRouteOrder && !routeOrderCovers(rawDestWithA, bRouteOrderIds)) return null;
@@ -370,8 +374,14 @@ async function verifyExactTwoStopDay(dbc, entryA, entryB, { expectedOrder = null
   return { techId, sourceDate, ...checked };
 }
 
-function stampRouteOrderWithA(rows, syntheticA, aRouteOrderIds) {
+function stampRouteOrderWithA(rows, syntheticA, aRouteOrderIds, { beyondHorizon = false } = {}) {
   const withA = [...rows, syntheticA];
+  // Mirror arrival-route.js writeOrderNumbers: beyond the 14-day route-order
+  // horizon, Leg A's commit leaves route_order = NULL on the destination date,
+  // so Leg B sees arrival-time/created_at ordering rather than synthetic ranks.
+  if (beyondHorizon) {
+    return withA.map((r) => (r && r.route_order != null ? { ...r, route_order: null } : r));
+  }
   if (!Array.isArray(aRouteOrderIds) || !aRouteOrderIds.length) return withA;
   const completedCount = rows.filter((r) => r && r.status === 'completed').length;
   const rank = new Map();
@@ -411,6 +421,7 @@ function syntheticRowFor(service, geo, cand, { planningExempt = false } = {}) {
     lat: geo.lat,
     lng: geo.lng,
     route_order: null,
+    created_at: service.created_at ?? null,
     ...(planningExempt ? { planning_exempt: true } : {}),
   };
 }
@@ -451,14 +462,15 @@ function usesArrivalRouting(config) {
 }
 
 async function checkSameDestArrival({ destCache, serviceA, geoA, serviceB, geoB, aCand, bCand, run }) {
-  if (!usesArrivalRouting(run.config)) return { ok: true, bRouteOrderIds: null };
+  if (!usesArrivalRouting(run.config)) return { ok: true, bRouteOrderIds: null, beyondHorizon: false };
   const arrivalMode = run.config.arrivalSearch === 'true';
+  const beyondHorizon = isBeyondRouteOrderHorizon(aCand.date, run.nowDate);
   const { context, shiftEndMin } = await loadSameDestContext(destCache, {
     destTech: aCand.technician_id, destDate: aCand.date, serviceB, geoB, run, arrivalMode,
   });
-  if (!context) return { ok: false, bRouteOrderIds: null };
+  if (!context) return { ok: false, bRouteOrderIds: null, beyondHorizon };
   const synA = syntheticRowFor(serviceA, geoA, aCand, { planningExempt: arrivalMode && !schedulingPlanMinutesOnly() });
-  const contextWithA = { ...context, rows: stampRouteOrderWithA(context.rows, synA, aCand.route_order_ids) };
+  const contextWithA = { ...context, rows: stampRouteOrderWithA(context.rows, synA, aCand.route_order_ids, { beyondHorizon }) };
   const canInsert = arrivalMode && cs().canPlaceInRoute([]) && !hasInsertionIncompatibleRow(contextWithA);
   const fit = evaluateArrivalPlacement(contextWithA, {
     windowStart: bCand.start_time,
@@ -468,11 +480,12 @@ async function checkSameDestArrival({ destCache, serviceA, geoA, serviceB, geoB,
     allowInsertion: canInsert,
     insertionMargin: canInsert,
     preserveExistingOrder: true,
+    preserveClockOrder: true,
     ...(shiftEndMin != null ? { shiftEndMin } : {}),
   });
-  if (!fit || !fit.feasible) return { ok: false, bRouteOrderIds: null };
+  if (!fit || !fit.feasible) return { ok: false, bRouteOrderIds: null, beyondHorizon };
   const bRouteOrderIds = canInsert ? activeRouteOrderIds(fit.routeOrder, contextWithA.rows, contextWithA.target.id) : null;
-  return { ok: true, bRouteOrderIds };
+  return { ok: true, bRouteOrderIds, beyondHorizon };
 }
 
 function occupiedOverlapCheck(serviceA, serviceB, aCand, bCand, occupiedByDate) {
@@ -637,6 +650,7 @@ async function evaluatePairCombinations({
         bRouteOrderIds: arrival.bRouteOrderIds, currentScoreA, currentScoreB,
         vanDepartureMin: run.config.departureMinutes,
         rampExtraMinutes: techRamp(run, aRow.cand.technician_id),
+        beyondHorizon: arrival.beyondHorizon === true,
       });
       if (!joint) continue;
       const { route_order_ids: _preAOrder, ...bCandBase } = bRow.cand;
@@ -888,6 +902,9 @@ module.exports = {
     legacyPairGapOk,
     livePairRowsValid,
     stampRouteOrderWithA,
+    buildRawDestWithA,
+    syntheticRowFor,
+    checkSameDestArrival,
     groupCandidateBuckets,
   },
 };

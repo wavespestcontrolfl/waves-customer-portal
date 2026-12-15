@@ -24,6 +24,9 @@ const {
     legacyPairGapOk,
     livePairRowsValid,
     stampRouteOrderWithA,
+    buildRawDestWithA,
+    syntheticRowFor,
+    checkSameDestArrival,
     groupCandidateBuckets,
   },
 } = require('../services/auto-dispatch/two-stop-clear');
@@ -794,5 +797,151 @@ describe('runTwoStopClearPass orchestration safety', () => {
     expect(seenOpts[0].opts.expect).toMatchObject({ customer_id: 'cust-a', estimated_duration_minutes: 60 });
     expect(seenOpts[1].opts.trx).toBe(fakeTrx);
     expect(seenOpts[1].opts.expect).toMatchObject({ customer_id: 'cust-b', estimated_duration_minutes: 60 });
+  });
+});
+
+describe('beyond-14d horizon parity & shared-hour commit stability', () => {
+  const arrivalRoute = require('../services/scheduling/arrival-route');
+  const { isBeyondRouteOrderHorizon } = require('../services/scheduling/route-order-horizon');
+  const { currentOrder } = require('../services/route-reorder-window-fit');
+  const candidateSlots = require('../services/auto-dispatch/candidate-slots');
+
+  const NOW = new Date('2026-12-15T09:10:00Z'); // 2026-12-15 04:10 ET
+  const DAY_14 = '2026-12-29'; // inclusive inside 14d horizon
+  const DAY_15 = '2026-12-30'; // first day beyond 14d horizon
+  const JAN_06 = '2027-01-06'; // 22d out (beyond 14d horizon)
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('syntheticRowFor preserves created_at and id so unnumbered currentOrder tie-breaks match DB', () => {
+    const svc = {
+      id: 'leg-a',
+      customer_id: 'cust-a',
+      property_id: 'prop-a',
+      status: 'pending',
+      estimated_duration_minutes: 60,
+      service_type: 'Quarterly Pest Control Service',
+      is_recurring: true,
+      created_at: '2026-06-01T10:00:00Z',
+    };
+    const syn = syntheticRowFor(svc, NORTH_A, { technician_id: 'tech-1', date: JAN_06, start_time: '10:00', end_time: '11:00' });
+    expect(syn.created_at).toBe('2026-06-01T10:00:00Z');
+    expect(syn.id).toBe('leg-a');
+
+    // Identical created_at ties deterministically on id.
+    const sameTsA = syntheticRowFor({ ...svc, id: 'svc-1', created_at: '2026-08-01T10:00:00Z' }, NORTH_A, { technician_id: 'tech-1', date: JAN_06, start_time: '10:00', end_time: '11:00' });
+    const sameTsB = { id: 'svc-2', window_start: '10:00', route_order: null, created_at: '2026-08-01T10:00:00Z' };
+    expect(currentOrder([sameTsB, sameTsA]).map((r) => r.id)).toEqual(['svc-1', 'svc-2']);
+  });
+
+  test('day-14 boundary and 4 source/dest horizon quadrants: destination horizon alone controls route_order stamping', () => {
+    expect(isBeyondRouteOrderHorizon(DAY_14, NOW)).toBe(false);
+    expect(isBeyondRouteOrderHorizon(DAY_15, NOW)).toBe(true);
+
+    const existing = [
+      { id: 'exist-10', geo: NORTH_EXIST, window_start: '10:00', startMin: 600, route_order: 1, created_at: '2026-10-01T10:00:00Z', estimated_duration_minutes: 45 },
+      { id: 'exist-12', geo: MID, window_start: '12:00', startMin: 720, route_order: 2, created_at: '2026-10-02T10:00:00Z', estimated_duration_minutes: 45 },
+    ];
+    const synA = { id: 'leg-a', geo: NORTH_A, window_start: '10:00', startMin: 600, route_order: null, created_at: '2026-06-01T10:00:00Z', estimated_duration_minutes: 45 };
+    const aOrderIds = ['exist-10', '__candidate__', 'exist-12'];
+
+    for (const [srcDate, destDate, expectUnnumbered] of [
+      ['2026-12-22', DAY_14, false], // src <=14d, dest <=14d
+      ['2027-01-03', DAY_14, false], // src >14d,  dest <=14d
+      ['2026-12-22', DAY_15, true],  // src <=14d, dest >14d
+      ['2027-01-10', JAN_06, true],  // src >14d,  dest >14d
+    ]) {
+      const beyondHorizon = isBeyondRouteOrderHorizon(destDate, NOW);
+      expect(beyondHorizon).toBe(expectUnnumbered);
+      const stamped = stampRouteOrderWithA(existing, { ...synA, scheduled_date: destDate }, aOrderIds, { beyondHorizon });
+      const raw = buildRawDestWithA(existing, { ...synA, scheduled_date: srcDate }, { date: destDate, start_time: '10:00', route_order_ids: aOrderIds }, { beyondHorizon });
+      if (expectUnnumbered) {
+        expect(stamped.every((r) => r.route_order === null)).toBe(true);
+        expect(raw.every((r) => r.route_order === null)).toBe(true);
+      } else {
+        expect(stamped.find((r) => r.id === 'leg-a').route_order).toBe(2);
+        expect(raw.find((r) => r.id === 'leg-a').route_order).toBe(2);
+      }
+    }
+  });
+
+  test('Jan 6 (>14d) shared-hour pair clear matches post-A unnumbered DB order, enforces clock order, and passes verifyPlacedNeighbours', async () => {
+    const existingRows = [
+      { id: 'exist-10', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, window_start: '10:00:00', window_end: '10:45:00', estimated_duration_minutes: 45, lat: NORTH_EXIST.lat, lng: NORTH_EXIST.lng, route_order: null, created_at: '2026-10-01T10:00:00Z', visit_id: null },
+      { id: 'exist-13', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, window_start: '13:00:00', window_end: '13:45:00', estimated_duration_minutes: 45, lat: MID.lat, lng: MID.lng, route_order: null, created_at: '2026-10-02T10:00:00Z', visit_id: null },
+    ];
+    const svcA = { id: 'leg-a', customer_id: 'cust-a', property_id: 'prop-a', status: 'pending', estimated_duration_minutes: 45, service_type: 'Quarterly Pest Control Service', is_recurring: true, created_at: '2026-06-01T10:00:00Z' };
+    const svcB = { id: 'leg-b', customer_id: 'cust-b', property_id: 'prop-b', status: 'pending', estimated_duration_minutes: 45, service_type: 'Quarterly Pest Control Service', is_recurring: true, created_at: '2026-06-02T10:00:00Z' };
+
+    const targetB = { id: '__candidate__', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, estimated_duration_minutes: 45, lat: NORTH_B.lat, lng: NORTH_B.lng, visit_id: null };
+    const baseCtx = (target) => ({
+      date: JAN_06,
+      now: NOW,
+      technicianId: 'tech-1',
+      rows: existingRows,
+      target,
+      home: HQ,
+      blocks: [],
+      grouped: false,
+      activeTarget: false,
+      activeStop: null,
+      prospective: true,
+      insertTarget: true,
+      placedAt: null,
+      routeOrderPinned: false,
+      preserveCapacity: true,
+      planningMinutes: false,
+      rampExtraMinutes: 0,
+      vanDepartureMin: 480,
+    });
+    const destCache = new Map([[`tech-1|${JAN_06}`, { context: baseCtx(targetB), shiftEndMin: undefined }]]);
+    jest.spyOn(candidateSlots._internals, 'canPlaceInRoute').mockReturnValue(true);
+
+    const aCand = {
+      technician_id: 'tech-1',
+      date: JAN_06,
+      start_time: '10:00',
+      end_time: '10:45',
+      // Leg A's search placed leg-a after exist-10, but >14d writeOrderNumbers leaves route_order = NULL.
+      route_order_ids: ['exist-10', '__candidate__', 'exist-13'],
+    };
+    const bCand = { technician_id: 'tech-1', date: JAN_06, start_time: '11:00', end_time: '11:45' };
+    const run = { nowDate: NOW, config: { arrivalSearch: 'true', departureMinutes: 480 } };
+
+    const res = await checkSameDestArrival({
+      destCache, serviceA: svcA, geoA: NORTH_A, serviceB: svcB, geoB: NORTH_B, aCand, bCand, run,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.beyondHorizon).toBe(true);
+    // Because leg-a has earlier created_at than exist-10 and both have route_order = null,
+    // post-A baseline order is [leg-a, exist-10, exist-13], so 11:00 leg-b sits between exist-10 and exist-13.
+    expect(res.bRouteOrderIds).toEqual(['leg-a', 'exist-10', '__candidate__', 'exist-13']);
+
+    // Simulate exact commit-time verifyPlacedNeighbours for Leg B on the post-A unnumbered DB rows.
+    const postACommitRows = [
+      ...existingRows,
+      { ...syntheticRowFor(svcA, NORTH_A, aCand), route_order: null },
+      { ...syntheticRowFor(svcB, NORTH_B, bCand), route_order: null },
+    ];
+    const at = res.bRouteOrderIds.indexOf('__candidate__');
+    const expectedNeighbours = { prevId: res.bRouteOrderIds[at - 1], nextId: res.bRouteOrderIds[at + 1] };
+    const committedOrder = res.bRouteOrderIds.map((id) => (id === '__candidate__' ? svcB.id : id));
+    expect(() => arrivalRoute._internals.verifyPlacedNeighbours(committedOrder, {
+      context: { rows: postACommitRows, target: { technician_id: 'tech-1' }, preserveCapacity: true },
+      serviceId: svcB.id,
+      expectedNeighbours,
+    })).not.toThrow();
+
+    // Even when a southern 11:00 leg-b would save drive if placed AFTER 13:00 MID, preserveClockOrder keeps 11:00 ahead of 13:00.
+    const southB = { ...targetB, lat: SOUTH.lat, lng: SOUTH.lng };
+    const clockCache = new Map([[`tech-1|${JAN_06}`, { context: baseCtx(southB), shiftEndMin: undefined }]]);
+    const southRes = await checkSameDestArrival({
+      destCache: clockCache, serviceA: svcA, geoA: NORTH_A, serviceB: svcB, geoB: SOUTH, aCand, bCand, run,
+    });
+    expect(southRes.ok).toBe(true);
+    expect(southRes.bRouteOrderIds.indexOf('__candidate__')).toBeLessThan(southRes.bRouteOrderIds.indexOf('exist-13'));
   });
 });

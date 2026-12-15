@@ -45,6 +45,88 @@ const { movingEstimateLive } = require('../config/feature-gates');
 // alone (street-only key → the conservative borrow/fail-closed paths). A
 // Title-Cased note can still slip through, but a wrong-city segment only
 // reproduces the locality-mismatch behavior the unparsed fallback had.
+const normFlatWords = (v) => String(v || '')
+  .toLowerCase()
+  .replace(/,?\s*(usa|united states)\s*$/i, '')
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim();
+
+// Matches a comma-less concatenated full address (e.g. "100 Oak Terrace E Parrish FL 34219")
+// against a structured customer/property record without guessing where street ends and
+// multi-word cities begin. Requires BOTH city and 5-digit ZIP on the structured side so it
+// never loosens wrong-house protection, and enforces unit compatibility when the raw line
+// carries an inline unit.
+function matchesStructuredAddressFlat(rawLine, structured) {
+  if (!rawLine || !structured || !structured.address_line1) return false;
+  const { streetKey, unitKey, streetEmbeddedUnitKey, normalizeZip } = require('./customer-properties');
+  const city = normFlatWords(structured.city);
+  const zip = normalizeZip(structured.zip);
+  if (!city || !zip) return false;
+  const state = normFlatWords(structured.state || 'FL');
+  const normRaw = normFlatWords(rawLine).replace(new RegExp(`\\b${zip}\\s+\\d{4}$`), zip);
+  const suffixes = state ? [`${city} ${state} ${zip}`, `${city} ${zip}`] : [`${city} ${zip}`];
+  const matchedSuffix = suffixes.find((sfx) => normRaw.endsWith(` ${sfx}`));
+  if (!matchedSuffix) return false;
+  const streetPrefix = normRaw.slice(0, -(matchedSuffix.length + 1)).trim();
+  if (!streetPrefix) return false;
+  const rawStreetKey = streetKey(streetPrefix);
+  const candStreetKey = streetKey(structured.address_line1);
+  if (!rawStreetKey || !candStreetKey || rawStreetKey !== candStreetKey) return false;
+  const rawUnit = streetEmbeddedUnitKey(streetPrefix);
+  const candUnit = unitKey(structured.address_line2) || streetEmbeddedUnitKey(structured.address_line1);
+  return !rawUnit || rawUnit === candUnit;
+}
+
+function flatPrimaryMatch(parts, rawAddress, cust) {
+  return Boolean(parts?.partial && matchesStructuredAddressFlat(rawAddress, cust));
+}
+
+function findPartialPropertyMatch(rows, estimateAddress, parts) {
+  const normalizeStreet = (v) => String(v || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const street = normalizeStreet(parts.address_line1);
+  if (!street) return { invalid: true, matched: null };
+  const unit = normalizeStreet(parts.address_line2);
+  const normCity = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const parsedCity = normCity(parts.city);
+  const { normalizeZip } = require('./customer-properties');
+  const parsedZip = normalizeZip(parts.zip);
+  const direct = rows.filter((p) => normalizeStreet(p.address_line1) === street
+    && (!unit || normalizeStreet(p.address_line2) === unit)
+    && (!parsedCity || !normCity(p.city) || normCity(p.city) === parsedCity)
+    && (!parsedZip || !normalizeZip(p.zip) || normalizeZip(p.zip) === parsedZip));
+  const candidates = direct.length ? direct : rows.filter((p) => matchesStructuredAddressFlat(estimateAddress, p));
+  const exact = (parsedCity || parsedZip)
+    ? candidates.filter((p) => (parsedCity && normCity(p.city) === parsedCity)
+      || (parsedZip && normalizeZip(p.zip) === parsedZip))
+    : [];
+  const matched = exact.length === 1 ? exact[0]
+    : (exact.length === 0 && candidates.length === 1 ? candidates[0] : null);
+  return { invalid: false, matched };
+}
+
+async function shouldStampPartialUngrouped(database, customerId, estimate, parts) {
+  let stampUngrouped = false;
+  if (!estimate.estimate_group_id) {
+    try {
+      const keys = makeEstimateScopeKeys(estimate.address);
+      const cust = await database('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'state', 'zip');
+      const primaryKey = keys ? keys.primaryKey(cust?.address_line1, cust?.address_line2, cust?.city, cust?.zip) : '';
+      // Same shared-locality-aware primary match as the gate-off
+      // branch (codex #3431 r7): disjoint locality evidence is
+      // NOT a primary match — stamp the fresh row.
+      stampUngrouped = !!(keys?.estimateKey && primaryKey
+        && !(sameScopeKey(keys.estimateKey, primaryKey)
+          && (scopeKeyLacksLocality(keys.estimateKey) || scopeKeysShareLocality(keys.estimateKey, primaryKey))));
+      if (stampUngrouped && flatPrimaryMatch(parts, estimate.address, cust)) stampUngrouped = false;
+    } catch { /* keep the legacy no-stamp default */ }
+  }
+  return stampUngrouped;
+}
+
 function looksLikeCityName(v) {
   return /^(?:[A-Z][A-Za-z.'-]*)(?:\s+[A-Z][A-Za-z.'-]*){0,2}$/.test(String(v || '').trim());
 }
@@ -463,8 +545,9 @@ async function linkAcceptedEstimateProperty({
         const keys = makeEstimateScopeKeys(grouped?.address);
         const estKey = keys ? keys.estimateKey : '';
         let primaryKey = '';
+        let cust = null;
         try {
-          const cust = await database('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip');
+          cust = await database('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'state', 'zip');
           primaryKey = keys ? keys.primaryKey(cust?.address_line1, cust?.address_line2, cust?.city, cust?.zip) : '';
         } catch { /* fall through to the no-stamp default */ }
         if (!estKey || !primaryKey) return null;
@@ -479,7 +562,7 @@ async function linkAcceptedEstimateProperty({
         // street itself.
         const estimateMatchesPrimary = sameScopeKey(estKey, primaryKey)
           && (scopeKeyLacksLocality(estKey) || scopeKeysShareLocality(estKey, primaryKey));
-        if (estimateMatchesPrimary) return null;
+        if (estimateMatchesPrimary || flatPrimaryMatch(gparts, grouped?.address, cust)) return null;
       }
       await database('scheduled_services')
         .where({ source_estimate_id: estimateId }).modify(scopeToActivation)
@@ -524,91 +607,11 @@ async function linkAcceptedEstimateProperty({
       // r1). Reconcile partials by normalized street against the existing
       // rows; no confident match → skip linkage rather than invent one.
       if (parts.partial) {
-        const normalizeStreet = (v) => String(v || '')
-          .toLowerCase()
-          .replace(/[^a-z0-9 ]+/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const street = normalizeStreet(parts.address_line1);
-        if (!street) return null;
-        const unit = normalizeStreet(parts.address_line2);
         const rows = await database('customer_properties').where({ customer_id: customerId, active: true });
-        // Unit-aware: when both sides carry a unit they must agree — a
-        // street-only match could link Unit 4's accept to Unit 5's property
-        // (codex #3244 r7).
-        // City-aware when the partial parse carries one (codex #3431 r5
-        // P1 — the "street, City" producer shape): the same numbered
-        // street in two cities must not reconcile to the wrong property
-        // row. Wildcard when either side lacks a city, matching every
-        // other locality compare in this module.
-        const normCity = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-        const parsedCity = normCity(parts.city);
-        // ZIP-aware too (codex #3431 r7 P1 — the "street, ZIP" form has no
-        // city): same both-sides-present wildcard semantics as the city.
-        const { normalizeZip } = require('./customer-properties');
-        const parsedZip = normalizeZip(parts.zip);
-        // An EXPLICIT estimate unit requires the property row to carry and
-        // match it (codex #3431 r12 P1) — a unit-less same-street row is
-        // NOT a wildcard match: linking it would stamp the accepted Apt 4
-        // visits with the building's unitless address and dispatch them
-        // wrong. (Locality fields keep both-sides-present wildcards; the
-        // unit is the estimate's own explicit statement.)
-        const candidates = rows.filter((p) => normalizeStreet(p.address_line1) === street
-          && (!unit || normalizeStreet(p.address_line2) === unit)
-          && (!parsedCity || !normCity(p.city) || normCity(p.city) === parsedCity)
-          && (!parsedZip || !normalizeZip(p.zip) || normalizeZip(p.zip) === parsedZip));
-        // Exact-locality-first (codex #3431 r8 P1): the wildcard clauses
-        // above admit rows that merely LACK the estimate's locality field,
-        // and the query is unordered — "100 Main St, Venice" must not link
-        // to an incomplete same-street row when the exact Venice row also
-        // exists. A row POSITIVELY matching a supplied city or zip wins;
-        // with no positive winner, a SINGLE surviving candidate is
-        // unambiguous, while multiple wildcard survivors are ambiguous —
-        // skip linkage rather than stamp the first row's property onto the
-        // accepted visits.
-        const exact = (parsedCity || parsedZip)
-          ? candidates.filter((p) => (parsedCity && normCity(p.city) === parsedCity)
-            || (parsedZip && normalizeZip(p.zip) === parsedZip))
-          : [];
-        // A UNIQUE exact match is required (codex #3431 r9 P1): a
-        // city-only estimate can put several same-street rows in `exact`
-        // (same city, different ZIPs) and picking the first would bypass
-        // the ambiguity protection below. Plural exact matches are as
-        // ambiguous as plural wildcard survivors — skip linkage.
-        const matched = exact.length === 1 ? exact[0]
-          : (exact.length === 0 && candidates.length === 1 ? candidates[0] : null);
+        const { invalid, matched } = findPartialPropertyMatch(rows, estimate.address, parts);
+        if (invalid) return null;
         if (!matched) {
-          // No property row to link — but a GROUPED accept's visits must
-          // still carry the quoted address or dispatch COALESCEs to the
-          // customer's primary property (codex #3244 r4). Stamp what the
-          // partial parse did yield (street is non-negotiable, city/zip
-          // best-effort); the property insert stays skipped.
-          //
-          // UNGROUPED accepts stamp here too when the quoted street differs
-          // from the customer's primary (codex #3431 r2 P1): the widened
-          // duplicate-series scope refuses the primary property's series and
-          // seeds a FRESH visit for an ungrouped new-property accept, and
-          // with no matched property row the relational stamp below never
-          // runs — an unstamped row would dispatch to the primary address,
-          // the exact wrong-property routing this lane fixes. Same-street
-          // partials (the single-property common case) and an unknown
-          // primary keep the legacy no-stamp shape, mirroring the gate-off
-          // branch above. Unit-aware compare: the estimate's unit
-          // discriminates only when it supplies one.
-          let stampUngrouped = false;
-          if (!estimate.estimate_group_id) {
-            try {
-              const keys = makeEstimateScopeKeys(estimate.address);
-              const cust = await database('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip');
-              const primaryKey = keys ? keys.primaryKey(cust?.address_line1, cust?.address_line2, cust?.city, cust?.zip) : '';
-              // Same shared-locality-aware primary match as the gate-off
-              // branch (codex #3431 r7): disjoint locality evidence is
-              // NOT a primary match — stamp the fresh row.
-              stampUngrouped = !!(keys?.estimateKey && primaryKey
-                && !(sameScopeKey(keys.estimateKey, primaryKey)
-                  && (scopeKeyLacksLocality(keys.estimateKey) || scopeKeysShareLocality(keys.estimateKey, primaryKey))));
-            } catch { /* keep the legacy no-stamp default */ }
-          }
+          const stampUngrouped = await shouldStampPartialUngrouped(database, customerId, estimate, parts);
           if (estimate.estimate_group_id || stampUngrouped) {
             await database('scheduled_services')
               .where({ source_estimate_id: estimateId }).modify(scopeToActivation)
@@ -946,9 +949,19 @@ function samePropertyKey(a, b) {
 // primary's coordinates and capacity zone (codex #3244 r8). Uncertain parses
 // return false (treat as a different property — the safe direction for
 // routing/zone decisions).
+function estimateLocalityMatchesCustomer(parts, customerRow) {
+  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (parts.city && customerRow.city && norm(parts.city) !== norm(customerRow.city)) return false;
+  const { normalizeZip } = require('./customer-properties');
+  const estimateZip = normalizeZip(parts.zip);
+  const customerZip = normalizeZip(customerRow.zip);
+  return !(estimateZip && customerZip && estimateZip !== customerZip);
+}
+
 function estimateQuotesCustomerAddress(estimateAddressRaw, customerRow = {}) {
   const parts = parseEstimateAddress(estimateAddressRaw);
   if (!parts) return true; // no quoted address at all — nothing contradicts the customer record
+  if (parts.partial && matchesStructuredAddressFlat(estimateAddressRaw, customerRow)) return true;
   // A unitless estimate ("100 Main St", common on legacy/partial rows) still
   // quotes the customer's own property when the primary is "100 Main St" +
   // "Apt 4" (codex #3248 r3): the unit discriminates only when the ESTIMATE
@@ -963,19 +976,12 @@ function estimateQuotesCustomerAddress(estimateAddressRaw, customerRow = {}) {
     ? normalizedStampedStreet(customerRow.address_line1, customerRow.address_line2)
     : streetKey(customerRow.address_line1);
   if (!estimateKey || !customerKey || estimateKey !== customerKey) return false;
-  // Punctuation-folded like the property tuple key (codex #3248 r5):
-  // "St. Petersburg" == "St Petersburg".
-  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-  if (parts.city && customerRow.city && norm(parts.city) !== norm(customerRow.city)) return false;
-  const { normalizeZip } = require('./customer-properties');
-  const estimateZip = normalizeZip(parts.zip);
-  const customerZip = normalizeZip(customerRow.zip);
-  if (estimateZip && customerZip && estimateZip !== customerZip) return false;
-  return true;
+  return estimateLocalityMatchesCustomer(parts, customerRow);
 }
 
 module.exports = {
   parseEstimateAddress,
+  matchesStructuredAddressFlat,
   normalizedEstimateStreet,
   makeEstimateScopeKeys,
   normalizedStampedStreet,

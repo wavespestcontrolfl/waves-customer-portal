@@ -305,3 +305,76 @@ describe('round 8: approvedServiceIds (the card path touches no visit linked aft
     expect(logger.warn.mock.calls.some((c) => String(c[0]).includes('target_changed'))).toBe(false);
   });
 });
+
+describe('comma-less full-address primary matching', () => {
+  const {
+    matchesStructuredAddressFlat,
+    estimateQuotesCustomerAddress,
+    linkAcceptedEstimateProperty,
+  } = require('../services/estimate-property-linkage');
+
+  const primary = {
+    address_line1: '100 126th Terrace E',
+    address_line2: null,
+    city: 'Parrish',
+    state: 'FL',
+    zip: '34219',
+  };
+
+  test('matches comma-less primary, abbreviations, ZIP+4, multi-word cities, and unitless estimate at unit-bearing primary', () => {
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', primary)).toBe(true);
+    expect(matchesStructuredAddressFlat('100 126th Ter E Parrish FL 34219-1234, USA', primary)).toBe(true);
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish 34219', primary)).toBe(true);
+    expect(matchesStructuredAddressFlat('200 Main St North Port FL 34287', {
+      address_line1: '200 Main Street', city: 'North Port', state: 'FL', zip: '34287',
+    })).toBe(true);
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
+      ...primary, address_line2: 'Apt 4',
+    })).toBe(true);
+  });
+
+  test('rejects different house, different city/ZIP, mismatched inline unit, or incomplete structured primary', () => {
+    expect(matchesStructuredAddressFlat('101 126th Terrace E Parrish FL 34219', primary)).toBe(false);
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Bradenton FL 34208', primary)).toBe(false);
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Apt 4 Parrish FL 34219', primary)).toBe(false);
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Apt 4 Parrish FL 34219', {
+      ...primary, address_line2: 'Apt 3',
+    })).toBe(false);
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
+      ...primary, city: null,
+    })).toBe(false);
+  });
+
+  test('estimateQuotesCustomerAddress recognizes comma-less primary without loosening different houses', () => {
+    expect(estimateQuotesCustomerAddress('100 126th Terrace E Parrish FL 34219', primary)).toBe(true);
+    expect(estimateQuotesCustomerAddress('101 126th Terrace E Parrish FL 34219', primary)).toBe(false);
+  });
+
+  test('linkAcceptedEstimateProperty (gate off) leaves comma-less primary unstamped instead of clearing coordinates', async () => {
+    const prevGate = process.env.GATE_CUSTOMER_PROPERTIES;
+    delete process.env.GATE_CUSTOMER_PROPERTIES;
+    const updates = [];
+    const fakeDb = (table) => {
+      const chain = {
+        where: () => chain,
+        whereNull: () => chain,
+        whereNotIn: () => chain,
+        modify: () => chain,
+        first: async () => {
+          if (table === 'estimates') return { source: 'admin', estimate_group_id: null, address: '100 126th Terrace E Parrish FL 34219', property_id: null };
+          if (table === 'customers') return primary;
+          return null;
+        },
+        update: async (patch) => { updates.push({ table, patch }); return 1; },
+      };
+      return chain;
+    };
+    try {
+      await linkAcceptedEstimateProperty({ estimateId: 'est-1', customerId: 'cust-1', database: fakeDb });
+      expect(updates).toEqual([]);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_CUSTOMER_PROPERTIES;
+      else process.env.GATE_CUSTOMER_PROPERTIES = prevGate;
+    }
+  });
+});
