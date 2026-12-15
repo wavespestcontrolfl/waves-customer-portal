@@ -4358,6 +4358,43 @@ function hillsboroughPoolFeatures(extraFeatures) {
   return facts;
 }
 
+const SINGLE_HOME_MULTI_SITUS_EXCLUDE_DESC_RE = /duplex|triplex|quad|multi[-\s]*family|apartment|park|common|vacant|commercial/i;
+const SINGLE_HOME_MH_DESC_RE = /\bMH\b|mobile|manufactured/i;
+const SINGLE_HOME_MULTI_SITUS_TOLERANCE = 0.10;
+
+function withinRelativeTolerance(a, b, tolerance = SINGLE_HOME_MULTI_SITUS_TOLERANCE) {
+  const n1 = Number(a);
+  const n2 = Number(b);
+  if (!(n1 > 0 && n2 > 0)) return false;
+  return Math.abs(n1 - n2) / Math.max(n1, n2) <= tolerance;
+}
+
+function manateeSingleHomeDorAllowed(parcelAttrs) {
+  const code = String(parcelAttrs?.dorUseCode || '').trim();
+  const desc = String(parcelAttrs?.landUseDescription || '');
+  if (SINGLE_HOME_MULTI_SITUS_EXCLUDE_DESC_RE.test(desc)) return false;
+  if (code === '01' || code === '0100' || code === '02' || code === '0200') return true;
+  if (code === '04' || code === '0400') return SINGLE_HOME_MH_DESC_RE.test(desc);
+  return false;
+}
+
+// Single-home parcel with an alias/renumbered second situs address on Manatee PAO
+// (situsCount === 2). Fail-closed: requires GIS parcel-roll confirmation (exact 1
+// residential unit, single-home DOR code, non-park/non-commercial), exactly 1 RES
+// Single Family building on PAO, and GIS-to-PAO living-area + lot-size agreement
+// within 10% so duplexes, stacked condos, multi-building lots, and parks stay slim.
+function isManateeSingleHomeAliasParcel({
+  situsCount, parcelAttrs, parkParcel, buildingRows, primaryBuilding, propertyType, paoSqft, lotSize,
+}) {
+  if (situsCount !== 2 || !parcelAttrs || parkParcel) return false;
+  if (isCommonAreaParcel(parcelAttrs) || parcelLooksCommercial(parcelAttrs)) return false;
+  if (Number(parcelAttrs.residentialUnits) !== 1 || !manateeSingleHomeDorAllowed(parcelAttrs)) return false;
+  if (buildingRows.length !== 1 || String(primaryBuilding?.Type || '').trim().toUpperCase() !== 'RES') return false;
+  if (propertyType !== 'Single Family') return false;
+  return withinRelativeTolerance(parcelAttrs.livingAreaSqft, paoSqft)
+    && withinRelativeTolerance(parcelAttrs.lotSqft, lotSize);
+}
+
 function parseManateePaoRecord({ address, search, land, buildings, features, parcelAttrs }) {
   const buildingRows = parsePaoRows(buildings);
   const landRows = parsePaoRows(land);
@@ -4378,25 +4415,31 @@ function parseManateePaoRecord({ address, search, land, buildings, features, par
   // link) and leave every per-unit dimension to AI/field sources;
   // _multiSitusParcel drives the panel's verify-flag, whose copy scales
   // with situsCount (park semantics only at association scale, ≥5).
-  // COMMERCIAL multi-situs parcels (a shopping center's storefront
-  // addresses) keep the full parse: the commercial lane prices whole
-  // buildings, so the parcel-wide facts are the right ones there. The
-  // exemption requires PARCEL-LEVEL evidence (the GIS roll's DOR code /
-  // land-use with zero residential units) — a commercial primary BUILDING
-  // alone is a land-lease park's office/clubhouse as often as a store, and
-  // no address-count heuristic splits a 9-home park from a 9-storefront
-  // plaza. Unavailable evidence (GIS outage) defaults to the slim record:
-  // a verify flag on a storefront is a nuisance; park-wide dimensions on a
-  // resident's quote is a mispricing.
-  // Before the situs-cell split these rows could never match at all, so no
-  // valid county dimensions are lost relative to the old behavior.
+  // Two narrow parcel-roll-confirmed exemptions keep the full parse:
+  //   1. COMMERCIAL multi-situs parcels (shopping-center storefronts):
+  //      parcel-level commercial DOR/land-use with zero residential units.
+  //   2. SINGLE-HOME alias-situs parcels (owner 2026-12-15): situsCount === 2
+  //      where GIS confirms exact 1 residential unit + single-home DOR code
+  //      (01/02, or 04 MH-only), PAO has 1 RES Single Family building, and
+  //      GIS living area and lot size agree with PAO within 10%.
+  // Unavailable evidence (GIS outage) defaults to the slim record.
   const situsCount = search.situsCount || 1;
   const parkParcel = isMobileHomeParkParcel(parcelAttrs);
   const commercialParcelConfirmed = Boolean(parcelAttrs)
     && !parkParcel
     && parcelLooksCommercial(parcelAttrs)
     && !(Number(parcelAttrs.residentialUnits) > 0);
-  if (situsCount > 1 && !commercialParcelConfirmed) {
+  const singleHomeAliasConfirmed = isManateeSingleHomeAliasParcel({
+    situsCount,
+    parcelAttrs,
+    parkParcel,
+    buildingRows,
+    primaryBuilding,
+    propertyType,
+    paoSqft: sqftDetailed.pricingValue,
+    lotSize,
+  });
+  if (situsCount > 1 && !commercialParcelConfirmed && !singleHomeAliasConfirmed) {
     return {
       squareFootage: null,
       lotSize: null,
