@@ -36,7 +36,7 @@ const rendered = (values = PLAN_VALUES) => ({ sent: true, rendered: { text: `You
 
 function chain(result) {
   const qb = {};
-  for (const m of ['where', 'whereIn', 'whereRaw', 'whereNot', 'whereNull', 'orderBy']) qb[m] = jest.fn(() => qb);
+  for (const m of ['where', 'whereIn', 'whereRaw', 'whereNot', 'whereNull', 'orderBy', 'forShare']) qb[m] = jest.fn(() => qb);
   qb.first = jest.fn(async () => result);
   qb.select = jest.fn(async () => result);
   return qb;
@@ -130,6 +130,18 @@ describe('the onboarding email itself', () => {
     await sendEstimateAcceptedOnboarding({ ...base, signup: SIGNUP });
     expect(EmailTemplates.sendTemplate.mock.calls[0][0].templateKey).toBe('estimate.accepted_onboarding');
     expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload.plan_name).toBeUndefined();
+  });
+
+  test('reloads live appointment slot under customer-comms lock so a concurrent move renders the updated slot without dropping the email', async () => {
+    const s = mockDb({ stamped: { scheduled_date: '2026-10-08', window_start: '10:00:00', status: 'pending' } });
+    EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true });
+    const res = await sendEstimateAcceptedOnboarding(base);
+    expect(res).toEqual({ sent: true });
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload.appointment_line).toContain('Thursday, October 8');
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload.appointment_line).toContain('10:00 AM');
+    expect(s.locks.some((l) => l.sql.includes('pg_advisory_lock') && l.bindings?.[0] === 'customer-comms:cust-1')).toBe(true);
+    expect(s.locks.some((l) => l.sql.includes('pg_advisory_unlock') && l.bindings?.[0] === 'customer-comms:cust-1')).toBe(true);
+    expect(s.destroyed).toBe(1);
   });
 
   describe('gate on', () => {

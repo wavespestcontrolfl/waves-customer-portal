@@ -10,6 +10,7 @@ const {
   isStaleRegulatoryEmail,
   classifyRegulatoryDigestOnly,
 } = require('./regulatory-email-rules');
+const { STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
 const {
   OWNER_APPROVED_UNSUB_PROCESSING,
   OWNER_APPROVED_UNSUB_TRASHED,
@@ -438,8 +439,23 @@ async function maybeDraftEstimateFromEmailLead({ email, extracted, lead }) {
   return outcome;
 }
 
-async function executeAutoAction(email, classification) {
+async function maybeSkipStaleAutoAction(email, classification, { allowStale = false, now = new Date() } = {}) {
+  if (classification.category === 'regulatory' || allowStale || email?.allow_stale_action || classification?.staff_label === true || !isStaleInboundEmail(email, now)) return null;
+  if (email?.id) await db('emails').where({ id: email.id }).whereNull('auto_action').update({ auto_action: STALE_EMAIL_SKIPPED, updated_at: new Date() });
+  logger.info(`[email-actions] Skipped stale ${classification.category} auto-action (>14d old, email ${email.id})`);
+  return { ok: true, skipped: true, reason: 'stale_email' };
+}
+
+const AUTO_ACTION_HANDLERS = {
+  spam: handleSpam, marketing_newsletter: handleNewsletter, lead_inquiry: handleLeadInquiry,
+  customer_request: handleCustomerRequest, scheduling: handleCustomerRequest, complaint: handleComplaint,
+  vendor_invoice: handleVendorInvoice, vendor_communication: handleVendorComm, regulatory: handleRegulatoryEmail,
+};
+
+async function executeAutoAction(email, classification, opts = {}) {
   try {
+    const staleSkip = await maybeSkipStaleAutoAction(email, classification, opts);
+    if (staleSkip) return staleSkip;
     if (shouldSkipAutoAction(classification.category, email.from_address, email.authentication_results)) {
       await db('emails').where({ id: email.id }).update({
         auto_action: 'operational_sender_skipped',
@@ -462,36 +478,8 @@ async function executeAutoAction(email, classification) {
       logger.info(`[email-actions] Skipped auto-action for Google LSA call receipt (email ${email.id})`);
       return { ok: true, skipped: true };
     }
-    switch (classification.category) {
-      case 'spam':
-        await handleSpam(email, classification);
-        break;
-      case 'marketing_newsletter':
-        await handleNewsletter(email);
-        break;
-      case 'lead_inquiry':
-        await handleLeadInquiry(email, classification);
-        break;
-      case 'customer_request':
-      case 'scheduling':
-        await handleCustomerRequest(email, classification);
-        break;
-      case 'complaint':
-        await handleComplaint(email, classification);
-        break;
-      case 'vendor_invoice':
-        await handleVendorInvoice(email, classification);
-        break;
-      case 'vendor_communication':
-        await handleVendorComm(email);
-        break;
-      case 'regulatory':
-        await handleRegulatoryEmail(email, classification);
-        break;
-      default:
-        // No auto-action for other categories
-        break;
-    }
+    const handler = AUTO_ACTION_HANDLERS[classification.category];
+    if (handler) await handler(email, classification);
   } catch (err) {
     logger.error(`[email-actions] Auto-action failed for ${email.id} (${classification.category}): ${err.message}`);
     // Callers that clear recovery state on success (reclassify commit, the
@@ -2716,8 +2704,6 @@ async function handleComplaint(email, classification) {
   // Complaints are always important in Gmail, matched or not.
   try { await gmailClient.modifyLabels(email.gmail_id, ['IMPORTANT', 'STARRED'], []); } catch (e) { /* non-critical */ }
   await draftReplyForEmail(email, { customer, tone: 'complaint' });
-
-  try { await gmailClient.modifyLabels(email.gmail_id, ['STARRED'], []); } catch (e) { /* non-critical */ }
 
   // Urgent notification
   try {

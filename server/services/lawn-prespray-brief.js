@@ -401,12 +401,101 @@ async function loadOptionalBaseMix(svc, knex, loadWindowGuidance) {
   }
 }
 
-function assemblePreSprayBrief(summary, alerts) {
-  if (!summary && !alerts.length) return null;
+function parseJsonField(value, fallback) {
+  if (value == null) return fallback;
+  if (typeof value === 'object') return value;
+  if (typeof value !== 'string') return fallback;
+  try { const parsed = JSON.parse(value); return parsed && typeof parsed === 'object' ? parsed : fallback; } catch { return fallback; }
+}
+
+const ACTIVE_SEVERITIES = new Set(['minor', 'moderate', 'severe']);
+const STRONG_DROUGHT_SEVERITIES = new Set(['moderate', 'severe']);
+const EMPTY_HAND_CHECK_RE = /^(?:none|n\/a|na|no check(?: needed)?|none needed)\.?$/i;
+
+function buildPreSpraySignals(severities) {
+  if (!severities || typeof severities !== 'object') return [];
+  const out = [];
+  const add = (code, severity, label, ev) => out.push({ code, severity, label, evidence: String(ev || '').trim().slice(0, 180) });
+  if (ACTIVE_SEVERITIES.has(severities.fungal_activity?.level)) add('fungal', 'warn', `Fungal activity (${severities.fungal_activity.level})`, severities.fungal_activity.evidence);
+  if (ACTIVE_SEVERITIES.has(severities.insect_damage?.level)) add('insect', 'warn', `Insect stress suspected (${severities.insect_damage.level})`, severities.insect_damage.evidence);
+  if (severities.overwatering_signal?.level === 'yes') add('overwatering', 'warn', 'Excess moisture / reclaimed clue', severities.overwatering_signal.evidence);
+  if (ACTIVE_SEVERITIES.has(severities.mechanical_damage?.level)) add('mechanical', 'info', `Mower / mechanical damage (${severities.mechanical_damage.level})`, severities.mechanical_damage.evidence);
+  if (STRONG_DROUGHT_SEVERITIES.has(severities.drought_stress?.level)) add('drought', 'info', `Drought stress (${severities.drought_stress.level})`, severities.drought_stress.evidence);
+  return out;
+}
+
+function normalizeBriefFindings(rawFindings) {
+  if (!Array.isArray(rawFindings)) return [];
+  return rawFindings.filter((f) => f && (f.name || f.label)).slice(0, 4).map((f) => ({
+    name: String(f.name || f.label).trim(),
+    label: String(f.label || f.name).trim(),
+    confidence: String(f.confidence || 'unknown'),
+    severity: String(f.severity || 'mild'),
+    confirmationStep: String(f.confirmation_step || '').trim().slice(0, 220),
+  }));
+}
+
+function extractHandChecks(findings) {
+  const seen = new Set();
+  const checks = [];
+  for (const f of findings) {
+    if (!f.confirmationStep || EMPTY_HAND_CHECK_RE.test(f.confirmationStep)) continue;
+    const key = f.confirmationStep.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    checks.push(f.confirmationStep);
+    if (checks.length >= 3) break;
+  }
+  return checks;
+}
+
+function briefNeedsCloseup(photoQuality, rawFindings) {
+  const list = Array.isArray(photoQuality) ? photoQuality : [];
+  const noAdequate = list.length > 0 && !list.some((q) => q?.quality === 'adequate');
+  const asksCloseup = Array.isArray(rawFindings) && rawFindings.some((f) => f?.can_determine === false || /close-?up/i.test(String(f?.confirmation_step || '')));
+  return noAdequate || asksCloseup;
+}
+
+function buildPreSprayPhotoBrief(run, assessment = null) {
+  if (!run || !run.status || run.status === 'tech_scored') return null;
+  const assessmentId = assessment?.id || run.assessment_id || null;
+  const photoQuality = parseJsonField(run.photo_quality, []);
+  const photoIds = parseJsonField(run.photo_ids, []);
+  const photoCount = Array.isArray(photoQuality) && photoQuality.length ? photoQuality.length : (Array.isArray(photoIds) ? photoIds.length : 0);
+  if (run.status === 'unavailable') {
+    return {
+      assessmentId, status: 'unavailable', model: null, fallbackUsed: false, photoCount, needsCloseup: false,
+      summary: 'Photo AI was unavailable — inspect the turf by hand before mixing.', findings: [], signals: [], handChecks: [],
+    };
+  }
+  if (run.status !== 'complete') return null;
+  const rawFindings = parseJsonField(run.findings, []);
+  const findings = normalizeBriefFindings(rawFindings);
+  return {
+    assessmentId, status: 'complete', model: run.requested_model || null, fallbackUsed: Boolean(run.fallback_used), photoCount,
+    needsCloseup: briefNeedsCloseup(photoQuality, rawFindings),
+    summary: String(run.observations || '').trim().slice(0, 320),
+    findings, signals: buildPreSpraySignals(parseJsonField(run.severities, null)), handChecks: extractHandChecks(findings),
+  };
+}
+
+async function loadVisitPhotoBrief(knex, svc) {
+  if (!svc?.id) return null;
+  try {
+    const assessment = await savepointRead(knex, (k) => k('lawn_assessments').where({ service_id: svc.id }).orderBy('created_at', 'desc').orderBy('updated_at', 'desc').first('id'));
+    if (!assessment?.id) return null;
+    const run = await savepointRead(knex, (k) => k('lawn_assessment_runs').where({ assessment_id: assessment.id }).orderBy('created_at', 'desc').first());
+    return buildPreSprayPhotoBrief(run, assessment);
+  } catch { return null; }
+}
+
+function assemblePreSprayBrief(summary, alerts, photoBrief = null) {
+  if (!summary && !alerts.length && !photoBrief) return null;
   return {
     heading: 'Pre-spray checks',
     ...(summary ? { summary } : {}),
     alerts,
+    ...(photoBrief ? { photoBrief } : {}),
   };
 }
 
@@ -433,6 +522,7 @@ async function lawnPreSprayBriefForVisit(svc, opts) {
     const reclaimedAlert = await loadReclaimedAlert(knex, svc);
     const blindSpotAlerts = await loadRecentBlindSpotAlerts(knex, svc, { propertyId, visitDay });
     const effectivePrefs = await loadEffectivePrefs(knex, svc.customer_id, propertyId, prefs);
+    const photoBrief = await loadVisitPhotoBrief(knex, svc);
     const alerts = [
       ...fungicideAlerts,
       celsiusAlert,
@@ -441,7 +531,7 @@ async function lawnPreSprayBriefForVisit(svc, opts) {
       reclaimedAlert,
       ...baseMix.holdAlerts,
     ].filter(Boolean);
-    return assemblePreSprayBrief(baseMix.summary, alerts);
+    return assemblePreSprayBrief(baseMix.summary, alerts, photoBrief);
   } catch (err) {
     logger.warn?.(`[lawn-prespray-brief] brief skipped for ${svc.id}: ${err?.code || 'Error'}`);
     return null;
@@ -456,6 +546,7 @@ async function lawnPreSprayBriefFactField(svc, opts) {
 module.exports = {
   lawnPreSprayBriefForVisit,
   lawnPreSprayBriefFactField,
+  buildPreSprayPhotoBrief,
   consecutiveGroup11Dates,
   parseWateringDays,
   hasUnnegatedFungicideMention,

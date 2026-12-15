@@ -172,14 +172,26 @@ async function liveZelleFacts({ customerId, invoiceId, dbh = db } = {}) {
 // A body with none (a reply about scheduling, thanks, ...) needs no decision / customer / billing reads at all. Gate off (and no v12
 // decision) the status trigger is off.
 function bodyHasPaymentStatusVocabulary(body) {
-  return paymentStatus.assertsPaymentStatus(String(body || ''), { inboundText: null });
+  const text = String(body || '');
+  return paymentStatus.assertsPaymentStatus(text, { inboundText: null })
+    || paymentStatus.hasPriorPayLinkClaim(text)
+    || require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(text);
+}
+function bodyHasMoneyOrCredentialTrigger(text, inboundMessage) {
+  return bodyAmountCents(text).length > 0
+    || ZELLE_WORD_RE.test(text)
+    || paymentStatus.claimsPrepaidCount(text, inboundMessage)
+    || paymentStatus.claimsEstimateTerms(text, inboundMessage)
+    || paymentStatus.hasPriorPayLinkClaim(text)
+    || require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(text);
 }
 function bodyNeedsMoneyRecheck(body, { inboundMessage = null, promptVersion = null, statusVocabulary = true } = {}) {
   const text = String(body || '');
   if (!text) return false;
   // a prepaid visit count (the rendered sentence or the model's own words) is judged and fingerprinted like an amount, whatever the customer asked;
-  // so is a term of the estimate (a waiver, a saving), and any answer to a question about the setup fee or paying for the year
-  if (bodyAmountCents(text).length || ZELLE_WORD_RE.test(text) || paymentStatus.claimsPrepaidCount(text, inboundMessage) || paymentStatus.claimsEstimateTerms(text, inboundMessage)) return true;
+  // so is a term of the estimate (a waiver, a saving), any answer to a question about the setup fee or paying for the year,
+  // any prior-delivery pay-link claim, and any request soliciting sensitive payment credentials
+  if (bodyHasMoneyOrCredentialTrigger(text, inboundMessage)) return true;
   if (statusVocabulary && strictForVersion(promptVersion)
       && paymentStatus.assertsPaymentStatus(text, { inboundText: inboundMessage == null ? null : String(inboundMessage) })) return true;
   try { return !!require('./sms-suggest-mode').hasPriceQuote(text); } catch { return true; }
@@ -281,6 +293,9 @@ async function photoCheckStale({ customerId, inboundSmsLogId = null, text, human
 // The copied fact sentences that are about no money (REPORT DELIVERY, PHOTO CHECK): each is rechecked against a fresh read and removed
 // before the money rules judge the rest. (an AI body = a prompt version on the decision, as for the Zelle rule)
 async function factSentencesStale({ customerId, inboundSmsLogId, body, promptVersion, humanEditedBody, dbh }) {
+  if (require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(body)) {
+    return { stale: true, reason: 'sensitive_payment_solicitation' };
+  }
   const report = await reportDeliveryStale({ customerId, text: body, humanEditedBody, dbh });
   if (report.stale) return report;
   return photoCheckStale({ customerId, inboundSmsLogId, text: report.rest, humanEditedBody, aiBody: Boolean(promptVersion), dbh });
@@ -316,28 +331,67 @@ const staffFactsFor = (copied) => STAFF_FACT_SENTENCES.filter(({ shape }) => cop
  *   payment_status_recheck_no_customer / payment_status_recheck_failed - unverifiable, fail closed
  * `zelle` = the live Zelle facts a copied Zelle sentence was re-rendered from (the provider boundary re-reads them).
  */
-async function paymentStatusVerdict({ customerId, body, snapshot = null, inboundMessage = null, dbh = db, ctx = null, autoSend = false } = {}) {
+async function verifyRecentPayLinkLive({ snapLink, customerId, ctx, dbh, stripeService }) {
+  try {
+    const liveCtx = ctx || await loadCustomerContext(customerId, dbh);
+    if (!liveCtx || liveCtx.billing?.unavailable === true) return { ok: false, reason: 'payment_status_recheck_failed', liveCtx: null };
+    const verified = await require('./recent-pay-link-fact').resolveRecentPayLinkFact({
+      context: liveCtx,
+      inboundPhone: snapLink.inbound_phone || liveCtx.customer?.phone,
+      inboundToPhone: snapLink.inbound_to_phone || null,
+      smsLogId: snapLink.sms_log_id ?? null,
+      db: dbh,
+      stripeService,
+    });
+    if (verified.unavailable === true) return { ok: false, reason: 'payment_status_recheck_failed', liveCtx };
+    return verified.covered === true
+      ? { ok: true, allowPriorPayLinkReminder: true, liveCtx }
+      : { ok: false, reason: 'payment_status_changed', liveCtx };
+  } catch {
+    return { ok: false, reason: 'payment_status_recheck_failed', liveCtx: null };
+  }
+}
+
+async function precheckPaymentVerdict({ text, afterCopies, snapshot, customerId, ctx, dbh, stripeService }) {
+  if (require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(text)) {
+    return { ok: false, reason: 'sensitive_payment_solicitation', liveCtx: ctx };
+  }
+  if (!paymentStatus.hasPriorPayLinkClaim(afterCopies)) return { ok: true, allowPriorPayLinkReminder: false, liveCtx: ctx };
+  const snapLink = snapshot?.recent_pay_link;
+  if (snapLink?.verified !== true) return { ok: false, reason: 'payment_status_unauthorized', liveCtx: ctx };
+  if (!customerId) return { ok: false, reason: 'payment_status_recheck_no_customer', liveCtx: ctx };
+  return verifyRecentPayLinkLive({ snapLink, customerId, ctx, dbh, stripeService });
+}
+
+function verdictRemainderInvalid(remainder, copied, inboundText, scoped) {
+  return paymentStatus.remainderHasMoney(remainder, inboundText)
+    || paymentStatus.assertsPaymentStatus(remainder, { inboundText, scoped })
+    || paymentStatus.estimateTermsCopyNotAlone(copied, remainder)
+    || paymentStatus.copiesOffTarget(copied, inboundText);
+}
+
+async function paymentStatusVerdict({ customerId, body, snapshot = null, inboundMessage = null, dbh = db, ctx = null, autoSend = false, stripeService } = {}) {
   const text = String(body || '');
   const authorized = Array.isArray(snapshot?.sentences) ? snapshot.sentences.filter((s) => typeof s === 'string') : [];
   const copied = paymentStatus.copiedSentences(text, authorized);
   // (a verbatim COMPANY FACTS money-policy sentence is fixed policy, not a status: removed like a copy - Codex #6447 r1/r11)
   const afterCopies = text.length > paymentStatus.MAX_REPLY_CHARS ? text : paymentStatus.withoutCopies(text, copied);
+  const precheck = await precheckPaymentVerdict({ text, afterCopies, snapshot, customerId, ctx, dbh, stripeService });
+  if (!precheck.ok) return { reason: precheck.reason, zelle: null };
   // a verbatim policy copy is removed for a person's send only; the autonomous send keeps it, so autoSendScopeBlock holds it
-  const remainder = autoSend || text.length > paymentStatus.MAX_REPLY_CHARS ? afterCopies : paymentStatus.withoutCompanyPolicyCopies(afterCopies, inboundMessage);
+  const remainder = autoSend || text.length > paymentStatus.MAX_REPLY_CHARS
+    ? afterCopies
+    : paymentStatus.withoutCompanyPolicyCopies(afterCopies, inboundMessage, { allowPriorPayLinkReminder: precheck.allowPriorPayLinkReminder });
   const inboundText = inboundMessage == null ? null : String(inboundMessage);
   const scoped = snapshot?.scoped === true || authorized.length > 0;
-  if (paymentStatus.remainderHasMoney(remainder, inboundText) || paymentStatus.assertsPaymentStatus(remainder, { inboundText, scoped })
-      || paymentStatus.estimateTermsCopyNotAlone(copied, remainder)) {
-    return { reason: 'payment_status_unauthorized', zelle: null };
-  }
-  // a copied sentence about a different record than the one the customer named answers nothing (Codex round-59 P2)
-  if (paymentStatus.copiesOffTarget(copied, inboundText)) return { reason: 'payment_status_unauthorized', zelle: null };
+  if (verdictRemainderInvalid(remainder, copied, inboundText, scoped)) return { reason: 'payment_status_unauthorized', zelle: null };
   // The AUTONOMOUS rung does not trust the detector alone: a payment-scoped reply auto-sends only as verbatim copies plus inert text.
   if (autoSend) {
     const scopeBlock = paymentStatus.autoSendScopeBlock({ reply: text, inboundText, snapshot });
     if (scopeBlock) return { reason: scopeBlock, zelle: null };
   }
-  return copied.length ? copiedSentencesStillRendered({ customerId, copied, snapshot, ctx, dbh, autoSend }) : { reason: null, zelle: null };
+  const recheckCtx = staffFactsFor(copied).length ? ctx : precheck.liveCtx;
+  return copied.length ? copiedSentencesStillRendered({ customerId, copied, snapshot, ctx: recheckCtx, dbh, autoSend }) : { reason: null, zelle: null };
 }
 // A staff-EDITED body keeps the staff member's own wording, but a staff-fact sentence the AI copied and the edit left in place (a greeting was
 // added around it) is still a claim about live rows: re-render it. { stale: true, reason } when it no longer holds, else { stale: false, rest }:

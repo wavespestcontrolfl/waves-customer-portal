@@ -92,9 +92,15 @@ async function validateOperatorLinkEligibility(trx, cust, { action, e164, key, c
   return null;
 }
 
-const hasAutoLinkedKey = (cust, key) => hhLink._shared
+const findAutoLinkedEntry = (cust, key) => hhLink._shared
   .autoLinkedContactsOf(hhLink._shared.parsePrefs(cust.service_preferences))
-  .some((e) => phoneIdentityKey(e.phone_key || e.phone) === key);
+  .find((e) => phoneIdentityKey(e.phone_key || e.phone) === key) || null;
+const hasAutoLinkedKey = (cust, key) => Boolean(findAutoLinkedEntry(cust, key));
+const resolvePendingAutoRole = (autoEntry, requestedRole, isTenant) => {
+  const raw = autoEntry?.role ? normalizeNewRole(autoEntry.role) : null;
+  const stored = raw && ALLOWED_NEW_LINK_ROLES.has(raw) ? raw : null;
+  return (isTenant || stored === 'tenant') ? 'tenant' : (requestedRole || stored || 'family_member');
+};
 
 function resolveTargetSlotAndRole(cust, { action, key, requestedRole, isTenant }) {
   if (requestedRole && !ALLOWED_NEW_LINK_ROLES.has(requestedRole)) {
@@ -109,12 +115,13 @@ function resolveTargetSlotAndRole(cust, { action, key, requestedRole, isTenant }
       effectiveRole: isTenant ? 'tenant' : (storedRole || requestedRole || 'family_member'),
     };
   }
-  if (action === 'confirm' && !hasAutoLinkedKey(cust, key)) {
+  const autoEntry = findAutoLinkedEntry(cust, key);
+  if (action === 'confirm' && !autoEntry) {
     return { error: { ok: false, status: 409, error: 'Contact is no longer linked on this account' } };
   }
   const slotIdx = findFirstEmptySlotIndex(cust);
   if (slotIdx < 0) return { error: { ok: false, status: 409, error: 'All 3 service-contact slots are full on this account' } };
-  return { existingIdx: -1, slotIdx, effectiveRole: isTenant ? 'tenant' : (requestedRole || 'family_member') };
+  return { existingIdx: -1, slotIdx, effectiveRole: resolvePendingAutoRole(autoEntry, requestedRole, isTenant) };
 }
 
 async function operatorLinkHouseholdContact(conn, {

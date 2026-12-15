@@ -14,6 +14,12 @@ const ISO_DATE_RE = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g;
 const DOLLAR_RE = /\$\s*(\d{1,5}(?:,\d{3})*(?:\.\d{1,2})?)/g;
 const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?\b(?:will|['’]ll|is\s+going\s+to|are\s+going\s+to|gonna)\s+(?:(?:also|soon|gladly|be)\s+)*(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*/i;
 const LINK_HANDOFF_RE = /\b(?:text|send)\b[^.?!]{0,55}\b(?:pay(?:ment)?|re-?service|booking)\s+link\b|\blink\s+to\s+(?:book|pay)\b/i;
+const SENSITIVE_PAYMENT_ITEM_SRC = '(?:(?:full\\s+)?(?:credit\\s+|debit\\s+)?card\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?routing(?:\\s+(?:and|&|\\/)\\s+(?:account|acct\\.?))?\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?(?:account|acct\\.?)\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|bank\\s+(?:details|info(?:rmation)?|log-?in|credentials?|passwords?)\\b|online\\s+banking\\s+(?:log-?in|credentials?|passwords?)\\b|(?:cvv2?|cvc|security\\s+codes?|(?:stripe\\s+|bank\\s+|micro-?deposit\\s+)?verification\\s+codes?|sm\\s+codes?|(?:small\\s+|test\\s+|micro-?deposit\\s+)?deposit\\s+amounts?|micro-?deposits?(?:\\s+(?:amounts?|codes?))?)\\b)';
+const SENSITIVE_PAYMENT_ITEM_RE = new RegExp(`\\b${SENSITIVE_PAYMENT_ITEM_SRC}`, 'i');
+const EXPLICIT_PAYMENT_PAGE_RE = /\b(?:on\s+(?:the|your)\s+payment\s+page|(?:open|use|follow|check)\s+stripe['’]s\s+verification\s+email|stripe['’]s\s+verification\s+email|through\s+(?:the|your)\s+(?:pay(?:ment)?\s+link|portal)|on\s+portal\.wavespestcontrol\.com)\b/i;
+const CANONICAL_DECLINE_DIAGNOSIS_RE = /\b(?:the\s+)?(?:card\s+number|security\s+code(?:\s+on\s+the\s+card)?)\s+(?:didn['’]t|did\s+not)\s+match\b/i;
+const DECLINE_SOLICIT_CUE_RE = /\b(?:what(?:'s|’s|\s+is|\s+are)|enter|confirm|drop|pass|write|forward)\b/i;
+const ILLICIT_COLLECTION_CUE_RE = /\b(?:text|send|reply|sms|message|email\s+(?:me|us|back|over|your|the)|share|give\s+(?:me|us|your|the)|provide\s+(?:me|us|your|the)|tell\s+(?:me|us)|read\s+(?:me|us)|here|in\s+this\s+(?:text|thread|chat|reply|message)|by\s+(?:text|sms|phone))\b/i;
 const ANY_SECTION_HDR_RE = /^[A-Z][A-Z0-9 /&-]{2,}(?:\s*\([^)]*\))?\s*:/;
 const TRUSTED_WAIT_HDR_RE = /^(?:label facts|product label|prep guide|company facts|post-?treatment|watering|dry time|re-?entry)(?:\s*\([^)]*\))?\s*:/i;
 const UNTRUSTED_LINE_RE = /^(?:customer|inbound|client|caller|from customer)\s*:/i;
@@ -171,6 +177,18 @@ function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff, 
   return sentences.some((s) => TEAMMATE_PROMISE_RE.test(s) && !(allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, s, intendedActions)));
 }
 
+function isAllowedCredentialMention(sentence) {
+  if (ILLICIT_COLLECTION_CUE_RE.test(sentence)) return false;
+  if (EXPLICIT_PAYMENT_PAGE_RE.test(sentence)) return true;
+  return CANONICAL_DECLINE_DIAGNOSIS_RE.test(sentence) && !DECLINE_SOLICIT_CUE_RE.test(sentence);
+}
+
+function solicitsSensitivePaymentDetails(reply) {
+  const text = String(reply || '');
+  if (!SENSITIVE_PAYMENT_ITEM_RE.test(text)) return false;
+  return text.split(/[.!?\n]+/).some((sentence) => SENSITIVE_PAYMENT_ITEM_RE.test(sentence) && !isAllowedCredentialMention(sentence));
+}
+
 function collectFactViolations(text, factsRaw, sourceLower, checkDollars) {
   const checks = [
     ['ungrounded_street_address', ungroundedStreetAddresses(text, sourceLower), 'the reply states a street address not found in FACTS or the customer message'],
@@ -189,8 +207,11 @@ function validateGroundedSmsDraft({ reply, factsBlock = '', inboundMessage = '',
   if (hasUnownedTeammatePromise(text, factsLower, allowTeammateLinkHandoff, intendedActions)) {
     hits.push({ code: 'unowned_teammate_promise', message: 'the reply promises that a teammate or the office will text, send, check, or follow up without a link or grounded handoff — remove the promise or return ABSTAIN' });
   }
+  if (solicitsSensitivePaymentDetails(text)) {
+    hits.push({ code: 'sensitive_payment_solicitation', message: 'the reply asks the customer to text, share, or send card numbers, bank routing/account numbers, or verification codes — never collect those by SMS; direct them to the payment page or Stripe verification email only' });
+  }
   if (checkFacts) hits.push(...collectFactViolations(text, factsBlock, groundedText(factsBlock, inboundMessage), checkDollars));
   return { ok: hits.length === 0, violations: hits.map((h) => h.message), codes: hits.map((h) => h.code) };
 }
 
-module.exports = { validateGroundedSmsDraft, ungroundedStreetAddresses, ungroundedWaitWindows, ungroundedCalendarDates, ungroundedDollarAmounts, hasUnownedTeammatePromise };
+module.exports = { validateGroundedSmsDraft, ungroundedStreetAddresses, ungroundedWaitWindows, ungroundedCalendarDates, ungroundedDollarAmounts, hasUnownedTeammatePromise, solicitsSensitivePaymentDetails };

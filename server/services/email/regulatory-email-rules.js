@@ -7,10 +7,11 @@ const {
   normalizeAddress,
 } = require('./spam-blocker');
 const { senderMailbox } = require('./vendor-sender');
+const { STALE_EMAIL_MAX_AGE_MS, isStaleInboundEmail } = require('./email-staleness');
 
 // Owner ruling 2026-12-15: never fire an urgent regulatory alarm for emails
 // received more than 14 days ago (prevents historical sync/reclassify noise).
-const REGULATORY_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const REGULATORY_MAX_AGE_MS = STALE_EMAIL_MAX_AGE_MS;
 const REGULATORY_ALERT_STALE_SKIPPED = 'regulatory_alert_stale_skipped';
 const REGULATORY_DIGEST_ONLY = 'regulatory_digest_only';
 
@@ -46,11 +47,7 @@ const GOV_BULLETIN_POSITIVE_RE = /\b(temporary\s+protected\s+status|\btps\b|trai
 const GOV_PURCHASING_SUBJECT_RE = /\b(request\s+for\s+(?:bids?|proposals?|qualifications?|quotes?)|invitation\s+to\s+bid|(?:rfb|rfp|rfq|itb)\s*#?\s*\d+|bid\s+(?:notice|opportunity|solicitation|advertisement))\b/i;
 
 function isStaleRegulatoryEmail(email, now = new Date()) {
-  if (!email?.received_at) return false;
-  const receivedMs = new Date(email.received_at).getTime();
-  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-  if (!Number.isFinite(receivedMs) || !Number.isFinite(nowMs)) return false;
-  return (nowMs - receivedMs) > REGULATORY_MAX_AGE_MS;
+  return isStaleInboundEmail(email, now);
 }
 
 function regulatorySenderDomain(email) {

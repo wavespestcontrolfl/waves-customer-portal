@@ -291,6 +291,7 @@ async function alertUndeliveredShipments({ since, now = Date.now(), notifyAdmin 
     .whereRaw('subject ILIKE ?', ['Shipped:%'])
     .where('received_at', '>=', new Date(now - SHIPPED_LOOKBACK_MS))
     .where('received_at', '<=', new Date(now - MIN_ALERT_AGE_MS))
+    .whereRaw("COALESCE(auto_action, '') NOT IN ('backfill_skipped', 'stale_email_skipped')")
     .orderBy('received_at', 'asc');
   const result = { undelivered: [], errors: [] };
   for (const email of emails) {

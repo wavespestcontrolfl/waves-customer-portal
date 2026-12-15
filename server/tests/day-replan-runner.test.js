@@ -25,6 +25,8 @@ jest.mock('../services/auto-dispatch/preferences', () => ({ getCustomerSchedulin
 jest.mock('../services/auto-dispatch/told-visits', () => ({
   loadToldVisitIds: jest.fn(async () => new Set()),
   loadPromiseFacts: jest.fn(async (_conn, ids) => new Map(ids.map((id) => [id, { level: 'none', start: null }]))),
+  loadSignupEmailToldVisitIds: jest.fn(async () => new Set()),
+  readSnapshot: (conn, fn) => fn(conn),
 }));
 jest.mock('../services/time-promise', () => ({
   ...jest.requireActual('../services/time-promise'),

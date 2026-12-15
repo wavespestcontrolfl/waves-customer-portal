@@ -226,7 +226,16 @@ async function toldLockFacts(trx, deps, { row, id, dateStr }) {
  */
 async function promiseLevelFacts(trx, deps, { id, dateStr }) {
   try {
-    return deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    const out = deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    if (typeof deps.loadSignupEmailToldVisitIds === 'function') {
+      const signupIds = await deps.loadSignupEmailToldVisitIds(trx, [id], deps.now());
+      for (const sid of signupIds || []) {
+        out.told.add(sid);
+        out.toldStart.delete(sid);
+        out.toldCap.delete(sid);
+      }
+    }
+    return out;
   } catch (_) {
     return { told: new Set([id]), dayTold: new Set(), toldStart: new Map(), toldCap: new Map() };
   }
@@ -258,6 +267,12 @@ async function resolveRecheckManualSms(trx, deps, row, dateStr, preloaded) {
   return null;
 }
 
+async function assertCustomerCommsFree(trx, row) {
+  if (!row.customer_id || !trx || !trx.isTransaction || typeof trx.raw !== 'function') return;
+  const locked = await require('../../utils/customer-comms-lock').tryLockCustomerComms(trx, row.customer_id);
+  if (!locked) throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: comms_in_flight'), { why: 'comms_in_flight' });
+}
+
 /**
  * The visit, read inside its own move transaction, must still be movable under the rules the planner used.
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
@@ -273,6 +288,7 @@ async function recheckVisit(trx, deps, {
   );
   if (!row) throw coded('NOT_MOVABLE', 'the visit no longer exists');
   if (visitHold.rowIsHeld(row)) throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: on_hold'), { why: 'on_hold' });
+  await assertCustomerCommsFree(trx, row);
   const live = (q) => q.whereNotIn('status', deps.excludedStatuses);
   const mate = row.visit_id != null
     ? await live(trx('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id })).first('id') : null;

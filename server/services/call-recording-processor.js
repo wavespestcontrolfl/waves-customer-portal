@@ -30,6 +30,7 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
+const { runCallCrmAddressLink, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState, verifiedCustomerIdForCall } = require('./call-crm-address-link');
 const {
   callRealtorBuyerBookingActive,
   createOrLinkPromotedBuyerCustomer,
@@ -2231,7 +2232,8 @@ function offTheHour(windowStart) {
   return !!minutes && minutes[1] !== '00';
 }
 
-async function fileSkippedBookingCard({ call, procToken, customerId, extraction, skippedReason, preferredDateTime, serviceType, bridgeNeedsConfirmation, callSid }) {
+async function fileSkippedBookingCard({ onlyIf = true, call, procToken, customerId, extraction, skippedReason, preferredDateTime, serviceType, bridgeNeedsConfirmation, callSid }) {
+  if (!onlyIf) return;
   try {
     const filed = await db.transaction(async (ttrx) => {
       await lockTriageCall(ttrx, call.id);
@@ -9526,7 +9528,9 @@ function prelinkedBackfillGate({
 // soft-deleted row accepts nothing.
 function linkedCustomerAcceptsBackfill(linked, identityPhone, extracted = {}) {
   if (!linked || linked.deleted_at) return false;
-  return customerPhoneMatches(identityPhone, linked) && extractedNameMatchesCustomer(extracted, linked);
+  return customerPhoneMatches(identityPhone, linked)
+    && !isUnconfirmedSmsAutoLinkedOnly(linked, identityPhone)
+    && extractedNameMatchesCustomer(extracted, linked);
 }
 
 // Email + address backfill for a call that resolved to an EXISTING customer.
@@ -11608,7 +11612,7 @@ async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVe
   }).catch((err) => logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`));
 }
 
-async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration, spoofCallback }) {
+async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
   try {
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
@@ -11667,7 +11671,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
     // One bad-call reason per call (call_log.invalid_reason), read from the signals above. Fail soft.
     await stampInvalidReason(db, call.id, { legacy: extracted, v2: v2ForDisposition, spamVerdict: spamVerdictResult, disposition: decidedDisposition });
     if (customerId) {
-      await enrichFromCall({ customerId, extraction: v2ForDisposition, legacy: extracted, callCreatedAt: call.created_at, callerPhone: clarifyAskTargetPhone(call) });
+      await enrichFromCall({ customerId: verifiedCustomerIdForCall(call, customerId, pendingCrmAddressLink), extraction: v2ForDisposition, legacy: extracted, callCreatedAt: call.created_at, callerPhone: clarifyAskTargetPhone(call) });
     }
   } catch (zeroTriageErr) {
     logger.warn(`[call-proc] zero-triage layer error for ${maskSid(callSid)}: ${zeroTriageErr.message}`);
@@ -16214,9 +16218,12 @@ const CallRecordingProcessor = {
     const { contactExtracted: customerExtracted, contactPhone: customerPhone } = projectBuyerContact(promotedBuyer, extracted, phone);
     if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; callSecondaryContacts = promotedBuyer.secondaryContacts; }
     if (promotedBuyer.conflict) v2RoutingBlocked = true;
+    const crmAddrLink = await runCallCrmAddressLink({ conn: db, call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, buyerPromotedAsCustomer, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText });
+    if (crmAddrLink.claimLost) return abandonToPeer('CRM address auto-link');
+    customerId = effectiveLinkedCustomerId(crmAddrLink, customerId);
     const familyCardReport = {};
     if (!customerLinkOverride) {
-      if (!buyerPromotedAsCustomer) {
+      if (shouldCheckFamilyCard(buyerPromotedAsCustomer, crmAddrLink)) {
         await require('./call-family-name-link').fileFamilyAccountCard({
           call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, phone, isOutbound: isOutboundCall(call), contactLookupOpts, report: familyCardReport,
         });
@@ -17382,6 +17389,8 @@ const CallRecordingProcessor = {
     // side effects (a fresh booking, a follow-up, a default technician,
     // a card-request text, reminder repairs) are held while the dispute
     // stands.
+    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, callerPhoneUnverified, callSecondaryContacts });
+    ({ callerPhoneUnverified, callSecondaryContacts } = pendingCrmLink);
     const verifiableAni = firstExternalPhone(call.from_phone);
     if (customerId && verifiableAni && !createdCustomerFromCall && !isOutboundCall(call)) {
       try {
@@ -17551,7 +17560,7 @@ const CallRecordingProcessor = {
         && v2CanonicalExtraction.property.additional_properties.some(
           (p) => String(p?.street_line_1 || '').trim(),
         ));
-    if (process.env.GATE_CUSTOMER_PROPERTIES === 'true' && customerId
+    if (process.env.GATE_CUSTOMER_PROPERTIES === 'true' && pendingCrmLink.verifiedCustomerId
       && (extracted.address_line1 || v2HasServiceAddress)) {
       try {
         // Claim fence at BLOCK ENTRY (codex #3418 r15): everything below —
@@ -18193,7 +18202,7 @@ const CallRecordingProcessor = {
 
     // Durable tenant marker (owner 2026-11-27): even when a call does not book a visit (or SMS is blocked), record
     // any caller-named tenant on this customer's durable marker list and existing contact slots before Step 5 exits.
-    if (customerId && v2CanonicalExtraction) {
+    if (pendingCrmLink.verifiedCustomerId && v2CanonicalExtraction) {
       await require('./call-visit-recipient').recordTenantMarkersForCall({
         customerId,
         call,
@@ -18268,15 +18277,14 @@ const CallRecordingProcessor = {
     });
     if (!checkpointRows) return abandonToPeer('the customer checkpoint write');
 
+    ({ v2SmsBlocked, v2EmailBlocked } = pendingCrmLink.applyCommsHold(v2SmsBlocked, v2EmailBlocked));
     // GATE_NEW_CALLER_BOOKING (booking/new-caller-link-from-call.js): a visit
     // the office booked by address for this call, before the customer existed,
     // gets the customer this checkpoint just wrote; its reminders and
     // confirmation go out at the link. The booking branch below then reuses
     // the linked visit and sends nothing. Never throws.
     await require('./booking/new-caller-link-from-call').linkOfficeVisitFromCall({
-      call,
-      procToken,
-      extracted,
+      call, procToken: pendingCrmLink.verifiedProcToken(procToken), extracted,
       createdCustomerId: createdCustomerFromCall ? customerId : null,
       text: {
         passBlocked: v2SmsBlocked,
@@ -20965,7 +20973,9 @@ const CallRecordingProcessor = {
     const outboundCanCreate = outboundAutoBooking
       && !!callBookingCatalogRow
       && (serviceResolution.ok || serviceResolution.noMatch === true);
-    const canCreateAppointmentFromCall = !genericBookingUnbookable && (inboundCanCreate || outboundCanCreate);
+    const bookingGate = pendingCrmLink.resolveBookingGate({ v2SmsBlocked, v2EmailBlocked, genericBookingUnbookable, inboundCanCreate, outboundCanCreate, isOutbound: isOutboundCall(call), serviceResolution });
+    ({ v2SmsBlocked, v2EmailBlocked } = bookingGate);
+    const canCreateAppointmentFromCall = bookingGate.canCreate;
     v2RoutingBlocked = resolveEffectiveRoutingBlocked(v2RoutingBlocked, { extraction: v2CanonicalExtraction, buyerPromotedAsCustomer, catalogRow: callBookingCatalogRow, serviceResolution, forceAssessment: v2ForceAssessmentService });
     if (require('../config/feature-gates').callFlexTimeAutoBookLive()
       && v2FlexTimeCandidate && !v2RoutingBlocked && customerId && !extracted.is_spam
@@ -21031,18 +21041,9 @@ const CallRecordingProcessor = {
       }
     }
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {
-      appointmentResult = {
-        service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null,
-        dateTime: extracted.preferred_date_time,
-        scheduleCreated: false,
-        smsSent: false,
-        skippedReason: isOutboundCall(call) ? 'outbound_call'
-          : (genericBookingUnbookable ? 'generic_service_fallback_unavailable' : serviceResolution.reason),
-      };
-      logger.info(
-        `[call-proc] Skipping appointment auto-create for ${callSid}: ` +
-        `${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`
-      );
+      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: bookingGate.skippedReason };
+      logger.info(`[call-proc] Skipping appointment auto-create for ${callSid}: ${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`);
+      await fileSkippedBookingCard({ onlyIf: pendingCrmLink.shouldFileSkippedBookingCard(), call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
     }
     // Geographic hard veto inputs, resolved only when the legacy booking would
     // otherwise create a visit. The on-file customer row is read here (before
@@ -21158,7 +21159,7 @@ const CallRecordingProcessor = {
       try {
         let customer = await db('customers').where({ id: customerId }).first();
         if (customer) {
-          customer = await backfillCustomerFromAppointmentContact(customerId, customer, extracted, contactPhone, { suppressPhone: callerPhoneUnverified });
+          if (!pendingCrmLink.pending) customer = await backfillCustomerFromAppointmentContact(customerId, customer, extracted, contactPhone, { suppressPhone: callerPhoneUnverified });
           const customerValidation = validatePhoneCallAppointmentCustomer(customer, extracted, contactPhone);
           // Email advisory (owner ruling 2026-07-31): file the "collect the
           // email" card whenever the email is missing — INDEPENDENT of the
@@ -25573,6 +25574,7 @@ const CallRecordingProcessor = {
       beehiivResult = { skipped: 'marin_post_process_no_comms' };
     } else if (buyerPromotedAsCustomer) {
       beehiivResult = { skipped: 'promoted_buyer_no_marketing' };
+    } else if (pendingCrmLink.pending) { beehiivResult = { skipped: 'crm_address_link_no_marketing' };
     } else if (customerId && customerExtracted.email && v2EmailBlocked) {
       logger.info(`[call-proc] Skipping new_lead automation enroll for ${callSid}: v2 TCPA gate blocked all outbound (do_not_contact)`);
       beehiivResult = { skipped: 'v2_tcpa_gate' };
@@ -26674,7 +26676,7 @@ const CallRecordingProcessor = {
     // peer reclaimed the processing_token — this attempt's extraction is
     // stale and must not record verdicts, stamp a disposition, or enrich.
     if (finalized > 0) {
-      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult, customerId, transcript: transcription, procGeneration });
+      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult, customerId, pendingCrmAddressLink: pendingCrmLink.pending, transcript: transcription, procGeneration });
 
       // Commitments (recordCommitmentsStep): after finalization, generation-fenced, never blocking.
       await recordCommitmentsStep({ call, callSid, transcription, extracted, v2Result, procGeneration });
@@ -26690,7 +26692,7 @@ const CallRecordingProcessor = {
       // Reschedule apply (applyCallRescheduleStep): an existing customer's
       // agent-committed move of an on-the-books visit lands on the visit.
       // No customer comms. Generation-fenced, never blocking.
-      await applyCallRescheduleStep({ call, callSid, customerId, extracted, v2Result, appointmentResult, procGeneration });
+      await applyCallRescheduleStep({ call, callSid, customerId: pendingCrmLink.verifiedCustomerId, extracted, v2Result, appointmentResult, procGeneration });
       // Make-up move (at the booking transaction's insert, then callMakeupStep): the
       // disposition above was decided with no appointment created, so a
       // callback the model recommended for the same visit is no longer
@@ -26707,10 +26709,10 @@ const CallRecordingProcessor = {
       } catch (err) {
         logger.warn(`[call-proc] proposal staging failed for ${call.id}: ${err.code || err.name || 'error'}`);
       }
-      if (customerId && transcription) {
+      if (pendingCrmLink.verifiedCustomerId && transcription) {
         void require('./visit-hold-suggestions').suggestVisitHoldFromCall({
           callId: call.id,
-          customerId,
+          customerId: pendingCrmLink.verifiedCustomerId,
           transcript: transcription,
         }).catch((err) => logger.warn(`[visit-hold-suggest] call suggestion failed for ${call.id}: ${err.code || err.name || 'error'}`));
       }

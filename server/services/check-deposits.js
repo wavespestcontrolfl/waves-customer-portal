@@ -18,6 +18,8 @@ const {
   retireOpenPaymentIntentBeforeSettlement, settleLockedInvoiceInTransaction, runManualPaymentPostCommitEffects,
 } = require('./invoice-manual-payment');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
+const { validateBankDepositForManualOrphan } = require('./check-deposit-reconciler');
+const { rowIsSelfPayDue } = require('./open-balance');
 
 const CHECK_PHOTO_PREFIX = 'check-photos/';
 const MAX_CHECK_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -74,8 +76,9 @@ function safePhotoName(name = 'check-front') {
 }
 
 function publicCheckDeposit(row, invoices = []) {
+  const customerName = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ') || null;
   return {
-    id: row.id, customer_id: row.customer_id, check_number: row.check_number || null,
+    id: row.id, customer_id: row.customer_id, customer_name: customerName, check_number: row.check_number || null,
     amount_cents: Number(row.amount_cents), received_date: toDateStr(row.received_date),
     status: row.status, has_photo: Boolean(row.photo_s3_key),
     photo_file_name: row.photo_s3_key ? (row.photo_file_name || null) : null,
@@ -195,16 +198,72 @@ async function lockBatchPlanChoicePairs(trx, rows, lockPlanChoiceFn) {
   for (const k of [...byKey.keys()].sort()) await lockPlanChoiceFn(trx, byKey.get(k));
 }
 
-async function assertNoDuplicateCheck(conn, ctx) {
-  if (!ctx.checkNumber || ctx.allowDuplicateCheck) return;
+async function findDuplicateCheckWarning(conn, ctx) {
+  if (!ctx.checkNumber || ctx.allowDuplicateCheck) return null;
   const esc = ctx.checkNumber.toLowerCase().replace(/[\\%_]/g, '\\$&');
   const dup = await conn('check_deposits').where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate }).whereIn('status', ['received', 'deposited']).whereRaw('LOWER(check_number) = LOWER(?)', [ctx.checkNumber]).first('id')
     || await conn('invoices').where({ customer_id: ctx.customerId, payment_method: 'check' }).whereIn('status', ['paid', 'prepaid']).whereRaw('LOWER(payment_reference) = LOWER(?)', [ctx.checkNumber]).first('id')
     || await conn('payments').where({ customer_id: ctx.customerId, status: 'paid' }).whereNull('processor').whereRaw("LOWER(description) LIKE ? ESCAPE '\\'", [`% — check%(${esc})%`]).first('id');
-  if (dup) throw serviceError(409, 'A check with that number is already recorded for this customer — confirm duplicate check to proceed');
+  return dup ? 'A check with that number is already recorded for this customer' : null;
+}
+async function assertNoDuplicateCheck(conn, ctx) {
+  const warn = await findDuplicateCheckWarning(conn, ctx);
+  if (warn) throw serviceError(409, `${warn} — confirm duplicate check to proceed`);
+}
+
+const OPEN_SELF_PAY_STATUSES = new Set(['sent', 'viewed', 'overdue']);
+function parseJsonObj(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return {}; }
+}
+function isInvoiceOrphanSelfPayCandidate(inv) {
+  return OPEN_SELF_PAY_STATUSES.has(String(inv.status || '').toLowerCase()) && !(Number(inv.amount_paid || 0) > 0)
+    && !inv.payer_id && !inv.payer_statement_id && !/^(payer_billed|chemical_addon_review):/.test(String(inv.scheduled_send_error || ''));
+}
+async function assertOrphanInvoicesSelfPay(conn, invoices, selfPayFn, useSavepoint = false) {
+  for (const inv of invoices) {
+    if (!isInvoiceOrphanSelfPayCandidate(inv)) throw serviceError(409, `Invoice ${inv.invoice_number} is not an open whole-balance self-pay invoice — refresh the page`);
+    const run = (c) => selfPayFn(inv.customer_id, inv, { database: c });
+    const ok = useSavepoint && typeof conn.transaction === 'function' ? await conn.transaction(run) : await run(conn);
+    if (!ok) throw serviceError(409, `Invoice ${inv.invoice_number} is payer-billed or no longer eligible for self-pay check matching — refresh the page`);
+  }
+}
+async function assertOrphanBankResult(conn, ctx, check) {
+  if (check?.ok) return;
+  if (!check?.duplicateWarning) throw serviceError(409, check?.reason || 'This bank deposit changed or was already claimed — refresh the page');
+  const numWarn = await findDuplicateCheckWarning(conn, ctx);
+  throw serviceError(409, `${[check.duplicateWarning, numWarn].filter(Boolean).join('; ')} — confirm duplicate check to proceed`);
+}
+async function loadAndValidateOrphan(conn, rows, ctx, lock) {
+  if (!UUID_RE.test(String(ctx.orphanId))) throw serviceError(400, 'orphanId must be a valid UUID');
+  const oq = conn('check_deposit_orphans').where({ id: ctx.orphanId, status: 'open' });
+  const orphan = await (lock ? oq.forUpdate() : oq).first();
+  if (!orphan) throw serviceError(409, 'This unmatched bank check deposit was already resolved or dismissed');
+  if (Number(orphan.amount_cents) !== ctx.amountCents) throw serviceError(400, `Selected invoices total ($${(ctx.amountCents / 100).toFixed(2)}) must match the bank deposit ($${(Number(orphan.amount_cents) / 100).toFixed(2)})`);
+  const bq = orphan.bank_transaction_id ? conn('bank_transactions').where({ id: orphan.bank_transaction_id }) : null;
+  const bt = bq ? await (lock ? bq.forUpdate() : bq).first() : null;
+  const check = await ctx.validateOrphanBankFn(conn, orphan, bt, ctx.amountCents, { allowDuplicateCheck: ctx.allowDuplicateCheck });
+  await assertOrphanBankResult(conn, ctx, check);
+  const depDate = check.depDate || toDateStr(orphan.txn_date);
+  if (depDate && ctx.recDate > depDate) throw serviceError(400, `Date received (${ctx.recDate}) cannot be after the Capital One deposit date (${depDate})`);
+  await assertOrphanInvoicesSelfPay(conn, rows, ctx.selfPayFn, lock);
+  return { orphan, bt, depDate };
+}
+async function claimLockedOrphanInTransaction(trx, ctx, targets) {
+  if (!ctx.orphanId) return null;
+  const { orphan, bt, depDate } = await loadAndValidateOrphan(trx, targets.map((t) => t.invoice), ctx, true);
+  const claimed = await trx('bank_transactions').where({ id: bt.id, status: 'unmatched' }).update({
+    status: 'ignored', match_method: 'check_deposit', matched_at: trx.fn.now(),
+    suggestion: JSON.stringify({ ...parseJsonObj(bt.suggestion), checkDepositId: ctx.checkDepositId }), updated_at: trx.fn.now(),
+  });
+  if (!claimed) throw serviceError(409, 'This bank deposit was claimed concurrently — nothing was recorded');
+  await trx('check_deposit_orphans').where({ id: orphan.id, status: 'open' }).update({ status: 'resolved', resolved_by_tech_id: ctx.recordedByTechId, resolved_at: trx.fn.now(), updated_at: trx.fn.now() });
+  return { bankTransactionId: bt.id, plaidTransactionId: bt.plaid_transaction_id || orphan.plaid_transaction_id, depositTxnDate: depDate };
 }
 
 async function preflightBatchRefusals(database, rows, ctx) {
+  if (ctx.orphanId) await loadAndValidateOrphan(database, rows, ctx, false);
   await assertNoDuplicateCheck(database, ctx);
   for (const inv of rows) {
     try { await ctx.stripeSvc.assertNoInvoiceChargeReconciliationPending(inv.id, database, { readOnly: true }); } catch (err) {
@@ -218,10 +277,29 @@ async function preflightBatchRefusals(database, rows, ctx) {
   }
 }
 
+async function insertCheckDepositRow(trx, ctx, settledItems, claimedOrphan) {
+  const photo = ctx.uploaded || {};
+  const [checkRow] = await trx('check_deposits').insert({
+    id: ctx.checkDepositId, customer_id: ctx.customerId, check_number: ctx.checkNumber,
+    amount_cents: ctx.amountCents, received_date: ctx.recDate,
+    status: claimedOrphan ? 'deposited' : 'received',
+    bank_transaction_id: claimedOrphan?.bankTransactionId || null,
+    plaid_transaction_id: claimedOrphan?.plaidTransactionId || null,
+    deposit_txn_date: claimedOrphan?.depositTxnDate || null,
+    deposited_at: claimedOrphan ? trx.fn.now() : null,
+    receipt_gate_state: claimedOrphan ? 'manual_orphan_match' : null,
+    photo_s3_key: photo.key || null, photo_mime_type: photo.mimeType || null,
+    photo_file_name: photo.fileName || null, photo_size_bytes: photo.sizeBytes || null,
+    recorded_by_tech_id: ctx.recordedByTechId, notes: ctx.note,
+  }).returning('*');
+  await trx('check_deposit_invoices').insert(settledItems.map((s) => ({ check_deposit_id: ctx.checkDepositId, invoice_id: s.invoice.id, amount_cents: s.amountCents })));
+  return checkRow;
+}
 async function lockAndSettleCheckTransaction(database, ctx) {
   let commitIssued = false;
   try {
     return await database.transaction(async (trx) => {
+      if (typeof trx.raw === 'function') await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), ?)', ['check-deposit-match', Number(ctx.amountCents)]);
       if (typeof trx.raw === 'function' && typeof ctx.payCombined.lockCombinedCustomers === 'function') {
         await ctx.payCombined.lockCombinedCustomers(trx, [ctx.customerId]);
       }
@@ -232,8 +310,9 @@ async function lockAndSettleCheckTransaction(database, ctx) {
         await ctx.payCombined.releaseCombinedSessionBeforeCollection(trx, inv, { context: 'recording a check deposit' });
       }
       const lockedRows = await trx('invoices').whereIn('id', ctx.uniqueIds).orderBy('id', 'asc').forUpdate();
-      const { targets } = validateTargetBatch(lockedRows, ctx.uniqueIds, ctx.amountCents, ctx.customerId);
+      const { targets } = validateTargetBatch(lockedRows, ctx.uniqueIds, ctx.amountCents, ctx.expectedCustomerId || ctx.customerId);
       for (const { invoice } of targets) await assertLockedInvoiceGuards(trx, invoice, ctx);
+      const claimedOrphan = await claimLockedOrphanInTransaction(trx, ctx, targets);
       const settledItems = [];
       for (const { invoice, dueCents } of targets) {
         const settled = await settleLockedInvoiceInTransaction(trx, invoice, {
@@ -251,19 +330,9 @@ async function lockAndSettleCheckTransaction(database, ctx) {
         if (!settled) throw serviceError(409, `Invoice ${invoice.invoice_number} changed before payment could be recorded`);
         settledItems.push({ invoice: settled.invoice, paymentId: settled.paymentId, amountCents: dueCents, checkDepositId: ctx.checkDepositId });
       }
-      const photo = ctx.uploaded || {};
-      const [checkRow] = await trx('check_deposits').insert({
-        id: ctx.checkDepositId, customer_id: ctx.customerId, check_number: ctx.checkNumber,
-        amount_cents: ctx.amountCents, received_date: ctx.recDate, status: 'received',
-        photo_s3_key: photo.key || null, photo_mime_type: photo.mimeType || null,
-        photo_file_name: photo.fileName || null, photo_size_bytes: photo.sizeBytes || null,
-        recorded_by_tech_id: ctx.recordedByTechId, notes: ctx.note,
-      }).returning('*');
-      await trx('check_deposit_invoices').insert(settledItems.map((s) => ({
-        check_deposit_id: ctx.checkDepositId, invoice_id: s.invoice.id, amount_cents: s.amountCents,
-      })));
+      const checkRow = await insertCheckDepositRow(trx, ctx, settledItems, claimedOrphan);
       commitIssued = true;
-      return { checkRow, settledItems };
+      return { checkRow, settledItems, orphanPlaidId: claimedOrphan?.plaidTransactionId || null };
     });
   } catch (err) {
     if (err && typeof err === 'object') err.checkTxOutcome = commitIssued ? 'unknown' : 'rolled_back';
@@ -307,15 +376,26 @@ function resolveCheckRuntime(opts) {
   };
 }
 
+function resolveOrphanOpts(opts) {
+  return { orphanId: opts.orphanId ? String(opts.orphanId).trim() : null, selfPayFn: opts.selfPayFn || rowIsSelfPayDue, validateOrphanBankFn: opts.validateOrphanBankFn || validateBankDepositForManualOrphan };
+}
+async function cleanupUploadedPhotoAfterError(rt, uploaded, err) {
+  if (!uploaded?.key) return;
+  if (err?.checkTxOutcome === 'rolled_back') await rt.deletePhotoFn(uploaded.key).catch((e) => logger.warn(`[check-deposits] photo cleanup failed: ${e.message}`));
+  else logger.warn(`[check-deposits] Keeping photo ${uploaded.key}: commit outcome unknown`);
+}
 async function recordCheckDeposit(opts = {}) {
   const rt = resolveCheckRuntime(opts);
   const { uniqueIds, recDate } = validateCheckRecordInput(opts);
   const checkNumber = normalizeCheckNumber(opts.checkNumber);
   const photoMime = validateCheckPhoto(opts.photoFile || null);
   const preloadedRows = await rt.database('invoices').whereIn('id', uniqueIds).orderBy('id', 'asc');
-  const { customerId } = validateTargetBatch(preloadedRows, uniqueIds, opts.amountCents);
+  const expectedCustomerId = opts.customerId ? String(opts.customerId).trim() : null;
+  if (expectedCustomerId && !UUID_RE.test(expectedCustomerId)) throw serviceError(400, 'customerId must be a valid UUID');
+  const { customerId } = validateTargetBatch(preloadedRows, uniqueIds, opts.amountCents, expectedCustomerId);
   const allowDuplicateCheck = Boolean(opts.allowDuplicateCheck);
-  await preflightBatchRefusals(rt.database, preloadedRows, { ...rt, customerId, checkNumber, amountCents: opts.amountCents, recDate, allowDuplicateCheck });
+  const orphanOpts = resolveOrphanOpts(opts);
+  await preflightBatchRefusals(rt.database, preloadedRows, { ...rt, ...orphanOpts, customerId, expectedCustomerId, checkNumber, amountCents: opts.amountCents, recDate, allowDuplicateCheck });
   await preflightOpenPis(preloadedRows, rt.inspectPiFn);
   const settlementAt = resolveCheckSettlementAt(recDate);
   const checkDepositId = crypto.randomUUID();
@@ -325,18 +405,13 @@ async function recordCheckDeposit(opts = {}) {
   try {
     let triagedPiById;
     try { triagedPiById = await retireOpenPis(preloadedRows, rt.retirePiFn); } catch (e) { if (e && typeof e === 'object') e.checkTxOutcome = 'rolled_back'; throw e; }
-    result = await lockAndSettleCheckTransaction(rt.database, {
-      ...rt, checkDepositId, customerId, uniqueIds, preloadedRows, amountCents: opts.amountCents, recDate, settlementAt, checkNumber, note, allowDuplicateCheck, uploaded, triagedPiById,
-    });
+    result = await lockAndSettleCheckTransaction(rt.database, { ...rt, ...orphanOpts, checkDepositId, customerId, expectedCustomerId, uniqueIds, preloadedRows, amountCents: opts.amountCents, recDate, settlementAt, checkNumber, note, allowDuplicateCheck, uploaded, triagedPiById });
   } catch (err) {
-    if (uploaded?.key && err?.checkTxOutcome === 'rolled_back') {
-      await rt.deletePhotoFn(uploaded.key).catch((e) => logger.warn(`[check-deposits] photo cleanup failed: ${e.message}`));
-    } else if (uploaded?.key) {
-      logger.warn(`[check-deposits] Keeping photo ${uploaded.key}: commit outcome unknown`);
-    }
+    await cleanupUploadedPhotoAfterError(rt, uploaded, err);
     throw err;
   }
   await rt.runEffectsFn(result.settledItems, { checkNumber, settlementAt, recordedBy: rt.recordedBy, recordedByTechId: rt.recordedByTechId, database: rt.database });
+  if (result.orphanPlaidId) await closeAdminAlertKeys(rt.database, [`check-deposit-orphan:${result.orphanPlaidId}`, `check-deposit-ambiguous:${result.orphanPlaidId}`], 'check deposit matched', { resolution: 'Recorded from unmatched bank deposit card' }).catch((e) => logger.warn(`[check-deposits] orphan alert close failed: ${e.message}`));
   return publicCheckDeposit(result.checkRow, result.settledItems.map((s) => ({ invoiceId: s.invoice.id, invoiceNumber: s.invoice.invoice_number, amountCents: s.amountCents })));
 }
 
@@ -346,12 +421,17 @@ async function listCheckDeposits({ limit = 50, database = db } = {}) {
     database('check_deposits').orderBy('received_date', 'desc').orderBy('created_at', 'desc').limit(cap).select('*'),
     database('check_deposit_orphans').where({ status: 'open' }).orderBy('txn_date', 'desc').limit(cap).select('*'),
   ]);
-  const links = checks.length
-    ? await database('check_deposit_invoices as cdi')
-      .join('invoices as i', 'i.id', 'cdi.invoice_id')
-      .whereIn('cdi.check_deposit_id', checks.map((c) => c.id))
-      .select('cdi.check_deposit_id', 'cdi.invoice_id', 'cdi.amount_cents', 'i.invoice_number', 'i.status')
-    : [];
+  const customerIds = [...new Set(checks.map((c) => c.customer_id).filter(Boolean))];
+  const [links, custRows] = checks.length
+    ? await Promise.all([
+      database('check_deposit_invoices as cdi')
+        .join('invoices as i', 'i.id', 'cdi.invoice_id')
+        .whereIn('cdi.check_deposit_id', checks.map((c) => c.id))
+        .select('cdi.check_deposit_id', 'cdi.invoice_id', 'cdi.amount_cents', 'i.invoice_number', 'i.status'),
+      customerIds.length ? database('customers').whereIn('id', customerIds).select('id', 'first_name', 'last_name') : [],
+    ])
+    : [[], []];
+  const custById = new Map(custRows.map((cu) => [String(cu.id), cu]));
   const byCheck = new Map();
   for (const l of links) {
     if (!byCheck.has(l.check_deposit_id)) byCheck.set(l.check_deposit_id, []);
@@ -360,7 +440,10 @@ async function listCheckDeposits({ limit = 50, database = db } = {}) {
     });
   }
   return {
-    checks: checks.map((c) => publicCheckDeposit(c, byCheck.get(c.id) || [])),
+    checks: checks.map((c) => {
+      const cu = custById.get(String(c.customer_id));
+      return publicCheckDeposit(cu ? { ...c, customer_first_name: cu.first_name, customer_last_name: cu.last_name } : c, byCheck.get(c.id) || []);
+    }),
     orphans: orphans.map((o) => ({
       id: o.id, txn_date: toDateStr(o.txn_date), amount_cents: Number(o.amount_cents),
       account_label: o.account_label || null, description: o.description || null,
