@@ -210,6 +210,37 @@ function samePhone(a, b) {
   return !!da && !!db && da === db;
 }
 
+const APPOINTMENT_EXCLUDED_SLOT_ROLES = new Set(['home_seller', 'listing_agent', 'real_estate_agent', 'realtor']);
+const CALLER_AUTHORIZED_AGENT_ROLES = new Set(['real_estate_agent', 'realtor']);
+
+function slotExcludedFromAppointments(slot, customer = null) {
+  const role = String(slot?.contactRole || '').trim().toLowerCase();
+  if (!APPOINTMENT_EXCLUDED_SLOT_ROLES.has(role)) return false;
+  if (!CALLER_AUTHORIZED_AGENT_ROLES.has(role)) return true;
+  const phoneKey = phoneKeyOf(slot?.phone);
+  return !(phoneKey && promotedCallerSlotPhoneKeys(customer || {}).has(phoneKey));
+}
+
+function excludedAppointmentIdentities(customer) {
+  const phones = new Set();
+  const emails = new Set();
+  for (const slot of getServiceContactSlots(customer)) {
+    if (!slotExcludedFromAppointments(slot, customer)) continue;
+    const pk = phoneKeyOf(slot.phone);
+    if (pk) phones.add(pk);
+    const em = cleanEmail(slot.email);
+    if (em) emails.add(em);
+  }
+  return { phones, emails };
+}
+
+function isAppointmentSlotEligible(slot, primaryPhone, contacts, held, excludedPhones) {
+  const pk = phoneKeyOf(slot.phone);
+  if (!pk || excludedPhones.has(pk)) return false;
+  if (samePhone(slot.phone, primaryPhone) || contacts.some((c) => samePhone(c.phone, slot.phone))) return false;
+  return !held.has(pk);
+}
+
 function getAppointmentContacts(customer, prefs = {}, { skipConsentGate = false } = {}) {
   if (!customer) return [];
   const primary = getPrimaryContact(customer);
@@ -227,12 +258,9 @@ function getAppointmentContacts(customer, prefs = {}, { skipConsentGate = false 
   // AND double-delivered via the slot sweep (main regression 2026-07-23).
   if (skipConsentGate || serviceContactsConsented(customer)) {
     const held = skipConsentGate ? new Set() : unconsentedSlotPhoneKeys(customer);
+    const { phones: excludedPhones } = excludedAppointmentIdentities(customer);
     for (const slot of getServiceContactSlots(customer)) {
-      const distinct = !!slot.phone
-        && !samePhone(slot.phone, primary.phone)
-        && !contacts.some(c => samePhone(c.phone, slot.phone));
-      if (!distinct) continue;
-      if (held.has(clean(slot.phone).replace(/\D/g, '').slice(-10))) continue;
+      if (!isAppointmentSlotEligible(slot, primary.phone, contacts, held, excludedPhones)) continue;
       contacts.push({
         phone: slot.phone,
         email: slot.email || primary.email,
@@ -302,17 +330,20 @@ function serviceReportEmailOptedOut(prefs) {
 }
 
 // Service contacts who never get the visit's findings (reports, report
-// links): a contact recorded as a tenant, and every on-site contact on a
-// property-manager account unless that contact is recorded as a manager or
-// landlord. A manager reports findings to the owner, not the occupant
-// (property-manager vendor agreements require it). Slots added by hand carry
-// no role, so on a manager account they count as occupants; a manager-side
-// copy goes through the billing recipient instead. Appointment texts are
-// unchanged: an occupant still needs to know when the tech arrives. A
-// profile's own account holder always gets their own reports (owner
+// links): a contact recorded as a tenant, a real estate agent / listing agent,
+// or a home seller (owner 2026-12-15 "fix" — keeps seller/transaction agents
+// out of a buyer's paid inspection and service reports), and every on-site
+// contact on a property-manager account unless that contact is recorded as a
+// manager or landlord. A manager reports findings to the owner, not the
+// occupant (property-manager vendor agreements require it). Slots added by
+// hand carry no role, so on a manager account they count as occupants; a
+// manager-side copy goes through the billing recipient instead. Appointment
+// texts are unchanged: an occupant still needs to know when the tech arrives.
+// A profile's own account holder always gets their own reports (owner
 // 2026-10-05): to keep a tenant out, list them as an on-site contact under
 // the manager's or owner's profile, never as a profile's holder.
 const REPORT_ALLOWED_ROLES_ON_MANAGED_ACCOUNT = new Set(['property_manager', 'landlord']);
+const REPORT_WITHHELD_SLOT_ROLES = new Set(['tenant', 'real_estate_agent', 'realtor', 'listing_agent', 'home_seller']);
 
 // The account-level role. A primary (or unlinked) profile's own contact_role
 // is the account's. A property profile's contact_role describes that
@@ -332,8 +363,32 @@ function managedAccount(customer) {
 
 function slotWithheldFromReports(customer, slot) {
   const role = String(slot?.contactRole || '').trim().toLowerCase();
-  if (role === 'tenant') return true;
+  if (REPORT_WITHHELD_SLOT_ROLES.has(role)) return true;
   return managedAccount(customer) && !REPORT_ALLOWED_ROLES_ON_MANAGED_ACCOUNT.has(role);
+}
+
+// Report-withheld service contacts (tenants, real estate / listing agents,
+// home sellers, managed-account occupants) must NEVER receive the account
+// holder's /track/:token link, which exposes serviceReportToken and
+// invoiceToken once the visit completes (owner 2026-12-15 "fix").
+function contactWithheldFromReports(customer, contact) {
+  if (!customer || !contact || !isServiceContactRole(contact.role)) return false;
+  return getServiceContactSlots(customer).some((slot) => (
+    (slot.role === contact.role || (contact.phone && slot.phone && samePhone(slot.phone, contact.phone)))
+    && slotWithheldFromReports(customer, slot)
+  ));
+}
+
+function enRouteTrackerVarsForContact(customer, contact, { trackClause = '', trackUrl = '' } = {}) {
+  if (contactWithheldFromReports(customer, contact)) return { track_clause: '', track_url: '' };
+  return { track_clause: trackClause, track_url: trackUrl || '' };
+}
+
+function allowedReportBillingRecipient(customer, prefs, primary, withheldEmails) {
+  if (prefs.service_report_notify_billing !== true || !clean(prefs.billing_email)) return null;
+  const billing = getBillingContact(customer, prefs);
+  if (!sameEmail(billing.email, primary.email) && withheldEmails.has(cleanEmail(billing.email))) return null;
+  return billing;
 }
 
 function getServiceReportEmailRecipients(customer, prefs = {}) {
@@ -377,12 +432,13 @@ function getServiceReportEmailRecipients(customer, prefs = {}) {
   const notifyPrimary = !prefsUnavailable(prefs) && prefs.service_report_notify_primary !== false;
   // Billing-recipient copy is only meaningful when a billing_email is set —
   // without one the billing contact IS the primary, which the notify-primary
-  // toggle already covers.
-  const notifyBilling = prefs.service_report_notify_billing === true && !!clean(prefs.billing_email);
+  // toggle already covers. A billing email that also sits on a withheld slot
+  // (unless it is the primary holder's own address) stays withheld.
+  const billing = allowedReportBillingRecipient(customer, prefs, primary, withheldEmails);
   return uniqueByEmail([
     ...recipients,
     notifyPrimary ? primary : null,
-    notifyBilling ? getBillingContact(customer, prefs) : null,
+    billing,
   ].filter(Boolean));
 }
 
@@ -548,6 +604,19 @@ function noLoginSlotPhoneKeys(customer = {}) {
   return new Set((Array.isArray(keys) ? keys : []).map((k) => phoneKeyOf(k)).filter(Boolean));
 }
 
+function promotedCallerSlotPhoneKeys(customer = {}) {
+  const keys = parsedServicePrefs(customer).promoted_caller_slot_phone_keys;
+  return new Set((Array.isArray(keys) ? keys : []).map((k) => phoneKeyOf(k)).filter(Boolean));
+}
+
+function emailWithheldFromReports(customer, email) {
+  const target = cleanEmail(email);
+  if (!customer || !target) return false;
+  return getServiceContactSlots(customer).some((slot) => (
+    slot.email && cleanEmail(slot.email) === target && slotWithheldFromReports(customer, slot)
+  ));
+}
+
 // The service_preferences value a holder's portal contacts save writes, from
 // the LOCKED row and the phones that save leaves stored. `attested` is true
 // only when the signed-in holder confirmed the consent statement on this save
@@ -647,6 +716,7 @@ module.exports = {
   loginAttestedPrefs,
   loginAttestedPhoneKeys,
   noLoginSlotPhoneKeys,
+  promotedCallerSlotPhoneKeys,
   unconsentedSlotPhoneKeys,
   pruneRemovedUnconsentedSlotKeys,
   findServiceContactSlotByPhoneKey,
@@ -654,6 +724,13 @@ module.exports = {
   isServiceContactRole,
   markServiceContactSlotsAsTenant,
   slotWithheldFromReports,
+  slotExcludedFromAppointments,
+  excludedAppointmentIdentities,
+  contactWithheldFromReports,
+  enRouteTrackerVarsForContact,
+  emailWithheldFromReports,
+  REPORT_WITHHELD_SLOT_ROLES,
+  APPOINTMENT_EXCLUDED_SLOT_ROLES,
   serviceContactsConsented,
   withAccountPrimaryContactStrict,
   getBillingContact,

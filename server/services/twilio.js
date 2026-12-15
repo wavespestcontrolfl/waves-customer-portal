@@ -50,6 +50,10 @@ function smsHandoffContext(reservation) {
   return { reservationId: (reservation && reservation.reservationId) || null };
 }
 
+function enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl) {
+  return customerContact.enRouteTrackerVarsForContact(customer, contact, { trackClause, trackUrl });
+}
+
 function normalizePhone(p) {
   if (!p || typeof p !== "string") return "";
   // Canonicalize to bare digits. SMS recipient strings arrive in mixed
@@ -2080,12 +2084,12 @@ const fallbackProvenanceStamp = (opts) => ({
     // template set. Dropped rather than reworded - the "E" in ETA already
     // carries the approximation.
     const etaLine = etaMinutes ? `ETA: ${etaMinutes} minutes.\n` : "";
-    const { getAppointmentContacts, isServiceContactRole, firstNameFrom } = require("./customer-contact");
+    const customerContact = require("./customer-contact");
+    const { getAppointmentContacts, getPrimaryContact, isServiceContactRole, firstNameFrom, prefsUnavailable } = customerContact;
     // Recipient double opt-in hold (gated) — same filter as the
     // appointment-reminder fanout: unconfirmed third-party recipients
     // (pending/declined recipient_optin row) don't get en-route texts.
     const { filterRecipientsByOptin } = require("./recipient-optin");
-    const { getPrimaryContact } = require("./customer-contact");
     const enRouteUnfiltered = getAppointmentContacts(customer, prefs);
     let contacts = await filterRecipientsByOptin(enRouteUnfiltered, customer.id);
     // The contact's own choices (contact login, GATE_CONTACT_LOGIN) narrow further.
@@ -2096,7 +2100,6 @@ const fallbackProvenanceStamp = (opts) => ({
     // …but NEVER over an explicit opt-out (codex #2992 P1) — re-adding the
     // holder here would reinstate the very texts the toggle promises to stop.
     // An unreadable preference fails closed too.
-    const { prefsUnavailable } = require("./customer-contact");
     const primaryOptedOut = prefsUnavailable(prefs) || prefs?.appointment_notify_primary === false;
     if (!contacts.length && enRouteUnfiltered.length && !primaryOptedOut) {
       const primary = getPrimaryContact(customer);
@@ -2169,8 +2172,7 @@ const fallbackProvenanceStamp = (opts) => ({
             first_name: firstName,
             tech_name: customerTechName,
             eta_line: etaLine,
-            track_clause: trackClause,
-            track_url: trackUrl || "",
+            ...enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl),
           }, { workflow: "tech_en_route", entity_type: "customer", entity_id: customerId });
         }
         if (!body) {

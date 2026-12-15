@@ -218,10 +218,13 @@ describe('pure projections', () => {
       .toEqual({ id: 'n', rescheduleUrl: null, calendarUrl: null, calendarExpiresAt: null });
   });
 
-  test('contactSessionReportsWithheld: never for a holder; tenant yes; unlabeled occupant only on a managed account', async () => {
+  test('contactSessionReportsWithheld: never for a holder; tenant, real estate agent, home seller yes; unlabeled occupant only on a managed account', async () => {
     db.mockImplementation(() => chain([]));
     expect(await projection.contactSessionReportsWithheld({ customer: { id: 'c' } })).toBe(false);
     expect(await projection.contactSessionReportsWithheld({ customer: { id: 'c', contact_role: null }, contactSession: TENANT })).toBe(true);
+    for (const role of ['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      expect(await projection.contactSessionReportsWithheld({ customer: { id: 'c', contact_role: null }, contactSession: { ...OCCUPANT, contactRole: role } })).toBe(true);
+    }
     expect(await projection.contactSessionReportsWithheld({ customer: { id: 'c', contact_role: null }, contactSession: OCCUPANT })).toBe(false);
     expect(await projection.contactSessionReportsWithheld({ customer: { id: 'c', contact_role: 'property_manager' }, contactSession: OCCUPANT })).toBe(true);
   });

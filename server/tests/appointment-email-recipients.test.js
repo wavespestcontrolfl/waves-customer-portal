@@ -314,4 +314,66 @@ describe('appointment email recipient resolution (fan-out to appointment contact
     expect(res.reason).toBe('missing_email');
     expect(EmailTemplates.sendTemplate).not.toHaveBeenCalled();
   });
+
+  test('en-route email withholds holder track_url from promoted calling agent, excludes untagged agents and sellers, and preserves holder opt-out (owner 2026-12-15)', async () => {
+    mockDb({
+      customer: {
+        id: 'c7', first_name: 'Buyer', email: 'buyer@example.com', phone: '+19415551111',
+        service_contact_name: 'Haley Agent', service_contact_phone: '+19415552222', service_contact_email: 'haley@brokerage.com', service_contact_role: 'real_estate_agent',
+        service_contact2_name: 'Sam Seller', service_contact2_phone: '+19415553333', service_contact2_email: 'sam@seller.com', service_contact2_role: 'home_seller',
+        service_contact3_name: 'Chris Listing', service_contact3_phone: '+19415554444', service_contact3_email: 'chris@listing.com', service_contact3_role: 'real_estate_agent',
+        service_contacts_consent_at: '2026-12-01T00:00:00Z',
+        service_preferences: { promoted_caller_slot_phone_keys: ['9415552222'] },
+      },
+      prefs: { appointment_notify_primary: true },
+    });
+
+    const res = await AppointmentEmail.sendTechEnRouteEmail({
+      customerId: 'c7', scheduledServiceId: 'ss7', techName: 'Matt', etaMinutes: 15,
+      trackUrl: 'https://portal.wavespestcontrol.com/track/secret-holder-token',
+    });
+
+    expect(res.ok).toBe(true);
+    const byTo = Object.fromEntries(EmailTemplates.sendTemplate.mock.calls.map(([c]) => [c.to, c.payload]));
+    expect(Object.keys(byTo).sort()).toEqual(['buyer@example.com', 'haley@brokerage.com']);
+    expect(byTo['buyer@example.com'].track_url).toBe('https://portal.wavespestcontrol.com/track/secret-holder-token');
+    expect(byTo['haley@brokerage.com'].track_url).toBe('');
+    expect(byTo['sam@seller.com']).toBeUndefined();
+    expect(byTo['chris@listing.com']).toBeUndefined();
+
+    // When role exclusion empties the recipient list and the holder opted out (appointment_notify_primary: false),
+    // the fallback must NOT override the holder's opt-out.
+    EmailTemplates.sendTemplate.mockClear();
+    mockDb({
+      customer: {
+        id: 'c8', first_name: 'Buyer', email: 'buyer@example.com', phone: '+19415551111',
+        service_contact_name: 'Chris Listing', service_contact_phone: '+19415554444', service_contact_email: 'chris@listing.com', service_contact_role: 'real_estate_agent',
+        service_contacts_consent_at: '2026-12-01T00:00:00Z',
+      },
+      prefs: { appointment_notify_primary: false },
+    });
+    const optedOut = await AppointmentEmail.sendAppointmentConfirmationEmail({
+      customerId: 'c8', scheduledServiceId: 'ss8', appointmentTime: '2026-06-22T14:00:00.000Z', serviceLabel: 'Rodent Inspection',
+    });
+    expect(optedOut.ok).toBe(false);
+    expect(optedOut.reason).toBe('missing_email');
+    expect(EmailTemplates.sendTemplate).not.toHaveBeenCalled();
+
+    // Deny wins across duplicate slots: a seller's email repeated in an unlabeled slot stays excluded.
+    EmailTemplates.sendTemplate.mockClear();
+    mockDb({
+      customer: {
+        id: 'c9', first_name: 'Buyer', email: 'buyer@example.com', phone: '+19415551111',
+        service_contact_name: 'Unlabeled Dup', service_contact_phone: '+19415555555', service_contact_email: 'sam@seller.com', service_contact_role: null,
+        service_contact2_name: 'Sam Seller', service_contact2_phone: '+19415556666', service_contact2_email: 'sam@seller.com', service_contact2_role: 'home_seller',
+        service_contacts_consent_at: '2026-12-01T00:00:00Z',
+      },
+      prefs: { appointment_notify_primary: true },
+    });
+    const dupRes = await AppointmentEmail.sendAppointmentConfirmationEmail({
+      customerId: 'c9', scheduledServiceId: 'ss9', appointmentTime: '2026-06-22T14:00:00.000Z', serviceLabel: 'Rodent Inspection',
+    });
+    expect(dupRes.ok).toBe(true);
+    expect(EmailTemplates.sendTemplate.mock.calls.map(([c]) => c.to)).toEqual(['buyer@example.com']);
+  });
 });

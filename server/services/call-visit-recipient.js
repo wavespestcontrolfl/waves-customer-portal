@@ -46,7 +46,7 @@ const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { toE164, isValidNanpNumber } = require('../utils/phone');
-const { mapSecondaryContactToLegacy, appointmentTextsScope } = require('../utils/extraction-compat');
+const { mapSecondaryContactToLegacy, canonicalV2Secondary, appointmentTextsScope } = require('../utils/extraction-compat');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { recipientLinkEligible } = require('./track-token-expiry');
 const { SCHEDULED_SMS_MAX_ATTEMPTS } = require('./messaging/scheduled-sms-limits');
@@ -102,19 +102,53 @@ const messageTypeFor = (kind) => KINDS[kind].messageType;
  * on_site alone (a person who will be at the property) never qualify. The merged V1/V2 contact is never
  * used, so one person's flag cannot move onto another person's number. Pure.
  */
-function eligibleEntries(v2Extraction, { excludePhones = [] } = {}) {
-  const taken = new Set(excludePhones.map(lastTen).filter(Boolean));
-  const raw = [v2Extraction?.secondary_contact, ...(Array.isArray(v2Extraction?.secondary_contacts) ? v2Extraction.secondary_contacts : [])];
-  // A "this_visit" limit or a "tenant" role on ANY copy of a number (the singleton and its array mirror, in either order) wins for that number.
-  const visitOnlyKeys = new Set();
+// Transaction-only parties (realtors, listing agents, home sellers) never join
+// the customer's permanent every-visit reminder list (owner 2026-12-15 "fix"):
+// when a caller asks to text them, they get map-only texts for THIS visit only.
+const VISIT_ONLY_TRANSACTION_ROLES = new Set(['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']);
+const VISIT_ONLY_TRANSACTION_ROLE_LIST = [...VISIT_ONLY_TRANSACTION_ROLES];
+const isTransactionOnlyRole = (role) => VISIT_ONLY_TRANSACTION_ROLES.has(String(role || '').trim().toLowerCase());
+const isVisitOnlyEntry = (rawEntry, mapped) => (
+  appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit'
+  || isTransactionOnlyRole(mapped?.role)
+);
+
+function phoneKeySet(list) {
+  return new Set((Array.isArray(list) ? list : []).map(lastTen).filter(Boolean));
+}
+
+function collectVisitOnlyPhones(extracted = {}, visitOnlyPhones = []) {
+  const out = Array.isArray(visitOnlyPhones) ? [...visitOnlyPhones] : [];
+  const sec = extracted?.secondary_contact;
+  const role = String(sec?.role || '').trim().toLowerCase();
+  if (sec?.phone && VISIT_ONLY_TRANSACTION_ROLES.has(role)) out.push(sec.phone);
+  return out;
+}
+
+function scanVisitOnlyAndTenantKeys(raw, v2Extraction, visitOnlyPhones) {
+  const visitOnlyKeys = phoneKeySet(visitOnlyPhones);
   const tenantKeys = new Set();
   for (const rawEntry of raw) {
     const mapped = mapSecondaryContactToLegacy(rawEntry);
     const key = mapped ? lastTen(mapped.phone) : '';
     if (!key) continue;
-    if (appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit') visitOnlyKeys.add(key);
+    if (isVisitOnlyEntry(rawEntry, mapped)) visitOnlyKeys.add(key);
     if (isTenantRole(mapped.role)) tenantKeys.add(key);
   }
+  const canonical = canonicalV2Secondary(v2Extraction);
+  const canonicalKey = canonical ? lastTen(canonical.phone) : '';
+  if (canonicalKey && VISIT_ONLY_TRANSACTION_ROLES.has(String(canonical.role || '').trim().toLowerCase())) {
+    visitOnlyKeys.add(canonicalKey);
+  }
+  if (canonicalKey && isTenantRole(canonical.role)) tenantKeys.add(canonicalKey);
+  return { visitOnlyKeys, tenantKeys };
+}
+
+function eligibleEntries(v2Extraction, { excludePhones = [], visitOnlyPhones } = {}) {
+  const taken = phoneKeySet(excludePhones);
+  const raw = [v2Extraction?.secondary_contact, ...(Array.isArray(v2Extraction?.secondary_contacts) ? v2Extraction.secondary_contacts : [])];
+  // A "this_visit" limit, a transaction-only role (including sparse V2 singleton+mirror merges), or a "tenant" role on ANY copy of a number wins for that number.
+  const { visitOnlyKeys, tenantKeys } = scanVisitOnlyAndTenantKeys(raw, v2Extraction, visitOnlyPhones);
   const out = [];
   for (const rawEntry of raw) {
     const entry = mapSecondaryContactToLegacy(rawEntry);
@@ -162,7 +196,7 @@ async function suppressedNumber(phoneKey, conn) {
  * `blocked`: the call-level SMS verdict (do-not-contact, the TCPA gate, a disclaimed caller number).
  * `excludePhones`: the call legs and the caller's own numbers (callerNumbers).
  */
-async function recordForVisit({ scheduledServiceId, customerId = null, callLogId = null, v2Extraction, excludePhones = [], blocked = false, conn = db }) {
+async function recordForVisit({ scheduledServiceId, customerId = null, callLogId = null, v2Extraction, excludePhones = [], visitOnlyPhones, blocked = false, conn = db }) {
   const result = { recorded: [], skipped: [] };
   if (!scheduledServiceId) return { ...result, skipped: [{ reason: 'no_visit' }] };
   const { disclaimedNumberHeld } = require('./disclaimed-number-holds');
@@ -182,7 +216,7 @@ async function recordForVisit({ scheduledServiceId, customerId = null, callLogId
     await recordTenantMarkers({ customerId: holder.customer_id, entries: tenantEntries, callLogId, conn });
   }
   if (blocked) return { ...result, skipped: [{ reason: 'call_sms_blocked' }] };
-  for (const entry of eligibleEntries(v2Extraction, { excludePhones: [...excludePhones, holder.phone] })) {
+  for (const entry of eligibleEntries(v2Extraction, { excludePhones: [...excludePhones, holder.phone], visitOnlyPhones })) {
     if (await disclaimedNumberHeld(entry.phoneE164, conn, { strict: true })) { result.skipped.push({ reason: 'disclaimed_number' }); continue; }
     if (await suppressedNumber(entry.phoneKey, conn)) { result.skipped.push({ reason: 'suppressed' }); continue; }
     const fresh = {
@@ -335,7 +369,7 @@ async function recordTenantMarkersForCall({ customerId, call = {}, v2Extraction,
  * The call pipeline's entry, at the point it books the visit. Fail-soft: a write error leaves the person
  * unrecorded (nobody extra is texted) and never touches the booking. `blocked` is the call-level SMS verdict.
  */
-async function recordForCall({ scheduledServiceId, customerId, call, contactPhone = null, extracted = {}, v2Extraction, blocked = false }) {
+async function recordForCall({ scheduledServiceId, customerId, call, contactPhone = null, extracted = {}, v2Extraction, visitOnlyPhones = [], blocked = false }) {
   if (!gateLive() || !customerId) return null;
   try {
     const result = await recordForVisit({
@@ -344,6 +378,7 @@ async function recordForCall({ scheduledServiceId, customerId, call, contactPhon
       callLogId: call.id,
       v2Extraction,
       excludePhones: callerNumbers({ call, contactPhone, extractedPhone: extracted.phone, v2Extraction }),
+      visitOnlyPhones: collectVisitOnlyPhones(extracted, visitOnlyPhones),
       blocked,
     });
     if (result.recorded.length) logger.info(`[call-visit-recipient] ${result.recorded.length} recipient(s) recorded for visit ${scheduledServiceId}`);
@@ -378,22 +413,24 @@ async function materializeForVisit(scheduledServiceId, conn = db, { expectedCust
     // A row for a listed number that is NOT bound to the visit's current customer (never bound, or left over from a customer the
     // visit was moved away from) would hold the unique key and block the copy: delete it first, so the copy is a fresh row with a
     // NEW id and anything queued or minted under the old id (a held text, a claim, a tracker token) finds no row and drops.
+    const rolePlaceholders = VISIT_ONLY_TRANSACTION_ROLE_LIST.map(() => '?').join(', ');
     await trx.raw(
       `DELETE FROM ${TABLE} r
         USING scheduled_services s
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${live.map(() => '?').join(', ')}) AND r.scheduled_service_id = s.id
           AND r.customer_id IS DISTINCT FROM s.customer_id
-          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id AND c.listed_for_visits = true)`,
-      [scheduledServiceId, owner, ...live],
+          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id AND c.listed_for_visits = true AND LOWER(TRIM(COALESCE(c.role, ''))) NOT IN (${rolePlaceholders}))`,
+      [scheduledServiceId, owner, ...live, ...VISIT_ONLY_TRANSACTION_ROLE_LIST],
     );
     await trx.raw(
       `INSERT INTO ${TABLE} (scheduled_service_id, customer_id, phone_key, phone_e164, first_name, last_name, role, source, consent_version, call_log_id)
        SELECT s.id, s.customer_id, c.phone_key, c.phone_e164, c.first_name, c.last_name, c.role, ?, c.consent_version, c.call_log_id
          FROM scheduled_services s
          JOIN ${REMINDER_TABLE} c ON c.customer_id = s.customer_id AND c.listed_for_visits = true AND c.texts_stopped_at IS NULL
+           AND LOWER(TRIM(COALESCE(c.role, ''))) NOT IN (${rolePlaceholders})
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${LIVE_STATUSES.map(() => '?').join(', ')})
        ON CONFLICT (scheduled_service_id, phone_key) DO NOTHING`,
-      [REMINDER_SOURCE, scheduledServiceId, owner, ...LIVE_STATUSES],
+      [REMINDER_SOURCE, ...VISIT_ONLY_TRANSACTION_ROLE_LIST, scheduledServiceId, owner, ...LIVE_STATUSES],
     );
     // The visit moved to another customer while the copy ran: the copy may be incomplete for the new customer. Throw, so the
     // sender treats it as an unreadable recipient list (one staff bell), never a silent miss.
@@ -446,9 +483,13 @@ function stopFields(phoneKey, stops) {
   return { stopped: !!stop, stoppedAt: stop ? stop.texts_stopped_at : null, stoppedBy: stop ? stop.texts_stopped_by || null : null };
 }
 
-// The customer lists the number for every visit.
+// The customer lists the number for every visit (excluding transaction-only roles).
 async function listedBy(customerId, phoneKey, conn) {
-  return !!(await conn(REMINDER_TABLE).where({ customer_id: customerId, phone_key: phoneKey, listed_for_visits: true }).first('id'));
+  const placeholders = VISIT_ONLY_TRANSACTION_ROLE_LIST.map(() => '?').join(', ');
+  return !!(await conn(REMINDER_TABLE)
+    .where({ customer_id: customerId, phone_key: phoneKey, listed_for_visits: true })
+    .whereRaw(`LOWER(TRIM(COALESCE(role, ''))) NOT IN (${placeholders})`, VISIT_ONLY_TRANSACTION_ROLE_LIST)
+    .first('id'));
 }
 
 /**
@@ -529,7 +570,7 @@ async function ownedContact(row, visit, kind, conn, taken) {
   // A copy of the every-visit list grants only while the visit's CURRENT customer lists the number: a merge moves the visit
   // (and the copy) to an account that may not list them. Entries are never deleted, so this answer only ever widens when that
   // customer itself lists the person.
-  if (row.source === REMINDER_SOURCE && !(await listedBy(visit.customer_id, row.phone_key, conn))) return null;
+  if (row.source === REMINDER_SOURCE && (isTransactionOnlyRole(row.role) || !(await listedBy(visit.customer_id, row.phone_key, conn)))) return null;
   if (await declinedByRecipient({ customerId: visit.customer_id, phoneKey: row.phone_key, phoneE164: row.phone_e164, purpose: KINDS[kind].purpose, conn })) return null;
   const windowStart = visit.window_start ? String(visit.window_start).slice(0, 5) : null;
   const scheduledDate = dateOnlyString(visit.scheduled_date);

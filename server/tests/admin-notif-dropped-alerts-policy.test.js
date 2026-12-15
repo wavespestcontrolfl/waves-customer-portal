@@ -37,6 +37,7 @@ jest.mock('../services/customer-contact', () => ({
   firstNameFrom: jest.requireActual('../services/customer-contact').firstNameFrom,
   prefsUnavailable: jest.requireActual('../services/customer-contact').prefsUnavailable,
   PREFS_UNAVAILABLE: jest.requireActual('../services/customer-contact').PREFS_UNAVAILABLE,
+  enRouteTrackerVarsForContact: jest.requireActual('../services/customer-contact').enRouteTrackerVarsForContact,
 }));
 jest.mock('../services/recipient-optin', () => ({
   filterRecipientsByOptin: jest.fn(async (contacts) => contacts),

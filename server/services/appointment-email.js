@@ -24,7 +24,17 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const EmailTemplateLibrary = require('./email-template-library');
-const { getPrimaryContact, getAppointmentContacts, getServiceContactSlots, SERVICE_CONTACT_COLUMNS, PREFS_UNAVAILABLE, withAccountPrimaryContact } = require('./customer-contact');
+const {
+  getPrimaryContact,
+  getAppointmentContacts,
+  getServiceContactSlots,
+  slotExcludedFromAppointments,
+  excludedAppointmentIdentities,
+  emailWithheldFromReports,
+  SERVICE_CONTACT_COLUMNS,
+  PREFS_UNAVAILABLE,
+  withAccountPrimaryContact,
+} = require('./customer-contact');
 const { portalUrl: buildPortalUrl } = require('../utils/portal-url');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { propertyDisplayLabel } = require('../utils/property-display');
@@ -100,6 +110,7 @@ async function loadCustomer(customerId) {
       'state',
       'zip',
       'profile_label',
+      'contact_role',
       // Service-contact slots so the email fallback can reach the same recipients
       // the appointment SMS targets (getAppointmentContacts reads these).
       ...SERVICE_CONTACT_COLUMNS,
@@ -186,9 +197,11 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // a contact whose address happens to equal the holder's must not silence
   // the holder's notice (codex #6363 r23 security P2); an address both
   // added is the holder's.
+  const { emails: excludedEmails } = excludedAppointmentIdentities(customer);
   const add = (email, name, { holder = false } = {}) => {
     const value = clean(email);
     if (!isEmailLike(value)) return;
+    if (!holder && excludedEmails.has(value.toLowerCase())) return;
     const existing = recipients.find((r) => r.email.toLowerCase() === value.toLowerCase());
     if (existing) {
       if (holder) existing.holder = true;
@@ -202,8 +215,10 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // primary mailbox still gets the notice) but under the PRIMARY's name: a
   // greeting with the service contact's name on the primary's address
   // mislabels the email (phone-only buyer/tenant slots made this common).
+  const safePrefs = prefs || {};
   const primary = getPrimaryContact(customer);
-  const slotEmailByRole = new Map(getServiceContactSlots(customer).map((s) => [s.role, s.email]));
+  const slots = getServiceContactSlots(customer);
+  const slotEmailByRole = new Map(slots.map((s) => [s.role, s.email]));
   // The contact's OWN choices (contact login, GATE_CONTACT_LOGIN): a slot
   // whose phone declined this purpose by email is left out of BOTH loops
   // below. Same fail-closed posture as an unreadable prefs row: hold.
@@ -214,7 +229,7 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // routing follows notification prefs alone (see the recipient spec in
   // tests/appointment-email-recipients.test.js).
   let declinedByContact = false;
-  for (const c of getAppointmentContacts(customer, prefs || {}, { skipConsentGate: true })) {
+  for (const c of getAppointmentContacts(customer, safePrefs, { skipConsentGate: true })) {
     if (declinedSlotRoles.has(c.role)) { declinedByContact = true; continue; }
     const ownEmail = slotEmailByRole.has(c.role) ? slotEmailByRole.get(c.role) : c.email;
     if (ownEmail) add(ownEmail, c.name, { holder: c.role === 'primary' });
@@ -223,15 +238,15 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // A service-contact slot can carry an email WITHOUT a phone, so it never appears
   // in the SMS contact list above — include those addresses too so an email-only
   // service contact can still receive the notice.
-  for (const slot of getServiceContactSlots(customer)) {
+  for (const slot of slots.filter((s) => !isSlotExcludedFromEmail(s, customer))) {
     if (declinedSlotRoles.has(slot.role)) { declinedByContact = true; continue; }
     add(slot.email, slot.name);
   }
   // Last resort: the primary customer email (e.g. email-only customer with no
   // appointment phone contacts at all). Never when a contact's OWN decline
-  // emptied the list: that would reroute the notice to a holder who turned
-  // their appointment notices off (codex #6363 r2 P2).
-  if (!recipients.length && !declinedByContact) {
+  // emptied the list (codex #6363 r2 P2), nor when the holder explicitly opted
+  // out (appointment_notify_primary === false).
+  if (!recipients.length && !declinedByContact && safePrefs.appointment_notify_primary !== false) {
     add(primary.email, primary.name, { holder: true });
   }
   return recipients;
@@ -323,6 +338,15 @@ async function moveHoldLive(scheduledServiceId, renderedSlotMs = null) {
   return require('./visit-groups').appointmentSendHeld(scheduledServiceId, renderedSlotMs);
 }
 
+function isSlotExcludedFromEmail(slot, customer) {
+  return slotExcludedFromAppointments(slot, customer);
+}
+
+function sanitizeRecipientPayload(customer, recipient, eventType, payload) {
+  if (eventType !== 'appointment.en_route' || recipient?.holder) return payload;
+  return emailWithheldFromReports(customer, recipient?.email) ? { ...payload, track_url: '' } : payload;
+}
+
 async function sendTemplate({ customerId, templateKey, eventType, payload = {}, idempotencyKey, categories = [], triggerEventId, metadata = {}, recipientFilter = null, moveHoldServiceId = null, renderedSlotMs = null, scheduledServiceId = null, stillCurrent }) {
   // Street-level address hold (owner ruling 2026-10-01): no email about a visit that is a live
   // unconfirmed hold until the office confirms. Same predicate as the SMS send step; fails closed.
@@ -381,7 +405,7 @@ async function sendTemplate({ customerId, templateKey, eventType, payload = {}, 
       company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
       company_email: CONTACT_EMAIL,
       property_label: propertyLabel(customer),
-      ...payload,
+      ...sanitizeRecipientPayload(customer, recipient, eventType, payload),
     };
     // Per-recipient idempotency so a second recipient is not deduped against the
     // first. Hash the address to a bounded token — appending a full email could

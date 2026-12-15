@@ -4,6 +4,9 @@ const {
   getInvoiceEmailRecipients,
   getReceiptEmailRecipients,
   getServiceReportEmailRecipients,
+  contactWithheldFromReports,
+  enRouteTrackerVarsForContact,
+  emailWithheldFromReports,
 } = require('../services/customer-contact');
 
 const customer = {
@@ -371,6 +374,66 @@ describe('customer contact recipient routing', () => {
       service_contact2_name: 'Terry Again', service_contact2_email: 'TERRY@example.com', service_contact2_role: 'home_buyer',
     };
     expect(getServiceReportEmailRecipients(dup, {}).map((r) => r.email)).toEqual(['lana@example.com']);
+  });
+
+  test('real estate agent, realtor, listing agent, and home seller slots never get service report emails (owner 2026-12-15)', () => {
+    for (const role of ['real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      const slot = { ...customer, service_contact_role: role };
+      expect(getServiceReportEmailRecipients(slot, {}).map((r) => r.email)).toEqual(['lana@example.com']);
+      // Deny wins even if another slot repeats the agent's email under an allowed role.
+      const dup = { ...slot, service_contact2_name: 'Dup', service_contact2_email: 'TERRY@example.com', service_contact2_role: 'home_buyer' };
+      expect(getServiceReportEmailRecipients(dup, {}).map((r) => r.email)).toEqual(['lana@example.com']);
+      // Billing copy also respects withheld slot addresses while preserving the primary holder exception.
+      expect(getServiceReportEmailRecipients(slot, { service_report_notify_billing: true, billing_email: 'terry@example.com' }).map((r) => r.email))
+        .toEqual(['lana@example.com']);
+      expect(getServiceReportEmailRecipients(slot, { service_report_notify_billing: true, billing_email: 'lana@example.com' }).map((r) => r.email))
+        .toEqual(['lana@example.com']);
+    }
+    // Non-agent household contacts still receive reports.
+    expect(getServiceReportEmailRecipients({ ...customer, service_contact_role: 'spouse_partner' }, {}).map((r) => r.email))
+      .toEqual(['terry@example.com', 'lana@example.com']);
+  });
+
+  test('non-caller agents and sellers stay out of permanent appointment delivery, promoted caller agents stay eligible without holder tracker links (owner 2026-12-15)', () => {
+    for (const role of ['home_seller', 'listing_agent', 'real_estate_agent', 'realtor']) {
+      const slotCust = { ...customer, service_contact_role: role };
+      expect(getAppointmentContacts(slotCust, { appointment_notify_primary: false })).toEqual([]);
+      expect(getAppointmentContacts(slotCust, {}).map((c) => c.role)).toEqual(['primary']);
+      // Deny wins even if the same phone sits in an unlabeled earlier slot AND an excluded later slot.
+      const dupSlot = {
+        ...customer,
+        service_contact_role: null,
+        service_contact2_name: 'Dup Seller',
+        service_contact2_phone: customer.service_contact_phone,
+        service_contact2_role: role,
+      };
+      expect(getAppointmentContacts(dupSlot, { appointment_notify_primary: false })).toEqual([]);
+    }
+    // Promoted calling buyer-agent (tagged in server-owned promoted_caller_slot_phone_keys) stays eligible for appointment texts,
+    // while home_seller / listing_agent stay excluded even if somehow tagged.
+    const promotedAgent = {
+      ...customer,
+      service_contact_role: 'real_estate_agent',
+      service_preferences: { promoted_caller_slot_phone_keys: ['5552220000'] },
+    };
+    expect(getAppointmentContacts(promotedAgent, { appointment_notify_primary: false }).map((c) => c.role)).toEqual(['service_contact']);
+    expect(getAppointmentContacts({ ...promotedAgent, service_contact_role: 'home_seller' }, { appointment_notify_primary: false })).toEqual([]);
+    // Report-withheld slots (including promoted caller agents and tenants) never receive the holder /track/:token URL.
+    for (const role of ['tenant', 'real_estate_agent', 'realtor', 'listing_agent', 'home_seller']) {
+      const slotCust = { ...customer, service_contact_role: role };
+      expect(contactWithheldFromReports(slotCust, { role: 'service_contact', phone: customer.service_contact_phone })).toBe(true);
+      expect(enRouteTrackerVarsForContact(slotCust, { role: 'service_contact', phone: customer.service_contact_phone }, {
+        trackClause: 'Track live: https://go.test/l/tok\n\n', trackUrl: 'https://go.test/l/tok',
+      })).toEqual({ track_clause: '', track_url: '' });
+      expect(emailWithheldFromReports(slotCust, customer.service_contact_email)).toBe(true);
+    }
+    // Primary holder and spouse slot still receive the holder tracker URL.
+    const spouseCust = { ...customer, service_contact_role: 'spouse_partner' };
+    expect(contactWithheldFromReports(spouseCust, { role: 'primary', phone: customer.phone })).toBe(false);
+    expect(contactWithheldFromReports(spouseCust, { role: 'service_contact', phone: customer.service_contact_phone })).toBe(false);
+    expect(enRouteTrackerVarsForContact(spouseCust, { role: 'primary', phone: customer.phone }, {
+      trackClause: 'Track live: https://go.test/l/tok\n\n', trackUrl: 'https://go.test/l/tok',
+    })).toEqual({ track_clause: 'Track live: https://go.test/l/tok\n\n', track_url: 'https://go.test/l/tok' });
   });
 
   test('a property profile whose account role is unknown withholds every unlabeled contact', () => {

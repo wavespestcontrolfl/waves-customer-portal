@@ -9918,7 +9918,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 <div className="text-ui-label text-ink-secondary break-all">{[contact.phone, contact.email].filter(Boolean).join(" · ")}</div>
                 <div className="text-ui-label text-ink-secondary">{summaryFor(contact)}</div>
                 {contact.reportsWithheld && (
-                  <div className="text-ui-label text-ink-secondary">Service reports are withheld from this contact (tenant or managed-account rule).</div>
+                  <div className="text-ui-label text-ink-secondary">Service reports are withheld from this contact (tenant, real estate agent, seller, or managed-account rule).</div>
                 )}
                 {!contact.phone && (
                   <div className="text-ui-label text-ink-secondary">Email-only contact: choices are kept by phone number, so there is nothing to set here.</div>
