@@ -458,12 +458,14 @@ async function bookingRainPlan({
 const LABEL_WAIT_MS = 1500;
 const RANK_WAIT_MS = 2500;
 const RANK_NWS_MS = 1200;
-function boundedHourlyRain(la, ln, ranking = false) {
-  const { getHourlyRainOutlook } = require('../weather-forecast');
-  const opts = ranking ? { budgetMs: RANK_WAIT_MS, nwsBudgetMs: RANK_NWS_MS } : undefined;
+function boundedHourlyRain(la, ln, ranking = false, { nwsOnly = false } = {}) {
+  const { getHourlyRainOutlook, getNwsHourlyRain } = require('../weather-forecast');
+  const read = nwsOnly
+    ? (typeof getNwsHourlyRain === 'function' ? getNwsHourlyRain(la, ln) : Promise.resolve(null))
+    : getHourlyRainOutlook(la, ln, ranking ? { budgetMs: RANK_WAIT_MS, nwsBudgetMs: RANK_NWS_MS } : undefined);
   let timer;
   return Promise.race([
-    getHourlyRainOutlook(la, ln, opts).catch(() => null),
+    read.catch(() => null),
     new Promise((resolve) => { timer = setTimeout(resolve, ranking ? RANK_WAIT_MS + 100 : LABEL_WAIT_MS, null); }),
   ]).finally(() => clearTimeout(timer));
 }

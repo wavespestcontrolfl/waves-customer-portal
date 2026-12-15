@@ -2362,23 +2362,34 @@ payload omits `display_tier`. The forecast (NWS hourly, Open-Meteo
 when NWS fails) is read at the request's own coordinates under a 2.5 s
 bound, and never logged with coordinates. Outbound cost on these
 unauthenticated routes is bounded three ways: nothing is read until the
-slot search has produced a candidate inside the 3 dates; the coordinates
+slot search has produced a candidate inside the 3 dates (or on Day 4 for a
+lawn booking's prior-24h check, which reads free NWS hourly only and never
+widens the paid Open-Meteo backup past the 3-day horizon); the coordinates
 must fall inside the service area's coarse box (`service-area.js`); and at
 most 60 reads start per minute per process, past which the build keeps
 route-score order. Fail open on every error.
 The estimate page's slot list (`estimate-slot-availability.js`
 `getAvailableSlots`, behind the estimate token routes that list and search
 slots) applies the same rules, service-area check and budget: with a
-slot inside the 3 dates, confirmed forecast-wet outdoor slots (`tier >= 2`,
-60%+ hourly chance of rain across the visit plus 2 h dry window) are no
-longer pinned at card #1 or scarce-first-day slots when drier slots exist
-(owner 2026-12-14). Drier slots lead with their normal soonest/scarce-day
+slot inside the check horizon, confirmed forecast-wet outdoor slots (`tier >= 2`,
+60%+ hourly chance of rain across the visit plus 2 h dry window for pest/mosquito,
+3 h for tree & shrub, or 24 h before/after inside the trusted 3-day horizon for
+all lawn, lawn re-service, one-time lawn, and foliar weed jobs — owner 2026-12-14)
+are no longer pinned at card #1 or scarce-first-day slots when drier slots exist.
+Drier slots lead with their normal soonest/scarce-day
 pinning (and `metadata.firstDayAvailability` advances to the lead dry day
 when the entire earliest day is wet so the scarcity badge matches the cards
 shown), while confirmed-wet outdoor slots trail behind them carrying
 `display_tier: 2` (which the picker's best-times strip sorts by first) and
 remain selectable in `calendarPool` and whenever every available slot is
-wet (the list never empties). Unknown-inside-horizon (`tier 1`) and
+wet (the list never empties). For lawn, lawn re-service, one-time lawn, and
+foliar weed bookings on multi-day customer pickers (`/book`, `/reservice/:token`,
+`/reschedule/:token`, `/estimates/:token`), slots within 24 hours after >=0.10"
+of measured ASOS rainfall at the nearest SWFL station (read from the
+background-cached `weather.asos_observed_recent` setting, zero outbound HTTP on
+public requests) are hidden whenever at least one non-hidden slot survives
+(never emptying any picker; single-day views and commit re-validations never
+re-hide). Unknown-inside-horizon (`tier 1`) and
 rain-OK (`prefer`) slots keep normal lead pinning, with slots behind the
 lead cards reordered by rain fit as before. The token gate, rate limits,
 signed `slotId`s, reserve and commit checks are unchanged. The result rides

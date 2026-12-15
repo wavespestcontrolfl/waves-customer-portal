@@ -266,9 +266,20 @@ async function fullRangeForLimit(svc, limit, range, config) {
 }
 
 // { availability, payload } for a list this page returns: the days the limit
-// drops are removed and `payload` carries `moveLimit` (or nothing).
+// drops are removed FIRST on the unfiltered availability (matching fullRangeForLimit
+// and confirmation MOVE_LIMIT), then deferred observed-rain lawn hiding runs on the
+// surviving post-limit calendar (never emptying it).
 function applyMoveLimit(limit, full, shown, range) {
-  return moveLimits.applyLimit(limit, full, shown, { rangeTo: range.rangeTo });
+  const { applyDeferredObservedWetHide } = require('../services/scheduling/customer-rain-rank');
+  const limited = moveLimits.applyLimit(limit, full, shown, { rangeTo: range.rangeTo });
+  const availability = applyDeferredObservedWetHide(limited.availability, shown);
+  if (!limited.payload?.moveLimit || !full) return { ...limited, availability };
+  const fullKept = limited.payload.moveLimit.laterByOffice ? moveLimits.withinLimit(full, limit.lastDate) : full;
+  const fullVisible = applyDeferredObservedWetHide(fullKept, full);
+  return {
+    availability,
+    payload: { moveLimit: { ...limited.payload.moveLimit, noTimeSoon: moveLimits.noTimeSoon(fullVisible) } },
+  };
 }
 
 // True when the visit is not on the date, start, status and plan cadence this
@@ -896,6 +907,17 @@ function rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMak
   return !svc.visit_id && !pickerMayReanchor(svc, rangeFrom, rangeTo, singleMove);
 }
 
+function rescheduleEligibleDateFor(svc) {
+  if (svc.recurring_pattern === 'seasonal_feb_oct') {
+    return (d) => { const m = Number(String(d || '').slice(5, 7)); return m >= 2 && m <= 10; };
+  }
+  if (svc.recurring_pattern === 'lawn_rounds_9') {
+    const scheduled = apptDateStr(svc.scheduled_date);
+    return (d) => !SmartRebooker.leavesOwnRound('lawn_rounds_9', scheduled, apptDateStr(d));
+  }
+  return null;
+}
+
 async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
@@ -926,6 +948,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
   const serviceKey = normalizeBookingServiceKey(svc.service_type);
   const serviceIdentity = { catalogServiceKey: svc.service_key_snapshot || null, serviceType: svc.service_type || null };
   const allowMakeRoomOffer = rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMakeRoom);
+  const eligibleDate = rescheduleEligibleDateFor(svc);
   const availability = await buildBookingAvailability({
     lat,
     lng,
@@ -976,23 +999,14 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     ...pickSlotCount(svc),
     // The visit's own technician, else the line and territory ranking.
     ...(await offerTechnicianScope(svc)),
+    ...(eligibleDate ? { eligibleDate } : {}),
     mintSignedOffers: false,
   });
-  // A seasonal (Feb–Oct) series visit must not be OFFERED a Nov–Jan target —
-  // the commit path (SmartRebooker.reschedule / rescheduleSeries) refuses
-  // them for self-serve callers, so listing them would only 409 at commit
-  // (codex r10 P1). Filters every caller: the GET list, find-slots search.
-  if (availability && svc.recurring_pattern === 'seasonal_feb_oct') {
-    const inSeason = (d) => { const m = Number(String(d || '').slice(5, 7)); return m >= 2 && m <= 10; };
-    availability.days = (availability.days || []).filter((day) => inSeason(day.date));
-    availability.slots = (availability.slots || []).filter((slot) => inSeason(slot.date || slot.day));
-  }
-  // A lawn_rounds_9 visit stays inside its round (SmartRebooker refuses a
-  // non-admin move out of it), so the picker only lists the round's days.
-  if (availability && svc.recurring_pattern === 'lawn_rounds_9') {
-    const inRound = (d) => !SmartRebooker.leavesOwnRound('lawn_rounds_9', apptDateStr(svc.scheduled_date), String(d || '').slice(0, 10));
-    availability.days = (availability.days || []).filter((day) => inRound(day.date));
-    availability.slots = (availability.slots || []).filter((slot) => inRound(slot.date || slot.day));
+  // Seasonal (Feb–Oct) and lawn_rounds_9 visits only offer dates the commit path accepts
+  // (codex r10 P1; also passed as eligibleDate above so observed-rain hiding never empties the round).
+  if (availability && eligibleDate) {
+    availability.days = (availability.days || []).filter((day) => eligibleDate(day.date));
+    availability.slots = (availability.slots || []).filter((slot) => eligibleDate(slot.date || slot.day));
   }
   return availability;
 }

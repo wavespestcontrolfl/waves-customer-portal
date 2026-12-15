@@ -173,16 +173,23 @@ test('an outdoor booking carries the rain tier for hours the forecast reads', as
     ] },
     { date: '2026-09-20', status: 'open', hours: [{ start_time: '14:00', end_time: '15:00', detour_minutes: 6, technician: ADAM }] },
   ];
-  const lawn = [{ name: 'Lawn Fertilization' }];
-  const listed = await buildOpenTimes(days, {
-    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn, deps: { hourlyRain: jest.fn(async () => hourly) },
+  const pest = [{ name: 'Pest Control' }];
+  const pestListed = await buildOpenTimes(days, {
+    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: pest, deps: { hourlyRain: jest.fn(async () => hourly) },
   });
-  // Sep 1 9 AM reads wet (tier 2), 2 PM dry (tier 0); Sep 20 is past the
-  // three-day horizon and competes on drive alone (tier 0).
-  expect(listed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 0], [0]]);
+  // Pest (2h tail): Sep 1 9 AM reads wet (tier 2), 2 PM dry (tier 0); Sep 20 is past the 3-day horizon (tier 0).
+  expect(pestListed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 0], [0]]);
+  // Lawn (24h before/after): morning rain on Sep 1 also makes Sep 1 2 PM wet (tier 2), while Sep 20 stays clear (tier 0).
+  const lawn = [{ name: 'Lawn Fertilization' }];
+  const lawnListed = await buildOpenTimes(days, {
+    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn,
+    deps: { hourlyRain: jest.fn(async () => hourly), recentObservedRain: async () => null },
+  });
+  expect(lawnListed.map((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([[2, 2], [0]]);
   // No forecast: no tiers.
   const blind = await buildOpenTimes(days, {
-    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn, deps: { hourlyRain: jest.fn(async () => null) },
+    today: '2026-08-31', lat: 27.4, lng: -82.5, serviceTypes: lawn,
+    deps: { hourlyRain: jest.fn(async () => null), recentObservedRain: async () => null },
   });
   expect(blind.flatMap((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([null, null, null]);
 });
