@@ -48,8 +48,7 @@ const VIRGINIA_END_HOUR = 17;
 const REAL_CUSTOMER_STAGES = ['active_customer', 'won', 'at_risk'];
 
 function isLeadCallFallbackLive() {
-  return typeof featureGates.leadCallFallbackLive === 'function'
-    && featureGates.leadCallFallbackLive() === true;
+  return featureGates.leadCallFallbackLive() === true;
 }
 
 function phoneDigits(phone) {
