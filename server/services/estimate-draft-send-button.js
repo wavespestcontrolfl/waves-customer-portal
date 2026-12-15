@@ -326,7 +326,7 @@ async function markPartialDeliveryPending(rowId, claimedVersion) {
 }
 
 async function closeFencedApproval(rowId, technicianId, claimedVersion) {
-  if (!claimedVersion || typeof NotificationService.markAdminDone !== 'function') {
+  if (!claimedVersion) {
     return { ok: true, message: 'Estimate approved and sent.', resolution: 'Approved and sent estimate' };
   }
   await NotificationService.markAdminDone([rowId], {
@@ -365,7 +365,7 @@ async function runApproveSend({ row, item, technicianId, claimedVersion }) {
   const callState = callId ? stateMap.get(String(callId)) : { rows: [], ready: true };
   const refusal = validatePinnedDraftForTap(est, args, callState);
   if (refusal) {
-    if (refusal.code === 'already_handled' && claimedVersion && typeof NotificationService.markAdminDone === 'function') {
+    if (refusal.code === 'already_handled' && claimedVersion) {
       await NotificationService.markAdminDone([row.id], {
         by: 'alert-button', resolution: 'Estimate already sent', role: 'admin', expectedVersion: claimedVersion,
       });
