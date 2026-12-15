@@ -829,7 +829,6 @@ function PhotosStep({ type, photos, busyPhotos, note, location, chipAnswers, onC
         ref={fileInputRef}
         type="file"
         accept="image/*"
-        capture="environment"
         multiple
         onChange={(e) => { onAddFiles(e.target.files); e.target.value = ''; }}
         style={{ display: 'none' }}

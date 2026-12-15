@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   customerAppUrl,
   initNativeLinks,
+  NATIVE_LINK_REFRESH_EVENT,
   navigateToCustomerUrl,
+  openExternalUrl,
+  registerNativeNavigator,
+  safeExternalUrl,
   sameOriginUrl,
 } from './nativeLinks';
 import { handleVitePreloadError, resetStaleChunkReloadForTests } from '../lib/staleChunkReload';
@@ -128,5 +132,56 @@ describe('nativeLinks', () => {
     expect(reload).toHaveBeenCalledTimes(1);
     resetStaleChunkReloadForTests();
     sessionStorage.clear();
+  });
+
+  it('uses the registered SPA navigator for customer app routes, keeps location.assign for /l/ and /r/ redirects, and dispatches refresh on current URL', () => {
+    const spaNav = vi.fn();
+    const unregister = registerNativeNavigator(spaNav);
+    const assign = vi.fn();
+    const originalLocation = window.location;
+    const onRefresh = vi.fn();
+    window.addEventListener(NATIVE_LINK_REFRESH_EVENT, onRefresh);
+    try {
+      vi.stubGlobal('location', { origin: originalLocation.origin, pathname: '/', search: '?tab=billing', hash: '', assign });
+      expect(navigateToCustomerUrl('/pay/tok123?from=push#top')).toBe(true);
+      expect(spaNav).toHaveBeenCalledWith('/pay/tok123?from=push#top');
+      expect(assign).not.toHaveBeenCalled();
+
+      // Server-redirect routes still use document navigation.
+      expect(navigateToCustomerUrl('/l/short-code')).toBe(true);
+      expect(assign).toHaveBeenCalledWith(`${originalLocation.origin}/l/short-code`);
+      expect(navigateToCustomerUrl('/r/review-code')).toBe(true);
+      expect(assign).toHaveBeenCalledWith(`${originalLocation.origin}/r/review-code`);
+
+      // Tapping a notification for the already-displayed URL dispatches a refresh event.
+      expect(navigateToCustomerUrl('/?tab=billing')).toBe(false);
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+      expect(onRefresh.mock.calls[0][0].detail).toEqual({ path: '/?tab=billing' });
+    } finally {
+      unregister();
+      window.removeEventListener(NATIVE_LINK_REFRESH_EVENT, onRefresh);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('safeExternalUrl and openExternalUrl validate allowed protocols and click a real anchor', () => {
+    expect(safeExternalUrl('https://www.wavespestcontrol.com/quote/')).toBe('https://www.wavespestcontrol.com/quote/');
+    expect(safeExternalUrl('http://example.com/a')).toBe('http://example.com/a');
+    expect(safeExternalUrl('mailto:contact@wavespestcontrol.com')).toBe('mailto:contact@wavespestcontrol.com');
+    expect(safeExternalUrl('tel:+19412975749')).toBe('tel:+19412975749');
+    expect(safeExternalUrl('sms:+19412975749')).toBe('sms:+19412975749');
+    expect(safeExternalUrl('javascript:alert(1)')).toBeNull();
+    expect(safeExternalUrl('data:text/html,hi')).toBeNull();
+    expect(safeExternalUrl('/relative')).toBeNull();
+
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      expect(openExternalUrl('https://www.wavespestcontrol.com/quote/')).toBe(true);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(openExternalUrl('javascript:alert(1)')).toBe(false);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      clickSpy.mockRestore();
+    }
   });
 });

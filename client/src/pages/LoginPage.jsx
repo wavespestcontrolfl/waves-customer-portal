@@ -8,6 +8,7 @@ import { useGlassSurface } from '../glass/glass-engine';
 import { usePageTitle } from '../hooks/useNoIndexMeta';
 import { WavesShell } from '../components/brand';
 import { isNativeApp } from '../native/platform';
+import { ESTIMATE_QUOTE_URL } from '../lib/estimateMarketingRedirects';
 
 const SUPPORT_LINKS = [
   { label: 'Call', href: 'tel:+19412975749', icon: 'phone' },
@@ -63,6 +64,28 @@ function LoginCardHeader({ step, phone }) {
             : `If you receive a code at ${phone}, enter it below.`}
         </p>
       </div>
+    </div>
+  );
+}
+
+function SupportLinks({ native }) {
+  return (
+    <div className="portal-login-help" aria-label="Support links" data-glass="soft" style={{ position: 'relative' }}>
+      {SUPPORT_LINKS.map((link) => {
+        const external = native && link.href === '/estimate';
+        return (
+          <a
+            key={link.label}
+            href={external ? ESTIMATE_QUOTE_URL : link.href}
+            {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+            data-glass="chip"
+            style={{ position: 'relative' }}
+          >
+            <Icon name={link.icon} size={15} strokeWidth={2} />
+            {link.label}
+          </a>
+        );
+      })}
     </div>
   );
 }
@@ -222,6 +245,7 @@ export default function LoginPage() {
   const submitDisabled = step === 'phone' ? !phoneReady || sending : !codeReady || sending;
   const friendlyError = normalizeAuthError(error);
   const busyLabel = step === 'phone' ? 'Sending code...' : 'Verifying code...';
+  const native = isNativeApp();
 
   if (isAuthenticated) return null;
 
@@ -739,14 +763,7 @@ export default function LoginPage() {
             )}
           </div>
 
-          <div className="portal-login-help" aria-label="Support links" data-glass="soft" style={{ position: 'relative' }}>
-            {SUPPORT_LINKS.map(link => (
-              <a key={link.label} href={link.href} data-glass="chip" style={{ position: 'relative' }}>
-                <Icon name={link.icon} size={15} strokeWidth={2} />
-                {link.label}
-              </a>
-            ))}
-          </div>
+          <SupportLinks native={native} />
 
           <StoreBadges />
         </section>

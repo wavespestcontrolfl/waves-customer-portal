@@ -1,3 +1,6 @@
+import { isNativeApp } from '../native/platform';
+import { openExternalUrl } from '../native/nativeLinks';
+
 export function getSetupIntentActionUrl(setupIntent) {
   const nextAction = setupIntent?.next_action;
   return nextAction?.verify_with_microdeposits?.hosted_verification_url
@@ -34,9 +37,24 @@ export function clearReturnedSetupIntent() {
   window.history.replaceState({}, '', url.toString());
 }
 
+function isCrossOriginUrl(rawUrl) {
+  try {
+    const target = new URL(rawUrl, window.location.href);
+    return target.origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export function redirectToSetupIntentAction(setupIntent) {
   const actionUrl = getSetupIntentActionUrl(setupIntent);
   if (!actionUrl) return false;
+  // In Capacitor WKWebView (limitsNavigationsToAppBoundDomains), assigning
+  // window.location to stripe.com strands or blocks the webview; hand external
+  // hosted verification URLs to Safari/system browser instead.
+  if (isNativeApp() && isCrossOriginUrl(actionUrl)) {
+    return openExternalUrl(actionUrl);
+  }
   window.location.assign(actionUrl);
   return true;
 }

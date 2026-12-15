@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  native: true,
+  token: 'tok-1',
+  connectionState: vi.fn(async () => 'granted'),
+  requestPermission: vi.fn(async () => 'granted'),
+  getCustomerPushStatus: vi.fn(async () => ({ available: true, enabled: true, fresh: true })),
+}));
+
+vi.mock('../native/nativePush', () => ({
+  isNativeApp: () => mocks.native,
+  nativePushConnectionState: mocks.connectionState,
+  requestNativePushPermission: mocks.requestPermission,
+}));
+
+vi.mock('../utils/api', () => ({
+  default: {
+    get token() { return mocks.token; },
+    getCustomerPushStatus: mocks.getCustomerPushStatus,
+  },
+}));
+
+import useAppNotifications, { clearAppNotificationCache } from './useAppNotifications';
+
+function Consumer({ customerId = 'cust-1', onValue }) {
+  const value = useAppNotifications(true, customerId);
+  onValue?.(value);
+  return null;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  clearAppNotificationCache();
+  mocks.native = true;
+  mocks.token = 'tok-1';
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('useAppNotifications deduplication & TTL cache', () => {
+  it('dedupes concurrent mounts and rapid visibilitychange + focus events into one probe within 15s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let resolveConn;
+    mocks.connectionState.mockImplementationOnce(() => new Promise((r) => { resolveConn = r; }));
+
+    const seen = [];
+    render(
+      <>
+        <Consumer customerId="cust-1" onValue={(v) => { seen[0] = v; }} />
+        <Consumer customerId="cust-1" onValue={(v) => { seen[1] = v; }} />
+        <Consumer customerId="cust-1" onValue={(v) => { seen[2] = v; }} />
+      </>,
+    );
+
+    expect(mocks.connectionState).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveConn('granted'); });
+    await waitFor(() => expect(seen[2]?.ready).toBe(true));
+    expect(mocks.getCustomerPushStatus).toHaveBeenCalledTimes(1);
+
+    // Rapid visibilitychange + focus burst within 15s hits cache, zero extra calls.
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(mocks.connectionState).toHaveBeenCalledTimes(1);
+    expect(mocks.getCustomerPushStatus).toHaveBeenCalledTimes(1);
+
+    // Explicit refresh() invalidates the cache immediately.
+    await act(async () => { seen[0].refresh(); });
+    await waitFor(() => expect(mocks.connectionState).toHaveBeenCalledTimes(2));
+
+    // After 15s TTL expires, focus triggers a fresh read once across all 3 consumers.
+    await vi.advanceTimersByTimeAsync(16_000);
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(mocks.connectionState).toHaveBeenCalledTimes(3));
+  });
+
+  it('invalidates the cache on enable() and scopes entries per customerId/token', async () => {
+    let latest;
+    const { rerender } = render(<Consumer customerId="cust-1" onValue={(v) => { latest = v; }} />);
+    await waitFor(() => expect(latest?.ready).toBe(true));
+    expect(mocks.connectionState).toHaveBeenCalledTimes(1);
+
+    await act(async () => { await latest.enable(); });
+    await waitFor(() => expect(mocks.connectionState).toHaveBeenCalledTimes(2));
+
+    rerender(<Consumer customerId="cust-2" onValue={(v) => { latest = v; }} />);
+    await waitFor(() => expect(mocks.connectionState).toHaveBeenCalledTimes(3));
+  });
+});
