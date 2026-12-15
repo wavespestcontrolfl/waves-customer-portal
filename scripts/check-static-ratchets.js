@@ -9,6 +9,7 @@
  *   2. admin-alert-raw-callsite (scripts/lib/static-ratchet-matchers.js)
  *   3. date-arithmetic-home (scripts/lib/static-ratchet-matchers.js)
  */
+const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const acorn = require('acorn');
@@ -31,12 +32,15 @@ const ADMIN_ALERT_BASELINE = 'server/tests/fixtures/admin-alert-raw-callsites.js
 const DATE_BASELINE = 'server/tests/fixtures/date-arithmetic-homes.json';
 const ALL_BASELINES = new Set([COMPAT_BASELINE, ADMIN_ALERT_BASELINE, DATE_BASELINE]);
 
+const MATCHER_FILES = ['scripts/lib/compat-shim-scan.js', 'scripts/lib/static-ratchet-matchers.js'];
+const LOADED_MATCHER_TEXT = new Map(
+  MATCHER_FILES.map((rel) => [rel, fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8')]),
+);
 const DATE_HOME_RELS = new Set(DATE_HOMES.map((h) => `server/${h}`));
 const FULL_SCAN_TRIGGERS = new Set([
   ...ALL_BASELINES,
   ...DATE_HOME_RELS,
-  'scripts/lib/compat-shim-scan.js',
-  'scripts/lib/static-ratchet-matchers.js',
+  ...MATCHER_FILES,
   'scripts/check-static-ratchets.js',
   'server/tests/internal-compat-shim-ratchet.test.js',
   'server/tests/admin-alert-raw-callsite-ratchet.test.js',
@@ -200,6 +204,10 @@ function readLiteralExportMap(objExpr, rel, bindings, mutated, errors) {
       errors.push(`[date-arithmetic-home] ${rel}: unsupported computed key in module.exports`);
       return new Map();
     }
+    if (prop.kind !== 'init') {
+      errors.push(`[date-arithmetic-home] ${rel}: unsupported accessor "${k}" in module.exports`);
+      return new Map();
+    }
     exportMap.set(k, classifyLiteralExportValue(prop, k, rel, bindings, mutated, errors));
   }
   return exportMap;
@@ -360,6 +368,22 @@ function classifyDiffEntries(entries) {
   return { changedFiles: [...new Set(changedFiles)], deletedFiles, needFullScan };
 }
 
+function checkMatcherParity(blobs, deletedFiles, head) {
+  const deletedSet = new Set(deletedFiles);
+  const out = [];
+  for (const rel of MATCHER_FILES) {
+    const committed = blobs.get(rel);
+    if (committed == null) {
+      if (deletedSet.has(rel)) out.push(`[static-ratchets] required matcher ${rel} was deleted in ${head.slice(0, 9)}`);
+      continue;
+    }
+    if (committed !== LOADED_MATCHER_TEXT.get(rel)) {
+      out.push(`[static-ratchets] loaded ${rel} differs from committed ${head.slice(0, 9)} — commit/stash matcher edits or check out the pushed branch`);
+    }
+  }
+  return out;
+}
+
 function runStaticRatchets({ cwd, base, head }) {
   let mergeBase;
   try { mergeBase = gitStrict(cwd, ['merge-base', base, head]).trim(); } catch (err) {
@@ -372,7 +396,9 @@ function runStaticRatchets({ cwd, base, head }) {
   const rawTargets = needFullScan ? gitStrict(cwd, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'server', 'client/src']).split('\0').filter(Boolean) : changedFiles;
   const targetFiles = rawTargets.filter((rel) => isCompatSource(rel) || isServerJs(rel, ADMIN_ALERT_SKIP_DIRS));
   if (!needFullScan && deletedFiles.length === 0 && targetFiles.length === 0) return { ok: true, skipped: false, failures: [] };
-  const blobs = batchReadBlobs(cwd, head, [...ALL_BASELINES, ...DATE_HOME_RELS, ...targetFiles]);
+  const blobs = batchReadBlobs(cwd, head, [...MATCHER_FILES, ...ALL_BASELINES, ...DATE_HOME_RELS, ...targetFiles]);
+  const matcherErrors = checkMatcherParity(blobs, deletedFiles, head);
+  if (matcherErrors.length > 0) return { ok: false, skipped: false, failures: matcherErrors };
   const { rules: dateRules, errors: dateRuleErrors } = resolveDateRules(blobs);
   const failures = [
     ...dateRuleErrors,

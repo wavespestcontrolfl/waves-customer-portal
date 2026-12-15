@@ -304,6 +304,28 @@ describe('scripts/check-static-ratchets.js', () => {
     const reexportRes = runStaticRatchets({ cwd: dir, base: baseSha, head: reexportHead });
     expect(reexportRes.ok).toBe(false);
     expect(reexportRes.failures.join('\n')).toContain('cannot statically verify dynamic or non-constant date/day export "customDate"');
+
+    // Getter/setter accessors on module.exports must be rejected (not treated as callable functions)
+    writeRel(
+      dir,
+      'server/utils/datetime-et.js',
+      'module.exports = { get addETDays() { return null; }, etDateString() {}, formatETDate() {}, etCalendarDaysUntil() {}, validCalendarDate() {} };\n',
+    );
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'getter accessor on addETDays']);
+    const getterHead = git(dir, ['rev-parse', 'HEAD']);
+    const getterRes = runStaticRatchets({ cwd: dir, base: baseSha, head: getterHead });
+    expect(getterRes.ok).toBe(false);
+    expect(getterRes.failures.join('\n')).toContain('unsupported accessor "addETDays"');
+
+    // Committed matcher differing from loaded disk matcher must fail closed
+    writeRel(dir, 'scripts/lib/static-ratchet-matchers.js', '// diverged matcher blob\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'diverge matcher file']);
+    const divergedHead = git(dir, ['rev-parse', 'HEAD']);
+    const divergedRes = runStaticRatchets({ cwd: dir, base: baseSha, head: divergedHead });
+    expect(divergedRes.ok).toBe(false);
+    expect(divergedRes.failures.join('\n')).toContain('loaded scripts/lib/static-ratchet-matchers.js differs from committed');
   });
 
   test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {
