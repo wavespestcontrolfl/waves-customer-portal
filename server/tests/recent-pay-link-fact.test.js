@@ -15,6 +15,7 @@ const {
 const { validateGroundedSmsDraft, solicitsSensitivePaymentDetails } = require('../services/sms-grounded-facts-guard');
 const paymentStatus = require('../services/payment-status-contract');
 const {
+  outgoingAmountsStale,
   paymentStatusVerdict,
   bodyNeedsPaymentRecheck,
   bodyHasPaymentStatusVocabulary,
@@ -544,8 +545,11 @@ describe('recentPayLinkFactLine, prompt rules, and teammate-promise guard', () =
     expect(safeThreadPointer.ok).toBe(true);
   });
 
-  test('deterministic sensitive-payment guard rejects direct and channel-qualified credential requests (including autoSendScopeBlock on ambiguous inbound) while allowing payment-page instructions', () => {
+  test('deterministic sensitive-payment guard rejects direct, abbreviated, bank-detail/login, and staff-edited credential requests while allowing payment-page instructions', async () => {
     for (const bad of [
+      'Please reply with your bank details.',
+      'Text me your bank login.',
+      'Send your acct # and routing #.',
       'Please enter your CVV here.',
       'Please send CVV.',
       'Can you send your CVV?',
@@ -569,6 +573,14 @@ describe('recentPayLinkFactLine, prompt rules, and teammate-promise guard', () =
       expect(bodyHasPaymentStatusVocabulary(bad)).toBe(true);
     }
 
+    // Staff-edited replies must ALSO be blocked from soliciting payment credentials
+    expect(await outgoingAmountsStale({
+      customerId: 'cust-100',
+      body: 'Please send your CVV.',
+      humanEditedBody: true,
+      dbh: baseDb(),
+    })).toEqual({ stale: true, reason: 'sensitive_payment_solicitation' });
+
     // Legitimate payment-page / Stripe verification email instructions stay allowed
     expect(solicitsSensitivePaymentDetails(COMPANY_FACTS[37])).toBe(false);
     expect(validateGroundedSmsDraft({ reply: COMPANY_FACTS[37], factsBlock: `COMPANY FACTS:\n- ${COMPANY_FACTS[37]}\nBILLING:\n` }).ok).toBe(true);
@@ -586,6 +598,8 @@ describe('recentPayLinkFactLine, prompt rules, and teammate-promise guard', () =
     for (const claim of [
       'Use the pay link we sent earlier.',
       'Use the pay links already in this thread.',
+      'Use the pay link in our last text.',
+      'Use the payment link from earlier.',
       'We already sent you a pay link.',
     ]) {
       expect(bodyNeedsPaymentRecheck(claim)).toBe(true);

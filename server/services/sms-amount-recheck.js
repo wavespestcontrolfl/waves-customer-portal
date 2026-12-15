@@ -293,6 +293,9 @@ async function photoCheckStale({ customerId, inboundSmsLogId = null, text, human
 // The copied fact sentences that are about no money (REPORT DELIVERY, PHOTO CHECK): each is rechecked against a fresh read and removed
 // before the money rules judge the rest. (an AI body = a prompt version on the decision, as for the Zelle rule)
 async function factSentencesStale({ customerId, inboundSmsLogId, body, promptVersion, humanEditedBody, dbh }) {
+  if (require('./sms-grounded-facts-guard').solicitsSensitivePaymentDetails(body)) {
+    return { stale: true, reason: 'sensitive_payment_solicitation' };
+  }
   const report = await reportDeliveryStale({ customerId, text: body, humanEditedBody, dbh });
   if (report.stale) return report;
   return photoCheckStale({ customerId, inboundSmsLogId, text: report.rest, humanEditedBody, aiBody: Boolean(promptVersion), dbh });
