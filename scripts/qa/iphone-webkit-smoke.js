@@ -139,16 +139,42 @@ async function runBookingFunnel(browser, baseUrl) {
     await waitForFonts(page);
 
     const step1Overflow = await assertNoHorizontalOverflow(page, 'book-step-1');
-    const step1Cta = await assertCtaTappableAndClear(page, page.getByRole('button', { name: /Find my best times/ }), 'book-step-1');
+    const findTimesBtn = page.getByRole('button', { name: /Find my best times/ });
+    const step1Cta = await assertCtaTappableAndClear(page, findTimesBtn, 'book-step-1');
     await page.screenshot({ path: path.join(artifactDir, 'book-step-1.png') });
     steps.push({ step: 'step-1', overflow: step1Overflow, cta: step1Cta });
 
-    for (const interaction of scenario.interactions || []) {
-      await interaction.run(page);
-      const overflow = await assertNoHorizontalOverflow(page, `book-${interaction.name}`);
-      await page.screenshot({ path: path.join(artifactDir, `book-${interaction.name}.png`) });
-      steps.push({ step: interaction.name, overflow });
-    }
+    // Step 2: enter address and touch-tap to load times
+    await page.getByPlaceholder('Start typing your address').fill('1200 Sample Lane, Venice, FL 34285');
+    await findTimesBtn.tap();
+    await page.getByText(/Tap a time/).first().waitFor({ timeout: 15000 });
+    steps.push({ step: 'step-2', overflow: await assertNoHorizontalOverflow(page, 'book-step-2') });
+    await page.screenshot({ path: path.join(artifactDir, 'book-step-2.png') });
+
+    // Step 3: touch-tap a slot and touch-tap Continue
+    const slotBtn = page.getByRole('button', { name: /^Choose 9:00 AM/ }).first();
+    await assertCtaTappableAndClear(page, slotBtn, 'book-step-2-slot');
+    await slotBtn.tap();
+    const nextBtn = page.getByRole('button', { name: /^Continue/ });
+    await assertCtaTappableAndClear(page, nextBtn, 'book-step-2-continue');
+    await nextBtn.tap();
+    await page.getByText('Your info', { exact: true }).waitFor({ timeout: 15000 });
+    steps.push({ step: 'step-3', overflow: await assertNoHorizontalOverflow(page, 'book-step-3') });
+    await page.screenshot({ path: path.join(artifactDir, 'book-step-3.png') });
+
+    // Step 4: fill contact info and touch-tap Confirm booking
+    await page.locator('#book-phone').fill('(941) 555-0142');
+    await page.locator('#book-first-name').fill('Jordan');
+    await page.locator('#book-last-name').fill('Rivera');
+    await page.locator('#book-email').fill('jordan.rivera@example.com');
+    await page.locator('#book-notes').fill('Gate code 1234 — friendly dog in the back yard.');
+    const confirmBtn = page.getByRole('button', { name: /^Confirm booking/ });
+    const confirmCta = await assertCtaTappableAndClear(page, confirmBtn, 'book-step-3-confirm');
+    await confirmBtn.tap();
+    await page.getByText("You're booked!", { exact: true }).waitFor({ timeout: 15000 });
+    steps.push({ step: 'step-4', overflow: await assertNoHorizontalOverflow(page, 'book-step-4'), cta: confirmCta });
+    await page.screenshot({ path: path.join(artifactDir, 'book-step-4.png') });
+
     assertCleanTracker(tracker, 'booking');
     return { name: 'booking', url: scenario.url, passed: true, steps, tracker };
   } finally {
@@ -171,13 +197,16 @@ async function runEstimateFunnel(browser, baseUrl) {
     const overflow = await assertNoHorizontalOverflow(page, 'estimate-initial');
     await page.screenshot({ path: path.join(artifactDir, 'estimate-top.png') });
 
-    // Locate the primary customer booking/approval action button, confirm it
-    // is unobstructed and tappable on iPhone Safari, and exercise a real tap.
-    const primaryCta = page.getByRole('button', { name: /Approve|Book|Select|Schedule|Choose/i }).first();
+    // Confirm the post-approval prompt is NOT shown before tapping, then touch-tap
+    // the exact primary approval button and assert the banner appears.
+    const pickTimeBanner = page.getByText('Pick a visit time below to approve your plan.', { exact: true });
+    assert.equal(await pickTimeBanner.count(), 0, 'estimate: pick-time banner must not render before tapping Approve');
+
+    const primaryCta = page.getByRole('button', { name: 'Approve my plan and schedule', exact: true });
     const ctaCheck = await assertCtaTappableAndClear(page, primaryCta, 'estimate-primary-cta');
     await page.screenshot({ path: path.join(artifactDir, 'estimate-cta.png') });
-    await primaryCta.click();
-    await page.getByText(/9:00 AM|Choose|Pick a time|arrival window/i).first().waitFor({ timeout: 15000 });
+    await primaryCta.tap();
+    await pickTimeBanner.waitFor({ state: 'visible', timeout: 15000 });
     const postTapOverflow = await assertNoHorizontalOverflow(page, 'estimate-after-cta-tap');
     await page.screenshot({ path: path.join(artifactDir, 'estimate-slots.png') });
     steps.push({ step: 'initial', overflow, cta: ctaCheck });
@@ -191,7 +220,6 @@ async function runEstimateFunnel(browser, baseUrl) {
 }
 
 async function main() {
-  fs.rmSync(artifactDir, { recursive: true, force: true });
   fs.mkdirSync(artifactDir, { recursive: true });
   const report = { ...evidence(root), engine: 'webkit', device: 'iPhone 14', passed: false, journeys: [] };
   let server;
