@@ -163,7 +163,7 @@ describe('GATE_SMS_REAL_ANSWERS off — byte-identical to v11', () => {
 
   test('PROMPT_VERSION export stays house_voice_v11 (the live/default cohort identity)', () => {
     expect(PROMPT_VERSION).toBe('house_voice_v11');
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers101n');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers105n');
     expect(REAL_ANSWERS_PROMPT_VERSION).not.toBe(PROMPT_VERSION);
   });
 
@@ -914,7 +914,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     });
 
     expect(getAvailableSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'cust-1' });
-    expect(result.promptVersion).toBe('house_voice_v12_real_answers101n');
+    expect(result.promptVersion).toBe('house_voice_v12_real_answers105n');
     expect(result.factsBlock).toContain('OPEN TIMES (real, bookable slots, ET');
     // the 2-hour customer-facing arrival window, never the raw 1-hour slot
     expect(result.factsBlock).toContain('Tuesday, September 29: 9:00 AM - 11:00 AM');
@@ -1381,7 +1381,7 @@ describe('draftShadowReply — customer.city flows to OPEN TIMES; prompt_version
     const { insertedRows, getAvailableSlots } = await runDraft({ gateOn: true, city: 'Venice' });
     expect(getAvailableSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'customer-1' });
     expect(insertedRows).toHaveLength(1);
-    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers101n');
+    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers105n');
     expect(insertedRows[0].facts_block).toContain('OPEN TIMES (real, bookable slots, ET');
     expect(insertedRows[0].facts_block).toContain('Tuesday, September 29: 9:00 AM - 11:00 AM');
   });
@@ -1390,7 +1390,7 @@ describe('draftShadowReply — customer.city flows to OPEN TIMES; prompt_version
     const { insertedRows, getAvailableSlots } = await runDraft({ gateOn: true, schedulingIntent: false });
     expect(getAvailableSlots).not.toHaveBeenCalled();
     expect(insertedRows[0].facts_block).not.toContain('OPEN TIMES');
-    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers101n'); // the prompt rewrite still applies; only the section is withheld
+    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers105n'); // the prompt rewrite still applies; only the section is withheld
   });
 });
 
@@ -1731,7 +1731,7 @@ describe('system prompt, gate ON (Codex r3): no-appointment → OPEN TIMES; foll
     expect(prompt).not.toContain("no confirmed appointment is shown, do NOT name a time — say you'll confirm it");
     expect(prompt).toContain('ALWAYS add {"type":"escalate","note":"<short reason>"} to intended_actions so a person owns it');
     expect(prompt).not.toContain('followup_promised');
-    expect(prompt).toContain('copy the matching "Payment status sentences" line from BILLING (it carries the exact amount) and add {"type":"send_payment_link"}. PENDING ESTIMATE carries no amounts here');
+    expect(prompt).toContain('copy the matching "Payment status sentences" line from BILLING (it carries the exact amount) and add {"type":"send_payment_link"} (unless BILLING\'s Recent pay link line says a live pay link covering their open balance was already delivered in this thread and they are not asking for it again). PENDING ESTIMATE carries no amounts here');
     expect(prompt).not.toContain('exact amount from BILLING or PENDING ESTIMATE');
   });
 
