@@ -81,6 +81,7 @@ import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
+import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
 
 // The estimate a roof read belongs to: a draft saved this session, or a reopened estimate only while the form
 // still shows that estimate's saved address (an edited address is a different roof). The panel is keyed on the
@@ -3110,7 +3111,7 @@ export default function EstimateToolViewV2({
   // response is compared against the address the form holds NOW before
   // anything (property autofill, customer match) applies.
   const formAddressRef = useRef("");
-  const [savedId, setSavedId] = useState(null);
+  const [savedId, setSavedId] = useState(null); const [exclusionStudio, setExclusionStudio] = useState(null); const exclusionStudioRevRef = useRef(0); const handleExclusionStudioChange = useCallback((s) => { exclusionStudioRevRef.current += 1; setExclusionStudio(s); setSavedId(null); setSavedViewUrl(null); }, []); const applyExclusionStudio = useCallback((p) => { setForm((prev) => applyStudioPricingToForm(prev, p)); setEstimate(null); setSavedId(null); setSavedViewUrl(null); }, []);
   const [savedViewUrl, setSavedViewUrl] = useState(null);
   useEffect(() => {
     formAddressRef.current = String(form.address || "");
@@ -3469,7 +3470,7 @@ export default function EstimateToolViewV2({
         setEnrichedProfile(scopeUnitParcelProfile(d.engineProfile) || null);
         forgetScopeAnswer();
         setLookupMeta(null);
-        setSatelliteData(null);
+        setSatelliteData(null); setExclusionStudio(null);
         // The stored result does not carry the server's tier-availability flag
         // (it is stamped on fresh calculate responses): restore it from the
         // edit source so the Good / Better / Best checkbox shows on a reopen.
@@ -3487,7 +3488,7 @@ export default function EstimateToolViewV2({
             ...(d.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
           }
           : null);
-        setSavedId(stale ? null : d.id);
+        setSavedId(stale ? null : d.id); setExclusionStudio(normalizeStudioState(d.exclusionStudio));
         setReopenNotice(notice);
         setSavedViewUrl(estimatePreviewUrlFromSave(d));
         setPriceRecomputeNotice(null);
@@ -3564,7 +3565,7 @@ export default function EstimateToolViewV2({
         setSavedViewUrl(null);
         setEnrichedProfile(null);
         forgetScopeAnswer();
-        setSatelliteData(null);
+        setSatelliteData(null); setExclusionStudio(null);
         setGroupAnchorId(null);
         setMoveSeed({ moveId, status: "ready", data: d, droppedDiscountLabel, error: "", estimateId: null });
       } catch (e) {
@@ -3598,7 +3599,7 @@ export default function EstimateToolViewV2({
     setLoadedLegacyPalmNutrition(false);
     setEnrichedProfile(null);
     forgetScopeAnswer();
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setEstimate(null);
     setSavedId(null);
     setSavedViewUrl(null);
@@ -3623,7 +3624,7 @@ export default function EstimateToolViewV2({
     lookupAbortRef.current?.abort();
     setEnrichedProfile(null);
     forgetScopeAnswer();
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setLookupStatus({ type: "", msg: "" });
     setSatelliteStatus({ type: "", msg: "" });
   }, [form.address]);
@@ -4535,7 +4536,7 @@ export default function EstimateToolViewV2({
     preLinkContactRef.current = null;
     resetSearchPick();
     setSatelliteStatus({ type: "", msg: "" });
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     // A fresh lead/customer prefill is a new job — never chain it into a
     // previous customer's multi-property group.
     setGroupAnchorId(null);
@@ -4904,7 +4905,7 @@ export default function EstimateToolViewV2({
     }));
     setEnrichedProfile(null);
     forgetScopeAnswer();
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setSatelliteStatus({ type: "", msg: "" });
     setLookupStatus({ type: "", msg: "" });
     setEstimate(null);
@@ -6133,7 +6134,7 @@ export default function EstimateToolViewV2({
       && !form._homeSqFtEdited && pricedSuiteSqFt > 0 && pricedSuiteSqFt !== Number(form.homeSqFt)
       ? { ...form, homeSqFt: String(pricedSuiteSqFt) }
       : form;
-    const savingForm = JSON.stringify(savingInputs);
+    const savingForm = JSON.stringify(savingInputs); const savingStudioRev = exclusionStudioRevRef.current;
     try {
       const E = estimateToSave;
       const quoteRequired = estimateRequiresQuote(E);
@@ -6177,7 +6178,7 @@ export default function EstimateToolViewV2({
         leadId: isEditRevision ? null : form.leadId || null,
         customerId: form.customerId || existingCustomerMatch?.id || null,
         estimateData: {
-          ...estimateDataPayload,
+          ...estimateDataPayload, ...studioSaveField(exclusionStudio),
           ...(savedFirstVisitDiscount.active
             ? {
               firstVisitDiscount: {
@@ -6306,10 +6307,10 @@ export default function EstimateToolViewV2({
       }
       savedFormRef.current = savingForm;
       // A slow save must not bless fields edited while it was in flight.
-      const stillCurrent = JSON.stringify(formRef.current) === savingForm;
+      const stillCurrent = isStudioSaveCurrent(formRef.current, savingForm, exclusionStudioRevRef.current, savingStudioRev);
       setSavedId(stillCurrent ? id : null);
       setSavedViewUrl(stillCurrent ? viewUrl : null);
-      clearSavedDraft();
+      clearSavedDraft(); void markStudioDraftsSynced(stillCurrent, id, form.address, exclusionStudio);
       onDraftSaved?.(id);
       // recomputeNotice + memberLinkageWarning ride along so saveAndSend can
       // gate the send on them — the banner state set above renders too late
@@ -6361,7 +6362,7 @@ export default function EstimateToolViewV2({
     setLoadedSavedPalmV2(null);
     setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
-    setRoofReadEpoch((n) => n + 1);
+    setRoofReadEpoch((n) => n + 1); setExclusionStudio(null);
     setForm((f) => ({
       ...f,
       ...clearedPropertyFields(),
@@ -6516,7 +6517,7 @@ export default function EstimateToolViewV2({
     preLinkContactRef.current = null;
     resetSearchPick();
     setSatelliteStatus({ type: "", msg: "" });
-    setSatelliteData(null);
+    setSatelliteData(null); setExclusionStudio(null);
     setCustomerSearch("");
     setCustomers([]);
     clearSavedDraft();
@@ -6554,7 +6555,7 @@ export default function EstimateToolViewV2({
       forgetScopeAnswer();
       setExistingCustomerMatch(source.customer || null);
       if (stale) setSavedId(null);
-      setReopenNotice(notice);
+      setReopenNotice(notice); setExclusionStudio(normalizeStudioState(source.exclusionStudio));
       setEditMode((current) => ({ ...current, status: source.status, editVersion: source.editVersion }));
       if (!source.editable) setEditLoadError(source.blockReason);
       // Same as the edit loader: the stored result carries no tier-availability
@@ -7274,7 +7275,7 @@ export default function EstimateToolViewV2({
                     // it — a later Unlink still restores what was typed
                     // (codex #3768 r4).
                     setSatelliteStatus({ type: "", msg: "" });
-                    setSatelliteData(null);
+                    setSatelliteData(null); setExclusionStudio(null);
                     setEstimate(null);
                     // A saved row priced on the cleared property is stale too.
                     setSavedId(null);
@@ -9662,7 +9663,7 @@ export default function EstimateToolViewV2({
                       estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)}
                       customerId={form.customerId || null}
                     />
-                  )}
+                  )}{<ExclusionStudioLauncher form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} />}
                   {(exclusionRoofStyleAvailable || form.exclRoofStyle) && (
                     <ExclusionRoofStyle
                       evidence={roofEvidenceLine(enrichedProfile) || roofEvidenceLine(estimate?.engineRequest?.profile)}
