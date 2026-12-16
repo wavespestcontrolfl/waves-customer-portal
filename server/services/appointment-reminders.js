@@ -895,7 +895,13 @@ async function runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, pre
   const dayOnly = tier === '72h' ? await dayOnlyForSend({ id: r.scheduled_service_id, startAt, reminder24hEnabled: reminder24hWillSend(prefs) }) : false;
   const stillOwnsClaim = lease.owns ? () => lease.vg.renewNotificationLease(svcVisitId, tierKey, lease.claim.token, { dedupeKey: lease.claim.dedupeKey }) : undefined;
   if (stillOwnsClaim && !(await stillOwnsClaim())) return false;
-  const ran = await withReminderSendFence(r, tier, async () => { await dispatchAdminOnSiteOnlyLeg({ kind: tier, customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, dayOnly, stillOwnsClaim }); return true; });
+  const sibs = lease.owns ? await db('scheduled_services').where({ visit_id: svcVisitId }).whereNotIn('status', ['cancelled', 'skipped', 'completed']).pluck('id') : [];
+  const targetIds = [...new Set([r.scheduled_service_id, ...sibs])];
+  const ran = await withReminderSendFence(r, tier, async () => {
+    const seen = new Set();
+    for (const sid of targetIds) await dispatchAdminOnSiteOnlyLeg({ kind: tier, customerId: r.customer_id, scheduledServiceId: sid, dayOnly, stillOwnsClaim, seenPhones: seen });
+    return true;
+  });
   if (lease.owns) await lease.vg.finalizeVisitNotification(svcVisitId, tierKey, ran === null ? 'retry' : 'sent', new Date(), lease.claim.token, { dedupeKey: lease.claim.dedupeKey });
   return ran !== null;
 }
@@ -916,14 +922,19 @@ async function handlePreferenceSkippedReminder({ r, svcVisitId, tier, apptTime, 
   if (closed === 0) logger.info(`[appt-remind] ${tier} preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
   else { logger.info(`[appt-remind] Skipping ${tier} reminder for ${r.scheduled_service_id} — disabled by customer preference`); results.skipped++; }
 }
-async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, stillOwnsClaim }) {
+async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, stillOwnsClaim, seenPhones }) {
   const vr = require('./call-visit-recipient');
   const recipientKind = vr.onsiteAutoTextsGateLive() && scheduledServiceId ? vr.kindForNotice(kind) : null;
   if (!recipientKind) return;
   try {
     if ((stillOwnsClaim && !(await stillOwnsClaim())) || await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
-    const gate = recipientKind === 'confirmation' ? async (c) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false)) ? 'skip' : 'send') : undefined;
-    await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: [], dayOnly: dayOnly === true, adminOnSiteOnly: true, ...(gate ? { gate } : {}) });
+    const gate = async (c) => {
+      if (seenPhones && seenPhones.has(c.phone)) return 'skip';
+      if (recipientKind === 'confirmation' && await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false)) return 'skip';
+      if (seenPhones) seenPhones.add(c.phone);
+      return 'send';
+    };
+    await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: seenPhones ? [...seenPhones] : [], dayOnly: dayOnly === true, adminOnSiteOnly: true, gate });
   } catch (err) { logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); }
 }
 

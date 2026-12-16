@@ -57,20 +57,12 @@ function validateOnSiteRole(rawRole) {
 
 function mergeAutoTextInput(raw, topLevelAutoText) {
   if (topLevelAutoText === undefined) return raw;
-  if (raw === undefined || raw === null) {
-    return topLevelAutoText === true ? { autoText: true } : raw;
-  }
+  if (raw === undefined || raw === null) return topLevelAutoText === true ? { autoText: true } : raw;
   if (typeof raw !== 'object' || Array.isArray(raw)) return raw;
-  const autoText = topLevelAutoText === false || raw.autoText === false
-    ? false
-    : (raw.autoText !== undefined ? raw.autoText : topLevelAutoText);
+  const autoText = (topLevelAutoText === false || raw.autoText === false) ? false : (raw.autoText !== undefined ? raw.autoText : topLevelAutoText);
   return { ...raw, autoText };
 }
-
-function checkAutoTextGate(autoText) {
-  if (!autoText || autoTextsGateLive()) return null;
-  return { action: 'error', status: 409, code: 'ONSITE_AUTO_TEXTS_GATE_OFF', error: 'Automatic on-site appointment texts are currently turned off.' };
-}
+const checkAutoTextGate = (autoText) => (!autoText || autoTextsGateLive() ? null : { action: 'error', status: 409, code: 'ONSITE_AUTO_TEXTS_GATE_OFF', error: 'Automatic on-site appointment texts are currently turned off.' });
 
 function parseOnSiteContactObject(merged, customerPhone) {
   const name = trimText(merged.name);
@@ -78,21 +70,13 @@ function parseOnSiteContactObject(merged, customerPhone) {
   const rawRole = trimText(merged.role).toLowerCase();
   const autoText = merged.autoText === true;
   if (!name && !rawPhone && !rawRole && !autoText) return { action: 'clear' };
-  const gateErr = checkAutoTextGate(autoText);
-  if (gateErr) return gateErr;
-  const nameErr = validateOnSiteName(name);
-  if (nameErr) return nameErr;
+  const err = checkAutoTextGate(autoText) || validateOnSiteName(name);
+  if (err) return err;
   const phoneRes = validateOnSitePhone(rawPhone, customerPhone);
   if (phoneRes.err) return phoneRes.err;
   const roleRes = validateOnSiteRole(rawRole);
   if (roleRes.err) return roleRes.err;
-  return {
-    action: 'set',
-    contact: {
-      name, phone_e164: phoneRes.phoneE164, phone_key: phoneRes.phoneKey, role: roleRes.role,
-      ...(autoText ? { auto_text: true } : {}),
-    },
-  };
+  return { action: 'set', contact: { name, phone_e164: phoneRes.phoneE164, phone_key: phoneRes.phoneKey, role: roleRes.role, ...(autoText ? { auto_text: true } : {}) } };
 }
 
 function parseOnSiteContactInput(raw, opts) {
