@@ -230,6 +230,12 @@ describe('customerPropertyCountLabel', () => {
 // ---------------------------------------------------------------------------
 
 describe('canSubmitAppointments', () => {
+  it('requires an explicit choice before submitting an unslotted booking', () => {
+    const ready = { selectedCustomer: { id: 1 }, services: [{}], bookingPropertyState: 'ready' };
+    expect(canSubmitAppointments({ ...ready, timeChosen: false })).toBe(false);
+    expect(canSubmitAppointments({ ...ready, timeChosen: true })).toBe(true);
+  });
+
   it('requires a customer, at least one service, and a ready property picker', () => {
     expect(canSubmitAppointments({ selectedCustomer: { id: 1 }, services: [{}], bookingPropertyState: 'ready', alreadySubmitting: false })).toBe(true);
     expect(canSubmitAppointments({ selectedCustomer: null, services: [{}], bookingPropertyState: 'ready', alreadySubmitting: false })).toBe(false);

@@ -50,6 +50,15 @@ const ATTACHED_INVOICE_FIELDS = {
   ],
 };
 
+it('identifies the current customer before checkout, including after a visit change', () => {
+  const view = name => <MobileCheckoutSheet service={{ ...BASE_SERVICE, customerName: name }} onClose={() => {}} />;
+  const { rerender } = render(view('Casey Morgan'));
+  expect(screen.getByText('Casey Morgan')).toBeVisible();
+  rerender(view('Alex Rivera'));
+  expect(screen.queryByText('Casey Morgan')).toBeNull();
+  expect(screen.getByText('Alex Rivera')).toBeVisible();
+});
+
 describe('MobileCheckoutSheet attached-invoice preview', () => {
   it('previews the attached invoice total and lines, not the per-application price', () => {
     render(

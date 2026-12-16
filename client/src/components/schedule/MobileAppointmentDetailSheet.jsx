@@ -165,7 +165,7 @@ function VisitSheetHeader({ service, adminActions, onEdit, onReschedule, onClose
           type="button"
           onClick={() => openAfterSave(onReschedule)}
           disabled={!!actionBusy || savingNote}
-          className="min-h-11 rounded-sm border-0 bg-[#FFD700] px-3 text-14 font-bold text-[#04395E] u-focus-ring disabled:opacity-50"
+          className="min-h-11 rounded-sm border-0 bg-[#FFD700] px-3 text-14 font-bold text-[color:#04395E] u-focus-ring disabled:opacity-50"
         >
           Reschedule
         </button>

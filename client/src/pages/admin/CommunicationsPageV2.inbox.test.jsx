@@ -1554,7 +1554,7 @@ it.each([
   fireEvent.click(screen.getByText("Can I book?"));
   const link = screen.queryByRole("link", { name: /Book visit/ });
   if (!visible) return expect(link).toBeNull();
-  expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2");
+  expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1");
   expect(link).toHaveAttribute("target", "_blank");
   expect(link).toHaveAttribute("rel", "noopener noreferrer");
 });

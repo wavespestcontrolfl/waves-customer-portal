@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
@@ -564,11 +564,47 @@ it('switches the desktop Day board between Grid and Route, remembers it, and ope
   }
 });
 
+it.each([
+  ['&chooseTime=1', true, undefined],
+  ['&chooseTime=1&windowStart=13%3A00', false, '13:00'],
+  ['', false, undefined],
+])('only requires a time for an unslotted message booking (%s)', async (params, required, slot) => {
+  const path = '/admin/customers/acct-2?view=booking';
+  vi.mocked(adminFetch).mockImplementation(async (url) => url === path
+    ? { customer: { id: 'acct-2', firstName: 'Test', lastName: 'Account' } }
+    : { services: [], technicians: [], products: [], types: [] });
+  render(
+    <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&customer=acct-2${params}`]}>
+      <DispatchPageV2 activeTab="schedule" />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('dialog');
+  expect(appointmentModalState.props.defaultCustomer).toMatchObject({ id: 'acct-2', firstName: 'Test' });
+  expect(appointmentModalState.props.defaultWindowStart).toBe(slot);
+  expect(appointmentModalState.props.requireTimeChoice).toBe(required);
+});
+
+it('leaves the schedule usable and clears the message link when the account does not match', async () => {
+  function CurrentQuery() { return <output>{useLocation().search}</output>; }
+  vi.mocked(adminFetch).mockImplementation(async (url) => url === '/admin/customers/acct-2?view=booking'
+    ? { customer: { id: 'other' } }
+    : { services: [], technicians: [], products: [], types: [] });
+  render(
+    <MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1']}>
+      <CurrentQuery />
+      <DispatchPageV2 activeTab="schedule" />
+    </MemoryRouter>,
+  );
+  await screen.findByText('?tab=schedule');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(await screen.findByRole('alert')).toHaveTextContent(/could not load this customer/i);
+});
+
 it('opens the New appointment modal prefilled from live-call ?book=1&date=&windowStart=&customer= URL params', async () => {
   appointmentModalState.props = null;
   vi.mocked(adminFetch).mockImplementation(async (url) => {
-    if (url === '/admin/customers/cust-live-1') {
-      return { customer: { id: 'cust-live-1', first_name: 'Casey', last_name: 'Sample', phone: '+19415550101' } };
+    if (url === '/admin/customers/cust-live-1?view=booking') {
+      return { customer: { id: 'cust-live-1', firstName: 'Casey', lastName: 'Sample', phone: '+19415550101' } };
     }
     return { services: [], technicians: [], products: [], types: [] };
   });
@@ -586,7 +622,7 @@ it('opens the New appointment modal prefilled from live-call ?book=1&date=&windo
 it('still opens the New appointment modal on ?book=1 when no customer is passed or customer preload fails', async () => {
   appointmentModalState.props = null;
   vi.mocked(adminFetch).mockImplementation(async (url) => {
-    if (url === '/admin/customers/cust-missing') throw new Error('404 not found');
+    if (url === '/admin/customers/cust-missing?view=booking') throw new Error('404 not found');
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(

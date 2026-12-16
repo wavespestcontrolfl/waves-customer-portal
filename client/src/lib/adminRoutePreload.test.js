@@ -121,3 +121,8 @@ describe('adminRoutePreload', () => {
     }
   });
 });
+
+it.each(['slow-2g', '2g', '3g'])('keeps daily background chunks off %s connections', effectiveType => {
+  expect(canIdlePrefetch({ onLine: true, connection: { effectiveType } })).toBe(false);
+  expect(canIdlePrefetch({ onLine: true, connection: { effectiveType: '4g' } })).toBe(true);
+});

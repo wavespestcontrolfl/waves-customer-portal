@@ -695,8 +695,9 @@ export function canSubmitAppointments({
   bookingPropertyState,
   alreadySubmitting,
   addressAskPending = false,
+  timeChosen = true,
 }) {
-  if (alreadySubmitting || addressAskPending) return false;
+  if (!timeChosen || alreadySubmitting || addressAskPending) return false;
   return !!selectedCustomer && services.length > 0 && bookingPropertyState !== 'loading';
 }
 
@@ -1806,7 +1807,7 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
         marginBottom: 14,
         borderRadius: 10,
         border: `1px solid ${D.border}`,
-        background: '#F4F4F5',
+        background: '#EFF6FB',
       }}
     >
       {MODAL_MODE_TABS.map((tab) => {
@@ -1821,11 +1822,11 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
             onClick={() => onSelect(tab.id)}
             style={{
               minHeight: 44,
-              padding: '8px 12px',
+              padding: '8px 4px',
               borderRadius: 7,
-              border: active ? `1px solid ${D.text}` : '1px solid transparent',
+              border: active ? '1px solid #BFD9EA' : '1px solid transparent',
               background: active ? '#FFFFFF' : 'transparent',
-              color: active ? D.text : D.muted,
+              color: active ? '#04395E' : '#475569',
               fontSize: 14,
               fontWeight: 500,
               cursor: disabled ? 'default' : 'pointer',
@@ -1922,8 +1923,8 @@ function ScheduleModalHeader({
             style={{
               position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)',
               height: 44, padding: '0 20px', borderRadius: 999, border: 'none',
-              background: saveEnabled ? '#18181B' : '#E4E4E7',
-              color: saveEnabled ? '#fff' : '#A1A1AA',
+              background: saveEnabled ? '#FFD700' : '#E4E4E7',
+              color: saveEnabled ? '#04395E' : '#52525B',
               fontSize: 14, fontWeight: 500,
               cursor: saveEnabled ? 'pointer' : 'default',
             }}
@@ -1965,8 +1966,8 @@ function ScheduleModalMobileBar({
           minHeight: 52,
           border: 'none',
           borderRadius: 8,
-          background: saveEnabled ? D.text : '#E4E4E7',
-          color: saveEnabled ? D.white : '#A1A1AA',
+          background: saveEnabled ? '#FFD700' : '#E4E4E7',
+          color: saveEnabled ? '#04395E' : '#52525B',
           fontSize: 15,
           fontWeight: 500,
           cursor: saveEnabled ? 'pointer' : 'default',
@@ -2475,7 +2476,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const { defaultDate: _defaultDate, hhmm: _hhmm } = defaultAppointmentClockET();
   const [apptDate, setApptDate] = useState(defaultDate || _defaultDate);
   const [windowStart, setWindowStartValue] = useState(normalizeHourTime(defaultWindowStart || _hhmm, _hhmm));
-  // requireTimeChoice (Dispatch "Book it" on a call with no agreed whole-hour time): the form
+  // requireTimeChoice (a message or held call with no agreed start): the form
   // has no agreed time to open on, so the person must pick one before it can be saved. Every
   // way of setting the time (the selector, a suggested slot) counts as that choice.
   const [timeChosen, setTimeChosen] = useState(!requireTimeChoice);
@@ -5370,6 +5371,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Header, footer and second-program CTA share one synchronous lock. React
   // state alone can admit two taps before the first render marks us saving.
+  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, timeChosen };
   const handleSubmit = async (separateProgram) => {
     // Codex pre-push audit P1 (round 4): the disabled attribute on the
     // primary Save button is not the only path to this handler (the
@@ -5402,13 +5404,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // testable.
     if (handleSubmitBlockedByDiscountOrPreviewState({ discountSaveBlockedReason, previewConfirming })) return;
     if (tierCatalogBlocksSave) return;
-    if (!canSubmitAppointments({
-      selectedCustomer,
-      services,
-      bookingPropertyState,
-      alreadySubmitting: submitLockRef.current,
-      addressAskPending,
-    })) return;
+    if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live
     // HERE, before submitAppointments — but that helper then awaits
@@ -5744,13 +5740,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // While the property list is loading a multi-property customer has no
   // resolved address yet — a submit then would omit propertyId and book the
   // primary before the operator was shown the choice.
-  const canSubmit = timeChosen && canSubmitAppointments({
-    selectedCustomer,
-    services,
-    bookingPropertyState,
-    alreadySubmitting: saving,
-    addressAskPending,
-  }) && !discountSaveBlockedReason && !previewConfirming && !previewGroupError && !tierCatalogBlocksSave;
+  const canSubmit = canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving })
+    && !discountSaveBlockedReason && !previewConfirming && !previewGroupError && !tierCatalogBlocksSave;
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
   // (the same quick-add the Add customer button sends), then books through
@@ -6007,7 +5998,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         <style>{`
           .waves-sq-date::-webkit-calendar-picker-indicator { opacity: 0.5; cursor: pointer; filter: grayscale(1); transition: opacity 0.15s; }
           .waves-sq-date::-webkit-calendar-picker-indicator:hover { opacity: 1; }
-          .waves-sq-date::-webkit-datetime-edit { color: #18181B; font-family: inherit; font-weight: 400; }
+          .waves-sq-date::-webkit-datetime-edit { color: inherit; font-family: inherit; font-weight: 400; }
           .waves-sq-date::-webkit-datetime-edit-fields-wrapper { padding: 0; }
           .waves-sq-row { transition: background-color 0.12s ease; }
           .waves-sq-row:hover { background: #F4F4F5; }
@@ -6390,7 +6381,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         {/* Section 3: Date — above Services (owner 2026-10-24): the best
             times answer "when can we come" as soon as there is an address. */}
         <div ref={dateSectionRef} style={sectionStyle}>
-          <div style={{ fontSize: 14, fontWeight: 500, color: '#18181B', marginBottom: 10 }}>Date</div>
+          <div style={{ fontSize: 14, fontWeight: 500, color: '#04395E', marginBottom: 10 }}>Date and time</div>
 
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10, marginBottom: 10 }}>
             <div>
@@ -6399,7 +6390,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             </div>
             <div>
               <label htmlFor="new-appt-time" style={labelStyle}>Time</label>
-              <select id="new-appt-time" value={timeChosen ? windowStart : ''} onChange={e => setWindowStart(normalizeHourTime(e.target.value, windowStart))} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle}>
+              <select id="new-appt-time" required value={timeChosen ? windowStart : ''} onChange={e => setWindowStart(normalizeHourTime(e.target.value, windowStart))} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle}>
                 {!timeChosen && <option value="" disabled>Choose a time</option>}
                 {HOURLY_TIME_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
@@ -6407,7 +6398,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               </select>
             </div>
           </div>
-          {!newCallerBookMode && (
+          {!newCallerBookMode && timeChosen && (
             <AskedTimeBoxLegacy id="new-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} />
           )}
           {duplicateConflict && (
