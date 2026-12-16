@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
-import EstimateToolViewV2, { exclusionScopeReset, wholeHomeRegenerateBlock } from "./EstimateToolViewV2";
+import EstimateToolViewV2, { exclusionRoofHighLabel, exclusionScopeReset, wholeHomeRegenerateBlock } from "./EstimateToolViewV2";
 
 function jsonResponse(body) {
   return Promise.resolve({
@@ -137,5 +137,19 @@ describe("Saved whole-home picks and new estimates", () => {
     expect(cleared.slice(0, cleared.indexOf("const [form, setForm]"))).toContain("...exclusionScopeReset()");
     const nextEstimate = source.slice(source.indexOf("function nextEstimate()"));
     expect(nextEstimate.slice(0, nextEstimate.indexOf("fleaOfferKey"))).toContain("...clearedPropertyFields()");
+  });
+
+  it("GATE_EXCLUSION_PRICING_V2 defaults fresh residential quotes to Whole home first while keeping Spot 1-tap selectable", async () => {
+    const { container, findByTestId, getByLabelText } = await openExclusion({ data: {}, exclusionWholeHome: true, exclusionPricingV2: true });
+    await waitFor(() => expect(container.querySelector("#estimate-exclSealScope")?.value).toBe("whole_home"));
+    expect(await findByTestId("exclusion-guarantee-note")).toHaveTextContent(/\$75 rodent inspection credited same day/);
+    // Switching back to Spot seal stays on Spot seal (1-tap optional)
+    fireEvent.change(container.querySelector("#estimate-exclSealScope"), { target: { value: "spot" } });
+    await waitFor(() => expect(container.querySelector("#estimate-exclSealScope")?.value).toBe("spot"));
+    // Changing address for the next estimate resets the touched flag so Whole home defaults again
+    fireEvent.change(getByLabelText("Service address"), { target: { value: "8800 Next Home Ave, Bradenton FL" } });
+    await waitFor(() => expect(container.querySelector("#estimate-exclSealScope")?.value).toBe("whole_home"));
+    expect(exclusionRoofHighLabel({ stories: 2, exclRoofStyle: "flat_tile" }, true)).toBe("Roof/High — 1.5x tile rate applies, +50% two-story");
+    expect(exclusionRoofHighLabel({ stories: 2, exclRoofStyle: "flat_tile" }, false)).toBe("Roof/High — tile rate applies, +30% two-story");
   });
 });

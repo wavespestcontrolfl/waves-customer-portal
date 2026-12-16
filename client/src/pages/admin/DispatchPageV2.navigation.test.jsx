@@ -375,6 +375,22 @@ it.each(['success', 'failure', 'new-failure'])('keeps the latest same-day outcom
   expect(screen.queryByText(/Stale schedule|Stale error/)).not.toBeInTheDocument();
 });
 
+it('opens the selected visit from the target day instead of editing the partial search row', async () => {
+  const visit = { id: 'target', customerName: 'Test House', scheduledDate: '2026-10-01', serviceType: 'Quarterly service', address: '22 Sample Way' };
+  vi.mocked(adminFetch).mockImplementation(async (url) => {
+    if (url.startsWith('/admin/schedule/list?')) return { services: [visit] };
+    if (url === '/admin/schedule?date=2026-10-01') return {
+      ...schedulePayload('2026-10-01'), services: [{ ...visit, customerAskedTime: null, linkedProject: { id: 'fresh' } }],
+    };
+    return schedulePayload('2026-09-30', 'Earlier day');
+  });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  await screen.findByText(/Earlier day/);
+  fireEvent.change(screen.getByLabelText('Search clients for upcoming appointments'), { target: { value: 'House' } });
+  fireEvent.click(await screen.findByRole('button', { name: /Quarterly service.*22 Sample Way/ }));
+  expect(await screen.findByText('Complete details fresh')).toBeInTheDocument();
+});
+
 function MissingAppointmentLink() {
   const navigate = useNavigate();
   return <button onClick={() => navigate('/admin/dispatch?date=2026-09-30&appointment=missing')}>Missing appointment link</button>;

@@ -144,6 +144,18 @@ function buildPalmInjectionRangeRow() {
   });
 }
 
+function exclusionPricingV2PublicCopy(b, bundlePct, bundleFloor, fullFloorText) {
+  const v2 = require('../../config/feature-gates').exclusionPricingV2Live?.() === true;
+  const fee = Math.round(constants.RODENT.inspection.fee);
+  const rodentBundleTerms = v2
+    ? `Package discounts (live terms): Trapping+sanitation ${bundlePct(b.trapSanitation)}% (floor ${bundleFloor((b.trapSanitation || {}).floor)}). Same-day whole-home exclusion credits the $${fee} rodent inspection.`
+    : `Package discounts (live terms): trapping+exclusion ${bundlePct(b.trapExclusion)}% (floor ${bundleFloor((b.trapExclusion || {}).floor)}). Trapping+sanitation ${bundlePct(b.trapSanitation)}% (floor ${bundleFloor((b.trapSanitation || {}).floor)}). Trapping+exclusion+sanitation ${bundlePct(b.fullRemediation)}% (floor ${fullFloorText} by sanitation tier).`;
+  const twoStoryPct = v2 ? 50 : Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100);
+  const waiverText = v2 ? 'on whole-home exclusion signed same day' : 'when bundled with rodent service';
+  const exclusionNotes = `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${twoStoryPct}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${fee} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or ${waiverText}. ${rodentBundleTerms}`;
+  return { rodentBundleTerms, exclusionNotes };
+}
+
 function buildRows() {
   const rows = [];
   const errors = [];
@@ -172,9 +184,7 @@ function buildRows() {
   const fullFloorText = fullFloors.length
     ? `${bundleFloor(Math.min(...fullFloors))}-${bundleFloor(Math.max(...fullFloors))}`
     : bundleFloor(0);
-  const rodentBundleTerms = `Package discounts (live terms): trapping+exclusion ${bundlePct(b.trapExclusion)}% (floor ${bundleFloor((b.trapExclusion || {}).floor)}). `
-    + `Trapping+sanitation ${bundlePct(b.trapSanitation)}% (floor ${bundleFloor((b.trapSanitation || {}).floor)}). `
-    + `Trapping+exclusion+sanitation ${bundlePct(b.fullRemediation)}% (floor ${fullFloorText} by sanitation tier).`;
+  const { rodentBundleTerms, exclusionNotes } = exclusionPricingV2PublicCopy(b, bundlePct, bundleFloor, fullFloorText);
   const maxWaveGuardPct = Math.round(
     Math.max(...Object.values(constants.WAVEGUARD.tiers).map((t) => t.discount || 0)) * 100);
 
@@ -386,7 +396,7 @@ function buildRows() {
       .concat(sweepValues(TYPICAL_HOMES,
         (homeSqFt) => sp.priceExclusion({ homeSqFt, stories: 1 }),
         (r) => (r.customRecommended || r.requiresCustomQuote ? NaN : r.price))),
-    notes: `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100)}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${Math.round(constants.RODENT.inspection.fee)} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or when bundled with rodent service. ${rodentBundleTerms}`,
+    notes: exclusionNotes,
   }));
 
   if (purchaseGateOn('rodent_dead_animal_removal')) {
@@ -824,6 +834,7 @@ function gateSignature() {
     String(fg.oneTimePestMemberPerkUnclampLive?.() === true),
     String(fg.turfPricingV2Live?.() === true),
     String(fg.palmPricingV2Live?.() === true),
+    String(fg.exclusionPricingV2Live?.() === true),
   ].join('|');
 }
 

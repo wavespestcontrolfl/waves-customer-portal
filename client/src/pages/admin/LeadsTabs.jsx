@@ -8,7 +8,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, Trash2, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, FilePlus2, Trash2, Search, SlidersHorizontal } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
@@ -471,6 +471,19 @@ function daysSinceContact(lead) {
   const ms = Date.now() - new Date(lead.first_contact_at).getTime();
   return Math.floor(ms / 86400000);
 }
+function StartQuote({ lead, onStart }) {
+  if (lead.estimate_id || lead.estimate_preview || !["new", "contacted"].includes(lead.status)) return null;
+  return (
+    <Button className="min-h-11" variant="primary" onClick={(event) => {
+      event.stopPropagation();
+      onStart(lead);
+    }}>
+      <FilePlus2 size={16} aria-hidden />
+      Start quote
+    </Button>
+  );
+}
+
 function leadEstimateParams(lead) {
   const params = new URLSearchParams({
     tab: "new",
@@ -1092,6 +1105,8 @@ function reachedSub(reach) {
 
 export function LeadsSection({ newLeadRequest = 0 }) {
   const navigate = useNavigate();
+  // Only this lead can seed the builder. Back restores the previous queue filters.
+  const startEstimate = (lead) => navigate(`/admin/pipeline?${leadEstimateParams(lead)}`);
   const [searchParams, setSearchParams] = useSearchParams();
   const feedbackEnabled = searchParams.get("feedback") === "1";
   const feedbackEnabledRef = useRef(feedbackEnabled);
@@ -2127,6 +2142,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                   .join(" ") || "Unknown"}
                               </Button>{" "}
                               <AgingBadge lead={lead} />{" "}
+                              <StartQuote lead={lead} onStart={startEstimate} />
                             </div>{" "}
                             <div className="text-ink-secondary text-ui-body">
                               {lead.phone || lead.email || "--"}
@@ -2827,21 +2843,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     Send consultation link
                                   </Button>
                                   )}{" "}
-                                  <Button
-                                    variant={"primary"}
-                                    onClick={() => {
-                                      const next = new URLSearchParams(
-                                        searchParams,
-                                      );
-                                      for (const [
-                                        key,
-                                        value,
-                                      ] of leadEstimateParams(lead))
-                                        next.set(key, value);
-                                      next.set("tab", "new");
-                                      navigate(`/admin/pipeline?${next}`);
-                                    }}
-                                  >
+                                  <Button variant="primary" onClick={() => startEstimate(lead)}>
                                     Create Estimate
                                   </Button>{" "}
                                   {agentEstimateEnabled &&

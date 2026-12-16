@@ -42,6 +42,11 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'rodentWaveguardPostureReplay',
   'wholeHomeSealReplay',
   'roofStyleReplay',
+  // GATE_EXCLUSION_PRICING_V2 replay & same-day eligibility state: server-derived only.
+  'exclusionPricingV2Replay',
+  'exclusionPricingV2',
+  'sameDayWholeHomeEligible',
+  'exclusionSameDayCreditDateEt',
   'oneTimePestNoHomeAgeReplay',
   'pestLargeHomeBracketsReplay',
   'pestPlanLargeHomeBracketsReplay',
@@ -116,11 +121,30 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'memberFreeTier1Wasp',
   'legacyMemberFreeTier1Wasp',
   'memberFreeTier1WaspUsage',
+  'sameDayInspectionFeeRestored',
 ]);
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];
 const PALM_SERVICE_KEYS = ['palm', 'palmInjection', 'palm_injection'];
 const PALM_SERVER_FIELDS = ['palmPricingV2', 'legacyNutritionReplay', 'legacyPalmCreditReplay', 'assessmentOnly', 'stackedWithScheduledVisit', 'labTestFeeReplay', 'labTestModeReplay', 'labTestPalmCountReplay'];
+
+const EXCLUSION_SERVER_FIELDS = ['exclusionPricingV2', 'sameDayWholeHomeEligible', 'exclusionSameDayCreditDateEt', 'sameDayInspectionCreditApplied'];
+
+function stripExclusionClientFields(obj) {
+  if (obj.services && typeof obj.services === 'object') {
+    for (const key of ['exclusion', 'rodentExclusion']) {
+      const svc = obj.services[key];
+      if (!svc || typeof svc !== 'object' || !EXCLUSION_SERVER_FIELDS.some((f) => f in svc)) continue;
+      const cleanSvc = { ...svc };
+      for (const f of EXCLUSION_SERVER_FIELDS) delete cleanSvc[f];
+      obj.services = { ...obj.services, [key]: cleanSvc };
+    }
+  }
+  if (obj.pricingMetadata && typeof obj.pricingMetadata === 'object' && ('exclusionPricingV2' in obj.pricingMetadata || 'exclusionSameDayCreditDateEt' in obj.pricingMetadata)) {
+    const { exclusionPricingV2: _mv2, exclusionSameDayCreditDateEt: _mdt, ...cleanMeta } = obj.pricingMetadata;
+    obj.pricingMetadata = cleanMeta;
+  }
+}
 
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;
 // arrays and primitives pass through untouched) and returns it.
@@ -153,6 +177,7 @@ function sanitizeClientIdentityFields(obj) {
       }
     }
   }
+  stripExclusionClientFields(obj);
   return obj;
 }
 

@@ -830,17 +830,15 @@ export default function DispatchPageV2({
     setSelectedScheduleService({ ...svc, customerId });
   }, []);
 
-  // Client search → jump the schedule to the chosen appointment's day so the
-  // operator sees it in context (Day view shows it in the list/grid below).
-  const handleClientSearchSelect = useCallback(
-    (svc) => {
-      if (!svc?.scheduledDate) return;
-      setDate(svc.scheduledDate);
-      setViewMode("day");
-      setActiveTab("board");
-    },
-    [setActiveTab],
-  );
+  // Use the same date-scoped detail lookup as an appointment deep link.
+  // The search result is a preview, not the record used for edits.
+  const handleClientSearchSelect = useCallback((svc) => {
+    if (!svc?.scheduledDate || !svc.id) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("date", svc.scheduledDate);
+    next.set("appointment", svc.id);
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   // Reset gridStats whenever the visible range changes (different date or
   // a different viewMode). Otherwise the centered stats row keeps showing

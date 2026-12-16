@@ -27,6 +27,7 @@
 
 const logger = require('./logger');
 const sendgrid = require('./sendgrid-mail');
+const { gateEnvValue, permitDetailSyncLive } = require('../config/feature-gates');
 const { getScheduledJobHealth } = require('./intelligence-bar/job-health-tools');
 const { DEAD_RUN_ERROR } = require('../utils/cron-lock');
 const { deliverOpsDigest } = require('./ops-digest');
@@ -55,12 +56,41 @@ function msOf(iso) {
 }
 
 const MIN_CONSECUTIVE_FAILURES = 2;
+// Matches cron-lock.js MAX_RECORDED_ERROR_LENGTH: errors at this length may
+// have truncated a trailing `| detail sync:` suffix on combined Monday runs.
+const MAX_RECORDED_ERROR_LENGTH = 500;
+
+// Jobs whose owning gate was turned off after a recent failure would otherwise
+// keep paging for RECENT_RUN_DAYS even though the failing leg is intentionally
+// inert. Keep stuck runs unaffected, and keep detail-sync (or potentially
+// truncated Monday combined) failures visible while GATE_PERMIT_DETAIL_SYNC is on.
+function isGatedOffFailure(job) {
+  if (job?.job !== 'permit-sync') return false;
+  const reportLive = gateEnvValue('GATE_PERMIT_SYNC');
+  const detailLive = permitDetailSyncLive();
+  if (!reportLive && !detailLive) return true;
+  if (reportLive) return false;
+  const errText = String(job.last_error || '');
+  // Catch-up runs only the report step (never detail sync), so length is irrelevant.
+  if (/^report sync \(catch-up\):/i.test(errText)) return true;
+  return /^report sync:/i.test(errText)
+    && errText.length < MAX_RECORDED_ERROR_LENGTH
+    && !/\bdetail sync\b/i.test(errText);
+}
 
 // `jobs` is getScheduledJobHealth().jobs (already filtered to active registered
 // crons). Returns the jobs to list, sorted by name.
 // Owner 2026-12-02: alert only on >= 2 consecutive real failures or a hung job
 // (>= 2h running); 1-off deploy restarts (state='interrupted' or 1-off
 // DEAD_RUN_ERROR) never page.
+function classifyFailureKind(j, nowMs, startedMs) {
+  if (j.state === 'stuck' && nowMs - startedMs >= NO_GOOD_RUN_MS) return 'hung';
+  if (j.state !== 'failing' || nowMs - startedMs > RECENT_RUN_MS) return null;
+  if (isGatedOffFailure(j)) return null;
+  if (Number(j.consecutive_failures || 0) < MIN_CONSECUTIVE_FAILURES) return null;
+  return j.last_error === DEAD_RUN_ERROR ? 'killed' : 'failed';
+}
+
 function failingJobs(jobs, nowMs) {
   const out = [];
   for (const j of jobs || []) {
@@ -68,16 +98,7 @@ function failingJobs(jobs, nowMs) {
     const successMs = msOf(j.last_success_at);
     if (startedMs === null) continue;
     if (successMs !== null && nowMs - successMs < NO_GOOD_RUN_MS) continue;
-    let kind = null;
-    if (j.state === 'failing' && nowMs - startedMs <= RECENT_RUN_MS) {
-      if (j.last_error === DEAD_RUN_ERROR) {
-        if (Number(j.consecutive_failures || 0) >= MIN_CONSECUTIVE_FAILURES) kind = 'killed';
-      } else if (Number(j.consecutive_failures || 0) >= MIN_CONSECUTIVE_FAILURES) {
-        kind = 'failed';
-      }
-    } else if (j.state === 'stuck' && nowMs - startedMs >= NO_GOOD_RUN_MS) {
-      kind = 'hung';
-    }
+    const kind = classifyFailureKind(j, nowMs, startedMs);
     if (kind) {
       out.push({
         job: j.job,

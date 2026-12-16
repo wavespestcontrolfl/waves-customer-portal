@@ -145,6 +145,23 @@ describe('ambiguous short_name resolves NOTHING', () => {
     expect(profile.billingType).toBeNull();
   });
 
+  test('after distinct short_name migration, unlinked recurring Mosquito resolves to mosquito_monthly while non-recurring fails closed', async () => {
+    const migratedRows = [
+      { service_key: 'mosquito_monthly', name: 'Monthly Mosquito Control Service', short_name: 'Mosquito Monthly', category: 'mosquito', billing_type: 'recurring' },
+      { service_key: 'mosquito_one_time', name: 'One-Time Mosquito Control Service', short_name: 'Mosquito One-Time', category: 'mosquito', billing_type: 'one_time' },
+    ];
+    const { builder } = fakeKnex({ byShortName: migratedRows, byKey: migratedRows });
+    const recurring = await profiles.resolveCompletionProfileForScheduledService(
+      { service_type: 'Mosquito', is_recurring: true }, builder,
+    );
+    const nonRecurring = await profiles.resolveCompletionProfileForScheduledService(
+      { service_type: 'Mosquito', is_recurring: false }, builder,
+    );
+    expect(recurring.serviceKey).toBe('mosquito_monthly');
+    expect(recurring.billingType).toBe('recurring');
+    expect(nonRecurring.serviceKey).toBeNull();
+  });
+
   test('narrowing can never INVENT an identity (recurring-only collision)', async () => {
     // All 4 lawn recurring rows survive narrowing ⇒ still ambiguous ⇒ null.
     const { builder } = fakeKnex({ byShortName: LAWN_ROWS.filter((r) => r.billing_type === 'recurring') });
@@ -224,7 +241,11 @@ describeOrSkip('live catalog short-name collisions', () => {
   beforeAll(() => {
     knex = require('knex')(knexConfig[process.env.NODE_ENV || 'development'] || knexConfig.development);
   });
-  afterAll(async () => { if (knex) await knex.destroy(); });
+  afterAll(async () => {
+    if (knex) await knex.destroy();
+    const dbPath = require.resolve('../models/db');
+    if (require.cache[dbPath]?.exports?.destroy) await require.cache[dbPath].exports.destroy();
+  });
 
   test('no short-name collision mixes one_time with recurring', async () => {
     // The dangerous shape specifically: a shared abbreviation whose rows
@@ -250,16 +271,112 @@ describeOrSkip('live catalog short-name collisions', () => {
     const mixed = [...groups.entries()]
       .filter(([, g]) => g.length > 1 && new Set(g.map((r) => r.billing_type)).size > 1)
       .map(([k, g]) => `${k}: ${g.map((r) => `${r.service_key}(${r.billing_type})`).join(', ')}`);
-    // Known and accepted TODAY (the code fails closed on both), pinned WITH
-    // their row counts (codex #3334 r3): allowlisting the NAME alone would let
-    // a known group silently grow — a 6th "Lawn Care" row is new drift, not the
-    // collision that was reviewed.
-    const KNOWN_COUNTS = { 'lawn care': 5, mosquito: 2 };
-    const unexpected = mixed.filter((m) => {
-      const name = m.split(':')[0];
-      const size = (groups.get(name) || []).length;
-      return KNOWN_COUNTS[name] !== size;
+    // Migration 20261215235500 disambiguated the five Lawn Care and two
+    // Mosquito catalog rows, so zero mixed one_time/recurring short_name
+    // collisions remain allowed.
+    expect(mixed).toEqual([]);
+  });
+
+  test('every non-null catalog short_name is unique across services', async () => {
+    const rows = await knex('services')
+      .whereNotNull('short_name')
+      .select('service_key', 'short_name');
+    const groups = new Map();
+    for (const r of rows) {
+      const k = String(r.short_name).trim().toLowerCase();
+      if (!k) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r.service_key);
+    }
+    const duplicates = [...groups.entries()]
+      .filter(([, keys]) => keys.length > 1)
+      .map(([name, keys]) => `${name}: ${keys.join(', ')}`);
+    expect(duplicates).toEqual([]);
+  });
+
+  test('migration 20261215235500 matches JS trim() whitespace (tabs/newlines) on Postgres in both up() and down()', async () => {
+    const mig = require('../models/migrations/20261215235500_distinct_lawn_and_mosquito_short_names');
+    const ROLLBACK_ONLY = new Error('rollback_test_trx');
+    await knex.transaction(async (trx) => {
+      const [cust] = await trx('customers')
+        .insert({ first_name: 'Ws', last_name: 'Guard', email: 'ws-guard@example.com', phone: '5550000099' })
+        .returning('id');
+      const [visit] = await trx('scheduled_services')
+        .insert({
+          customer_id: cust.id,
+          service_id: null,
+          service_type: '\tLawn One-Time\n',
+          is_recurring: false,
+          scheduled_date: '2026-12-20',
+        })
+        .returning('id');
+
+      // down() must refuse to roll back the Lawn group because '\tLawn One-Time\n' matches 'Lawn One-Time'.
+      await mig.down(trx);
+      const lawnAfterDown = await trx('services').where({ service_key: 'lawn_care_one_time' }).first('short_name');
+      const mosqAfterDown = await trx('services').where({ service_key: 'mosquito_one_time' }).first('short_name');
+      expect(lawnAfterDown.short_name).toBe('Lawn One-Time');
+      expect(mosqAfterDown.short_name).toBe('Mosquito');
+
+      // Now revert Lawn via clean delete of visit, then re-insert '\tLawn One-Time\n' and confirm up() skips Lawn.
+      await trx('scheduled_services').where({ id: visit.id }).del();
+      await mig.down(trx);
+      const lawnReverted = await trx('services').where({ service_key: 'lawn_care_one_time' }).first('short_name');
+      expect(lawnReverted.short_name).toBe('Lawn Care');
+
+      await trx('scheduled_services').insert({
+        customer_id: cust.id,
+        service_id: null,
+        service_type: '\tLawn One-Time\n',
+        is_recurring: false,
+        scheduled_date: '2026-12-20',
+      });
+      await mig.up(trx);
+      const lawnSkippedUp = await trx('services').where({ service_key: 'lawn_care_one_time' }).first('short_name');
+      const mosqMigratedUp = await trx('services').where({ service_key: 'mosquito_one_time' }).first('short_name');
+      expect(lawnSkippedUp.short_name).toBe('Lawn Care');
+      expect(mosqMigratedUp.short_name).toBe('Mosquito One-Time');
+
+      throw ROLLBACK_ONLY;
+    }).catch((err) => {
+      if (err !== ROLLBACK_ONLY) throw err;
     });
-    expect(unexpected).toEqual([]);
+  });
+
+  test('getServiceReferences retains legacy Lawn Care and Mosquito archive protection for unlinked open visits and add-ons after migration', async () => {
+    const { getServiceReferences } = require('../services/service-library');
+    const ROLLBACK_ONLY = new Error('rollback_archive_ref_trx');
+    await knex.transaction(async (trx) => {
+      const lawn = await trx('services').where({ service_key: 'lawn_care_6week' }).first();
+      const mosq = await trx('services').where({ service_key: 'mosquito_monthly' }).first();
+      const [cust] = await trx('customers')
+        .insert({ first_name: 'Arch', last_name: 'Guard', email: 'arch-guard@example.com', phone: '5550000088' })
+        .returning('id');
+      const [lawnVisit] = await trx('scheduled_services')
+        .insert({
+          customer_id: cust.id,
+          service_id: null,
+          service_type: 'Lawn Care',
+          is_recurring: true,
+          scheduled_date: '2026-12-22',
+        })
+        .returning('id');
+      await trx('scheduled_service_addons').insert({
+        scheduled_service_id: lawnVisit.id,
+        service_id: null,
+        service_name: 'Mosquito',
+      });
+
+      const lawnRefs = await getServiceReferences(lawn, trx);
+      const mosqRefs = await getServiceReferences(mosq, trx);
+      expect(lawnRefs.scheduled_services_by_type).toBeGreaterThanOrEqual(1);
+      expect(lawnRefs.blocking_total).toBeGreaterThanOrEqual(1);
+      expect(mosqRefs.scheduled_service_addons_by_name).toBeGreaterThanOrEqual(1);
+      expect(mosqRefs.blocking_total).toBeGreaterThanOrEqual(1);
+
+      throw ROLLBACK_ONLY;
+    }).catch((err) => {
+      if (err !== ROLLBACK_ONLY) throw err;
+    });
   });
 });

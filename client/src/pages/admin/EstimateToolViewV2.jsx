@@ -1627,11 +1627,13 @@ export function roofStyleReset() {
 
 // The Roof/High points label. A home of two or more stories adds 30% to these points (rodent exclusion, owner 2026-11-26);
 // the label names the base rate and the rise so it never shows a rate the engine will not charge.
-export function exclusionRoofHighLabel(form) {
+export function exclusionRoofHighLabel(form, exclusionPricingV2 = false) {
   const tile = ["flat_tile", "barrel_tile"].includes(form?.exclRoofStyle);
   const twoStory = Number(form?.stories) >= 2;
-  if (tile) return twoStory ? "Roof/High — tile rate applies, +30% two-story" : "Roof/High — tile rate applies";
-  return twoStory ? "Roof/High — $150/pt, +30% two-story" : "Roof/High — $150/pt";
+  const storyText = exclusionPricingV2 ? "+50% two-story" : "+30% two-story";
+  const tileText = exclusionPricingV2 ? "1.5x tile rate applies" : "tile rate applies";
+  if (tile) return twoStory ? `Roof/High — ${tileText}, ${storyText}` : `Roof/High — ${tileText}`;
+  return twoStory ? `Roof/High — $150/pt, ${storyText}` : "Roof/High — $150/pt";
 }
 
 // A saved roof style pick cannot be regenerated while the server has not confirmed the gate is on: the request would
@@ -1675,7 +1677,25 @@ function wholeHomeGuaranteeRenewal(estimate) {
 }
 
 // The Seal scope choice and, for Whole home, the point checklist and the included guarantee note.
-function ExclusionSealScope({ estimate, blockedReason = "", commercial = false }) {
+function useExclusionPricingV2(wholeHomeOn, editMode, form, setForm) {
+  const [available, setAvailable] = useState(false);
+  const touchedRef = useRef(false);
+  const contextKey = `${form.address || ""}|${form.customerId || ""}|${form.leadId || ""}|${form.propertyId || ""}`;
+  const prevContextRef = useRef(contextKey);
+  useEffect(() => {
+    if (prevContextRef.current !== contextKey) {
+      prevContextRef.current = contextKey;
+      touchedRef.current = false;
+    }
+    if (!form.svcExclusion) { touchedRef.current = false; return; }
+    if (available && wholeHomeOn && !editMode && !isCommercialEstimateInput(form) && form.exclSealScope === "spot" && !touchedRef.current) {
+      setForm((f) => (f.svcExclusion && f.exclSealScope === "spot" ? { ...f, exclSealScope: "whole_home" } : f));
+    }
+  }, [available, wholeHomeOn, editMode, contextKey, form, setForm]);
+  return { available, setAvailable, markTouched: () => { touchedRef.current = true; } };
+}
+
+function ExclusionSealScope({ estimate, blockedReason = "", commercial = false, exclusionPricingV2 = false }) {
   const { form, set } = useContext(FormCtx);
   const picked = Array.isArray(form.exclusionChecklist) ? form.exclusionChecklist : [];
   const guarantee = form.exclSealScope === "whole_home" ? wholeHomeGuaranteeRenewal(estimate) : null;
@@ -1710,6 +1730,7 @@ function ExclusionSealScope({ estimate, blockedReason = "", commercial = false }
             <div className="text-14 text-zinc-600" data-testid="exclusion-guarantee-note">
               1-year re-entry guarantee included
               {guarantee?.renewal ? ` — renews at $${guarantee.renewal} a year.` : " — the renewal price shows once the estimate is generated."}
+              {exclusionPricingV2 ? " $75 rodent inspection credited same day." : ""}
             </div>
           )}
         </div>
@@ -3609,6 +3630,7 @@ export default function EstimateToolViewV2({
   }, [form.address]);
 
   const set = useCallback((key, val) => {
+    if (key === "exclSealScope") exclusionPricingV2.markTouched();
     setForm((f) => {
       const next = {
         ...f,
@@ -4565,14 +4587,9 @@ export default function EstimateToolViewV2({
   // Explicit true only: a 404, a transport failure or an older server keeps the choice
   // hidden rather than offering a service the engine would refuse with a 400.
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
-  // Whole-home rodent seal (GATE_EXCLUSION_WHOLE_HOME): explicit true from the rodent_waveguard row read below,
-  // so a 404, a failed read or an older server hides the Seal scope choice and sends nothing new.
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
-  // Staff roof read (GATE_ROOF_ENTRY_READ): explicit true from the same rodent_waveguard row, so a 404, a failed
-  // read or an older server hides the panel. The epoch restarts the panel on Next estimate.
-  const [roofReadAvailable, setRoofReadAvailable] = useState(false);
-  const [roofReadEpoch, setRoofReadEpoch] = useState(0);
-  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false);
+  const [roofReadAvailable, setRoofReadAvailable] = useState(false); const [roofReadEpoch, setRoofReadEpoch] = useState(0);
+  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm);
   // Bahia as a NEW lawn plan (GATE_LAWN_V13 has no bahia program, so the server parks it for review).
   // Only an explicit false hides the option; an older server or a failed read keeps it, and a
   // reopened estimate that already carries bahia still shows it.
@@ -4699,7 +4716,7 @@ export default function EstimateToolViewV2({
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
         const body = await r.json();
-        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true };
+        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true, exclusionPricingV2: body?.exclusionPricingV2 === true };
       } catch {
         return { ok: false, data: null };
       }
@@ -4717,7 +4734,7 @@ export default function EstimateToolViewV2({
       fetchRow("termite_annual_plan").then((annualRow) => applyConfigRowIfActive(active, annualRow, applyServerTermiteAnnualPlanPricingConfig));
       setExclusionWholeHomeAvailable(waveguardRow.wholeHome === true);
       setRoofReadAvailable(waveguardRow.roofRead === true);
-      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true);
+      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true); exclusionPricingV2.setAvailable(waveguardRow.exclusionPricingV2 === true);
       // ALL THREE rows or nothing (codex #3591 r55 local P1): applying a
       // partial set leaves module defaults beside live values — the sidebar
       // could advertise a Silver/discounted posture the server's disabled
@@ -7084,14 +7101,14 @@ export default function EstimateToolViewV2({
                 is in no list yet, or a correction). Kept mounted while closed so a
                 pick, a prefill and a saved draft all still write to them. */}
             <div>
-              <div className="mb-3 text-14 text-zinc-900 flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+              <div className="mb-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-[12px] bg-[var(--waves-ice)] p-3 text-14 text-[var(--waves-navy)]">
                 <span className="min-w-0 max-w-full [overflow-wrap:anywhere]" data-testid="estimate-contact-summary">
                   {contactSummary
                     ? <>Estimate goes to: <strong>{contactSummary}</strong></>
                     : "No one is selected yet."}
                 </span>
                 <button data-ui-text-action type="button" aria-expanded={contactOpen} aria-controls="estimate-contact-fields"
-                  onClick={() => setContactOpen((open) => !open)} className="text-14 underline cursor-pointer max-w-full text-left whitespace-normal">
+                  onClick={() => setContactOpen((open) => !open)} className="u-focus-ring min-h-11 max-w-full cursor-pointer whitespace-normal rounded-[10px] border-0 bg-white px-3 text-left text-14 font-medium text-[var(--waves-ocean)]">
                   {contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}
                 </button>
               </div>
@@ -9633,7 +9650,7 @@ export default function EstimateToolViewV2({
               {form.svcExclusion && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 space-y-3">
                   {(exclusionWholeHomeAvailable || form.exclSealScope === "whole_home") && (
-                    <ExclusionSealScope estimate={estimate} commercial={commercialDetected} blockedReason={wholeHomeRegenerateBlock(form, exclusionWholeHomeAvailable)} />
+                    <ExclusionSealScope estimate={estimate} commercial={commercialDetected} exclusionPricingV2={exclusionPricingV2.available} blockedReason={wholeHomeRegenerateBlock(form, exclusionWholeHomeAvailable)} />
                   )}
                   {roofReadAvailable && (
                     <RoofReadPanel
@@ -9658,7 +9675,7 @@ export default function EstimateToolViewV2({
                     <Field label="Standard — $75/pt" id="estimate-exclStandardWireMesh" className="mb-4">
                       <InputV2 k="exclStandardWireMesh" type="number" min="0" />
                     </Field>
-                    <Field label={exclusionRoofHighLabel(form)} id="estimate-exclAdvancedWireMesh" className="mb-4">
+                    <Field label={exclusionRoofHighLabel(form, exclusionPricingV2.available)} id="estimate-exclAdvancedWireMesh" className="mb-4">
                       <InputV2 k="exclAdvancedWireMesh" type="number" min="0" />
                     </Field>
                   </div>

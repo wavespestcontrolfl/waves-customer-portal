@@ -1560,6 +1560,17 @@ async function effectiveConfigKeyExtras(key) {
   return null;
 }
 
+function rodentWaveguardGateFlags(configKey) {
+  if (configKey !== 'rodent_waveguard') return {};
+  const fg = require('../config/feature-gates');
+  return {
+    ...(fg.exclusionWholeHomeLive?.() === true ? { exclusionWholeHome: true } : {}),
+    ...(fg.roofEntryReadLive?.() === true ? { roofEntryRead: true } : {}),
+    ...(fg.exclusionRoofStylePricingLive?.() === true ? { exclusionRoofStyle: true } : {}),
+    ...(fg.exclusionPricingV2Live?.() === true ? { exclusionPricingV2: true } : {}),
+  };
+}
+
 router.get('/:key', async (req, res, next) => {
   try {
     const config = await db('pricing_config').where({ config_key: req.params.key }).first();
@@ -1577,18 +1588,8 @@ router.get('/:key', async (req, res, next) => {
       ...(req.params.key === 'lawn_pricing_v2'
         ? { areaAddOns: areaAddOnsAvailability(), ...require('../config/feature-gates').lawnV2FeatureFlags() }
         : {}),
-      // GATE_EXCLUSION_WHOLE_HOME (strict 'true' like its reader): the estimator's startup read of this row
-      // tells it whether to offer the Whole home seal scope. Present only while the gate is on.
-      ...(req.params.key === 'rodent_waveguard' && require('../config/feature-gates').exclusionWholeHomeLive?.() === true
-        ? { exclusionWholeHome: true } : {}),
-      // GATE_ROOF_ENTRY_READ (strict 'true' like its router): the estimator's startup read of this row tells it
-      // whether to show the staff Roof read panel. Present only while the gate is on.
-      ...(req.params.key === 'rodent_waveguard' && require('../config/feature-gates').roofEntryReadLive?.() === true
-        ? { roofEntryRead: true } : {}),
-      // GATE_EXCLUSION_ROOF_STYLE_PRICING (strict 'true' like its reader): the estimator's startup read of this row
-      // tells it whether to show the Roof style control. Present only while the gate is on.
-      ...(req.params.key === 'rodent_waveguard' && require('../config/feature-gates').exclusionRoofStylePricingLive?.() === true
-        ? { exclusionRoofStyle: true } : {}),
+      // Rodent exclusion gates (strict 'true' at call time): whole-home scope, roof read, roof style, pricing V2.
+      ...rodentWaveguardGateFlags(req.params.key),
       ...(req.params.key === 'mosquito_misting_pricing' ? { misting: mistingAvailability() } : {}),
       ...(keyExtras || {}),
     });
