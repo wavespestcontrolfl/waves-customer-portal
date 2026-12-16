@@ -1,13 +1,72 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
 import AdminCommandHeader from "./AdminCommandHeader";
 
 afterEach(cleanup);
 
 describe("AdminCommandHeader heading hierarchy", () => {
+  it("only compacts matching phone headings and keeps headings and subtitles accessible", () => {
+    const header = (title, subtitle, headingLevel = 1) => (
+      <AdminMobileTitleContext.Provider value="Inventory">
+        <AdminCommandHeader title={title} subtitle={subtitle} headingLevel={headingLevel}
+          sections={[{ key: "items", label: "Items" }]} />
+      </AdminMobileTitleContext.Provider>
+    );
+    const { container, rerender } = render(header("Inventory"));
+    expect(screen.getByRole("heading", { name: "Inventory" }).closest(".waves-repeat-heading")).toBeTruthy();
+    for (const props of [["Inventory", "Two open orders"], ["New product"], ["Inventory", undefined, 2]]) {
+      rerender(header(...props));
+      expect(container.querySelector(".waves-repeat-heading")).toBeNull();
+    }
+  });
+
+  it("lists permitted sections and reveals a deep link without scrolling the page", () => {
+    const onChange = vi.fn();
+    const onSecondary = vi.fn();
+    const observers = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(sync) { observers.push(sync); }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      const { unmount } = render(<AdminCommandHeader title="Staff"
+        sections={[{ key: 0, label: "Overview" }, { key: 1, label: "Schedule" }]}
+        overflowSections={[{ key: 2, label: "Roster" }]} activeKey={1} onSectionChange={onChange}
+        secondarySections={[{ key: "a", label: "Day" }, { key: "b", label: "Week" }]}
+        secondaryActiveKey="a" onSecondaryChange={onSecondary} />);
+      expect(screen.queryByRole("combobox")).toBeNull();
+      const navs = screen.getAllByRole("navigation");
+      let width = 200;
+      for (const nav of navs) {
+        Object.defineProperties(nav, { scrollWidth: { value: 300 }, clientWidth: { get: () => width } });
+        Object.defineProperty(nav.parentElement, "clientWidth", { get: () => width });
+        nav.getBoundingClientRect = () => ({ left: 0, right: width, width });
+      }
+      const first = navs[0];
+      screen.getByRole("button", { name: "Schedule" }).getBoundingClientRect =
+        () => ({ left: 170 - first.scrollLeft, right: 265 - first.scrollLeft, width: 95 });
+      act(() => observers.forEach(sync => sync()));
+      expect(first.scrollLeft).toBeGreaterThanOrEqual(65);
+      const menu = screen.getByRole("combobox", { name: "Choose Staff section" });
+      expect(menu).toHaveDisplayValue("Schedule");
+      fireEvent.change(menu, { target: { value: "2" } });
+      expect(onChange).toHaveBeenCalledWith(2);
+      fireEvent.change(screen.getByRole("combobox", { name: "Choose Staff sub-section" }), { target: { value: "1" } });
+      expect(onSecondary).toHaveBeenCalledWith("b");
+      width = 500;
+      act(() => observers.forEach(sync => sync()));
+      expect(screen.queryByRole("combobox")).toBeNull();
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("puts the primary action first without changing handlers or readiness", () => {
     const create = vi.fn();
     const secondary = vi.fn();

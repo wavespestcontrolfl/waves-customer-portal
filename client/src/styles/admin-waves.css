@@ -108,6 +108,24 @@
 .admin-shell-v2 .admin-nav-group-active svg { color: var(--waves-ocean); }
 .admin-shell-v2 .admin-nav-children { border-left-color: var(--border-default); }
 
+.admin-shell-v2 .waves-section-row {
+  display: flex; align-items: stretch; flex: 1 1 auto; min-width: 0;
+}
+.admin-shell-v2 .waves-section-row > nav { min-width: 0; }
+.admin-shell-v2 .waves-section-picker {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 44px; min-height: 44px; color: var(--waves-ocean);
+  border: 1px solid var(--border-default); border-left: 0; border-radius: 0 10px 10px 0;
+  background: var(--surface-primary);
+}
+.admin-shell-v2 .waves-section-row > nav:has(+ .waves-section-picker) {
+  border-radius: 10px 0 0 10px;
+}
+.admin-shell-v2 .waves-section-picker select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px;
+}
+.admin-shell-v2 .waves-section-picker:focus-within { outline: 2px solid var(--waves-ocean); outline-offset: 1px; }
+
 .admin-shell-v2 .ui-workspace-nav {
   background: #eaf2f8;
   border-color: var(--border-default);
@@ -162,6 +180,10 @@
 /* The fixed bar already names the five phone workspaces. Keep their headings
    available to assistive technology and put actions alongside section tabs. */
 @media (max-width: 767px) {
+  .admin-shell-v2 .ui-workspace-command .waves-repeat-heading { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; }
+  .admin-shell-v2 .ui-workspace-command:not([data-workspace="Schedule"], [data-workspace="Customers"]) .waves-repeat-heading:has(.ui-command-actions) { padding-bottom: 10px; }
+  .admin-shell-v2 .waves-repeat-heading .ui-command-action { flex: 1 0 auto; }
+  .admin-shell-v2 .ui-workspace-command .waves-repeat-heading .ui-command-title,
   .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Communications"], [data-workspace="Customers"], [data-workspace="Menu"], [data-workspace="Pipeline"]) .ui-command-title,
   .admin-shell-v2 [data-workspace="Schedule"].ui-workspace-command .ui-command-action:has(svg) span {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;

@@ -2663,10 +2663,8 @@ export default function CustomersPageV2() {
 
   const previousCustomerViewRef = useRef(view);
 
-  // Single debounced effect — one fetch per page/filter/search/view change.
-  // StrictMode's mount→cleanup→mount double-fire is absorbed by the
-  // setTimeout cleanup, so dev-mode mount no longer stacks duplicate
-  // `/admin/customers` requests.
+  // Start the first Directory read next tick. StrictMode can cancel the
+  // throwaway mount, and search and filter edits still share one debounce.
   useEffect(() => {
     const previousView = previousCustomerViewRef.current;
     previousCustomerViewRef.current = view;
@@ -2685,7 +2683,7 @@ export default function CustomersPageV2() {
       // Restored Directory state owns its first requested page. Non-directory
       // views keep their existing single-batch page-one contract.
       loadCustomers(view === "directory" ? page : 1);
-    }, 300);
+    }, view === "directory" && loadSeqRef.current === 0 ? 0 : 300);
     return () => clearTimeout(t);
   }, [customerQueryKey]);
 
