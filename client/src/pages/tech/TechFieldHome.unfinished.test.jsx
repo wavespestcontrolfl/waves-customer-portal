@@ -17,21 +17,21 @@ describe('TechFieldHome — Unfinished prior-day visits strip', () => {
         unfinishedPriorVisits={[
           {
             id: 'svc-enroute',
-            customerName: 'Sam Seller',
+            customerName: 'Customer #201',
             serviceType: 'Quarterly Pest',
             status: 'en_route',
             scheduledDate: '2026-12-15',
             windowStart: '11:00',
-            addressLine1: '100 Oak St',
+            addressLine1: 'Property #201',
           },
           {
             id: 'svc-onsite',
-            customerName: 'Anthony Mantha',
+            customerName: 'Customer #101',
             serviceType: 'Rodent Inspection Service',
             status: 'on_site',
             scheduledDate: '2026-12-15',
             windowStart: '15:00',
-            addressLine1: '8009 Bounty Ln',
+            addressLine1: 'Property #101',
           },
         ]}
       />,

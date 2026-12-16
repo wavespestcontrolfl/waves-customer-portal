@@ -96,7 +96,7 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
   ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody,
-  customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
+  canAdjustTimeOnSite, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
   stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
@@ -1278,7 +1278,9 @@ const reportCustomerText = (isReservice) => ({
 // (`read` false; the trace read has no such field).
 const readAnswered = (read) => read.loaded === true && read.failed !== true && read.read !== false;
 
-const adjustedTimeOnSiteField = (mins) => (Number.isInteger(mins) && mins >= 1 && mins <= 720 ? { timeOnSite: mins } : {});
+const adjustedTimeOnSiteField = (mins) => (
+  canAdjustTimeOnSite() && Number.isInteger(mins) && mins >= 1 && mins <= 720 ? { timeOnSite: mins } : {}
+);
 
 function reportCompletionBody({
   form, rows, draft, perimeterFeet, trace, visitIdentity, tipsAvailable, customerText, promiseMarks, recordFields = null,
@@ -2150,6 +2152,8 @@ function ReportStationBaitCard({ rows, stationBait, stationServicedCount, locked
 
 const DIAGNOSTIC_NOTE_PLACEHOLDER = 'What you inspected, saw, and any entry points or damage';
 
+const inspectionAwareRows = (service, rows) => (isDiagnosticInspectionVisit(routedTypedOf(service)) ? [] : rows);
+
 function diagnosticInspectionUi(service, form, tips) {
   const active = isDiagnosticInspectionVisit(routedTypedOf(service));
   const whoOnSiteHold = active && !String(form?.customerHome || '').trim() ? 'Select who was on site.' : '';
@@ -2159,6 +2163,8 @@ function diagnosticInspectionUi(service, form, tips) {
     tips: active ? null : tips,
     notePlaceholder: active ? DIAGNOSTIC_NOTE_PLACEHOLDER : undefined,
     customerHomeTitle: active ? 'Who was on site (required)' : 'Customer',
+    productVoiceEnabled: (voiceFill, oneTap) => voiceFill && !oneTap && !active,
+    submittedRows: (rows) => (active ? [] : rows),
     holdReason: (baseReason) => baseReason || whoOnSiteHold,
     findingsCard: (recordState, draft, locked, preReading) => (
       active ? recordState.card({ draft, locked: locked || preReading, writing: false, forceShow: true }) : null
@@ -2174,7 +2180,8 @@ function ReportFlowForm({
   // service is always there.
   const base = `/admin/dispatch/${service.id}`;
   const products = useProductRows(ctx, service.serviceType, productLaneOf(service), service?.restoredFromUndo);
-  const { rows, addProduct } = products;
+  const { addProduct } = products;
+  const rows = inspectionAwareRows(service, products.rows);
   const active = rows.filter((row) => row.active);
   const isReservice = isReserviceVisit(ctx.visit);
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -2231,7 +2238,7 @@ function ReportFlowForm({
     makeRow: (product, extras) => productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }),
   }), [service.serviceType, mode, productLane]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
-  const productVoice = useProductVoiceFill({ enabled: voiceFill && !oneTap, request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
+  const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
   // `readNote` is the note the last read was of: until the note changes, an empty
@@ -2364,7 +2371,7 @@ function ReportFlowForm({
   };
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
   const buildBody = () => ({ ...reportCompletionBody({
-    form: formWithAddons, rows, draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
+    form: formWithAddons, rows: diagUi.submittedRows(rows), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
   }), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field() });

@@ -85,4 +85,28 @@ describe('rodent_inspection closeout rules (2026-12-16)', () => {
   test('customer interaction choices include met_agent_property_manager', () => {
     expect(CUSTOMER_INTERACTION_CHOICES).toContain('met_agent_property_manager');
   });
+
+  test('formatUnfinishedPriorVisitRow preserves SQL DATE calendar date without UTC-to-ET rollback', () => {
+    const { formatUnfinishedPriorVisitRow } = require('../routes/admin-schedule');
+    const fromDate = formatUnfinishedPriorVisitRow({
+      id: 'svc-101',
+      customer_id: 'cust-101',
+      technician_id: 'tech-1',
+      service_type: 'Rodent Inspection Service',
+      status: 'on_site',
+      scheduled_date: new Date('2026-12-15T00:00:00.000Z'),
+      window_start: '15:00',
+    });
+    const fromString = formatUnfinishedPriorVisitRow({
+      id: 'svc-102',
+      customer_id: 'cust-102',
+      technician_id: 'tech-1',
+      service_type: 'Rodent Inspection Service',
+      status: 'en_route',
+      scheduled_date: '2026-12-15',
+      window_start: '11:00',
+    });
+    expect(fromDate.scheduledDate).toBe('2026-12-15');
+    expect(fromString.scheduledDate).toBe('2026-12-15');
+  });
 });

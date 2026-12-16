@@ -6,6 +6,7 @@
 // - UndoSendCountdownBar & StagedSheetBody: 60s server-held Undo Send + Tech #2 preview guard
 import React, { useEffect, useRef, useState } from 'react';
 import { formatETDateOnly } from '../../lib/timezone';
+import { getAdminUser } from '../../lib/adminAuth';
 import { wrapUpComposerSummary, wrapUpExpandLabel } from '../../lib/visit-followup-composer';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
@@ -44,6 +45,10 @@ export function StopClockBadge({ since, service, standardMinutes, enabled = true
 export const OVERNIGHT_TIMER_THRESHOLD_MINUTES = 120;
 export const OVERNIGHT_DURATION_CHOICES = [25, 35, 45, 60];
 
+export function canAdjustTimeOnSite() {
+  return getAdminUser()?.role === 'admin';
+}
+
 export function onSiteSinceOf(since, service) {
   return [
     since,
@@ -58,15 +63,16 @@ export function onSiteSinceOf(since, service) {
 }
 
 export function OvernightTimerChips({ since, service, value = null, locked = false, onChange }) {
+  const allowed = canAdjustTimeOnSite();
   const startedSource = onSiteSinceOf(since, service);
   const [minutes, setMinutes] = useState(() => elapsedMinutesSince(startedSource));
   useEffect(() => {
     setMinutes(elapsedMinutesSince(startedSource));
-    if (!startedSource) return undefined;
+    if (!startedSource || !allowed) return undefined;
     const iv = setInterval(() => setMinutes(elapsedMinutesSince(startedSource)), 30000);
     return () => clearInterval(iv);
-  }, [startedSource]);
-  if (minutes == null || minutes <= OVERNIGHT_TIMER_THRESHOLD_MINUTES) return null;
+  }, [startedSource, allowed]);
+  if (!allowed || minutes == null || minutes <= OVERNIGHT_TIMER_THRESHOLD_MINUTES) return null;
   const spanLabel = `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
   return (
     <div className="tech-visit-card" role="group" aria-label="Adjust overnight timer">
