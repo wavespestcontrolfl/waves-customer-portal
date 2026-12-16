@@ -85,6 +85,7 @@ const glassAppearanceActive = () => document.documentElement.hasAttribute('data-
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
 import MistingLayoutCard from '../components/estimate/MistingLayoutCard';
 import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPointsCard';
+import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
 import ProposalDetailCard from '../components/estimate/ProposalDetailCard';
 import CommercialAgreementSign from '../components/estimate/CommercialAgreementSign';
@@ -1068,7 +1069,17 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
   );
 }
 
-function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, noVisitLine }) {
+function IntelligenceVisual({ mistingLayout, mistingFailed, onMistingError, exclusionStudio, roofPoints, roofPointsFailed, onRoofPointsError, satelliteUrl, onSatelliteError, address }) {
+  if (Boolean(mistingLayout?.imageUrl) && !mistingFailed) return <MistingLayoutCard layout={mistingLayout} address={address} onImageError={onMistingError} />;
+  if (hasExclusionStudio(exclusionStudio)) return <ExclusionWorkDiagram studio={exclusionStudio} address={address} variant="card" />;
+  if (!roofPointsFailed && hasRoofPoints(roofPoints)) return <RoofPointsCard points={roofPoints} address={address} onImageError={onRoofPointsError} />;
+  if (!satelliteUrl) return null;
+  return (
+    <img src={resolveApiAssetUrl(satelliteUrl)} alt={`Satellite view of ${address || 'your property'}`} loading="lazy" onError={onSatelliteError} style={{ display: 'block', width: '100%', maxHeight: 320, objectFit: 'cover', borderRadius: 10, border: `1px solid ${ESTIMATE_BORDER}`, background: '#F7F5EE' }} />
+  );
+}
+
+function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, exclusionStudio = null, noVisitLine }) {
   const phone = useIsMobile(560);
   // GATE_MISTING_LAYOUT_DESIGNER: the staff-drawn misting layout (/data `mistingLayout`) takes the satellite photo's
   // place. A picture that fails to load puts the satellite photo back, so there is never a hole.
@@ -1080,10 +1091,7 @@ function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork =
   // The satellite photo that failed to load, by its URL, so a card that later gets another photo starts clean.
   const [failedSatelliteUrl, setFailedSatelliteUrl] = useState(null);
   if (!intelligence) return null;
-  const showMisting = Boolean(mistingLayout?.imageUrl) && !mistingFailed;
-  const showRoofPoints = !showMisting && !roofPointsFailed && hasRoofPoints(roofPoints);
-  // A staff-made picture (misting layout or roof points) is showing in the satellite photo's place.
-  const photoReplaced = showMisting || showRoofPoints;
+  const photoReplaced = (Boolean(mistingLayout?.imageUrl) && !mistingFailed) || hasExclusionStudio(exclusionStudio) || (!roofPointsFailed && hasRoofPoints(roofPoints));
   const metrics = Array.isArray(intelligence.metrics) ? intelligence.metrics : [];
   const signals = Array.isArray(intelligence.signals) ? intelligence.signals : [];
   // "Show your work" (estimateShowYourWork gate): the parcel-outline
@@ -1125,27 +1133,7 @@ function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork =
         {intelligence.body || copy?.aiBody || 'We reviewed the available property details and pricing rules before preparing this estimate.'}
       </p>
 
-      {showMisting ? (
-        <MistingLayoutCard layout={mistingLayout} address={address} onImageError={() => setMistingFailed(true)} />
-      ) : showRoofPoints ? (
-        <RoofPointsCard points={roofPoints} address={address} onImageError={() => setRoofPointsFailed(true)} />
-      ) : satelliteUrl ? (
-        <img
-          src={resolveApiAssetUrl(satelliteUrl)}
-          alt={`Satellite view of ${address || 'your property'}`}
-          loading="lazy"
-          onError={() => setFailedSatelliteUrl(satelliteUrl)}
-          style={{
-            display: 'block',
-            width: '100%',
-            maxHeight: 320,
-            objectFit: 'cover',
-            borderRadius: 10,
-            border: `1px solid ${ESTIMATE_BORDER}`,
-            background: '#F7F5EE',
-          }}
-        />
-      ) : null}
+      <IntelligenceVisual mistingLayout={mistingLayout} mistingFailed={mistingFailed} onMistingError={() => setMistingFailed(true)} exclusionStudio={exclusionStudio} roofPoints={roofPoints} roofPointsFailed={roofPointsFailed} onRoofPointsError={() => setRoofPointsFailed(true)} satelliteUrl={satelliteUrl} onSatelliteError={() => setFailedSatelliteUrl(satelliteUrl)} address={address} />
 
       {showNoVisitLine ? (
         <div data-testid="no-visit-line" style={{ marginTop: 8, fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.5 }}>
@@ -6574,6 +6562,11 @@ export default function EstimateViewPage() {
   return <EstimateViewPageInner key={token || 'no-token'} websiteMode={websiteMode} setFooterNoGuarantee={setFooterNoGuarantee} />;
 }
 
+function AuthoredProposalExclusionCard({ studio, address }) {
+  if (!hasExclusionStudio(studio)) return null;
+  return <section style={estimateCard()}><ExclusionWorkDiagram studio={studio} address={address} variant="card" /></section>;
+}
+
 function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = null }) {
   const { token } = useParams();
   // Root subscription to the module-global glass-copy flag: a change
@@ -10844,8 +10837,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {/* Residential Waves AI property card (HOME sq ft / POOL-LANAI / COMPLEXITY):
             not for an authored commercial proposal — the PDF document drops
             `intelligence` for it the same way. */}
-        {authoredProposalOnPage ? null : (
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} noVisitLine={noVisitLine} />
+        {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : (
+          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} noVisitLine={noVisitLine} />
         )}
         {showAskBar && !isRegulatedCertificateSurface ? (
           <EstimateAskBar
@@ -10935,7 +10928,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <>
       {!isRegulatedCertificateSurface ? (
         <>
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} noVisitLine={noVisitLine} />
+          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} noVisitLine={noVisitLine} />
           <EstimateAskBar
             preview={readOnlyPreview}
             token={token}
@@ -11719,7 +11712,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 copy={copy}
                 showYourWork={data.showYourWork || null}
                 mistingLayout={data.mistingLayout || null}
-                roofPoints={data.roofPoints || null}
+                roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio}
                 noVisitLine={noVisitLine}
                 lockInCta={canShowSlotPicker
                   ? <GlassSectionCta label="This price fits my home — lock it in →" onClick={promptPickTime} style={{ justifyContent: 'center' }} />

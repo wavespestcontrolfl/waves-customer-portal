@@ -7858,6 +7858,18 @@ page (`EstimateViewPage`, Waves AI card) shows the same card in the place of the
 animated blue mist canvas over the picture drawn from `geometry` (paused offscreen and while the tab is hidden, still
 with `prefers-reduced-motion`), and puts the satellite photo back when the picture fails to load.
 `/data` (the normal page load and the `?mode=pdf` document render pass alike) may carry an optional top-level
+`exclusionStudio` block (owner 2026-12-15; no gate, zero migrations): `{ version: 1, address, imageUrl|null, imageYear|null,
+imageLabel|null, frame?, runs: [{ id, kind, points, feet, source }], pins: [{ n, x, y, category, label, photoUrl? }],
+preview? }`, containing ONLY technician-confirmed exclusion work runs and numbered entry-point/advisory pins (all private
+staff metrics, unconfirmed AI dots, unconfirmed starter wall outlines, access codes, customerCopyViolations, untrusted
+image labels, and cross-estimate photo URLs are stripped by `services/exclusion-studio-snapshot.js`). Frozen onto
+`estimates.estimate_data.exclusionStudioFrozen` at every real provider handoff (monotonic `deliveredAt`, address-matched
+via `sameHome`, suppressed immediately when `exclusionStudio.hideOnEstimate === true`). Signed send-time PDF renders
+(`isPdfRenderPass && docRenderPin`) receive the exact pending sanitized snapshot before handoff so the emailed PDF matches
+the published customer link. Absent when unconfirmed so every other `/data` response stays byte-identical. Rendered
+identically as an aerial overlay + vector measured work drawing + photo proof strip on both `EstimateViewPage` (Glass)
+and `EstimateProposalDocument` (Field PDF).
+`/data` (the normal page load and the `?mode=pdf` document render pass alike) may carry an optional top-level
 `roofPoints` block (owner ruling 2026-11-20, choice 4A; no gate): `{ imageUrl, imageYear|null, pins: [{ n, x, y, type,
 label, action }] }`, the roof entry points the Waves technician confirmed on the county roof photo
 (`services/estimate-roof-points.js`). It is a copy frozen into `estimate_roof_points` at the estimate's last send with a
