@@ -60,7 +60,7 @@ function savedSameDayCreditDateEt(estData) {
 function hasStoredExclusionInput(root) {
   if (!root || typeof root !== 'object') return false;
   if (root.inputs?.services?.exclusion || root.engineInputs?.services?.exclusion) return true;
-  if (Array.isArray(root.engineRequest?.selectedServices) && root.engineRequest.selectedServices.includes('exclusion')) return true;
+  if (Array.isArray(root.engineRequest?.selectedServices) && root.engineRequest.selectedServices.some((s) => /^(rodent_)?exclusion$/i.test(String(s || '')))) return true;
   return Boolean(root.form && (root.form.svcExclusion || root.form.services?.exclusion));
 }
 function savedExclusionPricingV2Signal(estData) {
@@ -91,8 +91,8 @@ function hasExpiredSameDayWholeHomeCredit(estData, estimate, now = new Date()) {
   const quoteDateEt = savedSameDayCreditDateEt(root); const refDateEt = etDateKey(estimate?.accepted_at || estimate?.price_locked_at || now);
   return Boolean(quoteDateEt && refDateEt && quoteDateEt !== refDateEt);
 }
-const hasPaidInspectionLine = (items) => Array.isArray(items) && items.some((r) => (r?.component === 'inspect_fee' || r?.service === 'rodent_inspection') && Number(r?.price) > 0);
 const isExclusionRow = (r) => r?.service === 'rodent_exclusion' || r?.service === 'exclusion';
+const hasPaidInspectionLine = (items) => Array.isArray(items) && items.some((r) => (r?.component === 'inspect_fee' || r?.service === 'rodent_inspection' || (isExclusionRow(r) && /inspection/i.test(String(r?.name || r?.label || '')))) && Number(r?.price) > 0);
 const buildExpiredInspectRow = (fee) => ({ service: 'rodent_exclusion', component: 'inspect_fee', name: 'Rodent Exclusion — Inspection & Assessment', label: 'Rodent Exclusion — Inspection & Assessment', price: fee, detail: `$${fee} diagnostic inspection (same-day credit expired)` });
 function unwaiveSameDayInspectionInArray(items, fee) {
   if (!Array.isArray(items)) return false;
@@ -281,7 +281,7 @@ function stampExclusionPricingV2OnLine(line, input, now = new Date()) {
   const dateEt = resolvedSameDayDateEt(input, now);
   if (dateEt) line.exclusionSameDayCreditDateEt = dateEt;
 }
-const exclusionPricingV2RowFields = (row) => (row?.exclusionPricingV2 === true ? { exclusionPricingV2: true, ...(row.exclusionSameDayCreditDateEt ? { exclusionSameDayCreditDateEt: row.exclusionSameDayCreditDateEt } : {}), ...(row.sameDayInspectionCreditApplied === true ? { sameDayInspectionCreditApplied: true } : {}) } : {});
+const exclusionPricingV2RowFields = (row) => ({ ...(row?.component === 'inspect_fee' ? { component: 'inspect_fee' } : {}), ...(row?.exclusionPricingV2 === true ? { exclusionPricingV2: true, ...(row.exclusionSameDayCreditDateEt ? { exclusionSameDayCreditDateEt: row.exclusionSameDayCreditDateEt } : {}), ...(row.sameDayInspectionCreditApplied === true ? { sameDayInspectionCreditApplied: true } : {}) } : {}) });
 const twoStoryMultiplierForExclusion = (options, cfg) => (options?.exclusionPricingV2 === true ? EXCLUSION_PRICING_V2_TWO_STORY_MULTIPLIER : Number(cfg?.modifiers?.twoStory));
 const wholeHomeInspectionCreditApplies = (v2, summary, input) => v2 === true && resolveSameDayWholeHomeEligible(input) === true && Boolean(summary && summary.sealScope === 'whole_home' && !summary.quoteRequired);
 function attachFrozenSameDayDate(estData, frozen) {

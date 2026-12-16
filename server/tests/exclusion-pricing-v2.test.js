@@ -511,5 +511,18 @@ describe('GATE_EXCLUSION_PRICING_V2: floors, 1.5x multipliers, $75 credit, bundl
     const unspoofed = await refreshExpiredSameDayCreditWithEngine(spoofed, { id: 'est-spoof', accepted_at: null }, { now: nextDay, recomputeDeps: { needsSync: () => false } });
     expect(unspoofed.result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
     expect(sanitizeClientIdentityFields({ sameDayInspectionFeeRestored: true }).sameDayInspectionFeeRestored).toBeUndefined();
+
+    // (5) uppercase EXCLUSION in engineRequest.selectedServices stays legacy pre-V2; restored mapped inspect_fee never double-charges ($945)
+    const { savedExclusionPricingV2Signal, withExpiredSameDayInspectionFee } = require('../services/pricing-engine/exclusion-pricing-v2');
+    expect(savedExclusionPricingV2Signal({ engineRequest: { selectedServices: ['EXCLUSION'] } })).toBe(false);
+    const restoredMapped = await refreshExpiredSameDayCreditWithEngine(
+      { engineInputs: baseInput({ homeSqFt: 1400, footprint: 1400, exclusionSameDayCreditDateEt: '2026-12-15', services: { exclusion: { pricingVersion: 'v2', sealScope: 'whole_home', standardWireMeshPoints: 2 } } }), result: mapV1ToLegacyShape(engineOnlyFresh), onetimeTotalBase: 795 },
+      { id: 'est-map', accepted_at: null },
+      { now: nextDay, recomputeDeps: { needsSync: () => false } },
+    );
+    expect(restoredMapped.result.oneTime.total).toBe(870);
+    expect(restoredMapped.result.oneTime.specItems.some((i) => i.component === 'inspect_fee' && i.price === 75)).toBe(true);
+    const afterFailedReplay = withExpiredSameDayInspectionFee({ ...restoredMapped, sameDayInspectionFeeRestored: false }, { id: 'est-map', accepted_at: null }, nextDay);
+    expect(afterFailedReplay.result.oneTime.total).toBe(870);
   });
 });
