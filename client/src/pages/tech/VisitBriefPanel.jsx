@@ -36,7 +36,7 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from './routeStops';
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
-import { VisitBriefOnSiteCard } from '../../components/schedule/OnSiteContactRow';
+import VisitBriefOnSiteSection from './VisitBriefOnSiteSection';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { isProjectBackedCompletion, projectReportClosed } from '../../lib/dispatchCompletionRouting';
 import { isMlUnit, mlToFlOz } from '../../lib/measure-units';
@@ -1279,7 +1279,7 @@ const LINE_TEXT_MAX = 600;
 // from the Text toggle — onBusyChange tells the panel): unmounting it
 // would drop the pending state and invite a second POST on a slow
 // connection, and the server has no idempotency key (codex #4072 r5 P2).
-export function LineTextCompose({ line, onSend, onClose, onBusyChange }) {
+export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }) {
   const [body, setBody] = useState('');
   const [state, setState] = useState({ busy: false, error: '', sent: false });
   async function send() {
@@ -1299,7 +1299,7 @@ export function LineTextCompose({ line, onSend, onClose, onBusyChange }) {
   }
   return (
     <div data-testid="line-text-compose" style={{ marginTop: 8, padding: 10, borderRadius: 4, border: `1px solid ${DARK.border}`, background: DARK.bg }}>
-      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>Text from your line {line.formatted}</div>
+      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>{heading || `Text from your line ${line.formatted}`}</div>
       <textarea
         value={body}
         onChange={(e) => setBody(e.target.value.slice(0, LINE_TEXT_MAX))}
@@ -1499,11 +1499,11 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const [composeOpen, setComposeOpen] = useState(false);
   const [textBusy, setTextBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
-  const [presetBusy, setPresetBusy] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false); const [onSiteBusy, setOnSiteBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const callLockTimer = useRef(null);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
-  const lineBusy = [textBusy, callState.busy, presetBusy].some(Boolean);
+  const lineBusy = [textBusy, callState.busy, presetBusy, onSiteBusy].some(Boolean);
   // …and the panel itself keeps the line mode the action started in while
   // it is in flight: a schedule refresh answering { line: null } (gate off,
   // assignment cleared) or a failed lookup mid-send must not unmount the
@@ -1601,7 +1601,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
 
   return (
     <div data-testid="visit-brief-panel">
-      <VisitBriefOnSiteCard services={stop.services} />
+      <VisitBriefOnSiteSection service={service} services={stop.services} line={line} lineUnknown={lineUnknown} request={request} onBusyChange={setOnSiteBusy} />
       {(tel || sms) && (
         <div style={{ display: 'flex', gap: 8 }}>
           {tel && !lineUnknown && (line
