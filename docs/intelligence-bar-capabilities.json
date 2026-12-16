@@ -7780,7 +7780,7 @@
       "module": "DispatchPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/DispatchPageV2.jsx",
-        "line": 711,
+        "line": 1055,
         "handler": "DispatchPageV2"
       },
       "operation": {
@@ -7788,8 +7788,17 @@
         "endpoint": "/admin/customers/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "Tl7UWcKEtNtgTe7lvxvs3Nn2D905TpPmHWaWnN2rygU",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "n_Aa0fHaawerN0sNjkFCjM9lhtP5TuTYM8YckdLhNA4",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.navigation.test.jsx",
+        "server/tests/admin-customers-booking-view.test.js"
+      ],
+      "exception": {
+        "review": "Booking links use the existing read-only booking view to prefill the appointment form. A Messages link requires a matching customer. A call link can still open without one.",
+        "reason": "This lookup supplies customer details to an existing form. It cannot book an appointment or send a message. It adds no Intelligence Bar action."
+      }
     },
     {
       "id": "2c4fe673baf79cf45c31276f",

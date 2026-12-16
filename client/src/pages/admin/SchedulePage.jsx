@@ -1912,6 +1912,31 @@ function formatEditStatusLabel(raw) {
   return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const editorSections = [
+  ["services", "Services"], ["location", "Address"], ["time", "Time"], ["notes", "Notes"],
+];
+
+function AppointmentSections() {
+  const jump = (button, key) => {
+    const header = button.closest("[data-editor-header]");
+    const pane = header.parentElement;
+    const heading = pane.querySelector(`[data-editor-section="${key}"]`);
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    pane.scrollTop += heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
+  };
+  return (
+    <nav aria-label="Appointment sections" className="flex gap-1 mt-1">
+      {editorSections.map(([key, text]) => (
+        <button key={key} type="button" className="min-h-11 flex-1 rounded-lg bg-[#E3F5FD] text-14 font-medium u-focus-ring"
+          style={{ color: "#04395E", border: "none", padding: "0 2px" }} onClick={event => jump(event.currentTarget, key)}>
+          {text}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
@@ -4967,14 +4992,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         // field changed between them would not be in any of them.
         inert={saving ? "" : undefined}
         data-testid="edit-appointment-body"
-        style={{
-          height: "100%",
-          overflow: "auto",
-        }}
+        style={{ height: "100%", overflow: "auto" }}
       >
-        {" "}
         <div
-          className={isMobile ? "flex flex-col gap-1" : "flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4"}
+          data-editor-header="" className={isMobile ? "flex flex-col gap-1" : "flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4"}
           style={{
             position: "sticky",
             top: 0,
@@ -5054,7 +5075,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <ToldBadgeLegacy told={service.told} currentDate={service.scheduledDate} colors={D} />{" "}
             </div>{" "}
           </div>{" "}
-          {!isMobile && (
+          {isMobile ? <AppointmentSections /> : (
             <div
               className="w-full md:w-auto"
               style={{
@@ -5147,7 +5168,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               </button>{" "}
             </div>
           )}{" "}
-        </div>{" "}
+        </div>
         {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: "#C8312F", background: "#fff", fontSize: 14 }}>{saveError}</div>}
         <div
           className="grid grid-cols-1 md:[grid-template-columns:340px_1fr]"
@@ -5433,7 +5454,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <section style={{ ...sectionStyle, order: 2 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Location</h2>{" "}
+              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2>{" "}
               <label style={labelStyle}>Appointment location</label>{" "}
               <div
                 style={{
@@ -5522,7 +5543,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </section>{" "}
             <section style={{ ...sectionStyle, order: 1 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Services and items</h2>{" "}
+              <h2 data-editor-section="services" tabIndex={-1} style={sectionTitleStyle}>Services and items</h2>{" "}
               {renderServiceLine({
                 pickerId: "primary",
                 serviceType: form.serviceType,
@@ -6062,7 +6083,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </section>{" "}
             <section style={{ ...sectionStyle, order: 3 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Date and time</h2>{" "}
+              <h2 data-editor-section="time" tabIndex={-1} style={sectionTitleStyle}>Date and time</h2>{" "}
               <div
                 style={{
                   display: "grid",
@@ -6646,7 +6667,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </section>{" "}
             <section style={{ ...sectionStyle, order: 4 }}>
               {" "}
-              <h2 style={sectionTitleStyle}>Notes</h2>{" "}
+              <h2 data-editor-section="notes" tabIndex={-1} style={sectionTitleStyle}>Notes</h2>{" "}
               <label style={labelStyle}>Appointment notes</label>{" "}
               <textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} disabled={saving} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} />{" "}
               <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
@@ -6940,8 +6961,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 minHeight: 44,
                 padding: "0 12px",
                 borderRadius: 4,
-                background: "#065A8C",
-                color: "#FFFFFF",
+                background: "#FFD700",
+                color: "#04395E",
                 border: "none",
                 fontSize: 14,
                 fontWeight: 700,

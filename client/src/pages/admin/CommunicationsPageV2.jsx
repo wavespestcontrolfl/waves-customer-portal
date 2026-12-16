@@ -823,7 +823,7 @@ function ThreadBookingLink({ view, thread, isAdmin, toNumber, selectedCustomerId
     <div className="mb-3 flex min-w-0 items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 bg-white p-2 pl-3">
       <div className="min-w-0 break-words text-14 font-medium text-ink-primary">{thread.customerName}</div>
       <a
-        href={`/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}`}
+        href={`/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}&chooseTime=1`}
         target="_blank"
         rel="noopener noreferrer"
         className={buttonStyles({ variant: "primary", density: "comfortable", className: "min-h-11 shrink-0" })}

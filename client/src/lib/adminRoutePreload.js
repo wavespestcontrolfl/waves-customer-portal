@@ -77,7 +77,8 @@ export function canIdlePrefetch(nav = typeof navigator !== 'undefined' ? navigat
   if (!nav) return false;
   if (nav.onLine === false) return false;
   if (nav.connection?.saveData) return false;
-  return true;
+  // Prioritize the requested screen over the other daily tabs on slow links.
+  return !['slow-2g', '2g', '3g'].includes(nav.connection?.effectiveType);
 }
 
 export function scheduleDailyAdminPrefetch(options = {}) {

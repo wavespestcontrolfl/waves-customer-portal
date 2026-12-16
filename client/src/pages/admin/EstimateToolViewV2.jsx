@@ -2478,6 +2478,26 @@ function NewYardServicesFields({ form, estimatorNewServicesV1Available, turfPric
   );
 }
 
+function EstimateSections() {
+  const jump = (key) => {
+    const section = document.getElementById(`estimate-${key}`);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "start", behavior: "instant" });
+  };
+  return (
+    <nav aria-label="Estimate sections" className="ui-workspace-nav estimate-sections">
+      {[
+        ["customer", "Customer", " & property"], ["services", "Services", ""],
+        ["pricing", "Pricing", " & terms"], ["review", "Review", " & send"],
+      ].map(([key, short, extra]) => (
+        <Button key={key} variant="ghost" className="ui-workspace-nav-action" onClick={() => jump(key)}>
+          <span>{short}<span className="hidden sm:inline">{extra}</span></span>
+        </Button>
+      ))}
+    </nav>
+  );
+}
+
 export default function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -6763,7 +6783,7 @@ export default function EstimateToolViewV2({
   return (
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
-      <header className="py-4 border-b border-zinc-200 mb-5">
+      <header className="pt-4 pb-3">
         <Button variant="ghost" className="min-h-11 mb-2" onClick={() => {
           if (!dirty || window.confirm("Leave this estimate with unsaved changes?")) onBack?.();
         }}>← Back to Pipeline</Button>
@@ -6772,15 +6792,8 @@ export default function EstimateToolViewV2({
           <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
         </div>
         {form.customerPhone && <Button variant="secondary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}
-        <nav aria-label="Estimate sections" className="ui-workspace-nav mt-3">
-          {[["customer", "Customer & property"], ["services", "Services"], ["pricing", "Pricing & terms"], ["review", "Review & send"]].map(([key, label]) =>
-            <Button key={key} variant="ghost" className="ui-workspace-nav-action" onClick={() => {
-              const section = document.getElementById(`estimate-${key}`);
-              section?.focus({ preventScroll: true });
-              section?.scrollIntoView({ block: "start" });
-            }}>{label}</Button>)}
-        </nav>
       </header>
+      <EstimateSections />
       {" "}
       <div
         className="max-w-[1440px] mx-auto pb-7"

@@ -172,6 +172,15 @@ function CheckoutFooterActions({
   );
 }
 
+function CheckoutHeading({ service }) {
+  return (
+    <div className="min-w-0 flex-1 text-center text-zinc-900">
+      <div className="font-medium text-16">Check out appointment</div>
+      {service.customerName && <div className="break-words text-14 text-ink-secondary">{service.customerName}</div>}
+    </div>
+  );
+}
+
 export default function MobileCheckoutSheet({
   service,
   onClose,
@@ -797,7 +806,7 @@ export default function MobileCheckoutSheet({
     <div className={`fixed inset-0 z-[105] bg-white flex flex-col overflow-hidden ${desktopVisible ? '' : 'md:hidden'}`}>
       <div
         className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        style={{ minHeight: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <button
           type="button"
@@ -807,9 +816,7 @@ export default function MobileCheckoutSheet({
         >
           <X size={22} strokeWidth={1.75} />
         </button>
-        <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
-          Check out appointment
-        </div>
+        <CheckoutHeading service={service} />
         <div className="w-11" />
       </div>
 
@@ -818,7 +825,7 @@ export default function MobileCheckoutSheet({
           type="button"
           onClick={handleCharge}
           disabled={minting || nothingToCharge || stackingUnconfirmedBlocksCharge || !!discountGroupConflict}
-          className="w-full bg-zinc-900 text-white font-medium rounded-xs u-focus-ring"
+          className="w-full border-0 bg-[#FFD700] text-[color:#04395E] font-medium rounded-sm u-focus-ring"
           style={{ padding: '16px 20px', fontSize: 16, opacity: (minting || nothingToCharge || stackingUnconfirmedBlocksCharge || !!discountGroupConflict) ? 0.6 : 1 }}
         >
           {minting

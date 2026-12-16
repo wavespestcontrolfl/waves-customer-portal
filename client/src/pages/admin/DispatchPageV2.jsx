@@ -374,6 +374,43 @@ function modalCustomerFrom(record) {
   };
 }
 
+const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId"];
+
+function parseBookingLinkQuery(searchParams) {
+  const customerId = searchParams.get("customer")?.trim() || "";
+  const bookFlag = searchParams.get("book") === "1";
+  if (!customerId && !bookFlag) return null;
+  const rawDate = searchParams.get("date");
+  const rawWindow = searchParams.get("windowStart");
+  return {
+    customerId,
+    bookFlag,
+    chooseTime: searchParams.get("chooseTime") === "1",
+    linkedDate: /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : undefined,
+    linkedWindow: /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined,
+    linkedPropertyId: searchParams.get("propertyId") || undefined,
+    linkedTechId: searchParams.get("techId") || undefined,
+  };
+}
+
+function buildBookingLinkDefaults(link, customer, openKey) {
+  return {
+    openKey,
+    ...(link.linkedDate ? { date: link.linkedDate } : {}),
+    ...(link.linkedWindow ? { windowStart: link.linkedWindow } : {}),
+    ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
+    ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
+    ...(customer ? { customer } : {}),
+    ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
+  };
+}
+
+function stripBookingLinkParams(searchParams) {
+  const next = new URLSearchParams(searchParams);
+  for (const key of BOOKING_LINK_QUERY_KEYS) next.delete(key);
+  return next;
+}
+
 // Board header SPRAY word colors: a rain HOLD reads as an alert, a wind check as a caution.
 const SPRAY_STATUS_TONE = { HOLD: "text-alert-fg", "CHECK WIND": "text-amber-700" };
 
@@ -803,6 +840,7 @@ export default function DispatchPageV2({
   const [showBlockModal, setShowBlockModal] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
   const bookLinkSeqRef = useRef(0);
+  const [bookingLinkFailed, setBookingLinkFailed] = useState(false);
   const [heldVisits, setHeldVisits] = useState([]);
   // Only the newest Book it click opens the form, and only while its day is still on
   // screen: a slower customer lookup from an earlier click, or from a day the operator
@@ -1002,57 +1040,41 @@ export default function DispatchPageV2({
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
-    const customerId = searchParams.get("customer");
-    const bookFlag = searchParams.get("book") === "1";
-    if (!customerId && !bookFlag) return;
-    const rawDate = searchParams.get("date");
-    const linkedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : undefined;
-    const rawWindow = searchParams.get("windowStart");
-    const linkedWindow = /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined;
-    const linkedPropertyId = searchParams.get("propertyId") || undefined;
-    const linkedTechId = searchParams.get("techId") || undefined;
+    const link = parseBookingLinkQuery(searchParams);
+    if (!link) return;
+    setBookingLinkFailed(false);
+    if (link.chooseTime && showNewAppt) {
+      setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
+      return;
+    }
     let cancelled = false;
     (async () => {
       let customer = null;
-      if (customerId) {
+      if (link.customerId) {
         try {
-          const res = await adminFetch(`/admin/customers/${customerId}`);
+          const res = await adminFetch(`/admin/customers/${encodeURIComponent(link.customerId)}?view=booking`);
           if (cancelled) return;
-          customer = res?.customer ? modalCustomerFrom(res.customer) : null;
+          if (res?.customer && String(res.customer.id) === link.customerId) {
+            customer = modalCustomerFrom(res.customer);
+          }
         } catch (err) {
           console.error("Failed to preload schedule customer:", err);
-          if (!bookFlag) {
-            if (!cancelled) {
-              const next = new URLSearchParams(searchParams);
-              next.delete("customer");
-              setSearchParams(next, { replace: true });
-            }
-            return;
-          }
         }
       }
       if (cancelled) return;
-      setNewApptDefaults({
-        openKey: ++bookLinkSeqRef.current,
-        ...(linkedDate ? { date: linkedDate } : {}),
-        ...(linkedWindow ? { windowStart: linkedWindow } : {}),
-        ...(linkedPropertyId ? { propertyId: linkedPropertyId } : {}),
-        ...(linkedTechId ? { techId: linkedTechId } : {}),
-        ...(customer ? { customer } : {}),
-      });
+      if (!customer && (!link.bookFlag || link.chooseTime)) {
+        setBookingLinkFailed(link.chooseTime);
+        setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
+        return;
+      }
+      setNewApptDefaults(buildBookingLinkDefaults(link, customer, ++bookLinkSeqRef.current));
       setShowNewAppt(true);
-      const next = new URLSearchParams(searchParams);
-      next.delete("customer");
-      next.delete("book");
-      next.delete("windowStart");
-      next.delete("propertyId");
-      next.delete("techId");
-      setSearchParams(next, { replace: true });
+      setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
     })();
     return () => {
       cancelled = true;
     };
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, showNewAppt]);
 
   // Book it: open the New appointment modal on the held day and time. The
   // customer is preloaded only when the call is linked to one (the short
@@ -1606,6 +1628,12 @@ export default function DispatchPageV2({
   return (
     <div className="min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none">
       <DispatchOfflineBanner savedAt={offlineSnapshotAt} />
+      <div role="alert" hidden={!bookingLinkFailed}>
+        <div className="flex items-center gap-2 mb-3 text-14 text-alert-fg">
+          Could not load this customer. Return to Messages and try Book visit again.
+          <Button type="button" variant="secondary" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
+        </div>
+      </div>
       {/* "↻ Sync AI Data" — right-aligned, only visible on non-board sub-tabs,
           and only to an admin (POST /dispatch/sync is owner-only).
           The Schedule h1 + "+ Add Appointment" pill that used to share this

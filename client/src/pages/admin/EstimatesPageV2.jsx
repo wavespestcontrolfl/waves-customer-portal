@@ -4068,9 +4068,18 @@ function ViewErrorNote({ message, className }) {
   );
 }
 
-function MobileSentAgeLine({ show, sentAt }) {
-  if (!show || !sentAt || !Number.isFinite(new Date(sentAt).getTime())) return null;
-  return <span className="text-14 text-ink-secondary">Sent {timeAgo(sentAt)}</span>;
+function MobileApprovalActions({ show, estimate, onFollowUp }) {
+  if (!show || !isAwaitingApprovalEstimate(estimate)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="text-14 text-ink-secondary">Sent {timeAgo(estimate.sentAt)}</span>
+      {estimate.customerPhone && onFollowUp && (
+        <Button type="button" variant="secondary" className="min-h-11" onClick={() => onFollowUp(estimate)}>
+          Follow up
+        </Button>
+      )}
+    </div>
+  );
 }
 
 // Row in the mobile list. The customer summary is one explicit button and the
@@ -4330,7 +4339,7 @@ export function MobileEstimateRow({
             </div>
           )}
           <EstimateSoldByRow estimate={estimate} onChanged={onSoldByChanged} />
-          <MobileSentAgeLine show={showSentAge} sentAt={estimate.sentAt} />
+          <MobileApprovalActions show={showSentAge} estimate={estimate} onFollowUp={onFollowUp} />
           {estimate.lastCallOutcome && (
             <span className="text-ui-body text-ink-tertiary">{callOutcomeLine(estimate.lastCallOutcome)}</span>
           )}
