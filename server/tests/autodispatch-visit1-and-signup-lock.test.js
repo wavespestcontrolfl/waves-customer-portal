@@ -241,6 +241,7 @@ describe('2. Signup confirmation email told-lock (auto-dispatch & day-replan onl
       toldFactsOf: dayReplanInternals.toldFactsOf,
       loadReminder24hSent: async () => new Set(),
       loadManualSmsTimePromiseIds: async () => new Set(),
+      loadProofreaderHoldIds: async () => new Set(),
       loadPromiseFacts: async () => new Map([['svc-ot', { level: 'none', start: null }]]),
       loadSignupEmailToldVisitIds: async () => new Set(['svc-ot']),
       isPersonPlacedVisit: async () => ({ placed: false }),

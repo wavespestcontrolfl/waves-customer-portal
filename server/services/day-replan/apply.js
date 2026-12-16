@@ -241,16 +241,21 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
   }
 }
 
-/** Preload 24h reminder-sent and manual-SMS lock sets ONCE per transaction (zero N+1 inside the lock). */
+/** Preload 24h reminder-sent, manual-SMS, and proofreader-hold lock sets ONCE per transaction (zero N+1 inside the lock). */
 async function preloadRecheckSets(trx, deps, { moveIds, dateStr }) {
   const ids = [...new Set((moveIds || []).map(String))];
   const out = {};
   if (!ids.length) return out;
   if (typeof deps.loadReminder24hSent === 'function') out.sent24 = await deps.loadReminder24hSent(trx, ids);
-  if (typeof deps.loadManualSmsTimePromiseIds === 'function') {
-    const moveRows = await trx('scheduled_services').whereIn('id', ids).select('id', 'customer_id');
+  const needManualSms = typeof deps.loadManualSmsTimePromiseIds === 'function';
+  if (typeof deps.loadProofreaderHoldIds !== 'function') {
+    throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: proofreader_hold_check_missing'), { why: 'proofreader_hold_check_missing' });
+  }
+  const moveRows = await trx('scheduled_services').whereIn('id', ids).select('id', 'customer_id', 'window_start');
+  if (needManualSms) {
     out.manualSmsLocked = await deps.loadManualSmsTimePromiseIds(trx, moveRows, dateStr, deps.now());
   }
+  out.proofreaderHeld = await deps.loadProofreaderHoldIds(trx, moveRows, dateStr, { throwOnError: true });
   return out;
 }
 
@@ -267,6 +272,14 @@ async function resolveRecheckManualSms(trx, deps, row, dateStr, preloaded) {
   return null;
 }
 
+async function resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloaded) {
+  if (preloaded) return preloaded;
+  if (typeof deps.loadProofreaderHoldIds !== 'function') {
+    throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: proofreader_hold_check_missing'), { why: 'proofreader_hold_check_missing' });
+  }
+  return deps.loadProofreaderHoldIds(trx, [row], dateStr, { throwOnError: true });
+}
+
 async function assertCustomerCommsFree(trx, row) {
   if (!row.customer_id || !trx || !trx.isTransaction || typeof trx.raw !== 'function') return;
   const locked = await require('../../utils/customer-comms-lock').tryLockCustomerComms(trx, row.customer_id);
@@ -278,7 +291,7 @@ async function assertCustomerCommsFree(trx, row) {
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
 async function recheckVisit(trx, deps, {
-  id, dateStr, toStart, allowSameTechSameCustomer = false, sent24: preloadedSent24 = null, manualSmsLocked: preloadedManualSms = null,
+  id, dateStr, toStart, allowSameTechSameCustomer = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld,
 }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
@@ -299,6 +312,7 @@ async function recheckVisit(trx, deps, {
     !== (row.technician_id == null ? null : String(row.technician_id)));
   const sent24 = await resolveRecheckSent24(trx, deps, id, preloadedSent24);
   const manualSmsLocked = await resolveRecheckManualSms(trx, deps, row, dateStr, preloadedManualSms);
+  const proofreaderHeld = await resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloadedProofreaderHeld);
   const ctx = {
     dateStr,
     now: deps.now(),
@@ -308,6 +322,7 @@ async function recheckVisit(trx, deps, {
     otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
     sent24,
     manualSmsLocked,
+    proofreaderHeld,
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
     ...(await toldLockFacts(trx, deps, { row, id, dateStr })),

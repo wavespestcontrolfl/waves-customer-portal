@@ -14,6 +14,7 @@ const db = require('../../models/db');
 const { recordAuditEvent } = require('../audit-log');
 const logger = require('./../logger');
 const { toDateStr } = require('./dates');
+const { PROOFREADER_HOLD_REASON_CODES } = require('./proofreader-hold-lock');
 
 function jsonb(value) {
   try { return JSON.stringify(value == null ? {} : value); } catch (_) { return '{}'; }
@@ -60,9 +61,20 @@ async function startRun(config, triggeredBy = 'cron') {
   return (row && (row.id || row)) || null;
 }
 
+async function insertAuditRow(row, action, reasonCode) {
+  try {
+    await db('auto_dispatch_audit_logs').insert(row);
+  } catch (e) {
+    logger.error(`[auto-dispatch] audit insert failed (${action}/${reasonCode}): ${e.message}`);
+    // Hard proofreader holds backstop day-replan and booking make-room; never silently drop them.
+    if (PROOFREADER_HOLD_REASON_CODES.includes(reasonCode)) throw e;
+  }
+}
+
 /**
- * Insert one decision row. Fire-and-forget: a lost audit row must not abort the
- * run, but absence is logged.
+ * Insert one decision row. Best-effort for telemetry rows so a lost row does
+ * not abort the run, except hard proofreader holds which backstop downstream
+ * automated movers and rethrow on insert failure.
  */
 async function logDecision(runId, opts = {}) {
   const {
@@ -111,11 +123,7 @@ async function logDecision(runId, opts = {}) {
     error_message: error,
   };
 
-  try {
-    await db('auto_dispatch_audit_logs').insert(row);
-  } catch (e) {
-    logger.error(`[auto-dispatch] audit insert failed (${action}/${reason_code}): ${e.message}`);
-  }
+  await insertAuditRow(row, action, reason_code);
 
   // Service-line map shadow (GATE_SERVICE_LINE_MAP=shadow): one row per night-run
   // recommendation (dry_run) or applied move, beside the technician the engine chose.

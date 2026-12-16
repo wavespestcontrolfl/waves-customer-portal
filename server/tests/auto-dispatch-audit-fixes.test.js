@@ -413,10 +413,14 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
   test('split same-house query scopes to same property instead of flagging multi-property customers', async () => {
     const rawSqls = [];
     const fakeConn = (table) => {
-      if (table === 'auto_dispatch_runs' || table === 'day_replan_plans' || table === 'job_health') {
+      if (table === 'auto_dispatch_runs' || table === 'day_replan_plans' || table === 'job_health' || table === 'reschedule_log as rl') {
         const q = {
+          join: () => q,
+          leftJoin: () => q,
           whereIn: () => q,
           where: () => q,
+          whereNotNull: () => q,
+          whereRaw: () => q,
           select: async () => [],
           orderBy: async () => [],
         };
@@ -927,6 +931,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
         const chain = {
           leftJoin: () => chain,
           whereIn: () => chain,
+          join: () => chain,
           whereNotNull: () => chain,
           where(arg) {
             if (typeof arg === 'function') arg.call(chain);
@@ -938,7 +943,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
           },
           orWhereIn: () => chain,
           whereRaw(sql) {
-            rawClauses.push(sql);
+            if (name === 'auto_dispatch_audit_logs as l') rawClauses.push(sql);
             return chain;
           },
           orderBy() {

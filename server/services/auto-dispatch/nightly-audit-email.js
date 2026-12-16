@@ -25,7 +25,12 @@ const {
 } = require('../scheduling/shared-arrival-windows');
 const { dayReplanMode } = require('../../config/feature-gates');
 const { loadOwnerExceptionBrief, renderOwnerExceptionSection } = require('../owner-exception-brief');
-const { detectProtectedMoves, buildProtectedMoveIssues, loadRepackNeighborMoves } = require('./protected-move-audit');
+const {
+  detectProtectedMoves,
+  buildProtectedMoveIssues,
+  loadRepackNeighborMoves,
+  detectProofreaderHoldBypassMoves,
+} = require('./protected-move-audit');
 
 const SEND_MARKER_KEY = 'auto-dispatch-audit-email';
 const DRIVE_DOLLARS_PER_MIN = 0.85;
@@ -510,6 +515,13 @@ function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
   `, [todayEt, horizonEnd]);
 }
 
+async function loadProofreaderBypassAudit(conn, nowDate) {
+  const bypassWindowEnd = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const bypassWindowStart = new Date(bypassWindowEnd.getTime() - 48 * 60 * 60 * 1000);
+  const audit = await detectProofreaderHoldBypassMoves(conn, bypassWindowStart, bypassWindowEnd);
+  return { holdBypasses: audit.holdBypasses || [], unsureMoves: audit.unsureMoves || [] };
+}
+
 async function loadNightAuditData(conn, nowDate) {
   const todayEt = etDateString(nowDate);
   const tomorrowEt = etDateString(addETDays(nowDate, 1));
@@ -532,6 +544,7 @@ async function loadNightAuditData(conn, nowDate) {
   const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
   const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
+  const { holdBypasses: proofreaderHoldBypasses, unsureMoves: proofreaderUnsureMoves } = await loadProofreaderBypassAudit(conn, nowDate);
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
@@ -552,7 +565,8 @@ async function loadNightAuditData(conn, nowDate) {
     proofreaderHolds,
     rainBlocks,
     unexpectedSms,
-    protectedMoves: [...(protectedMoves || []), ...(dayReplan?.protectedMoves || [])],
+    protectedMoves: [...(protectedMoves || []), ...(dayReplan?.protectedMoves || []), ...proofreaderHoldBypasses],
+    proofreaderUnsureMoves,
     overlaps,
     splitVisits: splitVisitsRes.rows || [],
     dayReplan,
@@ -802,9 +816,11 @@ function buildInformationalSections(data) {
     .filter((h) => h.reason_code === 'PROOFREADER_HOLD')
     .map((h) => `Proofreader held (rule) ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'customer promise protected'}.`);
   const rainSkippedCount = (data.rainBlocks || []).filter((r) => classifyRainBlock(r) === 'benign').length;
-  const rainSkippedNote = rainSkippedCount > 0
-    ? `Rain moves skipped (schedule changed / grouped / guard): ${rainSkippedCount}.`
-    : null;
+  const unsureMovedCount = (data.proofreaderUnsureMoves || []).length;
+  const rainParts = [];
+  if (rainSkippedCount > 0) rainParts.push(`Rain moves skipped (schedule changed / grouped / guard): ${rainSkippedCount}.`);
+  if (unsureMovedCount > 0) rainParts.push(`Moves after proofreader unsure (last 48h): ${unsureMovedCount}.`);
+  const rainSkippedNote = rainParts.length ? rainParts.join(' ') : null;
   return { manualOverlaps, protectedHolds, rainSkippedNote };
 }
 

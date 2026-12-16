@@ -19,6 +19,7 @@
  */
 const eligibility = require('../auto-dispatch/eligibility');
 const toldVisits = require('../auto-dispatch/told-visits');
+const { loadProofreaderHoldIds } = require('../auto-dispatch/proofreader-hold-lock');
 const visitHold = require('../visit-hold');
 const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('../call-booking-source-actions');
 const { tryLockCustomerComms } = require('../../utils/customer-comms-lock');
@@ -156,6 +157,30 @@ async function assertNoSignupEmailLock(trx, ids, now) {
   }
 }
 
+async function assertNoProofreaderHold(trx, entries) {
+  const byDate = new Map();
+  for (const entry of entries) {
+    const dateStr = dateOnlyString(entry.row?.scheduled_date);
+    if (!dateStr) throw codedRefusal('promise_check_failed', `Visit ${entry.row?.id} has no scheduled_date for proofreader hold check`);
+    if (!byDate.has(dateStr)) byDate.set(dateStr, []);
+    byDate.get(dateStr).push(entry);
+  }
+  for (const [dateStr, group] of byDate) {
+    let heldIds;
+    try {
+      heldIds = await loadProofreaderHoldIds(trx, group.map((e) => e.row), dateStr, { throwOnError: true });
+    } catch {
+      throw codedRefusal('promise_check_failed', 'Could not verify proofreader holds before automated move');
+    }
+    for (const entry of group) {
+      const id = entry.row.id;
+      if (heldIds.has(id) || heldIds.has(String(id))) {
+        throw codedRefusal('proofreader_hold', `Visit ${id} was held by the move proofreader at its current slot`);
+      }
+    }
+  }
+}
+
 async function assertSameDayToldShiftAllowed(trx, entries, now) {
   const ids = entries.map((e) => e.row.id);
   let reminders;
@@ -242,6 +267,9 @@ async function assertAutomatedVisitMovesAllowed(trx, requests, { initiatedBy, no
 
   const changingIds = changing.map((c) => c.row.id);
   await assertNoSignupEmailLock(trx, changingIds, now);
+  if (initiatorClass === 'same_day_tolerant') {
+    await assertNoProofreaderHold(trx, changing);
+  }
 
   const nonPlacement = changing.filter((c) => c.kind !== 'first_placement');
   if (!nonPlacement.length) return { checked: true, changed: changing.length };

@@ -131,6 +131,7 @@ const REPLAN_HOLD_WORDS = {
   set_time_unread: 'a time rule that could not be read',
   time_told: 'customer may already know the time',
   manual_sms_time_promise: 'staff texted the customer a time',
+  proofreader_hold: 'move proofreader held this visit',
   pref_unknown: "customer's wishes unreadable",
 };
 
