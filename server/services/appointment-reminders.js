@@ -864,9 +864,75 @@ function cancellationNoticeReport(noticeSent, emailed) {
 // call-visit-recipient.js decides who is owed the text, writes its informational copy (no reschedule or tracker link,
 // the same day-only promise as the holder's), honors their existing declines and the send window, and persists a held
 // text; no customer, slot, consent stamp or opt-in row is written. Never throws.
+async function closePreferenceSkippedConfirmation(record, { scheduledServiceId, customerId, apptTime, prefs, recheckBeforeSend }) {
+  if (require('./call-visit-recipient').onsiteAutoTextsGateLive() && scheduledServiceId) {
+    if (recheckBeforeSend) {
+      const fresh = await db('appointment_reminders').where({ id: record.id }).first('appointment_time', 'cancelled', 'confirmation_sent', 'move_hold_until');
+      const freshAt = fresh?.appointment_time ? new Date(fresh.appointment_time).getTime() : null;
+      if (!fresh || fresh.cancelled || fresh.confirmation_sent || (fresh.move_hold_until && new Date(fresh.move_hold_until).getTime() > Date.now()) || (freshAt != null && freshAt !== apptTime.getTime())) return false;
+    }
+    await dispatchAdminOnSiteOnlyLeg({ kind: 'confirmation', customerId, scheduledServiceId, dayOnly: await confirmationDayOnly(record, { scheduledServiceId, apptTime, prefs }) });
+  }
+  await db('appointment_reminders').where({ id: record.id }).update({ confirmation_sent: true, confirmation_sent_at: new Date() });
+  logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
+  return false;
+}
+async function acquireGroupedAdminReminderClaim(svcVisitId, scheduledServiceId, tierKey) {
+  if (!svcVisitId) return { status: 'send', owns: false };
+  const vg = require('./visit-groups');
+  const claim = await vg.claimVisitNotification({ id: scheduledServiceId, visit_id: svcVisitId }, tierKey);
+  if (claim?.state === 'taken') return { status: 'taken', owns: false };
+  if (claim && (claim.state === 'in_flight' || claim.state === 'error')) return { status: 'defer', owns: false };
+  return { status: 'send', owns: claim?.state === 'owner', vg, claim };
+}
+async function runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, prefs }) {
+  const tierKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
+  const lease = await acquireGroupedAdminReminderClaim(svcVisitId, r.scheduled_service_id, tierKey);
+  if (lease.status !== 'send') return lease.status === 'taken';
+  const startAt = lease.owns ? ((await visitReminderCopyInputs(svcVisitId, r))?.apptTime || apptTime) : apptTime;
+  const dayOnly = tier === '72h' ? await dayOnlyForSend({ id: r.scheduled_service_id, startAt, reminder24hEnabled: reminder24hWillSend(prefs) }) : false;
+  const stillOwnsClaim = lease.owns ? () => lease.vg.renewNotificationLease(svcVisitId, tierKey, lease.claim.token, { dedupeKey: lease.claim.dedupeKey }) : undefined;
+  if (stillOwnsClaim && !(await stillOwnsClaim())) return false;
+  const sibs = lease.owns ? await db('scheduled_services').where({ visit_id: svcVisitId }).whereNotIn('status', ['cancelled', 'skipped', 'completed']).pluck('id') : [];
+  const ran = await withReminderSendFence(r, tier, async () => {
+    const seen = new Set();
+    for (const sid of [...new Set([r.scheduled_service_id, ...sibs])]) await dispatchAdminOnSiteOnlyLeg({ kind: tier, customerId: r.customer_id, scheduledServiceId: sid, dayOnly, stillOwnsClaim, seenPhones: seen });
+    return true;
+  });
+  if (lease.owns) await lease.vg.finalizeVisitNotification(svcVisitId, tierKey, ran === null ? 'retry' : 'sent', new Date(), lease.claim.token, { dedupeKey: lease.claim.dedupeKey });
+  return ran !== null;
+}
+async function handlePreferenceSkippedReminder({ r, svcVisitId, tier, apptTime, now, prefs, hoursFromBookingToAppt, results }) {
+  const vr = require('./call-visit-recipient');
+  const tierKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
+  const eligible = tier === '72h' ? hoursFromBookingToAppt >= 72 : etDateString(apptTime) === etDateString(addETDays(now, 1));
+  if (vr.onsiteAutoTextsGateLive() && r.scheduled_service_id && eligible) {
+    let owed;
+    try { owed = await vr.contactsForVisit(r.scheduled_service_id, tierKey, { adminOnSiteOnly: true, readOnly: true, enforceRowGate: true, throwOnError: true }); } catch (err) {
+      logger.warn(`[appt-remind] ${tier} admin on-site lookup unreadable for ${r.scheduled_service_id} (${err.code || err.name || 'error'}) — leaving unmarked`);
+      return;
+    }
+    if (owed.length > 0 && !(await runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, prefs }))) return;
+  }
+  const patch = tier === '72h' ? { reminder_72h_sent: true, reminder_72h_sent_at: new Date() } : { reminder_24h_sent: true, reminder_24h_sent_at: new Date() };
+  const closed = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update(patch);
+  if (closed === 0) logger.info(`[appt-remind] ${tier} preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
+  else { logger.info(`[appt-remind] Skipping ${tier} reminder for ${r.scheduled_service_id} — disabled by customer preference`); results.skipped++; }
+}
+async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, stillOwnsClaim, seenPhones }) {
+  const vr = require('./call-visit-recipient');
+  const recipientKind = vr.onsiteAutoTextsGateLive() && scheduledServiceId ? vr.kindForNotice(kind) : null;
+  if (!recipientKind) return;
+  try {
+    if ((stillOwnsClaim && !(await stillOwnsClaim())) || await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
+    const gate = recipientKind === 'confirmation' ? async (c) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false)) ? 'skip' : 'send') : null;
+    await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: seenPhones ? [...seenPhones] : [], dayOnly: dayOnly === true, adminOnSiteOnly: true, gate, coveredPhones: seenPhones });
+  } catch (err) { logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); }
+}
+
 async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, servedPhones = [] }) {
   const visitRecipients = require('./call-visit-recipient');
-  const recipientKind = visitRecipients.gateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
+  const recipientKind = visitRecipients.anyGateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
   if (!recipientKind) return;
   try {
     if (stillOwnsClaim && !(await stillOwnsClaim())) return;
@@ -876,7 +942,10 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
     if (!customer || prefs === PREFS_UNAVAILABLE || prefs.__prefsUnavailable === true) return;
     if (await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
     const { contacts } = await resolveNoticeContacts(customer, prefs, visitRecipients.messageTypeFor(recipientKind), visitRecipients.purposeFor(recipientKind));
-    if (!contacts.length) return;
+    const mode = visitRecipients.dispatchModeForContacts(contacts.length);
+    if (!mode) return;
+    const coveredPhones = new Set(servedPhones);
+    const confGate = (sid) => (recipientKind === 'confirmation' ? async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId: sid, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') : undefined);
     await visitRecipients.notifyVisitRecipients({
       scheduledServiceId,
       kind: recipientKind,
@@ -884,11 +953,11 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
       // Only the numbers the notice really TEXTED: a holder on email, or a contact whose text was held or failed, is not covered.
       excludePhones: servedPhones,
       dayOnly: dayOnly === true,
+      ...visitRecipients.adminOnlyOpt(mode, coveredPhones),
       // A confirmation another sender already logged to this number (the call pipeline's own contact fan-out) is not sent twice.
-      ...(recipientKind === 'confirmation'
-        ? { gate: async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') }
-        : {}),
+      ...(recipientKind === 'confirmation' ? { gate: confGate(scheduledServiceId) } : {}),
     });
+    await visitRecipients.notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind: recipientKind, customerId, coveredPhones, dayOnly: dayOnly === true, stillOwnsClaim, gateFor: confGate });
   } catch (err) {
     logger.warn(`[appt-remind] visit-only ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
   }
@@ -3338,11 +3407,7 @@ async function deliverConfirmation(record, { scheduledServiceId, customerId, app
       return false;
     }
     if (!prefs.appointmentConfirmation) {
-      await db('appointment_reminders')
-        .where({ id: record.id })
-        .update({ confirmation_sent: true, confirmation_sent_at: new Date() });
-      logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
-      return false;
+      return closePreferenceSkippedConfirmation(record, { scheduledServiceId, customerId, apptTime, prefs, recheckBeforeSend });
     }
     // New-client promotion: every later read
     // of the channel below uses this value, so the send-window hold, the held
@@ -5143,24 +5208,7 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!prefs.serviceReminder72h || (channel72 === 'sms' && !prefs.smsEnabled)) {
-            // Close the window like the neighboring skip branches — an
-            // unmarked preference skip re-enters every 15-minute scan forever.
-            // Guarded on appointment_time like the post-send flag update
-            // below: a concurrent move re-arms this row with the NEW time,
-            // and an unguarded close by id would stomp the re-arm and
-            // silently close the new appointment's reminder. 0 rows matched
-            // = the row moved out from under us; skip the bookkeeping and
-            // leave the re-armed row alone.
-            const closed72 = await db('appointment_reminders')
-              .where({ id: r.id })
-              .where('appointment_time', r.appointment_time)
-              .update({ reminder_72h_sent: true, reminder_72h_sent_at: new Date() });
-            if (closed72 === 0) {
-              logger.info(`[appt-remind] 72h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
-            } else {
-              logger.info(`[appt-remind] Skipping 72h reminder for ${r.scheduled_service_id} — disabled by customer preference`);
-              results.skipped++;
-            }
+            await handlePreferenceSkippedReminder({ r, svcVisitId, tier: '72h', apptTime, now, prefs, hoursFromBookingToAppt, results });
             continue;
           }
 
@@ -5399,20 +5447,7 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!reminder24hWillSend(prefs)) {
-            // Close the window like the neighboring skip branches — see the
-            // 72h twin above: guarded on appointment_time so a concurrent
-            // move's re-arm is never stomped; 0 rows matched = the row
-            // moved, skip the bookkeeping and leave the re-armed row alone.
-            const closed24 = await db('appointment_reminders')
-              .where({ id: r.id })
-              .where('appointment_time', r.appointment_time)
-              .update({ reminder_24h_sent: true, reminder_24h_sent_at: new Date() });
-            if (closed24 === 0) {
-              logger.info(`[appt-remind] 24h preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
-            } else {
-              logger.info(`[appt-remind] Skipping 24h reminder for ${r.scheduled_service_id} — disabled by customer preference`);
-              results.skipped++;
-            }
+            await handlePreferenceSkippedReminder({ r, svcVisitId, tier: '24h', apptTime, now, prefs, hoursFromBookingToAppt: null, results });
             continue;
           }
 

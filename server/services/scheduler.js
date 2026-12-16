@@ -7160,7 +7160,7 @@ function initScheduledJobs() {
               // A held visit-only text (call-visit-recipient.js) keeps the visit and the role it was written for, so a bounce of the
               // replay is recognised as that person's and never recovered by emailing the account holder.
               ...(claimMeta.entry_point === 'visit_text_recipient_deferred'
-                ? { appointment_contact_role: String(claimMeta.appointment_contact_role || ''), scheduled_service_id: claimMeta.scheduled_service_id }
+                ? { appointment_contact_role: String(claimMeta.appointment_contact_role || ''), scheduled_service_id: claimMeta.scheduled_service_id, visit_recipient_source: claimMeta.visit_recipient_source }
                 : {}),
               // The queued invoice notice's trusted dispute-hold exemption (an operator's send, the
               // customer's own accept) rides into the replay's stored Email context.

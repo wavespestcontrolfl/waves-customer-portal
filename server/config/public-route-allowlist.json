@@ -67,7 +67,7 @@
         "USE /api/public/secure-card (inline function#ef6c40af)",
         "USE /api/public/secure-card (rejectUndecodablePath#bb89d3d2)",
         "USE /api/public/secure-card (inline function#8abc12e6)",
-        "USE /api/public/track (trackPublicPreparser#28c4556d)",
+        "USE /api/public/track (trackPublicPreparser#b1816382)",
         "USE /api/public/email-resubscribe (preParserGuard#94f73947)",
         "USE /api/public/lead-drip (preParserGuard#4eb0e9ac)",
         "USE /api/public/home (preLimiterGuard#fcbfa1c4)",

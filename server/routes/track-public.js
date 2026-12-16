@@ -750,6 +750,13 @@ function withRecipientRow(query, hit, token) {
           .whereRaw('l.customer_id = s.customer_id AND l.phone_key = r.phone_key');
       });
     })
+    // An admin-entered on-site contact link stands only while the visit still has that exact on-site phone.
+    .where(function onsiteStillMatches() {
+      this.whereNot('r.source', 'admin_onsite_contact').orWhereExists(function stillOnSite() {
+        this.select(db.raw('1')).from('visit_onsite_contacts as oc')
+          .whereRaw('oc.scheduled_service_id = s.id AND oc.phone_key = r.phone_key');
+      });
+    })
     // A stop on the customer's list (owner 2026-11-27) closes the link for every row of the number, in this same final read.
     // A stop on the customer's list, or on a record merged into it, after the customer's own last Restart: the same rule
     // the senders use (reminder-stop-sql.js), in this same final read.

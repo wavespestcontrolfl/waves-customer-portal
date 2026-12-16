@@ -410,6 +410,24 @@ async function syncOperationalStatus(svc, toStatus, actorId) {
  * opts: { actorType?: 'tech'|'admin', actorId?: string }
  * Returns: { ok, state, enRouteAt, smsSent, alreadyEnRoute, reason? }
  */
+const EN_ROUTE_HANDLED_OUTCOMES = new Set(['sent', 'suppressed', 'gate_off', 'already_handled', 'covered']);
+const initEnRouteCoveredPhones = () => (require('./call-visit-recipient').onsiteAutoTextsGateLive() ? new Set() : null);
+const enRouteOnSiteOpt = (coveredPhones) => (coveredPhones ? { onSiteCoveredPhones: coveredPhones } : {});
+
+async function finalizeEnRouteOnSite(svc, { senderRan, coveredPhones, techName, etaMinutes }) {
+  if (!coveredPhones) return null;
+  if (!senderRan) {
+    await TwilioService.dispatchAdminOnSiteEnRoute?.({ scheduledServiceId: svc.id, customerId: svc.customer_id, techName, etaMinutes, coveredPhones });
+  }
+  return { techName, etaMinutes, coveredPhones };
+}
+
+async function maybeDispatchGroupedSiblingEnRoute(result, opts, smsOutcome) {
+  if (opts.suppressCustomerSms || !result._row?.visit_id) return;
+  if (!result._enRouteCtx && !EN_ROUTE_HANDLED_OUTCOMES.has(String(smsOutcome))) return;
+  await TwilioService.dispatchGroupedSiblingEnRoute?.(result._row, result._enRouteCtx || null);
+}
+
 async function markEnRoute(serviceId, opts = {}) {
   const result = await markEnRouteCore(serviceId, opts);
   // Visit group: canonical en-route path for every signal, so the whole
@@ -422,8 +440,9 @@ async function markEnRoute(serviceId, opts = {}) {
       smsOutcome, notificationOwner: result.visitNotificationOwner === true, claimToken: result.visitClaimToken || null,
       timestamp: result.enRouteAt, syncSameDriveway: opts.syncSameDriveway,
     });
+    await maybeDispatchGroupedSiblingEnRoute(result, opts, smsOutcome);
   }
-  if (result) delete result._row;
+  if (result) { delete result._row; delete result._enRouteCtx; }
   return result;
 }
 
@@ -492,8 +511,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
   // deterministic suppression (opt-out / covered sibling / already handled)
   // must read differently from a provider failure ('retry').
   let smsOutcome = opts.suppressCustomerSms ? 'suppressed' : 'already_handled';
-  let visitClaim = null;
-  let claimToken = null;
+  let visitClaim = null, claimToken = null, enRouteCtx = null;
   const guardOpen = !svc.track_sms_sent_at || 'track_sms_sent_at' in staleFieldClears;
   const attemptFence = {
     id: serviceId,
@@ -557,19 +575,17 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
         smsOutcome = 'lease_expired';
         throw Object.assign(new Error('lease expired before send'), { leaseExpired: true });
       }
-      // GATE_ONE_TEXT_PER_CUSTOMER_DAY: sent once per customer, address, technician and day,
-      // decided under a lock from a recorded delivery (one-text-per-day.js). Gate off: just the send.
-      const result = await sendTrackTextOnce(svc, 'en_route', () => TwilioService.sendTechEnRoute(
-        svc.customer_id,
-        techName,
-        etaMinutes,
-        trackToken,
-        {
+      const coveredPhones = initEnRouteCoveredPhones();
+      let senderRan = false;
+      const result = await sendTrackTextOnce(svc, 'en_route', () => {
+        senderRan = true;
+        return TwilioService.sendTechEnRoute(svc.customer_id, techName, etaMinutes, trackToken, {
           operatorInitiated: ['tech', 'admin'].includes(String(opts.actorType || '')),
           notificationEventKey: enRouteNotificationKey(svc, attemptAt),
-          scheduledServiceId: svc.id,
-        },
-      ), { fence: attemptFence, technicianId: svc.technician_id });
+          scheduledServiceId: svc.id, ...enRouteOnSiteOpt(coveredPhones),
+        });
+      }, { fence: attemptFence, technicianId: svc.technician_id });
+      enRouteCtx = await finalizeEnRouteOnSite(svc, { senderRan, coveredPhones, techName, etaMinutes });
 
       // undefined = deterministic opt-out (tech_en_route off / SMS disabled,
       // twilio.js sendTechEnRoute) — handled, not a retry (codex r9).
@@ -607,7 +623,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
       }
     }
   }
-  return { smsSent, smsOutcome, visitClaim, claimToken };
+  return { smsSent, smsOutcome, visitClaim, claimToken, enRouteCtx };
 }
 
 // The tracker flip runs under the visit's row lock with the street-level hold re-read on the
@@ -827,7 +843,7 @@ async function markEnRouteCore(serviceId, opts = {}) {
       visitNotificationOwner: retry.visitClaim === 'owner',
       visitClaimToken: retry.claimToken || null,
       alreadyEnRoute: svc.track_state === 'en_route',
-      _row: svc,
+      _row: svc, _enRouteCtx: retry.enRouteCtx,
     };
   }
 
@@ -948,7 +964,7 @@ async function markEnRouteCore(serviceId, opts = {}) {
     visitNotificationOwner: visitClaim === 'owner',
     visitClaimToken: claimToken || null,
     alreadyEnRoute: false,
-    _row: svc,
+    _row: svc, _enRouteCtx: sendResult.enRouteCtx,
     actor: opts.actorType ? { type: opts.actorType, id: opts.actorId || null } : null,
     ...(opts.suppressCustomerSms ? { smsSuppressed: 'visit' } : {}),
   };

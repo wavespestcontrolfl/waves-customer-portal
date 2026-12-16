@@ -68,6 +68,91 @@ function smsHandoffContext(reservation) {
   return { reservationId: (reservation && reservation.reservationId) || null };
 }
 
+async function buildVisitRecipientTrackUrl(origin, recipientToken) {
+  try {
+    const { shortUrl } = await require('./short-url').createShortCode(`${origin}/track/${recipientToken}`, {
+      kind: 'tracking', entityType: 'visit_text_recipients', expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    return shortUrl || null;
+  } catch (err) {
+    logger.warn(`[twilio] visit recipient tracker link not shortened (code=${(err && err.code) || 'none'})`);
+    return null;
+  }
+}
+
+function mergeCoveredPhones(target, served) {
+  if (!target) return null;
+  for (const p of served || []) target.add(p);
+  return target;
+}
+
+function attemptFloorOf(svcs, fallback) {
+  const times = svcs.filter((s) => s.track_state === 'en_route' && s.en_route_at).map((s) => new Date(s.en_route_at).getTime());
+  if (!times.length && fallback) times.push(new Date(fallback).getTime());
+  const valid = times.filter((t) => Number.isFinite(t));
+  return valid.length ? new Date(Math.min(...valid) - 5000) : null;
+}
+
+async function seedGroupEnRouteCovered(row) {
+  const { dateOnlyString } = require('../utils/date-only');
+  const svcs = await db('scheduled_services').where({ visit_id: row.visit_id }).select('id', 'scheduled_date', 'window_start', 'en_route_at', 'track_state');
+  if (!svcs.length) return new Set();
+  const seen = new Set();
+  const claimKeyById = new Map(svcs.map((s) => [String(s.id), `en_route:${dateOnlyString(s.scheduled_date) || ''}T${s.window_start ? String(s.window_start).slice(0, 5) : ''}`]));
+  const ids = svcs.map((s) => s.id);
+  const recs = await db('visit_text_recipients').whereIn('scheduled_service_id', ids).select('scheduled_service_id', 'phone_e164', 'deliveries');
+  for (const r of recs) {
+    const val = r.deliveries && typeof r.deliveries === 'object' ? r.deliveries[claimKeyById.get(String(r.scheduled_service_id))] : null;
+    if (val && val !== 'preclaimed_past_stage') seen.add(r.phone_e164);
+  }
+  const floor = attemptFloorOf(svcs, row.en_route_at);
+  if (floor) {
+    const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+    const logs = await excludeUnresolvedSendReservations(
+      db('sms_log').where({ customer_id: row.customer_id, message_type: 'tech_en_route' }),
+    )
+      .where('created_at', '>=', floor)
+      .whereRaw("(metadata->>'scheduled_service_id' = ANY(?) OR metadata->>'notificationEventKey' LIKE ?)", [ids.map(String), `visit:${row.visit_id}:en-route:%`])
+      .whereRaw("coalesce(status, '') not in ('failed', 'undelivered', 'canceled', 'sending')").pluck('to_phone');
+    for (const p of logs) if (p) seen.add(p);
+  }
+  return seen;
+}
+
+async function resolveSiblingEnRouteInputs(row, ctx) {
+  if (ctx?.coveredPhones) return { coveredPhones: ctx.coveredPhones, techName: ctx.techName || null, etaMinutes: ctx.etaMinutes ?? null };
+  try {
+    const coveredPhones = await seedGroupEnRouteCovered(row);
+    const tech = row.technician_id ? await db('technicians').where({ id: row.technician_id }).first('name').catch(() => null) : null;
+    return { coveredPhones, techName: ctx?.techName || tech?.name || null, etaMinutes: ctx?.etaMinutes ?? null };
+  } catch (err) {
+    logger.warn(`[twilio] grouped en-route covered lookup failed for ${row.id}: ${err.code || err.name || 'error'}`);
+    return null;
+  }
+}
+
+async function dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive, coveredPhones = null }) {
+  const vr = require('./call-visit-recipient');
+  if (!scheduledServiceId || !vr.onsiteAutoTextsGateLive()) return;
+  const holdFn = callbackNumberHoldActive === undefined ? require('./appointment-reminders').callbackNumberHoldActiveForVisit : null;
+  if (callbackNumberHoldActive === true || (typeof holdFn === 'function' && await holdFn(scheduledServiceId))) return;
+  const origin = publicPortalUrl();
+  const context = { techName: formatTechnicianForCustomer({ name: techName }), etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) };
+  await vr.notifyVisitRecipients({ scheduledServiceId, kind: 'en_route', customerId, excludePhones: [], adminOnSiteOnly: true, context, coveredPhones });
+}
+
+async function dispatchGroupedSiblingEnRoute(row, ctx = null) {
+  const vr = require('./call-visit-recipient');
+  if (!row?.id || !row.visit_id || !vr.onsiteAutoTextsGateLive()) return;
+  const holdFn = require('./appointment-reminders').callbackNumberHoldActiveForVisit;
+  if (typeof holdFn === 'function' && await holdFn(row.id)) return;
+  const inputs = await resolveSiblingEnRouteInputs(row, ctx);
+  if (!inputs) return;
+  const origin = publicPortalUrl();
+  const context = { techName: formatTechnicianForCustomer({ name: inputs.techName || 'Your Waves technician' }), etaMinutes: inputs.etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) };
+  await vr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: row.id, kind: 'en_route', customerId: row.customer_id, coveredPhones: inputs.coveredPhones, context, includeSelf: !ctx });
+}
+
 function enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl) {
   return customerContact.enRouteTrackerVarsForContact(customer, contact, { trackClause, trackUrl });
 }
@@ -2058,14 +2143,15 @@ const fallbackProvenanceStamp = (opts) => ({
    * Phase 1 callers always pass a token (minted by migration backfill);
    * legacy callers that pass nothing still get a sensible bodyless message.
    */
-  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null } = {}) {
+  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null } = {}) {
     const customer = await db("customers").where({ id: customerId }).first();
     // The visit's NON-primary saved property owns the en-route toggle (app
     // property scope, PR 3; enforced under GATE_APP_PROPERTY_TEXTS, shadow-
     // logged otherwise). A failed property read under enforcement throws —
     // the caller retries rather than texting on the customer row's answer.
     const prefs = await this._visitPrefsFor(customerId, scheduledServiceId, 'en_route');
-    if (!customer || !prefs?.tech_en_route) return;
+    if (!customer) return;
+    if (!prefs?.tech_en_route) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, coveredPhones: onSiteCoveredPhones }); return; }
 
     // Honor the customer's delivery-channel choice (portal Settings dropdown,
     // notification_prefs.en_route_channel). Account-level — resolved from the
@@ -2095,7 +2181,7 @@ const fallbackProvenanceStamp = (opts) => ({
     const smsAllowed = !!prefs?.sms_enabled;
     // Legacy gate, unchanged for text-first customers: SMS disabled with no
     // email preference means there is nothing to send.
-    if (channel === "sms" && !smsAllowed) return;
+    if (channel === "sms" && !smsAllowed) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive, coveredPhones: onSiteCoveredPhones }); return; }
 
     // No tilde: `~` is a GSM-7 EXTENSION character costing TWO slots
     // instead of one, and it was the only extension char anywhere in the
@@ -2133,10 +2219,8 @@ const fallbackProvenanceStamp = (opts) => ({
     // decides whether the notice counts as delivered for the account holder. Same entry rule as the
     // confirmation and reminders: a notice with no account contact at all sends no visit-only text either,
     // and a callback-number hold keeps every other contact out.
-    const visitRecipients = scheduledServiceId && enRouteUnfiltered.length && !callbackNumberHoldActive
-      && require("./call-visit-recipient").gateLive()
-      ? require("./call-visit-recipient")
-      : null;
+    const visitRecipientMode = scheduledServiceId && !callbackNumberHoldActive ? require("./call-visit-recipient").dispatchModeForContacts(enRouteUnfiltered.length) : null;
+    const visitRecipients = visitRecipientMode ? require("./call-visit-recipient") : null;
 
     const origin = publicPortalUrl();
     const longTrackUrl = trackToken ? `${origin}/track/${trackToken}` : null;
@@ -2339,29 +2423,13 @@ const fallbackProvenanceStamp = (opts) => ({
           kind: "en_route",
           customerId,
           excludePhones: servedPhones,
+          ...visitRecipients.adminOnlyOpt(visitRecipientMode, mergeCoveredPhones(onSiteCoveredPhones, servedPhones)),
           // The person's OWN map-only link (a token minted on their row), never the holder's tracker link: that one
           // opens the report, the invoice and the cards after the visit.
           context: {
             techName: customerTechName,
             etaMinutes,
-            trackUrlFor: async (recipientToken) => {
-              // createShortCode, not shortenOrPassthrough: that one logs the error message (a knex message carries the
-              // bound URL, which holds the token) and falls back to the long URL. Any failure here sends no link and
-              // logs a code only.
-              try {
-                const { shortUrl } = await require("./short-url").createShortCode(`${origin}/track/${recipientToken}`, {
-                  kind: "tracking",
-                  entityType: "visit_text_recipients",
-                  // No customerId: the timeline counts a click on a customer's short code as that customer's own
-                  // engagement, and this link is clicked by a third party.
-                  expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-                });
-                return shortUrl || null;
-              } catch (err) {
-                logger.warn(`[twilio] visit recipient tracker link not shortened (code=${(err && err.code) || "none"})`);
-                return null;
-              }
-            },
+            trackUrlFor: (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken),
           },
         });
       }
@@ -2594,6 +2662,10 @@ const fallbackProvenanceStamp = (opts) => ({
       metadata: { serviceRecordId, templateKey: "service_complete" },
     });
   },
+
+  dispatchAdminOnSiteEnRoute,
+  dispatchGroupedSiblingEnRoute,
+  _seedGroupEnRouteCovered: seedGroupEnRouteCovered,
 
   // sendBillingReminder removed 2026-07-06 — the WaveGuard monthly
   // pre-charge text is retired (autopay pre-charge notice covers it).
