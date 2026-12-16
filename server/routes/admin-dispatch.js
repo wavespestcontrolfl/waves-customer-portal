@@ -4457,99 +4457,82 @@ router.post('/:serviceId/schedule-followup', async (req, res, next) => {
 });
 
 // POST /:serviceId/photo-analysis/draft — AI-describe the attached
-// completion photos for the customer report (owner spec 2026-06-12).
+// completion photos for the customer report (owner spec 2026-06-12;
+// standardized on the Lawn Gemini 4 Neon -> 3.8 Flash -> GPT-6.2 Sol chain
+// and raised to 10 photos on 2026-12-16).
 // Photos arrive as data-URLs straight from the panel (they only reach S3
 // at submit), so the analysis needs no storage round-trip. Trust shape:
-// assigned tech only, typed profile
-// authoritative, output banned-copy validated with one retry, never in
-// the critical path — a 502 just means the tech writes (or skips) the
-// photo copy manually.
+// assigned tech only, typed profile authoritative, output banned-copy
+// validated with one retry, never in the critical path — a 502 just means
+// the tech writes (or skips) the photo copy manually.
 router.post('/:serviceId/photo-analysis/draft', async (req, res) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
+    const PhotoAnalysis = require('../services/service-report/photo-analysis');
+    const { fastFlashRetryOptions } = require('../services/lawn-visit-assessment');
     const { photos, structuredFindings, context } = req.body || {};
-    if (!Array.isArray(photos) || !photos.length) {
-      return res.status(400).json({ error: 'photos array is required', code: 'photos_required' });
-    }
-    if (photos.length > 5) {
-      return res.status(400).json({ error: 'At most 5 photos can be analyzed', code: 'too_many_photos' });
+    const earlyCheck = PhotoAnalysis.validatePhotoAnalysisRequest({
+      photos,
+      findingsType: null,
+      photoProfile: null,
+      context: null,
+      isTypedFindingsType: ActivityIndicators.isTypedFindingsType,
+      findingsSchemaForType: ActivityIndicators.findingsSchemaForType,
+    });
+    if (earlyCheck.error) {
+      return res.status(earlyCheck.status).json({ error: earlyCheck.error, code: earlyCheck.code });
     }
     const svc = await db('scheduled_services')
       .where({ id: req.params.serviceId })
       .first('id', 'customer_id', 'service_type', 'service_id');
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     const photoProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
-    const findingsType = structuredFindings?.type;
-    let schema = null;
-    const contextLines = [];
-    if (findingsType) {
-      if (!ActivityIndicators.isTypedFindingsType(findingsType)) {
-        return res.status(400).json({ error: `Unknown findings type: ${findingsType}` });
-      }
-      schema = ActivityIndicators.findingsSchemaForType(findingsType);
-      if (photoProfile?.findingsType !== findingsType) {
-        return res.status(409).json({
-          error: 'This service does not use that findings form.',
-          code: 'findings_type_mismatch',
-        });
-      }
-    } else {
-      // Basic (untyped) completions analyze photos too (owner 2026-07-30) —
-      // grounded in the tech's structured observations instead of a findings
-      // form. A typed service must send its typed findings so the summary
-      // stays grounded in the form the tech actually fills.
-      if (photoProfile?.findingsType) {
-        return res.status(409).json({
-          error: 'This service uses a findings form — send structuredFindings.',
-          code: 'findings_type_mismatch',
-        });
-      }
-      // Report/track egress (AGENTS.md): raw technician notes never reach a
-      // customer-facing LLM — the prompt context is the structured
-      // observations field only, with entry-code-shaped lines dropped.
-      const observations = Array.isArray(context?.observations)
-        ? context.observations
-          .map((o) => String(o).trim())
-          .filter(Boolean)
-          .filter((o) => !COMPLETION_ACCESS_CODE_RE.test(o))
-          .slice(0, 10)
-        : [];
-      if (observations.length) {
-        contextLines.push(`Observations: ${observations.join('; ').slice(0, 600)}`);
-      }
+    const resolved = PhotoAnalysis.validatePhotoAnalysisRequest({
+      photos,
+      findingsType: structuredFindings?.type,
+      photoProfile,
+      context,
+      isTypedFindingsType: ActivityIndicators.isTypedFindingsType,
+      findingsSchemaForType: ActivityIndicators.findingsSchemaForType,
+      accessCodeRe: COMPLETION_ACCESS_CODE_RE,
+    });
+    if (resolved.error) {
+      return res.status(resolved.status).json({ error: resolved.error, ...(resolved.code ? { code: resolved.code } : {}) });
     }
     // Decode with the same size cap the completion upload enforces — a
     // photo too big to persist is too big to analyze (the helper default
     // is the looser 15MB buffer cap, not the 2MB completion data-URL cap).
     const { decodeDataUrlPhoto, MAX_COMPLETION_PHOTO_DATA_URL_BYTES } = require('../services/service-photos');
-    const images = [];
-    for (const photo of photos) {
+    const images = photos.map((photo) => {
       const decoded = decodeDataUrlPhoto(photo?.data, { maxBytes: MAX_COMPLETION_PHOTO_DATA_URL_BYTES });
-      images.push({ data: decoded.buffer.toString('base64'), mimeType: decoded.mimeType });
-    }
-    const PhotoAnalysis = require('../services/service-report/photo-analysis');
+      return { data: decoded.buffer.toString('base64'), mimeType: decoded.mimeType };
+    });
     const basePrompt = PhotoAnalysis.buildPhotoAnalysisPrompt({
-      schema,
-      values: structuredFindings?.values || {},
+      schema: resolved.schema,
+      values: structuredFindings?.type ? (structuredFindings.values || {}) : {},
       photoCount: photos.length,
       serviceType: svc.service_type,
-      contextLines,
+      contextLines: resolved.contextLines,
     });
+    const policy = MODELS.TEXT_POLICIES.photoCaptions;
     const generated = await dispatchWithFallback(
-      MODELS.TEXT_POLICIES.photoCaptions,
-      { laneId: 'photo_scoring', text: basePrompt, images, jsonMode: false, maxTokens: 2048, temperature: 0.2 },
+      policy,
+      { laneId: 'photo_scoring', text: basePrompt, images, jsonMode: false, maxTokens: 4096, temperature: 0.2, timeoutMs: 75000 },
       {
         validate: (candidate) => {
           const parsed = PhotoAnalysis.parsePhotoAnalysisResponse(candidate.text, { photoCount: photos.length });
           return parsed.ok ? null : (parsed.error || 'invalid_photo_analysis');
         },
+        reserveFallbackBudget: true,
+        ...fastFlashRetryOptions(policy),
       },
     );
     const result = generated.ok
       ? PhotoAnalysis.parsePhotoAnalysisResponse(generated.text, { photoCount: photos.length })
       : { ok: false };
     if (!result.ok) {
-      logger.warn(`[dispatch] photo analysis failed for ${req.params.serviceId}: ${result.error}${result.violations?.length ? ` (${result.violations.join(', ')})` : ''}`);
+      const viol = result.violations?.length ? ` (${result.violations.join(', ')})` : '';
+      logger.warn(`[dispatch] photo analysis failed for ${req.params.serviceId}: ${result.error}${viol}`);
       return res.status(502).json({ error: 'Photo analysis failed the customer-copy quality check — caption the photos manually or skip.' });
     }
     res.json({ photoSummary: result.photoSummary, captions: result.captions });

@@ -291,6 +291,13 @@ const DEFAULTS = Object.freeze({
   // stays on Flash while the other photo lanes run Argon. Argon took 48-64 s per
   // 4-photo read against the 70 s lawn budget and timed out on 1 of 3.
   GEMINI_LAWN_ASSESSMENT: 'gemini-3.8-flash',
+  // Service-report photo analysis & captions across all non-lawn service lines
+  // (admin-dispatch.js photo-analysis/draft, laneId 'photo_scoring'). Owner
+  // ruling 2026-12-16: standardize ALL service report photos on the Dec 15 Lawn
+  // bake-off stack — Gemini 4 Neon primary (30s cap -> 3.8 Flash retry) ->
+  // GPT-6.2 Sol backup, off MODEL_GEMINI_VISION so estimate/Photo-ID lanes stay
+  // independent. Override with MODEL_GEMINI_REPORT_PHOTOS.
+  GEMINI_REPORT_PHOTOS: 'gemini-4-neon',
   // Call sound check (owner 2026-11-25 "both"): the one lane where a model
   // LISTENS to a call recording (caller mood, talk-over, rushed answers, risky
   // claims). Gemini 4 Neon, the model the owner's call archive run listened
@@ -469,6 +476,10 @@ const GEMINI_VISION_BEST   = process.env.MODEL_GEMINI_VISION        || DEFAULTS.
 const GEMINI_PHOTO_ID_PLANT = process.env.MODEL_GEMINI_PHOTO_ID_PLANT || DEFAULTS.GEMINI_PHOTO_ID_PLANT;
 const GEMINI_PHOTO_ID_PEST = process.env.MODEL_GEMINI_PHOTO_ID_PEST || DEFAULTS.GEMINI_PHOTO_ID_PEST;
 const GEMINI_LAWN_ASSESSMENT = process.env.MODEL_GEMINI_LAWN_ASSESSMENT || DEFAULTS.GEMINI_LAWN_ASSESSMENT;
+// Service-report photo analysis (admin-dispatch.js photo-analysis/draft): its
+// own selector off MODEL_GEMINI_VISION so all service report photos follow the
+// Lawn Gemini 4 Neon stack without moving estimate or Photo-ID lanes.
+const GEMINI_REPORT_PHOTOS = process.env.MODEL_GEMINI_REPORT_PHOTOS || DEFAULTS.GEMINI_REPORT_PHOTOS;
 // Call sound check (services/call-sound-check.js): its own selector, so a
 // photo-lane change never moves the one audio lane. Its daily spend cap is
 // priced from this model's llm_model_prices row; a model with no row makes no call.
@@ -801,15 +812,15 @@ const TEXT_POLICIES = Object.freeze({
   }),
   photoCaptions: Object.freeze({
     name: 'photoCaptions',
-    // Completion-photo captions (admin-dispatch.js, laneId 'photo_scoring').
-    // Owner directive 2026-09-24: this lane runs on Gemini, not Claude/OpenAI —
-    // GEMINI_VISION_BEST is the primary, Claude VISION is the fallback (only
-    // when Gemini returns nothing), matching the waves-llm skill's rule that
-    // every cross-provider call site keeps an automatic Claude fallback.
-    // Honors the shared GEMINI_VISION_MODEL override the other photo lanes
-    // read, so one env var moves (or rolls back) every Gemini photo lane.
-    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: process.env.GEMINI_VISION_MODEL || GEMINI_VISION_BEST }),
-    fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: VISION }),
+    // Completion-photo captions & summaries across all non-lawn service reports
+    // (admin-dispatch.js, laneId 'photo_scoring'). Owner ruling 2026-12-16:
+    // follow the Dec 15 Lawn bake-off stack — Gemini 4 Neon primary (30s cap ->
+    // Gemini 3.8 Flash retry in admin-dispatch.js) with GPT-6.2 Sol cross-
+    // provider backup (same OpenAI leg as lawnVisitAssessment). Runs on its own
+    // selector MODEL_GEMINI_REPORT_PHOTOS so estimate/Photo-ID lanes stay on
+    // MODEL_GEMINI_VISION.
+    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_REPORT_PHOTOS }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LAWN_ASSESSMENT }),
   }),
   techSnapId: Object.freeze({
     name: 'techSnapId',
@@ -1026,6 +1037,7 @@ module.exports = {
   GEMINI_VISION_BEST,
   GEMINI_PHOTO_ID_PEST,
   GEMINI_LAWN_ASSESSMENT,
+  GEMINI_REPORT_PHOTOS,
   GEMINI_CALL_SOUND_CHECK,
   GEMINI_TRUCK_PHOTO_CHECK,
   GEMINI_PHOTO_ID_PLANT,

@@ -103,4 +103,4 @@ function contextSnapshot(context) {
   return snapshot;
 }
 
-module.exports = { analyzeVisit, FAST_GEMINI_FALLBACK_MODEL, PRIMARY_GEMINI_MAX_MS };
+module.exports = { analyzeVisit, fastFlashRetryOptions, FAST_GEMINI_FALLBACK_MODEL, PRIMARY_GEMINI_MAX_MS };
