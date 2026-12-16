@@ -1,12 +1,12 @@
 /**
- * checkVerificationCode error semantics (Sentry NODE-EXPRESS-11).
+ * Twilio Verify send/check error semantics (Sentry NODE-EXPRESS-11, NODE-EXPRESS-3X).
  *
  * Twilio Verify throws 20404 when a verification is expired (10-min TTL),
- * already consumed, or never sent, and 60202 when max check attempts are
- * reached. Customers retrying a stale code were getting 500s because the
- * service rethrew every error into the route's error handler — these are
- * wrong-code outcomes and must return { success: false } so the route
- * answers 401. Genuine infrastructure failures must still throw.
+ * already consumed, or never sent, 60202 when max check attempts are reached,
+ * and 60203 when max send attempts are reached on a single number. These are
+ * caller/rate-limit outcomes and must return { success: false } instead of
+ * throwing as infrastructure failures. Genuine infrastructure failures must
+ * still throw.
  */
 
 jest.mock('../models/db', () => jest.fn());
@@ -14,11 +14,15 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../routes/admin-sms-templates', () => ({}));
 jest.mock('../services/short-url', () => ({ shortenOrPassthrough: jest.fn(async (u) => u) }));
 
+const mockVerifications = { create: jest.fn() };
 const mockVerificationChecks = { create: jest.fn() };
 jest.mock('twilio', () => jest.fn(() => ({
   verify: {
     v2: {
-      services: jest.fn(() => ({ verificationChecks: mockVerificationChecks })),
+      services: jest.fn(() => ({
+        verifications: mockVerifications,
+        verificationChecks: mockVerificationChecks,
+      })),
     },
   },
 })));
@@ -85,5 +89,39 @@ describe('checkVerificationCode', () => {
     );
     await expect(TwilioService.checkVerificationCode('+19415551234', '123456'))
       .rejects.toThrow('Verification check failed');
+  });
+});
+
+describe('sendVerificationCode', () => {
+  beforeEach(() => {
+    mockVerifications.create.mockReset();
+  });
+
+  test('sent verification returns success and status', async () => {
+    mockVerifications.create.mockResolvedValueOnce({ status: 'pending' });
+    const result = await TwilioService.sendVerificationCode('+19415551234');
+    expect(result).toEqual({ success: true, status: 'pending' });
+  });
+
+  test('max send attempts (60203) returns success:false instead of throwing to Sentry', async () => {
+    mockVerifications.create.mockRejectedValueOnce(
+      twilioError({ code: 60203, status: 429, message: 'Max send attempts reached' }),
+    );
+    const result = await TwilioService.sendVerificationCode('+19415551234');
+    expect(result).toEqual({ success: false, status: 'max_send_attempts_reached' });
+  });
+
+  test('bare HTTP 429 without Twilio error code 60203 still throws', async () => {
+    mockVerifications.create.mockRejectedValueOnce(twilioError({ status: 429 }));
+    await expect(TwilioService.sendVerificationCode('+19415551234'))
+      .rejects.toThrow('Failed to send verification code');
+  });
+
+  test('genuine Verify infrastructure failures still throw', async () => {
+    mockVerifications.create.mockRejectedValueOnce(
+      twilioError({ code: 20003, status: 401, message: 'Authentication error' }),
+    );
+    await expect(TwilioService.sendVerificationCode('+19415551234'))
+      .rejects.toThrow('Failed to send verification code');
   });
 });

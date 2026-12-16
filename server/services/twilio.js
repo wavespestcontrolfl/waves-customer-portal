@@ -634,6 +634,17 @@ const TwilioService = {
       );
       return { success: true, status: verification.status };
     } catch (err) {
+      // Twilio Verify throws 60203 when a single phone hits the max send
+      // attempts window (e.g. rapid retries or automated review attempts).
+      // That is a caller rate-limit outcome, not a Verify infrastructure
+      // outage; returning success:false keeps routes/auth.js returning its
+      // uniform anti-enumeration response without paging Sentry.
+      if (err?.code === 60203) {
+        logger.info(
+          `Verification send for ${maskPhone(phone)}: max_send_attempts_reached`,
+        );
+        return { success: false, status: "max_send_attempts_reached" };
+      }
       logger.error(`Twilio verification send failed: (code=${err?.code || 'none'})`);
       throw new Error("Failed to send verification code");
     }
