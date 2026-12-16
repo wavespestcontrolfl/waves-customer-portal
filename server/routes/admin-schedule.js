@@ -7401,6 +7401,55 @@ function rainoutBatchMoverEnabledFor(techRole) {
   return techRole === 'admin' && require('../services/scheduling/rain-outdoor-hold').isOutdoorHoldGateLive();
 }
 
+function formatUnfinishedPriorVisitRow(r) {
+  return {
+    id: r.id,
+    customerId: r.customer_id,
+    technicianId: r.technician_id,
+    technicianName: r.tech_name || null,
+    customerName: [r.first_name, r.last_name].filter(Boolean).join(' ').trim() || 'Customer',
+    serviceType: r.service_type,
+    status: r.status,
+    scheduledDate: dateOnlyString(r.scheduled_date) || '',
+    windowStart: r.window_start || null,
+    arrivedAt: r.arrived_at || r.actual_start_time || null,
+    addressLine1: r.address_line1 || null,
+    city: r.city || null,
+  };
+}
+
+async function loadUnfinishedPriorVisits(req, date) {
+  if (date !== etDateString()) return [];
+  const lookbackStart = etDateString(addETDays(parseETDateTime(`${date}T12:00`), -14));
+  const rows = await db('scheduled_services')
+    .whereIn('scheduled_services.status', ['on_site', 'en_route'])
+    .where('scheduled_services.scheduled_date', '<', date)
+    .where('scheduled_services.scheduled_date', '>=', lookbackStart)
+    .modify((q) => scopeToAssignedTech(req, q))
+    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+    .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
+    .select(
+      'scheduled_services.id',
+      'scheduled_services.customer_id',
+      'scheduled_services.technician_id',
+      'scheduled_services.service_type',
+      'scheduled_services.status',
+      db.raw("TO_CHAR(scheduled_services.scheduled_date, 'YYYY-MM-DD') as scheduled_date"),
+      'scheduled_services.window_start',
+      'scheduled_services.arrived_at',
+      'scheduled_services.actual_start_time',
+      'customers.first_name',
+      'customers.last_name',
+      db.raw('COALESCE(scheduled_services.service_address_line1, customers.address_line1) as address_line1'),
+      db.raw('COALESCE(scheduled_services.service_address_city, customers.city) as city'),
+      'technicians.name as tech_name',
+    )
+    .orderBy('scheduled_services.scheduled_date', 'desc')
+    .orderByRaw("CASE WHEN scheduled_services.status = 'on_site' THEN 0 ELSE 1 END")
+    .limit(20);
+  return rows.map(formatUnfinishedPriorVisitRow);
+}
+
 router.get('/', async (req, res, next) => {
   try {
     const date = req.query.date || etDateString();
@@ -8198,7 +8247,7 @@ router.get('/', async (req, res, next) => {
     });
 
     res.json({
-      date, services: enriched,
+      date, services: enriched, unfinishedPriorVisits: await loadUnfinishedPriorVisits(req, date).catch(() => []),
       visitCloseout: legacyCloseoutEnabled,
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
@@ -32075,3 +32124,4 @@ module.exports.bookingCreatesWaveGuardCoverage = bookingCreatesWaveGuardCoverage
 // Same handler as PUT /:id/update-details — see updateVisitDetails above.
 module.exports.updateVisitDetails = updateVisitDetails;
 module.exports.assertApprovedRepriceState = assertApprovedRepriceState;
+module.exports.formatUnfinishedPriorVisitRow = formatUnfinishedPriorVisitRow;

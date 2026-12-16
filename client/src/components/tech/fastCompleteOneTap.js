@@ -101,7 +101,7 @@ export function hydrateProductRowsFromUndo(rows, draft, catalogProducts = [], bu
 
 export function oneTapVisitCompletionBody({
   form, rows, mode, lane, houseMix, perimeterFeet, trace, visitIdentity, tipsAvailable,
-  customerText, promiseMarks, traceOnReport = true, visitPhotos,
+  customerText, promiseMarks, traceOnReport = true, visitPhotos, timeOnSiteField,
   recordedApplication, followsVisitMethod, rowRate,
 }) {
   const active = rows.filter((row) => row.active);
@@ -125,6 +125,7 @@ export function oneTapVisitCompletionBody({
     }),
     areasServiced: [],
     customerInteraction: form.customerHome,
+    ...timeOnSiteField,
     technicianNotes: rawNote,
     autoGenerateReport: true,
     autoReportContext: {
@@ -187,7 +188,7 @@ export function buildVisitFooterConfig({
   ctx, mode, lane, draft, submission, restoredFromUndo = null, holdInputs, voiceHolds, generateMissing, asks, addonCheck,
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
   promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
-  reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField,
+  reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField, timeOnSiteField,
 }) {
   const draftBusy = writing || preReading;
   if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace })) {
@@ -206,7 +207,7 @@ export function buildVisitFooterConfig({
       form: formWithAddons, rows, mode, lane, houseMix: ctx.houseMix === true,
       perimeterFeet: resolvedFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable,
       customerText: wrapUp.fields(reportCustomerText(isReservice)),
-      promiseMarks, traceOnReport: ctx.traceOnReport, visitPhotos,
+      promiseMarks, traceOnReport: ctx.traceOnReport, visitPhotos, timeOnSiteField,
       recordedApplication, followsVisitMethod, rowRate,
     }),
     ...asks.field(),

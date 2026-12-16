@@ -31,13 +31,22 @@ export const CUSTOMER_HOME_CHOICES = [
   { value: 'not_home_full_access', label: 'Not home — full access', writerLabel: 'Customer not home — full access' },
   { value: 'not_home_partial_access', label: 'Not home — partial access', writerLabel: 'Customer not home — partial access' },
 ];
+const AGENT_CUSTOMER_HOME_CHOICE = {
+  value: 'met_agent_property_manager',
+  label: 'Met agent / property manager',
+  writerLabel: 'Met agent or property manager',
+};
+const ALL_CUSTOMER_HOME_CHOICES = [...CUSTOMER_HOME_CHOICES, AGENT_CUSTOMER_HOME_CHOICE];
 export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
-export const customerHomeWriterLabel = (value) => CUSTOMER_HOME_CHOICES.find((choice) => choice.value === value)?.writerLabel || '';
+export const customerHomeWriterLabel = (value) => ALL_CUSTOMER_HOME_CHOICES.find((choice) => choice.value === value)?.writerLabel || '';
 
-export function CustomerHomeSection({ value, locked, onChange }) {
+export function CustomerHomeSection({ value, locked, onChange, title = 'Customer', includeAgentChoice = false }) {
+  const choices = includeAgentChoice || value === AGENT_CUSTOMER_HOME_CHOICE.value
+    ? ALL_CUSTOMER_HOME_CHOICES
+    : CUSTOMER_HOME_CHOICES;
   return (
-    <ChoiceSection title="Customer" columns={1}>
-      {CUSTOMER_HOME_CHOICES.map((choice) => (
+    <ChoiceSection title={title} columns={1}>
+      {choices.map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
     </ChoiceSection>
@@ -736,7 +745,7 @@ function toggleChip(field, current, option) {
   return field.options.filter((item) => chosen.has(item)).join(', ');
 }
 
-function TypedRecordRow({ schemaType, field, record, unclear, readFailed, locked, open, onOpen, onChange }) {
+function TypedRecordRow({ schemaType, field, record, unclear, emptyLabel = 'Not said', locked, open, onOpen, onChange }) {
   const value = record.values[field.key] ?? '';
   const required = typedFieldRequiredNow(field, record.values);
   const heard = record.heard[field.key];
@@ -762,7 +771,7 @@ function TypedRecordRow({ schemaType, field, record, unclear, readFailed, locked
     );
   }
   const ask = field.type === 'chips' ? 'Not clear from your note. Pick what applies.' : 'Not clear from your note. Pick one.';
-  let shown = <p className="tech-lane-value tech-lane-value--empty">{readFailed ? 'Not picked' : 'Not said'}</p>;
+  let shown = <p className="tech-lane-value tech-lane-value--empty">{emptyLabel}</p>;
   if (value) shown = <p className="tech-lane-value">{value}</p>;
   else if (unclear.includes(field.key)) shown = <p className="tech-lane-value tech-lane-value--empty tech-visit-status--warn">{ask}</p>;
   return (
@@ -803,11 +812,13 @@ function TrapCountOutBanner({ schema, record, priorTrapsSet = null }) {
   return <p className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>;
 }
 
+const typedEmptyLabel = (readFailed, preDraft) => (readFailed || preDraft ? 'Not picked' : 'Not said');
+
 // "<Form> record heard from you": the typed form's fields with what was
 // heard, a Change (or a box for a count or free text), the optional ones
 // behind "More detail" unless they hold a value, are required now or the
 // note left them unclear, and the activity score when it is the tech's.
-export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, locked, onChange, onScore, priorTrapsSet = null }) {
+export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, preDraft, locked, onChange, onScore, priorTrapsSet = null }) {
   const [open, setOpen] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
   const titleId = useId();
@@ -816,6 +827,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
     || String(record.values[field.key] ?? '').trim() !== '' || unclear.includes(field.key);
   const hidden = fields.filter((field) => !primary(field)).length;
   const scoreLabels = schema?.activity?.techScoreLabels || {};
+  const emptyLabel = typedEmptyLabel(readFailed, preDraft);
   return (
     <section className="tech-visit-card tech-lane-record" aria-labelledby={titleId}>
       <h3 id={titleId} className="tech-visit-section-title">{`${schema?.label || 'Visit'} details`}</h3>
@@ -828,7 +840,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
           field={field}
           record={record}
           unclear={unclear}
-          readFailed={readFailed}
+          emptyLabel={emptyLabel}
           locked={locked}
           open={open === field.key}
           onOpen={() => setOpen(open === field.key ? null : field.key)}

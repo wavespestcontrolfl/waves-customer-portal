@@ -767,8 +767,15 @@ const CUSTOMER_INTERACTION_OPTIONS = [
   { value: "tech_home_spoke_with_them", label: "Customer home — spoke with them" },
   { value: "not_home_full_access", label: "Customer not home — full access" },
   { value: "not_home_partial_access", label: "Customer not home — partial access" },
+  { value: "met_agent_property_manager", label: "Met agent / property manager", inspectionOnly: true },
   { value: "customer_specific_concern", label: "Customer had specific concern" },
 ];
+function customerInteractionOptionsFor(service, currentValue) {
+  const isInspection = /\binspection\b/i.test(`${service?.serviceType || ""} ${service?.serviceKey || ""}`);
+  return CUSTOMER_INTERACTION_OPTIONS
+    .filter((opt) => !opt.inspectionOnly || isInspection || currentValue === opt.value)
+    .map((opt) => ({ value: opt.value, label: opt.label }));
+}
 const CUSTOMER_INTERACTION_ALIASES = {
   spoke: "tech_home_spoke_with_them",
   not_home_full: "not_home_full_access",
@@ -1937,7 +1944,35 @@ function AppointmentSections() {
   );
 }
 
-export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid }) {
+const EDIT_MODAL_COMPLETE_BLOCKED = new Set(["completed", "cancelled", "canceled", "skipped", "no_show"]);
+
+function EditModalCompleteButton({ service, onComplete, busy }) {
+  if (!onComplete || EDIT_MODAL_COMPLETE_BLOCKED.has(String(service?.status || ""))) return null;
+  const disabled = Boolean(busy?.saving || busy?.cancelling || busy?.newPayerSaving);
+  return (
+    <button
+      type="button"
+      onClick={() => onComplete(service)}
+      disabled={disabled}
+      className="font-medium flex-1 md:flex-initial"
+      style={{
+        padding: "11px 14px",
+        borderRadius: 4,
+        background: "#18181B",
+        color: "#fff",
+        border: "1px solid #18181B",
+        fontSize: 14,
+        cursor: disabled ? "wait" : "pointer",
+        opacity: disabled ? 0.6 : 1,
+        whiteSpace: "nowrap",
+      }}
+    >
+      Complete visit
+    </button>
+  );
+}
+
+export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   // Deploy-wide release gate (GATE_DISCOUNT_STACKING), read before any state
@@ -5086,7 +5121,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 justifyContent: "flex-end",
               }}
             >
-              {" "}
+              <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, cancelling, newPayerSaving }} />{" "}
               {canCancelAppointment && (
                 <button
                   onClick={(event) => {
@@ -21897,7 +21932,7 @@ export function CompletionPanel({
                     key: "customer_interaction",
                     label: "Customer interaction",
                     type: "select",
-                    options: CUSTOMER_INTERACTION_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+                    options: customerInteractionOptionsFor(service, customerInteraction),
                   }}
                   id="cp-customer-interaction-mobile"
                   name="customerInteraction"
@@ -24374,7 +24409,7 @@ export function CompletionPanel({
                   key: "customer_interaction",
                   label: "Customer interaction",
                   type: "select",
-                  options: CUSTOMER_INTERACTION_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+                  options: customerInteractionOptionsFor(service, customerInteraction),
                 }}
                 id="cp-customer-interaction-desktop"
                 name="customerInteraction"

@@ -159,7 +159,42 @@ function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, foll
   );
 }
 
-export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, onboarding, heldVisits, backgroundHolds = null, reminders = null }) {
+function UnfinishedPriorVisitsStrip({ visits = [] }) {
+  if (!Array.isArray(visits) || !visits.length) return null;
+  const onSite = visits.filter((v) => v.status === 'on_site');
+  const enRoute = visits.filter((v) => v.status === 'en_route');
+  const ordered = [...onSite, ...enRoute];
+  return (
+    <section className="tf-card" aria-label="Unfinished visits from prior days">
+      <div className="tf-card-top">
+        <strong>Unfinished visits ({ordered.length})</strong>
+        <span className="tf-muted">
+          {[onSite.length ? `${onSite.length} on site` : '', enRoute.length ? `${enRoute.length} en route` : ''].filter(Boolean).join(' · ')}
+        </span>
+      </div>
+      <div className="tf-list">
+        {ordered.map((visit) => {
+          const href = `/admin/dispatch?tab=schedule&date=${encodeURIComponent(visit.scheduledDate)}&completeService=${encodeURIComponent(visit.id)}&completeSheet=1`;
+          const badge = visit.status === 'on_site' ? 'On site' : 'En route';
+          return (
+            <div key={visit.id} className="tf-stop" style={{ cursor: 'default' }}>
+              <span className="tf-stop-copy">
+                <span className="tf-muted">
+                  <strong>{badge}</strong> · {visit.scheduledDate}{visit.windowStart ? ` · ${visit.windowStart}` : ''}
+                </span>
+                <strong>{visit.customerName}</strong>
+                <span className="tf-muted">{visit.serviceType}{visit.addressLine1 ? ` · ${visit.addressLine1}` : ''}</span>
+              </span>
+              <a className="tf-button tf-button-primary" href={href}>Finish</a>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export default function TechFieldHome({ section, truckCheck, toolGaps, stops, inlineReminders, onReminderStatusChange, onEditReminder, reminderBusyId, nextStop, loading, refreshing = false, error, notice, rainChance, onRetry, onOpen, busy, tools, timekeeping, visit, followThrough, handoffCards = null, scheduleChanges = null, timeClock = null, onboarding, heldVisits, backgroundHolds = null, unfinishedPriorVisits, reminders = null }) {
   if (section === 'tools') return (
     <div className="tf-page">
       <div className="tf-page-heading"><div><h1>Tools</h1><p className="tf-muted">Field references and reporting</p></div><Wrench aria-hidden="true" /></div>
@@ -193,6 +228,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       {error && <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>}
       {savedNotice}
       {reminders}
+      <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} />
       {backgroundHolds}
       {heldVisits}
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}

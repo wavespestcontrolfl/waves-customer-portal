@@ -401,11 +401,23 @@ function scheduleRowsFromResponse(data) {
 
 // One shape for the live payload and the saved snapshot of it, so the
 // offline fallback renders exactly what the last good load rendered.
+const EMPTY_ROUTE_STATE = Object.freeze({ rows: [], unfinishedPriorVisits: [] });
+
+function initialRouteFromSnapshot(snapshot) {
+  return snapshot ? scheduleStateFromResponse(snapshot.data) : EMPTY_ROUTE_STATE;
+}
+
+function filterPriorVisitsForTech(visits, techId) {
+  if (!Array.isArray(visits)) return [];
+  return techId ? visits.filter((v) => String(v.technicianId) === String(techId)) : visits;
+}
+
 function scheduleStateFromResponse(data) {
   return {
     rows: scheduleRowsFromResponse(data).map((service) => ({
       ...service, visitCloseoutEnabled: service.visitCloseoutEnabled === true || data.visitCloseout === true,
     })),
+    unfinishedPriorVisits: Array.isArray(data.unfinishedPriorVisits) ? data.unfinishedPriorVisits : [],
     rainChance: typeof data.rainChance === 'number' ? data.rainChance : null,
   };
 }
@@ -481,7 +493,9 @@ export default function TechHomePage({ section = 'today' }) {
   // Hydrated before the first fetch so a reopen in a dead zone shows the
   // saved stops at once instead of a spinner that ends in a red banner.
   const [initialSnapshot] = useState(() => loadRouteSnapshot({ techId: staff?.id, date: etDateString() }));
-  const [schedule, setSchedule] = useState(() => (initialSnapshot ? scheduleStateFromResponse(initialSnapshot.data).rows : []));
+  const initialRoute = initialRouteFromSnapshot(initialSnapshot);
+  const [schedule, setSchedule] = useState(initialRoute.rows);
+  const [unfinishedPriorVisits, setUnfinishedPriorVisits] = useState(initialRoute.unfinishedPriorVisits);
   // '' while the route on screen is live; otherwise the sentence that tells
   // the tech they are looking at a saved copy (refreshing, or offline).
   const [routeNotice, setRouteNotice] = useState(() => (initialSnapshot ? refreshingRouteNotice(initialSnapshot.savedAt) : ''));
@@ -659,17 +673,14 @@ export default function TechHomePage({ section = 'today' }) {
       if (seq !== scheduleSeq.current || sessionEnded()) return;
       if (result.kind === 'live') {
         const next = scheduleStateFromResponse(result.data);
-        setScheduleError('');
-        setRouteNotice('');
-        setSchedule(next.rows);
-        setRainChance(next.rainChance);
+        setScheduleError(''); setRouteNotice(''); setSchedule(next.rows); setUnfinishedPriorVisits(next.unfinishedPriorVisits); setRainChance(next.rainChance);
         setVisitHold(result.data?.visitHold === true);
         // Keep only this tech's own stops on the device: the board payload
         // carries every tech's route, and the saved copy needs just the rows
         // this page would render for this login.
         saveRouteSnapshot({ techId, date: today, data: {
-          visitCloseout: result.data?.visitCloseout === true,
-          rainChance: next.rainChance,
+          visitCloseout: result.data?.visitCloseout === true, rainChance: next.rainChance,
+          unfinishedPriorVisits: filterPriorVisitsForTech(next.unfinishedPriorVisits, techId),
           services: scheduleRowsFromResponse(result.data).filter((s) => String(serviceTechnicianId(s)) === String(techId)),
         } });
         // Live signal confirmed: replay any queued offline "On site" taps.
@@ -701,8 +712,7 @@ export default function TechHomePage({ section = 'today' }) {
       const snapshot = result.kind === 'offline' ? loadRouteSnapshot({ techId, date: today }) : null;
       if (snapshot) {
         const saved = scheduleStateFromResponse(snapshot.data);
-        setSchedule(saved.rows);
-        setRainChance(saved.rainChance);
+        setSchedule(saved.rows); setUnfinishedPriorVisits(saved.unfinishedPriorVisits); setRainChance(saved.rainChance);
         setScheduleError('');
         setRouteNotice(savedRouteNotice(snapshot.savedAt));
       } else {
@@ -1233,7 +1243,7 @@ export default function TechHomePage({ section = 'today' }) {
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
           reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} onEdit={setEditingReminder} request={sheetRequest} />}
-          backgroundHolds={backgroundHoldsStrip} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
+          backgroundHolds={backgroundHoldsStrip} unfinishedPriorVisits={filterPriorVisitsForTech(unfinishedPriorVisits, currentTechId)} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}

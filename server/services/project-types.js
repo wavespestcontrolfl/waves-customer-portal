@@ -451,11 +451,12 @@ const PROJECT_TYPES = {
         'Exterior perimeter', 'Roofline', 'Garage', 'Attic access', 'Attic interior',
         'Kitchen area', 'Laundry', 'Interior living areas', 'Crawlspace', 'Other',
       ] },
-      { key: 'activity_found', label: 'Activity found', type: 'select', section: 'Findings', options: ['Yes', 'No'] },
+      { key: 'activity_found', label: 'Activity found', type: 'select', section: 'Findings', options: ['Yes', 'Inconclusive / Historical', 'No'] },
       { key: 'evidence_observed', detail: true, requiredUnless: { field: 'activity_found', value: 'No' }, label: 'Evidence type', type: 'chips', section: 'Findings', options: [
         'Droppings', 'Urine staining', 'Gnaw marks', 'Rub marks / grease trails',
         'Nesting material', 'Noises reported by customer', 'Odor', 'Burrows / runways',
         'Damaged insulation / wiring / stored items',
+        'Carcass / fur', 'Old traps / prior bait', 'Non-rodent / lizard signs',
       ] },
       { key: 'species', detail: true, requiredUnless: { field: 'activity_found', value: 'No' }, label: 'Suspected rodent type', type: 'select', section: 'Findings', options: ['Rat', 'Mouse', 'Unknown'] },
       { key: 'entry_points_found', detail: true, label: 'Entry points found', type: 'text', section: 'Findings', placeholder: 'AC line gap right side, garage door corner…' },
