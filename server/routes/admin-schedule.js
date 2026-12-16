@@ -7410,7 +7410,7 @@ function formatUnfinishedPriorVisitRow(r) {
     customerName: [r.first_name, r.last_name].filter(Boolean).join(' ').trim() || 'Customer',
     serviceType: r.service_type,
     status: r.status,
-    scheduledDate: r.scheduled_date instanceof Date ? r.scheduled_date.toISOString().slice(0, 10) : String(r.scheduled_date || '').slice(0, 10),
+    scheduledDate: dateOnlyString(r.scheduled_date) || '',
     windowStart: r.window_start || null,
     arrivedAt: r.arrived_at || r.actual_start_time || null,
     addressLine1: r.address_line1 || null,
