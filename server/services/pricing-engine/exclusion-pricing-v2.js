@@ -1,10 +1,7 @@
 'use strict';
 
-// Exclusion Pricing V2 (behind dark GATE_EXCLUSION_PRICING_V2):
-//   - Whole-home minimums by ground-floor footprint: $795 / $1,095 / $1,495 / $1,995
-//   - 1.50x two-story and 1.50x tile multipliers on roof/high points ONLY (never $210 tile bird boxes)
-//   - Same-day Eastern-time $75 rodent inspection credit on whole-home exclusion (WaveGuard stays $0)
-//   - Replaces 7%/10% trap_exclusion and full_remediation bundle cuts with that same-day credit
+const { validDateOnly } = require('../../utils/date-only');
+// Exclusion Pricing V2 (behind dark GATE_EXCLUSION_PRICING_V2): whole-home minimums, 1.50x roof/high multipliers, same-day $75 credit.
 const EXCLUSION_PRICING_V2_WHOLE_HOME_MINIMUMS = Object.freeze([{ maxSqFt: 1500, minimum: 795 }, { maxSqFt: 2500, minimum: 1095 }, { maxSqFt: 3500, minimum: 1495 }, { maxSqFt: Infinity, minimum: 1995 }]);
 const EXCLUSION_PRICING_V2_TWO_STORY_MULTIPLIER = 1.5;
 const EXCLUSION_PRICING_V2_TILE_MULTIPLIER = 1.5;
@@ -22,7 +19,7 @@ function resolveExclusionPricingV2(input) {
 }
 const exclusionWaivesEmbeddedInspection = (services, input) => Boolean(services?.exclusion?.waiveInspection || (resolveExclusionPricingV2(input) && services?.rodentInspection));
 const resolveSameDayWholeHomeEligible = (input) => (resolveExclusionPricingV2(input) ? (typeof input?.sameDayWholeHomeEligible === 'boolean' ? input.sameDayWholeHomeEligible : true) : false);
-const resolvedSameDayDateEt = (input, now = new Date()) => (typeof input?.exclusionSameDayCreditDateEt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.exclusionSameDayCreditDateEt) ? input.exclusionSameDayCreditDateEt : etDateKey(now));
+const resolvedSameDayDateEt = (input, now = new Date()) => (validDateOnly(input?.exclusionSameDayCreditDateEt) ? input.exclusionSameDayCreditDateEt : etDateKey(now));
 function wasWaivedSolelyBySameDayCredit(options, workSubtotal, ins) {
   if (!options || options.exclusionPricingV2 !== true || options.sealScope !== 'whole_home' || options.sameDayWholeHomeEligible !== true) return false;
   if (options.waiveInspection || options.hasServiceOptIn || Number(options.approvedTotalForWaiver || 0) >= ins.waiveIfApprovedTotalOver) return false;
@@ -44,7 +41,7 @@ function readAuthoritativeStamp(root) {
   if (root.pricingMetadata && typeof root.pricingMetadata.exclusionPricingV2 === 'boolean') return root.pricingMetadata.exclusionPricingV2;
   return null;
 }
-const readDateFromRows = (rows) => rows.find((r) => typeof r?.exclusionSameDayCreditDateEt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.exclusionSameDayCreditDateEt))?.exclusionSameDayCreditDateEt || null;
+const readDateFromRows = (rows) => rows.find((r) => validDateOnly(r?.exclusionSameDayCreditDateEt))?.exclusionSameDayCreditDateEt || null;
 function savedSameDayCreditDateEt(estData) {
   const root = normalizeStored(estData);
   if (!root) return null;

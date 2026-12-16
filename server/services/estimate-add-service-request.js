@@ -261,7 +261,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
   // The saved price-rule signals: the rules the estimate was priced with, the services an earlier revision added under
   // the current rules, and the palm minimum a sold palm line carries (a Settings edit never moves an existing line).
   const savedRules = require('./estimate-floor-signal-replay').savedFloorReplaySignals(estData);
-  for (const key of ['legacyPricingRules', 'legacyTwoStoryRoof', 'legacyRodentAudit1202', 'rodentAudit1202CurrentServices', 'legacyWdoFlat', 'legacyOneTimePestBuffer', 'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'specialty1126CurrentServices', 'oneTimePestCurrentServices', 'currentRulesServices', 'palmMinPerVisitReplay', 'palmAppsPerYearReplay', 'palmLegacyComboReplay', 'palmLegacyComboPricePerPalmReplay', 'exclusionSameDayCreditDateEt']) {
+  for (const key of ['legacyPricingRules', 'legacyTwoStoryRoof', 'legacyRodentAudit1202', 'rodentAudit1202CurrentServices', 'legacyWdoFlat', 'legacyOneTimePestBuffer', 'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'specialty1126CurrentServices', 'oneTimePestCurrentServices', 'currentRulesServices', 'palmMinPerVisitReplay', 'palmAppsPerYearReplay', 'palmLegacyComboReplay', 'palmLegacyComboPricePerPalmReplay']) {
     if (savedRules[key] !== undefined) updatedInputs[key] = savedRules[key];
   }
   Object.assign(
@@ -276,7 +276,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
       'legacyMemberFreeTier1Wasp', 'exclusionPricingV2Replay', 'sameDayWholeHomeEligible',
     ]),
   );
-  updatedInputs.palmPricingV2Replay = savedRules.palmPricingV2Replay;
+  updatedInputs.palmPricingV2Replay = savedRules.palmPricingV2Replay; updatedInputs.exclusionSameDayCreditDateEt = savedRules.exclusionSameDayCreditDateEt;
   updatedInputs.palmLegacyNutritionReplay = savedRules.palmLegacyNutritionReplay;
   updatedInputs.palmLabTestFeeReplay = savedRules.palmLabTestFeeReplay;
   updatedInputs.palmLabTestModeReplay = savedRules.palmLabTestModeReplay;
