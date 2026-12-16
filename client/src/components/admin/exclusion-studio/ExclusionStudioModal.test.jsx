@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import ExclusionStudioModal from './ExclusionStudioModal';
-import ExclusionStudioLauncher, { applyStudioPricingToForm } from './ExclusionStudioLauncher';
+import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced } from './ExclusionStudioLauncher';
 
 const adminFetchMock = vi.fn();
 vi.mock('../../../utils/admin-fetch', () => ({
@@ -257,5 +257,50 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     expect(studio.runs.every((r) => r.points.length <= 30)).toBe(true);
     expect(pricingInputs.barrelEaveFt).toBeCloseTo(expectedFt, 0);
     expect(studio.pins[0].label).toBe('South lanai fascia gap');
+  });
+
+  it('guards in-flight save freshness, safe-area top headers, pending photo uploads, and unsynced offline persistence until server save', async () => {
+    expect(isStudioSaveCurrent({ a: 1 }, JSON.stringify({ a: 1 }), 2, 1)).toBe(false);
+    expect(isStudioSaveCurrent({ a: 1 }, JSON.stringify({ a: 1 }), 2, 2)).toBe(true);
+
+    let resolveUpload;
+    adminFetchMock.mockResolvedValueOnce(IMAGERY_RESPONSE).mockImplementationOnce(() => new Promise((r) => { resolveUpload = r; }));
+    const initialStudio = { address: '101 Beach Rd', runs: [], pins: [{ id: 'p-srv', n: 1, x: 0.2, y: 0.2, category: 'standard_point', confirmed: true, label: 'Server pin' }] };
+    const onApply = vi.fn();
+    const { container, rerender } = render(
+      <ExclusionStudioModal open estimateId="est-r3" address="101 Beach Rd" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={onApply} onClose={() => {}} />,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(1));
+    expect(container.querySelector('header').className).toContain('safe-area-inset-top');
+
+    // Place pin #2 and start a slow photo upload -> Apply MUST stay disabled while uploading
+    fireEvent.click(screen.getByRole('button', { name: 'Entry Pin' }));
+    const stage = stubStageRect();
+    tapStage(stage, 31, 280, 280);
+    await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(2));
+    const fileInput = screen.getByLabelText(/Add Site Photo/i);
+    fireEvent.change(fileInput, { target: { files: [new File(['img'], 'proof.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Uploading photo...' }).disabled).toBe(true));
+
+    // Finish photo upload -> Apply re-enables and preserves photoKey + unsynced offline draft on remount
+    resolveUpload({ photoKey: 'exclusion/est-r3/proof.jpg', photoUrl: 'https://s3.example.com/proof.jpg' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply to Quote' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Quote' }));
+    const preview = screen.getByTestId('studio-apply-preview');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply to Quote' }));
+    await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+    expect(onApply.mock.calls[0][0].studio.pins[1].photoKey).toBe('exclusion/est-r3/proof.jpg');
+
+    // Reopen BEFORE server saves -> must restore 2 applied pins, not regress to older 1-pin initialStudio
+    adminFetchMock.mockResolvedValueOnce(IMAGERY_RESPONSE);
+    rerender(<ExclusionStudioModal open={false} estimateId="est-r3" address="101 Beach Rd" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={onApply} onClose={() => {}} />);
+    rerender(<ExclusionStudioModal open estimateId="est-r3" address="101 Beach Rd" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={onApply} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(2));
+
+    // Once server save finishes (stillCurrent=true), markStudioDraftsSynced clears offline draft
+    await markStudioDraftsSynced(false, 'est-r3', '101 Beach Rd');
+    expect(localStorage.getItem('waves_exclusion_studio_v1:est-r3')).toBeTruthy();
+    await markStudioDraftsSynced(true, 'est-r3', '101 Beach Rd');
+    expect(localStorage.getItem('waves_exclusion_studio_v1:est-r3')).toBeNull();
   });
 });

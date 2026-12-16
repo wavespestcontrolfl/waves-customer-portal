@@ -81,7 +81,7 @@ import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
-import ExclusionStudioLauncher, { applyStudioPricingToForm, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
+import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
 
 // The estimate a roof read belongs to: a draft saved this session, or a reopened estimate only while the form
 // still shows that estimate's saved address (an edited address is a different roof). The panel is keyed on the
@@ -3090,7 +3090,7 @@ export default function EstimateToolViewV2({
   // response is compared against the address the form holds NOW before
   // anything (property autofill, customer match) applies.
   const formAddressRef = useRef("");
-  const [savedId, setSavedId] = useState(null); const [exclusionStudio, setExclusionStudio] = useState(null); const handleExclusionStudioChange = useCallback((s) => { setExclusionStudio(s); setSavedId(null); setSavedViewUrl(null); }, []); const applyExclusionStudio = useCallback((p) => { setForm((prev) => applyStudioPricingToForm(prev, p)); setEstimate(null); setSavedId(null); setSavedViewUrl(null); }, []);
+  const [savedId, setSavedId] = useState(null); const [exclusionStudio, setExclusionStudio] = useState(null); const exclusionStudioRevRef = useRef(0); const handleExclusionStudioChange = useCallback((s) => { exclusionStudioRevRef.current += 1; setExclusionStudio(s); setSavedId(null); setSavedViewUrl(null); }, []); const applyExclusionStudio = useCallback((p) => { setForm((prev) => applyStudioPricingToForm(prev, p)); setEstimate(null); setSavedId(null); setSavedViewUrl(null); }, []);
   const [savedViewUrl, setSavedViewUrl] = useState(null);
   useEffect(() => {
     formAddressRef.current = String(form.address || "");
@@ -6117,7 +6117,7 @@ export default function EstimateToolViewV2({
       && !form._homeSqFtEdited && pricedSuiteSqFt > 0 && pricedSuiteSqFt !== Number(form.homeSqFt)
       ? { ...form, homeSqFt: String(pricedSuiteSqFt) }
       : form;
-    const savingForm = JSON.stringify(savingInputs);
+    const savingForm = JSON.stringify(savingInputs); const savingStudioRev = exclusionStudioRevRef.current;
     try {
       const E = estimateToSave;
       const quoteRequired = estimateRequiresQuote(E);
@@ -6290,10 +6290,10 @@ export default function EstimateToolViewV2({
       }
       savedFormRef.current = savingForm;
       // A slow save must not bless fields edited while it was in flight.
-      const stillCurrent = JSON.stringify(formRef.current) === savingForm;
+      const stillCurrent = isStudioSaveCurrent(formRef.current, savingForm, exclusionStudioRevRef.current, savingStudioRev);
       setSavedId(stillCurrent ? id : null);
       setSavedViewUrl(stillCurrent ? viewUrl : null);
-      clearSavedDraft();
+      clearSavedDraft(); void markStudioDraftsSynced(stillCurrent, id, form.address);
       onDraftSaved?.(id);
       // recomputeNotice + memberLinkageWarning ride along so saveAndSend can
       // gate the send on them — the banner state set above renders too late

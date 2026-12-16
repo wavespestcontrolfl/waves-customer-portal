@@ -36,9 +36,9 @@ function ApplyDiffPreview({ nextInputs, currentInputs, onConfirm, onCancel }) {
   );
 }
 
-function StudioHeader({ address, imageryLabel, syncState, showDiff, onOpenDiff, onClose }) {
+function StudioHeader({ address, imageryLabel, syncState, showDiff, uploading, onOpenDiff, onClose }) {
   return (
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-2">
+    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <h2 className="text-16 font-semibold text-zinc-900 truncate">Exclusion Studio</h2>
@@ -46,7 +46,7 @@ function StudioHeader({ address, imageryLabel, syncState, showDiff, onOpenDiff, 
         </div>
         <p className="text-14 text-zinc-600 truncate">{address || 'Current property'}{imageryLabel ? ` · ${imageryLabel}` : ''}</p>
       </div>
-      <div className="flex items-center gap-2"><button type="button" onClick={onClose} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Close</button><button type="button" disabled={showDiff} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Apply to Quote</button></div>
+      <div className="flex items-center gap-2"><button type="button" onClick={onClose} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Close</button><button type="button" disabled={showDiff || uploading} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white disabled:opacity-50">{uploading ? 'Uploading photo...' : 'Apply to Quote'}</button></div>
     </header>
   );
 }
@@ -60,7 +60,7 @@ export default function ExclusionStudioModal(props) {
   if (!open) return null;
   return (
     <div data-testid="exclusion-studio-modal" role="dialog" aria-modal="true" aria-label="Exclusion Studio" className="fixed inset-0 z-50 flex flex-col bg-zinc-50">
-      <StudioHeader address={address} imageryLabel={st.imagery.meta?.label} syncState={st.syncState} showDiff={showDiff} onOpenDiff={() => setShowDiff(true)} onClose={onClose} />
+      <StudioHeader address={address} imageryLabel={st.imagery.meta?.label} syncState={st.syncState} showDiff={showDiff} uploading={st.uploading} onOpenDiff={() => setShowDiff(true)} onClose={onClose} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {TOOLS.map((t) => (

@@ -9,7 +9,7 @@ export default function DrivewayPresentModal({ open, estimateToken, address, onC
   const href = `/estimate/${encodeURIComponent(estimateToken)}`;
   return (
     <div data-testid="driveway-present-modal" role="dialog" aria-modal="true" aria-label="Customer Estimate Presentation" className="fixed inset-0 z-[60] flex flex-col bg-white">
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
         <div className="min-w-0">
           <div className="text-14 font-semibold text-zinc-900 truncate">Waves Pest Control · Customer View</div>
           {address ? <div className="text-14 text-zinc-600 truncate">{address}</div> : null}

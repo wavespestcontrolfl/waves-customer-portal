@@ -7,6 +7,8 @@ import { clearStudioDraftOffline } from '../../../lib/exclusionStudioModel';
 
 export const normalizeStudioState = (raw) => (raw && typeof raw === 'object' ? raw : null);
 export const studioSaveField = (studio) => (studio !== null ? { exclusionStudio: studio } : {});
+export const isStudioSaveCurrent = (curForm, savForm, curRev, savRev) => JSON.stringify(curForm) === savForm && curRev === savRev;
+export const markStudioDraftsSynced = (ok, id, addr) => (ok ? Promise.all([id ? clearStudioDraftOffline(id) : null, clearStudioDraftOffline(`addr:${String(addr || 'draft').trim().toLowerCase() || 'draft'}`)]) : null);
 
 const STUDIO_FORM_FIELDS = [
   ['meshSoftLF', 'exclMeshSoftLF', true],

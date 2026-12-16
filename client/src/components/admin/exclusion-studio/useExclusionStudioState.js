@@ -98,7 +98,7 @@ export default function useExclusionStudioState({ open, estimateId, address, lat
   const [runs, setRuns] = useState([]); const [pins, setPins] = useState([]);
   const [activeTool, setActiveTool] = useState('barrel_eave'); const [pendingStart, setPendingStart] = useState(null);
   const [selectedId, setSelectedId] = useState(null); const [syncState, setSyncState] = useState('synced');
-  const [uploading, setUploading] = useState(false); const [uploadError, setUploadError] = useState(null);
+  const [uploading, setUploading] = useState(false); const [uploadError, setUploadError] = useState(null); const uploadInFlightRef = useRef(false);
 
   useStudioDraftPersistence({ open, draftKey, address, initialStudio, runs, pins, setRuns, setPins, setSyncState, onResetUi: () => { setPendingStart(null); setSelectedId(null); setUploadError(null); } });
 
@@ -121,12 +121,12 @@ export default function useExclusionStudioState({ open, estimateId, address, lat
   };
   const uploadPhoto = async (pinId, file) => {
     if (!estimateId) { setUploadError('Save this estimate first to attach site photos.'); return; }
-    setUploading(true); setUploadError(null);
+    uploadInFlightRef.current = true; setUploading(true); setUploadError(null);
     try {
       const form = new FormData(); form.append('estimateId', estimateId); form.append('photo', file);
       const res = await adminFetch('/admin/exclusion-imagery/photo', { method: 'POST', body: form });
       setPins((prev) => prev.map((p) => (p.id === pinId ? { ...p, photoKey: res.photoKey, photoUrl: res.photoUrl } : p)));
-    } catch (err) { setUploadError(err?.message || 'Photo upload failed.'); } finally { setUploading(false); }
+    } catch (err) { setUploadError(err?.message || 'Photo upload failed.'); } finally { uploadInFlightRef.current = false; setUploading(false); }
   };
   const confirmStarter = () => {
     if (starterPoints.length < 3) return;
@@ -136,8 +136,9 @@ export default function useExclusionStudioState({ open, estimateId, address, lat
     setRuns((prev) => [...prev, ...added]); setStarterPoints([]); setSelectedId(added[0].id);
   };
   const confirmApply = async () => {
-    setSyncState('syncing'); await onApply?.({ studio: studioPayload, pricingInputs: nextPricingInputs });
-    setSyncState('synced'); await saveStudioDraftOffline(draftKey, { address, runs, pins, syncState: 'synced' }); onClose?.();
+    if (uploading || uploadInFlightRef.current) return;
+    await saveStudioDraftOffline(draftKey, { address, runs, pins, syncState: 'saved_on_device' });
+    await onApply?.({ studio: studioPayload, pricingInputs: nextPricingInputs }); setSyncState('saved_on_device'); onClose?.();
   };
 
   return {
