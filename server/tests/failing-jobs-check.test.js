@@ -203,10 +203,22 @@ describe('runFailingJobsCheck', () => {
     expect(src).toContain(`const STALE_SUCCESS_DAYS = ${RECENT_RUN_DAYS};`);
   });
 
-  test('permit-sync failures are skipped when GATE_PERMIT_SYNC is off for report-sync or fully off, but active detail/enabled failures still alert', async () => {
-    const reportFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
+  test('permit-sync failures respect strict GATE_PERMIT_DETAIL_SYNC and truncation safety', async () => {
+    const catchUpFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
       consecutive_failures: 6,
       last_error: 'report sync (catch-up): permit sync failed: construction: report 17709 timed out',
+    });
+    const longCatchUpFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
+      consecutive_failures: 6,
+      last_error: `report sync (catch-up): ${'x'.repeat(500)}`.slice(0, 500),
+    });
+    const mondayReportFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
+      consecutive_failures: 2,
+      last_error: 'report sync: pool report 403',
+    });
+    const truncatedMondayFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
+      consecutive_failures: 2,
+      last_error: `report sync: ${'x'.repeat(500)}`.slice(0, 500),
     });
     const detailFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
       consecutive_failures: 2,
@@ -217,21 +229,28 @@ describe('runFailingJobsCheck', () => {
       last_error: 'report sync: timeout | detail sync: HTTP 500',
     });
 
-    // Both gates off: suppressed even on detail/unknown error.
+    // Both gates off (and noncanonical detail values like '1'/'on'/'TRUE' that
+    // permitDetailSyncLive() rejects): suppressed even on detail/unknown error.
     process.env.GATE_PERMIT_SYNC = 'false';
-    process.env.GATE_PERMIT_DETAIL_SYNC = 'false';
-    expect((await runFailingJobsCheck({ readHealth: health(detailFail), now })).failing).toEqual([]);
+    for (const nonCanonical of ['false', '1', 'on', 'TRUE']) {
+      process.env.GATE_PERMIT_DETAIL_SYNC = nonCanonical;
+      expect((await runFailingJobsCheck({ readHealth: health(detailFail), now })).failing).toEqual([]);
+    }
 
-    // Report gate off, detail gate on: stale report-sync failure suppressed,
-    // but detail-only and combined report+detail failures still alert.
+    // Report gate off, detail gate strictly 'true': catch-up (even 500 chars)
+    // and untruncated Monday report-only failures are suppressed; detail-only,
+    // combined, and potentially truncated 500-char Monday errors still alert.
     process.env.GATE_PERMIT_DETAIL_SYNC = 'true';
-    expect((await runFailingJobsCheck({ readHealth: health(reportFail), now })).failing).toEqual([]);
+    expect((await runFailingJobsCheck({ readHealth: health(catchUpFail), now })).failing).toEqual([]);
+    expect((await runFailingJobsCheck({ readHealth: health(longCatchUpFail), now })).failing).toEqual([]);
+    expect((await runFailingJobsCheck({ readHealth: health(mondayReportFail), now })).failing).toEqual([]);
+    expect((await runFailingJobsCheck({ readHealth: health(truncatedMondayFail), now })).failing).toEqual(['permit-sync']);
     expect((await runFailingJobsCheck({ readHealth: health(detailFail), now })).failing).toEqual(['permit-sync']);
     expect((await runFailingJobsCheck({ readHealth: health(combinedFail), now })).failing).toEqual(['permit-sync']);
 
     // Report gate on: report-sync failure alerts normally.
     process.env.GATE_PERMIT_SYNC = 'true';
-    expect((await runFailingJobsCheck({ readHealth: health(reportFail), now })).failing).toEqual(['permit-sync']);
+    expect((await runFailingJobsCheck({ readHealth: health(catchUpFail), now })).failing).toEqual(['permit-sync']);
   });
 });
 

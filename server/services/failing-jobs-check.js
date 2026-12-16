@@ -27,7 +27,7 @@
 
 const logger = require('./logger');
 const sendgrid = require('./sendgrid-mail');
-const { gateEnvValue } = require('../config/feature-gates');
+const { gateEnvValue, permitDetailSyncLive } = require('../config/feature-gates');
 const { getScheduledJobHealth } = require('./intelligence-bar/job-health-tools');
 const { DEAD_RUN_ERROR } = require('../utils/cron-lock');
 const { deliverOpsDigest } = require('./ops-digest');
@@ -56,22 +56,26 @@ function msOf(iso) {
 }
 
 const MIN_CONSECUTIVE_FAILURES = 2;
+// Matches cron-lock.js MAX_RECORDED_ERROR_LENGTH: errors at this length may
+// have truncated a trailing `| detail sync:` suffix on combined Monday runs.
+const MAX_RECORDED_ERROR_LENGTH = 500;
 
 // Jobs whose owning gate was turned off after a recent failure would otherwise
 // keep paging for RECENT_RUN_DAYS even though the failing leg is intentionally
-// inert. Keep stuck runs unaffected, and keep detail-sync failures visible if
-// GATE_PERMIT_DETAIL_SYNC remains enabled.
+// inert. Keep stuck runs unaffected, and keep detail-sync (or potentially
+// truncated Monday combined) failures visible while GATE_PERMIT_DETAIL_SYNC is on.
 function isGatedOffFailure(job) {
-  if (job?.job === 'permit-sync') {
-    const reportLive = gateEnvValue('GATE_PERMIT_SYNC');
-    const detailLive = gateEnvValue('GATE_PERMIT_DETAIL_SYNC');
-    if (!reportLive && !detailLive) return true;
-    const errText = String(job.last_error || '');
-    if (!reportLive && /^report sync\b/i.test(errText) && !/\bdetail sync\b/i.test(errText)) {
-      return true;
-    }
-  }
-  return false;
+  if (job?.job !== 'permit-sync') return false;
+  const reportLive = gateEnvValue('GATE_PERMIT_SYNC');
+  const detailLive = permitDetailSyncLive();
+  if (!reportLive && !detailLive) return true;
+  if (reportLive) return false;
+  const errText = String(job.last_error || '');
+  // Catch-up runs only the report step (never detail sync), so length is irrelevant.
+  if (/^report sync \(catch-up\):/i.test(errText)) return true;
+  return /^report sync:/i.test(errText)
+    && errText.length < MAX_RECORDED_ERROR_LENGTH
+    && !/\bdetail sync\b/i.test(errText);
 }
 
 // `jobs` is getScheduledJobHealth().jobs (already filtered to active registered
