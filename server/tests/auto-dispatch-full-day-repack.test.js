@@ -502,6 +502,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === origDate ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
@@ -531,7 +532,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
     expect(out.ok).toBe(true);
     expect(out.shiftedNeighborsCount).toBe(1);
     expect(recheckSpy).toHaveBeenCalledWith(expect.anything(), deps, {
-      id: 'n1', dateStr: destDate, toStart: 660, allowSameTechSameCustomer: true,
+      id: 'n1', dateStr: destDate, toStart: 660, allowSameTechSameCustomer: true, proofreaderHeld: new Set(),
     });
     // Neighbor shift uses day_replan / auto_dispatch_repack (never bumps auto_dispatch_change_count!)
     expect(writeMovesSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
@@ -581,6 +582,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
@@ -604,7 +606,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       runNow: new Date('2026-12-01T09:10:00Z'),
       env: { departureMin: 8 * 60 },
       deps,
-      conn: { transaction: async (fn) => fn({}) },
+      conn: { transaction: async (fn) => fn(() => ({ whereIn: () => ({ select: async () => [neighborRow] }) })) },
     })).rejects.toMatchObject({ code: 'NOT_MOVABLE' });
 
     expect(writeMovesSpy).not.toHaveBeenCalled();
@@ -705,6 +707,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: { startMin: 8 * 60, endMin: 11 * 60 } })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
@@ -728,7 +731,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       runNow: new Date('2026-12-01T09:10:00Z'),
       env: { departureMin: 8 * 60 },
       deps,
-      conn: { transaction: async (fn) => fn({}) },
+      conn: { transaction: async (fn) => fn(() => ({ whereIn: () => ({ select: async () => [neighborRow] }) })) },
     })).rejects.toMatchObject({ code: 'CHANGED_SINCE_PLAN' });
 
     expect(writeMovesSpy).not.toHaveBeenCalled();

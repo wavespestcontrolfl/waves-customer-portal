@@ -11,6 +11,15 @@ const {
 
 const OWN_RESCHEDULE_SLACK_BEFORE_MS = 60 * 1000;
 const OWN_RESCHEDULE_SLACK_AFTER_MS = 5 * 1000;
+const PROOFREADER_BYPASS_INITIATORS = Object.freeze(['day_replan', 'booking_make_room']);
+const PROOFREADER_HOLD_AUDIT_CODES = Object.freeze(['PROOFREADER_HOLD', 'PROOFREADER_PERSON_HELD']);
+const PROOFREADER_UNSURE_AUDIT_WHYS = new Set(['model_unsure', 'kept_unsure']);
+
+function sourceLabelForReschedule(row) {
+  if (row?.initiated_by === 'booking_make_room') return 'Booking make-room';
+  if (row?.reason_code === 'auto_dispatch_repack') return 'Auto-dispatch repack';
+  return 'Overnight route re-plan';
+}
 
 function fmtDate(val) {
   return toDateStr(val) || '?';
@@ -232,4 +241,82 @@ function buildProtectedMoveIssues(protectedMoves = []) {
   });
 }
 
-module.exports = { detectProtectedMoves, buildProtectedMoveIssues, loadRepackNeighborMoves };
+function dedupeProofreaderBypassRows(rows) {
+  const byMove = new Map();
+  for (const r of rows || []) {
+    if (normStart(r.hold_window_start) !== normStart(r.original_window)) continue;
+    const isHardHold = PROOFREADER_HOLD_AUDIT_CODES.includes(r.hold_reason_code);
+    const isModelUnsure = r.hold_reason_code === 'PROOFREADER_UNSURE' && PROOFREADER_UNSURE_AUDIT_WHYS.has(r.hold_why);
+    if (!isHardHold && !isModelUnsure) continue;
+    const key = `${r.scheduled_service_id}|${fmtDate(r.original_date)}|${normStart(r.original_window) || ''}|${toMs(r.moved_at)}`;
+    const prev = byMove.get(key);
+    if (!prev || (isHardHold && !prev.isHardHold)) {
+      byMove.set(key, { row: r, isHardHold });
+    }
+  }
+  return [...byMove.values()];
+}
+
+/**
+ * Independent read-only live audit (waves-lesson): checks `reschedule_log`
+ * directly against `auto_dispatch_audit_logs` (without calling
+ * `proofreader-hold-lock.js`) so any automated non-proofreader move after a
+ * prior `PROOFREADER_HOLD` / `PROOFREADER_PERSON_HELD` on the same
+ * `(date, window_start)` raises a high-severity audit issue.
+ */
+async function detectProofreaderHoldBypassMoves(conn, windowStart, windowEnd = null) {
+  if (!windowStart) return { holdBypasses: [], unsureMoves: [] };
+  const q = conn('reschedule_log as rl')
+    .join('auto_dispatch_audit_logs as a', function joinPriorHold() {
+      this.on('a.scheduled_service_id', '=', 'rl.scheduled_service_id')
+        .andOn('a.old_scheduled_date', '=', 'rl.original_date')
+        .andOn('a.created_at', '<', 'rl.created_at');
+    })
+    .join('auto_dispatch_runs as r', 'r.id', 'a.auto_dispatch_run_id')
+    .leftJoin('customers as c', 'c.id', 'rl.customer_id')
+    .where('r.mode', 'apply')
+    .where('rl.created_at', '>=', windowStart)
+    .whereIn('rl.initiated_by', PROOFREADER_BYPASS_INITIATORS)
+    .whereNotNull('rl.new_date')
+    .whereRaw(placementSql('rl.'))
+    .whereIn('a.reason_code', [...PROOFREADER_HOLD_AUDIT_CODES, 'PROOFREADER_UNSURE']);
+  if (windowEnd) q.where('rl.created_at', '<', windowEnd);
+  const rows = await q.select(
+    'rl.scheduled_service_id',
+    'rl.initiated_by',
+    'rl.reason_code',
+    'rl.original_date',
+    'rl.original_window',
+    'rl.new_date',
+    'rl.new_window',
+    'rl.created_at as moved_at',
+    'a.reason_code as hold_reason_code',
+    'a.old_window_start as hold_window_start',
+    conn.raw("a.constraints_checked->'proofreader'->>'why' as hold_why"),
+    'c.first_name',
+    'c.last_name',
+    'c.city',
+  );
+  const deduped = dedupeProofreaderBypassRows(rows);
+  const holdBypasses = [];
+  const unsureMoves = [];
+  for (const { row, isHardHold } of deduped) {
+    const entry = {
+      source: sourceLabelForReschedule(row),
+      customer: customerLabel(row),
+      fromDate: fmtDate(row.original_date),
+      toDate: fmtDate(row.new_date),
+      reason: isHardHold ? 'proofreader-held visit' : 'proofreader-unsure visit',
+    };
+    if (isHardHold) holdBypasses.push(entry);
+    else unsureMoves.push(entry);
+  }
+  return { holdBypasses, unsureMoves };
+}
+
+module.exports = {
+  detectProtectedMoves,
+  buildProtectedMoveIssues,
+  loadRepackNeighborMoves,
+  detectProofreaderHoldBypassMoves,
+};

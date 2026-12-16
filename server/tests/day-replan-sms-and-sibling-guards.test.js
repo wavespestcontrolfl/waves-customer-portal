@@ -278,23 +278,27 @@ describe('2. Shared suppressed_by_sibling 24h-reminder helper (same-bucket deliv
     }
   });
 
-  test('preloadRecheckSets batches reminder + manual-SMS reads once per apply transaction', async () => {
+  test('preloadRecheckSets batches reminder + manual-SMS + proofreader-hold reads once per apply transaction', async () => {
     const loadReminder24hSent = jest.fn(async () => new Set());
     const loadManualSmsTimePromiseIds = jest.fn(async () => new Set(['m2']));
+    const loadProofreaderHoldIds = jest.fn(async () => new Set(['m3']));
     const trx = (table) => ({
       whereIn: () => ({
         select: async () => (table === 'scheduled_services'
-          ? [{ id: 'm1', customer_id: 'c1' }, { id: 'm2', customer_id: 'c2' }, { id: 'm3', customer_id: 'c3' }]
+          ? [{ id: 'm1', customer_id: 'c1', window_start: '09:00:00' }, { id: 'm2', customer_id: 'c2', window_start: '10:00:00' }, { id: 'm3', customer_id: 'c3', window_start: '11:00:00' }]
           : []),
       }),
     });
     const pre = await applyInternals.preloadRecheckSets(
       trx,
-      { loadReminder24hSent, loadManualSmsTimePromiseIds, now: () => new Date('2026-12-08T09:40:00Z') },
+      { loadReminder24hSent, loadManualSmsTimePromiseIds, loadProofreaderHoldIds, now: () => new Date('2026-12-08T09:40:00Z') },
       { moveIds: ['m1', 'm2', 'm3'], dateStr: '2026-12-10' },
     );
     expect(loadReminder24hSent).toHaveBeenCalledTimes(1);
     expect(loadManualSmsTimePromiseIds).toHaveBeenCalledTimes(1);
+    expect(loadProofreaderHoldIds).toHaveBeenCalledTimes(1);
+    expect(loadProofreaderHoldIds).toHaveBeenCalledWith(trx, expect.arrayContaining([expect.objectContaining({ id: 'm3', window_start: '11:00:00' })]), '2026-12-10', { throwOnError: true });
     expect(pre.manualSmsLocked.has('m2')).toBe(true);
+    expect(pre.proofreaderHeld.has('m3')).toBe(true);
   });
 });

@@ -77,6 +77,7 @@ const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, planSequence }
 const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards');
 const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
 const { loadManualSmsTimePromiseIds } = require('../auto-dispatch/manual-sms-lock');
+const { loadProofreaderHoldIds } = require('../auto-dispatch/proofreader-hold-lock');
 const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
@@ -317,7 +318,8 @@ async function loadDayContext(conn, dateStr, now, makeRoomWriteProof = false) {
   const sent24 = await loadReminder24hSent(conn, rows.map((r) => r.id));
   const reminder24hOff = await loadReminder24hOffIds(conn, rows);
   const manualSmsLocked = await loadManualSmsTimePromiseIds(conn, rows, dateStr, now);
-  const ctx = { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24, reminder24hOff, manualSmsLocked };
+  const proofreaderHeld = await loadProofreaderHoldIds(conn, rows, dateStr);
+  const ctx = { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24, reminder24hOff, manualSmsLocked, proofreaderHeld };
   const facts = await loadToldLevels(conn, rows, now, dateStr);
   // askRecorded: this context carries the set-time facts (the app records whether the customer asked for the time).
   const ask = { askRecorded: true, setTime: await loadSetTime(conn, rows, now) };
@@ -438,6 +440,7 @@ function reminderOrPromiseLockReason(row, ctx) {
   if (ctx.sent24.has(row.id)) return 'reminder_24h_sent';
   if (ctx.reminder24hOff?.has(row.id)) return 'reminder_24h_off';
   if (ctx.manualSmsLocked?.has(row.id)) return 'manual_sms_time_promise';
+  if (ctx.proofreaderHeld?.has(row.id) || ctx.proofreaderHeld?.has(String(row.id))) return 'proofreader_hold';
   return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
 }
 
@@ -1492,6 +1495,7 @@ function applyDeps() {
     loadReminder24hSent,
     loadReminder24hOffIds,
     loadManualSmsTimePromiseIds,
+    loadProofreaderHoldIds,
     loadPromiseFacts: (conn, ids, now) => require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now),
     loadSignupEmailToldVisitIds: (conn, ids, now) => require('../auto-dispatch/told-visits').loadSignupEmailToldVisitIds(conn, ids, now),
     toldFactsOf,
