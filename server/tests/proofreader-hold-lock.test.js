@@ -440,3 +440,23 @@ describe('3. Daily live audit (detectProofreaderHoldBypassMoves)', () => {
       .rejects.toThrow('bypass_audit_db_down');
   });
 });
+
+describe('4. Hard-hold audit persistence fails loud (audit.logDecision)', () => {
+  test('rethrows DB insert errors for PROOFREADER_HOLD / PROOFREADER_PERSON_HELD while keeping non-hold logs best-effort', async () => {
+    const db = require('../models/db');
+    const auditMod = require('../services/auto-dispatch/audit');
+    const insertErr = new Error('audit_insert_db_down');
+    db.mockImplementation(() => ({ insert: jest.fn(async () => { throw insertErr; }) }));
+    try {
+      const svc = { id: 'v-held-wdo', customer_id: 'c-1', scheduled_date: '2026-12-17', window_start: '11:00:00' };
+      await expect(auditMod.logDecision('run-1', { action: 'no_change', service: svc, reason_code: 'PROOFREADER_HOLD' }))
+        .rejects.toThrow('audit_insert_db_down');
+      await expect(auditMod.logDecision('run-1', { action: 'no_change', service: svc, reason_code: 'PROOFREADER_PERSON_HELD' }))
+        .rejects.toThrow('audit_insert_db_down');
+      await expect(auditMod.logDecision('run-1', { action: 'no_change', service: svc, reason_code: 'NO_IMPROVEMENT' }))
+        .resolves.toBeUndefined();
+    } finally {
+      db.mockReset();
+    }
+  });
+});
