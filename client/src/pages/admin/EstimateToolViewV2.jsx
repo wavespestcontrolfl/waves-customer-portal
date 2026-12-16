@@ -7083,14 +7083,14 @@ export default function EstimateToolViewV2({
                 is in no list yet, or a correction). Kept mounted while closed so a
                 pick, a prefill and a saved draft all still write to them. */}
             <div>
-              <div className="mb-3 text-14 text-zinc-900 flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+              <div className="mb-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-[12px] bg-[var(--waves-ice)] p-3 text-14 text-[var(--waves-navy)]">
                 <span className="min-w-0 max-w-full [overflow-wrap:anywhere]" data-testid="estimate-contact-summary">
                   {contactSummary
                     ? <>Estimate goes to: <strong>{contactSummary}</strong></>
                     : "No one is selected yet."}
                 </span>
                 <button data-ui-text-action type="button" aria-expanded={contactOpen} aria-controls="estimate-contact-fields"
-                  onClick={() => setContactOpen((open) => !open)} className="text-14 underline cursor-pointer max-w-full text-left whitespace-normal">
+                  onClick={() => setContactOpen((open) => !open)} className="u-focus-ring min-h-11 max-w-full cursor-pointer whitespace-normal rounded-[10px] border-0 bg-white px-3 text-left text-14 font-medium text-[var(--waves-ocean)]">
                   {contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}
                 </button>
               </div>

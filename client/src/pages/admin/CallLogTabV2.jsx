@@ -54,6 +54,7 @@ import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPa
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatETDate, formatETDateOnly, formatETDateTime, formatETTime } from "../../lib/timezone";
+import { hadConversation, isReallyMissed, isScreenAbandoned } from "./callClassification";
 
 // A 409 from the process route is the documented blocked-claim conflict and
 // carries a classifiable body. Any other non-2xx — an expired session, a
@@ -1007,8 +1008,6 @@ export default function CallLogTabV2() {
   // A call is only "missed" if Twilio didn't classify it AND nothing was
   // captured — no duration, no recording, no transcript. Otherwise a real
   // conversation happened and it should show as "Discussion".
-  const hadConversation = (c) =>
-    Number(c.duration_seconds) > 5 || !!c.recording_available || !!c.transcription;
   const isVoicemailCall = (c) =>
     c.answered_by === "voicemail" || c.call_outcome === "voicemail";
   // Dead-air voicemail suppression: spoofed-number robocall waves leave
@@ -1034,28 +1033,8 @@ export default function CallLogTabV2() {
       Date.now() - new Date(c.created_at).getTime() > DEAD_AIR_GRACE_MS
     );
   };
-  // Screen-abandoned calls: the pre-connect caller screen challenged this
-  // caller (metadata.preconnect_screen === 'gated') and they hung up without
-  // pressing a key or reaching voicemail — no recording, no outcome.
-  // Robocall noise: keep them out of the Missed/Discussion buckets and show
-  // them as "Screened out" under Total. A 'passed'/'failed' stamp means the
-  // call continued and is judged by its real outcome instead.
-  const isScreenAbandoned = (c) => {
-    if (c.direction !== "inbound") return false;
-    let meta = c.metadata;
-    if (typeof meta === "string") {
-      try {
-        meta = JSON.parse(meta);
-      } catch {
-        meta = null;
-      }
-    }
-    return meta?.preconnect_screen === "gated";
-  };
-  const isReallyMissed = (c) =>
-    (!c.answered_by || c.answered_by === "missed") &&
-    !hadConversation(c) &&
-    !isScreenAbandoned(c);
+  // Screen-abandoned & missed-call predicates live in ./callClassification.js
+  // so WorkQueue and CallLogTabV2 share identical missed-call filtering.
   const isAiHandled = (c) => c.answered_by === "ai_agent";
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
   const answered = calls.filter(isAnswered).length;
