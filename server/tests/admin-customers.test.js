@@ -779,29 +779,58 @@ describe('admin customers route helpers', () => {
     expect(palmLines).toHaveLength(1);
     expect(palmLines[0].serviceKey).toBe('palm_injection_semiannual');
 
-    // 2) Contradictory recurring line whose exact name matches a one_time catalog row is OMITTED
-    //    (cannot slip through with serviceId=null and regain lawn_care_one_time by exact name at completion).
-    const contradictoryLines = scheduleLinesFromEstimate({
+    // 2) Contradictory recurring line (including shortened name "One-Time Lawn Care" whose
+    //    completion candidate "One-Time Lawn Care Service" matches lawn_care_one_time) is OMITTED,
+    //    WITHOUT suppressing subsequent valid services on the same estimate.
+    const mixedLines = scheduleLinesFromEstimate({
       id: 'est-conflict',
-      monthly_total: 90,
+      monthly_total: 190,
       estimate_data: {
         result: {
           recurring: {
-            services: [{ serviceKey: 'lawn_care_monthly', frequency: 'annual', name: 'One-Time Lawn Care Service', price: 90 }],
+            services: [
+              { serviceKey: 'lawn_care_monthly', frequency: 'annual', name: 'One-Time Lawn Care', price: 90 },
+              { name: 'Palm Injection', visitsPerYear: 2, price: 150 },
+            ],
           },
         },
       },
     }, palmAndLawnIndex);
-    expect(contradictoryLines).toHaveLength(0);
+    expect(mixedLines).toHaveLength(1);
+    expect(mixedLines[0].serviceKey).toBe('palm_injection_semiannual');
 
-    // 3) Totals fallback with conflicting one-time service_interest on a recurring estimate is also omitted.
+    // 3) Recurring "Lawn Monthly" with visitsPerYear: 1 (annual cadence) does not keep monthly serviceId.
+    expect(serviceCatalogMatch({ name: 'Lawn Monthly', visitsPerYear: 1 }, disambiguatedIndex, { isRecurring: true })).toBeNull();
+
+    // 4) Totals fallback derives matched cadence (monthly, and custom/42-day for Lawn 6-Wk) and omits conflicts.
     const contradictoryFallback = scheduleLinesFromEstimate({
       id: 'est-fallback-conflict',
       monthly_total: 90,
-      service_interest: 'One-Time Lawn Care Service',
+      service_interest: 'One-Time Lawn Care',
       estimate_data: {},
     }, palmAndLawnIndex);
     expect(contradictoryFallback).toHaveLength(0);
+
+    const monthlyFallback = scheduleLinesFromEstimate({
+      id: 'est-fallback-monthly',
+      monthly_total: 90,
+      service_interest: 'Lawn Monthly',
+      estimate_data: {},
+    }, disambiguatedIndex);
+    expect(monthlyFallback).toHaveLength(1);
+    expect(monthlyFallback[0].serviceKey).toBe('lawn_care_monthly');
+    expect(monthlyFallback[0].cadence).toBe('monthly');
+
+    const sixWeekFallback = scheduleLinesFromEstimate({
+      id: 'est-fallback-6wk',
+      monthly_total: 90,
+      service_interest: 'Lawn 6-Wk',
+      estimate_data: {},
+    }, disambiguatedIndex);
+    expect(sixWeekFallback).toHaveLength(1);
+    expect(sixWeekFallback[0].serviceKey).toBe('lawn_care_6week');
+    expect(sixWeekFallback[0].cadence).toBe('custom');
+    expect(sixWeekFallback[0].intervalDays).toBe(42);
   });
 
   test('rodent bait falls back to monthly monitoring when the catalog lacks the quarterly row', () => {
