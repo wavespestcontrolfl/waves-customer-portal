@@ -90,6 +90,7 @@ import {
   SmsWaitBadge,
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
+import "./staffInbox.css";
 import React, {
   Suspense,
   useState,
@@ -1302,6 +1303,49 @@ function stripFocusReplyQuery() {
   } catch { /* ignore malformed URL */ }
 }
 
+const COMPOSER_QUERY_KEYS = ["phone", "draftId", "draft", "thread", "message", "fromNumber"];
+function hasComposerDeepLink(search) {
+  const query = new URLSearchParams(search);
+  return COMPOSER_QUERY_KEYS.some((key) => query.get(key)) || query.get("focus") === "reply";
+}
+
+export function isStaffComposerActive(s) {
+  return [
+    s.customer, s.activeThread, s.smsView === "conversation", s.deepLinkThreadKey, s.toNumber?.trim(),
+    s.toSearch?.trim(), s.toResults?.length, s.msgBody?.trim(), s.attachments?.length, s.loadedMessageDraft,
+    s.selectedAgentDraft, s.agentDraft, s.agentDraftLoading, s.translationAssist,
+    s.threadAssistDrafts?.length, s.recoveryWarning, s.sendResult, s.sending, s.uploading, s.compressing,
+    s.rewritingSms, s.aiDrafting, s.hearing, s.insertingResched, s.insertingReservice, s.insertingMoving,
+    s.insertingCustomerLink, s.showLinkSheet, s.showAttachSheet, s.threadLock, s.replyContext, s.sendTiming
+    && s.sendTiming !== "now", s.sendCustomAt, s.fromNumber?.trim(), s.selectedCustomerId,
+    s.insertedResched, s.insertedReservice, s.insertedMoving, Object.keys(s.insertedCustomerLinks ||
+    {}).length, hasComposerDeepLink(s.search), hasComposerDeepLink(typeof window !== "undefined" ?
+    window.location.search : ""),
+  ].some(Boolean);
+}
+// Activity counts should never hold up the inbox. Keep blocked numbers in the main request.
+async function startOptionalSmsStats({ abortRef, skip, isCurrent, onResult }) {
+  if (skip) return;
+  abortRef.current?.abort();
+  const controller = new AbortController();
+  abortRef.current = controller;
+  const data = await adminFetch("/admin/communications/stats", { signal: controller.signal }).catch(() => null);
+  if (abortRef.current === controller) abortRef.current = null;
+  if (!controller.signal.aborted && isCurrent()) onResult(data && !data.error ? data : null);
+}
+
+function SmsInboxToolbar({ composerForcedOpen, composerOpen, onToggleCompose, refreshing, onRefresh, loadError, statsError }) {
+  return <div className="mb-3 flex flex-wrap items-center gap-3 staff-inbox-toolbar">
+    <Button variant="primary" className="md:hidden staff-inbox-new-text" aria-expanded={composerOpen} aria-controls="sms-compose-v2" onClick={onToggleCompose}>
+      {composerForcedOpen ? "View composer" : composerOpen ? "Hide composer" : "New text"}
+    </Button>
+    <Button variant="secondary" disabled={refreshing} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh messages"}</Button>
+    <span className="hidden md:inline text-14 text-ink-secondary">Updates automatically while this inbox is open.</span>
+    {loadError && <ActionFeedback error onRetry={onRefresh}>{loadError}</ActionFeedback>}
+    {statsError && <ActionFeedback error>Activity counts are unavailable. Previously loaded counts may be out of date.</ActionFeedback>}
+  </div>;
+}
+
 export function SmsTab({
   active,
   customer = null,
@@ -1497,6 +1541,9 @@ export function SmsTab({
   const toSearchAbortRef = useRef(null);
   useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
+  const smsStatsAbortRef = useRef(null);
+  const composerRef = useRef(null);
+  const [composeOpen, setComposeOpen] = useState(false);
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
   // The activity counts are office-wide and admin-only on the server, so a
@@ -1687,19 +1734,16 @@ export function SmsTab({
         confirmedAbsentPeerKey: peerData.messages.length ? null : openKey,
       };
     });
+    const isCurrent = () => requestSeq === smsLoadSeqRef.current && normalizedSearch === smsSearchRef.current && requestedStatusFilter === statusFilterRef.current;
+    void startOptionalSmsStats({
+      abortRef: smsStatsAbortRef, skip: options.background || smsSkipsStatsRef.current, isCurrent,
+      onResult: (d) => { setSmsStatsError(!d); if (d) setStats(d); },
+    });
     return Promise.allSettled([
       logRequest,
-      options.background || smsSkipsStatsRef.current ? null : adminFetch("/admin/communications/stats", { signal: controller.signal }),
       options.background ? null : adminFetch("/admin/communications/blocked-numbers", { signal: controller.signal }),
-    ]).then(([logResult, statsResult, blockedResult]) => {
-      if (
-        controller.signal.aborted ||
-        requestSeq !== smsLoadSeqRef.current ||
-        normalizedSearch !== smsSearchRef.current ||
-        requestedStatusFilter !== statusFilterRef.current
-      ) {
-        return;
-      }
+    ]).then(([logResult, blockedResult]) => {
+      if (controller.signal.aborted || !isCurrent()) return;
       const logData = logResult.status === "fulfilled" ? logResult.value : null;
       if (Array.isArray(logData?.messages) && !logData.error) {
         const retainHistory = refreshesLoadedDataset && requestedStatusFilter !== "unanswered";
@@ -1732,11 +1776,6 @@ export function SmsTab({
         setSmsLoadError("Messages could not be refreshed. Any messages shown are from the last successful load.");
       }
       if (!options.background) {
-        if (!smsSkipsStatsRef.current) {
-          const statsData = statsResult.status === "fulfilled" ? statsResult.value : null;
-          setSmsStatsError(!statsData || !!statsData.error);
-          if (statsData && !statsData.error) setStats(statsData);
-        }
         const blockedData = blockedResult.status === "fulfilled" ? blockedResult.value : null;
         if (blockedData && Array.isArray(blockedData.numbers)) {
           setBlocked(blockedFromNumbers(blockedData.numbers.filter((b) => b.blockType !== "silent_voicemail").map((b) => b.number)));
@@ -1766,7 +1805,7 @@ export function SmsTab({
     if (!active || customer) return;
     const t = setTimeout(() => {
       loadData(smsSearch.trim(), { refresh: true });
-    }, 300);
+    }, smsSearch.trim() ? 300 : 0);
     return () => clearTimeout(t);
   }, [active, smsSearch, loadData]);
 
@@ -1782,6 +1821,7 @@ export function SmsTab({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
       smsRequestRef.current?.abort();
+      smsStatsAbortRef.current?.abort();
     };
   }, [active, customer?.id, loadData]);
 
@@ -3514,13 +3554,11 @@ export function SmsTab({
 
   const handleThreadReply = (contactPhone, ourNumber, customerId = null, replyTo = null) => {
     if (sending || uploading || hearing) return;
+    setComposeOpen(true);
     selectSmsRecipient(contactPhone, ourNumber, customerId, replyTo);
     setSmsView("threads");
     setActiveThread(null);
-    setTimeout(() => {
-      const el = document.getElementById("sms-compose-v2");
-      if (el) el.scrollIntoView({ behavior: "smooth" });
-    }, 100);
+    setTimeout(() => composerRef.current?.scrollIntoView?.({ behavior: "smooth" }), 100);
   };
 
   const totalSent =
@@ -3582,23 +3620,28 @@ export function SmsTab({
     insertReserviceLink: handleInsertReserviceLink,
   });
 
+  const composerForcedOpen = isStaffComposerActive({
+    customer, activeThread, smsView, deepLinkThreadKey, toNumber, toSearch, toResults, msgBody, attachments,
+    loadedMessageDraft, selectedAgentDraft, agentDraft, agentDraftLoading, translationAssist,
+    threadAssistDrafts: threadAssist.drafts, recoveryWarning, sendResult, sending, uploading, compressing,
+    rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving,
+    insertingCustomerLink, showLinkSheet, showAttachSheet, threadLock, replyContext, sendTiming, sendCustomAt,
+    fromNumber, selectedCustomerId, insertedResched, insertedReservice, insertedMoving, insertedCustomerLinks,
+    search: location.search,
+  });
+  const composerOpen = composerForcedOpen || composeOpen;
+  const toggleCompose = () => (composerForcedOpen ? composerRef.current?.scrollIntoView?.({ block: "nearest" }) : setComposeOpen((open) => !open));
+
   return (
-    <div>
+    <div className={customer ? undefined : "staff-inbox-sms"}>
       {customer && feedbackEnabled && customerHistoryError && (
         <ActionFeedback error onRetry={onRetryCustomerHistory} className="mb-3">
           {customerHistoryError}
         </ActionFeedback>
       )}
-      {!customer && <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Button variant="secondary" disabled={smsRefreshing} onClick={() => loadData(smsSearchRef.current, { refresh: true })}>
-          {smsRefreshing ? "Refreshing…" : "Refresh messages"}
-        </Button>
-        <span className="text-14 text-ink-secondary">Updates automatically while this inbox is open.</span>
-        {smsLoadError && <ActionFeedback error onRetry={() => loadData(smsSearchRef.current, { refresh: true })}>{smsLoadError}</ActionFeedback>}
-        {smsStatsError && <ActionFeedback error>Activity counts are unavailable. Previously loaded counts may be out of date.</ActionFeedback>}
-      </div>}
+      {!customer && <SmsInboxToolbar composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose} refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })} loadError={smsLoadError} statsError={smsStatsError} />}
       {/* Stats + auto-reply */}
-      {!customer && !smsIsTechnicianRole && (!smsStatsError || stats) && <div className="hidden md:flex items-center gap-2 mb-4 flex-wrap">
+      {!customer && !smsIsTechnicianRole && stats && <div className="hidden md:flex items-center gap-2 mb-4 flex-wrap">
         {" "}
         <StatCardV2
           label="Sent This Month"
@@ -3659,9 +3702,9 @@ export function SmsTab({
         />{" "}
       </div>}
       {/* Compose */}
-      <Card id="sms-compose-v2" className="p-5 mb-5">
+      <Card id="sms-compose-v2" className={cn("p-5 mb-5 staff-inbox-composer", !composerOpen && "staff-inbox-composer-collapsed")}>
         {recoveryWarning && <ActionFeedback error>{recoveryWarning}</ActionFeedback>}
-        <fieldset disabled={sending} className="m-0 min-w-0 border-0 p-0">
+        <fieldset ref={composerRef} disabled={sending} className="m-0 min-w-0 border-0 p-0">
         {" "}
         {customer && <h3 className="mb-4 text-18 font-medium">Text message</h3>}
         {/* PR 4 — thread-reply lock banner */}
@@ -4509,7 +4552,7 @@ export function SmsTab({
                         markMessagesRead(openedThread);
                       }}
                       className={cn(
-                        "w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
+                        "staff-inbox-row w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
                         "hover:bg-zinc-50 transition-colors",
                         hasUnseen && "bg-zinc-50",
                       )}
@@ -4532,7 +4575,7 @@ export function SmsTab({
                             )}
                             <SmsWaitBadge waitLabel={t.waitLabel} />
                           </div>
-                          <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>
+                          {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <div className="flex items-center gap-2">
                           <div className={cn("flex-1 min-w-0 text-16 md:text-12 truncate leading-snug", hasUnseen ? "text-zinc-900" : "text-ink-secondary")}>
@@ -4599,6 +4642,7 @@ export function SmsTab({
                   msg={m}
                   onReply={(phone, from, customerId, replyTo) => {
                     if (sending || uploading || hearing) return;
+                    setComposeOpen(true);
                     selectSmsRecipient(phone, from, customerId, replyTo);
                     // The admin shell scrolls .admin-main, not the window —
                     // window.scrollTo() is a no-op here.
