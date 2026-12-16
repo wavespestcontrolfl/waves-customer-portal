@@ -32,7 +32,7 @@
     border-radius: 16px 16px 16px 4px; background: var(--waves-ice); color: var(--waves-navy); border-color: var(--waves-ice-border);
   }
   .staff-inbox-sms .staff-conversation-header ~ div [id^="sms-message-"].justify-end > div {
-    border-radius: 16px 16px 4px 16px; background: #064e78; color: white; border-color: #064e78;
+    border-radius: 16px 16px 4px 16px; background: var(--staff-sent-fill, #064e78); color: white; border-color: var(--staff-sent-fill, #064e78);
   }
   .staff-inbox-sms .staff-conversation-header .ui-control { padding-inline: 6px; gap: 4px; }
   .staff-inbox-sms .staff-conversation-header .ui-control svg { margin-right: 0; }
@@ -54,6 +54,8 @@
 }
 @media not print {
   html.admin-app[data-admin-theme="dark"] .staff-inbox-sms {
+    /* The admin dark theme uses dark ink for sent text and delivery states. */
+    --staff-sent-fill: #b8e3fa;
     --surface-primary: #181b1f; --surface-hover: #22262c; --border-default: #2c313a; --waves-navy: #e2ecf8;
     --waves-ocean: #7dd3fc; --waves-ice: rgba(56, 189, 248, 0.18); --waves-ice-border: rgba(125, 211, 252, 0.35); --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
