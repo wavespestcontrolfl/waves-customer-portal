@@ -108,16 +108,16 @@ it('excludes a photo removed before Generate — its caption is never sent', asy
   expect(body.photoCaptions).not.toContain('Droppings under the kitchen sink.');
 });
 
-it('caps captions at 5 entries of 200 chars each, even if more/longer are restored', async () => {
+it('caps captions at 10 entries of 200 chars each, even if more/longer are restored', async () => {
   const longCaption = 'x'.repeat(250);
-  const manyPhotos = Array.from({ length: 7 }, (_, i) => ({
+  const manyPhotos = Array.from({ length: 12 }, (_, i) => ({
     name: `p${i}.jpg`, data: `data:image/jpeg;base64,${i}`, capturedAt: '2099-01-01T12:00:00Z', caption: `${longCaption}`,
   }));
   await seedAndRestore({ servicePhotos: manyPhotos, generationPhotoCount: manyPhotos.length });
   await act(async () => fireEvent.click(screen.getAllByRole('button', { name: /generate ai/i })[0]));
   await waitFor(() => expect(generateReportCalls.length).toBe(1));
   const body = generateReportCalls[0];
-  expect(body.photoCaptions).toHaveLength(5);
+  expect(body.photoCaptions).toHaveLength(10);
   expect(body.photoCaptions.every((c) => c.length === 200)).toBe(true);
 });
 
@@ -322,12 +322,12 @@ it('editing the photo summary never invalidates the basic-flow draft — it is n
 
 // Pre-push P2 (Codex #5145 r4): the snapshot must track the EXACT capped
 // captions buildAiReportPayload sends (reportPhotoInputs, shared) — an
-// edit outside that cap (a 6th/7th photo's caption, with only 5 ever
+// edit outside that cap (an 11th/12th photo's caption, with only 10 ever
 // submitted) must not invalidate a grounded draft; an edit WITHIN the
 // submitted set must.
-function sevenPhotoDraftOverrides() {
+function twelvePhotoDraftOverrides() {
   const longCaption = 'x'.repeat(250);
-  const manyPhotos = Array.from({ length: 7 }, (_, i) => ({
+  const manyPhotos = Array.from({ length: 12 }, (_, i) => ({
     name: `p${i}.jpg`, data: `data:image/jpeg;base64,${i}`, capturedAt: '2099-01-01T12:00:00Z', caption: `${longCaption}`,
   }));
   return {
@@ -341,16 +341,16 @@ function sevenPhotoDraftOverrides() {
   };
 }
 
-it('grounded draft: re-analysis that only changes captions BEYOND the submitted 5/200 cap does not invalidate', async () => {
-  await seedAndRestore(sevenPhotoDraftOverrides());
+it('grounded draft: re-analysis that only changes captions BEYOND the submitted 10/200 cap does not invalidate', async () => {
+  await seedAndRestore(twelvePhotoDraftOverrides());
   expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
-  // The first 5 (what actually gets submitted, capped to 200 chars each)
-  // come back byte-identical; only the 6th/7th (never submitted) change.
+  // The first 10 (what actually gets submitted, capped to 200 chars each)
+  // come back byte-identical; only the 11th/12th (never submitted) change.
   nextAnalysisResponse = {
     captions: [
-      'x'.repeat(250), 'x'.repeat(250), 'x'.repeat(250), 'x'.repeat(250), 'x'.repeat(250),
-      'a completely different 6th caption, outside the submitted cap',
-      'a completely different 7th caption, outside the submitted cap',
+      ...Array.from({ length: 10 }, () => 'x'.repeat(250)),
+      'a completely different 11th caption, outside the submitted cap',
+      'a completely different 12th caption, outside the submitted cap',
     ],
     // handlePhotoAnalyze only applies captions when photoSummary is present.
     photoSummary: 'Re-analyzed summary — not itself a basic-flow generation input.',
@@ -360,16 +360,15 @@ it('grounded draft: re-analysis that only changes captions BEYOND the submitted 
   expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
 });
 
-it('grounded draft: re-analysis that changes a caption WITHIN the submitted 5/200 cap does invalidate', async () => {
-  await seedAndRestore(sevenPhotoDraftOverrides());
+it('grounded draft: re-analysis that changes a caption WITHIN the submitted 10/200 cap does invalidate', async () => {
+  await seedAndRestore(twelvePhotoDraftOverrides());
   expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
   // The FIRST caption (well inside the submitted cap) changes; the rest
   // stay identical.
   nextAnalysisResponse = {
     captions: [
       'A genuinely different first caption, inside the submitted cap.',
-      'x'.repeat(250), 'x'.repeat(250), 'x'.repeat(250), 'x'.repeat(250),
-      'x'.repeat(250), 'x'.repeat(250),
+      ...Array.from({ length: 11 }, () => 'x'.repeat(250)),
     ],
     // handlePhotoAnalyze only applies captions when photoSummary is present.
     photoSummary: 'Re-analyzed summary — not itself a basic-flow generation input.',

@@ -11,10 +11,12 @@
  */
 
 const { findBannedCustomerCopy } = require('./activity-indicators');
+const { customerCopyViolations } = require('./technician-report-copy');
 
 const MAX_PHOTO_ANALYSIS_PHOTOS = 10;
 const MAX_PHOTO_SUMMARY_CHARS = 600;
 const MAX_PHOTO_CAPTION_CHARS = 200;
+const STAGED_PHOTO_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function buildPhotoAnalysisPrompt({ schema, values = {}, photoCount = 0, serviceType = '', contextLines = [] }) {
   // Typed completions ground the prompt in the findings form; basic
@@ -90,7 +92,8 @@ function parsePhotoAnalysisResponse(text, { photoCount = 0 } = {}) {
   while (captions.length < photoCount) captions.push('');
   const violations = [...new Set([
     ...findBannedCustomerCopy(photoSummary),
-    ...captions.flatMap((c) => findBannedCustomerCopy(c)),
+    ...customerCopyViolations(photoSummary),
+    ...captions.flatMap((c) => [...findBannedCustomerCopy(c), ...customerCopyViolations(c)]),
   ])];
   if (violations.length) {
     return { ok: false, error: 'banned_copy', violations, photoSummary, captions };
@@ -98,13 +101,25 @@ function parsePhotoAnalysisResponse(text, { photoCount = 0 } = {}) {
   return { ok: true, photoSummary, captions, violations: [] };
 }
 
-function validatePhotoAnalysisRequest({ photos, findingsType, photoProfile, context, isTypedFindingsType, findingsSchemaForType, accessCodeRe }) {
-  if (!Array.isArray(photos) || !photos.length) {
-    return { status: 400, error: 'photos array is required', code: 'photos_required' };
+function validatePhotoInputCount(photos, photoIds) {
+  const hasPhotos = Array.isArray(photos) && photos.length > 0;
+  const hasIds = Array.isArray(photoIds) && photoIds.length > 0;
+  if (!hasPhotos && !hasIds) {
+    return { status: 400, error: 'photos or photoIds array is required', code: 'photos_required' };
   }
-  if (photos.length > MAX_PHOTO_ANALYSIS_PHOTOS) {
+  const photoCount = hasPhotos ? photos.length : photoIds.length;
+  if (photoCount > MAX_PHOTO_ANALYSIS_PHOTOS) {
     return { status: 400, error: `At most ${MAX_PHOTO_ANALYSIS_PHOTOS} photos can be analyzed`, code: 'too_many_photos' };
   }
+  if (!hasPhotos && photoIds.some((id) => typeof id !== 'string' || !STAGED_PHOTO_ID_RE.test(id.trim()))) {
+    return { status: 400, error: 'photoIds must be valid UUID strings', code: 'invalid_photo_ids' };
+  }
+  return { photoCount };
+}
+
+function validatePhotoAnalysisRequest({ photos, photoIds, findingsType, photoProfile, context, isTypedFindingsType, findingsSchemaForType, accessCodeRe }) {
+  const countCheck = validatePhotoInputCount(photos, photoIds);
+  if (countCheck.error) return countCheck;
   if (findingsType) {
     if (!isTypedFindingsType(findingsType)) {
       return { status: 400, error: `Unknown findings type: ${findingsType}` };
@@ -112,7 +127,7 @@ function validatePhotoAnalysisRequest({ photos, findingsType, photoProfile, cont
     if (photoProfile?.findingsType !== findingsType) {
       return { status: 409, error: 'This service does not use that findings form.', code: 'findings_type_mismatch' };
     }
-    return { schema: findingsSchemaForType(findingsType), contextLines: [] };
+    return { schema: findingsSchemaForType(findingsType), contextLines: [], photoCount: countCheck.photoCount };
   }
   // Photo-first analysis (owner 2026-12-16): typed services may analyze photos
   // before structuredFindings are filled so captions run from visible photo
@@ -126,7 +141,51 @@ function validatePhotoAnalysisRequest({ photos, findingsType, photoProfile, cont
     .filter((o) => o && (!accessCodeRe || !accessCodeRe.test(o)))
     .slice(0, 10);
   const contextLines = observations.length ? [`Observations: ${observations.join('; ').slice(0, 600)}`] : [];
-  return { schema, contextLines };
+  return { schema, contextLines, photoCount: countCheck.photoCount };
+}
+
+const MAX_STAGED_PHOTO_READ_BYTES = 15 * 1024 * 1024;
+
+async function shrinkPhotoIfNeeded(buffer, contentType, maxBytes) {
+  if (!maxBytes || buffer.length <= maxBytes) return { buffer, contentType };
+  const sharp = require('sharp');
+  const resized = await sharp(buffer)
+    .rotate()
+    .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 82 })
+    .toBuffer();
+  return { buffer: resized, contentType: 'image/jpeg' };
+}
+
+async function resolvePhotoAnalysisImages({ photos, photoIds, scheduledServiceId, db, PhotoService, decodeDataUrlPhoto, maxBytes }) {
+  if (Array.isArray(photos) && photos.length > 0) {
+    return {
+      images: photos.map((photo) => {
+        const decoded = decodeDataUrlPhoto(photo?.data, { maxBytes });
+        return { data: decoded.buffer.toString('base64'), mimeType: decoded.mimeType };
+      }),
+      responseMeta: {},
+    };
+  }
+  const cleanIds = photoIds.map((id) => String(id).trim());
+  if (new Set(cleanIds).size !== cleanIds.length) {
+    return { error: 'Duplicate photoIds are not allowed', status: 400, code: 'duplicate_photo_ids' };
+  }
+  const rows = await db('scheduled_service_photo_staging')
+    .where({ scheduled_service_id: scheduledServiceId })
+    .whereIn('id', cleanIds)
+    .select('id', 's3_key');
+  const byId = new Map(rows.map((r) => [String(r.id), r]));
+  if (cleanIds.some((id) => !byId.has(id))) {
+    return { error: 'One or more staged photos were not found for this visit', status: 404, code: 'photo_not_found' };
+  }
+  const images = [];
+  for (const id of cleanIds) {
+    const raw = await PhotoService.getPhotoBuffer(byId.get(id).s3_key, { maxBytes: MAX_STAGED_PHOTO_READ_BYTES });
+    const ready = await shrinkPhotoIfNeeded(raw.buffer, raw.contentType, maxBytes);
+    images.push({ data: ready.buffer.toString('base64'), mimeType: ready.contentType });
+  }
+  return { images, responseMeta: { photoIds: cleanIds } };
 }
 
 module.exports = {
@@ -136,4 +195,5 @@ module.exports = {
   buildPhotoAnalysisPrompt,
   parsePhotoAnalysisResponse,
   validatePhotoAnalysisRequest,
+  resolvePhotoAnalysisImages,
 };

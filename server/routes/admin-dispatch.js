@@ -4470,12 +4470,10 @@ router.post('/:serviceId/photo-analysis/draft', async (req, res) => {
     if (!(await assertRecapOwnership(req, res))) return;
     const PhotoAnalysis = require('../services/service-report/photo-analysis');
     const { fastFlashRetryOptions } = require('../services/lawn-visit-assessment');
-    const { photos, structuredFindings, context } = req.body || {};
+    const { photos, photoIds, structuredFindings, context } = req.body || {};
     const earlyCheck = PhotoAnalysis.validatePhotoAnalysisRequest({
-      photos,
-      findingsType: null,
-      photoProfile: null,
-      context: null,
+      photos, photoIds,
+      findingsType: null, photoProfile: null, context: null,
       isTypedFindingsType: ActivityIndicators.isTypedFindingsType,
       findingsSchemaForType: ActivityIndicators.findingsSchemaForType,
     });
@@ -4488,7 +4486,7 @@ router.post('/:serviceId/photo-analysis/draft', async (req, res) => {
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     const photoProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
     const resolved = PhotoAnalysis.validatePhotoAnalysisRequest({
-      photos,
+      photos, photoIds,
       findingsType: structuredFindings?.type,
       photoProfile,
       context,
@@ -4503,24 +4501,28 @@ router.post('/:serviceId/photo-analysis/draft', async (req, res) => {
     // photo too big to persist is too big to analyze (the helper default
     // is the looser 15MB buffer cap, not the 2MB completion data-URL cap).
     const { decodeDataUrlPhoto, MAX_COMPLETION_PHOTO_DATA_URL_BYTES } = require('../services/service-photos');
-    const images = photos.map((photo) => {
-      const decoded = decodeDataUrlPhoto(photo?.data, { maxBytes: MAX_COMPLETION_PHOTO_DATA_URL_BYTES });
-      return { data: decoded.buffer.toString('base64'), mimeType: decoded.mimeType };
+    const PhotoService = require('../services/photos');
+    const imgResult = await PhotoAnalysis.resolvePhotoAnalysisImages({
+      photos, photoIds, scheduledServiceId: req.params.serviceId,
+      db, PhotoService, decodeDataUrlPhoto, maxBytes: MAX_COMPLETION_PHOTO_DATA_URL_BYTES,
     });
+    if (imgResult.error) {
+      return res.status(imgResult.status).json({ error: imgResult.error, code: imgResult.code });
+    }
     const basePrompt = PhotoAnalysis.buildPhotoAnalysisPrompt({
       schema: resolved.schema,
-      values: structuredFindings?.type ? (structuredFindings.values || {}) : {},
-      photoCount: photos.length,
+      values: structuredFindings?.values || {},
+      photoCount: resolved.photoCount,
       serviceType: svc.service_type,
       contextLines: resolved.contextLines,
     });
     const policy = MODELS.TEXT_POLICIES.photoCaptions;
     const generated = await dispatchWithFallback(
       policy,
-      { laneId: 'photo_scoring', text: basePrompt, images, jsonMode: false, maxTokens: 4096, temperature: 0.2, timeoutMs: 75000 },
+      { laneId: 'photo_scoring', text: basePrompt, images: imgResult.images, jsonMode: false, maxTokens: 4096, temperature: 0.2, timeoutMs: 75000 },
       {
         validate: (candidate) => {
-          const parsed = PhotoAnalysis.parsePhotoAnalysisResponse(candidate.text, { photoCount: photos.length });
+          const parsed = PhotoAnalysis.parsePhotoAnalysisResponse(candidate.text, { photoCount: resolved.photoCount });
           return parsed.ok ? null : (parsed.error || 'invalid_photo_analysis');
         },
         reserveFallbackBudget: true,
@@ -4528,14 +4530,14 @@ router.post('/:serviceId/photo-analysis/draft', async (req, res) => {
       },
     );
     const result = generated.ok
-      ? PhotoAnalysis.parsePhotoAnalysisResponse(generated.text, { photoCount: photos.length })
+      ? PhotoAnalysis.parsePhotoAnalysisResponse(generated.text, { photoCount: resolved.photoCount })
       : { ok: false };
     if (!result.ok) {
       const viol = result.violations?.length ? ` (${result.violations.join(', ')})` : '';
       logger.warn(`[dispatch] photo analysis failed for ${req.params.serviceId}: ${result.error}${viol}`);
       return res.status(502).json({ error: 'Photo analysis failed the customer-copy quality check — caption the photos manually or skip.' });
     }
-    res.json({ photoSummary: result.photoSummary, captions: result.captions });
+    res.json({ photoSummary: result.photoSummary, captions: result.captions, ...imgResult.responseMeta });
   } catch (err) {
     logger.warn(`[dispatch] photo analysis failed for ${req.params.serviceId}: ${err.message}`);
     res.status(502).json({ error: 'Photo analysis failed' });

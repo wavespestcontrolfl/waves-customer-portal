@@ -9,7 +9,7 @@ const {
   latestPhotoChainEntry,
 } = require('./service-report/photo-chain');
 const { findBannedCustomerCopy } = require('./service-report/activity-indicators');
-const { heldAccessCode } = require('./service-report/technician-report-copy');
+const { customerCopyViolations, heldAccessCode } = require('./service-report/technician-report-copy');
 const { normalizeTreeShrubPhotoSlot } = require('../config/tree-shrub-photo-slots');
 
 const SERVICE_PHOTO_PREFIX = 'service-photos/';
@@ -39,6 +39,7 @@ function sanitizeCustomerFacingPhotoCaption(value) {
   const caption = nullIfEmpty(value)?.slice(0, 200) || null;
   const violations = [...new Set([
     ...findBannedCustomerCopy(caption),
+    ...(caption ? customerCopyViolations(caption) : []),
     ...(caption && heldAccessCode(caption) ? ['access_code'] : []),
   ])];
   if (violations.length) {
@@ -737,16 +738,16 @@ async function lockStagedPhotoForChange(trx, { scheduledServiceId, photoId, acto
 }
 
 // What the report writer was told about a visit's staged photos, derived as
-// the Fast Complete sheet derives it (photoCaptionsOf): the first five
-// non-empty descriptions, 200 characters each, in the order GET /photos lists
-// them. Completion compares it with the sheet's photoCaptionsSeen under the
+// the Fast Complete sheet derives it (photoCaptionsOf): up to ten non-empty
+// descriptions, 200 characters each, in the order GET /photos lists them.
+// Completion compares it with the sheet's photoCaptionsSeen under the
 // visit lock, so a description changed on another device after the report
 // was written cannot go out under the old report (Codex P2 on #5701).
 function reportPhotoCaptionsOf(photos) {
   return (Array.isArray(photos) ? photos : [])
     .map((photo) => String(photo?.caption || '').trim())
     .filter(Boolean)
-    .slice(0, 5)
+    .slice(0, 10)
     .map((caption) => caption.slice(0, 200));
 }
 
@@ -767,11 +768,14 @@ async function stagedReportPhotoCaptions(knex, scheduledServiceId) {
   return reportPhotoCaptionsOf(staged);
 }
 
-async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, actor, knex = db }) {
+async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, ifEmpty = false, actor, knex = db }) {
   const clean = sanitizeCustomerFacingPhotoCaption(caption);
   return withPhotoDbTransaction(knex, async (trx) => {
     const locked = await lockStagedPhotoForChange(trx, { scheduledServiceId, photoId, actor });
     if (locked.error) return locked;
+    if (ifEmpty && String(locked.photo?.caption || '').trim()) {
+      return { photo: locked.photo, skipped: true };
+    }
     const [photo] = await trx('scheduled_service_photo_staging')
       .where({ id: photoId })
       .update({ caption: clean, updated_at: new Date() })

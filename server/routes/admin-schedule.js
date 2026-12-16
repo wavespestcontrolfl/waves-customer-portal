@@ -29232,7 +29232,7 @@ router.post('/generate-report', async (req, res) => {
     // A photo the tech deleted before Generate never reaches this route at
     // all (the client builds this array from its CURRENT photo list), so
     // there is nothing to filter out server-side.
-    const MAX_REPORT_PHOTO_CAPTIONS = 5;
+    const MAX_REPORT_PHOTO_CAPTIONS = 10;
     const MAX_REPORT_PHOTO_CAPTION_CHARS = 200;
     const MAX_REPORT_PHOTO_SUMMARY_CHARS = 600;
     const photoContentLive = reportPhotoContentLive();

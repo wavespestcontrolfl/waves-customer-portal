@@ -101,13 +101,13 @@ export function useVisitPhotos({ serviceId, request, version, keepOnFailure = fa
   return { ...state, update };
 }
 
-// What the writer is told about the photos, as the full form sends it: the
-// first five captions, 200 characters each.
+// What the writer is told about the photos, as the full form sends it: up to
+// ten captions, 200 characters each.
 export function photoCaptionsOf(photos) {
   return (Array.isArray(photos) ? photos : [])
     .map((photo) => String(photo?.caption || '').trim())
     .filter(Boolean)
-    .slice(0, 5)
+    .slice(0, 10)
     .map((caption) => caption.slice(0, 200));
 }
 
@@ -156,20 +156,73 @@ const NOTE_PHOTO_ERRORS = {
   photo_not_found: 'That photo is no longer on this visit.',
 };
 
-export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold, nudgeText = null, captionPresets = [] }) {
+async function applyBlankAiCaptions({ serviceId, request, staged, captions, onUpdate }) {
+  let changed = false;
+  for (let i = 0; i < staged.length; i += 1) {
+    const photo = staged[i];
+    const aiCaption = String(captions[i] || '').trim();
+    if (!aiCaption || String(photo.caption || '').trim()) continue;
+    try {
+      const saved = await request(`/tech/services/${serviceId}/photos/${photo.id}`, {
+        method: 'PATCH', body: JSON.stringify({ caption: aiCaption, ifEmpty: true }),
+      });
+      const nextCaption = saved?.photo && 'caption' in saved.photo ? saved.photo.caption : aiCaption;
+      onUpdate((list) => list.map((each) => (each.id === photo.id && !String(each.caption || '').trim() ? { ...each, caption: nextCaption } : each)));
+      if (!saved?.skipped) changed = true;
+    } catch { /* manual edit remains available */ }
+  }
+  return changed;
+}
+
+function useStagedPhotoAiDraft({ serviceId, request, photos, enabled, onUpdate, onChanged }) {
+  const [describing, setDescribing] = useState(false);
+  const [describeError, setDescribeError] = useState('');
+  const inFlightRef = useRef(false);
+
+  const runDescribe = useCallback(async (targetPhotos) => {
+    const staged = (Array.isArray(targetPhotos) ? targetPhotos : []).filter((p) => p?.id && !String(p.caption || '').trim()).slice(0, 10);
+    if (!staged.length || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setDescribing(true);
+    setDescribeError('');
+    try {
+      const answer = await request(`/admin/dispatch/${serviceId}/photo-analysis/draft`, {
+        method: 'POST', body: JSON.stringify({ photoIds: staged.map((p) => p.id) }),
+      });
+      const captions = Array.isArray(answer?.captions) ? answer.captions : [];
+      if (await applyBlankAiCaptions({ serviceId, request, staged, captions, onUpdate })) onChanged?.();
+    } catch {
+      setDescribeError('Photo AI unavailable — type captions manually below each photo.');
+    } finally {
+      inFlightRef.current = false;
+      setDescribing(false);
+    }
+  }, [serviceId, request, onUpdate, onChanged]);
+
+  return { describing, describeError, onDescribeWithAi: enabled ? () => runDescribe(photos) : undefined };
+}
+
+function noteBoxPhotoHold({ saving, aiDescribing, describing, removing }) {
+  if (saving) return 'Saving the photo change…';
+  if (aiDescribing) return 'Describing photos with AI…';
+  if (describing) return 'Save or cancel the photo description first.';
+  if (removing) return 'Remove the photo or keep it first.';
+  return '';
+}
+
+export function TechNoteBoxPhotos({
+  serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
+  nudgeText = null, captionPresets = [], inlineCaptions,
+}) {
   const [describing, setDescribing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(null);
   const [error, setError] = useState('');
-  const hold = (saving && 'Saving the photo change…')
-    || (describing && 'Save or cancel the photo description first.')
-    || (removing && 'Remove the photo or keep it first.')
-    || '';
+  const aiDraft = useStagedPhotoAiDraft({ serviceId, request, photos, enabled: Boolean(inlineCaptions), onUpdate, onChanged });
+  const busy = disabled || saving || aiDraft.describing;
+  const hold = noteBoxPhotoHold({ saving, aiDescribing: aiDraft.describing, describing, removing });
   useEffect(() => { onHold(hold); }, [hold, onHold]);
   useEffect(() => () => onHold(''), [onHold]);
-  // One change at a time; true once the server took it, and then applied
-  // to the photos at once (`applied`, from the server's answer). Either way
-  // the box reads the visit's photos again, so it shows what the visit holds.
   const change = async (photo, options, applied) => {
     if (!photo?.id) return false;
     setSaving(true);
@@ -189,17 +242,10 @@ export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFa
   return (
     <>
       <NoteBoxPhotos
-        photos={photos}
-        disabled={disabled || saving || !!removing}
-        palette={NOTE_PHOTO_PALETTE}
-        dictationServiceId={serviceId}
-        // The photo manager covers the sheet: it never opens over a
-        // description, whose mic may be recording (codex local r2).
-        addLockedWhileEditing
-        onAdd={onAdd}
-        onEditingChange={setDescribing}
-        nudgeText={nudgeText}
-        captionPresets={captionPresets}
+        photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={busy || !!removing} palette={NOTE_PHOTO_PALETTE}
+        dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
+        onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
+        nudgeText={nudgeText} captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
           return change(photo, { method: 'PATCH', body: JSON.stringify({ caption }) }, (list, answer) => list.map((each) => (

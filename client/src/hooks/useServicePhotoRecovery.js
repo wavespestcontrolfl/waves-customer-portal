@@ -196,6 +196,17 @@ const discardOwnedPhoto = (photo, deviceScope, current) => (
     : deleteServicePhotoDraftIfCurrent(photo.serviceId, deviceScope, photo.draftId)
 );
 
+const buildSelectedPhoto = (file, serviceId, { photoType, caption }, expectedVisit) => ({
+  draftId: newDraftId(),
+  draftStored: false,
+  serviceId,
+  file,
+  photoType,
+  caption: caption.trim(),
+  capturedAt: new Date(file.lastModified || Date.now()).toISOString(),
+  expectedVisit,
+});
+
 export default function useServicePhotoRecovery({
   serviceId,
   deviceIdentity: initialDeviceIdentity,
@@ -292,12 +303,13 @@ export default function useServicePhotoRecovery({
 
   const uploadPhoto = useCallback(async (photo, { verifyFresh = false } = {}) => {
     const photoServiceId = String(photo?.serviceId || '');
-    if (!canUploadPhoto(photo, activeServiceIdRef.current, uploadInFlight.current || discardInFlight.current)) return;
+    if (!canUploadPhoto(photo, activeServiceIdRef.current, uploadInFlight.current || discardInFlight.current)) return false;
     const stillActive = () => activeServiceIdRef.current === photoServiceId;
     uploadInFlight.current = true;
     setUploading(true);
     setErrorMsg('');
     setRestoredPending(false);
+    let succeeded = false;
     let keepOwnership = Boolean(
       claimMatchesPhoto(ownershipClaimRef.current, photo, deviceScope) && photo.uploadReceipt?.photo?.id,
     );
@@ -356,6 +368,7 @@ export default function useServicePhotoRecovery({
             throw failure;
           }
           if (samePendingPhoto(photo, pendingPhotoRef.current)) {
+            succeeded = true;
             keepOwnership = false;
             pendingPhotoRef.current = null;
             deviceSaveStateRef.current = 'idle';
@@ -393,25 +406,18 @@ export default function useServicePhotoRecovery({
       setUploading(false);
       if (activeServiceIdRef.current !== photoServiceId) setRestoreAttempt(attempt => attempt + 1);
     }
+    return succeeded;
   }, [deviceIdentity.token, deviceScope, deviceSaveState, onFreshPhotos, onUploadFailed, onUploaded, refreshPhotos]);
 
-  const selectPhoto = useCallback((file, { photoType, caption }) => {
-    if (!file || !activeServiceId || restoring || uploadInFlight.current || discardInFlight.current || pendingPhotoRef.current || !visitReadReady) return false;
-    const photo = {
-      draftId: newDraftId(),
-      draftStored: false,
-      serviceId: activeServiceId,
-      file,
-      photoType,
-      caption: caption.trim(),
-      capturedAt: new Date(file.lastModified || Date.now()).toISOString(),
-      expectedVisit: visitSnapshot,
-    };
+  const uploadSelectedPhoto = useCallback((file, options) => {
+    if (!file || !activeServiceId || restoring || uploadInFlight.current || discardInFlight.current || pendingPhotoRef.current || !visitReadReady) return null;
+    const photo = buildSelectedPhoto(file, activeServiceId, options, visitSnapshot);
     pendingPhotoRef.current = photo;
     setPendingPhoto(photo);
-    void uploadPhoto(photo);
-    return true;
+    return uploadPhoto(photo);
   }, [activeServiceId, restoring, uploadPhoto, visitReadReady, visitSnapshot]);
+
+  const selectPhoto = useCallback((file, options) => Boolean(uploadSelectedPhoto(file, options)), [uploadSelectedPhoto]);
 
   const retry = useCallback(() => uploadPhoto(pendingPhotoRef.current, { verifyFresh: true }), [uploadPhoto]);
 
@@ -503,6 +509,7 @@ export default function useServicePhotoRecovery({
     errorMsg,
     setErrorMsg,
     selectPhoto,
+    uploadSelectedPhoto,
     retry,
     discard,
     uploadInFlight,

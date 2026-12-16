@@ -28,8 +28,12 @@ jest.mock('../services/service-completion-profiles', () => ({
   ...jest.requireActual('../services/service-completion-profiles'),
   resolveCompletionProfileForScheduledService: jest.fn(),
 }));
+jest.mock('../services/photos', () => ({
+  getPhotoBuffer: jest.fn(),
+}));
 
 const router = require('../routes/admin-dispatch');
+const PhotoService = require('../services/photos');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
@@ -144,5 +148,58 @@ describe('POST /admin/dispatch/:serviceId/photo-analysis/draft', () => {
       structuredFindings: { type: 'unknown_form_type', values: {} },
     });
     expect(unknown.statusCode).toBe(400);
+  });
+
+  test('loads staged S3 photos by photoIds in order, rejects malformed/duplicate ids (400) and foreign/missing ids (404)', async () => {
+    const ID_1 = '11111111-1111-4111-8111-111111111111';
+    const ID_2 = '22222222-2222-4222-8222-222222222222';
+    const ID_FOREIGN = '33333333-3333-4333-8333-333333333333';
+    const stagedRows = [
+      { id: ID_2, s3_key: 'staged/svc/photo-2.jpg' },
+      { id: ID_1, s3_key: 'staged/svc/photo-1.jpg' },
+    ];
+    mockDbCurrent = jest.fn((table) => {
+      if (table === 'scheduled_service_photo_staging') {
+        return {
+          where: () => ({
+            whereIn: (_col, ids) => ({
+              select: async () => stagedRows.filter((r) => ids.includes(r.id)),
+            }),
+          }),
+        };
+      }
+      const q = { where: () => q, first: async () => ({ id: VISIT_ID, customer_id: 'cust-1', service_type: 'Rodent Inspection Service', service_id: null, technician_id: 'admin-1' }) };
+      return q;
+    });
+    PhotoService.getPhotoBuffer.mockImplementation(async (key) => ({
+      buffer: Buffer.from(`bytes:${key}`),
+      contentType: 'image/jpeg',
+    }));
+    dispatchWithFallback.mockResolvedValue({
+      ok: true,
+      text: JSON.stringify({
+        photoSummary: 'Two staged attic photos showing foam damage and duct spotting.',
+        captions: ['First staged photo caption', 'Second staged photo caption'],
+      }),
+    });
+
+    const malformed = await invoke({ photoIds: ['not-a-uuid'] });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.body.code).toBe('invalid_photo_ids');
+
+    const dup = await invoke({ photoIds: [ID_1, ID_1] });
+    expect(dup.statusCode).toBe(400);
+    expect(dup.body.code).toBe('duplicate_photo_ids');
+
+    const missing = await invoke({ photoIds: [ID_1, ID_FOREIGN] });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.body.code).toBe('photo_not_found');
+
+    const ok = await invoke({ photoIds: [ID_1, ID_2] });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body.photoIds).toEqual([ID_1, ID_2]);
+    expect(ok.body.captions).toEqual(['First staged photo caption', 'Second staged photo caption']);
+    expect(PhotoService.getPhotoBuffer).toHaveBeenNthCalledWith(1, 'staged/svc/photo-1.jpg', expect.any(Object));
+    expect(PhotoService.getPhotoBuffer).toHaveBeenNthCalledWith(2, 'staged/svc/photo-2.jpg', expect.any(Object));
   });
 });
