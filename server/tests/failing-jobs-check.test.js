@@ -45,9 +45,21 @@ const health = (...jobs) => jest.fn(async () => ({ jobs, total: jobs.length }));
 const plain = (s) => String(s).replace(/ /g, ' ');
 const digestArgs = () => deliverOpsDigest.mock.calls[0][0];
 
+const origPermitSync = process.env.GATE_PERMIT_SYNC;
+const origPermitDetailSync = process.env.GATE_PERMIT_DETAIL_SYNC;
+
 beforeEach(() => {
   jest.clearAllMocks();
   sendgrid.isConfigured.mockReturnValue(true);
+  delete process.env.GATE_PERMIT_SYNC;
+  delete process.env.GATE_PERMIT_DETAIL_SYNC;
+});
+
+afterAll(() => {
+  if (origPermitSync === undefined) delete process.env.GATE_PERMIT_SYNC;
+  else process.env.GATE_PERMIT_SYNC = origPermitSync;
+  if (origPermitDetailSync === undefined) delete process.env.GATE_PERMIT_DETAIL_SYNC;
+  else process.env.GATE_PERMIT_DETAIL_SYNC = origPermitDetailSync;
 });
 
 describe('runFailingJobsCheck', () => {
@@ -189,6 +201,37 @@ describe('runFailingJobsCheck', () => {
   test('the 8-day window is the shared classifier stale floor', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'intelligence-bar', 'job-health-tools.js'), 'utf8');
     expect(src).toContain(`const STALE_SUCCESS_DAYS = ${RECENT_RUN_DAYS};`);
+  });
+
+  test('permit-sync failures are skipped when GATE_PERMIT_SYNC is off for report-sync or fully off, but active detail/enabled failures still alert', async () => {
+    const reportFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
+      consecutive_failures: 6,
+      last_error: 'report sync (catch-up): permit sync failed: construction: report 17709 timed out',
+    });
+    const detailFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
+      consecutive_failures: 2,
+      last_error: 'detail sync: ACA record fetch failed',
+    });
+    const combinedFail = job('permit-sync', 'failing', iso(NOW - 4 * HOUR), iso(NOW - 5 * DAY), {
+      consecutive_failures: 2,
+      last_error: 'report sync: timeout | detail sync: HTTP 500',
+    });
+
+    // Both gates off: suppressed even on detail/unknown error.
+    process.env.GATE_PERMIT_SYNC = 'false';
+    process.env.GATE_PERMIT_DETAIL_SYNC = 'false';
+    expect((await runFailingJobsCheck({ readHealth: health(detailFail), now })).failing).toEqual([]);
+
+    // Report gate off, detail gate on: stale report-sync failure suppressed,
+    // but detail-only and combined report+detail failures still alert.
+    process.env.GATE_PERMIT_DETAIL_SYNC = 'true';
+    expect((await runFailingJobsCheck({ readHealth: health(reportFail), now })).failing).toEqual([]);
+    expect((await runFailingJobsCheck({ readHealth: health(detailFail), now })).failing).toEqual(['permit-sync']);
+    expect((await runFailingJobsCheck({ readHealth: health(combinedFail), now })).failing).toEqual(['permit-sync']);
+
+    // Report gate on: report-sync failure alerts normally.
+    process.env.GATE_PERMIT_SYNC = 'true';
+    expect((await runFailingJobsCheck({ readHealth: health(reportFail), now })).failing).toEqual(['permit-sync']);
   });
 });
 
