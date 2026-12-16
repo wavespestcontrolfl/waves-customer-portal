@@ -2762,7 +2762,7 @@ function VisitStep({
                 onChanged={onPhotosChanged}
                 onRetry={onPhotosChanged}
                 onHold={onPhotoHold}
-                nudgeText={photoPrompt.nudgeText} captionPresets={photoPrompt.presets} autoDescribe={diagUi.active}
+                nudgeText={photoPrompt.nudgeText} captionPresets={photoPrompt.presets} inlineCaptions={diagUi.active}
               />
             ) : null}
           </VisitNote>

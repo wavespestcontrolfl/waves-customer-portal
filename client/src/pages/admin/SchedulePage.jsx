@@ -20792,7 +20792,7 @@ export function CompletionPanel({
                   <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
                   <NoteBoxPhotos
                     photos={servicePhotos}
-                    max={10} inlineCaptions
+                    max={10}
                     disabled={generating}
                     palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.actionFg }}
                     dictationServiceId={service.id}
@@ -23324,7 +23324,7 @@ export function CompletionPanel({
               <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
               <NoteBoxPhotos
                 photos={servicePhotos}
-                max={10} inlineCaptions
+                max={10}
                 disabled={generating}
                 palette={{ text: D.text, muted: D.muted, border: D.border, card: D.input, danger: D.red, onDanger: D.white }}
                 dictationServiceId={service.id}

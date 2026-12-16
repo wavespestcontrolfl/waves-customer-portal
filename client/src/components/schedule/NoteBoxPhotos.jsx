@@ -10,7 +10,7 @@
 // and save a description on the server (onCaption answers a promise; the
 // editor closes once it resolves true and stays open with the words
 // otherwise).
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Mic, MicOff } from 'lucide-react';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -66,7 +66,22 @@ function PhotoLightbox({ photo, index, onClose }) {
   );
 }
 
-function InlinePhotoCard({ photo, index, disabled, palette, button, captionPresets, onZoom, onCaption, onRemove }) {
+function useInlineDirtyKeys(photos) {
+  const [dirtyMap, setDirtyMap] = useState({});
+  const setDirty = useCallback((key, isDirty) => {
+    setDirtyMap((prev) => {
+      if (Boolean(prev[key]) === isDirty) return prev;
+      const next = { ...prev };
+      if (isDirty) next[key] = true;
+      else delete next[key];
+      return next;
+    });
+  }, []);
+  const liveKeys = new Set((photos || []).map((p, idx) => String(photoKey(p) ?? idx)));
+  return { hasDirty: Object.keys(dirtyMap).some((k) => liveKeys.has(k)), setDirty };
+}
+
+function InlinePhotoCard({ photo, index, disabled, palette, button, captionPresets, onZoom, onCaption, onRemove, onDirtyChange }) {
   const saved = photo.caption || '';
   const [draft, setDraft] = useState(saved);
   const [focused, setFocused] = useState(false);
@@ -74,11 +89,18 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
   useEffect(() => {
     if (!dirtyRef.current) setDraft(saved);
   }, [saved]);
-  const commit = (nextRaw) => {
-    dirtyRef.current = false;
+  const commit = async (nextRaw) => {
     const clean = String(nextRaw ?? draft).trim().slice(0, PHOTO_CAPTION_MAX_CHARS);
-    if (clean === saved.trim()) return;
-    onCaption?.(index, clean);
+    if (clean === saved.trim()) {
+      dirtyRef.current = false;
+      onDirtyChange?.(false);
+      return;
+    }
+    const ok = await onCaption?.(index, clean);
+    if (ok !== false) {
+      dirtyRef.current = false;
+      onDirtyChange?.(false);
+    }
   };
   return (
     <div style={{ position: 'relative', width: 'calc(50% - 5px)', minWidth: 140, display: 'grid', gap: 6 }}>
@@ -94,48 +116,22 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
           style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', borderRadius: 8, border: `1px solid ${palette.border}`, display: 'block' }}
         />
       </button>
-      <div
-        onFocus={() => setFocused(true)}
-        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
-        style={{ display: 'grid', gap: 6 }}
-      >
+      <div onFocus={() => setFocused(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }} style={{ display: 'grid', gap: 6 }}>
         <textarea
-          rows={2}
-          value={draft}
-          disabled={disabled}
-          maxLength={PHOTO_CAPTION_MAX_CHARS}
-          aria-label={`Description for photo ${index + 1}`}
-          placeholder="Describe what this photo shows…"
-          onChange={(e) => { dirtyRef.current = true; setDraft(e.target.value); }}
-          onBlur={() => commit(draft)}
+          rows={2} value={draft} disabled={disabled} maxLength={PHOTO_CAPTION_MAX_CHARS}
+          aria-label={`Description for photo ${index + 1}`} placeholder="Describe what this photo shows…"
+          onChange={(e) => { dirtyRef.current = true; onDirtyChange?.(true); setDraft(e.target.value); }}
+          onBlur={() => { void commit(draft); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); } }}
-          style={{
-            width: '100%', boxSizing: 'border-box', background: palette.card, color: palette.text,
-            border: `1px solid ${palette.border}`, borderRadius: 6, padding: '8px 10px', fontSize: 14,
-            lineHeight: 1.35, resize: 'vertical',
-          }}
+          style={{ width: '100%', boxSizing: 'border-box', background: palette.card, color: palette.text, border: `1px solid ${palette.border}`, borderRadius: 6, padding: '8px 10px', fontSize: 14, lineHeight: 1.35, resize: 'vertical' }}
         />
         {focused && Array.isArray(captionPresets) && captionPresets.length > 0 && (
-          <CaptionPresetChips
-            presets={captionPresets}
-            draft={draft}
-            disabled={disabled}
-            button={button}
-            palette={palette}
-            onPick={(preset) => { dirtyRef.current = false; setDraft(preset); commit(preset); }}
-          />
+          <CaptionPresetChips presets={captionPresets} draft={draft} disabled={disabled} button={button} palette={palette} onPick={(preset) => { dirtyRef.current = true; onDirtyChange?.(true); setDraft(preset); void commit(preset); }} />
         )}
       </div>
       <button
-        type="button"
-        onClick={onRemove}
-        disabled={disabled}
-        aria-label={`Remove photo ${index + 1}`}
-        style={{
-          position: 'absolute', top: -6, right: -6, width: 24, height: 24, borderRadius: '50%',
-          background: palette.text, color: palette.card, border: 'none', fontSize: 14, lineHeight: 1,
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}
+        type="button" onClick={onRemove} disabled={disabled} aria-label={`Remove photo ${index + 1}`}
+        style={{ position: 'absolute', top: -6, right: -6, width: 24, height: 24, borderRadius: '50%', background: palette.text, color: palette.card, border: 'none', fontSize: 14, lineHeight: 1, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       >
         ×
       </button>
@@ -143,7 +139,7 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
   );
 }
 
-function PhotoListGrid({ photos, inlineCaptions, disabled, palette, button, captionPresets, onOpen, onZoom, onCaption, onRemove }) {
+function PhotoListGrid({ photos, inlineCaptions, disabled, palette, button, captionPresets, onOpen, onZoom, onCaption, onRemove, onInlineDirty }) {
   if (!photos.length) return null;
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -152,6 +148,7 @@ function PhotoListGrid({ photos, inlineCaptions, disabled, palette, button, capt
           key={photo.id ?? (photo.data ? `${index}-${photo.name}` : index)}
           photo={photo} index={index} disabled={disabled} palette={palette} button={button}
           captionPresets={captionPresets} onZoom={() => onZoom(index)} onCaption={onCaption} onRemove={() => onRemove(index)}
+          onDirtyChange={(dirty) => onInlineDirty?.(String(photoKey(photo) ?? index), dirty)}
         />
       ) : (
         <PhotoThumb
@@ -199,6 +196,7 @@ export default function NoteBoxPhotos({
   const [editingKey, setEditingKey] = useState(null);
   const [session, setSession] = useState(0);
   const [zoomIndex, setZoomIndex] = useState(null);
+  const inlineDirty = useInlineDirtyKeys(photos);
   const open = (index) => {
     if (disabled) return;
     setEditing(index);
@@ -217,8 +215,8 @@ export default function NoteBoxPhotos({
   // The form holds Generate and Complete while a description is open: it may
   // carry typed or dictated words not yet on the photo.
   useEffect(() => {
-    onEditingChange?.(isOpen);
-  }, [isOpen, onEditingChange]);
+    onEditingChange?.(isOpen || inlineDirty.hasDirty);
+  }, [isOpen, inlineDirty.hasDirty, onEditingChange]);
   useEffect(() => () => onEditingChange?.(false), [onEditingChange]);
   const button = {
     background: 'transparent',
@@ -240,6 +238,7 @@ export default function NoteBoxPhotos({
         photos={photos} inlineCaptions={inlineCaptions} disabled={disabled} palette={palette} button={button}
         captionPresets={captionPresets} onOpen={open} onZoom={setZoomIndex} onCaption={onCaption}
         onRemove={(index) => { close(); setZoomIndex(null); onRemove(index); }}
+        onInlineDirty={inlineDirty.setDirty}
       />
       <PhotoLightbox photo={photos[zoomIndex]} index={zoomIndex} onClose={() => setZoomIndex(null)} />
 

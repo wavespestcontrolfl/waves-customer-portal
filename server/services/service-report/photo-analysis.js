@@ -11,10 +11,12 @@
  */
 
 const { findBannedCustomerCopy } = require('./activity-indicators');
+const { customerCopyViolations } = require('./technician-report-copy');
 
 const MAX_PHOTO_ANALYSIS_PHOTOS = 10;
 const MAX_PHOTO_SUMMARY_CHARS = 600;
 const MAX_PHOTO_CAPTION_CHARS = 200;
+const STAGED_PHOTO_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function buildPhotoAnalysisPrompt({ schema, values = {}, photoCount = 0, serviceType = '', contextLines = [] }) {
   // Typed completions ground the prompt in the findings form; basic
@@ -90,7 +92,8 @@ function parsePhotoAnalysisResponse(text, { photoCount = 0 } = {}) {
   while (captions.length < photoCount) captions.push('');
   const violations = [...new Set([
     ...findBannedCustomerCopy(photoSummary),
-    ...captions.flatMap((c) => findBannedCustomerCopy(c)),
+    ...customerCopyViolations(photoSummary),
+    ...captions.flatMap((c) => [...findBannedCustomerCopy(c), ...customerCopyViolations(c)]),
   ])];
   if (violations.length) {
     return { ok: false, error: 'banned_copy', violations, photoSummary, captions };
@@ -108,8 +111,8 @@ function validatePhotoInputCount(photos, photoIds) {
   if (photoCount > MAX_PHOTO_ANALYSIS_PHOTOS) {
     return { status: 400, error: `At most ${MAX_PHOTO_ANALYSIS_PHOTOS} photos can be analyzed`, code: 'too_many_photos' };
   }
-  if (!hasPhotos && photoIds.some((id) => typeof id !== 'string' || !id.trim())) {
-    return { status: 400, error: 'photoIds must be non-empty strings', code: 'invalid_photo_ids' };
+  if (!hasPhotos && photoIds.some((id) => typeof id !== 'string' || !STAGED_PHOTO_ID_RE.test(id.trim()))) {
+    return { status: 400, error: 'photoIds must be valid UUID strings', code: 'invalid_photo_ids' };
   }
   return { photoCount };
 }

@@ -75,7 +75,7 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
     expect(parentEscape).not.toHaveBeenCalled();
   });
 
-  test('TechNoteBoxPhotos auto-describes blank staged photos with ifEmpty:true and respects server skipped manual caption', async () => {
+  test('TechNoteBoxPhotos describes blank staged photos on Describe with AI tap (no silent auto-call) and respects server skipped manual caption', async () => {
     const patches = [];
     const request = vi.fn(async (path, opts) => {
       if (path.endsWith('/photo-analysis/draft')) {
@@ -109,7 +109,7 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
           photos={photos}
           disabled={false}
           readFailed={false}
-          autoDescribe
+          inlineCaptions
           onAdd={() => {}}
           onUpdate={setPhotos}
           onChanged={() => {}}
@@ -120,6 +120,8 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
     }
 
     render(<Harness />);
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Describe with AI' }));
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[0]).toEqual({
       path: '/tech/services/svc-ri/photos/p1',
@@ -132,6 +134,34 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
     expect(screen.getByDisplayValue('Chewed AC line insulation')).toBeTruthy();
     expect(screen.getByDisplayValue('Six older snap traps along truss')).toBeTruthy();
     expect(screen.getByDisplayValue('Manual caption saved mid-flight')).toBeTruthy();
+  });
+
+  test('NoteBoxPhotos keeps inline draft dirty and holds editing state when a caption save fails', async () => {
+    const onEditingChange = vi.fn();
+    const onCaption = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(
+      <NoteBoxPhotos
+        photos={[{ id: 'p1', url: 'https://img.test/attic-1.jpg', caption: '' }]}
+        max={10}
+        inlineCaptions
+        disabled={false}
+        palette={PALETTE}
+        onAdd={() => {}}
+        onRemove={() => {}}
+        onCaption={onCaption}
+        onEditingChange={onEditingChange}
+        summary=""
+      />,
+    );
+    const input = screen.getByLabelText('Description for photo 1');
+    fireEvent.change(input, { target: { value: 'Unsaved wording' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(onCaption).toHaveBeenCalledTimes(1));
+    expect(onEditingChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.blur(input);
+    await waitFor(() => expect(onCaption).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onEditingChange).toHaveBeenLastCalledWith(false));
   });
 
   test('TechServicePhotosModal batch upload calls /photos/reconcile when completed-visit upload requires reconciliation', async () => {

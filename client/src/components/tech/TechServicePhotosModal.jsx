@@ -80,12 +80,23 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
   </>;
 }
 
+function batchOutcomeText(uploaded, skippedCaption) {
+  if (!uploaded) return '';
+  const base = `${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded`;
+  return skippedCaption ? `${base} (typed caption skipped on multi-upload)` : base;
+}
+
 function useBatchPhotoUpload({ photosCount, photoType, caption, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg }) {
   const [batchUploading, setBatchUploading] = useState(false);
   const handleFileSelected = useCallback(async (event) => {
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
     setStatusMsg('');
+    const remaining = Math.max(0, MAX_SERVICE_PHOTOS - photosCount);
+    if (remaining === 0) {
+      setErrorMsg(`Maximum ${MAX_SERVICE_PHOTOS} photos reached.`);
+      return;
+    }
     if (files.length === 1) {
       selectPhoto(files[0], { photoType, caption });
       return;
@@ -94,12 +105,8 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitReadReady, 
       setErrorMsg('Visit details did not finish loading — refresh and try again.');
       return;
     }
-    const remaining = Math.max(0, MAX_SERVICE_PHOTOS - photosCount);
-    if (remaining === 0) {
-      setErrorMsg(`Maximum ${MAX_SERVICE_PHOTOS} photos reached.`);
-      return;
-    }
     const batch = files.slice(0, remaining);
+    const skippedCount = files.length - batch.length;
     setBatchUploading(true);
     let uploaded = 0;
     try {
@@ -109,7 +116,8 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitReadReady, 
         if (!pending || !(await pending)) break;
         uploaded += 1;
       }
-      setStatusMsg(uploaded ? `${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded` : '');
+      setStatusMsg(batchOutcomeText(uploaded, Boolean(caption.trim())));
+      if (skippedCount > 0) setErrorMsg(`Only ${remaining} photo slot${remaining === 1 ? '' : 's'} left — ${skippedCount} extra skipped.`);
     } finally {
       setBatchUploading(false);
     }

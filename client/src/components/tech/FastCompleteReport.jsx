@@ -174,23 +174,20 @@ async function applyBlankAiCaptions({ serviceId, request, staged, captions, onUp
   return changed;
 }
 
-function useStagedPhotoAiDraft({ serviceId, request, photos, disabled, autoDescribe, onUpdate, onChanged }) {
+function useStagedPhotoAiDraft({ serviceId, request, photos, enabled, onUpdate, onChanged }) {
   const [describing, setDescribing] = useState(false);
   const [describeError, setDescribeError] = useState('');
-  const attemptedIdsRef = useRef(new Set());
   const inFlightRef = useRef(false);
 
   const runDescribe = useCallback(async (targetPhotos) => {
-    const staged = (Array.isArray(targetPhotos) ? targetPhotos : []).filter((p) => p?.id).slice(0, 10);
+    const staged = (Array.isArray(targetPhotos) ? targetPhotos : []).filter((p) => p?.id && !String(p.caption || '').trim()).slice(0, 10);
     if (!staged.length || inFlightRef.current) return;
     inFlightRef.current = true;
     setDescribing(true);
     setDescribeError('');
-    const ids = staged.map((p) => p.id);
-    ids.forEach((id) => attemptedIdsRef.current.add(id));
     try {
       const answer = await request(`/admin/dispatch/${serviceId}/photo-analysis/draft`, {
-        method: 'POST', body: JSON.stringify({ photoIds: ids }),
+        method: 'POST', body: JSON.stringify({ photoIds: staged.map((p) => p.id) }),
       });
       const captions = Array.isArray(answer?.captions) ? answer.captions : [];
       if (await applyBlankAiCaptions({ serviceId, request, staged, captions, onUpdate })) onChanged?.();
@@ -202,27 +199,19 @@ function useStagedPhotoAiDraft({ serviceId, request, photos, disabled, autoDescr
     }
   }, [serviceId, request, onUpdate, onChanged]);
 
-  useEffect(() => {
-    if (!autoDescribe || disabled || inFlightRef.current) return;
-    const freshUncaptioned = (Array.isArray(photos) ? photos : []).filter(
-      (p) => p?.id && !String(p.caption || '').trim() && !attemptedIdsRef.current.has(p.id),
-    );
-    if (freshUncaptioned.length > 0) void runDescribe(freshUncaptioned);
-  }, [autoDescribe, disabled, photos, runDescribe]);
-
-  return { describing, describeError, describeNow: () => runDescribe(photos) };
+  return { describing, describeError, onDescribeWithAi: enabled ? () => runDescribe(photos) : undefined };
 }
 
 export function TechNoteBoxPhotos({
   serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
-  nudgeText = null, captionPresets = [], autoDescribe,
+  nudgeText = null, captionPresets = [], inlineCaptions,
 }) {
   const [describing, setDescribing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(null);
   const [error, setError] = useState('');
   const busy = disabled || saving;
-  const aiDraft = useStagedPhotoAiDraft({ serviceId, request, photos, disabled: busy, autoDescribe, onUpdate, onChanged });
+  const aiDraft = useStagedPhotoAiDraft({ serviceId, request, photos, enabled: Boolean(inlineCaptions), onUpdate, onChanged });
   const hold = (saving && 'Saving the photo change…')
     || (describing && 'Save or cancel the photo description first.')
     || (removing && 'Remove the photo or keep it first.')
@@ -248,9 +237,9 @@ export function TechNoteBoxPhotos({
   return (
     <>
       <NoteBoxPhotos
-        photos={photos} max={10} inlineCaptions disabled={busy || !!removing} palette={NOTE_PHOTO_PALETTE}
+        photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={busy || !!removing} palette={NOTE_PHOTO_PALETTE}
         dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
-        onDescribeWithAi={aiDraft.describeNow} describing={aiDraft.describing} describeError={aiDraft.describeError}
+        onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
         nudgeText={nudgeText} captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
