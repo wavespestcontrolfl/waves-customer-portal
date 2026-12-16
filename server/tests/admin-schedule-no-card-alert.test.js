@@ -232,6 +232,48 @@ describe('recurringWithoutBillableAmount — typed one-time profile (Codex P1)',
     expect(sites).toHaveLength(3);
     expect((src.match(/typedOneTimeBilling: String\(/g) || []).length).toBe(0);
   });
+
+  test('every gate call site passes is_recurring so recurring unlinked one-time aliases agree with completion', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const profiles = require('../services/service-completion-profiles');
+    const src = fs.readFileSync(path.join(__dirname, '../routes/admin-schedule.js'), 'utf8');
+    expect(src).toMatch(/const gateProfile = await resolveCompletionProfileForScheduledService\(\s*\{[\s\S]*?is_recurring:\s*!!isRecurring/);
+    expect(src).toMatch(/const spawnProfile = await resolveCompletionProfileForScheduledService\(\{\s*\.\.\.parent,\s*is_recurring:\s*true\s*\}/);
+    expect(src).toMatch(/const extendProfile = await resolveCompletionProfileForScheduledService\(\{\s*\.\.\.parent,\s*is_recurring:\s*true\s*\}/);
+
+    const oneTimeRow = {
+      service_key: 'lawn_care_one_time',
+      name: 'One-Time Lawn Care Service',
+      short_name: 'Lawn One-Time',
+      category: 'lawn_care',
+      billing_type: 'one_time',
+    };
+    const fakeDb = (table) => {
+      const q = {
+        where: () => q,
+        whereRaw: (sql) => { q._raw = sql; return q; },
+        first: async () => null,
+        select: async () => (table === 'services' && /short_name/i.test(q._raw || '') ? [oneTimeRow] : []),
+      };
+      return q;
+    };
+    const gateProfile = await profiles.resolveCompletionProfileForScheduledService(
+      { service_id: null, service_type: 'Lawn One-Time', is_recurring: true },
+      fakeDb,
+    );
+    const completionProfile = await profiles.resolveCompletionProfileForScheduledService(
+      { service_id: null, service_type: 'Lawn One-Time', is_recurring: true },
+      fakeDb,
+    );
+    expect(gateProfile.billingType).not.toBe('one_time');
+    expect(completionProfile.billingType).not.toBe('one_time');
+    expect(recurringWithoutBillableAmount({
+      ...base,
+      serviceType: 'Lawn One-Time',
+      typedOneTimeBilling: String(gateProfile.billingType || '').toLowerCase() === 'one_time',
+    })).toMatchObject({ code: 'RECURRING_WITHOUT_BILLABLE_AMOUNT' });
+  });
 });
 
 describe('enrichBillingLaneWithWalletGap wiring (source guards)', () => {

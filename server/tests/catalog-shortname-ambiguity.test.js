@@ -145,6 +145,23 @@ describe('ambiguous short_name resolves NOTHING', () => {
     expect(profile.billingType).toBeNull();
   });
 
+  test('after distinct short_name migration, unlinked recurring Mosquito resolves to mosquito_monthly while non-recurring fails closed', async () => {
+    const migratedRows = [
+      { service_key: 'mosquito_monthly', name: 'Monthly Mosquito Control Service', short_name: 'Mosquito Monthly', category: 'mosquito', billing_type: 'recurring' },
+      { service_key: 'mosquito_one_time', name: 'One-Time Mosquito Control Service', short_name: 'Mosquito One-Time', category: 'mosquito', billing_type: 'one_time' },
+    ];
+    const { builder } = fakeKnex({ byShortName: migratedRows, byKey: migratedRows });
+    const recurring = await profiles.resolveCompletionProfileForScheduledService(
+      { service_type: 'Mosquito', is_recurring: true }, builder,
+    );
+    const nonRecurring = await profiles.resolveCompletionProfileForScheduledService(
+      { service_type: 'Mosquito', is_recurring: false }, builder,
+    );
+    expect(recurring.serviceKey).toBe('mosquito_monthly');
+    expect(recurring.billingType).toBe('recurring');
+    expect(nonRecurring.serviceKey).toBeNull();
+  });
+
   test('narrowing can never INVENT an identity (recurring-only collision)', async () => {
     // All 4 lawn recurring rows survive narrowing ⇒ still ambiguous ⇒ null.
     const { builder } = fakeKnex({ byShortName: LAWN_ROWS.filter((r) => r.billing_type === 'recurring') });
@@ -250,16 +267,26 @@ describeOrSkip('live catalog short-name collisions', () => {
     const mixed = [...groups.entries()]
       .filter(([, g]) => g.length > 1 && new Set(g.map((r) => r.billing_type)).size > 1)
       .map(([k, g]) => `${k}: ${g.map((r) => `${r.service_key}(${r.billing_type})`).join(', ')}`);
-    // Known and accepted TODAY (the code fails closed on both), pinned WITH
-    // their row counts (codex #3334 r3): allowlisting the NAME alone would let
-    // a known group silently grow — a 6th "Lawn Care" row is new drift, not the
-    // collision that was reviewed.
-    const KNOWN_COUNTS = { 'lawn care': 5, mosquito: 2 };
-    const unexpected = mixed.filter((m) => {
-      const name = m.split(':')[0];
-      const size = (groups.get(name) || []).length;
-      return KNOWN_COUNTS[name] !== size;
-    });
-    expect(unexpected).toEqual([]);
+    // Migration 20261215235000 disambiguated the five Lawn Care and two
+    // Mosquito catalog rows, so zero mixed one_time/recurring short_name
+    // collisions remain allowed.
+    expect(mixed).toEqual([]);
+  });
+
+  test('every non-null catalog short_name is unique across services', async () => {
+    const rows = await knex('services')
+      .whereNotNull('short_name')
+      .select('service_key', 'short_name');
+    const groups = new Map();
+    for (const r of rows) {
+      const k = String(r.short_name).trim().toLowerCase();
+      if (!k) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r.service_key);
+    }
+    const duplicates = [...groups.entries()]
+      .filter(([, keys]) => keys.length > 1)
+      .map(([name, keys]) => `${name}: ${keys.join(', ')}`);
+    expect(duplicates).toEqual([]);
   });
 });

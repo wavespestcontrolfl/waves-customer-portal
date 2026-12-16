@@ -7135,7 +7135,7 @@ async function seriesExtensionUnbillable(conn, {
   if (!liveCustomer) return null;
   const gateCustomer = customerOverride ? { ...liveCustomer, ...customerOverride } : liveCustomer;
   const floor = Math.min(...await seriesExtensionDatePrices(conn, { parent, dates, parentAddons, storedDiscountScope, blackoutDates, skipParent, addonDate }));
-  const extendProfile = await resolveCompletionProfileForScheduledService(parent, conn).catch(() => null);
+  const extendProfile = await resolveCompletionProfileForScheduledService({ ...parent, is_recurring: true }, conn).catch(() => null);
   // The PARENT's own label — asks whether the series' service is always-free;
   // children still resolve the live catalog identity at insert (same
   // convention as the spawn gate, so the child-identity golden master stays
@@ -10547,7 +10547,7 @@ async function scheduleCreateHandler(req, res, next) {
       // Completion's typed-one-time mint trigger, resolved from the same
       // authority admin-dispatch reads (Codex P1).
       const gateProfile = await resolveCompletionProfileForScheduledService(
-        { service_id: serviceId || null, service_type: serviceType },
+        { service_id: serviceId || null, service_type: serviceType, is_recurring: !!isRecurring, recurring_pattern: recurringPattern },
       ).catch(() => null);
       const unbillable = recurringWithoutBillableAmount({
         isRecurring,
@@ -18611,7 +18611,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
               );
               return Math.min(min, Number(f.price) > 0 ? Number(f.price) : 0);
             }, Infinity);
-            const spawnProfile = await resolveCompletionProfileForScheduledService(parent, trx)
+            const spawnProfile = await resolveCompletionProfileForScheduledService({ ...parent, is_recurring: true }, trx)
               .catch(() => null);
             // The PARENT's own label — this asks whether the series' service is
             // always-free, it is not a child row's identity (children resolve
