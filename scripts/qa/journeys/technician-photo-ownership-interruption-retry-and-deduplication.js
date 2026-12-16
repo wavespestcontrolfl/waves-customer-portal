@@ -42,7 +42,7 @@ module.exports = {
     await page.getByRole('button', { name: /Photos/ }).click();
     await page.getByRole('heading', { name: 'Service Photos', exact: true }).waitFor();
     await page.getByRole('heading', { name: 'Attached (1)', exact: true }).waitFor();
-    await page.locator('input[type=file]:not([multiple])').setInputFiles({ name: 'qa-ui-retry.png', mimeType: 'image/png', buffer });
+    await page.getByLabel('Choose service photo').setInputFiles({ name: 'qa-ui-retry.png', mimeType: 'image/png', buffer });
     await page.getByText('Photo saved — it will attach when the visit is completed', { exact: true }).waitFor();
     await page.waitForFunction(() => [...document.images].some(img => img.alt === 'QA exterior photo' && img.naturalWidth > 0));
     await waitForFonts(page);
