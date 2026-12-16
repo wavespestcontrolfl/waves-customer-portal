@@ -39,21 +39,7 @@
 
 /* Reused ScheduleAccessLine forced readable on ocean blue in light & dark themes */
 .route-focus-access { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
-.route-focus [data-testid="schedule-access-line"].bg-zinc-50,
-html.admin-app[data-admin-theme="dark"] .route-focus [data-testid="schedule-access-line"].bg-zinc-50 {
-  margin-top: 0 !important;
-  background: rgba(4, 57, 94, 0.78) !important;
-  border-color: rgba(186, 230, 253, 0.28) !important;
-  border-radius: 10px;
-  padding: 6px 11px !important;
-  color: #ffffff !important;
-}
-.route-focus [data-testid="schedule-access-line"].bg-zinc-50 *,
-html.admin-app[data-admin-theme="dark"] .route-focus [data-testid="schedule-access-line"].bg-zinc-50 * { color: #ffffff !important; }
-.route-focus [data-testid="schedule-access-line"].bg-zinc-50 .text-ink-secondary,
-html.admin-app[data-admin-theme="dark"] .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .text-ink-secondary { color: rgba(224, 242, 254, 0.9) !important; }
-.route-focus [data-testid="schedule-access-line"]:not(.bg-zinc-50),
-html.admin-app[data-admin-theme="dark"] .route-focus [data-testid="schedule-access-line"]:not(.bg-zinc-50) {
+html.admin-app .route-focus [data-testid="schedule-access-line"] {
   margin-top: 0 !important;
   background: #fef3c7 !important;
   border-color: #fcd34d !important;
@@ -61,8 +47,13 @@ html.admin-app[data-admin-theme="dark"] .route-focus [data-testid="schedule-acce
   padding: 6px 11px !important;
   color: #78350f !important;
 }
-.route-focus [data-testid="schedule-access-line"]:not(.bg-zinc-50) *,
-html.admin-app[data-admin-theme="dark"] .route-focus [data-testid="schedule-access-line"]:not(.bg-zinc-50) * { color: #78350f !important; }
+html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 {
+  background: rgba(4, 57, 94, 0.78) !important;
+  border-color: rgba(186, 230, 253, 0.28) !important;
+  color: #ffffff !important;
+}
+html.admin-app .route-focus [data-testid="schedule-access-line"] * { color: inherit !important; }
+html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .text-ink-secondary { color: rgba(224, 242, 254, 0.9) !important; }
 
 .route-focus-notes { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; flex: 1 1 150px; }
 .route-focus-note { font-size: 14px; font-weight: 500; line-height: 1.35; color: rgba(255, 255, 255, 0.94); overflow-wrap: anywhere; }
@@ -77,18 +68,12 @@ html.admin-app[data-admin-theme="dark"] .route-focus [data-testid="schedule-acce
 }
 .route-focus-btn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 .route-focus-btn:active { transform: translateY(1px); }
-.route-focus-btn--message,
-html.admin-app[data-admin-theme="dark"] .route-focus-btn--message { flex: 1 1 0; padding: 0 12px; background: #ffd700; color: #04395e; }
-.route-focus-btn--message:hover,
-html.admin-app[data-admin-theme="dark"] .route-focus-btn--message:hover { background: #f2cb00; }
-.route-focus-btn--primary,
-html.admin-app[data-admin-theme="dark"] .route-focus-btn--primary { flex: 1.15 1 0; padding: 0 12px; background: #04395e; color: #ffffff; }
-.route-focus-btn--primary:hover,
-html.admin-app[data-admin-theme="dark"] .route-focus-btn--primary:hover { background: #032e4d; }
-.route-focus-btn--more,
-html.admin-app[data-admin-theme="dark"] .route-focus-btn--more { flex: 0 0 48px; width: 48px; padding: 0; background: #032c4a; color: #ffffff; }
-.route-focus-btn--more:hover,
-html.admin-app[data-admin-theme="dark"] .route-focus-btn--more:hover { background: #022138; }
+html.admin-app .route-focus-btn--message { flex: 1 1 0; padding: 0 12px; background: #ffd700; color: #04395e; }
+html.admin-app .route-focus-btn--message:hover { background: #f2cb00; }
+html.admin-app .route-focus-btn--primary { flex: 1.15 1 0; padding: 0 12px; background: #04395e; color: #ffffff; }
+html.admin-app .route-focus-btn--primary:hover { background: #032e4d; }
+html.admin-app .route-focus-btn--more { flex: 0 0 48px; width: 48px; padding: 0; background: #032c4a; color: #ffffff; }
+html.admin-app .route-focus-btn--more:hover { background: #022138; }
 
 .route-focus-multi-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .route-focus-multi-chip {
@@ -105,7 +90,7 @@ html.admin-app[data-admin-theme="dark"] .route-focus-btn--more:hover { backgroun
 }
 @media (max-width: 359px) {
   .route-focus { padding: 12px 14px 14px; }
-  .route-focus-btn--message, .route-focus-btn--primary { padding: 0 8px; font-size: 14px; }
+  html.admin-app .route-focus-btn:is(.route-focus-btn--message, .route-focus-btn--primary) { padding: 0 8px; }
 }
 @media (min-width: 768px) {
   .route-focus { margin: 0 0 16px; border-radius: 14px; padding: 14px 20px 16px; }
@@ -114,8 +99,8 @@ html.admin-app[data-admin-theme="dark"] .route-focus-btn--more:hover { backgroun
   .route-focus-body { flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; }
   .route-focus-head { justify-content: flex-start; gap: 6px 12px; }
   .route-focus-actions { flex: 0 0 auto; }
-  .route-focus-btn--message { flex: 0 0 auto; min-width: 118px; padding: 0 16px; }
-  .route-focus-btn--primary { flex: 0 0 auto; min-width: 124px; padding: 0 18px; }
+  html.admin-app .route-focus-btn--message { flex: 0 0 auto; min-width: 118px; padding: 0 16px; }
+  html.admin-app .route-focus-btn--primary { flex: 0 0 auto; min-width: 124px; padding: 0 18px; }
 }
 
 .route-shortcuts, button.route-calendar {

@@ -1324,12 +1324,12 @@ export function isStaffComposerActive(s) {
   ].some(Boolean);
 }
 // Activity counts should never hold up the inbox. Keep blocked numbers in the main request.
-async function startOptionalSmsStats({ abortRef, skip, isCurrent, onResult }) {
+async function startOptionalSmsStats({ abortRef, skip, isCurrent, loadStats, onResult }) {
   if (skip) return;
   abortRef.current?.abort();
   const controller = new AbortController();
   abortRef.current = controller;
-  const data = await adminFetch("/admin/communications/stats", { signal: controller.signal }).catch(() => null);
+  const data = await loadStats(controller).catch(() => null);
   if (abortRef.current === controller) abortRef.current = null;
   if (!controller.signal.aborted && isCurrent()) onResult(data && !data.error ? data : null);
 }
@@ -1737,6 +1737,7 @@ export function SmsTab({
     const isCurrent = () => requestSeq === smsLoadSeqRef.current && normalizedSearch === smsSearchRef.current && requestedStatusFilter === statusFilterRef.current;
     void startOptionalSmsStats({
       abortRef: smsStatsAbortRef, skip: options.background || smsSkipsStatsRef.current, isCurrent,
+      loadStats: (controller) => adminFetch("/admin/communications/stats", { signal: controller.signal }),
       onResult: (d) => { setSmsStatsError(!d); if (d) setStats(d); },
     });
     return Promise.allSettled([
