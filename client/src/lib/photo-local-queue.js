@@ -7,7 +7,7 @@ import { countDeviceWrite } from './deviceWrites';
 const DB_NAME = 'waves-guided-photos';
 const STORE = 'visits';
 const DB_VERSION = 1;
-const MAX_PHOTOS = 5;
+const MAX_PHOTOS = 10;
 
 const memoryStore = new Map();
 const pendingOps = new Map();
@@ -139,7 +139,7 @@ export async function saveGuidedPhoto(serviceId, entry, visitIdentity = null) {
     const state = await loadStateUnlocked(key, identity);
     const others = state.photos.filter((p) => p.id !== entry.id && (!entry.slot || p.slot !== entry.slot));
     if (others.length >= MAX_PHOTOS) {
-      throw new Error('Maximum 5 arrival photos reached. Remove one before adding another.');
+      throw new Error('Maximum 10 arrival photos reached. Remove one before adding another.');
     }
     const nextSkips = { ...state.skips };
     if (entry.slot) delete nextSkips[entry.slot];

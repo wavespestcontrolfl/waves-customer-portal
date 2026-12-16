@@ -18003,8 +18003,8 @@ export function CompletionPanel({
       return;
     }
     const files = Array.from(e.target.files || []);
-    if (servicePhotos.length + files.length > 5) {
-      alert("Maximum 5 photos allowed.");
+    if (servicePhotos.length + files.length > 10) {
+      setPhotoAiError("Maximum 10 photos allowed.");
       if (photoInputRef.current) photoInputRef.current.value = "";
       return;
     }
@@ -18013,7 +18013,7 @@ export function CompletionPanel({
       try {
         const photo = await prepareCompletionPhoto(file);
         setServicePhotos((prev) => {
-          if (prev.length >= 5) return prev;
+          if (prev.length >= 10) return prev;
           return [...prev, photo];
         });
         // The AI photo summary describes a specific photo set — any
@@ -20792,7 +20792,7 @@ export function CompletionPanel({
                   <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
                   <NoteBoxPhotos
                     photos={servicePhotos}
-                    max={5}
+                    max={10} inlineCaptions
                     disabled={generating}
                     palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.actionFg }}
                     dictationServiceId={service.id}
@@ -23324,7 +23324,7 @@ export function CompletionPanel({
               <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
               <NoteBoxPhotos
                 photos={servicePhotos}
-                max={5}
+                max={10} inlineCaptions
                 disabled={generating}
                 palette={{ text: D.text, muted: D.muted, border: D.border, card: D.input, danger: D.red, onDanger: D.white }}
                 dictationServiceId={service.id}

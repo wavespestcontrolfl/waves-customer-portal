@@ -5,7 +5,7 @@ import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import { extractPhotoExif, isCurbZoomSuspected } from '../../lib/photo-exif';
 import { loadGuidedPhotoState, recordGuidedSkip, removeGuidedPhoto, removeGuidedSlot, saveGuidedPhoto } from '../../lib/photo-local-queue';
 
-const MAX_PHOTOS = 5;
+const MAX_PHOTOS = 10;
 const EXTRA_SLOTS = {
   lawn: ['extra_1', 'extra_2'],
   tree_shrub: ['whole_palm', 'oldest_fronds'],

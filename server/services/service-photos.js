@@ -737,16 +737,16 @@ async function lockStagedPhotoForChange(trx, { scheduledServiceId, photoId, acto
 }
 
 // What the report writer was told about a visit's staged photos, derived as
-// the Fast Complete sheet derives it (photoCaptionsOf): the first five
-// non-empty descriptions, 200 characters each, in the order GET /photos lists
-// them. Completion compares it with the sheet's photoCaptionsSeen under the
+// the Fast Complete sheet derives it (photoCaptionsOf): up to ten non-empty
+// descriptions, 200 characters each, in the order GET /photos lists them.
+// Completion compares it with the sheet's photoCaptionsSeen under the
 // visit lock, so a description changed on another device after the report
 // was written cannot go out under the old report (Codex P2 on #5701).
 function reportPhotoCaptionsOf(photos) {
   return (Array.isArray(photos) ? photos : [])
     .map((photo) => String(photo?.caption || '').trim())
     .filter(Boolean)
-    .slice(0, 5)
+    .slice(0, 10)
     .map((caption) => caption.slice(0, 200));
 }
 

@@ -16,13 +16,16 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { reportPhotoCaptionsOf, stagedReportPhotoCaptions, photoCaptionsSeenMatches } = require('../services/service-photos');
 
 describe('the descriptions the report writer reads', () => {
-  test('first five non-empty descriptions, trimmed, 200 characters each, as the sheet derives them', () => {
+  test('up to ten non-empty descriptions, trimmed, 200 characters each, as the sheet derives them', () => {
     const long = 'x'.repeat(250);
     const photos = [
       { caption: '  Counter edge ' }, { caption: null }, { caption: '' }, { caption: '   ' },
       { caption: long }, { caption: 'b' }, { caption: 'c' }, { caption: 'd' }, { caption: 'e' },
+      { caption: 'f' }, { caption: 'g' }, { caption: 'h' }, { caption: 'i' }, { caption: 'j' },
     ];
-    expect(reportPhotoCaptionsOf(photos)).toEqual(['Counter edge', 'x'.repeat(200), 'b', 'c', 'd']);
+    expect(reportPhotoCaptionsOf(photos)).toEqual([
+      'Counter edge', 'x'.repeat(200), 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i',
+    ]);
     expect(reportPhotoCaptionsOf(null)).toEqual([]);
   });
 
@@ -32,7 +35,7 @@ describe('the descriptions the report writer reads', () => {
     expect(at).toBeGreaterThan(0);
     const body = client.slice(at, at + 400);
     expect(body).toContain(".map((photo) => String(photo?.caption || '').trim())");
-    expect(body).toContain('.slice(0, 5)');
+    expect(body).toContain('.slice(0, 10)');
     expect(body).toContain('.map((caption) => caption.slice(0, 200));');
   });
 

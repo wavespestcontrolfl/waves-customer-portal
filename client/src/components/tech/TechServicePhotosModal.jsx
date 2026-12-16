@@ -33,7 +33,32 @@ import { UiSurface, Button, Field, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
 
 const API = import.meta.env.VITE_API_URL || '';
+const MAX_SERVICE_PHOTOS = 10;
 const PHOTO_TYPES = ['before', 'after', 'progress', 'issue'];
+
+async function uploadPhotoBatch({ serviceId, files, photoType, caption, token, onProgress }) {
+  let uploaded = 0;
+  let failed = 0;
+  for (let i = 0; i < files.length; i += 1) {
+    onProgress?.(`Uploading ${i + 1} of ${files.length}…`);
+    const form = new FormData();
+    form.append('photo', files[i]);
+    form.append('photoType', photoType);
+    if (caption.trim() && files.length === 1) form.append('caption', caption.trim());
+    try {
+      const res = await fetch(`${API}/api/tech/services/${serviceId}/photos`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      if (res.ok) uploaded += 1;
+      else failed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { uploaded, failed };
+}
 // Mirrors MARKABLE_PHOTO_TYPES in tech-track.js. 'before' is definitionally
 // pre-treatment, so it can never carry treated-point marks.
 const MARKABLE_PHOTO_TYPES = new Set(['after', 'progress', 'issue']);
@@ -79,12 +104,45 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
   </>;
 }
 
-export default function TechServicePhotosModal({ serviceId, customerName, onClose }) {
+function useBatchPhotoUpload({ serviceId, photosCount, photoType, caption, load, selectPhoto, setStatusMsg, setErrorMsg }) {
+  const [batchUploading, setBatchUploading] = useState(false);
+  const handleFileSelected = useCallback(async (event) => {
+    const files = Array.from(event.target.files || []);
+    if (!files.length) return;
+    setStatusMsg('');
+    if (files.length === 1) {
+      selectPhoto(files[0], { photoType, caption });
+      return;
+    }
+    const remaining = Math.max(0, MAX_SERVICE_PHOTOS - photosCount);
+    if (remaining === 0) {
+      setErrorMsg(`Maximum ${MAX_SERVICE_PHOTOS} photos reached.`);
+      return;
+    }
+    setBatchUploading(true);
+    setErrorMsg('');
+    const { uploaded, failed } = await uploadPhotoBatch({
+      serviceId, files: files.slice(0, remaining), photoType, caption, token: getAdminAuthToken(), onProgress: setStatusMsg,
+    });
+    setBatchUploading(false);
+    await load();
+    setStatusMsg(uploaded ? `${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded` : '');
+    if (failed) setErrorMsg(`${failed} photo${failed === 1 ? '' : 's'} failed to upload.`);
+  }, [serviceId, photosCount, photoType, caption, load, selectPhoto, setStatusMsg, setErrorMsg]);
+  return { batchUploading, handleFileSelected };
+}
+
+function initialPhotoTypeOf(value) {
+  return PHOTO_TYPES.includes(value) ? value : 'after';
+}
+const darkSurfaceClass = (on) => (on ? 'tech-visit-surface--dark' : '');
+
+export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType }) {
   const fieldPortalClass = useFieldPortalClass();
   const isMobile = useIsMobile();
   const [photos, setPhotos] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [photoType, setPhotoType] = useState('after');
+  const [photoType, setPhotoType] = useState(() => initialPhotoTypeOf(defaultPhotoType));
   const [caption, setCaption] = useState('');
   const [loadError, setLoadError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -169,8 +227,13 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
     setStatusMsg('');
   }, [pendingPhoto, restoredPending]);
 
+  const { batchUploading, handleFileSelected } = useBatchPhotoUpload({
+    serviceId, photosCount: photos.length, photoType, caption, load, selectPhoto, setStatusMsg, setErrorMsg,
+  });
+  const anyUploading = [uploading, batchUploading].some(Boolean);
+
   const close = () => {
-    if (uploadInFlight.current) return;
+    if ([uploadInFlight.current, batchUploading].some(Boolean)) return;
     if (closeNeedsConfirmation
       && !window.confirm(closeConfirmationMessage(pendingPhoto))) return;
     onClose?.();
@@ -205,17 +268,10 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
     }
   };
 
-  const handleFileSelected = (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setStatusMsg('');
-    selectPhoto(file, { photoType, caption });
-  };
-
   useLockBodyScroll(true);
   const dialogRef = useModalFocus(true, close);
   const titleId = useId();
-  const locked = [uploading, discarding, pendingPhoto, restoring].some(Boolean);
+  const locked = [uploading, batchUploading, discarding, pendingPhoto, restoring].some(Boolean);
   const photoListLoading = [loading, restoring].some(Boolean);
   // DVH is 'dvh' where the engine supports it, 'vh' on pre-15.4 WebKit — see
   // lib/viewportUnits.js. Bridged in as a single CSS custom property so the
@@ -224,7 +280,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   return createPortal(
     <UiSurface
       density="touch"
-      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', fieldPortalClass)}
+      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', darkSurfaceClass(darkSurface), fieldPortalClass)}
       style={{ '--tech-vh': `1${DVH}` }}
       onClick={(event) => {
         event.stopPropagation();
@@ -254,8 +310,8 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
               <Input className="tech-visit-control" value={caption} onChange={(event) => setCaption(event.target.value)}
                 placeholder="e.g., Front yard before treatment" disabled={locked} />
             </Field>
-            <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={uploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add Photo</Button>
-            <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileSelected} disabled={locked || !visitReadReady} className="tech-visit-file-input" aria-label="Choose service photo" />
+            <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={anyUploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add Photos ({photos.length}/{MAX_SERVICE_PHOTOS})</Button>
+            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileSelected} disabled={locked || !visitReadReady} className="tech-visit-file-input" aria-label="Choose service photo" />
           </div>
           <PendingPhotoRecovery
             serviceId={serviceId}

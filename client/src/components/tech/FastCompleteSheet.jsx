@@ -707,6 +707,11 @@ function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow = fa
   return !!(ctx.loadError || ctx.blockedReason);
 }
 
+const inspectionPhotoModalProps = (service) => {
+  const dark = isDiagnosticInspectionVisit(routedTypedOf(service));
+  return { darkSurface: dark, defaultPhotoType: dark ? 'issue' : 'after' };
+};
+
 export default function FastCompleteSheet({ service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended, voiceFillEnabled }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
@@ -797,7 +802,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
       hiddenProps={sheetOverlay ? INERT : photoManager.hiddenProps}
       {...frameProps}
       overlay={(photoManager.isOpen && (
-        <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} onClose={photoManager.close} />
+        <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} {...inspectionPhotoModalProps(service)} onClose={photoManager.close} />
       )) || sheetOverlay}
     >
       <SheetHeader titleId={titleId} title={sheetTitle(reportFlow, ctx.visit, done)} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} fullFormOffered={fullFormOffered} />
@@ -2757,8 +2762,7 @@ function VisitStep({
                 onChanged={onPhotosChanged}
                 onRetry={onPhotosChanged}
                 onHold={onPhotoHold}
-                nudgeText={photoPrompt.nudgeText}
-                captionPresets={photoPrompt.presets}
+                nudgeText={photoPrompt.nudgeText} captionPresets={photoPrompt.presets} autoDescribe={diagUi.active}
               />
             ) : null}
           </VisitNote>

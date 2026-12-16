@@ -28,8 +28,12 @@ jest.mock('../services/service-completion-profiles', () => ({
   ...jest.requireActual('../services/service-completion-profiles'),
   resolveCompletionProfileForScheduledService: jest.fn(),
 }));
+jest.mock('../services/photos', () => ({
+  getPhotoBuffer: jest.fn(),
+}));
 
 const router = require('../routes/admin-dispatch');
+const PhotoService = require('../services/photos');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
@@ -144,5 +148,51 @@ describe('POST /admin/dispatch/:serviceId/photo-analysis/draft', () => {
       structuredFindings: { type: 'unknown_form_type', values: {} },
     });
     expect(unknown.statusCode).toBe(400);
+  });
+
+  test('loads staged S3 photos by photoIds in order, rejects duplicates (400) and foreign/missing ids (404)', async () => {
+    const stagedRows = [
+      { id: 'photo-2', s3_key: 'staged/svc/photo-2.jpg' },
+      { id: 'photo-1', s3_key: 'staged/svc/photo-1.jpg' },
+    ];
+    mockDbCurrent = jest.fn((table) => {
+      if (table === 'scheduled_service_photo_staging') {
+        return {
+          where: () => ({
+            whereIn: (_col, ids) => ({
+              select: async () => stagedRows.filter((r) => ids.includes(r.id)),
+            }),
+          }),
+        };
+      }
+      const q = { where: () => q, first: async () => ({ id: VISIT_ID, customer_id: 'cust-1', service_type: 'Rodent Inspection Service', service_id: null, technician_id: 'admin-1' }) };
+      return q;
+    });
+    PhotoService.getPhotoBuffer.mockImplementation(async (key) => ({
+      buffer: Buffer.from(`bytes:${key}`),
+      contentType: 'image/jpeg',
+    }));
+    dispatchWithFallback.mockResolvedValue({
+      ok: true,
+      text: JSON.stringify({
+        photoSummary: 'Two staged attic photos showing foam damage and duct spotting.',
+        captions: ['First staged photo caption', 'Second staged photo caption'],
+      }),
+    });
+
+    const dup = await invoke({ photoIds: ['photo-1', 'photo-1'] });
+    expect(dup.statusCode).toBe(400);
+    expect(dup.body.code).toBe('duplicate_photo_ids');
+
+    const missing = await invoke({ photoIds: ['photo-1', 'foreign-id'] });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.body.code).toBe('photo_not_found');
+
+    const ok = await invoke({ photoIds: ['photo-1', 'photo-2'] });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body.photoIds).toEqual(['photo-1', 'photo-2']);
+    expect(ok.body.captions).toEqual(['First staged photo caption', 'Second staged photo caption']);
+    expect(PhotoService.getPhotoBuffer).toHaveBeenNthCalledWith(1, 'staged/svc/photo-1.jpg', expect.any(Object));
+    expect(PhotoService.getPhotoBuffer).toHaveBeenNthCalledWith(2, 'staged/svc/photo-2.jpg', expect.any(Object));
   });
 });

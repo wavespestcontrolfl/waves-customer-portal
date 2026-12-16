@@ -38,20 +38,21 @@ describe('Wave 1 PR 2 — EXIF Zoom Guard, IndexedDB Photo Queue, GuidedPhotoCap
     expect(isCurbZoomSuspected(null)).toBe(false);
   });
 
-  it('stores up to 5 large photos in IndexedDB (never localStorage), replaces retakes by slot, caps at 5, and throws on IDB failure', async () => {
+  it('stores up to 10 large photos in IndexedDB (never localStorage), replaces retakes by slot, caps at 10, and throws on IDB failure', async () => {
     await saveGuidedPhoto('svc-r', { id: 'a1', slot: 'front', data: 'data:1' });
     await saveGuidedPhoto('svc-r', { id: 'a2', slot: 'front', data: 'data:2' });
     expect((await loadGuidedPhotoState('svc-r')).photos).toHaveLength(1);
     expect((await loadGuidedPhotoState('svc-r')).photos[0].data).toBe('data:2');
 
-    // Five ~1.5 MiB base64 payloads (~7.5 MiB total, exceeding localStorage's ~5 MiB quota) save cleanly in IndexedDB
-    const largeData = `data:image/jpeg;base64,${'A'.repeat(1_500_000)}`;
-    for (const [i, slot] of ['front', 'back', 'trouble', 'extra_1', 'extra_2'].entries()) {
+    // Ten large base64 payloads save cleanly in IndexedDB (never localStorage) and the 11th is rejected
+    const largeData = `data:image/jpeg;base64,${'A'.repeat(150_000)}`;
+    const tenSlots = ['front', 'back', 'trouble', 'extra_1', 'extra_2', 'extra_3', 'extra_4', 'extra_5', 'extra_6', 'extra_7'];
+    for (const [i, slot] of tenSlots.entries()) {
       await saveGuidedPhoto('svc-r', { id: `big-${i}`, slot, data: largeData });
     }
-    expect((await loadGuidedPhotoState('svc-r')).photos).toHaveLength(5);
+    expect((await loadGuidedPhotoState('svc-r')).photos).toHaveLength(10);
     expect(localStorage.length).toBe(0);
-    await expect(saveGuidedPhoto('svc-r', { id: 'over', slot: 'extra_3', data: 'x' })).rejects.toThrow(/Maximum 5/);
+    await expect(saveGuidedPhoto('svc-r', { id: 'over', slot: 'extra_8', data: 'x' })).rejects.toThrow(/Maximum 10/);
 
     const openSpy = vi.spyOn(globalThis.indexedDB, 'open').mockImplementation(() => { throw new Error('QuotaExceededError'); });
     try {
