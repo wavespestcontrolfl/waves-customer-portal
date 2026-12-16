@@ -588,7 +588,10 @@ async function shouldAcceptUniqueShortNameMatch(
       return false;
     }
   }
-  if (match.service_key === 'mosquito_monthly' && normalizedLabel === 'mosquito') {
+  if (
+    match.service_key === 'mosquito_monthly'
+    && (normalizedLabel === 'mosquito' || normalizedLabel === 'mosquito monthly')
+  ) {
     return isMonthlyMosquitoVisit(row, knex, { strict });
   }
   return true;

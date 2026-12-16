@@ -176,6 +176,18 @@ describe('20261215235500 distinct Lawn Care & Mosquito short_names', () => {
     expect(sRes.serviceKey).toBeNull();
     expect(nonRec.serviceKey).toBeNull();
 
+    // New "Mosquito Monthly" alias also honors the seasonal_feb_oct cadence guard at completion.
+    const seasonalOnNewAlias = await profiles.resolveCompletionProfileForScheduledService(
+      { service_id: null, service_type: 'Mosquito Monthly', is_recurring: true, recurring_pattern: 'seasonal_feb_oct' },
+      knex,
+    );
+    const monthlyOnNewAlias = await profiles.resolveCompletionProfileForScheduledService(
+      { service_id: null, service_type: 'Mosquito Monthly', is_recurring: true, recurring_pattern: 'monthly' },
+      knex,
+    );
+    expect(seasonalOnNewAlias.serviceKey).toBeNull();
+    expect(monthlyOnNewAlias.serviceKey).toBe('mosquito_monthly');
+
     // Editing v-monthly cadence to seasonal_feb_oct after migration immediately drops mosquito_monthly identity.
     db.scheduled_services.find((v) => v.id === 'v-monthly').recurring_pattern = 'seasonal_feb_oct';
     const afterCadenceEdit = await profiles.resolveCompletionProfileForScheduledService(

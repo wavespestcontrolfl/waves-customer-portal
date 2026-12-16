@@ -564,41 +564,79 @@ function lawnMosquitoFamily(key) {
   return null;
 }
 
-function hasRecurringEstimateEvidence(line) {
-  if (line?.kind === 'recurring' || line?.recurring === true) return true;
+function lawnMosquitoFamilyFromText(line) {
+  const text = `${line?.service || ''} ${line?.name || ''} ${line?.label || ''} ${line?.displayName || ''}`.toLowerCase();
+  if (/\bmosquito\b/.test(text)) return 'mosquito';
+  if (/\blawn\b/.test(text)) return 'lawn';
+  return null;
+}
+
+function hasRecurringEstimateEvidence(line, opts = {}) {
+  if (opts.isRecurring === true || opts.listKind === 'recurring') return true;
   // Pass 'one_time' fallback so visitsPerYear: 1 is treated as single-visit, not annual.
   const cadence = cadenceFromEstimateLine(line, 'one_time');
   return Boolean(cadence && cadence !== 'one_time');
 }
 
-function isOneTimeEstimateLine(line) {
-  if (line?.kind === 'one_time' || line?.recurring === false) return true;
+function isOneTimeEstimateLine(line, opts = {}) {
+  if (opts.isRecurring === false || opts.listKind === 'one_time') return true;
   return cadenceFromEstimateLine(line, null) === 'one_time';
 }
 
-function reconcileLawnMosquitoMatch(line, matched, serviceIndex) {
-  const family = matched ? lawnMosquitoFamily(matched.service_key) : null;
-  if (!family) return matched;
-  const recurring = hasRecurringEstimateEvidence(line);
-  const oneTime = isOneTimeEstimateLine(line);
-  if (oneTime && recurring) return null;
-  if (matched.billing_type === 'one_time' || matched.service_key === ONE_TIME_KEY_BY_FAMILY[family]) {
-    return recurring ? null : matched;
-  }
-  if (oneTime) return serviceIndex.byKey.get(ONE_TIME_KEY_BY_FAMILY[family]) || null;
-  const expectedCadence = LAWN_RECURRING_CADENCE_BY_KEY[matched.service_key];
-  const structuredCadence = cadenceFromEstimateLine(line, 'one_time');
-  if (expectedCadence && structuredCadence !== 'one_time' && structuredCadence !== expectedCadence) {
-    return orderedLawnKeysForLine(line).map((k) => serviceIndex.byKey.get(k)).find(Boolean) || null;
-  }
-  return matched;
+function isOneTimeCatalogRow(row, family) {
+  return row.billing_type === 'one_time' || row.service_key === ONE_TIME_KEY_BY_FAMILY[family];
 }
 
-function serviceCatalogMatch(line, serviceIndex) {
+function conflictsWithCatalogBilling(name, isRecurring, serviceIndex) {
+  const row = serviceIndex.byName.get(normalizeServiceKey(name || ''));
+  const family = row ? lawnMosquitoFamily(row.service_key) : null;
+  if (!family) return false;
+  const rowIsOneTime = isOneTimeCatalogRow(row, family);
+  return isRecurring ? rowIsOneTime : !rowIsOneTime;
+}
+
+function matchRecurringLawnCadence(line, matched, serviceIndex) {
+  const expectedCadence = LAWN_RECURRING_CADENCE_BY_KEY[matched.service_key];
+  const structuredCadence = cadenceFromEstimateLine(line, 'one_time');
+  if (!expectedCadence || structuredCadence === 'one_time' || structuredCadence === expectedCadence) {
+    return matched;
+  }
+  return orderedLawnKeysForLine(line).map((k) => serviceIndex.byKey.get(k)).find(Boolean) || null;
+}
+
+function reconcileLawnMosquitoMatch(line, matched, serviceIndex, opts = {}) {
+  const recurring = hasRecurringEstimateEvidence(line, opts);
+  const oneTime = isOneTimeEstimateLine(line, opts);
+  const family = matched ? lawnMosquitoFamily(matched.service_key) : (oneTime ? lawnMosquitoFamilyFromText(line) : null);
+  if (!family) return matched;
+  if (oneTime && recurring) return null;
+  if (matched && isOneTimeCatalogRow(matched, family)) return recurring ? null : matched;
+  if (!matched || oneTime) return serviceIndex.byKey.get(ONE_TIME_KEY_BY_FAMILY[family]) || null;
+  return matchRecurringLawnCadence(line, matched, serviceIndex);
+}
+
+function serviceCatalogMatch(line, serviceIndex, opts = {}) {
   if (normalizeServiceKey(line?.service || '') === 'area_addon') {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  return reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex);
+  return reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts);
+}
+
+function resolveScheduleCatalogMatch(line, name, isRecurring, serviceIndex, state = null) {
+  if (state?.omittedConflict) return { omit: true, matched: null };
+  let matched = serviceCatalogMatch(line, serviceIndex, { isRecurring });
+  if (!isRecurring && matched?.service_key === 'palm_injection_semiannual') {
+    matched = serviceIndex.byKey.get('palm_injection') || null;
+    if (!matched) {
+      if (state) state.omittedConflict = true;
+      return { omit: true, matched: null };
+    }
+  }
+  if (!matched && conflictsWithCatalogBilling(name, isRecurring, serviceIndex)) {
+    if (state) state.omittedConflict = true;
+    return { omit: true, matched: null };
+  }
+  return { omit: false, matched };
 }
 
 function orderedLawnKeysForLine(line) {
@@ -879,19 +917,8 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
   const price = perVisitPrice != null ? perVisitPrice : monthlyFallbackPrice;
   if (kind !== 'recurring' && price == null) return null;
 
-  let rawMatched = serviceCatalogMatch({ ...line, name, kind }, serviceIndex);
-  // A ONE-TIME list item must never keep the recurring palm identity
-  // (codex r27 P1): the modal would submit a non-recurring visit carrying
-  // the semiannual service id + recurring completion profile — completing
-  // with recurring posture and skipping its one-time invoice. Route to
-  // the one-time palm row when the index has it; with no one-time row the
-  // line is OMITTED — a null identity is not safely unmatched here, since
-  // the return below falls back to line.service/name and completion
-  // resolves the semiannual profile by exact name.
-  if (kind !== 'recurring' && rawMatched?.service_key === 'palm_injection_semiannual') {
-    rawMatched = serviceIndex.byKey.get('palm_injection') || null;
-    if (!rawMatched) return null;
-  }
+  const { omit, matched: rawMatched } = resolveScheduleCatalogMatch({ ...line, name }, name, kind === 'recurring', serviceIndex, durationState);
+  if (omit) return null;
   // The matched catalog row's own cadence beats the hardcoded quarterly
   // fallback (codex r18 pre-push P0): a bare explicit semiannual palm
   // selection carries no line cadence data, and a quarterly prefill on a
@@ -1249,19 +1276,9 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       ? moneyOrNull(monthlyTotal > 0 ? monthlyTotal : null, annualMonthlyEquivalent)
       : moneyOrNull(estimate.onetime_total, estimate.monthly_total);
     const fallbackName = estimate.service_interest || estimate.waveguard_tier || 'Accepted estimate';
-    let matched = serviceCatalogMatch({ name: fallbackName, recurring: hasRecurringEstimateTotal }, serviceIndex);
     const fallbackIsRecurring = hasRecurringEstimateTotal;
-    // Same rule as formatEstimateLine (codex r27 P1): a one-time fallback
-    // line must not carry the recurring palm identity either — a
-    // service_interest naming the semiannual row would otherwise resurrect
-    // the exact identity the omitted line shed. With no one-time row the
-    // fallback is dropped entirely (local codex P0): even a null-id line
-    // keeps the semiannual NAME, and completion's exact-name lookup would
-    // resolve the recurring profile from it.
-    if (!fallbackIsRecurring && matched?.service_key === 'palm_injection_semiannual') {
-      matched = serviceIndex.byKey.get('palm_injection') || null;
-      if (!matched) return lines;
-    }
+    const { omit, matched } = resolveScheduleCatalogMatch({ name: fallbackName }, fallbackName, fallbackIsRecurring, serviceIndex, durationState);
+    if (omit) return lines;
     const { serviceDurationMinutes } = require('../services/service-library');
     lines.push({
       serviceId: matched?.id || null,
