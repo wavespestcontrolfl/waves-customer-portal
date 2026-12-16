@@ -18,7 +18,8 @@ vi.mock('../../components/schedule/TimeGridDay', () => ({
 vi.mock('../../components/schedule/TimeGridDays', () => ({
   default: () => <div data-testid="week-grid">Failed to load this week</div>,
 }));
-vi.mock('../../components/schedule/MobileDispatchList', () => ({
+vi.mock('../../components/schedule/MobileDispatchList', async (original) => ({
+  ...await original(),
   default: ({ mode, services = [] }) => (
     <div data-testid={`mobile-${mode}`}>
       {mode === 'day' ? services.map((s) => s.customerName).join(', ') : 'Mobile week'}

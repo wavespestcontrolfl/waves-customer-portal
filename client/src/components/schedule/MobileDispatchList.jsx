@@ -64,7 +64,7 @@ function parseHHMM(s) {
 // Planned arrival + 2-hour customer window ("~9:50 AM · 9:00–11:00 AM") when
 // the route model stamped `plannedArrivalMin` (shared arrival windows parity),
 // else "7:00–8:00 AM" / "8:00–8:30 AM" (timeWindow.js); '—' with no start time.
-function formatWindow(svc) {
+export function formatWindow(svc) {
   const rawPlanned = svc?.plannedArrivalMin;
   if (rawPlanned != null && rawPlanned !== '' && typeof rawPlanned !== 'boolean' && Number.isFinite(Number(rawPlanned))) {
     const withPlanned = formatWindowWithPlanned({
@@ -113,7 +113,7 @@ function effectiveStarts(services) {
 // Full lexicographic key (start, displayOrder, original index): a total
 // order, so another tech's equal-time row sitting between two of one tech's
 // stops can't shield that pair from being put in displayOrder.
-function sortByWindow(services) {
+export function sortByWindow(services) {
   const eff = effectiveStarts(services);
   return services
     .map((s, i) => ({

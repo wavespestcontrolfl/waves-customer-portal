@@ -70,6 +70,7 @@ import TimeGridDays from "../../components/schedule/TimeGridDays";
 import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
+import RouteFocus from "../../components/schedule/RouteFocus";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
@@ -251,6 +252,11 @@ function shouldOpenMobileCompletion(service) {
     PRE_SERVICE_STATUSES.has(status) ||
     completedVisitOwesCompletion(service)
   );
+}
+
+function openMobileRouteStop(service, handleComplete, setDetailService) {
+  if (shouldOpenMobileCompletion(service)) handleComplete(service);
+  else setDetailService(service);
 }
 
 function projectCompletionIsClosed(service) {
@@ -1373,6 +1379,7 @@ export default function DispatchPageV2({
       openVisitEditor(svc);
     }
   };
+  const reviewMobileStop = (svc) => openMobileRouteStop(svc, handleComplete, setDetailService);
 
   const handleCompleteSubmit = useCallback(
     async (serviceId, body) => {
@@ -1414,10 +1421,11 @@ export default function DispatchPageV2({
   }
 
   const isReferencePanel = activeTab !== "board" && viewMode === "day";
+  const onDayBoard = activeTab === "board" && viewMode === "day";
   const readiness = useDispatchReadiness({
     services: data?.services,
     date,
-    active: activeTab === "board" && viewMode === "day" && data?.date === date && !loading && !error,
+    active: onDayBoard && data?.date === date && !loading && !error,
   });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
@@ -1595,7 +1603,7 @@ export default function DispatchPageV2({
           The Schedule h1 + "+ Add Appointment" pill that used to share this
           row are now lifted into AdminDispatchPage so they sit above the
           centered top-level tab pill. */}
-      {activeTab !== "board" && viewMode === "day" && verifiedRole === "admin" && (
+      {isReferencePanel && isAdminRole && (
         <div className="hidden md:flex justify-end mb-4">
           {" "}
           <Button
@@ -1700,6 +1708,13 @@ export default function DispatchPageV2({
         </div>
       )}
 
+      <RouteFocus
+        viewMode={viewMode} activeTab={activeTab} date={date} dataDate={safeData.date}
+        loading={loading} error={error} offlineSnapshotAt={offlineSnapshotAt} verifiedRole={verifiedRole}
+        isMobile={isMobile} services={services} onReviewVisit={reviewMobileStop}
+        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}
+        unread={outlet?.unreadConversations} owesCompletion={completionResumeMarked}
+      >
       {/* Centered date nav — every tab. */}
       <div className="flex justify-center items-center gap-1.5 mb-4 flex-wrap">
         {" "}
@@ -1797,6 +1812,7 @@ export default function DispatchPageV2({
           </button>
         ))}
       </div>)}
+      </RouteFocus>
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal
@@ -1877,13 +1893,7 @@ export default function DispatchPageV2({
           technicians={technicians} canAssign={verifiedRole === "admin"} owesCompletion={completionResumeMarked}
           onReminderStatusChange={reminderCtx.viewProps.onReminderStatusChange} onEditReminder={reminderCtx.viewProps.onEditReminder} onReassignReminder={reminderCtx.viewProps.onReassignReminder} reminderBusyId={reminderCtx.viewProps.reminderBusyId}
           onRefresh={() => setScheduleRefreshKey((key) => key + 1)}
-          onEdit={(svc) => {
-            if (shouldOpenMobileCompletion(svc)) {
-              handleComplete(svc);
-            } else {
-              setDetailService(svc);
-            }
-          }}
+          onEdit={reviewMobileStop}
           onEnRoute={handleEnRoute}
           onMessage={openCustomerMessages}
           onOpenStopMenu={setStopMenuService}
@@ -2111,7 +2121,7 @@ export default function DispatchPageV2({
       )}
 
       {/* Board tab content */}
-      {viewMode === "day" && activeTab === "board" && (
+      {onDayBoard && (
         <>
           {/* Weather bar — full-bleed, single row */}
           {(() => {
@@ -2197,8 +2207,8 @@ export default function DispatchPageV2({
               date-column TimeGridDays since tech-by-tech granularity isn't
               meaningful across multiple days. Visual styling on TimeGridDay
               already mirrors TimeGridDays. */}
-          <div className="hidden md:block">
-            {" "}
+          {!isMobile ? (
+          <div>
             {/* Grid (the time grid) or Route (a stop list per technician):
                 the same day payload, the choice remembered in this browser. */}
             <div className="flex justify-end px-3 py-2">
@@ -2235,9 +2245,8 @@ export default function DispatchPageV2({
             />
             )}{" "}
           </div>
-          {/* Mobile: inline scrollable day list (replaces the multi-day calendar) */}
-          <div className="md:hidden">
-            {" "}
+          ) : (
+          <div>
             <MobileDispatchList
               mode="day"
               date={date}
@@ -2250,13 +2259,7 @@ export default function DispatchPageV2({
               } : undefined}
               services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
               onRefresh={() => fetchSchedule(date)}
-              onEdit={(svc) => {
-                if (shouldOpenMobileCompletion(svc)) {
-                  handleComplete(svc);
-                } else {
-                  setDetailService(svc);
-                }
-              }}
+              onEdit={reviewMobileStop}
               onEnRoute={handleEnRoute}
               onMessage={openCustomerMessages}
               onOpenStopMenu={setStopMenuService}
@@ -2268,7 +2271,8 @@ export default function DispatchPageV2({
                 })
               }
             />{" "}
-          </div>{" "}
+          </div>
+          )}
         </>
       )}
 

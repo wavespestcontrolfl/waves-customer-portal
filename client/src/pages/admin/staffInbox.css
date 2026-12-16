@@ -1,0 +1,51 @@
+/* Staff inbox only. Waves Admin palette per docs/design/DECISIONS.md (2026-12-15). */
+.staff-inbox-sms > .bg-white {
+  background: var(--surface-primary, #ffffff); border: 1px solid var(--border-default, #d7e4ef);
+  border-radius: 14px; box-shadow: var(--waves-shadow-panel, 0 1px 2px rgba(27, 44, 91, 0.04));
+}
+.admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded] {
+  background: var(--waves-gold, #ffd700); border: 1px solid var(--waves-gold-border, #e0bd00); color: var(--waves-gold-ink, #04395e);
+  border-radius: 10px; min-height: 44px; font-size: 14px; font-weight: 600; text-transform: none; letter-spacing: 0;
+}
+.admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
+.admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:active:not(:disabled) { background: var(--waves-gold-active, #e5bf00); }
+.staff-inbox-sms > .mb-3 > input { border-radius: 10px; border-color: var(--border-default, #d7e4ef); background: var(--surface-primary, #ffffff); text-overflow: ellipsis; }
+.staff-inbox-sms .staff-inbox-row button[title="Open customer profile"] {
+  appearance: none; background: transparent; border: 0; padding: 0; min-width: 0;
+}
+.staff-inbox-sms .staff-inbox-row > [aria-hidden] {
+  border-radius: 9999px; background: var(--waves-ice, #e3f5fd); border: 1px solid var(--waves-ice-border, #b8e3fa); color: var(--waves-navy, #1b2c5b); font-weight: 600;
+}
+.staff-inbox-sms .staff-inbox-row > .flex-1 > div:first-child :is(button, span.truncate) { color: var(--waves-navy, #1b2c5b); }
+.staff-inbox-sms .staff-inbox-row:hover, .staff-inbox-sms .staff-inbox-row.bg-zinc-50 { background: var(--surface-hover, #edf5fb); }
+.staff-inbox-sms .staff-inbox-row [aria-label="Unread"] { width: 9px; height: 9px; background: var(--waves-ocean, #065a8c); }
+@media (max-width: 767px) {
+  .staff-inbox-sms .staff-inbox-composer-collapsed { display: none; }
+  .staff-inbox-sms > .mb-3, .staff-inbox-sms > .bg-white > .mb-3 { margin-bottom: 8px; }
+  .staff-inbox-sms .staff-inbox-toolbar { gap: 8px; }
+  .staff-inbox-sms .staff-inbox-toolbar button { min-height: 44px; border-radius: 10px; font-size: 14px; text-transform: none; letter-spacing: 0; }
+  .staff-inbox-sms > .mb-3 > input { height: 44px; }
+  .staff-inbox-sms > .bg-white { padding: 12px; }
+  .staff-inbox-sms .staff-inbox-row { padding: 8px 10px; gap: 10px; }
+  .staff-inbox-sms .staff-inbox-row > [aria-hidden] { width: 36px; height: 36px; font-size: 14px; }
+  .staff-inbox-sms .staff-inbox-row > .flex-1 > div:last-child > .flex-1 { font-size: 14px; line-height: 1.35; }
+  .staff-inbox-sms :is(.text-11, .text-12, .text-13) { font-size: 14px; line-height: 1.4; }
+  .staff-inbox-sms .bg-zinc-100.flex { flex-wrap: wrap; gap: 4px 8px; }
+}
+@media (max-width: 359px) {
+  .staff-inbox-sms > .bg-white { padding: 10px; }
+  .staff-inbox-sms .staff-inbox-row { padding: 8px 6px; gap: 8px; }
+  .staff-inbox-sms .staff-inbox-toolbar button { padding-left: 10px; padding-right: 10px; }
+  .staff-inbox-sms .staff-inbox-row button[aria-label^="Mark "] { padding-left: 8px; padding-right: 8px; }
+}
+@media not print {
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms {
+    --surface-primary: #181b1f; --surface-hover: #22262c; --border-default: #2c313a; --waves-navy: #e2ecf8;
+    --waves-ocean: #7dd3fc; --waves-ice: rgba(56, 189, 248, 0.18); --waves-ice-border: rgba(125, 211, 252, 0.35); --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded] { background: var(--waves-gold, #ffd700); border-color: var(--waves-gold-border, #e0bd00); color: var(--waves-gold-ink, #04395e); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row > [aria-hidden] { background: var(--waves-ice); border-color: var(--waves-ice-border); color: var(--waves-navy); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row > .flex-1 > div:first-child :is(button, span.truncate) { color: var(--waves-navy); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row [aria-label="Unread"] { background: var(--waves-ocean); }
+  html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row:hover, html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row.bg-zinc-50 { background: var(--surface-hover); }
+}
