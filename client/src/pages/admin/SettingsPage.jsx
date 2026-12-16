@@ -227,6 +227,31 @@ const OWNER_ONLY_SETTINGS_LEAVES = [
   "system",
 ];
 
+function trackSettingsTab(leafKey) {
+  trackAdminPageView({
+    pathname: "/admin/settings",
+    search: `?tab=${leafKey}`,
+    authoritative: true,
+  });
+}
+
+function PhoneSettingsPicker({ groups, active, onSelect }) {
+  return (
+    <div className="mb-4 md:hidden">
+      <Select aria-label="Go to setting" className="w-full min-h-11 text-16" value={active}
+        onChange={(event) => onSelect(event.target.value)}>
+        {groups.map((group) => (
+          <optgroup key={group.key} label={group.label}>
+            {group.tabs.map((key) => (
+              <option key={key} value={key}>{SETTINGS_LEAF_META[key].label}</option>
+            ))}
+          </optgroup>
+        ))}
+      </Select>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
   const [health, setHealth] = useState(null);
@@ -257,11 +282,7 @@ export default function SettingsPage() {
     if (!force && !confirmLeaveIfGuarded()) return;
     setTab(leafKey);
     tabRef.current = leafKey;
-    trackAdminPageView({
-      pathname: "/admin/settings",
-      search: `?tab=${leafKey}`,
-      authoritative: true,
-    });
+    trackSettingsTab(leafKey);
   };
 
   // Mobile section links change ?tab= on the already-mounted page (the mobile
@@ -296,20 +317,22 @@ export default function SettingsPage() {
       setTab("general");
       tabRef.current = "general";
     }
-    trackAdminPageView({
-      pathname: "/admin/settings",
-      search: `?tab=${tabRef.current}`,
-      authoritative: true,
-    });
+    trackSettingsTab(tabRef.current);
   }, [searchParams]);
 
   useEffect(() => {
-    // Account identity must survive a separate health-service outage. Each
-    // read settles independently; the profile remains server-authoritative.
-    Promise.allSettled([
-      fetch(`${API_BASE}/health`).then((r) => r.json()).then(setHealth),
-      adminFetch("/admin/auth/me").then(setUser),
-    ]).then(() => setLoading(false));
+    // Only the verified profile gates the settings page. System status
+    // is optional and can finish after the controls are ready.
+    let current = true;
+    fetch(`${API_BASE}/health`).then((r) => r.json())
+      .then((status) => { if (current) setHealth(status); })
+      .catch(() => { if (current) setHealth(null); });
+    adminFetch("/admin/auth/me").catch(() => null).then((profile) => {
+      if (!current) return;
+      setUser(profile);
+      setLoading(false);
+    });
+    return () => { current = false; };
   }, [profileAttempt]);
 
   // A ?tab= deep link into an owner-only group resolves to General once the
@@ -351,8 +374,10 @@ export default function SettingsPage() {
     visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
 
   return (
-    <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
+    <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary staff-settings">
+      <PhoneSettingsPicker groups={visibleGroups} active={shownTab} onSelect={selectTab} />
       <AdminCommandHeader
+        className="hidden md:block"
         variant="workspace"
         title="Settings"
         icon={SettingsIcon}

@@ -6682,7 +6682,7 @@ function CustomerProfileBilling({
         <SectionTitle>Invoices ({invoices.length})</SectionTitle>
       )}
       {invoices.length > 0 ? (
-        <Table className="mb-5">
+        <Table className="mb-5" layout="records">
 
           <THead>
 
@@ -6708,14 +6708,14 @@ function CustomerProfileBilling({
                     </a>
                   </TD>
                 )}
-                <TD>{fmtDate(inv.created_at || inv.invoice_date)}</TD>
-                <TD align="right" className="u-nums">
+                <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
+                <TD align="right" className="u-nums" data-label="Amount">
                   {fmtCurrency(inv.amount_due)}
                 </TD>
-                <TD align="right" className="u-nums">
+                <TD align="right" className="u-nums" data-label="Paid">
                   {fmtCurrency(inv.amount_paid)}
                 </TD>
-                <TD>
+                <TD data-label="Status">
                   {" "}
                   <Badge tone={invoiceStatusTone(inv)}>
                     {inv.status}
@@ -11489,6 +11489,20 @@ function useCustomerMessages({
   };
 }
 
+function scrollWorkspaceTabTarget(panel, tabsAnchor, selector) {
+  const target =
+    typeof selector === "string" ? panel?.querySelector(selector) : null;
+  if (target) {
+    if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    target.scrollIntoView?.({ block: "start", behavior: "instant" });
+    target.focus?.({ preventScroll: true });
+    return;
+  }
+  if (panel && tabsAnchor) {
+    panel.scrollTo?.({ top: tabsAnchor.offsetTop + 1, behavior: "instant" });
+  }
+}
+
 function useCustomerProfileNavigation({
   profileReloadKey,
   initialTab,
@@ -11596,16 +11610,11 @@ function useCustomerProfileNavigation({
       document.removeEventListener("touchstart", handler);
     };
   }, [menuOpen]);
-  const changeWorkspaceTab = (next) => {
+  const changeWorkspaceTab = (next, targetSelector) => {
     if (!requestTabChange(next)) return;
-    requestAnimationFrame(() => {
-      if (panelRef.current && tabsAnchorRef.current) {
-        panelRef.current.scrollTo({
-          top: tabsAnchorRef.current.offsetTop + 1,
-          behavior: "instant",
-        });
-      }
-    });
+    requestAnimationFrame(() =>
+      scrollWorkspaceTabTarget(panelRef.current, tabsAnchorRef.current, targetSelector),
+    );
   };
   useEffect(() => {
     if (!embedded || loading || typeof IntersectionObserver === "undefined")

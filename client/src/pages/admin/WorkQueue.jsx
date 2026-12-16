@@ -154,10 +154,13 @@ export default function WorkQueue() {
 
   return (
     <div className="min-w-0 max-w-full space-y-5 overflow-x-hidden pb-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="min-w-0">
           <h2 className="m-0 text-16 font-semibold text-[var(--waves-navy)]">Work queue</h2>
         </div>
+        <Link className="u-focus-ring order-last flex w-full min-h-11 items-center justify-between gap-1 rounded-md bg-[var(--waves-ice)] px-3 text-14 font-medium text-[var(--waves-navy)] no-underline hover:underline md:order-none md:ml-auto md:w-auto" to="/admin/pipeline?tab=estimates&filter=awaiting_approval">
+          Quotes awaiting approval <ChevronRight size={16} aria-hidden="true" />
+        </Link>
         <Button size="sm" variant="secondary" onClick={loadAll} className="min-h-[44px] gap-1.5 text-14 md:min-h-0">
           <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} aria-hidden="true" />Refresh
         </Button>

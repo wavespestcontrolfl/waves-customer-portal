@@ -1,3 +1,4 @@
+import { tabTimingSummary } from "../../hooks/useMobileTabTiming";
 /*
  * PortalUsageTab — Settings → Advanced → Portal Usage.
  * Reads the first-party page-view log written by AdminLayoutV2.
@@ -80,6 +81,28 @@ function topSource(sources) {
   return entries[0][0];
 }
 
+function PhoneTabTimings() {
+  const rows = tabTimingSummary();
+  if (!rows.length) return null;
+  return (
+    <section className="rounded-lg border border-hairline border-zinc-200 bg-white p-4">
+      <h3 className="text-16 font-medium text-ink-primary">Phone tab speed</h3>
+      <p className="mt-1 text-14 text-ink-secondary">
+        Median time from tap to loaded list. Only the last 50 successful opens per screen in this tab count.
+        Reloading clears these times.
+      </p>
+      <dl className="mt-3 divide-y divide-zinc-200 text-14 text-ink-primary">
+        {rows.map(({ name, count, median, p95 }) => (
+          <div key={name} className="flex flex-wrap justify-between gap-2 py-2">
+            <dt>{name} <span className="text-ink-secondary">({count})</span></dt>
+            <dd className="font-medium tabular-nums">{median} ms{p95 != null && ` · p95 ${p95} ms`}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export default function PortalUsageTab({ canAdmin }) {
   const [days, setDays] = useState(30);
   const [scope, setScope] = useState("me");
@@ -134,12 +157,12 @@ export default function PortalUsageTab({ canAdmin }) {
       <div>
         <h2 className="text-18 leading-[1.35] font-medium text-zinc-900">Portal usage</h2>
         <p className="mt-1 max-w-2xl text-ui-body text-ink-secondary">
-          Which admin pages actually get used, how regularly, and how you reach
-          them — collected privately in your own database (page names only,
-          never customer data). Use it to decide what deserves the dashboard
-          and the mobile tabs.
+          See how often staff open each page and how they get there.
+          The report tracks page names and navigation, without customer details.
         </p>
       </div>
+
+      <PhoneTabTimings />
 
       <div className="flex flex-wrap gap-2">
         {WINDOWS.map((window) => (

@@ -92,3 +92,20 @@ describe("SettingsPage on mobile without ?tab=", () => {
     expect(screen.getByRole("button", { name: "Advanced" })).toBeInTheDocument();
   });
 });
+
+it("shows staff settings even if the separate system status read never returns", async () => {
+  const respond = fetch.getMockImplementation();
+  fetch.mockImplementation((url, ...args) => url === "/api/health" ? new Promise(() => {}) : respond(url, ...args));
+  mountMobile("/admin/settings");
+  expect(await screen.findByText("Company info")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Integrations" })).toBeInTheDocument();
+});
+
+it.each([["admin", 11], ["technician", 2]])("limits the setting picker to the %s's own sections", async (role, count) => {
+  userRole = role;
+  mountMobile("/admin/settings");
+  const picker = await screen.findByRole("combobox", { name: "Go to setting" });
+  expect(picker.options).toHaveLength(count);
+  fireEvent.change(picker, { target: { value: "usage" } });
+  expect(await screen.findByRole("heading", { name: "Portal usage" })).toBeInTheDocument();
+});

@@ -353,3 +353,23 @@ describe('MobileAppointmentDetailSheet 1-tap Message jump and anti-slop controls
     cleanup();
   });
 });
+
+describe('mobile access to appointment availability', () => {
+  it.each([
+    ['confirmed', true, true], ['pending', true, true], ['confirmed', false, false],
+    ['completed', true, false], ['cancelled', true, false], ['no_show', true, false],
+  ])('opens the existing rescheduler only for eligible office visits (%s, admin=%s)', (status, adminActions, visible) => {
+    const onReschedule = vi.fn();
+    try {
+      render(<MobileAppointmentDetailSheet service={{ ...baseService, status }}
+        adminActions={adminActions} onReschedule={onReschedule} onClose={vi.fn()} />);
+      const button = screen.queryByRole('button', { name: 'Reschedule' });
+      if (!visible) return expect(button).toBeNull();
+      expect(button).toBeTruthy();
+      fireEvent.click(button);
+      expect(onReschedule).toHaveBeenCalledWith(expect.objectContaining({ id: 55, status }));
+    } finally {
+      cleanup();
+    }
+  });
+});

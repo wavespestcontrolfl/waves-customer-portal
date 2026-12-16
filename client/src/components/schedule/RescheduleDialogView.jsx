@@ -15,6 +15,8 @@ import {
   Select,
   UiSurface,
 } from "../ui";
+import { formatTimeWindow } from "./timeWindow";
+import { formatETDateOnly } from "../../lib/timezone";
 import AvailabilityStrip, { stripCoversRouteWarning } from "./AvailabilityStrip";
 import SlotConflictNotice from "./SlotConflictNotice";
 import { seriesMoveSummary } from "./seriesMove";
@@ -28,7 +30,7 @@ function ToldBadge({ service }) {
 }
 
 // The "Customer asked for this time" box. The phone-script line is NOT here: each suggested option and
-// the custom picker judge their own slot (OptionHint), because "Select" moves the visit at once and a single window-level line
+// the custom picker judge their own slot (OptionHint), because "Move here" moves the visit at once and a single window-level line
 // could contradict the option staff really pick.
 function AskedTimeField({ checked, onChange, disabled }) {
   return (
@@ -55,6 +57,20 @@ function OptionHint({ checked, service, option, date, start, testId = "option-hi
     originalDate: service.scheduledDate,
   };
   return <p data-testid={testId} className="mt-1 text-ui-body text-ink-secondary">{askedTimeHint(checked, slot)}</p>;
+}
+
+function CurrentVisit({ service }) {
+  const windowLabel = formatTimeWindow(service.windowStart, service.windowEnd) || service.windowDisplay;
+  return (
+    <div className="space-y-1 break-words text-14 text-ink-secondary">
+      <p className="text-16 font-medium text-ink-primary">{service.customerName}</p>
+      <p>{service.serviceType}<ToldBadge service={service} /></p>
+      {service.scheduledDate && <p>Current visit · {formatETDateOnly(String(service.scheduledDate).slice(0, 10), {
+        weekday: "short", month: "short", day: "numeric", year: "numeric",
+      })}{windowLabel && ` · ${windowLabel}`}</p>}
+      {typeof service.address === "string" && <p>{service.address}</p>}
+    </div>
+  );
 }
 
 export default function RescheduleDialogView({
@@ -95,13 +111,10 @@ export default function RescheduleDialogView({
 }) {
   return (
     <UiSurface density="comfortable">
-      <Dialog open onClose={onClose} layer={1000} aria-label="Reschedule service">
+      <Dialog open className="admin-shell-v2 staff-visit-move" onClose={onClose} layer={1000} aria-label="Reschedule service">
         <DialogHeader><DialogTitle>Reschedule service</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
-          <p className="text-ui-body text-ink-secondary">
-            {service.customerName} — {service.serviceType}
-            <ToldBadge service={service} />
-          </p>
+          <CurrentVisit service={service} />
           <Field label="Reason">
             <Select value={reason} onChange={(event) => setReason(event.target.value)}>
               {reasons.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
@@ -166,7 +179,9 @@ export default function RescheduleDialogView({
                     </div>
                     <OptionHint checked={customerAskedTime} service={service} option={option} />
                   </div>
-                  <Button onClick={() => handleReschedule(option)} disabled={sending}>Select</Button>
+                  <Button className="w-full sm:w-auto" onClick={() => handleReschedule(option)} disabled={sending}>
+                    {notificationType === "sms" ? "Move and text customer" : "Move here"}
+                  </Button>
                 </CardBody></Card>
               ))}
             </div>

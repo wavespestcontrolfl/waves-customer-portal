@@ -1,3 +1,4 @@
+import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 // client/src/pages/admin/DispatchPageV2.jsx
 //
@@ -1170,6 +1171,13 @@ export default function DispatchPageV2({
     setLawnFastService(null);
     setAssessmentFastService(null);
   };
+  // Close the body-level details portal before opening the next panel.
+  // Otherwise an inline panel such as checkout can open behind that portal.
+  const leaveVisitDetails = (open) => (service) => {
+    closeFastSheetsBehindDetails();
+    setDetailService(null);
+    open(service);
+  };
   const closeFastSheet = (setSheetService) => (options) => {
     setSheetService(null);
     if (options?.refresh) {
@@ -1420,10 +1428,12 @@ export default function DispatchPageV2({
 
   const isReferencePanel = activeTab !== "board" && viewMode === "day";
   const onDayBoard = activeTab === "board" && viewMode === "day";
+  const dayReady = onDayBoard && data?.date === date && !loading && !error;
+  useTabReady("schedule", dayReady, !offlineSnapshotAt);
   const readiness = useDispatchReadiness({
     services: data?.services,
     date,
-    active: onDayBoard && data?.date === date && !loading && !error,
+    active: dayReady,
   });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
@@ -2785,32 +2795,10 @@ export default function DispatchPageV2({
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
-          onEdit={(svc) => {
-            closeFastSheetsBehindDetails();
-            setDetailService(null);
-            setEditingService(svc);
-          }}
-          onTreatmentPlan={(svc) => {
-            closeFastSheetsBehindDetails();
-            // Same trap as onReviewCheckout: close the detail sheet before the
-            // panel opens so it never stacks under the body-level portaled
-            // sheet. (Only this in-detail entry point needs it — the grid
-            // onTreatmentPlan handlers fire with no detail sheet open.)
-            setDetailService(null);
-            openTreatmentPlan(svc);
-          }}
-          onReviewCheckout={(svc) => {
-            closeFastSheetsBehindDetails();
-            // Close the detail sheet before opening checkout. The detail sheet
-            // portals to document.body (z-100), while the checkout sheet renders
-            // inline in this tree (z-105) where an ancestor stacking context
-            // traps it beneath the body-level portal — so leaving the detail
-            // sheet mounted opens checkout *behind* it and the CTA reads dead.
-            // Every other detail transition (edit/complete/book-next) already
-            // closes the detail sheet; this one was the lone omission.
-            setDetailService(null);
-            setCheckoutService(svc);
-          }}
+          onReschedule={leaveVisitDetails(setRescheduleService)}
+          onEdit={leaveVisitDetails(setEditingService)}
+          onTreatmentPlan={leaveVisitDetails(openTreatmentPlan)}
+          onReviewCheckout={leaveVisitDetails(setCheckoutService)}
           onCompleteService={(svc) => {
             // Complete from Details over an open fast sheet: back to that sheet,
             // its entries intact, rather than opening a second completion.

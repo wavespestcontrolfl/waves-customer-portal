@@ -1,3 +1,4 @@
+import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import React, {
@@ -1290,6 +1291,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [deletingLeadId, setDeletingLeadId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [pipelineLoadState, setPipelineLoadState] = useState("loading");
+  useTabReady("pipeline", tab === "pipeline", pipelineLoadState === "success");
   const [pipelineLoadError, setPipelineLoadError] = useState(null);
   const hasLoadedLeadsRef = useRef(false);
   const [loadError, setLoadError] = useState(null);
@@ -1418,8 +1420,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   useEffect(() => {
     if (!tableControlsEnabled || pipelineLoadState !== "success") return;
     const lastPage = Math.max(1, Math.ceil(leadsTotal / filters.pageSize));
-    if (filters.page > lastPage)
-      setFilters((current) => ({ ...current, page: lastPage }));
+    if (filters.page > lastPage) setFilters((current) => ({ ...current, page: lastPage }));
   }, [
     tableControlsEnabled,
     pipelineLoadState,
