@@ -107,10 +107,13 @@ async function seedGroupEnRouteCovered(row) {
   }
   const floor = attemptFloorOf(svcs, row.en_route_at);
   if (floor) {
-    const logs = await db('sms_log').where({ customer_id: row.customer_id, message_type: 'tech_en_route' })
+    const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+    const logs = await excludeUnresolvedSendReservations(
+      db('sms_log').where({ customer_id: row.customer_id, message_type: 'tech_en_route' }),
+    )
       .where('created_at', '>=', floor)
       .whereRaw("(metadata->>'scheduled_service_id' = ANY(?) OR metadata->>'notificationEventKey' LIKE ?)", [ids.map(String), `visit:${row.visit_id}:en-route:%`])
-      .whereRaw("coalesce(status, '') not in ('failed', 'undelivered', 'canceled')").pluck('to_phone');
+      .whereRaw("coalesce(status, '') not in ('failed', 'undelivered', 'canceled', 'sending')").pluck('to_phone');
     for (const p of logs) if (p) seen.add(p);
   }
   return seen;
