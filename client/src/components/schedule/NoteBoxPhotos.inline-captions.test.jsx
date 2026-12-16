@@ -164,32 +164,22 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
     await waitFor(() => expect(onEditingChange).toHaveBeenLastCalledWith(false));
   });
 
-  test('TechServicePhotosModal batch upload calls /photos/reconcile when completed-visit upload requires reconciliation', async () => {
-    const visit = { customerId: 'c1', propertyId: 'p1', technicianId: 't1', scheduledDate: '2026-12-15', revision: 'rev-1', status: 'completed' };
-    const reconcileCalls = [];
+  test('TechServicePhotosModal uploads staged batches on open visits and blocks multi-select on completed visits', async () => {
+    const openVisit = { customerId: 'c1', propertyId: 'p1', technicianId: 't1', scheduledDate: '2026-12-15', revision: 'rev-1', status: 'on_site' };
     let uploadIdx = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
       const path = String(url);
       if (path.endsWith('/photo-marks')) return { ok: false, status: 404, json: async () => ({}) };
       if (path.endsWith('/photos') && (!opts?.method || opts.method === 'GET')) {
-        return { ok: true, status: 200, json: async () => ({ photos: [], visit }) };
+        return { ok: true, status: 200, json: async () => ({ photos: [], visit: openVisit }) };
       }
       if (path.endsWith('/photos') && opts?.method === 'POST') {
         uploadIdx += 1;
         return {
           ok: true,
           status: 201,
-          json: async () => ({
-            photo: { id: `up-${uploadIdx}`, staged: false },
-            reconcileRequired: true,
-            serviceRecordId: 'rec-101',
-            visit,
-          }),
+          json: async () => ({ photo: { id: `up-${uploadIdx}`, staged: true }, reconcileRequired: false, visit: openVisit }),
         };
-      }
-      if (path.endsWith('/photos/reconcile') && opts?.method === 'POST') {
-        reconcileCalls.push(JSON.parse(opts.body));
-        return { ok: true, status: 200, json: async () => ({ ok: true }) };
       }
       return { ok: true, status: 200, json: async () => ({}) };
     });
@@ -200,13 +190,12 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
     );
     await waitFor(() => expect(document.querySelector('input[type="file"]')).toBeTruthy());
     const input = document.querySelector('input[type="file"]');
+    expect(input.multiple).toBe(true);
     const f1 = new File(['a'], 'attic-1.jpg', { type: 'image/jpeg' });
     const f2 = new File(['b'], 'attic-2.jpg', { type: 'image/jpeg' });
     fireEvent.change(input, { target: { files: [f1, f2] } });
 
-    await waitFor(() => expect(reconcileCalls).toHaveLength(2));
-    expect(reconcileCalls[0]).toEqual({ expectedServiceRecordId: 'rec-101', expectedVisit: visit });
-    expect(reconcileCalls[1]).toEqual({ expectedServiceRecordId: 'rec-101', expectedVisit: visit });
+    await waitFor(() => expect(uploadIdx).toBe(2));
     expect(screen.getByText('2 photos uploaded')).toBeTruthy();
   });
 
@@ -237,35 +226,25 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
     expect(onCaption).toHaveBeenCalledWith(0, 'Six old traps by truss');
   });
 
-  test('TechServicePhotosModal retains batch receipt on reconciliation failure and retries reconciliation without re-uploading bytes', async () => {
-    const visit = { customerId: 'c1', propertyId: 'p1', technicianId: 't1', scheduledDate: '2026-12-15', revision: 'rev-1', status: 'completed' };
+  test('TechServicePhotosModal stops mid-batch on upload failure, retains failed photo for retry, and reports unprocessed files', async () => {
+    const openVisit = { customerId: 'c1', propertyId: 'p1', technicianId: 't1', scheduledDate: '2026-12-15', revision: 'rev-1', status: 'on_site' };
     let postPhotoCount = 0;
-    let reconcileAttempts = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
       const path = String(url);
       if (path.endsWith('/photo-marks')) return { ok: false, status: 404, json: async () => ({}) };
       if (path.endsWith('/photos') && (!opts?.method || opts.method === 'GET')) {
-        return { ok: true, status: 200, json: async () => ({ photos: [], visit }) };
+        return { ok: true, status: 200, json: async () => ({ photos: [], visit: openVisit }) };
       }
       if (path.endsWith('/photos') && opts?.method === 'POST') {
         postPhotoCount += 1;
+        if (postPhotoCount === 2) {
+          return { ok: false, status: 503, json: async () => ({ error: 'Storage busy' }) };
+        }
         return {
           ok: true,
           status: 201,
-          json: async () => ({
-            photo: { id: `up-${postPhotoCount}`, staged: false },
-            reconcileRequired: true,
-            serviceRecordId: 'rec-102',
-            visit,
-          }),
+          json: async () => ({ photo: { id: `up-${postPhotoCount}`, staged: true }, reconcileRequired: false, visit: openVisit }),
         };
-      }
-      if (path.endsWith('/photos/reconcile') && opts?.method === 'POST') {
-        reconcileAttempts += 1;
-        if (reconcileAttempts === 2) {
-          return { ok: false, status: 409, json: async () => ({ error: 'Report busy, retry reconciliation' }) };
-        }
-        return { ok: true, status: 200, json: async () => ({ ok: true }) };
       }
       return { ok: true, status: 200, json: async () => ({}) };
     });
@@ -281,16 +260,45 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
         files: [
           new File(['a'], 'attic-1.jpg', { type: 'image/jpeg' }),
           new File(['b'], 'attic-2.jpg', { type: 'image/jpeg' }),
+          new File(['c'], 'attic-3.jpg', { type: 'image/jpeg' }),
         ],
       },
     });
 
     const retryBtn = await screen.findByRole('button', { name: 'Retry upload' });
     expect(postPhotoCount).toBe(2);
-    expect(reconcileAttempts).toBe(2);
+    expect(screen.getByText(/1 photo uploaded · 1 remaining not started/)).toBeTruthy();
 
     fireEvent.click(retryBtn);
-    await waitFor(() => expect(reconcileAttempts).toBe(3));
-    expect(postPhotoCount).toBe(2);
+    await waitFor(() => expect(postPhotoCount).toBe(3));
+  });
+
+  test('TechServicePhotosModal enforces single-photo upload on completed visits so reconciliation never deadlocks', async () => {
+    const completedVisit = { customerId: 'c1', propertyId: 'p1', technicianId: 't1', scheduledDate: '2026-12-15', revision: 'rev-1', status: 'completed' };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
+      const path = String(url);
+      if (path.endsWith('/photo-marks')) return { ok: false, status: 404, json: async () => ({}) };
+      if (path.endsWith('/photos') && (!opts?.method || opts.method === 'GET')) {
+        return { ok: true, status: 200, json: async () => ({ photos: [], visit: completedVisit }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    render(
+      <TechServicePhotosModal serviceId="svc-103" customerName="Customer #101" onClose={() => {}} />,
+    );
+    await waitFor(() => expect(document.querySelector('input[type="file"]')).toBeTruthy());
+    const input = document.querySelector('input[type="file"]');
+    expect(input.multiple).toBe(false);
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(['a'], 'attic-1.jpg', { type: 'image/jpeg' }),
+          new File(['b'], 'attic-2.jpg', { type: 'image/jpeg' }),
+        ],
+      },
+    });
+    expect(await screen.findByText(/Completed visits upload one photo at a time/)).toBeTruthy();
   });
 });

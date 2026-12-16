@@ -80,14 +80,17 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
   </>;
 }
 
-function batchOutcomeText(uploaded, skippedCaption) {
-  if (!uploaded) return '';
-  const base = `${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded`;
-  return skippedCaption ? `${base} (typed caption skipped on multi-upload)` : base;
+function batchOutcomeText(uploaded, skippedCaption, stoppedRemaining) {
+  const parts = [];
+  if (uploaded) parts.push(`${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded`);
+  if (skippedCaption && uploaded) parts.push('typed caption skipped on multi-upload');
+  if (stoppedRemaining > 0) parts.push(`${stoppedRemaining} remaining not started — retry or reselect`);
+  return parts.join(' · ');
 }
 
-function useBatchPhotoUpload({ photosCount, photoType, caption, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg }) {
+function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg }) {
   const [batchUploading, setBatchUploading] = useState(false);
+  const completedVisit = visitSnapshot?.status === 'completed';
   const handleFileSelected = useCallback(async (event) => {
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
@@ -101,6 +104,10 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitReadReady, 
       selectPhoto(files[0], { photoType, caption });
       return;
     }
+    if (completedVisit) {
+      setErrorMsg('Completed visits upload one photo at a time so report updates stay reconciled.');
+      return;
+    }
     if (!visitReadReady) {
       setErrorMsg('Visit details did not finish loading — refresh and try again.');
       return;
@@ -109,20 +116,26 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitReadReady, 
     const skippedCount = files.length - batch.length;
     setBatchUploading(true);
     let uploaded = 0;
+    let stoppedRemaining = 0;
     try {
       for (let i = 0; i < batch.length; i += 1) {
         setStatusMsg(`Uploading ${i + 1} of ${batch.length}…`);
         const pending = uploadSelectedPhoto(batch[i], { photoType, caption: '' });
-        if (!pending || !(await pending)) break;
+        if (!pending || !(await pending)) {
+          stoppedRemaining = batch.length - i - 1;
+          break;
+        }
         uploaded += 1;
       }
-      setStatusMsg(batchOutcomeText(uploaded, Boolean(caption.trim())));
-      if (skippedCount > 0) setErrorMsg(`Only ${remaining} photo slot${remaining === 1 ? '' : 's'} left — ${skippedCount} extra skipped.`);
+      setStatusMsg(batchOutcomeText(uploaded, Boolean(caption.trim()), stoppedRemaining));
+      if (skippedCount > 0 && stoppedRemaining === 0) {
+        setErrorMsg(`Only ${remaining} photo slot${remaining === 1 ? '' : 's'} left — ${skippedCount} extra skipped.`);
+      }
     } finally {
       setBatchUploading(false);
     }
-  }, [photosCount, photoType, caption, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg]);
-  return { batchUploading, handleFileSelected };
+  }, [photosCount, photoType, caption, completedVisit, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg]);
+  return { batchUploading, completedVisit, handleFileSelected };
 }
 
 function initialPhotoTypeOf(value) {
@@ -221,8 +234,8 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
     setStatusMsg('');
   }, [pendingPhoto, restoredPending]);
 
-  const { batchUploading, handleFileSelected } = useBatchPhotoUpload({
-    photosCount: photos.length, photoType, caption, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg,
+  const { batchUploading, completedVisit, handleFileSelected } = useBatchPhotoUpload({
+    photosCount: photos.length, photoType, caption, visitSnapshot, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg,
   });
   const anyUploading = [uploading, batchUploading].some(Boolean);
 
@@ -305,7 +318,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
                 placeholder="e.g., Front yard before treatment" disabled={locked} />
             </Field>
             <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={anyUploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add Photos ({photos.length}/{MAX_SERVICE_PHOTOS})</Button>
-            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileSelected} disabled={locked || !visitReadReady} className="tech-visit-file-input" aria-label="Choose service photo" />
+            <input ref={fileInputRef} type="file" accept="image/*" multiple={!completedVisit} onChange={handleFileSelected} disabled={locked || !visitReadReady} className="tech-visit-file-input" aria-label="Choose service photo" />
           </div>
           <PendingPhotoRecovery
             serviceId={serviceId}
@@ -324,7 +337,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
             }}
           />
           {errorMsg && <ActionFeedback error className="tech-visit-feedback">{errorMsg}</ActionFeedback>}
-          {statusMsg && !errorMsg && <p role="status" className="tech-visit-muted">{statusMsg}</p>}
+          {statusMsg && <p role="status" className="tech-visit-muted">{statusMsg}</p>}
           <h3 className="tech-visit-section-title">Attached{!photoListLoading && !loadError ? ` (${photos.length})` : ''}</h3>
           {photoListLoading ? <ActionFeedback className="tech-visit-feedback">Loading…</ActionFeedback> : loadError ? <>
             <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>

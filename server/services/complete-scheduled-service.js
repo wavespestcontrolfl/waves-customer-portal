@@ -3980,7 +3980,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         if (photo && photo.caption != null) {
           photo.caption = String(photo.caption).trim().slice(0, 200) || null;
           if (photo.caption) {
-            for (const v of ActivityIndicators.findBannedCustomerCopy(photo.caption)) {
+            for (const v of [...ActivityIndicators.findBannedCustomerCopy(photo.caption), ...customerCopyViolations(photo.caption)]) {
               captionBannedViolations.add(v);
             }
           }

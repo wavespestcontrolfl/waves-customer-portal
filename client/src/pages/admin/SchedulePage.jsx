@@ -12445,6 +12445,8 @@ const BERMUDA_TEST_PATCH_LINE = "Test patch first: spray a 3x3 ft patch and watc
 // A submit-time preview read gives up after this long and counts as a failed read (the unavailable path).
 const SUBMIT_PREVIEW_TIMEOUT_MS = 8000;
 
+const maxCompletionPhotosFor = (treeShrubCloseoutOn) => (treeShrubCloseoutOn ? 5 : 10);
+
 export function CompletionPanel({
   service,
   products,
@@ -17994,6 +17996,7 @@ export function CompletionPanel({
       ? { ...prev, areas: prev.areas.filter((entry) => entry.area !== area) }
       : prev));
   }
+  const maxCompletionPhotos = maxCompletionPhotosFor(treeShrubCloseoutOn);
   async function handlePhotoSelect(e) {
     // Photo count is a generation input (payload photoCount) — the set is
     // frozen while the model is drafting, same as every typed field
@@ -18003,8 +18006,8 @@ export function CompletionPanel({
       return;
     }
     const files = Array.from(e.target.files || []);
-    if (servicePhotos.length + files.length > 10) {
-      setPhotoAiError("Maximum 10 photos allowed.");
+    if (servicePhotos.length + files.length > maxCompletionPhotos) {
+      setPhotoAiError(`Maximum ${maxCompletionPhotos} photos allowed.`);
       if (photoInputRef.current) photoInputRef.current.value = "";
       return;
     }
@@ -18013,7 +18016,7 @@ export function CompletionPanel({
       try {
         const photo = await prepareCompletionPhoto(file);
         setServicePhotos((prev) => {
-          if (prev.length >= 10) return prev;
+          if (prev.length >= maxCompletionPhotos) return prev;
           return [...prev, photo];
         });
         // The AI photo summary describes a specific photo set — any
@@ -20792,7 +20795,7 @@ export function CompletionPanel({
                   <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
                   <NoteBoxPhotos
                     photos={servicePhotos}
-                    max={10}
+                    max={maxCompletionPhotos}
                     disabled={generating}
                     palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.actionFg }}
                     dictationServiceId={service.id}
@@ -21217,7 +21220,7 @@ export function CompletionPanel({
               </Field>
             )}
             {!quickComplete && !hideServicePhotos && !noteBoxPhotos && (
-              <Field label={`Service photos (${servicePhotos.length}/10)`}>
+              <Field label={`Service photos (${servicePhotos.length}/${maxCompletionPhotos})`}>
                 {" "}
                 <input
                   ref={photoInputRef}
@@ -21230,10 +21233,10 @@ export function CompletionPanel({
                 <button
                   type="button"
                   onClick={() => photoInputRef.current?.click()}
-                  disabled={servicePhotos.length >= 10 || generating}
+                  disabled={servicePhotos.length >= maxCompletionPhotos || generating}
                   style={{
                     ...secondaryPill,
-                    opacity: servicePhotos.length >= 10 || generating ? 0.5 : 1,
+                    opacity: servicePhotos.length >= maxCompletionPhotos || generating ? 0.5 : 1,
                   }}
                 >
                   Add photos
@@ -23324,7 +23327,7 @@ export function CompletionPanel({
               <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: "none" }} />
               <NoteBoxPhotos
                 photos={servicePhotos}
-                max={10}
+                max={maxCompletionPhotos}
                 disabled={generating}
                 palette={{ text: D.text, muted: D.muted, border: D.border, card: D.input, danger: D.red, onDanger: D.white }}
                 dictationServiceId={service.id}
@@ -23709,7 +23712,7 @@ export function CompletionPanel({
               />{" "}
               <button
                 onClick={() => photoInputRef.current?.click()}
-                disabled={servicePhotos.length >= 10 || generating}
+                disabled={servicePhotos.length >= maxCompletionPhotos || generating}
                 style={{
                   ...btnBase,
                   background: "transparent",
@@ -23717,12 +23720,10 @@ export function CompletionPanel({
                   border: `1px solid ${D.teal}44`,
                   height: 40,
                   fontSize: 13,
-                  opacity: servicePhotos.length >= 10 || generating ? 0.5 : 1,
+                  opacity: servicePhotos.length >= maxCompletionPhotos || generating ? 0.5 : 1,
                 }}
               >
-                {" "}
-                Add Photos (
-                {servicePhotos.length}/10)
+                Add Photos ({servicePhotos.length}/{maxCompletionPhotos})
               </button>
               {servicePhotos.length > 0 && (
                 <div

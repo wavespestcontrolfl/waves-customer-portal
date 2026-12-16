@@ -202,6 +202,14 @@ function useStagedPhotoAiDraft({ serviceId, request, photos, enabled, onUpdate, 
   return { describing, describeError, onDescribeWithAi: enabled ? () => runDescribe(photos) : undefined };
 }
 
+function noteBoxPhotoHold({ saving, aiDescribing, describing, removing }) {
+  if (saving) return 'Saving the photo change…';
+  if (aiDescribing) return 'Describing photos with AI…';
+  if (describing) return 'Save or cancel the photo description first.';
+  if (removing) return 'Remove the photo or keep it first.';
+  return '';
+}
+
 export function TechNoteBoxPhotos({
   serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
   nudgeText = null, captionPresets = [], inlineCaptions,
@@ -210,12 +218,9 @@ export function TechNoteBoxPhotos({
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(null);
   const [error, setError] = useState('');
-  const busy = disabled || saving;
   const aiDraft = useStagedPhotoAiDraft({ serviceId, request, photos, enabled: Boolean(inlineCaptions), onUpdate, onChanged });
-  const hold = (saving && 'Saving the photo change…')
-    || (describing && 'Save or cancel the photo description first.')
-    || (removing && 'Remove the photo or keep it first.')
-    || '';
+  const busy = disabled || saving || aiDraft.describing;
+  const hold = noteBoxPhotoHold({ saving, aiDescribing: aiDraft.describing, describing, removing });
   useEffect(() => { onHold(hold); }, [hold, onHold]);
   useEffect(() => () => onHold(''), [onHold]);
   const change = async (photo, options, applied) => {
