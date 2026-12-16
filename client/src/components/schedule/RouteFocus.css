@@ -1,4 +1,4 @@
-/* Scoped strictly to .route-focus (Waves Admin Schedule Day board hero). */
+/* Waves Admin staff palette, docs/design/DECISIONS.md (2026-12-15). */
 .route-focus {
   position: relative;
   overflow: hidden;
@@ -32,7 +32,7 @@
 .route-focus-customer { font-size: 16px; font-weight: 700; line-height: 1.25; color: #ffffff; min-width: 0; overflow-wrap: anywhere; }
 .route-focus-status { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; line-height: 1.25; color: #e0f2fe; max-width: 100%; }
 .route-focus-dot { width: 8px; height: 8px; border-radius: 999px; flex: 0 0 8px; background: #7dd3fc; box-shadow: 0 0 0 4px rgba(125, 211, 252, 0.28); }
-.route-focus-dot--en-route { background: #ffd700; box-shadow: 0 0 0 4px rgba(255, 215, 0, 0.26); }
+.route-focus-dot--en-route { background: var(--waves-gold, #ffd700); box-shadow: 0 0 0 4px rgba(255, 215, 0, 0.26); }
 .route-focus-dot--next { background: #ffffff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22); }
 .route-focus-address { margin: 0; font-size: 25px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; overflow-wrap: anywhere; }
 .route-focus-sub { margin-top: 4px; font-size: 14px; font-weight: 500; line-height: 1.35; color: rgba(255, 255, 255, 0.88); overflow-wrap: anywhere; }
@@ -68,9 +68,10 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 }
 .route-focus-btn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 .route-focus-btn:active { transform: translateY(1px); }
-html.admin-app .route-focus-btn--message { flex: 1 1 0; padding: 0 12px; background: #ffd700; color: #04395e; }
-html.admin-app .route-focus-btn--message:hover { background: #f2cb00; }
-html.admin-app .route-focus-btn--primary { flex: 1.15 1 0; padding: 0 12px; background: #04395e; color: #ffffff; }
+html.admin-app .route-focus-btn--message { flex: 1 1 0; padding: 0 12px; background: var(--waves-gold, #ffd700); color: var(--waves-gold-ink, #04395e); }
+html.admin-app .route-focus-btn--message:hover { background: var(--waves-gold-hover, #f2cb00); }
+html.admin-app .route-focus-btn--message:active { background: var(--waves-gold-active, #e5bf00); }
+html.admin-app .route-focus-btn--primary { flex: 1.15 1 0; padding: 0 12px; background: var(--waves-gold-ink, #04395e); color: #ffffff; }
 html.admin-app .route-focus-btn--primary:hover { background: #032e4d; }
 html.admin-app .route-focus-btn--more { flex: 0 0 48px; width: 48px; padding: 0; background: #032c4a; color: #ffffff; }
 html.admin-app .route-focus-btn--more:hover { background: #022138; }
