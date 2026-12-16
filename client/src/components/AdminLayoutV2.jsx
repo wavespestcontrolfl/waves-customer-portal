@@ -22,6 +22,7 @@ import { prepareInAppReader } from "../lib/tapToPay";
 import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
 import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
 import { Button } from "./ui";
+import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
   Search,
   Sparkles,
@@ -161,14 +162,29 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
   });
 }
 
-function MobilePageTitle({ location }) {
-  const title = location.pathname === "/admin/more"
+function useWorkspaceViewport(location) {
+  const isMobile = useIsMobile();
+  if (!isMobile) return { isMobile, phoneTitle: "" };
+  const phoneTitle = location.pathname === "/admin/more"
     ? ADMIN_NAV_ITEMS.more.label
     : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || "";
+  return { isMobile, phoneTitle };
+}
+
+function MobilePageTitle({ title }) {
   return (
     <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
       {title ? <span className="admin-mobile-title">{title}</span> : null}
     </div>
+  );
+}
+
+function WorkspaceOutlet({ user, unreadConversations, phoneTitle }) {
+  return (
+    <AdminMobileTitleContext.Provider value={phoneTitle}>
+      <Outlet context={{ user, unreadConversations }} />
+      <ScheduleSaveNotice />
+    </AdminMobileTitleContext.Provider>
   );
 }
 
@@ -186,7 +202,7 @@ export default function AdminLayoutV2() {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const isMobile = useIsMobile();
+  const { isMobile, phoneTitle } = useWorkspaceViewport(location);
   // Field navigation lock (TechNavigationLock, mounted in App outside the
   // router): while a visit action is in flight on /admin/today, the field
   // shell disables its own links; the admin shell's sidebar, tab bar, palette
@@ -391,7 +407,7 @@ export default function AdminLayoutV2() {
           {/* No menu button: on a phone the Settings tab is the one full menu
               (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
-          <MobilePageTitle location={location} />
+          <MobilePageTitle title={phoneTitle} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
           <button
             type="button"
@@ -467,7 +483,7 @@ export default function AdminLayoutV2() {
         ref={mainRef}
       >
         {canRenderRoute ? (
-          <><Outlet context={{ user, unreadConversations }} /><ScheduleSaveNotice /></>
+          <WorkspaceOutlet user={user} unreadConversations={unreadConversations} phoneTitle={phoneTitle} />
         ) : (
           <div role={authStatus === "error" ? "alert" : "status"}>
             {authStatus === "error"
