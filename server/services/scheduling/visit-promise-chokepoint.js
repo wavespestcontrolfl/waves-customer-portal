@@ -267,16 +267,17 @@ async function assertAutomatedVisitMovesAllowed(trx, requests, { initiatedBy, no
 
   const changingIds = changing.map((c) => c.row.id);
   await assertNoSignupEmailLock(trx, changingIds, now);
+  if (initiatorClass === 'same_day_tolerant') {
+    await assertNoProofreaderHold(trx, changing);
+  }
 
   const nonPlacement = changing.filter((c) => c.kind !== 'first_placement');
   if (!nonPlacement.length) return { checked: true, changed: changing.length };
 
   const allSameDay = nonPlacement.every((c) => c.kind === 'same_day_shift');
   if (initiatorClass === 'same_day_tolerant' && allSameDay) {
-    await assertNoProofreaderHold(trx, nonPlacement);
     await assertSameDayToldShiftAllowed(trx, nonPlacement, now);
   } else {
-    if (initiatorClass === 'same_day_tolerant') await assertNoProofreaderHold(trx, nonPlacement);
     await assertStrictNotTold(trx, nonPlacement.map((c) => c.row.id), now);
   }
   return { checked: true, changed: changing.length };

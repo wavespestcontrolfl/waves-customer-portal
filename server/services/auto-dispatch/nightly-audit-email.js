@@ -515,15 +515,11 @@ function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
   `, [todayEt, horizonEnd]);
 }
 
-async function loadProofreaderBypassAudit(conn, dayStart, dayEnd) {
-  const bypassWindowStart = new Date(dayStart.getTime() - 24 * 60 * 60 * 1000);
-  try {
-    const audit = await detectProofreaderHoldBypassMoves(conn, bypassWindowStart, dayEnd);
-    return { holdBypasses: audit.holdBypasses || [], unsureMoves: audit.unsureMoves || [] };
-  } catch (err) {
-    logger.warn(`[auto-dispatch-audit] proofreader-hold bypass audit failed (${err.code || err.name || 'error'})`);
-    return { holdBypasses: [], unsureMoves: [] };
-  }
+async function loadProofreaderBypassAudit(conn, nowDate) {
+  const bypassWindowEnd = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const bypassWindowStart = new Date(bypassWindowEnd.getTime() - 48 * 60 * 60 * 1000);
+  const audit = await detectProofreaderHoldBypassMoves(conn, bypassWindowStart, bypassWindowEnd);
+  return { holdBypasses: audit.holdBypasses || [], unsureMoves: audit.unsureMoves || [] };
 }
 
 async function loadNightAuditData(conn, nowDate) {
@@ -548,7 +544,7 @@ async function loadNightAuditData(conn, nowDate) {
   const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
   const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
-  const { holdBypasses: proofreaderHoldBypasses, unsureMoves: proofreaderUnsureMoves } = await loadProofreaderBypassAudit(conn, dayStart, dayEnd);
+  const { holdBypasses: proofreaderHoldBypasses, unsureMoves: proofreaderUnsureMoves } = await loadProofreaderBypassAudit(conn, nowDate);
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);

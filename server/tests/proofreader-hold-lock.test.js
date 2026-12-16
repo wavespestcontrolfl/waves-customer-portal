@@ -21,6 +21,7 @@ const { _internals: dayReplanInternals } = require('../services/day-replan');
 const { _internals: dayReplanApply } = require('../services/day-replan/apply');
 const { assertAutomatedVisitMovesAllowed } = require('../services/scheduling/visit-promise-chokepoint');
 const { detectProofreaderHoldBypassMoves } = require('../services/auto-dispatch/protected-move-audit');
+const nightlyAuditEmail = require('../services/auto-dispatch/nightly-audit-email');
 const { makeDb, row } = require('./helpers/day-replan-db');
 
 const NOW = new Date('2026-12-15T09:40:00Z');
@@ -230,6 +231,28 @@ describe('2. Day-replan planning, apply recheck, and writer-level chokepoint enf
       [{ id: 'v-held-wdo', date: '2026-12-17', windowStart: '16:00' }],
       { initiatedBy: 'day_replan', now: NOW },
     )).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'promise_check_failed' });
+
+    // First placement (null -> timed) on an untimed visit held at null window_start MUST still be blocked for same_day_tolerant
+    const untimedHeld = row('v-untimed', 0.01, 11, { scheduled_date: '2026-12-17', window_start: null, window_end: null });
+    const { conn: uConn } = makeDb({ rows: [untimedHeld] });
+    const uTrx = (table) => {
+      if (table === 'auto_dispatch_audit_logs as a') {
+        const q = {
+          join: () => q,
+          where: () => q,
+          whereIn: () => q,
+          select: async () => [{ scheduled_service_id: 'v-untimed', old_window_start: null }],
+        };
+        return q;
+      }
+      return uConn(table);
+    };
+    Object.assign(uTrx, uConn, { isTransaction: true });
+    await expect(assertAutomatedVisitMovesAllowed(
+      uTrx,
+      [{ id: 'v-untimed', date: '2026-12-17', windowStart: '11:00' }],
+      { initiatedBy: 'day_replan', now: NOW },
+    )).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'proofreader_hold' });
   });
 });
 
@@ -365,5 +388,39 @@ describe('3. Daily live audit (detectProofreaderHoldBypassMoves)', () => {
         reason: 'proofreader-unsure visit',
       },
     ]);
+  });
+
+  test('loadNightAuditData queries a full rolling 48h window (nowDate - 48h .. nowDate) and propagates bypass-audit failures', async () => {
+    const nowAtRun = new Date('2026-12-15T09:40:00Z');
+    const capturedWheres = [];
+    const makeConn = ({ failBypass = false } = {}) => {
+      const conn = (table) => {
+        const q = {
+          join: () => q,
+          leftJoin: () => q,
+          where: (...args) => { if (table === 'reschedule_log as rl') capturedWheres.push(args); return q; },
+          whereIn: () => q,
+          whereNotNull: () => q,
+          whereRaw: () => q,
+          orderBy: async () => [],
+          select: async () => {
+            if (table === 'reschedule_log as rl' && failBypass) throw new Error('bypass_audit_db_down');
+            return [];
+          },
+        };
+        return q;
+      };
+      conn.raw = async () => ({ rows: [] });
+      return conn;
+    };
+
+    await nightlyAuditEmail._private.loadNightAuditData(makeConn(), nowAtRun);
+    const startBound = capturedWheres.find((w) => w[0] === 'rl.created_at' && w[1] === '>=');
+    const endBound = capturedWheres.find((w) => w[0] === 'rl.created_at' && w[1] === '<');
+    expect(startBound[2]).toEqual(new Date('2026-12-13T09:40:00Z'));
+    expect(endBound[2]).toEqual(nowAtRun);
+
+    await expect(nightlyAuditEmail._private.loadNightAuditData(makeConn({ failBypass: true }), nowAtRun))
+      .rejects.toThrow('bypass_audit_db_down');
   });
 });
