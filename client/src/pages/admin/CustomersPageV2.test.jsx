@@ -129,6 +129,29 @@ function VerifiedDirectory({ remountable = false }) {
 }
 
 describe('CustomersPageV2 workflow state', () => {
+  it('opens the directory next tick once and still debounces typing', async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+      vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+      const requests = () => fetch.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/admin/customers?'));
+      render(<React.StrictMode><MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter></React.StrictMode>);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(requests()).toHaveLength(1);
+      const input = screen.getByRole('searchbox', { name: 'Customers search' });
+      fireEvent.change(input, { target: { value: 'Av' } });
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      fireEvent.change(input, { target: { value: 'Avery' } });
+      await act(() => vi.advanceTimersByTimeAsync(299));
+      expect(requests()).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(requests()).toHaveLength(2);
+      expect(requests()[1]).toContain('search=Avery');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['/admin/customers', '/admin/customers?view=intelligence'])('keeps office intelligence out of technician navigation at %s', async (entry) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
