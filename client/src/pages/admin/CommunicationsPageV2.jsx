@@ -1,3 +1,4 @@
+import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
 // Monochrome V2 of CommunicationsPage. Strict 1:1 on endpoints, payloads,
@@ -808,8 +809,7 @@ function ThreadLockNotice({ threadLock, onOverride }) {
 
 // A phone thread can cover several accounts. Never seed a booking from
 // the displayed name, a household guess or only the newest message.
-function ThreadBookingLink({ view, thread, isAdmin, toNumber, selectedCustomerId }) {
-  if (view !== "conversation") return null;
+function threadBookingHref({ thread, isAdmin, toNumber, selectedCustomerId }) {
   const id = thread?.customerId;
   if (!isAdmin || !id || !thread.customerName || !Array.isArray(thread.messages)) return null;
   if (!/^[A-Za-z0-9_-]+$/.test(id) || spamTagState(thread, { canAct: false }).spamTagged) return null;
@@ -819,17 +819,42 @@ function ThreadBookingLink({ view, thread, isAdmin, toNumber, selectedCustomerId
   if (!thread.messages.every((message) => message.customerId === id
     && (!message.linkedCustomerId || message.linkedCustomerId === id)
     && (!message.householdContact || message.householdContact.customerId === id))) return null;
+  return `/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}&chooseTime=1`;
+}
+
+function BookVisitAction({ href, name }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}
+      className={buttonStyles({ variant: "primary", density: "comfortable", className: "min-h-11 shrink-0 no-underline" })}>
+      Book visit<span className="sr-only"> for {name} in a new tab</span>
+    </a>
+  );
+}
+
+function ThreadBookingLink({ view, ...identity }) {
+  if (view !== "conversation") return null;
+  const href = threadBookingHref(identity);
+  if (!href) return null;
+  const { customerName } = identity.thread;
   return (
     <div className="mb-3 flex min-w-0 items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 bg-white p-2 pl-3">
-      <div className="min-w-0 break-words text-14 font-medium text-ink-primary">{thread.customerName}</div>
-      <a
-        href={`/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}&chooseTime=1`}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={buttonStyles({ variant: "primary", density: "comfortable", className: "min-h-11 shrink-0" })}
-      >
-        Book visit<span className="sr-only"> for {thread.customerName} in a new tab</span>
-      </a>
+      <div className="min-w-0 break-words text-14 font-medium text-ink-primary">{customerName}</div>
+      <BookVisitAction href={href} name={customerName} />
+    </div>
+  );
+}
+
+function InboxRowActions({ thread, booking, displayName, children }) {
+  const href = booking && threadBookingHref({ ...booking, thread });
+  const preview = thread.lastMessage.length > 60 ? thread.lastMessage.slice(0, 60) + "…" : thread.lastMessage;
+  return (
+    <div className={cn("flex items-center gap-2", href && "flex-wrap")}>
+      <div className={cn("min-w-0 text-16 md:text-12 truncate leading-snug", href ? "basis-full" : "flex-1",
+        thread.unread ? "text-zinc-900" : "text-ink-secondary")}>
+        {preview || <span className="text-ink-tertiary italic">No messages</span>}
+      </div>
+      {href && <BookVisitAction href={href} name={displayName} />}
+      {children}
     </div>
   );
 }
@@ -1399,6 +1424,74 @@ function SmsInboxToolbar({ composerForcedOpen, composerOpen, onToggleCompose, re
   </div>;
 }
 
+function ConversationFilters({ count, hasMessages, smsIsTechnicianRole, smsSearch, smsFilter,
+  statusFilter, smsLoadedScope, chipCounts, markAllReadFromList, bulkReadBusy, listReadError, onFilter }) {
+  return (
+    <>
+      <div className="flex items-center justify-between mb-3">
+        <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
+          Conversations
+          <span className="ml-2 u-nums">
+            ({count})
+          </span>{" "}
+        </div>{" "}
+        {/* Mark all read covers every text, including older ones not loaded yet, so it
+            shows on the whole list only, whatever the loaded rows hold. */}
+        {/* Office only: a technician reads one thread at a time. */}
+        {!smsIsTechnicianRole && hasMessages && !smsSearch.trim() && smsFilter === "all" && (statusFilter === "all" || statusFilter === "unread")
+          && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered" && (
+          <button
+            type="button"
+            onClick={markAllReadFromList}
+            disabled={bulkReadBusy}
+            className="u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 disabled:hover:bg-white"
+          >
+            Mark all read
+          </button>
+        )}
+      </div>
+      {listReadError && <ActionFeedback error className="mb-3">{listReadError}</ActionFeedback>}
+      {/* Status filter — one dropdown instead of a pill row so it
+          costs a single line on phones; counts ride in the labels. */}
+      <div className="mb-3">
+        <label htmlFor="sms-thread-filter" className="sr-only">
+          Filter conversations
+        </label>
+        <Select
+          id="sms-thread-filter"
+          value={statusFilter}
+          onChange={(e) => onFilter(e.target.value)}
+        >
+          {[
+            { key: "all", label: "All", count: chipCounts.all },
+            { key: "unread", label: "Unread", count: chipCounts.unread },
+            {
+              key: "unanswered",
+              label: "Unanswered",
+              count: chipCounts.unanswered,
+            },
+            { key: "unknown", label: "Unknown", count: chipCounts.unknown },
+            { key: "spam", label: "Spam", count: chipCounts.spam },
+          ].map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              {opt.label} ({opt.count})
+            </option>
+          ))}
+        </Select>
+      </div>
+    </>
+  );
+}
+
+function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage }) {
+  const ready = inboxReady && smsView === "threads" && smsLoadedScope?.search === smsSearch.trim()
+    && smsLoadedScope.statusFilter === statusFilter;
+  const rememberList = usePhoneListPosition(outlet, "communications", place, ready,
+    { statusFilter, search: smsSearch, pages: Math.min(3, smsPage) });
+  const showInboxBooking = ready && outlet?.phoneLists && !smsSearch.trim() && statusFilter === "unanswered";
+  return { rememberList, showInboxBooking };
+}
+
 export function SmsTab({
   active,
   customer = null,
@@ -1415,6 +1508,7 @@ export function SmsTab({
   // still gets the prefilled text/recipient, but sends as a plain manual
   // SMS — the AI draft stays pending for the owner (codex P2).
   const smsOutletContext = useOutletContext();
+  const place = usePhoneListReturn(smsOutletContext, "communications", !customer);
   const location = useLocation();
   const routeNeedsResponse = new URLSearchParams(location.search).get("needsResponse") === "true";
   const smsIsAdminRole = smsOutletContext?.user?.role === "admin";
@@ -1561,7 +1655,7 @@ export function SmsTab({
   // Threading
   const [smsView, setSmsView] = useState("threads");
   const [activeThread, setActiveThread] = useState(null);
-  const [smsSearch, setSmsSearch] = useState("");
+  const [smsSearch, setSmsSearch] = useState(place?.options.search ?? "");
   // Blocked senders (blocked_numbers). /log does not exclude them, so a
   // just-blocked thread would otherwise be rebuilt on reload and keep
   // counting in All / Unknown / Unanswered (codex #4213). A NANP block is
@@ -1573,7 +1667,7 @@ export function SmsTab({
     return new Set(numbers.map(smsThreadKey).filter((key) => key !== "unknown"));
   };
   // PR 4 — status filter chips, reply-from lock.
-  const initialStatusFilter = routeNeedsResponse ? "unanswered" : "all";
+  const initialStatusFilter = routeNeedsResponse ? "unanswered" : place?.options.statusFilter ?? "all";
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const statusFilterRef = useRef(initialStatusFilter);
   const routeLocationKeyRef = useRef(location.key);
@@ -1587,7 +1681,7 @@ export function SmsTab({
   const confirmedReadsRef = useRef([]);
   const [smsHasMore, setSmsHasMore] = useState(false);
   const [smsLoadingMore, setSmsLoadingMore] = useState(false);
-  const smsSearchRef = useRef("");
+  const smsSearchRef = useRef(smsSearch.trim());
   const smsLoadSeqRef = useRef(0);
   // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
   const toSearchSeqRef = useRef(0);
@@ -1605,6 +1699,7 @@ export function SmsTab({
   smsSkipsStatsRef.current = smsIsTechnicianRole;
   const approvalDraftRequestRef = useRef(0);
   const smsPageRef = useRef(1);
+  const returnPages = useRef(place?.options.pages);
   const smsLoadedSearchRef = useRef(null);
   const smsLoadedStatusFilterRef = useRef(null);
   const rewriteContextRef = useRef({
@@ -1734,7 +1829,7 @@ export function SmsTab({
       && requestedStatusFilter === "unanswered"
       && refreshesLoadedDataset
       ? Math.max(page, smsPageRef.current)
-      : page;
+      : options.returnPages || page;
     const loadedPagesRequest = loadedPageCount > page
       ? Promise.all(Array.from({ length: loadedPageCount }, (_, index) => {
         const pageParams = new URLSearchParams(params);
@@ -1858,8 +1953,9 @@ export function SmsTab({
     smsSearchRef.current = smsSearch.trim();
     if (!active || customer) return;
     const t = setTimeout(() => {
-      loadData(smsSearch.trim(), { refresh: true });
-    }, smsSearch.trim() ? 300 : 0);
+      loadData(smsSearch.trim(), { refresh: true, returnPages: returnPages.current });
+      returnPages.current = null;
+    }, smsSearch.trim() && !returnPages.current ? 300 : 0);
     return () => clearTimeout(t);
   }, [active, smsSearch, loadData]);
 
@@ -3661,15 +3757,21 @@ export function SmsTab({
       </div>
     ) : null;
 
-  useTabReady("communications", active, !customer, !loading, !smsLoadError);
+  const inboxReady = active && !customer && !loading && !smsLoadError;
+  const { rememberList, showInboxBooking } = useInboxPosition({
+    outlet: smsOutletContext, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage,
+  });
+  useTabReady("communications", inboxReady);
   if (loading) {
     return (
-      <div className="p-10 text-center text-13 text-ink-secondary">
-        Loading communications…
-      </div>
+      <PhoneListPreview place={place}>
+        <div className="p-10 text-center text-14 text-ink-secondary">Loading communications…</div>
+      </PhoneListPreview>
     );
   }
 
+  const booking = showInboxBooking && { isAdmin: smsIsAdminRole, toNumber, selectedCustomerId };
+  const nameStyle = booking ? "min-w-0 max-w-full whitespace-normal break-words" : "truncate";
   const linkBusy = sending || insertingResched || insertingReservice || !!insertingCustomerLink;
   const runSuggestedAction = (action) => dispatchSuggestedAction(action, {
     insertCustomerLink: handleInsertCustomerLink,
@@ -4514,63 +4616,15 @@ export function SmsTab({
       ) : smsView === "threads" ? (
         <Card className="p-5">
           {" "}
-          <div className="flex items-center justify-between mb-3">
-            {" "}
-            <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
-              Conversations
-              <span className="ml-2 u-nums">
-                ({filteredThreads.length})
-              </span>{" "}
-            </div>{" "}
-            {/* Mark all read covers every text, including older ones not loaded yet, so it
-                shows on the whole list only, whatever the loaded rows hold. */}
-            {/* Office only: a technician reads one thread at a time. */}
-            {!smsIsTechnicianRole && messages.length > 0 && !smsSearch.trim() && smsFilter === "all" && (statusFilter === "all" || statusFilter === "unread")
-              && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered" && (
-              <button
-                type="button"
-                onClick={markAllReadFromList}
-                disabled={bulkReadBusy}
-                className="u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 disabled:hover:bg-white"
-              >
-                Mark all read
-              </button>
-            )}
-          </div>
-          {listReadError && <ActionFeedback error className="mb-3">{listReadError}</ActionFeedback>}
-          {/* Status filter — one dropdown instead of a pill row so it
-              costs a single line on phones; counts ride in the labels. */}
-          <div className="mb-3">
-            <label htmlFor="sms-thread-filter" className="sr-only">
-              Filter conversations
-            </label>
-            <Select
-              id="sms-thread-filter"
-              value={statusFilter}
-              onChange={(e) => {
-                const nextFilter = e.target.value;
-                statusFilterRef.current = nextFilter;
-                setStatusFilter(nextFilter);
-                void loadData(smsSearchRef.current, { statusFilter: nextFilter });
-              }}
-            >
-              {[
-                { key: "all", label: "All", count: chipCounts.all },
-                { key: "unread", label: "Unread", count: chipCounts.unread },
-                {
-                  key: "unanswered",
-                  label: "Unanswered",
-                  count: chipCounts.unanswered,
-                },
-                { key: "unknown", label: "Unknown", count: chipCounts.unknown },
-                { key: "spam", label: "Spam", count: chipCounts.spam },
-              ].map((opt) => (
-                <option key={opt.key} value={opt.key}>
-                  {opt.label} ({opt.count})
-                </option>
-              ))}
-            </Select>
-          </div>
+          <ConversationFilters count={filteredThreads.length} hasMessages={messages.length > 0}
+            smsIsTechnicianRole={smsIsTechnicianRole} smsSearch={smsSearch} smsFilter={smsFilter}
+            statusFilter={statusFilter} smsLoadedScope={smsLoadedScope} chipCounts={chipCounts}
+            markAllReadFromList={markAllReadFromList} bulkReadBusy={bulkReadBusy} listReadError={listReadError}
+            onFilter={(nextFilter) => {
+              statusFilterRef.current = nextFilter;
+              setStatusFilter(nextFilter);
+              void loadData(smsSearchRef.current, { statusFilter: nextFilter });
+            }} />
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
               <div className="p-5 text-center text-13 text-ink-secondary">
@@ -4578,20 +4632,18 @@ export function SmsTab({
               </div>
             ) : (
               filteredThreads.map((t, i) => {
-                const preview = t.lastMessage
-                  ? t.lastMessage.length > 60
-                    ? t.lastMessage.slice(0, 60) + "…"
-                    : t.lastMessage
-                  : "";
                 const hasUnseen = t.unread;
                 const displayName = t.customerName || t.contactPhone;
-                const initials = getInitials(t.customerName || t.contactPhone);
+                const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
                     <SmsThreadSectionHeader statusFilter={statusFilter} threads={filteredThreads} index={i} />
                     <div
+                      data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
+                      data-place-detail={timeAgo(t.lastTimestamp)}
                       onClick={() => {
                         if (sending || uploading || hearing) return;
+                        rememberList();
                         const openedThread = { ...t };
                         setActiveThread(openedThread);
                         setSmsView("conversation");
@@ -4608,12 +4660,12 @@ export function SmsTab({
                       <div className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-sm bg-zinc-100 text-zinc-900 text-14 font-bold u-nums" aria-hidden>{initials}</div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2 mb-0.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className={cn("flex items-center gap-x-1.5 min-w-0", booking && "flex-wrap")}>
                             {t.customerName && t.customerId ? (
                               <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); setSelected360Id(t.customerId); }}
-                                className={cn("text-16 md:text-14 truncate hover:underline text-left text-zinc-900", hasUnseen ? "font-semibold" : "font-normal")}
+                                className={cn("text-16 md:text-14 hover:underline text-left text-zinc-900", nameStyle, hasUnseen ? "font-semibold" : "font-normal")}
                                 title="Open customer profile"
                               >
                                 {t.customerName}
@@ -4625,12 +4677,9 @@ export function SmsTab({
                           </div>
                           {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
-                        <div className="flex items-center gap-2">
-                          <div className={cn("flex-1 min-w-0 text-16 md:text-12 truncate leading-snug", hasUnseen ? "text-zinc-900" : "text-ink-secondary")}>
-                            {preview || <span className="text-ink-tertiary italic">No messages</span>}
-                          </div>
+                        <InboxRowActions thread={t} displayName={displayName} booking={booking}>
                           <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} />
-                        </div>
+                        </InboxRowActions>
                       </div>
                       <div className="w-2 flex-shrink-0 flex justify-center">
                         {hasUnseen && <span className="block w-2 h-2 rounded-full bg-zinc-900" aria-label="Unread" />}

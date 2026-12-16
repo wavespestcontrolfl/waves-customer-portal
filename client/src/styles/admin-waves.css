@@ -204,6 +204,9 @@
     display: flex; gap: 8px; padding: 0 0 10px; flex-wrap: wrap;
   }
   .admin-shell-v2 .ui-workspace-command[data-workspace="Pipeline"] .ui-command-action { flex: 1 0 auto; }
+  /* Keep the row height stable when the section picker makes the tabs scroll. */
+  .admin-shell-v2 .waves-section-row > .ui-workspace-nav { scrollbar-width: none; }
+  .admin-shell-v2 .waves-section-row > .ui-workspace-nav::-webkit-scrollbar { display: none; }
   .admin-shell-v2 .ui-workspace-nav { padding: 0; background: var(--surface-primary); border-radius: 10px; gap: 0; }
   .admin-shell-v2 .ui-workspace-nav-action { padding: 0 7px; border-radius: 0; }
   .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {

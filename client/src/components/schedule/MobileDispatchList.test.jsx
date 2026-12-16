@@ -824,3 +824,20 @@ describe('MobileDispatchList stop menu entry (owner 2026-12-03)', () => {
     expect(onOpenStopMenu).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each([
+  ['available appointment', {}, true],
+  ['technician', { canAssign: false }, false],
+  ['offline snapshot', { offlineSnapshotAt: '2026-07-14' }, false],
+  ['previous day while switching', { dayReady: false }, false],
+  ['finished appointment', { services: [{ ...SERVICE, status: 'completed' }] }, false],
+])('offers the move sheet only for an eligible visit (%s)', (_, overrides, visible) => {
+  const move = vi.fn();
+  render(<MobileDispatchList mode="day" date="2026-07-15" services={[SERVICE]}
+    canAssign onReschedule={move} {...overrides} />);
+  const button = screen.queryByRole('button', { name: 'Reschedule Pat Sample' });
+  if (!visible) return expect(button).toBeNull();
+  fireEvent.click(button);
+  expect(move).toHaveBeenCalledExactlyOnceWith(SERVICE);
+  expect(fetch).not.toHaveBeenCalled();
+});

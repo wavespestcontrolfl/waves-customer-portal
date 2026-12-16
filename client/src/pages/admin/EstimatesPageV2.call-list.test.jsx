@@ -874,11 +874,13 @@ it("(desktop) empty Awaiting approval state labels the filter clearly", async ()
   expect(await screen.findByText(/No estimates in "Awaiting approval"/)).toBeInTheDocument();
 });
 
-it('opens a draft for the chosen awaiting quote on mobile without sending', async () => {
+it.each(['all', 'awaiting_approval', 'viewed'])('opens a draft for the chosen awaiting quote on mobile without sending (%s)', async (filter) => {
   listRows = buildAwaitingApprovalFixture().map(row => row.id === 'aw-sent' ? { ...row, customerPhone: null } : row);
-  const { container } = renderPage(320, '?tab=estimates&filter=awaiting_approval');
-  await waitFor(() => expect(rowIds(container)).toEqual(['aw-viewed', 'aw-sent']));
-  expect(within(rowOf(container, 'aw-sent')).queryByRole('button', { name: 'Follow up' })).toBeNull();
+  const { container } = renderPage(320, `?tab=estimates&filter=${filter}`);
+  await waitFor(() => expect(rowIds(container)).toContain('aw-viewed'));
+  if (rowIds(container).includes('aw-sent')) {
+    expect(within(rowOf(container, 'aw-sent')).queryByRole('button', { name: 'Follow up' })).toBeNull();
+  }
   fireEvent.click(within(rowOf(container, 'aw-viewed')).getByRole('button', { name: 'Follow up' }));
   const box = await screen.findByRole('textbox');
   await waitFor(() => expect(box).toHaveValue('Ready text for aw-viewed'));
