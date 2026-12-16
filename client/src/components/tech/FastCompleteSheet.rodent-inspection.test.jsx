@@ -147,7 +147,7 @@ describe('FastCompleteSheet — Rodent Inspection Mode', () => {
 
     // Who was on site starts blank and blocks Generate until chosen.
     expect(screen.getByText('Who was on site (required)')).toBeTruthy();
-    expect(screen.getByText('Select who was on site.')).toBeTruthy();
+    expect(await screen.findByText('Select who was on site.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Met agent / property manager' }));
     expect(screen.queryByText('Select who was on site.')).toBeNull();
 
