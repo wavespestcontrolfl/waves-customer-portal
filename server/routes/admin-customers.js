@@ -1187,7 +1187,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
   // retain their display deduplication and fallback behavior below.
   if (includeSourceLines) return lines;
 
-  if (lines.length === 1 && lines[0].price == null) {
+  if (lines.length === 1 && lines[0].price == null && !durationState.omittedConflict) {
     lines[0].price = moneyOrNull(estimate.onetime_total, estimate.monthly_total);
     // Same provenance rule as the zero-line fallback below: this price came
     // from the estimate's bare totals, not a per-visit quote line.

@@ -552,6 +552,13 @@ const LEGACY_RECURRING_SHORT_NAMES = {
 const LEGACY_AMBIGUOUS_SHORT_NAMES = new Set(['lawn care', 'mosquito']);
 const DISAMBIGUATED_ONE_TIME_SHORT_NAMES = new Set(['lawn one-time', 'mosquito one-time']);
 const MONTHLY_MOSQUITO_PATTERNS = new Set(['', 'monthly', 'monthly_nth_weekday']);
+const DISAMBIGUATED_RECURRING_PATTERNS = {
+  mosquito_monthly: { labels: new Set(['mosquito', 'mosquito monthly']), patterns: MONTHLY_MOSQUITO_PATTERNS },
+  lawn_care_monthly: { labels: new Set(['lawn monthly']), patterns: new Set(['', 'monthly', 'monthly_nth_weekday']) },
+  lawn_care_6week: { labels: new Set(['lawn 6-wk']), patterns: new Set(['', 'every_6_weeks', 'custom']) },
+  lawn_care_recurring: { labels: new Set(['lawn bi-monthly']), patterns: new Set(['', 'bimonthly', 'bi_monthly', 'every_2_months']) },
+  lawn_care_quarterly: { labels: new Set(['lawn quarterly']), patterns: new Set(['', 'quarterly']) },
+};
 
 async function readRecurringPattern(row, knex, { strict = false } = {}) {
   if (row.recurring_pattern !== undefined) return { ok: true, pattern: row.recurring_pattern };
@@ -567,10 +574,10 @@ async function readRecurringPattern(row, knex, { strict = false } = {}) {
   }
 }
 
-async function isMonthlyMosquitoVisit(row, knex, { strict = false } = {}) {
+async function matchesAllowedRecurringPattern(row, allowedPatterns, knex, { strict = false } = {}) {
   const loaded = await readRecurringPattern(row, knex, { strict });
   if (!loaded.ok) return false;
-  return MONTHLY_MOSQUITO_PATTERNS.has(trimText(loaded.pattern).toLowerCase());
+  return allowedPatterns.has(trimText(loaded.pattern).toLowerCase());
 }
 
 async function shouldAcceptUniqueShortNameMatch(
@@ -588,11 +595,9 @@ async function shouldAcceptUniqueShortNameMatch(
       return false;
     }
   }
-  if (
-    match.service_key === 'mosquito_monthly'
-    && (normalizedLabel === 'mosquito' || normalizedLabel === 'mosquito monthly')
-  ) {
-    return isMonthlyMosquitoVisit(row, knex, { strict });
+  const cadenceRule = DISAMBIGUATED_RECURRING_PATTERNS[match.service_key];
+  if (cadenceRule && cadenceRule.labels.has(normalizedLabel)) {
+    return matchesAllowedRecurringPattern(row, cadenceRule.patterns, knex, { strict });
   }
   return true;
 }
@@ -601,7 +606,7 @@ async function resolveLegacyRecurringShortName(serviceType, row, knex, { strict 
   if (row?.is_recurring !== true) return null;
   const legacyKey = LEGACY_RECURRING_SHORT_NAMES[trimText(serviceType).toLowerCase()];
   if (!legacyKey) return null;
-  if (!(await isMonthlyMosquitoVisit(row, knex, { strict }))) return null;
+  if (!(await matchesAllowedRecurringPattern(row, MONTHLY_MOSQUITO_PATTERNS, knex, { strict }))) return null;
   try {
     const found = await savepointRead(knex, (k) => k('services')
       .where({ service_key: legacyKey })

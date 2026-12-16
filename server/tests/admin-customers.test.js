@@ -831,6 +831,68 @@ describe('admin customers route helpers', () => {
     expect(sixWeekFallback[0].serviceKey).toBe('lawn_care_6week');
     expect(sixWeekFallback[0].cadence).toBe('custom');
     expect(sixWeekFallback[0].intervalDays).toBe(42);
+
+    // 5) Omitting a conflicting line suppresses single-line totals fallback so an unpriced
+    //    recurring line does NOT inherit the omitted one-time line's price.
+    const unpricedAfterOmit = scheduleLinesFromEstimate({
+      id: 'est-no-price-leak',
+      monthly_total: 55,
+      onetime_total: 230,
+      estimate_data: {
+        result: {
+          recurring: {
+            services: [
+              { service: 'lawn_care', name: 'Lawn 6-Wk', frequency: 'every_6_weeks' },
+            ],
+          },
+          oneTime: {
+            items: [
+              { name: 'Mosquito Monthly', price: 230 },
+            ],
+          },
+        },
+      },
+    }, recurringOnlyIndex);
+    expect(unpricedAfterOmit).toHaveLength(1);
+    expect(unpricedAfterOmit[0].serviceKey).toBe('lawn_care_6week');
+    expect(unpricedAfterOmit[0].price).toBeNull();
+
+    // 6) Skipped migration (shared "Mosquito" short_name with mosquito_one_time indexed last)
+    //    never omits an explicitly keyed mosquito_monthly estimate line.
+    const skippedMosqIndex = indexServicesForSchedule([
+      { id: 12, service_key: 'mosquito_monthly', name: 'Monthly Mosquito Control Service', short_name: 'Mosquito', billing_type: 'recurring', frequency: 'monthly' },
+      { id: 13, service_key: 'mosquito_one_time', name: 'One-Time Mosquito Control Service', short_name: 'Mosquito', billing_type: 'one_time' },
+    ]);
+    const explicitMosqLines = scheduleLinesFromEstimate({
+      id: 'est-skipped-mosq',
+      monthly_total: 85,
+      estimate_data: {
+        result: {
+          recurring: {
+            services: [{ serviceKey: 'mosquito_monthly', name: 'Mosquito', frequency: 'monthly', price: 85 }],
+          },
+        },
+      },
+    }, skippedMosqIndex);
+    expect(explicitMosqLines).toHaveLength(1);
+    expect(explicitMosqLines[0].serviceKey).toBe('mosquito_monthly');
+
+    // 7) Misting system installation estimates map to mosquito_misting_install (never mosquito_one_time).
+    const mistingIndex = indexServicesForSchedule([
+      { id: 12, service_key: 'mosquito_monthly', name: 'Monthly Mosquito Control Service', short_name: 'Mosquito Monthly', billing_type: 'recurring', frequency: 'monthly' },
+      { id: 13, service_key: 'mosquito_one_time', name: 'One-Time Mosquito Control Service', short_name: 'Mosquito One-Time', billing_type: 'one_time' },
+      { id: 50, service_key: 'mosquito_misting_install', name: 'Mosquito Misting System Installation', short_name: 'Misting Install', billing_type: 'one_time' },
+    ]);
+    expect(serviceCatalogMatch(
+      { service: 'mosquito_misting_installation', name: 'Standard System Installation' },
+      mistingIndex,
+      { isRecurring: false },
+    )?.service_key).toBe('mosquito_misting_install');
+    expect(serviceCatalogMatch(
+      { service: 'mosquito_misting_installation', name: 'Standard System Installation' },
+      disambiguatedIndex,
+      { isRecurring: false },
+    )).toBeNull();
   });
 
   test('rodent bait falls back to monthly monitoring when the catalog lacks the quarterly row', () => {

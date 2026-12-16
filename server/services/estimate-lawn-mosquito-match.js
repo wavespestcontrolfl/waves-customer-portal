@@ -1,6 +1,7 @@
 'use strict';
 
 const { serviceNameCandidates } = require('./service-completion-profiles');
+const { isMistingSystemIdentity } = require('../utils/mosquito-misting-system');
 
 const LAWN_RECURRING_CADENCE_BY_KEY = {
   lawn_care_monthly: 'monthly',
@@ -42,13 +43,40 @@ function isOneTimeCatalogRow(row, family) {
   return row.billing_type === 'one_time' || row.service_key === ONE_TIME_KEY_BY_FAMILY[family];
 }
 
-function conflictsWithCatalogBilling(name, isRecurring, serviceIndex, normalizeServiceKey) {
+function catalogOwnersForCandidate(candidateKey, serviceIndex, normalizeServiceKey) {
+  const rows = Array.isArray(serviceIndex?.rows) ? serviceIndex.rows : [];
+  if (!rows.length) {
+    const single = serviceIndex?.byName?.get(candidateKey);
+    return single ? [single] : [];
+  }
+  return rows.filter((row) => (
+    normalizeServiceKey(row.name || '') === candidateKey
+    || normalizeServiceKey(row.short_name || '') === candidateKey
+  ));
+}
+
+function hasExplicitNonConflictingMatch(line, matched, isRecurring) {
+  const explicit = Boolean(line?.serviceKey || line?.service_key || line?.key || line?.service);
+  if (!explicit || !matched) return false;
+  const family = lawnMosquitoFamily(matched.service_key);
+  if (!family) return true;
+  const rowIsOneTime = isOneTimeCatalogRow(matched, family);
+  return isRecurring ? !rowIsOneTime : rowIsOneTime;
+}
+
+function conflictsWithCatalogBilling(name, isRecurring, serviceIndex, normalizeServiceKey, matched = null, line = null) {
+  if (hasExplicitNonConflictingMatch(line, matched, isRecurring)) return false;
   for (const candidate of serviceNameCandidates(String(name || '').trim())) {
-    const row = serviceIndex.byName.get(normalizeServiceKey(candidate));
-    const family = row ? lawnMosquitoFamily(row.service_key) : null;
-    if (!family) continue;
-    const rowIsOneTime = isOneTimeCatalogRow(row, family);
-    if (isRecurring ? rowIsOneTime : !rowIsOneTime) return true;
+    const candidateKey = normalizeServiceKey(candidate);
+    if (!candidateKey) continue;
+    const owners = catalogOwnersForCandidate(candidateKey, serviceIndex, normalizeServiceKey)
+      .filter((row) => lawnMosquitoFamily(row.service_key));
+    if (!owners.length) continue;
+    const allConflict = owners.every((row) => {
+      const rowIsOneTime = isOneTimeCatalogRow(row, lawnMosquitoFamily(row.service_key));
+      return isRecurring ? rowIsOneTime : !rowIsOneTime;
+    });
+    if (allConflict) return true;
   }
   return false;
 }
@@ -63,7 +91,22 @@ function matchRecurringLawnCadence(line, matched, serviceIndex, opts, { cadenceF
   return orderedLawnKeysForLine(line).map((k) => serviceIndex.byKey.get(k)).find(Boolean) || null;
 }
 
+function resolveMistingIdentity(line, matched, serviceIndex) {
+  const installLike = String(line?.service || '').toLowerCase() === 'mosquito_misting_installation'
+    || /\binstall/i.test(`${line?.name || ''} ${line?.label || ''} ${line?.displayName || ''}`);
+  if (installLike) return serviceIndex.byKey.get('mosquito_misting_install') || null;
+  return matched && lawnMosquitoFamily(matched.service_key) === 'mosquito' ? null : matched;
+}
+
+function isMistingEstimateLine(line) {
+  return [
+    line?.service, line?.serviceKey, line?.service_key, line?.key,
+    line?.name, line?.label, line?.displayName,
+  ].some((v) => v && isMistingSystemIdentity(v));
+}
+
 function reconcileLawnMosquitoMatch(line, matched, serviceIndex, opts = {}, deps) {
+  if (isMistingEstimateLine(line)) return resolveMistingIdentity(line, matched, serviceIndex);
   const { cadenceFromEstimateLine } = deps;
   const recurring = hasRecurringEstimateEvidence(line, opts, cadenceFromEstimateLine);
   const oneTime = isOneTimeEstimateLine(line, opts, cadenceFromEstimateLine);
@@ -92,7 +135,7 @@ function resolveScheduleCatalogMatch(line, name, isRecurring, serviceIndex, stat
       return { omit: true, matched: null };
     }
   }
-  if (conflictsWithCatalogBilling(name, isRecurring, serviceIndex, deps.normalizeServiceKey)) {
+  if (conflictsWithCatalogBilling(name, isRecurring, serviceIndex, deps.normalizeServiceKey, matched, line)) {
     if (state) state.omittedConflict = true;
     return { omit: true, matched: null };
   }
