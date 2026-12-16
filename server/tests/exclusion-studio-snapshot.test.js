@@ -121,6 +121,16 @@ describe('exclusion-studio-snapshot: sanitization, hide/unhide, locked reuse, sc
     expect(studioConfirmedScopeMatchesEstimate(snap, { result: { oneTime: { items: [{ service: 'general_pest', price: 150 }] } } })).toBe(false);
     // Priced exclusion only covers 20 ft of barrel eave, not 40 ft
     expect(studioConfirmedScopeMatchesEstimate(snap, { inputs: { services: { exclusion: { barrelEaveFt: 20 } } }, result: PRICED_EXCL.result })).toBe(false);
+    // Admin EstimateToolViewV2 engineRequest.options shape: 10 ft priced soft mesh rejects 40 ft studio soft mesh, accepts 10 ft
+    const softSnap = sanitizeExclusionStudioSnapshot({
+      address: ADDRESS,
+      runs: [{ id: 's1', kind: 'mesh_soft', confirmed: true, measuredFeet: 40, points: [{ x: 0.1, y: 0.2 }, { x: 0.6, y: 0.2 }] }],
+      pins: [],
+    }, { estimateId: EST_ID });
+    expect(studioConfirmedScopeMatchesEstimate(softSnap, { engineRequest: { selectedServices: ['EXCLUSION'], options: { exclMeshSoftLF: 10 } }, result: PRICED_EXCL.result })).toBe(false);
+    expect(studioConfirmedScopeMatchesEstimate(softSnap, { engineRequest: { selectedServices: ['EXCLUSION'], options: { exclMeshSoftLF: 40 } }, result: PRICED_EXCL.result })).toBe(true);
+    // Unrecognized carrier with billable studio items fails closed even when an exclusion row exists
+    expect(studioConfirmedScopeMatchesEstimate(softSnap, { result: PRICED_EXCL.result })).toBe(false);
   });
 
   test('save -> freeze (including grouped claimed snapshot) -> public read presigns photoKey without leaking it', async () => {

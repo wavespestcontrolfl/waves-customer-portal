@@ -90,21 +90,30 @@ function sanitizeExclusionStudioSnapshot(raw, { forStorage = false, estimateId =
   if (!runs.length && !pins.length) return null;
   return { version: 1, address: String(raw.address || '').trim().slice(0, 240), imageUrl: safeAerialUrl(raw.imageUrl), imageYear: Number.isInteger(Number(raw.imageYear)) ? Number(raw.imageYear) : null, imageLabel: trustedImageLabel(raw), ...(frame ? { frame } : {}), runs, pins };
 }
-function pricedExclusionInputs(data) {
-  const fromInputs = data?.inputs?.services?.exclusion;
-  if (fromInputs && typeof fromInputs === 'object') return fromInputs;
-  const fromEngine = data?.engineInputs?.services?.exclusion;
-  return fromEngine && typeof fromEngine === 'object' ? fromEngine : null;
+function flatAdminExclusionQuantities(src) {
+  if (!src || typeof src !== 'object') return null;
+  if (!['exclBarrelEaveFt', 'exclMeshSoftLF', 'exclMeshConcreteLF', 'exclStandardWireMesh', 'exclAdvancedWireMesh', 'exclStandardBirdBox', 'exclTileHighBirdBox', 'exclCustomBirdBox', 'exclSealScope', 'exclRoofStyle'].some((k) => src[k] !== undefined)) return null;
+  return { barrelEaveFt: src.exclRoofStyle === 'barrel_tile' ? Number(src.exclBarrelEaveFt || 0) : 0, meshSoftLF: Number(src.exclMeshSoftLF || 0), meshConcreteLF: Number(src.exclMeshConcreteLF || 0), standardWireMeshPoints: Number(src.exclStandardWireMesh || 0), advancedWireMeshPoints: Number(src.exclAdvancedWireMesh || 0), standardBirdBoxes: Number(src.exclStandardBirdBox || 0), tileHighBirdBoxes: Number(src.exclTileHighBirdBox || 0), customBirdBoxes: Number(src.exclCustomBirdBox || 0) };
+}
+const reqSelectsExclusion = (req) => Array.isArray(req?.selectedServices) && req.selectedServices.some((s) => /^(rodent_)?exclusion$/i.test(String(s || '')));
+function rowQuantities(rows) {
+  const qtyRow = rows.find((r) => r && r.quantities && typeof r.quantities === 'object');
+  return qtyRow ? { ...qtyRow.quantities, barrelEaveFt: Number(qtyRow.barrelEaveFt || 0) } : null;
+}
+function pricedExclusionQuantities(data, rows) {
+  const direct = data.inputs?.services?.exclusion || data.engineInputs?.services?.exclusion;
+  if (direct && typeof direct === 'object') return direct;
+  if (reqSelectsExclusion(data.engineRequest)) return flatAdminExclusionQuantities(data.engineRequest.options);
+  return flatAdminExclusionQuantities(data.inputs) || rowQuantities(rows);
 }
 function studioConfirmedScopeMatchesEstimate(snapshot, data) {
   if (!snapshot || !data) return false;
-  const rows = storedRodentExclusionRows(data); const exclIn = pricedExclusionInputs(data);
+  const rows = storedRodentExclusionRows(data); const exclIn = pricedExclusionQuantities(data, rows);
   if (!rows.length && !exclIn) return false;
-  if (!exclIn) return true;
   const totals = {};
   for (const r of snapshot.runs) { const f = RUN_FIELD[r.kind]; if (f) totals[f] = (totals[f] || 0) + Number(r.feet || 0); }
   for (const p of snapshot.pins) { const f = PIN_FIELD[p.category]; if (f) totals[f] = (totals[f] || 0) + 1; }
-  return Object.entries(totals).every(([k, qty]) => Number(exclIn[k] || 0) + 0.2 >= qty);
+  return !Object.keys(totals).length || (Boolean(exclIn) && Object.entries(totals).every(([k, qty]) => Number(exclIn[k] || 0) + 0.2 >= qty));
 }
 function currentFrozenStudio(data, estimate) {
   const frozen = data.exclusionStudioFrozen;
