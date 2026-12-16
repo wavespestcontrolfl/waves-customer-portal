@@ -343,7 +343,7 @@ describe('3. Daily live audit (detectProofreaderHoldBypassMoves)', () => {
         last_name: 'Test',
         city: 'Bradenton',
       },
-      // record_incomplete -> ignored (transient unreadable call)
+      // record_incomplete and a subsequent cached kept_unsure on the same slot -> ignored
       {
         scheduled_service_id: 'v-5',
         initiated_by: 'day_replan',
@@ -356,6 +356,22 @@ describe('3. Daily live audit (detectProofreaderHoldBypassMoves)', () => {
         hold_reason_code: 'PROOFREADER_UNSURE',
         hold_window_start: '13:00:00',
         hold_why: 'record_incomplete',
+        first_name: 'Incomplete',
+        last_name: 'Test',
+        city: 'Bradenton',
+      },
+      {
+        scheduled_service_id: 'v-5',
+        initiated_by: 'day_replan',
+        reason_code: 'day_replan',
+        original_date: '2026-12-19',
+        original_window: '13:00:00-14:00:00',
+        new_date: '2026-12-19',
+        new_window: '14:00-15:00',
+        moved_at: '2026-12-15T09:40:04Z',
+        hold_reason_code: 'PROOFREADER_UNSURE',
+        hold_window_start: '13:00:00',
+        hold_why: 'kept_unsure',
         first_name: 'Incomplete',
         last_name: 'Test',
         city: 'Bradenton',

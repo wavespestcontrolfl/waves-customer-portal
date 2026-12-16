@@ -13,7 +13,9 @@ const OWN_RESCHEDULE_SLACK_BEFORE_MS = 60 * 1000;
 const OWN_RESCHEDULE_SLACK_AFTER_MS = 5 * 1000;
 const PROOFREADER_BYPASS_INITIATORS = Object.freeze(['day_replan', 'booking_make_room']);
 const PROOFREADER_HOLD_AUDIT_CODES = Object.freeze(['PROOFREADER_HOLD', 'PROOFREADER_PERSON_HELD']);
-const PROOFREADER_UNSURE_AUDIT_WHYS = new Set(['model_unsure', 'kept_unsure']);
+// `kept_unsure` caches both `model_unsure` and `record_incomplete`; any real model-unsure
+// visit already carries its original `model_unsure` row on that (visit, date, start) slot.
+const PROOFREADER_UNSURE_AUDIT_WHYS = new Set(['model_unsure']);
 
 function sourceLabelForReschedule(row) {
   if (row?.initiated_by === 'booking_make_room') return 'Booking make-room';
