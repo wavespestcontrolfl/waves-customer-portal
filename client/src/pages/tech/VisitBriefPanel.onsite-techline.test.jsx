@@ -123,4 +123,30 @@ describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c
     expect(card.textContent).not.toContain('8391');
     expect(card.querySelector('a[href^="tel:"], a[href^="sms:"]')).toBeNull();
   });
+
+  it('prefers an active grouped-stop member for on-site actions when an earlier shared member is already completed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const completedMember = { ...SERVICE, id: 'svc-completed', status: 'completed', serviceTypeDisplay: 'Lawn Care' };
+    const activeMember = { ...SERVICE, id: 'svc-active', status: 'confirmed', serviceTypeDisplay: 'General Pest' };
+    const request = vi.fn(async (url) => {
+      if (url.startsWith('/tech/line/replies')) return { setText: null, reply: null, ambiguous: false };
+      return { success: true };
+    });
+    render(
+      <VisitBriefPanel
+        stop={stopOf([completedMember, activeMember])}
+        detail={{ status: 'ready', byService: {} }}
+        techLine={LINE}
+        request={request}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('onsite-set-text-row').querySelector('button'));
+    });
+    expect(request).toHaveBeenCalledWith('/tech/line/set-text', {
+      method: 'POST',
+      body: JSON.stringify({ scheduledServiceId: 'svc-active', kind: 'gate_locked', target: 'onsite' }),
+    });
+    expect(request).toHaveBeenCalledWith('/tech/line/replies?scheduledServiceIds=svc-completed%2Csvc-active&target=onsite');
+  });
 });

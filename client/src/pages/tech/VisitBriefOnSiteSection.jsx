@@ -5,6 +5,7 @@ import { formatETTime } from '../../lib/timezone';
 import { TERMINAL_STATUSES } from './routeStops';
 
 const memberServiceLabel = (m) => m.serviceTypeDisplay || m.serviceType || m.service_type || '';
+const isActiveMember = (m) => Boolean(m && !TERMINAL_STATUSES.has(m.status));
 
 function collectOnSiteEntries(services, fallbackService) {
   const list = Array.isArray(services) && services.length ? services : [fallbackService].filter(Boolean);
@@ -14,6 +15,7 @@ function collectOnSiteEntries(services, fallbackService) {
     if (!contact?.name) continue;
     const key = `${contact.name.trim().toLowerCase()}|${contact.role || ''}`;
     const entry = byKey.get(key) || { key, contact, service: member, visitIds: [], serviceLabels: [] };
+    if (!isActiveMember(entry.service) && isActiveMember(member)) entry.service = member;
     if (member.id) entry.visitIds.push(member.id);
     const label = memberServiceLabel(member);
     if (label && !entry.serviceLabels.includes(label)) entry.serviceLabels.push(label);
