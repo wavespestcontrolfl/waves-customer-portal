@@ -470,12 +470,12 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
     const SIB_ID = '33333333-3333-4333-8333-333333333333';
     const GRP_ID = '44444444-4444-4444-8444-444444444444';
     const todayEt = require('../utils/datetime-et').etDateString(new Date());
-    const makeGroupedConn = (recipients, onsiteRows) => {
+    const makeGroupedConn = (recipients, onsiteRows, customSvcs) => {
       const liveEnRoute = {
         scheduled_date: todayEt, window_start: '09:00', status: 'en_route', track_state: 'en_route',
         en_route_at: new Date(), track_token_expires_at: new Date(Date.now() + 3600000),
       };
-      const svcs = [
+      const svcs = customSvcs || [
         { ...visitRow, ...liveEnRoute, id: VISIT_ID, visit_id: GRP_ID },
         { ...visitRow, ...liveEnRoute, id: SIB_ID, visit_id: GRP_ID },
       ];
@@ -493,6 +493,7 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
         const wh = [];
         const whNot = [];
         const c = {
+          _wh: wh,
           where: jest.fn((...a) => { wh.push(a); return c; }),
           whereNot: jest.fn((...a) => { whNot.push(a); return c; }),
           whereNull: jest.fn(() => c), whereNotNull: jest.fn(() => c),
@@ -535,16 +536,54 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
       expect(spy).toHaveBeenCalledWith(expect.objectContaining({ to: ONSITE_E164, appointmentId: SIB_ID, purpose: 'appointment_reminder_24h' }));
       expect(covered1.has(ONSITE_E164)).toBe(true);
 
-      // 2) En-route on primary fans out to sibling admin_onsite_contact with sibling's own vr_ map link,
-      //    and skips duplicate phone if primary already covered it.
+      // 2) Already-claimed primary (sendOnce returns already_sent) STILL marks phone covered so sibling does not double-text.
       spy.mockClear();
+      const connAlready = makeGroupedConn(
+        [
+          { ...adminRow, id: 'rec-prim-already', scheduled_service_id: VISIT_ID },
+          { ...adminRow, id: 'rec-sib-dup', scheduled_service_id: SIB_ID },
+        ],
+        [
+          { scheduled_service_id: VISIT_ID, phone_key: ONSITE_KEY },
+          { scheduled_service_id: SIB_ID, phone_key: ONSITE_KEY },
+        ],
+      );
+      const origConnAlready = connAlready;
+      const wrappedConnAlready = jest.fn((table) => {
+        const c = origConnAlready(table);
+        if (String(table).startsWith('visit_text_recipients')) {
+          c.update = jest.fn(() => {
+            const matched = c._wh.some((a) => a[0] && a[0].id === 'rec-prim-already');
+            const p = Promise.resolve(matched ? 0 : 1);
+            p.returning = jest.fn(async () => []);
+            return p;
+          });
+        }
+        return c;
+      });
+      wrappedConnAlready.raw = origConnAlready.raw;
+      wrappedConnAlready.transaction = origConnAlready.transaction;
+      const coveredAlready = new Set();
+      await cvr.notifyVisitRecipients({ scheduledServiceId: VISIT_ID, kind: 'reminder_24h', customerId: CUST_ID, coveredPhones: coveredAlready, conn: wrappedConnAlready });
+      expect(coveredAlready.has(ONSITE_E164)).toBe(true);
+      await cvr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: VISIT_ID, kind: 'reminder_24h', customerId: CUST_ID, coveredPhones: coveredAlready, conn: wrappedConnAlready });
+      expect(spy).not.toHaveBeenCalled();
+
+      // 3) En-route ordering: sibling still in track_state='scheduled' is NOT texted prematurely without a map link;
+      //    once sibling transitions to track_state='en_route', it sends with its own vr_ map link and deduplicates.
+      spy.mockClear();
+      const sibSvc = { ...visitRow, id: SIB_ID, visit_id: GRP_ID, scheduled_date: todayEt, window_start: '09:00', status: 'confirmed', track_state: 'scheduled' };
       const conn2 = makeGroupedConn(
         [{ ...adminRow, id: 'rec-sib-enroute', scheduled_service_id: SIB_ID, track_token: VR_TOKEN }],
         [{ scheduled_service_id: SIB_ID, phone_key: ONSITE_KEY }],
+        [{ ...visitRow, id: VISIT_ID, visit_id: GRP_ID, scheduled_date: todayEt, window_start: '09:00', status: 'en_route', track_state: 'en_route', en_route_at: new Date(), track_token_expires_at: new Date(Date.now() + 3600000) }, sibSvc],
       );
       const covered2 = new Set();
       const ctx = { techName: 'Tom', etaMinutes: 15, trackUrlFor: async () => 'https://wvs.co/sibmap' };
-      await cvr.notifyVisitRecipients({ scheduledServiceId: VISIT_ID, kind: 'en_route', customerId: CUST_ID, coveredPhones: covered2, context: ctx, conn: conn2 });
+      await cvr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: VISIT_ID, kind: 'en_route', customerId: CUST_ID, coveredPhones: covered2, context: ctx, conn: conn2 });
+      expect(spy).not.toHaveBeenCalled();
+      // Now applyStopFanOutOrDrivewaySync transitions sibling to en_route with live expiry:
+      Object.assign(sibSvc, { status: 'en_route', track_state: 'en_route', en_route_at: new Date(), track_token_expires_at: new Date(Date.now() + 3600000) });
       await cvr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: VISIT_ID, kind: 'en_route', customerId: CUST_ID, coveredPhones: covered2, context: ctx, conn: conn2 });
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy).toHaveBeenCalledWith(expect.objectContaining({
@@ -557,12 +596,7 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
     } finally {
       spy.mockRestore();
     }
-    const fs = require('fs');
-    const path = require('path');
-    const twilioSrc = fs.readFileSync(path.join(__dirname, '../services/twilio.js'), 'utf8');
-    expect((twilioSrc.match(/notifyGroupedSiblingAdminOnSite/g) || []).length).toBeGreaterThanOrEqual(2);
-    const remSrc = fs.readFileSync(path.join(__dirname, '../services/appointment-reminders.js'), 'utf8');
-    expect(remSrc).toContain('notifyGroupedSiblingAdminOnSite');
-    expect(remSrc).not.toContain("db('visit_text_recipients').where({ scheduled_service_id: scheduledServiceId }).pluck('phone_e164')");
+    const TwilioService = require('../services/twilio');
+    expect(typeof TwilioService.dispatchGroupedSiblingEnRoute).toBe('function');
   });
 });

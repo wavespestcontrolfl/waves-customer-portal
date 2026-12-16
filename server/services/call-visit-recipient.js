@@ -578,12 +578,8 @@ function rowBelongsToVisitCustomer(row, visit) {
 }
 
 async function adminOnSitePhoneStillMatches(row, visit, conn, readOnly) {
-  if (row.source !== ADMIN_ONSITE_SOURCE) return true;
-  const matches = await require('./onsite-contact').visitOnSitePhoneMatches(conn, visit.id, row.phone_key);
-  if (matches) return true;
-  if (!readOnly && typeof conn(TABLE)?.where === 'function') {
-    await conn(TABLE).where({ id: row.id, source: ADMIN_ONSITE_SOURCE }).del().catch(() => {});
-  }
+  if (row.source !== ADMIN_ONSITE_SOURCE || await require('./onsite-contact').visitOnSitePhoneMatches(conn, visit.id, row.phone_key)) return true;
+  if (!readOnly && typeof conn(TABLE)?.where === 'function') await conn(TABLE).where({ id: row.id, source: ADMIN_ONSITE_SOURCE }).del().catch(() => {});
   return false;
 }
 
@@ -752,7 +748,7 @@ async function queueDeferred({ contact, kind, body, result, promiseMeta = {}, re
  * `gate(contact)`: optional per-recipient check by the sender, 'send' (default), 'skip' or 'abort'
  * (the pipeline lost its claim). Never throws into the sender. Returns false only when a gate aborted.
  */
-async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, excludePhones = [], context = {}, dayOnly = false, gate = null, adminOnSiteOnly, coveredPhones = null, conn = db }) {
+async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, excludePhones = [], context = {}, dayOnly = false, gate = null, adminOnSiteOnly, coveredPhones, conn = db }) {
   if (!gateAllowedForNotify(adminOnSiteOnly) || !KINDS[kind] || !scheduledServiceId) return true;
   let contacts;
   try {
@@ -777,18 +773,25 @@ async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, exc
   return true;
 }
 
-/** Fan out `admin_onsite_contact` notices to grouped sibling services sharing `visit_id`, skipping covered phones. */
-async function notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind, customerId, coveredPhones, context = {}, dayOnly = false, stillOwnsClaim, gateFor, conn = db }) {
+async function groupedSiblingIds(conn, scheduledServiceId, kind, includeSelf) {
+  const row = await conn('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
+  if (!row?.visit_id) return [];
+  const q = conn('scheduled_services').where({ visit_id: row.visit_id }).whereIn('status', LIVE_STATUSES);
+  if (!includeSelf) q.whereNot({ id: scheduledServiceId });
+  if (kind === 'en_route') q.where({ track_state: 'en_route' });
+  return q.pluck('id');
+}
+const errTag = (err) => err?.code || err?.name || 'error';
+async function notifyGroupedSiblingAdminOnSite(opts) {
+  const { scheduledServiceId, kind, customerId, coveredPhones, context, dayOnly, stillOwnsClaim, gateFor, includeSelf, conn } = opts;
   if (!onsiteAutoTextsGateLive() || !scheduledServiceId || !KINDS[kind]) return;
-  let sibs = [];
-  try {
-    const row = await conn('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
-    sibs = row?.visit_id ? await conn('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id: scheduledServiceId }).whereIn('status', LIVE_STATUSES).pluck('id') : [];
-  } catch (err) { logger.warn(`[call-visit-recipient] sibling lookup for ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); return; }
+  const dbConn = conn || db;
+  let sibs;
+  try { sibs = await groupedSiblingIds(dbConn, scheduledServiceId, kind, includeSelf === true); } catch (err) { logger.warn(`[call-visit-recipient] sibling lookup for ${scheduledServiceId} skipped: ${errTag(err)}`); return; }
   const seen = coveredPhones || new Set();
   for (const sid of sibs) {
     if (stillOwnsClaim && !(await stillOwnsClaim())) return;
-    await notifyVisitRecipients({ scheduledServiceId: sid, kind, customerId, excludePhones: [...seen], context, dayOnly: dayOnly === true, adminOnSiteOnly: true, gate: gateFor ? gateFor(sid) : null, coveredPhones: seen, conn });
+    await notifyVisitRecipients({ scheduledServiceId: sid, kind, customerId, excludePhones: [...seen], context, dayOnly: dayOnly === true, adminOnSiteOnly: true, gate: gateFor?.(sid) || null, coveredPhones: seen, conn: dbConn });
   }
 }
 
@@ -989,9 +992,7 @@ async function buildMessage(contact, kind, context, dayOnly, conn) {
 }
 
 function recordCoveredPhone(outcome, contact, coveredPhones) {
-  if (!coveredPhones) return;
-  const covered = outcome.skipped ? outcome.reason === 'already-sent' : (outcome.result.visitRecipientQueued || deliveryAccepted(outcome.result));
-  if (covered) coveredPhones.add(contact.phone);
+  if (coveredPhones && (outcome.skipped ? outcome.reason === 'already_sent' : (outcome.result.visitRecipientQueued || deliveryAccepted(outcome.result)))) coveredPhones.add(contact.phone);
 }
 
 async function sendToRecipient({ contact, kind, context, dayOnly, coveredPhones = null, conn }) {

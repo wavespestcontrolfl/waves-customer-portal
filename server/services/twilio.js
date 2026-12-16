@@ -80,16 +80,60 @@ async function buildVisitRecipientTrackUrl(origin, recipientToken) {
   }
 }
 
-async function dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive }) {
+function mergeCoveredPhones(target, served) {
+  if (!target) return null;
+  for (const p of served || []) target.add(p);
+  return target;
+}
+
+async function seedGroupEnRouteCovered(visitId, customerId) {
+  const ids = await db('scheduled_services').where({ visit_id: visitId }).pluck('id');
+  if (!ids.length) return new Set();
+  const seen = new Set();
+  const recs = await db('visit_text_recipients').whereIn('scheduled_service_id', ids).select('phone_e164', 'deliveries');
+  for (const r of recs) {
+    const d = r.deliveries && typeof r.deliveries === 'object' ? r.deliveries : {};
+    if (Object.entries(d).some(([k, v]) => k.startsWith('en_route:') && v !== 'preclaimed_past_stage')) seen.add(r.phone_e164);
+  }
+  const logs = await db('sms_log').where({ customer_id: customerId, message_type: 'tech_en_route' })
+    .whereRaw("(metadata->>'scheduled_service_id' = ANY(?) OR metadata->>'notificationEventKey' LIKE ?)", [ids.map(String), `visit:${visitId}:en-route:%`])
+    .whereRaw("coalesce(status, '') not in ('failed', 'undelivered', 'canceled')").pluck('to_phone');
+  for (const p of logs) if (p) seen.add(p);
+  return seen;
+}
+
+async function resolveSiblingEnRouteInputs(row, ctx) {
+  if (ctx?.coveredPhones) return { coveredPhones: ctx.coveredPhones, techName: ctx.techName || null, etaMinutes: ctx.etaMinutes ?? null };
+  try {
+    const coveredPhones = await seedGroupEnRouteCovered(row.visit_id, row.customer_id);
+    const tech = row.technician_id ? await db('technicians').where({ id: row.technician_id }).first('name').catch(() => null) : null;
+    return { coveredPhones, techName: ctx?.techName || tech?.name || null, etaMinutes: ctx?.etaMinutes ?? null };
+  } catch (err) {
+    logger.warn(`[twilio] grouped en-route covered lookup failed for ${row.id}: ${err.code || err.name || 'error'}`);
+    return null;
+  }
+}
+
+async function dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive, coveredPhones = null }) {
   const vr = require('./call-visit-recipient');
   if (!scheduledServiceId || !vr.onsiteAutoTextsGateLive()) return;
   const holdFn = callbackNumberHoldActive === undefined ? require('./appointment-reminders').callbackNumberHoldActiveForVisit : null;
   if (callbackNumberHoldActive === true || (typeof holdFn === 'function' && await holdFn(scheduledServiceId))) return;
   const origin = publicPortalUrl();
-  const coveredPhones = new Set();
   const context = { techName: formatTechnicianForCustomer({ name: techName }), etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) };
   await vr.notifyVisitRecipients({ scheduledServiceId, kind: 'en_route', customerId, excludePhones: [], adminOnSiteOnly: true, context, coveredPhones });
-  await vr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind: 'en_route', customerId, coveredPhones, context });
+}
+
+async function dispatchGroupedSiblingEnRoute(row, ctx = null) {
+  const vr = require('./call-visit-recipient');
+  if (!row?.id || !row.visit_id || !vr.onsiteAutoTextsGateLive()) return;
+  const holdFn = require('./appointment-reminders').callbackNumberHoldActiveForVisit;
+  if (typeof holdFn === 'function' && await holdFn(row.id)) return;
+  const inputs = await resolveSiblingEnRouteInputs(row, ctx);
+  if (!inputs) return;
+  const origin = publicPortalUrl();
+  const context = { techName: formatTechnicianForCustomer({ name: inputs.techName || 'Your Waves technician' }), etaMinutes: inputs.etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) };
+  await vr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: row.id, kind: 'en_route', customerId: row.customer_id, coveredPhones: inputs.coveredPhones, context, includeSelf: !ctx });
 }
 
 function enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl) {
@@ -2082,7 +2126,7 @@ const fallbackProvenanceStamp = (opts) => ({
    * Phase 1 callers always pass a token (minted by migration backfill);
    * legacy callers that pass nothing still get a sensible bodyless message.
    */
-  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null } = {}) {
+  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null } = {}) {
     const customer = await db("customers").where({ id: customerId }).first();
     // The visit's NON-primary saved property owns the en-route toggle (app
     // property scope, PR 3; enforced under GATE_APP_PROPERTY_TEXTS, shadow-
@@ -2090,7 +2134,7 @@ const fallbackProvenanceStamp = (opts) => ({
     // the caller retries rather than texting on the customer row's answer.
     const prefs = await this._visitPrefsFor(customerId, scheduledServiceId, 'en_route');
     if (!customer) return;
-    if (!prefs?.tech_en_route) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes }); return; }
+    if (!prefs?.tech_en_route) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, coveredPhones: onSiteCoveredPhones }); return; }
 
     // Honor the customer's delivery-channel choice (portal Settings dropdown,
     // notification_prefs.en_route_channel). Account-level — resolved from the
@@ -2120,7 +2164,7 @@ const fallbackProvenanceStamp = (opts) => ({
     const smsAllowed = !!prefs?.sms_enabled;
     // Legacy gate, unchanged for text-first customers: SMS disabled with no
     // email preference means there is nothing to send.
-    if (channel === "sms" && !smsAllowed) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive }); return; }
+    if (channel === "sms" && !smsAllowed) { await dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, techName, etaMinutes, callbackNumberHoldActive, coveredPhones: onSiteCoveredPhones }); return; }
 
     // No tilde: `~` is a GSM-7 EXTENSION character costing TWO slots
     // instead of one, and it was the only extension char anywhere in the
@@ -2357,23 +2401,20 @@ const fallbackProvenanceStamp = (opts) => ({
     return { success: delivered || (channel === 'push' && emailFallbackAccepted) || (callbackNumberHoldActive && emailFallbackAccepted), results, emailSent: emailFallbackAccepted };
     } finally {
       if (visitRecipients) {
-        const coveredPhones = new Set(servedPhones);
-        const trackUrlFor = (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken);
         await visitRecipients.notifyVisitRecipients({
           scheduledServiceId,
           kind: "en_route",
           customerId,
           excludePhones: servedPhones,
-          ...visitRecipients.adminOnlyOpt(visitRecipientMode, coveredPhones),
+          ...visitRecipients.adminOnlyOpt(visitRecipientMode, mergeCoveredPhones(onSiteCoveredPhones, servedPhones)),
           // The person's OWN map-only link (a token minted on their row), never the holder's tracker link: that one
           // opens the report, the invoice and the cards after the visit.
           context: {
             techName: customerTechName,
             etaMinutes,
-            trackUrlFor,
+            trackUrlFor: (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken),
           },
         });
-        await visitRecipients.notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind: "en_route", customerId, coveredPhones, context: { techName: customerTechName, etaMinutes, trackUrlFor } });
       }
     }
   },
@@ -2604,6 +2645,8 @@ const fallbackProvenanceStamp = (opts) => ({
       metadata: { serviceRecordId, templateKey: "service_complete" },
     });
   },
+
+  dispatchGroupedSiblingEnRoute,
 
   // sendBillingReminder removed 2026-07-06 — the WaveGuard monthly
   // pre-charge text is retired (autopay pre-charge notice covers it).
