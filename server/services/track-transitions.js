@@ -413,7 +413,14 @@ async function syncOperationalStatus(svc, toStatus, actorId) {
 const EN_ROUTE_HANDLED_OUTCOMES = new Set(['sent', 'suppressed', 'gate_off', 'already_handled', 'covered']);
 const initEnRouteCoveredPhones = () => (require('./call-visit-recipient').onsiteAutoTextsGateLive() ? new Set() : null);
 const enRouteOnSiteOpt = (coveredPhones) => (coveredPhones ? { onSiteCoveredPhones: coveredPhones } : {});
-const makeEnRouteCtx = (coveredPhones, techName, etaMinutes) => (coveredPhones ? { techName, etaMinutes, coveredPhones } : null);
+
+async function finalizeEnRouteOnSite(svc, { senderRan, coveredPhones, techName, etaMinutes }) {
+  if (!coveredPhones) return null;
+  if (!senderRan) {
+    await TwilioService.dispatchAdminOnSiteEnRoute?.({ scheduledServiceId: svc.id, customerId: svc.customer_id, techName, etaMinutes, coveredPhones });
+  }
+  return { techName, etaMinutes, coveredPhones };
+}
 
 async function maybeDispatchGroupedSiblingEnRoute(result, opts, smsOutcome) {
   if (opts.suppressCustomerSms || !result._row?.visit_id) return;
@@ -569,15 +576,16 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
         throw Object.assign(new Error('lease expired before send'), { leaseExpired: true });
       }
       const coveredPhones = initEnRouteCoveredPhones();
-      enRouteCtx = makeEnRouteCtx(coveredPhones, techName, etaMinutes);
-      const result = await sendTrackTextOnce(svc, 'en_route', () => TwilioService.sendTechEnRoute(
-        svc.customer_id, techName, etaMinutes, trackToken,
-        {
+      let senderRan = false;
+      const result = await sendTrackTextOnce(svc, 'en_route', () => {
+        senderRan = true;
+        return TwilioService.sendTechEnRoute(svc.customer_id, techName, etaMinutes, trackToken, {
           operatorInitiated: ['tech', 'admin'].includes(String(opts.actorType || '')),
           notificationEventKey: enRouteNotificationKey(svc, attemptAt),
           scheduledServiceId: svc.id, ...enRouteOnSiteOpt(coveredPhones),
-        },
-      ), { fence: attemptFence, technicianId: svc.technician_id });
+        });
+      }, { fence: attemptFence, technicianId: svc.technician_id });
+      enRouteCtx = await finalizeEnRouteOnSite(svc, { senderRan, coveredPhones, techName, etaMinutes });
 
       // undefined = deterministic opt-out (tech_en_route off / SMS disabled,
       // twilio.js sendTechEnRoute) — handled, not a retry (codex r9).

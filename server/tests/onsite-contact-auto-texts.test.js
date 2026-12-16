@@ -597,6 +597,110 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
       spy.mockRestore();
     }
     const TwilioService = require('../services/twilio');
+    expect(typeof TwilioService.dispatchAdminOnSiteEnRoute).toBe('function');
     expect(typeof TwilioService.dispatchGroupedSiblingEnRoute).toBe('function');
+  });
+
+  test('repair coverage ignores historical en_route deliveries from an earlier rescheduled slot and restricts sms_log to current attempt', async () => {
+    const SIB_ID = '33333333-3333-4333-8333-333333333333';
+    const GRP_ID = '44444444-4444-4444-8444-444444444444';
+    const currentAt = new Date('2026-12-20T14:00:00.000Z');
+    const smsLogWhere = [];
+    let covered;
+    jest.isolateModules(() => {
+      const fakeDb = jest.fn((table) => {
+        const t = String(table).split(/\s+as\s+/i)[0];
+        const c = {
+          where: jest.fn((...a) => { if (t === 'sms_log') smsLogWhere.push(a); return c; }),
+          whereIn: jest.fn(() => c),
+          whereRaw: jest.fn(() => c),
+          select: jest.fn(async () => {
+            if (t === 'scheduled_services') {
+              return [
+                { id: VISIT_ID, scheduled_date: '2026-12-20', window_start: '09:00', en_route_at: currentAt, track_state: 'en_route' },
+                { id: SIB_ID, scheduled_date: '2026-12-20', window_start: '09:00', en_route_at: new Date('2026-12-15T14:00:00.000Z'), track_state: 'scheduled' },
+              ];
+            }
+            if (t === 'visit_text_recipients') {
+              return [
+                // Old rescheduled slot delivery MUST be ignored:
+                { scheduled_service_id: SIB_ID, phone_e164: ONSITE_E164, deliveries: { 'en_route:2026-12-15T09:00': 'old-tok' } },
+                // Current slot delivery on primary MUST be included:
+                { scheduled_service_id: VISIT_ID, phone_e164: CALL_E164, deliveries: { 'en_route:2026-12-20T09:00': 'cur-tok' } },
+              ];
+            }
+            return [];
+          }),
+          pluck: jest.fn(async () => [BUYER_E164]),
+        };
+        return c;
+      });
+      jest.doMock('../models/db', () => fakeDb);
+      const isolatedTwilio = require('../services/twilio');
+      covered = isolatedTwilio._seedGroupEnRouteCovered({ id: VISIT_ID, visit_id: GRP_ID, customer_id: CUST_ID, en_route_at: currentAt });
+    });
+    const seen = await covered;
+    expect(seen.has(ONSITE_E164)).toBe(false);
+    expect(seen.has(CALL_E164)).toBe(true);
+    expect(seen.has(BUYER_E164)).toBe(true);
+    const createdFloor = smsLogWhere.find((a) => a[0] === 'created_at' && a[1] === '>=');
+    expect(createdFloor).toBeDefined();
+    expect(createdFloor[2].getTime()).toBe(currentAt.getTime() - 5000);
+  });
+
+  test('when GATE_ONE_TEXT_PER_CUSTOMER_DAY covers the buyer without calling sendTechEnRoute, on-site en-route still dispatches independently', async () => {
+    process.env.GATE_ONSITE_CONTACT_AUTO_TEXTS = 'true';
+    let dispatched = null;
+    await new Promise((resolve, reject) => {
+      jest.isolateModules(async () => {
+        try {
+          const fakeTwilio = {
+            sendTechEnRoute: jest.fn(async () => ({ success: true })),
+            dispatchAdminOnSiteEnRoute: jest.fn(async (arg) => { dispatched = arg; arg.coveredPhones?.add(ONSITE_E164); }),
+            dispatchGroupedSiblingEnRoute: jest.fn(async () => {}),
+          };
+          jest.doMock('../services/twilio', () => fakeTwilio);
+          jest.doMock('../services/one-text-per-day', () => ({
+            sendTrackTextOnce: jest.fn(async () => ({ success: true, coveredByDay: true })),
+          }));
+          jest.doMock('../services/geocoder', () => ({ ensureCustomerGeocoded: jest.fn(async () => null) }));
+          jest.doMock('../services/visit-live-activity', () => ({ poke: jest.fn(), pushUpdate: jest.fn(async () => {}) }));
+          jest.doMock('../services/recurring-app-intro-email', () => ({ maybeSendOnEnRoute: jest.fn(async () => {}) }));
+          jest.doMock('../services/street-level-hold', () => ({ isStreetLevelHoldVisit: jest.fn(async () => false) }));
+          const todayEt = require('../utils/datetime-et').etDateString(new Date());
+          const fakeSvc = {
+            id: VISIT_ID, customer_id: CUST_ID, technician_id: 'tech-1', visit_id: null,
+            scheduled_date: todayEt, window_start: '09:00', status: 'confirmed', track_state: 'scheduled',
+            track_view_token: 'tok-1', track_sms_sent_at: null,
+          };
+          const fakeDb = jest.fn((table) => {
+            const c = {
+              where: jest.fn(() => c), whereNull: jest.fn(() => c), whereNotNull: jest.fn(() => c),
+              whereIn: jest.fn(() => c), whereRaw: jest.fn(() => c), whereNot: jest.fn(() => c),
+              leftJoin: jest.fn(() => c), orderBy: jest.fn(() => c), limit: jest.fn(() => c),
+              forUpdate: jest.fn(() => c), forShare: jest.fn(() => c),
+              first: jest.fn(async () => (String(table).startsWith('technicians') ? { name: 'Tom Tech' } : (String(table).startsWith('scheduled_services') ? fakeSvc : null))),
+              update: jest.fn(async () => 1),
+              insert: jest.fn(() => ({ onConflict: () => ({ merge: async () => [1], ignore: async () => [1] }), returning: async () => [{ id: '1' }] })),
+              select: jest.fn(() => c),
+              then: (res, rej) => Promise.resolve([]).then(res, rej),
+            };
+            return c;
+          });
+          fakeDb.transaction = jest.fn(async (fn) => fn(fakeDb));
+          fakeDb.raw = jest.fn(async () => ({ rows: [] }));
+          fakeDb.fn = { now: () => new Date() };
+          jest.doMock('../models/db', () => fakeDb);
+          const tt = require('../services/track-transitions');
+          const res = await tt.markEnRoute(VISIT_ID, { actorType: 'tech', actorId: 'tech-1' });
+          expect(res).toMatchObject({ ok: true, state: 'en_route' });
+          expect(fakeTwilio.sendTechEnRoute).not.toHaveBeenCalled();
+          expect(fakeTwilio.dispatchAdminOnSiteEnRoute).toHaveBeenCalledTimes(1);
+          expect(dispatched).toMatchObject({ scheduledServiceId: VISIT_ID, customerId: CUST_ID, techName: 'Tom Tech' });
+          expect(dispatched.coveredPhones.has(ONSITE_E164)).toBe(true);
+          resolve();
+        } catch (err) { reject(err); }
+      });
+    });
   });
 });

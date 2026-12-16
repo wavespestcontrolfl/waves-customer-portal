@@ -86,26 +86,40 @@ function mergeCoveredPhones(target, served) {
   return target;
 }
 
-async function seedGroupEnRouteCovered(visitId, customerId) {
-  const ids = await db('scheduled_services').where({ visit_id: visitId }).pluck('id');
-  if (!ids.length) return new Set();
+function attemptFloorOf(svcs, fallback) {
+  const times = svcs.filter((s) => s.track_state === 'en_route' && s.en_route_at).map((s) => new Date(s.en_route_at).getTime());
+  if (!times.length && fallback) times.push(new Date(fallback).getTime());
+  const valid = times.filter((t) => Number.isFinite(t));
+  return valid.length ? new Date(Math.min(...valid) - 5000) : null;
+}
+
+async function seedGroupEnRouteCovered(row) {
+  const { dateOnlyString } = require('../utils/date-only');
+  const svcs = await db('scheduled_services').where({ visit_id: row.visit_id }).select('id', 'scheduled_date', 'window_start', 'en_route_at', 'track_state');
+  if (!svcs.length) return new Set();
   const seen = new Set();
-  const recs = await db('visit_text_recipients').whereIn('scheduled_service_id', ids).select('phone_e164', 'deliveries');
+  const claimKeyById = new Map(svcs.map((s) => [String(s.id), `en_route:${dateOnlyString(s.scheduled_date) || ''}T${s.window_start ? String(s.window_start).slice(0, 5) : ''}`]));
+  const ids = svcs.map((s) => s.id);
+  const recs = await db('visit_text_recipients').whereIn('scheduled_service_id', ids).select('scheduled_service_id', 'phone_e164', 'deliveries');
   for (const r of recs) {
-    const d = r.deliveries && typeof r.deliveries === 'object' ? r.deliveries : {};
-    if (Object.entries(d).some(([k, v]) => k.startsWith('en_route:') && v !== 'preclaimed_past_stage')) seen.add(r.phone_e164);
+    const val = r.deliveries && typeof r.deliveries === 'object' ? r.deliveries[claimKeyById.get(String(r.scheduled_service_id))] : null;
+    if (val && val !== 'preclaimed_past_stage') seen.add(r.phone_e164);
   }
-  const logs = await db('sms_log').where({ customer_id: customerId, message_type: 'tech_en_route' })
-    .whereRaw("(metadata->>'scheduled_service_id' = ANY(?) OR metadata->>'notificationEventKey' LIKE ?)", [ids.map(String), `visit:${visitId}:en-route:%`])
-    .whereRaw("coalesce(status, '') not in ('failed', 'undelivered', 'canceled')").pluck('to_phone');
-  for (const p of logs) if (p) seen.add(p);
+  const floor = attemptFloorOf(svcs, row.en_route_at);
+  if (floor) {
+    const logs = await db('sms_log').where({ customer_id: row.customer_id, message_type: 'tech_en_route' })
+      .where('created_at', '>=', floor)
+      .whereRaw("(metadata->>'scheduled_service_id' = ANY(?) OR metadata->>'notificationEventKey' LIKE ?)", [ids.map(String), `visit:${row.visit_id}:en-route:%`])
+      .whereRaw("coalesce(status, '') not in ('failed', 'undelivered', 'canceled')").pluck('to_phone');
+    for (const p of logs) if (p) seen.add(p);
+  }
   return seen;
 }
 
 async function resolveSiblingEnRouteInputs(row, ctx) {
   if (ctx?.coveredPhones) return { coveredPhones: ctx.coveredPhones, techName: ctx.techName || null, etaMinutes: ctx.etaMinutes ?? null };
   try {
-    const coveredPhones = await seedGroupEnRouteCovered(row.visit_id, row.customer_id);
+    const coveredPhones = await seedGroupEnRouteCovered(row);
     const tech = row.technician_id ? await db('technicians').where({ id: row.technician_id }).first('name').catch(() => null) : null;
     return { coveredPhones, techName: ctx?.techName || tech?.name || null, etaMinutes: ctx?.etaMinutes ?? null };
   } catch (err) {
@@ -2646,7 +2660,9 @@ const fallbackProvenanceStamp = (opts) => ({
     });
   },
 
+  dispatchAdminOnSiteEnRoute,
   dispatchGroupedSiblingEnRoute,
+  _seedGroupEnRouteCovered: seedGroupEnRouteCovered,
 
   // sendBillingReminder removed 2026-07-06 — the WaveGuard monthly
   // pre-charge text is retired (autopay pre-charge notice covers it).
