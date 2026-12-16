@@ -4,10 +4,12 @@ import {
   adoptSeed,
   customTimeProblem,
   exclusionQuoteHref,
+  isRodentInspectionVisit,
   isVisit1RodentTrapping,
   previewRecheckWanted,
   reentrySeedsFrom,
   reviewTimeMissingProblem,
+  sameDayExclusionPromptCopy,
   stepReentry,
   wrapUpBilling,
   wrapUpFields,
@@ -125,5 +127,14 @@ describe('Visit-1 trapping same-day exclusion helper', () => {
     expect(href).toBe('/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-12');
     expect(href).not.toContain('Alex');
     expect(href).not.toContain('Pine');
+  });
+
+  test('extends same-day exclusion prompt to Rodent Inspection visits without matching trapping/exclusion combos', () => {
+    expect(isRodentInspectionVisit({ serviceKey: 'rodent_inspection', serviceType: 'Rodent Inspection' })).toBe(true);
+    expect(isRodentInspectionVisit({ serviceKey: 'rodent_trapping', serviceType: 'Rodent Trapping' })).toBe(false);
+    expect(isRodentInspectionVisit({ serviceKey: 'rodent_exclusion', serviceType: 'Rodent Exclusion' })).toBe(false);
+    expect(sameDayExclusionPromptCopy({ serviceKey: 'rodent_inspection' })).toMatch(/Rodent inspection complete/);
+    expect(sameDayExclusionPromptCopy({ serviceKey: 'rodent_trapping', visitNumber: 1 })).toMatch(/Visit-1 trapping complete/);
+    expect(sameDayExclusionPromptCopy({ serviceKey: 'lawn_care' })).toBeNull();
   });
 });

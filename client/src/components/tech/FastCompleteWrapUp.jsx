@@ -32,7 +32,7 @@ import {
   SPOT_FLAG_NOTE_MAX,
   customTimeProblem,
   exclusionQuoteHref,
-  isVisit1RodentTrapping,
+  sameDayExclusionPromptCopy,
   previewRecheckWanted,
   wrapUpBilling,
   wrapUpEarlyProblem,
@@ -198,7 +198,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       spotFlagEnabled: spotFlagOn,
       composerMeta: review.composerMeta, composer,
       payerBanner: billing.payerBanner,
-      visit1TrappingPrompt: isVisit1RodentTrapping(service) ? { href: exclusionQuoteHref(service), isAdmin } : null,
+      visit1TrappingPrompt: sameDayExclusionPromptCopy(service) ? { href: exclusionQuoteHref(service), isAdmin, copy: sameDayExclusionPromptCopy(service) } : null,
     },
   };
 }
@@ -369,7 +369,7 @@ function Visit1TrappingPrompt({ prompt }) {
     <div className="tech-wrapup-block" role="region" aria-label="Same-day exclusion prompt">
       <span className="tech-product-editor-label">Same-day exclusion follow-up</span>
       <p className="tech-visit-muted">
-        Visit-1 trapping complete — quote or flag same-day rodent exclusion while on site so traps are not reset next month.
+        {prompt.copy || 'Visit-1 trapping complete — quote or flag same-day rodent exclusion while on site so traps are not reset next month.'}
       </p>
       {prompt.isAdmin && (
         <a
@@ -386,11 +386,12 @@ function Visit1TrappingPrompt({ prompt }) {
 }
 
 export function Visit1TrappingExclusionPrompt({ service }) {
-  if (!isVisit1RodentTrapping(service)) return null;
+  const copy = sameDayExclusionPromptCopy(service);
+  if (!copy) return null;
   const isAdmin = getAdminUser()?.role === 'admin';
   return (
     <Visit1TrappingPrompt
-      prompt={{ href: exclusionQuoteHref(service), isAdmin }}
+      prompt={{ href: exclusionQuoteHref(service), isAdmin, copy }}
     />
   );
 }
