@@ -1,3 +1,4 @@
+import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
 import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
 import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
@@ -115,9 +116,11 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
     return (
       <Link
         key={path}
-        to={path}
+        to={role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path}
+        state={active ? null : { returnTab: item.id }}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          switchPhoneTab(active);
           beginTabTiming(active ? null : item.id);
           // Same stale-mark guard as the sidebar: a no-op re-tap
           // fires no route change and must not leave a mark.
@@ -181,11 +184,15 @@ function MobilePageTitle({ title }) {
   );
 }
 
-function WorkspaceOutlet({ user, unreadConversations, phoneTitle }) {
+function WorkspaceOutlet({ user, unreadConversations, phoneTitle, isMobile }) {
+  const location = useLocation();
+  const navigation = useNavigationType();
+  const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
+  const returnTab = navigation === "PUSH" ? location.state?.returnTab : null;
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
-      <Outlet context={{ user, unreadConversations }} />
+      <Outlet context={{ user, unreadConversations, phoneLists, returnTab }} />
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
@@ -303,9 +310,7 @@ export default function AdminLayoutV2() {
   // position. "instant" opts out of the shell's smooth scroll-behavior —
   // animating across a route change is disorienting.
   const mainRef = useRef(null);
-  useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
-  }, [location.pathname]);
+  useEffect(() => { mainRef.current?.scrollTo({ top: 0, behavior: "instant" }); }, [location.pathname]);
 
   // First-party usage beacon (Settings → Portal Usage). Fire-and-forget,
   // dedup'd inside the lib; PostHog is banned from /admin so this is the
@@ -336,6 +341,7 @@ export default function AdminLayoutV2() {
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
+    forgetPhoneLists();
     clearScheduleSaveNotices();
     localStorage.removeItem("waves_admin_token");
     localStorage.removeItem("waves_admin_user");
@@ -486,7 +492,7 @@ export default function AdminLayoutV2() {
         ref={mainRef}
       >
         {canRenderRoute ? (
-          <WorkspaceOutlet user={user} unreadConversations={unreadConversations} phoneTitle={phoneTitle} />
+          <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} phoneTitle={phoneTitle} />
         ) : (
           <div role={authStatus === "error" ? "alert" : "status"}>
             {authStatus === "error"

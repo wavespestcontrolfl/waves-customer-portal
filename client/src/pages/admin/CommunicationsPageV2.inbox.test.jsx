@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
+import { forgetPhoneLists, switchPhoneTab } from "../../hooks/usePhoneListReturn";
 import { SMS_DRAFT_STORAGE_KEY } from "../../hooks/useSmsDraft";
 
 vi.mock("../../utils/imageCompression", async (original) => ({ ...await original(), fitImagesToBudget: async (files) => ({ ok: true, files }) }));
@@ -1557,4 +1558,71 @@ it.each([
   expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1");
   expect(link).toHaveAttribute("target", "_blank");
   expect(link).toHaveAttribute("rel", "noopener noreferrer");
+});
+
+it.each([
+  ["one account", {}, true],
+  ["conflicting link", { linkedCustomerId: "acct-3" }, false],
+  ["conflicting household", { householdContact: { customerId: "acct-4" } }, false],
+  ["unknown number", { customerId: null }, false],
+])("books from the mobile unanswered list without opening or marking the thread (%s)", async (_, identity, visible) => {
+  messages = [{ ...inbound("new", "Can I book?"), isRead: false, responseNeedsResponse: true,
+    customerId: "acct-2", customerName: "Sample Contact", ...identity }];
+  render(<MemoryRouter><Routes><Route element={<Outlet context={{ phoneLists: true, user: { role: "admin", id: "fixture" } }} />}>
+    <Route path="*" element={<SmsTab active />} />
+  </Route></Routes></MemoryRouter>);
+  await tick();
+  expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Filter conversations"), { target: { value: "unanswered" } });
+  expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
+  await tick();
+  expect(screen.getByText("Can I book?")).toBeInTheDocument();
+  const link = screen.queryByRole("link", { name: /Book visit/ });
+  if (!visible) return expect(link).toBeNull();
+  expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1");
+  expect(link).toHaveAttribute("target", "_blank");
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
+  await tick();
+  expect(screen.getByLabelText("Filter conversations")).toHaveValue("unanswered");
+  expect(readPosts("/messages/read")).toHaveLength(0);
+});
+
+it("restores a filtered mobile search with fresh pages and no previous recipient", async () => {
+  const showInbox = (returnTab) => render(<MemoryRouter><Routes><Route element={
+    <Outlet context={{ phoneLists: true, returnTab, user: { role: "admin", id: "fixture" } }} />
+  }><Route path="*" element={<main id="admin-main"><SmsTab active /></main>} /></Route></Routes></MemoryRouter>);
+  let label = "Original";
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    return response({ page, hasMore: page === 1, messages: [
+      { ...inbound(String(page), label + " gate " + page, "+1941555010" + page), responseNeedsResponse: true },
+    ] });
+  };
+  const list = showInbox(null);
+  await tick();
+  fireEvent.change(screen.getByLabelText("Filter conversations"), { target: { value: "unanswered" } });
+  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: /Load older conversations/ }));
+  await tick();
+  fireEvent.click(screen.getByText("Original gate 2"));
+  switchPhoneTab(false);
+  list.unmount();
+  label = "Updated";
+  fetch.mockClear();
+  showInbox("communications");
+  expect(screen.getByText("Updating conversations…")).toBeInTheDocument();
+  await tick(0);
+  expect(screen.getByLabelText("Filter conversations")).toHaveValue("unanswered");
+  expect(screen.getByPlaceholderText(/Search all SMS/)).toHaveValue("gate");
+  expect(screen.getByText("Updated gate 2")).toBeInTheDocument();
+  expect(logRequests()).toHaveLength(2);
+  for (const [url] of logRequests()) {
+    expect(url).toContain("needsResponse=true");
+    expect(url).toContain("search=gate");
+  }
+  expect(screen.queryByText("Original gate 2")).toBeNull();
+  expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
+  forgetPhoneLists();
 });

@@ -1,3 +1,4 @@
+import { usePhoneListReturn, PhoneListPreview } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 // client/src/pages/admin/DispatchPageV2.jsx
@@ -514,6 +515,8 @@ export default function DispatchPageV2({
 } = {}) {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
+  const outlet = useOutletContext();
+  const place = usePhoneListReturn(outlet, "schedule");
   const feedbackRetryEnabled = searchParams.get("feedback") === "1";
   // Controlled mode: when AdminDispatchPage drives the active sub-tab via
   // the top-level pill, the internal tab strip + mobile pills + More sheet
@@ -549,6 +552,7 @@ export default function DispatchPageV2({
     // A ?date= deep link (e.g. the dashboard's Stale Visits card) targets one
     // specific day — open Day view on it instead of the default week grid.
     if (/^\d{4}-\d{2}-\d{2}$/.test(searchParams.get("date") || "")) return "day";
+    if (place) return place.options.viewMode;
     if (typeof window === "undefined") return "week";
     return window.matchMedia("(max-width: 767px)").matches ? "day" : "week";
   });
@@ -566,9 +570,8 @@ export default function DispatchPageV2({
   // schedule on that day; navigating afterward doesn't rewrite the URL.
   const [date, setDate] = useState(() => {
     const linkedDate = searchParams.get("date");
-    return /^\d{4}-\d{2}-\d{2}$/.test(linkedDate || "")
-      ? linkedDate
-      : formatDateISO(new Date());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(linkedDate || "")) return linkedDate;
+    return place?.options.date ?? formatDateISO(new Date());
   });
   // Async refreshes may finish after the operator has moved to another day.
   // Keep the displayed date available to late modal callbacks and response
@@ -601,7 +604,6 @@ export default function DispatchPageV2({
   // GATE_STATION_FAST_COMPLETE: with the map known ON, a termite or rodent bait
   // station visit also opens the sheet, which carries the station checks.
   const stationSheetOn = stationMapKnownOn(stationMap);
-  const outlet = useOutletContext();
   const dispatchStaff = resolveDispatchStaff(outlet);
   const dispatchStaffRef = useRef(dispatchStaff);
   dispatchStaffRef.current = dispatchStaff;
@@ -1452,19 +1454,15 @@ export default function DispatchPageV2({
   const onDayBoard = activeTab === "board" && viewMode === "day";
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
-  const readiness = useDispatchReadiness({
-    services: data?.services,
-    date,
-    active: dayReady,
-  });
+  const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
   })), [data?.services, readiness]);
   if (loading && !isReferencePanel)
     return (
-      <div className="py-16 text-center text-14 text-ink-secondary">
-        Loading schedule…
-      </div>
+      <PhoneListPreview place={place}>
+        <div className="py-16 text-center text-14 text-ink-secondary">Loading schedule…</div>
+      </PhoneListPreview>
     );
   if (error && !isReferencePanel) {
     if (isRateLimitError(error)) {
@@ -1923,9 +1921,8 @@ export default function DispatchPageV2({
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
         <MobileDispatchList
-          mode="week"
-          date={date}
-          refreshKey={scheduleRefreshKey}
+          mode="week" date={date} refreshKey={scheduleRefreshKey}
+          outlet={outlet} place={place} onReschedule={setRescheduleService}
           technicians={technicians} canAssign={verifiedRole === "admin"} owesCompletion={completionResumeMarked}
           onReminderStatusChange={reminderCtx.viewProps.onReminderStatusChange} onEditReminder={reminderCtx.viewProps.onEditReminder} onReassignReminder={reminderCtx.viewProps.onReassignReminder} reminderBusyId={reminderCtx.viewProps.reminderBusyId}
           onRefresh={() => setScheduleRefreshKey((key) => key + 1)}
@@ -2284,9 +2281,9 @@ export default function DispatchPageV2({
           ) : (
           <div>
             <MobileDispatchList
-              mode="day"
-              date={date}
-              bookingHours={safeData.bookingHours || null}
+              mode="day" date={date} bookingHours={safeData.bookingHours || null}
+              outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
+              onReschedule={setRescheduleService}
               canAssign={verifiedRole === "admin"}
               // Open-hour rows book; POST /admin/schedule is admin-only.
               onCreateSlot={verifiedRole === "admin" ? ({ date: slotDate, windowStart, techId }) => {

@@ -12,6 +12,8 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
+import { canRescheduleVisit } from './visitActions';
 import { Badge } from '../ui';
 import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
@@ -292,7 +294,17 @@ function MapAndMoreButtons({ service, onOpenStopMenu, mapClassName, moreClassNam
   );
 }
 
-function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
+function MoveStopButton({ service, canAssign, onReschedule, className, style }) {
+  if (!canAssign || !onReschedule || !canRescheduleVisit(service)) return null;
+  return (
+    <button type="button" className={className} style={style}
+      aria-label={`Reschedule ${service.customerName || 'visit'}`} onClick={() => onReschedule(service)}>
+      <ButtonLabel>Move</ButtonLabel>
+    </button>
+  );
+}
+
+function AppointmentRow({ service, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
   const needsAttention =
@@ -377,6 +389,7 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
 
   return (
     <div
+      data-place-id={service.id} data-place-name={displayName} data-place-detail={formatWindow(service)}
       className="flex items-stretch bg-white border-b border-hairline border-zinc-200"
     >
       <span
@@ -545,12 +558,11 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
               </button>
             )}
             <MessageStopButton
-              service={service}
-              onMessage={onMessage}
-              requireCustomerId={!canAssign}
-              className={messageBtnClass}
-              style={btnStyle}
+              service={service} onMessage={onMessage} requireCustomerId={!canAssign}
+              className={messageBtnClass} style={btnStyle}
             />
+            <MoveStopButton service={service} canAssign={canAssign} onReschedule={onReschedule}
+              className={messageBtnClass} style={btnStyle} />
             <MapAndMoreButtons
               service={service}
               onOpenStopMenu={onOpenStopMenu}
@@ -624,7 +636,7 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
   if (entry.type === 'reminder') {
     return (
       <Fragment>
@@ -651,7 +663,7 @@ function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminder
     <Fragment>
       <DriveLine service={svc} statusById={statusById} />
       <AppointmentRow
-        service={svc} onEdit={onEdit} onEnRoute={onEnRoute} onProtocol={onProtocol}
+        service={svc} onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol}
         onViewAudit={onViewAudit} onMessage={onMessage} owesCompletion={owesCompletion}
         technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
       />
@@ -659,7 +671,7 @@ function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminder
   );
 }
 
-function DaySegment({ dateStr, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -746,7 +758,7 @@ function DaySegment({ dateStr, services, reminders, scheduleBlocks, dayDriveMinu
             key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
             entry={entry} dateStr={dateStr} statusById={statusById}
             reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder}
-            onEdit={onEdit} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
+            onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
             onMessage={onMessage} owesCompletion={owesCompletion} technicians={technicians}
             canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
             onCreateSlot={onCreateSlot} freeFor={freeFor} soleFreeTech={soleFreeTech}
@@ -757,15 +769,12 @@ function DaySegment({ dateStr, services, reminders, scheduleBlocks, dayDriveMinu
   );
 }
 
-export default function MobileDispatchList({ mode, date, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+export default function MobileDispatchList({ mode, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const weekStart = useMemo(
-    () => (mode === 'week' ? mondayOfETWeek(date) : null),
-    [mode, date],
-  );
+  const weekStart = useMemo(() => mode === 'week' ? mondayOfETWeek(date) : null, [mode, date]);
 
   useEffect(() => {
     if (mode !== 'week') return undefined;
@@ -790,6 +799,10 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
     // stop to another day) invalidates the cached week list.
   }, [mode, weekStart, refreshKey]);
 
+  const listReady = mode === 'day' ? dayReady && !offlineSnapshotAt : !loading && !error && weekData?.startDate === weekStart;
+  const move = listReady ? onReschedule : undefined;
+  usePhoneListPosition(outlet, 'schedule', place, listReady, { date, viewMode: mode });
+
   const handleEnRoute = useCallback(async (service) => {
     const succeeded = await onEnRoute?.(service);
     if (mode !== 'week' || succeeded === false) return;
@@ -806,14 +819,15 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
       };
     });
   }, [mode, onEnRoute]);
+  const enRoute = onEnRoute ? handleEnRoute : undefined;
 
   if (mode === 'day') {
     return (
       <div className="bg-white [&_button]:appearance-none">
         <DaySegment
-          dateStr={date} services={services || []} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
-          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit}
-          onEnRoute={onEnRoute ? handleEnRoute : undefined}
+          dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
+          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
+          onEnRoute={enRoute}
           onProtocol={onProtocol}
           onViewAudit={onViewAudit}
           onMessage={onMessage}
@@ -829,20 +843,16 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
     );
   }
 
-  if (loading && !weekData) {
-    return (
-      <div className="py-10 text-center text-14 text-ink-secondary">
-        Loading week
-      </div>
-    );
-  }
   if (error) {
-    return (
-      <div className="py-10 text-center text-14 text-alert-fg">{error}</div>
-    );
+    return <div className="py-10 text-center text-14 text-alert-fg">{error}</div>;
+  }
+  if (!weekData) {
+    return <PhoneListPreview place={place}>
+      <div className="py-10 text-center text-14 text-ink-secondary">Loading week</div>
+    </PhoneListPreview>;
   }
 
-  const days = weekData?.days || [];
+  const days = weekData.days || [];
   return (
     <div className="bg-white [&_button]:appearance-none">
       {days.map((d) => (
@@ -852,8 +862,8 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
           weekDay
           rainChance={typeof d.rainChance === 'number' ? d.rainChance : null}
           services={d.services || []} reminders={d.calendarReminders || []} scheduleBlocks={d.scheduleBlocks || []} dayDriveMinutes={d.dayDriveMinutes ?? null}
-          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit}
-          onEnRoute={onEnRoute ? handleEnRoute : undefined}
+          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
+          onEnRoute={enRoute}
           onProtocol={onProtocol}
           onViewAudit={onViewAudit}
           onMessage={onMessage}
@@ -863,9 +873,9 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
           onOpenStopMenu={onOpenStopMenu}
           onRefresh={onRefresh}
           // A week still loading shows the previous week's rows: no booking from them.
-          onCreateSlot={loading || weekData?.startDate !== weekStart ? undefined : onCreateSlot}
+          onCreateSlot={listReady ? onCreateSlot : undefined}
           outTechIds={d.outTechIds || []}
-          bookingHours={weekData?.bookingHours || null}
+          bookingHours={weekData.bookingHours}
         />
       ))}
     </div>
