@@ -20,6 +20,7 @@
  */
 
 const ActivityIndicators = require('./activity-indicators');
+const { technicianReportCustomerCopy } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { canonicalProductId } = require('./report-identity-snapshot');
 
@@ -104,6 +105,10 @@ const cleanOptionalText = (value, maxChars) => {
   return maxChars ? trimmed.slice(0, maxChars) : trimmed;
 };
 
+const previewReportBody = (raw) => (
+  raw === OFFERED_WRITEUP ? OFFERED_WRITEUP : (technicianReportCustomerCopy(raw)?.body || null)
+);
+
 async function typedReportSnapshotPreview(knex, {
   svc, serviceDate, profile, values: formValues, techScore = null, products = [],
   technicianReportBody = null, photoSummary = null,
@@ -121,7 +126,7 @@ async function typedReportSnapshotPreview(knex, {
     visitSequence,
     activity,
     photoSummary: cleanOptionalText(photoSummary, 600),
-    technicianReportBody: cleanOptionalText(technicianReportBody),
+    technicianReportBody: previewReportBody(technicianReportBody),
   });
 }
 
