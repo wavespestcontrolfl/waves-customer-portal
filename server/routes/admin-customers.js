@@ -547,25 +547,58 @@ function indexServicesForSchedule(rows = []) {
 // means unmatched, not a guess (the visit then carries no add-on identity
 // and the job card withholds its governed rate). Every other line goes to the
 // name and key matcher below.
-const CONFLICTING_ONE_TIME_CATALOG_KEYS = new Set(['lawn_care_one_time', 'mosquito_one_time']);
+const LAWN_RECURRING_CADENCE_BY_KEY = {
+  lawn_care_monthly: 'monthly',
+  lawn_care_6week: 'every_6_weeks',
+  lawn_care_recurring: 'bimonthly',
+  lawn_care_quarterly: 'quarterly',
+};
+const ONE_TIME_KEY_BY_FAMILY = {
+  lawn: 'lawn_care_one_time',
+  mosquito: 'mosquito_one_time',
+};
+
+function lawnMosquitoFamily(key) {
+  if (key === 'lawn_care_one_time' || key in LAWN_RECURRING_CADENCE_BY_KEY) return 'lawn';
+  if (key === 'mosquito_one_time' || key === 'mosquito_monthly') return 'mosquito';
+  return null;
+}
 
 function hasRecurringEstimateEvidence(line) {
   if (line?.kind === 'recurring' || line?.recurring === true) return true;
-  const cadence = cadenceFromEstimateLine(line, null);
-  if (cadence && cadence !== 'one_time') return true;
-  const visits = Number(line?.visitsPerYear ?? line?.visits_per_year ?? line?.visits ?? 0);
-  return Number.isFinite(visits) && visits > 1;
+  // Pass 'one_time' fallback so visitsPerYear: 1 is treated as single-visit, not annual.
+  const cadence = cadenceFromEstimateLine(line, 'one_time');
+  return Boolean(cadence && cadence !== 'one_time');
+}
+
+function isOneTimeEstimateLine(line) {
+  if (line?.kind === 'one_time' || line?.recurring === false) return true;
+  return cadenceFromEstimateLine(line, null) === 'one_time';
+}
+
+function reconcileLawnMosquitoMatch(line, matched, serviceIndex) {
+  const family = matched ? lawnMosquitoFamily(matched.service_key) : null;
+  if (!family) return matched;
+  const recurring = hasRecurringEstimateEvidence(line);
+  const oneTime = isOneTimeEstimateLine(line);
+  if (oneTime && recurring) return null;
+  if (matched.billing_type === 'one_time' || matched.service_key === ONE_TIME_KEY_BY_FAMILY[family]) {
+    return recurring ? null : matched;
+  }
+  if (oneTime) return serviceIndex.byKey.get(ONE_TIME_KEY_BY_FAMILY[family]) || null;
+  const expectedCadence = LAWN_RECURRING_CADENCE_BY_KEY[matched.service_key];
+  const structuredCadence = cadenceFromEstimateLine(line, 'one_time');
+  if (expectedCadence && structuredCadence !== 'one_time' && structuredCadence !== expectedCadence) {
+    return orderedLawnKeysForLine(line).map((k) => serviceIndex.byKey.get(k)).find(Boolean) || null;
+  }
+  return matched;
 }
 
 function serviceCatalogMatch(line, serviceIndex) {
   if (normalizeServiceKey(line?.service || '') === 'area_addon') {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  const matched = lineServiceCatalogMatch(line, serviceIndex);
-  if (matched && CONFLICTING_ONE_TIME_CATALOG_KEYS.has(matched.service_key) && hasRecurringEstimateEvidence(line)) {
-    return null;
-  }
-  return matched;
+  return reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex);
 }
 
 function orderedLawnKeysForLine(line) {

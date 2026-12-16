@@ -715,21 +715,45 @@ describe('admin customers route helpers', () => {
     }
   });
 
-  test('disambiguated Lawn One-Time and Mosquito One-Time aliases never attach one-time catalog identity to recurring estimate lines', () => {
+  test('disambiguated Lawn and Mosquito aliases respect single-visit one-time lines, legacy one-time fallback, and structured recurring cadence', () => {
     const disambiguatedIndex = indexServicesForSchedule([
+      { id: 9, service_key: 'lawn_care_6week', name: 'Every 6 Weeks Lawn Care Service', short_name: 'Lawn 6-Wk', billing_type: 'recurring', frequency: 'every_6_weeks' },
       { id: 10, service_key: 'lawn_care_monthly', name: 'Monthly Lawn Care Service', short_name: 'Lawn Monthly', billing_type: 'recurring', frequency: 'monthly' },
       { id: 11, service_key: 'lawn_care_one_time', name: 'One-Time Lawn Care Service', short_name: 'Lawn One-Time', billing_type: 'one_time' },
       { id: 12, service_key: 'mosquito_monthly', name: 'Monthly Mosquito Control Service', short_name: 'Mosquito Monthly', billing_type: 'recurring', frequency: 'monthly' },
       { id: 13, service_key: 'mosquito_one_time', name: 'One-Time Mosquito Control Service', short_name: 'Mosquito One-Time', billing_type: 'one_time' },
     ]);
-    // Recurring monthly lines named "Lawn One-Time" or "Mosquito One-Time" must fail closed (never attach one_time serviceId).
+    // Recurring lines named "Lawn One-Time" or "Mosquito One-Time" fail closed.
     expect(serviceCatalogMatch({ name: 'Lawn One-Time', frequency: 'monthly' }, disambiguatedIndex)).toBeNull();
     expect(serviceCatalogMatch({ name: 'Lawn One-Time', kind: 'recurring' }, disambiguatedIndex)).toBeNull();
     expect(serviceCatalogMatch({ name: 'Mosquito One-Time', frequency: 'monthly' }, disambiguatedIndex)).toBeNull();
     expect(serviceCatalogMatch({ name: 'Mosquito One-Time', visitsPerYear: 9 }, disambiguatedIndex)).toBeNull();
-    // Genuine one-time lines still resolve their one-time catalog rows cleanly.
-    expect(serviceCatalogMatch({ name: 'Lawn One-Time', kind: 'one_time' }, disambiguatedIndex)?.service_key).toBe('lawn_care_one_time');
-    expect(serviceCatalogMatch({ name: 'Mosquito One-Time', kind: 'one_time' }, disambiguatedIndex)?.service_key).toBe('mosquito_one_time');
+
+    // Single-visit one-time lines (visitsPerYear: 1) keep their valid one-time catalog identity.
+    expect(serviceCatalogMatch({ service: 'lawn_care_one_time', visitsPerYear: 1 }, disambiguatedIndex)?.service_key).toBe('lawn_care_one_time');
+    expect(serviceCatalogMatch({ name: 'Lawn One-Time', visitsPerYear: 1 }, disambiguatedIndex)?.service_key).toBe('lawn_care_one_time');
+    expect(serviceCatalogMatch({ service: 'mosquito_one_time', visitsPerYear: 1 }, disambiguatedIndex)?.service_key).toBe('mosquito_one_time');
+    expect(serviceCatalogMatch({ name: 'Mosquito One-Time', visitsPerYear: 1 }, disambiguatedIndex)?.service_key).toBe('mosquito_one_time');
+    // Independent recurring evidence beside visitsPerYear: 1 still fails closed.
+    expect(serviceCatalogMatch({ service: 'lawn_care_one_time', visitsPerYear: 1, frequency: 'annual' }, disambiguatedIndex)).toBeNull();
+
+    // Legacy one-time lines (and one-time estimate-total fallback: recurring=false) never acquire recurring service IDs.
+    expect(serviceCatalogMatch({ name: 'Mosquito', kind: 'one_time' }, disambiguatedIndex)?.service_key).toBe('mosquito_one_time');
+    expect(serviceCatalogMatch({ name: 'Lawn Care', kind: 'one_time' }, disambiguatedIndex)?.service_key).toBe('lawn_care_one_time');
+    expect(serviceCatalogMatch({ name: 'Mosquito', recurring: false }, disambiguatedIndex)?.service_key).toBe('mosquito_one_time');
+    expect(serviceCatalogMatch({ name: 'Lawn Care', recurring: false }, disambiguatedIndex)?.service_key).toBe('lawn_care_one_time');
+    // When the one-time catalog row is absent, one-time lines stay unmatched (never recurring).
+    const recurringOnlyIndex = indexServicesForSchedule([
+      { id: 9, service_key: 'lawn_care_6week', name: 'Every 6 Weeks Lawn Care Service', short_name: 'Lawn 6-Wk', billing_type: 'recurring', frequency: 'every_6_weeks' },
+      { id: 12, service_key: 'mosquito_monthly', name: 'Monthly Mosquito Control Service', short_name: 'Mosquito Monthly', billing_type: 'recurring', frequency: 'monthly' },
+    ]);
+    expect(serviceCatalogMatch({ name: 'Mosquito', recurring: false }, recurringOnlyIndex)).toBeNull();
+    expect(serviceCatalogMatch({ name: 'Lawn Care', kind: 'one_time' }, recurringOnlyIndex)).toBeNull();
+
+    // New recurring lawn aliases honor conflicting structured cadence instead of overriding it.
+    expect(serviceCatalogMatch({ name: 'Lawn Monthly', frequency: 'every_6_weeks' }, disambiguatedIndex)?.service_key).toBe('lawn_care_6week');
+    expect(serviceCatalogMatch({ name: 'Lawn Monthly', frequency: 'monthly' }, disambiguatedIndex)?.service_key).toBe('lawn_care_monthly');
+    expect(serviceCatalogMatch({ name: 'Lawn Monthly', frequency: 'annual' }, disambiguatedIndex)).toBeNull();
   });
 
   test('rodent bait falls back to monthly monitoring when the catalog lacks the quarterly row', () => {
