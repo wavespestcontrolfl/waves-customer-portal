@@ -200,3 +200,9 @@
   color: var(--waves-ocean);
 }
 .admin-shell-v2 .ui-btn-primary[aria-expanded="true"]:not(.tech-field *) { background-color: var(--waves-ice); }
+
+@media (max-width: 370px) {
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-workspace-nav-action {
+    padding-inline: 2px;
+  }
+}
