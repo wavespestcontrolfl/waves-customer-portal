@@ -254,6 +254,7 @@ describe('resolveStandardCompletionDefaults', () => {
       'tech_home_spoke_with_them',
       'not_home_full_access',
       'not_home_partial_access',
+      'met_agent_property_manager',
     ]);
     expect(result.requiredChoices).not.toContain('customer_specific_concern');
   });

@@ -595,6 +595,67 @@
   html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.ui-action.tech-visit-action[aria-pressed='true'], .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)), .ui-action.tech-visit-action.tech-visit-complete) { background: #f4f5f6; border-color: #f4f5f6; color: #111315; }
   html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete:hover:where(:not(:disabled)) { background: #e2e5e9; }
   html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: #3f3f46; }
+
+  /* Rodent Inspection Mode: always-dark obsidian surface (desktop + mobile)
+     for low-glare attic work regardless of admin shell theme. */
+  .tech-visit-surface.tech-visit-surface--dark {
+    color-scheme: dark;
+    --tech-bg: #181b1f;
+    --tech-page: #111315;
+    --tech-card: #181b1f;
+    --tech-subtle: #22262c;
+    --tech-border: #2c313a;
+    --tech-border-strong: #3d4450;
+    --tech-accent: #f4f5f6;
+    --tech-text: #f4f5f6;
+    --tech-muted: #b4bac4;
+    --tech-faint: #9aa2af;
+    --tfx-on-accent: #111315;
+    --tech-warn-bg: rgba(217, 119, 6, 0.2);
+    --tech-warn-line: rgba(252, 211, 77, 0.45);
+    --tech-warn-text: #fcd34d;
+    --tech-error-text: #f87171;
+    color: #f4f5f6;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .ui-control.tech-visit-control {
+    background-color: #14171a;
+    border-color: #3d4450;
+    color: #f4f5f6;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .tech-visit-note-box {
+    background-color: #14171a;
+    border-color: #3d4450;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .tech-visit-note-box .ui-control.tech-visit-control {
+    background-color: transparent;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action {
+    background-color: #181b1f;
+    border-color: #3d4450;
+    color: #f4f5f6;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action:hover:where(:not(:disabled)) {
+    background-color: #22262c;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-close {
+    background-color: transparent;
+    border-color: transparent;
+    color: #f4f5f6;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-primary:not(:disabled),
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-complete:not(:disabled),
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action[aria-pressed='true'],
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) {
+    background-color: #f4f5f6;
+    border-color: #f4f5f6;
+    color: #111315;
+  }
+  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-complete:disabled {
+    background-color: #2c313a;
+    border-color: #3d4450;
+    color: #9aa2af;
+    opacity: 1;
+  }
 }
 
 /* Phase 1A Fast vs. Modified closeout speed primitives */

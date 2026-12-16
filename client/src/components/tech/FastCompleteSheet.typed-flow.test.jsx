@@ -410,6 +410,7 @@ describe('a form whose activity score the tech sets (rodent inspection)', () => 
       visit: { ...VISIT, serviceType: 'Rodent Inspection', serviceKey: 'rodent_inspection' }, typedType: 'rodent_inspection', typedFacts: RODENT_READ,
     });
     await open(request);
+    fireEvent.click(screen.getByRole('button', { name: 'Home — spoke with them' }));
     await generate('Droppings in the attic, recommend trapping soon.');
     // Activity found makes the evidence required, so it leaves the drawer.
     expect(within(fieldRow('Evidence observed (required)', card())).getByText('Not said')).toBeTruthy();

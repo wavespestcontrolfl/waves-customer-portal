@@ -17,7 +17,7 @@ import {
   useDndContext,
   pointerWithin,
 } from '@dnd-kit/core';
-import { ChevronLeft, ChevronRight, CloudRain, Leaf } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, CloudRain, Leaf } from 'lucide-react';
 import { cn } from '../ui';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
@@ -286,7 +286,49 @@ function VisitNameRow({ service, onViewCustomer, owesCompletion, showPrepaid = t
   );
 }
 
-function AppointmentBlock({ service, top, height, laneIdx = 0, laneCount = 1, onEdit, onTreatmentPlan, onViewCustomer, owesCompletion }) {
+const OPEN_COMPLETE_BLOCKED_STATUSES = new Set(['completed', 'cancelled', 'skipped', 'no_show']);
+
+function AppointmentQuickActions({ service, onComplete, onTreatmentPlan }) {
+  const canComplete = Boolean(onComplete) && !OPEN_COMPLETE_BLOCKED_STATUSES.has(String(service?.status || ''));
+  const showLawn = isLawnService(service) && Boolean(onTreatmentPlan);
+  if (!canComplete && !showLawn) return null;
+  return (
+    <div className="absolute top-0.5 right-0.5 flex items-center gap-0.5">
+      {canComplete && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onComplete(service);
+          }}
+          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-zinc-900/90 text-white border-hairline border-white/25 u-focus-ring"
+          title="Complete visit"
+          aria-label={`Complete ${service.customerName || 'visit'}`}
+        >
+          <Check size={12} strokeWidth={2.2} />
+        </button>
+      )}
+      {showLawn && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onTreatmentPlan(service);
+          }}
+          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring"
+          title="Treatment plan"
+          aria-label="Open treatment plan"
+        >
+          <Leaf size={12} strokeWidth={1.75} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AppointmentBlock({ service, top, height, laneIdx = 0, laneCount = 1, onEdit, onComplete, onTreatmentPlan, onViewCustomer, owesCompletion }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `svc-${service.id}`,
     data: { service },
@@ -340,21 +382,7 @@ function AppointmentBlock({ service, top, height, laneIdx = 0, laneCount = 1, on
           showPrepaid={!compact}
         />
       </div>
-      {isLawnService(service) && onTreatmentPlan && (
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onTreatmentPlan(service);
-          }}
-          className="absolute top-0.5 right-0.5 h-5 w-5 inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring"
-          title="Treatment plan"
-          aria-label="Open treatment plan"
-        >
-          <Leaf size={12} strokeWidth={1.75} />
-        </button>
-      )}
+      <AppointmentQuickActions service={service} onComplete={onComplete} onTreatmentPlan={onTreatmentPlan} />
       {height > SLOT_HEIGHT && (
         <div className="opacity-80 truncate">
           {serviceDisplayName(service)}{service.technicianName ? ` · ${service.technicianName}` : ''}
@@ -432,7 +460,7 @@ function AnytimeStrip({ services, dayLabel, scheduledDate, onEdit, onTreatmentPl
   );
 }
 
-function DayColumn({ day, onEdit, onTreatmentPlan, onViewCustomer, owesCompletion, onCreateSlot, fits = null, best = null }) {
+function DayColumn({ day, onEdit, onComplete, onTreatmentPlan, onViewCustomer, owesCompletion, onCreateSlot, fits = null, best = null }) {
   // Unassigned services render in the UnassignedRail; assigned flexible
   // services render above the timed grid so they are still visible.
   const assignedServices = (day.services || []).filter((s) => s.technicianId);
@@ -558,7 +586,7 @@ function DayColumn({ day, onEdit, onTreatmentPlan, onViewCustomer, owesCompletio
                 height={height}
                 laneIdx={lane.laneIdx}
                 laneCount={lane.laneCount}
-                onEdit={onEdit}
+                onEdit={onEdit} onComplete={onComplete}
                 onTreatmentPlan={onTreatmentPlan}
                 onViewCustomer={onViewCustomer} owesCompletion={owesCompletion}
               />
@@ -735,7 +763,7 @@ export default function TimeGridDays({
   date,           // anchor date (any day in the visible range)
   dayCount = 7,   // 1 (Day) | 5 (Mon–Fri) | 7 (Mon–Sun)
   selectedDate,   // optional — highlight this day
-  onEdit,
+  onEdit, onComplete,
   onTreatmentPlan,
   onViewCustomer,
   owesCompletion, // (service) => bool — completed visit still owing its closeout
@@ -1102,7 +1130,7 @@ export default function TimeGridDays({
                 <DayColumn
                   key={day.date}
                   day={day}
-                  onEdit={onEdit}
+                  onEdit={onEdit} onComplete={onComplete}
                   onTreatmentPlan={onTreatmentPlan}
                   onViewCustomer={onViewCustomer} owesCompletion={owesCompletion}
                   onCreateSlot={onCreateSlot}

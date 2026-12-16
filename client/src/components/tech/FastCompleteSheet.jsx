@@ -95,8 +95,8 @@ import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
-  ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, PreviewGuardNotice, StagedSheetBody,
-  customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext,
+  ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody,
+  customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
   stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
@@ -508,9 +508,12 @@ const oneTapOf = ({ ctx, mode }) => ctx.oneTap === true && ctx.houseMix === true
 // Typed feet count only as a whole number above 0.
 const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text) > 0 ? Number(text) : null);
 
-// Rodent trapping visits are mechanical trap work (owner 2026-12-04): never auto-seed
-// chemical products, protocol picker pills, or #9363 property-sized spray/bait defaults.
+// Rodent trapping visits are mechanical trap work (owner 2026-12-04) and rodent
+// inspections are diagnostic-only (owner 2026-12-16): never auto-seed chemical
+// products, protocol picker pills, or property-sized spray/bait defaults.
 const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping';
+const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
+const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedType) || isDiagnosticInspectionVisit(typedType);
 
 function initialSheetRows({
   houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
@@ -549,7 +552,7 @@ function initialSheetRows({
 }
 
 function protocolContextFields({ houseMix, initialRows, cardDefaults, data, typedType = null, propertySizedAutofill = false }) {
-  if (isMechanicalTrappingVisit(typedType)) {
+  if (isNoChemicalTypedVisit(typedType)) {
     return {
       protocolSeeded: false,
       programKey: null,
@@ -593,7 +596,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
   const taurusYearly = taurusYearlyOf(data?.taurusYearly);
   const autofill = autofillContextFrom(data);
-  const initialRows = isMechanicalTrappingVisit(typedType)
+  const initialRows = isNoChemicalTypedVisit(typedType)
     ? []
     : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
   return {
@@ -787,6 +790,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
     <FastCompleteFrame
       suspended={sheetSuspended}
       isMobile={isMobile}
+      darkSurface={isDiagnosticInspectionVisit(routedTypedOf(service))}
       dialogRef={dialogRef}
       titleId={titleId}
       onDismiss={close}
@@ -1274,9 +1278,11 @@ const reportCustomerText = (isReservice) => ({
 // (`read` false; the trace read has no such field).
 const readAnswered = (read) => read.loaded === true && read.failed !== true && read.read !== false;
 
+const adjustedTimeOnSiteField = (mins) => (Number.isInteger(mins) && mins >= 1 && mins <= 720 ? { timeOnSite: mins } : {});
+
 function reportCompletionBody({
   form, rows, draft, perimeterFeet, trace, visitIdentity, tipsAvailable, customerText, promiseMarks, recordFields = null,
-  traceOnReport = true, visitPhotos,
+  traceOnReport = true, visitPhotos, adjustedMinutes,
 }) {
   // A lane or typed visit records its own record, as the report was written
   // from it.
@@ -1310,6 +1316,7 @@ function reportCompletionBody({
     ...completionExtras,
     ...rodentBaitNoPesticideExtra(completionExtras?.structuredFindings, rows),
     customerInteraction: form.customerHome,
+    ...adjustedTimeOnSiteField(adjustedMinutes),
     // The sweep heard in the note (owner 2026-10-08): the full form's protocol
     // action and its exterior / no-treatment scope, which the report's spider
     // section reads.
@@ -2057,26 +2064,23 @@ function useTypedRecord(service, request, note = '') {
     },
     // The report step renders this unconditionally. The record shows with the
     // report; the stations card also shows before one when its read failed.
-    card: ({ draft, locked, writing }) => {
+    card: ({ draft, locked, writing, forceShow }) => {
       if (!schema) return null;
-      const reportOn = !!draft && !writing;
+      const reportOn = Boolean(forceShow || (draft && !writing));
+      const busy = locked || writing;
       return (
         <>
-          <StationCard checks={stations} locked={locked || writing} shown={reportOn} />
+          {!forceShow && <StationCard checks={stations} locked={busy} shown={reportOn} />}
           {reportOn && (
             <TypedRecordCard
-              schema={cardSchema}
-              record={typedRecord}
-              unclear={draft?.facts?.unclearFields || []}
-              scoreUnclear={draft?.facts?.scoreUnclear === true}
-              readFailed={draft?.facts?.status === 'failed'}
-              locked={locked || writing}
-              priorTrapsSet={priorTrapsSet}
+              schema={cardSchema} record={typedRecord} unclear={draft?.facts?.unclearFields || []}
+              scoreUnclear={draft?.facts?.scoreUnclear === true} readFailed={draft?.facts?.status === 'failed'}
+              preDraft={!draft} locked={busy} priorTrapsSet={priorTrapsSet}
               onChange={(key, value) => setTypedRecord((prev) => changeTypedRecord(prev, key, value))}
               onScore={(score) => setTypedRecord((prev) => scoreTypedRecord(prev, score))}
             />
           )}
-          {reportOn && creditOffered && <InspectionCreditToggle checked={offerCredit} locked={locked || writing} onChange={setOfferCredit} />}
+          {reportOn && creditOffered && <InspectionCreditToggle checked={offerCredit} locked={busy} onChange={setOfferCredit} />}
         </>
       );
     },
@@ -2144,6 +2148,24 @@ function ReportStationBaitCard({ rows, stationBait, stationServicedCount, locked
   );
 }
 
+const DIAGNOSTIC_NOTE_PLACEHOLDER = 'What you inspected, saw, and any entry points or damage';
+
+function diagnosticInspectionUi(service, form, tips) {
+  const active = isDiagnosticInspectionVisit(routedTypedOf(service));
+  const whoOnSiteHold = active && !String(form?.customerHome || '').trim() ? 'Select who was on site.' : '';
+  return {
+    active,
+    initialCustomerHome: active ? '' : DEFAULT_CUSTOMER_HOME,
+    tips: active ? null : tips,
+    notePlaceholder: active ? DIAGNOSTIC_NOTE_PLACEHOLDER : undefined,
+    customerHomeTitle: active ? 'Who was on site (required)' : 'Customer',
+    holdReason: (baseReason) => baseReason || whoOnSiteHold,
+    findingsCard: (recordState, draft, locked, preReading) => (
+      active ? recordState.card({ draft, locked: locked || preReading, writing: false, forceShow: true }) : null
+    ),
+  };
+}
+
 function ReportFlowForm({
   service, request, ctx, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
@@ -2158,9 +2180,11 @@ function ReportFlowForm({
   const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState(() => initialReportFormFromUndo(service, DEFAULT_CUSTOMER_HOME));
+  const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
+  const [adjustedMinutes, setAdjustedMinutes] = useState(null);
   const tips = useTipLibrary({ base, request });
-  const tipsAvailable = !!tips;
+  const diagUi = diagnosticInspectionUi(service, form, tips);
+  const tipsAvailable = !!diagUi.tips;
   const visitPromises = useVisitPromises({ base, request });
   const blog = useBlogPostOffer({ base, request });
   // A description saved or a photo removed in the note's box reads the
@@ -2252,7 +2276,7 @@ function ReportFlowForm({
   const baseGenerateMissing = reportFlowMissing({
     ...holdInputs, stage: 'generate', productsFromNote: !!productVoice.read && noteText !== '' && readNote !== noteText,
   });
-  const generateMissing = { ...baseGenerateMissing, reason: addonCheck.holdReason(baseGenerateMissing.reason) };
+  const generateMissing = { ...baseGenerateMissing, reason: diagUi.holdReason(addonCheck.holdReason(baseGenerateMissing.reason)) };
   const voiceHolds = productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null;
   const completeMissing = reportFlowMissing({
     ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, lane, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
@@ -2342,13 +2366,12 @@ function ReportFlowForm({
   const buildBody = () => ({ ...reportCompletionBody({
     form: formWithAddons, rows, draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
     recordFields: recordState.inputs(record, draft?.facts),
-    traceOnReport: ctx.traceOnReport,
-    visitPhotos,
+    traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
   }), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field() });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field() });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
-  const completeHeld = { ...baseCompleteHeld, reason: addonCheck.holdReason(baseCompleteHeld.reason) };
+  const completeHeld = { ...baseCompleteHeld, reason: diagUi.holdReason(addonCheck.holdReason(baseCompleteHeld.reason)) };
   const submit = async () => {
     const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(service?.restoredFromUndo));
     if (completeHeld.reason && (replaceRestored || !submission.hasPendingBody())) return;
@@ -2481,7 +2504,7 @@ function ReportFlowForm({
       products={products}
       active={active}
       sprayMethod={reportSprayMethod(draft?.facts)}
-      tips={tips}
+      tips={diagUi.tips}
       blog={blog}
       visitPromises={visitPromises}
       photos={visitPhotos.photos}
@@ -2506,12 +2529,9 @@ function ReportFlowForm({
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
       footer={visitFooter.footer}
-      writing={writing || preReading}
-      warn={visitFooter.warn}
-      stockButton={stockButton}
-      stationServicedCount={stationServicedCount}
-      baitAutoAdded={baitAutoAdded}
-    />
+      writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
+      stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
+      inspectionFindingsCard={diagUi.findingsCard(recordState, draft, locked, preReading)} />
   );
 }
 
@@ -2618,6 +2638,32 @@ function VisitPromisesSlot({ show, visitPromises, marks, locked, onChange }) {
   );
 }
 
+function VisitStepProducts({
+  hidden, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices,
+}) {
+  if (hidden) return null;
+  return (
+    <>
+      <VoiceFillReview voice={productVoice} locked={locked} />
+      {productsOpen ? (
+        <ProductsSection
+          products={products}
+          heardLines={<ProductHeardLines voice={productVoice} rows={products.rows} />}
+          method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
+          onToggleEdit={() => setEditAmounts((on) => !on)}
+          other={picker.button} popover={picker.popover} onCollapse={() => setProductsOpen(false)}
+          taurusNote={taurusNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
+          dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
+        />
+      ) : (
+        <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
+      )}
+      {stockNotices}
+    </>
+  );
+}
+
 // The visit step: talk, products, photos, activity, optional extras, promises,
 // and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
@@ -2626,6 +2672,7 @@ function VisitStep({
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, stockNotices, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded = false, outlineReuse,
+  diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const photoPrompt = useMemo(() => resolveVisitPhotoPrompt(service, ctx, form), [service, ctx, form]);
@@ -2675,6 +2722,7 @@ function VisitStep({
         <ClockHeader enabled={phase1} since={service.onSiteAt} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
         </ClockHeader>
+        <OvernightTimerChips since={onSiteSinceOf(service.onSiteAt, ctx.visit)} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
           <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
@@ -2684,7 +2732,7 @@ function VisitStep({
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} micInside>
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} micInside dark={diagUi.active} placeholder={diagUi.notePlaceholder}>
             {noteBoxPhotos ? (
               <TechNoteBoxPhotos
                 serviceId={service.id}
@@ -2703,33 +2751,25 @@ function VisitStep({
             ) : null}
           </VisitNote>
           {noteClip.error && <p className="tech-visit-muted tech-visit-status--warn" role="status">{noteClip.error}</p>}
-          <VoiceFillReview voice={productVoice} locked={locked} />
-          {productsOpen ? (
-            <ProductsSection
-              products={products}
-              heardLines={<ProductHeardLines voice={productVoice} rows={products.rows} />}
-              method={sprayMethod}
-              stickyPicks
-              editAmounts={editAmounts}
-              locked={locked}
-              onToggleEdit={() => setEditAmounts((on) => !on)}
-              other={picker.button}
-              popover={picker.popover}
-              onCollapse={() => setProductsOpen(false)}
-              taurusNote={taurusNoteFor(ctx, active, sprayMethod)}
-              quickAmounts={phase1}
-              dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
-            />
-          ) : (
-            <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
-          )}
-          {stockNotices}
+          {inspectionFindingsCard}
+          <VisitStepProducts
+            hidden={diagUi.active} productVoice={productVoice} products={products} active={active}
+            sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
+            editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
+            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices}
+          />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
+          <CustomerHomeSection
+            title={diagUi.customerHomeTitle}
+            includeAgentChoice={diagUi.active}
+            value={form.customerHome}
+            locked={locked}
+            onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
+          />
           {tips && (
             <TipSection
               library={tips}

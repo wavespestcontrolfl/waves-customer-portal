@@ -329,6 +329,10 @@ const SCHEDULE_TABS = [
 // What the lawn re-service sheet reads from the schedule row: its labels, and
 // the visit the user opened, checked against the live context (the same fields
 // TechHomePage routes the sheet with).
+function onSiteAtOf(row) {
+  return [row?.onSiteAt, row?.arrivedAt, row?.arrived_at, row?.actualStartTime, row?.actual_start_time, row?.checkInTime, row?.check_in_time].find(Boolean) || null;
+}
+
 function lawnReserviceSheetService(row) {
   return {
     // What the Wrap-up reads: billing facts, the customer, the check-in time.
@@ -340,6 +344,7 @@ function lawnReserviceSheetService(row) {
     serviceType: row.service_type || row.serviceType,
     address: shortAddress(row.address) || row.address || "",
     timeLabel: serviceWindowLabel(row) || "",
+    onSiteAt: onSiteAtOf(row),
     routedCustomerId: row.customerId || row.customer_id || null,
     routedScheduledDate: row.scheduledDate || row.scheduled_date || null,
     routedPropertyId: "propertyId" in row ? row.propertyId : undefined,
@@ -1222,7 +1227,7 @@ export default function DispatchPageV2({
     customerName: pickOf(row, 'customer_name', 'customerName'),
     serviceType: pickOf(row, 'service_type', 'serviceType'),
     address: shortAddress(row.address) || row.address || "",
-    timeLabel: serviceWindowLabel(row) || "",
+    timeLabel: serviceWindowLabel(row) || "", onSiteAt: onSiteAtOf(row),
     // The visit the user opened, checked against the live context
     // (same fields TechHomePage routes the sheet with).
     routedCustomerId: pickOf(row, 'customerId', 'customer_id') || null,
@@ -1956,7 +1961,7 @@ export default function DispatchPageV2({
               openVisitEditor(svc);
             }
           }}
-          onTreatmentPlan={openTreatmentPlan}
+          onComplete={handleComplete} onTreatmentPlan={openTreatmentPlan}
           onViewCustomer={openCustomerSidebar}
           onChange={() => fetchSchedule(date, { silent: true })}
           onStatsChange={handleGridStatsChange}
@@ -1989,7 +1994,7 @@ export default function DispatchPageV2({
               openVisitEditor(svc);
             }
           }}
-          onTreatmentPlan={openTreatmentPlan}
+          onComplete={handleComplete} onTreatmentPlan={openTreatmentPlan}
           onViewCustomer={openCustomerSidebar}
           onChange={() => fetchSchedule(date, { silent: true })}
           onStatsChange={handleGridStatsChange}
@@ -2745,7 +2750,7 @@ export default function DispatchPageV2({
         <EditServiceModal
           service={editingService}
           technicians={technicians}
-          onClose={() => setEditingService(null)}
+          onComplete={(svc) => { setEditingService(null); handleComplete(svc); }} onClose={() => setEditingService(null)}
           onSaved={async () => {
             const editedId = editingService?.id;
             // Captured pre-refetch: was the edited visit a DAY row? A
