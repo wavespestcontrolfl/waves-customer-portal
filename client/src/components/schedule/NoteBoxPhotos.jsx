@@ -33,7 +33,8 @@ function PhotoLightbox({ photo, index, onClose }) {
       onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}
       style={{
         position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(17, 19, 21, 0.92)',
-        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 16, gap: 12,
+        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12,
+        padding: 'calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px))',
       }}
     >
       <button
@@ -41,7 +42,10 @@ function PhotoLightbox({ photo, index, onClose }) {
         onClick={onClose}
         aria-label="Close photo preview"
         style={{
-          position: 'absolute', top: 14, right: 14, minWidth: 44, minHeight: 44, borderRadius: 999,
+          position: 'absolute',
+          top: 'calc(14px + env(safe-area-inset-top, 0px))',
+          right: 'calc(14px + env(safe-area-inset-right, 0px))',
+          minWidth: 44, minHeight: 44, borderRadius: 999,
           border: '1px solid rgba(255,255,255,0.3)', background: '#181b1f', color: '#f4f5f6', fontSize: 20, cursor: 'pointer',
         }}
       >

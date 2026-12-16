@@ -3962,9 +3962,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
         code: 'completion_photos_invalid',
       } });
     }
-    if (Array.isArray(completionPhotos) && completionPhotos.length > 5) {
+    if (Array.isArray(completionPhotos) && completionPhotos.length > 10) {
       return ({ status: 400, body: {
-        error: 'Maximum 5 completion photos allowed',
+        error: 'Maximum 10 completion photos allowed',
         code: 'completion_photos_too_many',
       } });
     }
