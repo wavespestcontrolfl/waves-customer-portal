@@ -49,15 +49,18 @@ function studioSummary(studio) {
   return { hasWork, hidden, text };
 }
 
-function resolveLauncherContext(form, lookupMeta, savedViewUrl) {
-  const address = String(form?.address || '').trim();
-  const spot = lookupMeta?.address === address ? lookupMeta?.roofSpot || null : null;
-  return { address, lat: spot?.lat ?? null, lng: spot?.lng ?? null, county: spot?.county || '', token: tokenFromViewUrl(savedViewUrl) };
+const matchingSpot = (meta, address) => (meta && meta.address === address ? meta.roofSpot : null) || {};
+function resolveLauncherContext(form, lookupMeta, savedViewUrl, estimateStatus, editMode) {
+  const address = String(form && form.address ? form.address : '').trim();
+  const spot = matchingSpot(lookupMeta, address);
+  const token = tokenFromViewUrl(savedViewUrl);
+  const status = estimateStatus || (editMode ? editMode.status : null);
+  return { address, lat: spot.lat ?? null, lng: spot.lng ?? null, county: spot.county || '', token, canPresent: Boolean(token && status && status !== 'draft') };
 }
 
-export default function ExclusionStudioLauncher({ form, estimate, estimateId, savedViewUrl, lookupMeta, studio, onStudioChange, onApplyForm }) {
+export default function ExclusionStudioLauncher({ form, estimate, estimateId, estimateStatus, editMode, savedViewUrl, lookupMeta, studio, onStudioChange, onApplyForm }) {
   const [studioOpen, setStudioOpen] = useState(false); const [presentOpen, setPresentOpen] = useState(false);
-  const ctx = resolveLauncherContext(form, lookupMeta, savedViewUrl);
+  const ctx = resolveLauncherContext(form, lookupMeta, savedViewUrl, estimateStatus, editMode);
   const { hasWork, hidden, text } = studioSummary(studio);
   const handleClear = async () => { await clearStudioDraftOffline(estimateId || `addr:${(ctx.address || 'draft').toLowerCase()}`); onStudioChange?.({ clear: true }); };
   return (
@@ -69,7 +72,7 @@ export default function ExclusionStudioLauncher({ form, estimate, estimateId, sa
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setStudioOpen(true)} className="px-3 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">{hasWork ? 'Edit Exclusion Studio' : 'Open Exclusion Studio'}</button>
-          {ctx.token ? <button type="button" onClick={() => setPresentOpen(true)} className="px-3 py-1.5 text-14 font-medium rounded-xs border-hairline border-zinc-300 text-zinc-800 hover:bg-zinc-50">Driveway Present Mode</button> : null}
+          {ctx.token ? <button type="button" disabled={!ctx.canPresent} title={ctx.canPresent ? 'Hand device to homeowner to review and sign' : 'Send or publish this estimate first to present and sign in Driveway Mode'} onClick={() => setPresentOpen(true)} className="px-3 py-1.5 text-14 font-medium rounded-xs border-hairline border-zinc-300 text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed">{ctx.canPresent ? 'Driveway Present Mode' : 'Publish to Present'}</button> : null}
         </div>
       </div>
       {hasWork ? (

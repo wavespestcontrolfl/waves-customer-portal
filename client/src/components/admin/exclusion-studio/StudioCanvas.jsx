@@ -49,7 +49,7 @@ function CanvasOverlaySvg({ runs, pins, starterPoints, pendingStart, selectedId,
             <polyline points={ptsAttr} fill="none" stroke="#FFFFFF" strokeWidth={active ? 14 : 11} strokeLinecap="round" strokeLinejoin="round" />
             <polyline points={ptsAttr} fill="none" stroke={meta.color} strokeWidth={active ? 9 : 6.5} strokeLinecap="round" strokeLinejoin="round" />
             <rect x={mid.x * 400 - 30} y={mid.y * 400 - 13} width="60" height="24" rx="6" fill="#FFFFFF" stroke={meta.color} strokeWidth="2" />
-            <text x={mid.x * 400} y={mid.y * 400 + 4} textAnchor="middle" fontSize="14" fontWeight="700" fill="#18181B">{feet} ft</text>
+            <text x={mid.x * 400} y={mid.y * 400 + 4} textAnchor="middle" fontSize="14" fontWeight="700" fill="#18181B">{feet > 0 ? `${feet} ft` : 'Enter ft'}</text>
           </g>
         );
       })}
@@ -68,7 +68,7 @@ function CanvasOverlaySvg({ runs, pins, starterPoints, pendingStart, selectedId,
 }
 
 function useCanvasGestures({ stageRef, activeTool, onPlacePoint, onMoveStarterCorner }) {
-  const pointersRef = useRef(new Map()); const pinchStartRef = useRef(null); const panOriginRef = useRef(null);
+  const pointersRef = useRef(new Map()); const pinchStartRef = useRef(null); const panOriginRef = useRef(null); const didPinchRef = useRef(false);
   const [zoom, setZoom] = useState(1); const [pan, setPan] = useState({ x: 0, y: 0 });
   const [loupePos, setLoupePos] = useState(null); const [dragCornerIdx, setDragCornerIdx] = useState(null);
   const clientToNorm = (clientX, clientY) => {
@@ -85,7 +85,7 @@ function useCanvasGestures({ stageRef, activeTool, onPlacePoint, onMoveStarterCo
   };
   const onPointerDown = (e) => {
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointersRef.current.size === 2) { const [a, b] = [...pointersRef.current.values()]; pinchStartRef.current = { dist: Math.hypot(b.x - a.x, b.y - a.y), zoom }; setLoupePos(null); return; }
+    if (pointersRef.current.size >= 2) { didPinchRef.current = true; const [a, b] = [...pointersRef.current.values()]; pinchStartRef.current = { dist: Math.hypot(b.x - a.x, b.y - a.y), zoom }; setLoupePos(null); return; }
     if (activeTool === 'pan') { panOriginRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y }; return; }
     const norm = clientToNorm(e.clientX, e.clientY); if (norm) setLoupePos(norm);
   };
@@ -98,10 +98,10 @@ function useCanvasGestures({ stageRef, activeTool, onPlacePoint, onMoveStarterCo
     if (loupePos) setLoupePos(clientToNorm(e.clientX, e.clientY));
   };
   const onPointerUp = (e) => {
-    const wasSingle = pointersRef.current.size === 1; pointersRef.current.delete(e.pointerId);
-    if (pointersRef.current.size < 2) pinchStartRef.current = null; panOriginRef.current = null;
+    const wasSingle = pointersRef.current.size === 1; const wasPinch = didPinchRef.current; pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchStartRef.current = null; if (pointersRef.current.size === 0) didPinchRef.current = false; panOriginRef.current = null;
     if (dragCornerIdx !== null) { setDragCornerIdx(null); setLoupePos(null); return; }
-    if (wasSingle && activeTool !== 'pan') { const norm = clientToNorm(e.clientX, e.clientY); if (norm) onPlacePoint(norm); }
+    if (!wasPinch && wasSingle && activeTool !== 'pan') { const norm = clientToNorm(e.clientX, e.clientY); if (norm) onPlacePoint(norm); }
     setLoupePos(null);
   };
   return { zoom, setZoom, pan, setPan, loupePos, onStartDragCorner, onPointerDown, onPointerMove, onPointerUp };

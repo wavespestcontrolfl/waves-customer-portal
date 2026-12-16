@@ -8,7 +8,7 @@ function RunEditor({ run, frame, onUpdateRun, onDeleteRun }) {
   return (
     <div data-testid="studio-run-editor" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-14 font-medium text-zinc-900">{meta.label} · {feet} ft ({source === 'tape_laser' ? 'Tape / Laser' : 'Aerial'})</span>
+        <span className="text-14 font-medium text-zinc-900">{meta.label} · {feet > 0 ? `${feet} ft (${source === 'tape_laser' ? 'Tape / Laser' : 'Aerial'})` : 'Enter tape / laser ft to price'}</span>
         <button type="button" onClick={() => onDeleteRun(run.id)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100">Delete</button>
       </div>
       <div className="flex flex-wrap items-center gap-2">

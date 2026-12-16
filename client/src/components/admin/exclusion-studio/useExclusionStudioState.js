@@ -7,8 +7,9 @@ import {
   saveStudioDraftOffline, studioToPricingInputs,
 } from '../../../lib/exclusionStudioModel';
 
-const makeId = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-const renumberPins = (pins) => pins.map((p, idx) => ({ ...p, n: idx + 1 }));
+const makeId = (() => { let seq = 0; return (prefix) => `${prefix}-${++seq}-${Date.now().toString(36)}`; })();
+const renumberPins = (pins) => pins.map((p, idx) => ({ ...p, id: p.id || makeId('pin'), n: idx + 1 }));
+const ensureRunIds = (runs) => runs.map((r) => ({ ...r, id: r.id || makeId('run') }));
 const EMPTY_IMAGERY = { imageUrl: null, meta: null, starter: null, links: null, loading: false, error: null };
 const hasWorkItems = (s) => Boolean(s && ((s.runs && s.runs.length) || (s.pins && s.pins.length)));
 
@@ -17,12 +18,13 @@ function stripClosingPoint(raw) {
   return Math.hypot(raw[0].x - raw[raw.length - 1].x, raw[0].y - raw[raw.length - 1].y) < 0.002 ? raw.slice(0, -1) : raw;
 }
 
+const hasCoord = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
 function useStudioImagery({ open, lat, lng, county }) {
   const [imagery, setImagery] = useState(EMPTY_IMAGERY);
   const [starterPoints, setStarterPoints] = useState([]);
   useEffect(() => {
     if (!open) return undefined;
-    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) { setImagery(EMPTY_IMAGERY); setStarterPoints([]); return undefined; }
+    if (!hasCoord(lat) || !hasCoord(lng)) { setImagery(EMPTY_IMAGERY); setStarterPoints([]); return undefined; }
     let cancelled = false;
     setImagery({ ...EMPTY_IMAGERY, loading: true }); setStarterPoints([]);
     adminFetch('/admin/exclusion-imagery', { method: 'POST', body: JSON.stringify({ lat: Number(lat), lng: Number(lng), county: county || '' }) })
@@ -38,10 +40,10 @@ function useStudioImagery({ open, lat, lng, county }) {
 }
 
 function pickInitialSeed(offline, initialStudio) {
-  if (hasWorkItems(offline) && offline.syncState !== 'synced') return { seed: offline, state: offline.syncState || 'saved_on_device' };
+  if (offline && typeof offline === 'object' && offline.syncState !== 'synced') return { seed: offline, state: offline.syncState || 'saved_on_device' };
   if (hasWorkItems(initialStudio)) return { seed: initialStudio, state: 'synced' };
   if (initialStudio?.hideOnEstimate === true || initialStudio?.clear === true) return { seed: {}, state: 'synced' };
-  return hasWorkItems(offline) ? { seed: offline, state: offline.syncState || 'saved_on_device' } : { seed: {}, state: 'synced' };
+  return offline && typeof offline === 'object' ? { seed: offline, state: offline.syncState || 'saved_on_device' } : { seed: {}, state: 'synced' };
 }
 
 function buildStudioPayload(address, imagery, initialStudio, frame, runs, pins) {
@@ -64,7 +66,7 @@ function useStudioDraftPersistence({ open, draftKey, address, initialStudio, run
       const offline = await loadStudioDraftOffline(draftKey);
       if (cancelled) return;
       const { seed, state } = pickInitialSeed(offline, initialStudio);
-      setRuns(Array.isArray(seed.runs) ? seed.runs : []);
+      setRuns(ensureRunIds(Array.isArray(seed.runs) ? seed.runs : []));
       setPins(renumberPins(Array.isArray(seed.pins) ? seed.pins : []));
       setSyncState(state); hydratedRef.current = true;
     })();
@@ -102,7 +104,7 @@ export default function useExclusionStudioState({ open, estimateId, address, lat
     if (!pendingStart) { setPendingStart(pt); return; }
     if (runs.length >= MAX_STUDIO_RUNS) { setPendingStart(null); return; }
     const pts = [pendingStart, pt];
-    const run = { id: makeId('run'), kind: activeTool, confirmed: true, points: pts, measuredFeet: measureNormalizedRunFeet(pts, frame) || 10, manualFeet: null };
+    const run = { id: makeId('run'), kind: activeTool, confirmed: true, points: pts, measuredFeet: measureNormalizedRunFeet(pts, frame), manualFeet: null };
     setRuns((prev) => [...prev, run]); setSelectedId(run.id); setPendingStart(null);
   };
   const uploadPhoto = async (pinId, file) => {
@@ -117,7 +119,7 @@ export default function useExclusionStudioState({ open, estimateId, address, lat
   const confirmStarter = () => {
     if (starterPoints.length < 3 || runs.length >= MAX_STUDIO_RUNS) return;
     const closed = [...starterPoints, starterPoints[0]];
-    const run = { id: makeId('run'), kind: 'barrel_eave', confirmed: true, points: closed, measuredFeet: measureNormalizedRunFeet(closed, frame) || imagery.starter?.perimeterFt || 120, manualFeet: null };
+    const run = { id: makeId('run'), kind: 'barrel_eave', confirmed: true, points: closed, measuredFeet: measureNormalizedRunFeet(closed, frame) || imagery.starter?.perimeterFt || 0, manualFeet: null };
     setRuns((prev) => [...prev, run]); setStarterPoints([]); setSelectedId(run.id);
   };
   const confirmApply = async () => {

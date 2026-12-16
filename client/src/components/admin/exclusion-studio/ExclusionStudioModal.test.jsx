@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import ExclusionStudioModal from './ExclusionStudioModal';
 import ExclusionStudioLauncher, { applyStudioPricingToForm } from './ExclusionStudioLauncher';
 
@@ -38,6 +38,8 @@ function tapStage(stage, pointerId, clientX, clientY) {
 }
 
 describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
+  afterEach(() => { cleanup(); });
+
   beforeEach(() => {
     localStorage.clear();
     adminFetchMock.mockReset();
@@ -120,6 +122,7 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
         form={{ address: '123 Palm Ave, Sarasota, FL', exclRoofStyle: '' }}
         estimate={{ oneTime: { total: 1095 } }}
         estimateId="est-2"
+        estimateStatus="sent"
         savedViewUrl="https://portal.wavespestcontrol.com/estimate/tok_abc123"
         lookupMeta={{ address: '123 Palm Ave, Sarasota, FL', roofSpot: { lat: 27.38, lng: -82.45, county: 'Manatee' } }}
         studio={{ runs: [{ id: 'r1', kind: 'barrel_eave', confirmed: true, points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }], measuredFeet: 40 }], pins: [] }}
@@ -140,5 +143,64 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
 
     const nextForm = applyStudioPricingToForm({ exclRoofStyle: '' }, { barrelEaveFt: 62.5, meshSoftLF: 14.2, meshConcreteLF: 9.1, standardWireMeshPoints: 3 });
     expect(nextForm).toMatchObject({ exclRoofStyle: 'barrel_tile', exclBarrelEaveFt: '62.5', exclMeshSoftLF: '15', exclMeshConcreteLF: '10', exclStandardWireMesh: '3' });
+  });
+
+  it('assigns unique IDs to hydrated pins, suppresses pinch placement, keeps empty offline drafts, leaves uncalibrated runs unpriced, and disables Present Mode on drafts', async () => {
+    const onApply = vi.fn();
+    const hydratedStudio = {
+      address: '500 Oak St, Sarasota, FL',
+      pins: [
+        { n: 1, x: 0.2, y: 0.2, category: 'standard_point', confirmed: true, label: 'First gap' },
+        { n: 2, x: 0.7, y: 0.7, category: 'roof_high_point', confirmed: true, label: 'Second gap' },
+      ],
+      runs: [],
+    };
+    const { rerender } = render(
+      <ExclusionStudioModal open estimateId="est-hyd" address={hydratedStudio.address} lat={null} lng={null} initialStudio={hydratedStudio} onApply={onApply} onClose={() => {}} />,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(2));
+    // Delete only pin #1 — pin #2 MUST survive because hydrated pins get unique client IDs
+    fireEvent(screen.getAllByTestId('studio-pin-marker')[0], Object.assign(new Event('pointerdown', { bubbles: true }), { pointerId: 1 }));
+    await waitFor(() => expect(screen.getByTestId('studio-pin-editor').textContent).toContain('Pin #1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(1));
+
+    // Delete final pin -> empty offline draft MUST survive close + reopen (never resurrecting hydrated pins)
+    fireEvent(screen.getAllByTestId('studio-pin-marker')[0], Object.assign(new Event('pointerdown', { bubbles: true }), { pointerId: 1 }));
+    await waitFor(() => expect(screen.getByTestId('studio-pin-editor')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryAllByTestId('studio-pin-marker')).toHaveLength(0));
+    rerender(<ExclusionStudioModal open={false} estimateId="est-hyd" address={hydratedStudio.address} lat={null} lng={null} initialStudio={hydratedStudio} onApply={onApply} onClose={() => {}} />);
+    rerender(<ExclusionStudioModal open estimateId="est-hyd" address={hydratedStudio.address} lat={null} lng={null} initialStudio={hydratedStudio} onApply={onApply} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('exclusion-studio-modal')).toBeTruthy());
+    expect(screen.queryAllByTestId('studio-pin-marker')).toHaveLength(0);
+
+    // 2-finger pinch on Entry Pin tool must NOT place a pin on finger release
+    fireEvent.click(screen.getByRole('button', { name: 'Entry Pin' }));
+    const stage = stubStageRect();
+    fireEvent(stage, Object.assign(new Event('pointerdown', { bubbles: true }), { pointerId: 10, clientX: 100, clientY: 100 }));
+    fireEvent(stage, Object.assign(new Event('pointerdown', { bubbles: true }), { pointerId: 11, clientX: 250, clientY: 250 }));
+    fireEvent(stage, Object.assign(new Event('pointerup', { bubbles: true }), { pointerId: 10, clientX: 100, clientY: 100 }));
+    fireEvent(stage, Object.assign(new Event('pointerup', { bubbles: true }), { pointerId: 11, clientX: 250, clientY: 250 }));
+    expect(screen.queryAllByTestId('studio-pin-marker')).toHaveLength(0);
+
+    // Uncalibrated white-canvas run (no frame) stays 0 ft / unpriced until tape override is entered
+    fireEvent.click(screen.getByRole('button', { name: 'Soft Mesh' }));
+    tapStage(stage, 12, 80, 120);
+    tapStage(stage, 12, 260, 120);
+    await waitFor(() => expect(screen.getByTestId('studio-run-editor').textContent).toContain('Enter tape / laser ft to price'));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Quote' }));
+    expect(screen.getByTestId('studio-apply-preview').textContent).toContain('No billable work items yet');
+
+    // Draft estimate disables Driveway Present Mode until published
+    render(
+      <ExclusionStudioLauncher
+        form={{ address: '500 Oak St, Sarasota, FL' }}
+        estimateId="est-draft"
+        estimateStatus="draft"
+        savedViewUrl="https://portal.wavespestcontrol.com/estimate/tok_draft"
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Publish to Present' }).disabled).toBe(true);
   });
 });
