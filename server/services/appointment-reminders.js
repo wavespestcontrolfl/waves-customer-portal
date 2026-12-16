@@ -869,11 +869,9 @@ async function closePreferenceSkippedConfirmation(record, { scheduledServiceId, 
     if (recheckBeforeSend) {
       const fresh = await db('appointment_reminders').where({ id: record.id }).first('appointment_time', 'cancelled', 'confirmation_sent', 'move_hold_until');
       const freshAt = fresh?.appointment_time ? new Date(fresh.appointment_time).getTime() : null;
-      const movedOrHeld = !fresh || fresh.cancelled || fresh.confirmation_sent || (fresh.move_hold_until && new Date(fresh.move_hold_until).getTime() > Date.now()) || (freshAt != null && freshAt !== apptTime.getTime());
-      if (movedOrHeld) return false;
+      if (!fresh || fresh.cancelled || fresh.confirmation_sent || (fresh.move_hold_until && new Date(fresh.move_hold_until).getTime() > Date.now()) || (freshAt != null && freshAt !== apptTime.getTime())) return false;
     }
-    const dayOnly = await confirmationDayOnly(record, { scheduledServiceId, apptTime, prefs });
-    await dispatchAdminOnSiteOnlyLeg({ kind: 'confirmation', customerId, scheduledServiceId, dayOnly });
+    await dispatchAdminOnSiteOnlyLeg({ kind: 'confirmation', customerId, scheduledServiceId, dayOnly: await confirmationDayOnly(record, { scheduledServiceId, apptTime, prefs }) });
   }
   await db('appointment_reminders').where({ id: record.id }).update({ confirmation_sent: true, confirmation_sent_at: new Date() });
   logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
@@ -896,10 +894,9 @@ async function runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, pre
   const stillOwnsClaim = lease.owns ? () => lease.vg.renewNotificationLease(svcVisitId, tierKey, lease.claim.token, { dedupeKey: lease.claim.dedupeKey }) : undefined;
   if (stillOwnsClaim && !(await stillOwnsClaim())) return false;
   const sibs = lease.owns ? await db('scheduled_services').where({ visit_id: svcVisitId }).whereNotIn('status', ['cancelled', 'skipped', 'completed']).pluck('id') : [];
-  const targetIds = [...new Set([r.scheduled_service_id, ...sibs])];
   const ran = await withReminderSendFence(r, tier, async () => {
     const seen = new Set();
-    for (const sid of targetIds) await dispatchAdminOnSiteOnlyLeg({ kind: tier, customerId: r.customer_id, scheduledServiceId: sid, dayOnly, stillOwnsClaim, seenPhones: seen });
+    for (const sid of [...new Set([r.scheduled_service_id, ...sibs])]) await dispatchAdminOnSiteOnlyLeg({ kind: tier, customerId: r.customer_id, scheduledServiceId: sid, dayOnly, stillOwnsClaim, seenPhones: seen });
     return true;
   });
   if (lease.owns) await lease.vg.finalizeVisitNotification(svcVisitId, tierKey, ran === null ? 'retry' : 'sent', new Date(), lease.claim.token, { dedupeKey: lease.claim.dedupeKey });
@@ -928,14 +925,17 @@ async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId
   if (!recipientKind) return;
   try {
     if ((stillOwnsClaim && !(await stillOwnsClaim())) || await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
-    const gate = async (c) => {
-      if (seenPhones && seenPhones.has(c.phone)) return 'skip';
-      if (recipientKind === 'confirmation' && await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false)) return 'skip';
-      if (seenPhones) seenPhones.add(c.phone);
-      return 'send';
-    };
+    const gate = async (c) => (((seenPhones && seenPhones.has(c.phone)) || (recipientKind === 'confirmation' && await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false))) ? 'skip' : (seenPhones?.add(c.phone), 'send'));
     await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: seenPhones ? [...seenPhones] : [], dayOnly: dayOnly === true, adminOnSiteOnly: true, gate });
   } catch (err) { logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); }
+}
+async function dispatchGroupedSiblingAdminOnSite({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, excludePhones }) {
+  if (!require('./call-visit-recipient').onsiteAutoTextsGateLive() || !scheduledServiceId) return;
+  const row = await db('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
+  const sibs = row?.visit_id ? await db('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id: scheduledServiceId }).whereNotIn('status', ['cancelled', 'skipped', 'completed']).pluck('id') : [];
+  if (!sibs.length) return;
+  const seen = new Set([...(excludePhones || []), ...(await db('visit_text_recipients').where({ scheduled_service_id: scheduledServiceId }).pluck('phone_e164').catch(() => []))]);
+  for (const sid of sibs) await dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId: sid, dayOnly, stillOwnsClaim, seenPhones: seen });
 }
 
 async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, servedPhones = [] }) {
@@ -965,6 +965,7 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
         ? { gate: async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') }
         : {}),
     });
+    await dispatchGroupedSiblingAdminOnSite({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, excludePhones: servedPhones });
   } catch (err) {
     logger.warn(`[appt-remind] visit-only ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
   }
