@@ -1,0 +1,144 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import ExclusionStudioModal from './ExclusionStudioModal';
+import ExclusionStudioLauncher, { applyStudioPricingToForm } from './ExclusionStudioLauncher';
+
+const adminFetchMock = vi.fn();
+vi.mock('../../../utils/admin-fetch', () => ({
+  adminFetch: (...args) => adminFetchMock(...args),
+}));
+
+const IMAGERY_RESPONSE = {
+  image_url: 'https://www.mymanatee.org/arcgis/rest/services/test.jpg',
+  imagery_meta: { label: 'Manatee County 2026 (3-inch)', year: 2026, frame: { groundWidthM: 36, groundHeightM: 36 } },
+  starter_footprint: {
+    perimeterFt: 164,
+    points: [
+      { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.25 }, { x: 0.75, y: 0.75 }, { x: 0.25, y: 0.75 }, { x: 0.25, y: 0.25 },
+    ],
+  },
+  reference_links: {
+    streetView: 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=27.38,-82.45',
+    appleLookAround: 'https://maps.apple.com/?ll=27.38,-82.45&t=k',
+  },
+};
+
+function stubStageRect() {
+  const stage = screen.getByTestId('studio-canvas-stage');
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400 });
+  return stage;
+}
+
+function tapStage(stage, pointerId, clientX, clientY) {
+  const down = Object.assign(new Event('pointerdown', { bubbles: true }), { pointerId, clientX, clientY });
+  const up = Object.assign(new Event('pointerup', { bubbles: true }), { pointerId, clientX, clientY });
+  fireEvent(stage, down);
+  fireEvent(stage, up);
+}
+
+describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    adminFetchMock.mockReset();
+    adminFetchMock.mockImplementation((path) => {
+      if (path === '/admin/exclusion-imagery') return Promise.resolve(IMAGERY_RESPONSE);
+      if (path === '/admin/exclusion-imagery/photo') {
+        return Promise.resolve({ photoKey: 'service-photos/exclusion-studio/est-1/p-1.jpg', photoUrl: 'https://signed.example/p-1.jpg' });
+      }
+      return Promise.resolve({});
+    });
+  });
+
+  it('loads $0 imagery + non-billable starter outline, draws tap-2-endpoints run with tape override, places pin with photo upload, and applies via diff preview', async () => {
+    const onApply = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <ExclusionStudioModal
+        open
+        estimateId="est-1"
+        address="123 Palm Ave, Sarasota, FL 34236"
+        lat={27.38}
+        lng={-82.45}
+        county="Manatee"
+        currentPricingInputs={{ barrelEaveFt: 0, meshSoftLF: 0, standardWireMeshPoints: 0 }}
+        quoteEstimate={{ quoteTotal: 1495, estimatedMinutes: 180, materialCostEst: 180 }}
+        onApply={onApply}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('studio-starter-outline')).toBeTruthy());
+    expect(screen.getByText(/Manatee County 2026/)).toBeTruthy();
+    expect(screen.getByTestId('studio-route-profit-bar').textContent).toContain('$1,495');
+    expect(screen.getByRole('link', { name: 'Street View' }).getAttribute('href')).toContain('google.com/maps');
+    expect(screen.getByRole('link', { name: 'Look Around' }).getAttribute('href')).toContain('maps.apple.com');
+
+    // Unconfirmed starter outline must NOT bill until explicitly confirmed
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Quote' }));
+    expect(screen.getByTestId('studio-apply-preview').textContent).toContain('No billable work items yet');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+    // Tap-2-endpoints soft mesh run + tape override
+    fireEvent.click(screen.getByRole('button', { name: 'Soft Mesh' }));
+    const stage = stubStageRect();
+    tapStage(stage, 1, 80, 100);
+    tapStage(stage, 1, 280, 100);
+    await waitFor(() => expect(screen.getByTestId('studio-run-editor')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(/Tape \/ laser override/i), { target: { value: '24.5' } });
+    expect(screen.getByTestId('studio-run-editor').textContent).toContain('24.5 ft (Tape / Laser)');
+
+    // Place numbered pin + upload site photo + homeowner caption
+    fireEvent.click(screen.getByRole('button', { name: 'Entry Pin' }));
+    tapStage(stage, 2, 200, 220);
+    await waitFor(() => expect(screen.getByTestId('studio-pin-editor')).toBeTruthy());
+    const fileInput = screen.getByTestId('studio-pin-editor').querySelector('input[type="file"]');
+    const file = new File(['jpg'], 'gable.jpg', { type: 'image/jpeg' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByText('Replace Photo')).toBeTruthy());
+    expect(adminFetchMock).toHaveBeenCalledWith('/admin/exclusion-imagery/photo', expect.objectContaining({ method: 'POST' }));
+
+    // Apply via explicit diff preview (Soft Mesh 24.5 -> ceiled to 25 LF so parseInt matches server scope guard)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Quote' }));
+    const preview = screen.getByTestId('studio-apply-preview');
+    expect(preview.textContent).toContain('Soft Mesh (LF)');
+    expect(preview.textContent).toContain('0 → 25');
+    expect(preview.textContent).toContain('Standard Entry Points');
+    fireEvent.click(preview.querySelectorAll('button')[1]);
+
+    await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+    expect(onApply.mock.calls[0][0].pricingInputs).toMatchObject({ meshSoftLF: 24.5, standardWireMeshPoints: 1 });
+    expect(onApply.mock.calls[0][0].studio.pins[0]).toMatchObject({ photoKey: 'service-photos/exclusion-studio/est-1/p-1.jpg' });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('launcher opens Studio, toggles hide/clear, launches Driveway Present Mode, and ceils linear mesh for V2 form', async () => {
+    const onStudioChange = vi.fn();
+    const onApplyForm = vi.fn();
+    render(
+      <ExclusionStudioLauncher
+        form={{ address: '123 Palm Ave, Sarasota, FL', exclRoofStyle: '' }}
+        estimate={{ oneTime: { total: 1095 } }}
+        estimateId="est-2"
+        savedViewUrl="https://portal.wavespestcontrol.com/estimate/tok_abc123"
+        lookupMeta={{ address: '123 Palm Ave, Sarasota, FL', roofSpot: { lat: 27.38, lng: -82.45, county: 'Manatee' } }}
+        studio={{ runs: [{ id: 'r1', kind: 'barrel_eave', confirmed: true, points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }], measuredFeet: 40 }], pins: [] }}
+        onStudioChange={onStudioChange}
+        onApplyForm={onApplyForm}
+      />,
+    );
+
+    expect(screen.getByTestId('exclusion-studio-launcher').textContent).toContain('1 run · 0 pins (shown on customer quote)');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide diagram on customer quote' }));
+    expect(onStudioChange).toHaveBeenCalledWith(expect.objectContaining({ hideOnEstimate: true }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Driveway Present Mode' }));
+    expect(screen.getByTestId('driveway-present-modal')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear studio' }));
+    await waitFor(() => expect(onStudioChange).toHaveBeenCalledWith({ clear: true }));
+
+    const nextForm = applyStudioPricingToForm({ exclRoofStyle: '' }, { barrelEaveFt: 62.5, meshSoftLF: 14.2, meshConcreteLF: 9.1, standardWireMeshPoints: 3 });
+    expect(nextForm).toMatchObject({ exclRoofStyle: 'barrel_tile', exclBarrelEaveFt: '62.5', exclMeshSoftLF: '15', exclMeshConcreteLF: '10', exclStandardWireMesh: '3' });
+  });
+});

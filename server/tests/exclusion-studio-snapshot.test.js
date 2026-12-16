@@ -11,6 +11,7 @@ const {
   preserveServerOwnedExclusionStudio,
   preserveExclusionStudioOnLockedWrite,
   exclusionStudioDocBlock,
+  exclusionStudioForEditSource,
   freezeExclusionStudioForEstimate,
 } = require('../services/exclusion-studio-snapshot');
 const { signEstimateDocPin, verifyEstimateDocPin } = require('../services/pdf/estimate-doc-pdf');
@@ -191,5 +192,21 @@ describe('exclusion-studio-snapshot: sanitization, hide/unhide, locked reuse, sc
     } finally {
       if (prevSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = prevSecret;
     }
+  });
+
+  test('exclusionStudioForEditSource preserves photoKey alongside presigned photoUrl and hideOnEstimate state', async () => {
+    const estData = {
+      exclusionStudio: {
+        address: ADDRESS,
+        hideOnEstimate: true,
+        runs: [{ id: 'r1', kind: 'barrel_eave', confirmed: true, measuredFeet: 45, points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }] }],
+        pins: [{ n: 1, x: 0.3, y: 0.4, category: 'standard_point', confirmed: true, label: 'Gable gap', photoKey: OWN_KEY }],
+      },
+    };
+    const hydrated = await exclusionStudioForEditSource(estData, EST_ID, { signPhotoKey: fakeSigner });
+    expect(hydrated.hideOnEstimate).toBe(true);
+    expect(hydrated.pins[0]).toEqual(expect.objectContaining({ photoKey: OWN_KEY, photoUrl: `https://s3.example.test/${OWN_KEY}?sig=ok` }));
+    expect(await exclusionStudioForEditSource({ exclusionStudio: { hideOnEstimate: true } }, EST_ID, { signPhotoKey: fakeSigner })).toEqual({ hideOnEstimate: true });
+    expect(await exclusionStudioForEditSource({}, EST_ID, { signPhotoKey: fakeSigner })).toBeNull();
   });
 });

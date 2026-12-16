@@ -205,4 +205,13 @@ function preserveExclusionStudioOnLockedWrite(targetData, lockedData, body, esti
   return preserveServerOwnedExclusionStudio(targetData, lockedData, estimateId);
 }
 
-module.exports = { MAX_STUDIO_RUNS, MAX_STUDIO_PINS, MAX_RUN_POINTS, safeEstimatePhotoKey, sanitizeExclusionStudioSnapshot, studioConfirmedScopeMatchesEstimate, preserveServerOwnedExclusionStudio, preserveExclusionStudioOnLockedWrite, exclusionStudioDocBlock, freezeExclusionStudioForEstimate };
+async function exclusionStudioForEditSource(estData, estimateId, { signPhotoKey = defaultSignPhotoKey } = {}) {
+  const raw = estData?.exclusionStudio;
+  if (!raw || typeof raw !== 'object') return null;
+  const clean = sanitizeExclusionStudioSnapshot(raw, { forStorage: true, estimateId, ignoreHide: true });
+  if (!clean) return raw.hideOnEstimate === true ? { hideOnEstimate: true } : null;
+  const pins = await Promise.all(clean.pins.map(async (p) => { const photoUrl = p.photoKey ? await signPhotoKey(p.photoKey) : null; return photoUrl ? { ...p, photoUrl } : p; }));
+  return { ...clean, pins, ...(raw.hideOnEstimate === true ? { hideOnEstimate: true } : {}) };
+}
+
+module.exports = { MAX_STUDIO_RUNS, MAX_STUDIO_PINS, MAX_RUN_POINTS, safeEstimatePhotoKey, sanitizeExclusionStudioSnapshot, studioConfirmedScopeMatchesEstimate, preserveServerOwnedExclusionStudio, preserveExclusionStudioOnLockedWrite, exclusionStudioDocBlock, exclusionStudioForEditSource, freezeExclusionStudioForEstimate };

@@ -2110,7 +2110,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
       inputs,
       draftRequestedServices: require('../services/estimate-draft-requested-services').draftRequestedServicesFromEstimate(estimate, estData, inputs),
       result: inputs ? estData.result || null : null,
-      engineRequest: inputs ? estData.engineRequest || null : null,
+      engineRequest: inputs ? estData.engineRequest || null : null, exclusionStudio: await require('../services/exclusion-studio-snapshot').exclusionStudioForEditSource(estData, estimate.id),
       token: estimate.token,
       engineProfile,
       // The quote intake's county-roll verdict on this draft, so the builder
