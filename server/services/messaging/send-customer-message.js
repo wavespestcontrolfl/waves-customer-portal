@@ -54,6 +54,13 @@ const { persistAudit } = require('./audit');
 const { sendViaTwilio, mediaUrlsAllowed, mapPurposeToMessageType } = require('./providers/twilio-sms');
 const { isEnabled } = require('../../config/feature-gates');
 
+const isTechLineOnSiteHandoff = (input) => input.audience === 'lead'
+  && input.purpose === 'conversational'
+  && input.standaloneContact === true
+  && input.entryPoint === 'tech_line_text'
+  && input.metadata?.onsite_contact === true
+  && input.metadata?.contact_target === 'onsite';
+
 const DEFAULT_PROVIDER_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 // Receipt re-sharing needs invoice-specific SMS evidence. receipt_sent_at
@@ -555,7 +562,8 @@ function scheduledCustomerSmsHandoffAllowed(input) {
 function leadSmsHandoffAllowed(input) {
   if (input.audience !== 'lead') return false;
   if (input.purpose === 'conversational') {
-    return ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint);
+    return ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint)
+      || isTechLineOnSiteHandoff(input);
   }
   return input.purpose === 'missed_call_followup' && input.entryPoint === 'lead_call_missed_fallback';
 }

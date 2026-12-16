@@ -1093,7 +1093,7 @@ router.post('/sms', async (req, res) => {
         // text — codex #4053 r2 P2); quiet ones stay silent everywhere.
         if (numberConfig.type === 'tech_line') {
           await require('../services/tech-line').notifyTechLineText({
-            lineNumber: To, from: From, body: Body, customer, mediaCount: inboundMedia.length,
+            lineNumber: To, from: From, body: Body, customer, mediaCount: inboundMedia.length, standaloneReply,
           }).catch((e) => logger.warn(`[tech-line] reaction notify failed: ${e.message}`));
         }
       }
@@ -1181,7 +1181,7 @@ router.post('/sms', async (req, res) => {
     // Keep both source rows, then stop before lead creation, quoting,
     // notifications or any auto-reply. This also covers tracking/tech lines.
     if (solicitationEnforced && !tagReleased) return res.type('text/xml').send('<Response></Response>');
-    if (standaloneReply) { res.type('text/xml').send('<Response></Response>'); void ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, skipLeadDraft: true, skipHouseholdLink: true, allowTrackingLines: true }); return; }
+    if (standaloneReply) { res.type('text/xml').send('<Response></Response>'); void ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, standaloneReply, skipLeadDraft: true, skipHouseholdLink: true, allowTrackingLines: true }); return; }
 
     // Test answer in the customer's language (GATE_SMS_ANY_LANGUAGE_TRIAL, read inside; its own
     // gate): registered here, right after the source row is kept and before any consuming branch
@@ -2211,7 +2211,7 @@ function scheduleRichLeadDraftIfEnabled(ctx) {
 async function ringInboundNotifications(ctx) {
   const {
     customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference, skipAiLine = false,
+    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference, skipAiLine = false, standaloneReply,
   } = ctx;
   if (skipAiLine && isAiNumber) return;
   const hasContent = Boolean(Body || mediaCount);
@@ -2230,7 +2230,7 @@ async function ringInboundNotifications(ctx) {
     }
     if (lineType === 'tech_line' && ringable) {
       await require('../services/tech-line').notifyTechLineText({
-        lineNumber: To, from: From, body: Body, customer, mediaCount,
+        lineNumber: To, from: From, body: Body, customer, mediaCount, standaloneReply,
       }).catch((e) => logger.warn(`[tech-line] text notify failed: ${e.code || e.name || 'error'}`));
     }
     const repeatUnknownSender = await isRepeatUnknownSender({ customer, hasContent, smsLogEntry, From, MessageSid });
