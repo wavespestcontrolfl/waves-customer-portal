@@ -5,7 +5,7 @@ export function Card({ className, children, ...rest }) {
   return (
     <div
       className={cn(
-        'bg-white border-hairline border-zinc-200 rounded-md',
+        'ui-card bg-white border-hairline border-zinc-200 rounded-md',
         className
       )}
       {...rest}

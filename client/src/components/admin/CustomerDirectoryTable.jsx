@@ -1,3 +1,4 @@
+import "./customer-directory.css";
 import CustomerHealthGrade from "./CustomerHealthGrade";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
 import { Fragment, useEffect, useRef } from "react";

@@ -21,7 +21,6 @@ import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
 import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
 import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
-import { cn } from "./ui/cn";
 import { Button } from "./ui";
 import {
   Search,
@@ -31,10 +30,13 @@ import useIsMobile from "../hooks/useIsMobile";
 import { refetchFlags, useFeatureFlag } from "../hooks/useFeatureFlag";
 import { trackAdminPageView, markUsageSource } from "../lib/adminUsage";
 import {
+  ADMIN_NAV_ITEMS,
   getAdminMobileTabs,
+  getAdminWorkspaceSelection,
   isAdminNavItemActive,
   isPathAdminOnly,
 } from "../config/adminNavigation";
+import "../styles/admin-waves.css";
 import NotificationBell from "./NotificationBell";
 import useUnreadConversations from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
@@ -125,13 +127,8 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
           }
         }}
         aria-current={active ? "page" : undefined}
-        className={cn(
-          "flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline",
-        )}
+        className="admin-mobile-tab flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline"
         style={{
-          color: active
-            ? "var(--text-primary)"
-            : "var(--text-tertiary)",
           minHeight: 44,
         }}
       >
@@ -152,7 +149,7 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
           style={{
             fontSize: 14,
             lineHeight: 1.1,
-            letterSpacing: "0.02em",
+            letterSpacing: "-0.01em",
             fontWeight: 500,
           }}
         >
@@ -162,6 +159,17 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
       </Link>
     );
   });
+}
+
+function MobilePageTitle({ location }) {
+  const title = location.pathname === "/admin/more"
+    ? ADMIN_NAV_ITEMS.more.label
+    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || "";
+  return (
+    <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
+      {title ? <span className="admin-mobile-title">{title}</span> : null}
+    </div>
+  );
 }
 
 function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
@@ -363,6 +371,7 @@ export default function AdminLayoutV2() {
       {/* Mobile top bar — only visible below breakpoint */}
       {isMobile && (
         <div
+          className="admin-mobile-topbar"
           {...fieldHold}
           style={{
             position: "fixed",
@@ -370,11 +379,9 @@ export default function AdminLayoutV2() {
             left: 0,
             right: 0,
             height: "calc(52px + env(safe-area-inset-top))",
-            background: "var(--surface-primary)",
-            borderBottom: "1px solid var(--border-default)",
             display: "flex",
             alignItems: "center",
-            gap: 10,
+            gap: 8,
             paddingTop: "env(safe-area-inset-top)",
             paddingLeft: "max(8px, env(safe-area-inset-left))",
             paddingRight: "max(8px, env(safe-area-inset-right))",
@@ -383,20 +390,20 @@ export default function AdminLayoutV2() {
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
               (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
-          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 24, marginLeft: 8 }} />
-          <div style={{ flex: 1 }} />
-          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="!px-3"><Search size={20} aria-hidden /></Button>
+          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
+          <MobilePageTitle location={location} />
+          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
           <button
             type="button"
+            className="admin-mobile-topbar-action"
             onClick={openPalette}
             aria-label="Ask Waves"
             style={{
               background: "none",
               border: "none",
-              color: "var(--text-primary)",
               width: 44,
               height: 44,
-              borderRadius: 6,
+              borderRadius: 10,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -417,6 +424,7 @@ export default function AdminLayoutV2() {
       {!isMobile && (
         <aside
           id="admin-sidebar"
+          className="admin-sidebar-waves"
           {...fieldHold}
           style={{
             width: 240,
@@ -459,7 +467,7 @@ export default function AdminLayoutV2() {
         ref={mainRef}
       >
         {canRenderRoute ? (
-          <><Outlet context={{ user }} /><ScheduleSaveNotice /></>
+          <><Outlet context={{ user, unreadConversations }} /><ScheduleSaveNotice /></>
         ) : (
           <div role={authStatus === "error" ? "alert" : "status"}>
             {authStatus === "error"

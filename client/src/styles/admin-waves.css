@@ -1,0 +1,208 @@
+/* Waves Admin brand theme — scoped strictly to .admin-shell-v2 (never customer/tech/marketing). */
+.admin-shell-v2 {
+  --surface-page: #f3f7fa;
+  --surface-primary: #ffffff;
+  --surface-hover: #edf5fb;
+  --surface-active: #e3f5fd;
+  --border-subtle: #e6eff6;
+  --border-default: #d7e4ef;
+  --border-strong: #bfd2e2;
+  --text-primary: #1b2c5b;
+  --text-secondary: #475569;
+  --text-tertiary: #64748b;
+  --waves-navy: #1b2c5b;
+  --waves-ocean: #065a8c;
+  --waves-ice: #e3f5fd;
+  --waves-ice-border: #b8e3fa;
+  --waves-gold: #ffd700;
+  --waves-gold-hover: #f2cb00;
+  --waves-gold-active: #e5bf00;
+  --waves-gold-border: #e0bd00;
+  --waves-gold-ink: #04395e;
+  --waves-shadow-bar: 0 1px 3px rgba(27, 44, 91, 0.06);
+  --waves-shadow-tabbar: 0 -2px 10px rgba(27, 44, 91, 0.06);
+  --waves-shadow-panel: 0 1px 2px rgba(27, 44, 91, 0.04);
+}
+
+.admin-shell-v2 :is(.ui-command-title h1, .ui-record-title) { color: var(--waves-navy); }
+.admin-shell-v2 .ui-card.rounded-md:not(.tech-field *) { border-radius: 14px; border-color: var(--border-default); }
+.admin-shell-v2 .admin-waves-panel {
+  background: var(--surface-primary);
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  box-shadow: var(--waves-shadow-panel);
+}
+
+/* Primary CTA buttons inside Waves Admin only */
+.admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+  background-color: var(--waves-gold);
+  border-color: var(--waves-gold-border);
+  color: var(--waves-gold-ink);
+  border-radius: 10px;
+  font-weight: 600;
+}
+.admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+  background-color: var(--waves-gold-hover);
+  border-color: var(--waves-gold-border);
+}
+.admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+  background-color: var(--waves-gold-active);
+}
+@media (max-width: 767px) {
+  .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) { min-height: 44px; }
+}
+
+/* Phone top bar & bottom 5-tab bar */
+.admin-shell-v2 .admin-mobile-topbar {
+  background: var(--surface-primary);
+  border-bottom: 1px solid var(--border-default);
+  box-shadow: var(--waves-shadow-bar);
+}
+.admin-shell-v2 .admin-mobile-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--waves-navy);
+}
+@media (max-width: 359px) {
+  .admin-shell-v2 .admin-mobile-title { font-size: 16px; }
+
+}
+.admin-shell-v2 .admin-mobile-topbar-action { color: var(--waves-navy); border-radius: 10px; }
+.admin-shell-v2 .admin-mobile-topbar-action:hover { background-color: var(--surface-hover); }
+
+.admin-shell-v2 .admin-mobile-tabbar { box-shadow: var(--waves-shadow-tabbar); }
+.admin-shell-v2 .admin-mobile-tab {
+  color: var(--text-secondary);
+  border-radius: 12px;
+  margin: 4px clamp(0px, (100vw - 340px) / 20, 2px);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.admin-shell-v2 .admin-mobile-tab[aria-current="page"] {
+  background-color: var(--waves-ice);
+  color: var(--waves-ocean);
+  font-weight: 600;
+}
+.admin-shell-v2 .admin-mobile-tab[aria-current="page"] svg { color: var(--waves-ocean); }
+
+/* Sidebar and workspace tabs */
+.admin-shell-v2 .admin-brand-header { border-color: var(--border-default); }
+.admin-shell-v2 .admin-brand-wordmark { color: var(--waves-navy); letter-spacing: -0.01em; }
+.admin-shell-v2 .admin-nav-section-label { color: var(--text-tertiary); }
+.admin-shell-v2 .admin-nav-item {
+  color: var(--text-secondary);
+  border-radius: 10px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.admin-shell-v2 .admin-nav-item:hover { background-color: var(--surface-hover); color: var(--waves-navy); }
+.admin-shell-v2 .admin-nav-item[aria-current="page"],
+.admin-shell-v2 .admin-nav-group-active {
+  background-color: var(--waves-ice);
+  color: var(--waves-ocean);
+  font-weight: 600;
+}
+.admin-shell-v2 .admin-nav-item[aria-current="page"] svg,
+.admin-shell-v2 .admin-nav-group-active svg { color: var(--waves-ocean); }
+.admin-shell-v2 .admin-nav-children { border-left-color: var(--border-default); }
+
+.admin-shell-v2 .ui-workspace-nav {
+  background: #eaf2f8;
+  border-color: var(--border-default);
+  border-radius: 12px;
+}
+.admin-shell-v2 .ui-workspace-nav-action { color: var(--text-secondary); border-radius: 9px; }
+.admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
+  background: var(--waves-ice);
+  border-color: var(--waves-ice-border);
+  color: var(--waves-ocean);
+  font-weight: 600;
+}
+.admin-shell-v2 .ui-section-tab[aria-selected="true"] {
+  border-bottom-color: var(--waves-ocean);
+  color: var(--waves-ocean);
+}
+
+@media not print {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 {
+    --surface-page: #111315;
+    --surface-primary: #181b1f;
+    --surface-hover: #22262c;
+    --surface-active: rgba(56, 189, 248, 0.18);
+    --border-subtle: #22262c;
+    --border-default: #2c313a;
+    --border-strong: #3d4450;
+    --text-primary: #f4f5f6;
+    --text-secondary: #b4bac4;
+    --text-tertiary: #9aa2af;
+    --waves-navy: #e2ecf8;
+    --waves-ocean: #7dd3fc;
+    --waves-ice: rgba(56, 189, 248, 0.18);
+    --waves-ice-border: rgba(125, 211, 252, 0.35);
+    --waves-shadow-bar: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --waves-shadow-tabbar: 0 -2px 10px rgba(0, 0, 0, 0.35);
+    --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav { background: #14171a; }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+    background-color: var(--waves-gold);
+    border-color: var(--waves-gold-border);
+    color: var(--waves-gold-ink);
+  }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+    background-color: var(--waves-gold-hover);
+  }
+}
+
+.admin-shell-v2 .ui-command-icon { background: var(--waves-ocean); color: var(--surface-primary); border-radius: 10px; }
+.admin-shell-v2 .ui-control:is(button, a):not(.ui-btn-primary, .tech-field *) { border-radius: 9px; }
+
+/* The fixed bar already names the five phone workspaces. Keep their headings
+   available to assistive technology and put actions alongside section tabs. */
+@media (max-width: 767px) {
+  .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Communications"], [data-workspace="Customers"], [data-workspace="Menu"], [data-workspace="Pipeline"]) .ui-command-title,
+  .admin-shell-v2 [data-workspace="Schedule"].ui-workspace-command .ui-command-action:has(svg) span {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .admin-shell-v2 :is([data-workspace="Menu"], [data-workspace="Communications"]) .ui-workspace-command-heading:not(:has(.ui-command-actions)) { padding-block: 0; }
+  .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Customers"]) {
+    display: flex; gap: 8px; align-items: center;
+  }
+  .admin-shell-v2 .ui-workspace-command:is([data-workspace="Schedule"], [data-workspace="Customers"]) .ui-command-heading {
+    display: flex; order: 1; padding: 0; flex-shrink: 0;
+  }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-command-action { width: 44px; }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-command-action > svg { width: 21px; height: 21px; }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Pipeline"] .ui-command-heading {
+    display: flex; gap: 8px; padding: 0 0 10px; flex-wrap: wrap;
+  }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Pipeline"] .ui-command-action { flex: 1 0 auto; }
+  .admin-shell-v2 .ui-workspace-nav { padding: 0; background: var(--surface-primary); border-radius: 10px; gap: 0; }
+  .admin-shell-v2 .ui-workspace-nav-action { padding: 0 7px; border-radius: 0; }
+  .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
+    color: var(--waves-ocean); background: transparent; border-color: transparent; box-shadow: inset 0 -3px #009cde;
+  }
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-workspace-nav-action > svg { display: none; }
+}
+
+/* Selected controls should never compete with a primary action. */
+.admin-shell-v2 .ui-btn-primary:is([aria-current], [aria-pressed="true"], [role="tab"]):not(.tech-field *) {
+  background-color: var(--waves-ocean);
+  border-color: var(--waves-ocean);
+  color: var(--surface-primary);
+}
+.admin-shell-v2 .ui-btn-primary[aria-expanded]:not(.tech-field *) {
+  background-color: var(--surface-primary);
+  border-color: var(--border-strong);
+  color: var(--waves-ocean);
+}
+.admin-shell-v2 .ui-btn-primary[aria-expanded="true"]:not(.tech-field *) { background-color: var(--waves-ice); }
+
+@media (max-width: 370px) {
+  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-workspace-nav-action {
+    padding-inline: 2px;
+  }
+}

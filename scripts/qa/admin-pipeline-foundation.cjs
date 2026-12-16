@@ -92,6 +92,7 @@ function bodyFor(url, method) {
   if (p === "/api/admin/auth/me")
     return { id: "qa-admin", name: "Fixture operator", role: "admin" };
   if (p === "/api/admin/feature-flags") return { flags: {} };
+  if (p === "/api/tech/dictation/availability") return { available: false };
   if (p.endsWith("/unread-count")) return { count: 0, conversations: 0 };
   if (p === "/api/admin/usage/track") return { ok: true };
   if (p === "/api/admin/consultations/stats") return { booked: 0 };
@@ -390,7 +391,7 @@ async function main() {
       assert.equal(new URL(page.url()).searchParams.get("lead"), "lead-fixture");
       assert.equal(
         await page
-          .locator(".ui-surface")
+          .locator("main .ui-surface")
           .first()
           .getAttribute("data-ui-density"),
         "comfortable",
@@ -482,7 +483,7 @@ async function main() {
           };
         }),
         {
-          backgroundColor: "rgb(24, 24, 27)",
+          backgroundColor: "rgb(6, 90, 140)",
           color: "rgb(255, 255, 255)",
         },
         `Selected analytics control contrast at ${width}`,
@@ -491,7 +492,7 @@ async function main() {
       await page.screenshot({ path: analyticsShot, fullPage: true });
       report.screenshots.push(analyticsShot);
       assert.deepEqual(
-        await page.locator(".ui-surface").first().evaluate(visibleTypography),
+        await page.locator("main .ui-surface").first().evaluate(visibleTypography),
         [],
         `Leads surface text below 14px at ${width}`,
       );

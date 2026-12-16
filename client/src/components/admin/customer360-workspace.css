@@ -151,35 +151,6 @@
 .c360-tab-content > .c360-activity { margin: 28px 0; }
 .c360-details-content { margin-bottom: 28px; }
 .c360-contracts-content { margin-top: 28px; }
-.c360-directory-page { color: #18181b; }
-.customer-directory-table th[data-column="customer"] { width: 20%; }
-.customer-directory-table th[data-column="property"] { width: 24%; }
-.customer-directory-table th[data-column="tier"] { width: 20%; }
-.customer-directory-table th[data-column="nextService"] { width: 13%; }
-.customer-directory-table th[data-column="attention"] { width: 17%; }
-.customer-directory-table th[data-column="actions"] { width: 48px; }
-.customer-directory-identity > span { display: block; margin-top: 5px; color: #71717a; }
-.c360-directory-page .customer-directory-table button.customer-directory-name { display: block; padding: 0; border: 0; background: transparent; text-align: left; color: #18181b; font-size: 16px; font-weight: 500; min-height: 24px; line-height: 1.6; }
-.customer-directory-name:hover, .customer-directory-property a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.customer-directory-property a { color: #52525b; text-decoration: none; }
-.customer-directory-sort { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; color: #52525b; font: inherit; }
-.customer-directory-attention > span { display: block; margin-bottom: 5px; }
-.customer-directory-attention .customer-directory-health { display: flex; align-items: center; gap: 6px; color: #52525b; }
-.customer-directory-health i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-.customer-directory-actions details { position: relative; }
-.customer-directory-actions summary { display: grid; place-items: center; width: 40px; min-height: 44px; border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; cursor: pointer; list-style: none; }
-.customer-directory-actions summary::-webkit-details-marker { display: none; }
-.customer-directory-actions summary:focus-visible { outline: 2px solid #52525b; outline-offset: 2px; }
-.customer-directory-editor > td { padding: 16px; }
-@media (max-width: 1100px) {
-  .customer-directory-table .customer-directory-record { position: relative; }
-  .customer-directory-identity { padding-right: 48px !important; }
-  .c360-directory-page .customer-directory-table button.customer-directory-name { min-height: 44px; }
-  .customer-directory-attention > span { grid-column: 2; }
-  .customer-directory-actions { position: absolute; top: 16px; right: 16px; }
-  .customer-directory-table .customer-directory-editor { display: block; padding: 0; }
-  .customer-directory-table .customer-directory-editor > td { padding: 0 16px 16px; }
-}
 @media (min-width: 768px) and (max-width: 1100px) {
   .c360-workspace-header { grid-template-columns: minmax(0, 1fr); }
 }

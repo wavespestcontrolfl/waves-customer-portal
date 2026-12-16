@@ -1,0 +1,53 @@
+/* The directory renders before the lazy profile and owns its own styles. */
+.c360-directory-page { color: var(--text-primary, #18181b); }
+.customer-directory-table th[data-column="customer"] { width: 20%; }
+.customer-directory-table th[data-column="property"] { width: 24%; }
+.customer-directory-table th[data-column="tier"] { width: 20%; }
+.customer-directory-table th[data-column="nextService"] { width: 13%; }
+.customer-directory-table th[data-column="attention"] { width: 17%; }
+.customer-directory-table th[data-column="actions"] { width: 48px; }
+.customer-directory-identity > span { display: block; margin-top: 5px; color: var(--text-secondary, #71717a); }
+.c360-directory-page .customer-directory-table button.customer-directory-name { display: block; padding: 0; border: 0; background: transparent; text-align: left; color: var(--text-primary, #18181b); font-size: 16px; font-weight: 600; min-height: 24px; line-height: 1.6; }
+.customer-directory-name:hover, .customer-directory-property a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.customer-directory-property a { color: var(--waves-ocean, #065a8c); text-decoration: none; }
+.customer-directory-sort { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; color: var(--text-secondary, #52525b); font: inherit; }
+.customer-directory-attention > span { display: block; margin-bottom: 5px; }
+.customer-directory-attention .customer-directory-health { display: flex; align-items: center; gap: 6px; color: var(--text-secondary, #52525b); }
+.customer-directory-health i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.customer-directory-actions details { position: relative; }
+.customer-directory-actions summary { display: grid; place-items: center; width: 44px; min-height: 44px; border: 1px solid var(--border-default, #d4d4d8); border-radius: 10px; background: var(--surface-primary, white); color: var(--waves-ocean, #065a8c); cursor: pointer; list-style: none; }
+.customer-directory-actions summary::-webkit-details-marker { display: none; }
+.customer-directory-actions summary:focus-visible { outline: 2px solid var(--text-secondary, #52525b); outline-offset: 2px; }
+.customer-directory-editor > td { padding: 16px; }
+@media (max-width: 1100px) {
+  .customer-directory-table .customer-directory-record { position: relative; }
+  .customer-directory-identity { padding-right: 48px !important; }
+  .c360-directory-page .customer-directory-table button.customer-directory-name { min-height: 44px; }
+  .customer-directory-attention > span { grid-column: 2; }
+  .customer-directory-actions { position: absolute; top: 16px; right: 16px; }
+  .customer-directory-table .customer-directory-editor { display: block; padding: 0; }
+  .customer-directory-table .customer-directory-editor > td { padding: 0 16px 16px; }
+}
+
+.customer-directory-table .customer-directory-identity svg text { fill: var(--text-primary, #27272a); }
+.customer-directory-table .ui-action-menu { border-color: var(--border-default, #d4d4d8); border-radius: 12px; box-shadow: 0 6px 20px #04395e1a; }
+.c360-directory-page .c360-search-field { display: block; position: relative; }
+.c360-directory-page .c360-search-field > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+@media (max-width: 1100px) {
+  .c360-directory-page .customer-directory-table .ui-records-table > table { background: transparent; }
+  .customer-directory-table .ui-records-table .customer-directory-record {
+    background: var(--surface-primary, white); border: 1px solid var(--border-default, #d7e4ef);
+    border-radius: 14px; padding: 10px 14px 14px; gap: 6px; margin-bottom: 10px;
+  }
+  .customer-directory-table .customer-directory-actions { top: 10px; right: 14px; }
+  .customer-directory-table .customer-directory-name { overflow-wrap: anywhere; min-width: 0; }
+  .customer-directory-table .customer-directory-record td[data-label]:empty { display: none; }
+  .customer-directory-table .customer-directory-record .customer-directory-attention > span { margin: 0; }
+  .customer-directory-table .customer-directory-record td[data-label]::before { color: var(--text-secondary, #52525b); }
+}
+@media (max-width: 767px) {
+  .c360-directory-page section[aria-label="Customers controls"] { gap: 8px; }
+  .c360-directory-page section[aria-label="Customers controls"] > .ui-field { flex: 1 1 50%; min-width: 0; }
+  .c360-directory-page section[aria-label="Customers controls"] > button:disabled.bg-transparent { display: none; }
+  .c360-directory-page section[aria-label="Customers controls"] > .ui-field .ui-control { width: 100%; }
+}
