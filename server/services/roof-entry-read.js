@@ -32,41 +32,32 @@ const { dispatchWithFallback } = require('./llm/call');
 const llmCost = require('./llm-cost');
 const { isMergeRetiredRow } = require('./merge-retired');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
+const {
+  DEFAULT_CROP_METERS,
+  COUNTY_IMAGERY,
+  countyKey,
+  findSourceById,
+  roundCentre,
+  resolvePrimarySource,
+  cropBounds,
+  exportRequestUrl,
+  fetchGeoreferencedAerial,
+} = require('./roof-imagery-geometry');
 
 const TABLE = 'roof_entry_reads';
 const REUSE_DAYS = 90;
-const CROP_METERS = 60;
-const FETCH_TIMEOUT_MS = 15000;
+const CROP_METERS = DEFAULT_CROP_METERS;
 const MODEL_TIMEOUT_MS = 60000;
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_PINS = 6;
 // The estimateVision policy without its fallback leg: dispatchWithFallback skips a missing route, so one read is
 // one provider call (a billed-but-unusable Gemini answer must not buy a second read from OpenAI).
 const ONE_CALL_POLICY = Object.freeze({ ...MODELS.TEXT_POLICIES.estimateVision, fallback: null });
 
-// Free public county imagery, no key, no paid source. Each service answers an ArcGIS export request for a bounding
-// box; the three were read with a plain GET on 2026-11-19 (a 60 m crop came back as a JPEG).
-//   manatee   ImageServer  2025 RGB, 7.6 cm, flown 2024-12-13 to 2025-01-25. The county's Imagery Downloader page,
-//             https://www.mymanatee.org/gisapps/gis/clipzipship/index.html, lists the service URLs.
-//   sarasota  ImageServer  2025 natural colour, 3-inch, flown 2024-12-06 to 2025-01-03. Service directory:
-//             https://srqgis.sarasotafl.gov/server/rest/services
-//   charlotte MapServer    2026 county aerials, about 13 cm. Service directory (folder Aerials):
-//             https://agis.charlottecountyfl.gov/arcgis/rest/services/Aerials
-// resolutionM sizes the returned picture so a pixel is about one source pixel (no empty upscaling).
-const IMAGE_SOURCES = Object.freeze({
-  manatee: Object.freeze({
-    source: 'manatee_2025_rgb', year: 2025, resolutionM: 0.076,
-    exportUrl: 'https://www.mymanatee.org/gisimg/rest/services/2025/AERIAL_2025_RGB/ImageServer/exportImage',
-  }),
-  sarasota: Object.freeze({
-    source: 'sarasota_2025_3in', year: 2025, resolutionM: 0.076,
-    exportUrl: 'https://srqgis.sarasotafl.gov/server/rest/services/Aerials_COS_2025/ImageServer/exportImage',
-  }),
-  charlotte: Object.freeze({
-    source: 'charlotte_2026', year: 2026, resolutionM: 0.13,
-    exportUrl: 'https://agis.charlottecountyfl.gov/arcgis/rest/services/Aerials/Aerials2026/MapServer/export',
-  }),
-});
+// Free public county imagery (4 served counties + USGS public-domain fallback + legacy replay registry live in
+// roof-imagery-geometry.js). Manatee uses 2026 3-inch, Hillsborough uses 2023 3-inch, Charlotte uses 2026 5-inch,
+// and Sarasota checks City-of-Sarasota bounds before falling back to USGS NAIP so Venice/North Port never bill AI on
+// blank white squares.
+const IMAGE_SOURCES = COUNTY_IMAGERY;
 
 // Spend estimate when the model's per-token price is not in llm_model_prices (the weekly OpenRouter pull; prices are
 // never hand-typed, config/models.js). One 800 px image plus the prompt and a short JSON answer is a few cents at
@@ -173,81 +164,11 @@ Return only JSON: {"flags": {"<type>": {"likely": "...", "pins": [...]}, ...for 
 
 // ── Image ─────────────────────────────────────────────────────────────────
 
-const normalizeCounty = (county) => String(county || '').toLowerCase().replace(/\s+county\s*$/, '').trim();
-/** The allowlisted county key ('manatee' | 'sarasota' | 'charlotte'), or null: the only county text that may be logged. */
-const countyKey = (county) => {
-  const key = normalizeCounty(county);
-  return Object.hasOwn(IMAGE_SOURCES, key) ? key : null;
-};
-
-// A square ground crop centred on the home, as a Web Mercator box: a metre on the ground spans 1/cos(lat) mercator
-// units, so the half-width is stretched by that factor to keep the crop square on the ground.
-/** The crop centre, rounded ONCE to 5 decimals (~1 m): the cache key and the image request both use this value. */
-const roundCentre = (n) => Number(n.toFixed(5));
-
-function cropBounds(lat, lng) {
-  const R = 6378137;
-  const x = (lng * Math.PI * R) / 180;
-  const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * R;
-  const half = (CROP_METERS / 2) / Math.cos((lat * Math.PI) / 180);
-  return [x - half, y - half, x + half, y + half];
-}
-
-function exportRequestUrl(src, rawLat, rawLng) {
-  // Same rounded centre as lookupKey: a cached read's pins describe exactly the crop that was requested for its key.
-  const lat = roundCentre(rawLat);
-  const lng = roundCentre(rawLng);
-  const px = Math.min(1024, Math.ceil(CROP_METERS / src.resolutionM));
-  const params = new URLSearchParams({
-    bbox: cropBounds(lat, lng).map((n) => n.toFixed(2)).join(','),
-    bboxSR: '3857',
-    imageSR: '3857',
-    size: `${px},${px}`,
-    format: 'jpg',
-    f: 'image',
-  });
-  return `${src.exportUrl}?${params}`;
-}
-
-/**
- * The response body as a Buffer, or null when it is empty or passes MAX_IMAGE_BYTES. It is read in chunks and the read
- * stops (leaving the loop cancels the stream) as soon as the cap is passed, so an oversized answer is never buffered whole.
- */
-async function readCapped(res) {
-  const declared = Number(res.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
-    await res.body?.cancel?.();
-    return null;
-  }
-  const chunks = [];
-  let total = 0;
-  for await (const chunk of res.body) {
-    total += chunk.length;
-    if (total > MAX_IMAGE_BYTES) return null;
-    chunks.push(chunk);
-  }
-  return total ? Buffer.concat(chunks, total) : null;
-}
-
-/** The aerial crop as { data (base64), mimeType, source, year }, or null (unknown county, fetch or content failure). */
+/** The aerial crop as { data (base64), mimeType, source, year }, or null (unknown county, blank/corrupt crop, or fetch failure). */
 async function fetchAerial(lat, lng, county) {
-  const key = countyKey(county);
-  if (!key) return null;
-  const src = IMAGE_SOURCES[key];
-  try {
-    const res = await fetch(exportRequestUrl(src, lat, lng), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    // ArcGIS answers an out-of-range or failed export with a 200 and a JSON body, so the type is checked too.
-    if (!res.ok || !String(res.headers.get('content-type') || '').startsWith('image/')) {
-      await res.body?.cancel?.();
-      return null;
-    }
-    const buffer = await readCapped(res);
-    if (!buffer) return null;
-    return { data: buffer.toString('base64'), mimeType: 'image/jpeg', source: src.source, year: src.year };
-  } catch (err) {
-    logger.warn(`[roof-entry-read] aerial fetch failed county=${key}: ${err.message}`);
-    return null;
-  }
+  const image = await fetchGeoreferencedAerial(lat, lng, county, { cropMeters: CROP_METERS, requestMeta: false, allowFallback: false });
+  if (!image) return null;
+  return { data: image.data, mimeType: image.mimeType, source: image.source, year: image.year };
 }
 
 // ── Model answer ──────────────────────────────────────────────────────────
@@ -514,8 +435,7 @@ function settleOutcome(outcome) {
 // One short statement takes the crop's claim: a pending row with this request's context and the policy's model id. The
 // partial unique index admits one pending row per crop, so a conflict returns nothing. Autocommit: the claim is visible
 // to every other request before the image fetch starts, and no connection stays open afterwards.
-async function insertClaim(key, county, ctx) {
-  const src = IMAGE_SOURCES[county];
+async function insertClaim(key, county, src, ctx) {
   const rows = await writeOwned(ctx, async (conn, contextKeyToWrite) => conn(TABLE).insert({
     estimate_id: ctx.estimateId,
     customer_id: ctx.customerId,
@@ -546,10 +466,10 @@ async function expireStaleClaim(key) {
   return rows.length > 0;
 }
 
-async function claimCrop(key, county, ctx) {
-  const claimed = await insertClaim(key, county, ctx);
+async function claimCrop(key, county, src, ctx) {
+  const claimed = await insertClaim(key, county, src, ctx);
   if (claimed) return claimed;
-  return (await expireStaleClaim(key)) ? insertClaim(key, county, ctx) : null;
+  return (await expireStaleClaim(key)) ? insertClaim(key, county, src, ctx) : null;
 }
 
 // Just before the paid call, renew the claim: an atomic UPDATE that only a claim still pending can win. It returns the
@@ -570,10 +490,14 @@ async function renewClaim(claim) {
 // pending AND still at the renewed claimed_at. A finished read is 'done'. A call that was billed but gave nothing usable
 // (unparseable or schema-breaking answer) is 'failed' with its cost and tier 'unknown'. Returns null when another worker
 // owns the row now: the expired claim is never revived or overwritten.
-async function finishClaim(claim, renewedAt, settled, prices) {
+async function finishClaim(claim, renewedAt, settled, prices, image, lat, lng) {
+  const actualSource = image?.source && image.source !== claim.image_source
+    ? { image_source: image.source, image_year: image.year, lookup_key: lookupKey({ source: image.source, lat, lng }) }
+    : {};
   const [row] = await db(TABLE)
     .where({ id: claim.id, status: STATUS_PENDING, claimed_at: renewedAt })
     .update({
+      ...actualSource,
       model: settled.model,
       ai_flags: JSON.stringify(settled.checked ? settled.checked.flags : {}),
       ai_tier: settled.checked ? settled.checked.tier : TIER_UNKNOWN,
@@ -612,7 +536,7 @@ async function payForRead({ claim, key, ctx, lat, lng, county, prices }) {
     await releaseClaim(claim);
     return { status: 'model_failed', cached: false, read: null };
   }
-  const read = await finishClaim(claim, renewedAt, settled, prices);
+  const read = await finishClaim(claim, renewedAt, settled, prices, image, lat, lng);
   if (!read) return afterLostClaim(key, ctx);
   // A failed call with unknown spend is on the books, but there is no answer: the caller may simply try again.
   return settled.spendUnknown ? { status: 'model_failed', cached: false, read: null } : { status: 'ok', cached: false, read };
@@ -624,10 +548,10 @@ async function reuseAnswer(hit, ctx) {
   return { status: 'ok', cached: true, read: await answerFor(source, ctx) };
 }
 
-async function readCrop({ input, county, key, ctx, hit }) {
+async function readCrop({ input, county, primarySrc, key, ctx, hit }) {
   // Prices are read before the claim, only when a paid call is possible; the claim and the write are single statements.
   const prices = hit ? null : await loadPriceMap();
-  const claim = await claimCrop(key, county, ctx);
+  const claim = await claimCrop(key, county, primarySrc, ctx);
   if (!claim) {
     // Another request holds the crop. It may have just finished: look once more, otherwise tell the caller to retry.
     const again = await reuseCandidates(key);
@@ -667,23 +591,26 @@ async function runRoofEntryRead(input) {
   const result = await runRead(input);
   // The staff screen draws the pins on the crop this key stands for: the exact export URL (same rounded centre) the fetch used.
   if (result.status !== 'ok') return result;
-  return { ...result, image_url: exportRequestUrl(IMAGE_SOURCES[countyKey(input.county)], input.lat, input.lng) };
+  const src = findSourceById(result.read?.image_source) || resolvePrimarySource(input.lat, input.lng, input.county);
+  return { ...result, image_url: src ? exportRequestUrl(src, input.lat, input.lng) : null };
 }
 
 async function runRead(input) {
   const county = countyKey(input.county);
   if (!county) return { status: 'no_image', cached: false, read: null };
+  const primarySrc = resolvePrimarySource(input.lat, input.lng, county);
+  if (!primarySrc) return { status: 'no_image', cached: false, read: null };
   // Ids are compared and stored lower-case: an upper-case UUID is the same context as its lower-case spelling.
   const ctx = { estimateId: lowerId(input.estimateId), customerId: lowerId(input.customerId) };
   ctx.estimateOwned = (await assertReferencesExist(ctx)).estimateOwned;
-  const key = lookupKey({ source: IMAGE_SOURCES[county].source, lat: input.lat, lng: input.lng });
+  const key = lookupKey({ source: primarySrc.source, lat: input.lat, lng: input.lng });
   const hit = await reuseCandidates(key);
   const same = hit && findForContext(hit.candidates, ctx);
   if (same) return { status: 'ok', cached: true, read: publicRead(same) };
   if (hit) return reuseAnswer(hit, ctx);
   const flightKey = `${key}|${ctx.estimateId}|${ctx.customerId}`;
   if (inFlight.has(flightKey)) return inFlight.get(flightKey);
-  const pending = readCrop({ input, county, key, ctx, hit }).finally(() => inFlight.delete(flightKey));
+  const pending = readCrop({ input, county, primarySrc, key, ctx, hit }).finally(() => inFlight.delete(flightKey));
   inFlight.set(flightKey, pending);
   return pending;
 }
@@ -874,7 +801,7 @@ function cropImageUrl(row) {
   const lat = Number(row.crop_lat);
   const lng = Number(row.crop_lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  const src = Object.values(IMAGE_SOURCES).find((s) => s.source === row.image_source);
+  const src = findSourceById(row.image_source);
   return src ? exportRequestUrl(src, lat, lng) : null;
 }
 

@@ -7,6 +7,7 @@ const SKIP = !process.env.DATABASE_URL;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 const knex = require('knex');
 const { randomUUID } = require('crypto');
+const sharp = require('sharp');
 
 let mockDb;
 jest.mock('../models/db', () => new Proxy(function database() {}, {
@@ -38,6 +39,7 @@ const keep = require('../models/migrations/20261121210000_roof_points_first_cust
 jest.setTimeout(60000);
 (SKIP ? describe.skip : describe)('the roof points copy a lead holds and the estimate\'s first customer, on PostgreSQL', () => {
   let database;
+  let testJpeg;
   const schema = `roof_keep_${randomUUID().replaceAll('-', '')}`;
   const realFetch = global.fetch;
 
@@ -98,10 +100,19 @@ jest.setTimeout(60000);
     await database.raw('CREATE TABLE ??.estimates (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid, address text)', [schema]);
     await database.raw('CREATE TABLE ??.customers (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), deleted_at timestamptz, phone text)', [schema]);
     for (const m of [...MIGRATIONS, keep]) await m.up(database);
+    const raw = Buffer.alloc(64 * 64 * 3);
+    for (let y = 0; y < 64; y += 1) {
+      for (let x = 0; x < 64; x += 1) {
+        const off = (y * 64 + x) * 3;
+        const roof = x >= 18 && x < 46 && y >= 18 && y < 46;
+        raw[off] = roof ? 185 : 55; raw[off + 1] = roof ? 170 : 120; raw[off + 2] = roof ? 155 : 65;
+      }
+    }
+    testJpeg = await sharp(raw, { raw: { width: 64, height: 64, channels: 3 } }).jpeg({ quality: 90 }).toBuffer();
   });
   beforeEach(() => {
     mockDispatch.mockReset().mockImplementation(async () => goodAnswer());
-    global.fetch = jest.fn(async () => ({ ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield Uint8Array.from([0xff, 0xd8, 1]); }()) }));
+    global.fetch = jest.fn(async () => ({ ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield testJpeg; }()) }));
   });
   afterEach(async () => {
     global.fetch = realFetch;

@@ -38,6 +38,7 @@ jest.mock('../services/llm-cost', () => {
   return { ...actual, loadPrices: async () => ({ map: mockPrices }) };
 });
 
+const sharp = require('sharp');
 const MODELS = require('../config/models');
 const llmCost = require('../services/llm-cost');
 const svc = require('../services/roof-entry-read');
@@ -45,11 +46,24 @@ const svc = require('../services/roof-entry-read');
 const realFetch = global.fetch;
 let providerCalls;
 let geminiBodies;
+let TEST_JPEG;
 // This suite sets the provider keys itself (the real dispatcher reads them per call) and puts the originals back; it
 // never touches GATE_ROOF_ENTRY_READ (the service does not read it, only the route does) and relies on no other suite's env.
 const KEY_NAMES = ['GEMINI_API_KEY', 'OPENAI_API_KEY'];
 let savedKeys;
-beforeAll(() => { savedKeys = Object.fromEntries(KEY_NAMES.map((k) => [k, process.env[k]])); });
+beforeAll(async () => {
+  savedKeys = Object.fromEntries(KEY_NAMES.map((k) => [k, process.env[k]]));
+  const raw = Buffer.alloc(64 * 64 * 3);
+  for (let i = 0; i < 64 * 64; i += 1) {
+    const x = i % 64;
+    const y = Math.floor(i / 64);
+    const roof = x >= 16 && x < 48 && y >= 16 && y < 48;
+    raw[i * 3] = roof ? 190 : 50;
+    raw[i * 3 + 1] = roof ? 160 : 120;
+    raw[i * 3 + 2] = roof ? 140 : 60;
+  }
+  TEST_JPEG = await sharp(raw, { raw: { width: 64, height: 64, channels: 3 } }).jpeg().toBuffer();
+});
 afterAll(() => {
   KEY_NAMES.forEach((k) => { if (savedKeys[k] === undefined) delete process.env[k]; else process.env[k] = savedKeys[k]; });
 });
@@ -84,7 +98,7 @@ function fakeNetwork(geminiText, geminiStatus = 200) {
       return { ok: true, status: 200, json: async () => ({ output_text: '{}' }) };
     }
     providerCalls.image += 1;
-    return { ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield Uint8Array.from([0xff, 0xd8, 1, 2]); }()) };
+    return { ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield TEST_JPEG; }()) };
   });
 }
 
@@ -133,7 +147,7 @@ it('a Gemini 401 never reached billing: one provider call and the claim is relea
 it('a Gemini network error after the request was sent is spend unknown: kept as a failed row', async () => {
   global.fetch = jest.fn(async (url) => {
     if (String(url).includes('generativelanguage.googleapis.com')) throw new Error('socket hang up');
-    return { ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield Uint8Array.from([0xff, 0xd8, 1]); }()) };
+    return { ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield TEST_JPEG; }()) };
   });
   const out = await svc.runRoofEntryRead({ lat: 27.46, lng: -82.57, county: 'Manatee' });
   expect(out.status).toBe('model_failed');
@@ -150,7 +164,7 @@ it('a Gemini answer with no usageMetadata (null counters) books the 5-cent ceili
       return { ok: true, status: 200, json: async () => body };
     }
     providerCalls.image += 1;
-    return { ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield Uint8Array.from([0xff, 0xd8, 1]); }()) };
+    return { ok: true, headers: { get: (n) => (n === 'content-type' ? 'image/jpeg' : null) }, body: (async function* () { yield TEST_JPEG; }()) };
   });
   const out = await svc.runRoofEntryRead({ lat: 27.46, lng: -82.57, county: 'Manatee' });
   expect(providerCalls.gemini).toBe(1);
