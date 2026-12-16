@@ -463,4 +463,106 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
     }
     expect(eveConn.ops.find((o) => o.op === 'insert' && o.table === 'sms_log')).toBeUndefined();
   });
+
+  test('grouped sibling fan-out: unsent primary call-given row never suppresses sibling admin_onsite_contact; covered phone deduplicates; en_route fans out', async () => {
+    process.env.GATE_ONSITE_CONTACT_AUTO_TEXTS = 'true';
+    const scm = require('../services/messaging/send-customer-message');
+    const SIB_ID = '33333333-3333-4333-8333-333333333333';
+    const GRP_ID = '44444444-4444-4444-8444-444444444444';
+    const todayEt = require('../utils/datetime-et').etDateString(new Date());
+    const makeGroupedConn = (recipients, onsiteRows) => {
+      const liveEnRoute = {
+        scheduled_date: todayEt, window_start: '09:00', status: 'en_route', track_state: 'en_route',
+        en_route_at: new Date(), track_token_expires_at: new Date(Date.now() + 3600000),
+      };
+      const svcs = [
+        { ...visitRow, ...liveEnRoute, id: VISIT_ID, visit_id: GRP_ID },
+        { ...visitRow, ...liveEnRoute, id: SIB_ID, visit_id: GRP_ID },
+      ];
+      const match = (rows, wh, whNot) => rows.filter((row) => wh.every((a) => {
+        if (a.length === 1 && typeof a[0] === 'object') return Object.entries(a[0]).every(([k, v]) => row[k] === v);
+        return a.length === 2 ? row[a[0]] === a[1] : true;
+      }) && whNot.every((a) => (a.length === 1 && typeof a[0] === 'object' ? Object.entries(a[0]).every(([k, v]) => row[k] !== v) : true)));
+      const data = {
+        scheduled_services: svcs, visit_text_recipients: recipients, visit_onsite_contacts: onsiteRows,
+        customers: [{ id: CUST_ID, phone: BUYER_E164 }],
+      };
+      const conn = jest.fn((table) => {
+        const t = String(table).split(/\s+as\s+/i)[0];
+        const rows = data[t] || [];
+        const wh = [];
+        const whNot = [];
+        const c = {
+          where: jest.fn((...a) => { wh.push(a); return c; }),
+          whereNot: jest.fn((...a) => { whNot.push(a); return c; }),
+          whereNull: jest.fn(() => c), whereNotNull: jest.fn(() => c),
+          whereIn: jest.fn(() => c), whereRaw: jest.fn(() => c), whereExists: jest.fn(() => c),
+          orderBy: jest.fn(() => c), forUpdate: jest.fn(() => c), forShare: jest.fn(() => c),
+          first: jest.fn(async () => match(rows, wh, whNot)[0]),
+          pluck: jest.fn(async (col) => match(rows, wh, whNot).map((r) => r[col])),
+          select: jest.fn(async () => match(rows, wh, whNot)),
+          update: jest.fn(() => {
+            const p = Promise.resolve(1);
+            p.returning = jest.fn(async () => match(rows, wh, whNot));
+            return p;
+          }),
+          del: jest.fn(async () => 1),
+          then: (res, rej) => Promise.resolve(match(rows, wh, whNot)).then(res, rej),
+        };
+        return c;
+      });
+      conn.raw = jest.fn(async () => ({ rows: [] }));
+      conn.transaction = jest.fn(async (fn) => fn(conn));
+      return conn;
+    };
+
+    // 1) Primary has call_caller_provided row for ONSITE_E164 (skipped because GATE_CALL_GIVEN_VISIT_TEXTS is OFF);
+    //    sibling has admin_onsite_contact for the SAME phone -> sibling MUST still send.
+    const spy = jest.spyOn(scm, 'sendCustomerMessage').mockResolvedValue({ sent: true, deliveryOutcome: 'accepted' });
+    try {
+      const conn1 = makeGroupedConn(
+        [
+          { ...callRow, id: 'rec-call-same', scheduled_service_id: VISIT_ID, phone_key: ONSITE_KEY, phone_e164: ONSITE_E164 },
+          { ...adminRow, id: 'rec-sib-admin', scheduled_service_id: SIB_ID, phone_key: ONSITE_KEY, phone_e164: ONSITE_E164 },
+        ],
+        [{ scheduled_service_id: SIB_ID, phone_key: ONSITE_KEY }],
+      );
+      const covered1 = new Set();
+      await cvr.notifyVisitRecipients({ scheduledServiceId: VISIT_ID, kind: 'reminder_24h', customerId: CUST_ID, coveredPhones: covered1, conn: conn1 });
+      expect(covered1.has(ONSITE_E164)).toBe(false);
+      await cvr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: VISIT_ID, kind: 'reminder_24h', customerId: CUST_ID, coveredPhones: covered1, conn: conn1 });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ to: ONSITE_E164, appointmentId: SIB_ID, purpose: 'appointment_reminder_24h' }));
+      expect(covered1.has(ONSITE_E164)).toBe(true);
+
+      // 2) En-route on primary fans out to sibling admin_onsite_contact with sibling's own vr_ map link,
+      //    and skips duplicate phone if primary already covered it.
+      spy.mockClear();
+      const conn2 = makeGroupedConn(
+        [{ ...adminRow, id: 'rec-sib-enroute', scheduled_service_id: SIB_ID, track_token: VR_TOKEN }],
+        [{ scheduled_service_id: SIB_ID, phone_key: ONSITE_KEY }],
+      );
+      const covered2 = new Set();
+      const ctx = { techName: 'Tom', etaMinutes: 15, trackUrlFor: async () => 'https://wvs.co/sibmap' };
+      await cvr.notifyVisitRecipients({ scheduledServiceId: VISIT_ID, kind: 'en_route', customerId: CUST_ID, coveredPhones: covered2, context: ctx, conn: conn2 });
+      await cvr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: VISIT_ID, kind: 'en_route', customerId: CUST_ID, coveredPhones: covered2, context: ctx, conn: conn2 });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({
+        to: ONSITE_E164, appointmentId: SIB_ID, purpose: 'tech_en_route', body: expect.stringContaining('https://wvs.co/sibmap'),
+      }));
+      // Deduped when already covered:
+      spy.mockClear();
+      await cvr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: VISIT_ID, kind: 'en_route', customerId: CUST_ID, coveredPhones: covered2, context: ctx, conn: conn2 });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+    const fs = require('fs');
+    const path = require('path');
+    const twilioSrc = fs.readFileSync(path.join(__dirname, '../services/twilio.js'), 'utf8');
+    expect((twilioSrc.match(/notifyGroupedSiblingAdminOnSite/g) || []).length).toBeGreaterThanOrEqual(2);
+    const remSrc = fs.readFileSync(path.join(__dirname, '../services/appointment-reminders.js'), 'utf8');
+    expect(remSrc).toContain('notifyGroupedSiblingAdminOnSite');
+    expect(remSrc).not.toContain("db('visit_text_recipients').where({ scheduled_service_id: scheduledServiceId }).pluck('phone_e164')");
+  });
 });

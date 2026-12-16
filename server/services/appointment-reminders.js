@@ -925,17 +925,9 @@ async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId
   if (!recipientKind) return;
   try {
     if ((stillOwnsClaim && !(await stillOwnsClaim())) || await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
-    const gate = async (c) => (((seenPhones && seenPhones.has(c.phone)) || (recipientKind === 'confirmation' && await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false))) ? 'skip' : (seenPhones?.add(c.phone), 'send'));
-    await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: seenPhones ? [...seenPhones] : [], dayOnly: dayOnly === true, adminOnSiteOnly: true, gate });
+    const gate = recipientKind === 'confirmation' ? async (c) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false)) ? 'skip' : 'send') : null;
+    await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: seenPhones ? [...seenPhones] : [], dayOnly: dayOnly === true, adminOnSiteOnly: true, gate, coveredPhones: seenPhones });
   } catch (err) { logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); }
-}
-async function dispatchGroupedSiblingAdminOnSite({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, excludePhones }) {
-  if (!require('./call-visit-recipient').onsiteAutoTextsGateLive() || !scheduledServiceId) return;
-  const row = await db('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
-  const sibs = row?.visit_id ? await db('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id: scheduledServiceId }).whereNotIn('status', ['cancelled', 'skipped', 'completed']).pluck('id') : [];
-  if (!sibs.length) return;
-  const seen = new Set([...(excludePhones || []), ...(await db('visit_text_recipients').where({ scheduled_service_id: scheduledServiceId }).pluck('phone_e164').catch(() => []))]);
-  for (const sid of sibs) await dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId: sid, dayOnly, stillOwnsClaim, seenPhones: seen });
 }
 
 async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, servedPhones = [] }) {
@@ -952,6 +944,8 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
     const { contacts } = await resolveNoticeContacts(customer, prefs, visitRecipients.messageTypeFor(recipientKind), visitRecipients.purposeFor(recipientKind));
     const mode = visitRecipients.dispatchModeForContacts(contacts.length);
     if (!mode) return;
+    const coveredPhones = new Set(servedPhones);
+    const confGate = (sid) => (recipientKind === 'confirmation' ? async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId: sid, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') : undefined);
     await visitRecipients.notifyVisitRecipients({
       scheduledServiceId,
       kind: recipientKind,
@@ -959,13 +953,11 @@ async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayO
       // Only the numbers the notice really TEXTED: a holder on email, or a contact whose text was held or failed, is not covered.
       excludePhones: servedPhones,
       dayOnly: dayOnly === true,
-      ...visitRecipients.adminOnlyOpt(mode),
+      ...visitRecipients.adminOnlyOpt(mode, coveredPhones),
       // A confirmation another sender already logged to this number (the call pipeline's own contact fan-out) is not sent twice.
-      ...(recipientKind === 'confirmation'
-        ? { gate: async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') }
-        : {}),
+      ...(recipientKind === 'confirmation' ? { gate: confGate(scheduledServiceId) } : {}),
     });
-    await dispatchGroupedSiblingAdminOnSite({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, excludePhones: servedPhones });
+    await visitRecipients.notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind: recipientKind, customerId, coveredPhones, dayOnly: dayOnly === true, stillOwnsClaim, gateFor: confGate });
   } catch (err) {
     logger.warn(`[appt-remind] visit-only ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
   }

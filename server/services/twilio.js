@@ -86,10 +86,10 @@ async function dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, tech
   const holdFn = callbackNumberHoldActive === undefined ? require('./appointment-reminders').callbackNumberHoldActiveForVisit : null;
   if (callbackNumberHoldActive === true || (typeof holdFn === 'function' && await holdFn(scheduledServiceId))) return;
   const origin = publicPortalUrl();
-  await vr.notifyVisitRecipients({
-    scheduledServiceId, kind: 'en_route', customerId, excludePhones: [], adminOnSiteOnly: true,
-    context: { techName: formatTechnicianForCustomer({ name: techName }), etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) },
-  });
+  const coveredPhones = new Set();
+  const context = { techName: formatTechnicianForCustomer({ name: techName }), etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) };
+  await vr.notifyVisitRecipients({ scheduledServiceId, kind: 'en_route', customerId, excludePhones: [], adminOnSiteOnly: true, context, coveredPhones });
+  await vr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind: 'en_route', customerId, coveredPhones, context });
 }
 
 function enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl) {
@@ -2357,16 +2357,23 @@ const fallbackProvenanceStamp = (opts) => ({
     return { success: delivered || (channel === 'push' && emailFallbackAccepted) || (callbackNumberHoldActive && emailFallbackAccepted), results, emailSent: emailFallbackAccepted };
     } finally {
       if (visitRecipients) {
+        const coveredPhones = new Set(servedPhones);
+        const trackUrlFor = (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken);
         await visitRecipients.notifyVisitRecipients({
-          scheduledServiceId, kind: "en_route", customerId, excludePhones: servedPhones, ...visitRecipients.adminOnlyOpt(visitRecipientMode),
+          scheduledServiceId,
+          kind: "en_route",
+          customerId,
+          excludePhones: servedPhones,
+          ...visitRecipients.adminOnlyOpt(visitRecipientMode, coveredPhones),
           // The person's OWN map-only link (a token minted on their row), never the holder's tracker link: that one
           // opens the report, the invoice and the cards after the visit.
           context: {
             techName: customerTechName,
             etaMinutes,
-            trackUrlFor: (recipientToken) => buildVisitRecipientTrackUrl(origin, recipientToken),
+            trackUrlFor,
           },
         });
+        await visitRecipients.notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind: "en_route", customerId, coveredPhones, context: { techName: customerTechName, etaMinutes, trackUrlFor } });
       }
     }
   },

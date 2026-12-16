@@ -85,37 +85,13 @@ const LIVE_STATUSES = ['pending', 'confirmed', 'en_route'];
 const lastTen = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 
 /** GATE_CALL_GIVEN_VISIT_TEXTS, read at call time. Every sender asks here, so one test double of feature-gates covers them all. */
-function gateLive() {
-  return require('../config/feature-gates').callGivenVisitTextsLive?.() === true;
-}
-
-/** GATE_ONSITE_CONTACT_AUTO_TEXTS, read at call time (dark by default). Governs ONLY `admin_onsite_contact` rows. */
-function onsiteAutoTextsGateLive() {
-  return require('../config/feature-gates').onsiteContactAutoTextsLive?.() === true;
-}
-
-/** True when either call-given visit texts OR admin on-site contact auto-texts are live. */
-function anyGateLive() {
-  return gateLive() || onsiteAutoTextsGateLive();
-}
-
-/** Mode for senders whose buyer had `buyerContactCount` SMS contacts: 'all', 'admin_onsite_only', or null. */
-function dispatchModeForContacts(buyerContactCount) {
-  if (buyerContactCount > 0) return anyGateLive() ? 'all' : null;
-  return onsiteAutoTextsGateLive() ? 'admin_onsite_only' : null;
-}
-
-function rowAllowedByGate(row, opts) {
-  if (opts.adminOnSiteOnly && row.source !== ADMIN_ONSITE_SOURCE) return false;
-  if (row.source === ADMIN_ONSITE_SOURCE) return onsiteAutoTextsGateLive();
-  return !opts.enforceRowGate || gateLive();
-}
-
-const adminOnlyOpt = (mode) => (mode === 'admin_onsite_only' ? { adminOnSiteOnly: true } : {});
-
-function gateAllowedForNotify(adminOnSiteOnly) {
-  return adminOnSiteOnly ? onsiteAutoTextsGateLive() : anyGateLive();
-}
+function gateLive() { return require('../config/feature-gates').callGivenVisitTextsLive?.() === true; }
+const onsiteAutoTextsGateLive = () => require('../config/feature-gates').onsiteContactAutoTextsLive?.() === true;
+const anyGateLive = () => gateLive() || onsiteAutoTextsGateLive();
+const dispatchModeForContacts = (n) => (n > 0 ? (anyGateLive() ? 'all' : null) : (onsiteAutoTextsGateLive() ? 'admin_onsite_only' : null));
+const rowAllowedByGate = (row, opts) => (opts.adminOnSiteOnly && row.source !== ADMIN_ONSITE_SOURCE ? false : (row.source === ADMIN_ONSITE_SOURCE ? onsiteAutoTextsGateLive() : (!opts.enforceRowGate || gateLive())));
+const adminOnlyOpt = (mode, coveredPhones) => ({ ...(mode === 'admin_onsite_only' ? { adminOnSiteOnly: true } : {}), ...(onsiteAutoTextsGateLive() && coveredPhones ? { coveredPhones } : {}) });
+const gateAllowedForNotify = (adminOnSiteOnly) => (adminOnSiteOnly ? onsiteAutoTextsGateLive() : anyGateLive());
 
 /** The visit-only kind for a holder notice ('confirmation', '72h', '24h' in deliverAppointmentNotice), or null. */
 function kindForNotice(notice) {
@@ -776,7 +752,7 @@ async function queueDeferred({ contact, kind, body, result, promiseMeta = {}, re
  * `gate(contact)`: optional per-recipient check by the sender, 'send' (default), 'skip' or 'abort'
  * (the pipeline lost its claim). Never throws into the sender. Returns false only when a gate aborted.
  */
-async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, excludePhones = [], context = {}, dayOnly = false, gate = null, adminOnSiteOnly, conn = db }) {
+async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, excludePhones = [], context = {}, dayOnly = false, gate = null, adminOnSiteOnly, coveredPhones = null, conn = db }) {
   if (!gateAllowedForNotify(adminOnSiteOnly) || !KINDS[kind] || !scheduledServiceId) return true;
   let contacts;
   try {
@@ -793,12 +769,27 @@ async function notifyVisitRecipients({ scheduledServiceId, kind, customerId, exc
       const verdict = gate ? await gate(contact) : 'send';
       if (verdict === 'abort') return false;
       if (verdict === 'skip') continue;
-      await sendToRecipient({ contact, kind, context, dayOnly: dayOnly === true && KINDS[kind].dayOnlyOk, conn });
+      await sendToRecipient({ contact, kind, context, dayOnly: dayOnly === true && KINDS[kind].dayOnlyOk, coveredPhones, conn });
     }
   } catch (err) {
     logger.warn(`[call-visit-recipient] ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
   }
   return true;
+}
+
+/** Fan out `admin_onsite_contact` notices to grouped sibling services sharing `visit_id`, skipping covered phones. */
+async function notifyGroupedSiblingAdminOnSite({ scheduledServiceId, kind, customerId, coveredPhones, context = {}, dayOnly = false, stillOwnsClaim, gateFor, conn = db }) {
+  if (!onsiteAutoTextsGateLive() || !scheduledServiceId || !KINDS[kind]) return;
+  let sibs = [];
+  try {
+    const row = await conn('scheduled_services').where({ id: scheduledServiceId }).first('visit_id');
+    sibs = row?.visit_id ? await conn('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id: scheduledServiceId }).whereIn('status', LIVE_STATUSES).pluck('id') : [];
+  } catch (err) { logger.warn(`[call-visit-recipient] sibling lookup for ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); return; }
+  const seen = coveredPhones || new Set();
+  for (const sid of sibs) {
+    if (stillOwnsClaim && !(await stillOwnsClaim())) return;
+    await notifyVisitRecipients({ scheduledServiceId: sid, kind, customerId, excludePhones: [...seen], context, dayOnly: dayOnly === true, adminOnSiteOnly: true, gate: gateFor ? gateFor(sid) : null, coveredPhones: seen, conn });
+  }
 }
 
 // The every-visit copy for the notice's customer (ONLY when GATE_CALL_GIVEN_VISIT_TEXTS is on), then the people owed this text.
@@ -997,7 +988,13 @@ async function buildMessage(contact, kind, context, dayOnly, conn) {
   return { body, slotMs: arrival.hhmm ? at.getTime() : null, arrivalStart: arrival.hhmm || null };
 }
 
-async function sendToRecipient({ contact, kind, context, dayOnly, conn }) {
+function recordCoveredPhone(outcome, contact, coveredPhones) {
+  if (!coveredPhones) return;
+  const covered = outcome.skipped ? outcome.reason === 'already-sent' : (outcome.result.visitRecipientQueued || deliveryAccepted(outcome.result));
+  if (covered) coveredPhones.add(contact.phone);
+}
+
+async function sendToRecipient({ contact, kind, context, dayOnly, coveredPhones = null, conn }) {
   const message = await buildMessage(contact, kind, context, dayOnly, conn);
   if (!message) return;
   const { body, slotMs, arrivalStart, withLink } = message;
@@ -1051,6 +1048,7 @@ async function sendToRecipient({ contact, kind, context, dayOnly, conn }) {
     }
     return result;
   }, { conn });
+  recordCoveredPhone(outcome, contact, coveredPhones);
   if (outcome.skipped) logger.info(`[call-visit-recipient] ${kind} skipped (${outcome.reason}) for visit ${contact.visit.id}`);
   else if (outcome.result.visitRecipientQueued) logger.info(`[call-visit-recipient] ${kind} held for the send window, queued for visit ${contact.visit.id}`);
   else if (!deliveryAccepted(outcome.result)) logger.warn(`[call-visit-recipient] ${kind} not sent for visit ${contact.visit.id}: ${outcome.result.code || outcome.result.reason || 'unknown'}`);
@@ -1364,6 +1362,7 @@ module.exports = {
   ensureTrackToken,
   visitForTrackToken,
   notifyVisitRecipients,
+  notifyGroupedSiblingAdminOnSite,
   sendOnce,
   deliveryAccepted,
   recipientStillOwed,
