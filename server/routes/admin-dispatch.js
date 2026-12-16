@@ -1028,22 +1028,21 @@ router.post('/:serviceId/standard-wording', async (req, res, next) => {
     const profile = await resolveCompletionProfileForScheduledService(svc);
     if (!profile?.findingsType) return res.json({ available: false });
     const { currentValuesFor } = require('../services/visit-typed-facts');
-    const { standardWordingPreview } = require('../services/service-report/standard-wording-preview');
-    const score = req.body?.activityScore;
+    const { standardWordingRoutePayload } = require('../services/service-report/standard-wording-preview');
     const backfillPlan = backfillCompletionPlan({
       backfill: req.body?.backfill === true,
       scheduledDate: svc.scheduled_date,
       role: req.techRole,
     });
-    const wording = await standardWordingPreview(db, {
+    const serviceDate = backfillPlan.active ? backfillPlan.serviceDate : etDateString();
+    const answer = await standardWordingRoutePayload(db, {
       svc,
-      serviceDate: backfillPlan.active ? backfillPlan.serviceDate : etDateString(),
+      serviceDate,
       profile,
       values: currentValuesFor(profile.findingsType, raw),
-      techScore: Number.isInteger(score) ? score : null,
-      products: req.body?.products,
+      body: req.body,
     });
-    return res.json(wording ? { available: true, ...wording } : { available: false });
+    return res.json(answer);
   } catch (err) { return next(err); }
 });
 

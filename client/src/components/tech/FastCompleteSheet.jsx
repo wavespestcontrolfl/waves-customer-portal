@@ -105,7 +105,7 @@ import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold }
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
-import InspectionPdfPreviewButton, { buildRodentInspectionPreviewData } from './InspectionPdfPreviewButton';
+import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import {
   CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
@@ -2180,8 +2180,8 @@ function diagnosticInspectionUi(service, form, tips) {
     findingsCard: (recordState, draft, locked, preReading) => (
       active ? recordState.card({ draft, locked: locked || preReading, writing: false, forceShow: true }) : null
     ),
-    pdfPreviewData: (ctx, record, schema, draft, photos) => (
-      active && draft ? buildRodentInspectionPreviewData({ service, visit: ctx.visit, contact: ctx.contact, form, record, schema, draftText: draft.text, photos }) : null
+    pdfPreviewRequest: (ctx, record, draft, photos, request) => (
+      active && draft ? { request, serviceId: service?.id, service, visit: ctx.visit, contact: ctx.contact, form, values: record?.values, draftText: draft.text, photos } : null
     ),
   };
 }
@@ -2489,7 +2489,7 @@ function ReportFlowForm({
         removingTrace={removingTrace}
         traceError={traceError}
         feetField={feetFieldFor({ oneTap, trace, active, draft, value: typedFeet, onChange: setTypedFeet })}
-        pdfPreviewData={diagUi.pdfPreviewData(ctx, record, recordState.schema, draft, visitPhotos.photos)} stockNotices={stockNotices}
+        pdfPreviewRequest={diagUi.pdfPreviewRequest(ctx, record, draft, visitPhotos.photos, request)} stockNotices={stockNotices}
         sources={writerSources({
           productCount: active.length,
           photoCount: visitPhotos.photos.length,
@@ -2576,7 +2576,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 function ReportStep({
   wrapUp, service, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
   blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
-  onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewData,
+  onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest,
 }) {
   const { draft, writing, writeError } = report;
   const [editing, setEditing] = useState(false);
@@ -2629,7 +2629,7 @@ function ReportStep({
             onWriteAgain={() => { setEditing(false); onWrite(true); }}
           />
         )}
-        <InspectionPdfPreviewButton show={showDraft} previewData={pdfPreviewData} locked={locked} />
+        <InspectionPdfPreviewButton show={showDraft} previewRequest={pdfPreviewRequest} locked={locked} />
         {/* Surface any still-held physical treatment add-on right here so a tech is never stranded behind a hidden blocker. */}
         <TreatmentAddonsSection check={addonCheck} locked={locked} onlyWhenHeld />
         {/* Voice fill: the product rows the note filled, each waiting on the tech's

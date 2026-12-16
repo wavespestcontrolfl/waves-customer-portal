@@ -5,7 +5,8 @@
  * - Structured 2-column "What we inspected" table
  * - 2-up numbered evidence photos (Photo 1..N)
  * - Visual-inspection scope & limitations footer
- * - Exact PDF preview modal inside FastCompleteSheet ReportStep using shared useModalFocus stack
+ * - Exact PDF preview modal inside FastCompleteSheet ReportStep backed by the authoritative
+ *   server buildTypedReportSnapshot response and registered on useModalFocus
  */
 import React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -23,27 +24,22 @@ describe('Phase 1B-B — Rodent Inspection Blue Hill PDF parity & exact PDF prev
       visit: { scheduledDate: '2026-12-15' },
       contact: { phone: '5550100', email: 'customer-101@example.test' },
       form: { customerHome: 'met_agent_property_manager' },
-      schema: {
+      serviceDate: '2026-12-15',
+      typedReport: {
         type: 'rodent_inspection',
         label: 'Rodent Inspection',
-        fields: [
-          { key: 'areas_inspected', label: 'Areas inspected' },
-          { key: 'activity_found', label: 'Activity found' },
-          { key: 'evidence_observed', label: 'Evidence type' },
-          { key: 'recommended_service', label: 'Recommended service' },
-          { key: 'urgency', label: 'Urgency' },
+        todaysResult: {
+          headline: 'Historical or inconclusive rodent evidence was observed during today’s inspection.',
+          body: 'Attic inspection found dried carcass stain with fur tufts and six older snap traps. Based on today’s findings, we recommend rodent trapping program.',
+        },
+        findings: [
+          { fieldKey: 'areas_inspected', customerLabel: 'Areas we checked', value: 'Attic interior, Exterior perimeter', customerValueLabel: 'Attic interior, Exterior perimeter' },
+          { fieldKey: 'activity_found', customerLabel: 'Activity observed', value: 'Inconclusive / Historical', customerValueLabel: 'Historical or inconclusive rodent evidence was observed' },
+          { fieldKey: 'evidence_observed', customerLabel: 'Evidence observed', value: 'Carcass / fur, Old traps / prior bait', customerValueLabel: 'Carcass / fur, Old traps / prior bait' },
+          { fieldKey: 'recommended_service', customerLabel: 'Recommended service', value: 'Rodent trapping program', customerValueLabel: 'Rodent trapping program' },
+          { fieldKey: 'urgency', customerLabel: 'Urgency', value: 'Soon', customerValueLabel: 'Soon' },
         ],
       },
-      record: {
-        values: {
-          areas_inspected: ['Attic interior', 'Exterior perimeter'],
-          activity_found: 'Inconclusive / Historical',
-          evidence_observed: ['Carcass / fur', 'Old traps / prior bait'],
-          recommended_service: 'Rodent trapping program',
-          urgency: 'Soon',
-        },
-      },
-      draftText: 'Attic inspection found dried carcass stain with fur tufts and six older snap traps.',
       photos: [
         { id: 'p1', url: 'https://img.test/1.jpg', caption: 'Two small white gecko eggs on foil ductwork' },
         { id: 'p2', url: 'https://img.test/2.jpg', caption: 'Chewed black foam insulation at AC line' },
@@ -96,22 +92,40 @@ describe('Phase 1B-B — Rodent Inspection Blue Hill PDF parity & exact PDF prev
     expect(screen.getByTestId('doc-rodent-inspection-callout').textContent).toContain('Rodent activity found');
   });
 
-  test('InspectionPdfPreviewButton registers on useModalFocus stack so Escape closes only the preview modal', async () => {
+  test('InspectionPdfPreviewButton loads authoritative server snapshot and registers on useModalFocus stack', async () => {
     const parentEscape = vi.fn();
-    const previewData = buildRodentInspectionPreviewData({
+    const request = vi.fn(async () => ({
+      available: true,
+      serviceDate: '2026-12-16',
+      typedReport: {
+        type: 'rodent_inspection',
+        label: 'Rodent Inspection',
+        todaysResult: {
+          headline: 'Rodent activity was found during today’s inspection.',
+          body: 'Active gnaw marks observed. Based on today’s findings, we recommend rodent trapping program — scheduling soon is recommended.',
+        },
+        findings: [
+          { fieldKey: 'activity_found', customerLabel: 'Activity observed', value: 'Yes', customerValueLabel: 'Rodent activity was found during the inspection' },
+          { fieldKey: 'recommended_service', customerLabel: 'Recommended service', value: 'Rodent trapping program', customerValueLabel: 'Rodent trapping program' },
+          { fieldKey: 'urgency', customerLabel: 'Urgency', value: 'High', customerValueLabel: 'High' },
+        ],
+      },
+    }));
+    const previewRequest = {
+      request,
+      serviceId: 'svc-101',
       service: { customerName: 'Customer #101', serviceType: 'Rodent Inspection Service' },
       form: { customerHome: 'met_agent_property_manager' },
-      schema: { type: 'rodent_inspection', label: 'Rodent Inspection', fields: [{ key: 'activity_found', label: 'Activity found' }] },
-      record: { values: { activity_found: 'Yes' } },
+      values: { activity_found: 'Yes', recommended_service: 'Rodent trapping program', urgency: 'High' },
       draftText: 'Active gnaw marks observed.',
       photos: [{ id: 'p1', url: 'https://img.test/1.jpg', caption: 'Fresh rub mark at gable vent' }],
-    });
+    };
 
     function ParentSheet() {
       const ref = useModalFocus(true, parentEscape);
       return (
         <div ref={ref} role="dialog" aria-label="Parent sheet">
-          <InspectionPdfPreviewButton previewData={previewData} />
+          <InspectionPdfPreviewButton previewRequest={previewRequest} />
         </div>
       );
     }
@@ -119,7 +133,17 @@ describe('Phase 1B-B — Rodent Inspection Blue Hill PDF parity & exact PDF prev
     render(<ParentSheet />);
     fireEvent.click(screen.getByRole('button', { name: /Preview exact PDF/i }));
     await screen.findByTestId('doc-rodent-inspection-callout');
-    expect(screen.getByRole('dialog', { name: 'Exact PDF preview' }).textContent).toContain('Fresh rub mark at gable vent');
+    expect(request).toHaveBeenCalledWith(
+      '/admin/dispatch/svc-101/standard-wording',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({
+      includeSnapshot: true,
+      technicianReportBody: 'Active gnaw marks observed.',
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Exact PDF preview' });
+    expect(dialog.textContent).toContain('scheduling soon is recommended');
+    expect(dialog.textContent).toContain('Fresh rub mark at gable vent');
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Exact PDF preview' })).toBeNull();

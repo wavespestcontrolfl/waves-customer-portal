@@ -1,44 +1,10 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText } from 'lucide-react';
 import useModalFocus from '../../hooks/useModalFocus';
-import { Button } from '../ui';
+import { ActionFeedback, Button } from '../ui';
 
 const LazyServiceReportDocument = lazy(() => import('../../pages/ServiceReportDocument'));
-
-const HEADLINES = {
-  Yes: 'Rodent activity was found during today’s inspection.',
-  'Inconclusive / Historical': 'Historical or inconclusive rodent evidence was observed during today’s inspection.',
-};
-
-function formatPreviewValue(raw) {
-  if (Array.isArray(raw)) return raw.map((item) => String(item ?? '').trim()).filter(Boolean).join(', ');
-  return String(raw ?? '').trim();
-}
-
-function todayETDateString() {
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
-}
-
-function buildPreviewFindings(schema, record) {
-  const fields = Array.isArray(schema?.fields) ? schema.fields : [];
-  const values = record?.values || {};
-  return fields
-    .filter((f) => !f.internal && formatPreviewValue(values[f.key]) !== '')
-    .map((f) => {
-      const formatted = formatPreviewValue(values[f.key]);
-      return {
-        fieldKey: f.key,
-        customerLabel: f.label,
-        value: formatted,
-        customerValueLabel: formatted,
-      };
-    });
-}
 
 function formatPreviewAddress(visit, service) {
   const addr = visit?.address;
@@ -57,25 +23,31 @@ function mapPreviewPhotos(photos) {
   }));
 }
 
-function pickFirst(candidates, fallback = '') {
-  return candidates.find(Boolean) || fallback;
+function normalizePreviewValues(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (Array.isArray(val)) {
+      const joined = val.map((item) => String(item ?? '').trim()).filter(Boolean).join(', ');
+      if (joined) out[key] = joined;
+    } else if (val != null && String(val).trim() !== '') {
+      out[key] = typeof val === 'number' ? val : String(val).trim();
+    }
+  }
+  return out;
 }
 
-function strField(obj, key, fallback = '') {
-  return (obj && obj[key]) || fallback;
-}
+const pickFirst = (candidates, fallback = '') => candidates.find(Boolean) || fallback;
+const strField = (obj, key, fallback = '') => (obj && obj[key]) || fallback;
 
 export function buildRodentInspectionPreviewData(input) {
-  const { service, visit, contact, form, record, schema, draftText, photos } = input || {};
-  const findings = buildPreviewFindings(schema, record);
-  const summary = String(draftText || '').trim();
-  const headline = HEADLINES[strField(record && record.values, 'activity_found')]
-    || 'No current rodent activity was observed during today’s inspection.';
+  const { service, visit, contact, form, photos, typedReport, serviceDate } = input || {};
+  const summary = String(typedReport?.todaysResult?.body || '').trim();
   return {
     serviceRecordId: 'PREVIEW',
     serviceType: pickFirst([strField(visit, 'serviceType'), strField(service, 'serviceType')], 'Rodent Inspection Service'),
-    serviceDisplayName: 'Rodent Inspection',
-    serviceDate: pickFirst([strField(visit, 'scheduledDate'), strField(service, 'scheduledDate')], todayETDateString()),
+    serviceDisplayName: strField(typedReport, 'label', 'Rodent Inspection'),
+    serviceDate: pickFirst([serviceDate, strField(visit, 'scheduledDate'), strField(service, 'scheduledDate')]),
     customerName: pickFirst([strField(visit, 'customerName'), strField(service, 'customerName')]),
     serviceAddress: formatPreviewAddress(visit, service),
     customerPhone: strField(contact, 'phone'),
@@ -83,18 +55,66 @@ export function buildRodentInspectionPreviewData(input) {
     technicianName: pickFirst([strField(service, 'technicianName'), strField(visit, 'technicianName')]),
     customerInteraction: strField(form, 'customerHome'),
     summary,
-    typedReport: {
-      type: 'rodent_inspection',
-      label: strField(schema, 'label', 'Rodent Inspection'),
-      todaysResult: { headline, body: summary },
-      findings,
-    },
+    typedReport,
     photos: mapPreviewPhotos(photos),
   };
 }
 
-function PdfPreviewModal({ data, onClose }) {
+function PdfPreviewBody({ loading, error, data, onRetry }) {
+  if (loading) return <p style={{ textAlign: 'center', color: '#1c1917' }}>Loading exact customer PDF preview…</p>;
+  if (error) {
+    return (
+      <div style={{ maxWidth: 460, margin: '24px auto', display: 'grid', gap: 12 }}>
+        <ActionFeedback error>{error}</ActionFeedback>
+        <Button type="button" variant="secondary" onClick={onRetry}>Try again</Button>
+      </div>
+    );
+  }
+  if (!data) return null;
+  return (
+    <Suspense fallback={<p style={{ textAlign: 'center', color: '#1c1917' }}>Loading preview…</p>}>
+      <LazyServiceReportDocument data={data} />
+    </Suspense>
+  );
+}
+
+function PdfPreviewModal({ previewRequest, onClose }) {
   const dialogRef = useModalFocus(true, onClose);
+  const [state, setState] = useState({ loading: true, error: '', data: null });
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ loading: true, error: '', data: null });
+    (async () => {
+      try {
+        const answer = await previewRequest.request(`/admin/dispatch/${previewRequest.serviceId}/standard-wording`, {
+          method: 'POST',
+          body: JSON.stringify({
+            values: normalizePreviewValues(previewRequest.values),
+            technicianReportBody: previewRequest.draftText || '',
+            includeSnapshot: true,
+          }),
+        });
+        if (cancelled) return;
+        if (!answer?.available || !answer?.typedReport) {
+          setState({ loading: false, error: 'Exact PDF preview is unavailable for the current findings.', data: null });
+          return;
+        }
+        const data = buildRodentInspectionPreviewData({
+          ...previewRequest,
+          typedReport: answer.typedReport,
+          serviceDate: answer.serviceDate,
+        });
+        setState({ loading: false, error: '', data });
+      } catch {
+        if (!cancelled) setState({ loading: false, error: 'Couldn’t load exact PDF preview — try again.', data: null });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [previewRequest, attempt]);
+
   if (typeof document === 'undefined') return null;
   return createPortal(
     <div
@@ -121,18 +141,16 @@ function PdfPreviewModal({ data, onClose }) {
         </Button>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px 12px calc(32px + env(safe-area-inset-bottom, 0px))', background: '#e7e5e4' }}>
-        <Suspense fallback={<p style={{ textAlign: 'center', color: '#1c1917' }}>Loading preview…</p>}>
-          <LazyServiceReportDocument data={data} />
-        </Suspense>
+        <PdfPreviewBody loading={state.loading} error={state.error} data={state.data} onRetry={retry} />
       </div>
     </div>,
     document.body,
   );
 }
 
-export default function InspectionPdfPreviewButton({ show = true, previewData, locked = false }) {
+export default function InspectionPdfPreviewButton({ show = true, previewRequest, locked = false }) {
   const [open, setOpen] = useState(false);
-  if (!show || !previewData) return null;
+  if (!show || !previewRequest?.request || !previewRequest?.serviceId) return null;
   return (
     <>
       <Button
@@ -145,7 +163,7 @@ export default function InspectionPdfPreviewButton({ show = true, previewData, l
       >
         <FileText size={16} aria-hidden="true" /> Preview exact PDF
       </Button>
-      {open && <PdfPreviewModal data={previewData} onClose={() => setOpen(false)} />}
+      {open && <PdfPreviewModal previewRequest={previewRequest} onClose={() => setOpen(false)} />}
     </>
   );
 }
