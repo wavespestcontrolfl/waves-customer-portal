@@ -186,6 +186,23 @@
     color: var(--waves-ocean); background: transparent; border-color: transparent; box-shadow: inset 0 -3px #009cde;
   }
   .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-workspace-nav-action > svg { display: none; }
+  .admin-shell-v2 nav[aria-label="Lead tools"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    overflow-x: visible;
+  }
+  .admin-shell-v2 nav[aria-label="Lead tools"] > button {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 44px;
+    padding: 8px 10px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* Selected controls should never compete with a primary action. */
