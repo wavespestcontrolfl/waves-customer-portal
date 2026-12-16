@@ -375,69 +375,95 @@ function serviceNameCandidates(serviceType) {
 async function reloadIdentityEvidence(scheduledService, knex, { strict = false } = {}) {
   const needsSnapshot = scheduledService.service_key_snapshot === undefined;
   const needsRecurring = scheduledService.is_recurring === undefined;
-  if (!scheduledService.id || (!needsSnapshot && !needsRecurring)) return scheduledService;
+  if (!scheduledService.id || (!needsSnapshot && !needsRecurring)) {
+    return { row: scheduledService, reloadFailed: false };
+  }
   try {
     const reloaded = await savepointRead(knex, (k) => k('scheduled_services')
       .where({ id: scheduledService.id })
-      .first('service_key_snapshot', 'is_recurring'));
-    return reloaded ? { ...scheduledService, ...reloaded } : scheduledService;
+      .first('service_key_snapshot', 'is_recurring', 'recurring_pattern'));
+    return { row: reloaded ? { ...scheduledService, ...reloaded } : scheduledService, reloadFailed: false };
   } catch (err) {
     // strict callers (pre-visit brief) hash the resolved companions —
     // a swallowed identity failure would resolve the DEFAULT profile
     // and persist an outage-shaped empty companion list.
     if (strict) throw err;
-    return scheduledService;
+    return { row: scheduledService, reloadFailed: true };
   }
 }
 
-async function lookupServiceForScheduledService(scheduledService = {}, knex = db, { strict = false } = {}) {
-  if (!scheduledService) return null;
-  if (scheduledService.service_id) {
-    const byId = await knex('services')
-      .where({ id: scheduledService.service_id })
-      .first('service_key', 'name', 'category', 'billing_type');
-    if (byId) return byId;
-  }
+const SERVICE_IDENTITY_COLUMNS = ['service_key', 'name', 'category', 'billing_type'];
 
-  // DURABLE ROW EVIDENCE, ahead of any label matching (codex #3334 r2 P1).
-  // `service_key_snapshot` names the exact catalog key the row was stamped
-  // with, so it settles the identity outright — including the legitimate
-  // `lawn_care_one_time` / `mosquito_one_time` visits whose LABEL is the
-  // ambiguous abbreviation and which would otherwise fail closed below and
-  // lose their one-time invoice and typed form. Present on ~38% of visits.
-  const snapshotKey = String(scheduledService.service_key_snapshot || '').trim();
-  if (snapshotKey) {
-    const bySnapshot = await knex('services')
-      .where({ service_key: snapshotKey })
-      .first('service_key', 'name', 'category', 'billing_type');
-    if (bySnapshot) return bySnapshot;
-  }
+function trimText(value) {
+  return String(value || '').trim();
+}
 
-  const serviceType = String(scheduledService.service_type || scheduledService.serviceType || '').trim();
-  if (!serviceType) return null;
-  const serviceTypeCandidates = serviceNameCandidates(serviceType);
+async function lookupServiceById(serviceId, knex) {
+  if (!serviceId) return null;
+  const byId = await knex('services')
+    .where({ id: serviceId })
+    .first(...SERVICE_IDENTITY_COLUMNS);
+  return byId || null;
+}
 
-  for (const candidate of serviceTypeCandidates) {
+async function lookupServiceBySnapshotKey(snapshotKey, knex) {
+  if (!snapshotKey) return null;
+  const bySnapshot = await knex('services')
+    .where({ service_key: snapshotKey })
+    .first(...SERVICE_IDENTITY_COLUMNS);
+  return bySnapshot || null;
+}
+
+async function lookupServiceByExactName(serviceType, knex) {
+  for (const candidate of serviceNameCandidates(serviceType)) {
     const exact = await knex('services')
       .whereRaw('lower(name) = lower(?)', [candidate])
-      .first('service_key', 'name', 'category', 'billing_type');
+      .first(...SERVICE_IDENTITY_COLUMNS);
     if (exact) return exact;
   }
+  return null;
+}
 
+async function reloadAndLookupSnapshot(scheduledService, priorSnapshotKey, knex, { strict = false } = {}) {
   // SLOW PATH ONLY. service_id and the exact name have both missed, so this is
   // the ambiguous-abbreviation population — the one that loses its identity
   // without evidence. Reload what the caller's projection left out, then retry
   // the snapshot with it. Costs one query, and only for rows that would
   // otherwise fail closed.
-  const row = await reloadIdentityEvidence(scheduledService, knex, { strict });
-  const reloadedSnapshotKey = String(row.service_key_snapshot || '').trim();
-  if (reloadedSnapshotKey && reloadedSnapshotKey !== snapshotKey) {
-    const bySnapshot = await knex('services')
-      .where({ service_key: reloadedSnapshotKey })
-      .first('service_key', 'name', 'category', 'billing_type');
-    if (bySnapshot) return bySnapshot;
+  const { row, reloadFailed } = await reloadIdentityEvidence(scheduledService, knex, { strict });
+  const reloadedSnapshotKey = trimText(row.service_key_snapshot);
+  if (reloadedSnapshotKey && reloadedSnapshotKey !== priorSnapshotKey) {
+    const bySnapshot = await lookupServiceBySnapshotKey(reloadedSnapshotKey, knex);
+    if (bySnapshot) return { row, service: bySnapshot, reloadFailed };
   }
+  return { row, service: null, reloadFailed };
+}
 
+async function fetchShortNameMatches(serviceType, knex, { strict = false } = {}) {
+  // try/catch rather than `.catch()` ON THE BUILDER: a rejected query and a
+  // builder that never returns a thenable are different failures, and only the
+  // first has a `.catch`. Guarding with Array.isArray keeps a non-array result
+  // on the fail-closed side instead of reading `.length` off whatever came back.
+  try {
+    // NO LIMIT (codex #3334 r3 P1): an unordered limit cannot prove it fetched
+    // the whole collision set, so narrowing could leave exactly one row and
+    // return it while another matching identity sat outside the window —
+    // resolving an identity that was never actually unique. The predicate is an
+    // equality match on one column of a ~100-row catalog, so the full set is
+    // both cheap and the only correct basis for a uniqueness decision.
+    const matches = await savepointRead(knex, (k) => k('services')
+      .whereRaw('lower(short_name) = lower(?)', [serviceType])
+      .select(...SERVICE_IDENTITY_COLUMNS));
+    return Array.isArray(matches) ? { ok: true, matches } : { ok: false, matches: [] };
+  } catch (err) {
+    // strict callers must see the outage (see reloadIdentityEvidence) —
+    // non-strict callers return ok:false so legacy fallbacks never run on DB errors.
+    if (strict) throw err;
+    return { ok: false, matches: [] };
+  }
+}
+
+async function lookupServiceByShortName(serviceType, row, knex, { strict = false, reloadFailed = false } = {}) {
   // short_name is a DISPLAY abbreviation with no uniqueness constraint, and the
   // live catalog really does share it across services that behave differently:
   // "Lawn Care" is carried by FIVE active rows (lawn_care_quarterly / _recurring
@@ -458,28 +484,9 @@ async function lookupServiceForScheduledService(scheduledService = {}, knex = db
   // does — never a coin flip between a recurring and a one-time identity, where
   // one side bills the customer. Same fail-closed rule the accept-path catalog
   // lookup uses for duplicate engine keys (#3328 r3).
-  // try/catch rather than `.catch()` ON THE BUILDER: a rejected query and a
-  // builder that never returns a thenable are different failures, and only the
-  // first has a `.catch`. Guarding with Array.isArray keeps a non-array result
-  // on the fail-closed side instead of reading `.length` off whatever came back.
-  let shortNameMatches = [];
-  try {
-    // NO LIMIT (codex #3334 r3 P1): an unordered limit cannot prove it fetched
-    // the whole collision set, so narrowing could leave exactly one row and
-    // return it while another matching identity sat outside the window —
-    // resolving an identity that was never actually unique. The predicate is an
-    // equality match on one column of a ~100-row catalog, so the full set is
-    // both cheap and the only correct basis for a uniqueness decision.
-    shortNameMatches = await savepointRead(knex, (k) => k('services')
-      .whereRaw('lower(short_name) = lower(?)', [serviceType])
-      .select('service_key', 'name', 'category', 'billing_type'));
-  } catch (err) {
-    // strict callers must see the outage (see reloadIdentityEvidence) —
-    // an empty collision set here resolves the default profile.
-    if (strict) throw err;
-    shortNameMatches = [];
-  }
-  if (!Array.isArray(shortNameMatches)) shortNameMatches = [];
+  const lookup = await fetchShortNameMatches(serviceType, knex, { strict });
+  if (!lookup.ok) return null;
+  let shortNameMatches = lookup.matches;
   // One-directional narrowing (codex #3334 r2 P1). `is_recurring === true` is a
   // POSITIVE assertion the recurring seeder always writes (222/222 lawn visits
   // with a recurring_parent_id carry it), so it safely eliminates the one_time
@@ -493,11 +500,122 @@ async function lookupServiceForScheduledService(scheduledService = {}, knex = db
     const recurringOnly = shortNameMatches.filter((r) => r.billing_type === 'recurring');
     if (recurringOnly.length) shortNameMatches = recurringOnly;
   }
-  if (shortNameMatches.length === 1) return shortNameMatches[0];
+  if (shortNameMatches.length === 1) {
+    const accept = await shouldAcceptUniqueShortNameMatch(
+      shortNameMatches[0], serviceType, row, knex, { strict, reloadFailed },
+    );
+    return accept ? shortNameMatches[0] : null;
+  }
   if (shortNameMatches.length > 1) {
     logger.warn(`[completion-profiles] short name "${serviceType}" is shared by multiple catalog services — refusing to guess an identity (give the rows distinct short names)`);
+    return null;
   }
-  return null;
+  return resolveLegacyRecurringShortName(serviceType, row, knex, { strict });
+}
+
+async function lookupServiceForScheduledService(scheduledService = {}, knex = db, { strict = false } = {}) {
+  if (!scheduledService) return null;
+  const byId = await lookupServiceById(scheduledService.service_id, knex);
+  if (byId) return byId;
+
+  // DURABLE ROW EVIDENCE, ahead of any label matching (codex #3334 r2 P1).
+  // `service_key_snapshot` names the exact catalog key the row was stamped
+  // with, so it settles the identity outright — including the legitimate
+  // `lawn_care_one_time` / `mosquito_one_time` visits whose LABEL is the
+  // ambiguous abbreviation and which would otherwise fail closed below and
+  // lose their one-time invoice and typed form. Present on ~38% of visits.
+  const snapshotKey = trimText(scheduledService.service_key_snapshot);
+  const bySnapshot = await lookupServiceBySnapshotKey(snapshotKey, knex);
+  if (bySnapshot) return bySnapshot;
+
+  const serviceType = trimText(scheduledService.service_type || scheduledService.serviceType);
+  if (!serviceType) return null;
+
+  const exact = await lookupServiceByExactName(serviceType, knex);
+  if (exact) return exact;
+
+  const { row, service: byReloaded, reloadFailed } = await reloadAndLookupSnapshot(
+    scheduledService, snapshotKey, knex, { strict },
+  );
+  if (byReloaded) return byReloaded;
+
+  return lookupServiceByShortName(serviceType, row, knex, { strict, reloadFailed });
+}
+
+// Legacy shared aliases must NEVER resolve to one_time billing via short_name
+// alone (even when is_recurring is false/null, since false is the column default).
+// Disambiguated one-time aliases refuse one_time only when is_recurring === true
+// (unrelated compliance aliases like "WDO Inspect" keep existing resolution).
+const LEGACY_RECURRING_SHORT_NAMES = {
+  mosquito: 'mosquito_monthly',
+};
+const LEGACY_AMBIGUOUS_SHORT_NAMES = new Set(['lawn care', 'mosquito']);
+const DISAMBIGUATED_ONE_TIME_SHORT_NAMES = new Set(['lawn one-time', 'mosquito one-time']);
+const MONTHLY_MOSQUITO_PATTERNS = new Set(['', 'monthly', 'monthly_nth_weekday']);
+const DISAMBIGUATED_RECURRING_PATTERNS = {
+  mosquito_monthly: { labels: new Set(['mosquito', 'mosquito monthly']), patterns: MONTHLY_MOSQUITO_PATTERNS },
+  lawn_care_monthly: { labels: new Set(['lawn monthly']), patterns: new Set(['', 'monthly', 'monthly_nth_weekday']) },
+  lawn_care_6week: { labels: new Set(['lawn 6-wk']), patterns: new Set(['', 'every_6_weeks', 'custom']) },
+  lawn_care_recurring: { labels: new Set(['lawn bi-monthly']), patterns: new Set(['', 'bimonthly', 'bi_monthly', 'every_2_months']) },
+  lawn_care_quarterly: { labels: new Set(['lawn quarterly']), patterns: new Set(['', 'quarterly']) },
+};
+
+async function readRecurringPattern(row, knex, { strict = false } = {}) {
+  if (row.recurring_pattern !== undefined) return { ok: true, pattern: row.recurring_pattern };
+  if (!row.id) return { ok: true, pattern: null };
+  try {
+    const found = await savepointRead(knex, (k) => k('scheduled_services')
+      .where({ id: row.id })
+      .first('recurring_pattern'));
+    return { ok: true, pattern: found ? found.recurring_pattern : null };
+  } catch (err) {
+    if (strict) throw err;
+    return { ok: false, pattern: null };
+  }
+}
+
+async function matchesAllowedRecurringPattern(row, allowedPatterns, knex, { strict = false } = {}) {
+  const loaded = await readRecurringPattern(row, knex, { strict });
+  if (!loaded.ok) return false;
+  return allowedPatterns.has(trimText(loaded.pattern).toLowerCase());
+}
+
+async function shouldAcceptUniqueShortNameMatch(
+  match, serviceType, row, knex, { strict = false, reloadFailed = false } = {},
+) {
+  const normalizedLabel = trimText(serviceType).toLowerCase();
+  if (match.billing_type === 'one_time' && LEGACY_AMBIGUOUS_SHORT_NAMES.has(normalizedLabel)) {
+    logger.warn(`[completion-profiles] refusing one_time short_name match on legacy shared alias "${serviceType}" without durable identity evidence`);
+    return false;
+  }
+  if (match.billing_type === 'one_time' && DISAMBIGUATED_ONE_TIME_SHORT_NAMES.has(normalizedLabel)) {
+    const recurrenceUnverified = reloadFailed || (row.is_recurring === undefined && Boolean(row.id));
+    if (row.is_recurring === true || recurrenceUnverified) {
+      logger.warn(`[completion-profiles] refusing one_time short name "${serviceType}" without verified non-recurring evidence`);
+      return false;
+    }
+  }
+  const cadenceRule = DISAMBIGUATED_RECURRING_PATTERNS[match.service_key];
+  if (cadenceRule && cadenceRule.labels.has(normalizedLabel)) {
+    return matchesAllowedRecurringPattern(row, cadenceRule.patterns, knex, { strict });
+  }
+  return true;
+}
+
+async function resolveLegacyRecurringShortName(serviceType, row, knex, { strict = false } = {}) {
+  if (row?.is_recurring !== true) return null;
+  const legacyKey = LEGACY_RECURRING_SHORT_NAMES[trimText(serviceType).toLowerCase()];
+  if (!legacyKey) return null;
+  if (!(await matchesAllowedRecurringPattern(row, MONTHLY_MOSQUITO_PATTERNS, knex, { strict }))) return null;
+  try {
+    const found = await savepointRead(knex, (k) => k('services')
+      .where({ service_key: legacyKey })
+      .first(...SERVICE_IDENTITY_COLUMNS));
+    return found && found.billing_type === 'recurring' ? found : null;
+  } catch (err) {
+    if (strict) throw err;
+    return null;
+  }
 }
 
 async function profileByServiceKey(serviceKey, knex = db, { strict = false } = {}) {

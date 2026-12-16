@@ -547,11 +547,29 @@ function indexServicesForSchedule(rows = []) {
 // means unmatched, not a guess (the visit then carries no add-on identity
 // and the job card withholds its governed rate). Every other line goes to the
 // name and key matcher below.
-function serviceCatalogMatch(line, serviceIndex) {
+const {
+  reconcileLawnMosquitoMatch,
+  fallbackCadenceFields: computeFallbackCadenceFields,
+  resolveScheduleCatalogMatch: resolveCatalogMatchForSchedule,
+} = require('../services/estimate-lawn-mosquito-match');
+
+function serviceCatalogMatch(line, serviceIndex, opts = {}) {
   if (normalizeServiceKey(line?.service || '') === 'area_addon') {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  return lineServiceCatalogMatch(line, serviceIndex);
+  return reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
+    cadenceFromEstimateLine, orderedLawnKeysForLine,
+  });
+}
+
+function fallbackCadenceFields(matched, fallbackIsRecurring) {
+  return computeFallbackCadenceFields(matched, fallbackIsRecurring, cadenceFromEstimateLine);
+}
+
+function resolveScheduleCatalogMatch(line, name, isRecurring, serviceIndex, state = null, opts = {}) {
+  return resolveCatalogMatchForSchedule(line, name, isRecurring, serviceIndex, state, opts, {
+    serviceCatalogMatch, normalizeServiceKey,
+  });
 }
 
 function orderedLawnKeysForLine(line) {
@@ -832,19 +850,8 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
   const price = perVisitPrice != null ? perVisitPrice : monthlyFallbackPrice;
   if (kind !== 'recurring' && price == null) return null;
 
-  let rawMatched = serviceCatalogMatch({ ...line, name }, serviceIndex);
-  // A ONE-TIME list item must never keep the recurring palm identity
-  // (codex r27 P1): the modal would submit a non-recurring visit carrying
-  // the semiannual service id + recurring completion profile — completing
-  // with recurring posture and skipping its one-time invoice. Route to
-  // the one-time palm row when the index has it; with no one-time row the
-  // line is OMITTED — a null identity is not safely unmatched here, since
-  // the return below falls back to line.service/name and completion
-  // resolves the semiannual profile by exact name.
-  if (kind !== 'recurring' && rawMatched?.service_key === 'palm_injection_semiannual') {
-    rawMatched = serviceIndex.byKey.get('palm_injection') || null;
-    if (!rawMatched) return null;
-  }
+  const { omit, matched: rawMatched } = resolveScheduleCatalogMatch({ ...line, name }, name, kind === 'recurring', serviceIndex, durationState);
+  if (omit) return null;
   // The matched catalog row's own cadence beats the hardcoded quarterly
   // fallback (codex r18 pre-push P0): a bare explicit semiannual palm
   // selection carries no line cadence data, and a quarterly prefill on a
@@ -1180,7 +1187,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
   // retain their display deduplication and fallback behavior below.
   if (includeSourceLines) return lines;
 
-  if (lines.length === 1 && lines[0].price == null) {
+  if (lines.length === 1 && lines[0].price == null && !durationState.omittedConflict) {
     lines[0].price = moneyOrNull(estimate.onetime_total, estimate.monthly_total);
     // Same provenance rule as the zero-line fallback below: this price came
     // from the estimate's bare totals, not a per-visit quote line.
@@ -1202,19 +1209,11 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       ? moneyOrNull(monthlyTotal > 0 ? monthlyTotal : null, annualMonthlyEquivalent)
       : moneyOrNull(estimate.onetime_total, estimate.monthly_total);
     const fallbackName = estimate.service_interest || estimate.waveguard_tier || 'Accepted estimate';
-    let matched = serviceCatalogMatch({ name: fallbackName }, serviceIndex);
     const fallbackIsRecurring = hasRecurringEstimateTotal;
-    // Same rule as formatEstimateLine (codex r27 P1): a one-time fallback
-    // line must not carry the recurring palm identity either — a
-    // service_interest naming the semiannual row would otherwise resurrect
-    // the exact identity the omitted line shed. With no one-time row the
-    // fallback is dropped entirely (local codex P0): even a null-id line
-    // keeps the semiannual NAME, and completion's exact-name lookup would
-    // resolve the recurring profile from it.
-    if (!fallbackIsRecurring && matched?.service_key === 'palm_injection_semiannual') {
-      matched = serviceIndex.byKey.get('palm_injection') || null;
-      if (!matched) return lines;
-    }
+    const { omit, matched } = resolveScheduleCatalogMatch(
+      { name: fallbackName }, fallbackName, fallbackIsRecurring, serviceIndex, durationState, { isFallback: true },
+    );
+    if (omit) return lines;
     const { serviceDurationMinutes } = require('../services/service-library');
     lines.push({
       serviceId: matched?.id || null,
@@ -1227,7 +1226,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       visitsPerYear: matched?.visits_per_year || null,
       duration: matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null,
       price: fallbackPrice,
-      cadence: fallbackIsRecurring ? 'quarterly' : 'one_time',
+      ...fallbackCadenceFields(matched, fallbackIsRecurring),
       source: fallbackIsRecurring ? 'recurring' : 'one_time',
       estimateId: estimate.id,
       // This price came from the estimate's MONTHLY/one-time totals, not a
