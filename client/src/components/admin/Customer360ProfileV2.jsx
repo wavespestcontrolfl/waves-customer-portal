@@ -10328,8 +10328,7 @@ function AdminOwedCommitmentsSummaries({ isAdmin, customerId, embedded }) {
 
 function CustomerConversation({
   customerId,
-  composerComms,
-  composerReadScope,
+  composerProps,
   feedbackEnabled,
   commsChannel,
   setCommsChannel,
@@ -10429,8 +10428,7 @@ function CustomerConversation({
             active={messageOpen}
             linkRequest={linkRequest}
             customer={c}
-            customerMessages={composerComms}
-            customerReadScope={composerReadScope}
+            {...composerProps}
             customerHistoryError={commsErr}
             feedbackEnabled={feedbackEnabled}
             onRetryCustomerHistory={retryComms}
@@ -11373,9 +11371,12 @@ function useCustomerMessages({
   const [commsChannel, setCommsChannel] = useState("all");
   const [commsRevision, setCommsRevision] = useState(0);
   const [composerContext, setComposerContext] = useState(null);
+  const [messageOpen, setMessageOpen] = useState(false);
+  const [messageOpened, setMessageOpened] = useState(false);
+  const previewOnly = embedded && isAdmin && !messageOpened;
   const threadWanted = !loading && (embedded || activeTab === "comms");
   const adminHistory = useCustomerHistory({
-    customerId, kind: "comms", enabled: isAdmin && threadWanted,
+    customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 1 : 50,
     query: new URLSearchParams({ channel: commsChannel }).toString(),
     revision: `${profileReloadKey}:${commsRevision}`,
   });
@@ -11384,17 +11385,13 @@ function useCustomerMessages({
     customerId, enabled: !isAdmin && threadWanted, revision: `${profileReloadKey}:${commsRevision}`,
   });
   const history = isAdmin ? adminHistory : technicianHistory;
-  const comms = history.items;
-  const commsLoaded = history.loaded && !history.loading && !history.error;
+  const { items: comms, loading: commsLoading, error: commsErr } = history;
+  const commsLoaded = history.loaded && !commsLoading && !commsErr;
   const [commsComposerReady, setCommsComposerReady] = useState(false);
-  const commsLoading = history.loading;
-  const commsErr = history.error;
   const setCommsLoaded = (loaded) => { if (!loaded) setCommsRevision((value) => value + 1); };
   const [smsReply, setSmsReply] = useState("");
   const [sendingSms, setSendingSms] = useState(false);
   const [smsErr, setSmsErr] = useState("");
-  const [messageOpen, setMessageOpen] = useState(false);
-  const [messageOpened, setMessageOpened] = useState(false);
   // Mount the composer with a loaded thread so its initial sending number is
   // derived from this customer's messages. Keep it mounted on later refreshes
   // so filters and reopening the sheet cannot discard the operator's draft.
@@ -11402,10 +11399,14 @@ function useCustomerMessages({
     if (history.loaded && !history.error && commsChannel === "all" && Array.isArray(history.meta.composerComms)) {
       const senderIds = new Set(history.meta.composerComms.map(message => message.id));
       const messages = [...history.meta.composerComms, ...history.items.filter(message => !senderIds.has(message.id))];
-      setComposerContext({ customerId, messages, readScope: history.meta.readScope });
+      // The server selects the sender independently of page size. A preview
+      // may restore that line, but cannot acknowledge any messages as read.
+      setComposerContext({ customerId, props: {
+        customerMessages: messages, customerReadScope: history.meta.readScope, customerHistoryPreview: previewOnly,
+      } });
       if (messageOpened || !embedded) setCommsComposerReady(true);
     }
-  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, embedded]);
+  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, embedded, previewOnly]);
   const [linkRequest, setLinkRequest] = useState(0);
   const openMessages = () => {
     if (composerContext?.customerId === customerId) setCommsComposerReady(true);
@@ -11461,8 +11462,7 @@ function useCustomerMessages({
     setSmsReply("");
   }, [customerId]);
   return {
-    composerComms: composerContext?.customerId === customerId ? composerContext.messages : [],
-    composerReadScope: composerContext?.customerId === customerId ? composerContext.readScope : null,
+    composerProps: composerContext?.customerId === customerId ? composerContext.props : undefined,
     commsChannel,
     setCommsChannel,
     commsHasMore: history.hasMore,
@@ -12092,8 +12092,7 @@ export default function Customer360ProfileV2({
   const timelineRetrying = history.loading;
   const retryTimeline = history.retry;
   const {
-    composerComms,
-    composerReadScope,
+    composerProps,
     commsChannel,
     setCommsChannel,
     commsHasMore,
@@ -12233,8 +12232,7 @@ export default function Customer360ProfileV2({
   const conversation = (
     <CustomerConversation
       customerId={customerId}
-      composerComms={composerComms}
-      composerReadScope={composerReadScope}
+      composerProps={composerProps}
       feedbackEnabled={feedbackEnabled}
       commsChannel={commsChannel}
       setCommsChannel={setCommsChannel}

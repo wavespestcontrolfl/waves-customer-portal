@@ -1,4 +1,4 @@
-import { usePhoneListReturn, PhoneListPreview } from "../../hooks/usePhoneListReturn";
+import { usePhoneListReturn, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 // client/src/pages/admin/DispatchPageV2.jsx
@@ -57,6 +57,8 @@ import {
 import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
+import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
+import { canOpenMoveLink } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
 import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
@@ -116,7 +118,7 @@ import { requestDispatchSync } from "../../lib/dispatchSync";
 
 // Tap-only sheets, modals, and secondary tabs stay out of the initial Schedule
 // bundle so today's stops paint without parsing 2+ MB of dialogs first.
-const CompletionPanel = lazyPanel(
+const BaseCompletionPanel = lazyPanel(
   () => import("./SchedulePage").then((m) => ({ default: m.CompletionPanel })),
   { dialog: "Visit completion" },
 );
@@ -173,7 +175,7 @@ const ProjectDetail = lazyPanel(
   () => import("./ProjectsPage").then((m) => ({ default: m.ProjectDetail })),
   { dialog: "Project details" },
 );
-const VisitCloseoutSheet = lazyPanel(
+const BaseVisitCloseoutSheet = lazyPanel(
   () => import("../../components/admin/VisitCloseoutSheet"),
   { dialog: "Visit closeout" },
 );
@@ -181,7 +183,7 @@ const FastCompleteTreeShrubSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteTreeShrubSheet"),
   { dialog: "Complete tree and shrub visit" },
 );
-const FastCompleteLawnSheet = lazyPanel(
+const BaseFastCompleteLawnSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteLawnSheet"),
   { dialog: "Complete lawn visit" },
 );
@@ -204,6 +206,9 @@ const RevenuePanel = lazyPanel(
 
 // GATE_DAY_ONLY_PROMISE part E: these open on a row from ANY feed. The editors wait for the visit's office fields when the
 // row lacks them (a moving save must not overwrite the stored "customer asked for this time"); the sheet shows at once.
+const CompletionPanel = withVisitProducts(BaseCompletionPanel);
+const VisitCloseoutSheet = withVisitProducts(BaseVisitCloseoutSheet);
+const FastCompleteLawnSheet = withVisitProducts(BaseFastCompleteLawnSheet, "catalog");
 const RescheduleModal = withOfficeFields(BaseRescheduleModal, { block: true });
 const EditServiceModal = withOfficeFields(BaseEditServiceModal, { block: true });
 const MobileAppointmentDetailSheet = withOfficeFields(BaseMobileAppointmentDetailSheet, { block: false });
@@ -588,7 +593,6 @@ export default function DispatchPageV2({
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [products, setProducts] = useState([]);
   const [completingService, setCompletingService] = useState(null);
   // Tree & Shrub Fast Complete: the one-screen sheet
   // an eligible visit opens instead of CompletionPanel.
@@ -930,19 +934,15 @@ export default function DispatchPageV2({
       setError(null);
     }
     try {
-      const { scheduleData, products: loadedProducts, offlineSnapshotAt: snapshotAt, sessionEnded } = await fetchScheduleWithOfflineFallback({
+      const { scheduleData, offlineSnapshotAt: snapshotAt, sessionEnded } = await fetchScheduleWithOfflineFallback({
         date: d,
         staffId: dispatchStaffRef.current.staffId,
         role: dispatchStaffRef.current.role,
-        loadLive: () => Promise.all([
-          adminFetch(`/admin/schedule?date=${d}`),
-          adminFetch("/admin/dispatch/products/catalog"),
-        ]),
+        loadLive: async (options) => [await adminFetch(`/admin/schedule?date=${d}`, options)],
       });
       if (sessionEnded) return null;
       if (isCurrent()) {
         setData(scheduleData);
-        if (loadedProducts) setProducts(loadedProducts);
         setOfflineSnapshotAt(snapshotAt);
         // Cached snapshots are single-day payloads; multi-day views fetch
         // /admin/schedule/week independently and would fail offline.
@@ -1004,6 +1004,7 @@ export default function DispatchPageV2({
     return () => { cancelled = true; };
   }, [date, viewMode, activeTab, scheduleRefreshKey, verifiedRole]);
 
+  const hasScheduleError = Boolean(error);
   // Auto-Dispatch audit links open the existing appointment detail sheet.
   // Inspecting a move must never enter the completion or new-booking flows.
   useEffect(() => {
@@ -1019,11 +1020,16 @@ export default function DispatchPageV2({
     if (loading || !data || (targetDate && data.date && data.date !== targetDate)) return;
     const next = new URLSearchParams(searchParams);
     next.delete("appointment");
+    next.delete("moveVisit");
     setSearchParams(next, { replace: true });
     const visit = (data.services || []).find((service) => String(service.id) === id);
-    if (visit) setDetailService(visit);
+    if (canOpenMoveLink(visit, {
+      moveId: searchParams.get("moveVisit"), targetDate, dataDate: data.date, isAdminRole,
+      offlineSnapshotAt, hasScheduleError, online: navigator.onLine,
+    })) setRescheduleService(visit);
+    else if (visit) setDetailService(visit);
     else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
-  }, [searchParams, setSearchParams, loading, data, date, viewMode]);
+  }, [searchParams, setSearchParams, loading, data, date, viewMode, isAdminRole, hasScheduleError, offlineSnapshotAt]);
 
   // C4 (universal one-time services, ratified Q9): /tech deep-links typed
   // jobs here as ?completeService=<scheduledServiceId> instead of alert-
@@ -1466,7 +1472,7 @@ export default function DispatchPageV2({
   if (loading && !isReferencePanel)
     return (
       <PhoneListPreview place={place}>
-        <div className="py-16 text-center text-14 text-ink-secondary">Loading schedule…</div>
+        <PhoneListLoading>Loading schedule…</PhoneListLoading>
       </PhoneListPreview>
     );
   if (error && !isReferencePanel) {
@@ -1750,7 +1756,7 @@ export default function DispatchPageV2({
       <RouteFocus
         viewMode={viewMode} activeTab={activeTab} date={date} dataDate={safeData.date}
         loading={loading} error={error} offlineSnapshotAt={offlineSnapshotAt} verifiedRole={verifiedRole}
-        isMobile={isMobile} services={services} onReviewVisit={reviewMobileStop}
+        isMobile={isMobile} services={services} onReviewVisit={reviewMobileStop} onShiftDay={shiftDate}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}
         unread={outlet?.unreadConversations} owesCompletion={completionResumeMarked}
       >
@@ -2317,7 +2323,7 @@ export default function DispatchPageV2({
       {/* Modals — V1 components, unchanged */}
       <Suspense fallback={null}>
       {closingVisitId && <VisitCloseoutSheet
-        key={closingVisitId} visitId={closingVisitId} products={products} operatorId={fastCompleteOperatorId}
+        key={closingVisitId} visitId={closingVisitId} operatorId={fastCompleteOperatorId}
         onClose={() => setClosingVisitId(null)}
         onSaved={() => {
           setScheduleRefreshKey((value) => value + 1);
@@ -2327,7 +2333,6 @@ export default function DispatchPageV2({
       {completingService && (
         <CompletionPanel
           service={completingService}
-          products={products}
           onClose={closeCompletionPanel}
           onSubmit={handleCompleteSubmit}
           onCompletedElsewhere={(serviceId) => {
@@ -2459,7 +2464,6 @@ export default function DispatchPageV2({
           service={lawnSheetService(lawnFastService)}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
-          catalog={products}
           onClose={closeFastSheet(setLawnFastService)}
           onCompleted={(response) => {
             // Same bookkeeping a CompletionPanel completion runs: flip the

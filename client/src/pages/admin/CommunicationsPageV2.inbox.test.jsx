@@ -1626,3 +1626,39 @@ it("restores a filtered mobile search with fresh pages and no previous recipient
   expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
   forgetPhoneLists();
 });
+
+async function openLongPhoneThread({ unread = false, alert = false } = {}) {
+  messages = Array.from({ length: 58 }, (_, i) => ({
+    ...inbound(`old-${i}`, `History item ${i}`), twilioSid: `SM-${i}`,
+    isRead: !(unread && i === 1), createdAt: new Date(Date.UTC(2026, 11, 1, 1, i)).toISOString(),
+  })).reverse();
+  if (alert) window.history.replaceState({}, "", "/?thread=%2B19415550100&message=SM-1");
+  render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id: "office", role: "admin" }, phoneLists: true }} />}>
+    <Route path="*" element={<SmsTab active />} />
+  </Route></Routes></MemoryRouter>);
+  await tick();
+  if (!alert) fireEvent.click(screen.getByText("History item 57"));
+  await tick();
+}
+
+it("opens a long phone conversation at its recent messages and reveals older batches without refetching", async () => {
+  await openLongPhoneThread();
+  expect(Element.prototype.scrollIntoView.mock.instances.at(-1)?.id).toBe("sms-message-old-57");
+  const calls = logRequests().length;
+  expect(screen.getByText("History item 34")).toBeVisible();
+  expect(screen.queryByText("History item 33")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Show 24 earlier messages/ }));
+  expect(screen.getByText("History item 10")).toBeVisible();
+  expect(screen.queryByText("History item 9")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Show 10 earlier messages/ }));
+  expect(screen.getByText("History item 0")).toBeVisible();
+  expect(logRequests()).toHaveLength(calls);
+});
+
+it.each(["unread", "alert"])("keeps the older %s visible in a long phone conversation", async (kind) => {
+  await openLongPhoneThread({ [kind]: true });
+  expect(Element.prototype.scrollIntoView.mock.instances.at(-1)?.id).toBe("sms-message-old-1");
+  expect(screen.getByText("History item 1")).toBeVisible();
+  await tick(4000);
+  expect(screen.getByText("History item 1")).toBeVisible();
+});

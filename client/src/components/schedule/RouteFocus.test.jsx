@@ -245,3 +245,11 @@ describe('Phone schedule shortcuts', () => {
     expect(screen.queryByTestId('route-focus')).not.toBeInTheDocument();
   });
 });
+
+it('moves one day in either direction from the phone header', () => {
+  const onShiftDay = vi.fn();
+  render(<MemoryRouter><RouteFocus {...BASE_PROPS} onShiftDay={onShiftDay}>Day strip</RouteFocus></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
+  expect(onShiftDay.mock.calls).toEqual([[-1], [1]]);
+});

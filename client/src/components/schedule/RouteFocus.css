@@ -104,7 +104,14 @@ html.admin-app .route-focus-btn--more:hover { background: #022138; }
   html.admin-app .route-focus-btn--primary { flex: 0 0 auto; min-width: 124px; padding: 0 18px; }
 }
 
-.route-shortcuts, button.route-calendar {
+.route-date-controls { display: flex; align-items: stretch; }
+.route-date-controls > button:not(.route-calendar) {
+  display: grid; place-items: center; width: 48px; flex-shrink: 0;
+  background: transparent; color: var(--waves-ocean); border: 0; cursor: pointer;
+}
+.route-date-controls > button + button:last-child, .route-date-controls > button + button.route-calendar { border-left: 1px solid var(--border-subtle); }
+.route-date-controls > button.route-calendar { min-width: 0; background: transparent; border-block: 0; border-right: 0; }
+.route-shortcuts, .route-date-controls {
   border: 1px solid var(--border-default, #d7e4ef);
   background: var(--surface-primary, white); border-radius: 14px; margin-bottom: 12px;
 }

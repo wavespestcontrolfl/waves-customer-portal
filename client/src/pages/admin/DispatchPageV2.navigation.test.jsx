@@ -13,7 +13,7 @@ const enabledVisit = { id: 'service-one', visitId: 'visit-one', visitCloseoutEna
 const enabledStandalone = { id: 'service-standalone', visitId: null, visitCloseoutEnabled: true, visitCloseoutPacket: null, customerAskedTime: null };
 vi.mock('./SchedulePage', () => ({
   CompletionPanel: () => null,
-  RescheduleModal: () => null,
+  RescheduleModal: ({ service }) => <div>Move visit {service.id}</div>,
   EditServiceModal: ({ service }) => <div>Editing service {service.id}</div>,
   ProtocolPanel: ({ service, initialSection }) => <div>Protocol panel {service.id} on {String(initialSection)}</div>,
   completionResumeOwed: () => false,
@@ -50,6 +50,25 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ alerts: [] }) })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); localStorage.removeItem('waves_admin_user'); });
+
+it.each([
+  ['admin', 'confirmed', 'service-one', true],
+  ['admin', 'completed', 'service-one', false],
+  ['admin', 'confirmed', 'different', false],
+  ['technician', 'confirmed', 'service-one', false],
+])('opens only eligible move links for %s and %s (%s)', async (role, status, moveId, eligible) => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role }));
+  const visit = { ...enabledVisit, customerAskedTime: null, status, customerName: 'Fixture' };
+  vi.mocked(adminFetch).mockImplementation(async (url) => url.includes('/schedule?')
+    ? { ...schedulePayload('2026-09-30'), services: [visit] } : {});
+  render(<MemoryRouter initialEntries={[`/admin/dispatch?date=2026-09-30&appointment=service-one&moveVisit=${moveId}`]}>
+    <DispatchPageV2 activeTab="board" />
+  </MemoryRouter>);
+  if (eligible) expect(await screen.findByText('Move visit service-one')).toBeInTheDocument();
+  else expect(await screen.findByText('Complete details unlinked')).toBeInTheDocument();
+  expect(adminFetch.mock.calls.some(([url]) => url.includes('products/catalog'))).toBe(false);
+  expect(adminFetch.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+});
 
 function deferred() {
   let resolve;
@@ -131,7 +150,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   await screen.findByText('Grid date: '+nextDate);
   expect(screen.getByText(nextHeading)).toBeInTheDocument();
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate);
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
   fireEvent.click(screen.getByRole('button', {name:'Prev', exact:true}));
   await screen.findByText('Grid date: '+date);
   expect(screen.getByText(heading)).toBeInTheDocument();
@@ -145,7 +164,7 @@ it.each([
   fireEvent.click((await screen.findAllByRole('button', {name:mode, exact:true}))[0]);
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   (await screen.findAllByRole('button', {name:mode, exact:true}))[0];
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate);
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
 });
 
 it.each([

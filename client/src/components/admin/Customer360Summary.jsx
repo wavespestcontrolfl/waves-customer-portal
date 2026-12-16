@@ -1,4 +1,6 @@
+import { Link } from "react-router-dom";
 import { AlertCircle, Calendar, ClipboardCheck, FileText, History, KeyRound, MessageSquare, Receipt, StickyNote, User, Wallet } from "lucide-react";
+import { canRescheduleVisit } from "../schedule/visitActions";
 import { buttonStyles, Button } from "../ui";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { formatWindowWithPlanned } from "../../lib/arrivalWindowDisplay";
@@ -43,8 +45,9 @@ function AtAGlance({ isAdmin, customer, upcoming, services, balance, unread, onM
       {isAdmin && <BalanceLink balance={balance} onTab={onTab} />}
     </div>
     <div className="c360-glance-jumps" role="group" aria-label="Quick access">
+      {next && <Link className={buttonStyles({ variant: "secondary", density: "comfortable", className: "c360-glance-jump" })} to={appointmentUrl(next)}><Calendar size={15} aria-hidden="true" />Visit</Link>}
       <Button variant="secondary" className="c360-glance-jump" onClick={() => onTab("comms")}><StickyNote size={15} aria-hidden="true" />Notes</Button>
-      {customer.phone && <Button variant="secondary" className="c360-glance-jump" aria-haspopup="dialog" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onMessage(); }}><MessageSquare size={15} aria-hidden="true" />Conversation{unread > 0 && <span className="c360-glance-badge">{unread}</span>}</Button>}
+      {customer.phone && <Button variant="secondary" className="c360-glance-jump" aria-haspopup="dialog" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onMessage(); }}><MessageSquare size={15} aria-hidden="true" />Texts{unread > 0 && <span className="c360-glance-badge">{unread}</span>}</Button>}
       <Button variant="secondary" className="c360-glance-jump" onClick={onViewServices}><History size={15} aria-hidden="true" />History</Button>
       {isAdmin && <>
         <Button variant="secondary" className="c360-glance-jump" onClick={() => onTab("billing", ".c360-estimates")}><FileText size={15} aria-hidden="true" />Estimates</Button>
@@ -52,6 +55,10 @@ function AtAGlance({ isAdmin, customer, upcoming, services, balance, unread, onM
       </>}
     </div>
   </section>;
+}
+
+function appointmentUrl(next) {
+  return `/admin/dispatch?tab=schedule&date=${String(next.scheduled_date).slice(0, 10)}&appointment=${encodeURIComponent(next.id)}`;
 }
 
 function NextAppointment({ isAdmin, customer, upcoming, instructions, onViewServices }) {
@@ -62,13 +69,18 @@ function NextAppointment({ isAdmin, customer, upcoming, instructions, onViewServ
     windowEnd: next.window_end,
     plannedArrivalMin: next.planned_arrival_min ?? next.plannedArrivalMin ?? null,
   });
-  const appointmentHref = `/admin/schedule?date=${String(next.scheduled_date).slice(0, 10)}&appointment=${encodeURIComponent(next.id)}`;
+  const appointmentHref = appointmentUrl(next);
   return <section className="c360-next-service"><h2><Calendar size={15} aria-hidden="true" />Next appointment</h2>
     <h3>{next.service_type || "Service"}</h3>
     <p>{date(next.scheduled_date)} · {windowLabel || "Window not set"}</p>
     <p>{next.technician_name || "Unassigned"} · {String(next.status || "Status not set").replaceAll("_", " ")}</p>
     {instructions && <p className="c360-appointment-note">{instructions}</p>}
-    <div className="c360-summary-actions"><a className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })} href={appointmentHref}>View appointment</a><a className="u-focus-ring" href={appointmentHref}>Reschedule</a></div>
+    <div className="c360-summary-actions">
+      <Link className={buttonStyles({ variant: "secondary", density: "comfortable" })} to={appointmentHref}>View appointment</Link>
+      {isAdmin && canRescheduleVisit(next) && (
+        <Link className={buttonStyles({ variant: "secondary", density: "comfortable" })} to={`${appointmentHref}&moveVisit=${encodeURIComponent(next.id)}`}>Reschedule</Link>
+      )}
+    </div>
     {upcoming.length > 1 && <p className="text-ink-secondary">{upcoming.length - 1} more upcoming · <button data-ui-text-action type="button" onClick={onViewServices}>View service records</button></p>}
   </section>;
 }
