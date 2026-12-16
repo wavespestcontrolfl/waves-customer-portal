@@ -11157,7 +11157,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     ) {
       return res.status(409).json({ error: 'existing appointment belongs to a different customer' });
     }
-    const estDataForPricing = require('../services/pricing-engine/exclusion-pricing-v2').withExpiredSameDayInspectionFee(estData, estimate); const estimateForPricing = estDataForPricing === rawEstData ? estimate : { ...estimate, estimate_data: estDataForPricing };
+    const { estDataForPricing, estimateForPricing } = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(estData, rawEstData, estimate);
     const pricingBundle = await buildPricingBundle(estimateForPricing);
     // Frozen-restart cadence rule (GH r22 P1, relaxing the r21 guard): the
     // estimate page ALWAYS serializes selectedFrequency — it falls back to
@@ -11215,7 +11215,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       recurringSvcList = recurringSvcList.filter((svc) => isPestServiceName(svc?.name || svc?.label || svc?.service));
     }
     const isOneTimeOnly = isStructuralOneTimeOnlyEstimate(estData, estimate);
-    const oneTimeChoicePrice = resolveAcceptOneTimeTotal(estimate, pricingBundle);
+    const oneTimeChoicePrice = resolveAcceptOneTimeTotal(estimateForPricing, pricingBundle);
     const canChooseOneTime = !!estimate.show_one_time_option && oneTimeChoicePrice > 0;
     if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
       return res.status(400).json({ error: 'one-time option is not available for this estimate' });
@@ -31282,7 +31282,8 @@ function cachedBundleServesAsIs(cached, estData, estimate) {
 
 async function buildPricingBundleInner(estimate) {
   cleanupEstimatePricingCache();
-  const estData = require('../services/pricing-engine/exclusion-pricing-v2').withExpiredSameDayInspectionFee(normalizeStoredEstimateData(estimate.estimate_data), estimate);
+  const expiredPricingCtx = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(normalizeStoredEstimateData(estimate.estimate_data), null, estimate);
+  const estData = expiredPricingCtx.estDataForPricing; estimate = expiredPricingCtx.estimateForPricing;
   // A row that was never issued (draft, scheduled, first send) is not sold: its replay keeps the
   // GATE_LAWN_V13 bahia review, so the send snapshot cannot price a new bahia plan unreviewed.
   // Set on EVERY call (true or false), so a mark left on a shared object by an earlier call for the same

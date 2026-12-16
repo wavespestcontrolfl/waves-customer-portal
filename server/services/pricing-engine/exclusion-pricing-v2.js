@@ -5,72 +5,33 @@
 //   - 1.50x two-story and 1.50x tile multipliers on roof/high points ONLY (never $210 tile bird boxes)
 //   - Same-day Eastern-time $75 rodent inspection credit on whole-home exclusion (WaveGuard stays $0)
 //   - Replaces 7%/10% trap_exclusion and full_remediation bundle cuts with that same-day credit
-const EXCLUSION_PRICING_V2_WHOLE_HOME_MINIMUMS = Object.freeze([
-  { maxSqFt: 1500, minimum: 795 },
-  { maxSqFt: 2500, minimum: 1095 },
-  { maxSqFt: 3500, minimum: 1495 },
-  { maxSqFt: Infinity, minimum: 1995 },
-]);
+const EXCLUSION_PRICING_V2_WHOLE_HOME_MINIMUMS = Object.freeze([{ maxSqFt: 1500, minimum: 795 }, { maxSqFt: 2500, minimum: 1095 }, { maxSqFt: 3500, minimum: 1495 }, { maxSqFt: Infinity, minimum: 1995 }]);
 const EXCLUSION_PRICING_V2_TWO_STORY_MULTIPLIER = 1.5;
 const EXCLUSION_PRICING_V2_TILE_MULTIPLIER = 1.5;
 const SAME_DAY_CREDIT_EXPIRED_CODE = 'SAME_DAY_CREDIT_EXPIRED';
 const SAME_DAY_CREDIT_EXPIRED_ERROR = 'The same-day $75 rodent inspection credit has expired. Please reload the page to review the updated total before accepting.';
-const EASTERN_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
-});
-
-function etDateKey(value = new Date()) {
-  const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  return EASTERN_DATE_FMT.format(d);
-}
-function normalizeStored(estData) {
-  if (!estData) return null;
-  if (typeof estData === 'string') { try { return JSON.parse(estData); } catch { return null; } }
-  return typeof estData === 'object' ? estData : null;
-}
-function wholeHomeMinimumV2(homeSqFt) {
-  const sqFt = Number(homeSqFt) > 0 ? Number(homeSqFt) : 2000;
-  return EXCLUSION_PRICING_V2_WHOLE_HOME_MINIMUMS.find((b) => sqFt <= b.maxSqFt).minimum;
-}
+const EASTERN_DATE_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+const etDateKey = (value = new Date()) => { const d = value instanceof Date ? value : new Date(value); return Number.isNaN(d.getTime()) ? null : EASTERN_DATE_FMT.format(d); };
+const normalizeStored = (estData) => (!estData ? null : (typeof estData === 'string' ? (() => { try { return JSON.parse(estData); } catch { return null; } })() : (typeof estData === 'object' ? estData : null)));
+const wholeHomeMinimumV2 = (homeSqFt) => EXCLUSION_PRICING_V2_WHOLE_HOME_MINIMUMS.find((b) => (Number(homeSqFt) > 0 ? Number(homeSqFt) : 2000) <= b.maxSqFt).minimum;
 function resolveExclusionPricingV2(input) {
   if (input && typeof input.exclusionPricingV2Replay === 'boolean') return input.exclusionPricingV2Replay;
   if (input && typeof input.exclusionPricingV2 === 'boolean') return input.exclusionPricingV2;
   if (input && input.legacyRodentAudit1202 === true) return false;
   return require('../../config/feature-gates').exclusionPricingV2Live() === true;
 }
-function exclusionWaivesEmbeddedInspection(services, input) {
-  return Boolean(services?.exclusion?.waiveInspection || (resolveExclusionPricingV2(input) && services?.rodentInspection));
-}
-function resolveSameDayWholeHomeEligible(input) {
-  if (!resolveExclusionPricingV2(input)) return false;
-  if (input && typeof input.sameDayWholeHomeEligible === 'boolean') return input.sameDayWholeHomeEligible;
-  return true;
-}
-function resolvedSameDayDateEt(input, now = new Date()) {
-  if (input && typeof input.exclusionSameDayCreditDateEt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.exclusionSameDayCreditDateEt)) {
-    return input.exclusionSameDayCreditDateEt;
-  }
-  return etDateKey(now);
-}
+const exclusionWaivesEmbeddedInspection = (services, input) => Boolean(services?.exclusion?.waiveInspection || (resolveExclusionPricingV2(input) && services?.rodentInspection));
+const resolveSameDayWholeHomeEligible = (input) => (resolveExclusionPricingV2(input) ? (typeof input?.sameDayWholeHomeEligible === 'boolean' ? input.sameDayWholeHomeEligible : true) : false);
+const resolvedSameDayDateEt = (input, now = new Date()) => (typeof input?.exclusionSameDayCreditDateEt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.exclusionSameDayCreditDateEt) ? input.exclusionSameDayCreditDateEt : etDateKey(now));
 function wasWaivedSolelyBySameDayCredit(options, workSubtotal, ins) {
   if (!options || options.exclusionPricingV2 !== true || options.sealScope !== 'whole_home' || options.sameDayWholeHomeEligible !== true) return false;
   if (options.waiveInspection || options.hasServiceOptIn || Number(options.approvedTotalForWaiver || 0) >= ins.waiveIfApprovedTotalOver) return false;
-  if (options.legacyRodentAudit1202 !== true && (options.waveGuardMember === true || workSubtotal >= ins.waiveIfApprovedTotalOver)) return false;
-  return true;
+  return !(options.legacyRodentAudit1202 !== true && (options.waveGuardMember === true || workSubtotal >= ins.waiveIfApprovedTotalOver));
 }
-function sameDayCreditLineFields(applied) {
-  return applied === true ? { sameDayInspectionCreditApplied: true } : {};
-}
-function exclusionPricingV2MetadataFields(input, now = new Date(), { sameDayCreditApplied = false } = {}) {
-  const active = resolveExclusionPricingV2(input);
-  if (!active) return { exclusionPricingV2: false };
-  return {
-    exclusionPricingV2: true,
-    exclusionSameDayCreditDateEt: resolvedSameDayDateEt(input, now),
-    ...(sameDayCreditApplied === true ? { sameDayInspectionCreditApplied: true } : {}),
-  };
-}
+const sameDayCreditLineFields = (applied) => (applied === true ? { sameDayInspectionCreditApplied: true } : {});
+const exclusionPricingV2MetadataFields = (input, now = new Date(), { sameDayCreditApplied = false } = {}) => (resolveExclusionPricingV2(input)
+  ? { exclusionPricingV2: true, exclusionSameDayCreditDateEt: resolvedSameDayDateEt(input, now), ...(sameDayCreditApplied === true ? { sameDayInspectionCreditApplied: true } : {}) }
+  : { exclusionPricingV2: false });
 function readAuthoritativeStamp(root) {
   if (!root || typeof root !== 'object') return null;
   const { storedEstimateContainer, storedRodentExclusionRows } = require('../estimate-result-container');
@@ -203,6 +164,38 @@ function adjustEngineResultForExpiredCredit(clone, fee) {
   if (totals && Number.isFinite(Number(totals.oneTime))) totals.oneTime = Math.round((Number(totals.oneTime) + fee) * 100) / 100;
   return true;
 }
+const clearStaleSendSnapshotBundle = (clone) => {
+  if (!clone?.sendSnapshot || typeof clone.sendSnapshot !== 'object') return;
+  clone.sendSnapshot = { ...clone.sendSnapshot };
+  delete clone.sendSnapshot.pricingBundle;
+  delete clone.sendSnapshot.pricingBundleError;
+};
+const replayDateOpts = (deps = {}) => ({ acceptedAt: deps.storedEstimateRow?.accepted_at || deps.storedEstimateRow?.price_locked_at || null, now: deps.now });
+function resolvedExpiredOneTimeTotal(estData, fallbackEstimate = null) {
+  const root = normalizeStored(estData);
+  const candidate = root?.result?.oneTime?.total ?? root?.engineResult?.totals?.oneTime ?? root?.onetimeTotalBase ?? fallbackEstimate?.onetime_total;
+  return Number.isFinite(Number(candidate)) && Number(candidate) > 0 ? Math.round(Number(candidate) * 100) / 100 : null;
+}
+function hasUnreplayableFixedManualDiscount(root) {
+  if (root?.operatorPriceAdjustment || root?.engineInputs?.manualDiscount || root?.inputs?.manualDiscount) return false;
+  const { storedManualDiscountCandidates, storedManualDiscountForReplay } = require('../estimate-manual-discount-replay');
+  const fixed = storedManualDiscountCandidates(root).find((d) => d && typeof d === 'object' && d.type === 'FIXED' && Number(d.value) > 0);
+  return Boolean(fixed && !storedManualDiscountForReplay(root));
+}
+function mergeRecomputedExpiredCredit(root, recomputed) {
+  const clone = structuredClone(root);
+  const { serverResult, rawEngineResult, serverTotals } = recomputed;
+  if (clone.result) clone.result = serverResult;
+  if (clone.engineResult) clone.engineResult = rawEngineResult;
+  if (clone.summary && serverResult?.manualDiscount) clone.summary = { ...clone.summary, manualDiscount: serverResult.manualDiscount };
+  const newOneTime = resolvedExpiredOneTimeTotal({ result: serverResult, engineResult: rawEngineResult }) ?? serverTotals?.onetimeTotal;
+  if (Number(clone.onetimeTotalBase) > 0 && Number.isFinite(Number(newOneTime))) clone.onetimeTotalBase = Number(newOneTime);
+  const quoteDateEt = savedSameDayCreditDateEt(root);
+  clone.pricingMetadata = { ...(clone.pricingMetadata || {}), ...(rawEngineResult?.pricingMetadata || {}), sameDayInspectionCreditApplied: true, ...(quoteDateEt ? { exclusionSameDayCreditDateEt: quoteDateEt } : {}) };
+  clearStaleSendSnapshotBundle(clone);
+  clone.sameDayInspectionFeeRestored = true;
+  return clone;
+}
 function withExpiredSameDayInspectionFee(estData, estimate, now = new Date()) {
   if (!hasExpiredSameDayWholeHomeCredit(estData, estimate, now)) return estData;
   const root = normalizeStored(estData);
@@ -212,64 +205,92 @@ function withExpiredSameDayInspectionFee(estData, estimate, now = new Date()) {
   const adjustedV1 = adjustV1ResultForExpiredCredit(clone, fee);
   const adjustedEngine = adjustEngineResultForExpiredCredit(clone, fee);
   if (!adjustedV1 && !adjustedEngine) return estData;
+  clearStaleSendSnapshotBundle(clone);
   clone.sameDayInspectionFeeRestored = true;
   return clone;
 }
-function sameDayCreditDataFields(estData, estimate, now = new Date()) {
-  if (!hasSameDayInspectionCreditStamp(estData)) return {};
-  return { sameDayCreditActive: !hasExpiredSameDayWholeHomeCredit(estData, estimate, now) };
+const replayRecurringFlag = (root) => (root.membershipSnapshot?.isExistingCustomer === true || (root.noInCartRecurringPerk !== true && (root.result?.isRecurringCustomer === true || root.engineResult?.isRecurringCustomer === true)) ? true : undefined);
+const expiredReplaySource = (root) => (root.engineRequest?.profile || root.engineInputs ? root : (root.inputs?.services ? { ...root, engineInputs: root.inputs } : null));
+const expiredReplayDeps = (root, estimate, now, opts) => ({
+  replaySavedPricingKnobs: true, storedEstimateData: root, storedEstimateRow: estimate, now, database: opts.database,
+  priorQualifyingServices: Array.isArray(root.priorQualifyingServices) ? root.priorQualifyingServices : [],
+  setupWaiverPriorQualifyingServices: Array.isArray(root.setupWaiverPriorQualifyingServices) ? root.setupWaiverPriorQualifyingServices : [],
+  recurringCustomer: replayRecurringFlag(root), ...(opts.recomputeDeps || {}),
+});
+async function refreshExpiredSameDayCreditWithEngine(estData, estimate, opts = {}) {
+  const now = opts.now || new Date();
+  const root = hasExpiredSameDayWholeHomeCredit(estData, estimate, now) ? normalizeStored(estData) : null;
+  if (!root || root.sameDayInspectionFeeRestored === true) return estData;
+  const src = hasUnreplayableFixedManualDiscount(root) ? null : expiredReplaySource(root);
+  if (src) {
+    try {
+      const rec = await require('../admin-estimate-persistence').serverRecomputeFromEstimateData(src, expiredReplayDeps(root, estimate, now, opts));
+      if (rec?.recomputed === true) return mergeRecomputedExpiredCredit(root, rec);
+    } catch { /* fall back to gross fee restore below */ }
+  }
+  return withExpiredSameDayInspectionFee(root, estimate, now);
 }
-function sameDayCreditDriftRefusal(estData, estimate, body, now = new Date()) {
-  if (!hasExpiredSameDayWholeHomeCredit(estData, estimate, now)) return null;
-  if (body?.acceptedSameDayCreditActive === false) return null;
-  return { code: SAME_DAY_CREDIT_EXPIRED_CODE, error: SAME_DAY_CREDIT_EXPIRED_ERROR };
+async function resolveExpiredSameDayPricingContext(estData, rawEstData, estimate, opts = {}) {
+  const estDataForPricing = await refreshExpiredSameDayCreditWithEngine(estData, estimate, opts);
+  const changed = estDataForPricing !== estData;
+  const nextOneTime = changed ? resolvedExpiredOneTimeTotal(estDataForPricing, estimate) : null;
+  const estimateForPricing = !changed && (rawEstData == null || estDataForPricing === rawEstData)
+    ? estimate
+    : { ...estimate, estimate_data: estDataForPricing, ...(nextOneTime > 0 ? { onetime_total: nextOneTime } : {}) };
+  return { estDataForPricing, estimateForPricing, changed };
 }
+const EXPIRED_PRICING_KEYS = ['result', 'engineResult', 'summary', 'onetimeTotalBase', 'pricingMetadata', 'sendSnapshot', 'sameDayInspectionFeeRestored'];
+function pickExpiredPricingFields(src) {
+  const out = {};
+  for (const k of EXPIRED_PRICING_KEYS) { if (src && src[k] !== undefined) out[k] = src[k]; }
+  return out;
+}
+function applyExpiredSameDayCreditToAcceptUpdates(estData, estimate, estDataForPricing, oneTimeTotal, acceptedUpdates) {
+  if (estDataForPricing === estData) return;
+  const merged = acceptedUpdates.estimate_data ? { ...(normalizeStored(acceptedUpdates.estimate_data) || {}), ...pickExpiredPricingFields(estDataForPricing) } : estDataForPricing;
+  acceptedUpdates.estimate_data = JSON.stringify(merged);
+  const finalOneTime = resolvedExpiredOneTimeTotal(estDataForPricing, estimate) || Number(oneTimeTotal || 0);
+  if (finalOneTime > 0 && Number(estimate.onetime_total || 0) !== finalOneTime) acceptedUpdates.onetime_total = finalOneTime;
+}
+async function reconcileExpiredSameDayCreditOnManualRow(locked, database = null, opts = {}) {
+  if (!locked || typeof locked !== 'object') return locked;
+  const rawData = normalizeStored(locked.estimate_data);
+  if (!rawData) return locked;
+  const refreshed = await refreshExpiredSameDayCreditWithEngine(rawData, locked, { ...opts, database });
+  if (refreshed === rawData) return locked;
+  const onetimeTotal = resolvedExpiredOneTimeTotal(refreshed, locked);
+  return { ...locked, estimate_data: refreshed, ...(onetimeTotal > 0 ? { onetime_total: onetimeTotal } : {}), _expiredSameDayCreditReconciled: { estimateData: refreshed, onetimeTotal } };
+}
+function applyExpiredSameDayCreditToManualUpdates(trx, estimate, updates, promoteRateReviewEvidence) {
+  const rec = estimate?._expiredSameDayCreditReconciled;
+  if (!rec || !updates) return updates;
+  const sql = promoteRateReviewEvidence
+    ? "jsonb_set(jsonb_set(?::jsonb, '{pricingAuthorityAtLock}', to_jsonb(UPPER(COALESCE(pricing_authority, 'NULL')))), '{rateReviewDisclosedAtAccept}', 'true'::jsonb)"
+    : "jsonb_set(?::jsonb, '{pricingAuthorityAtLock}', to_jsonb(UPPER(COALESCE(pricing_authority, 'NULL'))))";
+  updates.estimate_data = trx.raw(sql, [JSON.stringify(rec.estimateData)]);
+  if (Number(rec.onetimeTotal) > 0) updates.onetime_total = Number(rec.onetimeTotal);
+  return updates;
+}
+const sameDayCreditDataFields = (estData, estimate, now = new Date()) => (hasSameDayInspectionCreditStamp(estData) ? { sameDayCreditActive: !hasExpiredSameDayWholeHomeCredit(estData, estimate, now) } : {});
+const sameDayCreditDriftRefusal = (estData, estimate, body, now = new Date()) => (hasExpiredSameDayWholeHomeCredit(estData, estimate, now) && body?.acceptedSameDayCreditActive !== false ? { code: SAME_DAY_CREDIT_EXPIRED_CODE, error: SAME_DAY_CREDIT_EXPIRED_ERROR } : null);
 function assertNoSameDayCreditDrift(estData, estimate, body, now = new Date()) {
   const refusal = sameDayCreditDriftRefusal(estData, estimate, body, now);
   if (refusal) throw Object.assign(new Error(refusal.error), { status: 409, code: refusal.code, isOperational: true });
 }
 function stampSameDayCreditOnEstimate(pricingMetadata, lineItems, summary) {
-  const applied = summary?.sameDayInspectionCreditApplied === true
-    || (Array.isArray(lineItems) && lineItems.some((li) => li?.waiveReason === 'whole_home_exclusion_same_day_credit'));
-  if (!applied) return;
+  if (summary?.sameDayInspectionCreditApplied !== true && !(Array.isArray(lineItems) && lineItems.some((li) => li?.waiveReason === 'whole_home_exclusion_same_day_credit'))) return;
   if (pricingMetadata && typeof pricingMetadata === 'object') pricingMetadata.sameDayInspectionCreditApplied = true;
-  for (const li of (Array.isArray(lineItems) ? lineItems : [])) {
-    if (li && (li.service === 'rodent_exclusion' || li.service === 'exclusion')) li.sameDayInspectionCreditApplied = true;
-  }
-}
-function applyExpiredSameDayCreditToAcceptUpdates(estData, estimate, estDataForPricing, oneTimeTotal, acceptedUpdates) {
-  if (estDataForPricing === estData) return;
-  const targetData = acceptedUpdates.estimate_data ? withExpiredSameDayInspectionFee(acceptedUpdates.estimate_data, estimate) : estDataForPricing;
-  acceptedUpdates.estimate_data = typeof targetData === 'string' ? targetData : JSON.stringify(targetData);
-  if (Number(oneTimeTotal) > 0 && Number(estimate.onetime_total || 0) !== Number(oneTimeTotal)) {
-    acceptedUpdates.onetime_total = Number(oneTimeTotal);
-  }
+  for (const li of (Array.isArray(lineItems) ? lineItems : [])) { if (li && isExclusionRow(li)) li.sameDayInspectionCreditApplied = true; }
 }
 function stampExclusionPricingV2OnLine(line, input, now = new Date()) {
-  const active = resolveExclusionPricingV2(input);
-  if (!active || !line || (line.service !== 'rodent_exclusion' && line.service !== 'exclusion')) return;
+  if (!resolveExclusionPricingV2(input) || !line || !isExclusionRow(line)) return;
   line.exclusionPricingV2 = true;
   const dateEt = resolvedSameDayDateEt(input, now);
   if (dateEt) line.exclusionSameDayCreditDateEt = dateEt;
 }
-function exclusionPricingV2RowFields(row) {
-  if (!row || row.exclusionPricingV2 !== true) return {};
-  return {
-    exclusionPricingV2: true,
-    ...(row.exclusionSameDayCreditDateEt ? { exclusionSameDayCreditDateEt: row.exclusionSameDayCreditDateEt } : {}),
-    ...(row.sameDayInspectionCreditApplied === true ? { sameDayInspectionCreditApplied: true } : {}),
-  };
-}
-function twoStoryMultiplierForExclusion(options, cfg) {
-  return options && options.exclusionPricingV2 === true
-    ? EXCLUSION_PRICING_V2_TWO_STORY_MULTIPLIER
-    : Number(cfg && cfg.modifiers && cfg.modifiers.twoStory);
-}
-function wholeHomeInspectionCreditApplies(exclusionPricingV2, summary, input) {
-  return exclusionPricingV2 === true
-    && resolveSameDayWholeHomeEligible(input) === true
-    && Boolean(summary && summary.sealScope === 'whole_home' && !summary.quoteRequired);
-}
+const exclusionPricingV2RowFields = (row) => (row?.exclusionPricingV2 === true ? { exclusionPricingV2: true, ...(row.exclusionSameDayCreditDateEt ? { exclusionSameDayCreditDateEt: row.exclusionSameDayCreditDateEt } : {}), ...(row.sameDayInspectionCreditApplied === true ? { sameDayInspectionCreditApplied: true } : {}) } : {});
+const twoStoryMultiplierForExclusion = (options, cfg) => (options?.exclusionPricingV2 === true ? EXCLUSION_PRICING_V2_TWO_STORY_MULTIPLIER : Number(cfg?.modifiers?.twoStory));
+const wholeHomeInspectionCreditApplies = (v2, summary, input) => v2 === true && resolveSameDayWholeHomeEligible(input) === true && Boolean(summary && summary.sealScope === 'whole_home' && !summary.quoteRequired);
 function attachFrozenSameDayDate(estData, frozen) {
   const dateEt = savedSameDayCreditDateEt(estData);
   if (dateEt) frozen.exclusionSameDayCreditDateEt = dateEt;
@@ -284,7 +305,10 @@ module.exports = {
   resolveSameDayWholeHomeEligible, resolvedSameDayDateEt, wasWaivedSolelyBySameDayCredit, sameDayCreditLineFields,
   exclusionPricingV2MetadataFields, savedExclusionPricingV2Signal, readExplicitExclusionPricingV2Stamp,
   savedSameDayCreditDateEt, savedExclusionPricingV2ReplayObject, hasSameDayInspectionCreditStamp,
-  hasExpiredSameDayWholeHomeCredit, withExpiredSameDayInspectionFee, sameDayCreditDataFields, sameDayCreditDriftRefusal,
+  hasExpiredSameDayWholeHomeCredit, withExpiredSameDayInspectionFee, refreshExpiredSameDayCreditWithEngine,
+  resolveExpiredSameDayPricingContext, replayDateOpts, resolvedExpiredOneTimeTotal,
+  reconcileExpiredSameDayCreditOnManualRow, applyExpiredSameDayCreditToManualUpdates,
+  sameDayCreditDataFields, sameDayCreditDriftRefusal,
   assertNoSameDayCreditDrift, stampSameDayCreditOnEstimate, applyExpiredSameDayCreditToAcceptUpdates,
   stampExclusionPricingV2OnLine, exclusionPricingV2RowFields, twoStoryMultiplierForExclusion, wholeHomeInspectionCreditApplies,
   attachFrozenSameDayDate,

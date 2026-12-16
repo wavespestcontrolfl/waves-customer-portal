@@ -404,4 +404,80 @@ describe('GATE_EXCLUSION_PRICING_V2: floors, 1.5x multipliers, $75 credit, bundl
     expect(sameDayCreditDriftRefusal(v1Mapped, { accepted_at: null }, { acceptedSameDayCreditActive: false }, new Date('2026-12-16T15:00:00Z'))).toBeNull();
     expect(() => assertNoSameDayCreditDrift(v1Mapped, { accepted_at: null }, { acceptedSameDayCreditActive: true }, new Date('2026-12-16T15:00:00Z'))).toThrow(/same-day \$75/i);
   });
+
+  test('P1 + P2 REGRESSIONS: expired credit with 10% manual discount + quarterly pest recomputes via engine ($764.55, not $782.17) and manual staff acceptance reconciles & persists updated totals', async () => {
+    const {
+      refreshExpiredSameDayCreditWithEngine,
+      applyExpiredSameDayCreditToAcceptUpdates,
+      reconcileExpiredSameDayCreditOnManualRow,
+      applyExpiredSameDayCreditToManualUpdates,
+      sameDayCreditDataFields,
+    } = require('../services/pricing-engine/exclusion-pricing-v2');
+    setExclusionGates({ v2: 'true' });
+
+    const discountedInput = baseInput({
+      homeSqFt: 1400,
+      footprint: 1400,
+      exclusionSameDayCreditDateEt: '2026-12-15',
+      manualDiscount: { type: 'PERCENT', value: 10, label: '10% Courtesy', eligibilityConfirmed: true },
+      services: {
+        pest: { version: 'v2', roachType: 'none' },
+        exclusion: { pricingVersion: 'v2', sealScope: 'whole_home', standardWireMeshPoints: 2 },
+      },
+    });
+    const sameDayResult = generateEstimate(discountedInput);
+    const sameDayMapped = mapV1ToLegacyShape(sameDayResult);
+    const authoritativeNextDay = generateEstimate({
+      ...discountedInput,
+      savedEstimateReplay: true,
+      exclusionPricingV2Replay: true,
+      sameDayWholeHomeEligible: false,
+    });
+    const authoritativeNextDayMapped = mapV1ToLegacyShape(authoritativeNextDay);
+
+    const storedMapped = {
+      engineInputs: { ...discountedInput, manualDiscount: undefined },
+      result: sameDayMapped,
+      summary: { manualDiscount: sameDayMapped.manualDiscount },
+      onetimeTotalBase: sameDayMapped.oneTime.total,
+      sendSnapshot: { pricingBundle: { oneTimeTotal: sameDayMapped.oneTime.total }, tierDiscounts: {} },
+    };
+    const nextDay = new Date('2026-12-16T15:00:00Z');
+    const refreshed = await refreshExpiredSameDayCreditWithEngine(
+      storedMapped,
+      { id: 'est-disc', accepted_at: null, onetime_total: sameDayMapped.oneTime.total },
+      { now: nextDay, recomputeDeps: { needsSync: () => false } },
+    );
+    // Exact engine match (not naive +$75 gross addition) + refreshed discount metadata + cleared stale snapshot bundle
+    expect(refreshed.result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
+    expect(refreshed.result.oneTime.total).toBeLessThan(sameDayMapped.oneTime.total + 75);
+    expect(refreshed.result.manualDiscount.oneTimeAmount).toBe(authoritativeNextDayMapped.manualDiscount.oneTimeAmount);
+    expect(refreshed.summary.manualDiscount.oneTimeAmount).toBe(authoritativeNextDayMapped.manualDiscount.oneTimeAmount);
+    expect(refreshed.onetimeTotalBase).toBe(authoritativeNextDayMapped.oneTime.total);
+    expect(refreshed.sendSnapshot.pricingBundle).toBeUndefined();
+    expect(sameDayCreditDataFields(refreshed, { accepted_at: nextDay.toISOString() }, nextDay)).toEqual({ sameDayCreditActive: false });
+    // Public accept update preserves existing metadata while writing engine-recomputed net total
+    const pubUpdates = { estimate_data: JSON.stringify({ selectedFrequency: 'quarterly' }) };
+    applyExpiredSameDayCreditToAcceptUpdates(storedMapped, { onetime_total: sameDayMapped.oneTime.total }, refreshed, sameDayMapped.oneTime.total + 75, pubUpdates);
+    expect(pubUpdates.onetime_total).toBe(authoritativeNextDayMapped.oneTime.total);
+    const mergedPubData = JSON.parse(pubUpdates.estimate_data);
+    expect(mergedPubData.selectedFrequency).toBe('quarterly');
+    expect(mergedPubData.result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
+
+    // P2: Staff manual acceptance reconciles expired credit and persists updated estimate_data + onetime_total
+    const manualRow = { id: 'est-man', status: 'sent', onetime_total: sameDayMapped.oneTime.total, accepted_at: null, estimate_data: storedMapped };
+    const sameDayManual = await reconcileExpiredSameDayCreditOnManualRow(manualRow, null, { now: new Date('2026-12-15T22:00:00Z'), recomputeDeps: { needsSync: () => false } });
+    expect(sameDayManual).toBe(manualRow);
+
+    const expiredManual = await reconcileExpiredSameDayCreditOnManualRow(manualRow, null, { now: nextDay, recomputeDeps: { needsSync: () => false } });
+    expect(expiredManual.onetime_total).toBe(authoritativeNextDayMapped.oneTime.total);
+    const rawCalls = [];
+    const fakeTrx = { raw: (sql, bindings) => { rawCalls.push({ sql, bindings }); return { sql, bindings }; } };
+    const manualUpdates = { status: 'accepted', estimate_data: 'original' };
+    applyExpiredSameDayCreditToManualUpdates(fakeTrx, expiredManual, manualUpdates, false);
+    expect(manualUpdates.onetime_total).toBe(authoritativeNextDayMapped.oneTime.total);
+    expect(rawCalls).toHaveLength(1);
+    expect(rawCalls[0].sql).toContain('jsonb_set(?::jsonb');
+    expect(JSON.parse(rawCalls[0].bindings[0]).result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
+  });
 });
