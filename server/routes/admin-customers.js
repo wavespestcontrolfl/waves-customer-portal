@@ -547,11 +547,25 @@ function indexServicesForSchedule(rows = []) {
 // means unmatched, not a guess (the visit then carries no add-on identity
 // and the job card withholds its governed rate). Every other line goes to the
 // name and key matcher below.
+const CONFLICTING_ONE_TIME_CATALOG_KEYS = new Set(['lawn_care_one_time', 'mosquito_one_time']);
+
+function hasRecurringEstimateEvidence(line) {
+  if (line?.kind === 'recurring' || line?.recurring === true) return true;
+  const cadence = cadenceFromEstimateLine(line, null);
+  if (cadence && cadence !== 'one_time') return true;
+  const visits = Number(line?.visitsPerYear ?? line?.visits_per_year ?? line?.visits ?? 0);
+  return Number.isFinite(visits) && visits > 1;
+}
+
 function serviceCatalogMatch(line, serviceIndex) {
   if (normalizeServiceKey(line?.service || '') === 'area_addon') {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  return lineServiceCatalogMatch(line, serviceIndex);
+  const matched = lineServiceCatalogMatch(line, serviceIndex);
+  if (matched && CONFLICTING_ONE_TIME_CATALOG_KEYS.has(matched.service_key) && hasRecurringEstimateEvidence(line)) {
+    return null;
+  }
+  return matched;
 }
 
 function orderedLawnKeysForLine(line) {
@@ -832,7 +846,7 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
   const price = perVisitPrice != null ? perVisitPrice : monthlyFallbackPrice;
   if (kind !== 'recurring' && price == null) return null;
 
-  let rawMatched = serviceCatalogMatch({ ...line, name }, serviceIndex);
+  let rawMatched = serviceCatalogMatch({ ...line, name, kind }, serviceIndex);
   // A ONE-TIME list item must never keep the recurring palm identity
   // (codex r27 P1): the modal would submit a non-recurring visit carrying
   // the semiannual service id + recurring completion profile — completing
@@ -1202,7 +1216,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       ? moneyOrNull(monthlyTotal > 0 ? monthlyTotal : null, annualMonthlyEquivalent)
       : moneyOrNull(estimate.onetime_total, estimate.monthly_total);
     const fallbackName = estimate.service_interest || estimate.waveguard_tier || 'Accepted estimate';
-    let matched = serviceCatalogMatch({ name: fallbackName }, serviceIndex);
+    let matched = serviceCatalogMatch({ name: fallbackName, recurring: hasRecurringEstimateTotal }, serviceIndex);
     const fallbackIsRecurring = hasRecurringEstimateTotal;
     // Same rule as formatEstimateLine (codex r27 P1): a one-time fallback
     // line must not carry the recurring palm identity either — a

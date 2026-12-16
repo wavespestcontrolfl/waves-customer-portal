@@ -715,6 +715,23 @@ describe('admin customers route helpers', () => {
     }
   });
 
+  test('disambiguated Lawn One-Time and Mosquito One-Time aliases never attach one-time catalog identity to recurring estimate lines', () => {
+    const disambiguatedIndex = indexServicesForSchedule([
+      { id: 10, service_key: 'lawn_care_monthly', name: 'Monthly Lawn Care Service', short_name: 'Lawn Monthly', billing_type: 'recurring', frequency: 'monthly' },
+      { id: 11, service_key: 'lawn_care_one_time', name: 'One-Time Lawn Care Service', short_name: 'Lawn One-Time', billing_type: 'one_time' },
+      { id: 12, service_key: 'mosquito_monthly', name: 'Monthly Mosquito Control Service', short_name: 'Mosquito Monthly', billing_type: 'recurring', frequency: 'monthly' },
+      { id: 13, service_key: 'mosquito_one_time', name: 'One-Time Mosquito Control Service', short_name: 'Mosquito One-Time', billing_type: 'one_time' },
+    ]);
+    // Recurring monthly lines named "Lawn One-Time" or "Mosquito One-Time" must fail closed (never attach one_time serviceId).
+    expect(serviceCatalogMatch({ name: 'Lawn One-Time', frequency: 'monthly' }, disambiguatedIndex)).toBeNull();
+    expect(serviceCatalogMatch({ name: 'Lawn One-Time', kind: 'recurring' }, disambiguatedIndex)).toBeNull();
+    expect(serviceCatalogMatch({ name: 'Mosquito One-Time', frequency: 'monthly' }, disambiguatedIndex)).toBeNull();
+    expect(serviceCatalogMatch({ name: 'Mosquito One-Time', visitsPerYear: 9 }, disambiguatedIndex)).toBeNull();
+    // Genuine one-time lines still resolve their one-time catalog rows cleanly.
+    expect(serviceCatalogMatch({ name: 'Lawn One-Time', kind: 'one_time' }, disambiguatedIndex)?.service_key).toBe('lawn_care_one_time');
+    expect(serviceCatalogMatch({ name: 'Mosquito One-Time', kind: 'one_time' }, disambiguatedIndex)?.service_key).toBe('mosquito_one_time');
+  });
+
   test('rodent bait falls back to monthly monitoring when the catalog lacks the quarterly row', () => {
     const legacyIndex = indexServicesForSchedule([
       { id: 2, service_key: 'rodent_monitoring', name: 'Rodent Monitoring (Monthly)', short_name: 'Rodent Monitor' },
