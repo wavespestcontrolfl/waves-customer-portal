@@ -132,6 +132,7 @@ import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 // Secondary channel tabs and the Customer 360 sheet stay out of the initial
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
 const EmailPage = lazyPanel(() => import("./EmailPage"));
+const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
@@ -370,9 +371,11 @@ function findKnownWavesNumber(value) {
   return KNOWN_WAVES_NUMBERS.find((number) => phoneKey(number) === phoneKey(value)) || "";
 }
 
+const SIMPLE_TABS = { queue: WorkQueue, calls: CallLogTabV2, owed: OwedTabV2 };
 const TABS = [
-  // Primary tabs first so the top bar stays on Texts (SMS), Calls, Email + More.
+  // Only show primary tabs allowed by the verified role.
   { key: "sms", label: "SMS", Icon: MessageSquare },
+  { key: "queue", label: "Queue", Icon: Inbox, adminOnly: true },
   // Calls are owner-only (2026-10-02): a technician login gets no customer
   // calls — no call list, audio or transcript. The server refuses the reads.
   { key: "calls", label: "Calls", Icon: PhoneCall, adminOnly: true },
@@ -402,7 +405,7 @@ const TABS = [
     adminOnly: true,
   },
 ];
-const PRIMARY_TAB_KEYS = new Set(["sms", "calls", "email"]);
+const PRIMARY_TAB_KEYS = new Set(["sms", "queue", "calls", "email"]);
 // The Portal and Messenger tabs. Each summary endpoint's count rides in the tab label. Listed in
 // nav-insertion order: `after` names the anchor tabs, the first one present wins.
 //  - Portal: what customers asked for inside the customer portal and nobody answered.
@@ -3378,16 +3381,18 @@ export function SmsTab({
   // message when it is older than that page: the log is asked for the customer
   // and/or the sid (the server always includes the anchor row) and the result
   // is merged into, never over, what is loaded. Runs once, after the first load.
-  const threadDeepLinkDone = useRef(false);
+  // A second explicit selection can point to the same message after Back.
+  // Ordinary tab switches must not reopen a dismissed conversation.
+  const threadDeepLinkDone = useRef(null);
   const focusReplyPendingRef = useRef(hasFocusReplyQuery());
   const smsComposerRef = useRef(null);
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
-    if (!active || customer || loading || threadDeepLinkDone.current) return;
-    threadDeepLinkDone.current = true;
+    if (!active || customer || loading || (threadDeepLinkDone.current &&
+      (!location.state?.fromWorkQueue || location.key === threadDeepLinkDone.current))) return;
+    threadDeepLinkDone.current = location.key;
     const params = new URLSearchParams(window.location.search);
-    const threadCustomerId = params.get("thread");
-    const messageSid = params.get("message");
+    const [threadCustomerId, messageSid] = [params.get("thread"), params.get("message")];
     if (!threadCustomerId && !messageSid) return;
     const ofCustomer = (t) => !threadCustomerId || (t.customerId && String(t.customerId) === String(threadCustomerId));
     const hasAnchor = (t) => t.messages.some((m) => m.twilioSid === messageSid);
@@ -3415,7 +3420,7 @@ export function SmsTab({
           : loaded ? smsThreadKey(loaded.contactPhone) : smsMessageThreadKey(data.messages[0]));
       })
       .catch(() => { if (loaded) setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone)); }); // the list is still there
-  }, [active, customer, loading, threads]);
+  }, [active, customer, loading, threads, location.key, location.state]);
   // Open the thread once it is among the loaded ones, and bring the message
   // the alert was about (?message=<sid>) into view and briefly mark it; with
   // no sid, or one not in the thread, the newest message.
@@ -4749,6 +4754,7 @@ export default function CommunicationsPageV2() {
     [tabs, counts],
   );
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
+  const SimpleTab = SIMPLE_TABS[activeTab];
   const inboxTab = INBOX_TABS.find(({ tab: { key } }) => key === activeTab);
   const smsParams = new URLSearchParams(location.search);
   const feedbackEnabled = smsParams.get("feedback") === "1";
@@ -4827,7 +4833,7 @@ export default function CommunicationsPageV2() {
     activeKey: activeTab,
     onSectionChange: selectTab,
     ariaLabel: "Communications section",
-    navGridClassName: "grid-cols-2 md:grid-cols-4",
+    navGridClassName: isAdminRole ? "grid-cols-2 md:grid-cols-5" : "grid-cols-2 md:grid-cols-4",
   };
 
   return (
@@ -4850,10 +4856,9 @@ export default function CommunicationsPageV2() {
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
         {smsVisited && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} /></div>}
-        {activeTab === "calls" && <CallLogTabV2 />}
+        {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-        {activeTab === "owed" && <OwedTabV2 />}
         {activeTab === "templates" && (
           <>
             {templateKind === "sms" ? (

@@ -1,5 +1,5 @@
 // Schedule client search — type a customer name to find their upcoming
-// appointments from any schedule view, then jump straight to that day.
+// appointments from any schedule view, then open the visit on its scheduled day.
 //
 // Reuses the existing GET /admin/schedule/list endpoint, which filters by
 // customer name and defaults to today-forward. A name that finds fewer than 3 appointments also returns the upcoming
@@ -83,27 +83,28 @@ export default function ScheduleClientSearch({ onSelect, className }) {
       setLoading(false);
       return;
     }
-    let cancelled = false;
+    const request = new AbortController();
     setLoading(true);
     const t = setTimeout(() => {
       adminFetch(
         `/admin/schedule/list?search=${encodeURIComponent(q)}&from=${etDateString()}&limit=50&suggest=1`,
+        { signal: request.signal },
       )
         .then((d) => {
-          if (cancelled) return;
+          if (request.signal.aborted) return;
           setResults(d.services || []);
           setError(null);
           setLoading(false);
         })
         .catch((e) => {
-          if (cancelled) return;
+          if (request.signal.aborted) return;
           setError(e.message || 'Search failed');
           setResults([]);
           setLoading(false);
         });
     }, 250);
     return () => {
-      cancelled = true;
+      request.abort();
       clearTimeout(t);
     };
   }, [query]);
@@ -115,20 +116,23 @@ export default function ScheduleClientSearch({ onSelect, className }) {
     inputRef.current?.focus();
   }, []);
 
-  const handleSelect = useCallback(
-    (svc) => {
-      setOpen(false);
-      onSelect?.(svc);
-    },
-    [onSelect],
-  );
+  function handleSelect(svc) {
+    setOpen(false);
+    inputRef.current?.blur();
+    onSelect?.(svc);
+  }
 
   const trimmed = query.trim();
   const showPanel = open && trimmed.length >= 2;
   const groups = groupByCustomer(results);
 
+  // Leave space below the keyboard for the date, address and first result.
+  useEffect(() => {
+    if (showPanel && window.innerWidth < 768) containerRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [showPanel]);
+
   return (
-    <div ref={containerRef} className={cn('relative', className)}>
+    <div ref={containerRef} className={cn('relative scroll-mt-4', className)}>
       <div className="relative">
         <Search
           size={16}
@@ -148,14 +152,14 @@ export default function ScheduleClientSearch({ onSelect, className }) {
           onFocus={() => setOpen(true)}
           placeholder="Search clients for upcoming appointments…"
           aria-label="Search clients for upcoming appointments"
-          className="w-full h-11 md:h-10 pl-9 pr-9 text-16 md:text-13 rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 placeholder:text-ink-tertiary u-focus-ring"
+          className="w-full h-11 md:h-10 pl-9 pr-11 text-16 md:text-14 rounded-[10px] bg-white border-hairline border-zinc-300 text-zinc-900 placeholder:text-ink-tertiary u-focus-ring"
         />
         {query && (
           <button
             type="button"
             onClick={clear}
             aria-label="Clear search"
-            className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-7 w-7 text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-xs"
+            className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-11 w-11 bg-transparent border-0 text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-xs"
           >
             <X size={16} strokeWidth={1.75} />
           </button>
@@ -163,13 +167,9 @@ export default function ScheduleClientSearch({ onSelect, className }) {
       </div>
 
       {showPanel && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-40 bg-white border-hairline border-zinc-200 rounded-sm shadow-lg max-h-[60vh] overflow-y-auto">
-          {loading && (
-            <div className="px-3 py-3 text-13 text-ink-secondary">Searching…</div>
-          )}
-          {!loading && error && (
-            <div className="px-3 py-3 text-13 text-alert-fg">{error}</div>
-          )}
+        <div className="relative mt-1 z-40 max-h-[50dvh] overflow-y-auto rounded-[12px] border border-solid border-[var(--waves-ice-border)] bg-white shadow-sm md:absolute md:left-0 md:right-0 md:top-full md:max-h-[60vh]">
+          {loading && <div role="status" className="p-3 text-14 text-ink-secondary">Searching…</div>}
+          {!loading && error && <div role="alert" className="p-3 text-14 text-alert-fg">{error}</div>}
           {!loading && !error && results.length === 0 && (
             <div className="px-3 py-3 text-13 text-ink-secondary">
               No upcoming appointments for “{trimmed}”.
@@ -184,10 +184,10 @@ export default function ScheduleClientSearch({ onSelect, className }) {
               >
                 {group.approximate && !groups[at - 1]?.approximate && <DidYouMean />}
                 <div className="px-3 pt-2 pb-1 flex items-baseline justify-between gap-2">
-                  <span className="text-13 font-medium text-zinc-900 truncate">
+                  <span className="text-14 font-medium text-ink-primary break-words min-w-0">
                     {group.name}
                   </span>
-                  <span className="u-nums text-11 text-ink-tertiary whitespace-nowrap">
+                  <span className="u-nums text-14 text-ink-secondary whitespace-nowrap">
                     {group.appts.length} upcoming
                   </span>
                 </div>
@@ -196,15 +196,16 @@ export default function ScheduleClientSearch({ onSelect, className }) {
                     key={svc.id}
                     type="button"
                     onClick={() => handleSelect(svc)}
-                    className="w-full text-left px-3 py-2 hover:bg-zinc-50 active:bg-zinc-100 u-focus-ring flex items-center justify-between gap-3"
+                    className="flex min-h-11 w-full cursor-pointer flex-col items-start gap-0.5 border-0 bg-white px-3 py-2 text-left hover:bg-[var(--waves-ice)] u-focus-ring"
                   >
-                    <span className="text-13 text-zinc-700 truncate">
+                    <span className="text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">
                       {svc.serviceType || 'Service'}
                     </span>
-                    <span className="u-nums text-12 text-ink-secondary whitespace-nowrap">
+                    <span className="u-nums text-14 text-ink-secondary">
                       {formatDateLabel(svc.scheduledDate)}
                       {formatWindow(svc) ? ` · ${formatWindow(svc)}` : ''}
                     </span>
+                    {svc.address && <span className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{svc.address}</span>}
                   </button>
                 ))}
               </div>
