@@ -21,7 +21,7 @@ function ApplyDiffPreview({ nextInputs, currentInputs, onConfirm, onCancel }) {
     return [label, prev, ceil && raw > 0 ? Math.ceil(raw) : raw];
   }).filter(([, prev, next]) => prev !== next || next > 0);
   return (
-    <div data-testid="studio-apply-preview" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+    <div data-testid="studio-apply-preview" className="fixed inset-0 z-[140] flex items-center justify-center bg-black/50 p-4">
       <div className="w-full max-w-md rounded-sm bg-white border-hairline border-zinc-200 p-4 space-y-3 shadow-lg">
         <h3 className="text-16 font-semibold text-zinc-900">Apply Confirmed Studio Work to Quote</h3>
         <p className="text-14 text-zinc-600">Only confirmed work runs and entry pins update your quote. Unconfirmed starter outlines never price.</p>
@@ -59,7 +59,7 @@ export default function ExclusionStudioModal(props) {
   useEffect(() => { if (!open) { setShowDiff(false); setRoofReadOpen(false); } }, [open]);
   if (!open) return null;
   return (
-    <div data-testid="exclusion-studio-modal" role="dialog" aria-modal="true" aria-label="Exclusion Studio" className="fixed inset-0 z-50 flex flex-col bg-zinc-50">
+    <div data-testid="exclusion-studio-modal" role="dialog" aria-modal="true" aria-label="Exclusion Studio" className="fixed inset-0 z-[120] flex flex-col bg-zinc-50">
       <StudioHeader address={address} imageryLabel={st.imagery.meta?.label} syncState={st.syncState} showDiff={showDiff} uploading={st.uploading} onOpenDiff={() => setShowDiff(true)} onClose={onClose} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
