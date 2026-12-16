@@ -10,7 +10,7 @@
 .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
 .admin-shell-v2 .staff-inbox-sms .ui-btn-primary.staff-inbox-new-text[aria-expanded]:active:not(:disabled) { background: var(--waves-gold-active, #e5bf00); }
 .staff-inbox-sms > .mb-3 > input { border-radius: 10px; border-color: var(--border-default, #d7e4ef); background: var(--surface-primary, #ffffff); text-overflow: ellipsis; }
-.staff-inbox-sms .staff-inbox-row button[title="Open customer profile"] {
+.staff-inbox-sms :is(.staff-inbox-row, .staff-conversation-header) button[title="Open customer profile"] {
   appearance: none; background: transparent; border: 0; padding: 0; min-width: 0;
 }
 .staff-inbox-sms .staff-inbox-row > [aria-hidden] {
@@ -23,7 +23,21 @@
   .staff-inbox-sms .staff-inbox-composer-collapsed { display: none; }
   .staff-inbox-sms > .mb-3, .staff-inbox-sms > .bg-white > .mb-3 { margin-bottom: 8px; }
   .staff-inbox-sms .staff-inbox-toolbar { gap: 8px; }
-  .staff-inbox-sms .staff-inbox-toolbar button { min-height: 44px; border-radius: 10px; font-size: 14px; text-transform: none; letter-spacing: 0; }
+  .staff-inbox-sms .staff-conversation-header {
+    /* Cancel the 16px content inset beneath the phone app bar. */
+    position: sticky; top: -16px; z-index: 2; padding-block: 8px; margin-bottom: 8px;
+    background: var(--surface-primary, #fff);
+  }
+  .staff-inbox-sms .staff-conversation-header ~ div [id^="sms-message-"] > div {
+    border-radius: 16px 16px 16px 4px; background: var(--waves-ice); color: var(--waves-navy); border-color: var(--waves-ice-border);
+  }
+  .staff-inbox-sms .staff-conversation-header ~ div [id^="sms-message-"].justify-end > div {
+    border-radius: 16px 16px 4px 16px; background: #064e78; color: white; border-color: #064e78;
+  }
+  .staff-inbox-sms .staff-conversation-header .ui-control { padding-inline: 6px; gap: 4px; }
+  .staff-inbox-sms .staff-conversation-header .ui-control svg { margin-right: 0; }
+  .staff-inbox-sms .staff-conversation-header button[title="Open customer profile"] { color: var(--waves-ocean); font-size: 16px; }
+  .staff-inbox-sms :is(.staff-inbox-toolbar, .staff-conversation-header) button, .staff-inbox-sms .staff-earlier { min-height: 44px; border-radius: 10px; font-size: 14px; text-transform: none; letter-spacing: 0; }
   .staff-inbox-sms > .mb-3 > input { height: 44px; }
   .staff-inbox-sms > .bg-white { padding: 12px; }
   .staff-inbox-sms .staff-inbox-row { padding: 8px 10px; gap: 10px; }

@@ -37,7 +37,7 @@ afterEach(() => {
 
 function renderSummary(props) {
   return render(
-    <Customer360Summary
+    <MemoryRouter><Customer360Summary
       isAdmin={false}
       customer={{ id: "customer-a", phone: "+19415550100" }}
       upcoming={[]}
@@ -55,7 +55,7 @@ function renderSummary(props) {
       discounts={[]}
       referral={null}
       {...props}
-    />,
+    /></MemoryRouter>,
   );
 }
 
@@ -133,6 +133,17 @@ describe("Customer360Summary arrival window display", () => {
 });
 
 describe("Customer360Summary at-a-glance visibility and jumps", () => {
+  it.each([["confirmed", true, true], ["completed", true, false], ["confirmed", false, false]])(
+    "links %s appointments directly, with a move link only for eligible admins (%s)", (status, isAdmin, move) => {
+      renderSummary({ isAdmin, upcoming: [{ id: "visit-a", scheduled_date: "2026-12-20", status }] });
+      const url = "/admin/dispatch?tab=schedule&date=2026-12-20&appointment=visit-a";
+      expect(screen.getByRole("link", { name: "Visit" })).toHaveAttribute("href", url);
+      expect(screen.getByRole("link", { name: "View appointment" })).toHaveAttribute("href", url);
+      const link = screen.queryByRole("link", { name: "Reschedule" });
+      if (move) expect(link).toHaveAttribute("href", url + "&moveVisit=visit-a");
+      else expect(link).toBeNull();
+    },
+  );
   it("shows next visit, latest service, and verified open balance for office users", () => {
     const onTab = vi.fn();
     renderSummary({
@@ -193,7 +204,7 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
     expect(within(glance).queryByText("$145.50")).not.toBeInTheDocument();
   });
 
-  it("wires Notes, Conversation, and History quick-access jumps and hides Conversation without phone", () => {
+  it("wires Notes, Texts, and History quick-access jumps and hides Texts without phone", () => {
     const onTab = vi.fn();
     const onMessage = vi.fn();
     const onViewServices = vi.fn();
@@ -201,7 +212,7 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
 
     const jumps = screen.getByRole("group", { name: "Quick access" });
     fireEvent.click(within(jumps).getByRole("button", { name: "Notes" }));
-    fireEvent.click(within(jumps).getByRole("button", { name: /Conversation/ }));
+    fireEvent.click(within(jumps).getByRole("button", { name: /Texts/ }));
     fireEvent.click(within(jumps).getByRole("button", { name: "History" }));
 
     expect(onTab).toHaveBeenCalledWith("comms");
@@ -210,7 +221,7 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
 
     cleanup();
     renderSummary({ isAdmin: true, customer: { id: "customer-b", phone: "" } });
-    expect(within(screen.getByRole("group", { name: "Quick access" })).queryByRole("button", { name: /Conversation/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Quick access" })).queryByRole("button", { name: /Texts/ })).not.toBeInTheDocument();
   });
 
   it("places admin-only Estimates and Invoices shortcuts directly after History and hides them from non-admins", () => {
@@ -223,7 +234,7 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
 
     const jumps = screen.getByRole("group", { name: "Quick access" });
     const labels = within(jumps).getAllByRole("button").map((btn) => btn.textContent.trim());
-    expect(labels).toEqual(["Notes", "Conversation", "History", "Estimates", "Invoices"]);
+    expect(labels).toEqual(["Notes", "Texts", "History", "Estimates", "Invoices"]);
 
     fireEvent.click(within(jumps).getByRole("button", { name: "Estimates" }));
     expect(onTab).toHaveBeenLastCalledWith("billing", ".c360-estimates");
@@ -241,7 +252,7 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
     expect(within(techJumps).queryByRole("button", { name: "Invoices" })).not.toBeInTheDocument();
     expect(within(techJumps).getAllByRole("button").map((btn) => btn.textContent.trim())).toEqual([
       "Notes",
-      "Conversation",
+      "Texts",
       "History",
     ]);
   });
@@ -390,7 +401,7 @@ describe("Customer360ProfileV2 embedded Quick access billing shortcuts", () => {
     expect(layout.display).toBe("grid");
     expect(layout.getPropertyValue("grid-template-columns")).toMatch(/repeat\(2, *minmax\(0, *1fr\)\)/);
     expect(styleFor(".c360-workspace .c360-glance-jump").getPropertyValue("min-height")).toBe("44px");
-    expect(styleFor(".c360-workspace .c360-glance-jump[aria-haspopup]").display).toBe("none");
+    expect(styleFor(".c360-workspace .c360-glance-jump[aria-haspopup]").display).not.toBe("none");
     for (const selector of [".c360-invoices-heading", ".c360-estimates"]) {
       const target = rules.findLast((rule) => rule.selectorText?.split(/,\s*/).includes(selector));
       expect(target.style.getPropertyValue("scroll-margin-top")).toContain("100px");

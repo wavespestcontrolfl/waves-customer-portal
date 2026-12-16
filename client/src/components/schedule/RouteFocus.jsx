@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, ChevronDown, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
 import { formatWindow, sortByWindow } from './MobileDispatchList';
 import { onSiteTimeOf } from '../../lib/on-site-time';
@@ -230,12 +230,15 @@ export default function RouteFocus({ children, ...props }) {
     <VisitCard {...props} focus={focus} />
     {compact && <>
       <RouteShortcuts {...props} focus={focus} />
-      <button type="button" className="route-calendar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <CalendarDays aria-hidden="true" size={19} />
-        <span>Calendar &amp; search</span>
-        <small>{formatETDateOnly(props.date, { month: 'short', day: 'numeric' })}</small>
-        <ChevronDown aria-hidden="true" size={18} />
-      </button>
+      <div className="route-date-controls">
+        {props.onShiftDay && <button type="button" aria-label="Previous day" onClick={() => props.onShiftDay(-1)}><ChevronLeft aria-hidden="true" size={21} /></button>}
+        <button type="button" className="route-calendar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <CalendarDays aria-hidden="true" size={19} />
+          <span>Calendar &amp; search<small>{formatETDateOnly(props.date, { weekday: 'short', month: 'short', day: 'numeric' })}</small></span>
+          <ChevronDown aria-hidden="true" size={18} />
+        </button>
+        {props.onShiftDay && <button type="button" aria-label="Next day" onClick={() => props.onShiftDay(1)}><ChevronRight aria-hidden="true" size={21} /></button>}
+      </div>
     </>}
     {(!compact || expanded) && children}
   </>;

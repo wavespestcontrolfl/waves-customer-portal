@@ -1980,6 +1980,21 @@ function ScheduleModalMobileBar({
   );
 }
 
+function AppointmentStartTime({ timeChosen, windowStart, onChange, disabled }) {
+  return (
+    <div>
+      <label htmlFor="new-appt-time" style={labelStyle}>Time</label>
+      <select id="new-appt-time" aria-describedby={timeChosen ? undefined : 'new-appt-time-help'} required value={timeChosen ? windowStart : ''} onChange={e => onChange(normalizeHourTime(e.target.value, windowStart))} disabled={disabled} className="waves-sq-date" style={inputStyle}>
+        {!timeChosen && <option value="" disabled>Choose a time</option>}
+        {HOURLY_TIME_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+      {!timeChosen && <p id="new-appt-time-help" style={{ marginTop: 6, fontSize: 14, color: D.muted }}>Choose a start time to save this visit.</p>}
+    </div>
+  );
+}
+
 export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
@@ -6388,15 +6403,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               <label htmlFor="new-appt-date" style={labelStyle}>Date</label>
               <input id="new-appt-date" type="date" value={apptDate} onChange={e => setApptDate(e.target.value)} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle} />
             </div>
-            <div>
-              <label htmlFor="new-appt-time" style={labelStyle}>Time</label>
-              <select id="new-appt-time" required value={timeChosen ? windowStart : ''} onChange={e => setWindowStart(normalizeHourTime(e.target.value, windowStart))} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle}>
-                {!timeChosen && <option value="" disabled>Choose a time</option>}
-                {HOURLY_TIME_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </div>
+            <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
           {!newCallerBookMode && timeChosen && (
             <AskedTimeBoxLegacy id="new-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} />

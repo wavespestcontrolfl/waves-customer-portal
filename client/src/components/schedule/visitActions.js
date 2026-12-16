@@ -16,3 +16,10 @@ export function cancelPermissionsFor(service, adminActions) {
 export function canRescheduleVisit(service) {
   return !UNMOVABLE_VISIT_STATUSES.has(statusOf(service));
 }
+
+// A quick link can only open the move form for the exact live day and visit.
+// Normal appointment links, stale data and read-only snapshots open details.
+export function canOpenMoveLink(visit, { moveId, targetDate, dataDate, isAdminRole, offlineSnapshotAt, hasScheduleError, online }) {
+  if (!visit || !isAdminRole || offlineSnapshotAt || hasScheduleError || online === false) return false;
+  return Boolean(targetDate && targetDate === dataDate && moveId === String(visit.id) && canRescheduleVisit(visit));
+}

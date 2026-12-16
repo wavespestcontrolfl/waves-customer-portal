@@ -115,3 +115,22 @@ export function PhoneListPreview({ place, children }) {
     </section>
   );
 }
+
+export function PhoneListLoading({ children }) {
+  return (
+    <div className="rounded-md border border-hairline border-zinc-200 bg-white px-4 py-3">
+      <div role="status" className="mb-1 text-14 font-medium text-ink-secondary">{children}</div>
+      <div aria-hidden="true">
+        {["w-1/2", "w-2/3", "w-1/3"].map((width) => (
+          <div key={width} className="flex items-center gap-3 border-t border-zinc-200 py-4">
+            <div className="h-10 w-10 rounded-sm bg-zinc-100" />
+            <div className="flex-1">
+              <div className={`h-3 rounded-sm bg-zinc-200 ${width}`} />
+              <div className="mt-2 h-2 w-1/4 rounded-sm bg-zinc-100" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview } from "../../hooks/usePhoneListReturn";
+import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
 // Monochrome V2 of CommunicationsPage. Strict 1:1 on endpoints, payloads,
@@ -859,8 +859,43 @@ function InboxRowActions({ thread, booking, displayName, children }) {
   );
 }
 
+const PHONE_MESSAGE_BATCH = 24;
+
+function phoneReadingTarget(thread, compact) {
+  if (!compact) return null;
+  const visible = smsLikeThread(thread.messages.slice().reverse()).visible;
+  return (visible.find((m) => m.direction === "inbound" && !m.isRead) || visible.at(-1))?.id;
+}
+
+// Keep the whole thread for read status, replies and reactions. Anchor on an
+// ID so a background refresh cannot push a message off the top mid-read.
+function useConversationView(messages, compact, highlight, unread, olderHistory) {
+  const likeView = smsLikeThread(messages);
+  const { visible } = likeView;
+  const [firstId, setFirstId] = useState(() => {
+    // Opening marks rows read in the same render. The thread still has the original flag.
+    if (!compact || highlight || unread) return null;
+    return visible.length > PHONE_MESSAGE_BATCH ? visible.at(-PHONE_MESSAGE_BATCH).id : null;
+  });
+  useEffect(() => {
+    if (highlight || !compact) setFirstId(null);
+  }, [highlight, compact]);
+  const start = compact && !highlight && firstId != null ? visible.findIndex((m) => m.id === firstId) : 0;
+  if (start <= 0) return { ...likeView, olderHistory };
+  const count = Math.min(start, PHONE_MESSAGE_BATCH);
+  return {
+    ...likeView, visible: visible.slice(start),
+    earlier: (
+      <Button type="button" variant="secondary" className="staff-earlier min-h-11"
+        onClick={() => setFirstId(start === count ? null : visible[start - count].id)}>
+        Show {count} earlier {count === 1 ? "message" : "messages"}
+      </Button>
+    ),
+  };
+}
+
 function ConversationViewV2({
-  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile,
+  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory,
   onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
@@ -874,19 +909,17 @@ function ConversationViewV2({
   const { spamTagged, canNotSpam } = spamTagState(thread, { canAct: !!contactPhone && typeof onNotSpam === "function" });
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
-  const likeView = smsLikeThread(messages);
+  const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
   return (
     <div className="flex flex-col h-full">
-      <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
+      <div className="staff-conversation-header flex flex-col md:flex-row md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
           <Button size="sm" variant="secondary" onClick={onBack}>
             Back
           </Button>{" "}
           <div className="min-w-0 flex-1">
             {canOpenProfile ? (
-              <button
-                type="button"
-                onClick={() => onOpenProfile(profileCustomerId)}
+              <button type="button" onClick={() => onOpenProfile(profileCustomerId)}
                 className="text-14 font-medium text-zinc-900 truncate hover:underline text-left block max-w-full"
                 title="Open customer profile"
               >
@@ -953,6 +986,7 @@ function ConversationViewV2({
       </div>{" "}
       <HouseholdLinkStrip thread={thread} isAdmin={isAdmin} hasInbound={hasInbound} adminFetch={adminFetch} onChanged={onHouseholdChanged} />
       <div className="flex-1 md:max-h-[500px] md:overflow-y-auto flex flex-col gap-2">
+        {likeView.earlier}
         {likeView.visible.map((m) => {
           const isOut = m.direction === "outbound";
           const receipt = isOut
@@ -1036,6 +1070,7 @@ function ConversationViewV2({
           );
         })}
       </div>{" "}
+      {likeView.olderHistory}
     </div>
   );
 }
@@ -1488,8 +1523,9 @@ function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, 
     && smsLoadedScope.statusFilter === statusFilter;
   const rememberList = usePhoneListPosition(outlet, "communications", place, ready,
     { statusFilter, search: smsSearch, pages: Math.min(3, smsPage) });
-  const showInboxBooking = ready && outlet?.phoneLists && !smsSearch.trim() && statusFilter === "unanswered";
-  return { rememberList, showInboxBooking };
+  const compact = outlet?.phoneLists && !smsSearch.trim();
+  const showInboxBooking = ready && compact && statusFilter === "unanswered";
+  return { rememberList, showInboxBooking, compact };
 }
 
 export function SmsTab({
@@ -1497,6 +1533,7 @@ export function SmsTab({
   customer = null,
   customerMessages = [],
   customerReadScope = null,
+  customerHistoryPreview,
   customerHistoryError = "",
   feedbackEnabled = false,
   onRetryCustomerHistory,
@@ -1655,6 +1692,10 @@ export function SmsTab({
   // Threading
   const [smsView, setSmsView] = useState("threads");
   const [activeThread, setActiveThread] = useState(null);
+  const returnToThreads = useCallback(() => {
+    setSmsView("threads");
+    setActiveThread(null);
+  }, []);
   const [smsSearch, setSmsSearch] = useState(place?.options.search ?? "");
   // Blocked senders (blocked_numbers). /log does not exclude them, so a
   // just-blocked thread would otherwise be rebuilt on reload and keep
@@ -1944,10 +1985,9 @@ export function SmsTab({
     const nextFilter = routeNeedsResponse ? "unanswered" : "all";
     statusFilterRef.current = nextFilter;
     setStatusFilter(nextFilter);
-    setSmsView("threads");
-    setActiveThread(null);
+    returnToThreads();
     void loadData(smsSearchRef.current, { statusFilter: nextFilter });
-  }, [active, customer, loadData, location.key, routeNeedsResponse]);
+  }, [active, customer, loadData, location.key, routeNeedsResponse, returnToThreads]);
 
   useEffect(() => {
     smsSearchRef.current = smsSearch.trim();
@@ -2135,7 +2175,7 @@ export function SmsTab({
 
   const lastCustomerReadKeyRef = useRef(null);
   useEffect(() => {
-    if (!active || !customer) return;
+    if (!active || !customer || customerHistoryPreview) return;
     const messages = customerMessages.filter((message) => message.channel === "sms");
     const hasUnreadSms = messages.some((m) => m.direction === "inbound" && !m.isRead);
     const readKey = `${customer.id}|${customerReadScope?.readBefore || ""}|${(customerReadScope?.conversationIds || []).join(",")}`;
@@ -2151,7 +2191,7 @@ export function SmsTab({
         lastCustomerReadKeyRef.current = readKey;
       });
     }
-  }, [active, customer?.id, customerMessages, customerReadScope, markMessagesRead]);
+  }, [active, customer?.id, customerMessages, customerReadScope, customerHistoryPreview, markMessagesRead]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -3593,7 +3633,7 @@ export function SmsTab({
   }, [deepLinkThreadKey, threads, markMessagesRead]);
   useEffect(() => {
     if (!scrollTargetRef.current || smsView !== "conversation" || !activeThread) return;
-    document.getElementById(`sms-message-${scrollTargetRef.current}`)?.scrollIntoView?.({ block: "center" });
+    document.getElementById(`sms-message-${scrollTargetRef.current}`)?.scrollIntoView?.({ block: "center", behavior: "instant" });
     scrollTargetRef.current = null;
   }, [smsView, activeThread]);
   useEffect(() => {
@@ -3673,8 +3713,7 @@ export function SmsTab({
       alert(`Could not mark spam: ${e.message}`);
       return;
     }
-    setSmsView("threads");
-    setActiveThread(null);
+    returnToThreads();
     notifyUnreadChanged();
     loadData(smsSearch);
   };
@@ -3690,8 +3729,7 @@ export function SmsTab({
       alert(`Could not undo spam: ${e.message}`);
       return;
     }
-    setSmsView("threads");
-    setActiveThread(null);
+    returnToThreads();
     notifyUnreadChanged();
     loadData(smsSearch);
   };
@@ -3708,8 +3746,7 @@ export function SmsTab({
     if (sending || uploading || hearing) return;
     setComposeOpen(true);
     selectSmsRecipient(contactPhone, ourNumber, customerId, replyTo);
-    setSmsView("threads");
-    setActiveThread(null);
+    returnToThreads();
     setTimeout(() => composerRef.current?.scrollIntoView?.({ behavior: "smooth" }), 100);
   };
 
@@ -3758,14 +3795,14 @@ export function SmsTab({
     ) : null;
 
   const inboxReady = active && !customer && !loading && !smsLoadError;
-  const { rememberList, showInboxBooking } = useInboxPosition({
+  const { rememberList, showInboxBooking, compact } = useInboxPosition({
     outlet: smsOutletContext, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage,
   });
   useTabReady("communications", inboxReady);
   if (loading) {
     return (
       <PhoneListPreview place={place}>
-        <div className="p-10 text-center text-14 text-ink-secondary">Loading communications…</div>
+        <PhoneListLoading>Loading communications…</PhoneListLoading>
       </PhoneListPreview>
     );
   }
@@ -4527,10 +4564,7 @@ export function SmsTab({
           {" "}
           <button
             type="button"
-            onClick={() => {
-              setSmsView("threads");
-              setActiveThread(null);
-            }}
+            onClick={returnToThreads}
             className={cn(
               "px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 md:text-12 normal-case md:uppercase tracking-normal md:tracking-label rounded-xs u-focus-ring transition-colors",
               smsView === "threads" || smsView === "conversation"
@@ -4592,14 +4626,14 @@ export function SmsTab({
         <Card className="p-5">
           {" "}
           <ConversationViewV2
+            key={smsThreadKey(activeThread.contactPhone)}
+            compact={compact}
+            olderHistory={renderLoadMore("Load older SMS history")}
             thread={activeThread}
             messages={activeThread.messages.slice().reverse()}
             highlightMessageId={highlightMessageId}
             onReply={handleThreadReply}
-            onBack={() => {
-              setSmsView("threads");
-              setActiveThread(null);
-            }}
+            onBack={returnToThreads}
             onOpenProfile={(id) => setSelected360Id(id)}
             // Blocking a number is owner-only (2026-10-02); the server
             // refuses a technician, so the button is not offered.
@@ -4611,7 +4645,6 @@ export function SmsTab({
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
             isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
           />{" "}
-          {renderLoadMore("Load older SMS history")}
         </Card>
       ) : smsView === "threads" ? (
         <Card className="p-5">
@@ -4645,6 +4678,7 @@ export function SmsTab({
                         if (sending || uploading || hearing) return;
                         rememberList();
                         const openedThread = { ...t };
+                        scrollTargetRef.current = phoneReadingTarget(openedThread, compact);
                         setActiveThread(openedThread);
                         setSmsView("conversation");
                         selectSmsRecipient(t.contactPhone, t.ourNumber, t.customerId);
