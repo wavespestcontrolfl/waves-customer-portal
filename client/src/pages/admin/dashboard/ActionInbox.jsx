@@ -64,7 +64,7 @@ function AlertRow({ item }) {
   return (
     <RowLink
       href={item.href}
-      className="flex min-h-11 items-center justify-between gap-3 rounded-sm border-hairline border-zinc-200 bg-surface-sunken px-3 py-2 text-ui-body text-zinc-900 hover:bg-white u-focus-ring"
+      className="flex min-h-11 items-center justify-between gap-2 rounded-[10px] no-underline border-hairline border-zinc-200 bg-surface-sunken px-3 py-2 text-ui-body text-zinc-900 hover:bg-white u-focus-ring"
     >
       <span className="flex items-center gap-2 min-w-0">
         <span
@@ -77,7 +77,7 @@ function AlertRow({ item }) {
                 : "bg-amber-500",
           )}
         />
-        <span className="truncate">{item.label}</span>
+        <span className="[overflow-wrap:anywhere] md:truncate">{item.label}</span>
       </span>
       <span className="flex items-center gap-2 flex-shrink-0">
         {item.amount != null && (

@@ -46,6 +46,27 @@ function deferred() {
   return { promise, resolve, reject };
 }
 describe('Pipeline queue navigation', () => {
+  it('starts from the selected lead without expanding or reusing stale estimate identifiers', async () => {
+    const prospects = [
+      { ...lead, status: 'new', address: '100 Test Lane' },
+      { ...lead, id: 'linked', status: 'contacted', estimate_id: 'other' },
+      { ...lead, id: 'won', status: 'won' },
+    ];
+    fetch.mockResolvedValue({ ok: true, json: async () => ({ leads: prospects, total: 3 }) });
+    // Like the pipeline, unmount LeadsSection before it can interpret a builder leadId as a legacy queue link.
+    function Pipeline() {
+      return new URLSearchParams(useLocation().search).get('tab') === 'leads' ? <LeadsSection /> : null;
+    }
+    render(<MemoryRouter initialEntries={['/admin/pipeline?tab=leads&editEstimateId=old&customerId=stale']}><Pipeline /><Location /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start quote' }));
+    const params = new URLSearchParams(screen.getByLabelText('Current route').textContent);
+    expect(params.get('tab')).toBe('new');
+    expect(params.get('leadId')).toBe(lead.id);
+    expect(params.get('editEstimateId')).toBeNull();
+    expect(params.get('customerId')).toBeNull();
+    expect(params.get('address')).toContain('100 Test Lane');
+    expect(calls.some(({ path }) => path.endsWith('/lead-qa'))).toBe(false);
+  });
   it('sorts source before pagination and shows observed evidence separately from the caller’s answer', async () => {
     const source = { kind: 'copilot', label: 'Microsoft Copilot', detail: 'AI assistant referral', basis: 'The saved referral identifies Microsoft Copilot.' };
     const base = fetch.getMockImplementation();
