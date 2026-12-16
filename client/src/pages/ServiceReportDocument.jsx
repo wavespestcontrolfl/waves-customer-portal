@@ -12,6 +12,11 @@ import PoisonControlCopy, { applicatorIdLine } from '../components/report/Poison
 import ReportText, { reportSectionsForText } from '../components/report/ReportSections';
 import { isTroubleSpotPhoto, rateWithBasis, sameSentence, techTextBeyondSummary } from './serviceReportCleanup';
 import { FieldDocument, FieldMasthead, FieldTitle } from '../components/FieldDocument';
+import {
+  RodentInspectionEvidencePhotos,
+  RodentInspectionScopeFooter,
+  RodentInspectionSummaryAndTable,
+} from '../components/report/RodentInspectionPdfSections';
 
 // Work-order style service report document (owner direction 2026-08-03,
 // modeled on the TruGreen WO / All U Need service-notification formats):
@@ -201,6 +206,7 @@ const INTERACTION_LABELS = {
   gate_access_used: 'Used the recorded access instructions',
   tech_not_home: 'Customer not home during service',
   left_note: 'Left a note for the customer',
+  met_agent_property_manager: 'Met agent / property manager',
 };
 
 // Normalize like customerInteractionCopy so historical spellings still resolve.
@@ -330,6 +336,67 @@ function lawnReconciledSummary(data) {
   const reconciled = typeof data.reportV2?.todaysResult === 'string' ? data.reportV2.todaysResult.trim() : '';
   const technicianSummary = reconciled && data.summarySource === 'technician_report' ? printedVisitSummary(data) : '';
   return { technicianSummary, reconciledResult: technicianSummary ? '' : reconciled };
+}
+
+function findingsForStandardList(typed, findings) {
+  return typed?.type === 'rodent_inspection' ? [] : findings;
+}
+
+function StandardPhotoCard({ photo, suppressPhotoCaption, markImageFailed }) {
+  const hideCaption = suppressPhotoCaption(photo);
+  const caption = !hideCaption && (photo.caption || photo.stateBadge);
+  return (
+    <figure className="doc-keep" style={{ margin: 0 }}>
+      {photo.unavailable ? (
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
+          width: '100%', height: 190, background: '#F7F8F9', borderRadius: 10,
+          border: `1px dashed ${LINE}`, color: MUTED, fontSize: 9.5, padding: 8, boxSizing: 'border-box',
+        }}>
+          Photo unavailable in this document — view it in your online report
+        </div>
+      ) : (
+        <img
+          src={photo.url}
+          alt={caption || 'Service photo'}
+          onError={() => markImageFailed(photo.url)}
+          style={PHOTO_FIT_STYLE}
+        />
+      )}
+      {caption && (
+        <figcaption style={{ fontSize: 9.5, color: MUTED, lineHeight: 1.45, marginTop: 3 }}>{caption}</figcaption>
+      )}
+    </figure>
+  );
+}
+
+function ServiceDocumentPhotos({ typed, photos, data, suppressPhotoCaption, markImageFailed }) {
+  if (!photos.length) return null;
+  const summary = data.reportV2?.photoSummary || data.typedReport?.photoSummary;
+  if (typed?.type === 'rodent_inspection') {
+    return (
+      <RodentInspectionEvidencePhotos
+        photos={photos} photoSummary={summary} suppressPhotoCaption={suppressPhotoCaption} markImageFailed={markImageFailed}
+      />
+    );
+  }
+  const troubleNote = typeof data.troubleSpotNote === 'string' && photos.some(isTroubleSpotPhoto) ? data.troubleSpotNote.trim() : '';
+  return (
+    <div>
+      <SectionHeader>Service photos</SectionHeader>
+      {summary && <p style={{ margin: '0 0 8px', fontSize: 11, lineHeight: 1.5, color: INK }}>{summary}</p>}
+      <div className="doc-photo-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, alignItems: 'start' }}>
+        {photos.map((photo) => (
+          <StandardPhotoCard key={photo.id || photo.url} photo={photo} suppressPhotoCaption={suppressPhotoCaption} markImageFailed={markImageFailed} />
+        ))}
+      </div>
+      {troubleNote && (
+        <p data-testid="doc-trouble-spot-note" style={{ margin: '8px 0 0', fontSize: 11, lineHeight: 1.5, color: INK }}>
+          <strong>Trouble spot:</strong> {troubleNote}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default function ServiceReportDocument({ data, token }) {
@@ -1232,9 +1299,11 @@ export default function ServiceReportDocument({ data, token }) {
           </div>
         )}
 
+        <RodentInspectionSummaryAndTable typed={typed} findings={findings} />
+
         {/* Findings — avoid outer doc-keep so long multi-item findings paginate
             cleanly across pages instead of clipping or leaving blank pages. */}
-        {(findings.length > 0 || recordFindings.length > 0 || activity || lawnObservations
+        {(findingsForStandardList(typed, findings).length > 0 || recordFindings.length > 0 || activity || lawnObservations
           || mowing?.heightIn != null || v2StatusLine || v2Insights.length > 0 || v2Diagnosis.length > 0 || pestBugFiles.length > 0
           || defenseItems.length > 0 || termiteStatusLine || termiteDefenseItems.length > 0 || pressure || legacyLawnScores?.overallScore != null) && (
           <div>
@@ -1336,7 +1405,7 @@ export default function ServiceReportDocument({ data, token }) {
             {cockroachV2 && Array.isArray(cockroachV2.help?.items) && cockroachV2.help.items.length > 0 && (
               <Bullet><strong>How you can help:</strong> {cockroachV2.help.items.map((h) => h.text).join(' ')}</Bullet>
             )}
-            {findings.map((finding) => (
+            {findingsForStandardList(typed, findings).map((finding) => (
               <Bullet key={finding.fieldKey || finding.customerLabel}>
                 <strong>{finding.customerLabel}:</strong> {finding.customerValueLabel || finding.value}
               </Bullet>
@@ -1718,61 +1787,7 @@ export default function ServiceReportDocument({ data, token }) {
           </div>
         ))}
 
-        {/* Service photos — embedded (owner 2026-08-03, supersedes the
-            portal-link-only call earlier the same day). */}
-        {photos.length > 0 && (
-          <div>
-            <SectionHeader>Service photos</SectionHeader>
-            {/* ONE consolidated, guarded summary — the V2 rule for photo copy. */}
-            {(data.reportV2?.photoSummary || data.typedReport?.photoSummary) && (
-              <p style={{ margin: '0 0 8px', fontSize: 11, lineHeight: 1.5, color: INK }}>
-                {data.reportV2?.photoSummary || data.typedReport?.photoSummary}
-              </p>
-            )}
-            {/* Each card sizes to its own photo; a taller neighbor no longer stretches it. */}
-            <div className="doc-photo-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, alignItems: 'start' }}>
-              {photos.map((photo) => (
-                <figure key={photo.id || photo.url} className="doc-keep" style={{ margin: 0 }}>
-                  {/* fixed-height contain thumbnails: a portrait field photo
-                      at natural size ran taller than the page and split
-                      across a break. Full resolution stays in the portal. */}
-                  {photo.unavailable ? (
-                    <div style={{
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
-                      width: '100%', height: 190, background: '#F7F8F9', borderRadius: 10,
-                      border: `1px dashed ${LINE}`, color: MUTED, fontSize: 9.5, padding: 8, boxSizing: 'border-box',
-                    }}>
-                      Photo unavailable in this document — view it in your online report
-                    </div>
-                  ) : (
-                  <img
-                    src={photo.url}
-                    /* alt must respect the same suppression as the visible
-                       caption — otherwise the raw per-photo vision text the V2
-                       path deliberately replaces is republished to screen
-                       readers and the PDF accessibility layer (codex P1). */
-                    alt={(!suppressPhotoCaption(photo) && photo.caption) || 'Service photo'}
-                    onError={() => markImageFailed(photo.url)}
-                    style={PHOTO_FIT_STYLE}
-                  />
-                  )}
-                  {!suppressPhotoCaption(photo) && (photo.caption || photo.stateBadge) && (
-                    <figcaption style={{ fontSize: 9.5, color: MUTED, lineHeight: 1.45, marginTop: 3 }}>
-                      {photo.caption || photo.stateBadge}
-                    </figcaption>
-                  )}
-                </figure>
-              ))}
-            </div>
-            {/* The server's one fixed line for a trouble-spot photo
-                (what the spot is, what Waves does next). Only beside that photo. */}
-            {typeof data.troubleSpotNote === 'string' && data.troubleSpotNote.trim() && photos.some(isTroubleSpotPhoto) && (
-              <p data-testid="doc-trouble-spot-note" style={{ margin: '8px 0 0', fontSize: 11, lineHeight: 1.5, color: INK }}>
-                <strong>Trouble spot:</strong> {data.troubleSpotNote.trim()}
-              </p>
-            )}
-          </div>
-        )}
+        <ServiceDocumentPhotos typed={typed} photos={photos} data={data} suppressPhotoCaption={suppressPhotoCaption} markImageFailed={markImageFailed} />
 
         {photoFindings.length > 0 && (
           <div data-testid="doc-photo-findings">
@@ -1898,6 +1913,8 @@ export default function ServiceReportDocument({ data, token }) {
               ))}
           </div>
         ))}
+
+        <RodentInspectionScopeFooter typed={typed} />
 
         {/* Record footer */}
         <div className="doc-keep" style={{ borderTop: `1px solid ${LINE}`, marginTop: 18, paddingTop: 8, textAlign: 'center' }}>
