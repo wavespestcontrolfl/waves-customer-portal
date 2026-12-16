@@ -12,6 +12,7 @@
 
 const { findBannedCustomerCopy } = require('./activity-indicators');
 
+const MAX_PHOTO_ANALYSIS_PHOTOS = 10;
 const MAX_PHOTO_SUMMARY_CHARS = 600;
 const MAX_PHOTO_CAPTION_CHARS = 200;
 
@@ -97,9 +98,42 @@ function parsePhotoAnalysisResponse(text, { photoCount = 0 } = {}) {
   return { ok: true, photoSummary, captions, violations: [] };
 }
 
+function validatePhotoAnalysisRequest({ photos, findingsType, photoProfile, context, isTypedFindingsType, findingsSchemaForType, accessCodeRe }) {
+  if (!Array.isArray(photos) || !photos.length) {
+    return { status: 400, error: 'photos array is required', code: 'photos_required' };
+  }
+  if (photos.length > MAX_PHOTO_ANALYSIS_PHOTOS) {
+    return { status: 400, error: `At most ${MAX_PHOTO_ANALYSIS_PHOTOS} photos can be analyzed`, code: 'too_many_photos' };
+  }
+  if (findingsType) {
+    if (!isTypedFindingsType(findingsType)) {
+      return { status: 400, error: `Unknown findings type: ${findingsType}` };
+    }
+    if (photoProfile?.findingsType !== findingsType) {
+      return { status: 409, error: 'This service does not use that findings form.', code: 'findings_type_mismatch' };
+    }
+    return { schema: findingsSchemaForType(findingsType), contextLines: [] };
+  }
+  // Photo-first analysis (owner 2026-12-16): typed services may analyze photos
+  // before structuredFindings are filled so captions run from visible photo
+  // evidence alone (blind to booking notes).
+  const schema = photoProfile?.findingsType && isTypedFindingsType(photoProfile.findingsType)
+    ? findingsSchemaForType(photoProfile.findingsType)
+    : null;
+  const rawObs = Array.isArray(context?.observations) ? context.observations : [];
+  const observations = rawObs
+    .map((o) => String(o).trim())
+    .filter((o) => o && (!accessCodeRe || !accessCodeRe.test(o)))
+    .slice(0, 10);
+  const contextLines = observations.length ? [`Observations: ${observations.join('; ').slice(0, 600)}`] : [];
+  return { schema, contextLines };
+}
+
 module.exports = {
+  MAX_PHOTO_ANALYSIS_PHOTOS,
   MAX_PHOTO_SUMMARY_CHARS,
   MAX_PHOTO_CAPTION_CHARS,
   buildPhotoAnalysisPrompt,
   parsePhotoAnalysisResponse,
+  validatePhotoAnalysisRequest,
 };
