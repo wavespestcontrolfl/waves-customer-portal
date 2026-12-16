@@ -3350,7 +3350,7 @@
       "module": "DispatchPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/DispatchPageV2.jsx",
-        "line": 668,
+        "line": 941,
         "handler": "DispatchPageV2"
       },
       "operation": {
@@ -3359,7 +3359,16 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "YDhrA4l2YYlBBv8do6BNVZqpl9C-HsbUfnvnCWm9S7M",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "mkPV_LUF-2GQvPDS5phOeI2gLgPpHPnGU81OUyPsU2k",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.navigation.test.jsx"
+      ],
+      "exception": {
+        "review": "The day view reads the selected date from GET /admin/schedule and forwards the offline fallback's abort signal. Visit forms fetch products separately.",
+        "reason": "This changes when the schedule loads. Intelligence Bar access to the same daily schedule remains unverified."
+      }
     },
     {
       "id": "1418aee8ed8b78e86130dc3f",
@@ -13203,6 +13212,30 @@
       },
       "baselineFingerprint": "7kAxyTg_3nG6-3jNLFeA2_X0q4y8c254MxbLPiWPiCA",
       "status": "unmapped"
+    },
+    {
+      "id": "4eb50c28d4268ea6fda1b58e",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/VisitProductCatalog.jsx",
+        "line": 21,
+        "handler": "withVisitProducts"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/dispatch/products/catalog",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Ryuidb3yoU5yih4lwrJoyuFFVOSU-vlunn3Qx60aSeg",
+      "tools": [],
+      "evidence": [
+        "client/src/components/schedule/VisitProductCatalog.test.jsx"
+      ],
+      "exception": {
+        "review": "Visit forms request GET /admin/dispatch/products/catalog on open. The existing route returns active, technician-selectable products and strips owner pricing for non-admins. Closing the form cancels the read.",
+        "reason": "This moves an existing read into the form. No Intelligence Bar tool has demonstrated equivalent role-based catalog access."
+      }
     },
     {
       "id": "4ecbe1718152a0f4bc7d4bc8",
