@@ -2152,6 +2152,11 @@ function ReportStationBaitCard({ rows, stationBait, stationServicedCount, locked
 
 const DIAGNOSTIC_NOTE_PLACEHOLDER = 'What you inspected, saw, and any entry points or damage';
 
+const initialAdjustedMinutes = (service) => {
+  const saved = service?.restoredFromUndo?.timeOnSite;
+  return Number.isInteger(saved) && saved >= 1 && saved <= 720 ? saved : null;
+};
+
 const inspectionAwareRows = (service, rows) => (isDiagnosticInspectionVisit(routedTypedOf(service)) ? [] : rows);
 
 function diagnosticInspectionUi(service, form, tips) {
@@ -2188,7 +2193,7 @@ function ReportFlowForm({
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
-  const [adjustedMinutes, setAdjustedMinutes] = useState(null);
+  const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;
@@ -2375,7 +2380,7 @@ function ReportFlowForm({
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
   }), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field() });
-  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field() });
+  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes) });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
   const completeHeld = { ...baseCompleteHeld, reason: diagUi.holdReason(addonCheck.holdReason(baseCompleteHeld.reason)) };

@@ -184,4 +184,27 @@ describe('FastCompleteSheet — Rodent Inspection Mode', () => {
     const [payload] = request.bodies('/complete');
     expect(payload.timeOnSite).toBeUndefined();
   });
+
+  test('passes selected overnight duration chip through one-tap completion submissions for admins', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'staff-1', role: 'admin' }));
+    const { oneTapVisitCompletionBody } = await import('./fastCompleteOneTap');
+    const body = oneTapVisitCompletionBody({
+      form: { note: 'Completed exterior perimeter', customerHome: 'tech_home_spoke_with_them', tipId: '', customTip: '' },
+      rows: [],
+      mode: null,
+      lane: null,
+      houseMix: false,
+      perimeterFeet: null,
+      trace: { loaded: true, failed: false, zone: null },
+      visitIdentity: null,
+      tipsAvailable: false,
+      customerText: {},
+      promiseMarks: [],
+      visitPhotos: { loaded: true, failed: false, photos: [] },
+      timeOnSiteField: { timeOnSite: 35 },
+      recordedApplication: () => ({}),
+      followsVisitMethod: () => false,
+    });
+    expect(body.timeOnSite).toBe(35);
+  });
 });
