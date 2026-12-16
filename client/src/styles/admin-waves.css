@@ -113,6 +113,8 @@
 }
 .admin-shell-v2 .waves-section-row > nav { min-width: 0; }
 .admin-shell-v2 .waves-section-picker {
+  /* WebKit can scroll the whole workspace to reveal invisible option text. */
+  overflow: hidden;
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   flex: 0 0 44px; min-height: 44px; color: var(--waves-ocean);
   border: 1px solid var(--border-default); border-left: 0; border-radius: 0 10px 10px 0;
