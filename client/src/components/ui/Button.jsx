@@ -14,7 +14,7 @@ const SIZES = {
 
 const VARIANTS = {
   primary:
-    'bg-zinc-900 text-white hover:bg-zinc-800 active:bg-zinc-950 border-hairline border-zinc-900',
+    'ui-btn-primary bg-zinc-900 text-white hover:bg-zinc-800 active:bg-zinc-950 border-hairline border-zinc-900',
   secondary:
     'bg-white text-zinc-900 border-hairline border-zinc-300 hover:bg-zinc-50 active:bg-zinc-100',
   ghost:

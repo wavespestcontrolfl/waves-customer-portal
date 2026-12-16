@@ -220,7 +220,7 @@ export default function AdminCommandHeader(rawProps) {
         className,
       )}
     >
-      <div className={presentation.frame}>
+      <div className={presentation.frame} data-workspace={title}>
         <div
           className={cn(
             presentation.heading,
@@ -268,7 +268,7 @@ export default function AdminCommandHeader(rawProps) {
                     {ActionIcon && (
                       <ActionIcon size={15} strokeWidth={1.9} aria-hidden />
                     )}
-                    {item.label}
+                    <span>{item.label}</span>
                   </Button>
                 );
               })}

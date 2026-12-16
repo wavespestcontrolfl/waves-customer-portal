@@ -19,6 +19,7 @@ const LOADERS = {
   messages: [() => import('../pages/admin/CommunicationsPageV2')],
   quotes: [() => import('../pages/admin/EstimatesPageV2')],
   customers: [() => import('../pages/admin/CustomersPageV2')],
+  menu: [() => import('../pages/admin/MorePage')],
   dashboard: [() => import('../pages/admin/DashboardPageV2')],
   today: [
     () => import('../pages/admin/TodayShell'),
@@ -26,7 +27,7 @@ const LOADERS = {
   ],
 };
 
-const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers'];
+const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers', 'menu'];
 
 const preloaded = new Set();
 
@@ -49,10 +50,11 @@ const TODAY_ROUTE_RE = /^\/admin\/today(?:\/|$)/;
 export function routePreloadKeyForPath(pathname, { isMobile = false } = {}) {
   const path = routerPath(pathname).toLowerCase().replace(/\/+$/, '') || '/';
   if (path === '/admin') return isMobile ? 'schedule' : 'dashboard';
-  if (path === '/admin/dispatch' || path === '/admin/schedule') return 'schedule';
-  if (path === '/admin/communications' || path === '/admin/email' || path === '/admin/call-recordings') return 'messages';
-  if (path === '/admin/pipeline' || path === '/admin/estimates' || path === '/admin/leads') return 'quotes';
+  if (['/admin/dispatch', '/admin/schedule'].includes(path)) return 'schedule';
+  if (['/admin/communications', '/admin/email', '/admin/call-recordings'].includes(path)) return 'messages';
+  if (['/admin/pipeline', '/admin/estimates', '/admin/leads'].includes(path)) return 'quotes';
   if (path === '/admin/customers' || path === '/admin/customers/new') return 'customers';
+  if (path === '/admin/more') return 'menu';
   if (path === '/admin/dashboard') return 'dashboard';
   if (TODAY_ROUTE_RE.test(path)) return 'today';
   return null;
