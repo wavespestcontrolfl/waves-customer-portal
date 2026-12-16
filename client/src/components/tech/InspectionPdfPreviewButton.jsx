@@ -1,10 +1,11 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText } from 'lucide-react';
 import useModalFocus from '../../hooks/useModalFocus';
+import { lazyPanel } from '../LazyPanel';
 import { ActionFeedback, Button } from '../ui';
 
-const LazyServiceReportDocument = lazy(() => import('../../pages/ServiceReportDocument'));
+const LazyServiceReportDocument = lazyPanel(() => import('../../pages/ServiceReportDocument'));
 
 function formatPreviewAddress(visit, service) {
   const addr = visit?.address;
