@@ -101,19 +101,23 @@ function rowQuantities(rows) {
   return qtyRow ? { ...qtyRow.quantities, barrelEaveFt: Number(qtyRow.barrelEaveFt || 0) } : null;
 }
 function pricedExclusionQuantities(data, rows) {
+  if ((data.result || data.engineResult) && !rows.length) return null;
+  if (Array.isArray(data.engineRequest?.selectedServices)) return reqSelectsExclusion(data.engineRequest) ? flatAdminExclusionQuantities(data.engineRequest.options) : null;
   const direct = data.inputs?.services?.exclusion || data.engineInputs?.services?.exclusion;
-  if (direct && typeof direct === 'object') return direct;
-  if (reqSelectsExclusion(data.engineRequest)) return flatAdminExclusionQuantities(data.engineRequest.options);
-  return flatAdminExclusionQuantities(data.inputs) || rowQuantities(rows);
+  return direct && typeof direct === 'object' ? direct : (flatAdminExclusionQuantities(data.inputs) || rowQuantities(rows));
+}
+function confirmedStudioTotals(snapshot) {
+  const totals = {};
+  for (const r of snapshot.runs) { const f = RUN_FIELD[r.kind]; if (f) totals[f] = (totals[f] || 0) + Number(r.feet || 0); }
+  for (const p of snapshot.pins) { const f = PIN_FIELD[p.category]; if (f) totals[f] = (totals[f] || 0) + 1; }
+  return totals;
 }
 function studioConfirmedScopeMatchesEstimate(snapshot, data) {
   if (!snapshot || !data) return false;
   const rows = storedRodentExclusionRows(data); const exclIn = pricedExclusionQuantities(data, rows);
-  if (!rows.length && !exclIn) return false;
-  const totals = {};
-  for (const r of snapshot.runs) { const f = RUN_FIELD[r.kind]; if (f) totals[f] = (totals[f] || 0) + Number(r.feet || 0); }
-  for (const p of snapshot.pins) { const f = PIN_FIELD[p.category]; if (f) totals[f] = (totals[f] || 0) + 1; }
-  return !Object.keys(totals).length || (Boolean(exclIn) && Object.entries(totals).every(([k, qty]) => Number(exclIn[k] || 0) + 0.2 >= qty));
+  if ((!rows.length && !exclIn) || ((data.result || data.engineResult) && !rows.length)) return false;
+  const entries = Object.entries(confirmedStudioTotals(snapshot));
+  return !entries.length || (Boolean(exclIn) && entries.every(([k, qty]) => Number(exclIn[k] || 0) + 0.2 >= qty));
 }
 function currentFrozenStudio(data, estimate) {
   const frozen = data.exclusionStudioFrozen;
@@ -133,10 +137,11 @@ async function defaultSignPhotoKey(key) {
   if (!key || !config.s3?.bucket) return null;
   try { return await getSignedUrl(s3, new GetObjectCommand({ Bucket: config.s3.bucket, Key: key }), { expiresIn: DOC_PHOTO_URL_SECONDS }); } catch { return null; }
 }
-async function withSignedPinPhotos(snapshot, { signPhotoKey = defaultSignPhotoKey } = {}) {
+async function withSignedPinPhotos(snapshot, { signPhotoKey = defaultSignPhotoKey, isPdfRenderPass = false, deliveryPdfRender = false } = {}) {
   if (!snapshot) return null;
-  const pins = await Promise.all(snapshot.pins.map(async ({ photoKey, ...rest }) => { const photoUrl = photoKey ? await signPhotoKey(photoKey) : null; return photoUrl ? { ...rest, photoUrl } : rest; }));
-  return { ...snapshot, pins };
+  let failed = 0;
+  const pins = await Promise.all(snapshot.pins.map(async ({ photoKey, ...rest }) => { const photoUrl = photoKey ? await signPhotoKey(photoKey) : null; if (photoKey && !photoUrl) failed += 1; return photoUrl ? { ...rest, photoUrl } : rest; }));
+  return { ...snapshot, pins, ...((isPdfRenderPass || deliveryPdfRender) && failed > 0 ? { photoSignFailures: failed } : {}) };
 }
 const isDeliveryPdfPass = (est, opts) => opts.deliveryPdfRender === true || (opts.isPdfRenderPass === true && opts.docRenderPin?.deliveryRender === true && est.status === 'sending');
 const isVerifiedStaffPreview = (opts) => opts.staffPreview === true || (opts.isPdfRenderPass === true && opts.docRenderPin?.staffPreview === true);
@@ -161,13 +166,11 @@ async function freezeExclusionStudioForEstimate(estimate, { deliveredAt, claimed
       const row = await trx('estimates').where({ id: estimate.id }).forUpdate().first('id', 'address', 'estimate_data');
       if (!row) return 'skipped';
       const rowData = parsed(row.estimate_data) || {};
-      const existingMs = timeMs(rowData.exclusionStudioFrozen?.deliveredAt);
-      if (Number.isFinite(existingMs) && existingMs > timeMs(at)) return 'skipped';
+      if (Number.isFinite(timeMs(rowData.exclusionStudioFrozen?.deliveredAt)) && timeMs(rowData.exclusionStudioFrozen?.deliveredAt) > timeMs(at)) return 'skipped';
       const sourceData = claimedEstimateData ? (parsed(claimedEstimateData) || {}) : rowData;
       const candidate = sourceData.exclusionStudio && sameHome(sourceData.exclusionStudio.address, row.address) ? sanitizeExclusionStudioSnapshot(sourceData.exclusionStudio, { forStorage: true, estimateId: row.id }) : null;
       const clean = studioConfirmedScopeMatchesEstimate(candidate, sourceData) ? candidate : null;
-      const nextData = { ...rowData };
-      if (clean) nextData.exclusionStudioFrozen = { ...clean, deliveredAt: at }; else delete nextData.exclusionStudioFrozen;
+      const nextData = { ...rowData }; if (clean) nextData.exclusionStudioFrozen = { ...clean, deliveredAt: at }; else delete nextData.exclusionStudioFrozen;
       await trx('estimates').where({ id: estimate.id }).update({ estimate_data: JSON.stringify(nextData) });
       return clean ? 'frozen' : 'cleared';
     });
@@ -178,13 +181,14 @@ function hiddenExclusionStudioValue(incoming, stored, estimateId) {
   const kept = sanitizeExclusionStudioSnapshot(incoming, { forStorage: true, estimateId, ignoreHide: true }) || sanitizeExclusionStudioSnapshot(stored?.exclusionStudio, { forStorage: true, estimateId, ignoreHide: true });
   return kept ? { ...kept, hideOnEstimate: true } : { hideOnEstimate: true };
 }
+const clearedStudioTombstone = (stored) => (stored?.exclusionStudioFrozen || stored?.exclusionStudio?.hideOnEstimate === true ? { hideOnEstimate: true } : undefined);
 function nextExclusionStudioValue(incoming, stored, estimateId) {
   if (incoming === undefined) return stored?.exclusionStudio && typeof stored.exclusionStudio === 'object' ? stored.exclusionStudio : undefined;
-  if (incoming === null || incoming?.clear === true) return undefined;
-  if (incoming?.hideOnEstimate === true) return hiddenExclusionStudioValue(incoming, stored, estimateId);
+  if (incoming === null || incoming.clear === true) return clearedStudioTombstone(stored);
+  if (incoming.hideOnEstimate === true) return hiddenExclusionStudioValue(incoming, stored, estimateId);
   const clean = sanitizeExclusionStudioSnapshot(incoming, { forStorage: true, estimateId });
   if (clean) return clean;
-  if (incoming?.hideOnEstimate !== false) return undefined;
+  if (incoming.hideOnEstimate !== false) return undefined;
   return sanitizeExclusionStudioSnapshot(stored?.exclusionStudio, { forStorage: true, estimateId, ignoreHide: true }) || undefined;
 }
 function preserveServerOwnedExclusionStudio(estimateData, storedEstimateData = null, estimateIdOrCtx = null) {

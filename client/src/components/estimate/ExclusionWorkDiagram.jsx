@@ -1,6 +1,6 @@
 // Shared vector SVG Exclusion Work Diagram + Numbered Photo Proof Strip rendered identically
 // on BOTH /estimate/:token (Glass UI) AND EstimateProposalDocument.jsx (Field PDF).
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FONTS } from '../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../theme-customer';
 import { estimateInnerBox } from './cardStyles';
@@ -118,6 +118,7 @@ export default function ExclusionWorkDiagram({ studio, address = '', variant = '
   const runs = useMemo(() => (shown && Array.isArray(studio.runs) ? studio.runs : []), [shown, studio]);
   const pins = useMemo(() => (shown && Array.isArray(studio.pins) ? studio.pins.slice().sort((a, b) => a.n - b.n) : []), [shown, studio]);
   const spread = useMemo(() => spreadPins(pins, 360), [pins]);
+  useEffect(() => { if (shown && Number(studio?.photoSignFailures) > 0) onImageError?.(); }, [shown, studio?.photoSignFailures, onImageError]);
   if (!shown) return null;
   const isDoc = variant === 'document';
   const showAerial = Boolean(studio.imageUrl) && !aerialFailed;

@@ -104,10 +104,14 @@ describe('exclusion-studio-snapshot: sanitization, hide/unhide, locked reuse, sc
     preserveExclusionStudioOnLockedWrite(reuseTarget, storedDraft, { estimateData: { inputs: { homeSqFt: 2200 } } }, EST_ID);
     expect(reuseTarget.exclusionStudio.runs).toHaveLength(1);
 
-    // Explicit clear sentinel deletes it
+    // Explicit clear sentinel deletes draft cleanly when no frozen copy exists; keeps hideOnEstimate tombstone when frozen copy exists so clearing never republishes hidden photos
     const explicitClear = { inputs: { homeSqFt: 2200 } };
     preserveExclusionStudioOnLockedWrite(explicitClear, storedDraft, { estimateData: { exclusionStudio: null } }, EST_ID);
     expect(explicitClear.exclusionStudio).toBeUndefined();
+
+    const clearHiddenWithFrozen = { inputs: { homeSqFt: 2200 } };
+    preserveExclusionStudioOnLockedWrite(clearHiddenWithFrozen, { ...hiddenSave, exclusionStudioFrozen: storedDraft.exclusionStudio }, { estimateData: { exclusionStudio: null } }, EST_ID);
+    expect(clearHiddenWithFrozen.exclusionStudio).toEqual({ hideOnEstimate: true });
   });
 
   test('P1 REGRESSION: suppresses/clears diagram when exclusion is removed or priced scope is lower than studio quantities', async () => {
@@ -129,6 +133,8 @@ describe('exclusion-studio-snapshot: sanitization, hide/unhide, locked reuse, sc
     }, { estimateId: EST_ID });
     expect(studioConfirmedScopeMatchesEstimate(softSnap, { engineRequest: { selectedServices: ['EXCLUSION'], options: { exclMeshSoftLF: 10 } }, result: PRICED_EXCL.result })).toBe(false);
     expect(studioConfirmedScopeMatchesEstimate(softSnap, { engineRequest: { selectedServices: ['EXCLUSION'], options: { exclMeshSoftLF: 40 } }, result: PRICED_EXCL.result })).toBe(true);
+    // Deselecting EXCLUSION from engineRequest.selectedServices suppresses diagram even if stale form inputs remain
+    expect(studioConfirmedScopeMatchesEstimate(softSnap, { engineRequest: { selectedServices: ['GENERAL_PEST'], options: { exclMeshSoftLF: 40 } }, inputs: { exclMeshSoftLF: 40 }, result: { oneTime: { items: [{ service: 'general_pest', price: 150 }] } } })).toBe(false);
     // Unrecognized carrier with billable studio items fails closed even when an exclusion row exists
     expect(studioConfirmedScopeMatchesEstimate(softSnap, { result: PRICED_EXCL.result })).toBe(false);
   });

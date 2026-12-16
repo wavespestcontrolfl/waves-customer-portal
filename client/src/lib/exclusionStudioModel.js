@@ -96,9 +96,9 @@ function openStudioDb() {
   });
 }
 const idbRun = (db, mode, fn) => new Promise((resolve) => { try { fn(db.transaction(STORE_NAME, mode), resolve); } catch { resolve(null); } });
-const idbPut = (db, key, rec) => idbRun(db, 'readwrite', (tx, res) => { tx.objectStore(STORE_NAME).put(rec, String(key)); tx.oncomplete = () => res(true); tx.onerror = () => res(false); });
-const idbGet = (db, key) => idbRun(db, 'readonly', (tx, res) => { const r = tx.objectStore(STORE_NAME).get(String(key)); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); });
-const idbDelete = (db, key) => idbRun(db, 'readwrite', (tx, res) => { tx.objectStore(STORE_NAME).delete(String(key)); tx.oncomplete = () => res(true); tx.onerror = () => res(false); });
+const idbPut = (db, key, rec) => idbRun(db, 'readwrite', (tx, res) => { tx.objectStore(STORE_NAME).put(rec, String(key)); tx.oncomplete = () => res(true); tx.onerror = () => res(false); tx.onabort = () => res(false); });
+const idbGet = (db, key) => idbRun(db, 'readonly', (tx, res) => { const r = tx.objectStore(STORE_NAME).get(String(key)); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); tx.onabort = () => res(null); });
+const idbDelete = (db, key) => idbRun(db, 'readwrite', (tx, res) => { tx.objectStore(STORE_NAME).delete(String(key)); tx.oncomplete = () => res(true); tx.onerror = () => res(false); tx.onabort = () => res(false); });
 function newestDraft(a, b) {
   if (!a) return b || null;
   if (!b) return a;
