@@ -297,10 +297,14 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     rerender(<ExclusionStudioModal open estimateId="est-r3" address="101 Beach Rd" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={onApply} onClose={() => {}} />);
     await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(2));
 
-    // Once server save finishes (stillCurrent=true), markStudioDraftsSynced clears offline draft
-    await markStudioDraftsSynced(false, 'est-r3', '101 Beach Rd');
+    // Persisting an older studio version (unapplied offline edits differ) MUST preserve the offline draft
+    const appliedStudio = onApply.mock.calls[0][0].studio;
+    await markStudioDraftsSynced(false, 'est-r3', '101 Beach Rd', appliedStudio);
     expect(localStorage.getItem('waves_exclusion_studio_v1:est-r3')).toBeTruthy();
-    await markStudioDraftsSynced(true, 'est-r3', '101 Beach Rd');
+    await markStudioDraftsSynced(true, 'est-r3', '101 Beach Rd', initialStudio);
+    expect(localStorage.getItem('waves_exclusion_studio_v1:est-r3')).toBeTruthy();
+    // Persisting the matching applied studio version clears the offline draft
+    await markStudioDraftsSynced(true, 'est-r3', '101 Beach Rd', appliedStudio);
     expect(localStorage.getItem('waves_exclusion_studio_v1:est-r3')).toBeNull();
   });
 });

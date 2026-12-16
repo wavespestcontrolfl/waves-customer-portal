@@ -6310,7 +6310,7 @@ export default function EstimateToolViewV2({
       const stillCurrent = isStudioSaveCurrent(formRef.current, savingForm, exclusionStudioRevRef.current, savingStudioRev);
       setSavedId(stillCurrent ? id : null);
       setSavedViewUrl(stillCurrent ? viewUrl : null);
-      clearSavedDraft(); void markStudioDraftsSynced(stillCurrent, id, form.address);
+      clearSavedDraft(); void markStudioDraftsSynced(stillCurrent, id, form.address, exclusionStudio);
       onDraftSaved?.(id);
       // recomputeNotice + memberLinkageWarning ride along so saveAndSend can
       // gate the send on them — the banner state set above renders too late
