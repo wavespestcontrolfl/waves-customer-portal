@@ -44,10 +44,7 @@ function readAuthoritativeStamp(root) {
   if (root.pricingMetadata && typeof root.pricingMetadata.exclusionPricingV2 === 'boolean') return root.pricingMetadata.exclusionPricingV2;
   return null;
 }
-function readDateFromRows(rows) {
-  const hit = rows.find((r) => typeof r?.exclusionSameDayCreditDateEt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.exclusionSameDayCreditDateEt));
-  return hit ? hit.exclusionSameDayCreditDateEt : null;
-}
+const readDateFromRows = (rows) => rows.find((r) => typeof r?.exclusionSameDayCreditDateEt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.exclusionSameDayCreditDateEt))?.exclusionSameDayCreditDateEt || null;
 function savedSameDayCreditDateEt(estData) {
   const root = normalizeStored(estData);
   if (!root) return null;
@@ -63,65 +60,40 @@ function savedSameDayCreditDateEt(estData) {
 function hasStoredExclusionInput(root) {
   if (!root || typeof root !== 'object') return false;
   if (root.inputs?.services?.exclusion || root.engineInputs?.services?.exclusion) return true;
-  const reqServices = root.engineRequest?.selectedServices;
-  if (Array.isArray(reqServices) && reqServices.includes('exclusion')) return true;
+  if (Array.isArray(root.engineRequest?.selectedServices) && root.engineRequest.selectedServices.includes('exclusion')) return true;
   return Boolean(root.form && (root.form.svcExclusion || root.form.services?.exclusion));
 }
 function savedExclusionPricingV2Signal(estData) {
   const root = normalizeStored(estData);
   if (!root) return undefined;
   const stamped = readAuthoritativeStamp(root);
-  if (typeof stamped === 'boolean') return stamped;
-  if (hasStoredExclusionInput(root)) return false;
-  return undefined;
+  return typeof stamped === 'boolean' ? stamped : (hasStoredExclusionInput(root) ? false : undefined);
 }
-function readExplicitExclusionPricingV2Stamp(estData) {
-  const stamped = readAuthoritativeStamp(normalizeStored(estData));
-  return typeof stamped === 'boolean' ? stamped : undefined;
-}
+const readExplicitExclusionPricingV2Stamp = (estData) => { const s = readAuthoritativeStamp(normalizeStored(estData)); return typeof s === 'boolean' ? s : undefined; };
 function savedExclusionPricingV2ReplayObject(estData, { now = new Date(), acceptedAt = null } = {}) {
-  const root = normalizeStored(estData);
-  const flag = savedExclusionPricingV2Signal(root);
+  const root = normalizeStored(estData); const flag = savedExclusionPricingV2Signal(root);
   if (flag !== true) return { exclusionPricingV2Replay: typeof flag === 'boolean' ? flag : undefined, sameDayWholeHomeEligible: undefined, exclusionSameDayCreditDateEt: undefined };
-  const quoteDateEt = savedSameDayCreditDateEt(root);
-  const refDateEt = etDateKey(acceptedAt || now);
-  return {
-    exclusionPricingV2Replay: true,
-    sameDayWholeHomeEligible: Boolean(quoteDateEt && refDateEt && quoteDateEt === refDateEt),
-    exclusionSameDayCreditDateEt: quoteDateEt || undefined,
-  };
+  const quoteDateEt = savedSameDayCreditDateEt(root); const refDateEt = etDateKey(acceptedAt || now);
+  return { exclusionPricingV2Replay: true, sameDayWholeHomeEligible: Boolean(quoteDateEt && refDateEt && quoteDateEt === refDateEt), exclusionSameDayCreditDateEt: quoteDateEt || undefined };
 }
-function containerAllRows(container) {
-  if (Array.isArray(container?.lineItems)) return container.lineItems;
-  return [...(container?.oneTime?.items || []), ...(container?.oneTime?.specItems || [])];
-}
+const containerAllRows = (c) => (Array.isArray(c?.lineItems) ? c.lineItems : [...(c?.oneTime?.items || []), ...(c?.oneTime?.specItems || [])]);
 function hasSameDayInspectionCreditStamp(estData) {
   const root = normalizeStored(estData);
   if (!root || savedExclusionPricingV2Signal(root) !== true) return false;
-  const erc = require('../estimate-result-container');
-  const container = erc.storedEstimateContainer(root);
+  const erc = require('../estimate-result-container'); const container = erc.storedEstimateContainer(root);
   if (container?.pricingMetadata?.sameDayInspectionCreditApplied === true || root.pricingMetadata?.sameDayInspectionCreditApplied === true) return true;
-  const rows = erc.storedRodentExclusionRows(root);
-  if (rows.some((r) => r?.sameDayInspectionCreditApplied === true)) return true;
+  if (erc.storedRodentExclusionRows(root).some((r) => r?.sameDayInspectionCreditApplied === true)) return true;
   return containerAllRows(container).some((r) => r?.waiveReason === 'whole_home_exclusion_same_day_credit');
 }
-// True when a V2 whole-home quote's same-day $75 inspection credit expired before acceptance (or today if unaccepted).
 function hasExpiredSameDayWholeHomeCredit(estData, estimate, now = new Date()) {
   const root = normalizeStored(estData);
   if (!hasSameDayInspectionCreditStamp(root)) return false;
-  const quoteDateEt = savedSameDayCreditDateEt(root);
-  const refDateEt = etDateKey(estimate?.accepted_at || estimate?.price_locked_at || now);
+  const quoteDateEt = savedSameDayCreditDateEt(root); const refDateEt = etDateKey(estimate?.accepted_at || estimate?.price_locked_at || now);
   return Boolean(quoteDateEt && refDateEt && quoteDateEt !== refDateEt);
 }
 const hasPaidInspectionLine = (items) => Array.isArray(items) && items.some((r) => (r?.component === 'inspect_fee' || r?.service === 'rodent_inspection') && Number(r?.price) > 0);
 const isExclusionRow = (r) => r?.service === 'rodent_exclusion' || r?.service === 'exclusion';
-function buildExpiredInspectRow(fee) {
-  return {
-    service: 'rodent_exclusion', component: 'inspect_fee',
-    name: 'Rodent Exclusion — Inspection & Assessment', label: 'Rodent Exclusion — Inspection & Assessment',
-    price: fee, detail: `$${fee} diagnostic inspection (same-day credit expired)`,
-  };
-}
+const buildExpiredInspectRow = (fee) => ({ service: 'rodent_exclusion', component: 'inspect_fee', name: 'Rodent Exclusion — Inspection & Assessment', label: 'Rodent Exclusion — Inspection & Assessment', price: fee, detail: `$${fee} diagnostic inspection (same-day credit expired)` });
 function unwaiveSameDayInspectionInArray(items, fee) {
   if (!Array.isArray(items)) return false;
   let changed = false;
@@ -134,8 +106,7 @@ function unwaiveSameDayInspectionInArray(items, fee) {
 }
 function appendExpiredInspectToV1(ot, cloneResult, fee) {
   const row = buildExpiredInspectRow(fee);
-  const specHasExcl = (Array.isArray(ot.specItems) && ot.specItems.some(isExclusionRow))
-    || (Array.isArray(cloneResult.specItems) && cloneResult.specItems.some(isExclusionRow));
+  const specHasExcl = (Array.isArray(ot.specItems) && ot.specItems.some(isExclusionRow)) || (Array.isArray(cloneResult.specItems) && cloneResult.specItems.some(isExclusionRow));
   if (specHasExcl) {
     if (Array.isArray(ot.specItems)) ot.specItems.push({ ...row });
     if (Array.isArray(cloneResult.specItems) && cloneResult.specItems !== ot.specItems) cloneResult.specItems.push({ ...row });
@@ -149,9 +120,7 @@ function adjustV1ResultForExpiredCredit(clone, fee) {
   if (!ot) return false;
   const arrays = [ot.items, ot.specItems, clone.result.specItems].filter(Array.isArray);
   if (arrays.some(hasPaidInspectionLine)) return false;
-  const unwaived = arrays.reduce((hit, arr) => unwaiveSameDayInspectionInArray(arr, fee) || hit, false);
-  const added = unwaived || appendExpiredInspectToV1(ot, clone.result, fee);
-  if (!added) return false;
+  if (!(arrays.reduce((hit, arr) => unwaiveSameDayInspectionInArray(arr, fee) || hit, false) || appendExpiredInspectToV1(ot, clone.result, fee))) return false;
   ot.total = Math.round(((Number(ot.total) || 0) + fee) * 100) / 100;
   if (Number(clone.onetimeTotalBase) > 0) clone.onetimeTotalBase = Math.round((Number(clone.onetimeTotalBase) + fee) * 100) / 100;
   return true;
@@ -160,27 +129,33 @@ function adjustEngineResultForExpiredCredit(clone, fee) {
   const items = clone.engineResult?.lineItems;
   if (!Array.isArray(items) || hasPaidInspectionLine(items)) return false;
   if (!unwaiveSameDayInspectionInArray(items, fee)) items.push(buildExpiredInspectRow(fee));
+  const summary = clone.engineResult.summary;
+  if (summary && Number.isFinite(Number(summary.oneTimeTotal))) summary.oneTimeTotal = Math.round((Number(summary.oneTimeTotal) + fee) * 100) / 100;
   const totals = clone.engineResult.totals;
   if (totals && Number.isFinite(Number(totals.oneTime))) totals.oneTime = Math.round((Number(totals.oneTime) + fee) * 100) / 100;
   return true;
 }
-const clearStaleSendSnapshotBundle = (clone) => {
-  if (!clone?.sendSnapshot || typeof clone.sendSnapshot !== 'object') return;
-  clone.sendSnapshot = { ...clone.sendSnapshot };
-  delete clone.sendSnapshot.pricingBundle;
-  delete clone.sendSnapshot.pricingBundleError;
-};
+const clearStaleSendSnapshotBundle = (clone) => { if (clone?.sendSnapshot && typeof clone.sendSnapshot === 'object') { clone.sendSnapshot = { ...clone.sendSnapshot }; delete clone.sendSnapshot.pricingBundle; delete clone.sendSnapshot.pricingBundleError; } };
 const replayDateOpts = (deps = {}) => ({ acceptedAt: deps.storedEstimateRow?.accepted_at || deps.storedEstimateRow?.price_locked_at || null, now: deps.now });
+const hasAuthoritativePaidInspection = (root) => [root?.result?.oneTime?.items, root?.result?.oneTime?.specItems, root?.result?.specItems, root?.engineResult?.lineItems].some(hasPaidInspectionLine);
+const isAlreadyRestored = (root) => root?.sameDayInspectionFeeRestored === true && hasAuthoritativePaidInspection(root);
 function resolvedExpiredOneTimeTotal(estData, fallbackEstimate = null) {
-  const root = normalizeStored(estData);
-  const candidate = root?.result?.oneTime?.total ?? root?.engineResult?.totals?.oneTime ?? root?.onetimeTotalBase ?? fallbackEstimate?.onetime_total;
-  return Number.isFinite(Number(candidate)) && Number(candidate) > 0 ? Math.round(Number(candidate) * 100) / 100 : null;
+  const root = normalizeStored(estData) || {};
+  const candidates = [root.result?.oneTime?.total, root.engineResult?.summary?.oneTimeTotal, root.engineResult?.totals?.oneTime, root.onetimeTotalBase, fallbackEstimate?.onetime_total];
+  const hit = candidates.find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
+  return hit !== undefined ? Math.round(Number(hit) * 100) / 100 : null;
 }
 function hasUnreplayableFixedManualDiscount(root) {
   if (root?.operatorPriceAdjustment || root?.engineInputs?.manualDiscount || root?.inputs?.manualDiscount) return false;
   const { storedManualDiscountCandidates, storedManualDiscountForReplay } = require('../estimate-manual-discount-replay');
   const fixed = storedManualDiscountCandidates(root).find((d) => d && typeof d === 'object' && d.type === 'FIXED' && Number(d.value) > 0);
   return Boolean(fixed && !storedManualDiscountForReplay(root));
+}
+function hasDiscountablePercentModifier(root) {
+  if (!root || typeof root !== 'object') return false;
+  if (root.result?.isRecurringCustomer === true || root.engineResult?.isRecurringCustomer === true || root.membershipSnapshot?.isExistingCustomer === true) return true;
+  if (root.operatorPriceAdjustment?.type === 'PERCENT') return true;
+  return require('../estimate-manual-discount-replay').storedManualDiscountForReplay(root)?.type === 'PERCENT';
 }
 function mergeRecomputedExpiredCredit(root, recomputed) {
   const clone = structuredClone(root);
@@ -199,7 +174,7 @@ function mergeRecomputedExpiredCredit(root, recomputed) {
 function withExpiredSameDayInspectionFee(estData, estimate, now = new Date()) {
   if (!hasExpiredSameDayWholeHomeCredit(estData, estimate, now)) return estData;
   const root = normalizeStored(estData);
-  if (!root || root.sameDayInspectionFeeRestored === true || (!root.result?.oneTime && !root.engineResult?.lineItems)) return estData;
+  if (!root || isAlreadyRestored(root) || (!root.result?.oneTime && !root.engineResult?.lineItems)) return estData;
   const fee = Number(require('./constants').RODENT?.inspection?.fee || 75);
   const clone = structuredClone(root);
   const adjustedV1 = adjustV1ResultForExpiredCredit(clone, fee);
@@ -220,13 +195,16 @@ const expiredReplayDeps = (root, estimate, now, opts) => ({
 async function refreshExpiredSameDayCreditWithEngine(estData, estimate, opts = {}) {
   const now = opts.now || new Date();
   const root = hasExpiredSameDayWholeHomeCredit(estData, estimate, now) ? normalizeStored(estData) : null;
-  if (!root || root.sameDayInspectionFeeRestored === true) return estData;
+  if (!root || isAlreadyRestored(root)) return estData;
   const src = hasUnreplayableFixedManualDiscount(root) ? null : expiredReplaySource(root);
   if (src) {
     try {
       const rec = await require('../admin-estimate-persistence').serverRecomputeFromEstimateData(src, expiredReplayDeps(root, estimate, now, opts));
       if (rec?.recomputed === true) return mergeRecomputedExpiredCredit(root, rec);
-    } catch { /* fall back to gross fee restore below */ }
+    } catch { /* handled below */ }
+  }
+  if (opts.strictDiscountReplay === true && hasDiscountablePercentModifier(root)) {
+    throw Object.assign(new Error('This discounted quote needs a quick refresh before acceptance — please reopen it in the estimate builder.'), { status: 409, statusCode: 409, code: 'SAME_DAY_CREDIT_REPLAY_REQUIRED', isOperational: true });
   }
   return withExpiredSameDayInspectionFee(root, estimate, now);
 }
@@ -239,15 +217,30 @@ async function resolveExpiredSameDayPricingContext(estData, rawEstData, estimate
     : { ...estimate, estimate_data: estDataForPricing, ...(nextOneTime > 0 ? { onetime_total: nextOneTime } : {}) };
   return { estDataForPricing, estimateForPricing, changed };
 }
-const EXPIRED_PRICING_KEYS = ['result', 'engineResult', 'summary', 'onetimeTotalBase', 'pricingMetadata', 'sendSnapshot', 'sameDayInspectionFeeRestored'];
-function pickExpiredPricingFields(src) {
-  const out = {};
-  for (const k of EXPIRED_PRICING_KEYS) { if (src && src[k] !== undefined) out[k] = src[k]; }
+function mergeExpiredResultPreservingCadence(baseResult, refreshedResult) {
+  if (!refreshedResult) return baseResult;
+  if (!baseResult || typeof baseResult !== 'object') return refreshedResult;
+  return {
+    ...baseResult,
+    ...(refreshedResult.oneTime ? { oneTime: refreshedResult.oneTime } : {}),
+    ...(refreshedResult.specItems ? { specItems: refreshedResult.specItems } : {}),
+    ...(refreshedResult.manualDiscount ? { manualDiscount: refreshedResult.manualDiscount } : {}),
+    ...(refreshedResult.pricingMetadata ? { pricingMetadata: refreshedResult.pricingMetadata } : {}),
+  };
+}
+function mergeExpiredPricingIntoAcceptData(base, src) {
+  const out = { ...base, sameDayInspectionFeeRestored: true };
+  if (src.result) out.result = mergeExpiredResultPreservingCadence(base.result, src.result);
+  if (src.engineResult) out.engineResult = src.engineResult;
+  if (src.summary?.manualDiscount && base.summary) out.summary = { ...base.summary, manualDiscount: src.summary.manualDiscount };
+  if (src.onetimeTotalBase !== undefined) out.onetimeTotalBase = src.onetimeTotalBase;
+  if (src.pricingMetadata) out.pricingMetadata = src.pricingMetadata;
+  if (src.sendSnapshot) out.sendSnapshot = src.sendSnapshot;
   return out;
 }
 function applyExpiredSameDayCreditToAcceptUpdates(estData, estimate, estDataForPricing, oneTimeTotal, acceptedUpdates) {
   if (estDataForPricing === estData) return;
-  const merged = acceptedUpdates.estimate_data ? { ...(normalizeStored(acceptedUpdates.estimate_data) || {}), ...pickExpiredPricingFields(estDataForPricing) } : estDataForPricing;
+  const merged = acceptedUpdates.estimate_data ? mergeExpiredPricingIntoAcceptData(normalizeStored(acceptedUpdates.estimate_data) || {}, estDataForPricing) : estDataForPricing;
   acceptedUpdates.estimate_data = JSON.stringify(merged);
   const finalOneTime = resolvedExpiredOneTimeTotal(estDataForPricing, estimate) || Number(oneTimeTotal || 0);
   if (finalOneTime > 0 && Number(estimate.onetime_total || 0) !== finalOneTime) acceptedUpdates.onetime_total = finalOneTime;
@@ -256,7 +249,7 @@ async function reconcileExpiredSameDayCreditOnManualRow(locked, database = null,
   if (!locked || typeof locked !== 'object') return locked;
   const rawData = normalizeStored(locked.estimate_data);
   if (!rawData) return locked;
-  const refreshed = await refreshExpiredSameDayCreditWithEngine(rawData, locked, { ...opts, database });
+  const refreshed = await refreshExpiredSameDayCreditWithEngine(rawData, locked, { strictDiscountReplay: true, ...opts, database });
   if (refreshed === rawData) return locked;
   const onetimeTotal = resolvedExpiredOneTimeTotal(refreshed, locked);
   return { ...locked, estimate_data: refreshed, ...(onetimeTotal > 0 ? { onetime_total: onetimeTotal } : {}), _expiredSameDayCreditReconciled: { estimateData: refreshed, onetimeTotal } };

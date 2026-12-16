@@ -121,6 +121,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'memberFreeTier1Wasp',
   'legacyMemberFreeTier1Wasp',
   'memberFreeTier1WaspUsage',
+  'sameDayInspectionFeeRestored',
 ]);
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];

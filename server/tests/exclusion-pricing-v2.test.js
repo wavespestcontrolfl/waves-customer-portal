@@ -479,5 +479,37 @@ describe('GATE_EXCLUSION_PRICING_V2: floors, 1.5x multipliers, $75 credit, bundl
     expect(rawCalls).toHaveLength(1);
     expect(rawCalls[0].sql).toContain('jsonb_set(?::jsonb');
     expect(JSON.parse(rawCalls[0].bindings[0]).result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
+
+    // Local Codex P0 hardening:
+    // (1) engine-only summary.oneTimeTotal updates $795 -> $870
+    const engineOnlyFresh = generateEstimate(baseInput({
+      homeSqFt: 1400, footprint: 1400, exclusionSameDayCreditDateEt: '2026-12-15',
+      services: { exclusion: { pricingVersion: 'v2', sealScope: 'whole_home', standardWireMeshPoints: 2 } },
+    }));
+    const engineOnlyRow = { id: 'est-eng', status: 'sent', onetime_total: 795, accepted_at: null, estimate_data: { engineResult: engineOnlyFresh } };
+    const engineOnlyReconciled = await reconcileExpiredSameDayCreditOnManualRow(engineOnlyRow, null, { now: nextDay, recomputeDeps: { needsSync: () => false } });
+    expect(engineOnlyReconciled.onetime_total).toBe(870);
+    expect(engineOnlyReconciled.estimate_data.engineResult.summary.oneTimeTotal).toBe(870);
+
+    // (2) failed authoritative discount replay refuses (409) instead of gross overcharge ($782.17)
+    const noReplayInputsDiscounted = { result: sameDayMapped, summary: { manualDiscount: sameDayMapped.manualDiscount }, onetimeTotalBase: sameDayMapped.oneTime.total };
+    await expect(refreshExpiredSameDayCreditWithEngine(
+      noReplayInputsDiscounted,
+      { id: 'est-fail', accepted_at: null },
+      { now: nextDay, strictDiscountReplay: true },
+    )).rejects.toMatchObject({ status: 409, code: 'SAME_DAY_CREDIT_REPLAY_REQUIRED' });
+
+    // (3) expiry merge onto acceptedUpdates preserves selected recurring cadence (e.g., 12-visit mosquito)
+    const cadenceUpdates = { estimate_data: JSON.stringify({ selectedFrequency: 'mosquito_12', result: { recurring: { services: [{ service: 'mosquito', visits: 12 }] }, oneTime: sameDayMapped.oneTime } }) };
+    applyExpiredSameDayCreditToAcceptUpdates(storedMapped, { onetime_total: sameDayMapped.oneTime.total }, refreshed, authoritativeNextDayMapped.oneTime.total, cadenceUpdates);
+    const mergedCadence = JSON.parse(cadenceUpdates.estimate_data);
+    expect(mergedCadence.result.recurring.services[0].visits).toBe(12);
+    expect(mergedCadence.result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
+
+    // (4) client-spoofed sameDayInspectionFeeRestored:true without paid inspection line cannot bypass expiry
+    const spoofed = { ...storedMapped, sameDayInspectionFeeRestored: true };
+    const unspoofed = await refreshExpiredSameDayCreditWithEngine(spoofed, { id: 'est-spoof', accepted_at: null }, { now: nextDay, recomputeDeps: { needsSync: () => false } });
+    expect(unspoofed.result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
+    expect(sanitizeClientIdentityFields({ sameDayInspectionFeeRestored: true }).sameDayInspectionFeeRestored).toBeUndefined();
   });
 });

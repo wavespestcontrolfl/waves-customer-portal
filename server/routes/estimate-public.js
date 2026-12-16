@@ -11157,7 +11157,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     ) {
       return res.status(409).json({ error: 'existing appointment belongs to a different customer' });
     }
-    const { estDataForPricing, estimateForPricing } = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(estData, rawEstData, estimate);
+    const { estDataForPricing, estimateForPricing } = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(estData, rawEstData, estimate, { strictDiscountReplay: true });
     const pricingBundle = await buildPricingBundle(estimateForPricing);
     // Frozen-restart cadence rule (GH r22 P1, relaxing the r21 guard): the
     // estimate page ALWAYS serializes selectedFrequency — it falls back to
@@ -21102,7 +21102,7 @@ function isAdminIp(ip) {
 // rawEngineInputs (raw stored inputs, no replay injection) now lives in
 // estimate-floor-signal-replay alongside the signal readers that use it —
 // they must not recurse through the injection below, which consults them.
-function extractEngineInputs(estData, estimate) {
+function extractEngineInputs(estData, estimate, now) {
   const base = rawEngineInputs(estData);
   if (!base) return null;
   // Saved floor-state replay (pre-push codex P0, round 9 on #2827): every
@@ -21116,7 +21116,7 @@ function extractEngineInputs(estData, estimate) {
   // savedEstimateReplay: a stored estimate re-priced as sold, so the lawn pricer's v13 bahia review
   // (which parks NEW bahia quotes) leaves an estimate that was already sent alone. An estimate the
   // caller knows was never issued (buildPricingBundleInner marks it) is not sold: it keeps the review.
-  const out = { ...base, ...savedFloorReplayOverrides(estData, estimate), savedEstimateReplay: estData[UNISSUED_ESTIMATE] !== true };
+  const out = { ...base, ...savedFloorReplayOverrides(estData, estimate, now), savedEstimateReplay: estData[UNISSUED_ESTIMATE] !== true };
   // Existing-customer reprice: replay the prior qualifying services persisted at
   // save so any public recompute (bundle CTA, frequency slider) keeps the
   // COMBINED WaveGuard tier instead of reverting to this estimate's services
@@ -21190,11 +21190,11 @@ function extractEngineInputs(estData, estimate) {
 
 // Input-level floor overrides for an engine replay of this stored estimate.
 // Only keys with an actual saved signal are set (absence = replay live).
-function savedFloorReplayOverrides(estData, estimate = null) {
+function savedFloorReplayOverrides(estData, estimate = null, now) {
   // Lawn cost floor, lawn program minimum and pest program floor — the same
   // reader serverRecomputeFromEstimateData's replaySavedPricingKnobs branch
   // uses, so the authoritative recompute resolves what this read resolves.
-  const overrides = { ...savedFloorReplaySignals(estData, { acceptedAt: estimate?.accepted_at || null }) };
+  const overrides = { ...savedFloorReplaySignals(estData, { acceptedAt: estimate?.accepted_at || null, now }) };
   const tsKnobs = require('../services/estimate-tree-shrub-knob-replay')
     .treeShrubKnobSignalForReplay(estData);
   if (tsKnobs) overrides.treeShrubPricingKnobs = tsKnobs;
@@ -31144,8 +31144,8 @@ function addMissingBilledPerApplicationFlags(bundle) {
 // P1): the flags in this bundle and the cta.monthlyBilled beside it are read
 // by the same page, and a lookup that succeeds for one call and fails for the
 // other would tell it two contradictory things about the same plan.
-async function buildPricingBundle(estimate, { monthlyBilled = null } = {}) {
-  let bundle = await buildPricingBundleInner(estimate);
+async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
+  let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
   // A bedroom-band offer freezes the engine's own verdict beside its rows, so a link served from the snapshot alone (no inputs, no
   // lines) keeps the band's one-time path at display and acceptance instead of the new footprint rule (isBedroomBandEstimate).
@@ -31185,7 +31185,7 @@ async function buildPricingBundle(estimate, { monthlyBilled = null } = {}) {
 // Pure; also read by the admin Pipeline card, which shows an open offer's
 // per-application price only when the page would sell exactly that snapshot.
 // The plan-start mint publishes a quote only when this returns true.
-function sentSnapshotServesAsIs(snapshotBundle, estimate, estData) {
+function sentSnapshotServesAsIs(snapshotBundle, estimate, estData, now = new Date()) {
   return Boolean(snapshotBundle)
     && Array.isArray(snapshotBundle.frequencies)
     && (pricingBundleMatchesEstimateTotals(snapshotBundle, estimate)
@@ -31220,7 +31220,7 @@ function sentSnapshotServesAsIs(snapshotBundle, estimate, estData) {
     // builders — fast-pathing them would bill the undiscounted row a
     // discounted quote displayed. Already-netted legacy snapshots pass.
     && !pricingBundleLacksManualDiscountNetting(snapshotBundle, estData, estimate)
-    && !require('../services/pricing-engine/exclusion-pricing-v2').hasExpiredSameDayWholeHomeCredit(estData, estimate);
+    && !require('../services/pricing-engine/exclusion-pricing-v2').hasExpiredSameDayWholeHomeCredit(estData, estimate, now);
 }
 
 function waveguardSetupFeeQuote(estData) {
@@ -31274,15 +31274,15 @@ function planOrSameDayCreditForcesReactView(estimate, estData) {
   );
 }
 
-function cachedBundleServesAsIs(cached, estData, estimate) {
+function cachedBundleServesAsIs(cached, estData, estimate, now = new Date()) {
   return Boolean(cached) && !pricingBundleMissingRequiredSetupFee(cached, estData)
     && !pricingBundleLacksManualDiscountNetting(cached, estData, estimate)
-    && !require('../services/pricing-engine/exclusion-pricing-v2').hasExpiredSameDayWholeHomeCredit(estData, estimate);
+    && !require('../services/pricing-engine/exclusion-pricing-v2').hasExpiredSameDayWholeHomeCredit(estData, estimate, now);
 }
 
-async function buildPricingBundleInner(estimate) {
+async function buildPricingBundleInner(estimate, now = new Date()) {
   cleanupEstimatePricingCache();
-  const expiredPricingCtx = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(normalizeStoredEstimateData(estimate.estimate_data), null, estimate);
+  const expiredPricingCtx = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(normalizeStoredEstimateData(estimate.estimate_data), null, estimate, { now });
   const estData = expiredPricingCtx.estDataForPricing; estimate = expiredPricingCtx.estimateForPricing;
   // A row that was never issued (draft, scheduled, first send) is not sold: its replay keeps the
   // GATE_LAWN_V13 bahia review, so the send snapshot cannot price a new bahia plan unreviewed.
@@ -31388,7 +31388,7 @@ async function buildPricingBundleInner(estimate) {
       : payload;
   };
   const snapshotBundle = estData?.sendSnapshot?.pricingBundle;
-  if (sentSnapshotServesAsIs(snapshotBundle, estimate, estData)) {
+  if (sentSnapshotServesAsIs(snapshotBundle, estimate, estData, now)) {
     // Chokepoint stamp AFTER finalizePricingBundle (Codex r5 P0 on #4789):
     // attachPublicPricingContract rebuilds services[] split cards there and
     // would drop an earlier stamp. Never a price field, never written back;
@@ -31411,7 +31411,7 @@ async function buildPricingBundleInner(estimate) {
   // This also closes the 10-minute estimate-cache window when another server
   // process handled the Service Library edit.
   const v1 = readV1Shape(estData);
-  let engineInputs = v1 ? null : extractEngineInputs(estData, estimate);
+  let engineInputs = v1 ? null : extractEngineInputs(estData, estimate, now);
   if (engineInputs) {
     const hasRodentTrapping = !!engineInputs.services?.rodentTrapping;
     engineInputs = await require('../services/pricing-engine/trusted-catalog-pricing')
@@ -31423,7 +31423,7 @@ async function buildPricingBundleInner(estimate) {
   // Same missing-fee guard as the snapshot fast path: a cached bundle built
   // before the fee rule (or restored oddly) must not serve a first-visit
   // total the converter won't bill.
-  if (cachedBundleServesAsIs(cached, estData, estimate)) {
+  if (cachedBundleServesAsIs(cached, estData, estimate, now)) {
     // Stamped after finalize for the same reason as the snapshot path; a
     // cache entry written before this deploy must never serve a stale count.
     return stampTreeShrubPalmCount(
@@ -33091,7 +33091,7 @@ async function composeEstimateDataPayload(estimate, {
     // cta.monthlyBilled below are read by the same page, so resolving twice
     // risks handing it two different answers (pre-push audit P1).
     const monthlyBilledEstimate = await estimateRendersMonthlyBilling(estimate);
-    const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate });
+    const pricingNow = new Date(); const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate, now: pricingNow });
     const {
       defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
       recurringMultiHourOfficeSchedule, acceptance,
@@ -34091,7 +34091,7 @@ async function composeEstimateDataPayload(estimate, {
           require('../services/plan-offer-estimate').planOfferOf(estimate.estimate_data)),
         // Present only on a plan quote staff changed (staffChangedQuoteForData above): the accept's code and words.
         ...(staffChangedQuoteForData
-          ? { quoteRefusal: { code: staffChangedQuoteForData.code, error: staffChangedQuoteForData.message } } : {}), ...require('../services/pricing-engine/exclusion-pricing-v2').sameDayCreditDataFields(estimateDataForIntelligence, estimate),
+          ? { quoteRefusal: { code: staffChangedQuoteForData.code, error: staffChangedQuoteForData.message } } : {}), ...require('../services/pricing-engine/exclusion-pricing-v2').sameDayCreditDataFields(estimateDataForIntelligence, estimate, pricingNow),
         // What the customer booked (set at accept). Null for legacy accepts +
         // any non-accepted estimate; the accepted recap falls back to the
         // derived mode/frequency when null.
