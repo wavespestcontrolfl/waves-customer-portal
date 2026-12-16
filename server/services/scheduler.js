@@ -933,15 +933,6 @@ async function runMorningEstimateSweeps() {
   }
 }
 
-function visitRecipientReplayMeta(claimMeta) {
-  if (claimMeta.entry_point !== 'visit_text_recipient_deferred') return {};
-  return {
-    appointment_contact_role: String(claimMeta.appointment_contact_role || ''),
-    scheduled_service_id: claimMeta.scheduled_service_id,
-    ...(claimMeta.visit_recipient_source === 'admin_onsite_contact' ? { visit_recipient_source: 'admin_onsite_contact' } : {}),
-  };
-}
-
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -7168,7 +7159,9 @@ function initScheduledJobs() {
               ...(claimMeta.entry_point ? { original_entry_point: String(claimMeta.entry_point) } : {}),
               // A held visit-only text (call-visit-recipient.js) keeps the visit and the role it was written for, so a bounce of the
               // replay is recognised as that person's and never recovered by emailing the account holder.
-              ...visitRecipientReplayMeta(claimMeta),
+              ...(claimMeta.entry_point === 'visit_text_recipient_deferred'
+                ? { appointment_contact_role: String(claimMeta.appointment_contact_role || ''), scheduled_service_id: claimMeta.scheduled_service_id, visit_recipient_source: claimMeta.visit_recipient_source }
+                : {}),
               // The queued invoice notice's trusted dispute-hold exemption (an operator's send, the
               // customer's own accept) rides into the replay's stored Email context.
               ...(claimMeta.entry_point === 'invoice_send_deferred' && ['operator', 'customer'].includes(claimMeta.hold_exempt)

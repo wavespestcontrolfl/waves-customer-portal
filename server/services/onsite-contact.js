@@ -13,7 +13,7 @@ const ADMIN_ONSITE_SOURCE = 'admin_onsite_contact';
 const ADMIN_ONSITE_CONSENT_VERSION = 'third-party-provided-admin-entered';
 const PRECLAIM_MARKER = 'preclaimed_past_stage';
 const ENDED_EN_ROUTE_STATUSES = new Set(['en_route', 'on_site', 'completed']);
-const autoTextsGateLive = () => require('../config/feature-gates').onsiteContactAutoTextsLive() === true;
+const autoTextsGateLive = () => require('../config/feature-gates').onsiteContactAutoTextsLive?.() === true;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ONSITE_CONTACT_ROLES = Object.freeze({
   listing_agent: 'Listing agent', buyers_agent: "Buyer's agent", property_manager: 'Property manager',

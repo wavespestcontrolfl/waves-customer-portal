@@ -86,12 +86,12 @@ const lastTen = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 
 /** GATE_CALL_GIVEN_VISIT_TEXTS, read at call time. Every sender asks here, so one test double of feature-gates covers them all. */
 function gateLive() {
-  return require('../config/feature-gates').callGivenVisitTextsLive() === true;
+  return require('../config/feature-gates').callGivenVisitTextsLive?.() === true;
 }
 
 /** GATE_ONSITE_CONTACT_AUTO_TEXTS, read at call time (dark by default). Governs ONLY `admin_onsite_contact` rows. */
 function onsiteAutoTextsGateLive() {
-  return require('../config/feature-gates').onsiteContactAutoTextsLive() === true;
+  return require('../config/feature-gates').onsiteContactAutoTextsLive?.() === true;
 }
 
 /** True when either call-given visit texts OR admin on-site contact auto-texts are live. */

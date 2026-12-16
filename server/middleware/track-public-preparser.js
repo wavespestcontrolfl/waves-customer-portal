@@ -20,7 +20,7 @@ const FIRST_SEGMENT_RE = /^\/([^/]+)/;
 
 function recipientLinksLive() {
   const gates = require('../config/feature-gates');
-  return gates.callGivenVisitTextsLive() === true || gates.onsiteContactAutoTextsLive() === true;
+  return gates.callGivenVisitTextsLive?.() === true || gates.onsiteContactAutoTextsLive?.() === true;
 }
 
 // Express decodes the :token param once, so a percent-encoded token (`%76r_...`) reaches the route as the plain one. Decide on the
