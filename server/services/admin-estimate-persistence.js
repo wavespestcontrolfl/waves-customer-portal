@@ -1373,7 +1373,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     // next replay then read the overwritten stamps as the saved evidence.
     // Same reader, same tri-state: a signal absent here means replay live.
     Object.assign(v1Input, require('./estimate-floor-signal-replay')
-      .savedFloorReplaySignals(estimateData));
+      .savedFloorReplaySignals(estimateData, require('./pricing-engine/exclusion-pricing-v2').replayDateOpts(deps)));
     const tsKnobs = require('./estimate-tree-shrub-knob-replay')
       .treeShrubKnobSignalForReplay(estimateData);
     if (tsKnobs) v1Input.treeShrubPricingKnobs = tsKnobs;

@@ -1003,6 +1003,8 @@
         "services/estimate-proposal.js#roundDecimal (depth limit)",
         "services/estimate-result-container.js#collectors.mapped",
         "services/estimate-result-container.js#hasPricedLines",
+        "services/estimate-result-container.js#isRecord (depth limit)",
+        "services/estimate-result-container.js#isRodentExclusionRow (depth limit)",
         "services/product-costing.js#isWeightOrVolumeUnit (depth limit)",
         "services/product-costing.js#normalizeUnit (depth limit)",
         "utils/address-normalizer.js#cleanString (depth limit)",
@@ -1017,7 +1019,7 @@
         "utils/address-normalizer.js#titleCaseWords (depth limit)",
         "utils/estimate-claim-sql.js#dbc"
       ],
-      "hash": "01f727acd99c18259163ac0e454d5477"
+      "hash": "7bf0df6c66fb068c1ec9c6c8fcf57207"
     },
     {
       "endpoint": "/admin/estimates/source-performance",

@@ -725,11 +725,14 @@ function buildRodentBundleLine(bundle, componentTotal, discounted, savings) {
 // A component at $0 net no longer counts, so a credit that zeroes a component
 // drops to the right smaller package (or none). Savings are taken to the cent
 // from the bundled total because applyRodentBundle rounds them to dollars.
-function applyRodentPackage(lineItems, { commercial = false } = {}) {
+function applyRodentPackage(lineItems, { commercial = false, exclusionPricingV2 = false } = {}) {
   if (commercial) return;
   const { trap, exclusion, sanitation } = rodentBundleComponents(lineItems);
   const net = (item) => Math.max(0, serviceCreditLinePrice({ price: item?.priceAfterDiscount ?? item?.price }));
   const exclusionNet = exclusion.reduce((sum, i) => sum + net(i), 0);
+  // GATE_EXCLUSION_PRICING_V2 replaces 7%-10% rodent exclusion percentage bundle cuts
+  // (trap_exclusion, full_remediation) with the $75 same-day whole-home inspection credit.
+  if (exclusionPricingV2 && exclusionNet > 0) return;
   const bundle = selectRodentBundle({
     hasTrapping: net(trap) > 0,
     hasExclusion: exclusionNet > 0,
@@ -2100,7 +2103,7 @@ function generateEstimate(input) {
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
-    palmPricingV2: resolvePalmPricingV2(input),
+    palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
     // revision), so the next revision and replay keep them there while the older lines keep theirs.
@@ -3395,8 +3398,7 @@ function generateEstimate(input) {
     const hasRodentServiceOptIn = !!(
       services.rodentTrapping || services.sanitation
     );
-    const isV2 = services.exclusion.pricingVersion === 'v2';
-    if (isV2) {
+    if (services.exclusion.pricingVersion === 'v2') {
       const result = priceRodentExclusionV2({
         standardWireMeshPoints: services.exclusion.standardWireMeshPoints || 0,
         advancedWireMeshPoints: services.exclusion.advancedWireMeshPoints || 0,
@@ -3405,17 +3407,15 @@ function generateEstimate(input) {
         customBirdBoxes: services.exclusion.customBirdBoxes || 0,
         meshSoftLF: services.exclusion.meshSoftLF || 0,
         meshConcreteLF: services.exclusion.meshConcreteLF || 0,
-        waiveInspection: services.exclusion.waiveInspection || false,
+        waiveInspection: require('./exclusion-pricing-v2').exclusionWaivesEmbeddedInspection(services, input),
         hasServiceOptIn: hasRodentServiceOptIn,
         waveGuardMember: hasRodentWaveGuardMember,
         approvedTotalForWaiver: services.exclusion.approvedTotal || 0,
         urgency: services.exclusion.urgency || 'ROUTINE',
         afterHours: services.exclusion.afterHours || false,
-        // Two or more stories: the roof/high points take the two-story factor (owner 2026-11-26), unless the quote was
-        // priced before the rule (input.legacyTwoStoryRoof, derived from the estimate's own stamp).
         stories: services.exclusion.stories || property.stories || 1,
         legacyTwoStory: legacyTwoStoryRoof(input, 'rodent_exclusion'),
-        legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_exclusion'),
+        legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_exclusion'), exclusionPricingV2: require('./exclusion-pricing-v2').resolveExclusionPricingV2(input), sameDayWholeHomeEligible: require('./exclusion-pricing-v2').resolveSameDayWholeHomeEligible(input),
         ...wholeHomeSeal,
         ...(wholeHomeSeal ? { roofType: exclusionRoofType(wholeHomeSeal.roofType) } : {}),
         ...roofStyle,
@@ -3443,7 +3443,7 @@ function generateEstimate(input) {
         roofType: services.exclusion.roofType || property.roofType || 'shingle',
         constructionType: services.exclusion.constructionType
           || property.constructionMaterial || 'block',
-        waiveInspection: services.exclusion.waiveInspection || false,
+        waiveInspection: require('./exclusion-pricing-v2').exclusionWaivesEmbeddedInspection(services, input),
         hasServiceOptIn: hasRodentServiceOptIn,
         waveGuardMember: hasRodentWaveGuardMember,
         approvedTotalForWaiver: services.exclusion.approvedTotal || 0,
@@ -3532,7 +3532,7 @@ function generateEstimate(input) {
   if (services.rodentInspection && !useCommercialManualQuote(services.rodentInspection, 'pest_control', { scopedOneTime: true })) {
     lineItems.push(priceRodentInspection({
       waveGuardMember: hasRodentWaveGuardMember,
-      legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_inspection'),
+      legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_inspection'), wholeHomeExclusionCredit: require('./exclusion-pricing-v2').wholeHomeInspectionCreditApplies(require('./exclusion-pricing-v2').resolveExclusionPricingV2(input), rodentExclusionV2Summary, input),
     }));
   }
 
@@ -3980,7 +3980,7 @@ function generateEstimate(input) {
   // The package line carries the savings; the component lines keep their own
   // net prices. It runs here, after the percentage pass, staff overrides and
   // staff credits, so it is priced on what each component actually costs.
-  applyRodentPackage(lineItems, { commercial: propertyIsCommercial });
+  applyRodentPackage(lineItems, { commercial: propertyIsCommercial, exclusionPricingV2: require('./exclusion-pricing-v2').resolveExclusionPricingV2(input) });
   const recurringItems = lineItems.filter(i => i.annual);
   const pricedNonRecurringItems = lineItems.filter(i => !i.annual && !isUnpricedQuoteOnlyLine(i));
   const oneTimeItems = pricedNonRecurringItems.filter(i => i.price && !i.total);
@@ -4429,7 +4429,7 @@ function generateEstimate(input) {
   // the rules that priced them.
   for (const line of lineItems) {
     if (line && TWO_STORY_ROOF_SERVICES.has(line.service)) line.legacyTwoStoryRoof = legacyTwoStoryRoof(input, line.service);
-    stampRodentAudit1202OnLine(line, input);
+    stampRodentAudit1202OnLine(line, input); require('./exclusion-pricing-v2').stampExclusionPricingV2OnLine(line, input);
     if (line && WDO_FLAT_SERVICES.has(line.service)) line.legacyWdoFlat = legacyWdoFlat(input, line.service);
     if (line && SPECIALTY_1126_SERVICES.has(line.service)) line.legacySpecialty1126 = legacySpecialty1126(input, line.service);
     if (line && ONE_TIME_PEST_RULE_SERVICES.has(line.service)) line.legacyOneTimePestBuffer = legacyOneTimePestBuffer(input, line.service);
@@ -4442,7 +4442,7 @@ function generateEstimate(input) {
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }
 
-  const { stampLineItemDurations, attachDurationLaborReports } = require('./service-duration');
+  const { stampLineItemDurations, attachDurationLaborReports } = require('./service-duration'); require('./exclusion-pricing-v2').stampSameDayCreditOnEstimate(pricingMetadata, lineItems, rodentExclusionV2Summary);
   stampLineItemDurations(lineItems, property);
   attachDurationLaborReports(lineItems, {
     laborRate: GLOBAL.LABOR_RATE,

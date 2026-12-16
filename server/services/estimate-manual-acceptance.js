@@ -918,7 +918,7 @@ async function revalidateLockedRow(trx, ctx, estimate) {
   const locked = freshLinkRow ? { ...estimate, ...freshLinkRow } : estimate;
   await assertAddOnsAcceptable(trx, locked, { billingTerm: ctx.billingTerm, bookedAppointmentIds: ctx.bookedAppointmentIds });
   await assertNotQuarantined(trx, freshLinkRow, lockedEstimateData(freshLinkRow));
-  return locked;
+  return require('./pricing-engine/exclusion-pricing-v2').reconcileExpiredSameDayCreditOnManualRow(locked, trx);
 }
 
 // An add-on estimate for a customer who already has a live plan must not open
@@ -1099,7 +1099,7 @@ function acceptedRowUpdates(trx, estimate) {
       : "jsonb_set(COALESCE(estimate_data, '{}'::jsonb), '{pricingAuthorityAtLock}', to_jsonb(UPPER(COALESCE(pricing_authority, 'NULL'))))"),
   };
   if (!estimate.sent_at) updates.sent_at = now;
-  return updates;
+  return require('./pricing-engine/exclusion-pricing-v2').applyExpiredSameDayCreditToManualUpdates(trx, estimate, updates, promoteRateReviewEvidence);
 }
 
 // Step 4: claim the row. The whereNull(price_locked_at) guard means a claimed
