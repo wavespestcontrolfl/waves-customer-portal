@@ -277,11 +277,13 @@ const V3_CHIPS = [
 // when estimates_v2_status_pills is on, PIPELINE_AND_RISK_FILTERS otherwise).
 const CALL_LIST_CHIPS = [
   { key: "call_today", label: "Call today" },
+  { key: "awaiting_approval", label: "Awaiting approval" },
   { key: "needs_scheduling", label: "Needs visit" },
   { key: "pick_reason", label: "Pick reason" },
 ];
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
+  awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
   needs_scheduling: (e) => !e.archivedAt && e.status === "accepted" && e.needsScheduling === true,
   pick_reason: (e) => isPickReasonEstimate(e),
 };
@@ -290,8 +292,29 @@ function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "needs_scheduling" || searchParams.get("filter") === "needs_scheduling") {
     return "needs_scheduling";
   }
+  if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
   if (searchParams.get("filter") === "drafts") return "drafts";
   return null;
+}
+function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage }) {
+  const count = (estimates || []).filter((e) => isAwaitingApprovalEstimate(e)).length;
+  const active = filter === "awaiting_approval";
+  return (
+    <div className="mb-3 flex items-center gap-2 flex-wrap">
+      <Button
+        type="button"
+        size="sm"
+        variant={active ? "primary" : "secondary"}
+        aria-pressed={active}
+        onClick={() => {
+          setFilter(active ? "all" : "awaiting_approval");
+          setPage?.(1);
+        }}
+      >
+        Awaiting approval ({count})
+      </Button>
+    </div>
+  );
 }
 function estimateDollarTotal(estimate) {
   const candidates = [
@@ -654,9 +677,8 @@ function estimateFilterLabel(filter) {
   if (filter === "sent_group") return "Sent";
   if (filter === "follow_up_overdue") return "Follow-up overdue";
   if (filter === "going_cold") return "Going cold";
-  if (filter === "call_today") return "Call today";
-  if (filter === "needs_scheduling") return "Needs visit";
-  if (filter === "pick_reason") return "Pick reason";
+  const callListChip = CALL_LIST_CHIPS.find((c) => c.key === filter);
+  if (callListChip) return callListChip.label;
   if (filter === "pricing_warning") return "Pricing warnings";
   return PIPELINE_AND_RISK_FILTERS.find((f) => f.key === filter)?.label;
 }
@@ -2879,11 +2901,9 @@ function EstimatePipelineViewV2({
               </Button>
             )}{" "}
           </div>
-          <ViewErrorNote
-            message={callOutcomesUnreadNote(estimates, filter)}
-            className="mb-2"
-          />
+          <ViewErrorNote message={callOutcomesUnreadNote(estimates, filter)} className="mb-2" />
           {/* Estimates list */}
+          <AwaitingApprovalFilterButton estimates={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
           <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
@@ -3994,6 +4014,14 @@ function canFollowUpEstimate(estimate) {
     !estimate.undeliveredSelfServe
   );
 }
+function isAwaitingApprovalEstimate(estimate, nowMs = Date.now()) {
+  if (!estimate || !canFollowUpEstimate(estimate)) return false;
+  if (estimate.acceptedAt || estimate.hasAcceptanceRecord || estimate.declinedAt) return false;
+  const sent = Date.parse(estimate.sentAt);
+  if (!Number.isFinite(sent) || sent > nowMs) return false;
+  if (estimate.scheduledAt && !(Date.parse(estimate.scheduledAt) <= nowMs)) return false;
+  return !estimate.expiresAt || Date.parse(estimate.expiresAt) > nowMs;
+}
 function canToggleEstimateOptions(estimate) {
   return (
     !estimate.archivedAt &&
@@ -4040,6 +4068,11 @@ function ViewErrorNote({ message, className }) {
   );
 }
 
+function MobileSentAgeLine({ show, sentAt }) {
+  if (!show || !sentAt || !Number.isFinite(new Date(sentAt).getTime())) return null;
+  return <span className="text-14 text-ink-secondary">Sent {timeAgo(sentAt)}</span>;
+}
+
 // Row in the mobile list. The customer summary is one explicit button and the
 // communication/action controls are siblings. Keeping the card itself
 // non-interactive avoids nesting buttons and links inside a role="button" row.
@@ -4070,6 +4103,7 @@ export function MobileEstimateRow({
   onCallOutcome,
   callOutcomeSaving = false,
   onFollowUp,
+  showSentAge,
 }) {
   const navigate = useNavigate();
   const sendEstimateFromPipeline = useEstimateSend();
@@ -4296,10 +4330,9 @@ export function MobileEstimateRow({
             </div>
           )}
           <EstimateSoldByRow estimate={estimate} onChanged={onSoldByChanged} />
+          <MobileSentAgeLine show={showSentAge} sentAt={estimate.sentAt} />
           {estimate.lastCallOutcome && (
-            <span className="text-ui-body text-ink-tertiary">
-              {callOutcomeLine(estimate.lastCallOutcome)}
-            </span>
+            <span className="text-ui-body text-ink-tertiary">{callOutcomeLine(estimate.lastCallOutcome)}</span>
           )}
           {stillDecidingLine(estimate.stillDeciding) && (
             <span className="text-ui-body text-ink-tertiary">
@@ -5095,12 +5128,7 @@ function EstimatesMobileListView({
               onMarkAccepted={markEstimateAccepted}
               onMarkAnnualPrepayAccepted={markEstimateAnnualPrepayAccepted}
               onDeleted={refreshEstimates}
-              onAudit={(estimate, focus = "all") =>
-                setAuditTarget({
-                  estimate,
-                  focus,
-                })
-              }
+              onAudit={(estimate, focus = "all") => setAuditTarget({ estimate, focus })}
               onSendBooking={sendBookingLink}
               onArchive={archiveEstimateMobile}
               onUnarchive={unarchiveEstimateMobile}
@@ -5120,6 +5148,7 @@ function EstimatesMobileListView({
               onCallOutcome={filter === "call_today" ? callOutcomes.save : undefined}
               callOutcomeSaving={callOutcomes.saving.has(e.id)}
               onFollowUp={setFollowUpTarget}
+              showSentAge={filter === "awaiting_approval"}
             />
           ))}
         </div>

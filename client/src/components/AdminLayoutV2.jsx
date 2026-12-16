@@ -1,3 +1,4 @@
+import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
 import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
@@ -117,6 +118,7 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
         to={path}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          beginTabTiming(active ? null : item.id);
           // Same stale-mark guard as the sidebar: a no-op re-tap
           // fires no route change and must not leave a mark.
           if (`${location.pathname}${location.search}` !== path) {
@@ -180,6 +182,7 @@ function MobilePageTitle({ title }) {
 }
 
 function WorkspaceOutlet({ user, unreadConversations, phoneTitle }) {
+  useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
       <Outlet context={{ user, unreadConversations }} />

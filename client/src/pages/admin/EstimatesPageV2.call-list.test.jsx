@@ -746,3 +746,130 @@ it("sends an expired offer whose customer booked another way to Closed, not Acti
   expect(v3ChipMatches({ status: "declined", disposition: "converted_other_path" }, "closed")).toBe(true);
   expect(v3ChipMatches({ status: "viewed", disposition: "converted_other_path" }, "closed")).toBe(false);
 });
+
+function buildAwaitingApprovalFixture() {
+  const base = (id, name, extra = {}) => ({
+    id,
+    token: `token-${id}`,
+    status: "sent",
+    customerId: `customer-${id}`,
+    customerName: name,
+    customerPhone: "+19415550199",
+    address: "10 Fixture Lane",
+    monthlyTotal: 55,
+    createdAt: ago(3 * DAY),
+    sentAt: ago(2 * DAY),
+    expiresAt: new Date(Date.now() + 7 * DAY).toISOString(),
+    serviceLines: [],
+    ...extra,
+  });
+  return [
+    base("aw-viewed", "Viewed Pending", {
+      status: "viewed",
+      createdAt: ago(1 * DAY),
+      sentAt: ago(4 * HOUR),
+      viewedAt: ago(2 * HOUR),
+      lastViewedAt: ago(2 * HOUR),
+    }),
+    base("aw-sent", "Sent Pending", {
+      status: "sent",
+      createdAt: ago(5 * DAY),
+      sentAt: ago(2 * DAY),
+      scheduledAt: ago(3 * DAY),
+      expiresAt: null,
+    }),
+    base("ex-future", "Future send", { sentAt: new Date(Date.now() + HOUR).toISOString() }),
+    base("ex-bad-expiry", "Invalid expiry", { expiresAt: "invalid" }),
+    base("ex-no-sent", "Missing SentAt", { sentAt: null }),
+    base("ex-bad-sent", "Invalid SentAt", { sentAt: "not-a-date" }),
+    base("ex-status-expired", "Status Expired", { status: "expired", expiresAt: ago(DAY) }),
+    base("ex-past-expiry", "Past ExpiresAt", { status: "viewed", expiresAt: ago(HOUR) }),
+    base("ex-status-accepted", "Status Accepted", { status: "accepted", acceptedAt: ago(HOUR) }),
+    base("ex-accepted-at", "Has AcceptedAt", { status: "viewed", acceptedAt: ago(HOUR) }),
+    base("ex-acceptance-rec", "Has Acceptance Record", { status: "viewed", hasAcceptanceRecord: true }),
+    base("ex-status-declined", "Status Declined", { status: "declined", declinedAt: ago(HOUR) }),
+    base("ex-declined-at", "Has DeclinedAt", { status: "sent", declinedAt: ago(HOUR) }),
+    base("ex-status-scheduled", "Status Scheduled", { status: "scheduled", scheduledAt: new Date(Date.now() + HOUR).toISOString() }),
+    base("ex-scheduled-at", "Has ScheduledAt", { status: "sent", scheduledAt: new Date(Date.now() + HOUR).toISOString() }),
+    base("ex-archived", "Archived Sent", { archivedAt: ago(HOUR) }),
+    base("ex-self-serve", "Undelivered Self-Serve", { status: "viewed", source: "plan_start", undeliveredSelfServe: true }),
+  ];
+}
+
+it.each([
+  ["status pills off", false],
+  ["status pills on", true],
+])("(desktop, %s) Awaiting approval filter button lists only valid open sent offers and excludes terminal/invalid rows", async (_label, pills) => {
+  flags.estimates_v2_status_pills = pills;
+  listRows = buildAwaitingApprovalFixture();
+  draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
+  const { container } = renderPage(1440);
+  await screen.findByText("Viewed Pending");
+
+  const btn = screen.getByRole("button", { name: "Awaiting approval (2)" });
+  expect(btn).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(btn);
+
+  await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
+  const activeBtn = screen.getByRole("button", { name: "Awaiting approval (2)" });
+  expect(activeBtn).toHaveAttribute("aria-pressed", "true");
+
+  // Clicking again clears back to all non-archived rows.
+  fireEvent.click(activeBtn);
+  await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
+  expect(screen.getByRole("button", { name: "Awaiting approval (2)" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it.each([
+  ["status pills off", false],
+  ["status pills on", true],
+])("(mobile, %s) Awaiting approval chip filters exclusions, preserves sort, and shows text-14 Sent age only in this filter", async (_label, pills) => {
+  flags.estimates_v2_status_pills = pills;
+  listRows = buildAwaitingApprovalFixture();
+  draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
+  const { container } = renderPage(390);
+  await screen.findByText("Viewed Pending");
+
+  // Outside Awaiting approval, mobile rows do not show the dedicated Sent age line.
+  expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
+  fireEvent.click(await screen.findByText("Awaiting approval (2)"));
+
+  await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
+  const viewedSentAge = within(rowOf(container, "aw-viewed")).getByText("Sent 4h ago");
+  expect(viewedSentAge).toHaveClass("text-14");
+  const sentSentAge = within(rowOf(container, "aw-sent")).getByText("Sent 2d ago");
+  expect(sentSentAge).toHaveClass("text-14");
+
+  // Switching back to All hides the mobile Sent age line again.
+  fireEvent.click(screen.getByRole("button", { name: /^Filter: Awaiting approval/ }));
+  fireEvent.click(await screen.findByText(/^All \(\d+\)$/));
+  await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
+  expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
+});
+
+it.each([
+  ["desktop, pills off", 1440, false],
+  ["desktop, pills on", 1440, true],
+  ["mobile, pills off", 390, false],
+  ["mobile, pills on", 390, true],
+])("(%s) ?filter=awaiting_approval opens directly on Awaiting approval, drops filter from URL, and survives flag flip", async (_label, width, pills) => {
+  flags.estimates_v2_status_pills = pills;
+  listRows = buildAwaitingApprovalFixture();
+  const { container, rerenderSame } = renderPage(width, "?tab=estimates&filter=awaiting_approval");
+  await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
+  expect(routerProbe.search).toBe("?tab=estimates");
+  if (width === 390) {
+    expect(within(rowOf(container, "aw-viewed")).getByText("Sent 4h ago")).toHaveClass("text-14");
+  }
+  flags.estimates_v2_status_pills = !pills;
+  rerenderSame();
+  await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
+});
+
+it("(desktop) empty Awaiting approval state labels the filter clearly", async () => {
+  listRows = buildAwaitingApprovalFixture().filter((r) => !r.id.startsWith("aw-"));
+  renderPage(1440, "?tab=estimates&filter=awaiting_approval");
+  expect(await screen.findByText(/No estimates in "Awaiting approval"/)).toBeInTheDocument();
+});

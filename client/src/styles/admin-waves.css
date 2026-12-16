@@ -247,3 +247,15 @@
     padding-inline: 2px;
   }
 }
+
+/* Staff dialogs render in a portal, outside the navigation shell. */
+@media (max-width: 767px) {
+  html.admin-app:has(.admin-shell-v2) [data-modal-panel="true"] :is(input, select, textarea).ui-control:not([type="checkbox"], [type="radio"], [type="hidden"], .tech-field *),
+  .admin-shell-v2 .staff-settings :is(input, select, textarea).ui-control:not([type="checkbox"], [type="radio"], [type="hidden"]) {
+    font-size: 16px;
+    min-height: 44px;
+    max-width: 100%;
+  }
+  html.admin-app:has(.admin-shell-v2) [data-modal-panel="true"] button.ui-control:not(.tech-field *) { min-height: 44px; }
+  .admin-shell-v2.staff-visit-move .ui-card { border-radius: 12px; }
+}

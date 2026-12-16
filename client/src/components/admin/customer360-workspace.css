@@ -204,7 +204,13 @@
   .c360-operational-summary h3 { font-size: 20px; }
 }
 
-.c360-service-records { scroll-margin-top: 100px; }
+.c360-service-records,
+.c360-estimates,
+.c360-invoices-heading { scroll-margin-top: calc(100px + env(safe-area-inset-top, 0px)); }
+.c360-estimates:focus:not(:focus-visible),
+.c360-invoices-heading:focus:not(:focus-visible) { outline: none; }
+.c360-estimates:focus-visible,
+.c360-invoices-heading:focus-visible { outline: 2px solid var(--waves-ocean); outline-offset: 4px; border-radius: 6px; }
 
 .c360-embedded > .c360-panel { overflow-anchor: none; }
 
@@ -243,8 +249,8 @@
   .c360-workspace .c360-glance-item + .c360-glance-item { border-top: 1px solid var(--border-default); }
   .c360-workspace .c360-glance-value { text-align: right; }
   .c360-workspace .c360-glance-sub { display: none; }
-  .c360-workspace .c360-glance-jumps { margin-top: 0; gap: 5px; }
-  .c360-workspace .c360-glance-jump { flex: 1 1 auto; padding-inline: 6px; gap: 4px; }
+  .c360-workspace .c360-glance-jumps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 0; gap: 8px; }
+  .c360-workspace .c360-glance-jump { width: 100%; min-width: 0; min-height: 44px; padding-inline: 10px; gap: 6px; }
   .c360-workspace .c360-glance-jump[aria-haspopup] { display: none; }
 }
 @media (max-width: 359px) {

@@ -1,3 +1,4 @@
+import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // client/src/pages/admin/CustomersPageV2.jsx
@@ -2122,6 +2123,11 @@ function navigationDiscardsDraft(current, target, { draftActive, isAdmin }) {
 // page has never heard of, …).
 const ELSEWHERE_PATHNAME = "elsewhere";
 
+function useDirectoryScroll(options) {
+  useTabReady("customers", options.active, options.ready);
+  useAdminTableScroll(options);
+}
+
 export default function CustomersPageV2() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
@@ -2697,7 +2703,7 @@ export default function CustomersPageV2() {
     }));
   };
 
-  useAdminTableScroll({
+  useDirectoryScroll({
     enabled: savedViewController.available,
     active: view === "directory" && !selected360Id && !isNewCustomerRoute,
     ready: !loading && !error,

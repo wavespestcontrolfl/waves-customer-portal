@@ -1535,3 +1535,26 @@ it("opening another row leaves the first row's Undo in place", async () => {
   expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   expect(readPosts("/messages/read-all")).toHaveLength(0);
 });
+
+it.each([
+  ["linked customer", { customerId: "acct-2" }, "admin", true],
+  ["unknown message", {}, "admin", false],
+  ["shared phone", { customerId: "acct-1" }, "admin", false],
+  ["conflicting link", { customerId: "acct-2", linkedCustomerId: "acct-1" }, "admin", false],
+  ["technician", { customerId: "acct-2" }, "technician", false],
+])("offers a booking handoff only from a consistent office thread (%s)", async (_, identity, role, visible) => {
+  messages = [
+    { ...inbound("new", "Can I book?"), customerId: "acct-2", customerName: "Test Account" },
+    { ...inbound("old", "Earlier text"), ...identity, createdAt: "2024-06-30T12:00:00Z" },
+  ];
+  render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { role, id: "fixture" } }} />}>
+    <Route path="*" element={<SmsTab active />} />
+  </Route></Routes></MemoryRouter>);
+  await tick();
+  fireEvent.click(screen.getByText("Can I book?"));
+  const link = screen.queryByRole("link", { name: /Book visit/ });
+  if (!visible) return expect(link).toBeNull();
+  expect(link).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=acct-2");
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+});

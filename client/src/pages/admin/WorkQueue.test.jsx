@@ -100,6 +100,8 @@ describe("CommunicationsPageV2 Queue tab gating and lazy load", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Queue/ }));
     expect(await screen.findByText("Pat Queue")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Quotes awaiting approval" }))
+      .toHaveAttribute("href", "/admin/pipeline?tab=estimates&filter=awaiting_approval");
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/admin/leads/followup-queue"))).toBe(true);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/ai/admin/calls?days=7&limit=50&include_month=0"))).toBe(true);
   });

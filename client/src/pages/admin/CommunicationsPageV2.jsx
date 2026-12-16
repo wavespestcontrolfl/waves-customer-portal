@@ -1,3 +1,4 @@
+import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
 // Monochrome V2 of CommunicationsPage. Strict 1:1 on endpoints, payloads,
 // state shape, threading logic, unread tracking, and AI-draft flow.
@@ -150,6 +151,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   Badge,
   Button,
+  buttonStyles,
   Card,
   Checkbox,
   Dialog,
@@ -782,6 +784,54 @@ function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadDat
     setMessages((prev) => mergeSmsMessages(prev, refreshedMessages, { reconcileHousehold: true }));
   }
   void loadData(searchRef.current, { refresh: true });
+}
+
+function ThreadLockNotice({ threadLock, onOverride }) {
+  if (!threadLock) return null;
+  return (
+    <div className="grid grid-cols-[1fr_auto] md:flex items-center gap-x-2 px-3 py-2 bg-zinc-50 border-hairline border-zinc-900 rounded-sm mb-3">
+      <Badge tone="strong" className="justify-self-start">Locked</Badge>
+      <span className="col-span-2 row-start-2 text-ui-label text-zinc-900 flex-1 min-w-0 break-words">
+        Replying from <strong>{threadLock.label}</strong>{" "}to continue
+        thread with {threadLock.contactPhone}
+      </span>
+      <Button
+        variant="ghost"
+        onClick={onOverride}
+        className="text-ui-body md:text-ui-caption min-h-[44px] md:min-h-0 inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
+      >
+        Override
+      </Button>
+    </div>
+  );
+}
+
+// A phone thread can cover several accounts. Never seed a booking from
+// the displayed name, a household guess or only the newest message.
+function ThreadBookingLink({ view, thread, isAdmin, toNumber, selectedCustomerId }) {
+  if (view !== "conversation") return null;
+  const id = thread?.customerId;
+  if (!isAdmin || !id || !thread.customerName || !Array.isArray(thread.messages)) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(id) || spamTagState(thread, { canAct: false }).spamTagged) return null;
+  if (selectedCustomerId && selectedCustomerId !== id) return null;
+  if (toNumber && smsThreadKey(toNumber) !== smsThreadKey(thread.contactPhone)) return null;
+  if (!thread.messages.some((message) => message.direction === "inbound")) return null;
+  if (!thread.messages.every((message) => message.customerId === id
+    && (!message.linkedCustomerId || message.linkedCustomerId === id)
+    && (!message.householdContact || message.householdContact.customerId === id))) return null;
+  return (
+    <div className="mb-3 flex min-w-0 items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 bg-white p-2 pl-3">
+      <div className="min-w-0 break-words text-14 font-medium text-ink-primary">{thread.customerName}</div>
+      <a
+        href={`/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={buttonStyles({ variant: "primary", density: "comfortable", className: "min-h-11 shrink-0" })}
+      >
+        Book visit<span className="sr-only"> for {thread.customerName} in a new tab</span>
+      </a>
+    </div>
+  );
 }
 
 function ConversationViewV2({
@@ -3611,6 +3661,7 @@ export function SmsTab({
       </div>
     ) : null;
 
+  useTabReady("communications", active, !customer, !loading, !smsLoadError);
   if (loading) {
     return (
       <div className="p-10 text-center text-13 text-ink-secondary">
@@ -3645,7 +3696,15 @@ export function SmsTab({
           {customerHistoryError}
         </ActionFeedback>
       )}
-      {!customer && <SmsInboxToolbar composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose} refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })} loadError={smsLoadError} statsError={smsStatsError} />}
+      {!customer && (
+        <>
+          <SmsInboxToolbar composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose}
+            refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+            loadError={smsLoadError} statsError={smsStatsError} />
+          <ThreadBookingLink view={smsView} thread={activeThread} isAdmin={smsIsAdminRole}
+            toNumber={toNumber} selectedCustomerId={selectedCustomerId} />
+        </>
+      )}
       {/* Stats + auto-reply */}
       {!customer && !smsIsTechnicianRole && stats && <div className="hidden md:flex items-center gap-2 mb-4 flex-wrap">
         {" "}
@@ -3713,24 +3772,7 @@ export function SmsTab({
         <fieldset ref={composerRef} disabled={sending} className="m-0 min-w-0 border-0 p-0">
         {" "}
         {customer && <h3 className="mb-4 text-18 font-medium">Text message</h3>}
-        {/* PR 4 — thread-reply lock banner */}
-        {threadLock && (
-          <div className="flex items-center gap-2 px-3 py-2 bg-zinc-50 border-hairline border-zinc-900 rounded-sm mb-3">
-            {" "}
-            <Badge tone="strong">Locked</Badge>{" "}
-            <span className="text-ui-label text-zinc-900 flex-1">
-              Replying from <strong>{threadLock.label}</strong>{" "}to continue
-              thread with {threadLock.contactPhone}
-            </span>{" "}
-            <Button
-              variant="ghost"
-              onClick={() => setThreadLock(null)}
-              className="text-ui-body md:text-ui-caption min-h-[44px] md:min-h-0 inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
-            >
-              Override
-            </Button>{" "}
-          </div>
-        )}
+        <ThreadLockNotice threadLock={threadLock} onOverride={() => setThreadLock(null)} />
         <Field label={<>From{threadLock && " (locked to thread)"}</>} className="mb-3">
         <Select
           aria-label="Send from"

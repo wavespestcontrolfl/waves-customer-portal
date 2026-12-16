@@ -2,12 +2,38 @@
 // Latest communication card: a technician's thread loads from the SMS log (its own customers only), so the card
 // shows the latest text like an admin's. Access notes: a technician is pointed to the visit card.
 import React from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import Customer360Summary from "./Customer360Summary";
+import Customer360ProfileV2 from "./Customer360ProfileV2";
 
-afterEach(cleanup);
+vi.mock("./StickyActionBar", async (importOriginal) => ({
+  ...await importOriginal(),
+  CustomerActionBar: () => null,
+}));
+vi.mock("./AuthenticatedCallAudio", () => ({ default: () => null }));
+vi.mock("./CustomerRequestsPanel", () => ({ default: () => null }));
+vi.mock("./CallBridgeLink", () => ({
+  default: ({ children }) => <span>{children}</span>,
+  callViaBridge: vi.fn(),
+}));
+vi.mock("../../pages/admin/SchedulePage", () => ({
+  ZoneMarkingStep: () => null,
+  StationMarkingStep: () => null,
+}));
+vi.mock("../../hooks/useFeatureFlag", () => ({
+  useFeatureFlagReady: () => ({ enabled: false, ready: true }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function renderSummary(props) {
   return render(
@@ -185,5 +211,189 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
     cleanup();
     renderSummary({ isAdmin: true, customer: { id: "customer-b", phone: "" } });
     expect(within(screen.getByRole("group", { name: "Quick access" })).queryByRole("button", { name: /Conversation/ })).not.toBeInTheDocument();
+  });
+
+  it("places admin-only Estimates and Invoices shortcuts directly after History and hides them from non-admins", () => {
+    const onTab = vi.fn();
+    renderSummary({
+      isAdmin: true,
+      balance: { complete: true, openBalance: 85, overdueCount: 0, overdueBalance: 0 },
+      onTab,
+    });
+
+    const jumps = screen.getByRole("group", { name: "Quick access" });
+    const labels = within(jumps).getAllByRole("button").map((btn) => btn.textContent.trim());
+    expect(labels).toEqual(["Notes", "Conversation", "History", "Estimates", "Invoices"]);
+
+    fireEvent.click(within(jumps).getByRole("button", { name: "Estimates" }));
+    expect(onTab).toHaveBeenLastCalledWith("billing", ".c360-estimates");
+
+    fireEvent.click(within(jumps).getByRole("button", { name: "Invoices" }));
+    expect(onTab).toHaveBeenLastCalledWith("billing", ".c360-invoices-heading");
+
+    fireEvent.click(within(screen.getByRole("region", { name: "At a glance" })).getByRole("button", { name: /Balance/ }));
+    expect(onTab).toHaveBeenLastCalledWith("billing");
+
+    cleanup();
+    renderSummary({ isAdmin: false });
+    const techJumps = screen.getByRole("group", { name: "Quick access" });
+    expect(within(techJumps).queryByRole("button", { name: "Estimates" })).not.toBeInTheDocument();
+    expect(within(techJumps).queryByRole("button", { name: "Invoices" })).not.toBeInTheDocument();
+    expect(within(techJumps).getAllByRole("button").map((btn) => btn.textContent.trim())).toEqual([
+      "Notes",
+      "Conversation",
+      "History",
+    ]);
+  });
+});
+
+function jsonResponse(body, status = 200) {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+}
+
+function stubEmbeddedCustomerFetch() {
+  vi.stubGlobal("fetch", vi.fn((url) => {
+    const path = String(url).split("?")[0];
+    if (path.endsWith("/customer-a")) {
+      return jsonResponse({
+        customer: {
+          id: "customer-a",
+          firstName: "Avery",
+          lastName: "Customer",
+          phone: "+19415550100",
+          address: { line1: "1 Main St", city: "Naples", state: "FL", zip: "34102" },
+          active: true,
+          billingMode: "per_application",
+        },
+        billingSummary: { complete: true, openBalance: 120, overdueCount: 0, overdueBalance: 0 },
+        estimates: [{ id: "est-1", estimate_slug: "EST-100", service_interest: "Quarterly Pest", status: "sent" }],
+        invoices: [{ id: "inv-1", invoice_number: "INV-100", amount_due: 120, amount_paid: 0, status: "sent", created_at: "2026-12-01T12:00:00Z" }],
+        notificationPrefs: {},
+        preferences: {},
+        healthScore: {},
+        cards: [],
+        paymentMethodConsents: [],
+        contracts: [],
+        photos: [],
+        customerDiscounts: [],
+        complianceRecords: [],
+        nutrientLedger: {},
+        services: [],
+        payments: [],
+        scheduled: [],
+        upcomingScheduled: [],
+        accountProperties: [],
+        annualPrepayTerms: [],
+      });
+    }
+    if (path.endsWith("/autopay-state")) return jsonResponse({ state: "none" });
+    if (path.endsWith("/credits")) return jsonResponse({ balance: 0, ledger: [] });
+    return jsonResponse({ comms: [], timeline: [], commitments: [], hasMore: false, has_more: false });
+  }));
+}
+
+describe("Customer360ProfileV2 embedded Quick access billing shortcuts", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("waves_admin_token", "test-token");
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    }));
+  });
+
+  it("jumps admins from Quick access to Estimates and Invoices with scroll and focus while preserving Balance", async ({ onTestFinished }) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" }));
+    stubEmbeddedCustomerFetch();
+    const original = { scrollIntoView: Element.prototype.scrollIntoView, scrollTo: Element.prototype.scrollTo };
+    onTestFinished(() => Object.assign(Element.prototype, original));
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo;
+
+    render(
+      <MemoryRouter>
+        <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />
+      </MemoryRouter>,
+    );
+
+    const jumps = await screen.findByRole("group", { name: "Quick access" });
+    fireEvent.click(within(jumps).getByRole("button", { name: "Estimates" }));
+
+    const estimatesSection = await waitFor(() => {
+      const el = document.querySelector(".c360-estimates");
+      expect(el).toBeInTheDocument();
+      return el;
+    });
+    await waitFor(() => expect(document.activeElement).toBe(estimatesSection));
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
+
+    scrollIntoView.mockClear();
+    fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    const summaryJumps = await screen.findByRole("group", { name: "Quick access" });
+    fireEvent.click(within(summaryJumps).getByRole("button", { name: "Invoices" }));
+
+    const invoicesHeading = await waitFor(() => {
+      const el = document.querySelector(".c360-invoices-heading");
+      expect(el).toBeInTheDocument();
+      return el;
+    });
+    await waitFor(() => expect(document.activeElement).toBe(invoicesHeading));
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
+
+    scrollIntoView.mockClear();
+    scrollTo.mockClear();
+    fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    const glance = await screen.findByRole("region", { name: "At a glance" });
+    fireEvent.click(within(glance).getByRole("button", { name: /Balance/ }));
+
+    await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("omits Estimates and Invoices Quick access shortcuts for non-admin staff", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    stubEmbeddedCustomerFetch();
+
+    render(
+      <MemoryRouter>
+        <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />
+      </MemoryRouter>,
+    );
+
+    const jumps = await screen.findByRole("group", { name: "Quick access" });
+    expect(within(jumps).getByRole("button", { name: "Notes" })).toBeInTheDocument();
+    expect(within(jumps).getByRole("button", { name: "History" })).toBeInTheDocument();
+    expect(within(jumps).queryByRole("button", { name: "Estimates" })).not.toBeInTheDocument();
+    expect(within(jumps).queryByRole("button", { name: "Invoices" })).not.toBeInTheDocument();
+  });
+
+  it("keeps phone jump targets at 44px and below sticky headers", () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(resolve(process.cwd(), "src/components/admin/customer360-workspace.css"), "utf8");
+    document.head.appendChild(style);
+    const rules = Array.from(style.sheet.cssRules);
+    style.remove();
+    const phone = rules.findLast((rule) => rule.media?.mediaText === "(max-width: 767px)");
+    const styleFor = (selector) => Array.from(phone.cssRules).find((r) => r.selectorText === selector).style;
+    const layout = styleFor(".c360-workspace .c360-glance-jumps");
+    expect(layout.display).toBe("grid");
+    expect(layout.getPropertyValue("grid-template-columns")).toMatch(/repeat\(2, *minmax\(0, *1fr\)\)/);
+    expect(styleFor(".c360-workspace .c360-glance-jump").getPropertyValue("min-height")).toBe("44px");
+    expect(styleFor(".c360-workspace .c360-glance-jump[aria-haspopup]").display).toBe("none");
+    for (const selector of [".c360-invoices-heading", ".c360-estimates"]) {
+      const target = rules.findLast((rule) => rule.selectorText?.split(/,\s*/).includes(selector));
+      expect(target.style.getPropertyValue("scroll-margin-top")).toContain("100px");
+    }
   });
 });
