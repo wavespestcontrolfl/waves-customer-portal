@@ -11639,6 +11639,7 @@ function priceStingingInsect(options = {}) {
 //   urgency / afterHours:      passed to applyUrgency
 function isExclusionInspectionWaived(options, workSubtotal, ins) {
   if (options.waiveInspection || options.hasServiceOptIn) return true;
+  if (options.exclusionPricingV2 === true && options.sealScope === 'whole_home' && options.sameDayWholeHomeEligible === true) return true;
   if (Number(options.approvedTotalForWaiver || 0) >= ins.waiveIfApprovedTotalOver) return true;
   if (options.legacyRodentAudit1202 === true) return false;
   return options.waveGuardMember === true || workSubtotal >= ins.waiveIfApprovedTotalOver;
@@ -11732,7 +11733,11 @@ function wholeHomeSealTerms(options = {}) {
   // onetime_exclusion.minimums_by_home_sqft, hydrated by db-bridge) reaches whole-home quotes.
   // A saved estimate's quote-time minimum (frozenMinimum) beats the live table; older rows without one use it.
   const frozen = Number(options.frozenMinimum) > 0 ? Number(options.frozenMinimum) : null;
-  const minimum = frozen ?? _bracketLookup(sqFt, SPECIALTY.exclusion.minimumsByHomeSqFt, 'maxSqFt').minimum;
+  const { wholeHomeMinimumV2 } = require('./exclusion-pricing-v2');
+  const liveMinimum = options.exclusionPricingV2 === true
+    ? wholeHomeMinimumV2(sqFt)
+    : _bracketLookup(sqFt, SPECIALTY.exclusion.minimumsByHomeSqFt, 'maxSqFt').minimum;
+  const minimum = frozen ?? liveMinimum;
   return {
     minimum,
     homeSqFt: sqFt,
@@ -11788,8 +11793,15 @@ function roofStyleTerms(options, cfg) {
     style,
     tile,
     barrel,
-    // One tile multiplier source: the Settings-hydrated value the legacy pricer reads, the code constant only when it is missing.
-    multiplier: tile ? positive(options.frozenTileMultiplier, positive(SPECIALTY.exclusion.roofMultipliers?.tile, cfg.tileRoofMultiplier)) : 1,
+    // One tile multiplier source: quote-time frozen rate first, else V2 1.5x when GATE_EXCLUSION_PRICING_V2 is live, else Settings/code default.
+    multiplier: tile
+      ? positive(
+        options.frozenTileMultiplier,
+        options.exclusionPricingV2 === true
+          ? require('./exclusion-pricing-v2').EXCLUSION_PRICING_V2_TILE_MULTIPLIER
+          : positive(SPECIALTY.exclusion.roofMultipliers?.tile, cfg.tileRoofMultiplier),
+      )
+      : 1,
     eaveFt: barrel ? Math.max(0, Number(options.barrelEaveFt) || 0) : 0,
     perFt: positive(options.frozenBarrelPerFt, cfg.barrelEaveClosure.perFt),
     minimum: positive(options.frozenBarrelMinimum, cfg.barrelEaveClosure.minimum),
@@ -11873,7 +11885,7 @@ function priceRodentExclusionV2(options = {}) {
   // bird boxes, linear mesh, the barrel closure, the job floor and the inspection never take it. A quote priced before
   // the rule keeps its price: options.legacyTwoStory (from input.legacyTwoStoryRoof, the estimate-level rule stamp the
   // estimate engine reads, see estimate-floor-signal-replay.js) drops the factor. Stories come from the inputs being priced.
-  const twoStoryRaw = Number(cfg.modifiers && cfg.modifiers.twoStory);
+  const twoStoryRaw = require('./exclusion-pricing-v2').twoStoryMultiplierForExclusion(options, cfg);
   const twoStoryFactor = options.legacyTwoStory !== true && Number(options.stories) >= 2 && twoStoryRaw > 0 ? twoStoryRaw : 1;
   const advancedPointRate = cfg.wireMeshPoints.advancedRoofHigh * (roof ? roof.multiplier : 1) * twoStoryFactor;
 
@@ -11908,7 +11920,7 @@ function priceRodentExclusionV2(options = {}) {
   const installPrice = Math.max(floor, Math.round(rawInstall));
   const installWithUrgency = applyUrgency(installPrice, urgency, afterHours, options.legacyUrgency === true);
 
-  const inspectionWaived = isExclusionInspectionWaived(options, installWithUrgency, ins);
+  const inspectionWaived = isExclusionInspectionWaived(options, installWithUrgency, ins); const sameDayCreditApplied = require('./exclusion-pricing-v2').wasWaivedSolelyBySameDayCredit(options, installWithUrgency, ins);
   const inspectionFee = inspectionWaived ? 0 : ins.fee;
 
   const total = installWithUrgency + inspectionFee;
@@ -12019,7 +12031,7 @@ function priceRodentExclusionV2(options = {}) {
       detail: componentDetail,
       pricingVersion: 'RODENT_EXCLUSION_V2_MESH_BIRD_BOX',
       ...(jobEstimatedOnSiteMinutes ? { jobEstimatedOnSiteMinutes } : {}),
-      ...guaranteeFields,
+      ...guaranteeFields, ...require('./exclusion-pricing-v2').sameDayCreditLineFields(sameDayCreditApplied),
     });
   };
   const unitParts = (pairs) => pairs.filter(([count]) => count > 0)
@@ -12125,7 +12137,7 @@ function priceRodentExclusionV2(options = {}) {
     ...exclusionDurationFields,
     warrantyEligible: true,
     exclusionCompleted: total > 0,
-    ...guaranteeFields,
+    ...guaranteeFields, ...require('./exclusion-pricing-v2').sameDayCreditLineFields(sameDayCreditApplied),
     // Barrel tile picked with no measured eave: no closure line, and the tool says it needs a measurement.
     ...(barrelNeedsMeasurement ? { barrelClosureNeedsMeasurement: true } : {}),
   };
@@ -12151,6 +12163,19 @@ function priceRodentInspection(options = {}) {
       excludeFromPctDiscount: true,
       creditableWithinDays: ins.creditableWithinDays,
       detail: 'FREE Rodent Assessment — included for active WaveGuard members',
+    };
+  }
+  if (options && options.wholeHomeExclusionCredit === true) {
+    return {
+      service: 'rodent_inspection',
+      name: 'Rodent Inspection',
+      price: 0,
+      waived: true,
+      waiveReason: 'whole_home_exclusion_same_day_credit',
+      discountable: false,
+      excludeFromPctDiscount: true,
+      creditableWithinDays: ins.creditableWithinDays,
+      detail: `$${ins.fee} Rodent Inspection credited toward same-day whole-home exclusion`,
     };
   }
   return {

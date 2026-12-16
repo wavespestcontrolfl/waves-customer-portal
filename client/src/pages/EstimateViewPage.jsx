@@ -6566,6 +6566,8 @@ function AuthoredProposalExclusionCard({ studio, address }) {
   if (!hasExclusionStudio(studio)) return null;
   return <section style={estimateCard()}><ExclusionWorkDiagram studio={studio} address={address} variant="card" /></section>;
 }
+const sameDayCreditAcceptField = (data) => (data?.estimate?.sameDayCreditActive !== undefined ? { acceptedSameDayCreditActive: data.estimate.sameDayCreditActive } : {});
+const isRefreshableTermsOrCredit409 = (code) => code === 'TERMS_VERSION_STALE' || code === 'SAME_DAY_CREDIT_EXPIRED';
 
 function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = null }) {
   const { token } = useParams();
@@ -8805,7 +8807,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           prepayChargeAcknowledgedMethodKey: prepayChargeAckRef.current?.methodKey ?? undefined,
           // Attests the quote step's authorization checkbox was checked
           // (auto-satisfy accepts — Codex #3492 r11); server-enforced.
-          prepayChargeConsentAccepted: prepayChargeAckRef.current?.consentAccepted === true ? true : undefined,
+          ...sameDayCreditAcceptField(data), prepayChargeConsentAccepted: prepayChargeAckRef.current?.consentAccepted === true ? true : undefined,
           // GATE_PAF_PREPAY: attests the after-first-visit authorization the
           // quote step displayed; sent only when the quote named it.
           prepayChargeConsentVariant: prepayChargeAckRef.current?.consentVariant ?? undefined,
@@ -8940,7 +8942,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             await loadEstimate({ preserveSelection: true });
             throw new Error(body.error || CONSUMER_NOTICE_HINT);
           }
-          if (body.code === 'TERMS_VERSION_STALE') {
+          if (isRefreshableTermsOrCredit409(body.code)) {
             // The acceptance copy changed since this tab loaded — refetch so
             // the line above Accept is the one the server will record, keep
             // the reservation, preference and plan selections, and ask for

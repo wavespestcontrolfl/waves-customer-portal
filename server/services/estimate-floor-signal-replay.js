@@ -900,6 +900,7 @@ const FROZEN_RULE_STAMPS = [
   ['pestPlanLargeHomeBrackets', (data) => pestPlanLargeHomeBracketsSignal(data)],
   ['oneTimePestLargeHomeBrackets', (data) => oneTimePestLargeHomeBracketsSignal(data)],
   ['oneTimePestMemberPerkUnclamped', (data) => oneTimePestMemberPerkUnclampSignal(data)],
+  ['exclusionPricingV2', (data) => require('./pricing-engine/exclusion-pricing-v2').readExplicitExclusionPricingV2Stamp(data)],
 ];
 
 // Before a send snapshot's pricing bundle is dropped (a tier change, a relabel), freeze the rule stamps its prices were read
@@ -928,6 +929,7 @@ function freezeSnapshotRuleStamps(estData) {
   }
   const bundledChoice = estData.sendSnapshot.pricingBundle?.oneTimePestChoice;
   if (bundledChoice && !estData.sendSnapshot.oneTimePestChoice) frozen.oneTimePestChoice = bundledChoice;
+  require('./pricing-engine/exclusion-pricing-v2').attachFrozenSameDayDate(estData, frozen);
   // The bedroom-band verdict rides the bundle the same way.
   if (estData.sendSnapshot.pricingBundle?.bandPricedPest === true && estData.sendSnapshot.bandPricedPest !== true) frozen.bandPricedPest = true;
   if (Object.keys(frozen).length) estData.sendSnapshot = { ...estData.sendSnapshot, ...frozen };
@@ -1126,7 +1128,7 @@ function savedPalmReplaySignals(estData) {
   };
 }
 
-function savedFloorReplaySignals(estData) {
+function savedFloorReplaySignals(estData, opts) {
   const saved = estData || {};
   const signals = savedPalmReplaySignals(estData);
   const lawnArm = estimateLawnFloorArmed(estData);
@@ -1172,7 +1174,7 @@ function savedFloorReplaySignals(estData) {
   signals.oneTimePestLargeHomeBracketsReplay = typeof oneTimeLargeBrackets === 'boolean' ? oneTimeLargeBrackets : undefined;
   const memberPerkUnclamp = oneTimePestMemberPerkUnclampSignal(estData);
   signals.oneTimePestMemberPerkUnclampedReplay = typeof memberPerkUnclamp === 'boolean' ? memberPerkUnclamp : undefined;
-  Object.assign(signals, savedYear1PrepayNoPercentSignal(estData));
+  Object.assign(signals, savedYear1PrepayNoPercentSignal(estData), require('./pricing-engine/exclusion-pricing-v2').savedExclusionPricingV2ReplayObject(estData, opts));
   return signals;
 }
 
