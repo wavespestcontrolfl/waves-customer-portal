@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import ExclusionStudioModal from './ExclusionStudioModal';
 import ExclusionStudioLauncher, { applyStudioPricingToForm } from './ExclusionStudioLauncher';
 
@@ -202,5 +202,60 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Publish to Present' }).disabled).toBe(true);
+  });
+
+  it('splits >29-vertex starter outlines without dropping perimeter and refreshes default pin captions on category change', async () => {
+    // 40-vertex circle (center 0.5,0.5, radius 0.3 in 60m x 60m frame => ~370 ft circumference)
+    const poly40 = Array.from({ length: 40 }, (_, i) => {
+      const a = (i / 40) * Math.PI * 2;
+      return { x: Number((0.5 + Math.cos(a) * 0.3).toFixed(4)), y: Number((0.5 + Math.sin(a) * 0.3).toFixed(4)) };
+    });
+    const fullClosed = [...poly40, poly40[0]];
+    let fullMeters = 0;
+    for (let i = 1; i < fullClosed.length; i += 1) {
+      fullMeters += Math.hypot((fullClosed[i].x - fullClosed[i - 1].x) * 60, (fullClosed[i - 1].y - fullClosed[i].y) * 60);
+    }
+    const expectedFt = Math.round((fullMeters / 0.3048) * 10) / 10;
+
+    adminFetchMock.mockResolvedValueOnce({
+      image_url: 'data:image/jpeg;base64,ZmFrZQ==',
+      imagery_meta: { label: 'Sarasota 2025', year: '2025', frame: { groundWidthM: 60, groundHeightM: 60 } },
+      starter_footprint: { source: 'Sarasota GIS', perimeterFt: expectedFt, points: [...poly40, poly40[0]] },
+      reference_links: { streetView: 'https://maps.google.com', appleLookAround: 'https://maps.apple.com' },
+    });
+
+    const onApply = vi.fn();
+    render(<ExclusionStudioModal open estimateId="est-r2" address="900 Gulf Blvd" lat={27.3} lng={-82.5} county="Sarasota" onApply={onApply} onClose={() => {}} />);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Use Outline as Barrel Eave' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Use Outline as Barrel Eave' }));
+
+    // Place a pin -> change category from standard_point to custom_bird_box -> default caption updates
+    fireEvent.click(screen.getByRole('button', { name: 'Entry Pin' }));
+    const stage = stubStageRect();
+    tapStage(stage, 21, 160, 160);
+    await waitFor(() => expect(screen.getByTestId('studio-pin-editor')).toBeTruthy());
+    const select = screen.getByLabelText('Entry point category');
+    const captionInput = screen.getByLabelText('Homeowner caption');
+    expect(captionInput.value).toContain('galvanized steel wire mesh');
+
+    fireEvent.change(select, { target: { value: 'custom_bird_box' } });
+    expect(captionInput.value).toContain('oversized metal bird box');
+
+    // Custom caption typed by staff MUST survive subsequent category changes
+    fireEvent.change(captionInput, { target: { value: 'South lanai fascia gap' } });
+    fireEvent.change(select, { target: { value: 'tile_high_bird_box' } });
+    expect(captionInput.value).toBe('South lanai fascia gap');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Quote' }));
+    const preview = screen.getByTestId('studio-apply-preview');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply to Quote' }));
+
+    await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+    const { studio, pricingInputs } = onApply.mock.calls[0][0];
+    expect(studio.runs).toHaveLength(2);
+    expect(studio.runs.every((r) => r.points.length <= 30)).toBe(true);
+    expect(pricingInputs.barrelEaveFt).toBeCloseTo(expectedFt, 0);
+    expect(studio.pins[0].label).toBe('South lanai fascia gap');
   });
 });

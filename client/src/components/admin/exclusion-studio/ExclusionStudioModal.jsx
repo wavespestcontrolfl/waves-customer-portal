@@ -27,16 +27,10 @@ function ApplyDiffPreview({ nextInputs, currentInputs, onConfirm, onCancel }) {
         <p className="text-14 text-zinc-600">Only confirmed work runs and entry pins update your quote. Unconfirmed starter outlines never price.</p>
         <div className="divide-y divide-zinc-100 border-y border-zinc-200">
           {rows.length ? rows.map(([label, prev, next]) => (
-            <div key={label} className="flex items-center justify-between py-1.5 text-14">
-              <span className="text-zinc-700">{label}</span>
-              <span className="font-medium text-zinc-900">{prev} &rarr; {next}</span>
-            </div>
+            <div key={label} className="flex items-center justify-between py-1.5 text-14"><span className="text-zinc-700">{label}</span><span className="font-medium text-zinc-900">{prev} &rarr; {next}</span></div>
           )) : <p className="py-2 text-14 text-zinc-500">No billable work items yet (advisory pins/notes only).</p>}
         </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onCancel} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Back</button>
-          <button type="button" onClick={onConfirm} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Apply to Quote</button>
-        </div>
+        <div className="flex justify-end gap-2"><button type="button" onClick={onCancel} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Back</button><button type="button" onClick={onConfirm} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Apply to Quote</button></div>
       </div>
     </div>
   );
@@ -52,10 +46,7 @@ function StudioHeader({ address, imageryLabel, syncState, showDiff, onOpenDiff, 
         </div>
         <p className="text-14 text-zinc-600 truncate">{address || 'Current property'}{imageryLabel ? ` · ${imageryLabel}` : ''}</p>
       </div>
-      <div className="flex items-center gap-2">
-        <button type="button" onClick={onClose} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Close</button>
-        <button type="button" disabled={showDiff} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Apply to Quote</button>
-      </div>
+      <div className="flex items-center gap-2"><button type="button" onClick={onClose} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Close</button><button type="button" disabled={showDiff} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Apply to Quote</button></div>
     </header>
   );
 }

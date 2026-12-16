@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { adminFetch } from '../../../utils/admin-fetch';
 import {
-  MAX_STUDIO_PINS, MAX_STUDIO_RUNS, RUN_KINDS,
+  MAX_RUN_POINTS, MAX_STUDIO_PINS, MAX_STUDIO_RUNS, RUN_KINDS,
   defaultPinCaption, loadStudioDraftOffline, measureNormalizedRunFeet,
   saveStudioDraftOffline, studioToPricingInputs,
 } from '../../../lib/exclusionStudioModel';
@@ -80,6 +80,18 @@ function useStudioDraftPersistence({ open, draftKey, address, initialStudio, run
   }, [open, draftKey, address, runs, pins]);
 }
 
+function splitClosedRunPoints(closed) {
+  if (closed.length <= MAX_RUN_POINTS) return [closed];
+  const chunks = [];
+  for (let i = 0; i < closed.length - 1; i += MAX_RUN_POINTS - 1) chunks.push(closed.slice(i, i + MAX_RUN_POINTS));
+  return chunks;
+}
+function nextPinCaption(pin, patch) {
+  if (!patch.category || patch.label !== undefined) return {};
+  const cur = String(pin.label || '').trim();
+  return !cur || cur === defaultPinCaption(pin.category) ? { label: defaultPinCaption(patch.category) } : {};
+}
+
 export default function useExclusionStudioState({ open, estimateId, address, lat, lng, county, initialStudio, onApply, onClose }) {
   const draftKey = estimateId || `addr:${String(address || 'draft').toLowerCase()}`;
   const { imagery, starterPoints, setStarterPoints } = useStudioImagery({ open, lat, lng, county });
@@ -117,10 +129,11 @@ export default function useExclusionStudioState({ open, estimateId, address, lat
     } catch (err) { setUploadError(err?.message || 'Photo upload failed.'); } finally { setUploading(false); }
   };
   const confirmStarter = () => {
-    if (starterPoints.length < 3 || runs.length >= MAX_STUDIO_RUNS) return;
-    const closed = [...starterPoints, starterPoints[0]];
-    const run = { id: makeId('run'), kind: 'barrel_eave', confirmed: true, points: closed, measuredFeet: measureNormalizedRunFeet(closed, frame) || imagery.starter?.perimeterFt || 0, manualFeet: null };
-    setRuns((prev) => [...prev, run]); setStarterPoints([]); setSelectedId(run.id);
+    if (starterPoints.length < 3) return;
+    const chunks = splitClosedRunPoints([...starterPoints, starterPoints[0]]);
+    if (runs.length + chunks.length > MAX_STUDIO_RUNS) return;
+    const added = chunks.map((pts) => ({ id: makeId('run'), kind: 'barrel_eave', confirmed: true, points: pts, measuredFeet: measureNormalizedRunFeet(pts, frame) || (chunks.length === 1 ? imagery.starter?.perimeterFt || 0 : 0), manualFeet: null }));
+    setRuns((prev) => [...prev, ...added]); setStarterPoints([]); setSelectedId(added[0].id);
   };
   const confirmApply = async () => {
     setSyncState('syncing'); await onApply?.({ studio: studioPayload, pricingInputs: nextPricingInputs });
@@ -134,7 +147,7 @@ export default function useExclusionStudioState({ open, estimateId, address, lat
     moveStarterCorner: (idx, pt) => setStarterPoints((prev) => prev.map((p, i) => (i === idx ? pt : p))),
     updateRun: (id, patch) => setRuns((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r))),
     deleteRun: (id) => { setRuns((prev) => prev.filter((r) => r.id !== id)); setSelectedId(null); },
-    updatePin: (id, patch) => setPins((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch, ...(patch.category && !p.label ? { label: defaultPinCaption(patch.category) } : {}) } : p))),
+    updatePin: (id, patch) => setPins((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch, ...nextPinCaption(p, patch) } : p))),
     deletePin: (id) => { setPins((prev) => renumberPins(prev.filter((p) => p.id !== id))); setSelectedId(null); },
     placePoint, uploadPhoto, confirmStarter, confirmApply,
   };

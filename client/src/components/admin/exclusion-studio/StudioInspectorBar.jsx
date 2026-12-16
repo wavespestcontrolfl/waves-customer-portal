@@ -12,10 +12,7 @@ function RunEditor({ run, frame, onUpdateRun, onDeleteRun }) {
         <button type="button" onClick={() => onDeleteRun(run.id)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100">Delete</button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="text-14 text-zinc-700 flex items-center gap-2">
-          Tape / laser override (ft)
-          <input type="number" min="0" step="0.5" value={run.manualFeet ?? ''} placeholder={String(run.measuredFeet || feet)} onChange={(e) => onUpdateRun(run.id, { manualFeet: e.target.value === '' ? null : Number(e.target.value) })} className="w-24 px-2 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 bg-white text-zinc-900" />
-        </label>
+        <label className="text-14 text-zinc-700 flex items-center gap-2">Tape / laser override (ft)<input type="number" min="0" step="0.5" value={run.manualFeet ?? ''} placeholder={String(run.measuredFeet || feet)} onChange={(e) => onUpdateRun(run.id, { manualFeet: e.target.value === '' ? null : Number(e.target.value) })} className="w-24 px-2 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 bg-white text-zinc-900" /></label>
         {run.manualFeet ? <button type="button" onClick={() => onUpdateRun(run.id, { manualFeet: null })} className="text-14 text-zinc-600 underline">Use aerial ({run.measuredFeet} ft)</button> : null}
       </div>
     </div>
@@ -44,10 +41,7 @@ function PinEditor({ pin, uploading, onUpdatePin, onDeletePin, onUploadPhoto }) 
   );
 }
 
-export default function StudioInspectorBar({
-  selectedRun, selectedPin, frame, uploading, referenceLinks, quoteEstimate, starterOutline,
-  onUpdateRun, onDeleteRun, onUpdatePin, onDeletePin, onUploadPhoto, onConfirmStarterAsRun,
-}) {
+export default function StudioInspectorBar({ selectedRun, selectedPin, frame, uploading, referenceLinks, quoteEstimate, starterOutline, onUpdateRun, onDeleteRun, onUpdatePin, onDeletePin, onUploadPhoto, onConfirmStarterAsRun }) {
   const rp = computeRouteProfit(quoteEstimate || {});
   const bandClass = rp.band === 'strong' ? 'text-emerald-700' : (rp.band === 'ok' ? 'text-zinc-900' : 'text-amber-700');
   return (
@@ -62,11 +56,7 @@ export default function StudioInspectorBar({
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100">
         <div data-testid="studio-route-profit-bar" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-14">
-          <span className="text-zinc-500 font-medium">Staff Route-Profit:</span>
-          <span className={`font-semibold ${bandClass}`}>${rp.revenue.toLocaleString('en-US')}</span>
-          <span className="text-zinc-700">~{rp.hours}h · ${rp.revenuePerHour}/hr</span>
-          <span className="text-zinc-700">{rp.stopEquivalents} avg stops</span>
-          <span className="text-zinc-600">Net ${rp.netMargin.toLocaleString('en-US')} ({rp.marginPct}%)</span>
+          <span className="text-zinc-500 font-medium">Staff Route-Profit:</span><span className={`font-semibold ${bandClass}`}>${rp.revenue.toLocaleString('en-US')}</span><span className="text-zinc-700">~{rp.hours}h · ${rp.revenuePerHour}/hr</span><span className="text-zinc-700">{rp.stopEquivalents} avg stops</span><span className="text-zinc-600">Net ${rp.netMargin.toLocaleString('en-US')} ({rp.marginPct}%)</span>
         </div>
         {referenceLinks ? <div className="flex items-center gap-2"><a href={referenceLinks.streetView} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 text-14 no-underline rounded-xs border-hairline border-zinc-300 text-zinc-800 hover:bg-zinc-100">Street View</a><a href={referenceLinks.appleLookAround} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 text-14 no-underline rounded-xs border-hairline border-zinc-300 text-zinc-800 hover:bg-zinc-100">Look Around</a></div> : null}
       </div>
