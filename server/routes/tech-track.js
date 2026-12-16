@@ -1473,10 +1473,11 @@ router.patch('/:id/photos/:photoId', async (req, res, next) => {
       scheduledServiceId: req.params.id,
       photoId: req.params.photoId,
       caption: req.body?.caption,
+      ifEmpty: req.body?.ifEmpty === true,
       actor: { techRole: req.techRole, technicianId: req.technicianId },
     });
     if (result.error) return refuseStagedPhotoChange(res, result.error);
-    return res.json({ photo: { ...result.photo, staged: true } });
+    return res.json({ photo: { ...result.photo, staged: true }, ...(result.skipped ? { skipped: true } : {}) });
   } catch (err) {
     logger.error(`[tech-track] staged photo description failed: ${err.message}`);
     return next(err);

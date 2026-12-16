@@ -767,11 +767,14 @@ async function stagedReportPhotoCaptions(knex, scheduledServiceId) {
   return reportPhotoCaptionsOf(staged);
 }
 
-async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, actor, knex = db }) {
+async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, ifEmpty = false, actor, knex = db }) {
   const clean = sanitizeCustomerFacingPhotoCaption(caption);
   return withPhotoDbTransaction(knex, async (trx) => {
     const locked = await lockStagedPhotoForChange(trx, { scheduledServiceId, photoId, actor });
     if (locked.error) return locked;
+    if (ifEmpty && String(locked.photo?.caption || '').trim()) {
+      return { photo: locked.photo, skipped: true };
+    }
     const [photo] = await trx('scheduled_service_photo_staging')
       .where({ id: photoId })
       .update({ caption: clean, updated_at: new Date() })

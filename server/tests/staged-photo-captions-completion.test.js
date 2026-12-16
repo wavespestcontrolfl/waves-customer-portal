@@ -13,7 +13,12 @@ const path = require('path');
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { reportPhotoCaptionsOf, stagedReportPhotoCaptions, photoCaptionsSeenMatches } = require('../services/service-photos');
+const {
+  reportPhotoCaptionsOf,
+  stagedReportPhotoCaptions,
+  photoCaptionsSeenMatches,
+  updateStagedServicePhotoCaption,
+} = require('../services/service-photos');
 
 describe('the descriptions the report writer reads', () => {
   test('up to ten non-empty descriptions, trimmed, 200 characters each, as the sheet derives them', () => {
@@ -115,5 +120,65 @@ describe('the completion re-checks the descriptions under the visit lock', () =>
     const mapped = block.slice(at, at + 500);
     expect(mapped).toMatch(/markCompletionAttemptFailed\(completionAttempt, err, db\)/);
     expect(mapped).toMatch(/status: 409[\s\S]*code: 'photo_captions_changed'/);
+  });
+});
+
+describe('updateStagedServicePhotoCaption ifEmpty guard', () => {
+  const SVC_ID = '11111111-1111-4111-8111-111111111111';
+  const PHOTO_ID = '22222222-2222-4222-8222-222222222222';
+
+  function makeCaptionKnex(existingCaption) {
+    const updates = [];
+    const trx = jest.fn((table) => {
+      if (table === 'scheduled_services') {
+        return {
+          where: () => ({ forUpdate: () => ({ first: async () => ({ id: SVC_ID, technician_id: 'tech-1', status: 'on_site', scheduled_date: '2026-12-16' }) }) }),
+        };
+      }
+      if (table === 'service_records') {
+        return { where: () => ({ first: async () => null }) };
+      }
+      return {
+        where: () => ({
+          forUpdate: () => ({ first: async () => ({ id: PHOTO_ID, scheduled_service_id: SVC_ID, caption: existingCaption }) }),
+          update: (patch) => {
+            updates.push(patch);
+            return { returning: async () => [{ id: PHOTO_ID, scheduled_service_id: SVC_ID, caption: patch.caption }] };
+          },
+        }),
+      };
+    });
+    const knex = { transaction: async (fn) => fn(trx) };
+    return { knex, updates };
+  }
+
+  test('ifEmpty skips update and preserves a concurrent manual caption', async () => {
+    const { knex, updates } = makeCaptionKnex('Six older snap traps along attic truss');
+    const result = await updateStagedServicePhotoCaption({
+      scheduledServiceId: SVC_ID,
+      photoId: PHOTO_ID,
+      caption: 'Late AI caption',
+      ifEmpty: true,
+      actor: { techRole: 'admin', technicianId: 'tech-1' },
+      knex,
+    });
+    expect(result.skipped).toBe(true);
+    expect(result.photo.caption).toBe('Six older snap traps along attic truss');
+    expect(updates).toHaveLength(0);
+  });
+
+  test('ifEmpty writes the AI caption when the locked row is still blank', async () => {
+    const { knex, updates } = makeCaptionKnex('');
+    const result = await updateStagedServicePhotoCaption({
+      scheduledServiceId: SVC_ID,
+      photoId: PHOTO_ID,
+      caption: 'Chewed foam insulation on AC line',
+      ifEmpty: true,
+      actor: { techRole: 'admin', technicianId: 'tech-1' },
+      knex,
+    });
+    expect(result.skipped).toBeUndefined();
+    expect(result.photo.caption).toBe('Chewed foam insulation on AC line');
+    expect(updates).toHaveLength(1);
   });
 });

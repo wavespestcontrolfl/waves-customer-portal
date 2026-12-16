@@ -164,11 +164,11 @@ async function applyBlankAiCaptions({ serviceId, request, staged, captions, onUp
     if (!aiCaption || String(photo.caption || '').trim()) continue;
     try {
       const saved = await request(`/tech/services/${serviceId}/photos/${photo.id}`, {
-        method: 'PATCH', body: JSON.stringify({ caption: aiCaption }),
+        method: 'PATCH', body: JSON.stringify({ caption: aiCaption, ifEmpty: true }),
       });
       const nextCaption = saved?.photo && 'caption' in saved.photo ? saved.photo.caption : aiCaption;
       onUpdate((list) => list.map((each) => (each.id === photo.id && !String(each.caption || '').trim() ? { ...each, caption: nextCaption } : each)));
-      changed = true;
+      if (!saved?.skipped) changed = true;
     } catch { /* manual edit remains available */ }
   }
   return changed;

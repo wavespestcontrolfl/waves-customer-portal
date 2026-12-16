@@ -13,6 +13,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Mic, MicOff } from 'lucide-react';
+import useModalFocus from '../../hooks/useModalFocus';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 
 export const PHOTO_CAPTION_MAX_CHARS = 200;
@@ -21,14 +22,11 @@ export const PHOTO_CAPTION_MAX_CHARS = 200;
 const photoKey = (photo) => (photo ? (photo.id ?? photo.data ?? null) : null);
 
 function PhotoLightbox({ photo, index, onClose }) {
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const dialogRef = useModalFocus(Boolean(photo), onClose);
   if (!photo || typeof document === 'undefined') return null;
   return createPortal(
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Photo ${index + 1} preview`}
@@ -88,33 +86,38 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
           style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', borderRadius: 8, border: `1px solid ${palette.border}`, display: 'block' }}
         />
       </button>
-      <textarea
-        rows={2}
-        value={draft}
-        disabled={disabled}
-        maxLength={PHOTO_CAPTION_MAX_CHARS}
-        aria-label={`Description for photo ${index + 1}`}
-        placeholder="Describe what this photo shows…"
+      <div
         onFocus={() => setFocused(true)}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => { setFocused(false); commit(draft); }}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); } }}
-        style={{
-          width: '100%', boxSizing: 'border-box', background: palette.card, color: palette.text,
-          border: `1px solid ${palette.border}`, borderRadius: 6, padding: '8px 10px', fontSize: 14,
-          lineHeight: 1.35, resize: 'vertical',
-        }}
-      />
-      {focused && Array.isArray(captionPresets) && captionPresets.length > 0 && (
-        <CaptionPresetChips
-          presets={captionPresets}
-          draft={draft}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
+        style={{ display: 'grid', gap: 6 }}
+      >
+        <textarea
+          rows={2}
+          value={draft}
           disabled={disabled}
-          button={button}
-          palette={palette}
-          onPick={(preset) => { setDraft(preset); commit(preset); }}
+          maxLength={PHOTO_CAPTION_MAX_CHARS}
+          aria-label={`Description for photo ${index + 1}`}
+          placeholder="Describe what this photo shows…"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => commit(draft)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); } }}
+          style={{
+            width: '100%', boxSizing: 'border-box', background: palette.card, color: palette.text,
+            border: `1px solid ${palette.border}`, borderRadius: 6, padding: '8px 10px', fontSize: 14,
+            lineHeight: 1.35, resize: 'vertical',
+          }}
         />
-      )}
+        {focused && Array.isArray(captionPresets) && captionPresets.length > 0 && (
+          <CaptionPresetChips
+            presets={captionPresets}
+            draft={draft}
+            disabled={disabled}
+            button={button}
+            palette={palette}
+            onPick={(preset) => { setDraft(preset); commit(preset); }}
+          />
+        )}
+      </div>
       <button
         type="button"
         onClick={onRemove}
@@ -298,6 +301,7 @@ function CaptionPresetChips({ presets, draft, disabled, button, palette, onPick 
             type="button"
             data-testid="photo-caption-preset"
             disabled={disabled}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => onPick(preset)}
             style={{
               ...button,

@@ -16908,7 +16908,7 @@ export function CompletionPanel({
   // buildGenerationInputsSnapshot (what invalidates a draft) read, so they
   // cannot drift (pre-push P2, Codex #5145 r4). Captions read straight off
   // the CURRENT servicePhotos array, so a photo the tech deleted before
-  // Generate never contributes one; capped defensively (first 5, 200 chars
+  // Generate never contributes one; capped defensively (first 10, 200 chars
   // each — the server re-caps from scratch and never trusts this client
   // cap, but the snapshot must track the SAME capped list, not the raw
   // one, or an edit past the cap would falsely (or falsely NOT) invalidate).
@@ -16922,7 +16922,7 @@ export function CompletionPanel({
     const captions = (Array.isArray(servicePhotos) ? servicePhotos : [])
       .map((p) => String(p?.caption || "").trim())
       .filter(Boolean)
-      .slice(0, 5)
+      .slice(0, 10)
       .map((c) => c.slice(0, 200));
     const summary = isTypedFindings ? String(typedPhotoSummary || "").trim().slice(0, 600) : "";
     return { captions, summary };
