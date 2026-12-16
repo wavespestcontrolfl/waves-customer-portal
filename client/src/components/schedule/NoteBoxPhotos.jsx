@@ -66,8 +66,12 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
   const saved = photo.caption || '';
   const [draft, setDraft] = useState(saved);
   const [focused, setFocused] = useState(false);
-  useEffect(() => { setDraft(saved); }, [saved]);
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    if (!dirtyRef.current) setDraft(saved);
+  }, [saved]);
   const commit = (nextRaw) => {
+    dirtyRef.current = false;
     const clean = String(nextRaw ?? draft).trim().slice(0, PHOTO_CAPTION_MAX_CHARS);
     if (clean === saved.trim()) return;
     onCaption?.(index, clean);
@@ -98,7 +102,7 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
           maxLength={PHOTO_CAPTION_MAX_CHARS}
           aria-label={`Description for photo ${index + 1}`}
           placeholder="Describe what this photo shows…"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => { dirtyRef.current = true; setDraft(e.target.value); }}
           onBlur={() => commit(draft)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); } }}
           style={{
@@ -114,7 +118,7 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
             disabled={disabled}
             button={button}
             palette={palette}
-            onPick={(preset) => { setDraft(preset); commit(preset); }}
+            onPick={(preset) => { dirtyRef.current = false; setDraft(preset); commit(preset); }}
           />
         )}
       </div>

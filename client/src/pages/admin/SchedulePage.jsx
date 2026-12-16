@@ -21217,7 +21217,7 @@ export function CompletionPanel({
               </Field>
             )}
             {!quickComplete && !hideServicePhotos && !noteBoxPhotos && (
-              <Field label={`Service photos (${servicePhotos.length}/5)`}>
+              <Field label={`Service photos (${servicePhotos.length}/10)`}>
                 {" "}
                 <input
                   ref={photoInputRef}
@@ -21230,10 +21230,10 @@ export function CompletionPanel({
                 <button
                   type="button"
                   onClick={() => photoInputRef.current?.click()}
-                  disabled={servicePhotos.length >= 5 || generating}
+                  disabled={servicePhotos.length >= 10 || generating}
                   style={{
                     ...secondaryPill,
-                    opacity: servicePhotos.length >= 5 || generating ? 0.5 : 1,
+                    opacity: servicePhotos.length >= 10 || generating ? 0.5 : 1,
                   }}
                 >
                   Add photos
@@ -23709,7 +23709,7 @@ export function CompletionPanel({
               />{" "}
               <button
                 onClick={() => photoInputRef.current?.click()}
-                disabled={servicePhotos.length >= 5 || generating}
+                disabled={servicePhotos.length >= 10 || generating}
                 style={{
                   ...btnBase,
                   background: "transparent",
@@ -23717,12 +23717,12 @@ export function CompletionPanel({
                   border: `1px solid ${D.teal}44`,
                   height: 40,
                   fontSize: 13,
-                  opacity: servicePhotos.length >= 5 || generating ? 0.5 : 1,
+                  opacity: servicePhotos.length >= 10 || generating ? 0.5 : 1,
                 }}
               >
                 {" "}
                 Add Photos (
-                {servicePhotos.length}/5)
+                {servicePhotos.length}/10)
               </button>
               {servicePhotos.length > 0 && (
                 <div

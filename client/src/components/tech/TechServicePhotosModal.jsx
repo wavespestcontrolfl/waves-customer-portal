@@ -26,13 +26,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useServicePhotoRecovery, { createServicePhotoDeviceIdentity } from '../../hooks/useServicePhotoRecovery';
 import { getAdminAuthToken } from '../../lib/adminAuth';
-import {
-  ensureCurrentDeviceIdentity,
-  getServicePhotos,
-  postServicePhoto,
-  prepareServicePhotoForUpload,
-  uploadFailureMessage,
-} from '../../lib/service-photo-recovery';
+import { ensureCurrentDeviceIdentity, getServicePhotos } from '../../lib/service-photo-recovery';
 import { DVH } from '../../lib/viewportUnits';
 import TechPhotoMarksModal from './TechPhotoMarksModal';
 import { UiSurface, Button, Field, Input, ActionFeedback, cn } from '../ui';
@@ -41,34 +35,6 @@ import '../../styles/tech-workflow.css';
 const API = import.meta.env.VITE_API_URL || '';
 const MAX_SERVICE_PHOTOS = 10;
 const PHOTO_TYPES = ['before', 'after', 'progress', 'issue'];
-
-async function uploadPhotoBatch({ serviceId, files, photoType, caption, deviceIdentity, visitSnapshot, onProgress }) {
-  ensureCurrentDeviceIdentity(deviceIdentity.staffId);
-  let uploaded = 0;
-  let failed = 0;
-  let lastError = '';
-  let currentVisit = visitSnapshot || null;
-  for (let i = 0; i < files.length; i += 1) {
-    onProgress?.(`Uploading ${i + 1} of ${files.length}…`);
-    const photo = {
-      file: files[i],
-      photoType,
-      caption: files.length === 1 ? caption.trim() : '',
-      capturedAt: new Date().toISOString(),
-      expectedVisit: currentVisit,
-    };
-    try {
-      await prepareServicePhotoForUpload(photo);
-      const receipt = await postServicePhoto(photo, serviceId, deviceIdentity.token, null);
-      if (receipt?.visit) currentVisit = receipt.visit;
-      uploaded += 1;
-    } catch (err) {
-      failed += 1;
-      lastError = uploadFailureMessage(err);
-    }
-  }
-  return { uploaded, failed, lastError };
-}
 // Mirrors MARKABLE_PHOTO_TYPES in tech-track.js. 'before' is definitionally
 // pre-treatment, so it can never carry treated-point marks.
 const MARKABLE_PHOTO_TYPES = new Set(['after', 'progress', 'issue']);
@@ -114,7 +80,7 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
   </>;
 }
 
-function useBatchPhotoUpload({ serviceId, photosCount, photoType, caption, deviceIdentity, visitSnapshot, visitReadReady, load, selectPhoto, setStatusMsg, setErrorMsg }) {
+function useBatchPhotoUpload({ photosCount, photoType, caption, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg }) {
   const [batchUploading, setBatchUploading] = useState(false);
   const handleFileSelected = useCallback(async (event) => {
     const files = Array.from(event.target.files || []);
@@ -133,21 +99,21 @@ function useBatchPhotoUpload({ serviceId, photosCount, photoType, caption, devic
       setErrorMsg(`Maximum ${MAX_SERVICE_PHOTOS} photos reached.`);
       return;
     }
+    const batch = files.slice(0, remaining);
     setBatchUploading(true);
-    setErrorMsg('');
+    let uploaded = 0;
     try {
-      const { uploaded, failed, lastError } = await uploadPhotoBatch({
-        serviceId, files: files.slice(0, remaining), photoType, caption, deviceIdentity, visitSnapshot, onProgress: setStatusMsg,
-      });
-      await load();
+      for (let i = 0; i < batch.length; i += 1) {
+        setStatusMsg(`Uploading ${i + 1} of ${batch.length}…`);
+        const pending = uploadSelectedPhoto(batch[i], { photoType, caption: '' });
+        if (!pending || !(await pending)) break;
+        uploaded += 1;
+      }
       setStatusMsg(uploaded ? `${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded` : '');
-      if (failed) setErrorMsg(lastError || `${failed} photo${failed === 1 ? '' : 's'} failed to upload.`);
-    } catch (err) {
-      setErrorMsg(err?.message || 'Batch photo upload failed.');
     } finally {
       setBatchUploading(false);
     }
-  }, [serviceId, photosCount, photoType, caption, deviceIdentity, visitSnapshot, visitReadReady, load, selectPhoto, setStatusMsg, setErrorMsg]);
+  }, [photosCount, photoType, caption, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg]);
   return { batchUploading, handleFileSelected };
 }
 
@@ -225,6 +191,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
     errorMsg,
     setErrorMsg,
     selectPhoto,
+    uploadSelectedPhoto,
     retry,
     discard,
     uploadInFlight,
@@ -247,7 +214,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   }, [pendingPhoto, restoredPending]);
 
   const { batchUploading, handleFileSelected } = useBatchPhotoUpload({
-    serviceId, photosCount: photos.length, photoType, caption, deviceIdentity, visitSnapshot, visitReadReady, load, selectPhoto, setStatusMsg, setErrorMsg,
+    photosCount: photos.length, photoType, caption, visitReadReady, selectPhoto, uploadSelectedPhoto, setStatusMsg, setErrorMsg,
   });
   const anyUploading = [uploading, batchUploading].some(Boolean);
 
