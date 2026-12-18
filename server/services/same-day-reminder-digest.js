@@ -79,6 +79,7 @@ function digestExtraSections({ tier, sorted, lawnPrepLine }) {
 
 function buildDigestBody({ tier, firstName, members, multiProperty, lawnPrepLine = '' }) {
   if (!Array.isArray(members) || members.length < 2) return null;
+  if (multiProperty && String(lawnPrepLine || '').trim()) return null;
   if (multiProperty && !multiPropertyAddressesDistinguishable(members)) return null;
   const sorted = sortDigestMembers(members);
   const name = String(firstName || 'there').trim() || 'there';
@@ -227,7 +228,8 @@ async function verifyOwnedMembersUnderLock(trx, customer, sorted, tier, now, hel
     .where(function notMoveHeld() { this.whereNull('ar.move_hold_until').orWhere('ar.move_hold_until', '<', now); })
     .select(
       'ar.id', 'ar.appointment_time', 'ss.status', 'ss.visit_id', 'ss.property_id',
-      'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_zip',
+      'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_city',
+      'ss.service_address_state', 'ss.service_address_zip',
       ...helpers.heldColumn().map((c) => `ss.${c}`),
     );
   const byId = new Map(rows.map((row) => [String(row.id), row]));
@@ -442,17 +444,19 @@ async function processCustomerDayGroup({ entries, tier, now, results, handledSet
   }
 }
 
+function recordDigestAuditRow(latestByKey, row) {
+  const sentAtMs = row?.sent_at ? new Date(row.sent_at).getTime() : Number.MAX_SAFE_INTEGER;
+  for (const m of row?.metadata?.digest_members || []) {
+    const slot = Number(m?.rendered_slot_ms ?? m?.guard_slot_ms);
+    if (!m?.scheduled_service_id || !Number.isFinite(slot)) continue;
+    const key = `${row.customer_id}|${m.scheduled_service_id}|${slot}`;
+    if ((latestByKey.get(key) || 0) < sentAtMs) latestByKey.set(key, sentAtMs);
+  }
+}
+
 function deliveredDigestLatestSentMap(rows) {
   const latestByKey = new Map();
-  for (const row of rows || []) {
-    const sentAtMs = row?.sent_at ? new Date(row.sent_at).getTime() : Number.MAX_SAFE_INTEGER;
-    for (const m of row?.metadata?.digest_members || []) {
-      const slot = Number(m?.rendered_slot_ms ?? m?.guard_slot_ms);
-      if (!m?.scheduled_service_id || !Number.isFinite(slot)) continue;
-      const key = `${row.customer_id}|${m.scheduled_service_id}|${slot}`;
-      if ((latestByKey.get(key) || 0) < sentAtMs) latestByKey.set(key, sentAtMs);
-    }
-  }
+  for (const row of rows || []) recordDigestAuditRow(latestByKey, row);
   return latestByKey;
 }
 

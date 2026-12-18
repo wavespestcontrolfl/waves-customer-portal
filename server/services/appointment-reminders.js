@@ -2504,35 +2504,7 @@ async function safeSend(customerId, phone, body, messageType = 'appointment_remi
   // 429/5xx/timeouts — sendCustomerMessage returns { sent:false,
   // retryable:true }) from deterministic non-delivery pass an out-param:
   // the boolean return alone collapses that distinction (codex #3233 r6).
-  if (sendOutcome && typeof sendOutcome === 'object') {
-    // Sticky-true across a multi-contact loop (codex r7): one retryable
-    // failure must survive a later contact's deterministic block. A
-    // THROWING preDispatchCheck surfaces as a blocked result with code
-    // PRE_DISPATCH_CHECK_FAILED — that's transient infra (our fence's DB
-    // read failed), retryable, not a deterministic block (codex r25).
-    sendOutcome.retryable = sendOutcome.retryable === true || result.retryable === true
-      // Consent/suppression lookup failures are transient infra by
-      // contract (codex r47) — terminal suppression would drop the
-      // notice permanently on a blip.
-      || result.code === 'PRE_DISPATCH_CHECK_FAILED'
-      || result.code === 'CONSENT_LOOKUP_FAILED';
-    if (result.deliveryOutcome === 'uncertain') sendOutcome.dispatchUncertain = true;
-    // QUIET_HOURS_HOLD and MOVE_HOLD are STICKY across the contact fanout
-    // (like retryable/providerAccepted): a later opted-out contact's block
-    // must not erase the evidence that an eligible contact was held at the
-    // boundary — the callers' defer-don't-close decision reads this code.
-    sendOutcome.blockedCode = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER_PREFERENCES_HOLD'].includes(sendOutcome.blockedCode)
-      ? sendOutcome.blockedCode
-      : (result.code || null);
-    // NON-sticky per-call evidence for safeSendAppointment's fan-out loop:
-    // the sticky blockedCode above cannot say WHICH contact was held once
-    // an earlier contact set it, so the loop reads this call's own code
-    // (reset by the loop before each contact). deferred + nextAllowedAt
-    // ride along so a held contact can be queued on the scheduled rail.
-    sendOutcome.lastCode = result.code || null;
-    sendOutcome.lastDeferred = result.deferred === true;
-    sendOutcome.lastNextAllowedAt = result.nextAllowedAt || null;
-  }
+  applySafeSendOutcome(sendOutcome, result);
   if (result.blocked || result.sent === false) {
     logger.warn(`[appt-remind] SMS blocked for customer ${customerId}: ${result.code || 'unknown'} ${result.reason || ''}`);
     return false;
@@ -2543,6 +2515,31 @@ async function safeSend(customerId, phone, body, messageType = 'appointment_remi
   // recipient. Callers finalize 'sent' when this is set.
   if (sendOutcome && typeof sendOutcome === 'object') sendOutcome.providerAccepted = true;
   return true;
+}
+
+function applySafeSendOutcome(sendOutcome, result) {
+  if (!sendOutcome || typeof sendOutcome !== 'object') return;
+  sendOutcome.retryable = sendOutcome.retryable === true || result.retryable === true
+    || result.code === 'PRE_DISPATCH_CHECK_FAILED'
+    || result.code === 'CONSENT_LOOKUP_FAILED';
+  if (result.deliveryOutcome === 'uncertain') sendOutcome.dispatchUncertain = true;
+  sendOutcome.blockedCode = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER_PREFERENCES_HOLD'].includes(sendOutcome.blockedCode)
+    ? sendOutcome.blockedCode
+    : (result.code || null);
+  sendOutcome.lastCode = result.code || null;
+  sendOutcome.lastDeferred = result.deferred === true;
+  sendOutcome.lastNextAllowedAt = result.nextAllowedAt || null;
+}
+
+async function hasDeliveredAppointmentAudit(serviceIds, customerId) {
+  const direct = Boolean(await db('messaging_audit_log')
+    .whereIn('appointment_id', serviceIds)
+    .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment_confirmation'])
+    .whereNotNull('sent_at')
+    .whereRaw("(provider_message_id ~ '^(SM|MM)' OR channel IN ('email', 'push'))")
+    .first('id'));
+  if (direct) return true;
+  return require('./same-day-reminder-digest').hasDeliveredDigestReminder(db, { customerId, serviceIds });
 }
 
 // Short stable key for one text recipient (a hash of the last ten phone digits): the cancel card pins who gets the
@@ -7081,17 +7078,7 @@ const AppointmentReminders = {
           settled += group.length;
           continue;
         }
-        let delivered = Boolean(await db('messaging_audit_log')
-          .whereIn('appointment_id', serviceIds)
-          .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment_confirmation'])
-          .whereNotNull('sent_at')
-          .whereRaw("(provider_message_id ~ '^(SM|MM)' OR channel IN ('email', 'push'))")
-          .first('id'));
-        if (!delivered) {
-          delivered = await require('./same-day-reminder-digest').hasDeliveredDigestReminder(db, {
-            customerId: seed.customer_id, serviceIds,
-          });
-        }
+        let delivered = await hasDeliveredAppointmentAudit(serviceIds, seed.customer_id);
         if (!delivered) {
           // Appointment EMAILS audit into customer_interactions (r23).
           delivered = Boolean(await db('customer_interactions')

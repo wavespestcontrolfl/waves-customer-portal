@@ -1901,13 +1901,13 @@ async function recordPromiseEvidenceFallback(sendInput, providerOutcome, audit) 
     // A day-only send is recorded as a DAY promise, not an unknown window (which the readers count as an hour).
     promiseLevel: promiseLevelOf(sendInput.metadata),
   }).catch(() => {});
-  const digestMembers = sendInput.metadata?.digest_members;
-  if (Array.isArray(digestMembers) && digestMembers.length >= 2) {
-    await recordDigestPromiseFallbacks(digestMembers, sendInput.appointmentId, providerOutcome, providerSid);
-  }
+  await recordDigestPromiseFallbacks(sendInput, providerOutcome, providerSid);
 }
 
-async function recordDigestPromiseFallbacks(digestMembers, primaryId, providerOutcome, providerSid) {
+async function recordDigestPromiseFallbacks(sendInput, providerOutcome, providerSid) {
+  const digestMembers = sendInput.metadata?.digest_members;
+  if (!Array.isArray(digestMembers) || digestMembers.length < 2) return;
+  const primaryId = sendInput.appointmentId;
   const { recordSentWindowFallback } = require('../no-show-detector');
   for (const m of digestMembers) {
     if (!m?.scheduled_service_id || String(m.scheduled_service_id) === String(primaryId)) continue;
