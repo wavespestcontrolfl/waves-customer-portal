@@ -163,18 +163,7 @@ function isInServiceAreaBox(lat, lng, evidence = {}) {
   return !!zipToCity(zip) && !isExcludedZip(zip);
 }
 
-// South Hillsborough is NOT served right now (owner ruling 2026-12-17: furthest
-// north is Palmetto, Parrish, and Duette). Both predicates always return false.
-function isServedSouthHillsboroughTown() {
-  return false;
-}
-
-function servedSouthHillsborough() {
-  return false;
-}
-
 module.exports = {
-  isServedSouthHillsboroughTown, servedSouthHillsborough,
   SERVICE_AREA_BOUNDS, DESOTO_EXCLUSION,
   namesExcludedPlace, namesSharedZipWithoutCity,
   isInServiceAreaBox, isInServiceAreaCoarseBox, isInDesotoExclusion,
