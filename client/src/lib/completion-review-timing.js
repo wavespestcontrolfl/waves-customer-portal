@@ -34,7 +34,7 @@ export function reviewTimingHint(options) {
   }
   return hint;
 }
-function reviewTimingHintDetails({ reviewTiming, reviewCustomAt, preview, bundled, reportTextExpected }) {
+function reviewTimingHintDetails({ reviewTiming, reviewCustomAt, preview, previewStatus, bundled, reportTextExpected }) {
   // The master cron gate is dark: nothing automated sends at all — not the
   // cadence ticks, not the legacy 15-minute scheduler (codex #4140 r15 P1).
   // Only a link bundled into the completion text itself still goes.
@@ -43,7 +43,10 @@ function reviewTimingHintDetails({ reviewTiming, reviewCustomAt, preview, bundle
   // (codex #4140 r18 P1) — the same rule the Reviews page applies.
   if (!(reviewTiming === "customer_requested" && bundled)) {
     if (preview?.schedulerEnabled === false) return "Automated review texts are paused — the scheduler is off (GATE_CRON_JOBS). Nothing will send until it is turned on; the choice is recorded on this visit.";
-    if (preview?.schedulerEnabled !== true) return "Whether automated review texts can send is not known yet (the send-time preview has not loaded). If the scheduler is off nothing sends; the choice is recorded on this visit.";
+    if (preview?.schedulerEnabled !== true) {
+      if (previewStatus === "loading") return "Loading review timing...";
+      return "Could not load review timing right now. Your choice still saves on this visit.";
+    }
   }
   return timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled, reportTextExpected });
 }
@@ -534,7 +537,7 @@ export function completionReportTextExpected({ effectiveSendSms, customerPhone }
 // The one-time recap path is exempt server-side (recapReviewOnly) and stays exempt here.
 // `customerPhone` (the schedule payload's) tells whether a report text can go at all;
 // unknown (undefined) reads as yes, as before.
-export function completionReviewHint({ willReview, oneTimeRecapOnly = false, effectiveSendSms, reviewTiming, reviewCustomAt, preview, reviewAwaitsPayment, customerPhone }) {
+export function completionReviewHint({ willReview, oneTimeRecapOnly = false, effectiveSendSms, reviewTiming, reviewCustomAt, preview, previewStatus, reviewAwaitsPayment, customerPhone }) {
   const bundled = willReview
     && effectiveSendSms
     && (oneTimeRecapOnly
@@ -542,7 +545,7 @@ export function completionReviewHint({ willReview, oneTimeRecapOnly = false, eff
         && preview?.bundlesImmediateAsk === true
         && !reviewAwaitsPayment));
   const text = willReview && !oneTimeRecapOnly
-    ? reviewTimingHint({ reviewTiming, reviewCustomAt, preview, bundled, reportTextExpected: completionReportTextExpected({ effectiveSendSms, customerPhone }) })
+    ? reviewTimingHint({ reviewTiming, reviewCustomAt, preview, previewStatus, bundled, reportTextExpected: completionReportTextExpected({ effectiveSendSms, customerPhone }) })
     : "";
   return { text, bundled };
 }

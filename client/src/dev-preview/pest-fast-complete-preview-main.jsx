@@ -14,7 +14,8 @@ import FastCompleteSheet from '../components/tech/FastCompleteSheet';
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
-localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'preview-op', role: 'technician' }));
+const previewRole = new URLSearchParams(window.location.search).get('role') === 'admin' ? 'admin' : 'technician';
+localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'preview-op', role: previewRole }));
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PEST_ID = 'svc-pest-preview';
@@ -55,9 +56,33 @@ const lawnContext = () => ({
   assessment: { exists: false, id: null, confirmed: false }, photoStatus: null, previousFrontPhoto: null, readFailures: [],
 });
 
+const EXACT_PREVIEW_ROUTES = {
+  '/admin/dispatch/products/catalog': { products: CATALOG },
+  '/admin/reviews/send-time-preview': {
+    schedulerEnabled: true,
+    reviewSequencesEnabled: true,
+    afterReport: true,
+    afterReportMinutes: 10,
+    smsSendWindowEnabled: true,
+    cadenceTickMinutesOfHour: [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59],
+    visitFollowupComposerEnabled: true,
+    reviewComposerEnabled: true,
+    composerFirstName: 'Ronni',
+    composerTechName: 'Adam',
+    composerClosing: 'Share how it went:',
+    composerServiceDate: '2026-12-18',
+    pendingFollowups: [],
+    composerPestChips: [
+      { key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we handled those mud daubers for you.' },
+      { key: 'wasps', label: 'Wasps', middle: 'Glad we handled those wasps for you.' },
+    ],
+  },
+};
+
 // The sheets' fake admin API.
 async function request(path, options = {}) {
   const bare = path.split('?')[0];
+  if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
   if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
@@ -72,7 +97,6 @@ async function request(path, options = {}) {
   if (bare.endsWith('/lawn-assessment/assess')) { await wait(700); return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, adjustedScores: SCORES, observations: ASSESSMENT.observations }; }
   if (bare.endsWith('/lawn-assessment/confirm')) return { success: true, confirmed: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW };
   if (bare.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: { sqft: 5750, source: 'recorded', reviewedAt: null } } };
-  if (bare === '/admin/dispatch/products/catalog') return { products: CATALOG };
   if (/^\/admin\/customers\//.test(bare)) return { customer: { email: 'jordan.sample@example.com' } };
   return {};
 }

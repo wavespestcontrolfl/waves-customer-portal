@@ -652,12 +652,54 @@ function shiftToWeekdayMorning(date) {
   return parseETDateTime(naive);
 }
 
+const REVIEW_DELAYED_CUTOFF_START_HOUR_ET = 9; // inclusive — delayed/follow-up review SMS starts 9:00 AM ET
+const REVIEW_DELAYED_CUTOFF_END_HOUR_ET = 17; // exclusive — no delayed/follow-up review SMS at/after 5:00 PM ET (owner 2026-12-18)
+
+/**
+ * Clamp a delayed or follow-up review SMS to 9:00 AM–5:00 PM ET (owner 2026-12-18:
+ * same-day evening visits still send Day-0 right after service, while cold reminders,
+ * late closeouts, and delayed asks stop at 5:00 PM ET and move to 10:00 AM ET next morning).
+ */
+function clampDelayedReviewSendET(date, { weekdaysOnly = false } = {}) {
+  const base = date instanceof Date ? date : new Date(date);
+  const p = etParts(base);
+  let target = base;
+  if (p.hour < REVIEW_DELAYED_CUTOFF_START_HOUR_ET) {
+    const naive = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}T10:00`;
+    target = parseETDateTime(naive);
+  } else if (p.hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET) {
+    const next = etParts(addETDays(base, 1));
+    const naive = `${next.year}-${String(next.month).padStart(2, "0")}-${String(next.day).padStart(2, "0")}T10:00`;
+    target = parseETDateTime(naive);
+  }
+  return weekdaysOnly ? shiftToWeekdayMorning(target) : target;
+}
+
+function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
+  const isSms = String(step?.channel || "sms").toLowerCase() === "sms";
+  if (dayOffset > 0 && isSms) return clampDelayedReviewSendET(date, { weekdaysOnly: Boolean(step?.weekdaysOnly) });
+  return step?.weekdaysOnly ? shiftToWeekdayMorning(date) : date;
+}
+
+function eveningCutoffRetryAt(seq, step, now = new Date()) {
+  const isSms = String(step?.channel || "sms").toLowerCase() === "sms";
+  const isSameDayImmediate = Number(seq.current_step || 0) === 0
+    && Number(seq.touches_sent || 0) === 0
+    && parseDecision(seq.decision)?.reason === "after_report";
+  if (!isSms || seq.customer_requested || seq.started_by === "manual" || isSameDayImmediate) return null;
+  return etParts(now).hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET
+    ? clampDelayedReviewSendET(now, { weekdaysOnly: Boolean(step?.weekdaysOnly) })
+    : null;
+}
+
 /**
  * When the next sequence touch should fire. Base schedule is
- * started_at + step.day days; three corrections:
+ * started_at + step.day days; four corrections:
  *  - catch-up: a base time already in the past fires in ~60s, EXCEPT
  *  - the 3-day rule: a later step never fires sooner than 72h after the
  *    touch that just went out (`now` is the send moment);
+ *  - evening cutoff (owner 2026-12-18): follow-up SMS steps never land
+ *    outside 9:00 AM–5:00 PM ET (shifted to 10:00 AM ET);
  *  - weekdaysOnly steps land Mon-Fri (ET) — Sat/Sun shifts to Monday 10 AM.
  */
 function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date() }) {
@@ -674,8 +716,7 @@ function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date()
     const minAt = new Date(now.getTime() + ASK_SPACING_MS);
     if (at < minAt) at = minAt;
   }
-  if (step?.weekdaysOnly) at = shiftToWeekdayMorning(at);
-  return at;
+  return applyDelayedSmsCutoffET(at, step, dayOffset);
 }
 
 /**
@@ -1173,15 +1214,19 @@ function parseFutureClampedDate(raw) {
   return new Date(Math.max(parsed.getTime(), Date.now()));
 }
 
-function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType }) {
+function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, isBackfill = false }) {
   const overrideAt = parseFutureClampedDate(firstTouchAtOverride);
   if (overrideAt) return { firstTouchAt: overrideAt, timingReason: "operator_timing" };
   const explicitDelay = Number(delayMinutes);
   if (delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay)) {
     return { firstTouchAt: new Date(Date.now() + Math.max(0, explicitDelay) * 60000), timingReason: "operator_timing" };
   }
-  const reportDueAt = afterReportDueAt(reportTextAnchor);
-  if (reportDueAt !== null) return { firstTouchAt: reportDueAt, timingReason: "after_report" };
+  // Backdated late office closeouts must follow the 9 AM–5 PM smart send window
+  // (never fire at 6 PM via after_report; owner 2026-12-18 "same-day ok").
+  if (!isBackfill) {
+    const reportDueAt = afterReportDueAt(reportTextAnchor);
+    if (reportDueAt !== null) return { firstTouchAt: reportDueAt, timingReason: "after_report" };
+  }
   if (customReviewDelayDays === 0) return { firstTouchAt: new Date(), timingReason: "smart_window" };
   const baseAt = completedAt ? new Date(completedAt) : new Date();
   return { firstTouchAt: calculateReviewSendPlan(baseAt, svcType).at, timingReason: "smart_window" };
@@ -2046,7 +2091,7 @@ const ReviewService = {
     // Recorded on the sequence; the ask still goes at the next cadence tick.
     customerRequested = null,
     // What happened to the report text ({ status: 'sent'|'paid', at }).
-    reportTextAnchor = null,
+    reportTextAnchor = null, isBackfill,
     askContext, firstTouchAtOverride, customReviewDelayDays,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
@@ -2125,7 +2170,7 @@ const ReviewService = {
         return { started: false, reason: resolved.skip };
       }
       const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({
-        delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType,
+        delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, isBackfill,
       });
       const result = await this.startReviewSequence({
         customerId,
@@ -7596,6 +7641,12 @@ const ReviewService = {
     }
 
     const step = plan[seq.current_step] || {};
+    const eveningRetryAt = eveningCutoffRetryAt(seq, step);
+    if (eveningRetryAt) {
+      await db("review_sequences").where({ id: seq.id, status: "active" })
+        .update({ next_run_at: eveningRetryAt, decision: sequenceDecision({ reason: "evening_cutoff", plannedAt: eveningRetryAt, nextEvalAt: eveningRetryAt }), updated_at: new Date() });
+      return { ran: false, deferred: true, reason: "evening_cutoff", retryAt: eveningRetryAt };
+    }
 
     // Final atomic claim right before sending: an admin Stop (or a completing
     // touch on a sibling row) can land between the reads above and here. Flip
@@ -8760,6 +8811,8 @@ ReviewService.__private = {
   LEGACY_REVIEW_TICK_MINUTES,
   sequenceDecision,
   nextTouchRunAt,
+  clampDelayedReviewSendET,
+  resolvePostServiceFirstTouch,
   shiftToWeekdayMorning,
   buildReviewUrl,
   persistedReviewRetryAt,
