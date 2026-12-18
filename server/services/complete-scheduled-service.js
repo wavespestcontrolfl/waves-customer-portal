@@ -17140,7 +17140,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           customerId: svc.customer_id, serviceRecordId: record.id,
           reportTextAnchor: await ReviewService.reportTextAnchorForRecord(record.id),
           scheduledServiceId: svc.id, serviceType: svc.service_type || null, techName: svc.tech_name || null,
-          completedAt: new Date(), triggeredBy: 'auto',
+          completedAt: new Date(), triggeredBy: 'auto', isBackfill: Boolean(isBackfillCompletion),
           delayMinutes: completionReviewDelayMinutes, legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
           customerRequested: customerRequestedReview,
           ...require('./post-visit-followup').reviewEnrollOverrides(visitComposerPlan),
