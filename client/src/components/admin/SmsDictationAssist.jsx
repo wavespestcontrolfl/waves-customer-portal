@@ -96,7 +96,13 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => {
       setMsgBody((prev) => String(prev || "").replace(c.from, c.to));
-      setMoney(null);
+      setMoney((prev) => {
+        if (!prev) return null;
+        const idx = (prev.changes || []).indexOf(c);
+        const nextChanges = idx >= 0 ? prev.changes.filter((_, i) => i !== idx) : (prev.changes || []);
+        const nextAmb = prev.ambiguous || [];
+        return nextChanges.length || nextAmb.length ? { changes: nextChanges, ambiguous: nextAmb } : null;
+      });
     },
     cancelVoiceSend: () => setVoiceSendConfirm(false),
     useRaw: () => {
@@ -111,7 +117,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   };
 }
 
-function MoneyWarningBanner({ money, onDismiss, onApply }) {
+function MoneyWarningBanner({ money, busy, onDismiss, onApply }) {
   const changes = money?.changes || [];
   const ambiguous = money?.ambiguous || [];
   if (!changes.length && !ambiguous.length) return null;
@@ -122,7 +128,7 @@ function MoneyWarningBanner({ money, onDismiss, onApply }) {
     >
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium">Check dictated dollar amount before sending</span>
-        <button type="button" className="text-12 underline text-amber-900" onClick={onDismiss}>
+        <button type="button" className="text-12 underline text-amber-900" disabled={busy} onClick={onDismiss}>
           Dismiss
         </button>
       </div>
@@ -131,7 +137,7 @@ function MoneyWarningBanner({ money, onDismiss, onApply }) {
           <span>
             Heard &ldquo;{c.from}&rdquo; &rarr; <strong>{c.to}</strong>
           </span>
-          <Button size="sm" variant="secondary" onClick={() => onApply(c)}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => onApply(c)}>
             Use {c.to}
           </Button>
         </div>
@@ -152,7 +158,7 @@ export default function SmsDictationAssist({ dict, msgBody, nameMismatch, busy, 
 
   return (
     <>
-      <MoneyWarningBanner money={money} onDismiss={dismissMoney} onApply={applyMoneyChange} />
+      <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />
       {showSendConfirm && (
         <div
           className="mt-2 px-3 py-2 bg-zinc-900 text-white rounded-sm flex items-center justify-between gap-2"
@@ -180,11 +186,11 @@ export default function SmsDictationAssist({ dict, msgBody, nameMismatch, busy, 
       {undo && (
         <div className="mt-2 flex items-center gap-2 text-12 text-ink-secondary" data-testid="dictation-undo-bar">
           {undo.rawBody && (
-            <button type="button" className="underline hover:text-zinc-900" onClick={useRaw}>
+            <button type="button" className="underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={useRaw}>
               Use raw text
             </button>
           )}
-          <button type="button" className="underline hover:text-zinc-900" onClick={undoLast}>
+          <button type="button" className="underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={undoLast}>
             Undo dictation
           </button>
         </div>
