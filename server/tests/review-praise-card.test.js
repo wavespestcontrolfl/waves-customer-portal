@@ -119,6 +119,7 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
       expect(captured).toHaveLength(1);
       expect(captured[0].spec.action).toBe('send review link to Pat');
       expect(captured[0].spec.link).toBe('/admin/communications?thread=cust-42');
+      expect(captured[0].opts.bannerKind).toBe('review_praise_card');
       expect(captured[0].composed.headline).toBe('Comms — send review link to Pat');
     } finally {
       raiseSpy.mockRestore();
@@ -135,7 +136,8 @@ describe('1-Tap Praise Card templates, pre-screen, classifier cap & copy guard',
     const makeDb = (alertRow, { claimRows = 1 } = {}) => (table) => {
       let checkingDone = false;
       const chain = {
-        where: () => chain,
+        where: (arg) => { if (typeof arg === 'function') arg(chain); return chain; },
+        orWhere: (arg) => { if (typeof arg === 'function') arg(chain); return chain; },
         whereIn: (col) => { if (col === 'resolution') checkingDone = true; return chain; },
         whereRaw: () => chain,
         whereNull: () => chain,

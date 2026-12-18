@@ -28,6 +28,7 @@ const MAX_DAILY_CLASSIFIER_CALLS = 50;
 const PRAISE_COOLDOWN_DAYS = 90;
 const UNSOLICITED_EXPIRY_HOURS = 48;
 const CHECKIN_FALLBACK_HOURS = 24;
+const CLAIM_LEASE_MS = 2 * 60 * 1000; // crashed/interrupted approval claims auto-recover after 2 min
 const LANE_ID = 'review_praise_classifier';
 
 // 5 pre-verified static templates ($0 drafting). Every template + 12-char name
@@ -221,11 +222,14 @@ async function loadCustomerWarnings(db, customerId, now = new Date()) {
 
 async function hasPraiseCardWithinCooldown(db, customerId, now = new Date()) {
   const since = new Date(now.getTime() - PRAISE_COOLDOWN_DAYS * 86400000);
+  const leaseCutoff = new Date(now.getTime() - CLAIM_LEASE_MS);
   const sentAlert = await db('notifications')
     .where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
-    .whereIn('resolution', ['praise_sent', 'praise_queued', 'praise_claiming'])
     .whereRaw("metadata->>'customerId' = ?", [String(customerId)])
-    .where('done_at', '>=', since)
+    .where((qb) => {
+      qb.where((done) => done.whereIn('resolution', ['praise_sent', 'praise_queued']).andWhere('done_at', '>=', since))
+        .orWhere((claiming) => claiming.where({ resolution: 'praise_claiming' }).andWhere('done_at', '>=', leaseCutoff));
+    })
     .first('id')
     .catch(() => null);
   if (sentAlert) return true;
@@ -304,6 +308,7 @@ async function buildAndRaisePraiseAlert({ db, customer, smsLogId, dedupeKey, bod
     {
       customerId: customer.id,
       bell: true,
+      bannerKind: PRAISE_CARD_CATEGORY,
       dedupeKey,
       dedupeOpenOnly: false,
       metadata: {
@@ -364,11 +369,18 @@ function parseAlertMeta(raw) {
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
+function whereOpenOrStaleClaim(qb, leaseCutoff) {
+  return qb.where((open) => {
+    open.whereNull('done_at').orWhere((stale) => stale.where({ resolution: 'praise_claiming' }).andWhere('done_at', '<', leaseCutoff));
+  });
+}
+
 async function loadOpenPraiseCardContext(db, alertId, now = new Date()) {
-  const alert = await db('notifications')
-    .where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
-    .whereNull('done_at')
-    .first();
+  const leaseCutoff = new Date(now.getTime() - CLAIM_LEASE_MS);
+  const alert = await whereOpenOrStaleClaim(
+    db('notifications').where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY }),
+    leaseCutoff,
+  ).first();
   if (!alert) return { statusCode: 404, error: 'Praise card is no longer open.' };
   if (!isUnexpiredPraiseAlert(alert, now.getTime())) {
     return { statusCode: 410, error: 'Praise card has expired.' };
@@ -414,10 +426,11 @@ async function finalizeApprovedPraiseCard(db, alertId, customerId, resolution) {
 }
 
 async function claimPraiseCardApproval(db, alertId, now) {
-  const updated = await db('notifications')
-    .where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
-    .whereNull('done_at')
-    .update({ done_at: now, resolution: 'praise_claiming' });
+  const leaseCutoff = new Date(now.getTime() - CLAIM_LEASE_MS);
+  const updated = await whereOpenOrStaleClaim(
+    db('notifications').where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY }),
+    leaseCutoff,
+  ).update({ done_at: now, resolution: 'praise_claiming' });
   return Number(updated) > 0;
 }
 
@@ -488,11 +501,11 @@ function isUnexpiredPraiseAlert(row, nowMs) {
 }
 
 async function listOpenPraiseCards({ db = require('../models/db'), customerId = '', now = new Date() } = {}) {
-  const q = db('notifications')
-    .where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
-    .whereNull('done_at')
-    .orderBy('created_at', 'desc')
-    .limit(10);
+  const leaseCutoff = new Date(now.getTime() - CLAIM_LEASE_MS);
+  const q = whereOpenOrStaleClaim(
+    db('notifications').where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY }),
+    leaseCutoff,
+  ).orderBy('created_at', 'desc').limit(10);
   if (customerId) q.whereRaw("metadata->>'customerId' = ?", [customerId]);
   const rows = await q.select('id', 'title', 'created_at', 'metadata');
   const activeRows = rows.filter((r) => isUnexpiredPraiseAlert(r, now.getTime()));
