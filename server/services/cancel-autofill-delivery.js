@@ -1,0 +1,247 @@
+'use strict';
+/**
+ * Cancellation autofill live SMS delivery & 8 AM–8 PM ET drain (PR 2b,
+ * GATE_CANCEL_AUTOFILL_SMS='live'). PII: never logs phones, names, or bodies.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const featureGates = require('../config/feature-gates');
+const { etDateString, dateOnlyString, parseETDateTime } = require('../utils/datetime-et');
+const { toE164 } = require('../utils/phone');
+const { parseHHMM } = require('./scheduling/window-rules');
+const { isWithinSendWindowET } = require('./messaging/send-window');
+const { sendCustomerMessage } = require('./messaging/send-customer-message');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const { rowIsHeld, heldColumn } = require('./visit-hold');
+const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
+const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
+const { getAppointmentContacts } = require('./customer-contact');
+const { propertyTextsEnforced, loadVisitProperties, overlayPropertyPrefs } = require('./property-notification-prefs');
+const {
+  MAX_AUTOFILL_SMS_PER_DAY, errorCode, hhmm, phoneLast10, rowEligibleForMove,
+  buildOfferMessage, lockAutofillKeys, isSlotWorkableAndOpen,
+} = require('./cancel-autofill');
+
+const parseSnap = (raw) => (!raw ? {} : (typeof raw === 'string' ? JSON.parse(raw) : raw));
+
+function visitMatchesSnapshot(visit, offer) {
+  const snap = parseSnap(offer.visit_snapshot);
+  return Boolean(
+    rowEligibleForMove(visit) && visit.is_recurring === true && !visit.is_callback && !rowIsHeld(visit)
+    && dateOnlyString(visit.scheduled_date) === snap.date
+    && hhmm(visit.window_start) === snap.start && hhmm(visit.window_end) === snap.end
+    && visit.status === snap.status && String(visit.customer_id) === String(offer.customer_id)
+    && (visit.visit_id ? String(visit.visit_id) : null) === (snap.visit_id ? String(snap.visit_id) : null),
+  );
+}
+
+async function resolveWavesLine(conn, sendResult) {
+  const direct = sendResult?.from ? phoneLast10(sendResult.from) : null;
+  if (direct) return direct;
+  if (sendResult?.providerMessageId) {
+    const row = await excludeUnresolvedSendReservations(conn('sms_log').where({ twilio_sid: sendResult.providerMessageId })).first('from_phone').catch(() => null);
+    const logged = phoneLast10(row?.from_phone);
+    if (logged) return logged;
+  }
+  return phoneLast10(process.env.TWILIO_PHONE_NUMBER);
+}
+
+async function markOfferClosed(conn, offerId, status, reason, now) {
+  await conn('cancel_autofill_offers').where({ id: offerId }).whereIn('status', ['pending_send', 'sending'])
+    .update({ status, closed_at: now, closed_reason: String(reason || status).slice(0, 60), updated_at: now });
+}
+
+async function expireCampaignAndPendingOffers(conn, campaignId, reason, now) {
+  const tag = String(reason || 'expired').slice(0, 60);
+  await conn('cancel_autofill_campaigns').where({ id: campaignId, status: 'open' }).update({ status: 'expired', skip_reason: tag, updated_at: now });
+  await conn('cancel_autofill_offers').where({ campaign_id: campaignId }).whereIn('status', ['pending_send', 'sending', 'sent', 'shadow'])
+    .update({ status: 'expired', closed_at: now, closed_reason: tag, updated_at: now });
+}
+
+async function expireStaleCampaigns(conn, now = new Date()) {
+  const stale = await conn('cancel_autofill_campaigns as c')
+    .leftJoin('scheduled_services as s', 's.id', 'c.cancelled_service_id')
+    .where('c.status', 'open')
+    .where((q) => q.where('c.expires_at', '<=', now).orWhereRaw("COALESCE(s.status, '') <> 'cancelled'"))
+    .select('c.id');
+  const ids = stale.map((r) => r.id).filter(Boolean);
+  if (!ids.length) return 0;
+  await conn('cancel_autofill_campaigns').whereIn('id', ids).where('status', 'open').update({ status: 'expired', updated_at: now });
+  await conn('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['pending_send', 'sent', 'shadow'])
+    .update({ status: 'expired', closed_at: now, closed_reason: 'expired', updated_at: now });
+  return ids.length;
+}
+
+async function claimOfferForSend(conn, offer, campaign, now) {
+  const today = etDateString(now);
+  const todayStartET = parseETDateTime(`${today}T00:00`);
+  return conn.transaction(async (trx) => {
+    await lockAutofillKeys(trx, [`camp:${campaign.id}`, `daily_cap:${today}`, `offer:${offer.id}`]);
+    const freshCamp = await trx('cancel_autofill_campaigns').where({ id: campaign.id }).first('id', 'status', 'expires_at');
+    if (!freshCamp || freshCamp.status !== 'open' || new Date(freshCamp.expires_at) <= now) return { claimed: false, reason: 'campaign_closed' };
+    const countRow = await trx('cancel_autofill_offers')
+      .where((q) => q.where('sent_at', '>=', todayStartET).orWhere((s) => s.where('status', 'sending').where('updated_at', '>=', todayStartET)))
+      .count('id as cnt').first();
+    if (Number(countRow?.cnt) >= MAX_AUTOFILL_SMS_PER_DAY) return { claimed: false, reason: 'daily_cap_reached' };
+    const updated = await trx('cancel_autofill_offers').where({ id: offer.id, status: 'pending_send' })
+      .update({ status: 'sending', updated_at: now }).returning('id');
+    return updated.length ? { claimed: true } : { claimed: false, reason: 'already_claimed' };
+  });
+}
+
+async function hasOvernightBlocker(conn, offer, visit, now) {
+  const coVisit = await conn('scheduled_services').where({ customer_id: offer.customer_id, scheduled_date: dateOnlyString(visit.scheduled_date) })
+    .whereNot({ id: offer.scheduled_service_id }).where((q) => q.whereNull('status').orWhereNotIn('status', NOT_A_ROUTE_STOP_STATUSES))
+    .where(bookedVisitOrLiveHold).first('id');
+  if (coVisit) return 'visit_changed';
+  const competing = await conn('sms_offers').where({ phone_last10: offer.phone_last10, status: 'open' }).where('expires_at', '>', now).first('id');
+  return competing ? 'competing_offer' : null;
+}
+
+async function hasLiveContactPermission(conn, offer, visit, deps) {
+  const prefRow = await conn('notification_prefs').where({ customer_id: offer.customer_id }).first('sms_enabled', 'appointment_notify_primary', 'service_reminder_24h');
+  const propMap = propertyTextsEnforced()
+    ? await (deps.loadVisitProperties || loadVisitProperties)(conn, [{ id: visit.id, customer_id: visit.customer_id, property_id: visit.property_id }])
+    : new Map();
+  const bundle = propMap.get(visit.id);
+  const effectivePrefs = bundle ? overlayPropertyPrefs(bundle.property, bundle.row, prefRow || {}) : (prefRow || {});
+  if (effectivePrefs.sms_enabled === false || effectivePrefs.service_reminder_24h === false) return false;
+  return getAppointmentContacts(visit, effectivePrefs).some((c) => c.role === 'primary');
+}
+
+async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
+  const cancelled = await conn('scheduled_services').where({ id: campaign.cancelled_service_id }).first('status');
+  if (!cancelled || cancelled.status !== 'cancelled') {
+    await expireCampaignAndPendingOffers(conn, campaign.id, 'cancelled_visit_restored', now);
+    return { ok: false, reason: 'cancelled_visit_restored' };
+  }
+  const visit = await conn('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id')
+    .where('s.id', offer.scheduled_service_id)
+    .first('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end',
+      's.status', 's.visit_id', 's.service_type', 's.is_recurring', 's.is_callback',
+      's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
+      'c.first_name', 'c.last_name', 'c.phone', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
+  if (!visitMatchesSnapshot(visit, offer) || phoneLast10(visit.phone) !== offer.phone_last10) {
+    await markOfferClosed(conn, offer.id, 'expired', 'visit_changed', now);
+    return { ok: false, reason: 'visit_changed' };
+  }
+  const overnight = await hasOvernightBlocker(conn, offer, visit, now);
+  if (overnight) {
+    await markOfferClosed(conn, offer.id, 'expired', overnight, now);
+    return { ok: false, reason: overnight };
+  }
+  if (!(await hasLiveContactPermission(conn, offer, visit, deps))) {
+    await markOfferClosed(conn, offer.id, 'blocked', 'prefs_opted_out', now);
+    return { ok: false, reason: 'prefs_opted_out' };
+  }
+  const slotDate = dateOnlyString(campaign.slot_date);
+  const workable = await (deps.isSlotWorkableAndOpen || isSlotWorkableAndOpen)(conn, {
+    technicianId: campaign.technician_id, slotDate, startMin: parseHHMM(campaign.slot_start), endMin: parseHHMM(campaign.slot_end), now, deps,
+  });
+  if (!workable.ok) {
+    await expireCampaignAndPendingOffers(conn, campaign.id, workable.reason, now);
+    return { ok: false, reason: workable.reason };
+  }
+  return { ok: true, visit, slotDate };
+}
+
+async function recordSendOutcome(conn, offer, res, now) {
+  const outcome = res || {};
+  const code = outcome.code || 'send_failed';
+  if (outcome.sent === true && outcome.deliveryOutcome !== 'not_sent') {
+    const wavesLine = await resolveWavesLine(conn, outcome);
+    await conn('cancel_autofill_offers').where({ id: offer.id }).update({
+      status: 'sent', sent_at: outcome.sentAt ? new Date(outcome.sentAt) : now,
+      provider_message_id: outcome.providerMessageId || null, waves_line: wavesLine, updated_at: now,
+    });
+    return { sent: true, status: 'sent', wavesLine };
+  }
+  if (outcome.deliveryOutcome === 'not_sent' && code === 'QUIET_HOURS_HOLD' && outcome.deferred === true) {
+    await conn('cancel_autofill_offers').where({ id: offer.id, status: 'sending' }).update({ status: 'pending_send', updated_at: now });
+    return { sent: false, status: 'pending_send', reason: code };
+  }
+  if (outcome.deliveryOutcome === 'uncertain') {
+    await conn('cancel_autofill_offers').where({ id: offer.id })
+      .update({ status: 'uncertain', sent_at: now, closed_at: now, closed_reason: String(code).slice(0, 60), updated_at: now });
+    return { sent: false, status: 'uncertain', reason: code };
+  }
+  const nextStatus = outcome.blocked ? 'blocked' : 'failed';
+  await markOfferClosed(conn, offer.id, nextStatus, code, now);
+  return { sent: false, status: nextStatus, reason: code };
+}
+
+async function sendOneAutofillOffer(conn, offer, campaign, { now = new Date(), deps = {} } = {}) {
+  if (!featureGates.cancelAutofillSmsLive?.()) return { sent: false, reason: 'gate_not_live' };
+  if (!(deps.isWithinSendWindowET || isWithinSendWindowET)(now)) return { sent: false, reason: 'outside_send_window' };
+  const claim = await claimOfferForSend(conn, offer, campaign, now);
+  if (!claim.claimed) return { sent: false, reason: claim.reason };
+  try {
+    const check = await validateOfferBeforeSend(conn, offer, campaign, { now, deps });
+    if (!check.ok) return { sent: false, reason: check.reason };
+    const body = buildOfferMessage({
+      firstName: check.visit.first_name, serviceType: check.visit.service_type,
+      slotDate: check.slotDate, slotStart: campaign.slot_start, fromDate: dateOnlyString(offer.from_date),
+    });
+    const res = await (deps.sendCustomerMessage || sendCustomerMessage)({
+      channel: 'sms', audience: 'customer', purpose: 'appointment',
+      to: toE164(check.visit.phone) || `+1${offer.phone_last10}`, customerId: offer.customer_id,
+      appointmentId: offer.scheduled_service_id, identityTrustLevel: 'service_contact_authorized',
+      entryPoint: 'cancel_autofill_offer', body, enforceMoveHold: true,
+      metadata: { cancelAutofillCampaignId: campaign.id, cancelAutofillOfferId: offer.id },
+    });
+    return recordSendOutcome(conn, offer, res, now);
+  } catch (err) {
+    logger.warn(`[cancel-autofill] send failed for offer ${offer.id}: ${errorCode(err)}`);
+    await markOfferClosed(conn, offer.id, 'failed', errorCode(err), now).catch(() => {});
+    return { sent: false, status: 'failed', reason: errorCode(err) };
+  }
+}
+
+async function dispatchLiveCampaignOffers(conn, campaign, offers, { now = new Date(), deps = {} } = {}) {
+  if (!featureGates.cancelAutofillSmsLive?.() || !(deps.isWithinSendWindowET || isWithinSendWindowET)(now)) return { sent: 0, deferred: offers.length };
+  let sent = 0;
+  let deferred = 0;
+  for (const offer of offers) {
+    const out = await sendOneAutofillOffer(conn, offer, campaign, { now, deps });
+    if (out.sent) sent += 1;
+    else if (out.status === 'pending_send' || out.reason === 'outside_send_window') deferred += 1;
+    if (out.reason === 'daily_cap_reached' || out.reason === 'cancelled_visit_restored' || out.reason === 'campaign_closed') break;
+  }
+  return { sent, deferred };
+}
+
+async function drainPendingCancelAutofillOffers({ conn = db, now = new Date(), deps = {} } = {}) {
+  try {
+    const expired = await expireStaleCampaigns(conn, now);
+    if (!featureGates.cancelAutofillSmsLive?.()) return { expired, sent: 0, skipped: 'not_live' };
+    if (!(deps.isWithinSendWindowET || isWithinSendWindowET)(now)) return { expired, sent: 0, skipped: 'outside_send_window' };
+    const pending = await conn('cancel_autofill_offers as o').join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
+      .where({ 'o.status': 'pending_send', 'c.status': 'open', 'c.mode': 'live' }).where('c.expires_at', '>', now)
+      .orderBy('o.created_at', 'asc').limit(MAX_AUTOFILL_SMS_PER_DAY * 2)
+      .select('o.*', 'c.cancelled_service_id', 'c.technician_id', 'c.slot_date', 'c.slot_start', 'c.slot_end', 'c.slot_duration_min', 'c.status as campaign_status', 'c.expires_at');
+    let sent = 0;
+    for (const row of pending) {
+      const campaign = {
+        id: row.campaign_id, cancelled_service_id: row.cancelled_service_id, technician_id: row.technician_id,
+        slot_date: row.slot_date, slot_start: row.slot_start, slot_end: row.slot_end,
+        slot_duration_min: row.slot_duration_min, status: row.campaign_status, expires_at: row.expires_at,
+      };
+      const out = await sendOneAutofillOffer(conn, row, campaign, { now, deps });
+      if (out.sent) sent += 1;
+      if (out.reason === 'daily_cap_reached' || out.reason === 'outside_send_window') break;
+    }
+    return { expired, sent, scanned: pending.length };
+  } catch (err) {
+    logger.warn(`[cancel-autofill] drain failed: ${errorCode(err)}`);
+    return { expired: 0, sent: 0, error: errorCode(err) };
+  }
+}
+
+async function runScheduledAutofillDrain() {
+  if (!featureGates.cancelAutofillSmsEnabled?.()) return { expired: 0, sent: 0, skipped: 'gate_off' };
+  const out = await drainPendingCancelAutofillOffers();
+  if (out.sent > 0) logger.info(`[sms-offer-ledger-backfill] sent ${out.sent} cancel autofill offer(s)`);
+  return out;
+}
+
+module.exports = { expireStaleCampaigns, sendOneAutofillOffer, dispatchLiveCampaignOffers, drainPendingCancelAutofillOffers, runScheduledAutofillDrain };

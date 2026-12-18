@@ -72,9 +72,10 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
     insert: jest.fn((payload) => {
       state.inserts.push(payload);
       return {
+        returning: jest.fn(async () => returningRows ?? [{ id: 'row-1', ...payload }]),
         onConflict: jest.fn(() => ({
           ignore: jest.fn(() => ({
-            returning: jest.fn(async () => returningRows ?? [{ id: 'camp-1' }]),
+            returning: jest.fn(async () => returningRows ?? [{ id: 'camp-1', ...payload }]),
           })),
         })),
         then: (resolve, reject) => Promise.resolve([1]).then(resolve, reject),
@@ -295,7 +296,7 @@ describe('onVisitCancelledForAutofill guards', () => {
   });
 
   test('records shadow campaign & offers under canonical occupancy/tech-day/sms_offers locks, rechecks slot & cooldown in trx, and NEVER throws', async () => {
-    process.env.GATE_CANCEL_AUTOFILL_SMS = 'live'; // Slice 1 still writes shadow only, zero sends
+    process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
     const cancelledRecheck = makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]);
     const burstRecheck = makeChain(['job-9']);
     const restorationCount = makeChain([], { countVal: 1 }); // restored once earlier -> cancel_generation = 1

@@ -1257,22 +1257,9 @@ router.post('/sms', async (req, res) => {
       });
     }
 
-    // Check for pending reschedule reply FIRST
-    if (customer && numberConfig.type === 'location') {
-      try {
-        const RescheduleSMS = require('../services/reschedule-sms');
-        const rescheduleResult = await RescheduleSMS.handleRescheduleReply(customer.id, Body);
-        if (rescheduleResult?.handled) {
-          logger.info(`Reschedule reply handled for customer ${customer.id}: ${rescheduleResult.action}`);
-          await retypeConsumedInbound(smsLogEntry.id, 'reschedule_reply', 'reschedule');
-          // A handled reschedule reply can still CONTAIN an explicit contact
-          // correction ("1. Also, my email is wrong; use …") — the
-          // correction block further down is unreachable past this return,
-          // so it fires here too (round-11), through the entry reservation.
-          await fireContactCorrection(smsLogEntry.id);
-          return res.type('text/xml').send('<Response></Response>');
-        }
-      } catch (e) { logger.error(`Reschedule reply check failed: ${e.message}`); }
+    // Check for pending cancellation-autofill MOVE reply or reschedule reply FIRST
+    if (await handlePendingScheduleSmsReply({ customer, numberConfig, isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, fireContactCorrection, res })) {
+      return;
     }
 
     // LEAD INTAKE STATE MACHINE — catches replies to the "What are you
@@ -2124,6 +2111,38 @@ router.post('/status', async (req, res) => {
 // what later readers (the scheduling decide sweep, the response policy) use
 // to leave the text alone. Three tries, since for lead intake it is the only
 // record that this text was consumed; never throws.
+async function handlePendingScheduleSmsReply({ customer, numberConfig, isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, fireContactCorrection, res }) {
+  if (numberConfig.type !== 'location') return false;
+  if (!isAiNumber && !staffSender && inboundMedia.length === 0) {
+    try {
+      const autofill = await require('../services/cancel-autofill-reply').handleCancelAutofillReply({
+        fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id,
+      });
+      if (autofill?.handled) {
+        logger.info(`[cancel-autofill] reply handled (${autofill.outcome})`);
+        await retypeConsumedInbound(smsLogEntry.id, 'cancel_autofill_reply', 'cancel-autofill');
+        await db('sms_log').where({ id: smsLogEntry.id }).update({ is_read: true }).catch(() => {});
+        await updateByTwilioSid(MessageSid, { is_read: true, read_at: new Date() }).catch(() => {});
+        res.type('text/xml').send('<Response></Response>');
+        return true;
+      }
+    } catch (e) { logger.error(`Cancel autofill reply check failed: ${e.message}`); }
+  }
+  if (!customer) return false;
+  try {
+    const RescheduleSMS = require('../services/reschedule-sms');
+    const rescheduleResult = await RescheduleSMS.handleRescheduleReply(customer.id, Body);
+    if (rescheduleResult?.handled) {
+      logger.info(`Reschedule reply handled for customer ${customer.id}: ${rescheduleResult.action}`);
+      await retypeConsumedInbound(smsLogEntry.id, 'reschedule_reply', 'reschedule');
+      await fireContactCorrection(smsLogEntry.id);
+      res.type('text/xml').send('<Response></Response>');
+      return true;
+    }
+  } catch (e) { logger.error(`Reschedule reply check failed: ${e.message}`); }
+  return false;
+}
+
 async function retypeConsumedInbound(smsLogId, messageType, label) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
