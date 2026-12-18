@@ -277,10 +277,13 @@ const dailyAlertSerial = new Map();
 
 async function withKeywordSerpClaim(keywordId, date, work) {
   const key = `${keywordId}:${date}`;
-  const pending = inFlightKeywordClaims.get(key);
-  if (pending) {
-    await pending.catch(() => {});
-    return { claimed: false, waited: true, reason: 'in_flight' };
+  while (inFlightKeywordClaims.has(key)) {
+    const pending = inFlightKeywordClaims.get(key);
+    const waited = await pending.catch(() => null);
+    if (waited?.claimed && !waited.value?.skipped) {
+      return { claimed: false, waited: true, reason: 'in_flight' };
+    }
+    if (inFlightKeywordClaims.get(key) === pending) inFlightKeywordClaims.delete(key);
   }
   const exec = (async () => {
     const lockRes = await runExclusive(`seo-serp:${key}`, async () => ({

@@ -631,4 +631,37 @@ describe('checkKeyword', () => {
     await expect(aiOverviewTracker.checkKeyword(kw1, '2026-12-20')).rejects.toThrow('SERP claim unavailable (no_connection)');
     expect(dataforseo.serpOrganic).not.toHaveBeenCalled();
   });
+
+  test('when the first concurrent SERP claim fails with no_connection, the waiting caller retries acquisition instead of returning in_progress', async () => {
+    const kwRace = { id: 'kw-fail-race', keyword: 'pest control palmetto', primary_city: 'Palmetto', priority: 1 };
+    let resolveFirstLock;
+    runExclusive
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveFirstLock = () => resolve({ skipped: true, reason: 'no_connection' });
+      }))
+      .mockImplementationOnce(async (_key, task) => task());
+
+    dataforseo.serpOrganic.mockResolvedValueOnce(page([
+      { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 5 },
+      {
+        type: 'ai_overview',
+        items: [{
+          type: 'ai_overview_element',
+          text: 'Waves Pest Control in Palmetto',
+          references: [{ domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/', title: 'Waves' }],
+        }],
+      },
+    ]));
+
+    const first = tracker.checkKeyword(kwRace, '2026-12-20');
+    const second = aiOverviewTracker.checkKeyword(kwRace, '2026-12-20');
+    await new Promise((r) => setImmediate(r));
+    resolveFirstLock();
+
+    await expect(first).rejects.toThrow('SERP claim unavailable (no_connection)');
+    const secondRes = await second;
+    expect(secondRes).toEqual({ reused: false, wrote: true, cited: true });
+    expect(runExclusive).toHaveBeenCalledTimes(2);
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
+  });
 });
