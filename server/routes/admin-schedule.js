@@ -7301,6 +7301,18 @@ router.get('/open-hours-fill', requireAdmin, async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// GET /api/admin/schedule/forgotten-money — daily forgotten-money net (stuck on_site visits,
+// dropped confirmed phone bookings, forgotten promised phone quotes >24h). Admin-only, read-only, $0.
+router.get('/forgotten-money', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+    const offset = req.query.offset !== undefined ? Number(req.query.offset) : undefined;
+    const snapshot = await require('../services/forgotten-money-net').getForgottenMoneySnapshot({ conn: db, limit, offset });
+    return res.json(snapshot);
+  } catch (err) { return next(err); }
+});
+
 // POST /api/admin/schedule/open-hours-fill/refresh — same-day re-read after cancellations ($0).
 router.post('/open-hours-fill/refresh', requireAdmin, async (req, res, next) => {
   try {

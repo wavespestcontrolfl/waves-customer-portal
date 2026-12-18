@@ -1311,7 +1311,7 @@ router.get('/:id', async (req, res, next) => {
       console.error('[leads] call_log lookup failed (non-blocking):', e.message);
     }
 
-    const response = { lead: withSourceEvidence(await withServiceDisplay([lead]))[0], activities, calls };
+    const response = await require('../services/field-finding-photo').withLeadFieldFinding({ lead: withSourceEvidence(await withServiceDisplay([lead]))[0], activities, calls }, lead, activities);
     if (includeOutcomes) {
       const outcome = await relatedVisitsPromise;
       if (outcome.ok) {

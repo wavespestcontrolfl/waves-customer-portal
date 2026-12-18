@@ -106,7 +106,8 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
 }
 
 export function LawnWrapUpFooter({ service, phase1, wrapUp, locked }) {
-  const inlineComposer = Boolean(wrapUp.enabled && wrapUp.view.composerMeta?.enabled);
+  const showStatusInline = Boolean(wrapUp.enabled && wrapUp.isAdmin && (wrapUp.view.previewStatus === 'loading' || wrapUp.view.previewStatus === 'error'));
+  const inlineComposer = Boolean(wrapUp.enabled && (wrapUp.view.composerMeta?.enabled || showStatusInline));
   return (
     <>
       {inlineComposer && (
@@ -116,6 +117,9 @@ export function LawnWrapUpFooter({ service, phase1, wrapUp, locked }) {
           willReview={wrapUp.view.willReview}
           reviewHint={wrapUp.view.hint}
           disabled={locked}
+          isAdmin={wrapUp.isAdmin}
+          previewStatus={wrapUp.view.previewStatus}
+          onRetryPreview={wrapUp.view.onRetryPreview}
         />
       )}
       <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} hideComposer={inlineComposer} />

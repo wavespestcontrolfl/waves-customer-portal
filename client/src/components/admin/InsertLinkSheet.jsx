@@ -21,6 +21,7 @@ import { LINK_CHANNELS } from '../../lib/composerLinks';
 
 export const LINK_GROUP_ORDER = [
   ['customer', 'For this customer'],
+  ['partners', 'Referral partners'],
   ['guides', 'Prep guides'],
   ['howto', 'How-to guides'],
   ['reviews', 'Reviews'],
@@ -71,6 +72,14 @@ const ICONS = {
       <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
     </svg>
   ),
+  partners: (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  ),
   link: (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
@@ -78,6 +87,20 @@ const ICONS = {
     </svg>
   ),
 };
+
+function rowSubtitle(link) {
+  if (link.category === "partners") {
+    return [link.phone, displayUrl(link.url), link.serviceArea].filter(Boolean).join(" · ");
+  }
+  return link.description || displayUrl(link.url) || "Personal link — looked up on insert";
+}
+
+function rowBadge(link, busy) {
+  if (busy) return <Badge tone="neutral" className="shrink-0">Adding…</Badge>;
+  if (link.category === "partners" && link.trade) return <Badge tone="neutral" className="shrink-0">{link.trade}</Badge>;
+  if (link.dynamic) return <Badge tone="strong" className="shrink-0">This customer</Badge>;
+  return null;
+}
 
 export default function InsertLinkSheet({
   open,
@@ -231,23 +254,13 @@ export default function InsertLinkSheet({
                     )}
                   >
                     <span className="shrink-0 w-8 h-8 rounded-sm bg-zinc-100 text-zinc-700 grid place-items-center">
-                      {ICONS[link.category === "customer" ? "customer" : link.category === "reviews" ? "reviews" : "link"]}
+                      {ICONS[link.category] || ICONS.link}
                     </span>
                     <span className="flex-1 min-w-0">
                       <span className="block text-ui-body font-medium text-zinc-900 truncate">{link.name}</span>
-                      <span className="block text-ui-caption text-ink-secondary truncate">
-                        {link.description || displayUrl(link.url) || "Personal link — looked up on insert"}
-                      </span>
+                      <span className="block text-ui-caption text-ink-secondary truncate">{rowSubtitle(link)}</span>
                     </span>
-                    {busy ? (
-                      <Badge tone="neutral" className="shrink-0">
-                        Adding…
-                      </Badge>
-                    ) : link.dynamic ? (
-                      <Badge tone="strong" className="shrink-0">
-                        This customer
-                      </Badge>
-                    ) : null}
+                    {rowBadge(link, busy)}
                   </button>
                   {chooserOpen && (
                     <div className="px-5 pb-3 pl-16 flex flex-col gap-1.5" role="group" aria-label={`Send ${link.name} by`}>
