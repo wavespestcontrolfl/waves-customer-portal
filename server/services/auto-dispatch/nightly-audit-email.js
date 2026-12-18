@@ -467,7 +467,7 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
         OR (
           s.scheduled_date < ?
           AND (
-            s.scheduled_date::timestamp + COALESCE(s.window_start, TIME '23:59')
+            (s.scheduled_date::date + COALESCE(s.window_start, TIME '23:59'))
             + make_interval(mins => LEAST(GREATEST(COALESCE(s.estimated_duration_minutes, 60), 60)::int + COALESCE(t.ramp_extra_minutes, 0)::int, 525600))
           ) > ?::timestamp
         )

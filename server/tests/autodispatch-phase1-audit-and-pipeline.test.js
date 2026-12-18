@@ -858,6 +858,8 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
     await nightlyAuditEmail._private.queryScheduledOverlaps(fakeConn, '2026-12-18', '2027-01-17');
     expect(capturedBindings).toEqual(['2027-01-17', '2026-12-17', '2026-12-17', '2026-12-18']);
     expect(capturedSql).toContain('make_interval');
+    expect(capturedSql).toContain('s.scheduled_date::date + COALESCE(s.window_start');
+    expect(capturedSql).not.toContain('s.scheduled_date::timestamp +');
     expect(capturedSql).toContain('s.reservation_service_mix');
     expect(capturedSql).toContain('s.estimated_duration_minutes');
     expect(capturedSql).toContain('s.property_id');
