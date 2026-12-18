@@ -68,13 +68,13 @@ describe('pending-visit-agreement (pre-visit status + admin resend)', () => {
     expect(maskEmail('bad-email')).toBeNull();
   });
 
-  test('visitAgreementScope flags wood/termite treatments but excludes pure WDO inspections', () => {
+  test('visitAgreementScope flags wood/termite treatments as distinct families and excludes pure WDO inspections', () => {
     expect(visitAgreementScope({ serviceType: 'Bora-Care Wood Treatment' })).toEqual({
-      family: 'wood_termite',
+      family: 'wood_treatment',
       requiresWrittenAgreement: true,
     });
     expect(visitAgreementScope({ serviceType: 'Termite Liquid Treatment' })).toEqual({
-      family: 'wood_termite',
+      family: 'termite_program',
       requiresWrittenAgreement: true,
     });
     expect(visitAgreementScope({ serviceType: 'WDO Inspection', completionProfile: { category: 'termite' } })).toEqual({
@@ -155,12 +155,34 @@ describe('pending-visit-agreement (pre-visit status + admin resend)', () => {
         id: 'doc-1',
         customer_id: 'cust-1',
         document_type: 'service_agreement',
-        title: 'Signed Termite Bond Agreement',
-        file_name: 'termite-bond.pdf',
+        title: 'Signed Bora-Care Wood Treatment Agreement',
+        file_name: 'boracare-wood-treatment.pdf',
       }],
     });
     const legacyOk = await loadVisitAgreementStatus(visit, { db: legacyDocDb, now: NOW });
     expect(legacyOk.status).toBe('ok');
+
+    // Signed Bora-Care wood-treatment agreement must NOT satisfy a termite bait-program visit
+    const termiteVisit = {
+      id: 'visit-termite',
+      customer_id: 'cust-1',
+      service_type: 'Termite Bait Station System',
+      service_key_snapshot: 'termite_bait',
+    };
+    const crossSubtypeDb = createMockDb({
+      contracts: [{
+        id: 'ctr-boracare-signed',
+        customer_id: 'cust-1',
+        contract_type: 'document_template',
+        title: 'Bora-Care Wood Treatment Agreement',
+        status: 'signed',
+        recipient_email: 'maija@example.com',
+        requires_signature_snapshot: true,
+        created_at: '2026-12-10T12:00:00Z',
+      }],
+    });
+    const crossSubtype = await loadVisitAgreementStatus(termiteVisit, { db: crossSubtypeDb, now: NOW });
+    expect(crossSubtype.status).toBe('missing');
 
     // Persisted status: 'expired' (after daily expireDocumentRequests sweep) still shows expired + resendable
     const persistedExpiredDb = createMockDb({

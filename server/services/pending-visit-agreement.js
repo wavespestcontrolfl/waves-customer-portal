@@ -6,7 +6,8 @@ const STAFF_OPEN_STATUSES = new Set(['draft', 'sent', 'viewed', 'expired']);
 const MATCH_LOOKBACK_DAYS = 180;
 
 const PURE_INSPECTION_RE = /\b(wdo\s*inspection|termite\s*inspection|wood[-\s]?destroying\s*organism\s*inspection|real\s*estate\s*inspection|13645)\b/i;
-const WOOD_TERMITE_RE = /\b(bora[-\s]?care|boracare|borate|wood\s*treatment|termite|wdo|drywood|subterranean|pre[-\s]?slab|termiticide|bait\s*station)\b/i;
+const WOOD_TREATMENT_RE = /\b(bora[-\s]?care|boracare|borate|wood\s*treatment)\b/i;
+const TERMITE_PROGRAM_RE = /\b(termite|wdo|drywood|subterranean|pre[-\s]?slab|termiticide|bait\s*station)\b/i;
 const BED_BUG_RE = /\b(bed\s*bug|bedbug)\b/i;
 const COMMERCIAL_RE = /\bcommercial\b/i;
 const LAWN_RE = /\b(lawn|turf|fertiliz|ornamental|tree\s*&?\s*shrub|weed\s*control)\b/i;
@@ -40,7 +41,8 @@ function classifyServiceFamily(text, category = '') {
   const combined = `${clean(text)} ${clean(category)}`.trim();
   if (!combined) return 'other';
   if (PURE_INSPECTION_RE.test(combined)) return 'wdo_inspection';
-  if (WOOD_TERMITE_RE.test(combined) || clean(category).toLowerCase() === 'termite') return 'wood_termite';
+  if (WOOD_TREATMENT_RE.test(combined)) return 'wood_treatment';
+  if (TERMITE_PROGRAM_RE.test(combined) || clean(category).toLowerCase() === 'termite') return 'termite_program';
   if (COMMERCIAL_RE.test(combined)) return 'commercial';
   if (BED_BUG_RE.test(combined)) return 'bed_bug';
   if (RODENT_RE.test(combined)) return 'rodent';
@@ -55,7 +57,8 @@ function visitAgreementScope({ serviceType = '', serviceKey = '', completionProf
   const text = `${clean(serviceType)} ${clean(serviceKey)}`.trim();
   const isPureInspection = PURE_INSPECTION_RE.test(text);
   const family = classifyServiceFamily(text, isPureInspection ? '' : category);
-  return { family, requiresWrittenAgreement: family === 'wood_termite' && !isPureInspection };
+  const requiresWrittenAgreement = (family === 'wood_treatment' || family === 'termite_program') && !isPureInspection;
+  return { family, requiresWrittenAgreement };
 }
 
 function contractFamily(row = {}) {
