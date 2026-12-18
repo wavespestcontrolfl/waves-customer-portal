@@ -21,56 +21,20 @@ const MAX_FINDING_CHARS = 400;
 const MAX_PROTOCOL_NOTE_CHARS = 400;
 
 const DISALLOWED_PATTERNS = Object.freeze([
-  { code: 'dollar_amount', label: 'dollar amounts', re: /\$|\bdollars?\b/i },
-  { code: 'annual_wording', label: 'yearly or annual wording', re: /\b(?:per\s+year|yearly|annually|a\s+year|annual\s+total)\b|\/\s*yr\b/i },
+  { code: 'dollar_amount', label: 'dollar amounts', re: /\$|\b(?:dollars?|usd)\b/i },
+  { code: 'annual_wording', label: 'yearly or annual wording', re: /\b(?:per\s+year|yearly|annually|a\s+year|annual)\b|\/\s*yr\b/i },
   { code: 'reentry_minutes', label: 'fixed re-entry timing', re: /\b(?:re[- ]?enter|stay\s+off|keep\s+(?:people|pets|kids)\s+off)\b[^.!?]{0,40}\b\d+\s*(?:min(?:ute)?s?|hrs?|hours?)\b/i },
   { code: 'banned_claim', label: 'banned safety or service claim', re: /\b(?:pet[- ]?safe|kid[- ]?safe|child[- ]?safe|safe|epa[- ]?approved|priority\s+scheduling|infestation)\b/i },
   { code: 'wrong_brand_name', label: 'wrong company name', re: /\b(?:waves\s+lawn|waves\s+pest\s+control\s*(?:&|and)\s*lawn)\b/i },
   { code: 'license_claim', label: 'license or insurance claim', re: /\b(?:jb\s*\d{4,}|fdacs\s+licens\w*|licensed\s*(?:&|and)\s*insured)\b/i },
 ]);
 
-const NON_WDO_TERMITE_RE = /\b(?:active\s+termite|subterranean\s+termite|drywood\s+termite|wood[- ]?destroying\s+(?:organism|insect)|wdo\s+finding)\b/i;
-const TERMITE_KEY_RE = /(?:^|[^a-z])(?:termite|wdo|pre[-_ ]?slab|bora[-_ ]?care)(?:$|[^a-z])/i;
-const SATISFACTION_KEY_RE = /(?:^|[^a-z])(?:rodent|exclusion|trapping|wildlife|commercial)(?:$|[^a-z])/i;
+const NON_WDO_TERMITE_RE = /\b(?:active\s+termites?|subterranean\s+termites?|drywood\s+termites?|wood[- ]?destroying\s+(?:organisms?|insects?)|wdo\s+findings?)\b/i;
 
 function parseData(raw) {
   if (!raw) return {};
   if (typeof raw === 'object') return raw;
   try { return JSON.parse(raw) || {}; } catch { return {}; }
-}
-
-function extractServiceListTokens(list) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
-  for (const entry of list) {
-    if (typeof entry === 'string') out.push(entry);
-    else if (entry && typeof entry === 'object') {
-      out.push(entry.service, entry.key, entry.name, entry.category, entry.isCommercial ? 'commercial' : '');
-    }
-  }
-  return out;
-}
-
-function collectServiceTokens(estimate) {
-  const data = parseData(estimate ? estimate.estimate_data : null);
-  const lists = [
-    data.engineRequest && data.engineRequest.selectedServices,
-    data.result && data.result.services,
-    data.result && data.result.oneTimeItems,
-    data.engineResult && data.engineResult.services,
-    data.engineResult && data.engineResult.oneTimeItems,
-    data.recurring && data.recurring.services,
-    data.lineItems,
-    data.specItems,
-    data.services,
-  ];
-  const tokens = [
-    data.propertyType,
-    data.property_type,
-    data.proposal && data.proposal.enabled ? 'commercial' : '',
-    ...lists.flatMap(extractServiceListTokens),
-  ];
-  return tokens.filter(Boolean).join(' ');
 }
 
 function deriveEstimateGuaranteeScope(estimate, { noGuaranteeClaims, noEstimateWideGuarantee } = {}) {
@@ -80,11 +44,13 @@ function deriveEstimateGuaranteeScope(estimate, { noGuaranteeClaims, noEstimateW
       noEstimateWideGuarantee: noEstimateWideGuarantee === true,
     });
   }
-  if (!estimate) return 'all';
-  const joined = collectServiceTokens(estimate);
-  if (TERMITE_KEY_RE.test(joined)) return 'none';
-  if (SATISFACTION_KEY_RE.test(joined)) return 'satisfaction';
-  return 'all';
+  if (!estimate) return 'none';
+  const estData = parseData(estimate.estimate_data);
+  const { estimateMakesNoGuaranteeClaim, estimateCarriesPlanTerms } = require('../routes/estimate-public');
+  return guaranteeScope({
+    noGuaranteeClaims: estimateMakesNoGuaranteeClaim(estData),
+    noEstimateWideGuarantee: !estimateCarriesPlanTerms(estData),
+  });
 }
 
 function effectiveGuaranteeScope(estimateScope, serviceKey) {

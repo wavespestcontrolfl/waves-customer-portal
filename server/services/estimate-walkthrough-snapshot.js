@@ -134,8 +134,13 @@ async function freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt, knex 
     const { eligible, skippedCount, skippedReasons } = classifyRowsForFreeze(rows, estimate);
 
     if (!eligible.length) {
-      await knex(SNAPSHOTS_TABLE).where({ estimate_id: estimate.id }).where('delivered_at', '<=', at).del();
-      return { status: 'cleared', publishedCount: 0, skippedCount, skippedReasons };
+      const cleared = await writeFrozenSnapshot(estimate, [], at, { knex });
+      return {
+        status: cleared ? 'cleared' : 'skipped',
+        publishedCount: 0,
+        skippedCount,
+        skippedReasons,
+      };
     }
 
     const saved = await writeFrozenSnapshot(estimate, eligible, at, { knex });

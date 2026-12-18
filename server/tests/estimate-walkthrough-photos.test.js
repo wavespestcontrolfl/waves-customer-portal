@@ -34,6 +34,8 @@ describe('estimate walkthrough sanitizer', () => {
   test.each([
     ['dollar sign', 'Saves $80 on your bundle', 'pest_control', 'all'],
     ['spelled dollars', 'About twelve hundred dollars total', 'pest_control', 'all'],
+    ['USD currency wording', 'Service fee is 420 USD', 'pest_control', 'all'],
+    ['standalone annual wording', 'Annual fee covers four visits', 'pest_control', 'all'],
     ['per year wording', 'Includes four visits per year', 'pest_control', 'all'],
     ['yearly wording', 'Yearly package covers beds', 'tree_shrub', 'all'],
     ['annually wording', 'Billed annually for service', 'lawn_care', 'all'],
@@ -50,6 +52,8 @@ describe('estimate walkthrough sanitizer', () => {
     ['wrong brand', 'Waves Pest Control & Lawn team', 'lawn_care', 'all'],
     ['fdacs license', 'Licensed & insured FL #JB351547', 'pest_control', 'all'],
     ['non-WDO termite diagnosis', 'Observed active subterranean termite tubes', 'pest_control', 'all'],
+    ['plural non-WDO termite diagnosis', 'We found active termites in the attic.', 'general', 'all'],
+    ['plural wood-destroying organisms', 'Evidence of wood-destroying organisms along sill plate.', 'pest_control', 'all'],
     ['rodent no-contract leak', 'Month-to-month with no long-term contract', 'rodent_bait', 'all'],
     ['termite guarantee leak', 'Satisfaction guaranteed on every station', 'termite', 'all'],
     ['general money-back on termite estimate', 'Backed by a money-back guarantee.', 'general', 'none'],
@@ -66,14 +70,17 @@ describe('estimate walkthrough sanitizer', () => {
     expect(isWalkthroughItemSafe({ serviceKey, title: 'Valid', finding: badText, protocolNote: '' }, { estimateScope })).toBe(false);
   });
 
-  test('derives estimate-wide guarantee scopes from termite and commercial estimates', () => {
+  test('derives estimate-wide guarantee scopes using the authoritative estimate classifier', () => {
     expect(deriveEstimateGuaranteeScope({
-      estimate_data: { engineRequest: { selectedServices: ['termite_bait'] } },
+      estimate_data: { result: { recurring: { services: [{ service: 'termite_bait' }] } } },
     })).toBe('none');
-    expect(deriveEstimateGuaranteeScope({ estimate_data: { proposal: { enabled: true } } })).toBe('satisfaction');
     expect(deriveEstimateGuaranteeScope({
-      estimate_data: { engineRequest: { selectedServices: ['pest_control'] } },
+      estimate_data: { proposal: { enabled: true }, result: { recurring: { services: [{ service: 'pest_control', isCommercial: true }] } } },
+    })).toBe('satisfaction');
+    expect(deriveEstimateGuaranteeScope({
+      estimate_data: { result: { recurring: { services: [{ service: 'pest_control' }] } } },
     })).toBe('all');
+    expect(deriveEstimateGuaranteeScope({ estimate_data: {} })).toBe('none');
     expect(deriveEstimateGuaranteeScope({}, { noGuaranteeClaims: true })).toBe('none');
     expect(deriveEstimateGuaranteeScope({}, { noEstimateWideGuarantee: true })).toBe('satisfaction');
   });

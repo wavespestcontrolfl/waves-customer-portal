@@ -181,7 +181,24 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     const staleOverwrite = await freezeWalkthroughPhotosForEstimate(sentEst, { deliveredAt: '2026-12-18T13:00:00Z', knex: trx });
     expect(staleOverwrite.status).toBe('skipped');
 
-    // Live instant pull on hide and delete.
+    // Explicit clear via publish persists empty snapshot watermark so older freezes cannot resurrect photos.
+    await trx('estimate_walkthrough_photos').where({ id: p1.id }).update({ visible_to_customer: false });
+    await trx('estimate_walkthrough_photos').where({ id: p2.id }).update({ visible_to_customer: false });
+    const clearedPub = await publishWalkthroughPhotos(est.id, { knex: trx });
+    expect(clearedPub.status).toBe('cleared');
+    expect(clearedPub.publishedCount).toBe(0);
+    expect(await walkthroughPhotosDocBlock(sentEst, { knex: trx })).toEqual({});
+
+    await trx('estimate_walkthrough_photos').where({ id: p1.id }).update({ visible_to_customer: true });
+    const staleAfterClear = await freezeWalkthroughPhotosForEstimate(sentEst, { deliveredAt: '2026-12-18T13:00:00Z', knex: trx });
+    expect(staleAfterClear.status).toBe('skipped');
+    expect(await walkthroughPhotosDocBlock(sentEst, { knex: trx })).toEqual({});
+
+    // Re-publish p1 & p2 then verify live instant pull on hide and delete.
+    await trx('estimate_walkthrough_photos').where({ id: p2.id }).update({ visible_to_customer: true });
+    const repub = await publishWalkthroughPhotos(est.id, { knex: trx });
+    expect(repub.publishedCount).toBe(2);
+
     await trx('estimate_walkthrough_photos').where({ id: p2.id }).update({ visible_to_customer: false });
     expect((await walkthroughPhotosDocBlock(sentEst, { knex: trx })).walkthroughPhotos.items.map((i) => i.id)).toEqual([p1.id]);
 
@@ -228,11 +245,11 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     const secondCust = { ...secondCustRow, estimate_data: JSON.stringify({ deliveryState: { lastDeliveredAt: sentAt } }) };
     expect(await walkthroughPhotosDocBlock(secondCust, { knex: trx })).toEqual({});
 
-    // Estimate-wide guarantee scope blocks general money-back guarantee caption on a termite estimate.
+    // Estimate-wide guarantee scope blocks general free-callback caption on a termite estimate via authoritative classifier.
     const termiteEst = await seedEstimate({
-      estimate_data: { engineRequest: { selectedServices: ['termite_bait'] } },
+      estimate_data: { result: { recurring: { services: [{ service: 'termite_bait' }] } } },
     });
-    await seedPhoto(termiteEst, { service_key: 'general', finding: 'Backed by a money-back guarantee.' });
+    await seedPhoto(termiteEst, { service_key: 'general', finding: 'Free callbacks anytime between scheduled checks.' });
     const termiteFreeze = await freezeWalkthroughPhotosForEstimate(termiteEst, { deliveredAt: sentAt, knex: trx });
     expect(termiteFreeze).toEqual({
       status: 'cleared',
