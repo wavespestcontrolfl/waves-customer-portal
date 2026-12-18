@@ -24,6 +24,7 @@ const {
   buildDigestBody,
   buildDigestAuditMeta,
   runSameDayReminderDigests,
+  hasDeliveredDigestReminder,
 } = require('../services/same-day-reminder-digest');
 
 function makeReminder(overrides = {}) {
@@ -244,6 +245,9 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     expect(msg.body).toContain('Need a change? Reply here or call.');
     expect(msg.body).not.toMatch(/https?:\/\//);
     expect(msg.metaExtra.digest_service_ids).toEqual(['svc-1', 'svc-2', 'svc-3']);
+    expect(msg.metaExtra.linked_scheduled_service_ids).toEqual(['svc-1', 'svc-2', 'svc-3']);
+    expect(typeof msg.sendOptions.preDispatchCheck).toBe('function');
+    expect(await msg.sendOptions.preDispatchCheck()).toEqual({ ok: true });
     expect(updates).toHaveLength(3);
     expect(updates[0].whereObj.customer_id).toBe('cust-1');
     expect(visitOnlyCalls).toHaveLength(3);
@@ -508,7 +512,7 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     expect(body).toContain("We'll text your arrival window the day before.");
 
     const meta = buildDigestAuditMeta('72h', members);
-    expect(meta.digest_members[0]).toMatchObject({ scheduled_service_id: 'svc-1', rendered_slot_ms: null, promise_level: 'day', promised_date: '2026-12-16' });
+    expect(meta.digest_members[0]).toMatchObject({ scheduled_service_id: 'svc-1', rendered_slot_ms: null, window_unknown: true, promise_level: 'day', promised_date: '2026-12-16' });
     expect(meta.digest_members[1]).toEqual({ scheduled_service_id: 'svc-2', rendered_slot_ms: new Date('2026-12-16T18:00:00.000Z').getTime() });
   });
 
@@ -564,11 +568,12 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     const slot2 = new Date('2026-12-16T18:00:00.000Z');
     const slot3Moved = new Date('2026-12-19T18:00:00.000Z');
     const rowsBySid = {
-      'svc-1': { scheduled_service_id: 'svc-1', customer_id: 'cust-1', appointment_time: slot1.toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
-      'svc-2': { scheduled_service_id: 'svc-2', customer_id: 'cust-1', appointment_time: slot2.toISOString(), service_type: 'Quarterly Pest Control', cancelled: true },
-      'svc-3': { scheduled_service_id: 'svc-3', customer_id: 'cust-1', appointment_time: slot3Moved.toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
-      'svc-4': { scheduled_service_id: 'svc-4', customer_id: 'cust-1', appointment_time: new Date('2026-12-16T19:00:00.000Z').toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
-      'svc-5': { scheduled_service_id: 'svc-5', customer_id: 'cust-other', appointment_time: new Date('2026-12-16T19:30:00.000Z').toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
+      'svc-1': { scheduled_service_id: 'svc-1', customer_id: 'cust-1', status: 'confirmed', appointment_time: slot1.toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
+      'svc-2': { scheduled_service_id: 'svc-2', customer_id: 'cust-1', status: 'confirmed', appointment_time: slot2.toISOString(), service_type: 'Quarterly Pest Control', cancelled: true },
+      'svc-3': { scheduled_service_id: 'svc-3', customer_id: 'cust-1', status: 'confirmed', appointment_time: slot3Moved.toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
+      'svc-4': { scheduled_service_id: 'svc-4', customer_id: 'cust-1', status: 'confirmed', appointment_time: new Date('2026-12-16T19:00:00.000Z').toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
+      'svc-5': { scheduled_service_id: 'svc-5', customer_id: 'cust-other', status: 'confirmed', appointment_time: new Date('2026-12-16T19:30:00.000Z').toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
+      'svc-6': { scheduled_service_id: 'svc-6', customer_id: 'cust-1', status: 'cancelled', appointment_time: new Date('2026-12-16T20:00:00.000Z').toISOString(), service_type: 'Quarterly Pest Control', cancelled: false },
     };
 
     db.mockImplementation((table) => {
@@ -591,6 +596,7 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
                   { scheduled_service_id: 'svc-3', rendered_slot_ms: new Date('2026-12-16T18:30:00.000Z').getTime() },
                   { scheduled_service_id: 'svc-4', rendered_slot_ms: new Date('2026-12-16T19:00:00.000Z').getTime() },
                   { scheduled_service_id: 'svc-5', rendered_slot_ms: new Date('2026-12-16T19:30:00.000Z').getTime() },
+                  { scheduled_service_id: 'svc-6', rendered_slot_ms: new Date('2026-12-16T20:00:00.000Z').getTime() },
                 ],
               },
             };
@@ -602,7 +608,7 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
           }
           if (table === 'scheduled_services') {
             const row = rowsBySid[state.whereObj.id];
-            return row && (!state.whereObj.customer_id || row.customer_id === state.whereObj.customer_id) ? { id: row.scheduled_service_id } : null;
+            return row && (!state.whereObj.customer_id || row.customer_id === state.whereObj.customer_id) ? { id: row.scheduled_service_id, status: row.status, is_held: false } : null;
           }
           return null;
         }),
@@ -615,5 +621,52 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     expect(sendEmailSpy).toHaveBeenCalledTimes(2);
     expect(sendEmailSpy.mock.calls.map((c) => c[0].scheduledServiceId)).toEqual(['svc-1', 'svc-4']);
     sendEmailSpy.mockRestore();
+  });
+
+  test('non-throwing dispatchUncertain and post-accept DB commit failure both suppress per-row resend and alert office', async () => {
+    const { withCustomerCommsLock } = require('../utils/customer-comms-lock');
+    const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z' });
+    const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });
+    const { updates } = mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+    });
+    const { helpers: hUncertain, handOffCalls: ho1 } = makeHelpers({
+      safeSendAppointment: jest.fn(async (_c, _p, _r, _mt, _pu, _m, opts) => {
+        opts.sendOutcome.dispatchUncertain = true;
+        return false;
+      }),
+    });
+    const res1 = await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hUncertain,
+    });
+    expect([...res1.handled72].sort()).toEqual(['ar-1', 'ar-2']);
+    expect(updates.filter((u) => u.patch.reminder_72h_sent === true)).toHaveLength(2);
+    expect(ho1).toHaveLength(1);
+
+    // Post-accept DB commit failure still suppresses per-row resend and hands off to office
+    withCustomerCommsLock.mockImplementationOnce(async (dbConn, _cid, fn) => {
+      await fn(dbConn);
+      throw new Error('commit failed after provider accept');
+    });
+    const { helpers: hCommitFail, handOffCalls: ho2 } = makeHelpers();
+    const res2 = await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hCommitFail,
+    });
+    expect([...res2.handled72].sort()).toEqual(['ar-1', 'ar-2']);
+    expect(ho2).toHaveLength(1);
+
+    // hasDeliveredDigestReminder checks customer-scoped digest_service_ids
+    const fakeConn = () => {
+      const chain = {};
+      for (const m of ['where', 'whereIn', 'whereNotNull', 'whereRaw']) chain[m] = () => chain;
+      chain.first = jest.fn(async () => ({ id: 'mal-1' }));
+      return chain;
+    };
+    expect(await hasDeliveredDigestReminder(fakeConn, { customerId: 'cust-1', serviceIds: ['svc-2'] })).toBe(true);
   });
 });

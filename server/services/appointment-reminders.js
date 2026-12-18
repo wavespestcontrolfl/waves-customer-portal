@@ -2516,6 +2516,7 @@ async function safeSend(customerId, phone, body, messageType = 'appointment_remi
       // notice permanently on a blip.
       || result.code === 'PRE_DISPATCH_CHECK_FAILED'
       || result.code === 'CONSENT_LOOKUP_FAILED';
+    if (result.deliveryOutcome === 'uncertain') sendOutcome.dispatchUncertain = true;
     // QUIET_HOURS_HOLD and MOVE_HOLD are STICKY across the contact fanout
     // (like retryable/providerAccepted): a later opted-out contact's block
     // must not erase the evidence that an eligible contact was held at the
@@ -4332,7 +4333,12 @@ async function resolveGroupedBouncedCopy({ kind, scheduledServiceId, audit, remi
 
 async function recoverBouncedReminderEmail({ audit, kind, customerId, scheduledServiceId }) {
   if (await require('./same-day-reminder-digest').recoverBouncedDigestSms({
-    audit, kind, customerId, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice,
+    audit, kind, customerId,
+    helpers: {
+      REMINDER_BLOCKING_STATUSES, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice,
+      heldColumn: () => require('./visit-hold').heldColumn(),
+      rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
+    },
   })) return;
 
   const reminderRow = scheduledServiceId
@@ -7080,6 +7086,11 @@ const AppointmentReminders = {
           .whereNotNull('sent_at')
           .whereRaw("(provider_message_id ~ '^(SM|MM)' OR channel IN ('email', 'push'))")
           .first('id'));
+        if (!delivered) {
+          delivered = await require('./same-day-reminder-digest').hasDeliveredDigestReminder(db, {
+            customerId: seed.customer_id, serviceIds,
+          });
+        }
         if (!delivered) {
           // Appointment EMAILS audit into customer_interactions (r23).
           delivered = Boolean(await db('customer_interactions')

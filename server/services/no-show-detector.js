@@ -297,6 +297,15 @@ function mergeEmailFallbackDates(noticeEvents, fallbacks, emailIds) {
     };
   });
 }
+function readDigestPromiseMessages(conn, visitIds, now) {
+  return conn('messaging_audit_log as a').leftJoin('sms_log as s', 's.twilio_sid', 'a.provider_message_id')
+    .whereIn('a.purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
+    .where((qb) => qb.whereRaw("a.metadata->'digest_service_ids' ?| ?::text[]", [visitIds]))
+    .where('a.sent_at', '<=', now).whereNull('a.blocked_code').whereNull('a.provider_error')
+    .where(textActuallyWentOut)
+    .select('a.id', 'a.appointment_id', 'a.metadata', 'a.sent_at', 'a.purpose');
+}
+
 function expandDigestMessageEvents(r, candidates, { slotOf, levelOf, promisedDateOf, withdrawnOf }) {
   if (Array.isArray(r.metadata?.digest_members) && r.metadata.digest_members.length > 0) {
     return r.metadata.digest_members
@@ -347,8 +356,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       // goes on driving alerts (codex P1 round 6). Matched on both, and the
       // mapping below reads the visit id from whichever one the row has.
       .where((qb) => qb.whereIn('a.appointment_id', visitIds)
-        .orWhereRaw("a.appointment_id IS NULL AND a.metadata->>'scheduled_service_id' = ANY(?::text[])", [visitIds])
-        .orWhereRaw("a.metadata->'digest_members' @> ANY (SELECT jsonb_build_array(jsonb_build_object('scheduled_service_id', v)) FROM unnest(?::text[]) AS v)", [visitIds]))
+        .orWhereRaw("a.appointment_id IS NULL AND a.metadata->>'scheduled_service_id' = ANY(?::text[])", [visitIds]))
       // Generic appointment texts also include links and preparation tips;
       // only a scheduling notice can replace the customer's promised window.
       // Legacy move notices without a saved time still count as unknown.
@@ -730,13 +738,14 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       .whereRaw("sm.rows @> ANY (SELECT jsonb_build_array(jsonb_build_object('id', v)) FROM unnest(?::text[]) AS v)", [visitIds])
       // promise_level: a DAY-ONLY series notice (GATE_DAY_ONLY_PROMISE part B2) tells the siblings the day, not an hour.
       .select('sm.id', 'sm.anchor_service_id', 'sm.rows', 'sm.result', 'a.sent_at', conn.raw("a.metadata->>'promise_level' as promise_level")),
+    () => readDigestPromiseMessages(conn, visitIds, now),
   ];
   const results = [];
   if (conn.isTransaction) {
     for (const read of reads) results.push(await read());
   } else results.push(...await Promise.all(reads.map((read) => read())));
   const [messages, emails, calls, directEmails, groupedEmails, bookings, appliedReschedules,
-    seriesMoveFallbacks, seriesMoves] = results;
+    seriesMoveFallbacks, seriesMoves, digestMessages = []] = results;
   const candidates = new Set(visitIds.map(String));
   const slotOf = (metadata) => (Number.isFinite(Number(metadata?.rendered_slot_ms)) && metadata?.rendered_slot_ms != null
     ? new Date(Number(metadata.rendered_slot_ms)).toISOString() : null);
@@ -770,8 +779,10 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   const withdrawnOf = (metadata) => (String(metadata?.original_message_type || '').startsWith(PICK_HANDOFF_MESSAGE_TYPE_PREFIX)
     ? { withdrawn: true } : {});
   const emailIds = new WeakMap();
+  const seenMsgIds = new Set(messages.map((m) => m.id));
+  const allMessages = [...messages, ...digestMessages.filter((m) => !seenMsgIds.has(m.id))];
   const noticeEvents = [
-    ...messages.flatMap((r) => expandDigestMessageEvents(r, candidates, { slotOf, levelOf, promisedDateOf, withdrawnOf })),
+    ...allMessages.flatMap((r) => expandDigestMessageEvents(r, candidates, { slotOf, levelOf, promisedDateOf, withdrawnOf })),
     ...emails.map((r) => {
       const ev = { visit_id: r.metadata?.scheduled_service_id, start_at: slotOf(r.metadata),
         ...levelOf(r.metadata), ...promisedDateOf(r.metadata, r.em_key), tier: reminderTier(r.metadata?.event_type),
@@ -1317,15 +1328,10 @@ async function promisedVisitIds(conn, { now }) {
   // a window near midnight cannot fall outside the band.
   const recallFromDate = etDateString(new Date(windowFrom - 86400000));
   const recallToDate = etDateString(new Date(windowTo + 86400000));
-  const [notices, emails, calls, appliedMoves, bookings, messages] = await Promise.all([
+  const [notices, emails, calls, appliedMoves, bookings, messages, digestNotices] = await Promise.all([
     conn('messaging_audit_log')
-      .whereRaw(`EXISTS (SELECT 1 FROM (
-        SELECT (metadata->>'rendered_slot_ms')::bigint AS slot WHERE metadata->>'rendered_slot_ms' ~ '^[0-9]+$'
-        UNION ALL
-        SELECT (elem->>'rendered_slot_ms')::bigint AS slot FROM jsonb_array_elements(COALESCE(metadata->'digest_members', '[]'::jsonb)) elem
-          WHERE elem->>'rendered_slot_ms' ~ '^[0-9]+$'
-      ) s WHERE s.slot BETWEEN ? AND ?)`, [windowFrom, windowTo])
-      .select('appointment_id', conn.raw("metadata->>'scheduled_service_id' as meta_visit_id"), conn.raw("metadata->'digest_members' as digest_members")),
+      .whereRaw("(metadata->>'rendered_slot_ms')::bigint BETWEEN ? AND ?", [windowFrom, windowTo])
+      .select('appointment_id', conn.raw("metadata->>'scheduled_service_id' as meta_visit_id")),
     conn('customer_interactions').where('interaction_type', 'email_outbound')
       .whereRaw("(metadata->>'rendered_slot_ms')::bigint BETWEEN ? AND ?", [windowFrom, windowTo])
       .select(conn.raw("metadata->>'scheduled_service_id' as meta_visit_id")),
@@ -1366,17 +1372,19 @@ async function promisedVisitIds(conn, { now }) {
       .whereRaw("split_part(idempotency_key, ':', 3)::bigint BETWEEN ? AND ?", [windowFrom, windowTo])
       .whereIn('status', DELIVERED_EMAIL_STATUSES)
       .select(conn.raw("split_part(idempotency_key, ':', 2) as meta_visit_id")),
+    conn('messaging_audit_log')
+      .where('created_at', '>=', new Date(windowFrom - 5 * 86400000))
+      .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
+      .whereRaw("metadata ? 'digest_members'")
+      .select(conn.raw("metadata->'digest_members' as digest_members")),
   ]);
   return [...new Set([
-    ...notices.flatMap((r) => [
-      r.appointment_id,
-      r.meta_visit_id,
-      ...(Array.isArray(r.digest_members)
-        ? r.digest_members
-          .filter((m) => m && m.rendered_slot_ms != null && Number(m.rendered_slot_ms) >= windowFrom && Number(m.rendered_slot_ms) <= windowTo)
-          .map((m) => m.scheduled_service_id)
-        : []),
-    ]),
+    ...notices.flatMap((r) => [r.appointment_id, r.meta_visit_id]),
+    ...(digestNotices || []).flatMap((r) => (Array.isArray(r.digest_members)
+      ? r.digest_members
+        .filter((m) => m && m.rendered_slot_ms != null && Number(m.rendered_slot_ms) >= windowFrom && Number(m.rendered_slot_ms) <= windowTo)
+        .map((m) => m.scheduled_service_id)
+      : [])),
     ...emails.map((r) => r.meta_visit_id),
     ...calls.map((r) => r.resource_id),
     ...appliedMoves.map((r) => r.meta_visit_id),
