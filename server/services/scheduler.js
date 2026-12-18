@@ -8349,11 +8349,8 @@ function initScheduledJobs() {
   cron.schedule('32 23 * * *', async () => {
     try {
       await runExclusive('text-name-spelling-check', async () => {
-        const { runTextNameSpellingCheck } = require('./text-name-spelling-check');
-        const result = await runTextNameSpellingCheck();
+        const result = await require('./text-name-spelling-check').runTextNameSpellingCheck();
         logger.info(`[text-name-spelling] cron run: ${JSON.stringify({ checked: result.checked, found: result.findings.length })}`);
-        // A finding that could not be delivered must read as a FAILED run in
-        // job_health: rethrow so runExclusive records it.
         if (result.delivery && result.delivery.ok === false) {
           throw new Error(`text-name-spelling-check: the finding was not delivered (${result.delivery.error || 'send failed'})`);
         }
@@ -8361,6 +8358,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Text name spelling check failed: ${err.message}`);
     }
+    await require('./ops-integrity-daily-check').runScheduledTick(runExclusive);
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
