@@ -1811,6 +1811,32 @@ it.each(["search", "filter"])("restarts a new phone reply %s if a prior Done fin
   expect(params.get("search")).toBe(change === "filter" ? null : "Office 2");
 });
 
+const replyLayout = (phoneLists) => <MemoryRouter initialEntries={["/admin/communications?needsResponse=true#tab=sms"]}><Routes>
+    <Route element={<Outlet context={{ user: { id: "fixture", role: "admin" }, phoneLists }} />}>
+      <Route path="*" element={<SmsTab active />} />
+    </Route>
+  </Routes></MemoryRouter>;
+
+it.each([false, true])("rechecks the open chat when rotating into phone Needs reply, still pending %s", async (waiting) => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  loadLog = (url) => {
+    const phone = url.searchParams.get("excludeHandled") === "true";
+    if (phone && url.searchParams.has("phone")) return response({ messages: waiting ? [replyRow(1)] : [], page: 1 });
+    return response({ messages: [replyRow(phone ? 2 : 1)], hasMore: true, page: 1 });
+  };
+  const view = render(replyLayout(false)); await tick();
+  fireEvent.click(screen.getByText("Question 1")); await tick();
+  const before = logRequests().length;
+  view.rerender(replyLayout(true)); await tick();
+  const reads = logRequests().slice(before).map(([url]) => new URL(url, "http://localhost").searchParams);
+  expect(reads.map((params) => [params.get("excludeHandled"), params.has("phone")])).toEqual([["true", false], ["true", true]]);
+  if (waiting) expect(phoneButton("Done")).toBeEnabled();
+  else {
+    expect(screen.queryAllByText("Question 1")).toHaveLength(0);
+    expect(screen.getByText("Question 2")).toBeVisible();
+  }
+});
+
 it("restarts filtered paging on rotation and ignores a late desktop page", async () => {
   vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
   let finishPage;
@@ -1820,20 +1846,15 @@ it("restarts filtered paging on rotation and ignores a late desktop page", async
     if (!phone && page === 2) return new Promise((resolve) => { finishPage = resolve; });
     return response({ messages: [replyRow(phone ? page + 1 : 1)], hasMore: true, page });
   };
-  const renderAt = (phoneLists) => <MemoryRouter initialEntries={["/admin/communications?needsResponse=true#tab=sms"]}><Routes>
-    <Route element={<Outlet context={{ user: { id: "fixture", role: "admin" }, phoneLists }} />}>
-      <Route path="*" element={<SmsTab active />} />
-    </Route>
-  </Routes></MemoryRouter>;
-  const view = render(renderAt(false)); await tick();
+  const view = render(replyLayout(false)); await tick();
   fireEvent.click(phoneButton(/Load older conversations/)); await tick();
-  view.rerender(renderAt(true)); await tick();
+  view.rerender(replyLayout(true)); await tick();
   await act(async () => finishPage(response({ messages: [replyRow(9)], page: 2 })));
   expect(screen.getByText("Question 2")).toBeVisible();
   expect(screen.queryByText("Question 9")).toBeNull();
   fireEvent.click(phoneButton(/Load older conversations/)); await tick();
   expect(screen.getByText("Question 3")).toBeVisible();
-  view.rerender(renderAt(false)); await tick();
+  view.rerender(replyLayout(false)); await tick();
   expect(screen.getByText("Question 1")).toBeVisible();
   expect(screen.queryByText("Question 2")).toBeNull();
   expect(logRequests().map(([url]) => {

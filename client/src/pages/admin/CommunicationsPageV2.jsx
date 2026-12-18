@@ -2062,11 +2062,11 @@ export function SmsTab({
       requested: () => adminFetch(logUrl, { signal: controller.signal }),
       previous: append && scope.excludeHandled && replyPages.loaded.current,
     });
-    const refreshingPending = (data) => (refreshPendingPages && !append)
-      || (scope.excludeHandled && (options.returnPages > 1 || data?.replacePages));
+    // Every replacement can displace the open chat, including a layout change.
+    const replacesPending = (data) => requestedStatusFilter === "unanswered" && (!append || data?.replacePages);
     const logRequest = Promise.resolve(loadedPagesRequest).then(async (logData) => {
       if (
-        !refreshingPending(logData)
+        !replacesPending(logData)
         || !logData?.hasMore
         || !validLogPage(logData)
       ) {
@@ -2126,7 +2126,7 @@ export function SmsTab({
           ? mergeSmsMessages(prev.filter((m) => !m.inboxPreview), loaded, { reconcileHousehold: !append })
           : loaded);
         if (options.open) setReadyToOpen(options.open);
-        if (refreshingPending(logData) && shouldClosePendingThread(logData, activeThreadRef.current?.contactPhone)) {
+        if (replacesPending(logData) && shouldClosePendingThread(logData, activeThreadRef.current?.contactPhone)) {
           setActiveThread(null);
           setSmsView("threads");
         }
