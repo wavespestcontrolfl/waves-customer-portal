@@ -170,16 +170,19 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       options: { timeBudgetMs: 0 },
     });
     expect(timeoutRes.timedOut).toBe(true);
+    expect(timeoutRes.before.totalDriveMin).toBeNull();
+    expect(timeoutRes.savedDriveMin).toBeNull();
     expect(timeoutRes.moves).toEqual([]);
-    // Unassigned stop on a date freezes named-tech days on that date; negative/missing durations default to 60m; minMoveSavingMin=0 never cycles
+    // Unassigned stop freezes named-tech days even when an explicit null-tech day exists; allowCrossTech never unassigns an assigned visit
     const unassignedFreezeRes = solveMultiDaySchedule({
       stops: [
         { id: 'unassigned-1', serviceDate: '2026-12-23', technicianId: null, ...PARRISH_2, locked: true },
+        { id: 'named-anchor', serviceDate: '2026-12-23', technicianId: 'tech-1', ...PARRISH_3, locked: true },
         { id: 'mover-1', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, durationMin: -10, locked: false, minDate: '2026-12-22', maxDate: '2026-12-28' },
       ],
-      days: makeDays(['2026-12-23', '2026-12-24']),
+      days: [...makeDays(['2026-12-23', '2026-12-24'], ['tech-1', null])],
       todayEt,
-      options: { minMoveSavingMin: 0 },
+      options: { minMoveSavingMin: 0, allowCrossTech: true },
     });
     expect(unassignedFreezeRes.moves).toEqual([]);
     expect(unassignedFreezeRes.iterations).toBe(1);

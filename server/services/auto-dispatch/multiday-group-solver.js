@@ -120,6 +120,7 @@ function dateAllowedByPrefs(unit, day) {
 }
 function unitAllowedOnDay(unit, day, floorDate, opts) {
   if (unit.locked || day.isBlackout || day.frozenGeo) return false;
+  if (day.technicianId === '' && unit.origTechId !== '') return false;
   if (!opts.allowCrossTech && day.technicianId !== unit.origTechId) return false;
   if (day.date < floorDate || day.date < unit.minDate || day.date > unit.maxDate) return false;
   return dateAllowedByPrefs(unit, day);
@@ -173,7 +174,7 @@ function registerUnits(units, dayMap, addPoint) {
     u.ptIdx = addPoint(u);
     const d = dayMap.get(dayKey(u.origDate, u.origTechId));
     if (d) { d.units.push(u); if (u.missingGeo) d.frozenGeo = true; }
-    else if (u.origTechId === '') freezeDates.add(u.origDate);
+    if (u.origTechId === '') freezeDates.add(u.origDate);
     for (const sk of u.seriesKeys) { if (!seriesMap.has(sk)) seriesMap.set(sk, []); seriesMap.get(sk).push(u); }
   }
   for (const d of dayMap.values()) { if (freezeDates.has(d.date)) d.frozenGeo = true; }
@@ -194,17 +195,17 @@ function buildState(units, days, todayEt, opts, deadline) {
   const seriesMap = registerUnits(units, dayMap, addPoint);
   const dayList = [...dayMap.values()];
   const dist = buildDistTable(points, deadline);
-  if (!dist) return { dayMap, dayList, dist: null, seriesMap, deadline, timedOut: true };
+  if (!dist) return { dayMap, dayList, dist: null, seriesMap, deadline, timedOut: true, baselineReady: false };
   for (const d of dayList) {
     const ev = evaluateDayUnits(d.units, d.startIdx, dist, deadline);
-    if (!ev) return { dayMap, dayList, dist, seriesMap, deadline, timedOut: true };
+    if (!ev) return { dayMap, dayList, dist, seriesMap, deadline, timedOut: true, baselineReady: false };
     d.evald = ev;
   }
   for (const u of units) {
     const src = dayMap.get(dayKey(u.origDate, u.origTechId));
     u.legalDays = u.locked || src?.frozenGeo ? [] : dayList.filter((d) => unitAllowedOnDay(u, d, floorDate, opts));
   }
-  return { dayMap, dayList, dist, seriesMap, deadline, timedOut: false };
+  return { dayMap, dayList, dist, seriesMap, deadline, timedOut: false, baselineReady: true };
 }
 
 function applyDayUpdate(day, nextUnits, nextEvald) {
@@ -356,7 +357,7 @@ function summarizeState(state) {
     if (d.units.length > 0) activeDays += 1;
     if (d.units.length > 0 && d.units.length <= 2) lightDays += 1;
   }
-  return { totalDriveMin: round1(totalDriveMin), activeDays, lightDays };
+  return { totalDriveMin: state.baselineReady ? round1(totalDriveMin) : null, activeDays, lightDays };
 }
 function collectMoves(state) {
   const moves = [];
@@ -386,7 +387,7 @@ function solveMultiDaySchedule({ stops = [], days = [], todayEt, options = {} })
   }
   const after = summarizeState(state);
   return {
-    before, after, savedDriveMin: round1(before.totalDriveMin - after.totalDriveMin),
+    before, after, savedDriveMin: state.baselineReady ? round1(before.totalDriveMin - after.totalDriveMin) : null,
     clearedLightDays: Math.max(0, before.lightDays - after.lightDays), moves: collectMoves(state), operations,
     movableUnits: units.filter((u) => !u.locked).length, lockedUnits: units.filter((u) => u.locked).length,
     iterations, elapsedMs: Date.now() - started, timedOut: state.timedOut || Date.now() >= deadline,
