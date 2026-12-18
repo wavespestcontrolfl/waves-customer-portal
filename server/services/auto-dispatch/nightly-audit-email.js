@@ -19,6 +19,7 @@ const sendgrid = require('../sendgrid-mail');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { toDateStr } = require('./dates');
+const { samePlace } = require('./current-conflict');
 const { heldSqlGuard } = require('../visit-hold');
 const {
   sharedArrivalWindowsLive, isHardConflictRow, canShareHour,
@@ -193,33 +194,63 @@ function isApprovedSharedOverlap(row, hourStopCounts = null) {
     && canShareHour(rowB);
 }
 
-function overlapSideKey(custId, custName, propId, start, rowId) {
-  const trimmedName = String(custName || '').trim().toLowerCase();
-  const cust = custId != null
-    ? `id:${custId}`
-    : (trimmedName ? `name:${trimmedName}` : `row:${rowId ?? ''}`);
-  const prop = propId != null ? String(propId) : '';
-  const hhmm = start ? String(start).slice(0, 5) : '';
-  return `${cust}|${prop}|${hhmm}`;
+function overlapStopPremise(r, suffix) {
+  return {
+    id: r[`id_${suffix}`],
+    visit_id: r[`visit_id_${suffix}`],
+    property_id: r[`property_id_${suffix}`],
+    customer_id: r[`customer_id_${suffix}`],
+    cust_name: String(r[`cust_${suffix}`] || '').trim().toLowerCase(),
+    start: r[`start_${suffix}`] ? String(r[`start_${suffix}`]).slice(0, 5) : '',
+    service_address_line1: r[`addr1_${suffix}`],
+    service_address_line2: r[`addr2_${suffix}`],
+    service_address_city: r[`addr_city_${suffix}`],
+    service_address_zip: r[`addr_zip_${suffix}`],
+    customer_address_line1: r[`cust_addr1_${suffix}`],
+    customer_address_line2: r[`cust_addr2_${suffix}`],
+    customer_city: r[`cust_city_${suffix}`],
+    customer_state: r[`cust_state_${suffix}`],
+    customer_zip: r[`cust_zip_${suffix}`],
+  };
 }
 
-function overlapPairKey(r, idx) {
-  const sideA = overlapSideKey(r.customer_id_a, r.cust_a, r.property_id_a, r.start_a, r.id_a ?? `a${idx}`);
-  const sideB = overlapSideKey(r.customer_id_b, r.cust_b, r.property_id_b, r.start_b, r.id_b ?? `b${idx}`);
-  const pair = sideA <= sideB ? `${sideA}||${sideB}` : `${sideB}||${sideA}`;
-  return `${fmtDate(r.scheduled_date)}|${r.technician_id ?? ''}|${pair}`;
+function sameOverlapCustomer(s1, s2) {
+  if (s1.customer_id != null && s2.customer_id != null) return String(s1.customer_id) === String(s2.customer_id);
+  return Boolean(s1.cust_name && s1.cust_name === s2.cust_name);
+}
+
+function sameOverlapStop(s1, s2) {
+  if (s1.start !== s2.start || !sameOverlapCustomer(s1, s2)) return false;
+  if (s1.id != null && s2.id != null && String(s1.id) === String(s2.id)) return true;
+  if (s1.visit_id != null && s2.visit_id != null && String(s1.visit_id) === String(s2.visit_id)) return true;
+  return samePlace(s1, s2);
+}
+
+function sameOverlapPair(a, b) {
+  if (fmtDate(a.scheduled_date) !== fmtDate(b.scheduled_date)) return false;
+  if (String(a.technician_id ?? '') !== String(b.technician_id ?? '')) return false;
+  const a1 = overlapStopPremise(a, 'a');
+  const a2 = overlapStopPremise(a, 'b');
+  const b1 = overlapStopPremise(b, 'a');
+  const b2 = overlapStopPremise(b, 'b');
+  return (sameOverlapStop(a1, b1) && sameOverlapStop(a2, b2))
+    || (sameOverlapStop(a1, b2) && sameOverlapStop(a2, b1));
 }
 
 function dedupeOverlaps(rows = []) {
-  const byKey = new Map();
-  rows.forEach((r, idx) => {
-    const key = overlapPairKey(r, idx);
-    const prev = byKey.get(key);
-    if (!prev || ((prev.locked_a === true && prev.locked_b === true) && !(r.locked_a === true && r.locked_b === true))) {
-      byKey.set(key, { ...r });
+  const out = [];
+  for (const r of rows) {
+    const idx = out.findIndex((prev) => sameOverlapPair(prev, r));
+    if (idx === -1) {
+      out.push({ ...r });
+      continue;
     }
-  });
-  return [...byKey.values()];
+    const prev = out[idx];
+    if ((prev.locked_a === true && prev.locked_b === true) && !(r.locked_a === true && r.locked_b === true)) {
+      out[idx] = { ...r };
+    }
+  }
+  return out;
 }
 
 function buildHourStopCounts(rows) {
@@ -494,11 +525,19 @@ function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
            a.visit_id AS visit_id_a, a.status AS status_a,
            a.window_start AS start_a, a.window_end AS end_a, a.estimated_duration_minutes AS dur_a,
            a.service_type AS svc_a, a.reservation_policy_version AS rpv_a, a.held_at AS held_a, a.auto_dispatch_locked AS locked_a,
+           a.service_address_line1 AS addr1_a, a.service_address_line2 AS addr2_a,
+           a.service_address_city AS addr_city_a, a.service_address_zip AS addr_zip_a,
+           ca.address_line1 AS cust_addr1_a, ca.address_line2 AS cust_addr2_a,
+           ca.city AS cust_city_a, ca.state AS cust_state_a, ca.zip AS cust_zip_a,
            ca.first_name || ' ' || ca.last_name AS cust_a,
            b.id AS id_b, b.customer_id AS customer_id_b, b.property_id AS property_id_b,
            b.visit_id AS visit_id_b, b.status AS status_b,
            b.window_start AS start_b, b.window_end AS end_b, b.estimated_duration_minutes AS dur_b,
            b.service_type AS svc_b, b.reservation_policy_version AS rpv_b, b.held_at AS held_b, b.auto_dispatch_locked AS locked_b,
+           b.service_address_line1 AS addr1_b, b.service_address_line2 AS addr2_b,
+           b.service_address_city AS addr_city_b, b.service_address_zip AS addr_zip_b,
+           cb.address_line1 AS cust_addr1_b, cb.address_line2 AS cust_addr2_b,
+           cb.city AS cust_city_b, cb.state AS cust_state_b, cb.zip AS cust_zip_b,
            cb.first_name || ' ' || cb.last_name AS cust_b
     FROM scheduled_services a
     JOIN scheduled_services b

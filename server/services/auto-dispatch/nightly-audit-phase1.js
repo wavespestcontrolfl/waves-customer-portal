@@ -5,7 +5,7 @@
  */
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
-const { diffDateOnlyDays } = require('../../utils/date-only');
+const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
 const { toDateStr } = require('./dates');
 const { _internals: { formatUnreadEvidence } } = require('./proofreader/nightly');
 
@@ -147,48 +147,80 @@ function pairingKindOf(row) {
   return null;
 }
 
-function unsureCauseKey(why, evidence, entryId) {
-  if (evidence) {
-    const whyNorm = (why === 'kept_unsure' || why === 'record_incomplete') ? 'unread_evidence' : why;
-    return `${whyNorm}|ev:${evidence}`;
-  }
-  return `${why}|en:${entryId || ''}`;
+function fullUnreadEvidenceKey(unread) {
+  if (!Array.isArray(unread) || !unread.length) return '';
+  const parts = unread.map((u) => {
+    if (!u || typeof u !== 'object') return String(u ?? '').trim().toLowerCase();
+    const ch = String(u.channel || '').trim().toLowerCase();
+    const r = String(u.reason || '').trim().toLowerCase();
+    const at = dateOnlyString(u.at) || '';
+    return `${ch}:${r}:${at}`;
+  }).filter(Boolean);
+  return [...new Set(parts)].sort().join(';');
 }
 
-function unsureGroupKey(row, causeKey, idx) {
-  const cust = row.customer_id != null ? String(row.customer_id) : null;
-  const oldDate = fmtDate(row.old_scheduled_date);
-  const newDate = fmtDate(row.new_scheduled_date);
-  const pairKind = pairingKindOf(row);
-  if (cust && pairKind && oldDate !== '?' && newDate !== '?' && oldDate !== newDate) {
-    const dates = oldDate <= newDate ? `${oldDate}|${newDate}` : `${newDate}|${oldDate}`;
-    const propScope = pairKind === 'same_house' && row.property_id != null ? `|${row.property_id}` : '';
-    return `pair|${pairKind}|${cust}${propScope}|${dates}|${causeKey}`;
-  }
-  if (cust && row.visit_id != null) return `visit|${cust}|${oldDate}|${row.visit_id}|${causeKey}`;
-  return `single|${row.scheduled_service_id != null ? String(row.scheduled_service_id) : idx}`;
+function unsureCauseKey(why, fullEvidence, entryId) {
+  const whyNorm = (fullEvidence && (why === 'kept_unsure' || why === 'record_incomplete'))
+    ? 'unread_evidence'
+    : why;
+  return `${whyNorm}|ev:${fullEvidence}|en:${entryId || ''}`;
 }
 
-function mergeUnsureGroup(groups, row, saved, idx) {
+function baseUnsureGroupKey(entry, svcKey) {
+  if (entry.cust && entry.visitId != null) {
+    return `visit|${entry.cust}|${entry.oldDate}|${entry.visitId}|${entry.causeKey}`;
+  }
+  return `single|${svcKey}|${entry.causeKey}`;
+}
+
+function toUnsureEntry(row, saved, idx) {
   const pr = parseJsonObj(row?.constraints_checked)?.proofreader || {};
   const evidence = formatUnreadEvidence(pr.unread);
+  const fullEvidence = fullUnreadEvidenceKey(pr.unread);
   const why = pr.why || row.reason_description || 'record incomplete';
   const entryId = pr.entry_id || null;
-  const key = unsureGroupKey(row, unsureCauseKey(why, evidence, entryId), idx);
   const svcKey = row.scheduled_service_id != null ? String(row.scheduled_service_id) : `idx:${idx}`;
-  const prev = groups.get(key);
-  if (!prev) {
-    groups.set(key, { row, why, evidence, entryId, bestSave: saved, seenIds: new Set([svcKey]) });
-    return;
+  return {
+    row, why, evidence, entryId,
+    causeKey: unsureCauseKey(why, fullEvidence, entryId),
+    bestSave: saved,
+    cust: row.customer_id != null ? String(row.customer_id) : null,
+    visitId: row.visit_id != null ? String(row.visit_id) : null,
+    propertyId: row.property_id != null ? String(row.property_id) : null,
+    oldDate: fmtDate(row.old_scheduled_date),
+    newDate: fmtDate(row.new_scheduled_date),
+    pairKind: pairingKindOf(row),
+    seenIds: new Set([svcKey]),
+    svcKey,
+    paired: false,
+  };
+}
+
+function mergeEntryInto(target, incoming) {
+  incoming.seenIds.forEach((id) => target.seenIds.add(id));
+  if (incoming.bestSave != null && (target.bestSave == null || incoming.bestSave > target.bestSave)) {
+    target.bestSave = incoming.bestSave;
+    target.row = incoming.row;
+    target.why = incoming.why;
+    target.evidence = incoming.evidence;
+    target.entryId = incoming.entryId;
   }
-  prev.seenIds.add(svcKey);
-  if (saved != null && (prev.bestSave == null || saved > prev.bestSave)) {
-    prev.bestSave = saved;
-    prev.row = row;
-    prev.why = why;
-    prev.evidence = evidence;
-    prev.entryId = entryId;
-  }
+}
+
+function hasOppositeDates(a, b) {
+  if (a.oldDate === '?' || a.newDate === '?' || a.oldDate === a.newDate) return false;
+  return a.oldDate === b.newDate && a.newDate === b.oldDate;
+}
+
+function matchesReciprocalPremise(a, b) {
+  if (!a.propertyId || !b.propertyId) return false;
+  return a.pairKind === 'same_house' ? a.propertyId === b.propertyId : a.propertyId !== b.propertyId;
+}
+
+function isReciprocalPair(a, b) {
+  if (a.paired || b.paired || !a.cust || a.cust !== b.cust) return false;
+  if (!a.pairKind || a.pairKind !== b.pairKind || a.causeKey !== b.causeKey) return false;
+  return hasOppositeDates(a, b) && matchesReciprocalPremise(a, b);
 }
 
 function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds }, labelOf) {
@@ -204,12 +236,27 @@ function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds
 
 function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } = {}) {
   const labelOf = customerLabel || defaultLabel;
-  const groups = new Map();
+  const baseGroups = new Map();
   holds.forEach((row, idx) => {
     if (row.reason_code === 'PROOFREADER_HOLD') return;
-    mergeUnsureGroup(groups, row, driveSavedMinutes ? driveSavedMinutes(row).minutes : null, idx);
+    const entry = toUnsureEntry(row, driveSavedMinutes ? driveSavedMinutes(row).minutes : null, idx);
+    const key = baseUnsureGroupKey(entry, entry.svcKey);
+    const prev = baseGroups.get(key);
+    if (prev) mergeEntryInto(prev, entry);
+    else baseGroups.set(key, entry);
   });
-  return [...groups.values()].map((g) => formatUnsureGroupIssue(g, labelOf));
+
+  const merged = [];
+  for (const entry of baseGroups.values()) {
+    const partner = merged.find((prev) => isReciprocalPair(prev, entry));
+    if (partner) {
+      mergeEntryInto(partner, entry);
+      partner.paired = true;
+    } else {
+      merged.push(entry);
+    }
+  }
+  return merged.map((g) => formatUnsureGroupIssue(g, labelOf));
 }
 
 function physicalGpsKey(row) {

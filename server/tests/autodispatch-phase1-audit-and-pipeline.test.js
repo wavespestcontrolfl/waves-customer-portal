@@ -536,4 +536,83 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     expect(holdIssues[2].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~55 min\) \(\+1 paired visit\): kept_unsure \(time masked near access code in text\)\./);
     expect(holdIssues[3].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~20 min\): kept_unsure \(unverified email sender\)\./);
   });
+
+  test('dedupeOverlaps uses samePlace when property_id is null so distinct or unverified premises never collapse', () => {
+    const { dedupeOverlaps } = nightlyAuditEmail._private;
+    const base = { scheduled_date: '2026-12-18', technician_id: 't1', tech: 'TechA', start_a: '14:00:00', start_b: '14:00:00', locked_a: false, locked_b: false };
+    // Null property_id + different stamped streets -> stays 2 rows
+    const diffAddrA = { ...base, id_a: 's1', customer_id_a: 'c1', property_id_a: null, addr1_a: '100 Oak Ln', addr_city_a: 'Bradenton', addr_zip_a: '34211', cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
+    const diffAddrB = { ...base, id_a: 's2', customer_id_a: 'c1', property_id_a: null, addr1_a: '200 Pine Rd', addr_city_a: 'Bradenton', addr_zip_a: '34211', cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
+    expect(dedupeOverlaps([diffAddrA, diffAddrB])).toHaveLength(2);
+
+    // Null property_id + same stamped street -> collapses to 1 row
+    const sameAddrB = { ...diffAddrB, addr1_a: '100 Oak Ln' };
+    expect(dedupeOverlaps([diffAddrA, sameAddrB])).toHaveLength(1);
+
+    // Null property_id + no address data at all -> stays 2 rows (cannot verify same premise)
+    const unknownA = { ...base, id_a: 's3', customer_id_a: 'c1', property_id_a: null, cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
+    const unknownB = { ...base, id_a: 's4', customer_id_a: 'c1', property_id_a: null, cust_a: 'Avery Vance', id_b: 's9', customer_id_b: 'c2', property_id_b: 'p2', cust_b: 'Riley Chen' };
+    expect(dedupeOverlaps([unknownA, unknownB])).toHaveLength(2);
+  });
+
+  test('buildUnsureHoldIssues keeps same-direction proposals, 4th-reason unread diffs, and entry_id diffs separate', () => {
+    const fourReasonsA = [
+      { channel: 'email', reason: 'sender_not_verified', at: '2026-10-01' },
+      { channel: 'text', reason: 'time_masked', at: '2026-10-02' },
+      { channel: 'call', reason: 'call_still_transcribing', at: '2026-10-03' },
+      { channel: 'email', reason: 'attachment_unread', at: '2026-10-04' },
+    ];
+    const fourReasonsB = [
+      ...fourReasonsA.slice(0, 3),
+      { channel: 'email', reason: 'body_truncated', at: '2026-10-05' },
+    ];
+    const issues = buildUnsureHoldIssues([
+      // Two independent same-direction proposals (both Jan 12 -> Jan 16) -> must NOT collapse
+      {
+        scheduled_service_id: 'sd1', customer_id: 'c-sd', property_id: 'p1', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Sam', last_name: 'Reed', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'sd2', customer_id: 'c-sd', property_id: 'p1', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Sam', last_name: 'Reed', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 12 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Opposite directions but 4th unread reason differs -> must NOT collapse
+      {
+        scheduled_service_id: 'u4a', customer_id: 'c-u4', property_id: 'p4', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Casey', last_name: 'West', city: 'Venice',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: fourReasonsA } },
+      },
+      {
+        scheduled_service_id: 'u4b', customer_id: 'c-u4', property_id: 'p4', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Casey', last_name: 'West', city: 'Venice',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: fourReasonsB } },
+      },
+      // Opposite directions with same unread evidence but different entry_id -> must NOT collapse
+      {
+        scheduled_service_id: 'e1a', customer_id: 'c-ent', property_id: 'p5', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Drew', last_name: 'Hale', city: 'Parrish',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', entry_id: 'E1', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+      {
+        scheduled_service_id: 'e1b', customer_id: 'c-ent', property_id: 'p5', visit_id: null,
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Drew', last_name: 'Hale', city: 'Parrish',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', entry_id: 'E9', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+    ]);
+    expect(issues).toHaveLength(6);
+  });
 });
