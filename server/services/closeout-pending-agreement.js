@@ -2,17 +2,13 @@ const defaultDb = require('../models/db');
 const defaultLogger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const { isCommercialServiceReport } = require('./service-report/commercial-partner-mode');
+const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { clean, maskEmail, visitAgreementScope, matchesVisitAgreement, serializePendingContract, fetchCustomerDocumentContracts } = require('./pending-visit-agreement');
 
 const CUSTOMER_ELIGIBLE_STATUSES = new Set(['sent', 'viewed']);
-const CLOSEOUT_REMINDER_COOLDOWN_MS = 12 * 60 * 60 * 1000;
-const PUBLIC_REPORT_RESEND_COOLDOWN_MS = 5 * 60 * 1000;
-const ACTIVE_CLAIM_TTL_MS = 2 * 60 * 1000;
-const UNLINKED_BEFORE_VISIT_MS = 90 * 24 * 60 * 60 * 1000;
-const UNLINKED_AFTER_VISIT_MS = 7 * 24 * 60 * 60 * 1000;
-const CLOSEOUT_CLAIM_EVENT = 'closeout_reminder_claim';
-const CLOSEOUT_SENT_EVENT = 'closeout_reminder_sent';
-const SUPERSEDED_EVENT = 'superseded_reprocessed';
+const [CLOSEOUT_REMINDER_COOLDOWN_MS, PUBLIC_REPORT_RESEND_COOLDOWN_MS, ACTIVE_CLAIM_TTL_MS] = [12 * 3600e3, 5 * 60e3, 2 * 60e3];
+const [UNLINKED_BEFORE_VISIT_MS, UNLINKED_AFTER_VISIT_MS] = [90 * 86400e3, 7 * 86400e3];
+const [CLOSEOUT_CLAIM_EVENT, CLOSEOUT_SENT_EVENT, SUPERSEDED_EVENT] = ['closeout_reminder_claim', 'closeout_reminder_sent', 'superseded_reprocessed'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const escapeHtml = (v) => clean(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -32,8 +28,7 @@ function parseSnapshot(row) {
   return vars && typeof vars === 'object' ? vars : null;
 }
 async function isCustomerActive(customerId, db) {
-  if (!customerId) return false;
-  const row = await db('customers').where({ id: customerId }).first('id', 'active', 'deleted_at').catch(() => null);
+  const row = customerId ? await db('customers').where({ id: customerId }).first('id', 'active', 'deleted_at').catch(() => null) : null;
   return Boolean(row && row.active !== false && !row.deleted_at);
 }
 async function isMultiPropertyCustomer(customerId, db) {
@@ -54,12 +49,11 @@ async function resolveVisitContext(opts) {
 }
 function snapshotScope(row) {
   const vars = parseSnapshot(row);
-  if (!vars) return { visit: '', est: '', prop: '' };
-  return {
+  return vars ? {
     visit: clean(vars.scheduled_service_id || vars.service_id || vars.visit_id || vars.visit?.id),
     est: clean(vars.estimate_id || vars.estimate?.id),
     prop: clean(vars.property_id || vars.property?.id || vars.service_address || vars.property?.address).toLowerCase(),
-  };
+  } : { visit: '', est: '', prop: '' };
 }
 const hasDirectVisitOrEstimateLink = (row, { visitId, sourceEstimateId }) => {
   const s = snapshotScope(row);
@@ -94,11 +88,16 @@ async function filterOutSupersededContracts(rows, allContracts, db) {
   const badIds = new Set(superseded.map((e) => String(e.contract_id)));
   return rows.filter((r) => !badIds.has(String(r.id)) && !isSupersededByNewer(r, allContracts));
 }
+function isServiceAgreementContract(row) {
+  const docType = clean(row?.document_template_document_type).toLowerCase();
+  return docType ? docType === 'service_agreement' : clean(row?.document_template_key).toLowerCase().startsWith('service_agreement.');
+}
+const safeAgreementTitle = (title) => (clean(title) && customerCopyViolations(clean(title)).length === 0 ? clean(title) : 'Service Agreement');
 function serializeCloseoutContract(row, now) {
   const email = validContractEmail(row);
   if (!email) return null;
   const { id, title, status, isExpired } = serializePendingContract({ ...row, customer_email: null }, now);
-  return { id, title, status, isExpired, recipientEmailHint: maskEmail(email) };
+  return { id, title: safeAgreementTitle(title), status, isExpired, recipientEmailHint: maskEmail(email) };
 }
 async function loadCloseoutPendingAgreements(options = {}) {
   const db = options.db || defaultDb;
@@ -108,24 +107,19 @@ async function loadCloseoutPendingAgreements(options = {}) {
   const ctx = await resolveVisitContext({ sourceEstimateId: options.sourceEstimateId, visitId: options.visitId, visitDate: options.visitDate, customerId: options.customerId, db });
   const ids = { visitId: options.visitId || null, sourceEstimateId: ctx.sourceEstimateId };
   const allContracts = await fetchCustomerDocumentContracts(options.customerId, db);
-  const candidates = allContracts.filter((r) => isEffectivelyLive(r, now) && Boolean(validContractEmail(r)) && matchesVisitAgreement(r, scope, { ...ids, now }) && matchesCloseoutWindow(r, ctx, ids));
+  const candidates = allContracts.filter((r) => isEffectivelyLive(r, now) && isServiceAgreementContract(r) && Boolean(validContractEmail(r)) && matchesVisitAgreement(r, scope, { ...ids, now }) && matchesCloseoutWindow(r, ctx, ids));
   return (await filterOutSupersededContracts(candidates, allContracts, db)).map((row) => serializeCloseoutContract(row, now)).filter(Boolean);
 }
 async function buildCloseoutPendingAgreementAppend(options = {}) {
   if (!isCloseoutGateOn() || !options.customerId) return null;
   const [target] = await loadCloseoutPendingAgreements(options);
   if (!target) return null;
-  const titleLabel = clean(target.title) || 'service agreement';
+  const label = clean(target.title) || 'service agreement';
   const anchor = clean(options.reportUrl) ? `${clean(options.reportUrl)}#pending-agreement` : null;
-  if (anchor) {
-    return {
-      html: `<strong>Action needed:</strong> Your ${escapeHtml(titleLabel)} is still awaiting your signature. Check your email for your Waves signing link, or <a href="${escapeHtml(anchor)}" style="color:#0F6CBD;font-weight:600;text-decoration:underline;">request a fresh link from your service report</a>.`,
-      text: `Action needed: Your ${titleLabel} is still awaiting your signature. Check your email for your Waves signing link, or request a fresh link from your service report: ${anchor}`,
-      contracts: [target],
-    };
-  }
-  const msg = `Your ${titleLabel} is still awaiting your signature. Check your email for your Waves signing link, or reply to this email and we will resend it right away.`;
-  return { html: `<strong>Action needed:</strong> ${escapeHtml(msg)}`, text: `Action needed: ${msg}`, contracts: [target] };
+  const msg = `Your ${label} is still awaiting your signature. Check your email for your Waves signing link, or `;
+  return anchor
+    ? { html: `<strong>Action needed:</strong> ${escapeHtml(msg)}<a href="${escapeHtml(anchor)}" style="color:#0F6CBD;font-weight:600;text-decoration:underline;">request a fresh link from your service report</a>.`, text: `Action needed: ${msg}request a fresh link from your service report: ${anchor}`, contracts: [target] }
+    : { html: `<strong>Action needed:</strong> ${escapeHtml(`${msg}reply to this email and we will resend it right away.`)}`, text: `Action needed: ${msg}reply to this email and we will resend it right away.`, contracts: [target] };
 }
 function isEmailDeliveryEvent(ev) {
   if (!ev) return false;
@@ -138,10 +132,17 @@ function isEmailDeliveryEvent(ev) {
 async function hasActiveSendOrCooldown(trx, contractId, cooldownMs, now) {
   const emailCutoff = new Date(now.getTime() - cooldownMs);
   const claimCutoff = new Date(now.getTime() - ACTIVE_CLAIM_TTL_MS);
+  const schedClaimCutoff = new Date(now.getTime() - 2 * 60 * 60 * 1000);
+  const minCutoff = new Date(Math.min(emailCutoff.getTime(), claimCutoff.getTime(), schedClaimCutoff.getTime()));
   const rows = await trx('customer_contract_events').where({ contract_id: contractId })
-    .whereIn('event_type', ['email_sent', 'reminder_sent', CLOSEOUT_SENT_EVENT, CLOSEOUT_CLAIM_EVENT])
-    .where('created_at', '>=', emailCutoff < claimCutoff ? emailCutoff : claimCutoff).select('id', 'event_type', 'metadata', 'created_at');
-  return rows.some((ev) => (ev.event_type === CLOSEOUT_CLAIM_EVENT ? new Date(ev.created_at) >= claimCutoff : (new Date(ev.created_at) >= emailCutoff && isEmailDeliveryEvent(ev))));
+    .whereIn('event_type', ['email_sent', 'reminder_sent', 'reminder_claimed', CLOSEOUT_SENT_EVENT, CLOSEOUT_CLAIM_EVENT])
+    .where('created_at', '>=', minCutoff).select('id', 'event_type', 'metadata', 'created_at');
+  return rows.some((ev) => {
+    const dt = new Date(ev.created_at);
+    if (ev.event_type === CLOSEOUT_CLAIM_EVENT) return dt >= claimCutoff;
+    if (ev.event_type === 'reminder_claimed') return dt >= schedClaimCutoff;
+    return dt >= emailCutoff && isEmailDeliveryEvent(ev);
+  });
 }
 async function claimContractEmailSend({ contractId, customerId, actorType, cooldownMs, db = defaultDb, now = new Date() }) {
   const runClaim = async (trx) => {
@@ -180,10 +181,7 @@ async function deliverClaimedContract(contract, { customerId, deliverFn, req, ac
   }
 }
 async function triggerCloseoutPendingAgreementReminder(options = {}) {
-  const db = options.db || defaultDb;
-  const logger = options.logger || defaultLogger;
-  const now = options.now || new Date();
-  const cooldownMs = options.cooldownMs ?? CLOSEOUT_REMINDER_COOLDOWN_MS;
+  const { db = defaultDb, logger = defaultLogger, now = new Date(), cooldownMs = CLOSEOUT_REMINDER_COOLDOWN_MS } = options;
   if (!isCloseoutGateOn() || !options.customerId) return { attempted: 0, sent: 0, skippedCooldown: 0 };
   try {
     const contracts = await loadCloseoutPendingAgreements({ ...options, db, now });
@@ -198,12 +196,9 @@ async function triggerCloseoutPendingAgreementReminder(options = {}) {
   }
 }
 async function requestPublicReportAgreementEmail(options = {}) {
-  const db = options.db || defaultDb;
-  const now = options.now || new Date();
-  const cooldownMs = options.cooldownMs ?? PUBLIC_REPORT_RESEND_COOLDOWN_MS;
+  const { db = defaultDb, now = new Date(), cooldownMs = PUBLIC_REPORT_RESEND_COOLDOWN_MS } = options;
   if (!isCloseoutGateOn() || !options.customerId || !options.contractId) return { ok: false, status: 404, error: 'Report not found' };
-  const contracts = await loadCloseoutPendingAgreements({ ...options, db, now });
-  const target = contracts.find((item) => String(item.id) === String(options.contractId));
+  const target = (await loadCloseoutPendingAgreements({ ...options, db, now })).find((i) => String(i.id) === String(options.contractId));
   if (!target) return { ok: false, status: 404, error: 'Report not found' };
   const out = await deliverClaimedContract(target, { customerId: options.customerId, deliverFn: resolveDeliverFn(options.deliver), req: options.req || {}, actorType: 'customer', cooldownMs, db, now });
   if (out.ok) return { ok: true, status: 200, sentTo: out.sentTo, title: target.title };

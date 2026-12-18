@@ -11,13 +11,8 @@ function PendingAgreementItem({ item, sentTo, errorMsg, busy, onRequest }) {
       <div style={{ fontSize: 15, fontWeight: 700, color: '#0F172A' }}>{item.title}</div>
       {item.recipientEmailHint && <div style={{ fontSize: 12, color: '#64748B', marginTop: 2, overflowWrap: 'anywhere' }}>Sent to {item.recipientEmailHint}</div>}
       <div style={{ marginTop: 10 }}>
-        {sentTo ? (
-          <div style={{ fontSize: 13, fontWeight: 600, color: '#166534' }}>Signing link emailed to {sentTo}. Check your inbox to review and sign.</div>
-        ) : (
-          <button type="button" disabled={busy} onClick={() => onRequest(item)} className="review-cta" style={{ ...BTN_BASE, cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.7 : 1 }}>
-            {busy ? 'Emailing signing link…' : 'Email signing link'}
-          </button>
-        )}
+        {sentTo ? <div style={{ fontSize: 13, fontWeight: 600, color: '#166534' }}>Signing link emailed to {sentTo}. Check your inbox to review and sign.</div>
+          : <button type="button" disabled={busy} onClick={() => onRequest(item)} className="review-cta" style={{ ...BTN_BASE, cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.7 : 1 }}>{busy ? 'Emailing signing link…' : 'Email signing link'}</button>}
         {errorMsg && <div style={{ fontSize: 13, color: '#B91C1C', marginTop: 6 }}>{errorMsg}</div>}
       </div>
     </div>
@@ -36,17 +31,12 @@ export default function PendingAgreementBanner({ data, token, mode }) {
     setSendingId(contract.id);
     setErrorMap((prev) => ({ ...prev, [contract.id]: null }));
     try {
-      const resp = await fetch(`${API_BASE}/reports/${encodeURIComponent(token)}/agreement-sign-link`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contractId: contract.id }),
-      });
+      const resp = await fetch(`${API_BASE}/reports/${encodeURIComponent(token)}/agreement-sign-link`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contractId: contract.id }) });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok || !body?.ok) setErrorMap((prev) => ({ ...prev, [contract.id]: body?.error || 'Could not send signing link right now. Please try again.' }));
       else setSentMap((prev) => ({ ...prev, [contract.id]: body.sentTo || contract.recipientEmailHint || 'your email on file' }));
-    } catch {
-      setErrorMap((prev) => ({ ...prev, [contract.id]: 'Could not reach Waves right now. Please try again.' }));
-    } finally {
-      setSendingId(null);
-    }
+    } catch { setErrorMap((prev) => ({ ...prev, [contract.id]: 'Could not reach Waves right now. Please try again.' })); }
+    finally { setSendingId(null); }
   };
 
   return (

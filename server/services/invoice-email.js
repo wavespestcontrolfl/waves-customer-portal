@@ -285,14 +285,14 @@ async function findCompletedInvoiceVisit(invoice, customer, domain) {
   if (!filter) return null;
   const rec = await db('service_records').where(filter).orderBy('created_at', 'desc')
     .first('id', 'scheduled_service_id', 'status', 'service_type', 'service_date', 'report_view_token', 'report_template_version', 'structured_notes').catch(() => null);
-  if (rec?.status === 'completed') return completedVisitFromRecord(rec, invoice, customer, domain);
+  if (rec) return rec.status === 'completed' ? completedVisitFromRecord(rec, invoice, customer, domain) : null;
   if (!invoice.scheduled_service_id) return null;
   const svc = await db('scheduled_services').where({ id: invoice.scheduled_service_id, customer_id: invoice.customer_id }).first('id', 'status', 'service_type', 'scheduled_date').catch(() => null);
   return svc?.status === 'completed' ? { visitId: svc.id, serviceType: svc.service_type || invoice.service_type || '', visitDate: svc.scheduled_date || invoice.service_date || null, reportUrl: null } : null;
 }
-function isSelfPayHomeownerInvoice({ invoice, customer, recipient, effectiveOverride, ccList }) {
+function isSelfPayHomeownerInvoice({ invoice, customer, recipient, effectiveOverride, ccList, previewOnly, barApproved }) {
   const holderEmail = cleanEmail(customer?.email);
-  return !effectiveOverride && !invoice?.payer_id && (!Array.isArray(ccList) || ccList.length === 0)
+  return !previewOnly && !barApproved && !effectiveOverride && !invoice?.payer_id && (!Array.isArray(ccList) || ccList.length === 0)
     && recipient?.role === 'primary' && Boolean(holderEmail) && cleanEmail(recipient?.email) === holderEmail;
 }
 async function resolveInvoicePendingAgreementOpt(params) {
@@ -803,7 +803,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
       : 'Your PDF invoice is attached.',
     ...detailPayload,
   };
-  const bodyAppendOpt = await resolveInvoicePendingAgreementOpt({ invoice, customer, recipient, effectiveOverride, ccList, domain });
+  const bodyAppendOpt = await resolveInvoicePendingAgreementOpt({ invoice, customer, recipient, effectiveOverride, ccList, domain, previewOnly, barApproved });
   if (previewOnly || barApproved) {
     const fingerprint = await require('./invoice-followups').renderedEmailFingerprint('invoice.sent', { ...templatePayload, invoice_url: INVOICE_EMAIL_PAY_LINK_TOKEN }, bodyAppendOpt.templateOpt).catch(() => null);
     if (previewOnly) {

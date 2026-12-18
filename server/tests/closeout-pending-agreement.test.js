@@ -162,8 +162,15 @@ describe('closeout-pending-agreement', () => {
         },
         {
           id: 'ctr-live', customer_id: 'cust-1', contract_type: 'document_template',
+          document_template_document_type: 'service_agreement',
           title: 'Bora-Care Wood Treatment Agreement', status: 'sent',
           share_token_expires_at: '2027-01-01T00:00:00Z',
+          recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
+        },
+        {
+          id: 'ctr-prep-form', customer_id: 'cust-1', contract_type: 'document_template',
+          document_template_document_type: 'prep_form',
+          title: 'Bora-Care Preparation Checklist', status: 'sent',
           recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
         },
       ],
@@ -188,6 +195,7 @@ describe('closeout-pending-agreement', () => {
     process.env.GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL = 'true';
     const contract = {
       id: 'ctr-new', customer_id: 'cust-1', contract_type: 'document_template',
+      document_template_document_type: 'service_agreement',
       title: 'Bora-Care Wood Treatment Agreement', status: 'sent',
       recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
     };
@@ -228,11 +236,13 @@ describe('closeout-pending-agreement', () => {
     const contracts = [
       {
         id: 'ctr-1', customer_id: 'cust-1', contract_type: 'document_template',
+        document_template_document_type: 'service_agreement',
         title: 'Bora-Care Wood Treatment Agreement', status: 'sent',
         recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
       },
       {
         id: 'ctr-2', customer_id: 'cust-1', contract_type: 'document_template',
+        document_template_document_type: 'service_agreement',
         title: 'Bora-Care Wood Treatment Agreement 2', status: 'sent',
         recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-14T12:00:00Z',
       },
@@ -267,6 +277,7 @@ describe('closeout-pending-agreement', () => {
     process.env.GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL = 'true';
     const contracts = [{
       id: 'ctr-race', customer_id: 'cust-1', contract_type: 'document_template',
+      document_template_document_type: 'service_agreement',
       title: 'Bora-Care Wood Treatment Agreement', status: 'sent',
       recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
     }];
@@ -342,5 +353,23 @@ describe('closeout-pending-agreement', () => {
     expect(list).toHaveLength(1);
     expect(list[0].id).toBe('ctr-prop-a');
     expect(Object.keys(list[0]).sort()).toEqual(['id', 'isExpired', 'recipientEmailHint', 'status', 'title']);
+
+    // Unsafe title falls back to neutral label and active reminder_claimed blocks concurrent closeout send
+    const unsafeDb = createMockDb({
+      contracts: [{
+        id: 'ctr-unsafe', customer_id: 'cust-1', contract_type: 'document_template',
+        document_template_document_type: 'service_agreement',
+        title: 'Bora-Care 100% Safe Nontoxic Guarantee', status: 'sent',
+        recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
+      }],
+      events: [{ id: 'ev-sched', contract_id: 'ctr-unsafe', event_type: 'reminder_claimed', created_at: '2026-12-18T11:55:00Z' }],
+    });
+    const screened = await loadCloseoutPendingAgreements({ customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: unsafeDb, now: NOW });
+    expect(screened).toHaveLength(1);
+    expect(screened[0].title).toBe('Service Agreement');
+    const deliver = jest.fn(async () => ({ ok: true }));
+    const blocked = await triggerCloseoutPendingAgreementReminder({ customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: unsafeDb, deliver, now: NOW });
+    expect(blocked).toEqual({ attempted: 1, sent: 0, skippedCooldown: 1 });
+    expect(deliver).not.toHaveBeenCalled();
   });
 });

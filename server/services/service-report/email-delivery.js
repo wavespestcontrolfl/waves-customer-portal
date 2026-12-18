@@ -573,23 +573,14 @@ async function loadServiceRecord(recordId) {
 }
 
 function reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }) {
-  const { joinBodyAppends } = require('../doc-offer-email-line');
   const isPrimary = recipient.role === 'primary';
-  return joinBodyAppends(isPrimary ? pendingAgreementAppend : null, isPrimary ? offerLine : null, followUsLine());
+  return require('../doc-offer-email-line').joinBodyAppends(isPrimary ? pendingAgreementAppend : null, isPrimary ? offerLine : null, followUsLine());
 }
-
 async function postSendReportAgreementReminder(pendingAgreementAppend, templateOutcomes, service, data) {
-  const primaryDelivered = templateOutcomes.some(
-    (o) => o.status === 'fulfilled' && o.value?.recipient?.role === 'primary' && !o.value.result?.blocked && o.value.result?.sent !== false && !o.value.result?.deduped,
-  );
-  if (!primaryDelivered) return;
+  if (!templateOutcomes.some((o) => o.status === 'fulfilled' && o.value?.recipient?.role === 'primary' && !o.value.result?.blocked && o.value.result?.sent !== false && !o.value.result?.deduped)) return;
   await require('../closeout-pending-agreement').maybeTriggerCloseoutReminder(pendingAgreementAppend, {
-    customerId: service.customer_id,
-    serviceType: service.service_type || data?.serviceType || '',
-    visitId: service.scheduled_service_id || null,
-    visitDate: service.service_date || data?.serviceDate || null,
-    db,
-    logger,
+    customerId: service.customer_id, serviceType: service.service_type || data?.serviceType || '',
+    visitId: service.scheduled_service_id || null, visitDate: service.service_date || data?.serviceDate || null, db, logger,
   });
 }
 
