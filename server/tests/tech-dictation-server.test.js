@@ -381,19 +381,24 @@ describe('server dictation endpoint', () => {
         process.env.GATE_DICTATION_CLEANUP = 'true';
         mockCleanup.mockResolvedValueOnce({ text: 'Hi Sarah, move it to Wednesday.', cleaned: true });
         const body = await say(baseUrl, 'Um hi Sarah, move it to Tuesday no wait Wednesday.');
-        expect(mockCleanup).toHaveBeenCalledWith('Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        expect(mockCleanup).toHaveBeenCalledWith(
+          'Um hi Sarah, move it to Tuesday no wait Wednesday.',
+          expect.objectContaining({ channel: 'general' }),
+        );
         expect(body.text).toBe('Hi Sara, move it to Wednesday.');
+        expect(body.cleaned).toBe(true);
+        expect(body.rawText).toBe('Um hi Sarah, move it to Tuesday no wait Wednesday.');
 
-        // Spoken or explicit dollar amounts skip cleanup so prices and money confirmation flags stay intact.
-        mockCleanup.mockClear();
+        // Spoken money warnings remain intact even when smart cleanup runs.
+        mockCleanup.mockResolvedValueOnce({ text: 'The price is 6133 a month.', cleaned: true });
         const moneyBody = await say(baseUrl, 'The price is 6133 a month');
-        expect(mockCleanup).not.toHaveBeenCalled();
-        expect(moneyBody.text).toBe('The price is 6133 a month');
         expect(moneyBody.money.ambiguous).toEqual([{ heard: '6133', candidates: ['$61.33', '$6,133'] }]);
 
-        const explicitMoney = await say(baseUrl, 'The price is $61.33 a month');
-        expect(mockCleanup).not.toHaveBeenCalled();
-        expect(explicitMoney.text).toBe('The price is $61.33 a month');
+        // Deterministic spoken commands ("space or break", "send now") work even when cleanup is off.
+        delete process.env.GATE_DICTATION_CLEANUP;
+        const cmdBody = await say(baseUrl, 'Two thirds done, space or break. Gate code zero zero four seven, send now.');
+        expect(cmdBody.text).toBe('2/3 done.\n\nGate code 0047');
+        expect(cmdBody.commands).toEqual({ sendNow: true });
       });
     });
   });
