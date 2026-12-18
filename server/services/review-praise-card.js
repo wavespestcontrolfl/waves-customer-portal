@@ -190,10 +190,10 @@ function validatePraiseApprovalCopy(rawCopy) {
   if (BANNED_CUSTOM_COPY_RE.test(cleaned)) {
     return { ok: false, error: 'Keep the message natural — avoid "Google review", "5-star", discounts, or full company name.' };
   }
-  const sampleWithLink = `${cleaned}\n\nhttps://portal.wavespestcontrol.com/l/1234567`;
+  const sampleWithLink = `${cleaned}\n\nhttps://portal.wavespestcontrol.com/l/12345678901`;
   const seg = countSegments(sampleWithLink);
   if (seg.encoding !== 'GSM_7' || seg.segmentCount > 1) {
-    return { ok: false, error: `Keep copy under ${160 - MAX_URL_RESERVE_CHARS} plain characters so the text + link stay 1 SMS segment.` };
+    return { ok: false, error: 'Keep copy under 110 plain characters so the text + link stay 1 SMS segment.' };
   }
   return { ok: true, clean: cleaned };
 }
@@ -249,7 +249,7 @@ async function evaluateCustomerPraiseEligibility(db, customer, now = new Date())
     return { eligible: false, reason: 'already_reviewed_linked' };
   }
   const prefs = await db('notification_prefs').where({ customer_id: customer.id }).first().catch(() => null);
-  if (prefs && (prefs.review_request === false || prefs.sms_enabled === false)) {
+  if (prefs && (prefs.review_request === false || prefs.sms_enabled === false || prefs.review_request_channel === 'email')) {
     return { eligible: false, reason: 'opted_out' };
   }
   if (await hasPraiseCardWithinCooldown(db, customer.id, now)) {
@@ -370,7 +370,8 @@ async function loadOpenPraiseCardContext(db, alertId, now = new Date()) {
 }
 
 function resolveApprovalText(templateId, body, meta, customer) {
-  const chosenTemplate = String(templateId || meta.defaultTemplateId || PRAISE_TEMPLATES[0].id);
+  const requested = String(templateId || meta.defaultTemplateId || PRAISE_TEMPLATES[0].id);
+  const chosenTemplate = PRAISE_TEMPLATE_BY_ID[requested] ? requested : PRAISE_TEMPLATES[0].id;
   const rawBody = typeof body === 'string' && body.trim()
     ? body
     : renderPraiseTemplate(chosenTemplate, meta.firstName || customer.first_name);
@@ -388,7 +389,7 @@ async function finalizeApprovedPraiseCard(db, alertId, customerId, resolution) {
 
 function classifyApprovalSend(sendResult) {
   const sent = Boolean(sendResult?.ok && sendResult?.sent);
-  const queued = Boolean(!sent && sendResult?.deferred && sendResult?.requestId);
+  const queued = Boolean(!sent && sendResult?.deferred && sendResult?.requestId && !sendResult?.uncertain);
   return { sent, queued, nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null, requestId: sendResult?.requestId || null };
 }
 

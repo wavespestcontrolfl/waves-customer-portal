@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "../ui";
 
-const loadApi = () => import("../../utils/api").then((m) => m.api);
+const API_BASE = import.meta.env?.VITE_API_URL || "/api";
 
-const MAX_EDITABLE_CHARS = 115;
+async function adminRequest(path, options = {}) {
+  const token = typeof localStorage !== "undefined" ? localStorage.getItem("waves_admin_token") : "";
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+  return data;
+}
+
+const MAX_EDITABLE_CHARS = 110;
 
 function WarningStrip({ hasUnpaidBill, hasOpenStop }) {
   if (!hasUnpaidBill && !hasOpenStop) return null;
@@ -62,8 +72,7 @@ function PraiseCardItem({ card, onDone }) {
     setBusy(true);
     setError("");
     try {
-      const api = await loadApi();
-      await api.request(path, { method: "POST", body: JSON.stringify(payload) });
+      await adminRequest(path, { method: "POST", body: JSON.stringify(payload) });
       onDone(card.alertId, outcome);
     } catch (err) {
       setError(err?.message || fallbackErr);
@@ -118,8 +127,7 @@ export default function ReviewPraiseCardInline({ customerId, onSent }) {
     setLoadedCustomerId(null);
     if (!customerId) return undefined;
     let cancelled = false;
-    loadApi()
-      .then((api) => api.request(`/admin/reviews/praise-cards?customerId=${encodeURIComponent(customerId)}`))
+    adminRequest(`/admin/reviews/praise-cards?customerId=${encodeURIComponent(customerId)}`)
       .then((res) => {
         if (cancelled) return;
         const rows = Array.isArray(res?.cards) ? res.cards : [];
