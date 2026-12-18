@@ -5,6 +5,8 @@ const logger = require('../logger');
 const { recurringBirthCorridorMode } = require('../../config/feature-gates');
 const { HQ, driveMin, resolveGeo } = require('../auto-dispatch/geo');
 const { physicalStops } = require('../auto-dispatch/route-model');
+const { currentOrder } = require('../route-reorder-window-fit');
+const { recurringServiceAddress } = require('../booking/visit-financial-stamps');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
 const { dateOnlyWeekday } = require('../../utils/date-only');
@@ -109,7 +111,7 @@ function routesForDay(stops) {
     }
   }
   if (!byTech.size) return [unassigned];
-  return [...byTech.values()].map((techStops) => (unassigned.length ? [...techStops, ...unassigned] : techStops));
+  return [...byTech.values()].map((techStops) => (unassigned.length ? currentOrder([...techStops, ...unassigned]) : techStops));
 }
 
 function bestTruckPlacement(dayStops, ctx) {
@@ -204,9 +206,9 @@ function toScoredStop(stop, techId) {
   const lat = stop.geo ? stop.geo.lat : null;
   const lng = stop.geo ? stop.geo.lng : null;
   return {
-    technicianId: techId,
-    lat,
-    lng,
+    technicianId: techId, lat, lng,
+    route_order: stop.route_order ?? null, window_start: stop.window_start ?? null,
+    created_at: stop.created_at ?? null, id: stop.id ?? null,
     corridor: corridorForLocation({ zip: stop.service_address_zip || stop.customer_zip, lat, lng }),
   };
 }
@@ -232,13 +234,13 @@ function groupPhysicalStopsByDate(rows = []) {
 }
 
 async function resolveParentLocation(conn, parent) {
-  let enriched = parent;
-  if (parent.customer_id && parent.customer_latitude == null) {
-    const cust = await conn('customers').where({ id: parent.customer_id })
+  let enriched = { ...parent, ...recurringServiceAddress(parent) };
+  if (enriched.customer_id && enriched.customer_latitude == null) {
+    const cust = await conn('customers').where({ id: enriched.customer_id })
       .first('latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'state', 'zip').catch(() => null);
     if (cust) {
       enriched = {
-        ...parent,
+        ...enriched,
         customer_latitude: cust.latitude, customer_longitude: cust.longitude,
         customer_address_line1: cust.address_line1, customer_address_line2: cust.address_line2,
         customer_city: cust.city, customer_state: cust.state, customer_zip: cust.zip,
@@ -305,7 +307,8 @@ function buildHorizonQueryOpts(baseDate, parent, opts, candidates) {
   }
   return {
     minDate, horizonEnd: maxDate, parentId: parent.id || null,
-    technicianId: opts.technicianId ?? parent.technician_id ?? null, excludeIds: opts.excludeIds || [],
+    technicianId: Object.prototype.hasOwnProperty.call(opts, 'technicianId') ? opts.technicianId : (parent.technician_id ?? null),
+    excludeIds: opts.excludeIds || [],
   };
 }
 

@@ -145,17 +145,29 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
       expect(seenWhereNull).toContain('scheduled_services.reservation_expires_at');
       expect(seenOrWhereRaw.some((s) => s.includes('scheduled_services.customer_id IS NOT NULL'))).toBe(true);
 
-      // Unassigned parent stays tech-blind (does NOT add whereNull('scheduled_services.technician_id'))
+      // Unassigned parent stays tech-blind, and explicit technicianId: null overrides an assigned parent's technician_id
       seenWhere.length = 0;
       seenWhereNull.length = 0;
       const unassignedRes = await evaluateBirthCorridorShadow(
         makeMockConn(mockRows),
-        { id: 'parent-100', technician_id: null, scheduled_date: '2027-01-05', lat: VENICE_PT.lat, lng: VENICE_PT.lng, service_address_zip: '34285' },
-        { pattern: 'monthly' },
+        { id: 'parent-100', technician_id: 'tech-assigned', scheduled_date: '2027-01-05', lat: VENICE_PT.lat, lng: VENICE_PT.lng, service_address_zip: '34285' },
+        { pattern: 'monthly', technicianId: null },
       );
       expect(unassignedRes.status).toBe('shadow');
       expect(seenWhereNull).not.toContain('scheduled_services.technician_id');
       expect(seenWhere.some((w) => w[0] === 'scheduled_services.technician_id')).toBe(false);
+
+      // Future-address override on parent (recurring_template_overrides.appointment_address) overrides parent geo/ZIP
+      const overrideRes = await evaluateBirthCorridorShadow(
+        makeMockConn([]),
+        {
+          id: 'parent-101', scheduled_date: '2027-01-05', lat: PARRISH_PT.lat, lng: PARRISH_PT.lng, service_address_zip: '34219',
+          recurring_template_overrides: { appointment_address: { lat: VENICE_PT.lat, lng: VENICE_PT.lng, service_address_zip: '34285' } },
+        },
+        { pattern: 'quarterly' },
+      );
+      expect(overrideRes.status).toBe('shadow');
+      expect(overrideRes.best.corridor).toBe('south_venice');
     } finally {
       if (prev === undefined) delete process.env.GATE_RECURRING_BIRTH_CORRIDOR;
       else process.env.GATE_RECURRING_BIRTH_CORRIDOR = prev;
@@ -209,6 +221,17 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
     });
     expect(ranked[0].overCapHits).toBe(0);
     expect(ranked[0].corridorMatches).toBe(3);
+
+    // Folding an unassigned 10:00 stop into 09:00 + 11:00 assigned stops preserves canonical 09:00 -> 10:00 -> 11:00 order
+    const orderedStops = [
+      { technicianId: 'tech-1', window_start: '09:00', ...PARRISH_PT, corridor: 'north_manatee' },
+      { technicianId: 'tech-1', window_start: '11:00', ...VENICE_PT, corridor: 'south_venice' },
+      { technicianId: null, window_start: '10:00', ...LWR_PT, corridor: 'lwr_core' },
+    ];
+    const allAssigned = orderedStops.map((s) => ({ ...s, technicianId: 'tech-1' }));
+    const rMixed = scoreAnchorCandidates({ point: LWR_PT, zip: '34211', pattern: 'quarterly', candidateAnchorDates: ['2027-01-05'], existingByDate: new Map([['2027-04-06', orderedStops]]) });
+    const rSame = scoreAnchorCandidates({ point: LWR_PT, zip: '34211', pattern: 'quarterly', candidateAnchorDates: ['2027-01-05'], existingByDate: new Map([['2027-04-06', allAssigned]]) });
+    expect(rMixed[0].totalDriveMin).toBe(rSame[0].totalDriveMin);
 
     // Adding 1 unassigned stop onto a tech's 9-stop day keeps the route over-cap (never treated as a fake second truck)
     const capByDate = new Map();
