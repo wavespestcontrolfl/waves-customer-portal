@@ -3468,8 +3468,7 @@ export default function EstimateToolViewV2({
           return;
         }
         if (!d.editable) {
-          setEditMode(null);
-          fieldFinding.clearEdit();
+          setEditMode(null); fieldFinding.clearEdit();
           setAddressUnverified(null);
           setConfirmAddress(false);
           setEditLoadError(
@@ -3608,8 +3607,7 @@ export default function EstimateToolViewV2({
   function exitEditMode() {
     if (dirty && !window.confirm("Start a new estimate with unsaved changes?")) return;
     onStartNew?.();
-    setEditMode(null);
-    fieldFinding.clearEdit();
+    setEditMode(null); fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -4891,8 +4889,7 @@ export default function EstimateToolViewV2({
     lookupAbortRef.current?.abort();
     lookupSeqRef.current += 1;
     onStartNew?.();
-    setEditMode(null);
-    fieldFinding.clearEdit();
+    setEditMode(null); fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -6523,8 +6520,7 @@ export default function EstimateToolViewV2({
     // Starting the next customer's quote ends any in-place edit — otherwise
     // Save changes would still PUT the new quote over the estimate that was
     // being edited.
-    setEditMode(null);
-    fieldFinding.clearEdit();
+    setEditMode(null); fieldFinding.clearEdit();
     // The county-roll warning is scoped to the draft it was loaded for (codex r21 P2).
     setAddressUnverified(null);
     setConfirmAddress(false);
@@ -7355,7 +7351,7 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
-              <FieldFindingPreviewCard state={fieldFinding} editEstimateId={editMode?.id || null} leadId={form.leadId} />
+              <FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} />
               {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
