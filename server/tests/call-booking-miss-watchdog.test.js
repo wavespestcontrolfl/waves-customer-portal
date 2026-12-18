@@ -18,6 +18,10 @@ const {
   rowClearsSlot,
   bookItAlert,
   dateCheckAlert,
+  auditMissAlert,
+  auditRowClearsCall,
+  auditClearingRow,
+  classifyOpenAuditBookingMiss,
   liveDecision,
   decisionHoldReason,
   GRACE_MINUTES,
@@ -410,5 +414,78 @@ describe('a visit the call agent held', () => {
         subject: { type: 'call', id: 'call-1' }, doneWhen: 'visit_booked', who: 'person',
       })).not.toThrow();
     }
+  });
+});
+
+describe('audit-caught booking miss clearing and copy', () => {
+  const unconfirmedCall = (over = {}) => call({
+    id: 'call-audit-1',
+    twilio_call_sid: 'CAsynthetic888',
+    created_at: '2026-07-29T20:00:00Z',
+    ai_extraction_enriched: {
+      caller: { name_full: 'Alex Sample' },
+      scheduling: { status: 'offered', confirmed_start_at: null },
+    },
+    ...over,
+  });
+
+  test('direct call provenance clears under any customer, date, or status (including cancelled)', () => {
+    const c = unconfirmedCall();
+    expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'cancelled', sched_date: '2026-07-01', source_call_log_id: 'call-audit-1' })])).toBeDefined();
+    expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'cancelled', notes: 'Call SID: CAsynthetic888' })])).toBeDefined();
+    expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'confirmed', internal_notes: 'Call ID: call-audit-1' })])).toBeDefined();
+  });
+
+  test('live post-call non-extension visit clears; recurring siblings, cancelled without provenance, pre-call, and backdated rows do not', () => {
+    const c = unconfirmedCall();
+    const after = '2026-07-29T21:00:00Z';
+    const before = '2026-07-29T19:00:00Z';
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: after, sched_date: '2026-08-02', recurring_parent_id: null }), c)).toBe(true);
+    // Routine auto-seeded recurring sibling must never suppress a missed new booking.
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: after, sched_date: '2026-08-02', recurring_parent_id: 'parent-visit-1' }), c)).toBe(false);
+    // Cancelled / skipped without call provenance does not clear.
+    for (const status of ['cancelled', 'rescheduled', 'skipped', 'no_show']) {
+      expect(auditRowClearsCall(bookedRow({ status, created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
+    }
+    // Created before call start or backdated before call ET date does not clear.
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: before, sched_date: '2026-08-02' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: after, sched_date: '2026-07-28' }), c)).toBe(false);
+  });
+
+  test('a visit booked during a post-call status_callback call clears via callStartedAt', () => {
+    // Call ran 15:50-16:00 ET (20:00Z created_at with 600s duration); staff booked at 15:55 ET.
+    const c = unconfirmedCall({ created_at: '2026-07-29T20:00:00Z', duration_seconds: 600, metadata: { source: 'status_callback' } });
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: '2026-07-29T19:55:00Z', sched_date: '2026-08-02' }), c)).toBe(true);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: '2026-07-29T19:45:00Z', sched_date: '2026-08-02' }), c)).toBe(false);
+  });
+
+  test('auditMissAlert passes composeAdminAlert for both named and unknown callers', () => {
+    for (const c of [unconfirmedCall(), unconfirmedCall({ ai_extraction_enriched: { scheduling: { status: 'offered' } } })]) {
+      const text = auditMissAlert({ call: c, finding: { id: 'f-1', transcript_excerpt: 'Agent: I will see you Sunday at 10. Caller: That works.' } });
+      expect(() => composeAdminAlert({
+        area: 'Schedule', action: text.action, why: text.why, severity: 'needs-you', link: text.link,
+        subject: { type: 'call', id: c.id }, doneWhen: 'visit_booked', who: 'person',
+      })).not.toThrow();
+      expect(text.link).toBe(`/admin/communications#tab=calls&call=${c.id}`);
+      expect(text.detail).toContain('Auditor noted: "Agent: I will see you Sunday at 10. Caller: That works."');
+    }
+  });
+
+  test('classifyOpenAuditBookingMiss closes on booking, dismiss, office task, primary bell, or 14-day age', () => {
+    const c = unconfirmedCall();
+    const open = [{ id: 'a1', created_at: '2026-07-30T08:00:00Z' }];
+    const baseOpts = { now: NOW, namesakes: new Map() };
+    expect(classifyOpenAuditBookingMiss(c, [], open, baseOpts)).toMatchObject({ verdict: 'still_missed', keep: 'a1', closes: [] });
+    expect(classifyOpenAuditBookingMiss(c, [bookedRow({ status: 'confirmed', created_at: '2026-07-29T21:00:00Z', sched_date: '2026-08-02' })], open, baseOpts))
+      .toMatchObject({ verdict: 'booked', closes: [{ ids: ['a1'], resolution: 'Visit booked for Sun Aug 2 at 12:00 PM' }] });
+    expect(classifyOpenAuditBookingMiss(unconfirmedCall({ held_visit_dismissed_at: '2026-07-30T10:00:00Z' }), [], open, baseOpts))
+      .toMatchObject({ verdict: 'dismissed', closes: [{ ids: ['a1'], resolution: 'Dismissed on Dispatch: not booking' }] });
+    expect(classifyOpenAuditBookingMiss(c, [], open, { ...baseOpts, officeTask: true }))
+      .toMatchObject({ verdict: 'office_task', closes: [{ ids: ['a1'] }] });
+    expect(classifyOpenAuditBookingMiss(c, [], open, { ...baseOpts, hasPrimaryBell: true }))
+      .toMatchObject({ verdict: 'replaced', closes: [{ ids: ['a1'] }] });
+    const later = new Date('2026-08-13T16:00:00Z');
+    expect(classifyOpenAuditBookingMiss(c, [], open, { ...baseOpts, now: later }))
+      .toMatchObject({ verdict: 'past', closes: [{ ids: ['a1'], resolution: 'Call aged out with no visit booked' }] });
   });
 });

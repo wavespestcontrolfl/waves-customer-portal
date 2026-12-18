@@ -9,7 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn() }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn((_name, fn) => fn()) }));
 
-const mockState = { calls: [], booked: [], triage: [], customers: [], alertedKeys: new Set(), rung: [], open: [], callLogSelects: [] };
+const mockState = { calls: [], booked: [], triage: [], customers: [], auditFindings: [], alertedKeys: new Set(), rung: [], open: [], callLogSelects: [] };
 
 // Minimal chainable stand-in for the knex builder: resolves rows per table.
 jest.mock('../models/db', () => {
@@ -19,6 +19,7 @@ jest.mock('../models/db', () => {
       if (table === 'call_log') return mockState.calls;
       if (table === 'scheduled_services') return mockState.booked;
       if (table === 'triage_items') return mockState.triage;
+      if (table === 'call_audit_findings') return mockState.auditFindings;
       if (table === 'notifications') return ctx.probe ? mockState.open : mockState.rung;
       if (table === 'customers') return mockState.customers;
       return [];
@@ -78,6 +79,7 @@ beforeEach(() => {
   mockState.booked = [];
   mockState.triage = [];
   mockState.customers = [];
+  mockState.auditFindings = [];
   mockState.alertedKeys = new Set();
   mockState.rung = [];
   mockState.open = [];
@@ -531,5 +533,108 @@ describe('officeClosedCall', () => {
   });
   test('the rule name is the one the sweep stamps', () => {
     expect(require('../services/triage-auto-resolve').QUIET_AGED_RULE).toBe('quiet_aged');
+  });
+});
+
+// 2026-12-18 call audit: V2 marked a booked call "offered" so the primary confirmed-slot pass
+// skipped it, while the nightly self-audit recorded appointment_agreed false -> true in
+// call_audit_findings. The watchdog now rings one deduped bell when no visit exists.
+describe('audit-caught booking misses (self_audit appointment_agreed false -> true)', () => {
+  const AUDIT_CALL_ID = 'call-audit-miss-1';
+  const offeredCall = (over = {}) => ({
+    id: AUDIT_CALL_ID,
+    twilio_call_sid: 'CAsyntheticAudit1',
+    customer_id: 'cust-audit-1',
+    direction: 'inbound',
+    created_at: '2026-10-02T20:09:00Z',
+    from_phone: '+19415550142',
+    to_phone: '+19415550100',
+    processing_status: 'processed',
+    ai_extraction_enriched: {
+      caller: { name_full: 'Alex Sample', first_name: 'Alex', last_name: 'Sample' },
+      service_request: { specific_service_name: 'Waves Assessment' },
+      scheduling: { status: 'offered', confirmed_start_at: null },
+    },
+    ...over,
+  });
+  const finding = (over = {}) => ({
+    id: 'finding-1',
+    call_log_id: AUDIT_CALL_ID,
+    audit_source: 'self_audit',
+    field: 'appointment_agreed',
+    old_value: 'false',
+    new_value: 'true',
+    call_created_at: '2026-10-02T20:09:00Z',
+    transcript_excerpt: 'Agent: I will see you 10 a.m. on Sunday. Caller: That would be fine.',
+    created_at: '2026-10-03T07:40:00Z',
+    ...over,
+  });
+
+  test('rings one bell:true alert even when primary confirmed-slot misses are zero', async () => {
+    mockState.calls = [offeredCall()];
+    mockState.auditFindings = [finding()];
+    const result = await runCallBookingMissWatchdog({ now: NOW });
+    expect(result).toMatchObject({ misses: 1, alerted: 1 });
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    const [category, title, why, opts] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(category).toBe('alert');
+    expect(title).toBe("Schedule — review Alex Sample's call");
+    expect(why).toBe('Nightly audit flagged an agreed visit; nothing is on the calendar.');
+    expect(opts.bell).toBe(true);
+    expect(opts.dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}`);
+    expect(opts.link).toBe(`/admin/communications#tab=calls&call=${AUDIT_CALL_ID}`);
+    expect(opts.metadata).toMatchObject({ call_log_id: AUDIT_CALL_ID, audit_miss: true, audit_finding_id: 'finding-1', doneWhen: 'visit_booked', who: 'person' });
+    expect(opts.detail).toContain('Auditor noted: "Agent: I will see you 10 a.m. on Sunday. Caller: That would be fine."');
+  });
+
+  test('does not ring when a visit carries call provenance (even if later cancelled) or a post-call live visit exists', async () => {
+    mockState.calls = [offeredCall()];
+    mockState.auditFindings = [finding()];
+    for (const booked of [
+      [{ customer_id: 'cust-other', status: 'cancelled', sched_date: '2026-10-04', source_call_log_id: AUDIT_CALL_ID }],
+      [{ customer_id: 'cust-audit-1', status: 'confirmed', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: null }],
+    ]) {
+      mockState.booked = booked;
+      NotificationService.notifyAdmin.mockClear();
+      expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
+      expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+    }
+  });
+
+  test('does not ring when an unlinked call matches a customer by phone with a post-call live visit', async () => {
+    mockState.calls = [offeredCall({ customer_id: null, ai_extraction_enriched: { caller: { first_name: 'Alex' }, scheduling: { status: 'offered' } } })];
+    mockState.auditFindings = [finding()];
+    mockState.customers = [{ id: 'cust-phone', first_name: 'Alex', last_name: 'Sample', phone: '(941) 555-0142', pipeline_stage: 'active_customer' }];
+    mockState.booked = [{ customer_id: 'cust-phone', status: 'confirmed', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: null }];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  });
+
+  test('still rings when only an auto-seeded recurring sibling was created after the call', async () => {
+    mockState.calls = [offeredCall()];
+    mockState.auditFindings = [finding()];
+    mockState.booked = [{ customer_id: 'cust-audit-1', status: 'confirmed', sched_date: '2026-12-01', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: 'parent-9' }];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
+  });
+
+  test('dedupes against both its own audit key and an already-rung primary booking-miss bell', async () => {
+    mockState.calls = [offeredCall()];
+    mockState.auditFindings = [finding()];
+    for (const key of [`call-booking-miss:audit:${AUDIT_CALL_ID}`, `call-booking-miss:${AUDIT_CALL_ID}`]) {
+      mockState.alertedKeys = new Set([key]);
+      NotificationService.notifyAdmin.mockClear();
+      expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
+      expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+    }
+  });
+
+  test('skips findings whose V2 extraction already confirmed a slot, or call was dismissed on Dispatch', async () => {
+    mockState.auditFindings = [finding()];
+    mockState.calls = [offeredCall({ held_visit_dismissed_at: '2026-10-03T09:00:00Z' })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
+    // Confirmed slot is owned by the primary pass, never double-counted as an audit miss.
+    mockState.calls = [missCall({ id: AUDIT_CALL_ID })];
+    mockState.alertedKeys = new Set([`call-booking-miss:${AUDIT_CALL_ID}`]);
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
   });
 });
