@@ -1800,9 +1800,9 @@ function isFreshCallEnd(call, now) {
 function recipientMatchesInboundCaller(call, recipientPhone) {
   if (recipientPhone === undefined) return true;
   const { phoneMatchDigits } = require('../utils/phone');
-  const caller = phoneMatchDigits(call?.from_phone);
-  const recipient = phoneMatchDigits(recipientPhone);
-  return caller.length > 0 && recipient.length > 0 && caller.some((d) => recipient.includes(d));
+  const caller = phoneMatchDigits(call?.from_phone)[0];
+  const recipient = phoneMatchDigits(recipientPhone)[0];
+  return Boolean(caller && recipient && caller === recipient);
 }
 
 function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false, recipientPhone } = {}) {

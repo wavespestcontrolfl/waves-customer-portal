@@ -1083,7 +1083,7 @@ function shouldDropRedundantAuthCard({ status, relationship, extraction, list, d
 }
 
 const BOOKING_COMMITMENT_INTENTS = new Set([
-  'active_infestation_treatment', 'preventative_one_time', 'follow_up_existing_service',
+  'active_infestation_treatment', 'preventative_one_time', 'follow_up_existing_service', 'inspection_only',
 ]);
 
 function hasIndependentBookingCommitment(extraction) {
