@@ -207,9 +207,9 @@ function nearestLocation(latitude, longitude) {
 // to the Bradenton default — e.g. Charlotte-county leads must reach the Venice
 // office, not Bradenton.
 // South Hillsborough towns are NOT served right now (owner ruling 2026-12-17:
-// furthest north is Palmetto, Parrish, and Duette). Kept as an empty frozen
-// array for legacy exports; excluded-localities.js holds the exclusion set.
-const SOUTH_HILLSBOROUGH_CITIES = Object.freeze([]);
+// furthest north is Palmetto, Parrish, and Duette); excluded-localities.js holds
+// the active exclusion set while nearest-office routing entries stay below for
+// historical/HR/review compatibility (same pattern as Punta Gorda -> venice).
 const CITY_TO_LOCATION = {
   'lakewood ranch': 'bradenton', 'bradenton': 'bradenton', 'university park': 'bradenton',
   'cortez': 'bradenton', 'anna maria': 'bradenton', 'bradenton beach': 'bradenton', 'holmes beach': 'bradenton',
@@ -487,7 +487,6 @@ function resolveLocationFromCandidates(candidates = []) {
 module.exports = {
   WAVES_LOCATIONS,
   CITY_TO_LOCATION,
-  SOUTH_HILLSBOROUGH_CITIES,
   REVIEW_CITY_EXTRAS,
   REVIEW_CITY_TO_LOCATION,
   resolveReviewLocation,

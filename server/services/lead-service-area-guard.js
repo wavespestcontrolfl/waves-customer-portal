@@ -20,7 +20,7 @@ const OUT_OF_AREA_ERROR_MESSAGE =
 const EXCLUDED_COUNTY_RE = /\b(?:hillsborough|desoto|de\s+soto)\b/i;
 const CHARLOTTE_COUNTY_RE = /^charlotte(?:\s+county)?$/i;
 const FLORIDA_STATE_RE = /^(?:fl|florida)$/i;
-const UNIT_OR_CODE_ZIP_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|rm|room|gate(?:\s+code)?|access\s+code|code|pin|box)\s*\.?\s*#?\s*(\d{5})(?:-\d{4})?\b|#\s*(\d{5})(?:-\d{4})?\b/gi;
+const UNIT_OR_CODE_ZIP_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|rm|room|gate(?:\s+code)?|access\s+code|(?<!\b(?:zip|postal)\s+)code|pin|box)\s*(?:[:=\-–—.]|\bis\b)?\s*#?\s*(\d{5})(?:-\d{4})?\b|#\s*(\d{5})(?:-\d{4})?\b/gi;
 const SERVED_SHARED_ZIP_TOWNS = Object.freeze(new Set(
   Object.values(SHARED_ZIP_TOWNS).flatMap((set) => [...set]).filter((t) => !isExcludedLocality(t)),
 ));

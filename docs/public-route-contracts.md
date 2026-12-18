@@ -1347,7 +1347,9 @@ commit), `find-slots` answers the same `409 MOVE_LIMIT`, and `GET` answers `stat
 `reason: 'move_limit'`. No new payload field, no new route; the existing text-or-call card shows. A single-visit move made
 within 15 minutes of another customer move of the visit sends no `appointment_rescheduled` text; once the visit has been
 quiet for 15 minutes the confirmation sweep sends one text with the latest time. The page's pin lookup for a visit with no pin of its own uses the memoized
-`services/geocoder.js` and saves the pin through `persistServicePin`, so a page view makes no repeat Google request.
+`services/geocoder.js` (`requireInServiceArea: false` so existing visits outside
+the new-customer admission boundary keep self-service rescheduling) and saves the
+pin through `persistServicePin`, so a page view makes no repeat Google request.
 
 Reschedule GET `nextVisit` (owner 2026-10-09; `GATE_RESCHEDULE_NEXT_VISIT_DATE`,
 dark, read at call time in `routes/reschedule-public.js`): `GET

@@ -284,7 +284,7 @@ describe('geocode once for an unpinned visit', () => {
     await build(unpinned());
     await build(unpinned());
     expect(mockGeocodeWithStatus).toHaveBeenCalledTimes(3);
-    expect(mockGeocodeWithStatus).toHaveBeenCalledWith('1 Test St, Sarasota, FL, 34236');
+    expect(mockGeocodeWithStatus).toHaveBeenCalledWith('1 Test St, Sarasota, FL, 34236', { requireInServiceArea: false });
     expect(mockResolveBookingCoords).not.toHaveBeenCalled();
     expect(mockBuildBookingAvailability.mock.calls[0][0]).toMatchObject({ lat: 27.3, lng: -82.5 });
   });

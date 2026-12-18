@@ -41,6 +41,7 @@ function postJson(app, urlPath, payload, headers = {}) {
 describe('lead-service-area-guard unit rules (owner 2026-12-17)', () => {
   test.each([
     ['Riverview 33578', { normalizedAddress: { city: 'Riverview', state: 'FL', zip: '33578' }, rawAddress: '100 Sample Oak Ct, Riverview, FL 33578' }, 'excluded_zip', 'Riverview', '33578'],
+    ['explicit zip code 33578 label', { normalizedAddress: { city: '', state: 'FL', zip: '33578' }, rawAddress: '100 Sample St, zip code 33578' }, 'excluded_zip', 'Riverview', '33578'],
     ['Ruskin 33570', { normalizedAddress: { city: 'Ruskin', state: 'FL', zip: '33570' } }, 'excluded_zip', 'Ruskin', '33570'],
     ['Apollo Beach 33572', { normalizedAddress: { city: 'Apollo Beach', state: 'FL', zip: '33572' } }, 'excluded_zip', 'Apollo Beach', '33572'],
     ['Sun City Center 33573', { normalizedAddress: { city: 'Sun City Center', state: 'FL', zip: '33573' } }, 'excluded_zip', 'Sun City Center', '33573'],
@@ -126,9 +127,13 @@ describe('lead-service-area-guard unit rules (owner 2026-12-17)', () => {
         normalizedAddress: { city: 'Punta Gorda', state: 'FL', zip: '33980' },
         rawAddress: '200 Sample Way, Charlotte Harbor, FL 33980',
       },
-      // 5-digit unit or gate codes must not trigger false ZIP rejections or log access codes
+      // 5-digit unit or gate codes (including punctuated/word separators) must not trigger false ZIP rejections or log access codes
       { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, Apt 33578' },
       { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, gate code 33578' },
+      { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, gate code: 33578' },
+      { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, Gate: 33578' },
+      { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, access code is 33578' },
+      { normalizedAddress: { city: '', state: '', zip: '33578' }, rawAddress: '100 Sample St, gate code - 33578' },
       { normalizedAddress: { city: 'Sarasota', state: 'FL', zip: '33578' } },
       { normalizedAddress: { city: 'Riverview', state: 'FL', zip: '34219' } },
       { normalizedAddress: { city: '', state: '', zip: '' }, rawAddress: '' },

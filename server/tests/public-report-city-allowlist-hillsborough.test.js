@@ -4,11 +4,11 @@
  * serve (DeSoto, owner ruling 2026-09-30).
  */
 const { safePublicCity, PUBLIC_CITY_ALLOWLIST } = require('../utils/public-report-egress');
-const { SOUTH_HILLSBOROUGH_CITIES } = require('../config/locations');
+const locations = require('../config/locations');
 
 describe('PUBLIC_CITY_ALLOWLIST south Hillsborough exclusion (owner 2026-12-17)', () => {
-  test('SOUTH_HILLSBOROUGH_CITIES is empty and unserved towns are omitted from PUBLIC_CITY_ALLOWLIST', () => {
-    expect(SOUTH_HILLSBOROUGH_CITIES).toHaveLength(0);
+  test('retired SOUTH_HILLSBOROUGH_CITIES export is removed and unserved towns are omitted from PUBLIC_CITY_ALLOWLIST', () => {
+    expect(locations.SOUTH_HILLSBOROUGH_CITIES).toBeUndefined();
     for (const city of ['ruskin', 'apollo beach', 'sun city center', 'wimauma', 'gibsonton', 'riverview']) {
       expect(PUBLIC_CITY_ALLOWLIST.has(city)).toBe(false);
       expect(safePublicCity(city)).toBeNull();
