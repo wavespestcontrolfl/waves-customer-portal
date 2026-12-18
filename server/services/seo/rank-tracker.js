@@ -246,6 +246,29 @@ function parseSerpSnapshot(items) {
   };
 }
 
+async function loadDashboardBaseline(keywordId, history) {
+  if (history.length > 1) return history[history.length - 1];
+  const latestDate = dateOnlyString(history[0]?.check_date);
+  if (!latestDate) return null;
+  const prior = await db('seo_rank_history')
+    .where('keyword_id', keywordId)
+    .where('check_date', '<', latestDate)
+    .orderBy('check_date', 'desc')
+    .first();
+  return prior || null;
+}
+
+function rankDelta(latest, baseline) {
+  const curr = latest?.organic_position;
+  const prev = baseline?.organic_position;
+  return curr && prev ? prev - curr : 0; // positive = improved
+}
+
+function rankTrend(delta) {
+  if (delta > 0) return 'improving';
+  return delta < 0 ? 'declining' : 'stable';
+}
+
 class RankTracker {
   /**
    * Run daily rank check for priority-1 keywords (or all if weekly).
@@ -387,20 +410,8 @@ class RankTracker {
         .orderBy('check_date', 'desc');
 
       const latest = history[0] || null;
-      let baseline = history.length > 1 ? history[history.length - 1] : null;
-      if (latest && !baseline) {
-        const latestDate = dateOnlyString(latest.check_date);
-        if (latestDate) {
-          baseline = await db('seo_rank_history')
-            .where('keyword_id', kw.id)
-            .where('check_date', '<', latestDate)
-            .orderBy('check_date', 'desc')
-            .first() || null;
-        }
-      }
-      const delta = latest && baseline && latest.organic_position && baseline.organic_position
-        ? baseline.organic_position - latest.organic_position // positive = improved
-        : 0;
+      const baseline = await loadDashboardBaseline(kw.id, history);
+      const delta = rankDelta(latest, baseline);
 
       rankings.push({
         ...kw,
@@ -408,7 +419,7 @@ class RankTracker {
         currentPosition: latest?.organic_position,
         mapPackPosition: latest?.map_pack_position,
         delta,
-        trend: delta > 0 ? 'improving' : delta < 0 ? 'declining' : 'stable',
+        trend: rankTrend(delta),
         serpFeatures: latest?.serp_features,
         aiOverviewCited: latest?.ai_overview_cited,
         competitorPositions: latest?.competitor_positions,
