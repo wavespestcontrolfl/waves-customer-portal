@@ -159,12 +159,12 @@ const LEAD_WRITERS = [
   },
   {
     file: 'services/field-spot-flag.js',
-    anchor: "const [inserted] = await k('leads')",
+    anchor: "const [inserted] = await k('leads').insert({",
     context: 'writeSpotFlagLead — technician closeout Spot & Flag cross-sell lead creation (inside completion savepoint)',
-    // Scoped to the completed visit's verified customer_id; checks `existing`
-    // open/contacted `tech_spot_flag` rows for that customer + service within 14d.
-    identityResolver: 'existing',
-    note: 'customer_id + lead_type + service_interest 14-day dedup inside completion savepoint',
+    // Scoped to the completed visit's verified customer_id; checks open/contacted
+    // `tech_spot_flag` rows for that customer + service within 14d or same visit+service.
+    identityResolver: 'findDuplicateSpotFlagLead',
+    note: 'customer_id + lead_type + service_interest 14-day and same-visit dedup inside completion savepoint',
   },
   {
     file: 'services/lead-unverified-hold.js',

@@ -129,6 +129,7 @@ function makeHandle(user) {
     if (method === 'GET' && path === '/api/admin/schedule') return { body: { services: [], visits: [], date: query.date || null, rainChance: null } };
     if (method === 'GET' && path === '/api/admin/schedule/reminders') return { body: { reminders: [] } };
     if (method === 'GET' && path === '/api/admin/schedule/reminders/teammates') return { body: { teammates: [] } };
+    if (method === 'GET' && path === '/api/admin/schedule/forgotten-money') return { body: { totalCount: 0, summary: { stuckOnSiteCount: 0, stuckOnSiteUsd: 0, droppedBookingsCount: 0, forgottenQuotesCount: 0 }, stuckOnSite: [], droppedBookings: [], forgottenQuotes: [] } };
     if (method === 'GET' && path.startsWith('/api/admin/ads/')) return { body: { items: [] } };
     if (method === 'GET' && path.startsWith('/api/admin/pricing-config/')) return { body: { data: null, featureAvailable: false, subFeaturesAvailable: {} } };
     if (method === 'GET' && path.startsWith('/api/admin/invoices/payment-notices')) return { body: { notices: [] } };

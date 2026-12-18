@@ -5634,6 +5634,40 @@ const voiceFillVisitRefusal = (res, reason) => res
   .json({ error: reason, code: reason });
 const VOICE_FILL_VISIT_REASONS = new Set(['not_found', 'not_pest_re_service', 'not_eligible']);
 
+// Dedicated optional yard-finding photo upload for the Complete Service "Send an estimate" bar.
+// Stores EXIF-stripped JPEG under service-photos/field-findings/<serviceId>/<photoId>.jpg (never `service_photos`).
+const fieldFindingPhotoLimiter = voiceFillBucket(60, 'Too many photo uploads. Try again in a few minutes.');
+const fieldFindingPhotoUpload = require('multer')({
+  storage: require('multer').memoryStorage(),
+  limits: { files: 1, fileSize: 10 * 1024 * 1024 },
+});
+const fieldFindingPhotoParse = (req, res, next) => {
+  fieldFindingPhotoUpload.single('photo')(req, res, (err) => {
+    if (!err) return next();
+    return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo must be 10 MB or smaller' : 'Upload one image in the photo field' });
+  });
+};
+router.post('/:serviceId/field-finding-photo', fieldFindingPhotoLimiter, voiceFillClipOwner, fieldFindingPhotoParse, async (req, res) => {
+  try {
+    if (require('../config/feature-gates').fastCompletePhase1Live?.() !== true) {
+      return res.status(404).json({ enabled: false });
+    }
+    if (!req.file?.buffer?.length) return res.status(400).json({ error: 'Photo file is required' });
+    const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first('id', 'status');
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+    if (['completed', 'cancelled', 'skipped'].includes(svc.status)) {
+      return res.status(409).json({ error: 'Cannot attach a yard finding photo to a closed visit' });
+    }
+    const { uploadFieldFindingPhotoBuffer } = require('../services/field-finding-photo');
+    const uploaded = await uploadFieldFindingPhotoBuffer({ serviceId: svc.id, buffer: req.file.buffer });
+    return res.json({ photoId: uploaded.photoId, photoUrl: uploaded.photoUrl });
+  } catch (err) {
+    if (err?.code === 'storage_not_configured') return res.status(503).json({ error: 'Photo storage is not configured' });
+    logger.warn(`[field-finding-photo] upload failed for ${req.params.serviceId}: ${err?.code || err?.message || 'error'}`);
+    return res.status(400).json({ error: 'Could not process photo image' });
+  }
+});
+
 // POST /api/admin/dispatch/:serviceId/fast-complete/voice-fill/dictation
 // multipart: audio (the recording), duration_seconds
 // The report flow's note mic (owner ruling 2026-10-03, "always our transcriber"):

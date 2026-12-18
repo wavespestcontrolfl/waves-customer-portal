@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const featureGates = require('../config/feature-gates');
 const { addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const logger = require('./logger');
 const pricingEngine = require('./pricing-engine');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
@@ -18,6 +19,7 @@ const DEDUPE_DAYS = 14, OPEN_OR_ACCEPTED = ['draft', 'scheduled', 'sent', 'viewe
 const DIM_FIELDS = ['homeSqFt', 'footprintSqFt', 'lotSqFt', 'lawnSqFt', 'bedArea', 'stories', 'features', 'propertyType'];
 const QUOTABLE_SPOT_FLAG_SERVICES = Object.freeze({
   lawn_care: { label: 'Lawn Care', engineKey: 'lawn', lineName: 'lawn_care', commLine: 'commercial_lawn', interestRe: /\b(lawn|turf)\b/i },
+  mosquito: { label: 'Mosquito Control', engineKey: 'mosquito', lineName: 'mosquito', commLine: 'commercial_mosquito', interestRe: /\bmosquito\b/i },
   pest_control: { label: 'Pest Control', engineKey: 'pest', lineName: 'pest_control', commLine: 'commercial_pest', interestRe: /\bpest\b/i },
   tree_shrub: { label: 'Tree & Shrub Care', engineKey: 'treeShrub', lineName: 'tree_shrub', commLine: 'commercial_tree_shrub', interestRe: /\b(tree|shrub|ornamental)\b/i },
 });
@@ -85,11 +87,16 @@ async function resolveDims(trx, { customer, property, scope, address, isPrimary,
   const prop = property || {}, pCust = isPrimary ? customer : {}, pTurf = isPrimary && turf ? turf : {}, lawnVal = firstNum(prop.property_sqft, pTurf.lawn_sqft, pCust.property_sqft, prior.lawnSqFt);
   return { zeroTurf: lawnVal === 0, measuredTurfSf: lawnVal, lotSqFt: firstPos(prop.lot_sqft, pCust.lot_sqft, prior.lotSqFt), homeSqFt: prior.homeSqFt || null, footprintSqFt: prior.footprintSqFt || null, bedArea: firstPos(prop.bed_sqft, pCust.bed_sqft, prior.bedArea), palmCount: firstPos(prop.palm_count, pCust.palm_count), stories: prior.stories || 1, storiesKnown: Boolean(prior.stories), features: prior.features || null, grassType: resolveLawnTrack(prop, pTurf, pCust, isPrimary), propertyType: prop.property_type || prior.propertyType || (isPrimary ? pCust.property_type || 'single_family' : null) };
 }
+const SERVICE_FLAG_SELECTORS = Object.freeze({
+  // Never guess Lawn sqft from raw lotSqFt (owner 2026-12-18): require verified measuredTurfSf + non-Bahia grass.
+  lawn_care: (dims) => (!dims.zeroTurf && dims.grassType && dims.measuredTurfSf > 0 ? { lawn: { track: dims.grassType, tier: 'enhanced' } } : null),
+  mosquito: (dims, isCommercial) => (!isCommercial && dims.lotSqFt ? { mosquito: {} } : null),
+  pest_control: (dims, isCommercial) => ((isCommercial ? dims.footprintSqFt && dims.footprintSqFt <= 10000 : dims.homeSqFt) ? { pest: { frequency: 'quarterly', roachType: 'none' } } : null),
+  tree_shrub: (dims) => (dims.bedArea || dims.lotSqFt ? { treeShrub: { access: 'easy', ...(dims.palmCount ? { palmCount: dims.palmCount } : { palmCountUnverified: true }) } } : null),
+});
 function selectServiceForFlag(serviceKey, dims, isCommercial) {
-  if (serviceKey === 'lawn_care') return !dims.zeroTurf && dims.grassType && (dims.measuredTurfSf || dims.lotSqFt) ? { lawn: { track: dims.grassType, tier: 'enhanced' } } : null;
-  if (serviceKey === 'pest_control') return (isCommercial ? Boolean(dims.footprintSqFt && dims.footprintSqFt <= 10000) : Boolean(dims.homeSqFt)) ? { pest: { frequency: 'quarterly', roachType: 'none' } } : null;
-  if (serviceKey === 'tree_shrub') return dims.bedArea || dims.lotSqFt ? { treeShrub: { access: 'easy', ...(dims.palmCount ? { palmCount: dims.palmCount } : { palmCountUnverified: true }) } } : null;
-  return null;
+  const picker = SERVICE_FLAG_SELECTORS[serviceKey];
+  return picker ? picker(dims, isCommercial) : null;
 }
 function buildEngineInput({ serviceKey, dims, address, priorQualifying }) {
   if (!dims.propertyType) return null;
@@ -128,6 +135,17 @@ async function checkDraftEligibility(trx, { spotFlag, spec, completed, deps }) {
   const dup = (recent || []).find((r) => matchesEstimateService(r, spec) && sameScope(visit.scope, r.address));
   return dup ? { blocked: { draftQuoteStatus: 'skipped_existing', draftCreated: false, existingEstimateId: dup.id } } : { lead, customer, ...visit, priorQualifying: svcState.priorQualifying, groupedEstimate: svcState.groupedEstimate, perPropertyStreetScope: svcState.perPropertyStreetScope };
 }
+function buildSpotFlagStamp(lead, spec, spotFlag, actorName, completed) {
+  const serviceDate = spotFlag.serviceDate || dateOnlyString(completed?.date);
+  return {
+    leadId: lead.id, serviceId: completed?.id || null, serviceDate, serviceKey: spotFlag.serviceKey, serviceLabel: spec.label,
+    ...(spotFlag.observationKey ? { observationKey: spotFlag.observationKey, observationLabel: spotFlag.observationLabel || null } : {}),
+    ...(spotFlag.grassType ? { grassType: spotFlag.grassType } : {}),
+    ...(spotFlag.photoKey ? { photoId: spotFlag.photoId || null, photoKey: spotFlag.photoKey, showPhotoToCustomer: false } : {}),
+    ...(spotFlag.technicianId ? { technicianId: spotFlag.technicianId } : {}),
+    note: spotFlag.note || null, spottedBy: actorName, officeReviewRequired: true,
+  };
+}
 function buildDraftEstimateData({ lead, spec, spotFlag, actorName, completed, engineInput, engineResult, priorQualifying, membershipSnapshot }) {
   const notePart = spotFlag.note ? `: ${spotFlag.note}` : '';
   const reviewNotes = spotFlag.note ? `Spotted on site by ${actorName}: ${spotFlag.note}` : `Spotted on site by ${actorName} during visit closeout.`;
@@ -135,7 +153,7 @@ function buildDraftEstimateData({ lead, spec, spotFlag, actorName, completed, en
     engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, lead_id: lead.id,
     ...(membershipSnapshot ? { membershipSnapshot } : {}),
     ...(priorQualifying.length ? { priorQualifyingServices: priorQualifying } : {}),
-    fieldSpotFlag: { leadId: lead.id, serviceId: completed?.id || null, serviceKey: spotFlag.serviceKey, serviceLabel: spec.label, note: spotFlag.note || null, spottedBy: actorName, officeReviewRequired: true },
+    fieldSpotFlag: buildSpotFlagStamp(lead, spec, spotFlag, actorName, completed),
     estimatorEngine: { version: 1, origin: 'field_spot_flag', lane: 'yellow', laneReasons: [`Field spot & flag by ${actorName} (${spec.label})${notePart} — office review required before sending`], reviewNotes },
   });
 }

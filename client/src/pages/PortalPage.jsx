@@ -62,6 +62,13 @@ import { canSaveNative, canShareNative, saveBlobNative, saveUrlNative, shareUrlN
 import { captureCameraPhoto } from '../native/camera';
 import { maybeAskForAppRating } from '../native/appRating';
 import ProfileEditCard from '../components/portal/ProfileEditCard';
+import {
+  isContactSession, isViewOnlyContact, canUseSavedCardWallet,
+  canManageHolderAccount, applyContactPlanRestrictions, makeBlankServiceContact,
+  buildServiceContactsSavePayload, contactSaveValidationError, contactSaveErrorMessage,
+  resolveBillingWalletTiles, HolderOnlySection, BillingPaymentMethodsGate, useBillingWalletAccess, useContactFullAccessEditor,
+  ContactAccessSlotControl, ContactFullAccessConsentBox,
+} from '../components/portal/ContactAccessControls';
 import EmailBounceBanner from '../components/portal/EmailBounceBanner';
 import { useBiometricLock } from '../components/BiometricGate';
 import { useGlassSurface } from '../glass/glass-engine';
@@ -1036,15 +1043,16 @@ function useLawnHealth(customerId, scope = null) {
 // GATE_PROPERTY_SCORE; gate-off answers available:false and the card
 // renders nothing). Best-effort: a failed load just hides the card.
 // =========================================================================
-function usePropertyScore() {
+function usePropertyScore(enabled = true) {
   const [data, setData] = useState(null);
   useEffect(() => {
+    if (!enabled) return undefined;
     let cancelled = false;
     api.getPropertyScore()
       .then(d => { if (!cancelled && d?.available) setData(d); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [enabled]);
   return data;
 }
 
@@ -3353,7 +3361,7 @@ function dashboardNextDateLabel({ nextServiceStatus, nextService, nextDate }) {
 }
 
 function isReadOnlyVisitCustomer(customer) {
-  return !!(customer?.cancelled || customer?.actor?.kind === 'contact');
+  return !!(customer?.cancelled || isViewOnlyContact(customer));
 }
 
 function customerPickDeadlineNote(pickBy, { canPickNow = true, nowMs = Date.now() } = {}) {
@@ -3603,9 +3611,9 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
     && String(lawnHealth.propertyScope.propertyId || '') === String(dashboardEntry.propertyId));
   // Unified Property Score (GATE_PROPERTY_SCORE) — null until the gate is on
   // and the load succeeds, so the card costs nothing while dark.
-  const propertyScore = usePropertyScore();
+  const propertyScore = usePropertyScore(!isContactSession(customer));
   const [offersReloadKey, setOffersReloadKey] = useState(0);
-  const propertyRecommendations = usePropertyRecommendations(true, offersReloadKey);
+  const propertyRecommendations = usePropertyRecommendations(canUseSavedCardWallet(customer), offersReloadKey);
   const handleOfferCardSaved = () => { void loadAutopay(); };
   const handleOfferPurchased = () => {
     if (typeof refreshCustomer === 'function') Promise.resolve(refreshCustomer()).catch(() => {});
@@ -5908,8 +5916,10 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // Reschedule and requests are the holder's (owner 2026-10-20: view only),
   // and the holder's preference + contact cards are replaced by the
   // contact's own notification card (ContactNotificationCard).
-  const contactSession = !cancelledAccount && customer?.actor?.kind === 'contact';
-  const readOnlyVisits = cancelledAccount || contactSession;
+  const contactSession = isContactSession(customer);
+  const viewOnlyContact = isViewOnlyContact(customer);
+  const hideHolderPrefs = cancelledAccount || contactSession;
+  const readOnlyVisits = cancelledAccount || viewOnlyContact;
   const scheduleRead = usePortalRead('schedule', () => api.getSchedule(90));
   const { loading, error: loadError } = scheduleRead;
   // A read scoped to a different house than this tab shows is stale: re-read
@@ -5960,6 +5970,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // Per-property attestation that listed on-location contacts agreed to
   // receive service texts. Re-attested on every contact save.
   const [contactConsent, setContactConsent] = useState({});
+  const fullAccessEditor = useContactFullAccessEditor();
   // Multi-property accounts: every property's next visit for the picker and
   // the "next visit at each property" chips. Independent of the schedule
   // load so a failure here never blanks the tab; null = still loading.
@@ -6002,18 +6013,21 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // Refresh visit data independently: a return to the app must never replace
   // unsaved service-contact edits or race an in-flight preference save.
   const loadSchedulePreferences = useCallback(() => Promise.all([
-    readOnlyVisits
+    hideHolderPrefs
       ? Promise.resolve({ data: null, failed: false })
       : api.getNotificationPrefs().then(data => ({ data, failed: false })).catch(() => ({ data: null, failed: true })),
-    readOnlyVisits
+    hideHolderPrefs
       ? Promise.resolve({ data: null, failed: false })
       : api.getPropertyNotificationPrefs().then(data => ({ data, failed: false })).catch(() => ({ data: null, failed: true })),
   ]).then(([prefsResult, propertyPrefsData]) => {
     setPrefsError(prefsResult.failed);
     setPrefs(prefsResult.data);
     setPropertyPrefsError(propertyPrefsData.failed);
-    if (propertyPrefsData.data) setPropertyPrefs(propertyPrefsData.data.properties || []);
-  }), [readOnlyVisits, customer]);
+    if (propertyPrefsData.data) {
+      setPropertyPrefs(propertyPrefsData.data.properties || []);
+      fullAccessEditor.hydrateFromPropertyPrefs(propertyPrefsData.data);
+    }
+  }), [hideHolderPrefs, customer, fullAccessEditor.hydrateFromPropertyPrefs]);
   useEffect(() => { void loadSchedulePreferences(); }, [loadSchedulePreferences]);
 
   const handleToggle = async (key) => {
@@ -6119,7 +6133,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     }
   };
 
-  const emptyServiceContact = () => ({ firstName: '', lastName: '', phone: '', email: '' });
+  const emptyServiceContact = () => makeBlankServiceContact(fullAccessEditor.meta.available);
 
   // Always render at least one editable contact block per property.
   const displayContacts = (property) => {
@@ -6137,11 +6151,12 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     // the stored consent must describe the list the account holder actually
     // saw when they checked the box (codex #2948 P2).
     setContactConsent(prev => (prev[propertyId] ? { ...prev, [propertyId]: false } : prev));
+    fullAccessEditor.clearConsent(propertyId);
   };
 
   const handlePropertyContactChange = (propertyId, index, key, value) => {
     setPropertyContacts(propertyId, contacts => contacts.map((c, i) => (
-      i === index ? { ...c, [key]: value } : c
+      i === index ? { ...c, [key]: value, ...(key === 'phone' ? { eligibleForFullAccess: undefined } : {}) } : c
     )));
   };
 
@@ -6174,7 +6189,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
       showCustomerAlert('All 3 contact spots are in use. Remove one first.');
       return false;
     }
-    const entry = { firstName: person.firstName || '', lastName: person.lastName || '', phone: person.phone || '', email: '' };
+    const entry = { firstName: person.firstName || '', lastName: person.lastName || '', phone: person.phone || '', email: '', accessLevel: 'view_only' };
     setPropertyContacts(propertyId, (contacts) => {
       if (contacts.some((c) => digits(c.phone) && digits(c.phone) === digits(person.phone))) return contacts;
       const at = contacts.findIndex(isBlank);
@@ -6189,48 +6204,27 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   const handlePropertyContactSave = async (propertyId) => {
     const property = propertyPrefs.find(p => p.id === propertyId);
     if (!property || prefsLocked[`${propertyId}:contact`]) return;
-    const savedContacts = displayContacts(property).map(c => ({
-      firstName: c.firstName || '',
-      lastName: c.lastName || '',
-      phone: c.phone || '',
-      email: c.email || '',
-    }));
-    if (savedContacts.some(c => c.phone.trim()) && !contactConsent[propertyId]) {
-      showCustomerAlert('Please confirm the text-message consent statement before saving a contact with a phone number.');
-      return;
-    }
+    const rawContacts = displayContacts(property);
+    const validationErr = contactSaveValidationError(rawContacts, { contactConsent: contactConsent[propertyId], fullAccessConsent: fullAccessEditor.fullAccessConsent[propertyId], savedKeys: fullAccessEditor.savedKeys[propertyId], fullAccessAvailable: fullAccessEditor.meta.available });
+    if (validationErr) { showCustomerAlert(validationErr); return; }
+    const payload = buildServiceContactsSavePayload(rawContacts, { contactConsent: contactConsent[propertyId], fullAccessConsent: fullAccessEditor.fullAccessConsent[propertyId], fullAccessMeta: fullAccessEditor.meta });
     const lockKey = `${propertyId}:contact`;
     setPrefsLocked(prev => ({ ...prev, [lockKey]: true }));
     try {
-      // Contacts are stored per PROFILE (ruling R2 pending): a saved-property
-      // entry saves to its profile, and every entry of that profile shows the
-      // same list afterwards.
       const targetProfileId = property.customerId || propertyId;
-      const result = await api.updatePropertyNotificationPrefs(targetProfileId, {
-        serviceContacts: savedContacts,
-        serviceContactsConsent: !!contactConsent[propertyId],
-      });
+      const result = await api.updatePropertyNotificationPrefs(targetProfileId, payload);
+      const nextContacts = result.serviceContacts || payload.serviceContacts;
       const sameProfile = (p) => (p.customerId ? String(p.customerId) === String(targetProfileId) : p.id === propertyId);
-      // The response carries the PROFILE row's toggles: they belong to the
-      // profile entry / primary property only — a secondary house keeps its
-      // own effective toggles (GitHub codex #4299 r1 P2).
       const profileToggles = (p) => !p.propertyId || p.isPrimaryProperty === true;
-      setPropertyPrefs(prev => prev.map(p => (
-        sameProfile(p)
-          ? {
-            ...p,
-            ...(p.id === propertyId && profileToggles(p) ? { preferences: { ...(p.preferences || {}), ...(result.preferences || {}) } } : {}),
-            serviceContacts: result.serviceContacts || savedContacts,
-          }
-          : p
-      )));
+      setPropertyPrefs(prev => prev.map(p => (sameProfile(p) ? { ...p, ...(p.id === propertyId && profileToggles(p) ? { preferences: { ...(p.preferences || {}), ...(result.preferences || {}) } } : {}), serviceContacts: nextContacts } : p)));
+      fullAccessEditor.recordSaved(propertyId, propertyPrefs, sameProfile, nextContacts);
+      setContactConsent(prev => ({ ...prev, [propertyId]: false }));
       setContactSaves(prev => ({ ...prev, [propertyId]: (prev[propertyId] || 0) + 1 }));
     } catch (err) {
-      showCustomerAlert(whenOffline('Could not save the on-location contacts. Please try again.'));
+      if (err?.status === 409) void loadSchedulePreferences();
+      showCustomerAlert(contactSaveErrorMessage(err, whenOffline('Could not save the on-location contacts. Please try again.')));
       console.error(err);
-    } finally {
-      setPrefsLocked(prev => ({ ...prev, [lockKey]: false }));
-    }
+    } finally { setPrefsLocked(prev => ({ ...prev, [lockKey]: false })); }
   };
 
   const handleConfirm = async (id, shown) => {
@@ -6653,7 +6647,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           title={readOnlyVisits ? 'No visits scheduled' : 'No upcoming services scheduled'}
           message={cancelledAccount
             ? 'Your plan is cancelled, so no visits are scheduled. Your past service records remain available.'
-            : contactSession
+            : viewOnlyContact
               ? 'Nothing is on the calendar for this property yet. You will see upcoming visits here as they are booked.'
               : "Nothing is on your calendar yet. Request a visit and we'll get you scheduled."}
           actionLabel={readOnlyVisits ? undefined : 'Request a Visit'}
@@ -6735,7 +6729,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           above stays fully usable). */}
       {contactSession && <ContactNotificationCard customer={customer} card={card} sectionTitle={sectionTitle} muted={muted} subtle={subtle} />}
 
-      {prefsError && !prefs && !readOnlyVisits && (
+      {prefsError && !prefs && !hideHolderPrefs && (
         <section data-glass="card" style={{ ...card, padding: 20 }}>
           <div data-glass="chip" style={sectionTitle}><Icon name="bell" size={14} strokeWidth={2} />Reminder Settings</div>
           <div role="alert" style={{ marginTop: 10, fontSize: 14, color: B.glassNavy, background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8, padding: '10px 12px' }}>
@@ -6744,7 +6738,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           </div>
         </section>
       )}
-      {prefs && !readOnlyVisits && (
+      {prefs && !hideHolderPrefs && (
         <section data-glass="card" style={{ ...card, overflow: 'hidden' }}>
           <div style={{ padding: '16px 18px', borderBottom: '1px solid #E7E2D7' }}>
             <div data-glass="chip" style={sectionTitle}><Icon name="bell" size={14} strokeWidth={2} />Reminder Settings</div>
@@ -6911,7 +6905,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
         </section>
       )}
 
-      {propertyPrefs.length > 0 && !readOnlyVisits && (
+      {propertyPrefs.length > 0 && !hideHolderPrefs && (
         <section data-glass="card" style={{ ...card, overflow: 'hidden' }}>
           <div style={{ padding: '16px 18px', borderBottom: '1px solid #E7E2D7' }}>
             {(propertyPrefs.length > 1 || perPropertyTexts) ? (
@@ -7093,34 +7087,14 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
                           <label htmlFor={`svc-contact-${property.id}-${idx}-phone`} style={{ display: 'grid', gap: 4 }}>
                             <span style={{ fontSize: 14, fontWeight: 700, color: muted }}>Phone number</span>
-                            <input
-                              id={`svc-contact-${property.id}-${idx}-phone`}
-                              value={contact.phone || ''}
-                              onChange={(e) => handlePropertyContactChange(property.id, idx, 'phone', e.target.value)}
-                              disabled={!!prefsLocked[contactLockKey]}
-                              type="tel"
-                              inputMode="tel"
-                              autoComplete={`section-recipient-${property.id}-${idx + 1} tel`}
-                              className="waves-focus-ring"
-                              style={{ padding: '12px 14px', width: '100%', boxSizing: 'border-box', background: '#fff', minHeight: 44, borderRadius: 8, border: '1px solid #D8D0C0', fontSize: 16, color: B.glassNavy, fontFamily: FONTS.body }}
-                            />
+                            <input id={`svc-contact-${property.id}-${idx}-phone`} value={contact.phone || ''} onChange={(e) => handlePropertyContactChange(property.id, idx, 'phone', e.target.value)} disabled={!!prefsLocked[contactLockKey]} type="tel" inputMode="tel" autoComplete={`section-recipient-${property.id}-${idx + 1} tel`} className="waves-focus-ring" style={{ padding: '12px 14px', width: '100%', boxSizing: 'border-box', background: '#fff', minHeight: 44, borderRadius: 8, border: '1px solid #D8D0C0', fontSize: 16, color: B.glassNavy, fontFamily: FONTS.body }} />
                           </label>
                           <label htmlFor={`svc-contact-${property.id}-${idx}-email`} style={{ display: 'grid', gap: 4 }}>
                             <span style={{ fontSize: 14, fontWeight: 700, color: muted }}>Email address</span>
-                            <input
-                              id={`svc-contact-${property.id}-${idx}-email`}
-                              value={contact.email || ''}
-                              onChange={(e) => handlePropertyContactChange(property.id, idx, 'email', e.target.value)}
-                              disabled={!!prefsLocked[contactLockKey]}
-                              type="email"
-                              inputMode="email"
-                              autoCapitalize="none"
-                              autoComplete={`section-recipient-${property.id}-${idx + 1} email`}
-                              className="waves-focus-ring"
-                              style={{ padding: '12px 14px', width: '100%', boxSizing: 'border-box', background: '#fff', minHeight: 44, borderRadius: 8, border: '1px solid #D8D0C0', fontSize: 16, color: B.glassNavy, fontFamily: FONTS.body }}
-                            />
+                            <input id={`svc-contact-${property.id}-${idx}-email`} value={contact.email || ''} onChange={(e) => handlePropertyContactChange(property.id, idx, 'email', e.target.value)} disabled={!!prefsLocked[contactLockKey]} type="email" inputMode="email" autoCapitalize="none" autoComplete={`section-recipient-${property.id}-${idx + 1} email`} className="waves-focus-ring" style={{ padding: '12px 14px', width: '100%', boxSizing: 'border-box', background: '#fff', minHeight: 44, borderRadius: 8, border: '1px solid #D8D0C0', fontSize: 16, color: B.glassNavy, fontFamily: FONTS.body }} />
                           </label>
                         </div>
+                        <ContactAccessSlotControl available={fullAccessEditor.meta.available} contact={contact} propertyId={property.id} index={idx} disabled={!!prefsLocked[contactLockKey]} muted={muted} onChange={(level) => handlePropertyContactChange(property.id, idx, 'accessLevel', level)} />
                       </div>
                     ))}
                     {contacts.length < MAX_PROPERTY_CONTACTS && (
@@ -7149,6 +7123,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                         Everyone listed with a phone number agreed to get automated service and appointment texts from Waves Pest Control. Msg frequency varies; msg &amp; data rates may apply. Reply STOP to opt out, HELP for help.
                       </span>
                     </label>
+                    <ContactFullAccessConsentBox contacts={contacts} savedKeys={fullAccessEditor.savedKeys[property.id]} available={fullAccessEditor.meta.available} propertyId={property.id} checked={!!fullAccessEditor.fullAccessConsent[property.id]} disabled={!!prefsLocked[contactLockKey]} onChange={(checked) => fullAccessEditor.setConsent(property.id, checked)} />
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                       <div style={{ fontSize: 14, color: muted, lineHeight: 1.4, flex: compact ? '1 1 100%' : 1, minWidth: 0 }}>
                         {multiProperty ? 'Want these alerts too? Turn on “Send me appointment alerts.”' : 'You’ll keep getting them too.'}
@@ -7334,16 +7309,10 @@ function isPortalCardSaveBlocked(stripeLoading, stripeReady, walletCtx) {
 
 function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, openAddCard = false, onSwitchTab = null }) {
   const portalGlass = usePortalGlass();
-  // C4: a cancelled account keeps billing READS (balance, invoices, history,
-  // credits) and the tokenized Pay now hand-off; every management surface
-  // whose writes the middleware now 401s (cards, Auto Pay, credit toggle,
-  // recipients) is hidden rather than shown broken.
-  const cancelledAccount = customer?.cancelled === true;
-  // Home's add-a-service offer, on Billing too (owner 2026-11-21): the same
-  // card, data and one-tap purchase as Home, offers only — the seasonal
-  // mosquito note stays on Home. Pest or lawn only (the shared offer ladder).
+  const [autopay, setAutopay] = useState(null);
+  const { cancelledAccount, holderBilling, payerWalletLocked, walletWritable, setCardsPayerLocked } = useBillingWalletAccess(customer, autopay);
   const [offersReloadKey, setOffersReloadKey] = useState(0);
-  const homeRecommendations = usePropertyRecommendations(!cancelledAccount, offersReloadKey);
+  const homeRecommendations = usePropertyRecommendations(walletWritable, offersReloadKey);
   // The services Plan Charges lists, from the server (usePlanServices). A
   // purchase from the offer card changes the plan, so the list reads again
   // with the offers.
@@ -7361,7 +7330,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   const [autoApplyCreditBusy, setAutoApplyCreditBusy] = useState(false);
   useEffect(() => { setAutoApplyCredit(!!customer?.autoApplyAccountCredit); }, [customer?.autoApplyAccountCredit]);
   const handleAutoApplyCreditToggle = async () => {
-    if (autoApplyCreditBusy) return;
+    if (autoApplyCreditBusy || !walletWritable) return;
     const next = !autoApplyCredit;
     setAutoApplyCreditBusy(true);
     setAutoApplyCredit(next);
@@ -7380,7 +7349,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   };
   const [balance, setBalance] = useState(null);
   const [cards, setCards] = useState([]);
-  const [autopay, setAutopay] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [yearFilter, setYearFilter] = useState('All');
@@ -7564,24 +7532,19 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
       // Preferences, so their reads are skipped — a cancelled session must
       // not fetch saved-card details it will never render (the cards route
       // is not widened for cancelled reads either).
-      cancelledAccount ? Promise.resolve({ cards: [] }) : api.getCards(),
-      // Automatic/silent refreshes update balance, payments, cards, and Auto Pay
-      // without clobbering unsaved billing email or notification preference edits.
-      cancelledAccount || silent ? Promise.resolve(undefined) : api.getNotificationPrefs().catch(() => null),
+      !canUseSavedCardWallet(customer) ? Promise.resolve({ cards: [], payerWalletLocked: !cancelledAccount }) : api.getCards(),
+      !holderBilling || silent ? Promise.resolve(undefined) : api.getNotificationPrefs().catch(() => null),
       api.getAutopay().catch(() => ({ state: 'unknown', loadError: true })),
     ])
       .then(([payData, balData, cardData, prefsData, autopayData]) => {
-        // `|| []` (same as loadSchedule): a shape-drifted 200 must not put
-        // undefined where payments.filter/cards.map render — the Billing tab
-        // has no error boundary and would white-screen.
         setPayments(payData.payments || []); setBalance(balData);
-        // Cards/autopay only when still the freshest fetch (see cardsSeqRef).
         if (cardsSeq === cardsSeqRef.current) {
           setCards(cardData.cards || []);
+          setCardsPayerLocked(Boolean(cardData.payerWalletLocked));
           setAutopay(autopayData);
         }
         if (!silent) {
-          setBillingPrefsLoadError(!prefsData);
+          setBillingPrefsLoadError(holderBilling && !prefsData);
           if (prefsData) {
             setBillingEmail(prefsData.billingEmail || '');
             setSavedBillingEmail(prefsData.billingEmail || '');
@@ -7611,7 +7574,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         console.error(err);
         if (!silent) { setLoadError(err?.message || 'Could not load billing details.'); setLoading(false); }
       });
-  }, [cancelledAccount]);
+  }, [cancelledAccount, holderBilling, customer]);
 
   useEffect(() => {
     void loadBilling();
@@ -7663,6 +7626,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   }, []);
 
   const handleAddCard = async (opts) => {
+    if (payerWalletLocked) return;
     const saveOnly = opts?.saveOnly === true;
     setStripeLoading(true);
     setStripeError('');
@@ -7731,10 +7695,10 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   // Deep link from the "add a card" reminder email: open the save-only form once the billing data has loaded.
   const openAddCardHandledRef = useRef(false);
   useEffect(() => {
-    if (!openAddCard || loading || cancelledAccount || openAddCardHandledRef.current) return;
+    if (!openAddCard || loading || !walletWritable || openAddCardHandledRef.current) return;
     openAddCardHandledRef.current = true;
     handleAddCard({ saveOnly: true });
-  }, [openAddCard, loading, cancelledAccount]);
+  }, [openAddCard, loading, walletWritable]);
 
   const finalizePortalSavedSetupIntent = (setupIntent) => persistPortalSetupIntent({
     setupIntent, saveOnlyAdd, setStripeLoading, setStripeError, setShowAddCard,
@@ -8107,7 +8071,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
             : 'unknown';
   // Open-invoice pay CTAs (GATE_PORTAL_PAY_NOW): hoisted above bannerConfig so
   // the Auto Pay-off banner can point at the Pay now button when one renders.
-  const openInvoices = Array.isArray(balance?.openInvoices) ? balance.openInvoices : [];
+  const openInvoices = (Array.isArray(balance?.openInvoices) ? balance.openInvoices : []).filter(inv => inv?.payUrl);
   const primaryOpenInvoice = openInvoices[0] || null;
   const bannerConfig = {
     failed: {
@@ -8525,16 +8489,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           marginTop: 22,
         }}>
           {[
-            // No scheduled date → "Next Not scheduled" reads broken; show a
-            // neutral sub instead (eyeball 07-12 finding 3).
-            { label: 'Auto Pay', value: autopayLabel, sub: autopayState === 'active' ? (perApplicationBilling ? 'Charged per application' : annualPrepayBilling ? 'Plan prepaid' : perVisitBilling ? 'Invoiced per visit' : dueDate ? `Next ${dueDateLabel}` : 'No charge scheduled') : cancelledAccount ? 'Plan cancelled' : 'Manage below' },
-            // Cancelled sessions get an EMPTY methods projection by design
-            // (privacy) — "None saved" would falsely claim the retained
-            // methods no longer exist (codex GH r12 P2). Neutral value,
-            // no count claim.
-            ...(cancelledAccount
-              ? [{ label: 'Default method', value: '—', sub: 'Not shown' }]
-              : [{ label: 'Default method', value: defaultMethodLabel, sub: cards.length ? `${cards.length} saved` : 'None saved' }]),
+            ...resolveBillingWalletTiles({ payerWalletLocked, cancelledAccount, autopayTile: { label: 'Auto Pay', value: autopayLabel, sub: autopayState === 'active' ? (perApplicationBilling ? 'Charged per application' : annualPrepayBilling ? 'Plan prepaid' : perVisitBilling ? 'Invoiced per visit' : dueDate ? `Next ${dueDateLabel}` : 'No charge scheduled') : cancelledAccount ? 'Plan cancelled' : 'Manage below' }, defaultMethodLabel, cardsCount: cards.length }),
             // Billing-mode aware (codex 2642 r4): per-application / prepaid
             // customers never see a combined monthly total here either.
             resolveBillingPlanTile({ billingMode: autopay?.billing_mode, perApplicationBilling, annualPrepayBilling, perVisitBilling, monthlyRate, money, activeTierName, tierName, customerTier: customer?.tier }),
@@ -8557,7 +8512,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
 
       {/* Alert states only — the healthy 'active' summary lives on the
           AutopayCard directly below; repeating it here read as clutter. */}
-      {bannerState !== 'active' && (
+      {bannerState !== 'active' && !payerWalletLocked && (
       <div style={{
         background: bannerConfig.bg,
         borderRadius: 8,
@@ -8677,6 +8632,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           </div>
         </div>
 
+        <BillingPaymentMethodsGate locked={payerWalletLocked}>
         {cards.map(c => (
           <div key={c.id} style={{
             display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px',
@@ -8788,14 +8744,8 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         >
           {stripeLoading && !showAddCard ? 'Loading...' : 'Add payment'}
         </button>
-        <AutopayCard
-          key={autopayRefreshKey}
-          embedded
-          customer={customer}
-          onStateChange={setAutopay}
-          openRequest={autopayOpenRequest}
-          onOpenRequestHandled={() => setAutopayOpenRequest(null)}
-        />
+        <AutopayCard key={autopayRefreshKey} embedded customer={customer} onStateChange={setAutopay} openRequest={autopayOpenRequest} onOpenRequestHandled={() => setAutopayOpenRequest(null)} />
+        </BillingPaymentMethodsGate>
       </div>
       )}
 
@@ -8928,7 +8878,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               <span>{money(totalCredits)}</span>
             </div>
           )}
-          {(totalCredits > 0 || autoApplyCredit) && !cancelledAccount && (
+          {(totalCredits > 0 || autoApplyCredit) && walletWritable && (
             <div
               data-testid="auto-apply-credit-row"
               style={{
@@ -9075,7 +9025,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                       intent route is not on the cancelled allowlist, so this
                       second entry point must hide with the section (the pay
                       link above still works — /pay is tokenized). */}
-                  {!cancelledAccount && (
+                  {walletWritable && (
                   <button type="button" onClick={() => {
                     document.getElementById('billing-payment-methods')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
                     handleAddCard({ saveOnly: saveOnlyAdd });
@@ -9139,7 +9089,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         ))}
       </div>
 
-      {!cancelledAccount && (
+      {holderBilling && (
       <form onSubmit={event => { event.preventDefault(); saveBillingPrefs(); }} data-glass="card" style={{ ...card, padding: 20 }}>
         <div data-glass="chip" style={sectionTitle}><Icon name="mail" size={14} strokeWidth={2} />Billing Preferences</div>
         <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Billing notifications</div>
@@ -13120,11 +13070,9 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   // API client's retry traffic for data the cancelled panel never renders
   // (codex GH r17 P2).
   const lawnHealth = useLawnHealth(customer?.cancelled === true ? null : customer.id, { currentEntry, savedScope, selectedPropertyId: selectedProperty?.propertyId || null, onSavedScopeUnavailable });
+  const holderPlan = canManageHolderAccount(customer);
   const [offersReloadKey, setOffersReloadKey] = useState(0);
-  const planOffers = usePlanOffers(customer?.cancelled !== true, offersReloadKey);
-  // "Change how often we visit" (pest control): the server's read decides
-  // whether the entry shows at all.
-  const pestFrequency = usePestFrequency(customer?.cancelled !== true);
+  const planOffers = usePlanOffers(canUseSavedCardWallet(customer), offersReloadKey); const pestFrequency = usePestFrequency(canUseSavedCardWallet(customer));
   const compact = useIsMobile(760);
   // Real billing mode (owner 2026-07-11): per-application / prepaid plans
   // must not present a "$X per month" plan rate — same source of truth as
@@ -13290,7 +13238,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
       || Number(customer?.monthlyRate ?? customer?.monthly_rate ?? 0) > 0);
   // "Take WaveGuard with you" (GATE_MOVING_PORTAL): the server says whether to offer it. Asked only
   // while Account Options can render: a cancelled account's read-only portal never calls the route.
-  const movingEntryEnabled = useMovingEntry(hasCancellableAccount && !cancelledAccount);
+  const movingEntryEnabled = useMovingEntry(hasCancellableAccount && holderPlan);
 
   const detectCatalogServiceId = (service) => {
     for (const svc of SERVICE_CATALOG) {
@@ -14039,7 +13987,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
 
           <TermiteAnnualPlanSection
             status={termiteAnnualPlanStatus}
-            plans={termiteAnnualPlans}
+            plans={applyContactPlanRestrictions(termiteAnnualPlans, !holderPlan)}
             onRetry={loadTermiteAnnualPlan}
             onDeclined={(termId, update) => {
               setTermiteAnnualPlans((prev) => prev.map((t) => (t.id === termId ? { ...t, ...update } : t)));
@@ -14077,7 +14025,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
             </section>
           )}
 
-          {hasCancellableAccount && !cancelledAccount && (
+          {hasCancellableAccount && holderPlan && (
           <section data-glass="card" style={{ ...card, padding: 20 }}>
             <div data-glass="chip" style={sectionTitle}><Icon name="wrench" size={14} strokeWidth={2} />Account Options</div>
             <MovingEntry enabled={movingEntryEnabled} styles={{ muted, secondaryButton }} />
@@ -15737,7 +15685,7 @@ function ReferTab({ customer, onSwitchTab }) {
         </div>
       </section>
 
-      <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16, alignItems: 'stretch' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, alignItems: 'stretch' }}>
         <section data-glass="card" style={{ ...card, padding: 20 }}>
           <div data-glass="chip" style={sectionTitle}><Icon name="share" size={14} strokeWidth={2} />Share Link</div>
           <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Your referral code</div>
@@ -15784,13 +15732,11 @@ function ReferTab({ customer, onSwitchTab }) {
             <button type="button" onClick={handleSmsShare} data-glass-accent="" style={{ ...secondaryButton, flex: '1 1 120px', justifyContent: 'center', position: 'relative' }}>
               Text
             </button>
-            <button type="button" onClick={handleEmailShare} data-glass-accent="" style={{ ...secondaryButton, flex: '1 1 120px', justifyContent: 'center', position: 'relative' }}>
-              Email
-            </button>
+            <HolderOnlySection customer={customer}><button type="button" onClick={handleEmailShare} data-glass-accent="" style={{ ...secondaryButton, flex: '1 1 120px', justifyContent: 'center', position: 'relative' }}>Email</button></HolderOnlySection>
           </div>
         </section>
 
-        <section data-glass="card" style={{ ...card, padding: 20 }}>
+        <HolderOnlySection customer={customer}><section data-glass="card" style={{ ...card, padding: 20 }}>
           <div data-glass="chip" style={sectionTitle}><Icon name="smartphone" size={14} strokeWidth={2} />Send SMS Invite</div>
           <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Text a friend</div>
           <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
@@ -15857,10 +15803,10 @@ function ReferTab({ customer, onSwitchTab }) {
               {submitting ? 'Sending...' : 'Send SMS invite'}
             </button>
           </form>
-        </section>
+        </section></HolderOnlySection>
       </div>
 
-      <section data-glass="card" style={{ ...card, padding: 20 }}>
+      <HolderOnlySection customer={customer}><section data-glass="card" style={{ ...card, padding: 20 }}>
         <div data-glass="chip" style={sectionTitle}><Icon name="mail" size={14} strokeWidth={2} />Send Email Invite</div>
         <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Email a friend</div>
         <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
@@ -15927,7 +15873,7 @@ function ReferTab({ customer, onSwitchTab }) {
             {emailSubmitting ? 'Sending...' : 'Send email invite'}
           </button>
         </form>
-      </section>
+      </section></HolderOnlySection>
 
       <section data-glass="card" style={{ ...card, padding: 20 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 14 }}>
@@ -16157,8 +16103,8 @@ function DocumentsTab({ customer, onSwitchTab }) {
   // Contact session (GATE_CONTACT_LOGIN): the server lists service reports
   // only. The termite-bond read and every share action are the holder's
   // (their routes answer 403), so neither is attempted or offered.
-  const contactSession = customer?.actor?.kind === 'contact';
-  const termiteBondsRead = usePortalRead('termite-bonds', () => (contactSession
+  const viewOnlyContact = isViewOnlyContact(customer);
+  const termiteBondsRead = usePortalRead('termite-bonds', () => (viewOnlyContact
     ? Promise.resolve(null)
     : api.getTermiteBond().then(d => d?.available && Array.isArray(d.bonds) && d.bonds.length ? d.bonds : null)));
   const termiteBonds = termiteBondsRead.verified ? termiteBondsRead.data : null;
@@ -16659,8 +16605,8 @@ function DocumentsTab({ customer, onSwitchTab }) {
         subtle={subtle}
       />
 
-      {/* Billing is the holder's: a contact session has no Billing tab to open (codex #6363 r4 P2). */}
-      {!contactSession && <section data-glass="card" style={{
+      {/* View-only contacts have no Billing tab to open (codex #6363 r4 P2). */}
+      {!viewOnlyContact && <section data-glass="card" style={{
         ...card,
         padding: 20,
         display: 'flex',
@@ -19122,11 +19068,10 @@ export default function PortalPage() {
   // 'contact' — the shell narrows to CONTACT_TABS and hides every action
   // that creates work or reads the holder's billing (same mechanics as the
   // cancelled narrowing; the cancelled branch wins when both apply).
-  const contactSession = !cancelledAccount && customer?.actor?.kind === 'contact';
-  // The tabs this session may mount (null = every tab) and where a blocked
-  // deep link lands.
-  const allowedTabs = cancelledAccount ? CANCELLED_TABS : contactSession ? CONTACT_TABS : null;
-  const homeTab = cancelledAccount ? 'plan' : contactSession ? 'visits' : 'dashboard';
+  const contactSession = isContactSession(customer);
+  const viewOnlyContact = isViewOnlyContact(customer);
+  const allowedTabs = cancelledAccount ? CANCELLED_TABS : viewOnlyContact ? CONTACT_TABS : null;
+  const homeTab = cancelledAccount ? 'plan' : viewOnlyContact ? 'visits' : 'dashboard';
   // Messages (dark behind a server gate): probed once the customer is loaded,
   // never for a cancelled or contact session. A deep link to it waits for the
   // probe and falls back home only once the server said it is off.
@@ -19189,7 +19134,7 @@ export default function PortalPage() {
   // "Request" is no longer a tab — it's the same bottom-sheet overlay used
   // for the FAB. Kept the old state name (showReportIssue) since a lot of
   // UI hangs off it; only the surfaced copy changed to "New Request".
-  const [showReportIssue, setShowReportIssue] = useState(initialOpenRequest && !cancelledAccount && !contactSession);
+  const [showReportIssue, setShowReportIssue] = useState(initialOpenRequest && !cancelledAccount && !viewOnlyContact);
   // Tab navigation writes the URL and back/forward adopts it, so a refresh
   // returns to the same tab (the deep-link parser above already reads
   // ?tab=) and the browser Back button walks portal tabs instead of
@@ -19242,7 +19187,7 @@ export default function PortalPage() {
     const svc = params.get('service');
     setPlanFocusService(urlTab === 'plan' && SERVICE_CATALOG.some(s => s.id === svc) ? svc : null);
     setActiveTab(prev => (prev === urlTab ? prev : urlTab));
-  }, [location.search, cancelledAccount, contactSession]);
+  }, [location.search, cancelledAccount, viewOnlyContact]);
   // Translates legacy 'schedule' / 'services' / 'request' targets into
   // their consolidated surfaces (Visits sub-tabs, request overlay) so
   // existing call-sites route correctly without rewriting each one.
@@ -19282,7 +19227,7 @@ export default function PortalPage() {
     if (!tabBlocked(activeTab)) return;
     setActiveTab(homeTab);
     syncTabUrl(homeTab);
-  }, [cancelledAccount, contactSession, activeTab, messagesGate.off]);
+  }, [cancelledAccount, viewOnlyContact, activeTab, messagesGate.off]);
   const headerNavButton = (tab) => {
     const isActive = activeTab === tab.id;
     return (
@@ -19327,7 +19272,7 @@ export default function PortalPage() {
   // the feature is live (404 hides both). reportIssuePrefill carries the
   // category/location/note/photos a "Request service" next-step hands to
   // the New Request form.
-  const photoIdGate = usePhotoIdGate(sessionEpoch, !cancelledAccount && !contactSession && !customerSaved);
+  const photoIdGate = usePhotoIdGate(sessionEpoch, !cancelledAccount && !viewOnlyContact && !customerSaved);
   const [showPhotoId, setShowPhotoId] = useState(false);
   const [reportIssuePrefill, setReportIssuePrefill] = useState(null);
   // Store rating pop-up (GATE_APP_RATING_PROMPT, owner 2026-11-02 "do the rating
@@ -19348,7 +19293,7 @@ export default function PortalPage() {
     const timer = setTimeout(() => { void maybeAskForAppRating({ stillQuiet }); }, APP_RATING_ASK_DELAY_MS);
     return () => { current = false; clearTimeout(timer); };
   }, [appRatingQuiet]);
-  const photoIdAvailable = photoIdGate.status === 'available' && !cancelledAccount && !contactSession;
+  const photoIdAvailable = photoIdGate.status === 'available' && !cancelledAccount && !viewOnlyContact;
   // reportIssuePrefill lives here, above the keyed PortalReadProvider, so a
   // property/account switch (sessionEpoch — another tab, or this one) does
   // NOT clear it on its own. Left alone, a still-open Photo ID handoff would
@@ -19559,10 +19504,8 @@ export default function PortalPage() {
     { icon: 'chat', label: 'Text', href: 'sms:+19412975749' },
     // Request + Chat need an active plan (C4) and the account holder: a
     // cancelled account or a contact session keeps Call / Text only.
-    ...(cancelledAccount || contactSession ? [] : [
-      { icon: 'wrench', label: 'Request', action: () => setShowReportIssue(true) },
-      { icon: 'bot', label: 'Ask Waves AI', action: () => setShowChat(true) },
-    ]),
+    ...(cancelledAccount || viewOnlyContact ? [] : [{ icon: 'wrench', label: 'Request', action: () => setShowReportIssue(true) }]),
+    ...(cancelledAccount || contactSession ? [] : [{ icon: 'bot', label: 'Ask Waves AI', action: () => setShowChat(true) }]),
   ];
   // Rate-the-app: inside the native shell an https store URL is a webview
   // navigation that strands the SPA (same trap as window.open — F-017), so
@@ -19633,7 +19576,7 @@ export default function PortalPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
           {/* The header Request button creates work — hidden for a cancelled
               account (C4), which keeps Call / Text in the account menu. */}
-          {!isMobileShell && !cancelledAccount && !contactSession && (
+          {!isMobileShell && !cancelledAccount && !viewOnlyContact && (
             <button
               type="button"
               onClick={() => setShowReportIssue(true)}
@@ -20122,7 +20065,7 @@ export default function PortalPage() {
           // same sub-tab; replace (not push) so pill toggles don't stack
           // history entries.
           navigate(sub === 'completed' ? '/?tab=services' : '/?tab=schedule', { replace: true });
-        }} onRequestVisit={cancelledAccount || contactSession ? null : () => setShowReportIssue(true)} onSelectProperty={(id) => selectProperty(id, { tab: 'visits' })} switchingPropertyId={switchingPropertyId} />}
+        }} onRequestVisit={cancelledAccount || viewOnlyContact ? null : () => setShowReportIssue(true)} onSelectProperty={(id) => selectProperty(id, { tab: 'visits' })} switchingPropertyId={switchingPropertyId} />}
         {activeTab === 'billing' && <BillingTab key={`billing-${propertyRenderKey}`} customer={customer} refreshCustomer={refreshCustomer} onSwitchTab={switchTab} focusPaymentMethods={new URLSearchParams(location.search).get('focus') === 'payment-methods'} openAddCard={new URLSearchParams(location.search).get('add_card') === '1'} />}
         {activeTab === 'refer' && <ReferTab key={`refer-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
         {activeTab === 'documents' && <DocumentsTab key={`documents-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
@@ -20163,7 +20106,7 @@ export default function PortalPage() {
           onSelect={(id) => { switchTab(id); setShowMoreSheet(false); }}
           onClose={() => setShowMoreSheet(false)}
           slide={!moreByKeyboard}
-          onRequest={cancelledAccount || contactSession ? null : () => { moreButtonRef.current?.focus({ preventScroll: true }); setShowReportIssue(true); }}
+          onRequest={cancelledAccount || viewOnlyContact ? null : () => { moreButtonRef.current?.focus({ preventScroll: true }); setShowReportIssue(true); }}
           onChat={cancelledAccount || contactSession ? null : () => { moreButtonRef.current?.focus({ preventScroll: true }); setShowChat(true); }}
           onOpenPhotoId={photoIdAvailable ? () => { moreButtonRef.current?.focus({ preventScroll: true }); setShowPhotoId(true); setShowMoreSheet(false); } : null}
           tabs={narrowedMoreTabs}

@@ -13,6 +13,9 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"9cd4b9ef6cf33da0ce6fd618","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":219,"handler":"useContactAccessList"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"C4mNFpf55UGOjaudjeqfozoqXNtcjbuB8ldMiKbNOeE","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) read-only Customer 360 contact app-access summary guarded by requireAdmin; zero mutations and no Intelligence Bar parity claim."}},
+    {"id":"f5844aae8f9afdc6de3559a2","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":270,"handler":"handleSave"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"L9laZTbCVDtzFXgutGb3r2W6ZMS-_7F9GeowBs21rQk","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) admin-only contact access grant/revoke behind an explicit Customer 360 dialog requiring primary-holder callback/email verification and note; deliberately excluded from Intelligence Bar."}},
+    {"id":"d49c0dadc4be617f9736e50c","module":"ForgottenMoneyStrip.jsx","ui":{"file":"client/src/pages/admin/ForgottenMoneyStrip.jsx","line":171,"handler":"ForgottenMoneyStrip"},"operation":{"method":"GET","endpoint":"/admin/schedule/forgotten-money","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nL8pTf96hU-6fisi8DokLLeYPzL3i35xmdMJ9x76_gU","evidence":["server/tests/forgotten-money-net.test.js","client/src/pages/admin/ForgottenMoneyStrip.test.jsx"],"exception":{"review":"Daily forgotten-money Schedule net (owner 2026-12-18): source review plus server SQL/bell unit tests, client RTL tests, and Playwright 1440px/390px visual check.","reason":"Read-only admin-only lookup (GET /admin/schedule/forgotten-money, requireAdmin) surfacing unclosed on-site visits, dropped confirmed phone bookings, and unsent promised quotes on Schedule; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"876b7a0e21e3ab8eedbc287f","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":74,"handler":"handleAdd"},"operation":{"method":"POST","endpoint":"/admin/communications/referral-partners","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UIytdogEP4pTyMk2S-BiEGZAAVsg0rDiDaIVz41Qc80","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library CRUD for maintaining local referral partners; Settings management form is deliberately outside Intelligence Bar text tool scope."}},
     {"id":"556e16dad1ebbcdb94d4f1b0","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":90,"handler":"handlePatch"},"operation":{"method":"PATCH","endpoint":"/admin/communications/referral-partners/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"cjYExs_eu4muPFsNIxIINx7mYIIQO29J5KGY2sXd0J4","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library active/opt-in toggle for referral partners; Settings management form is deliberately outside Intelligence Bar text tool scope."}},
     {"id":"db0098037163172fccc71942","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":105,"handler":"handleRemove"},"operation":{"method":"DELETE","endpoint":"/admin/communications/referral-partners/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"yz8r-p4IRrdQfy61RpdZhfGN72yCMGWYwEJYFRSyx30","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library deletion for referral partners; destructive Settings CRUD is deliberately excluded from Intelligence Bar."}},
@@ -1976,7 +1979,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 234,
+        "line": 556,
         "handler": "LawnAssessmentCompletionBlock"
       },
       "operation": {
@@ -1985,7 +1988,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "tFF2b_KSGWcJ6qjv7vxKPHdfAiJ8Q55k84M7qXiIBMs",
+      "reviewedFingerprint": "lGiVxQKkf6-lhq4sU8TWsTrf_SMmsmN8B48Q8wgRGvY",
       "exception": {
         "review": "Lawn photo step moved out of SchedulePage into components/lawn/LawnAssessmentCompletionBlock.jsx (PR #5824) so the full form and the lawn Fast Complete sheet share it; the existing-assessment lookup is the same GET /admin/lawn-assessment/service/:id the step has always made. Tests: SchedulePage.lawn-shot-list.test.jsx, LawnAssessmentCompletionBlock.test.jsx, FastCompleteLawnSheet.test.jsx.",
         "reason": "A read-only lookup inside the completion photo step; the request, authorization and response are unchanged by the move. Not an operator action for the Intelligence Bar to map."
@@ -8826,7 +8829,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 563,
+        "line": 725,
         "handler": "ensureTechAssessment"
       },
       "operation": {
@@ -8835,10 +8838,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "hQY6aWsF5ruxDqqwbi42JoJHhIJvbbnkeDBaj4cG8E8",
+      "reviewedFingerprint": "003oNs_iy3W0wZoGAWJbOK6NqxHF6Z0CMJUzNkf44DI",
       "exception": {
-        "review": "Option 1 tech lawn scoring (owner 2026-12-04): ensureTechAssessment runs inside confirm() via POST /admin/lawn-assessment/assess with scoringMode: 'tech' (skips blocking AI scoring, stores photos + tech_scored run, schedules async lighting tagger). Replaces separate Analyze lawn handler. Tests: lawn-tech-scoring-option1.test.js, LawnAssessmentCompletionBlock.test.jsx, SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx.",
-        "reason": "Technician closeout photo upload paired with 5-second tech scoring in the completion step; not an Intelligence Bar action."
+        "review": "Owner 2026-12-18 (every-visit Lawn AI photo comparison): ensureTechAssessment posts captured lawn photos to existing POST /admin/lawn-assessment/assess either with preSpray: true (non-blocking background Gemini 4 Neon comparison against prior light-matched photos when arrival check was skipped) or scoringMode: 'tech' fallback on confirm(). Reuses any in-flight comparison so /assess is never called twice. Tests: LawnAssessmentCompletionBlock.auto-compare.test.jsx, LawnAssessmentCompletionBlock.test.jsx, lawn-photo-progression.test.js, lawn-visit-input.test.js, FastCompleteLawnSheet.test.jsx.",
+        "reason": "Technician field camera upload and comparison in the lawn completion step; not an Intelligence Bar text command."
       }
     },
     {

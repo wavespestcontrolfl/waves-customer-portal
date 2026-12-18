@@ -86,6 +86,7 @@ import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
+import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
 import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
@@ -1230,7 +1231,7 @@ export default function DispatchPageV2({
   // failure throws to the strip, which says so on the row.
   const dismissHeldVisit = useCallback(async (row) => {
     await adminFetch(`/admin/schedule/held-visits/${encodeURIComponent(row.call_log_id)}/dismiss`, { method: "POST" });
-    setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id));
+    setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
 
   // Mobile only exposes Day + Week. Snap back if user loaded with 5day/month.
@@ -2168,7 +2169,7 @@ export default function DispatchPageV2({
         document.body,
       )}
 
-      {/* Recurring-series alerts are office-only on the server. */}
+      <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
       {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
       {/* Non-board tabs — V2 monochrome panels (Revenue/Protocols). */}

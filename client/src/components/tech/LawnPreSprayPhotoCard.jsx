@@ -7,7 +7,7 @@ import {
   readLawnAssessmentPhoto,
   uploadOriginalPhotosInBackground,
 } from '../lawn/LawnAssessmentCompletionBlock';
-import { derivePreSprayPhotoBrief } from '../lawn/derivePreSprayPhotoBrief';
+import { derivePreSprayPhotoBrief, formatComparisonTag } from '../lawn/derivePreSprayPhotoBrief';
 
 const PHOTO_CAP = 3;
 const SLOTS = [
@@ -106,6 +106,7 @@ function UnavailableBriefDisplay({ brief, canRetake, onRetake }) {
 function PhotoBriefDisplay({ brief, canRetake, onRetake }) {
   if (brief.status === 'unavailable') return <UnavailableBriefDisplay brief={brief} canRetake={canRetake} onRetake={onRetake} />;
   const model = modelLabel(brief);
+  const comparisonTag = formatComparisonTag(brief);
   const signals = Array.isArray(brief.signals) ? brief.signals : [];
   const findings = Array.isArray(brief.findings) ? brief.findings : [];
   const handChecks = Array.isArray(brief.handChecks) ? brief.handChecks : [];
@@ -115,6 +116,11 @@ function PhotoBriefDisplay({ brief, canRetake, onRetake }) {
         <strong style={{ fontSize: 14 }}>Photo AI brief</strong>
         <span style={{ fontSize: 14, color: DARK.muted }}>Saved for closeout{model ? ` · ${model}` : ''}</span>
       </div>
+      {comparisonTag && (
+        <p data-testid="lawn-prespray-comparison-tag" style={{ ...S.muted, fontWeight: 600, color: DARK.text }}>
+          {comparisonTag}
+        </p>
+      )}
       {brief.needsCloseup && (
         <p data-testid="lawn-prespray-photo-closeup-hint" style={{ ...S.row, paddingLeft: 10, borderLeft: `3px solid ${DARK.amber}` }}>
           Wide shots only — take a 1–2 ft blade close-up before mixing curative spray.
@@ -158,7 +164,7 @@ function PhotoUploaderPanel({ photos, reading, analyzing, error, fileRef, onCanc
           Cancel
         </button>
       </div>
-      <p style={S.muted}>Add 1–3 arrival photos (include a 1–2 ft close-up on any bad spot). Saved for closeout.</p>
+      <p style={S.muted}>Add Front + Close-up photos (plus Problem spot if needed). AI compares against last visit and saves for closeout.</p>
       <input ref={fileRef} type="file" aria-label="Add arrival lawn photos" accept="image/*" multiple onChange={onFiles} style={{ display: 'none' }} />
       <div style={S.wrap}>
         {SLOTS.map((slot) => {
