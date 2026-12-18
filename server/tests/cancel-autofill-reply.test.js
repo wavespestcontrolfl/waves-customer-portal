@@ -318,6 +318,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       makeChain([], { countVal: 0 }), // countRestorations matches cancel_generation=0
       makeChain([offer]),
       makeChain([svc]),
+      makeChain([]), // no same-day co-visit under lock
       makeChain([]), // no newer outbound under lock
       makeChain([]), // no newer inbound/conversation message under lock
       makeChain([]), // no reschedule_log move since sent_at
@@ -385,6 +386,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live';
     const sendSpy = jest.fn(async () => ({ sent: true, deliveryOutcome: 'accepted' }));
     const slotClaimChain = makeChain([], { returningRows: [{ id: 'off-1' }] });
+    const notifiedStampChain = makeChain([]);
     const firstCalls = [
       makeChain([{ ...offer, status: 'slot_taken' }]),
       makeChain([{ id: 'cust-1', first_name: 'Jordan', phone: '+19415550111' }]),
@@ -392,6 +394,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       makeChain([{ ...campaign, status: 'claimed' }]),
       slotClaimChain, // atomic claim restricted to losing statuses (never 'accepted')
       makeChain([{ scheduled_date: '2026-12-24', window_start: '13:00:00', status: 'cancelled', service_type: 'Pest Control' }]), // cancelled visit -> omit "still set for..."!
+      notifiedStampChain, // marks closed_reason='slot_taken_notified' on confirmed send
     ];
     const dbh1 = jest.fn(() => firstCalls.shift());
     dbh1.raw = jest.fn((sql) => sql);
@@ -400,6 +403,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       deps: { sendCustomerMessage: sendSpy },
     });
     expect(r1).toEqual({ handled: true, outcome: 'slot_taken', markRead: true });
+    expect(notifiedStampChain._state.updates[0]).toMatchObject({ closed_reason: 'slot_taken_notified' });
     expect(slotClaimChain._state.whereIn).toContainEqual(['status', ['slot_taken', 'expired', 'cancelled']]);
     expect(sendSpy).toHaveBeenCalledTimes(1);
     expect(sendSpy.mock.calls[0][0]).toMatchObject({

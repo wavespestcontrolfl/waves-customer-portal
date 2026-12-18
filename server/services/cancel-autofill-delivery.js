@@ -40,13 +40,14 @@ function visitMatchesSnapshot(visit, offer, technicianId) {
 
 async function resolveWavesLine(conn, sendResult) {
   if (sendResult?.channel === 'push' || sendResult?.provider === 'push') return null;
-  const direct = sendResult?.from ? phoneLast10(sendResult.from) : null;
-  if (direct) return direct;
+  const direct = sendResult?.from || sendResult?.fromNumber;
+  if (direct) {
+    const key = phoneLast10(direct);
+    if (key) return key;
+  }
   if (sendResult?.providerMessageId) {
     const row = await excludeUnresolvedSendReservations(conn('sms_log').where({ twilio_sid: sendResult.providerMessageId })).first('from_phone').catch(() => null);
-    const logged = phoneLast10(row?.from_phone);
-    if (logged) return logged;
-    return phoneLast10(process.env.TWILIO_PHONE_NUMBER);
+    return phoneLast10(row?.from_phone);
   }
   return null;
 }
@@ -174,17 +175,37 @@ async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
   return { ok: true, visit, slotDate };
 }
 
+async function verifyOfferStillOwnedAtDispatch(conn, offer, campaign, now, deps) {
+  const owned = await conn('cancel_autofill_offers as o').join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
+    .where({ 'o.id': offer.id, 'o.status': 'sending', 'c.status': 'open' }).where('c.expires_at', '>', now).first('o.id');
+  if (!owned) return { ok: false, code: 'CAMPAIGN_CLOSED', reason: 'Campaign or offer no longer owned before dispatch' };
+  const cancelled = await conn('scheduled_services').where({ id: campaign.cancelled_service_id }).first('status');
+  if (!cancelled || cancelled.status !== 'cancelled') return { ok: false, code: 'CANCELLED_VISIT_RESTORED', reason: 'Cancelled visit was restored before dispatch' };
+  const gen = await (deps.countRestorations || countRestorations)(conn, campaign.cancelled_service_id);
+  if (gen !== Number(campaign.cancel_generation || 0)) return { ok: false, code: 'CANCELLED_VISIT_RESTORED', reason: 'Cancellation generation changed before dispatch' };
+  return { ok: true };
+}
+
 async function recordSendOutcome(conn, offer, res, now) {
   const outcome = res || {};
   const code = outcome.code || 'send_failed';
   const certainty = classifyDeliveryCertainty(outcome);
   if (certainty === 'sent') {
     const wavesLine = await resolveWavesLine(conn, outcome);
-    if (!wavesLine) {
-      await markOfferClosed(conn, offer.id, 'blocked', 'non_sms_channel', now);
-      return { sent: false, status: 'blocked', reason: 'non_sms_channel' };
-    }
     const sentAt = outcome.sentAt ? new Date(outcome.sentAt) : now;
+    if (!wavesLine) {
+      const isPush = outcome.channel === 'push' || outcome.provider === 'push';
+      if (isPush) {
+        await markOfferClosed(conn, offer.id, 'blocked', 'non_sms_channel', now);
+        return { sent: false, status: 'blocked', reason: 'non_sms_channel' };
+      }
+      await conn('cancel_autofill_offers').where({ id: offer.id }).update({
+        status: conn.raw("CASE WHEN status = 'sending' THEN 'uncertain' ELSE status END"),
+        sent_at: sentAt, provider_message_id: outcome.providerMessageId || null,
+        closed_at: conn.raw('COALESCE(closed_at, ?)', [now]), closed_reason: 'sender_line_unknown', updated_at: now,
+      });
+      return { sent: false, status: 'uncertain', reason: 'sender_line_unknown' };
+    }
     await conn('cancel_autofill_offers').where({ id: offer.id }).update({
       status: conn.raw("CASE WHEN status = 'sending' THEN 'sent' ELSE status END"),
       sent_at: sentAt, provider_message_id: outcome.providerMessageId || null, waves_line: wavesLine, updated_at: now,
@@ -225,6 +246,7 @@ async function sendOneAutofillOffer(conn, offer, campaign, { now = new Date(), d
       to: toE164(check.visit.phone) || `+1${offer.phone_last10}`, customerId: offer.customer_id,
       appointmentId: offer.scheduled_service_id, identityTrustLevel: 'service_contact_authorized',
       entryPoint: 'cancel_autofill_offer', body, enforceMoveHold: true,
+      providerPreSendCheck: ({ database } = {}) => verifyOfferStillOwnedAtDispatch(database || conn, offer, campaign, now, deps),
       metadata: { original_message_type: 'cancel_autofill_offer', cancelAutofillCampaignId: campaign.id, cancelAutofillOfferId: offer.id },
     });
     return recordSendOutcome(conn, offer, res, now);
