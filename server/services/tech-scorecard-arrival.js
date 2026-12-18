@@ -217,6 +217,22 @@ function evaluateArrivalStops(stops, opts = {}) {
  * Read-only DB reader: reads completed stops for `technicianId` in ET calendar window `{ from, to }`,
  * joins earliest GPS leg arrival and latest told-window message, and evaluates arrival score.
  */
+const DIGEST_TOLD_NOTICES_SQL = `
+       UNION ALL
+       SELECT dm->>'scheduled_service_id' AS appointment_id_txt,
+              dm->>'rendered_slot_ms' AS rendered_slot_ms,
+              (COALESCE(dm->>'window_unknown', '') = 'true' OR COALESCE(dm->>'promise_level', '') = 'day') AS told_window_unknown,
+              a.sent_at AS told_sent_at
+         FROM messaging_audit_log a
+         CROSS JOIN LATERAL jsonb_array_elements(a.metadata->'digest_members') dm
+         LEFT JOIN sms_log s ON s.twilio_sid = a.provider_message_id
+        WHERE a.purpose IN ('appointment_reminder_72h', 'appointment_reminder_24h')
+          AND jsonb_exists(a.metadata, 'digest_members')
+          AND dm->>'scheduled_service_id' IS NOT NULL
+          AND (dm->>'rendered_slot_ms' IS NOT NULL OR COALESCE(dm->>'window_unknown', '') = 'true' OR COALESCE(dm->>'promise_level', '') = 'day')
+          AND a.blocked_code IS NULL AND a.sent_at IS NOT NULL AND a.provider_error IS NULL
+          AND (a.provider = 'push' OR s.status IN ('sent', 'delivered', 'read') OR (s.id IS NULL AND a.provider_message_id ~* '^(SM|MM)[a-f0-9]{32}$'))`;
+
 async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) {
   const technicianId = requireTechnician(rawTechnicianId);
   const { from, to } = requireWindow(window);
@@ -249,7 +265,7 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
             a.provider = 'push'
             OR s.status IN ('sent', 'delivered', 'read')
             OR (s.id IS NULL AND a.provider_message_id ~* '^(SM|MM)[a-f0-9]{32}$')
-          )
+          )${DIGEST_TOLD_NOTICES_SQL}
        UNION ALL
        SELECT ci.metadata->>'scheduled_service_id' AS appointment_id_txt,
               ci.metadata->>'rendered_slot_ms' AS rendered_slot_ms,
