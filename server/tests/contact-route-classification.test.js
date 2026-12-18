@@ -26,21 +26,33 @@ const {
 } = require('../config/contact-route-policy');
 
 const CUSTOMER_AUTH_GUARDS = new Set(['authenticate', 'authenticateAllowInactive']);
+// Post-authenticate router.use(...) gate/passthrough middlewares flagged as
+// USE entries by route-surface/scan.js (none serve data; any new authenticated
+// USE responder fails CI unless explicitly reviewed).
+const REVIEWED_CUSTOMER_AUTH_USE_MIDDLEWARE = new Set([
+  'USE /api/photo-id (server/routes/photo-id.js)',
+  'USE /api/customer/activity (server/routes/customer-activity.js)',
+  'USE /api/portal-messages (server/routes/portal-messages.js)',
+]);
 
 describe('contact-route-policy — exhaustive deny-by-default portal route classification', () => {
   const scanResult = new Scanner().scan();
-  const customerRoutes = scanResult.routes.filter(
-    (route) => route.method !== 'USE'
-      && Array.isArray(route.guards)
+  const allCustomerAuthEntries = scanResult.routes.filter(
+    (route) => Array.isArray(route.guards)
       && route.guards.some((guard) => CUSTOMER_AUTH_GUARDS.has(guard)),
   );
+  const customerUseEntries = allCustomerAuthEntries.filter((route) => route.method === 'USE');
+  const customerRoutes = allCustomerAuthEntries.filter((route) => route.method !== 'USE');
 
-  it('has zero scanner problems or unresolved customer-authenticated routes', () => {
+  it('has zero scanner problems, zero unresolved routes, and no unreviewed USE responders', () => {
     expect(scanResult.problems).toEqual([]);
-    const unresolved = customerRoutes
+    const unresolved = allCustomerAuthEntries
       .filter((route) => !route.resolved)
       .map((route) => `${route.method} ${route.path} (${route.router})`);
     expect(unresolved).toEqual([]);
+    const useKeys = customerUseEntries.map((r) => `${r.method} ${r.path} (${r.router})`);
+    const unexpectedUse = useKeys.filter((k) => !REVIEWED_CUSTOMER_AUTH_USE_MIDDLEWARE.has(k));
+    expect(unexpectedUse).toEqual([]);
     expect(customerRoutes.length).toBeGreaterThan(100);
   });
 
@@ -101,12 +113,15 @@ describe('contact-route-policy — exhaustive deny-by-default portal route class
     }
   });
 
-  it('resolves overlapping parameterized routes conservatively to the most restrictive tier', () => {
+  it('resolves overlapping parameterized routes conservatively regardless of path casing', () => {
     // Matches both GET /api/documents/:id/download (view_only) and
-    // GET /api/documents/annual-plan/:id (holder_only) — holder_only must win.
+    // GET /api/documents/annual-plan/:id (holder_only) — holder_only must win,
+    // including under mixed-case paths that Express routes case-insensitively.
     expect(classifyContactRoute('GET', '/api/documents/annual-plan/download')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
-    expect(routeMatchesContactTier({ method: 'GET', baseUrl: '/api/documents', path: '/annual-plan/download' }, CONTACT_ROUTE_TIERS.VIEW_ONLY)).toBe(false);
-    expect(routeMatchesContactTier({ method: 'GET', baseUrl: '/api/documents', path: '/annual-plan/download' }, CONTACT_ROUTE_TIERS.FULL_ACCESS)).toBe(false);
+    expect(classifyContactRoute('GET', '/api/documents/Annual-Plan/download')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    expect(routeMatchesContactTier({ method: 'GET', baseUrl: '/api/documents', path: '/Annual-Plan/download' }, CONTACT_ROUTE_TIERS.VIEW_ONLY)).toBe(false);
+    expect(routeMatchesContactTier({ method: 'GET', baseUrl: '/api/documents', path: '/Annual-Plan/download' }, CONTACT_ROUTE_TIERS.FULL_ACCESS)).toBe(false);
+    expect(classifyContactRoute('GET', '/api/Auth/Me')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
   });
 
   it('fails closed on any unknown route and resolves static vs parameterized siblings deterministically', () => {

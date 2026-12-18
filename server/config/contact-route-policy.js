@@ -171,16 +171,17 @@ const CONTACT_ROUTE_POLICY = Object.freeze([
 
 function normalizeRoutePath(rawPath) {
   const withoutQuery = String(rawPath || '').split('?')[0];
-  return withoutQuery.replace(/\/+$/, '') || '/';
+  return withoutQuery.replace(/\/+$/, '').toLowerCase() || '/';
 }
 
 function compileRouteMatcher(routePath) {
-  if (!routePath.includes(':')) return routePath;
-  const escaped = routePath
+  const normalized = normalizeRoutePath(routePath);
+  if (!normalized.includes(':')) return normalized;
+  const escaped = normalized
     .split('/')
     .map((seg) => (seg.startsWith(':') ? '[^/]+' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     .join('/');
-  return new RegExp(`^${escaped}$`);
+  return new RegExp(`^${escaped}$`, 'i');
 }
 
 function toRouteTuples(entries) {
