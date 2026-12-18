@@ -28,7 +28,8 @@
 
 const logger = require('../logger');
 const { validateAddress, STATUSES } = require('./index');
-const { callRouteSpellingRetryLive } = require('../../config/feature-gates');
+const { callRouteSpellingRetryLive, sharedAddressResolverMode, sharedAddressResolverLive } = require('../../config/feature-gates');
+const { swflCitiesCorroborate, resolveAddressViaCountyGis } = require('./shared-resolver');
 
 const GOOGLE_KEY = () => process.env.GOOGLE_ADDRESS_VALIDATION_API_KEY
   || process.env.GOOGLE_API_KEY
@@ -214,7 +215,21 @@ Return ONLY JSON: {"candidates": ["...", "..."]}`;
  * (or city, when the caller gave no ZIP) corroborates what the caller stated.
  * Returns the AV-normalized address or null.
  */
-async function confirmPrediction(prediction, { houseNumber, callerZip, callerCity }, validate) {
+function cityCorroboratesPrediction(n, callerCity, callerUnit) {
+  if (!callerCity) return false;
+  if (cityKey(n.city) === cityKey(callerCity)) return true;
+  if (!sharedAddressResolverLive() || !swflCitiesCorroborate(callerCity, n.city, n.postal_code)) return false;
+  if (!callerUnit) return true;
+  const { premiseUnitKey } = require('../../utils/address-normalizer');
+  return premiseUnitKey(n.street_line_1, n.street_line_2) === callerUnit;
+}
+
+function callerUnitKey(street, extracted) {
+  const { premiseUnitKey } = require('../../utils/address-normalizer');
+  return premiseUnitKey(street, extracted?.address_line2 || '');
+}
+
+async function confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit = '' }, validate) {
   const av = await validate({ addressLines: [prediction] });
   if (!av || (av.status !== STATUSES.VALIDATED_ACCEPT && av.status !== STATUSES.CORRECTED)) return null;
   const n = av.normalized || {};
@@ -222,15 +237,56 @@ async function confirmPrediction(prediction, { houseNumber, callerZip, callerCit
   const callerZip5 = zip5(callerZip);
   if (callerZip5) {
     if (zip5(n.postal_code) !== callerZip5) return null;
-  } else if (!callerCity || cityKey(n.city) !== cityKey(callerCity)) {
-    // No ZIP to corroborate — require the city to match instead. A prediction
-    // matching on house number alone is not evidence it's the caller's street.
+  } else if (!cityCorroboratesPrediction(n, callerCity, callerUnit)) {
     return null;
   }
   // avResult rides along so enforce-mode routing can treat a recovered
   // premise as the validated verdict it is (the winning candidate DID pass
   // Address Validation) instead of re-blocking on the original garble.
   return { ...n, county: av.county || null, avResult: av };
+}
+
+function buildCountyGisRecoveredPayload(resolved) {
+  const { street_line_1: line1, city, state: st, postal_code: zip, county } = resolved;
+  return {
+    attempted: true,
+    recovered: { address_line1: line1, city, state: st || 'FL', zip },
+    candidates: [line1],
+    method: 'county_parcel_gis',
+    avResult: {
+      status: STATUSES.VALIDATED_ACCEPT, inServiceArea: true, county, granularity: 'PREMISE',
+      normalized: resolved, hasInferred: false, hasReplaced: false, hasUnconfirmed: false, missingComponents: [], source: 'county_parcel_gis',
+    },
+  };
+}
+
+function formatCountySuggestion(s) {
+  return [s.street_line_1, s.city, s.state, s.postal_code].filter(Boolean).join(', ');
+}
+
+function handleCountyGisResult(gis, mode, empty) {
+  if (gis?.status === 'resolved' && gis.resolved) {
+    logger.info('[address-recovery] county GIS exact parcel hit', { mode, county: gis.resolved.county });
+    return mode === 'live' ? buildCountyGisRecoveredPayload(gis.resolved) : { ...empty, shadowCountyMatch: true };
+  }
+  if (gis?.status === 'suggestion_only' && gis.suggestion?.street_line_1) {
+    return mode === 'live'
+      ? { ...empty, candidates: [formatCountySuggestion(gis.suggestion)] }
+      : { ...empty, shadowCountySuggestion: true };
+  }
+  return empty;
+}
+
+async function tryCountyGisRecovery({ street, unit = '', callerCity, state, callerZip, deadline, outOfBudget, deps }) {
+  const empty = { attempted: true, recovered: null, candidates: [], method: null, avResult: null };
+  const mode = typeof deps.resolverMode === 'string' ? deps.resolverMode : sharedAddressResolverMode();
+  if (outOfBudget('county parcel gis') || (mode === 'off' && typeof deps.resolveCountyGis !== 'function')) return empty;
+  const resolver = deps.resolveCountyGis || resolveAddressViaCountyGis;
+  const gis = await resolver({
+    street, unit, city: callerCity, state: state || 'FL', zip: callerZip,
+    timeoutMs: Math.min(3500, remainingMs(deadline)),
+  });
+  return handleCountyGisResult(gis, mode, empty);
 }
 
 /**
@@ -253,6 +309,33 @@ async function confirmPrediction(prediction, { houseNumber, callerZip, callerCit
  *   recovered = { address_line1, city, state, zip } — set only on exactly ONE confirmed premise.
  *   candidates = distinct house-number-matching prediction strings (for the review payload).
  */
+async function resolveUnpredictedOrConfirm({ predictions, street, extracted, houseNumber, callerZip, callerCity, deadline, outOfBudget, deps, validate, method }) {
+  if (!predictions.length) {
+    return tryCountyGisRecovery({
+      street, unit: extracted.address_line2 || '', callerCity, state: extracted.state, callerZip, deadline, outOfBudget, deps,
+    });
+  }
+  let truncated = predictions.length > MAX_CONFIRMATIONS;
+  const confirmed = [];
+  const callerUnit = callerUnitKey(street, extracted);
+  for (const prediction of predictions.slice(0, MAX_CONFIRMATIONS)) {
+    if (outOfBudget('confirmation')) { truncated = true; break; }
+    const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit }, validate);
+    if (hit) confirmed.push(hit);
+  }
+  const premiseKeys = new Set(confirmed.map((c) => `${premiseKey(c.street_line_1)}|${zip5(c.postal_code)}`));
+  const recovered = !truncated && premiseKeys.size === 1
+    ? { address_line1: confirmed[0].street_line_1, city: confirmed[0].city, state: confirmed[0].state, zip: confirmed[0].postal_code }
+    : null;
+  return {
+    attempted: true,
+    recovered,
+    candidates: predictions.slice(0, MAX_CONFIRMATIONS + 2),
+    method: recovered ? method : null,
+    avResult: recovered ? confirmed[0].avResult : null,
+  };
+}
+
 async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandidates = [], avMissingUnitOnly = false, deps = {} } = {}) {
   const none = { attempted: false, recovered: null, candidates: [], method: null };
   if (!ENABLED() || !RECOVERABLE_STATUSES.has(avStatus) || avMissingUnitOnly) return none;
@@ -295,7 +378,7 @@ async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandi
     if (callRouteSpellingRetryLive() && !outOfBudget('route respelling')) {
       const respelled = numberedRouteRespelling(street);
       if (respelled) {
-        const hit = await confirmPrediction(`${respelled}, ${locality}`, { houseNumber, callerZip, callerCity }, validate);
+        const hit = await confirmPrediction(`${respelled}, ${locality}`, { houseNumber, callerZip, callerCity, callerUnit: callerUnitKey(street, extracted) }, validate);
         if (hit && numberedRouteKey(hit.street_line_1) === respelled) {
           return {
             attempted: true,
@@ -333,39 +416,9 @@ async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandi
         predictions.push(...distinct((preds || []).filter(matchesHouse)));
       }
     }
-    if (!predictions.length) return { attempted: true, recovered: null, candidates: [], method: null, avResult: null };
-
-    // More matches than we can afford to confirm = we cannot PROVE uniqueness,
-    // and "exactly one confirmed premise" is the entire adoption contract — a
-    // fourth unvalidated prediction could be a different real street. Hand the
-    // whole list to a human instead of adopting from a truncated view.
-    // Running out of budget mid-confirmation is the same truncated view.
-    let truncated = predictions.length > MAX_CONFIRMATIONS;
-
-    const confirmed = [];
-    for (const prediction of predictions.slice(0, MAX_CONFIRMATIONS)) {
-      if (outOfBudget('confirmation')) { truncated = true; break; }
-      const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity }, validate);
-      if (hit) confirmed.push(hit);
-    }
-    // Distinct confirmed premises — two different validated streets is genuine
-    // ambiguity, which belongs to a human, not an auto-adopt.
-    const premiseKeys = new Set(confirmed.map((c) => `${premiseKey(c.street_line_1)}|${zip5(c.postal_code)}`));
-    const recovered = !truncated && premiseKeys.size === 1
-      ? {
-        address_line1: confirmed[0].street_line_1,
-        city: confirmed[0].city,
-        state: confirmed[0].state,
-        zip: confirmed[0].postal_code,
-      }
-      : null;
-    return {
-      attempted: true,
-      recovered,
-      candidates: predictions.slice(0, MAX_CONFIRMATIONS + 2),
-      method: recovered ? method : null,
-      avResult: recovered ? confirmed[0].avResult : null,
-    };
+    return await resolveUnpredictedOrConfirm({
+      predictions, street, extracted, houseNumber, callerZip, callerCity, deadline, outOfBudget, deps, validate, method,
+    });
   } catch (err) {
     logger.warn(`[address-recovery] failed open: ${err.message}`);
     return { attempted: true, recovered: null, candidates: [], method: null };

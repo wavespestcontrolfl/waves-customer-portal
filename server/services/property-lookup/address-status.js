@@ -27,7 +27,8 @@
  */
 
 const logger = require('../logger');
-const { lookupAddressStatusLive } = require('../../config/feature-gates');
+const { lookupAddressStatusLive, sharedAddressResolverMode, sharedAddressResolverEnabled } = require('../../config/feature-gates');
+const { resolveAddressViaCountyGis, parseGisQueryFromRawAddress } = require('../address-validation/shared-resolver');
 
 const STATES = {
   CONFIRMED: 'confirmed',
@@ -43,8 +44,9 @@ const MEMO_MAX = 500;
 const memo = new Map();
 const inFlight = new Map();
 
-function memoKey(address) {
-  return String(address || '').trim().toLowerCase().replace(/\s+/g, ' ');
+function memoKey(address, mode = 'off') {
+  const base = String(address || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return base ? `${base}|gis:${mode}` : '';
 }
 
 function boolOrNull(v) {
@@ -101,7 +103,8 @@ function isUnitOnlyMissing(av) {
 async function resolveAddressStatus(address, opts = {}) {
   if (!lookupAddressStatusLive()) return null;
   const now = opts.now || Date.now;
-  const key = memoKey(address);
+  const mode = typeof opts.resolverMode === 'string' ? opts.resolverMode : sharedAddressResolverMode();
+  const key = memoKey(address, mode);
   if (!key) return null;
   const hit = memo.get(key);
   if (hit && now() - hit.at < MEMO_TTL_MS) return hit.value;
@@ -111,6 +114,31 @@ async function resolveAddressStatus(address, opts = {}) {
   const pending = askProvider(address, key, opts, now).finally(() => inFlight.delete(key));
   inFlight.set(key, pending);
   return pending;
+}
+
+function parseStatusGisQuery(address, timeoutMs) {
+  return parseGisQueryFromRawAddress(address, Math.min(timeoutMs, 3500));
+}
+
+async function tryCountyGisFallback(address, value, opts, timeoutMs) {
+  const mode = typeof opts.resolverMode === 'string' ? opts.resolverMode : sharedAddressResolverMode();
+  if (value.state !== STATES.NEEDS_CONFIRMATION) return { value, transientError: false };
+  if (mode === 'off' && !sharedAddressResolverEnabled() && typeof opts.resolveCountyGis !== 'function') return { value, transientError: false };
+  try {
+    const resolver = opts.resolveCountyGis || resolveAddressViaCountyGis;
+    const gis = await resolver(parseStatusGisQuery(address, timeoutMs));
+    if (gis?.status === 'county_error') return { value, transientError: true };
+    if (gis?.status !== 'resolved' || !gis.resolved) return { value, transientError: false };
+    logger.info('[address-status] county GIS exact parcel hit', { mode, county: gis.resolved.county });
+    if (mode !== 'live') return { value, transientError: false };
+    return {
+      value: { state: STATES.CONFIRMED, source: 'county_parcel_gis', resolvedAddress: gis.resolved, use: value.use, checkedAt: value.checkedAt },
+      transientError: false,
+    };
+  } catch (gisErr) {
+    logger.warn(`[address-status] county GIS fallback failed open: ${gisErr.message}`);
+    return { value, transientError: true };
+  }
 }
 
 async function askProvider(address, key, opts, now) {
@@ -131,9 +159,10 @@ async function askProvider(address, key, opts, now) {
   } finally {
     if (timer) clearTimeout(timer);
   }
-  const value = { ...addressStatusFromValidation(av), checkedAt: new Date(now()).toISOString() };
-  // An unavailable answer is not remembered: the next lookup tries again.
-  if (value.state !== STATES.UNAVAILABLE) {
+  const baseValue = { ...addressStatusFromValidation(av), checkedAt: new Date(now()).toISOString() };
+  const { value, transientError } = await tryCountyGisFallback(address, baseValue, opts, timeoutMs);
+  // An unavailable answer or transient county GIS outage is not remembered: the next lookup tries again.
+  if (value.state !== STATES.UNAVAILABLE && !transientError) {
     if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
     memo.set(key, { at: now(), value });
   }

@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_SHARED_ADDRESS_RESOLVER=true (owner 2026-12-18 "all rec + shared free" + replay-before-live, $0/mo free county ArcGIS rolls, dark by default [off]. Modes: off | shadow | live. Enables $0 shared County Parcel GIS exact-match fallback + SWFL town/postal-city corroboration across phone call recovery, inbound estimate address status, and new SMS lead intake [never overwrites existing customer addresses, fail-closed on any county error, fuzzy single-typo hits stay suggestion-only, Punta Gorda/DeSoto/non-served Hillsborough excluded, zero owner names stored]. Read at call time via sharedAddressResolverMode()/sharedAddressResolverEnabled()/sharedAddressResolverLive(). Named kill-switch risk: wrong-house dispatch + external county GIS availability. Kill = unset or off.)
  *   GATE_REMINDER_24H_ALWAYS_EMAIL=true (owner 2026-12-18 "ok go", $0/mo within existing SendGrid plan, dark by default: promotes the default 24-hour appointment reminder channel from 'sms' to 'both' [Text + Email] for accounts with SMS enabled and a deliverable account email on file, while honoring service_reminder_24h=false, sms_enabled=false, email_enabled=false, explicit Text choices [service_reminder_24h_channel_explicit=true], App ['push'] choices, unreadable preferences, and global email suppressions; rechecks promoted preferences inside the customer-comms lock before sending and syncs reminder24hWillSend and GET/PUT /api/notifications/preferences so promoted customers see Text + Email in the portal and can tap Text to opt back out. Read at call time via reminder24hAlwaysEmailLive(), strict 'true'. Off = byte-identical SMS-led 24h reminders. Owner-flip only. Kill = unset.)
  *   GATE_AD_PAID_CLICKS=true (owner 2026-12-17 "build both, use fable and astra as advisors", $0/mo, dark by default: enables POST /api/public/visit-check to log GCLID-only paid Google Ads clicks [gclid, ip, truncated UA, webdriver flag] for 60 days on wavespestcontrol.com to surface repeat-IP click-fraud evidence in Ad Health; strict hub Origin, 30/min per-IP limiter, ET-day caps [2,000 global / 25 per IP bucket] under advisory lock, dashboard evidence only, never auto-blocks IPs or drives automatic alerts. Read at call time via adPaidClicksLive(), strict 'true'. Off = generic unknown-route 404 before limiter/parser; 60-day daily retention purge always runs. Kill = unset.)
  *   GATE_ONSITE_CONTACT_AUTO_TEXTS=true (owner 2026-12-15 "add auto text", est. ~$0.10-$0.95/mo Twilio SMS, dark by default: enables automatic single-visit booking confirmation, 72h/24h reminders, and en-route map-only vr_... tracker texts via visit_text_recipients [source='admin_onsite_contact', consent_version='third-party-provided-admin-entered'] to a manually added visit_onsite_contacts person [server API PR 2a; Create/Edit checkbox UI ships in PR #9517] while keeping invoices, pay links, portal logins, and service reports strictly with the buyer; bypasses buyer-only SMS prefs for this source only, enforces fail-closed opt-out/pending/disclaimed blocks, pre-claims already-passed stages on Edit so Edit sends zero immediate texts, and revalidates live visit_onsite_contacts phone match on send and tracker GET. Read at call time via onsiteContactAutoTextsLive(), strict 'true'. Off = checkbox hidden, API refuses autoText with 409, clearing/editing still revokes any row, and cron/en-route/tracker ignore admin_onsite_contact [$0 spend]. Owner-flip only. Kill = unset.)
@@ -6891,6 +6892,7 @@ const NON_TRUE_MODE_GATES = Object.freeze({
   GATE_SMS_HOUSEHOLD_AUTO_LINK: { values: new Set(['off', 'false', 'shadow', 'true']) },
   GATE_CHECK_DEPOSIT_RECEIPTS: { values: new Set(['off', 'false', 'shadow', 'true']) },
   GATE_CALL_CRM_ADDRESS_LINK: { values: new Set(['off', 'false', 'shadow', 'true']) },
+  GATE_SHARED_ADDRESS_RESOLVER: { values: new Set(['off', 'shadow', 'live']) },
 });
 
 function knownGateCatalog() {
@@ -9775,3 +9777,21 @@ function sameDayReminderDigestLive(env = process.env) {
 }
 // GATE_SAME_DAY_REMINDER_DIGEST reader, on its own line so gate PRs never conflict.
 module.exports.sameDayReminderDigestLive = sameDayReminderDigestLive;
+
+// GATE_SHARED_ADDRESS_RESOLVER read at CALL time (owner 2026-12-18 "all rec + shared free", DARK by default).
+// Modes: 'off' | 'shadow' | 'live'. $0/mo County Parcel GIS exact-match fallback + SWFL town/postal-city corroboration
+// across phone calls, inbound estimates, and new SMS lead intake. Off = zero county GIS calls. Kill = unset.
+function sharedAddressResolverMode(env = process.env) {
+  const value = String(env.GATE_SHARED_ADDRESS_RESOLVER || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'live' ? value : 'off';
+}
+function sharedAddressResolverEnabled(env = process.env) {
+  return sharedAddressResolverMode(env) !== 'off';
+}
+function sharedAddressResolverLive(env = process.env) {
+  return sharedAddressResolverMode(env) === 'live';
+}
+// GATE_SHARED_ADDRESS_RESOLVER readers, on their own lines so gate PRs never conflict.
+module.exports.sharedAddressResolverMode = sharedAddressResolverMode;
+module.exports.sharedAddressResolverEnabled = sharedAddressResolverEnabled;
+module.exports.sharedAddressResolverLive = sharedAddressResolverLive;
