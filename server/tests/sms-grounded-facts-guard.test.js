@@ -236,6 +236,8 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       "There's a pay link coming your way.",
       'Your booking link is coming.',
       'Your booking link is coming shortly by text.',
+      'Your link is coming in a separate text.',
+      'Your payment link will arrive by text.',
       'Your booking link is being texted to you.',
       'Your report is coming soon via email.',
       'Your report is being emailed now.',

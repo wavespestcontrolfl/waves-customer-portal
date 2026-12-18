@@ -1359,6 +1359,8 @@ describe('draft kinds', () => {
         "There's a pay link coming your way.",
         'Your booking link is coming.',
         'Your booking link is coming shortly by text.',
+        'Your link is coming in a separate text.',
+        'Your payment link will arrive by text.',
         'Your booking link is being texted to you.',
         'Your report is coming soon via email.',
         'Your report is being emailed now.',
@@ -1395,6 +1397,8 @@ describe('draft kinds', () => {
         "We're going to send you a payment link.",
         "I'm going to text you a link now.",
         'Your booking link is coming.',
+        'Your link is coming in a separate text.',
+        'Your payment link will arrive by text.',
         'Your booking link is being texted to you.',
         'A teammate will resend your pay link.',
         "I'll have a teammate text you the pay link.",
@@ -1465,6 +1469,8 @@ describe('draft kinds', () => {
         "I don't know why my card was declined.",
         'This double charge is not acceptable.',
         "I can't believe you charged me twice.",
+        "I didn't authorize the duplicate charge.",
+        "I can't pay because my card was declined.",
       ]) {
         expect(validateReplyPromises({
           reply: 'Visit portal.wavespestcontrol.com.',

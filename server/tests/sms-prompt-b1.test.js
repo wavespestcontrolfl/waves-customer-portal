@@ -209,6 +209,8 @@ describe('validateB1Promises', () => {
     "There's a pay link coming your way.",
     'Your booking link is coming.',
     'Your booking link is coming shortly by text.',
+    'Your link is coming in a separate text.',
+    'Your payment link will arrive by text.',
     'Your booking link is being texted to you.',
     'Your report is coming soon via email.',
     'Your report is being emailed now.',
@@ -580,6 +582,8 @@ describe('re-service offer validation with openings', () => {
     "The ants are back. I don't know why my card was declined.",
     'The ants are back. This double charge is not acceptable.',
     "The ants are back. I can't believe you charged me twice.",
+    "The ants are back. I didn't authorize the duplicate charge.",
+    "The ants are back. I can't pay because my card was declined.",
     'The ants are back. Why did my autopay not go through?',
     'The ants are back. You charged me $117 twice.',
     'The ants are back. Why do I have a duplicate charge?',
@@ -612,6 +616,7 @@ describe('re-service offer validation with openings', () => {
     'The ants are back. When will I be billed again?',
     'The ants are back. How do I make two payments?',
     'The ants are back. I am not disputing the charge.',
+    "The ants are back. I don't see any damage.",
   ])('non-failing card or routine billing mention beside a pest report still owes the re-service offer: %s', (inboundMessage) => {
     const facts = factsWithOpenings();
     const d = freshDrafter();
