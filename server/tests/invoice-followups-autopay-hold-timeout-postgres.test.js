@@ -2178,14 +2178,46 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       await recordDecline(blocked, { declineCode: 'lost_card', pmId: pmBlocked, createdAt: postCutoff });
       await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: blocked.invoiceId, payment_method_id: pmBlocked, status: 'claimed', created_at: now });
       await mockPg('invoice_followup_sequences').where({ id: blocked.sequenceId }).update({
-        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+        status: 'active', is_autopay_held: false, anchor_at: postCutoff, next_touch_at: new Date(now.getTime() - 60 * 1000),
       });
       const blockedOut = await Followups._test.fireStep({
         id: blocked.sequenceId, invoice_id: blocked.invoiceId, customer_id: blocked.customerId,
         status: 'active', step_index: 0, next_touch_at: new Date(now.getTime() - 60 * 1000),
       }, { report: {} });
       expect(blockedOut).toEqual({ notClaimed: true });
-      expect(await seqOf(blocked.invoiceId)).toMatchObject({ status: 'active' });
+      const deferredBlocked = await seqOf(blocked.invoiceId);
+      expect(deferredBlocked).toMatchObject({ status: 'active' });
+      expect(new Date(deferredBlocked.next_touch_at).getTime()).toBeGreaterThan(now.getTime());
+
+      // 2b) Provider-handoff recheck blocks active reminders when a Stripe claim lands after takeDueClaim commits.
+      const { activeSendBlockerAtDispatch } = require('../services/autopay-invoice-hold');
+      expect(await activeSendBlockerAtDispatch(blocked.invoiceId, mockPg, { now })).toMatchObject({
+        ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true,
+      });
+
+      // 2c) Ambiguous failed payment superseded by ANOTHER payment clears the fence (mirrors stripe.js),
+      // while a self-superseded fence (superseded_by_payment_id = id) keeps the fence closed.
+      const resolvedAmb = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      const pmAmb = await enrollCard(resolvedAmb.customerId);
+      await recordDecline(resolvedAmb, { declineCode: 'lost_card', pmId: pmAmb, createdAt: postCutoff });
+      const otherPayId = randomUUID();
+      await mockPg('payments').insert({
+        customer_id: resolvedAmb.customerId, status: 'failed', processor: 'stripe', superseded_by_payment_id: otherPayId,
+        metadata: { invoice_id: resolvedAmb.invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: true },
+        created_at: postCutoff,
+      });
+      expect(await activeSendBlockerAtDispatch(resolvedAmb.invoiceId, mockPg, { now })).toEqual({ ok: true });
+      expect(await invoiceHasTerminalSavedCardDecline(mockPg, resolvedAmb.invoiceId)).toBe(true);
+      const selfSupId = randomUUID();
+      await mockPg('payments').insert({
+        id: selfSupId, customer_id: resolvedAmb.customerId, status: 'failed', processor: 'stripe', superseded_by_payment_id: selfSupId,
+        metadata: { invoice_id: resolvedAmb.invoiceId, source: 'card_on_file_failed_attempt', ambiguous_outcome: true },
+        created_at: postCutoff,
+      });
+      expect(await activeSendBlockerAtDispatch(resolvedAmb.invoiceId, mockPg, { now })).toMatchObject({
+        ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true,
+      });
+      expect(await invoiceHasTerminalSavedCardDecline(mockPg, resolvedAmb.invoiceId)).toBe(false);
 
       // 3) Positive controls: clean terminal card decline AND historical null-code refusal / released ACH failure
       // all pass takeDueClaim without permanent suppression.

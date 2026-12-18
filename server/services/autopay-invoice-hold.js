@@ -87,10 +87,14 @@ function invoicePaymentMatches(payment, invoiceId, invoiceNumber) {
 }
 const isOffGatewayPaidTender = (payment) => String(payment?.status || '').toLowerCase() === 'paid'
   && !payment?.processor && !payment?.stripe_charge_id && !payment?.stripe_payment_intent_id;
+function isUnresolvedAmbiguousPayment(payment, meta) {
+  const ambiguous = meta.ambiguous_outcome === true || (meta.source === FAILED_CARD_SOURCE && meta.ambiguous_outcome !== false);
+  return ambiguous && (!payment?.superseded_by_payment_id || String(payment.superseded_by_payment_id) === String(payment.id));
+}
 function isLiveOwnPaymentRisk(payment) {
   if (String(payment?.status || '').toLowerCase() !== 'failed') return false;
   const meta = parseJsonObject(payment?.metadata);
-  if (meta.ambiguous_outcome === true || (meta.source === FAILED_CARD_SOURCE && meta.ambiguous_outcome !== false)) return true;
+  if (isUnresolvedAmbiguousPayment(payment, meta)) return true;
   return [meta.decline_code, meta.stripe_decline?.decline_code, meta.stripe_decline?.code].some(isScaCode);
 }
 function isBlockingOwnInvoicePayment(payment, opts) {
@@ -224,10 +228,20 @@ async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, a
     return true;
   }
 }
+async function activeSendBlockerAtDispatch(invoiceId, database = defaultDb, { now = new Date() } = {}) {
+  try {
+    const blocker = await invoiceActiveSendBlocker(database, invoiceId, { now });
+    return blocker
+      ? { ok: false, code: 'INVOICE_PAYMENT_BLOCKED', reason: `Invoice payment blocker active (${blocker})`, retryable: true }
+      : { ok: true };
+  } catch (err) {
+    return { ok: false, code: 'INVOICE_PAYMENT_CHECK_FAILED', reason: err.message, retryable: true };
+  }
+}
 async function guardReleasedDeclineBeforeClaim(trx, liveSeq, invoice, claimStamp, helpers) {
   const blocker = await invoiceActiveSendBlocker(trx, invoice, { now: claimStamp });
   if (!blocker) return true;
-  if (blocker !== 'smart_retry_pending' || !liveSeq) return false;
+  if (!liveSeq) return false;
   const floor = helpers.heldTouchFloor(claimStamp);
   const anchorAt = liveSeq.anchor_at || invoice.sent_at || invoice.sms_sent_at || invoice.created_at;
   const nextStepAt = helpers.computeNextTouchAt(anchorAt, liveSeq.step_index + 1);
@@ -291,7 +305,7 @@ function terminalCardDeclineHoldSql(query) {
       this.select(defaultDb.raw('1')).from('payments as p')
         .join('invoices as ci', 'ci.id', 's.invoice_id').whereRaw('p.customer_id = s.customer_id')
         .whereRaw(`(p.metadata->>'invoice_id' = s.invoice_id::text OR p.metadata->>'waves_invoice_id' = s.invoice_id::text OR (p.metadata->>'invoice_id' IS NULL AND p.metadata->>'waves_invoice_id' IS NULL AND NULLIF(BTRIM(ci.invoice_number), '') IS NOT NULL AND POSITION(LOWER(BTRIM(ci.invoice_number)) IN LOWER(COALESCE(p.description, ''))) > 0))`)
-        .whereRaw(`((p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER})) OR (p.status = 'failed' AND (COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false') OR LOWER(COALESCE(p.metadata->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->>'payment_method', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}))))`);
+        .whereRaw(`((p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER})) OR (p.status = 'failed' AND (((p.superseded_by_payment_id IS NULL OR p.superseded_by_payment_id = p.id) AND (COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false'))) OR LOWER(COALESCE(p.metadata->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->>'payment_method', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}))))`);
     })
     .whereNotExists(function noCustomerInFlightPayment() {
       this.select(defaultDb.raw('1')).from('payments as p')
@@ -300,7 +314,7 @@ function terminalCardDeclineHoldSql(query) {
 }
 
 module.exports = {
-  TERMINAL_DECLINE_CODES, autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim,
+  TERMINAL_DECLINE_CODES, autopayHoldsInvoice, applyTerminalDeclineHoldRule, guardReleasedDeclineBeforeClaim, activeSendBlockerAtDispatch,
   invoiceActiveSendBlocker, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, autopayHoldsInvoiceSet, terminalCardDeclineHoldSql,
   _test: { allAttemptsAreKnownCardDeclines, invoicePaymentMatches, isBlockingOwnInvoicePayment },
 };
