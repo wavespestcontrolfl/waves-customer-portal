@@ -27,7 +27,8 @@ function hasDeliverableEmail(value) {
  * and 24-hour promotion never disagree.
  */
 function accountHasDeliverableEmail(customer, primary = null) {
-  return hasDeliverableEmail(customer?.email) || hasDeliverableEmail(primary?.email);
+  const own = String(customer?.email || '').trim();
+  return hasDeliverableEmail(own || primary?.email);
 }
 
 /**

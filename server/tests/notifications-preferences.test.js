@@ -328,8 +328,10 @@ describe('account-level email capability for the channel select (#1995 E)', () =
     expect(await accountEmailAvailable('prop-2', 'prop-1')).toBe(true);
   });
 
-  test('false when neither row carries a deliverable-looking address', async () => {
+  test('false when neither row carries a deliverable-looking address or secondary has a malformed nonblank address', async () => {
     mockCustomers([{ id: 'prop-2', email: '' }, { id: 'prop-1', email: 'not-an-email' }]);
+    expect(await accountEmailAvailable('prop-2', 'prop-1')).toBe(false);
+    mockCustomers([{ id: 'prop-2', email: 'not-an-email' }, { id: 'prop-1', email: 'lana@example.com' }]);
     expect(await accountEmailAvailable('prop-2', 'prop-1')).toBe(false);
   });
 

@@ -17,7 +17,7 @@ const {
   BILLING_DELIVERY_FIELDS,
   billingChannelsPayload,
 } = require('../services/billing-delivery-channels');
-const { resolve24hChannelForRow } = require('../services/reminder-24h-channel');
+const { resolve24hChannelForRow, accountHasDeliverableEmail } = require('../services/reminder-24h-channel');
 
 router.use(authenticate);
 
@@ -658,7 +658,9 @@ async function accountEmailAvailable(customerId, primaryId) {
   if (!ids.length) return false;
   try {
     const rows = await db('customers').whereIn('id', ids).select('id', 'email');
-    return rows.some((r) => deliverableEmail(r.email));
+    const current = rows.find((r) => String(r.id) === String(customerId)) || null;
+    const primary = rows.find((r) => String(r.id) === String(primaryId)) || null;
+    return accountHasDeliverableEmail(current, primary);
   } catch {
     return false;
   }

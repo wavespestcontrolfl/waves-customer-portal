@@ -1132,6 +1132,8 @@ describe('resolve24hChannel & GATE_REMINDER_24H_ALWAYS_EMAIL (24h always-email p
     expect(accountHasDeliverableEmail({ email: null }, { email: 'primary@example.com' })).toBe(true);
     // Service-contact-only without account email does NOT auto-promote (portal dropdown stays locked to Text)
     expect(accountHasDeliverableEmail({ email: null, service_contact_email: 'spouse@example.com' }, { email: null })).toBe(false);
+    // Malformed nonblank secondary email does not fall back to primary (matches withAccountPrimaryFallback)
+    expect(accountHasDeliverableEmail({ email: 'not-an-email' }, { email: 'primary@example.com' })).toBe(false);
     expect(accountHasDeliverableEmail({ email: 'not-an-email' }, { email: '' })).toBe(false);
     // Legacy test stubs omitting the email key stay compatible
     expect(resolveHasAccountEmail({ account_id: 'a1', is_primary_profile: true })).toBe(true);
