@@ -4,12 +4,7 @@ const dataforseo = require('./dataforseo');
 const { etDateString } = require('../../utils/datetime-et');
 const RankTracker = require('./rank-tracker');
 
-function hasPopulatedSerpRow(row) {
-  if (!row) return false;
-  if (row.ai_overview_cited === true) return true;
-  if (typeof row.serp_features === 'string') return row.serp_features !== '{}' && row.serp_features.length > 2;
-  return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
-}
+const { hasPopulatedSerpRow } = RankTracker._private;
 
 async function persistTodayAiOverview(keywordId, today, items, wavesCited, sources, hasAio) {
   const { parseSerpSnapshot, upsertDailySerpSnapshot } = RankTracker._private || {};

@@ -293,7 +293,14 @@ async function recordRankDropAlerts(alerts, today, { source } = {}) {
   });
 }
 
-const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false AND seo_rank_history.organic_position IS NULL";
+const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
+
+function hasPopulatedSerpRow(row) {
+  if (!row) return false;
+  if (row.ai_overview_cited === true) return true;
+  if (typeof row.serp_features === 'string') return row.serp_features !== '{}' && row.serp_features.length > 2;
+  return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
+}
 
 async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
   const {
@@ -310,12 +317,12 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
        serp_features, ai_overview_cited, ai_overview_sources, competitor_positions
      ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb)
      ON CONFLICT (keyword_id, check_date) DO UPDATE SET
-       organic_position = COALESCE(seo_rank_history.organic_position, EXCLUDED.organic_position),
-       map_pack_position = COALESCE(seo_rank_history.map_pack_position, EXCLUDED.map_pack_position),
+       organic_position = COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position),
+       map_pack_position = COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position),
        serp_features = EXCLUDED.serp_features,
        ai_overview_cited = EXCLUDED.ai_overview_cited,
        ai_overview_sources = EXCLUDED.ai_overview_sources,
-       competitor_positions = COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions),
+       competitor_positions = COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions),
        updated_at = NOW()
      WHERE ${UNPOPULATED_SERP_ROW_SQL}
      RETURNING ai_overview_cited, organic_position, map_pack_position`,
@@ -378,10 +385,10 @@ class RankTracker {
           logger.warn('Rank tracker: stopping run — DataForSEO returned 402 Payment Required');
           break;
         }
-        if (result?.skipped) continue;
+        if (result?.skipped || result?.wrote === false) continue;
         tracked++;
 
-        const drop = result.wrote !== false ? priorityRankDrop(kw, result) : null;
+        const drop = priorityRankDrop(kw, result);
         if (drop) alerts.push(drop);
       } catch (err) {
         logger.error(`Rank check failed for "${kw.keyword}": ${err.message}`);
@@ -397,6 +404,19 @@ class RankTracker {
   }
 
   async checkKeyword(kw, date) {
+    // Reuse an already-populated same-day SERP snapshot instead of paying DataForSEO twice.
+    const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first();
+    if (hasPopulatedSerpRow(todayRow) || (!dataforseo.configured && todayRow?.organic_position != null)) {
+      return {
+        reused: true,
+        wrote: false,
+        organicPosition: todayRow.organic_position ?? null,
+        previousPosition: undefined,
+        mapPackPosition: todayRow.map_pack_position ?? null,
+        serpFeatures: todayRow.serp_features || {},
+      };
+    }
+
     // Get previous position strictly before today for delta calculation
     const prev = await db('seo_rank_history')
       .where('keyword_id', kw.id)
@@ -512,6 +532,7 @@ class RankTracker {
 module.exports = new RankTracker();
 module.exports._private = {
   extractSerpResultItems,
+  hasPopulatedSerpRow,
   pageFacts,
   parseSerpSnapshot,
   priorityRankDrop,

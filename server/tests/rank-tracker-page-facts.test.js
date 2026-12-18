@@ -41,6 +41,9 @@ beforeEach(() => {
   mockInserted.length = 0;
   mockUpsertWinner = null;
   jest.clearAllMocks();
+  const db = require('../models/db');
+  db.mockImplementation(() => mockChain);
+  mockChain.first.mockReset();
   mockChain.first.mockResolvedValue(null);
   dataforseo.isPaymentRequired.mockReturnValue(false);
 });
@@ -363,24 +366,67 @@ describe('checkKeyword', () => {
     expect(oneDay.rankings.find((r) => r.id === 'kw-dec')).toMatchObject({ currentPosition: 9, delta: 0, trend: 'stable' });
   });
 
-  test('trackRanks suppresses duplicate rank-drop alerts when a concurrent AIOverviewTracker write already won today snapshot', async () => {
+  test('reuses an already-populated same-day snapshot without calling DataForSEO or counting as newly tracked', async () => {
     const db = require('../models/db');
     const kwP1 = { id: 'kw-p1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
-    mockUpsertWinner = { organic_position: 9, map_pack_position: null, ai_overview_cited: false };
-    // First call: seo_target_keywords list; second call: prev row (#3); third call: winner row (#9).
+    db.mockImplementationOnce(() => ({
+      where: jest.fn(() => Promise.resolve([kwP1])),
+    }));
+    mockChain.first.mockResolvedValueOnce({
+      organic_position: 5,
+      map_pack_position: 2,
+      serp_features: JSON.stringify({ ai_overview: false }),
+      ai_overview_cited: false,
+    });
+
+    const res = await tracker.trackRanks(1);
+
+    expect(res).toEqual({ tracked: 0, alerts: [] });
+    expect(dataforseo.serpOrganic).not.toHaveBeenCalled();
+    expect(mockInserted).toHaveLength(0);
+  });
+
+  test('trackRanks emits a drop alert when it wins today snapshot and suppresses duplicates when a concurrent AIOverviewTracker write wins first', async () => {
+    const db = require('../models/db');
+    const kwP1 = { id: 'kw-p1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
+
+    // Case 1: RankTracker wins the upsert -> tracked=1 and alert fires for #3 -> #9.
     db.mockImplementationOnce(() => ({
       where: jest.fn(() => Promise.resolve([kwP1])),
     }));
     mockChain.first
-      .mockResolvedValueOnce({ organic_position: 3 })
-      .mockResolvedValueOnce(mockUpsertWinner);
+      .mockResolvedValueOnce(null) // no populated row for today yet
+      .mockResolvedValueOnce({ organic_position: 3 }); // prev row strictly before today
     dataforseo.serpOrganic.mockResolvedValueOnce(page([
       { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 9 },
     ]));
 
-    const res = await tracker.trackRanks(1);
+    const won = await tracker.trackRanks(1);
+    expect(won.tracked).toBe(1);
+    expect(won.alerts).toHaveLength(1);
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledWith(
+      'seo-rank-drops',
+      expect.objectContaining({ text: expect.stringContaining('3→9 (↓6)') }),
+    );
 
-    expect(res).toEqual({ tracked: 1, alerts: [] });
+    // Case 2: Concurrent AIOverviewTracker write wins first -> tracked=0 and NO duplicate alert.
+    ownerAlerts.recordOwnerAlert.mockClear();
+    mockUpsertWinner = { organic_position: 9, map_pack_position: null, ai_overview_cited: false };
+    db.mockImplementationOnce(() => ({
+      where: jest.fn(() => Promise.resolve([kwP1])),
+    }));
+    mockChain.first
+      .mockResolvedValueOnce(null) // no row for today before SERP call
+      .mockResolvedValueOnce({ organic_position: 3 }) // prev row strictly before today
+      .mockResolvedValueOnce(mockUpsertWinner); // post-conflict winner read
+    dataforseo.serpOrganic.mockResolvedValueOnce(page([
+      { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 9 },
+    ]));
+
+    const lost = await tracker.trackRanks(1);
+    expect(lost).toEqual({ tracked: 0, alerts: [] });
+    expect(mockChain.first).toHaveBeenCalledTimes(5);
     expect(ownerAlerts.recordOwnerAlert).not.toHaveBeenCalled();
   });
 });
