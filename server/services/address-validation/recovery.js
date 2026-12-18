@@ -28,7 +28,8 @@
 
 const logger = require('../logger');
 const { validateAddress, STATUSES } = require('./index');
-const { callRouteSpellingRetryLive } = require('../../config/feature-gates');
+const { callRouteSpellingRetryLive, sharedAddressResolverMode, sharedAddressResolverLive } = require('../../config/feature-gates');
+const { swflCitiesCorroborate, resolveAddressViaCountyGis } = require('./shared-resolver');
 
 const GOOGLE_KEY = () => process.env.GOOGLE_ADDRESS_VALIDATION_API_KEY
   || process.env.GOOGLE_API_KEY
@@ -222,15 +223,55 @@ async function confirmPrediction(prediction, { houseNumber, callerZip, callerCit
   const callerZip5 = zip5(callerZip);
   if (callerZip5) {
     if (zip5(n.postal_code) !== callerZip5) return null;
-  } else if (!callerCity || cityKey(n.city) !== cityKey(callerCity)) {
-    // No ZIP to corroborate — require the city to match instead. A prediction
-    // matching on house number alone is not evidence it's the caller's street.
+  } else if (!callerCity || (cityKey(n.city) !== cityKey(callerCity) && !(sharedAddressResolverLive() && swflCitiesCorroborate(callerCity, n.city, n.postal_code)))) {
+    // No ZIP to corroborate — require the city (or verified SWFL postal-city
+    // alias when GATE_SHARED_ADDRESS_RESOLVER=live) to match instead.
     return null;
   }
   // avResult rides along so enforce-mode routing can treat a recovered
   // premise as the validated verdict it is (the winning candidate DID pass
   // Address Validation) instead of re-blocking on the original garble.
   return { ...n, county: av.county || null, avResult: av };
+}
+
+function buildCountyGisRecoveredPayload(resolved) {
+  const { street_line_1: line1, city, state: st, postal_code: zip, county } = resolved;
+  return {
+    attempted: true,
+    recovered: { address_line1: line1, city, state: st || 'FL', zip },
+    candidates: [line1],
+    method: 'county_parcel_gis',
+    avResult: {
+      status: STATUSES.VALIDATED_ACCEPT, inServiceArea: true, county, granularity: 'PREMISE',
+      normalized: resolved, hasInferred: false, hasReplaced: false, hasUnconfirmed: false, missingComponents: [], source: 'county_parcel_gis',
+    },
+  };
+}
+
+function formatCountySuggestion(s) {
+  return [s.street_line_1, s.city, s.state, s.postal_code].filter(Boolean).join(', ');
+}
+
+function handleCountyGisResult(gis, mode, empty) {
+  if (gis?.status === 'resolved' && gis.resolved) {
+    logger.info('[address-recovery] county GIS exact parcel hit', { mode, county: gis.resolved.county });
+    return mode === 'live' ? buildCountyGisRecoveredPayload(gis.resolved) : { ...empty, shadowCountyMatch: true };
+  }
+  if (gis?.status === 'suggestion_only' && gis.suggestion?.street_line_1) {
+    return mode === 'live'
+      ? { ...empty, candidates: [formatCountySuggestion(gis.suggestion)] }
+      : { ...empty, shadowCountySuggestion: true };
+  }
+  return empty;
+}
+
+async function tryCountyGisRecovery({ street, callerCity, state, callerZip, deadline, outOfBudget, deps }) {
+  const empty = { attempted: true, recovered: null, candidates: [], method: null, avResult: null };
+  const mode = typeof deps.resolverMode === 'string' ? deps.resolverMode : sharedAddressResolverMode();
+  if (outOfBudget('county parcel gis') || (mode === 'off' && typeof deps.resolveCountyGis !== 'function')) return empty;
+  const resolver = deps.resolveCountyGis || resolveAddressViaCountyGis;
+  const gis = await resolver({ street, city: callerCity, state: state || 'FL', zip: callerZip, timeoutMs: Math.min(3500, remainingMs(deadline)) });
+  return handleCountyGisResult(gis, mode, empty);
 }
 
 /**
@@ -333,7 +374,7 @@ async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandi
         predictions.push(...distinct((preds || []).filter(matchesHouse)));
       }
     }
-    if (!predictions.length) return { attempted: true, recovered: null, candidates: [], method: null, avResult: null };
+    if (!predictions.length) return tryCountyGisRecovery({ street, callerCity, state: extracted.state, callerZip, deadline, outOfBudget, deps });
 
     // More matches than we can afford to confirm = we cannot PROVE uniqueness,
     // and "exactly one confirmed premise" is the entire adoption contract — a

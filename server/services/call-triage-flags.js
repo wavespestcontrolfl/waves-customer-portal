@@ -3,6 +3,8 @@ const { toE164, isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone'
 const { looksGarbledTranscriptEmail } = require('../utils/intake-normalize');
 const { sameGmailInbox } = require('../utils/email-equivalence');
 const { isExcludedLocality, isExcludedZip, sharedZipNeedsCity } = require('./excluded-localities');
+const { isMultiHouseAddress, swflCitiesCorroborate, isRecognizedSwflTown, isServedServiceAreaZip } = require('./address-validation/shared-resolver');
+const { sharedAddressResolverLive } = require('../config/feature-gates');
 const { parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, normalizeStreetLine, normalizeState, normalizeUnitLine, unitLineValueKey, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../utils/address-normalizer');
 const { isAuthorizedRodentInspectionArrangerBooking } = require('./call-realtor-buyer');
 
@@ -1030,34 +1032,40 @@ function thirdPartyCustomerOnlyCards(extraction) {
   return [...THIRD_PARTY_CUSTOMER_ONLY_CARDS];
 }
 
+function isInAreaStreetlessLocalityCard(extraction, status, statedStreet) {
+  if (!sharedAddressResolverLive() || statedStreet || status === 'confirmed') return false;
+  const sa = extraction?.property?.service_address || {};
+  const state = normalizeState(sa.state);
+  if (state && state !== 'FL') return false;
+  const hasServedLocality = isRecognizedSwflTown(sa.city) || isServedServiceAreaZip(sa.postal_code);
+  if (!hasServedLocality) return false;
+  return !isExcludedLocality(sa.city) && !isExcludedZip(sa.postal_code) && !sharedZipNeedsCity(sa.city, sa.postal_code);
+}
+
+function dropScheduleAndStreetlessCards(has, status, extraction, statedStreet, dropped) {
+  if (has('cancellation_request')) {
+    dropped.add('reschedule_or_cancel');
+    dropped.add('existing_appointment_coordination');
+  } else if (has('reschedule_or_cancel') || status === 'none') {
+    dropped.add('existing_appointment_coordination');
+  }
+  if (!statedStreet && callMakesNoServiceAsk(extraction)) {
+    for (const f of NO_ASK_ADDRESS_CARDS) dropped.add(f);
+  }
+  if (has('missing_service_address') && !statedStreet) dropped.add('address_unverifiable');
+  if (has('address_unverified') && isInAreaStreetlessLocalityCard(extraction, status, statedStreet)) {
+    dropped.add('address_unverified');
+  }
+}
+
 function dropUnneededCallCards(flags, extraction, options) {
   const { canonicalStreet, preConstructionPretreat, lastNameOnFile } = options || {};
   const list = Array.isArray(flags) ? flags : [];
   const dropped = new Set(noTextDroppedCards(extraction));
   const has = (f) => list.includes(f);
-  if (has('cancellation_request')) {
-    dropped.add('reschedule_or_cancel');
-    dropped.add('existing_appointment_coordination');
-  } else if (has('reschedule_or_cancel')) {
-    dropped.add('existing_appointment_coordination');
-  }
   const status = String(extraction?.scheduling?.status || 'none');
-  if (status === 'none') dropped.add('existing_appointment_coordination');
-  // The merged canonical record counts too: adoptV2PrimaryFields keeps a
-  // V1-only street V2 dropped, and Step 3's backfill can copy it.
   const statedStreet = String(extraction?.property?.service_address?.street_line_1 || canonicalStreet || '').trim();
-  if (callMakesNoServiceAsk(extraction) && !statedStreet) {
-    for (const f of NO_ASK_ADDRESS_CARDS) dropped.add(f);
-  }
-  // One address card, not two (2026-10-09 audit: the pair landed on 6 of 16
-  // calls that day). missing_service_address is deterministic: the call gave
-  // no street, city or postal code. The model's address_unverifiable on the
-  // same call says the same thing a second time, so the office saw two cards
-  // for one ask. With a stated street both cards stay (each may carry a
-  // different reading for review). The routing verdict keeps both flags;
-  // only the card goes.
-  if (has('missing_service_address') && !statedStreet) dropped.add('address_unverifiable');
-  // The 2026-10-19 audit rule (one address card per call).
+  dropScheduleAndStreetlessCards(has, status, extraction, statedStreet, dropped);
   duplicateAddressCards(list, dropped).forEach((f) => dropped.add(f));
   const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
   if (SCHEDULING_NO_ASK_STATUSES.has(status)
@@ -3419,8 +3427,19 @@ const NEW_ADDRESS_FIELDS = [
  * A restatement must AGREE with the file on every component it names; any
  * conflicting street, city or ZIP is a new address and holds for review.
  */
+const OTHER_HOME_CUE_RE = /\b(?:new\s+(?:house|home|place|property)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
+
+function blocksOnFileTrust(extraction, sa, knownCustomer) {
+  if (!sharedAddressResolverLive()) return false;
+  if (Number(knownCustomer?.propertyCount) > 1) return true;
+  if (Array.isArray(extraction?.property?.additional_properties) && extraction.property.additional_properties.length > 0) return true;
+  if (isMultiHouseAddress(sa.street_line_1) || isMultiHouseAddress(sa.raw_text)) return true;
+  return Boolean(sa.raw_text && OTHER_HOME_CUE_RE.test(String(sa.raw_text)));
+}
+
 function statesNewAddress(extraction, knownCustomer = null) {
   const sa = extraction?.property?.service_address || {};
+  if (blocksOnFileTrust(extraction, sa, knownCustomer)) return true;
   const state = normalizeState(sa.state);
   const stated = (state && state !== 'FL') || NEW_ADDRESS_FIELDS.some((k) => String(sa[k] || '').trim());
   if (!stated) return false;
@@ -3472,7 +3491,8 @@ function rawIsPureLocalityPhrase(raw, savedCity, savedZip) {
     cityWords.push(token);
   }
   if (!cityWords.length) return consumedLocalityToken;
-  return cityKey(cityWords.join(' ')) === savedCity;
+  const spokenCity = cityKey(cityWords.join(' '));
+  return spokenCity === savedCity || (sharedAddressResolverLive() && swflCitiesCorroborate(spokenCity, savedCity, savedZip));
 }
 // Spoken directionals ("North Main Street") and the saved abbreviation
 // ("N Main St") are the same street (codex r9 P2) — canonicalize both sides
@@ -3589,8 +3609,11 @@ function restatesOnFileAddress(sa, knownCustomer) {
   const states = statedValues([sa.state, parsedState]).map(normalizeState);
   const savedCity = cityKey(saved.addressCity);
   const savedZip = zip5Of(saved.addressZip);
+  const allowAlias = sharedAddressResolverLive() && Number(saved.propertyCount) === 1;
+  const citiesAgree = (spoken, onFileCity) => spoken === onFileCity || (allowAlias && swflCitiesCorroborate(spoken, onFileCity, savedZip));
   const comparisons = [
-    ...cities.map(value => [value, savedCity]), ...zips.map(value => [value, savedZip]),
+    ...cities.map(value => [citiesAgree(value, savedCity) ? savedCity : value, savedCity]),
+    ...zips.map(value => [value, savedZip]),
     ...states.map(value => [value, 'FL']), ...units.map(value => [unitKey(value), savedUnit]),
   ];
   if (comparisons.some(([value, expected]) => value && value !== expected)) return false;

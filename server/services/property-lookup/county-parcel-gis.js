@@ -978,6 +978,21 @@ async function lookupCountyParcelAttributesById(county, parcelId, options = {}) 
 // the county cannot answer, so a caller never reads an outage as "no lot".
 // options.withGeometry asks for each lot's polygon (WGS84 rings, `rings`) for
 // the county-lot pin (county-lot-pin.js); unset, the request is unchanged.
+function parseAddressLotsResponse(data, { layer, county, withGeometry, strictTruncated }) {
+  const gisErr = arcgisErrorMessage(data);
+  if (gisErr) throw new Error(`${county} address GIS error: ${gisErr}`);
+  const truncated = Boolean(data.exceededTransferLimit);
+  if (truncated && strictTruncated) throw new Error(`${county} address GIS truncated`);
+  const lots = truncated ? [] : (data.features || [])
+    .map((f) => ({
+      ...layer.parse(ciAttr(f.attributes)),
+      county,
+      ...(withGeometry ? { rings: f.geometry?.rings || null } : {}),
+    }))
+    .filter((lot) => lot.parcelId);
+  return { lots, truncated };
+}
+
 const ADDRESS_LOTS_PAGE = 200;
 async function lookupCountyParcelsByAddress(county, { houseNumber, streetWord }, options) {
   if (isDisabled()) throw new Error('county parcel GIS disabled');
@@ -1004,16 +1019,9 @@ async function lookupCountyParcelsByAddress(county, { houseNumber, streetWord },
     if (!resp.ok) throw new Error(`${county} address GIS ${resp.status}`);
     // An answer that is not an ArcGIS object throws here too: an outage.
     const data = await resp.json();
-    const gisErr = arcgisErrorMessage(data);
-    if (gisErr) throw new Error(`${county} address GIS error: ${gisErr}`);
-    const truncated = Boolean(data.exceededTransferLimit);
-    const lots = truncated ? [] : (data.features || [])
-      .map((f) => ({
-        ...layer.parse(ciAttr(f.attributes)),
-        county,
-        ...(withGeometry ? { rings: f.geometry?.rings || null } : {}),
-      }))
-      .filter((lot) => lot.parcelId);
+    const { lots, truncated } = parseAddressLotsResponse(data, {
+      layer, county, withGeometry, strictTruncated: Boolean(options?.strictTruncated),
+    });
     // County + counts only — no address values in logs (PII rule).
     logger.info('[county-parcel-gis] address lots query', { county, lots: lots.length, truncated, elapsedMs: Date.now() - t0 });
     return lots;

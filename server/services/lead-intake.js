@@ -65,6 +65,63 @@ function looksLikeAddress(body) {
 // belongs to the service, not the address — the classifier reads the full
 // body separately, so the tail is simply dropped here.
 const SERVICE_TAIL_RE = /[,\s]+((?:quarterly\s+|monthly\s+|recurring\s+|one[-\s]?time\s+)?(?:pest|lawn|mosquito(?:es)?|termites?|bed\s?bugs?|fleas?|ticks?|rodents?|mice|rats?|ants?|roach(?:es)?|wasps?|spiders?)(?:\s+(?:control|care|service|treatment|program|removal))?)\s*$/i;
+const { sharedAddressResolverMode } = require('../config/feature-gates');
+const { parseRawAddress } = require('../utils/address-normalizer');
+const { resolveAddressViaCountyGis } = require('./address-validation/shared-resolver');
+
+function formatResolvedSmsPatch(resolved) {
+  const patch = { address_line1: resolved.street_line_1, state: 'FL' };
+  if (resolved.city) patch.city = resolved.city;
+  if (resolved.postal_code) patch.zip = resolved.postal_code;
+  return patch;
+}
+
+function buildGisQueryFromRaw(rawAddress) {
+  const raw = String(rawAddress).trim();
+  const parsed = parseRawAddress(raw);
+  return { street: parsed.line1 || raw, city: parsed.city || '', state: parsed.state || 'FL', zip: parsed.zip || '', timeoutMs: 2500 };
+}
+
+// Fail-open $0 county parcel enrichment for brand-new SMS lead addresses only
+// (never overwrites an existing customer's saved address; raw text stays logged).
+async function resolveSmsIntakeAddress(rawAddress, { hadExistingAddress = false, resolveCountyGis = resolveAddressViaCountyGis, resolverMode } = {}) {
+  const mode = typeof resolverMode === 'string' ? resolverMode : sharedAddressResolverMode();
+  if (hadExistingAddress || !rawAddress || mode === 'off') return null;
+  try {
+    const gis = await resolveCountyGis(buildGisQueryFromRaw(rawAddress));
+    if (gis?.status !== 'resolved' || !gis.resolved) return null;
+    logger.info('[lead-intake] county GIS exact parcel hit', { mode, county: gis.resolved.county });
+    return mode === 'live' ? formatResolvedSmsPatch(gis.resolved) : null;
+  } catch (err) {
+    logger.warn(`[lead-intake] county GIS address resolution failed open: ${err.message}`);
+    return null;
+  }
+}
+
+function formatCustomerFullAddress(customer) {
+  const line1 = String(customer?.address_line1 || '').trim();
+  if (!line1) return '';
+  const tail = [String(customer?.state || '').trim(), String(customer?.zip || '').trim()].filter(Boolean).join(' ');
+  const parts = [line1, String(customer?.city || '').trim(), tail].filter(Boolean);
+  return parts.join(', ');
+}
+
+async function persistSmsIntakeAddress(customer, rawAddress) {
+  // Never overwrite an existing saved customer address (even on retry or delayed GIS).
+  if (customer.address_line1 && String(customer.address_line1).trim()) return;
+  const patch = (await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false })) || { address_line1: rawAddress };
+  await db('customers')
+    .where({ id: customer.id })
+    .where((qb) => qb.whereNull('address_line1').orWhere('address_line1', ''))
+    .update(patch);
+  const fresh = await db('customers').where({ id: customer.id }).first('address_line1', 'city', 'state', 'zip');
+  if (fresh && fresh.address_line1) {
+    Object.assign(customer, fresh);
+  } else {
+    Object.assign(customer, patch);
+  }
+}
+
 function stripServiceTailFromAddress(address) {
   let out = String(address || '').trim();
   while (SERVICE_TAIL_RE.test(out)) {
@@ -128,7 +185,8 @@ async function createOrUpdateDraftEstimate(customer, interest) {
       service_interest: serviceLabel,
       updated_at: new Date(),
     };
-    if (!existingDraft.address && customer.address_line1) updates.address = customer.address_line1;
+    const fullAddr = formatCustomerFullAddress(customer);
+    if (!existingDraft.address && fullAddr) updates.address = fullAddr;
     if (!existingDraft.customer_phone && customer.phone) updates.customer_phone = customer.phone;
     if (!existingDraft.customer_email && customer.email) updates.customer_email = customer.email;
     // Conditional on still being live: if an archive won the race, fall
@@ -164,7 +222,7 @@ async function createOrUpdateDraftEstimate(customer, interest) {
       customer_name: customerName,
       customer_phone: customer.phone,
       customer_email: customer.email || null,
-      address: customer.address_line1 || '',
+      address: formatCustomerFullAddress(customer),
       status: 'draft',
       source: 'sms_intake',
       service_interest: serviceLabel,
@@ -189,7 +247,7 @@ async function createOrUpdateDraftEstimate(customer, interest) {
 async function notifyAdam(customer, interest, estimate) {
   const serviceLabel = String(SERVICE_LABEL[interest] || interest || 'a service').replace(/_/g, ' ');
   const name = `${customer.first_name || ''} ${customer.last_name || ''}`.trim() || 'Lead';
-  const address = customer.address_line1 || '(no address)';
+  const address = formatCustomerFullAddress(customer) || '(no address)';
   const blocked = !!estimate?.automationBlockedDuplicate;
   const estimateId = blocked ? estimate.existingEstimateId : estimate?.id;
   try {
@@ -381,8 +439,7 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
       // clarify cooldown suppresses the re-ask — the quote strands.
       const combinedAddress = extractAddressCandidate(body);
       if (combinedAddress) {
-        await db('customers').where({ id: customer.id }).update({ address_line1: combinedAddress });
-        customer.address_line1 = combinedAddress;
+        await persistSmsIntakeAddress(customer, combinedAddress);
         hasAddress = true;
         try {
           const { recordClarifyAnswer } = require('./estimate-clarify-asks');
@@ -489,11 +546,7 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
     // Friday's visit, please treat the backyard") in the comms log.
     if (scopePreCheck.terminal) return { handled: true, terminal: true, next: status };
 
-    const address = body.trim();
-    await db('customers').where({ id: customer.id }).update({
-      address_line1: address,
-    });
-    customer.address_line1 = address;
+    await persistSmsIntakeAddress(customer, body.trim());
     // Clarify lifecycle bookkeeping — see the awaiting_service branch.
     try {
       const { recordClarifyAnswer } = require('./estimate-clarify-asks');
@@ -557,4 +610,4 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
   return { handled: false };
 }
 
-module.exports = { handleIntakeReply, recordCallTextReply };
+module.exports = { handleIntakeReply, recordCallTextReply, resolveSmsIntakeAddress };

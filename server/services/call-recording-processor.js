@@ -2628,6 +2628,19 @@ async function summarizePriorCall(contactPhone, currentCallId = null, conn = db,
   }
 }
 
+async function summarizeKnownCallerWithPropertyCount(customer) {
+  const summary = summarizeKnownCaller(customer);
+  if (!summary || !customer?.id) return summary;
+  try {
+    const row = await db('customer_properties').where({ customer_id: customer.id }).count('* as n').first();
+    const n = Number(row?.n);
+    summary.propertyCount = Number.isFinite(n) && n > 0 ? n : 1;
+  } catch {
+    summary.propertyCount = null;
+  }
+  return summary;
+}
+
 // Short, PII-light caller hint for the extraction prompt. Returns null when the
 // inbound number doesn't map to a single known customer.
 function summarizeKnownCaller(customer) {
@@ -3264,6 +3277,7 @@ function failOpenKnownCustomer(knownCaller) {
     addressLine2: knownCaller.addressLine2 || null,
     addressCity: knownCaller.addressCity || null,
     addressZip: knownCaller.addressZip || null,
+    propertyCount: knownCaller.propertyCount ?? null,
   };
 }
 
@@ -13503,7 +13517,7 @@ const CallRecordingProcessor = {
           ? await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()
           : null)
         : await findCustomerForCallContact(contactPhone, {});
-      knownCaller = summarizeKnownCaller(knownCustomer);
+      knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer);
       knownCallerLastNameOnFile = !!knownCustomer
         && !require('./call-commitments').isMissingName(knownCustomer.last_name);
     } catch (e) {
