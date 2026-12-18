@@ -302,20 +302,21 @@ function smsMessageRow(overrides = {}) {
   };
 }
 
-function appServer() {
+async function appServer() {
   const app = express();
   app.use(express.json());
   app.use('/admin/communications', communicationsRouter);
   app.use((err, _req, res, _next) => {
     res.status(err.status || 500).json({ error: err.message });
   });
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
+  await require('node:events').once(server, 'listening');
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   return { server, baseUrl };
 }
 
 async function withServer(fn) {
-  const { server, baseUrl } = appServer();
+  const { server, baseUrl } = await appServer();
   try {
     return await fn(baseUrl);
   } finally {
