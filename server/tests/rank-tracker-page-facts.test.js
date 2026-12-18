@@ -9,6 +9,7 @@ const mockChain = {
   insert: jest.fn((row) => { mockInserted.push(row); return mockChain; }),
   onConflict: jest.fn(() => mockChain),
   merge: jest.fn(async () => 1),
+  ignore: jest.fn(async () => 0),
 };
 jest.mock('../models/db', () => jest.fn(() => mockChain));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -115,13 +116,15 @@ describe('checkKeyword', () => {
     });
   });
 
-  test('no result from DataForSEO stores an empty features object, as before', async () => {
+  test('no result from DataForSEO stores an empty features object via ignore() so it never overwrites a valid same-day snapshot', async () => {
     dataforseo.serpOrganic.mockResolvedValue(null);
 
     await tracker.checkKeyword(keyword, '2026-11-22');
 
     expect(mockInserted[0].organic_position).toBeNull();
     expect(JSON.parse(mockInserted[0].serp_features)).toEqual({});
+    expect(mockChain.ignore).toHaveBeenCalledTimes(1);
+    expect(mockChain.merge).not.toHaveBeenCalled();
   });
 
   test('finds Waves and rivals through repaired google.com/url?q= wrappers, captures map pack rank, and distinguishes AIO citations from top-level references', async () => {

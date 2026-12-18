@@ -351,6 +351,7 @@ class RankTracker {
       aiOverviewSources: [],
     };
 
+    let hasResult = false;
     // Try DataForSEO
     if (dataforseo.configured) {
       const location = `${kw.primary_city || 'Bradenton'},Florida,United States`;
@@ -365,7 +366,10 @@ class RankTracker {
         };
       }
       const items = extractSerpResultItems(serpData);
-      if (items) snapshot = parseSerpSnapshot(items);
+      if (items) {
+        snapshot = parseSerpSnapshot(items);
+        hasResult = true;
+      }
     } else {
       // Fallback: use GSC data if available
       try {
@@ -373,12 +377,16 @@ class RankTracker {
           .where('query', kw.keyword)
           .orderBy('date', 'desc')
           .first();
-        if (gsc) snapshot.organicPosition = Math.round(parseFloat(gsc.position));
+        if (gsc) {
+          snapshot.organicPosition = Math.round(parseFloat(gsc.position));
+          hasResult = true;
+        }
       } catch { /* GSC might not have this keyword */ }
     }
 
-    // Store
-    await db('seo_rank_history').insert({
+    // Store: only merge over an existing same-day row when we have a real result;
+    // a failed/empty response uses ignore() so it cannot erase a valid concurrent snapshot.
+    const upsert = db('seo_rank_history').insert({
       keyword_id: kw.id,
       check_date: date,
       organic_position: snapshot.organicPosition,
@@ -387,7 +395,8 @@ class RankTracker {
       ai_overview_cited: snapshot.aiOverviewCited,
       ai_overview_sources: JSON.stringify(snapshot.aiOverviewSources),
       competitor_positions: JSON.stringify(snapshot.competitorPositions),
-    }).onConflict(['keyword_id', 'check_date']).merge();
+    }).onConflict(['keyword_id', 'check_date']);
+    await (hasResult ? upsert.merge() : upsert.ignore());
 
     return {
       organicPosition: snapshot.organicPosition,
