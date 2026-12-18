@@ -6,7 +6,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { planScheduledServicePrepayment } = require('../services/scheduled-service-prepaid');
+const { planScheduledServicePrepayment, completionInvoiceTotalDue } = require('../services/scheduled-service-prepaid');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 
 const NOW_SQL = 'NOW()';
@@ -126,6 +126,14 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     expect(plan.prepaidCredit).toBe('120.00');
     expect(plan.invoiceUpdate).not.toHaveProperty('total');
     expect(plan.paymentInsert.amount).toBe('120.00');
+  });
+
+  test('completionInvoiceTotalDue returns 0 for settled paid/prepaid invoices and net remainder for open invoices', () => {
+    expect(completionInvoiceTotalDue(null)).toBeNull();
+    expect(completionInvoiceTotalDue(makeInvoice({ status: 'paid', total: '150.00', amount_paid: '0.00' }))).toBe(0);
+    expect(completionInvoiceTotalDue(makeInvoice({ status: 'prepaid', total: '150.00', amount_paid: '0.00' }))).toBe(0);
+    expect(completionInvoiceTotalDue(makeInvoice({ status: 'sent', total: '150.00', amount_paid: '50.00' }))).toBe(100);
+    expect(completionInvoiceTotalDue(makeInvoice({ status: 'sent', total: '214.00', credit_applied: '50.00' }))).toBe(164);
   });
 
   test('both completion and charge-now prepayment paths delegate to planScheduledServicePrepayment and never write remainingTotal to invoices.total', () => {

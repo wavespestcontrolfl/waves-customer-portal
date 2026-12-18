@@ -201,7 +201,9 @@ async function readPartPayments(database, invoiceIds) {
     SELECT p.metadata->>'invoice_id' AS invoice_id, ${DAY('p.payment_date')} AS paid_day,
       GREATEST(0, COALESCE(p.amount, 0) - COALESCE(p.refund_amount, 0)) AS amount
     FROM payments p
-    WHERE p.status = 'paid' AND p.metadata->>'partial_payment' = 'true' AND p.metadata->>'invoice_id' = ANY(?::text[])`,
+    WHERE p.status = 'paid' AND p.metadata->>'partial_payment' = 'true'
+      AND COALESCE(p.metadata->>'source', '') <> 'scheduled_service_prepaid'
+      AND p.metadata->>'invoice_id' = ANY(?::text[])`,
   [invoiceIds.map(String)]).then((r) => r.rows);
 }
 

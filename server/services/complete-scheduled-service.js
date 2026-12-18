@@ -17459,9 +17459,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
       serviceRecordId: record.id,
       servicePhotoVisit,
       invoiceId: invoice?.id || null,
-      // Amount DUE (total − applied account credit) so the mobile payment sheet
-      // collects/validates what Stripe/Terminal actually charge, not the pre-credit total.
-      invoiceTotal: invoice?.total != null ? require('../services/invoice-helpers').invoiceAmountDue(invoice) : null,
+      // Amount DUE (0 when settled; otherwise total − applied credit − amount_paid)
+      // so the mobile payment sheet collects/validates only the unpaid remainder.
+      invoiceTotal: require('../services/scheduled-service-prepaid').completionInvoiceTotalDue(invoice),
       // Third-party Bill-To: never hand back the payer invoice's pay token — it
       // is the AP's bearer pay link (/api/pay/:token); a cached/mobile client or
       // the tech holding this response could open it and collect the AP's bill

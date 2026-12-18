@@ -71,6 +71,15 @@ function planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowS
   };
 }
 
+const SETTLED_INVOICE_STATUSES = new Set(['paid', 'prepaid', 'void', 'refunded', 'canceled', 'cancelled']);
+
+function completionInvoiceTotalDue(invoice) {
+  if (!invoice || invoice.total == null) return null;
+  if (SETTLED_INVOICE_STATUSES.has(String(invoice.status || '').trim().toLowerCase())) return 0;
+  return invoiceAmountDue(invoice);
+}
+
 module.exports = {
   planScheduledServicePrepayment,
+  completionInvoiceTotalDue,
 };
