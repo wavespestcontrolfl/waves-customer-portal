@@ -694,6 +694,11 @@ async function invoiceForPayment(payment, explicitInvoiceId = null) {
   return null;
 }
 
+function retryNoticeSkipReason(payment) {
+  if (!payment) return 'payment_not_found';
+  return isParkedNoRetryMetadata(payment.metadata) ? 'parked_no_retry' : null;
+}
+
 async function sendPaymentRetryNotice({
   customerId,
   paymentId,
@@ -703,8 +708,8 @@ async function sendPaymentRetryNotice({
   beforeProviderHandoff,
 } = {}) {
   const payment = paymentId ? await db('payments').where({ id: paymentId }).first() : null;
-  if (!payment) return { ok: false, skipped: true, reason: 'payment_not_found' };
-  if (isParkedNoRetryMetadata(payment.metadata)) return { ok: false, skipped: true, reason: 'parked_no_retry' };
+  const skipReason = retryNoticeSkipReason(payment);
+  if (skipReason) return { ok: false, skipped: true, reason: skipReason };
   const invoice = await invoiceForPayment(payment, invoiceId);
   // Third-party Bill-To: payer-billed invoices never retry against a homeowner
   // saved card (save-card is suppressed for them), but guard the notice anyway
@@ -880,10 +885,7 @@ async function sendPaymentFailed({
   // attempted, never one arbitrary share's remainder.
   amountDueOverride = null,
   idempotencyKey,
-  customerInitiated = false,
-  suppressRetryDate = false,
-  emailOnly = false,
-  beforeProviderHandoff,
+  customerInitiated = false, suppressRetryDate, emailOnly, beforeProviderHandoff,
 } = {}) {
   let invoice = invoiceId ? await db('invoices').where({ id: invoiceId }).first().catch(() => null) : null;
   let payment = paymentId ? await db('payments').where({ id: paymentId }).first().catch(() => null) : null;
@@ -986,8 +988,7 @@ async function sendPaymentFailed({
     customerInitiated: customerInitiated === true,
     // Stored on the email row so a provider-block retry keeps the exemption (the retry rail
     // reads it before its dispute-hold check).
-    categories: customerInitiated === true ? [CUSTOMER_INITIATED_EMAIL_CATEGORY] : [],
-    beforeProviderHandoff,
+    categories: customerInitiated === true ? [CUSTOMER_INITIATED_EMAIL_CATEGORY] : [], beforeProviderHandoff,
   });
   if (emailOnly) return emailResult;
   // A hold refusal (the ONE retryable COLLECTION_HOLD_DEFER outcome) is a wait, not an unavailable
@@ -999,12 +1000,6 @@ async function sendPaymentFailed({
     err.retryable = true;
     throw err;
   }
-
-  // Legacy rows stay email-only. Explicit Text/App work is first persisted on
-  // the scheduled-message rail; Stripe can redeliver the same event after a
-  // crash, so the customer communications lock plus event key must establish
-  // one durable owner before the webhook is acknowledged. The replay runs the
-  // canonical channel router and declares the branded email sidecar.
   const prefs = await loadPrefs(effectiveCustomerId);
   if (prefs === PREFS_UNAVAILABLE) {
     const err = new Error('Payment-issue delivery preferences are unavailable');

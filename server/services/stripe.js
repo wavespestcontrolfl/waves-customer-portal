@@ -1166,6 +1166,14 @@ async function resolveAndAttachPaymentMethod(stripe, existingPm, stripeCustomerI
   return existingPm;
 }
 
+function mergeChargeRowMeta(baseMeta, { billedMonth, initialPaymentMetadata, status, piCreated }) {
+  const out = { ...baseMeta };
+  if (billedMonth) out.billed_month = billedMonth;
+  if (initialPaymentMetadata && status === 'processing') Object.assign(out, initialPaymentMetadata);
+  if (status === 'paid' && Number(piCreated) > 0) out.settled_event_at = new Date(Number(piCreated) * 1000).toISOString();
+  return out;
+}
+
 const StripeService = {
   // =========================================================================
   // AVAILABILITY
@@ -1985,7 +1993,8 @@ const StripeService = {
    *   same request but provides no cross-process dedupe.
    * @returns {object} payments table row
    */
-  async charge(customerId, amountDollars, description, metadata = {}, idempotencyKey = null, { operatorOverride = false, overrideTrail = null, assertSelectedMethod = null, initialPaymentMetadata = null } = {}) {
+  async charge(customerId, amountDollars, description, metadata = {}, idempotencyKey = null, opts = {}) {
+    const { operatorOverride = false, overrideTrail = null, assertSelectedMethod, initialPaymentMetadata } = opts;
     const stripe = getStripe();
     if (!stripe) throw new Error('Stripe not configured');
     // Default-on: an active collections DISPUTE hold refuses monthly dues and
@@ -2332,33 +2341,14 @@ const StripeService = {
           description: surchargeAmount > 0
             ? `${description} (includes $${surchargeAmount.toFixed(2)} credit card surcharge)`
             : description,
-          metadata: JSON.stringify({
+          metadata: JSON.stringify(mergeChargeRowMeta({
             stripe_receipt_url: stripeReceiptUrl,
             base_amount: baseAmount,
             card_surcharge: surchargeAmount,
             surcharge_rate_bps: rateBps,
             surcharge_policy_version: policyVersion,
-            // The key this attempt consumed at Stripe — recorded on
-            // SUCCESS rows too (Codex round-3 P1), so a charge that later
-            // fully refunds still tells retry-collectibility.js's
-            // deriveMonthlyChargeIdempotencyKey which monthly-family key
-            // is spent; a same-day recollection then gets a fresh key
-            // instead of replaying this (refunded) PaymentIntent.
             idempotency_key: effectiveIdempotencyKey,
-            // Month-of-obligation stamp: billing-cron's month dedupe and
-            // the retry sweep's already-collected guard match on this
-            // (metadata-first, payment_date window only as legacy fallback).
-            ...(metadata.billed_month ? { billed_month: metadata.billed_month } : {}),
-            ...(initialPaymentMetadata && status === 'processing' ? initialPaymentMetadata : {}),
-            // Stripe's settlement moment, so readers never wait on the
-            // succeeded webhook for it (Codex #4996 r14): an off-session
-            // intent is created, confirmed and charged in one request, so a
-            // synchronous success landed at the intent's own creation — and a
-            // replayed intent keeps its original time, never this run's. A
-            // bank charge is stamped by the webhook as it clears.
-            ...(status === 'paid' && Number(paymentIntent.created) > 0
-              ? { settled_event_at: new Date(Number(paymentIntent.created) * 1000).toISOString() } : {}),
-          }),
+          }, { billedMonth: metadata.billed_month, initialPaymentMetadata, status, piCreated: paymentIntent.created })),
         }).returning('*');
         return row;
       });

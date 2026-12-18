@@ -25,9 +25,9 @@ const { isEnabled } = require('../config/feature-gates');
 const { isCollectionHoldRefusal } = require('./collections/collection-hold');
 const { withRunBudget } = require('./spend-write-guard');
 const {
-  RETRY_POLICY_LOOKUP_FAILED,
-  RETRY_POLICY_RESCHEDULED,
   guardPreChargeRetryPolicy,
+  buildChargeCallOpts,
+  isRetryPolicyDeferral,
   graceAnchorForPayment,
   planRetrySchedule,
   evaluateRetryFailure,
@@ -1029,50 +1029,11 @@ const BillingCron = {
           }
         }
 
-        if (failedPayment && hasPaymentIssueEmailLeg && !emailDescriptor && parkedNoRetry) {
-          await BillingRetryEmail.sendPaymentFailedNotice({
-            customerId: customer.id, paymentId: attemptPaymentId || failedPayment.id, legacy: true,
-          }).catch((emailErr) => logger.warn(`[billing-cron] Parked payment-failed email failed for payment ${failedPayment.id}: ${emailErr.message}`));
-        } else if (failedPayment && hasPaymentIssueEmailLeg && !emailDescriptor) {
-          // One email per failure (owner rule 2026-07-11): with the gate on,
-          // the Automations-tab payment_failed sequence (editable; its copy
-          // matches the Day-3 retry + portal card-update CTA) REPLACES the
-          // transactional retry-notice email. The failure SMS above, with the
-          // card-update link, is unchanged either way. 14-day dedupe = one
-          // enrollment per failure episode across the retry ladder; a repeat
-          // failure months later re-enrolls via reactivation.
-          //
-          // DUNNING NEVER GOES EMAIL-SILENT: the sequence only counts as
-          // covering the failure when it enrolled, this episode already
-          // enrolled (deduped), or no email exists anywhere (the transactional
-          // notice couldn't send either). A paused/empty sequence
-          // (not_sendable), an unsubscribe suppression the runner would
-          // cancel on (suppressed), or an error all fall back to the
-          // transactional retry notice, which has its own delivery rules.
-          let emailed = false;
-          if (isEnabled('paymentFailedEnroll')) {
-            const { enrollSequenceFromEvent } = require('./automation-enroll');
-            const enrollResult = await enrollSequenceFromEvent({
-              templateKey: 'payment_failed',
-              customerId: customer.id,
-              dedupe: 14,
-              recipient: 'billing',
-              checkSuppression: true,
-              retryFailedUnsent: false,
-              source: 'autopay_failure',
-            });
-            emailed = ['enrolled', 'deduped', 'no_email', 'no_customer'].includes(enrollResult.reason);
-          }
-          if (!emailed) {
-            await BillingRetryEmail.sendPaymentRetryNotice({
-              customerId: customer.id,
-              paymentId: failedPayment.id,
-              retryDate: retryAt,
-              legacy: true,
-            }).catch((emailErr) => {
-              logger.warn(`[billing-cron] Retry notice email failed for payment ${failedPayment.id}: ${emailErr.message}`);
-            });
-          }
+        if (failedPayment && hasPaymentIssueEmailLeg && !emailDescriptor) {
+          await BillingRetryEmail.dispatchLegacyFailureEmail({
+            customerId: customer.id, paymentId: failedPayment.id, attemptPaymentId,
+            retryDate: retryAt, parkedNoRetry, source: 'autopay_failure',
+          });
         }
         if (emailDescriptor) {
           await BillingRetryEmail.reconcilePendingNotices({ paymentId: failedPayment.id })
@@ -1455,17 +1416,11 @@ const BillingCron = {
             // the month the rung happens to land in — a July decline
             // recovered Aug 1 must not satisfy August's month-window dedupe
             // and skip a whole billing cycle.
+            const chargeOpts = buildChargeCallOpts(preCharge);
             const chargeArgs = [payment.customer_id, baseAmount, monthlyDescription, {
-              type: 'monthly_autopay',
-              tier: monthlyCustomer?.waveguard_tier || '',
-              billed_month: obligationMonth || undefined,
+              type: 'monthly_autopay', tier: monthlyCustomer?.waveguard_tier || '', billed_month: obligationMonth || undefined,
             }, retryIdempotencyKey];
-            if (preCharge.assertSelectedMethod || preCharge.initialPaymentMetadata) {
-              chargeArgs.push({
-                ...(preCharge.assertSelectedMethod ? { assertSelectedMethod: preCharge.assertSelectedMethod } : {}),
-                ...(preCharge.initialPaymentMetadata ? { initialPaymentMetadata: preCharge.initialPaymentMetadata } : {}),
-              });
-            }
+            if (chargeOpts) chargeArgs.push(chargeOpts);
             const charged = await service.charge(...chargeArgs);
             return { charged };
           }, {
@@ -1493,22 +1448,9 @@ const BillingCron = {
           const preCharge = await guardPreChargeRetryPolicy({ payment, customer, originalMeta });
           attemptedMethodType = preCharge.attemptedMethodType;
           originMethodType = preCharge.originMethodType;
-          const oneTimeArgs = [
-            payment.customer_id,
-            baseAmount,
-            description,
-            retryIdempotencyKey,
-            // Machine provenance (Codex #3598 r3 P1): the retry ladder is a
-            // scheduled collection, not the customer's own action — its ACH
-            // lifecycle notices must stay behind the 8AM-8PM send window.
-            { initiated_by: 'machine' },
-          ];
-          if (preCharge.assertSelectedMethod || preCharge.initialPaymentMetadata) {
-            oneTimeArgs.push({
-              ...(preCharge.assertSelectedMethod ? { assertSelectedMethod: preCharge.assertSelectedMethod } : {}),
-              ...(preCharge.initialPaymentMetadata ? { initialPaymentMetadata: preCharge.initialPaymentMetadata } : {}),
-            });
-          }
+          const oneTimeOpts = buildChargeCallOpts(preCharge);
+          const oneTimeArgs = [payment.customer_id, baseAmount, description, retryIdempotencyKey, { initiated_by: 'machine' }];
+          if (oneTimeOpts) oneTimeArgs.push(oneTimeOpts);
           newPayment = await service.chargeOneTime(...oneTimeArgs);
         }
 
@@ -1534,7 +1476,7 @@ const BillingCron = {
           }
           continue;
         }
-        if (err.code === RETRY_POLICY_LOOKUP_FAILED || err.code === RETRY_POLICY_RESCHEDULED) {
+        if (isRetryPolicyDeferral(err)) {
           logger.warn(`[billing-cron] Retry for payment ${payment.id} deferred (${err.code}: ${err.message}); left armed`);
           continue;
         }
@@ -1956,34 +1898,10 @@ const BillingCron = {
           // the initial-failure site: paused sequence, suppression, or error
           // fall back to the transactional notice — dunning never goes
           // email-silent.
-          let retryEmailed = false;
-          if (hasPaymentIssueEmailLeg && !emailDescriptor && parkedNoRetry) {
-            await BillingRetryEmail.sendPaymentFailedNotice({
-              customerId: customer.id, paymentId: attemptPaymentId || payment.id, legacy: true,
-            }).catch((emailErr) => logger.warn(`[billing-cron] Parked payment-failed email failed for payment ${payment.id}: ${emailErr.message}`));
-            retryEmailed = true;
-          }
-          if (hasPaymentIssueEmailLeg && !emailDescriptor && !retryEmailed && isEnabled('paymentFailedEnroll')) {
-            const { enrollSequenceFromEvent } = require('./automation-enroll');
-            const enrollResult = await enrollSequenceFromEvent({
-              templateKey: 'payment_failed',
-              customerId: customer.id,
-              dedupe: 14,
-              recipient: 'billing',
-              checkSuppression: true,
-              retryFailedUnsent: false,
-              source: 'autopay_retry_failure',
-            });
-            retryEmailed = ['enrolled', 'deduped', 'no_email', 'no_customer'].includes(enrollResult.reason);
-          }
-          if (hasPaymentIssueEmailLeg && !emailDescriptor && !retryEmailed) {
-            await BillingRetryEmail.sendPaymentRetryNotice({
-              customerId: customer.id,
-              paymentId: payment.id,
-              retryDate: nextRetry,
-              legacy: true,
-            }).catch((emailErr) => {
-              logger.warn(`[billing-cron] Retry notice email failed for payment ${payment.id}: ${emailErr.message}`);
+          if (hasPaymentIssueEmailLeg && !emailDescriptor) {
+            await BillingRetryEmail.dispatchLegacyFailureEmail({
+              customerId: customer.id, paymentId: payment.id, attemptPaymentId,
+              retryDate: nextRetry, parkedNoRetry, source: 'autopay_retry_failure',
             });
           }
           if (emailDescriptor) {

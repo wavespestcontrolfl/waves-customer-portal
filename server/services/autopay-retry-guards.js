@@ -311,7 +311,19 @@ function buildFinalFailureCopy({ err, hardDeclineGraceExpired, isBank, achCapHit
   };
 }
 
+function buildChargeCallOpts(preCharge) {
+  const opts = {};
+  if (preCharge?.assertSelectedMethod) opts.assertSelectedMethod = preCharge.assertSelectedMethod;
+  if (preCharge?.initialPaymentMetadata) opts.initialPaymentMetadata = preCharge.initialPaymentMetadata;
+  return Object.keys(opts).length ? opts : null;
+}
+
+function isRetryPolicyDeferral(err) {
+  return err?.code === RETRY_POLICY_LOOKUP_FAILED || err?.code === RETRY_POLICY_RESCHEDULED;
+}
+
 module.exports = {
   RETRY_POLICY_LOOKUP_FAILED, RETRY_POLICY_RESCHEDULED, guardPreChargeRetryPolicy,
+  buildChargeCallOpts, isRetryPolicyDeferral,
   graceAnchorForPayment, planRetrySchedule, evaluateRetryFailure, buildFinalFailureCopy,
 };
