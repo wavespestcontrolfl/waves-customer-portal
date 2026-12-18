@@ -359,7 +359,7 @@ async function classifyTrip(startLat, startLng, endLat, endLng) {
     return defaultResult;
   } catch (err) {
     logger.error(`[bouncie-mileage] classifyTrip error: ${err.message}`);
-    return defaultResult;
+    return { ...defaultResult, fenceCheckFailed: true };
   }
 }
 
@@ -416,13 +416,18 @@ async function processTripWebhook(event) {
     // Classify trip
     const classification = await classifyTrip(startLat, startLng, endLat, endLng);
 
-    // Match to job/customer with the mapped technician first.
-    const jobMatch = await matchTripToJob(endLat, endLng, tripDate, {
+    // Match and auto-tag only after complete coordinates passed personal-fence checks;
+    // partial-coordinate or fence-error trips defer to the 1 AM backfill + auto-match cron.
+    const { irsRate, deductionAmount, jobMatch } = await resolveWebhookJobClassification(classification, {
+      startLat,
+      startLng,
+      endLat,
+      endLng,
+      distanceMiles,
+      tripDate,
       technicianId: technician?.id,
       eventTime: firstPresent(trip.endTime, trip.end_time, trip.endedAt, trip.ended_at, startTime),
     });
-
-    const { irsRate, deductionAmount } = resolveWebhookDeduction(classification, { distanceMiles, tripDate, jobMatch });
 
     const startAddr = trip.startLocation?.address ||
       (startLat && startLng ? `${startLat}, ${startLng}` : 'Unknown');
@@ -972,25 +977,30 @@ async function exportIrsCsv(year) {
   }
 }
 
-function resolveWebhookDeduction(classification, { distanceMiles, tripDate, jobMatch }) {
-  const patch = buildJobMatchClassification({
-    distanceMiles,
-    tripDate,
-    jobMatch,
-    currentPurpose: classification.purpose,
-  });
-  if (patch) {
-    classification.is_business = patch.is_business;
-    classification.purpose = patch.purpose;
-    classification.method = patch.method;
-    classification.notes = patch.notes;
-    return { irsRate: patch.irs_rate, deductionAmount: patch.deduction_amount };
+async function resolveWebhookJobClassification(classification, {
+  startLat, startLng, endLat, endLng, distanceMiles, tripDate, technicianId, eventTime, conn = db, matcher = matchTripToJob,
+}) {
+  const fallback = (jobMatch = null) => {
+    const irsRate = getIrsRate(tripDate);
+    const deductionAmount = classification.is_business
+      ? parseFloat((distanceMiles * irsRate).toFixed(2))
+      : 0;
+    return { irsRate, deductionAmount, jobMatch };
+  };
+  const hasCompleteCoords = Boolean(startLat && startLng && endLat && endLng);
+  if (!hasCompleteCoords || classification.purpose === 'personal' || classification.fenceCheckFailed) {
+    return fallback(null);
   }
-  const irsRate = getIrsRate(tripDate);
-  const deductionAmount = classification.is_business
-    ? parseFloat((distanceMiles * irsRate).toFixed(2))
-    : 0;
-  return { irsRate, deductionAmount };
+  const jobMatch = await matcher(endLat, endLng, tripDate, { technicianId, eventTime, conn });
+  const patch = buildJobMatchClassification({
+    distanceMiles, tripDate, jobMatch, currentPurpose: classification.purpose,
+  });
+  if (!patch) return fallback(jobMatch);
+  classification.is_business = patch.is_business;
+  classification.purpose = patch.purpose;
+  classification.method = patch.method;
+  classification.notes = patch.notes;
+  return { irsRate: patch.irs_rate, deductionAmount: patch.deduction_amount, jobMatch };
 }
 
 // ─── Auto Job-Match Tagging & 1-Step Revert ──────────────────────
@@ -1188,6 +1198,7 @@ module.exports = {
   tripDateForBouncieStart,
   matchTripToJob,
   buildJobMatchClassification,
+  resolveWebhookJobClassification,
   classifyTrip,
   processTripWebhook,
   autoMatchUnclassifiedTrips,

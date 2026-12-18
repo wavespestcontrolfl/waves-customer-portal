@@ -391,3 +391,31 @@ describe('backfill-auto-job-match-mileage CLI', () => {
     expect(result).toMatchObject({ apply: false, scanned: 2, eligible: 1, skippedUnworked: 1, updated: 0, miles: 10, deduction: 7.6 });
   });
 });
+
+describe('resolveWebhookJobClassification (personal-fence & partial-coordinate deferral)', () => {
+  test('defers matching & business tagging when start coordinates are missing or fence lookup failed', async () => {
+    const matcher = jest.fn(async () => ({ job_id: 'j1', customer_id: 'c1', customer_name: 'Pat', distance_m: 10 }));
+    const partialClass = { is_business: false, purpose: 'unclassified', method: 'needs_review', notes: 'missing' };
+    const partialRes = await mileageService.resolveWebhookJobClassification(partialClass, {
+      startLat: null, startLng: null, endLat: 27.43, endLng: -82.41, distanceMiles: 8, tripDate: '2026-12-10', matcher,
+    });
+    expect(partialRes).toEqual({ irsRate: 0.76, deductionAmount: 0, jobMatch: null });
+    expect(partialClass.is_business).toBe(false);
+    expect(matcher).not.toHaveBeenCalled();
+
+    const errClass = { is_business: false, purpose: 'unclassified', method: 'needs_review', notes: 'err', fenceCheckFailed: true };
+    const errRes = await mileageService.resolveWebhookJobClassification(errClass, {
+      startLat: 27.40, startLng: -82.40, endLat: 27.43, endLng: -82.41, distanceMiles: 8, tripDate: '2026-12-10', matcher,
+    });
+    expect(errRes.jobMatch).toBeNull();
+    expect(errClass.is_business).toBe(false);
+    expect(matcher).not.toHaveBeenCalled();
+
+    const okClass = { is_business: false, purpose: 'unclassified', method: 'needs_review', notes: 'ok' };
+    const okRes = await mileageService.resolveWebhookJobClassification(okClass, {
+      startLat: 27.40, startLng: -82.40, endLat: 27.43, endLng: -82.41, distanceMiles: 10, tripDate: '2026-12-10', matcher,
+    });
+    expect(okRes).toMatchObject({ irsRate: 0.76, deductionAmount: 7.6, jobMatch: { job_id: 'j1' } });
+    expect(okClass).toMatchObject({ is_business: true, purpose: 'business', method: 'auto_job_match' });
+  });
+});
