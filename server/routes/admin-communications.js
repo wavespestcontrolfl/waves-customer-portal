@@ -1237,14 +1237,7 @@ async function sendSmsHandler(req, res, next) {
           },
           { recordHealth: false },
         );
-        if (seam?.skipped) {
-          const skip = cronLockSkipResponse(
-            seam,
-            'System is busy right now — try sending again in a moment.',
-            'A review request to this customer is already being sent — try again in a moment.',
-          );
-          return abortUnsent(skip.status, skip.error);
-        }
+        if (seam?.skipped) { const skip = cronLockSkipResponse(seam, 'System is busy right now — try sending again in a moment.', 'A review request to this customer is already being sent — try again in a moment.'); return abortUnsent(skip.status, skip.error); }
         if (seam.consent) {
           return abortUnsent(422, 'This customer can no longer receive a review request by text (preferences, already-reviewed flag, or the record was removed) — remove the review link before sending.');
         }

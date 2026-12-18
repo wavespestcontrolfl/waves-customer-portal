@@ -190,46 +190,43 @@ function mergeStaleVisitsPage(base, res, append) {
   };
 }
 
-function mergeDashboardRefresh(prev, fresh) {
-  if (!fresh) return null;
-  if (!prev) return null;
-  return {
-    ...prev,
-    total: fresh.total ?? prev.total,
-    recentCount: fresh.recentCount ?? prev.recentCount,
-    unbilledCompleted: fresh.unbilledCompleted ?? prev.unbilledCompleted,
-    unbilledCompletedError: fresh.unbilledCompletedError ?? null,
-    ambiguousCharges: fresh.ambiguousCharges ?? prev.ambiguousCharges,
-    ambiguousChargesError: fresh.ambiguousChargesError ?? null,
-    invoiceStatusUnavailable: fresh.invoiceStatusUnavailable ?? prev.invoiceStatusUnavailable,
-  };
-}
+const MAX_REFRESH_LIMIT = 200;
 
 function useStaleVisitsPaging(data) {
   const [override, setOverride] = useState(null);
   const [paging, setPaging] = useState(false);
   const [pageError, setPageError] = useState(null);
   const reqIdRef = useRef(0);
+  const overrideRef = useRef(null);
+  overrideRef.current = override;
 
-  useEffect(() => {
-    setOverride((prev) => mergeDashboardRefresh(prev, data));
-  }, [data]);
-
-  async function loadPage({ nextSort, nextOffset, append }) {
+  async function loadPage({ nextSort, nextOffset, append, nextLimit = PAGE_SIZE, silent = false }) {
     const reqId = ++reqIdRef.current;
-    setPaging(true);
+    if (!silent) setPaging(true);
     setPageError(null);
     try {
-      const qs = new URLSearchParams({ sort: nextSort, limit: String(PAGE_SIZE), offset: String(nextOffset) });
+      const qs = new URLSearchParams({ sort: nextSort, limit: String(nextLimit), offset: String(nextOffset) });
       const res = await adminFetch(`/admin/command-center/stale-visits?${qs.toString()}`);
       if (reqId !== reqIdRef.current) return;
       setOverride((prev) => mergeStaleVisitsPage(prev || data || {}, res, append));
     } catch {
       if (reqId === reqIdRef.current) setPageError("Could not load more overdue visits.");
     } finally {
-      if (reqId === reqIdRef.current) setPaging(false);
+      if (!silent && reqId === reqIdRef.current) setPaging(false);
     }
   }
+
+  useEffect(() => {
+    const current = overrideRef.current;
+    if (!current) return;
+    if (!data || (Number(data.total || 0) === 0 && !(data.visits?.length))) {
+      setOverride(null);
+      return;
+    }
+    const nextSort = current.sort === "oldest" ? "oldest" : "newest";
+    const nextLimit = Math.min(MAX_REFRESH_LIMIT, Math.max(PAGE_SIZE, (current.visits || []).length));
+    loadPage({ nextSort, nextOffset: 0, append: false, nextLimit, silent: true });
+  }, [data]);
 
   return { activeData: override || data, paging, pageError, loadPage };
 }

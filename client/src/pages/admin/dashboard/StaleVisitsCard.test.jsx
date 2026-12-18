@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
+import { adminFetch } from '../../../utils/admin-fetch';
 import StaleVisitsCard from './StaleVisitsCard';
+
+vi.mock('../../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 
 afterEach(cleanup);
 it('hides a confirmed empty backlog but shows its failed refresh and retries', () => {
@@ -159,4 +162,44 @@ it('expands reconciliation rows beyond 6 and renders explicit section errors ins
   expect(screen.getByText('Customer 7')).toBeInTheDocument();
   expect(screen.getByText('Stuck card charges could not be loaded.')).toBeInTheDocument();
   expect(screen.getByText('Invoice status badges could not be loaded right now.')).toBeInTheDocument();
+});
+
+it('refetches active sort and loaded range on dashboard refresh and clears resolved empty backlogs', async () => {
+  adminFetch.mockReset();
+  adminFetch.mockResolvedValueOnce({
+    total: 2,
+    sort: 'oldest',
+    hasMore: false,
+    visits: [
+      { id: 'v-old', href: '/admin/dispatch?tab=schedule&date=2026-10-01', customer: { name: 'Oldest Customer' }, metadata: { serviceType: 'Lawn', scheduledDate: '2026-10-01', status: 'pending', daysOverdue: 60 } },
+    ],
+  });
+  adminFetch.mockResolvedValueOnce({
+    total: 1,
+    sort: 'oldest',
+    hasMore: false,
+    visits: [
+      { id: 'v-refreshed', href: '/admin/dispatch?tab=schedule&date=2026-10-05', customer: { name: 'Refreshed Customer' }, metadata: { serviceType: 'Lawn', scheduledDate: '2026-10-05', status: 'pending', daysOverdue: 56 } },
+    ],
+  });
+  const initial = {
+    total: 2,
+    sort: 'newest',
+    visits: [
+      { id: 'v-new', href: '/admin/dispatch?tab=schedule&date=2026-12-10', customer: { name: 'Newest Customer' }, metadata: { serviceType: 'Pest', scheduledDate: '2026-12-10', status: 'pending', daysOverdue: 5 } },
+    ],
+  };
+  const { rerender } = render(<MemoryRouter><StaleVisitsCard data={initial} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Oldest first' }));
+  await waitFor(() => expect(screen.getByText(/Oldest Customer/)).toBeInTheDocument());
+
+  // Parent dashboard refreshes: must refetch oldest sort and replace stale rows
+  rerender(<MemoryRouter><StaleVisitsCard data={{ ...initial, total: 1 }} /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByText(/Refreshed Customer/)).toBeInTheDocument());
+  expect(screen.queryByText(/Oldest Customer/)).not.toBeInTheDocument();
+  expect(adminFetch).toHaveBeenLastCalledWith('/admin/command-center/stale-visits?sort=oldest&limit=50&offset=0');
+
+  // Parent dashboard refreshes with empty backlog: card hides cleanly
+  rerender(<MemoryRouter><StaleVisitsCard data={{ total: 0, visits: [] }} /></MemoryRouter>);
+  await waitFor(() => expect(screen.queryByText('Stale visits')).not.toBeInTheDocument());
 });
