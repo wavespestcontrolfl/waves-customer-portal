@@ -241,47 +241,52 @@ describe('checkKeyword', () => {
     expect(mockInserted).toHaveLength(0);
   });
 
-  test('getDashboard(7) compares a lone weekly snapshot inside the 7-day window against the preceding weekly snapshot', async () => {
+  test('getDashboard(7) bounds the weekly fallback to the prior 7-day interval and includes it in trend history', async () => {
     const db = require('../models/db');
     const kwImproving = { id: 'kw-imp', keyword: 'pest control sarasota', primary_city: 'Sarasota', priority: 1 };
     const kwDeclining = { id: 'kw-dec', keyword: 'lawn care bradenton', primary_city: 'Bradenton', priority: 1 };
-    const kwNew = { id: 'kw-new', keyword: 'termite control venice', primary_city: 'Venice', priority: 2 };
+    const kwMissedWeek = { id: 'kw-missed', keyword: 'termite control venice', primary_city: 'Venice', priority: 2 };
 
     const historyByKw = {
       'kw-imp': {
         window: [{ check_date: '2026-12-13', organic_position: 4, map_pack_position: 2, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
-        prev: { check_date: '2026-12-06', organic_position: 7 },
+        older: [{ check_date: '2026-12-06', organic_position: 7 }],
       },
       'kw-dec': {
         window: [{ check_date: '2026-12-13', organic_position: 9, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
-        prev: { check_date: '2026-12-06', organic_position: 5 },
+        older: [{ check_date: '2026-12-06', organic_position: 5 }],
       },
-      'kw-new': {
+      'kw-missed': {
+        // Missed the Dec 6 Sunday run; only a 14-day-old Nov 29 snapshot exists — must NOT be reported as a 7-day change.
         window: [{ check_date: '2026-12-13', organic_position: 6, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
-        prev: undefined,
+        older: [{ check_date: '2026-11-29', organic_position: 14 }],
       },
     };
 
     const prevFilters = [];
     db.mockImplementation((table) => {
       if (table === 'seo_target_keywords') {
-        const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve([kwImproving, kwDeclining, kwNew]) };
+        const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve([kwImproving, kwDeclining, kwMissedWeek]) };
         return q;
       }
       if (table === 'seo_rank_history') {
         let kwId = null;
-        let op = null;
-        let bound = null;
+        const dateBounds = [];
         const q = {
           where(col, a, b) {
             if (col === 'keyword_id') kwId = a;
-            else if (col === 'check_date') { op = a; bound = b; }
+            else if (col === 'check_date') dateBounds.push({ op: a, bound: b });
             return q;
           },
           orderBy() { return q; },
           first() {
-            prevFilters.push({ kwId, op, bound });
-            return Promise.resolve(historyByKw[kwId]?.prev);
+            prevFilters.push({ kwId, dateBounds });
+            const lt = dateBounds.find((c) => c.op === '<')?.bound;
+            const gte = dateBounds.find((c) => c.op === '>=')?.bound;
+            const match = (historyByKw[kwId]?.older || []).find(
+              (r) => (!lt || r.check_date < lt) && (!gte || r.check_date >= gte),
+            );
+            return Promise.resolve(match);
           },
           then(resolve) {
             return Promise.resolve(historyByKw[kwId]?.window || []).then(resolve);
@@ -294,14 +299,14 @@ describe('checkKeyword', () => {
 
     const res = await tracker.getDashboard(7);
     expect(prevFilters).toEqual([
-      { kwId: 'kw-imp', op: '<', bound: '2026-12-13' },
-      { kwId: 'kw-dec', op: '<', bound: '2026-12-13' },
-      { kwId: 'kw-new', op: '<', bound: '2026-12-13' },
+      { kwId: 'kw-imp', dateBounds: [{ op: '<', bound: '2026-12-13' }, { op: '>=', bound: '2026-12-06' }] },
+      { kwId: 'kw-dec', dateBounds: [{ op: '<', bound: '2026-12-13' }, { op: '>=', bound: '2026-12-06' }] },
+      { kwId: 'kw-missed', dateBounds: [{ op: '<', bound: '2026-12-13' }, { op: '>=', bound: '2026-12-06' }] },
     ]);
-    expect(res.rankings.map((r) => ({ id: r.id, pos: r.currentPosition, delta: r.delta, trend: r.trend }))).toEqual([
-      { id: 'kw-imp', pos: 4, delta: 3, trend: 'improving' },
-      { id: 'kw-dec', pos: 9, delta: -4, trend: 'declining' },
-      { id: 'kw-new', pos: 6, delta: 0, trend: 'stable' },
+    expect(res.rankings.map((r) => ({ id: r.id, pos: r.currentPosition, delta: r.delta, trend: r.trend, history: r.history }))).toEqual([
+      { id: 'kw-imp', pos: 4, delta: 3, trend: 'improving', history: [{ date: '2026-12-13', position: 4 }, { date: '2026-12-06', position: 7 }] },
+      { id: 'kw-dec', pos: 9, delta: -4, trend: 'declining', history: [{ date: '2026-12-13', position: 9 }, { date: '2026-12-06', position: 5 }] },
+      { id: 'kw-missed', pos: 6, delta: 0, trend: 'stable', history: [{ date: '2026-12-13', position: 6 }] },
     ]);
     expect(res.summary).toEqual({ total: 3, improving: 1, declining: 1, stable: 1, inMapPack: 1 });
   });

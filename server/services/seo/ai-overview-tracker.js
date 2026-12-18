@@ -11,9 +11,31 @@ function hasPopulatedSerpRow(row) {
   return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
 }
 
+async function persistTodayAiOverview(keywordId, today, todayRow, items, wavesCited, sources) {
+  if (todayRow?.id) {
+    await db('seo_rank_history').where('id', todayRow.id).update({
+      ai_overview_cited: wavesCited,
+      ai_overview_sources: JSON.stringify(sources),
+    });
+    return;
+  }
+  const { parseSerpSnapshot } = RankTracker._private || {};
+  const snapshot = parseSerpSnapshot ? parseSerpSnapshot(items) : null;
+  await db('seo_rank_history').insert({
+    keyword_id: keywordId,
+    check_date: today,
+    organic_position: snapshot ? snapshot.organicPosition : null,
+    map_pack_position: snapshot ? snapshot.mapPackPosition : null,
+    serp_features: JSON.stringify(snapshot ? snapshot.serpFeatures : { ai_overview: true }),
+    ai_overview_cited: wavesCited,
+    ai_overview_sources: JSON.stringify(sources),
+    competitor_positions: JSON.stringify(snapshot ? snapshot.competitorPositions : []),
+  }).onConflict(['keyword_id', 'check_date']).merge();
+}
+
 class AIOverviewTracker {
   async checkKeyword(kw, today) {
-    // RankTracker runs at 2:00 AM ET and already parses AI Overviews from the same
+    // RankTracker runs at 5:05 AM ET Sunday and already parses AI Overviews from the same
     // DataForSEO organic SERP response. Reuse today's row instead of paying twice.
     const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
     if (hasPopulatedSerpRow(todayRow)) {
@@ -33,16 +55,7 @@ class AIOverviewTracker {
     const { sources, wavesCited } = extractAiOverviewSources
       ? extractAiOverviewSources(aio)
       : { sources: [], wavesCited: false };
-    const latest = todayRow || await db('seo_rank_history')
-      .where('keyword_id', kw.id)
-      .orderBy('check_date', 'desc')
-      .first();
-    if (latest) {
-      await db('seo_rank_history').where('id', latest.id).update({
-        ai_overview_cited: wavesCited,
-        ai_overview_sources: JSON.stringify(sources),
-      });
-    }
+    await persistTodayAiOverview(kw.id, today, todayRow, items, wavesCited, sources);
     return { reused: false, cited: wavesCited };
   }
 

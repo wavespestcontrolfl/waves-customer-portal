@@ -1,4 +1,5 @@
 const mockUpdates = [];
+const mockInserts = [];
 let mockHistoryRow = null;
 const mockKeywords = [
   { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 },
@@ -29,6 +30,10 @@ jest.mock('../models/db', () => {
           mockUpdates.push(payload);
           return 1;
         }),
+        insert: jest.fn((payload) => {
+          mockInserts.push(payload);
+          return { onConflict: jest.fn(() => ({ merge: jest.fn(async () => [1]) })) };
+        }),
       };
       return chain;
     }
@@ -45,6 +50,7 @@ const AIOverviewTracker = require('../services/seo/ai-overview-tracker');
 
 beforeEach(() => {
   mockUpdates.length = 0;
+  mockInserts.length = 0;
   mockHistoryRow = null;
   jest.clearAllMocks();
 });
@@ -68,27 +74,60 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(mockUpdates).toHaveLength(0);
   });
 
-  test('falls back to DataForSEO only when today row is missing and counts answer-element citations', async () => {
-    let calls = 0;
+  test('inserts a separate same-day row instead of overwriting Sunday history when today row is missing', async () => {
     mockHistoryRow = (whereArg) => {
       if (whereArg && whereArg.check_date) return null; // no row for today
-      calls++;
-      return { id: `latest-${calls}` };
+      return { id: 'sunday-historical-row' };
+    };
+    dataforseo.serpOrganic.mockResolvedValue({
+      tasks: [{
+        result: [{
+          items: [
+            { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 3 },
+            {
+              type: 'ai_overview',
+              references: [
+                { domain: 'www.orkin.com', url: 'https://www.orkin.com/fl', title: 'Orkin' },
+              ],
+              items: [{
+                type: 'ai_overview_element',
+                text: 'Waves Pest Control handles Sarasota termites.',
+                references: [
+                  { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/termite-control-sarasota-fl/', title: 'Termite Control Sarasota' },
+                ],
+              }],
+            },
+          ],
+        }],
+      }],
+    });
+
+    const res = await AIOverviewTracker.trackDaily();
+
+    expect(res).toEqual({ checked: 2, cited: 2, reused: 0 });
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(2);
+    expect(mockUpdates).toHaveLength(0);
+    expect(mockInserts).toHaveLength(2);
+    expect(mockInserts[0].keyword_id).toBe('kw-1');
+    expect(mockInserts[0].organic_position).toBe(3);
+    expect(mockInserts[0].ai_overview_cited).toBe(true);
+    expect(JSON.parse(mockInserts[0].ai_overview_sources)[0]).toMatchObject({ domain: 'wavespestcontrol.com', cited: true });
+  });
+
+  test('updates today unpopulated row in place without touching older rows', async () => {
+    mockHistoryRow = (whereArg) => {
+      if (whereArg && whereArg.check_date) return { id: `today-${whereArg.keyword_id}`, serp_features: '{}' };
+      return null;
     };
     dataforseo.serpOrganic.mockResolvedValue({
       tasks: [{
         result: [{
           items: [{
             type: 'ai_overview',
-            references: [
-              { domain: 'www.orkin.com', url: 'https://www.orkin.com/fl', title: 'Orkin' },
-            ],
             items: [{
               type: 'ai_overview_element',
-              text: 'Waves Pest Control handles Sarasota termites.',
-              references: [
-                { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/termite-control-sarasota-fl/', title: 'Termite Control Sarasota' },
-              ],
+              text: 'Waves Pest Control handles Bradenton pests.',
+              references: [{ domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/', title: 'Waves' }],
             }],
           }],
         }],
@@ -98,10 +137,9 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     const res = await AIOverviewTracker.trackDaily();
 
     expect(res).toEqual({ checked: 2, cited: 2, reused: 0 });
-    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(2);
     expect(mockUpdates).toHaveLength(2);
+    expect(mockInserts).toHaveLength(0);
     expect(mockUpdates[0].ai_overview_cited).toBe(true);
-    expect(JSON.parse(mockUpdates[0].ai_overview_sources)[0]).toMatchObject({ domain: 'wavespestcontrol.com', cited: true });
   });
 
   test('getDashboard excludes explicitly uncited potential sources from citationCounts while keeping metadata', async () => {

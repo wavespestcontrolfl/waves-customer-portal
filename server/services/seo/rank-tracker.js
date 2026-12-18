@@ -246,13 +246,16 @@ function parseSerpSnapshot(items) {
   };
 }
 
-async function loadDashboardBaseline(keywordId, history) {
+async function loadDashboardBaseline(keywordId, history, days) {
   if (history.length > 1) return history[history.length - 1];
   const latestDate = dateOnlyString(history[0]?.check_date);
   if (!latestDate) return null;
+  const spanDays = Math.max(Number(days) || 7, 7);
+  const earliestBaseline = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
   const prior = await db('seo_rank_history')
     .where('keyword_id', keywordId)
     .where('check_date', '<', latestDate)
+    .where('check_date', '>=', earliestBaseline)
     .orderBy('check_date', 'desc')
     .first();
   return prior || null;
@@ -410,8 +413,9 @@ class RankTracker {
         .orderBy('check_date', 'desc');
 
       const latest = history[0] || null;
-      const baseline = await loadDashboardBaseline(kw.id, history);
+      const baseline = await loadDashboardBaseline(kw.id, history, days);
       const delta = rankDelta(latest, baseline);
+      const trendHistory = history.length === 1 && baseline ? [...history, baseline] : history;
 
       rankings.push({
         ...kw,
@@ -423,7 +427,7 @@ class RankTracker {
         serpFeatures: latest?.serp_features,
         aiOverviewCited: latest?.ai_overview_cited,
         competitorPositions: latest?.competitor_positions,
-        history: history.map(h => ({ date: h.check_date, position: h.organic_position })),
+        history: trendHistory.map(h => ({ date: h.check_date, position: h.organic_position })),
       });
     }
 
@@ -438,6 +442,7 @@ class RankTracker {
 module.exports = new RankTracker();
 module.exports._private = {
   pageFacts,
+  parseSerpSnapshot,
   resultHost,
   resolveItemHost,
   findMapPackPosition,
