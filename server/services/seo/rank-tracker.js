@@ -354,23 +354,18 @@ async function writeDailyRankDropAlert(today) {
   return { drops, recorded };
 }
 
-async function runDailyRankDropRefreshOnce(today, options = {}) {
-  const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts > 0
-    ? options.maxAttempts
-    : ALERT_LOCK_MAX_ATTEMPTS;
-  const retryDelayMs = Number.isFinite(options.retryDelayMs) && options.retryDelayMs >= 0
-    ? options.retryDelayMs
-    : ALERT_LOCK_RETRY_DELAY_MS;
+async function runDailyRankDropRefreshOnce(today, options) {
+  const maxAttempts = options?.maxAttempts ?? ALERT_LOCK_MAX_ATTEMPTS;
+  const retryDelayMs = options?.retryDelayMs ?? ALERT_LOCK_RETRY_DELAY_MS;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const lockRes = await runExclusive(`seo-rank-drops:${today}`, () => writeDailyRankDropAlert(today), { recordHealth: false });
-    if (lockRes && !lockRes.skipped) {
-      return lockRes.recorded ? (lockRes.drops || []) : [];
-    }
-    if (lockRes?.reason === 'lease_held' && attempt < maxAttempts) {
+    if (lockRes && !lockRes.skipped) return lockRes.recorded ? lockRes.drops : [];
+    const reason = lockRes?.reason || 'unknown';
+    if (reason === 'lease_held' && attempt < maxAttempts) {
       await sleep(retryDelayMs * attempt);
       continue;
     }
-    logger.warn(`[rank-tracker] skipped daily rank-drop alert refresh (${lockRes?.reason || 'unknown'}) for ${today}`);
+    logger.warn(`[rank-tracker] skipped daily rank-drop alert refresh (${reason}) for ${today}`);
     return [];
   }
   return [];
