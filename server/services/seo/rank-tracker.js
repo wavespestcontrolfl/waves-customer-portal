@@ -441,6 +441,7 @@ class RankTracker {
 
 module.exports = new RankTracker();
 module.exports._private = {
+  extractSerpResultItems,
   pageFacts,
   parseSerpSnapshot,
   resultHost,

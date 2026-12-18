@@ -1,5 +1,6 @@
 const mockUpdates = [];
 const mockInserts = [];
+const mockMerges = [];
 let mockHistoryRow = null;
 const mockKeywords = [
   { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 },
@@ -32,13 +33,21 @@ jest.mock('../models/db', () => {
         }),
         insert: jest.fn((payload) => {
           mockInserts.push(payload);
-          return { onConflict: jest.fn(() => ({ merge: jest.fn(async () => [1]) })) };
+          return {
+            onConflict: jest.fn((cols) => ({
+              merge: jest.fn(async (mergeSpec) => {
+                mockMerges.push({ cols, mergeSpec });
+                return [1];
+              }),
+            })),
+          };
         }),
       };
       return chain;
     }
     throw new Error(`Unexpected table ${table}`);
   });
+  fn.raw = jest.fn((sql) => ({ __raw: sql }));
   fn.schema = { hasTable: jest.fn(async () => true) };
   return fn;
 });
@@ -51,6 +60,7 @@ const AIOverviewTracker = require('../services/seo/ai-overview-tracker');
 beforeEach(() => {
   mockUpdates.length = 0;
   mockInserts.length = 0;
+  mockMerges.length = 0;
   mockHistoryRow = null;
   jest.clearAllMocks();
 });
@@ -114,7 +124,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(JSON.parse(mockInserts[0].ai_overview_sources)[0]).toMatchObject({ domain: 'wavespestcontrol.com', cited: true });
   });
 
-  test('updates today unpopulated row in place without touching older rows', async () => {
+  test('upserts today unpopulated shell row via conflict-safe merge that preserves concurrent populated rank snapshots', async () => {
     mockHistoryRow = (whereArg) => {
       if (whereArg && whereArg.check_date) return { id: `today-${whereArg.keyword_id}`, serp_features: '{}' };
       return null;
@@ -137,9 +147,47 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     const res = await AIOverviewTracker.trackDaily();
 
     expect(res).toEqual({ checked: 2, cited: 2, reused: 0 });
-    expect(mockUpdates).toHaveLength(2);
-    expect(mockInserts).toHaveLength(0);
-    expect(mockUpdates[0].ai_overview_cited).toBe(true);
+    expect(mockUpdates).toHaveLength(0);
+    expect(mockInserts).toHaveLength(2);
+    expect(mockMerges).toHaveLength(2);
+    expect(mockMerges[0].cols).toEqual(['keyword_id', 'check_date']);
+    expect(mockMerges[0].mergeSpec.organic_position.__raw).toContain('ELSE seo_rank_history.organic_position END');
+    expect(mockMerges[0].mergeSpec.serp_features.__raw).toContain('ELSE seo_rank_history.serp_features END');
+    expect(mockMerges[0].mergeSpec.competitor_positions.__raw).toContain('ELSE seo_rank_history.competitor_positions END');
+  });
+
+  test('persists valid searches returning no AI Overview so dashboard clears stale citations and same-day reruns reuse the row, while skipping failed API responses', async () => {
+    const storedToday = new Map();
+    mockHistoryRow = (whereArg) => {
+      if (whereArg && whereArg.check_date) return storedToday.get(whereArg.keyword_id) || null;
+      return { id: 'sunday-cited', ai_overview_cited: true };
+    };
+    // Valid SERP with no AI Overview for kw-1; failed/null API response for kw-2.
+    dataforseo.serpOrganic
+      .mockResolvedValueOnce({
+        tasks: [{
+          result: [{
+            items: [{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 4 }],
+          }],
+        }],
+      })
+      .mockResolvedValueOnce(null);
+
+    const first = await AIOverviewTracker.trackDaily();
+    expect(first).toEqual({ checked: 2, cited: 0, reused: 0 });
+    expect(mockInserts).toHaveLength(1);
+    expect(mockInserts[0].keyword_id).toBe('kw-1');
+    expect(mockInserts[0].organic_position).toBe(4);
+    expect(mockInserts[0].ai_overview_cited).toBe(false);
+    expect(JSON.parse(mockInserts[0].ai_overview_sources)).toEqual([]);
+    expect(JSON.parse(mockInserts[0].serp_features)).toMatchObject({ ai_overview: false });
+
+    // Simulate today's persisted row now present in DB: second same-day scan reuses kw-1 at $0.
+    storedToday.set('kw-1', mockInserts[0]);
+    dataforseo.serpOrganic.mockResolvedValueOnce(null); // kw-2 still fails
+    const second = await AIOverviewTracker.trackDaily();
+    expect(second).toEqual({ checked: 2, cited: 0, reused: 1 });
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3); // only kw-2 retried, kw-1 reused
   });
 
   test('getDashboard excludes explicitly uncited potential sources from citationCounts while keeping metadata', async () => {

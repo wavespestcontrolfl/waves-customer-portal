@@ -11,26 +11,34 @@ function hasPopulatedSerpRow(row) {
   return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
 }
 
-async function persistTodayAiOverview(keywordId, today, todayRow, items, wavesCited, sources) {
-  if (todayRow?.id) {
-    await db('seo_rank_history').where('id', todayRow.id).update({
-      ai_overview_cited: wavesCited,
-      ai_overview_sources: JSON.stringify(sources),
-    });
-    return;
-  }
+const UNPOPULATED_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
+
+async function persistTodayAiOverview(keywordId, today, items, wavesCited, sources, hasAio) {
   const { parseSerpSnapshot } = RankTracker._private || {};
   const snapshot = parseSerpSnapshot ? parseSerpSnapshot(items) : null;
+  const serpFeaturesJson = JSON.stringify(snapshot ? snapshot.serpFeatures : { ai_overview: hasAio });
+  const sourcesJson = JSON.stringify(sources);
+  const competitorsJson = JSON.stringify(snapshot ? snapshot.competitorPositions : []);
+
   await db('seo_rank_history').insert({
     keyword_id: keywordId,
     check_date: today,
     organic_position: snapshot ? snapshot.organicPosition : null,
     map_pack_position: snapshot ? snapshot.mapPackPosition : null,
-    serp_features: JSON.stringify(snapshot ? snapshot.serpFeatures : { ai_overview: true }),
+    serp_features: serpFeaturesJson,
     ai_overview_cited: wavesCited,
-    ai_overview_sources: JSON.stringify(sources),
-    competitor_positions: JSON.stringify(snapshot ? snapshot.competitorPositions : []),
-  }).onConflict(['keyword_id', 'check_date']).merge();
+    ai_overview_sources: sourcesJson,
+    competitor_positions: competitorsJson,
+  }).onConflict(['keyword_id', 'check_date']).merge({
+    // Preserve any concurrent populated RankTracker snapshot on conflict; only fill
+    // unpopulated shell rows so overlapping manual/scheduled scans cannot clobber ranks.
+    organic_position: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(seo_rank_history.organic_position, EXCLUDED.organic_position) ELSE seo_rank_history.organic_position END`),
+    map_pack_position: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(seo_rank_history.map_pack_position, EXCLUDED.map_pack_position) ELSE seo_rank_history.map_pack_position END`),
+    serp_features: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.serp_features ELSE seo_rank_history.serp_features END`),
+    ai_overview_cited: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_cited ELSE seo_rank_history.ai_overview_cited END`),
+    ai_overview_sources: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN EXCLUDED.ai_overview_sources ELSE seo_rank_history.ai_overview_sources END`),
+    competitor_positions: db.raw(`CASE WHEN ${UNPOPULATED_ROW_SQL} THEN COALESCE(NULLIF(seo_rank_history.competitor_positions, '[]'::jsonb), EXCLUDED.competitor_positions) ELSE seo_rank_history.competitor_positions END`),
+  });
 }
 
 class AIOverviewTracker {
@@ -45,17 +53,19 @@ class AIOverviewTracker {
       return { reused: false, cited: false };
     }
 
-    const { findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
+    const { extractSerpResultItems, findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
     const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
     const data = await dataforseo.serpOrganic(kw.keyword, location);
-    const items = data?.tasks?.[0]?.result?.[0]?.items || [];
-    const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');
-    if (!aio) return { reused: false, cited: false };
+    const items = extractSerpResultItems
+      ? extractSerpResultItems(data)
+      : (data?.tasks?.[0]?.result?.[0] ? (data.tasks[0].result[0].items || []) : null);
+    if (!items) return { reused: false, cited: false };
 
-    const { sources, wavesCited } = extractAiOverviewSources
-      ? extractAiOverviewSources(aio)
+    const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');
+    const { sources, wavesCited } = aio
+      ? (extractAiOverviewSources ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false })
       : { sources: [], wavesCited: false };
-    await persistTodayAiOverview(kw.id, today, todayRow, items, wavesCited, sources);
+    await persistTodayAiOverview(kw.id, today, items, wavesCited, sources, Boolean(aio));
     return { reused: false, cited: wavesCited };
   }
 
