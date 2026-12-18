@@ -27,10 +27,11 @@ const CLAIMED_SEND_RES = [
     + `|\\b(?:(?!(?:\\b(?:where|${PASSIVE_SEND_OBJECT}s?)\\b)).){0,80}?`
     + `(?<!\\b(?:we|i|you|they|he|she)\\s+)`
     + `(?<!(?:[,;—–]|\\b(?:and|so|but|when|if|while|that)\\b)\\s*(?:(?:the|our|your|a)\\s+)?tech(?:nician)?s?\\s+)`
-    + `(?:\\b(?:is|are|(?:will|should|shall)\\s+be)\\s+(?:(?:also|already|just|now|currently|still)\\s+)?${PASSIVE_DELIVERY_PRED}|\\b(?:will|should|shall)\\s+(?:be\\s+(?:re-?sent|sent|texted|emailed)|arrive)\\b|(?:(?<!\\b(?:is|are|was|were|be|been|being|will|would|could|should|may|might)\\s+)\\b${EXPLICIT_DELIVERY_PRED})))`,
+    + `(?:\\b(?:is|are|(?:will|should|shall)\\s+be)\\s+(?:(?:also|already|just|now|currently|still)\\s+)?${PASSIVE_DELIVERY_PRED}|\\b(?:will|should|shall)\\s+(?:be\\s+(?:re-?sent|sent|texted|emailed)|arrive|come)\\b|(?:(?<!\\b(?:is|are|was|were|be|been|being|will|would|could|should|may|might)\\s+)\\b${EXPLICIT_DELIVERY_PRED})))`,
     'gi',
   ),
   new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:(?:be|going\\s+to|gonna|also|soon|just|now|gladly|happily|right\\s+away)\\s+){0,2}(?:re-?sending|re-?send|sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
+  new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+(?:me|us))\\s+(?:(?:be|going\\s+to|gonna|also|soon|just|now|gladly)\\s+){0,2}(?:have|having|get|getting)\\s+(?:a|an|the|your|our|that|this)\\b.{0,40}?\\b${PASSIVE_SEND_OBJECT}s?\\b.{0,20}?\\b(?:re-?sent|sent|texted|emailed)\\b`, 'gi'),
   new RegExp(`(?:^|[.!?\\n]\\s*)(?:re-?sending|sending|texting|emailing)\\b.{0,60}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
 ];
 const DELIVERED_URL_SRC = '(?:https?:\\/\\/\\S+\\/\\S+|\\b(?:[a-z0-9-]+\\.)+(?:com|net|org)\\/\\S+|\\/l\\/\\w+)';

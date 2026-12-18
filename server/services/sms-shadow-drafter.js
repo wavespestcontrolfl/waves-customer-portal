@@ -1838,7 +1838,7 @@ function pronounOnlyReportLane(text, context, coveredLanes) {
 // (offering the re-service when eligible), so only the true hand-offs — cancel / refund / dispute / damage,
 // plus legal and chemical/medical exposure, which the prompt's held categories cover — suppress the offer and
 // plain anger stays owed. With it OFF the prompt HOLDS complaints for a person, so anger suppresses it too.
-const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?:didn['’]?t|did\\s+not|never)\\s+(?:authorize|approve)\\s+(?:(?:this|that|the|a|any|my|our)\\s+)?(?:(?:duplicate|double|extra|second|other|new)\\s+)?(?:charges?|billings?|payments?|debits?|transactions?)|(?:charges?|billings?|payments?|debits?|transactions?)\\s+(?:(?:was|were|is|are)\\s+not|(?:wasn['’]t|weren['’]t|isn['’]t|aren['’]t))\\s+(?:authorized|approved|mine)|(?<!\\b(?:be|get|getting)\\s+)(?:charged|billed)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:charged|billed|charge|charging|bill|billing)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|incorrect\\w*|too\\s+much)|(?:duplicate|double|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:two|2)\\s+(?:charges?|billings?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|gone\\s+through|process(?:ed|ing)?|work(?:ed|ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|getting|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:has\\s+not|hasn['’]t|have\\s+not|haven['’]t)\\s+(?:gone\\s+through|processed|worked)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
+const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?:didn['’]?t|did\\s+not|never)\\s+(?:authoriz(?:e|ed)|approv(?:e|ed))\\s+(?:(?:this|that|the|a|any|my|our)\\s+)?(?:(?:duplicate|double|extra|second|other|new)\\s+)?(?:charges?|billings?|payments?|debits?|transactions?)|(?:charges?|billings?|payments?|debits?|transactions?)\\s+(?:(?:was|were|is|are)\\s+not|(?:wasn['’]t|weren['’]t|isn['’]t|aren['’]t))\\s+(?:authorized|approved|mine)|(?<!\\b(?:be|get|getting)\\s+)(?:charged|billed)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:charged|billed|charge|charging|bill|billing)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|incorrect\\w*|too\\s+much)|(?:duplicate|double|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:two|2)\\s+(?:charges?|billings?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|gone\\s+through|process(?:ed|ing)?|work(?:ed|ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|getting|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:has\\s+not|hasn['’]t|have\\s+not|haven['’]t)\\s+(?:gone\\s+through|processed|worked)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
 const BILLING_DISPUTE_RE = new RegExp(`\\b(?:${BILLING_DISPUTE_SOURCE})\\b`, 'i');
 // Epistemic uncertainty ("I don't know why my card was declined"), incredulity ("I can't believe you charged me twice"),
 // causal clause splits ("I can't pay because my card was declined"),
@@ -1852,12 +1852,21 @@ function stripNonEventNegations(text) {
     .replace(EPISTEMIC_UNCERTAINTY_LEAD_RE, (m) => ' '.repeat(m.length))
     .replace(NEGATED_REACTION_PRED_RE, (m) => ' '.repeat(m.length));
 }
+const FAILED_OUTBOUND_STATUS_RE = /^(?:failed|undelivered|canceled|cancelled)$/i;
+const AUTOMATED_OUTBOUND_TYPE_RE = /^(?:reminder|automated|system|campaign|drip|broadcast|en_route|on_the_way|review|survey)/i;
+function isHumanOutboundReplyToSender(m, sender) {
+  if (m.direction !== 'outbound') return false;
+  if (m.status && FAILED_OUTBOUND_STATUS_RE.test(String(m.status))) return false;
+  if (m.automated === true || AUTOMATED_OUTBOUND_TYPE_RE.test(String(m.messageType || m.message_type || m.source || ''))) return false;
+  return !(sender && m.toPhone && phoneIdentityKey(m.toPhone) !== sender);
+}
 function unansweredSameSenderTexts(inboundMessage, context, inboundPhone) {
   const texts = [String(inboundMessage || '')];
   const history = Array.isArray(context?.smsHistory) ? context.smsHistory : [];
   const sender = phoneIdentityKey(inboundPhone);
   for (const m of history) {
-    if (!m || m.direction === 'outbound') break;
+    if (!m) continue;
+    if (isHumanOutboundReplyToSender(m, sender)) break;
     if (m.direction !== 'inbound' || typeof m.body !== 'string' || !m.body.trim()) continue;
     if (sender && m.fromPhone && phoneIdentityKey(m.fromPhone) !== sender) continue;
     texts.push(m.body);
@@ -1908,16 +1917,16 @@ function reserviceRefusalAffirmed(text) {
 // clause-final bare "cancel" or a "cancel on Friday" reads as intent only when its subject is the customer. Requests with the tech as the
 // ADDRESSEE ("can you cancel on Friday", "I told you to cancel") have no past / obligation lead and stay requests.
 const RESERVICE_CANCEL_DESCRIBED_RE = /\b(?:(?:(?:your|the|a|our)\s+)?(?:tech\w*|office|team|crew|company|staff|dispatcher|rep|guy|lady|girl|person|someone|somebody|they|he|she|you|u|waves)|(?:i|we)(?=\s+(?:(?:already|just)\s+)?had\s+to\b))\s+(?:(?:already|just|always|never|also|actually|then)\s+)*(?:had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+(?:(?:(?:already|just|always|never|also|actually|then|had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+){0,2})(?:to\s+)?cancel(?:l?ing)?\b/gi;
-function reserviceOfferSuppressed(inboundMessage, context) {
+function reserviceOfferSuppressed(inboundMessage, context, inboundPhone) {
   const text = stripNonEventNegations(String(inboundMessage || '').replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length)));
   // Codex round-24 P2: only an AFFIRMED hand-off clause suppresses the offer — "I don't need a refund" or
   // "I don't want to cancel" mentions the term to negate it (the scheduler's clause-level negation rule).
   return require('./reservice-scheduler').mentionsAffirmed(text, RESERVICE_HANDOFF_WITH_ANGER_RE)
-    || billingDisputeAffirmed(inboundMessage, context)
+    || billingDisputeAffirmed(inboundMessage, context, inboundPhone)
     || reserviceRefusalAffirmed(inboundMessage);
 }
-function reserviceOfferOwed({ inboundMessage, lanes, context }) {
-  if (reserviceOfferSuppressed(inboundMessage, context)) return false;
+function reserviceOfferOwed({ inboundMessage, lanes, context, inboundPhone }) {
+  if (reserviceOfferSuppressed(inboundMessage, context, inboundPhone)) return false;
   // Codex round-36 P2: the owed lane is the RESOLVED reported lane — pest OR lawn (turf insects: "Chinch bugs are back") — when it is
   // eligible, so the customer gets the link instead of neither the link nor times (OPEN TIMES are skipped for a deciding lane).
   return reportedReportLanes({ inboundMessage, context, lanes }).length > 0;
@@ -2030,9 +2039,9 @@ function reserviceLaneSlotGuard({ factsBlock, inboundMessage, context, offeredTi
 // Codex round-42 P2: judged per NON-bookable reported lane EVEN WHEN another reported lane owes an offer ("Ants and chinch bugs are back"
 // with pest bookable and lawn booked: the offer for pest does not excuse ignoring the lawn appointment). Skipped for a pure promise with no
 // bookable lane reported (the promise checks below report that with their own wording).
-function reserviceStateReplyFault({ reply, factsBlock, inboundMessage, context, actions, promise = false }) {
+function reserviceStateReplyFault({ reply, factsBlock, inboundMessage, context, inboundPhone, actions, promise = false }) {
   const covered = factsCoveredReserviceLanes(factsBlock);
-  if (!pestReportSignal(inboundMessage, context, covered) || reserviceOfferSuppressed(inboundMessage)) return null;
+  if (!pestReportSignal(inboundMessage, context, covered) || reserviceOfferSuppressed(inboundMessage, context, inboundPhone)) return null;
   const eligible = eligibleReserviceLanes(factsBlock);
   const reportedAll = reportedLaneSet(inboundMessage, context, covered);
   const reported = reportedAll.filter((lane) => !eligible.includes(lane));
@@ -2059,7 +2068,7 @@ const OWED_RESERVICE_OFFER_MSG = Object.freeze({
   true: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (note they are covered for a free re-service, offer 2–3 times from FREE RE-SERVICE OPENINGS if present or ask where/how many if not, never promise a teammate will text or send a link, and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
   false: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (note they are covered for a free re-service and ask where/how many, never say a link is being sent or promise a teammate will text one, and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
 });
-function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMessage, offeredTimes, context }) {
+function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMessage, inboundPhone, offeredTimes, context }) {
   if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return { ok: true, violations: [] };
   const text = String(reply || '');
   const actions = [].concat(intendedActions || []);
@@ -2076,13 +2085,13 @@ function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMes
   const planCustomer = !reserviceFactShowsNoPlan(factsBlock);
   const promise = isReserviceOfferPromise(planCustomer ? text : withoutGenericInspections(text));
   // Codex round-42 P2: the booked / link-down state replies are checked for every non-bookable reported lane, owed offer or not
-  const stateFault = reserviceStateReplyFault({ reply: text, factsBlock, inboundMessage, context, actions, promise });
+  const stateFault = reserviceStateReplyFault({ reply: text, factsBlock, inboundMessage, context, inboundPhone, actions, promise });
   if (stateFault) return { ok: false, violations: [stateFault] };
   if (!promise) {
     // Codex round-27 P2: when the offer is OWED, the link ACTION alone is not the customer-facing offer — a
     // generic "Sorry to hear that" plus send_reservice_link tells the customer nothing. The reply must carry
     // recognizable offer / send-link wording (the detector may still miss its exact phrasing).
-    const owed = reserviceOfferOwed({ inboundMessage, lanes: eligibleReserviceLanes(factsBlock), context });
+    const owed = reserviceOfferOwed({ inboundMessage, lanes: eligibleReserviceLanes(factsBlock), context, inboundPhone });
     if (owed && !(reserviceCarriesLinkAction(actions) && reserviceReplyHasOfferWording(text))) {
       return { ok: false, violations: [OWED_RESERVICE_OFFER_MSG[Boolean(smsPromptB1Live())]] };
     }
@@ -5559,7 +5568,7 @@ function validateBillingDisputeHandling({ reply, inboundMessage = '', intendedAc
   return { ok: violations.length === 0, violations };
 }
 function abstainAllowed({ parsed, factsBlock, inboundMessage, context, inboundPhone }) {
-  const owed = validateReserviceOffer({ reply: '', factsBlock, intendedActions: parsed.intended_actions, inboundMessage, offeredTimes: parsed.offered_times, context });
+  const owed = validateReserviceOffer({ reply: '', factsBlock, intendedActions: parsed.intended_actions, inboundMessage, inboundPhone, offeredTimes: parsed.offered_times, context });
   if (!owed.ok) return false;
   return validateBillingDisputeHandling({ reply: '', inboundMessage, intendedActions: parsed.intended_actions, context, inboundPhone }).ok;
 }
@@ -6748,7 +6757,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
       singlePassCheck.ok = false;
       singlePassCheck.violations.push('the reply does not name each declared day next to its offered time');
     }
-    const singlePassReservice = validateReserviceOffer({ reply: parsed?.reply, factsBlock, intendedActions: parsed?.intended_actions, inboundMessage, offeredTimes: parsed?.offered_times, context });
+    const singlePassReservice = validateReserviceOffer({ reply: parsed?.reply, factsBlock, intendedActions: parsed?.intended_actions, inboundMessage, inboundPhone, offeredTimes: parsed?.offered_times, context });
     if (!singlePassReservice.ok) {
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassReservice.violations);
@@ -6804,7 +6813,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     // revise/verify loop below via a synthesized verdict, exactly like an
     // LLM-caught fact-check miss.
     const timesCheck = validateOfferedTimes({ offeredTimes: parsed.offered_times, openTimesDays: offerDays, reply: parsed.reply, factsBlock });
-    const reserviceCheck = validateReserviceOffer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, inboundMessage, offeredTimes: parsed.offered_times, context });
+    const reserviceCheck = validateReserviceOffer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, inboundMessage, inboundPhone, offeredTimes: parsed.offered_times, context });
     const complianceCheck = validateComplianceCopy({ reply: parsed.reply, factsBlock, inboundMessage: askedTexts, bankAt });
     const liveEtaCheck = validateLiveEtaMinutes({ reply: parsed.reply, factsBlock, liveEtaStopCount: countEnRouteEtaStops(context), techNames: techNamesFromContext(context) });
     // Payment status (owner ruling 2026-10-01): only a word-for-word copy of a rendered "Payment status sentences" line may state one.

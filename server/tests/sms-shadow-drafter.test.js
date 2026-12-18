@@ -1370,6 +1370,8 @@ describe('draft kinds', () => {
         'Your booking link is coming shortly by text.',
         'Your link is coming in a separate text.',
         'Your payment link will arrive by text.',
+        'Your payment link will come by text.',
+        "We'll have the link sent to you shortly.",
         'Your booking link is being texted to you.',
         'Your report is coming soon via email.',
         'Your report is being emailed now.',
@@ -1413,6 +1415,8 @@ describe('draft kinds', () => {
         'Your booking link is coming.',
         'Your link is coming in a separate text.',
         'Your payment link will arrive by text.',
+        'Your payment link will come by text.',
+        "We'll have the link sent to you shortly.",
         'Your booking link is being texted to you.',
         'A teammate will resend your pay link.',
         "I'll have a teammate text you the pay link.",
@@ -1488,6 +1492,8 @@ describe('draft kinds', () => {
         "I can't believe you charged me twice.",
         "I didn't authorize the duplicate charge.",
         "I didn't authorize this charge.",
+        'I never authorized this charge.',
+        'I never approved this payment.',
         'This charge was not authorized.',
         "This charge isn't mine.",
         "I can't pay because my card was declined.",
@@ -1502,9 +1508,12 @@ describe('draft kinds', () => {
         }).ok).toBe(false);
       }
 
-      // Unanswered prior dispute from the same sender carries into a follow-up text ("What should I do?")
+      // Unanswered prior dispute from the same sender carries through failed/automated/other-phone outbounds
       const priorDisputeCtx = {
         smsHistory: [
+          { direction: 'outbound', toPhone: '+19415551234', status: 'failed', body: 'Failed send' },
+          { direction: 'outbound', toPhone: '+19415551234', messageType: 'reminder', body: 'Visit reminder' },
+          { direction: 'outbound', toPhone: '+19415559999', body: 'Reply to spouse' },
           { direction: 'inbound', fromPhone: '+19415551234', body: 'You charged my card twice.' },
         ],
       };
@@ -1516,6 +1525,17 @@ describe('draft kinds', () => {
         inboundPhone: '+19415551234',
         intendedActions: [{ type: 'send_payment_link' }],
       }).ok).toBe(false);
+
+      // Already-booked re-service beside an unanswered prior dispute still allows ABSTAIN + needs_person (no deadlock)
+      const { validateReserviceOffer } = require('../services/sms-shadow-drafter');
+      expect(validateReserviceOffer({
+        reply: '',
+        factsBlock: 'FREE RE-SERVICE: pest already booked (2026-06-16, 9:00 AM - 11:00 AM) — their free re-service for that line is already on the schedule',
+        context: { ...priorDisputeCtx, serviceHistory: [{ type: 'Quarterly Pest', date: '2026-05-20' }] },
+        inboundMessage: 'The ants are still back.',
+        inboundPhone: '+19415551234',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      }).ok).toBe(true);
 
       const abstain = validateReplyPromises({
         reply: '',
