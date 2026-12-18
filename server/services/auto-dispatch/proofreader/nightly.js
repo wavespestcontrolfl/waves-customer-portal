@@ -50,6 +50,7 @@ const logger = require('../../logger');
 // (notification-service.js safeErrorSummary; Codex #6313 r22).
 const safeError = (err) => require('../../notification-service').safeErrorSummary(err);
 const { toDateStr } = require('../dates');
+const { dateOnlyString } = require('../../../utils/date-only');
 
 const KEY_PREFIX = 'auto-dispatch-proofreader:';
 const RESOLVED_TITLE = 'Move check alert resolved';
@@ -141,7 +142,8 @@ function formatUnreadEvidence(unread = []) {
     if (!item || typeof item !== 'object') continue;
     const reason = UNREAD_REASON_LABELS[item.reason] || item.reason || 'unreadable record';
     const chan = item.channel ? `${item.channel}` : '';
-    const when = item.at ? ` (${String(item.at).slice(0, 10)})` : '';
+    const whenDate = dateOnlyString(item.at);
+    const when = whenDate ? ` (${whenDate})` : '';
     const text = chan && !reason.includes(chan) ? `${reason} in ${chan}${when}` : `${reason}${when}`;
     if (!seen.has(text)) { seen.add(text); parts.push(text); }
     if (parts.length >= 3) break;
