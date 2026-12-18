@@ -716,8 +716,10 @@ async function claimDueScheduledEstimates(now) {
   return result.rows || [];
 }
 
-function retimeUnstartedScheduleReviews(rawData, oldIso, nextIso) {
+function buildDeferredEstimateData(rawData, oldIso, nextIso, reviewedSchedule) {
   const data = typeof rawData === 'string' ? JSON.parse(rawData) : (rawData && typeof rawData === 'object' ? { ...rawData } : {});
+  const original = data.yardFindingOriginalScheduledAt || oldIso;
+  if (!reviewedSchedule) return JSON.stringify({ ...data, ...(original ? { yardFindingOriginalScheduledAt: original } : {}) });
   const attempts = Array.isArray(data.manualSendAttempts) ? data.manualSendAttempts : [];
   let matched = false;
   const nextAttempts = attempts.map((entry) => {
@@ -726,7 +728,9 @@ function retimeUnstartedScheduleReviews(rawData, oldIso, nextIso) {
     matched = true;
     return { ...entry, scheduleReview: { ...entry.scheduleReview, scheduledAt: nextIso } };
   });
-  return matched && !nextAttempts.includes(null) ? JSON.stringify({ ...data, manualSendAttempts: nextAttempts }) : null;
+  return matched && !nextAttempts.includes(null)
+    ? JSON.stringify({ ...data, ...(original ? { yardFindingOriginalScheduledAt: original } : {}), manualSendAttempts: nextAttempts })
+    : null;
 }
 async function deferScheduledEstimateSend(est, err, reviewedSchedule) {
   if (!(err?.deferTo instanceof Date) || Number.isNaN(err.deferTo.getTime())) return false;
@@ -734,11 +738,11 @@ async function deferScheduledEstimateSend(est, err, reviewedSchedule) {
   return db.transaction(async (trx) => {
     const locked = await trx('estimates').where({ id: est.id, status: 'sending' }).forUpdate().first('id', 'scheduled_send_attempts', 'estimate_data');
     if (!locked) return false;
-    const nextData = reviewedSchedule ? retimeUnstartedScheduleReviews(locked.estimate_data, oldIso, nextIso) : undefined;
-    if (reviewedSchedule && !nextData) return false;
+    const nextData = buildDeferredEstimateData(locked.estimate_data, oldIso, nextIso, reviewedSchedule);
+    if (!nextData) return false;
     logger.info(`Scheduled estimate ${est.id} deferred to ${nextIso}: ${err.message}`);
     await trx('estimates').where({ id: est.id, status: 'sending' }).update({
-      status: 'scheduled', scheduled_at: err.deferTo, ...(nextData ? { estimate_data: nextData } : {}),
+      status: 'scheduled', scheduled_at: err.deferTo, estimate_data: nextData,
       scheduled_send_attempts: Math.max(0, Number(locked.scheduled_send_attempts || 1) - 1), last_send_error: null, updated_at: trx.fn.now(),
     });
     return true;

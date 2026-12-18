@@ -142,11 +142,12 @@ function isEstimateHiddenForCustomerPhoto(estimate, now = new Date()) {
   return Number.isFinite(exp) && exp < now.getTime();
 }
 function wrapDraftPhoto(flag, preview, estimate) { const d = buildFrozenPayload(flag, new Date().toISOString(), estimate); return d ? { src: d, preview } : null; }
+const isFrozenFresh = (frozen, data) => { const last = timeMs(data?.deliveryState?.lastDeliveredAt); return !Number.isFinite(last) || (Number.isFinite(timeMs(frozen?.deliveredAt)) && timeMs(frozen.deliveredAt) >= last); };
 function selectPhotoSource(estimate, data, opts) {
   if (!photoEligibleFromFlag(data.fieldSpotFlag) || data.fieldFindingPhotoFrozen?.removed === true) return null;
   if (isDeliveryPdfPass(estimate, opts)) return wrapDraftPhoto(data.fieldSpotFlag, false, estimate);
   const frozen = data.fieldFindingPhotoFrozen;
-  if (safeFieldFindingPhotoKey(frozen?.photoKey, frozen?.serviceId || null) && matchesBoundScope(frozen, estimate)) return { src: frozen, preview: false };
+  if (isFrozenFresh(frozen, data) && safeFieldFindingPhotoKey(frozen?.photoKey, frozen?.serviceId || null) && matchesBoundScope(frozen, estimate)) return { src: frozen, preview: false };
   return isVerifiedStaffPreview(opts) ? wrapDraftPhoto(data.fieldSpotFlag, opts.docRenderPin?.staffPreview !== true, estimate) : null;
 }
 function formatPublicPhotoBlock(src, photoUrl, preview) {
@@ -259,8 +260,8 @@ async function checkVisitAndCustomerActive(knex, estimate, flag, deps = {}) {
 }
 
 function scheduledWindowBlock(estimate, now) {
-  const schedMs = timeMs(estimate.scheduled_at);
-  if (Number.isFinite(schedMs) && now.getTime() - schedMs > DAY_MS) return { ok: false, code: 'YARD_FINDING_STALE_SCHEDULE', reason: 'Scheduled yard-finding send is more than 24 hours past due; parked for office review.' };
+  const baseMs = timeMs(parseJson(estimate.estimate_data)?.yardFindingOriginalScheduledAt || estimate.scheduled_at);
+  if (Number.isFinite(baseMs) && now.getTime() - baseMs > DAY_MS) return { ok: false, code: 'YARD_FINDING_STALE_SCHEDULE', reason: 'Scheduled yard-finding send is more than 24 hours past due; parked for office review.' };
   if (!isWithinSendWindowET(now) || isClosedHoliday(etDateString(now), BIG_6_HOLIDAY_KEYS)) return { ok: false, deferTo: nextEligibleYardFindingSendAt(now), code: 'YARD_FINDING_DEFERRED_WINDOW', reason: 'Deferred to next eligible 9:00 AM ET window (quiet hours or holiday).' };
   return null;
 }
@@ -280,11 +281,17 @@ async function collectChannelGuards(knex, estimate, sendMethod, now) {
   return { ok: true, isYardFinding: true, ...(sms && !sms.ok ? { smsBlocked: sms } : {}), ...(sms?.ok ? { smsConsentBasis: sms.consentBasis, matchedCustomerIds: sms.matchedCustomerIds } : {}), ...(email && !email.ok ? { emailBlocked: email } : {}) };
 }
 const gateOffYardFindingBlock = (isScheduledRun, reviewedMessages) => (featureGates.fieldFindingEstimatePhotosLive() !== true && (isScheduledRun || hasReviewedYardFindingCopy(reviewedMessages)) ? { ok: false, code: 'YARD_FINDING_GATE_OFF', reason: 'Yard-finding photo/follow-up gate is turned off; review this estimate again before sending.' } : null);
-async function evaluateYardFindingSendGuards(knex, estimate, { sendMethod = 'both', now = new Date(), isScheduledRun = false, reviewedMessages = null, deps = {} } = {}) {
+const isProposalEstimate = (est) => parseJson(est?.estimate_data)?.proposal?.enabled === true;
+function staticYardFindingSendBlock(estimate, isScheduledRun, reviewedMessages) {
+  if (isProposalEstimate(estimate)) return { ok: false, code: 'YARD_FINDING_PROPOSAL_UNSUPPORTED', reason: 'Yard-finding quotes cannot be sent as commercial proposals.' };
+  return gateOffYardFindingBlock(isScheduledRun, reviewedMessages);
+}
+async function evaluateYardFindingSendGuards(knex, estimate, opts = {}) {
+  const { sendMethod = 'both', now = new Date(), isScheduledRun = false, reviewedMessages = null, deps = {} } = opts;
   if (await checkGroupContainsYardFinding(knex, estimate)) return { ok: false, code: 'YARD_FINDING_GROUPED_UNSUPPORTED', reason: 'Yard-finding quotes must be sent individually, not inside a multi-property group.' };
   if (!isYardFindingEstimate(estimate)) return { ok: true };
-  const gateBlock = gateOffYardFindingBlock(isScheduledRun, reviewedMessages);
-  if (gateBlock) return gateBlock;
+  const staticBlock = staticYardFindingSendBlock(estimate, isScheduledRun, reviewedMessages);
+  if (staticBlock) return staticBlock;
   const preBlock = (isScheduledRun && estimate.scheduled_at && scheduledWindowBlock(estimate, now)) || await checkVisitAndCustomerActive(knex, estimate, getFieldSpotFlag(estimate) || {}, deps);
   return preBlock ? { ok: false, ...preBlock } : collectChannelGuards(knex, estimate, sendMethod, now);
 }
@@ -328,7 +335,7 @@ async function assertYardFindingSendGuard(knex, estimate, { sendMethod, options 
   return guard;
 }
 function wrapYardFindingEmailFence(fenceOpts, { estimate, yardFinding }) {
-  if (!yardFinding) return fenceOpts;
+  if (!yardFinding && !isYardFindingEstimate(estimate)) return fenceOpts;
   const baseHandoff = fenceOpts?.withProviderHandoff;
   return {
     ...fenceOpts,
@@ -342,6 +349,7 @@ function wrapYardFindingEmailFence(fenceOpts, { estimate, yardFinding }) {
     },
   };
 }
+const shouldEnrollEstimateSentFollowup = (est) => Boolean(est?.customer_email) && !isYardFindingEstimate(est);
 const emailChannelPreBlock = (est, opts) => (opts?.yardFindingGuard?.emailBlocked ? { ok: false, blocked: true, code: opts.yardFindingGuard.emailBlocked.code, error: opts.yardFindingGuard.emailBlocked.reason } : (opts?.yardFindingGuard?.isYardFinding && Array.isArray(opts?.ccEmails) && opts.ccEmails.length ? { ok: false, blocked: true, code: 'YARD_FINDING_CC_UNSUPPORTED', error: 'CC recipients are not supported on yard-finding promotional emails.' } : (est?.customer_email ? null : { ok: false, error: 'No email on file' })));
 async function smsChannelPreBlock(knex, estimate, options) {
   const live = await recheckYardFindingSmsAtHandoff(knex, estimate, options?.yardFindingGuard);
@@ -353,4 +361,4 @@ async function recheckYardFindingSmsAtHandoff(knex, estimate, guard) {
   const sms = await checkMarketingSmsEligibility(knex, estimate);
   return sms.ok ? { ...guard, smsConsentBasis: sms.consentBasis, matchedCustomerIds: sms.matchedCustomerIds, smsBlocked: null } : { ...guard, smsBlocked: sms, smsConsentBasis: null };
 }
-module.exports = { BIG_6_HOLIDAY_KEYS, CUSTOMER_PHOTO_RENDERER_READY, YARD_FINDING_SMS_KEYS, YARD_FINDING_SMS_KEY_SET, YARD_FINDING_EMAIL_KEY, YARD_FINDING_PHRASES, FLORIDA_24H_SMS_CAP, isYardFindingEstimate, formatVisitWeekday, formatVisitDayPhrase, isPhotoApprovedForCustomer, yardFindingSmsSpec, yardFindingEmailVariables, yardFindingSmsSendOverrides, shouldUseYardFindingEmail, wrapYardFindingEmailFence, emailChannelPreBlock, smsChannelPreBlock, nextEligibleYardFindingSendAt, freezeFieldFindingPhotoForEstimate, updateFieldFindingPhotoSettings, fieldFindingPhotoDocBlock, detectThirdPartyPayerWarning, checkMarketingSmsEligibility, checkMarketingEmailEligibility, evaluateYardFindingSendGuards, assertYardFindingSendGuard, recheckYardFindingSmsAtHandoff, buildYardFindingSendPreview };
+module.exports = { BIG_6_HOLIDAY_KEYS, CUSTOMER_PHOTO_RENDERER_READY, YARD_FINDING_SMS_KEYS, YARD_FINDING_SMS_KEY_SET, YARD_FINDING_EMAIL_KEY, YARD_FINDING_PHRASES, FLORIDA_24H_SMS_CAP, isYardFindingEstimate, formatVisitWeekday, formatVisitDayPhrase, isPhotoApprovedForCustomer, yardFindingSmsSpec, yardFindingEmailVariables, yardFindingSmsSendOverrides, shouldUseYardFindingEmail, wrapYardFindingEmailFence, shouldEnrollEstimateSentFollowup, emailChannelPreBlock, smsChannelPreBlock, nextEligibleYardFindingSendAt, freezeFieldFindingPhotoForEstimate, updateFieldFindingPhotoSettings, fieldFindingPhotoDocBlock, detectThirdPartyPayerWarning, checkMarketingSmsEligibility, checkMarketingEmailEligibility, evaluateYardFindingSendGuards, assertYardFindingSendGuard, recheckYardFindingSmsAtHandoff, buildYardFindingSendPreview };

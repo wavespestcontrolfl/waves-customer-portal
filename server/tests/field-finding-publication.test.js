@@ -147,9 +147,12 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     expect(block.fieldFindingPhoto.photoKey).toBeUndefined();
     expect(block.fieldFindingPhoto.note).toBeUndefined();
 
-    // Property or customer drift OR staff unchecking showPhotoToCustomer hides frozen photo immediately (P0 guards)
+    // Property or customer drift, staff unchecking showPhotoToCustomer, OR newer lastDeliveredAt after failed freeze hides frozen photo immediately
     expect(await pub.fieldFindingPhotoDocBlock({ ...est, address: '999 Other Rd, Sarasota, FL 34236' }, { signPhotoKey })).toEqual({});
     expect(await pub.fieldFindingPhotoDocBlock({ ...est, customer_id: 'cust-other' }, { signPhotoKey })).toEqual({});
+    const staleFreezeData = JSON.parse(est.estimate_data);
+    staleFreezeData.deliveryState = { lastDeliveredAt: new Date(Date.now() + 60000).toISOString() };
+    expect(await pub.fieldFindingPhotoDocBlock({ ...est, estimate_data: JSON.stringify(staleFreezeData) }, { signPhotoKey })).toEqual({});
     const uncheckedData = JSON.parse(est.estimate_data);
     uncheckedData.fieldSpotFlag.showPhotoToCustomer = false;
     expect(await pub.fieldFindingPhotoDocBlock({ ...est, estimate_data: JSON.stringify(uncheckedData) }, { signPhotoKey })).toEqual({});
@@ -359,11 +362,22 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     expect(night).toMatchObject({ ok: false, code: 'YARD_FINDING_DEFERRED_WINDOW' });
     expect(night.deferTo).toBeInstanceOf(Date);
 
-    // 2. Stale >24h past scheduled_at -> blocks replay
+    // 2. Stale >24h past original scheduled_at (even if deferred) -> blocks replay; commercial proposal mode -> refused
     const stale = await pub.evaluateYardFindingSendGuards(nightKnex, est, {
       sendMethod: 'both', now: new Date('2026-12-18T15:00:00Z'), isScheduledRun: true,
     });
     expect(stale).toMatchObject({ ok: false, code: 'YARD_FINDING_STALE_SCHEDULE' });
+    const deferredPastOriginal = makeEstimate({
+      scheduled_at: '2026-12-18T14:00:00Z',
+      data: { yardFindingOriginalScheduledAt: '2026-12-16T14:00:00Z' },
+    });
+    expect(await pub.evaluateYardFindingSendGuards(nightKnex, deferredPastOriginal, {
+      sendMethod: 'both', now: new Date('2026-12-18T14:05:00Z'), isScheduledRun: true,
+    })).toMatchObject({ ok: false, code: 'YARD_FINDING_STALE_SCHEDULE' });
+    const proposalYardEst = makeEstimate({ data: { proposal: { enabled: true } } });
+    expect(await pub.evaluateYardFindingSendGuards(nightKnex, proposalYardEst, {
+      sendMethod: 'email', now: new Date('2026-12-16T14:05:00Z'),
+    })).toMatchObject({ ok: false, code: 'YARD_FINDING_PROPOSAL_UNSUPPORTED' });
 
     // 3. Reopened/undone source visit, missing serviceId, OR unscoped multi-property visit -> blocks
     const reopenedKnex = makeMockKnex({
@@ -532,10 +546,12 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     const errKnex = makeMockKnex({ customers: () => { throw new Error('db err'); } });
     expect(await pub.detectThirdPartyPayerWarning(errKnex, est)).toMatch(/Could not verify third-party payer/i);
 
-    // CC recipients are refused on yard-finding promotional emails and boundary fence rechecks opt-out
+    // CC recipients are refused on yard-finding promotional emails, estimate_sent automation is excluded, and boundary fence rechecks opt-out
+    expect(pub.shouldEnrollEstimateSentFollowup(est)).toBe(false);
+    expect(pub.shouldEnrollEstimateSentFollowup({ id: 'est-normal', source: 'admin', customer_email: 'a@b.com', estimate_data: '{}' })).toBe(true);
     expect(pub.emailChannelPreBlock(est, { yardFindingGuard: { isYardFinding: true }, ccEmails: ['other@example.com'] })).toMatchObject({ ok: false, blocked: true, code: 'YARD_FINDING_CC_UNSUPPORTED' });
-    const fenced = pub.wrapYardFindingEmailFence({}, { estimate: est, yardFinding: true });
-    await expect(fenced.withProviderHandoff(async (_db, check) => check())).resolves.toBeUndefined().catch(() => {});
+    const okFence = pub.wrapYardFindingEmailFence({ withProviderHandoff: (fn) => fn(okKnex, null) }, { estimate: est, yardFinding: true });
+    await expect(okFence.withProviderHandoff(async (_db, check) => check())).resolves.toBeUndefined();
     const optOutFence = pub.wrapYardFindingEmailFence({ withProviderHandoff: (fn) => fn(emailOptOutKnex, null) }, { estimate: est, yardFinding: true });
     await expect(optOutFence.withProviderHandoff(async (_db, check) => check())).rejects.toMatchObject({ providerBoundaryBlocked: true, code: 'NO_MARKETING_EMAIL_CONSENT' });
   });

@@ -267,12 +267,12 @@ function currentTierDiscounts() {
   );
 }
 
-function canFallbackFromTemplateEmailError(err, templateKey = null) {
-  if (templateKey === fieldFindingPub.YARD_FINDING_EMAIL_KEY) return false;
+function canFallbackFromTemplateEmailError(err, templateKey = null, estimate = null) {
+  if (templateKey === fieldFindingPub.YARD_FINDING_EMAIL_KEY || fieldFindingPub.isYardFindingEstimate(estimate)) return false;
   return /relation .*email_templates.* does not exist|active template not found|template version not found|template not found/i.test(err?.message || '');
 }
 const canUseSmtpPreview = (delivery) => !delivery.unavailable && smtpFallbackAllowed();
-const smtpFallbackAllowedForTemplate = (templateKey) => templateKey !== fieldFindingPub.YARD_FINDING_EMAIL_KEY && smtpFallbackAllowed();
+const smtpFallbackAllowedForTemplate = (templateKey, estimate = null) => templateKey !== fieldFindingPub.YARD_FINDING_EMAIL_KEY && !fieldFindingPub.isYardFindingEstimate(estimate) && smtpFallbackAllowed();
 
 function estimateEmailKeyPart(value) {
   if (!value) return '';
@@ -1706,14 +1706,14 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
       }
       return { ok: !!result.sent, providerAttempted: result.providerAttempted === true, providerAccepted: result.providerAccepted === true, messageId: result.message?.provider_message_id || null, template: templateKey, ...ccField, ...pdfPieces.resultExtras(result) };
     } catch (err) {
-      if (versionId || !canFallbackFromTemplateEmailError(err, templateKey)) {
+      if (versionId || !canFallbackFromTemplateEmailError(err, templateKey, estimate)) {
         throw err;
       }
       logger.warn(`[admin-estimates] ${templateKey} template unavailable; falling back to SMTP for estimate ${estimate.id}: ${err.message}`);
     }
   }
 
-  if (!smtpFallbackAllowedForTemplate(templateKey)) {
+  if (!smtpFallbackAllowedForTemplate(templateKey, estimate)) {
     logger.error(`[admin-estimates] SMTP fallback disabled in production for estimate ${estimate.id} — SendGrid template send required`);
     return {
       ok: false,
@@ -4777,7 +4777,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // Enrollment is deduped by customer id when present, otherwise by lead
   // email, so re-sends of the same lead estimate won't spam. The estimate id
   // rides along: the runner drops the follow-up once it is accepted.
-  if (estimate.customer_email) {
+  if (fieldFindingPub.shouldEnrollEstimateSentFollowup(estimate)) {
     try {
       const AutomationRunner = require('../services/automation-runner');
       const parts = (estimate.customer_name || '').trim().split(/\s+/).filter(Boolean);
