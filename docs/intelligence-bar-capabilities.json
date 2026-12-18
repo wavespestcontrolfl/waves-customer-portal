@@ -1977,7 +1977,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 234,
+        "line": 556,
         "handler": "LawnAssessmentCompletionBlock"
       },
       "operation": {
@@ -1986,7 +1986,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "tFF2b_KSGWcJ6qjv7vxKPHdfAiJ8Q55k84M7qXiIBMs",
+      "reviewedFingerprint": "lGiVxQKkf6-lhq4sU8TWsTrf_SMmsmN8B48Q8wgRGvY",
       "exception": {
         "review": "Lawn photo step moved out of SchedulePage into components/lawn/LawnAssessmentCompletionBlock.jsx (PR #5824) so the full form and the lawn Fast Complete sheet share it; the existing-assessment lookup is the same GET /admin/lawn-assessment/service/:id the step has always made. Tests: SchedulePage.lawn-shot-list.test.jsx, LawnAssessmentCompletionBlock.test.jsx, FastCompleteLawnSheet.test.jsx.",
         "reason": "A read-only lookup inside the completion photo step; the request, authorization and response are unchanged by the move. Not an operator action for the Intelligence Bar to map."
@@ -8827,7 +8827,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 563,
+        "line": 725,
         "handler": "ensureTechAssessment"
       },
       "operation": {
@@ -8836,10 +8836,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "hQY6aWsF5ruxDqqwbi42JoJHhIJvbbnkeDBaj4cG8E8",
+      "reviewedFingerprint": "003oNs_iy3W0wZoGAWJbOK6NqxHF6Z0CMJUzNkf44DI",
       "exception": {
-        "review": "Option 1 tech lawn scoring (owner 2026-12-04): ensureTechAssessment runs inside confirm() via POST /admin/lawn-assessment/assess with scoringMode: 'tech' (skips blocking AI scoring, stores photos + tech_scored run, schedules async lighting tagger). Replaces separate Analyze lawn handler. Tests: lawn-tech-scoring-option1.test.js, LawnAssessmentCompletionBlock.test.jsx, SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx.",
-        "reason": "Technician closeout photo upload paired with 5-second tech scoring in the completion step; not an Intelligence Bar action."
+        "review": "Owner 2026-12-18 (every-visit Lawn AI photo comparison): ensureTechAssessment posts captured lawn photos to existing POST /admin/lawn-assessment/assess either with preSpray: true (non-blocking background Gemini 4 Neon comparison against prior light-matched photos when arrival check was skipped) or scoringMode: 'tech' fallback on confirm(). Reuses any in-flight comparison so /assess is never called twice. Tests: LawnAssessmentCompletionBlock.auto-compare.test.jsx, LawnAssessmentCompletionBlock.test.jsx, lawn-photo-progression.test.js, lawn-visit-input.test.js, FastCompleteLawnSheet.test.jsx.",
+        "reason": "Technician field camera upload and comparison in the lawn completion step; not an Intelligence Bar text command."
       }
     },
     {

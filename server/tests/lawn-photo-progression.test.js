@@ -228,4 +228,44 @@ describe('buildProgressionFrames smart same-light baseline and gating', () => {
       { id: 'p-dec', url: 'https://signed.example/dec-front.jpg', zone: 'front', label: 'Front', date: '2026-12-01' },
     ]);
   });
+
+  test('loadLastVisitComparisonImagesForVisit picks up to 2 prior photos (Front + Close-up first), prefers light-matched key, and fails soft', async () => {
+    const prevRow = { id: 'a-prev', service_id: 'svc-prev', service_date: '2026-11-12', appointment_date: '2026-11-12', created_at: '2026-11-12T15:00:00Z' };
+    const photoRows = [
+      { id: 'p-t', zone: 'trouble', s3_key: 'trouble.jpg', display_s3_key: null, light_matched_s3_key: null, photo_order: 0 },
+      { id: 'p-c', zone: 'close_up', s3_key: 'close.jpg', display_s3_key: 'close-disp.jpg', light_matched_s3_key: 'close-lm.jpg', photo_order: 1 },
+      { id: 'p-f', zone: 'front', s3_key: 'front.jpg', display_s3_key: 'front-disp.jpg', light_matched_s3_key: 'front-lm.jpg', photo_order: 2 },
+    ];
+    const knex = (table) => {
+      if (table.startsWith('lawn_assessments')) {
+        const q = { leftJoin: () => q, select: () => q, where: () => q, orderBy: () => q, then: (r) => Promise.resolve([prevRow]).then(r) };
+        return q;
+      }
+      const q = { where: () => q, orderBy: () => q, limit: () => Promise.resolve(photoRows) };
+      return q;
+    };
+    const fetchedKeys = [];
+    const photoService = {
+      getPhotoBase64: async (key) => {
+        fetchedKeys.push(key);
+        return { data: Buffer.from(key).toString('base64'), mimeType: 'image/jpeg' };
+      },
+    };
+    const visit = { id: 'svc-now', customer_id: 'cust-1', scheduled_date: '2026-12-18' };
+    const imgs = await prog.loadLastVisitComparisonImagesForVisit(visit, { knex, photoService, propertyHistoryEnabled: false, lightMatchLive: true });
+    expect(fetchedKeys).toEqual(['front-lm.jpg', 'close-lm.jpg']);
+    expect(imgs.map(({ zone, label, date, lightMatched }) => ({ zone, label, date, lightMatched }))).toEqual([
+      { zone: 'front', label: 'Front', date: '2026-11-12', lightMatched: true },
+      { zone: 'close_up', label: 'Close-up', date: '2026-11-12', lightMatched: true },
+    ]);
+
+    const onError = jest.fn();
+    const broken = await prog.loadLastVisitComparisonImagesForVisit(visit, {
+      knex: () => { throw new Error('s3 timeout'); },
+      photoService,
+      onError,
+    });
+    expect(broken).toEqual([]);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
 });

@@ -233,11 +233,23 @@ function contextLines(context = {}) {
   return lines;
 }
 
+function priorPhotoComparisonBlock(priorPhotos = []) {
+  const valid = (Array.isArray(priorPhotos) ? priorPhotos : []).filter((p) => p?.data);
+  if (!valid.length) return '';
+  const desc = valid.map((p) => `${p.label || 'Lawn photo'} (${p.date || 'previous visit'}${p.lightMatched ? ', same-light matched' : ''})`).join('; ');
+  const priorDate = valid[0]?.date || 'the last visit';
+  return `\n\nPREVIOUS VISIT REFERENCE PHOTOS (${valid.length}): ${desc}.
+These trailing reference image(s) come from ${priorDate} for direct visual comparison ONLY.
+- Rate ONLY today's numbered photos (Photo 1..N) in photo_quality and cite ONLY 1..N in photo_refs — NEVER rate or cite the previous reference image(s).
+- In observations, lead with one concise sentence comparing today against ${priorDate} ("Compared to ${priorDate}: Better / Same / Worse — <specific visible change in density, weeds, color, or stress>", discounting lighting or mow-height differences), followed by today's brief internal condition summary.
+- Never let a previous reference photo override today's visible pixels or inflate/deflate today's scores.`;
+}
+
 // `shotList: true` (a shot-list capture) adds which minimum shots the set lacks,
 // from the photos' shot keys (`zones`, null = untagged). Off: exactly as before.
-function buildUserText(photoCount, context = {}, { shotList: shotListOn = false, zones = [] } = {}) {
+function buildUserText(photoCount, context = {}, { shotList: shotListOn = false, zones = [], priorPhotos = [] } = {}) {
   const base = `Assess the lawn in the ${photoCount} numbered photo${photoCount === 1 ? '' : 's'} of this visit.`;
-  const head = shotListOn ? `${base}\n\n${shotList.missingShotsText(zones)}` : base;
+  const head = `${shotListOn ? `${base}\n\n${shotList.missingShotsText(zones)}` : base}${priorPhotoComparisonBlock(priorPhotos)}`;
   const lines = contextLines(context);
   if (!lines.length) return head;
   return `${head}
@@ -530,7 +542,15 @@ function variantOfVersion(version) {
 // and schema (PROMPT_DIGEST), the context lines' inputs, and each photo's
 // bytes with its position, zone and media type. The eval replays by
 // assessment id and compares hashes to prove it rebuilt the same input.
-function contextHash({ photos = [], photoZones = [], visionContext = {}, shotList: shotListOn = false, lighting = false, scale2 = false } = {}) {
+function hashPriorPhotos(hash, priorPhotos) {
+  const list = (Array.isArray(priorPhotos) ? priorPhotos : []).filter((p) => p?.data);
+  list.forEach((photo, index) => {
+    hash.update(`prior:${index}:${photo.date || ''}:${photo.zone || ''}:${photo.lightMatched ? 'lm' : 'raw'}:`);
+    hash.update(crypto.createHash('sha256').update(Buffer.from(photo.data || '', 'base64')).digest('hex')).update('\n');
+  });
+}
+
+function contextHash({ photos = [], photoZones = [], priorPhotos = [], visionContext = {}, shotList: shotListOn = false, lighting = false, scale2 = false } = {}) {
   const c = visionContext || {};
   const prompt = promptFor({ shotList: shotListOn, lighting, scale2 });
   const hash = crypto.createHash('sha256');
@@ -538,7 +558,7 @@ function contextHash({ photos = [], photoZones = [], visionContext = {}, shotLis
   // The rendered user text too: its safety instructions and context
   // formatting change what the model sees without a version bump, and the
   // context values alone would not tell.
-  hash.update(crypto.createHash('sha256').update(buildUserText(photos.length, c, shotListOn ? { shotList: true, zones: photoZones } : undefined)).digest('hex')).update('\n');
+  hash.update(crypto.createHash('sha256').update(buildUserText(photos.length, c, { shotList: shotListOn, zones: photoZones, priorPhotos })).digest('hex')).update('\n');
   hash.update(JSON.stringify({
     season: c.season ?? null, month: c.month ?? null, region: c.region ?? null, grassType: c.grassType ?? null,
     turfHeightIn: c.turfHeightIn ?? null, irrigation: c.irrigation ?? null,
@@ -548,6 +568,7 @@ function contextHash({ photos = [], photoZones = [], visionContext = {}, shotLis
     hash.update(`${index}:${photoZones[index] || ''}:${String(photo?.mimeType || 'image/jpeg').toLowerCase()}:`);
     hash.update(crypto.createHash('sha256').update(Buffer.from(photo?.data || '', 'base64')).digest('hex')).update('\n');
   });
+  hashPriorPhotos(hash, priorPhotos);
   return hash.digest('hex');
 }
 
