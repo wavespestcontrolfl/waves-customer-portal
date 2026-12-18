@@ -3417,6 +3417,18 @@ function auditCommercialAssessmentOptions({ call, gates, transcript, extracted, 
   };
 }
 
+function knownCallerPropertyCountForAudit(knownCaller) {
+  return Number.isFinite(knownCaller?.propertyCount) ? knownCaller.propertyCount : null;
+}
+
+function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount }) {
+  if (!knownCaller) return;
+  const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
+  applyOnFileAddressVerdict(knownCaller, verdict);
+  const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
+  if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
+}
+
 function buildFailOpenRoutingContext({
   call = {}, customer = null, contactPhone = null, failOpenEnabled = false, onFileAddressVerdict = undefined,
   propertyCount = undefined,
@@ -3433,12 +3445,7 @@ function buildFailOpenRoutingContext({
   // A new lead's trust comes from the verdict production persisted for this
   // call (ai_validation.on_file_address_validation), never from a fresh
   // network call and never from stored columns (codex #4685 r2 P1).
-  if (knownCaller) {
-    const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
-    applyOnFileAddressVerdict(knownCaller, verdict);
-    const replayCount = propertyCount !== undefined ? propertyCount : persistedKnownCallerPropertyCount(call);
-    if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
-  }
+  applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict, propertyCount });
   return {
     knownCaller,
     options: {
@@ -26217,8 +26224,7 @@ const CallRecordingProcessor = {
         // The on-file address verdict this pass judged a new lead by (null
         // when none was needed) — replayed by buildFailOpenRoutingContext so
         // the offline audits mirror the live lane (codex #4685 r2 P1).
-        on_file_address_validation: knownCaller?.onFileAddressVerdict || null,
-        known_caller_property_count: Number.isFinite(knownCaller?.propertyCount) ? knownCaller.propertyCount : null,
+        on_file_address_validation: knownCaller?.onFileAddressVerdict || null, known_caller_property_count: knownCallerPropertyCountForAudit(knownCaller),
         errors: v2Result.errors || null,
         generated_at: new Date().toISOString(),
       };

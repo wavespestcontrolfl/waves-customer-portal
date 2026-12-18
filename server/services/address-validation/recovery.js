@@ -309,6 +309,33 @@ async function tryCountyGisRecovery({ street, unit = '', callerCity, state, call
  *   recovered = { address_line1, city, state, zip } — set only on exactly ONE confirmed premise.
  *   candidates = distinct house-number-matching prediction strings (for the review payload).
  */
+async function resolveUnpredictedOrConfirm({ predictions, street, extracted, houseNumber, callerZip, callerCity, deadline, outOfBudget, deps, validate, method }) {
+  if (!predictions.length) {
+    return tryCountyGisRecovery({
+      street, unit: extracted.address_line2 || '', callerCity, state: extracted.state, callerZip, deadline, outOfBudget, deps,
+    });
+  }
+  let truncated = predictions.length > MAX_CONFIRMATIONS;
+  const confirmed = [];
+  const callerUnit = callerUnitKey(street, extracted);
+  for (const prediction of predictions.slice(0, MAX_CONFIRMATIONS)) {
+    if (outOfBudget('confirmation')) { truncated = true; break; }
+    const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit }, validate);
+    if (hit) confirmed.push(hit);
+  }
+  const premiseKeys = new Set(confirmed.map((c) => `${premiseKey(c.street_line_1)}|${zip5(c.postal_code)}`));
+  const recovered = !truncated && premiseKeys.size === 1
+    ? { address_line1: confirmed[0].street_line_1, city: confirmed[0].city, state: confirmed[0].state, zip: confirmed[0].postal_code }
+    : null;
+  return {
+    attempted: true,
+    recovered,
+    candidates: predictions.slice(0, MAX_CONFIRMATIONS + 2),
+    method: recovered ? method : null,
+    avResult: recovered ? confirmed[0].avResult : null,
+  };
+}
+
 async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandidates = [], avMissingUnitOnly = false, deps = {} } = {}) {
   const none = { attempted: false, recovered: null, candidates: [], method: null };
   if (!ENABLED() || !RECOVERABLE_STATUSES.has(avStatus) || avMissingUnitOnly) return none;
@@ -389,43 +416,9 @@ async function recoverStreetAddress({ extracted = {}, avStatus, extraStreetCandi
         predictions.push(...distinct((preds || []).filter(matchesHouse)));
       }
     }
-    if (!predictions.length) {
-      return tryCountyGisRecovery({
-        street, unit: extracted.address_line2 || '', callerCity, state: extracted.state, callerZip, deadline, outOfBudget, deps,
-      });
-    }
-
-    // More matches than we can afford to confirm = we cannot PROVE uniqueness,
-    // and "exactly one confirmed premise" is the entire adoption contract — a
-    // fourth unvalidated prediction could be a different real street. Hand the
-    // whole list to a human instead of adopting from a truncated view.
-    // Running out of budget mid-confirmation is the same truncated view.
-    let truncated = predictions.length > MAX_CONFIRMATIONS;
-
-    const confirmed = [];
-    for (const prediction of predictions.slice(0, MAX_CONFIRMATIONS)) {
-      if (outOfBudget('confirmation')) { truncated = true; break; }
-      const hit = await confirmPrediction(prediction, { houseNumber, callerZip, callerCity, callerUnit: callerUnitKey(street, extracted) }, validate);
-      if (hit) confirmed.push(hit);
-    }
-    // Distinct confirmed premises — two different validated streets is genuine
-    // ambiguity, which belongs to a human, not an auto-adopt.
-    const premiseKeys = new Set(confirmed.map((c) => `${premiseKey(c.street_line_1)}|${zip5(c.postal_code)}`));
-    const recovered = !truncated && premiseKeys.size === 1
-      ? {
-        address_line1: confirmed[0].street_line_1,
-        city: confirmed[0].city,
-        state: confirmed[0].state,
-        zip: confirmed[0].postal_code,
-      }
-      : null;
-    return {
-      attempted: true,
-      recovered,
-      candidates: predictions.slice(0, MAX_CONFIRMATIONS + 2),
-      method: recovered ? method : null,
-      avResult: recovered ? confirmed[0].avResult : null,
-    };
+    return await resolveUnpredictedOrConfirm({
+      predictions, street, extracted, houseNumber, callerZip, callerCity, deadline, outOfBudget, deps, validate, method,
+    });
   } catch (err) {
     logger.warn(`[address-recovery] failed open: ${err.message}`);
     return { attempted: true, recovered: null, candidates: [], method: null };

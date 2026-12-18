@@ -3689,6 +3689,10 @@ function restatesStreetEvidence({ sa, structured, parsed, raw, rawIsLocality, ac
   return { agree, streetEvidenceCount: activeItems.length, communityMatchesSavedCity };
 }
 
+function canTrustSinglePropertyAlias(saved) {
+  return sharedAddressResolverLive() && Number(saved?.propertyCount) === 1;
+}
+
 function restatesOnFileAddress(sa, knownCustomer) {
   const saved = knownCustomer || {};
   const onFile = splitStreetLineUnit(saved.addressLine1);
@@ -3711,7 +3715,7 @@ function restatesOnFileAddress(sa, knownCustomer) {
   const states = statedValues([sa.state, parsedState]).map(normalizeState);
   const savedCity = cityKey(saved.addressCity);
   const savedZip = zip5Of(saved.addressZip);
-  const allowAlias = sharedAddressResolverLive() && Number(saved.propertyCount) === 1;
+  const allowAlias = canTrustSinglePropertyAlias(saved);
   const citiesAgree = (spoken, onFileCity) => spoken === onFileCity || (allowAlias && swflCitiesCorroborate(spoken, onFileCity, savedZip));
   const comparisons = [
     ...cities.map(value => [citiesAgree(value, savedCity) ? savedCity : value, savedCity]),
