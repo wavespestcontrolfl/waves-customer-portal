@@ -9,7 +9,7 @@ const { toDateStr } = require('./dates');
 const { samePlace } = require('./current-conflict');
 const { currentOrder, baseWorkDuration, workDuration, startCoVisitChain, advanceCoVisit, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
-const { allocationKey, occupiedRows } = require('../scheduling/visit-capacity');
+const { allocationKey } = require('../scheduling/visit-capacity');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { parseHHMM } = require('../scheduling/window-rules');
 const sharedWindows = require('../scheduling/shared-arrival-windows');
@@ -54,32 +54,17 @@ function physicalStopOccupiedEnd(ps) {
   return Math.max(maxRowEnd, workEnd, groupedEnd);
 }
 
-function buildPhysicalStopMaps(physicalStops, ordered = []) {
-  const allocEndById = new Map();
-  const allocLocked = new Map();
-  const allocRamp = new Map();
-  for (const r of occupiedRows(ordered)) {
-    const ak = allocationKey(r);
-    if (!ak) continue;
-    if (r.endMin != null) allocEndById.set(String(r.id), r.endMin);
-    allocLocked.set(ak, (allocLocked.has(ak) ? allocLocked.get(ak) : true) && r.auto_dispatch_locked === true);
-    allocRamp.set(ak, Math.max(allocRamp.get(ak) || 0, normalizeRampMinutes(r.ramp_extra_minutes)));
-  }
+function buildPhysicalStopMaps(physicalStops) {
   const endById = new Map();
   const lockedById = new Map();
   const stopKeyById = new Map();
   for (const ps of physicalStops) {
-    const psEnd = physicalStopOccupiedEnd(ps);
-    const allLocked = ps.rows.length > 0 && ps.rows.every((r) => (
-      r.auto_dispatch_locked === true && (!allocationKey(r) || allocLocked.get(allocationKey(r)) === true)
-    ));
+    const end = physicalStopOccupiedEnd(ps);
+    const allLocked = ps.rows.length > 0 && ps.rows.every((r) => r.auto_dispatch_locked === true);
     const stopKey = `stop:${ps.rows.map((r) => String(r.id)).sort().join(',')}`;
     for (const r of ps.rows) {
       const id = String(r.id);
-      const ak = allocationKey(r);
-      const allocEnd = allocEndById.has(id) ? allocEndById.get(id) + (allocRamp.get(ak) || 0) : -1;
-      const end = Math.max(psEnd ?? -1, allocEnd);
-      if (end >= 0) endById.set(id, end);
+      if (end != null) endById.set(id, end);
       lockedById.set(id, allLocked);
       stopKeyById.set(id, stopKey);
     }
@@ -111,11 +96,12 @@ function splitVisitByConnectedWindows(rows) {
     .sort((a, b) => parseHHMM(a.window_start) - parseHHMM(b.window_start));
   const windowless = rows.filter((r) => parseHHMM(r.window_start) == null);
   if (timed.length <= 1) return [rows];
+  const rowEnd = (r) => parseHHMM(r.window_start) + rawRowDurationMin(r);
   const components = [[timed[0]]];
-  let maxHi = parseHHMM(timed[0].window_end) ?? parseHHMM(timed[0].window_start);
+  let maxHi = rowEnd(timed[0]);
   for (let i = 1; i < timed.length; i += 1) {
     const start = parseHHMM(timed[i].window_start);
-    const hi = parseHHMM(timed[i].window_end) ?? start;
+    const hi = rowEnd(timed[i]);
     if (start <= maxHi) {
       components[components.length - 1].push(timed[i]);
       maxHi = Math.max(maxHi, hi);
@@ -281,7 +267,7 @@ function mergeSamePremiseOccupancyStops(physicalStops) {
 function prepareDayStops(dayStops) {
   const ordered = currentOrder(dayStops);
   const physicalStops = splitConflictingPhysicalStops(collapsePhysicalStops(ordered));
-  const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(mergeSamePremiseOccupancyStops(physicalStops), ordered);
+  const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(mergeSamePremiseOccupancyStops(physicalStops));
   const timed = ordered
     .map((s) => ({
       s, start: parseHHMM(s.window_start), end: endById.get(String(s.id)),
