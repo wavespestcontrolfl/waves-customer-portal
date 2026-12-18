@@ -2221,6 +2221,13 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       expect(await activeSendBlockerAtDispatch(zeroAttemptOrphan.invoiceId, mockPg, { now })).toMatchObject({
         ok: false, code: 'INVOICE_PAYMENT_BLOCKED', retryable: true,
       });
+      // Unrelated sibling invoice processing payment does NOT suppress dispatch for another invoice.
+      const unrelated = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      await mockPg('payments').insert({
+        customer_id: unrelated.customerId, status: 'processing', processor: 'stripe',
+        metadata: { invoice_id: randomUUID() }, created_at: now,
+      });
+      expect(await activeSendBlockerAtDispatch(unrelated.invoiceId, mockPg, { now })).toEqual({ ok: true });
 
       // 2c) Ambiguous failed payment superseded by ANOTHER payment clears the fence (mirrors stripe.js),
       // while a self-superseded fence (superseded_by_payment_id = id) keeps the fence closed.

@@ -127,10 +127,12 @@ async function readPaymentSignals(database, invoice, opts) {
   const failedCardRows = [];
   for (const row of rows || []) {
     const status = String(row.status || '').toLowerCase();
+    const matchesOwn = invoicePaymentMatches(row, invoice.id, invoice.invoice_number);
+    if (opts?.liveRiskOnly && !matchesOwn) continue;
     if (IN_FLIGHT_PAYMENT_STATUSES.has(status) || monthlyAttemptRecovery(row) === ATTEMPT_RECOVERY.ARMED) {
       return { blocked: true, ownPaymentRows, failedCardRows };
     }
-    if (!invoicePaymentMatches(row, invoice.id, invoice.invoice_number)) continue;
+    if (!matchesOwn) continue;
     if (isBlockingOwnInvoicePayment(row, opts)) return { blocked: true, ownPaymentRows, failedCardRows };
     ownPaymentRows.push(row);
     const meta = parseJsonObject(row.metadata);
@@ -172,6 +174,8 @@ async function isSmartRetryStillPending(database, invoice, attempts, failedCardR
     chargeAttemptsByKey: new Map(attempts.filter((a) => a.idempotency_key).map((a) => [String(a.idempotency_key), a])),
     methodTypeById: pmById, hasUnresolvedFence: false, hasDeliveredFallbackEmail: false, createdAfter, now,
   });
+  const dueCents = Math.round(require('./invoice-helpers').invoiceAmountDue(invoice) * 100);
+  if (Number.isInteger(state.originalBaseCents) && dueCents > state.originalBaseCents) return false;
   const pending = state.action === 'retry_charge' || (state.action === 'skip' && state.reason === 'not_due_yet');
   return pending ? customerHasRetryableCard(database, customer, invoice.customer_id, now) : false;
 }
