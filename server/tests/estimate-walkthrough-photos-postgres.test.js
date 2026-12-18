@@ -219,7 +219,7 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     expect(preHandoff.walkthroughPhotos.items[0].title).toBe('Updated turf caption');
     await trx('estimate_walkthrough_photos').where({ id: p1.id }).update({ title: 'Post-handoff draft edit' });
     const capturedFreeze = await freezeWalkthroughPhotosForEstimate(sentEst, {
-      deliveredAt: new Date(Date.now() + 2000).toISOString(),
+      deliveredAt: new Date(Date.parse(repub.publishedAt) + 2000).toISOString(),
       knex: trx,
       capturedRef: { walkthroughCaptured: deliveryCapture.result },
     });
