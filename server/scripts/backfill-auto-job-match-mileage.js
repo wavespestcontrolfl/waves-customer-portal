@@ -10,23 +10,29 @@
  */
 const db = require('../models/db');
 const mileageService = require('../services/bouncie-mileage');
-const { dateOnlyString } = require('../utils/datetime-et');
+const { dateOnlyString, validCalendarDate } = require('../utils/datetime-et');
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function parseCalendarFlag(flag, raw) {
+  if (!raw) return null;
+  const parsed = validCalendarDate(raw);
+  if (!parsed) throw new Error(`${flag} must be a valid YYYY-MM-DD date`);
+  return parsed;
+}
 
 function parseArgs(argv) {
-  const opts = { apply: false, includeUnmatched: false, since: null, until: null };
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--apply') opts.apply = true;
-    else if (argv[i] === '--include-unmatched') opts.includeUnmatched = true;
-    else if (argv[i] === '--since' && argv[i + 1]) opts.since = argv[++i];
-    else if (argv[i] === '--until' && argv[i + 1]) opts.until = argv[++i];
-  }
-  if ((opts.since && !ISO_DATE_RE.test(opts.since)) || (opts.until && !ISO_DATE_RE.test(opts.until))) {
-    throw new Error('--since and --until must be YYYY-MM-DD');
-  }
-  if (opts.since && opts.until && opts.until < opts.since) throw new Error('--until must be on or after --since');
-  return opts;
+  const valueOf = (flag) => {
+    const idx = argv.indexOf(flag);
+    return idx >= 0 ? argv[idx + 1] : null;
+  };
+  const since = parseCalendarFlag('--since', valueOf('--since'));
+  const until = parseCalendarFlag('--until', valueOf('--until'));
+  if (since && until && until < since) throw new Error('--until must be on or after --since');
+  return {
+    apply: argv.includes('--apply'),
+    includeUnmatched: argv.includes('--include-unmatched'),
+    since,
+    until,
+  };
 }
 
 async function resolveMatch(conn, row, tripDay, endTimes) {

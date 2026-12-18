@@ -358,8 +358,9 @@ describe('revertAutoJobMatchedTrips & POST /admin/mileage/revert-auto-job-match'
 });
 
 describe('backfill-auto-job-match-mileage CLI', () => {
-  test('defaults to dry-run, revalidates legacy rows via coords + eventTime, and writes nothing without --apply', async () => {
+  test('defaults to dry-run, validates calendar dates, revalidates legacy rows via coords + eventTime, and writes nothing without --apply', async () => {
     expect(parseArgs([])).toEqual({ apply: false, includeUnmatched: false, since: null, until: null });
+    expect(() => parseArgs(['--since', '2026-02-30'])).toThrow('YYYY-MM-DD');
     const rowsChain = makeChain([
       {
         id: 'ml-hist-1', trip_date: '2026-11-10', distance_miles: 10, job_id: 'job-1',

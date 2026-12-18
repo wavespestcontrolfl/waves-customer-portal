@@ -10,7 +10,7 @@ const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const mileageService = require('../services/bouncie-mileage');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 // Canonical DATE-cell → 'YYYY-MM-DD' (local getters, no TZ shift) — the same
 // normalization the Tax Center mileage path uses before resolving IRS rates.
 const { dateCellStr } = require('../services/pnl-report');
@@ -132,19 +132,14 @@ router.put('/trips/:id', async (req, res, next) => {
   }
 });
 
-function isValidIsoCalendarDate(value) {
-  const s = String(value || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  const d = new Date(`${s}T12:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-}
-
 // POST /admin/mileage/revert-auto-job-match — sticky 1-step undo of auto_job_match tags
 router.post('/revert-auto-job-match', async (req, res, next) => {
   try {
-    const startDate = req.body?.start_date || null;
-    const endDate = req.body?.end_date || null;
-    if ((startDate && !isValidIsoCalendarDate(startDate)) || (endDate && !isValidIsoCalendarDate(endDate))) {
+    const rawStart = req.body?.start_date;
+    const rawEnd = req.body?.end_date;
+    const startDate = rawStart ? validCalendarDate(rawStart) : null;
+    const endDate = rawEnd ? validCalendarDate(rawEnd) : null;
+    if ((rawStart && !startDate) || (rawEnd && !endDate)) {
       return res.status(400).json({ error: 'start_date and end_date must be valid YYYY-MM-DD dates' });
     }
     if (startDate && endDate && endDate < startDate) {
