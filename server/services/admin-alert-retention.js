@@ -315,52 +315,39 @@ function ringRiskFor(row) {
   return RERING.find((entry) => entry.prefixes.some((prefix) => key.startsWith(prefix))) || null;
 }
 
+async function markLiveCommitments(conn, map, live, filter) {
+  if (!map.size) return;
+  const q = conn('call_commitments').whereRaw('id::text = ANY(?::text[])', [[...map.keys()]]).where(filter.where);
+  if (filter.nullHumanState) q.whereNull('human_state');
+  const open = await q.select(conn.raw('id::text AS ref'));
+  for (const { ref } of open) (map.get(ref) || []).forEach((id) => live.add(id));
+}
+
+const listedPromiseRefs = (meta) => [...(Array.isArray(meta.commitment_ids) ? meta.commitment_ids : []), meta.commitment_id].filter(Boolean).map(String);
+
 // Live checks: (conn, rows) -> Set of row ids that are live. Fail safe: a check that
 // cannot run calls every row live, so the sweep leaves it alone.
 const LIVE_CHECKS = {
   async promiseOpen(conn, rows) {
-    // An email promise's alert is keyed on the promise.
     const byCommitment = new Map();
-    // A customer's alert (one per customer for text promises) lists the promises it speaks for.
     const byListed = new Map();
-    // An email thread alert lists its open promises (including staff-confirmed open promises).
     const byEmailThreadListed = new Map();
     const note = (map, ref, rowId) => map.set(ref, [...(map.get(ref) || []), rowId]);
+    const listMapByPrefix = { 'sms-commitment-customer:': byListed, 'email-commitment-thread:': byEmailThreadListed };
     for (const row of rows) {
       const meta = parseMeta(row.metadata);
       const key = String(meta.dedupeKey || '');
-      const [prefix, id] = [key.slice(0, key.indexOf(':') + 1), key.slice(key.indexOf(':') + 1)];
+      const sep = key.indexOf(':');
+      const [prefix, id] = [key.slice(0, sep + 1), key.slice(sep + 1)];
       if (!id) continue;
-      if (prefix === 'sms-commitment-customer:') {
-        [...(Array.isArray(meta.commitment_ids) ? meta.commitment_ids : []), meta.commitment_id].filter(Boolean)
-          .forEach((listed) => note(byListed, String(listed), row.id));
-      } else if (prefix === 'email-commitment-thread:') {
-        [...(Array.isArray(meta.commitment_ids) ? meta.commitment_ids : []), meta.commitment_id].filter(Boolean)
-          .forEach((listed) => note(byEmailThreadListed, String(listed), row.id));
-      } else note(byCommitment, id, row.id);
+      const targetMap = listMapByPrefix[prefix];
+      if (targetMap) listedPromiseRefs(meta).forEach((listed) => note(targetMap, listed, row.id));
+      else note(byCommitment, id, row.id);
     }
     const live = new Set();
-    if (byListed.size) {
-      const open = await conn('call_commitments')
-        .whereRaw('id::text = ANY(?::text[])', [[...byListed.keys()]])
-        .where({ status: 'open', party: 'waves' }).whereNull('human_state')
-        .select(conn.raw('id::text AS ref'));
-      for (const { ref } of open) (byListed.get(ref) || []).forEach((id) => live.add(id));
-    }
-    if (byEmailThreadListed.size) {
-      const open = await conn('call_commitments')
-        .whereRaw('id::text = ANY(?::text[])', [[...byEmailThreadListed.keys()]])
-        .where({ status: 'open', party: 'waves' })
-        .select(conn.raw('id::text AS ref'));
-      for (const { ref } of open) (byEmailThreadListed.get(ref) || []).forEach((id) => live.add(id));
-    }
-    if (byCommitment.size) {
-      const open = await conn('call_commitments')
-        .whereRaw('id::text = ANY(?::text[])', [[...byCommitment.keys()]])
-        .where({ status: 'open' })
-        .select(conn.raw('id::text AS ref'));
-      for (const { ref } of open) (byCommitment.get(ref) || []).forEach((id) => live.add(id));
-    }
+    await markLiveCommitments(conn, byListed, live, { where: { status: 'open', party: 'waves' }, nullHumanState: true });
+    await markLiveCommitments(conn, byEmailThreadListed, live, { where: { status: 'open', party: 'waves' }, nullHumanState: false });
+    await markLiveCommitments(conn, byCommitment, live, { where: { status: 'open' }, nullHumanState: false });
     return live;
   },
   // The promised-estimate row speaks for the watcher's whole list: live while that list is not empty. Only the
