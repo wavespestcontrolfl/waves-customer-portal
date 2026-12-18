@@ -318,5 +318,9 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     const ok = await latestWrapUp.check();
     expect(ok).toBe(false);
     await waitFor(() => expect(screen.getByText(/AI flagged an issue/i)).toBeTruthy());
+    const reviewCheckbox = screen.getByLabelText(/Send review request/i);
+    fireEvent.click(reviewCheckbox);
+    fireEvent.click(reviewCheckbox);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Keep review ask anyway/i })).toBeTruthy());
   });
 });

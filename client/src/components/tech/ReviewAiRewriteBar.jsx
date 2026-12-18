@@ -134,8 +134,8 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState([]);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [skipReason, setSkipReason] = useState('');
   const [error, setError] = useState('');
+  const skipReason = state?.aiSkipReason || '';
   const latestNoteRef = useRef('');
   const reqIdRef = useRef(0);
 
@@ -164,7 +164,6 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
   };
 
   const applyAiResult = (result) => {
-    setSkipReason(result.skipReason);
     state.setAiSkipReason?.(result.skipReason || '');
     setError(result.error);
     setOptions(result.options);
@@ -185,7 +184,7 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
     setBusy(true);
     state.setAiBusy?.(true);
     setError('');
-    setSkipReason('');
+    state.setAiSkipReason?.('');
     try {
       const result = await fetchAiReviewOptions({ request, cue, meta, parsedDays });
       if (reqIdRef.current === myReq && latestNoteRef.current === cue) applyAiResult(result);
@@ -211,7 +210,7 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
         onGenerate={handleGenerate}
       />
       <AiOptionsRow options={options} activeIndex={activeIndex} onPick={pickOption} onCycle={handleCycle} disabled={disabled || busy} />
-      <SkipNotice skipReason={skipReason} onDismiss={() => { setSkipReason(''); state.setAiSkipReason?.(''); }} />
+      <SkipNotice skipReason={skipReason} onDismiss={() => state.setAiSkipReason?.('')} />
       {error && <p className="tech-followup-err" role="alert">{error}</p>}
       <EmailPreviewBox preview={emailPreview} />
       <FollowupCountRow value={state.reviewFollowupCount} disabled={disabled} onSelect={state.setReviewFollowupCount} />
