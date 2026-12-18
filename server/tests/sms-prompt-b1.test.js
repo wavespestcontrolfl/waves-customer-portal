@@ -199,6 +199,8 @@ describe('validateB1Promises', () => {
     "I'm sending your free re-service booking link now.",
     'Your link is on its way.',
     'Your booking link is coming.',
+    'Your booking link is coming shortly by text.',
+    'Your report is coming soon via email.',
     'The pay link you requested is on its way.',
     'The link you requested when we spoke is on its way.',
     'Your booking link, as requested, is on its way.',
@@ -282,7 +284,10 @@ describe('validateB1Promises', () => {
     'The team is going to send you a confirmation.',
     'A teammate is texting you the pay link.',
     "A teammate's sending your booking link now.",
+    'A teammate will book the time you pick.',
+    'A teammate is booking the time you pick.',
     "I'll have a teammate text you the pay link.",
+    "I'll have a teammate book the time you pick.",
     "We'll get someone to send your booking link.",
     'Our team is calling you back shortly.',
   ])('rejects a promised office action: %s', (reply) => {
@@ -475,6 +480,8 @@ describe('generateGroundedDraft wiring (single pass, nothing is sent)', () => {
     const result = await draftFor(pestContext, 'The ants are back in my kitchen');
     expect(reserviceOpenings).toHaveBeenCalledWith('cust-1', { lanes: ['pest'] });
     expect(result.factsBlock).toContain("FREE RE-SERVICE OPENINGS (the free re-service booking page's own openings");
+    expect(result.factsBlock).not.toContain('a teammate texts the link and books');
+    expect(result.factsBlock).not.toContain('which a teammate texts');
     expect(result.factsBlock).toMatch(/\n- Tuesday, June 16: 9:00 AM - 11:00 AM, 1:00 PM - 3:00 PM\n- Wednesday, June 17: 10:00 AM - 12:00 PM\n/);
     expect(result.factsBlock).not.toContain('OPEN TIMES (real');
     expect(result.factsBlock).toContain('FREE RE-SERVICE: eligible for pest');
@@ -553,6 +560,9 @@ describe('re-service offer validation with openings', () => {
     'The ants are back again. My card was declined.',
     'The ants are back. My card on file was declined.',
     'The ants are back. You charged my card twice.',
+    'The ants are back. You charged me $117 twice.',
+    'The ants are back. Why do I have a duplicate charge?',
+    'The ants are back. I see two charges on my card.',
     'The ants are back. I was billed twice.',
     'The ants are back again. My payment got declined.',
     "The ants are back again. My debit card didn't go through.",
