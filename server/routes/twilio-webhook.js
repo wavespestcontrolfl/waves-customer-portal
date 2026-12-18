@@ -667,13 +667,25 @@ router.post('/sms', async (req, res) => {
     } catch (e) {
       recruitingLedgerLookupFailed = true;
     }
+    let partnerReply = null;
+    let partnerLookupFailed = false;
+    if (!customer && !knownCallerRecord && !staffSender && !recruitingReply) {
+      try {
+        partnerReply = await require('../services/referral-partners').findPartnerByPhone(From);
+      } catch (e) {
+        partnerLookupFailed = true;
+        logger.warn(`[referral-partners] inbound lookup failed (${e.name || 'Error'}) — keeping compliance-eligible and deferring non-compliance handling`);
+      }
+    }
     const complianceEligible = isAiNumber
       || staffSender
       || Boolean(knownCallerLookupFailed || knownCallerRecord)
       || outboundHistoryMatch
       || outboundHistoryLookupFailed
       || recruitingLedgerEvidence
-      || recruitingLedgerLookupFailed;
+      || recruitingLedgerLookupFailed
+      || Boolean(partnerReply)
+      || partnerLookupFailed;
 
     // ── STOP / UNSUBSCRIBE / HELP / START keyword handling ──
     // Consent runs BEFORE the classifier, and ONLY for eligible senders, on
@@ -1043,6 +1055,24 @@ router.post('/sms', async (req, res) => {
         if (claimOwned && !persisted) await releaseInboundWebhook(MessageSid);
         return res.status(503).type('text/xml').send('<Response></Response>');
       }
+      persisted = true;
+      return res.type('text/xml').send('<Response></Response>');
+    }
+
+    // ── Referral partner reply (non-customer NANP phone on referral_partners):
+    // Placed AFTER STOP/HELP/START so opt-outs always run first, and BEFORE
+    // lead intake / cold-text auto-reply / AI quote drafter so a partner's
+    // reply stays in the inbox and never spawns a fake pest lead. A failed
+    // partner lookup fails closed (release claim + 503 for Twilio retry).
+    if (partnerLookupFailed) {
+      if (claimOwned && !persisted) await releaseInboundWebhook(MessageSid);
+      return res.status(503).type('text/xml').send('<Response></Response>');
+    }
+    if (partnerReply) {
+      await require('../services/referral-partners').recordPartnerReferralReply({
+        partnerReply, from: From, to: To, body: Body, messageSid: MessageSid,
+        numberConfig, inboundMedia, requireInboxMessageType,
+      });
       persisted = true;
       return res.type('text/xml').send('<Response></Response>');
     }

@@ -4201,10 +4201,17 @@ router.post('/customer-link', requireAdmin, (req, res) => customerLinkHandler(re
 router.get('/link-library', async (req, res) => {
   try {
     const linkLibrary = require('../services/link-library');
-    const [links, lastSyncedAt] = await Promise.all([
+    const referralPartnersService = require('../services/referral-partners');
+    const isAdmin = req.techRole === 'admin';
+    const [links, lastSyncedAt, partners] = await Promise.all([
       linkLibrary.listLinks(),
       linkLibrary.sitemapLastSyncedAt(),
+      referralPartnersService.listPartners({ activeOnly: !isAdmin }).catch((err) => {
+        logger.warn(`referral-partners list skipped in link-library: ${err.message}`);
+        return [];
+      }),
     ]);
+    const activePartners = partners.filter((p) => p.active);
     const featureGates = require('../config/feature-gates');
     res.json({
       links,
@@ -4213,9 +4220,75 @@ router.get('/link-library', async (req, res) => {
       // Codex #4709 r3 P1: the composer omits "Free consultation" while
       // GATE_LEAD_INSPECTION_LINK is dark.
       consultationLinksEnabled: featureGates.leadInspectionLinkLive(),
+      referralPartners: activePartners.map(referralPartnersService.toQuickLinkRow),
+      ...(isAdmin ? { allReferralPartners: partners } : {}),
+      partnerNotifySmsEnabled: featureGates.partnerReferralTextsLive(),
     });
   } catch (err) {
     logger.error(`link-library list failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Referral partners CRUD (Settings ▸ Link Library) & gated zero-PII partner heads-up SMS.
+const parsePartnerId = (raw) => (/^\d+$/.test(String(raw || '')) ? Number(raw) : null);
+
+router.get('/referral-partners', requireAdmin, async (req, res) => {
+  try {
+    const partners = await require('../services/referral-partners').listPartners({ activeOnly: false });
+    res.json({ partners, partnerNotifySmsEnabled: require('../config/feature-gates').partnerReferralTextsLive() });
+  } catch (err) {
+    logger.error(`referral-partners list failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/referral-partners', requireAdmin, async (req, res) => {
+  try {
+    const result = await require('../services/referral-partners').createPartner(req.body || {});
+    if (result.error) return res.status(result.status || 400).json({ error: result.error });
+    res.status(201).json({ partner: result.partner });
+  } catch (err) {
+    logger.error(`referral-partners create failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.patch('/referral-partners/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = parsePartnerId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'invalid id' });
+    const result = await require('../services/referral-partners').updatePartner(id, req.body || {});
+    if (result.error) return res.status(result.status || 400).json({ error: result.error });
+    res.json({ partner: result.partner });
+  } catch (err) {
+    logger.error(`referral-partners update failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/referral-partners/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = parsePartnerId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'invalid id' });
+    const result = await require('../services/referral-partners').deletePartner(id);
+    if (result.error) return res.status(result.status || 400).json({ error: result.error });
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error(`referral-partners delete failed: ${err.message}`);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/referral-partners/:id/notify', requireAdmin, async (req, res) => {
+  try {
+    const id = parsePartnerId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'invalid id' });
+    const result = await require('../services/referral-partners').sendPartnerHeadsUp({ partnerId: id, adminUserId: req.technicianId || null });
+    if (!result.ok) return res.status(result.status || 400).json({ error: result.error, code: result.code });
+    res.json(result);
+  } catch (err) {
+    logger.error(`referral-partners notify failed: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });

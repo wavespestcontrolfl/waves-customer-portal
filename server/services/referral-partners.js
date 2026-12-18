@@ -1,0 +1,318 @@
+/**
+ * Referral Partners — local trade pros Waves refers homeowners to via Quick
+ * Links in the SMS and email composers (managed under Settings ▸ Link Library).
+ *
+ * Purely cooperative ($0 fee; strictly separate from `referral_promoters`).
+ * Customer text is plain ASCII, unsigned ("Waves" only), with an independent
+ * no-fee note. Optional partner heads-up SMS is server-owned, zero customer
+ * PII, <=160 GSM-7 chars, and gated by GATE_PARTNER_REFERRAL_TEXTS (dark).
+ */
+
+const db = require('../models/db');
+const { toE164, nanpNationalDigits, nanpPhoneProblem } = require('../utils/phone');
+const featureGates = require('../config/feature-gates');
+
+const isPartnerHeadsUpLive = () => featureGates.partnerReferralTextsLive();
+
+const MAX_URL_LENGTH = 500;
+const TEXT_SPECS = [
+  { keys: ['businessName', 'business_name'], col: 'business_name', label: 'business name', max: 120, required: true },
+  { keys: ['trade'], col: 'trade', label: 'trade', max: 60, required: true },
+  { keys: ['contactName', 'contact_name'], col: 'contact_name', label: 'contact name', max: 80, required: false },
+  { keys: ['serviceArea', 'service_area'], col: 'service_area', label: 'service area', max: 160, truncate: true },
+  { keys: ['notes'], col: 'notes', label: 'notes', max: 300, truncate: true },
+];
+const URL_SPECS = [
+  { keys: ['googleProfileUrl', 'google_profile_url'], col: 'google_profile_url', label: 'Google Business Profile URL' },
+  { keys: ['websiteUrl', 'website_url'], col: 'website_url', label: 'website URL' },
+];
+const BOOL_SPECS = [
+  { keys: ['active'], col: 'active', label: 'active' },
+  { keys: ['notifySmsEnabled', 'notify_sms_enabled'], col: 'notify_sms_enabled', label: 'notifySmsEnabled' },
+];
+
+const readInputKey = (input, keys) => {
+  const hit = keys.find((k) => Object.hasOwn(input, k));
+  return hit ? { present: true, raw: input[hit] } : { present: false, raw: undefined };
+};
+
+function sanitizePlainAscii(raw) {
+  return String(raw || '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatNanpDisplay(raw) {
+  const digits = nanpNationalDigits(raw);
+  if (!digits) return String(raw || '').trim();
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
+function normalizePartnerPhone(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return { error: 'phone is required' };
+  if (!nanpNationalDigits(cleaned)) return { error: 'phone must be a valid 10-digit US number' };
+  const problem = nanpPhoneProblem(cleaned);
+  if (problem) return { error: problem };
+  const phoneE164 = toE164(cleaned);
+  if (!phoneE164 || !/^\+1\d{10}$/.test(phoneE164)) return { error: 'phone must be a valid 10-digit US number' };
+  return { phoneE164, phoneDisplay: formatNanpDisplay(phoneE164) };
+}
+
+function validateOptionalUrl(raw, label) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return { url: null };
+  if (cleaned.length > MAX_URL_LENGTH) return { error: `${label} must be ${MAX_URL_LENGTH} characters or less` };
+  let parsed;
+  try { parsed = new URL(cleaned); } catch {
+    return { error: `${label} must be a valid absolute URL (https://...)` };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return { error: `${label} must start with http:// or https://` };
+  return { url: parsed.href };
+}
+
+function applyTextSpec(spec, raw, value) {
+  const trimmed = String(raw ?? '').trim();
+  if (spec.truncate) {
+    value[spec.col] = trimmed.slice(0, spec.max) || null;
+    return null;
+  }
+  if (spec.required && (!trimmed || trimmed.length > spec.max)) return `${spec.label} is required (max ${spec.max} chars)`;
+  if (!spec.required && trimmed.length > spec.max) return `${spec.label} must be ${spec.max} characters or less`;
+  value[spec.col] = trimmed || null;
+  return null;
+}
+
+function applyOptionalValidators(input, value, partial) {
+  for (const spec of URL_SPECS) {
+    const field = readInputKey(input, spec.keys);
+    if (partial && !field.present) continue;
+    const res = validateOptionalUrl(field.raw, spec.label);
+    if (res.error) return res.error;
+    value[spec.col] = res.url;
+  }
+  for (const spec of BOOL_SPECS) {
+    const field = readInputKey(input, spec.keys);
+    if (!field.present) continue;
+    if (typeof field.raw !== 'boolean') return `${spec.label} must be true or false`;
+    value[spec.col] = field.raw;
+  }
+  return null;
+}
+
+function validatePartnerInput(input = {}, { partial = false } = {}) {
+  const value = {};
+  for (const spec of TEXT_SPECS) {
+    const field = readInputKey(input, spec.keys);
+    if (partial && !field.present) continue;
+    const err = applyTextSpec(spec, field.raw, value);
+    if (err) return { error: err };
+  }
+  if (!partial || Object.hasOwn(input, 'phone')) {
+    const phoneRes = normalizePartnerPhone(input.phone);
+    if (phoneRes.error) return { error: phoneRes.error };
+    value.phone = phoneRes.phoneDisplay;
+    value.phone_e164 = phoneRes.phoneE164;
+  }
+  const optErr = applyOptionalValidators(input, value, partial);
+  if (optErr) return { error: optErr };
+  if (partial && Object.keys(value).length === 0) return { error: 'no valid fields to update' };
+  return { value };
+}
+
+function serializePartner(row) {
+  if (!row) return null;
+  return {
+    id: row.id, businessName: row.business_name, contactName: row.contact_name || null,
+    trade: row.trade, phone: row.phone, phoneE164: row.phone_e164,
+    googleProfileUrl: row.google_profile_url || null, websiteUrl: row.website_url || null,
+    serviceArea: row.service_area || null, notes: row.notes || null,
+    active: row.active !== false, notifySmsEnabled: row.notify_sms_enabled === true,
+    createdAt: row.created_at || null, updatedAt: row.updated_at || null,
+  };
+}
+
+function buildCustomerReferralText(partner, { includeLink = true } = {}) {
+  const business = sanitizePlainAscii(partner.businessName || partner.business_name);
+  const contact = sanitizePlainAscii(partner.contactName || partner.contact_name);
+  const trade = sanitizePlainAscii(partner.trade);
+  const phone = sanitizePlainAscii(partner.phone);
+  const link = includeLink
+    ? String(partner.googleProfileUrl || partner.google_profile_url || partner.websiteUrl || partner.website_url || '').trim()
+    : '';
+  const who = contact ? `${contact} at ${business}` : business;
+  const leadIn = trade ? `For ${trade.toLowerCase()}, try ` : 'Try ';
+  const linkPart = link ? ` (${link})` : '';
+  return `${leadIn}${who}, ${phone}${linkPart}. Independent pro, not guaranteed by Waves; we trade referrals for no fee.`;
+}
+
+function buildPartnerHeadsUpText(partner) {
+  const rawTrade = sanitizePlainAscii(partner.trade).toLowerCase();
+  const trade = rawTrade && rawTrade.length <= 40 ? rawTrade : 'service';
+  return `Waves just shared your ${trade} contact info with a homeowner who asked. They may reach out directly. Reply STOP to stop.`;
+}
+
+function toQuickLinkRow(partner) {
+  const p = partner.businessName ? partner : serializePartner(partner);
+  const primaryUrl = p.googleProfileUrl || p.websiteUrl || '';
+  const name = p.contactName ? `${p.businessName} (${p.contactName})` : p.businessName;
+  const keywords = [p.businessName, p.contactName, p.trade, p.phone, p.serviceArea, 'referral partner pro local recommend']
+    .filter(Boolean).join(' ');
+  return {
+    id: p.id, partnerId: p.id, key: `partner:${p.id}`, name,
+    businessName: p.businessName, contactName: p.contactName, trade: p.trade,
+    phone: p.phone, phoneE164: p.phoneE164, url: primaryUrl,
+    googleProfileUrl: p.googleProfileUrl, websiteUrl: p.websiteUrl,
+    serviceArea: p.serviceArea, notifySmsEnabled: p.notifySmsEnabled,
+    category: 'partners', source: 'partner',
+    clause: buildCustomerReferralText(p, { includeLink: Boolean(primaryUrl) }),
+    clausePhoneOnly: buildCustomerReferralText(p, { includeLink: false }),
+    headsUpPreview: buildPartnerHeadsUpText(p),
+    keywords,
+  };
+}
+
+async function listPartners({ activeOnly = false } = {}, conn = db) {
+  const q = conn('referral_partners').select('*').orderBy([{ column: 'trade' }, { column: 'business_name' }]);
+  if (activeOnly) q.where({ active: true });
+  return (await q).map(serializePartner);
+}
+
+async function getPartnerById(id, conn = db) {
+  return serializePartner(await conn('referral_partners').where({ id }).first('*'));
+}
+
+async function createPartner(input, conn = db) {
+  const { value, error } = validatePartnerInput(input, { partial: false });
+  if (error) return { error, status: 400 };
+  const dup = await conn('referral_partners').where({ phone_e164: value.phone_e164 }).first('id');
+  if (dup) return { error: 'A referral partner with that phone number already exists', status: 409 };
+  const now = new Date();
+  try {
+    const [inserted] = await conn('referral_partners').insert({ ...value, created_at: now, updated_at: now }).returning('*');
+    return { partner: serializePartner(inserted) };
+  } catch (err) {
+    if (err?.code === '23505') return { error: 'A referral partner with that phone number already exists', status: 409 };
+    throw err;
+  }
+}
+
+async function updatePartner(id, patch, conn = db) {
+  const existing = await conn('referral_partners').where({ id }).first('*');
+  if (!existing) return { error: 'Referral partner not found', status: 404 };
+  const { value, error } = validatePartnerInput(patch, { partial: true });
+  if (error) return { error, status: 400 };
+  if (value.phone_e164 && value.phone_e164 !== existing.phone_e164) {
+    if (value.notify_sms_enabled === true) {
+      return { error: 'Save the new phone number first, then explicitly re-enable heads-up texts for the new number', status: 400 };
+    }
+    const dup = await conn('referral_partners').where({ phone_e164: value.phone_e164 }).whereNot({ id }).first('id');
+    if (dup) return { error: 'Another referral partner already uses that phone number', status: 409 };
+    // Never transfer the old phone number's SMS opt-in to a replacement phone.
+    value.notify_sms_enabled = false;
+  }
+  try {
+    const [updated] = await conn('referral_partners').where({ id }).update({ ...value, updated_at: new Date() }).returning('*');
+    return { partner: serializePartner(updated) };
+  } catch (err) {
+    if (err?.code === '23505') return { error: 'Another referral partner already uses that phone number', status: 409 };
+    throw err;
+  }
+}
+
+async function deletePartner(id, conn = db) {
+  const deleted = await conn('referral_partners').where({ id }).del();
+  return deleted ? { ok: true } : { error: 'Referral partner not found', status: 404 };
+}
+
+async function findPartnerByPhone(phone, conn = db) {
+  const normalized = normalizePartnerPhone(phone);
+  if (normalized.error) return null;
+  const row = await conn('referral_partners')
+    .where({ phone_e164: normalized.phoneE164 })
+    .first('id', 'business_name', 'contact_name', 'trade', 'phone_e164', 'active');
+  return row || null;
+}
+
+async function recordPartnerReferralReply({ partnerReply, from, to, body, messageSid, numberConfig, inboundMedia, requireInboxMessageType }, conn = db) {
+  await requireInboxMessageType('partner_referral_reply');
+  await conn('sms_log').insert({
+    customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
+    message_body: body, twilio_sid: messageSid, status: 'received',
+    message_type: 'partner_referral_reply', is_read: false,
+    metadata: JSON.stringify({
+      locationId: numberConfig?.locationId, source: numberConfig?.type,
+      referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
+    }),
+  }).catch(() => {});
+}
+
+function partnerHeadsUpEligibilityError(partner) {
+  if (!partner) return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Referral partner not found' };
+  if (!partner.active) return { ok: false, status: 409, code: 'PARTNER_PAUSED', error: 'This referral partner is paused' };
+  if (!partner.notifySmsEnabled) {
+    return { ok: false, status: 409, code: 'PARTNER_SMS_DISABLED', error: 'Heads-up texts are turned off for this partner in Settings' };
+  }
+  return null;
+}
+
+function mapHeadsUpOutcome(outcome, body, partnerId) {
+  if (outcome?.sent) {
+    return { ok: true, sent: true, body, partnerId, providerMessageId: outcome.providerMessageId || null };
+  }
+  return {
+    ok: false, status: outcome?.blocked ? 409 : 502,
+    code: outcome?.code || 'SEND_FAILED',
+    error: outcome?.reason || outcome?.error || 'Partner heads-up text was not accepted by the provider',
+  };
+}
+
+function makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }) {
+  return (dispatch) => conn.transaction(async (trx) => {
+    await lockSmsPhone(trx, partner.phoneE164);
+    if (!checkGate()) return { ok: false, code: 'GATE_DARK', reason: 'Partner heads-up texts were turned off before send.' };
+    const freshRow = await trx('referral_partners').where({ id: partner.id }).forUpdate().first('*');
+    const fresh = serializePartner(freshRow);
+    if (partnerHeadsUpEligibilityError(fresh) || fresh.phoneE164 !== partner.phoneE164) {
+      return { ok: false, code: 'PARTNER_STATE_CHANGED', reason: 'Partner settings changed before the heads-up text was sent.' };
+    }
+    return dispatch(trx);
+  });
+}
+
+async function sendPartnerHeadsUp({ partnerId, adminUserId = null }, deps = {}) {
+  const checkGate = deps.gateLive || isPartnerHeadsUpLive;
+  if (!checkGate()) {
+    return { ok: false, status: 403, code: 'GATE_DARK', error: 'Partner heads-up texts are turned off right now (GATE_PARTNER_REFERRAL_TEXTS).' };
+  }
+  const conn = deps.db || db;
+  const partner = await getPartnerById(partnerId, conn);
+  const eligibilityErr = partnerHeadsUpEligibilityError(partner);
+  if (eligibilityErr) return eligibilityErr;
+
+  const body = buildPartnerHeadsUpText(partner);
+  const sendCustomerMessage = deps.sendCustomerMessage || require('./messaging/send-customer-message').sendCustomerMessage;
+  const lockSmsPhone = deps.lockSmsPhone || require('../utils/customer-comms-lock').lockSmsPhone;
+
+  const outcome = await sendCustomerMessage({
+    to: partner.phoneE164, body, channel: 'sms', audience: 'lead', purpose: 'conversational',
+    identityTrustLevel: 'phone_provided_unverified',
+    consentBasis: { status: 'opted_in', source: 'referral_partner_settings' },
+    entryPoint: 'admin_referral_partner_headsup',
+    adminUserId: adminUserId || undefined,
+    withSmsHandoff: makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }),
+    metadata: { original_message_type: 'partner_referral_notice', referral_partner_id: partner.id, referral_partner_name: partner.businessName },
+  });
+  return mapHeadsUpOutcome(outcome, body, partner.id);
+}
+
+module.exports = {
+  formatNanpDisplay, normalizePartnerPhone, validateOptionalUrl, validatePartnerInput,
+  serializePartner, buildCustomerReferralText, buildPartnerHeadsUpText, toQuickLinkRow,
+  listPartners, getPartnerById, createPartner, updatePartner, deletePartner,
+  findPartnerByPhone, recordPartnerReferralReply, sendPartnerHeadsUp,
+};
