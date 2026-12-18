@@ -399,6 +399,7 @@ test('series scope hands the RAW window to the rebooker with adminWindowRules so
   expect(SmartRebooker.rescheduleSeries).toHaveBeenCalledWith(
     expect.any(String), TARGET, { start: '10:00' }, 'admin', 'admin', {
       allowLive: true,
+      actorId: 'staff-1',
       adminWindowRules: true,
       // The route owns one route-quality Set across the rebooker and the
       // series effects (codex #4295 r2 P2).
