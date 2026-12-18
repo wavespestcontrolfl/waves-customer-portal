@@ -198,6 +198,10 @@ const LAST_VISIT_PHOTO_ZONE_LABELS = Object.freeze({
 });
 const LAST_VISIT_MAX_PHOTOS = 4;
 
+function effectiveVisitYmd(row) {
+  return toYmd(row?.service_id ? row.appointment_date : row?.service_date);
+}
+
 async function findPreviousRowForVisit(scheduledService, currentAssessmentId, { knex, propertyHistoryEnabled, customerId, visitDate }) {
   if (propertyHistoryEnabled) {
     const { previous } = await require('./lawn-assessment-history')
@@ -208,15 +212,16 @@ async function findPreviousRowForVisit(scheduledService, currentAssessmentId, { 
     .leftJoin('scheduled_services as ss', 'la.service_id', 'ss.id')
     .select('la.id', 'la.service_id', 'la.service_date', 'la.created_at', 'ss.scheduled_date as appointment_date')
     .where('la.customer_id', customerId)
-    .where('la.confirmed_by_tech', true)
-    .orderBy('la.service_date', 'desc')
-    .orderBy('la.created_at', 'desc');
-  return rows.find((r) => {
-    if (currentAssessmentId && String(r.id) === String(currentAssessmentId)) return false;
-    if (r.service_id && String(r.service_id) === String(scheduledService.id)) return false;
-    const ymd = toYmd(r.service_id ? r.appointment_date : r.service_date);
-    return ymd && ymd < visitDate;
-  }) || null;
+    .where('la.confirmed_by_tech', true);
+  return (rows || [])
+    .filter((r) => {
+      if (currentAssessmentId && String(r.id) === String(currentAssessmentId)) return false;
+      if (r.service_id && String(r.service_id) === String(scheduledService.id)) return false;
+      const ymd = effectiveVisitYmd(r);
+      return Boolean(ymd && ymd < visitDate);
+    })
+    .sort((a, b) => effectiveVisitYmd(b).localeCompare(effectiveVisitYmd(a))
+      || (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0))[0] || null;
 }
 
 async function loadLastVisitPhotosForVisit(scheduledService, currentAssessmentId, { knex, photoService, propertyHistoryEnabled, lightMatchLive = false }) {
@@ -229,7 +234,7 @@ async function loadLastVisitPhotosForVisit(scheduledService, currentAssessmentId
     .where({ assessment_id: prevRow.id, customer_visible: true })
     .orderBy('photo_order', 'asc')
     .limit(LAST_VISIT_MAX_PHOTOS);
-  const date = toYmd(prevRow.visit_date || prevRow.appointment_date || prevRow.service_date);
+  const date = toYmd(prevRow.visit_date || effectiveVisitYmd(prevRow));
   const signed = await Promise.all((rows || []).map(async (photo) => {
     const key = lightMatchedPhotoS3Key(photo, lightMatchLive) || preferredPhotoS3Key(photo);
     if (!key) return null;

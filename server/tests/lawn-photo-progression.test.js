@@ -201,4 +201,31 @@ describe('buildProgressionFrames smart same-light baseline and gating', () => {
     expect(broken).toEqual({});
     expect(onError).toHaveBeenCalledTimes(1);
   });
+
+  test('loadLastVisitPhotosField selects by appointment date so a late-entered older assessment never beats a newer visit', async () => {
+    const lateNovRow = { id: 'a-nov', service_id: 'svc-nov', service_date: '2026-12-15', appointment_date: '2026-11-12', created_at: '2026-12-15T15:00:00Z' };
+    const decRow = { id: 'a-dec', service_id: 'svc-dec', service_date: '2026-12-01', appointment_date: '2026-12-01', created_at: '2026-12-01T15:00:00Z' };
+    const knex = (table) => {
+      if (table.startsWith('lawn_assessments')) {
+        const q = { leftJoin: () => q, select: () => q, where: () => q, orderBy: () => q, then: (r) => Promise.resolve([lateNovRow, decRow]).then(r) };
+        return q;
+      }
+      let whereClause = {};
+      const q = {
+        where: (w) => { whereClause = w; return q; },
+        orderBy: () => q,
+        limit: () => Promise.resolve(whereClause.assessment_id === 'a-dec'
+          ? [{ id: 'p-dec', zone: 'front', s3_key: 'dec-front.jpg', photo_order: 0 }]
+          : [{ id: 'p-nov', zone: 'front', s3_key: 'nov-front.jpg', photo_order: 0 }]),
+      };
+      return q;
+    };
+    const photoService = { CUSTOMER_DWELL_TTL_SECONDS: 3600, getViewUrl: async (key) => `https://signed.example/${key}` };
+    const visit = { id: 'svc-now', customer_id: 'cust-1', scheduled_date: '2026-12-18' };
+
+    const res = await prog.loadLastVisitPhotosField(visit, null, { knex, photoService, propertyHistoryEnabled: false, lightMatchLive: false });
+    expect(res.lastVisitPhotos).toEqual([
+      { id: 'p-dec', url: 'https://signed.example/dec-front.jpg', zone: 'front', label: 'Front', date: '2026-12-01' },
+    ]);
+  });
 });
