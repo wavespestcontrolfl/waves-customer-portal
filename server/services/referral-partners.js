@@ -260,19 +260,26 @@ async function recordPartnerReferralReply({
   partnerReply, from, to, body, messageSid, numberConfig, inboundMedia, requireInboxMessageType, isRead = false,
 }, conn = db) {
   await requireInboxMessageType('partner_referral_reply');
-  const existing = messageSid
-    ? await conn('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).first('id')
-    : null;
-  if (existing) return;
-  await conn('sms_log').insert({
-    customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
-    message_body: body, twilio_sid: messageSid, status: 'received',
-    message_type: 'partner_referral_reply', is_read: Boolean(isRead),
-    metadata: JSON.stringify({
-      locationId: numberConfig?.locationId, source: numberConfig?.type,
-      referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
-    }),
-  });
+  const writeRow = async (trx) => {
+    if (messageSid && typeof trx.raw === 'function') {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`partner_reply:${messageSid}`]);
+    }
+    const existing = messageSid
+      ? await trx('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).first('id')
+      : null;
+    if (existing) return;
+    await trx('sms_log').insert({
+      customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
+      message_body: body, twilio_sid: messageSid, status: 'received',
+      message_type: 'partner_referral_reply', is_read: Boolean(isRead),
+      metadata: JSON.stringify({
+        locationId: numberConfig?.locationId, source: numberConfig?.type,
+        referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
+      }),
+    });
+  };
+  if (typeof conn.transaction === 'function') await conn.transaction(writeRow);
+  else await writeRow(conn);
 }
 
 function partnerHeadsUpEligibilityError(partner) {
@@ -292,14 +299,13 @@ function normalizeIdempotencyKey(raw) {
   return { key };
 }
 
-async function claimPartnerHeadsUp({ conn, lockSmsPhone, checkGate, partnerId, idempotencyKey, adminUserId }) {
+async function claimPartnerHeadsUp({ conn, checkGate, partnerId, idempotencyKey, adminUserId }) {
   try {
     return await conn.transaction(async (trx) => {
       if (!checkGate()) return { error: { ok: false, status: 403, code: 'GATE_DARK', error: 'Partner heads-up texts are turned off right now (GATE_PARTNER_REFERRAL_TEXTS).' } };
       const partner = serializePartner(await trx('referral_partners').where({ id: partnerId }).forUpdate().first('*'));
       const eligErr = partnerHeadsUpEligibilityError(partner);
       if (eligErr) return { error: eligErr };
-      await lockSmsPhone(trx, partner.phoneE164);
       const existing = await trx('referral_partner_notifications')
         .where({ partner_id: partner.id, idempotency_key: idempotencyKey }).forUpdate().first('*');
       if (existing?.status === 'sent') {
@@ -370,7 +376,7 @@ async function sendPartnerHeadsUp({ partnerId, idempotencyKey, adminUserId = nul
 
   const conn = deps.db || db;
   const lockSmsPhone = deps.lockSmsPhone || require('../utils/customer-comms-lock').lockSmsPhone;
-  const claimed = await claimPartnerHeadsUp({ conn, lockSmsPhone, checkGate, partnerId, idempotencyKey: keyRes.key, adminUserId });
+  const claimed = await claimPartnerHeadsUp({ conn, checkGate, partnerId, idempotencyKey: keyRes.key, adminUserId });
   if (claimed.error) return claimed.error;
   if (claimed.existingSent) return claimed.existingSent;
 
@@ -385,9 +391,13 @@ async function sendPartnerHeadsUp({ partnerId, idempotencyKey, adminUserId = nul
       identityTrustLevel: 'phone_provided_unverified',
       consentBasis: { status: 'opted_in', source: 'referral_partner_settings' },
       entryPoint: 'admin_referral_partner_headsup',
-      adminUserId: adminUserId || undefined,
       withSmsHandoff: makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }),
-      metadata: { original_message_type: 'partner_referral_notice', referral_partner_id: partner.id, referral_partner_name: partner.businessName },
+      metadata: {
+        adminUserId: adminUserId || undefined,
+        original_message_type: 'partner_referral_notice',
+        referral_partner_id: partner.id,
+        referral_partner_name: partner.businessName,
+      },
     });
   } catch (err) {
     await conn('referral_partner_notifications').where({ id: claimId }).update({ status: 'uncertain', updated_at: new Date() }).catch(() => {});

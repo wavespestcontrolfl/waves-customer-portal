@@ -669,7 +669,7 @@ router.post('/sms', async (req, res) => {
     }
     let partnerReply = null;
     let partnerLookupFailed = false;
-    if (!customer && !knownCallerRecord && !staffSender && !recruitingReply) {
+    if (!customer && !standaloneReply && !knownCallerRecord && !staffSender && !recruitingReply) {
       try {
         partnerReply = await require('../services/referral-partners').findPartnerByPhone(From);
       } catch (e) {

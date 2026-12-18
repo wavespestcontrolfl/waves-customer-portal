@@ -136,7 +136,9 @@ describe('sendPartnerHeadsUp through real sendCustomerMessage', () => {
     expect(lockedForUpdate).toBe(true);
     expect(lockSmsPhone).toHaveBeenCalledWith(fakeDb, '+19415550142');
     expect(sendViaTwilio).toHaveBeenCalledTimes(1);
-    const sentBody = sendViaTwilio.mock.calls[0][0].body;
+    const sentInput = sendViaTwilio.mock.calls[0][0];
+    expect(sentInput.metadata).toMatchObject({ adminUserId: 'admin-1', original_message_type: 'partner_referral_notice' });
+    const sentBody = sentInput.body;
     expect(sentBody).toContain('Waves just shared your lawn mowing contact info');
     expect(sentBody.length).toBeLessThanOrEqual(160);
   });
