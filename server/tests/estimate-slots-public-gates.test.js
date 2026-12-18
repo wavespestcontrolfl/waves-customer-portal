@@ -1987,7 +1987,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       primary: [],
       availableSlots: [],
       multiHourManualScheduling: true,
-      estimatedMinutes: 210,
+      estimatedMinutes: 180,
     });
     expect(getAvailableSlots).not.toHaveBeenCalled();
 
@@ -1996,7 +1996,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
     expect(await found.json()).toMatchObject({
       primary: [],
       multiHourManualScheduling: true,
-      estimatedMinutes: 210,
+      estimatedMinutes: 180,
     });
     expect(findEstimateSlots).not.toHaveBeenCalled();
 
@@ -2004,7 +2004,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
     expect(reserved.status).toBe(409);
     expect(await reserved.json()).toMatchObject({
       multiHourManualScheduling: true,
-      estimatedMinutes: 210,
+      estimatedMinutes: 180,
     });
     expect(slotReservation.reserveSlot).not.toHaveBeenCalled();
 
@@ -2012,7 +2012,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
     expect(extended.status).toBe(409);
     expect(await extended.json()).toMatchObject({
       multiHourManualScheduling: true,
-      estimatedMinutes: 210,
+      estimatedMinutes: 180,
     });
     expect(slotReservation.extendReservation).not.toHaveBeenCalled();
 
@@ -2029,7 +2029,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
     expect(reserved.status).toBe(409);
     expect(await reserved.json()).toMatchObject({
       multiHourManualScheduling: true,
-      estimatedMinutes: 210,
+      estimatedMinutes: 180,
     });
 
     const recurringCard = await post('recurring-card-intent', { serviceMode: 'recurring' });
@@ -2056,7 +2056,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       const refusal = await args.revalidateEstimate(BORA_ROW, undefined, { date: '2030-01-01' });
       expect(refusal).toMatchObject({
         status: 409,
-        body: { multiHourManualScheduling: true, estimatedMinutes: 210 },
+        body: { multiHourManualScheduling: true, estimatedMinutes: 180 },
       });
       const err = new Error('estimate cannot be self-booked');
       err.code = 'ESTIMATE_NO_BOOKING';
@@ -2068,7 +2068,7 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       expect(res.status).toBe(409);
       expect(await res.json()).toMatchObject({
         multiHourManualScheduling: true,
-        estimatedMinutes: 210,
+        estimatedMinutes: 180,
       });
     } finally {
       limitSpy.mockRestore();
@@ -2120,10 +2120,10 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       show_one_time_option: true,
       estimate_data: {
         engineResult: {
-          property: { homeSqFt: 2500, turfSf: 50000 },
+          property: { homeSqFt: 2500, turfSf: 75000 },
           lineItems: [
             { service: 'pest_control', monthly: 55, diagnosticEstimatedMinutes: 28 },
-            { service: 'lawn_care', lawnSqFt: 50000, monthly: 179, estimatedOnSiteMinutes: 100 },
+            { service: 'lawn_care', lawnSqFt: 75000, monthly: 249, estimatedOnSiteMinutes: 131 },
           ],
         },
       },

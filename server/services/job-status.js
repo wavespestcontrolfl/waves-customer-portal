@@ -345,6 +345,16 @@ async function buildPayloads(trx, jobId, fromStatus, toStatus, transitionedBy) {
  *           the two payloads broadcast (or, with an outer trx, the
  *           payloads that will broadcast on commit)
  */
+async function hasDeliveredVisitNotice(jobId) {
+  const direct = Boolean(await db('messaging_audit_log')
+    .where({ appointment_id: String(jobId) })
+    .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment_confirmation'])
+    .whereNotNull('sent_at')
+    .whereRaw("(provider_message_id ~ '^(SM|MM)' OR channel = 'email')")
+    .first('id'));
+  return direct || require('./same-day-reminder-digest').hasDeliveredDigestReminder(db, { serviceIds: [jobId] });
+}
+
 async function transitionJobStatus({
   jobId, fromStatus, toStatus, transitionedBy, lat, lng, notes, trx, notifyCustomer,
   cancelNoticeToken, legacyOutboundActivation, suppressTechNotice = false, holdCompletionOutcome = 'performed',
@@ -944,12 +954,7 @@ async function transitionJobStatus({
           if (!won) return;
           cancelNoticeClaimTs = lateTs;
         }
-        let delivered = Boolean(await db('messaging_audit_log')
-          .where({ appointment_id: String(jobId) })
-          .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment_confirmation'])
-          .whereNotNull('sent_at')
-          .whereRaw("(provider_message_id ~ '^(SM|MM)' OR channel = 'email')")
-          .first('id'));
+        let delivered = await hasDeliveredVisitNotice(jobId);
         if (!delivered) {
           // Appointment EMAILS audit into customer_interactions, not
           // messaging_audit_log (codex r23).

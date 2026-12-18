@@ -11042,7 +11042,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     if (slotId && isRodentGuaranteeOnlyEstimate(estimate, estData)) {
       return res.status(409).json({ error: 'No appointment is needed for this renewal — accept without selecting a slot.' });
     }
-    const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+    const { evaluateMultiHourOfficeSchedule, buildMultiHourHoldRefusalBody } = require('../services/pricing-engine/service-duration');
     const preflightServiceMode = (requestedOneTime || isStructuralOneTimeOnlyEstimate(estData, estimate)) ? 'one_time' : 'recurring';
     const preflightCadences = req.body?.serviceCadences && typeof req.body.serviceCadences === 'object' && !Array.isArray(req.body.serviceCadences)
       ? req.body.serviceCadences
@@ -11061,13 +11061,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     const treatTodayMultiHourErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference });
     if (treatTodayMultiHourErr) return res.status(treatTodayMultiHourErr.status).json(treatTodayMultiHourErr.body);
     if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
-      return res.status(409).json({
-        error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
-        multiHourManualScheduling: true,
-        ...(preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes
-          ? { estimatedMinutes: preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes } : {}),
-        ...(preflightMultiHour.multiDay ? { multiDay: true } : {}),
-      });
+      return res.status(409).json(buildMultiHourHoldRefusalBody(preflightMultiHour));
     }
     if (existingAppointmentId
       && (isRodentGuaranteeOnlyEstimate(estimate, estData)
@@ -11100,13 +11094,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             commercialManualScheduling: true,
           });
         }
-        return res.status(409).json({
-          error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
-          multiHourManualScheduling: true,
-          ...(preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes
-            ? { estimatedMinutes: preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes } : {}),
-          ...(preflightMultiHour.multiDay ? { multiDay: true } : {}),
-        });
+        return res.status(409).json(buildMultiHourHoldRefusalBody(preflightMultiHour));
       }
     }
     // Adoption eligibility runs under the CONTRACT's service modes, exactly
@@ -12562,7 +12550,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // #3750): the authority this price carried when it was locked, read
       // from the row this CAS update locks — the pricing-authority gate
       // recognizes a LOCKED sibling only through it.
-      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase(), ...(multiHourOfficeSchedule ? { multiHourOfficeSchedule: true } : {}) };
+      const acceptedFirstVisit = typeof req.body?.firstVisitService === 'string' && req.body.firstVisitService.trim()
+        ? req.body.firstVisitService.trim().toLowerCase()
+        : null;
+      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase(), ...(multiHourOfficeSchedule ? { multiHourOfficeSchedule: true, ...(acceptedFirstVisit ? { acceptedFirstVisitService: acceptedFirstVisit } : {}) } : {}) };
       if (nextEstimateData) {
         // Freeze the RENDERED setup fee at acceptance (PR #3476, Codex
         // r10 P1): a fee-less stored snapshot is repaired WITH the fee at
@@ -17280,7 +17271,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         firstVisitBooked: acceptedFirstVisit.firstVisitBooked,
         billingVisitDate: acceptedFirstVisit.billingVisitDate,
         multiHourOfficeSchedule,
-        multiHourMinutes,
+        multiHourMinutes, multiHourReason: multiHourAcceptCheck.officeScheduleReason,
         multiHourMultiDay,
       });
       // bell: true \u2014 accepted estimates must ring the admin bell even under
@@ -23623,6 +23614,20 @@ async function respondAlreadyAccepted(res, estimate) {
 //   accept-time label; informational-only in this payload).
 // - invoiceKind for a standard conversion invoice: null, exactly as the
 //   first-time response reported it.
+function resolveRetryMultiHourHold(estimate, estData, { reservationCommitted, siteConfirmationHold, treatAsOneTime }) {
+  if (reservationCommitted || siteConfirmationHold || isCommercialAutoAcceptEstimate(estimate) || isRodentGuaranteeOnlyEstimate(estimate, estData)) {
+    return { held: false, minutes: null, multiDay: false };
+  }
+  const opts = { serviceMode: treatAsOneTime ? 'one_time' : 'recurring' };
+  if (estData.acceptedFirstVisitService) opts.firstVisitService = estData.acceptedFirstVisitService;
+  const check = require('../services/pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(estimate, estData, opts);
+  return {
+    held: check.multiHourOfficeSchedule === true || estData.multiHourOfficeSchedule === true,
+    minutes: check.slotMinutes || check.onSiteMinutes || null,
+    multiDay: check.multiDay === true,
+  };
+}
+
 async function buildAlreadyAcceptedSuccessPayload(estimate) {
   const rawEstData = parseEstimateDataSafe(estimate) || {};
   const estData = withSupplementedRecurringServices(rawEstData) || rawEstData || {};
@@ -23716,16 +23721,10 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   // honors label/service fields — so a lawn estimate whose FIRST row is a
   // discount line still routes to the lawn funnel instead of
   // bookingServiceFor('')'s pest-control default.
-  const retryMultiHourCheck = (!reservationCommitted && !siteConfirmationHold
-    && !isCommercialAutoAcceptEstimate(estimate)
-    && !isRodentGuaranteeOnlyEstimate(estimate, estData))
-    ? require('../services/pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(
-      estimate, estData, { serviceMode: treatAsOneTime ? 'one_time' : 'recurring' },
-    )
-    : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
-  const retryMultiHourOfficeSchedule = retryMultiHourCheck.multiHourOfficeSchedule === true;
-  const retryMultiHourMinutes = retryMultiHourCheck.slotMinutes || retryMultiHourCheck.onSiteMinutes || null;
-  const retryMultiHourMultiDay = retryMultiHourCheck.multiDay === true;
+  const retryMultiHour = resolveRetryMultiHourHold(estimate, estData, { reservationCommitted, siteConfirmationHold, treatAsOneTime });
+  const retryMultiHourOfficeSchedule = retryMultiHour.held;
+  const retryMultiHourMinutes = retryMultiHour.minutes;
+  const retryMultiHourMultiDay = retryMultiHour.multiDay;
 
   let bookingUrl = null; let retryCatalogDisabled = false;
   if (treatAsOneTime && !billByInvoice && !reservationCommitted && !retryMultiHourOfficeSchedule) {
@@ -24170,7 +24169,7 @@ function buildAcceptNotificationCopy({
   // Multi-hour job (>2 hours) held from self-booking: customer approved online
   // and office calls to schedule a dedicated block.
   multiHourOfficeSchedule = false,
-  multiHourMinutes = null,
+  multiHourMinutes = null, multiHourReason,
   multiHourMultiDay = false,
 } = {}) {
   // Sign-before-pay (codex round-3 P2 on #4819): the durable notifications
@@ -24337,7 +24336,7 @@ function buildAcceptNotificationCopy({
 
   if (multiHourOfficeSchedule && !reservationCommitted && !billByInvoice && billingTerm !== 'prepay_annual') {
     return require('../services/pricing-engine/service-duration').buildMultiHourAcceptNotification({
-      customerName, serviceLabel, waveguardTier, monthlyText, proposedNote, treatAsOneTime, multiHourMinutes, multiHourMultiDay,
+      customerName, serviceLabel, waveguardTier, monthlyText, proposedNote, treatAsOneTime, multiHourMinutes, multiHourMultiDay, multiHourReason,
     });
   }
 
@@ -30022,6 +30021,7 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
     siteConfirmationHold,
     guaranteeOnlyAccept,
     multiHourOfficeSchedule: multiHourCheck.multiHourOfficeSchedule === true,
+    multiHourReason: multiHourCheck.officeScheduleReason || null,
     recurringMultiHourOfficeSchedule: recurringMultiHourCheck.multiHourOfficeSchedule === true,
     multiHourMinutes: multiHourCheck.slotMinutes || multiHourCheck.onSiteMinutes || null,
     multiHourMultiDay: multiHourCheck.multiDay === true,
@@ -30037,7 +30037,7 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
 async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
   const {
     defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
-    multiHourOfficeSchedule, recurringMultiHourOfficeSchedule,
+    multiHourOfficeSchedule, multiHourReason, recurringMultiHourOfficeSchedule,
     multiHourMinutes, multiHourMultiDay, multiHourByMode,
   } = estimateAcceptanceHolds(estimate, estData, pricingBundle);
   const linkedAppointment = await withDayOnlyDisplay(await findLinkedUpcomingAppointment(estimate, estData, {
@@ -30056,6 +30056,7 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     invoiceOnlyContactRequired: guaranteeOnlyAccept && !invoiceOnlyBillable,
     commercialNoSlotAccept,
     multiHourOfficeSchedule,
+    multiHourReason,
     multiHourMinutes,
     multiHourMultiDay,
     multiHourByMode,
@@ -30071,7 +30072,7 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
   };
 }
 
-function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourMinutes = null, multiHourMultiDay = false, multiHourByMode = null, preferredTime = null } = {}) {
+function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourReason, multiHourMinutes = null, multiHourMultiDay = false, multiHourByMode = null, preferredTime = null } = {}) {
   if (quoteRequirement.quoteRequired) {
     return {
       mode: 'quote_required',
@@ -30134,7 +30135,7 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
       mode: 'multi_hour_office_schedule',
       ctaLabel: 'Approve estimate',
       reason: null,
-      ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay }),
+      ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay, officeScheduleReason: multiHourReason }),
       ...schedulingExtras,
     };
   }

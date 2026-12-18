@@ -640,9 +640,26 @@ function termiteLegacyExtras(tbLI) {
   };
 }
 
-function termiteServiceRowExtras(tbLI) {
-  if (tbLI?.plan !== 'annual_monitoring') return {};
+function termiteInstallRowFields(tbLI) {
+  if (!tbLI || typeof tbLI !== 'object') return {};
+  if (tbLI.monitoringOnly === true) return { monitoringOnly: true };
+  const stations = Number(tbLI.stations);
+  if (!(Number.isFinite(stations) && stations > 0)) return {};
+  const isInstall = tbLI.ownership === 'rent' || Boolean(tbLI.installation);
+  if (!isInstall) return {};
+  const installMin = Number(tbLI.installEstimatedOnSiteMinutes);
   return {
+    hasTermiteInstall: true,
+    stations: Math.round(stations),
+    ...(Number.isFinite(installMin) && installMin > 0 ? { installEstimatedOnSiteMinutes: Math.round(installMin) } : {}),
+  };
+}
+
+function termiteServiceRowExtras(tbLI) {
+  const installFields = termiteInstallRowFields(tbLI);
+  if (tbLI?.plan !== 'annual_monitoring') return installFields;
+  return {
+    ...installFields,
     plan: 'annual_monitoring',
     annual: tbLI.annualFee ?? Math.round((tbLI.monitoring?.monthly || 0) * 12 * 100) / 100,
     stationsOwnedBy: tbLI.stationsOwnedBy || 'waves',
