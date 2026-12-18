@@ -4,6 +4,7 @@ const logger = require('./logger');
 const { toE164, nanpNationalDigits, nanpPhoneProblem } = require('../utils/phone');
 const featureGates = require('../config/feature-gates');
 const { isRealProviderSend, isAmbiguousProviderOutcome } = require('./sms-auto-send');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 
 const isPartnerHeadsUpLive = () => featureGates.partnerReferralTextsLive();
 const MAX_URL_LENGTH = 500;
@@ -238,6 +239,41 @@ async function findPartnerByPhone(phone, conn = db) {
   return row || null;
 }
 
+async function resolveInboundPartnerState({ from, customer, standaloneReply, knownCallerRecord, staffSender, recruitingReply }, conn = db) {
+  if (customer || standaloneReply || knownCallerRecord || staffSender || recruitingReply) {
+    return { partnerReply: null, partnerLookupFailed: false, complianceEligible: false };
+  }
+  try {
+    const partnerReply = await findPartnerByPhone(from, conn);
+    return { partnerReply, partnerLookupFailed: false, complianceEligible: Boolean(partnerReply) };
+  } catch (e) {
+    logger.warn(`[referral-partners] inbound lookup failed (${e?.name || 'Error'}) — keeping compliance-eligible and deferring non-compliance handling`);
+    return { partnerReply: null, partnerLookupFailed: true, complianceEligible: true };
+  }
+}
+
+async function handleInboundPartnerOutcome({
+  partnerState, from, to, body, messageSid, numberConfig, inboundMedia,
+  requireInboxMessageType, isRead, claimOwned, persisted, releaseInboundWebhook,
+}, conn = db) {
+  if (partnerState.partnerLookupFailed) {
+    if (claimOwned && !persisted) await releaseInboundWebhook(messageSid);
+    return { handled: true, status: 503, persisted: false };
+  }
+  if (!partnerState.partnerReply) return { handled: false };
+  try {
+    await recordPartnerReferralReply({
+      partnerReply: partnerState.partnerReply, from, to, body, messageSid,
+      numberConfig, inboundMedia, requireInboxMessageType, isRead,
+    }, conn);
+    return { handled: true, status: 200, persisted: true };
+  } catch (e) {
+    logger.error(`[referral-partners] reply persistence failed (${e?.name || 'Error'}) — deferring inbound for retry`);
+    if (claimOwned && !persisted) await releaseInboundWebhook(messageSid);
+    return { handled: true, status: 503, persisted: false };
+  }
+}
+
 async function recordPartnerReferralReply({
   partnerReply, from, to, body, messageSid, numberConfig, inboundMedia, requireInboxMessageType, isRead = false,
 }, conn = db) {
@@ -251,7 +287,7 @@ async function recordPartnerReferralReply({
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`partner_reply:${messageSid}`]);
     }
     const existing = messageSid
-      ? await trx('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).first('id')
+      ? await excludeUnresolvedSendReservations(trx('sms_log')).where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).first('id')
       : null;
     if (existing) return;
     await trx('sms_log').insert({
@@ -409,5 +445,6 @@ module.exports = {
   formatNanpDisplay, normalizePartnerPhone, validateOptionalUrl, validatePartnerInput,
   serializePartner, buildCustomerReferralText, buildPartnerHeadsUpText, toQuickLinkRow,
   listPartners, getPartnerById, createPartner, updatePartner, deletePartner,
-  findPartnerByPhone, recordPartnerReferralReply, sendPartnerHeadsUp,
+  findPartnerByPhone, resolveInboundPartnerState, handleInboundPartnerOutcome,
+  recordPartnerReferralReply, sendPartnerHeadsUp,
 };
