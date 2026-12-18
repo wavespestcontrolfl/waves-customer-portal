@@ -306,7 +306,7 @@ describe('syncCampaignZipTargets', () => {
     });
     expect(ok).toEqual({ ok: true, added: 1, removed: 1, verified: true });
 
-    // Mismatched read-back: removed criterion still present -> fails closed with null.
+    // Mismatched read-back: removed criterion still present -> preserves mutated flag for caller cooldown.
     mockCustomer.query
       .mockResolvedValueOnce(campaignRow)
       .mockResolvedValueOnce([criterionRow(9012001), criterionRow(9012002), criterionRow(9012777)]);
@@ -315,7 +315,7 @@ describe('syncCampaignZipTargets', () => {
       removeResourceNames: ['customers/1234567890/campaignCriteria/9000000001~9012777'],
       verifyReadback: true,
     });
-    expect(bad).toBeNull();
+    expect(bad).toEqual({ ok: false, mutated: true, readbackFailed: true, added: 1, removed: 1 });
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('read-back mismatch'));
   });
 });

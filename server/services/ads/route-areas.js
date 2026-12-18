@@ -374,6 +374,25 @@ function pestWindowTechIds(record) {
   return [idOf(card?.homeId), idOf(card?.gapId)].filter(Boolean);
 }
 
+const ALL_WEEKDAYS = Object.freeze([0, 1, 2, 3, 4, 5, 6]);
+
+function isExplicitSevenDayList(value) {
+  let list = value;
+  if (typeof list === 'string') {
+    const m = /^\{(.*)\}$/.exec(list.trim());
+    if (!m || !m[1]) return false;
+    list = m[1].split(',');
+  }
+  if (!Array.isArray(list) || list.length < 7) return false;
+  const days = new Set(list.map((v) => (typeof v === 'string' && v.trim() === '' ? NaN : Number(v))));
+  return days.size === 7 && [...days].every((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+}
+
+function resolveWorkDaysRow(raw, parseDays) {
+  if (isExplicitSevenDayList(raw)) return ALL_WEEKDAYS;
+  return parseDays(raw);
+}
+
 async function loadUnionWorkDays(conn, techIds) {
   if (!techIds.length) return null;
   const { normalizeWorkDays } = require('../technician-eligibility');
@@ -381,7 +400,11 @@ async function loadUnionWorkDays(conn, techIds) {
     ? normalizeWorkDays
     : (v) => (Array.isArray(v) ? v.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : null);
   const rows = await conn('technicians').whereIn('id', techIds).select('work_days');
-  const union = [...new Set(rows.flatMap((r) => parseDays(r?.work_days) || []))].sort((a, b) => a - b);
+  if (!rows.length) return null;
+  const parsed = rows.map((r) => resolveWorkDaysRow(r?.work_days, parseDays));
+  if (!parsed.some((d) => Array.isArray(d) && d.length > 0)) return null;
+  // Once any eligible tech has explicit work_days, a null row means unrestricted (works all 7 weekdays).
+  const union = [...new Set(parsed.flatMap((d) => (d && d.length ? d : ALL_WEEKDAYS)))].sort((a, b) => a - b);
   return union.length ? union : null;
 }
 

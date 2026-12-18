@@ -354,7 +354,7 @@ describe('Google Ads campaign sync', () => {
     });
     expect(verified).toMatchObject({ success: true, dailyBudget: 0.5, previousDailyBudget: 50 });
 
-    // Read-back mismatch ($50 still returned after write) returns null.
+    // Read-back mismatch ($50 still returned after write) preserves mutated state + pre-mutation budget for rollback.
     mockCustomerQuery
       .mockResolvedValueOnce([{
         campaign: { id: '22594274874', campaign_budget: 'customers/3393936713/campaignBudgets/987654321' },
@@ -367,7 +367,32 @@ describe('Google Ads campaign sync', () => {
       allowAtOrBelow: true,
       verifyReadback: true,
     });
-    expect(mismatch).toBeNull();
+    expect(mismatch).toEqual({
+      success: false,
+      mutated: true,
+      readbackFailed: true,
+      platformCampaignId: '22594274874',
+      dailyBudget: 0.5,
+      previousDailyBudget: 50,
+    });
+
+    // Read-back query error after successful mutateResources ALSO preserves mutated state + pre-mutation budget.
+    mockCustomerQuery
+      .mockResolvedValueOnce([{
+        campaign: { id: '22594274874', campaign_budget: 'customers/3393936713/campaignBudgets/987654321' },
+        campaign_budget: { amount_micros: '500000' },
+      }])
+      .mockRejectedValueOnce(new Error('read-back timeout'));
+    mockMutateResources.mockResolvedValueOnce({});
+    const queryErr = await GoogleAds.updateBudget('22594274874', 50, { verifyReadback: true });
+    expect(queryErr).toEqual({
+      success: false,
+      mutated: true,
+      readbackFailed: true,
+      platformCampaignId: '22594274874',
+      dailyBudget: 50,
+      previousDailyBudget: 0.5,
+    });
   });
 
   test('gaqlDateRange returns a finite, dashed YYYY-MM-DD range', () => {

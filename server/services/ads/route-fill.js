@@ -734,9 +734,13 @@ async function syncGeoTargetsLocked(conn, campaign, diff, todayEt) {
     });
     if (!synced || !synced.ok) {
       logger.error(`[ads-route-fill] ${campaign.campaign_name}: geo target sync failed; skipping budget raise`);
-      return { ok: false, error: 'Google Ads location update failed' };
+      return {
+        ok: false,
+        mutated: Boolean(synced?.mutated),
+        error: synced?.readbackFailed ? 'Google Ads location read-back failed' : 'Google Ads location update failed',
+      };
     }
-    return { ok: true, added: synced.added, removed: synced.removed };
+    return { ok: true, mutated: true, added: synced.added, removed: synced.removed };
   });
 }
 
@@ -789,13 +793,16 @@ function routineCadenceSkipReason(campaignId, { todayEt, hourEt, lastPushDates }
   return null;
 }
 
+function hasGeoDiff(decision, diff) {
+  return decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0);
+}
+
 /** Pre-flight skip reason for one campaign before any Google Ads write, or null if eligible to push. */
 function livePushSkipReason(item, { todayEt, hourEt, lastPushDates, budgetPlan }) {
   const preflight = preflightSkipReason(item, { todayEt, budgetPlan });
   if (preflight) return preflight;
   const { campaign, decision, diff } = item;
-  const hasGeoChange = decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0);
-  if (!hasGeoChange && budgetPlan.budgetMatches) return 'no_change';
+  if (!hasGeoDiff(decision, diff) && budgetPlan.budgetMatches) return 'no_change';
   const isDownwardStop = decision.budget_mode === 'stop' && budgetPlan.isDecrease;
   return isDownwardStop ? null : routineCadenceSkipReason(campaign.id, { todayEt, hourEt, lastPushDates });
 }
@@ -817,15 +824,14 @@ async function pushCampaignLive(item, { todayEt, hourEt, lastPushDates, conn, no
 
     let geoResult = { added: 0, removed: 0 };
     let lockStamped = false;
-    const needsGeo = decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0);
-    if (needsGeo) {
+    if (hasGeoDiff(decision, diff)) {
       const geoRes = await syncGeoTargetsLocked(conn, campaign, diff, todayEt);
       if (geoRes.skipped) return { attempted: false, skipped: geoRes.skipped };
+      // Stamp the per-campaign cooldown date whenever Google accepted a live geo mutation so a
+      // read-back or budget push failure can never authorize a repeat targeting rewrite during cooldown.
+      if (geoRes.mutated) lockStamped = await stampPushCooldown(conn, lastPushDates, campaign.id, todayEt, now);
       if (!geoRes.ok) return { attempted: true, ok: false, step: 'geo_targets', error: geoRes.error };
       geoResult = { added: geoRes.added, removed: geoRes.removed };
-      // Stamp the per-campaign cooldown date immediately after Google accepts a live geo mutation so a
-      // subsequent budget push failure can never authorize a repeat targeting rewrite during cooldown.
-      lockStamped = await stampPushCooldown(conn, lastPushDates, campaign.id, todayEt, now);
     }
 
     const budgetResult = await pushCampaignBudget(campaign, decision, budgetPlan, todayEt);

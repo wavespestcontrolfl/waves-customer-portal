@@ -963,19 +963,39 @@ describe('two-phase pest Route Fill helpers', () => {
     expect(withAbsence).toMatchObject({ weekly_stops: 44, staffed_capacity: 66, open_stops: 22, has_open_staffed_day: true });
   });
 
-  test('loadUnionWorkDays unions work_days across all pest-eligible techs (handles Postgres text arrays too)', async () => {
-    const fakeConn = () => ({
-      whereIn: () => ({
-        select: async () => [
-          { work_days: [1, 2, 3, 4] },
-          { work_days: '{2,3,4,5}' },
-        ],
-      }),
-    });
-    const union = await _internals.loadUnionWorkDays(fakeConn, [T1, T2]);
-    expect(union).toEqual([1, 2, 3, 4, 5]);
-    expect(nextLineWorkdays('2026-11-23', union, union.length)).toEqual([
+  test('loadUnionWorkDays unions work_days across all pest-eligible techs and preserves unrestricted 7-day schedules', async () => {
+    const connReturning = (rows) => () => ({ whereIn: () => ({ select: async () => rows }) });
+
+    // Mon-Thu + Tue-Fri (Postgres text array) -> 5-day union.
+    const union5 = await _internals.loadUnionWorkDays(connReturning([
+      { work_days: [1, 2, 3, 4] },
+      { work_days: '{2,3,4,5}' },
+    ]), [T1, T2]);
+    expect(union5).toEqual([1, 2, 3, 4, 5]);
+    expect(nextLineWorkdays('2026-11-23', union5, union5.length)).toEqual([
       '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27',
     ]);
+
+    // Explicit 7-day array alone stays all 7 weekdays (does NOT collapse to Mon-Thu).
+    expect(await _internals.loadUnionWorkDays(connReturning([
+      { work_days: [0, 1, 2, 3, 4, 5, 6] },
+    ]), [T1])).toEqual([0, 1, 2, 3, 4, 5, 6]);
+
+    // Explicit 7-day text array + Mon-Thu tech -> all 7 weekdays.
+    expect(await _internals.loadUnionWorkDays(connReturning([
+      { work_days: [1, 2, 3, 4] },
+      { work_days: '{0,1,2,3,4,5,6}' },
+    ]), [T1, T2])).toEqual([0, 1, 2, 3, 4, 5, 6]);
+
+    // Mon-Thu tech + unrestricted null tech -> all 7 weekdays.
+    expect(await _internals.loadUnionWorkDays(connReturning([
+      { work_days: [1, 2, 3, 4] },
+      { work_days: null },
+    ]), [T1, T2])).toEqual([0, 1, 2, 3, 4, 5, 6]);
+
+    // All techs unset (null) -> null (falls back to Mon-Thu default).
+    expect(await _internals.loadUnionWorkDays(connReturning([
+      { work_days: null },
+    ]), [T1])).toBeNull();
   });
 });

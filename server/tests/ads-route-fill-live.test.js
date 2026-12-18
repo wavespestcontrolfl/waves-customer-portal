@@ -944,4 +944,25 @@ describe('route-fill live push guards and flows', () => {
     expect(out.campaigns[0].push_skipped).toBe('no_change');
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
+
+  test('post-mutation geo read-back failure stamps cooldown without raising budget', async () => {
+    mockGoogle.syncCampaignZipTargets.mockResolvedValueOnce({
+      ok: false,
+      mutated: true,
+      readbackFailed: true,
+      added: 1,
+      removed: 1,
+    });
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(out.campaigns[0].push).toEqual({
+      attempted: true,
+      ok: false,
+      step: 'geo_targets',
+      error: 'Google Ads location read-back failed',
+    });
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
+  });
 });

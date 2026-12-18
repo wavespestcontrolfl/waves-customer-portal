@@ -589,17 +589,22 @@ function checkLiveBudgetDirection(platformCampaignId, dailyBudgetDollars, previo
 }
 
 async function verifyBudgetReadback(customer, platformCampaignId, amountMicros) {
-  const [afterData] = await customer.query(`
-    SELECT campaign.id, campaign_budget.amount_micros
-    FROM campaign
-    WHERE campaign.id = ${platformCampaignId}
-  `);
-  const afterMicros = Number(afterData?.campaign_budget?.amount_micros);
-  if (!Number.isFinite(afterMicros) || afterMicros !== amountMicros) {
-    logger.error(`[google-ads] Budget read-back mismatch for campaign ${platformCampaignId}: expected ${amountMicros} micros, got ${afterData?.campaign_budget?.amount_micros ?? 'missing'}`);
+  try {
+    const [afterData] = await customer.query(`
+      SELECT campaign.id, campaign_budget.amount_micros
+      FROM campaign
+      WHERE campaign.id = ${platformCampaignId}
+    `);
+    const afterMicros = Number(afterData?.campaign_budget?.amount_micros);
+    if (!Number.isFinite(afterMicros) || afterMicros !== amountMicros) {
+      logger.error(`[google-ads] Budget read-back mismatch for campaign ${platformCampaignId}: expected ${amountMicros} micros, got ${afterData?.campaign_budget?.amount_micros ?? 'missing'}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logger.error(`[google-ads] Budget read-back query failed for campaign ${platformCampaignId}: ${err.message}`);
     return false;
   }
-  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -643,10 +648,11 @@ async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDir
     const previousDailyBudget = previousMicros != null && previousMicros !== ''
       ? Number(previousMicros) / 1_000_000
       : null;
+    const observedPrevious = Number.isFinite(previousDailyBudget) ? previousDailyBudget : null;
     const noopResult = checkLiveBudgetDirection(
       platformCampaignId,
       dailyBudgetDollars,
-      previousDailyBudget,
+      observedPrevious,
       { requireDirection, allowAtOrBelow },
     );
     if (noopResult) return noopResult;
@@ -666,7 +672,14 @@ async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDir
     ]);
 
     if (verifyReadback && !(await verifyBudgetReadback(customer, platformCampaignId, amountMicros))) {
-      return null;
+      return {
+        success: false,
+        mutated: true,
+        readbackFailed: true,
+        platformCampaignId,
+        dailyBudget: dailyBudgetDollars,
+        previousDailyBudget: observedPrevious,
+      };
     }
 
     logger.info(`[google-ads] Budget updated for campaign ${platformCampaignId}: $${dailyBudgetDollars}/day`);
@@ -676,7 +689,7 @@ async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDir
       dailyBudget: dailyBudgetDollars,
       // Live amount observed immediately before this mutation (null if the
       // API omitted it) — the rollback's restore target.
-      previousDailyBudget: Number.isFinite(previousDailyBudget) ? previousDailyBudget : null,
+      previousDailyBudget: observedPrevious,
     };
   } catch (err) {
     if (err?.code === 'budget_direction_invalid') throw err;
@@ -1009,7 +1022,7 @@ async function syncCampaignZipTargets(platformCampaignId, { addGeoIds = [], remo
     logger.info(`[google-ads] Syncing geo targets for campaign ${platformCampaignId}: +${toAdd.length} -${toRemove.length}`);
     await customer.mutateResources(operations);
     if (verifyReadback && !(await verifyZipTargetsReadback(platformCampaignId, toAdd, toRemove))) {
-      return null;
+      return { ok: false, mutated: true, readbackFailed: true, added: toAdd.length, removed: toRemove.length };
     }
     return verifyReadback
       ? { ok: true, added: toAdd.length, removed: toRemove.length, verified: true }

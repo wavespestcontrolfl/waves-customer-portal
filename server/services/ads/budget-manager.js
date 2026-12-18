@@ -50,18 +50,21 @@ async function pushLiveModeBudget(campaign, mode, newBudget, { lockAcquiredAt, o
     const appliedBudget = Number.isFinite(Number(pushed.dailyBudget)) ? Number(pushed.dailyBudget) : newBudget;
     return { googleAdsUpdated: false, appliedBudget, pushedCampaign: null };
   }
-  return {
-    googleAdsUpdated: true,
-    appliedBudget: newBudget,
-    pushedCampaign: {
-      campaign,
-      attempted: newBudget,
-      startedAt: lockAcquiredAt,
-      opId,
-      preLive: pushed.previousDailyBudget ?? null,
-      successResult: { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget, googleAdsUpdated: true, livePushAttempted: true },
-    },
+  const pushedCampaign = {
+    campaign,
+    attempted: newBudget,
+    startedAt: lockAcquiredAt,
+    opId,
+    preLive: pushed.previousDailyBudget ?? null,
+    successResult: { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget, googleAdsUpdated: true, livePushAttempted: true },
   };
+  if (pushed.mutated && pushed.success === false) {
+    const err = new Error(`Google Ads budget update for "${campaign.campaign_name}" could not be verified on read-back — compensating rollback required.`);
+    err.code = 'live_push_readback_failed';
+    err.pushedCampaign = pushedCampaign;
+    throw err;
+  }
+  return { googleAdsUpdated: true, appliedBudget: newBudget, pushedCampaign };
 }
 
 function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise = false }) {
@@ -1251,9 +1254,10 @@ class BudgetManager {
     }
 
     const recoverSetModeError = async (err, pushed, pending) => {
-      if (pushed) {
-        const recovery = await this.rollbackAfterLivePush(pushed.campaign, err, pushed.attempted, pushed.startedAt, pushed.opId, pushed.preLive);
-        if (recovery.code === 'apply_committed') return pushed.successResult;
+      const target = pushed || err?.pushedCampaign;
+      if (target) {
+        const recovery = await this.rollbackAfterLivePush(target.campaign, err, target.attempted, target.startedAt, target.opId, target.preLive);
+        if (recovery.code === 'apply_committed') return target.successResult;
         throw recovery;
       }
       if (pending && await this.ownOpCommitted(opId)) return pending;

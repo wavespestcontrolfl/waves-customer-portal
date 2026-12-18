@@ -185,6 +185,40 @@ describe('setMode preventRaise and verifyReadback', () => {
     expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
     expect(mockDbRows.updates).toHaveLength(0);
   });
+
+  test('post-mutation read-back failure triggers compensating rollbackAfterLivePush with pre-mutation live amount', async () => {
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({
+      success: false,
+      mutated: true,
+      readbackFailed: true,
+      platformCampaignId: '24535212382',
+      dailyBudget: 50,
+      previousDailyBudget: 0.5,
+    });
+    const rollbackSpy = jest.spyOn(budgetManager, 'rollbackAfterLivePush').mockResolvedValueOnce(
+      Object.assign(new Error('restored to $0.50'), { code: 'apply_rolled_back' }),
+    );
+
+    await expect(budgetManager.setMode('c-route', 'base', 'Route rule: open slots', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      verifyReadback: true,
+    })).rejects.toMatchObject({ code: 'apply_rolled_back' });
+
+    expect(rollbackSpy).toHaveBeenCalledTimes(1);
+    expect(rollbackSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'c-route', budget_mode: 'stop' }),
+      expect.objectContaining({ code: 'live_push_readback_failed' }),
+      50,
+      expect.any(Date),
+      expect.any(String),
+      0.5,
+    );
+    expect(mockDbRows.updates).toHaveLength(0);
+  });
 });
 
 describe('setMode allowSameModeReconcile', () => {
