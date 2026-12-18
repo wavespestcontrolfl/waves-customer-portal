@@ -96,6 +96,17 @@ describe("Referral Partners in Quick Links", () => {
       );
     });
     expect(screen.getByText(/Heads-up text sent to Suncoast Mowing Test/i)).toBeInTheDocument();
+
+    // A second accepted referral to the SAME partner resets the bar with a fresh send action.
+    rerender(
+      <PartnerHeadsUpBar
+        partner={{ ...SAMPLE_PARTNER_ROW, referralNonce: 2 }}
+        canSendSms
+        onDismiss={() => {}}
+      />,
+    );
+    expect(screen.queryByText(/Heads-up text sent to Suncoast Mowing Test/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Send heads-up text/i })).not.toBeDisabled();
   });
 
   it("ReferralPartnersCard creates, toggles, and removes partners", async () => {

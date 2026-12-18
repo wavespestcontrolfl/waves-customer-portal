@@ -16,7 +16,7 @@ export default function PartnerHeadsUpBar({ partner, canSendSms = false, onDismi
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState(null);
 
-  useEffect(() => { setStatus(null); setCopied(false); }, [partner?.partnerId]);
+  useEffect(() => { setStatus(null); setCopied(false); }, [partner?.partnerId, partner?.referralNonce]);
   if (!partner) return null;
 
   const canSendNow = Boolean(canSendSms && partner.notifySmsEnabled);

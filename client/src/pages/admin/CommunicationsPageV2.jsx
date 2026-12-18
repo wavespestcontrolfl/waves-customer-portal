@@ -2812,7 +2812,7 @@ export function SmsTab({
           throw new Error(sent?.reason || sent?.error || "Text was not handed to the provider. Your draft is retained.");
         }
         setSendResult({ ok: true, text: `Provider accepted; delivery is not yet confirmed.${reviewEmailNote(sent?.reviewEmail)}` });
-        if (partnerForHeadsUp) setPendingPartnerHeadsUp(partnerForHeadsUp);
+        setPendingPartnerHeadsUp(partnerForHeadsUp ? { ...partnerForHeadsUp, referralNonce: Date.now() } : null);
         setInsertedPartner(null);
       }
       // the text the translation card answered has now been answered
