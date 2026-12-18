@@ -125,8 +125,9 @@ function normalize(s) {
 // The transcript's turns ({ agent, ns }); null on any unlabeled line, where
 // turn boundaries cannot be trusted.
 function parseTurns(transcript) {
+  const { stripCardPauseSupplement } = require('./card-pause-transcript-recovery');
   const turns = [];
-  for (const line of String(transcript || '').split(/\r?\n/)) {
+  for (const line of stripCardPauseSupplement(transcript).split(/\r?\n/)) {
     if (!line.trim()) continue;
     const m = line.match(/^\s*(agent|caller)\s*:\s*(.*)$/i);
     if (!m) return null;

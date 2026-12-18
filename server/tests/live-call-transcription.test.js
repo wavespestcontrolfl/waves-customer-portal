@@ -22,6 +22,7 @@ jest.mock('twilio', () => jest.fn(() => ({ request: mockRequest })));
 // The card-pause hook (GATE_CALL_RECORDING_CARD_PAUSE) is pinned here only as a call; its own suite covers the pause.
 const mockCardPause = jest.fn(() => Promise.resolve({ action: 'none' }));
 jest.mock('../services/live-call-card-pause', () => ({ onUtteranceStored: (...args) => mockCardPause(...args) }));
+jest.mock('../services/live-call-early-summary', () => ({ afterCallStopped: jest.fn() }));
 
 // A small knex fake: call_log claims + stamps, and an in-memory call_live_utterances table.
 jest.mock('../models/db', () => {
@@ -281,12 +282,19 @@ describe('recordLiveTranscriptionEvent', () => {
     expect(mockCardPause).toHaveBeenCalledWith(expect.objectContaining({ callSid: CALL, text: 'Here is my credit card number for the bill' }));
   });
 
-  test('C2-20: purgeLiveUtterances strips early_summary, spoken_notes, and assist using jsonb_exists_any (Knex-safe)', async () => {
+  test('C2-20: purgeLiveUtterances strips early_summary, spoken_notes, assist, and card-pause supplements from call_log and messages', async () => {
+    db.__state.rawCalls = [];
     await live.purgeLiveUtterances(CALL);
     expect(db.__state.summaryDropSql).toContain("- 'early_summary' - 'spoken_notes' - 'assist'");
+    const purgeRaw = db.__state.rawCalls.join('\n');
+    expect(purgeRaw).toContain('UPDATE call_log');
+    expect(purgeRaw).toContain('[Live transcript during recording pause]');
+    expect(db.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?))', [`message:voice:${CALL}`]);
+    expect(purgeRaw).toContain('UPDATE messages');
     await live.purgeQuarantinedLiveText();
     const retrySql = db.__state.rawCalls.join('\n');
     expect(retrySql).toContain("jsonb_exists_any(c.metadata -> 'live_transcription', ARRAY['early_summary', 'spoken_notes', 'assist'])");
+    expect(retrySql).toContain("card_pause_supplemented");
     expect(retrySql).not.toContain('?|');
   });
 

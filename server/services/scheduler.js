@@ -8399,11 +8399,8 @@ function initScheduledJobs() {
   cron.schedule('30 23 * * *', async () => {
     try {
       await runExclusive('late-sent-bill-check', async () => {
-        const { runLateSentBillCheck } = require('./late-sent-bill-check');
-        const result = await runLateSentBillCheck();
+        const result = await require('./late-sent-bill-check').runLateSentBillCheck();
         logger.info(`[late-sent-bill] cron run: ${JSON.stringify({ found: result.found })}`);
-        // A finding that could not be delivered must read as a FAILED run in
-        // job_health: rethrow so runExclusive records it.
         if (result.delivery && result.delivery.ok === false) {
           throw new Error(`late-sent-bill-check: the finding was not delivered (${result.delivery.error || 'send failed'})`);
         }
@@ -8411,6 +8408,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Late-sent bill check failed: ${err.message}`);
     }
+    await require('./card-pause-truncation-check').runScheduledTick(runExclusive);
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
