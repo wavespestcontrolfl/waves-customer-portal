@@ -60,4 +60,26 @@ describe('technicianMayCollectInvoice', () => {
     await expect(_test.technicianMayCollectInvoice({ techRole: 'technician', technicianId: 't1' }, { id: 'inv', customer_id: 'c1', scheduled_service_id: null })).resolves.toBe(false);
     expect(mockDb).not.toHaveBeenCalled();
   });
+
+  test('technicianMayCollectInvoiceLocked supports noWait under invoice lock and maps 55P03 to retryable 409 visit_busy', async () => {
+    const busyErr = Object.assign(new Error('could not obtain lock'), { code: '55P03' });
+    const q = {
+      where: jest.fn(),
+      forUpdate: jest.fn(),
+      noWait: jest.fn(),
+      first: jest.fn().mockRejectedValueOnce(busyErr),
+    };
+    q.where.mockReturnValue(q);
+    q.forUpdate.mockReturnValue(q);
+    q.noWait.mockReturnValue(q);
+    const fakeTrx = jest.fn(() => q);
+    await expect(_test.technicianMayCollectInvoiceLocked(
+      fakeTrx,
+      { techRole: 'technician', technicianId: 't1' },
+      { id: 'inv-1', customer_id: 'c1', scheduled_service_id: 'svc-1' },
+      { noWait: true },
+    )).rejects.toMatchObject({ statusCode: 409, code: 'visit_busy' });
+    expect(q.forUpdate).toHaveBeenCalledTimes(1);
+    expect(q.noWait).toHaveBeenCalledTimes(1);
+  });
 });

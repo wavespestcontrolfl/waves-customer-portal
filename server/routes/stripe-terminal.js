@@ -244,10 +244,17 @@ async function terminalCollectionAndScopeRefusal(actor, invoice, trx = null) {
 
 async function terminalVisitScopeRefusal(actor, invoice, trx = null) {
   if (actor?.techRole !== 'technician') return null;
-  const ok = trx
-    ? await technicianMayCollectInvoiceLocked(trx, actor, invoice)
-    : await technicianMayCollectInvoice(actor, invoice);
-  return ok ? null : { status: 409, body: { error: 'Visit assignment changed since handoff', code: 'invoice_status_changed' } };
+  try {
+    const ok = trx
+      ? await technicianMayCollectInvoiceLocked(trx, actor, invoice, { noWait: true })
+      : await technicianMayCollectInvoice(actor, invoice);
+    return ok ? null : { status: 409, body: { error: 'Visit assignment changed since handoff', code: 'invoice_status_changed' } };
+  } catch (err) {
+    if (err?.code === 'visit_busy') {
+      return { status: 409, body: { error: err.message, code: 'visit_busy', retryable: true } };
+    }
+    throw err;
+  }
 }
 
 async function handoffStaffSessionValid(claims, tech, staffMfa) {
@@ -338,21 +345,30 @@ async function technicianMayCollectInvoice(req, invoice) {
   return !!assigned;
 }
 
-// The same own-visit predicate as technicianMayCollectInvoice, re-judged INSIDE
-// the mint transaction with the qualifying visit row locked FOR UPDATE (codex
-// #5568 r14 P1) so a reassignment cannot interleave with mint or credit-apply.
-async function technicianMayCollectInvoiceLocked(trx, req, invoice) {
+// Re-judge own-visit scope under row lock; pass { noWait: true } when holding the invoice lock.
+async function technicianMayCollectInvoiceLocked(trx, req, invoice, { noWait = false } = {}) {
   if (req.techRole !== 'technician') return true;
   if (!invoice?.customer_id || !invoice?.scheduled_service_id) return false;
   const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
-  const assigned = await technicianCurrentVisitFilter(
+  let query = technicianCurrentVisitFilter(
     req,
     trx('scheduled_services').where({
       'scheduled_services.id': invoice.scheduled_service_id,
       customer_id: invoice.customer_id,
     }),
-  ).forUpdate().first('scheduled_services.id');
-  return !!assigned;
+  ).forUpdate();
+  if (noWait && typeof query.noWait === 'function') query = query.noWait();
+  try {
+    const assigned = await query.first('scheduled_services.id');
+    return !!assigned;
+  } catch (err) {
+    if (err?.code !== '55P03') throw err;
+    const busy = new Error("This invoice's visit is being edited right now — retry in a moment.");
+    busy.statusCode = 409;
+    busy.isOperational = true;
+    busy.code = 'visit_busy';
+    throw busy;
+  }
 }
 
 async function reverseHandoffCreditForAbort(invoiceId, applied, createdBy, reasonLabel) {
