@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { AlertCircle, Calendar, ClipboardCheck, FileText, History, KeyRound, MessageSquare, Receipt, StickyNote, User, Wallet } from "lucide-react";
-import { canRescheduleVisit } from "../schedule/visitActions";
+import { appointmentUrl, canRescheduleVisit } from "../schedule/visitActions";
 import { buttonStyles, Button } from "../ui";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { formatWindowWithPlanned } from "../../lib/arrivalWindowDisplay";
@@ -45,7 +45,8 @@ function AtAGlance({ isAdmin, customer, upcoming, services, balance, unread, onM
       {isAdmin && <BalanceLink balance={balance} onTab={onTab} />}
     </div>
     <div className="c360-glance-jumps" role="group" aria-label="Quick access">
-      {next && <Link className={buttonStyles({ variant: "secondary", density: "comfortable", className: "c360-glance-jump" })} to={appointmentUrl(next)}><Calendar size={15} aria-hidden="true" />Visit</Link>}
+      {!next && isAdmin && customer.id && <Link className={buttonStyles({ variant: "primary", density: "comfortable", className: "c360-glance-jump" })} to={bookingUrl(customer.id)}><Calendar size={15} aria-hidden="true" />Book</Link>}
+      {next && <Link className={buttonStyles({ variant: "secondary", density: "comfortable", className: "c360-glance-jump" })} to={appointmentUrl(next.id, next.scheduled_date)}><Calendar size={15} aria-hidden="true" />Visit</Link>}
       <Button variant="secondary" className="c360-glance-jump" onClick={() => onTab("comms")}><StickyNote size={15} aria-hidden="true" />Notes</Button>
       {customer.phone && <Button variant="secondary" className="c360-glance-jump" aria-haspopup="dialog" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onMessage(); }}><MessageSquare size={15} aria-hidden="true" />Texts{unread > 0 && <span className="c360-glance-badge">{unread}</span>}</Button>}
       <Button variant="secondary" className="c360-glance-jump" onClick={onViewServices}><History size={15} aria-hidden="true" />History</Button>
@@ -57,19 +58,19 @@ function AtAGlance({ isAdmin, customer, upcoming, services, balance, unread, onM
   </section>;
 }
 
-function appointmentUrl(next) {
-  return `/admin/dispatch?tab=schedule&date=${String(next.scheduled_date).slice(0, 10)}&appointment=${encodeURIComponent(next.id)}`;
+function bookingUrl(id) {
+  return `/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}&chooseTime=1`;
 }
 
 function NextAppointment({ isAdmin, customer, upcoming, instructions, onViewServices }) {
   const next = upcoming[0];
-  if (!next) return <section className="c360-next-service"><h2><Calendar size={15} aria-hidden="true" />Next appointment</h2><p>No upcoming appointment.</p>{isAdmin && <a className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })} href={`/admin/schedule?customer=${customer.id}`}>Book appointment</a>}</section>;
+  if (!next) return <section className="c360-next-service"><h2><Calendar size={15} aria-hidden="true" />Next appointment</h2><p>No upcoming appointment.</p>{isAdmin && customer.id && <Link className={buttonStyles({ variant: "secondary", density: "comfortable" })} to={bookingUrl(customer.id)}>Book appointment</Link>}</section>;
   const windowLabel = formatWindowWithPlanned({
     windowStart: next.window_start,
     windowEnd: next.window_end,
     plannedArrivalMin: next.planned_arrival_min ?? next.plannedArrivalMin ?? null,
   });
-  const appointmentHref = appointmentUrl(next);
+  const appointmentHref = appointmentUrl(next.id, next.scheduled_date);
   return <section className="c360-next-service"><h2><Calendar size={15} aria-hidden="true" />Next appointment</h2>
     <h3>{next.service_type || "Service"}</h3>
     <p>{date(next.scheduled_date)} · {windowLabel || "Window not set"}</p>

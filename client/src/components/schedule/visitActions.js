@@ -23,3 +23,9 @@ export function canOpenMoveLink(visit, { moveId, targetDate, dataDate, isAdminRo
   if (!visit || !isAdminRole || offlineSnapshotAt || hasScheduleError || online === false) return false;
   return Boolean(targetDate && targetDate === dataDate && moveId === String(visit.id) && canRescheduleVisit(visit));
 }
+
+// Always re-open the stop on its scheduled day. The schedule resolves the
+// current record before it offers any action.
+export function appointmentUrl(id, scheduledDate) {
+  return `/admin/dispatch?tab=schedule&date=${String(scheduledDate).slice(0, 10)}&appointment=${encodeURIComponent(id)}`;
+}

@@ -22,7 +22,7 @@ import { useNavigate } from 'react-router-dom';
 import { adminFetch } from '../../lib/adminFetch';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import CallBridgeLink from '../admin/CallBridgeLink';
-import { upcomingAppointments, previousAppointments } from './customerAppointments';
+import { apptDateKey, upcomingAppointments, previousAppointments } from './customerAppointments';
 
 function fmtMonthDay(d) {
   if (!d) return '';
@@ -55,7 +55,7 @@ function customerDisplayName(c) {
   return [c?.firstName || c?.first_name, c?.lastName || c?.last_name].filter(Boolean).join(' ').trim();
 }
 
-export default function MobileCustomerDetailSheet({ customerId, focusServiceId = null, adminActions = true, onClose }) {
+export default function MobileCustomerDetailSheet({ customerId, focusServiceId = null, adminActions = true, onClose, onOpenVisit, withSavedNote }) {
   const navigate = useNavigate();
   const canAdmin = useIsStaffAdmin() && adminActions;
   const [data, setData] = useState(null);
@@ -137,7 +137,7 @@ export default function MobileCustomerDetailSheet({ customerId, focusServiceId =
             type="button"
             onClick={() => { if (c?.id) navigate(`/admin/customers?customerId=${encodeURIComponent(c.id)}`); }}
             aria-label="Edit customer"
-            className="rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
+            className="appearance-none border-0 rounded-full bg-[#ffd700] text-[#04395e] font-medium u-focus-ring"
             style={{ height: 44, padding: '0 26px', fontSize: 15 }}
           >
             Edit
@@ -196,7 +196,7 @@ export default function MobileCustomerDetailSheet({ customerId, focusServiceId =
             <CustomerAppointmentsSection
               apptTab={apptTab}
               setApptTab={setApptTab}
-              apptList={apptList}
+              apptList={apptList} onOpenVisit={onOpenVisit} withSavedNote={withSavedNote}
               adminActions={canAdmin}
               onViewAll={() => navigate(`/admin/customers?customerId=${encodeURIComponent(c.id)}`)}
             />
@@ -292,7 +292,20 @@ function PaymentOnFileSection({ adminActions, rawCards }) {
   );
 }
 
-function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActions, onViewAll }) {
+function AppointmentRow({ service, onOpen, children }) {
+  const date = apptDateKey(service.scheduled_date);
+  const className = "flex w-full items-center gap-3 py-3 border-b border-hairline border-zinc-100 last:border-b-0";
+  if (!onOpen || !service.id || !date) return <div className={className}>{children}</div>;
+  return (
+    <button type="button" className={className + " appearance-none cursor-pointer border-x-0 border-t-0 bg-transparent px-0 text-left u-focus-ring"}
+      onClick={() => onOpen({ id: service.id, scheduledDate: date })}>
+      {children}
+      <span className="rounded-full bg-[#ffd700] px-3 py-2 text-14 font-medium text-[#04395e]">View</span>
+    </button>
+  );
+}
+
+function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActions, onViewAll, onOpenVisit, withSavedNote }) {
   return (
     <section style={{ paddingTop: 24 }}>
       <h2 className="text-ink-primary" style={{ fontSize: 20, fontWeight: 500, margin: '0 0 14px' }}>
@@ -304,10 +317,11 @@ function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActio
             key={k}
             type="button"
             onClick={() => setApptTab(k)}
-            className={apptTab === k ? 'text-ink-primary' : 'text-ink-secondary'}
+            aria-pressed={apptTab === k}
+            className={`appearance-none border-0 u-focus-ring ${apptTab === k ? 'text-ink-primary' : 'text-ink-secondary'}`}
             style={{
               padding: '10px 14px', fontSize: 16, fontWeight: apptTab === k ? 700 : 500,
-              borderBottom: apptTab === k ? '2px solid #18181B' : '2px solid transparent',
+              borderBottom: apptTab === k ? '2px solid #0077b6' : '2px solid transparent',
               background: 'none',
             }}
           >
@@ -321,11 +335,7 @@ function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActio
         </div>
       ) : (
         apptList.slice(0, 8).map((s) => (
-          <div
-            key={s.id}
-            className="flex items-start gap-3 py-3 border-b border-hairline border-zinc-100 last:border-b-0"
-            style={{ borderLeft: '3px solid #1B2C5B', paddingLeft: 12, marginLeft: -12 }}
-          >
+          <AppointmentRow key={s.id} service={s} onOpen={adminActions && apptTab === 'upcoming' && onOpenVisit ? (visit) => withSavedNote(() => onOpenVisit(visit)) : null}>
             <div
               className="inline-flex items-center justify-center rounded-sm bg-white border border-hairline border-zinc-200 text-ink-tertiary flex-shrink-0"
               style={{ width: 40, height: 40 }}
@@ -351,11 +361,11 @@ function CustomerAppointmentsSection({ apptTab, setApptTab, apptList, adminActio
                   </span>
                 )}
               </div>
-              <div className="text-ink-secondary" style={{ fontSize: 13, marginTop: 2 }}>
+              <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 2 }}>
                 {fmtApptDate(s.scheduled_date, s.window_start)}
               </div>
             </div>
-          </div>
+          </AppointmentRow>
         ))
       )}
       {adminActions && apptList.length > 8 && (

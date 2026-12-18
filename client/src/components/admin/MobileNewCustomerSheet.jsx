@@ -1,10 +1,4 @@
-// Mobile-only "New customer" sheet (IMG_3735 / IMG_3736).
-// Full-screen sheet over the Customers page. Matches the compact mobile layout:
-//   · round X top-left, round "Save" pill top-right (dims when invalid)
-//   · big "New customer" heading
-//   · rounded outlined inputs for name / phone / email
-//   · "Address" section label then Country / Line 1 / Line 2 / City / State / ZIP
-//
+// One sticky save control keeps the form usable above the phone keyboard.
 // Submits to the existing /admin/customers/quick-add endpoint. That endpoint
 // accepts first/last name, phone, email, address (line 1), city, state, zip,
 // and profile label, including the optional unit/apartment line.
@@ -95,6 +89,10 @@ export default function MobileNewCustomerSheet({
     }
   }, [open, initialValues]);
 
+  useEffect(() => {
+    if (phoneMatch || error) sheetRef.current?.querySelector("[data-save-feedback]")?.scrollIntoView?.({ block: "center" });
+  }, [phoneMatch, error, sheetRef]);
+
   if (!open) return null;
 
   // `save` takes explicit confirm flags; `handleSave` stays the zero-arg
@@ -168,7 +166,7 @@ export default function MobileNewCustomerSheet({
     >
       {/* Sticky header: X left, Save pill right. 56px tall. */}
       <div
-        className="box-border sticky top-0 bg-white flex items-center px-3"
+        className="box-border sticky top-0 bg-white flex items-center gap-3 px-3 border-b border-zinc-200"
         style={{
           height: "calc(56px + env(safe-area-inset-top, 0px))",
           paddingTop: "env(safe-area-inset-top, 0px)",
@@ -186,7 +184,7 @@ export default function MobileNewCustomerSheet({
           {" "}
           <X size={20} strokeWidth={1.75} />{" "}
         </button>{" "}
-        <div className="flex-1" />{" "}
+        <h1 id="mobile-new-customer-title" className="flex-1 m-0 text-18 font-medium text-ink-primary">New customer</h1>
         <button
           type="button"
           onClick={handleSave}
@@ -196,8 +194,8 @@ export default function MobileNewCustomerSheet({
             padding: "8px 18px",
             minHeight: 44,
             fontSize: 15,
-            background: canSave ? "#18181B" : "#F4F4F5",
-            color: canSave ? "#FFFFFF" : "#A1A1AA",
+            background: canSave ? "#ffd700" : "#F4F4F5",
+            color: canSave ? "#04395e" : "#52525b",
             opacity: submitting ? 0.6 : 1,
           }}
         >
@@ -208,57 +206,44 @@ export default function MobileNewCustomerSheet({
         className="px-5 mx-auto"
         style={{
           maxWidth: 560,
-          paddingBottom: "calc(112px + env(safe-area-inset-bottom, 0px))",
+          paddingBottom: "calc(32px + env(safe-area-inset-bottom, 0px))",
         }}
       >
-        {/* Heading */}
-        <h1
-          id="mobile-new-customer-title"
-          className="text-zinc-900"
-          style={{
-            fontSize: 30,
-            fontWeight: 500,
-            letterSpacing: "-0.01em",
-            marginTop: 12,
-            marginBottom: 18,
-          }}
-        >
-          New customer
-        </h1>
-        {/* Name + phone + email */}
+        <p className="my-4 text-14 text-ink-secondary">Only first name and phone number are required.</p>
         <div className="flex flex-col gap-3">
-          <Field id="mobile-new-customer-first-name" label="First name">
-            <input
-              className={ringClass()}
-              style={{ height: 56 }}
-              placeholder="First name"
-              value={form.firstName}
-              onChange={(e) => set("firstName", e.target.value)}
-              autoComplete="given-name"
-            />
-          </Field>
-          <Field id="mobile-new-customer-last-name" label="Last name">
-            <input
-              className={ringClass()}
-              style={{ height: 56 }}
-              placeholder="Last name"
-              value={form.lastName}
-              onChange={(e) => set("lastName", e.target.value)}
-              autoComplete="family-name"
-            />
-          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field id="mobile-new-customer-first-name" label="First name">
+              <input
+                className={ringClass()}
+                style={{ height: 48 }}
+                placeholder="First name"
+                value={form.firstName}
+                onChange={(e) => set("firstName", e.target.value)}
+                autoComplete="given-name" required
+              />
+            </Field>
+            <Field id="mobile-new-customer-last-name" label="Last name">
+              <input
+                className={ringClass()}
+                style={{ height: 48 }}
+                placeholder="Last name"
+                value={form.lastName}
+                onChange={(e) => set("lastName", e.target.value)}
+                autoComplete="family-name"
+              />
+            </Field>
+          </div>
           <div className="ui-field">
             <label className="ui-label" htmlFor="mobile-new-customer-phone">
               Phone number
             </label>
             <div
               className={ringClass() + " flex items-center gap-2"}
-              style={{ height: 56, paddingLeft: 14, paddingRight: 14 }}
+              style={{ height: 48, paddingLeft: 14, paddingRight: 14 }}
             >
               <span className="text-16 text-zinc-500" style={{ lineHeight: 1 }}>
                 +1
               </span>
-              <span className="text-16 text-zinc-400">▾</span>
               <input
                 id="mobile-new-customer-phone"
                 type="tel"
@@ -268,14 +253,14 @@ export default function MobileNewCustomerSheet({
                 style={{ border: 0, boxShadow: "none" }}
                 value={form.phone}
                 onChange={(e) => set("phone", e.target.value)}
-                autoComplete="tel"
+                autoComplete="tel" required
               />
             </div>
           </div>
           <Field id="mobile-new-customer-email" label="Email address">
             <input
               className={ringClass()}
-              style={{ height: 56 }}
+              style={{ height: 48 }}
               type="email"
               inputMode="email"
               placeholder="Email address"
@@ -285,44 +270,12 @@ export default function MobileNewCustomerSheet({
             />
           </Field>
         </div>
-        {/* Divider */}
-        <div className="my-6 h-px bg-zinc-200" />
-        {/* Address */}
-        <h2
-          className="text-zinc-900"
-          style={{ fontSize: 22, fontWeight: 500, marginBottom: 12 }}
-        >
-          Address
-        </h2>{" "}
+        <h2 className="mt-5 mb-3 border-t border-zinc-200 pt-4 text-16 font-medium text-ink-primary">Service address</h2>
         <div className="flex flex-col gap-3">
-          {/* Country — read-only for now (all customers SWFL / US) */}
-          <div
-            className={ringClass() + " flex items-center gap-3"}
-            style={{ height: 64, paddingLeft: 14, paddingRight: 14 }}
-          >
-            {" "}
-            <div className="flex-1 min-w-0" style={{ lineHeight: 1.2 }}>
-              {" "}
-              <div
-                className="ui-label text-zinc-900"
-              >
-                Country
-              </div>{" "}
-              <div
-                className="text-16 text-zinc-900"
-                style={{ marginTop: 1 }}
-              >
-                United States
-              </div>{" "}
-            </div>{" "}
-            <span className="text-zinc-400" style={{ fontSize: 18 }}>
-              ▾
-            </span>{" "}
-          </div>{" "}
           <Field id="mobile-new-customer-address-line-1" label="Address line 1">
             <AddressAutocomplete
               className={ringClass()}
-              style={{ height: 56 }}
+              style={{ height: 48 }}
               placeholder="Address line 1"
               value={form.addressLine1}
               onChange={(value) => set("addressLine1", value)}
@@ -344,17 +297,50 @@ export default function MobileNewCustomerSheet({
           <Field id="mobile-new-customer-address-line-2" label="Address line 2">
             <input
               className={ringClass()}
-              style={{ height: 56 }}
-              placeholder="Address line 2"
+              style={{ height: 48 }}
+              placeholder="Unit, suite or apartment"
               value={form.addressLine2}
               onChange={(e) => set("addressLine2", e.target.value)}
               autoComplete="address-line2"
             />
           </Field>
+          <Field id="mobile-new-customer-city" label="City">
+            <input
+              className={ringClass()}
+              style={{ height: 48 }}
+              placeholder="City"
+              value={form.city}
+              onChange={(e) => set("city", e.target.value)}
+              autoComplete="address-level2"
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field id="mobile-new-customer-state" label="State">
+              <input
+                className={ringClass()}
+                style={{ height: 48 }}
+                placeholder="State"
+                value={form.state}
+                onChange={(e) => set("state", e.target.value.toUpperCase().slice(0, 2))}
+                autoComplete="address-level1"
+              />
+            </Field>
+            <Field id="mobile-new-customer-zip" label="ZIP">
+              <input
+                className={ringClass()}
+                style={{ height: 48 }}
+                inputMode="numeric"
+                placeholder="ZIP"
+                value={form.zip}
+                onChange={(e) => set("zip", e.target.value)}
+                autoComplete="postal-code"
+              />
+            </Field>
+          </div>
           <Field id="mobile-new-customer-property-label" label="Property label">
             <select
               className={ringClass()}
-              style={{ height: 56 }}
+              style={{ height: 48 }}
               value={form.profileLabel}
               onChange={(e) => set("profileLabel", e.target.value)}
             >
@@ -372,64 +358,18 @@ export default function MobileNewCustomerSheet({
             >
               <input
                 className={ringClass()}
-                style={{ height: 56 }}
+                style={{ height: 48 }}
                 placeholder="Rental - Cape Coral"
                 value={form.customProfileLabel}
                 onChange={(e) => set("customProfileLabel", e.target.value)}
               />
             </Field>
           )}
-          <Field id="mobile-new-customer-city" label="City">
-            <input
-              className={ringClass()}
-              style={{ height: 56 }}
-              placeholder="City"
-              value={form.city}
-              onChange={(e) => set("city", e.target.value)}
-              autoComplete="address-level2"
-            />
-          </Field>
-          {/* State */}
-          <div className="ui-field">
-            <label className="ui-label" htmlFor="mobile-new-customer-state">
-              State
-            </label>
-            <div
-              className={ringClass() + " flex items-center gap-2"}
-              style={{ height: 56, paddingLeft: 14, paddingRight: 14 }}
-            >
-              <input
-                id="mobile-new-customer-state"
-                className="min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-16 outline-none shadow-none"
-                style={{ border: 0, boxShadow: "none" }}
-                placeholder="State"
-                value={form.state}
-                onChange={(e) =>
-                  set("state", e.target.value.toUpperCase().slice(0, 2))
-                }
-                autoComplete="address-level1"
-              />
-              <span className="text-zinc-400" style={{ fontSize: 18 }}>
-                ▾
-              </span>
-            </div>
-          </div>
-          <Field id="mobile-new-customer-zip" label="ZIP">
-            <input
-              className={ringClass()}
-              style={{ height: 56 }}
-              inputMode="numeric"
-              placeholder="ZIP"
-              value={form.zip}
-              onChange={(e) => set("zip", e.target.value)}
-              autoComplete="postal-code"
-            />
-          </Field>
         </div>
         {phoneMatch && (
           <div
             className="mt-5 rounded-md border-hairline border-zinc-300 bg-zinc-50 p-3 flex flex-col gap-3"
-            role="status"
+            role="status" data-save-feedback
             style={{ fontSize: 14 }}
           >
             <div className="text-zinc-900">
@@ -485,6 +425,7 @@ export default function MobileNewCustomerSheet({
         )}
         {error && (
           <div
+            role="alert" data-save-feedback
             className="mt-5 rounded-md border-hairline border-alert-fg/30 bg-alert-bg p-3 text-alert-fg"
             style={{ fontSize: 14 }}
           >
@@ -492,30 +433,6 @@ export default function MobileNewCustomerSheet({
           </div>
         )}
       </div>{" "}
-      <div
-        className="fixed inset-x-0 bottom-0 bg-white border-t border-zinc-200 px-5 md:hidden"
-        style={{
-          paddingTop: 12,
-          paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
-          zIndex: 3,
-        }}
-      >
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={!canSave || submitting}
-          className="appearance-none border-0 w-full rounded-full font-medium u-focus-ring"
-          style={{
-            minHeight: 50,
-            fontSize: 16,
-            background: canSave ? "#18181B" : "#F4F4F5",
-            color: canSave ? "#FFFFFF" : "#A1A1AA",
-            opacity: submitting ? 0.6 : 1,
-          }}
-        >
-          {submitting ? "Saving..." : "Save"}
-        </button>
-      </div>
     </div>,
     document.body,
   );

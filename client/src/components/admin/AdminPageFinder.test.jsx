@@ -191,11 +191,60 @@ describe('AdminPageFinder customer lookup', () => {
     restricted.unmount();
 
     renderFinder({ role: 'technician' });
+    expect(screen.queryByRole('button', { name: 'Quotes' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search pages' }), { target: { value: 'Field' } });
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const link = screen.getByRole('link', { name: /Field Homeowner/ });
     expect(link).toHaveAttribute('href', '/admin/customers?customerId=tech-c1');
     expect(link).toHaveTextContent('(941) 555-0333 · 300 Gulf Dr');
+  });
+
+  it('keeps the query, cancels stale requests and resolves a visit on its own day', async () => {
+    let complete;
+    const fetchMock = vi.fn((url) => url.includes('customers?') ? new Promise((done) => { complete = done; })
+      : ok({ services: [{ id: 'v/2', customerName: 'Jamie Reed', scheduledDate: '2026-12-24',
+        windowStart: '09:00:00', serviceType: 'Pest', address: '19 Oak Ave' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { onClose } = renderFinder();
+    const input = screen.getByRole('searchbox');
+    fireEvent.change(input, { target: { value: 'Oak Ave' } });
+    await act(() => vi.advanceTimersByTimeAsync(220));
+    fireEvent.click(screen.getByRole('button', { name: 'Visits' }));
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(input).toHaveValue('Oak Ave');
+    await act(() => vi.advanceTimersByTimeAsync(220));
+    await act(async () => complete(ok({ customers: [{ firstName: 'Stale', id: 'old' }] })));
+    expect(screen.queryByText('Stale')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/admin/schedule/list?search=Oak%20Ave&limit=5');
+    const visit = screen.getByRole('link', { name: /Jamie Reed.*Dec 24.*9:00 AM.*Pest.*19 Oak Ave/ });
+    expect(visit).toHaveAttribute('href', '/admin/dispatch?tab=schedule&date=2026-12-24&appointment=v%2F2');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(visit).toHaveFocus();
+    fireEvent.click(visit);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('queries quotes only on request and never links to a public token', async () => {
+    const estimates = Array.from({ length: 6 }, (_, i) => ({
+      id: 'e/' + i, customerName: 'Jamie Reed', address: 'Bayside', token: 'private', status: 'sent',
+    }));
+    const fetchMock = vi.fn(async () => ok({ estimates }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderFinder();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Jamie' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Quotes' }));
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/estimates?search=Jamie&limit=6');
+    const quotes = screen.getAllByRole('link', { name: /Jamie Reed.*Bayside.*sent/ });
+    expect(quotes).toHaveLength(5);
+    expect(quotes[1]).toHaveAttribute('href', '/admin/pipeline?tab=estimates&estimateId=e%2F1');
+    expect(screen.getByText(/Showing the first 5/)).toBeVisible();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

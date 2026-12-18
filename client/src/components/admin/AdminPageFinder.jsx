@@ -6,6 +6,26 @@ import { searchAdminWorkspacePages } from '../../config/adminNavigation';
 import { WorkspaceLink } from './AdminWorkspaceNavigation';
 import AdminCustomerFinder from './AdminCustomerFinder';
 
+function SearchScopes({ scopes, active, onChange }) {
+  if (scopes.length < 2) return null;
+  return <div role="group" aria-label="Search in" className="mt-3 flex gap-1 rounded-xl bg-zinc-100 p-1">
+    {scopes.map(({ id, label }) => (
+      <button key={id} type="button" aria-pressed={id === active} onClick={() => onChange(id)}
+        className={`min-h-11 flex-auto cursor-pointer appearance-none border-0 rounded-lg px-1 text-14 font-medium u-focus-ring ${id === active ? 'bg-[#ffd700] text-[#04395e] shadow-sm' : 'bg-transparent text-ink-secondary hover:bg-white'}`}>
+        {label}
+      </button>
+    ))}
+  </div>;
+}
+
+function searchScopes(groups) {
+  const ids = new Set(groups.flatMap((group) => group.items.map((item) => item.id)));
+  const scopes = [{ id: 'customers', label: ids.has('customers') ? 'People & pages' : 'Pages' }];
+  if (ids.has('schedule')) scopes.push({ id: 'services', label: 'Visits' });
+  if (ids.has('pipeline')) scopes.push({ id: 'estimates', label: 'Quotes' });
+  return { scopes, canSearchCustomers: ids.has('customers') };
+}
+
 export default function AdminPageFinder({ onClose, onAsk, onNavigate }) {
   const { groups, pinnedItems, togglePin } = useAdminNavigation();
   const [query, setQuery] = useState('');
@@ -13,8 +33,14 @@ export default function AdminPageFinder({ onClose, onAsk, onNavigate }) {
   const resultsRef = useRef(null);
   const pagesRef = useRef(null);
   useEffect(() => { inputRef.current?.focus(); }, []);
-  const canSearchCustomers = groups.some((group) => group.items.some((item) => item.id === 'customers'));
-  const results = searchAdminWorkspacePages(groups, query);
+  const [selected, setSelected] = useState('customers');
+  const { scopes, canSearchCustomers } = searchScopes(groups);
+  const scope = scopes.some(({ id }) => id === selected) ? selected : 'customers';
+  const showPages = scope === 'customers';
+  const placeholder = showPages
+    ? (canSearchCustomers ? 'Name, address, phone or page' : 'Search pages or old names…')
+    : 'Name, address or phone';
+  const results = showPages ? searchAdminWorkspacePages(groups, query) : [];
   if (!query.trim()) results.sort((a, b) => Number(pinnedItems.some((item) => item.id === b.id)) - Number(pinnedItems.some((item) => item.id === a.id)));
   const links = () => Array.from(resultsRef.current?.querySelectorAll('a') || []);
   const finishNavigate = () => { onClose(); onNavigate?.(); };
@@ -23,17 +49,21 @@ export default function AdminPageFinder({ onClose, onAsk, onNavigate }) {
       style={{ top: 'var(--vv-offset-top, 0px)', bottom: 'auto', height: 'calc(var(--admin-vh, 100%) - var(--vv-offset-top, 0px))' }}>
       <DialogHeader>
         <div className="mb-3 flex items-center justify-between gap-3">
-          <DialogTitle>{canSearchCustomers ? 'Go to a page or customer' : 'Go to a page'}</DialogTitle>
+          <DialogTitle>Search Waves</DialogTitle>
           <Button variant="ghost" onClick={onClose} aria-label="Close page search" className="!px-3"><X size={18} aria-hidden /></Button>
         </div>
         <Input ref={inputRef} type="search" autoComplete="off" aria-label="Search pages"
-          aria-description={canSearchCustomers ? 'Search by name, address, phone or page' : undefined}
-          placeholder={canSearchCustomers ? 'Name, address, phone or page' : 'Search pages or old names…'} value={query}
+          aria-description={placeholder}
+          placeholder={placeholder} value={query}
           onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
             if (event.key === 'ArrowDown') { event.preventDefault(); links()[0]?.focus(); }
             if (event.key === 'Enter') { event.preventDefault(); pagesRef.current?.querySelector('a')?.click(); }
           }} />
+        <SearchScopes scopes={scopes} active={scope} onChange={(id) => {
+          setSelected(id);
+          inputRef.current?.focus();
+        }} />
       </DialogHeader>
       <div ref={resultsRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2" onKeyDown={(event) => {
         const index = links().indexOf(event.target);
@@ -59,11 +89,12 @@ export default function AdminPageFinder({ onClose, onAsk, onNavigate }) {
             </li>;
           })}
         </ul>
-        {canSearchCustomers && <AdminCustomerFinder key={query.trim()} query={query.trim()} onSelect={finishNavigate} />}
-        {results.length === 0 && <p role="status" className="px-2 text-14 text-zinc-500 peer-has-[ul]:hidden">No pages match.</p>}
+        {(!showPages || canSearchCustomers) && <AdminCustomerFinder key={JSON.stringify([scope, query.trim()])}
+          scope={scope} query={query.trim()} onSelect={finishNavigate} />}
+        {showPages && results.length === 0 && <p role="status" className="px-2 text-14 text-zinc-500 peer-has-[ul]:hidden">No pages match.</p>}
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-zinc-200 px-4 py-3">
-        <span role="status" className="text-14 text-zinc-500">{pinnedItems.length} of 3 pinned</span>
+        <span role="status" className="text-14 text-zinc-500">{showPages ? `${pinnedItems.length} of 3 pinned` : scope === 'services' ? 'Today and later' : 'Excludes archived quotes'}</span>
         <Button variant="ghost" onClick={onAsk}><Sparkles size={18} aria-hidden />Ask Waves</Button>
       </div>
     </Dialog>

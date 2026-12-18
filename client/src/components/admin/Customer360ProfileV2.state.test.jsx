@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2, { CancelSignupModal, RefundPaymentModal } from './Customer360ProfileV2';
@@ -28,6 +28,11 @@ vi.mock('../../pages/admin/SchedulePage', () => ({
 vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true }),
 }));
+
+// Profile links need the router on both the initial render and customer switches.
+function render(ui, options) {
+  return renderView(ui, { wrapper: MemoryRouter, ...options });
+}
 
 function deferred() {
   let resolve;
@@ -104,7 +109,7 @@ describe('Customer360ProfileV2 profile state', () => {
       }
       return response({ comms: [], commitments: [], enabled: true, has_more: false });
     }));
-    render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded initialTab="comms" /></MemoryRouter>);
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded initialTab="comms" />);
     await screen.findByText('Recent activity page');
     fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }));
     await screen.findByText('Oldest activity page');
@@ -329,7 +334,7 @@ describe('Customer360ProfileV2 profile state', () => {
       if (path.endsWith('/communications/sms')) return response({ sent: true, providerMessageId: 'SMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
       return response({});
     }));
-    const { container } = render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded /></MemoryRouter>);
+    const { container } = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
@@ -373,7 +378,7 @@ describe('Customer360ProfileV2 profile state', () => {
       return response({ comms: [] });
     });
     vi.stubGlobal('fetch', fetchMock);
-    const { container } = render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded /></MemoryRouter>);
+    const { container } = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
@@ -571,7 +576,7 @@ describe('Customer360ProfileV2 profile state', () => {
       if (path.endsWith('/messages/read')) { read = true; return response({ success: true }); }
       return response({});
     }));
-    const { container } = render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded /></MemoryRouter>);
+    const { container } = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />);
     await screen.findByLabelText('2 conversations needing a reply');
     const historySizes = () => fetch.mock.calls.filter(([url]) => String(url).includes('/customer-a/comms?'))
       .map(([url]) => new URL(String(url), 'https://example.test').searchParams.get('limit'));
@@ -1185,9 +1190,7 @@ describe('Customer360ProfileV2 profile state', () => {
     const onClose = vi.fn();
 
     render(
-      <MemoryRouter>
-        <Customer360Workspace selectedId="customer-a" initialTab="overview" onSelect={vi.fn()} onClose={onClose} onCustomerMutation={vi.fn()} />
-      </MemoryRouter>,
+      <Customer360Workspace selectedId="customer-a" initialTab="overview" onSelect={vi.fn()} onClose={onClose} onCustomerMutation={vi.fn()} />,
     );
     fireEvent.click(await screen.findByRole('button', { name: /Primary service location review/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Review location' }));
@@ -1649,7 +1652,7 @@ describe('Customer360ProfileV2 profile state', () => {
       }
       return response({ timeline: [], commitments: [], enabled: true, has_more: false });
     }));
-    const { container } = render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded /></MemoryRouter>);
+    const { container } = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     await waitFor(() => expect(reads).toBe(1));
     container.querySelector('.c360-panel').scrollTo = vi.fn();
@@ -1688,7 +1691,7 @@ describe('Customer360ProfileV2 profile state', () => {
       }
       return response({ timeline: [], commitments: [], enabled: true, has_more: false });
     }));
-    const { container } = render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded /></MemoryRouter>);
+    const { container } = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     await waitFor(() => expect(reads).toBe(1));
     await act(async () => prefetched.resolve(await response(thread)));
