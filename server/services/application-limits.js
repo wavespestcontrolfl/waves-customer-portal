@@ -312,16 +312,26 @@ async function loadMoaHistory(database, customerId, product, proposedDate, opts)
     .where('pah.application_date', '<=', etCalendarDayOf(proposedDate))
     .whereNull('pah.retracted_at');
   if (product.category) {
+    const normalizedCategory = String(product.category).trim().toLowerCase();
     query.where(function matchCategory() {
-      this.where('pc.category', product.category).orWhereNull('pah.product_id');
+      this.whereRaw('LOWER(COALESCE(pah.category, pc.category)) = ?', [normalizedCategory])
+        .orWhere(function uncategorizedLegacy() {
+          this.whereNull('pah.category').whereNull('pc.category');
+        });
     });
   }
-  scopeHistoryToTreatment(query, database, opts, 'pah');
+  // Lawn-wide MOA rotation contract: honor propertyId + excludeScheduledServiceId,
+  // never narrow by opts.place (front/back trouble areas share property MOA rotation).
+  scopeHistoryToTreatment(query, database, {
+    propertyId: opts?.propertyId,
+    excludeScheduledServiceId: opts?.excludeScheduledServiceId,
+  }, 'pah');
   return query
     .orderBy('pah.application_date', 'desc')
+    .orderBy('pah.created_at', 'desc')
     .orderBy('pah.id', 'desc')
-    .select('pah.id', 'pah.moa_group', 'pah.application_date', 'pah.product_id', 'pc.category as product_category')
-    .limit(20);
+    .select('pah.id', 'pah.moa_group', 'pah.application_date', 'pah.created_at', 'pah.service_record_id', 'pah.product_id', 'pah.category', 'pc.category as product_category')
+    .limit(40);
 }
 
 async function loadMoaLimits(database, product) {
@@ -330,11 +340,28 @@ async function loadMoaLimits(database, product) {
   return rows.filter((row) => moaGroupsOverlap(row.match_value, product.moa_group));
 }
 
+function groupMoaHistoryByVisit(moaHistory) {
+  const visits = [];
+  const indexByKey = new Map();
+  for (const app of moaHistory || []) {
+    const day = etCalendarDayOf(app.application_date) || String(app.application_date || '');
+    const key = app.service_record_id ? `sr:${app.service_record_id}` : `day:${day}`;
+    const existingIdx = indexByKey.get(key);
+    if (existingIdx != null) {
+      visits[existingIdx].groups.push(app.moa_group);
+    } else {
+      indexByKey.set(key, visits.length);
+      visits.push({ key, groups: [app.moa_group] });
+    }
+  }
+  return visits;
+}
+
 function evaluateMoaRotation(limit, limitValue, moaHistory, product) {
   const targetMoa = limit.match_type === 'moa_group' && limit.match_value ? limit.match_value : product.moa_group;
   let consecutive = 0;
-  for (const app of moaHistory) {
-    if (moaGroupsOverlap(app.moa_group, targetMoa)) consecutive += 1;
+  for (const visit of groupMoaHistoryByVisit(moaHistory)) {
+    if (visit.groups.some((group) => moaGroupsOverlap(group, targetMoa))) consecutive += 1;
     else break;
   }
   const max = limitValue;

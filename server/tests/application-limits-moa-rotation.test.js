@@ -60,6 +60,17 @@ describe('Pack 4 — evaluateMoaRotation', () => {
     expect(res.current).toBe(1);
   });
 
+  test('same-visit tank mix groups deterministically regardless of row order', () => {
+    const historyA = [
+      { id: 'u2', service_record_id: 'sr-1', moa_group: 'Group 3A', application_date: '2026-10-01' },
+      { id: 'u1', service_record_id: 'sr-1', moa_group: 'Group 4A', application_date: '2026-10-01' },
+      { id: 'u0', service_record_id: 'sr-0', moa_group: 'Group 4A', application_date: '2026-08-01' },
+    ];
+    const historyB = [historyA[1], historyA[0], historyA[2]];
+    expect(evaluateMoaRotation(limit, 2, historyA, product).violated).toBe(true);
+    expect(evaluateMoaRotation(limit, 2, historyB, product).violated).toBe(true);
+  });
+
   test('two consecutive overlapping applications trigger violation without unfiltered Rotate to suggestions', () => {
     const history = [
       { moa_group: 'Group 28 + 4A', application_date: '2026-10-01' },
@@ -106,14 +117,16 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
       throw new Error(`unexpected table ${table}`);
     });
 
-    const result = await applicationLimits.checkLimits('cust-1', 'prod-xtra', '2026-11-01', db, { propertyId: 'prop-A' });
-    // Must filter by category, date <= proposedDate, propertyId scope, and NOT pre-filter by moa_group equality.
+    const result = await applicationLimits.checkLimits('cust-1', 'prod-xtra', '2026-11-01', db, { propertyId: 'prop-A', place: 'front' });
+    // Must normalize category with pah.category fallback, filter date <= proposedDate, scope propertyId (not place), and NOT pre-filter by moa_group equality.
     expect(moaQuery.calls).toContainEqual(['leftJoin', 'products_catalog as pc', 'pah.product_id', 'pc.id']);
-    expect(moaQuery.calls).toContainEqual(['where', 'pc.category', 'insecticide']);
+    expect(moaQuery.calls).toContainEqual(['whereRaw', 'LOWER(COALESCE(pah.category, pc.category)) = ?', ['insecticide']]);
     expect(moaQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-11-01']);
     expect(moaQuery.calls).toContainEqual(['whereNotNull', 'pah.moa_group']);
     expect(moaQuery.calls.some((c) => c[0] === 'where' && c[1] && typeof c[1] === 'object' && 'moa_group' in c[1])).toBe(false);
     expect(moaQuery.calls.some((c) => c[0] === 'whereNotExists')).toBe(true);
+    // Lawn-wide MOA rotation must NOT filter by opts.place (front/back).
+    expect(moaQuery.calls.some((c) => c[0] === 'whereRaw' && String(c[1]).includes('place'))).toBe(false);
 
     // Intervening Group 3A resets streak to 1 -> approaching info warning, NOT violation.
     expect(result.blocks).toEqual([]);
@@ -122,18 +135,18 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     ]);
   });
 
-  test('selectMoaAlertViolations drops severity===info approaching warnings and keeps blocks and warn violations', () => {
+  test('selectMoaAlertViolations drops severity===info warnings, keeps blocks/warn violations, and keys multi-group hits by matchValue', () => {
     const { selectMoaAlertViolations } = require('../services/complete-scheduled-service');
     const out = selectMoaAlertViolations({
-      blocks: [{ type: 'moa_rotation_max', message: 'Hard block' }],
+      blocks: [{ type: 'moa_rotation_max', matchType: 'moa_group', matchValue: 'Group 3A', message: 'Hard block' }],
       warnings: [
         { type: 'moa_rotation_max', severity: 'info', message: 'Group 4A: 1/2 consecutive. Rotate after next use.' },
-        { type: 'moa_rotation_max', severity: 'warn', message: 'MOA rotation due: 2 consecutive Group 4A.' },
+        { type: 'moa_rotation_max', matchType: 'moa_group', matchValue: 'Group 4A', severity: 'warn', message: 'MOA rotation due: 2 consecutive Group 4A.' },
       ],
-    });
+    }, 'Group 3A + 4A');
     expect(out).toEqual([
-      { type: 'moa_rotation_max', message: 'Hard block', alertSeverity: 'critical' },
-      { type: 'moa_rotation_max', severity: 'warn', message: 'MOA rotation due: 2 consecutive Group 4A.', alertSeverity: 'warn' },
+      { type: 'moa_rotation_max', matchType: 'moa_group', matchValue: 'Group 3A', message: 'Hard block', alertSeverity: 'critical', alertMoaGroup: 'Group 3A' },
+      { type: 'moa_rotation_max', matchType: 'moa_group', matchValue: 'Group 4A', severity: 'warn', message: 'MOA rotation due: 2 consecutive Group 4A.', alertSeverity: 'warn', alertMoaGroup: 'Group 4A' },
     ]);
   });
 });
