@@ -371,9 +371,7 @@ async function assignDispatchJob({ jobId, technicianId, actorId, emit = true, tr
     // under the fences taken above (the advisory lock re-enters in one
     // session). Other callers write their own route_order and never place.
     // Gate off: touches nothing. Never throws; stop numbers only.
-    if (place === true && newTechId) {
-      await require('./scheduling/staff-save-route-check').placeAssignedVisit(assignmentTrx, { serviceId: jobId });
-    }
+    if (place === true && newTechId) await require('./scheduling/staff-save-route-check').placeAssignedVisit(assignmentTrx, { serviceId: jobId });
     await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesAfterReassign(assignmentTrx, { dayRow, fromTechId, newTechId });
   };
 

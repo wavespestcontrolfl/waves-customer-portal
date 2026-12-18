@@ -9,9 +9,7 @@
  */
 const RouteOptimizer = require('../route-optimizer');
 const logger = require('../logger');
-const {
-  effectiveDayOrder, effectiveWindowRange, isCoVisitPair, simulateArrivalRoute,
-} = require('../route-reorder-window-fit');
+const { effectiveDayOrder, effectiveWindowRange, isCoVisitPair, simulateArrivalRoute } = require('../route-reorder-window-fit');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
@@ -19,9 +17,7 @@ const { lockTechDays } = require('./tech-day-lock');
 const { loadTechStartPoint } = require('./tech-start-point');
 const { dayDepartureMinutes } = require('./departure-time');
 const { isBeyondRouteOrderHorizon } = require('./route-order-horizon');
-const {
-  loadDayBlocks, mergeDayBlocks, toSimBlock, normalizeScheduleBlock, hasBlockCoords,
-} = require('./day-blocks');
+const { loadDayBlocks, mergeDayBlocks, toSimBlock, normalizeScheduleBlock, hasBlockCoords } = require('./day-blocks');
 const { attachPropertySizing } = require('../property-sizing-sync');
 const { etDateString, etParts } = require('../../utils/datetime-et');
 const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
@@ -427,34 +423,20 @@ async function reconcileSameHourTiesAfterLeave(conn, {
 }
 
 async function reconcileSameHourTiesOnStatusTransition(conn, { toStatus, payloads } = {}) {
-  if (!NOT_A_ROUTE_STOP_STATUSES.includes(String(toStatus || ''))) return null;
-  return reconcileSameHourTiesAfterLeave(conn, {
-    date: payloads?.adminPayload?.scheduled_date,
-    technicianId: payloads?.adminPayload?.tech_id,
-    reason: `status_${toStatus}`,
-  });
+  if (NOT_A_ROUTE_STOP_STATUSES.includes(String(toStatus || ''))) {
+    await reconcileSameHourTiesAfterLeave(conn, { date: payloads?.adminPayload?.scheduled_date, technicianId: payloads?.adminPayload?.tech_id, reason: `status_${toStatus}` });
+  }
+  return payloads;
 }
 
 async function reconcileSameHourTiesAfterReassign(conn, { dayRow, fromTechId, newTechId } = {}) {
   if (!fromTechId || !dayRow?.day || String(fromTechId) === String(newTechId || '')) return null;
-  return reconcileSameHourTiesAfterLeave(conn, {
-    date: dayRow.day, technicianId: fromTechId, reason: 'reassigned_off_tech',
-  });
+  return reconcileSameHourTiesAfterLeave(conn, { date: dayRow.day, technicianId: fromTechId, reason: 'reassigned_off_tech' });
 }
 
-async function reconcileSameHourTiesAfterReschedule(conn, {
-  routeOrderInvalidated, placementWindowChanged, originalDate, originalTechId, newDateStr, committedTechId,
-} = {}) {
-  if (routeOrderInvalidated && originalTechId) {
-    return reconcileSameHourTiesAfterLeave(conn, {
-      date: originalDate, technicianId: originalTechId, reason: 'rescheduled_off_day',
-    });
-  }
-  if (placementWindowChanged && committedTechId) {
-    return reconcileSameHourTiesAfterLeave(conn, {
-      date: newDateStr, technicianId: committedTechId, reason: 'rescheduled_hour',
-    });
-  }
+async function reconcileSameHourTiesAfterReschedule(conn, { routeOrderInvalidated, placementWindowChanged, originalDate, originalTechId, newDateStr, committedTechId } = {}) {
+  if (routeOrderInvalidated && originalTechId) return reconcileSameHourTiesAfterLeave(conn, { date: originalDate, technicianId: originalTechId, reason: 'rescheduled_off_day' });
+  if (placementWindowChanged && committedTechId) return reconcileSameHourTiesAfterLeave(conn, { date: newDateStr, technicianId: committedTechId, reason: 'rescheduled_hour' });
   return null;
 }
 
@@ -462,14 +444,10 @@ function seriesMoveTieEntry(move) {
   const before = move && move.before;
   const after = move && move.after;
   if (!before || !before.technician_id) return null;
-  const sameDate = before.scheduled_date === (after && after.scheduled_date);
-  const sameTech = before.technician_id === ((after && after.technician_id) || null);
-  if (!sameDate || !sameTech) {
+  if (before.scheduled_date !== (after && after.scheduled_date) || before.technician_id !== ((after && after.technician_id) || null)) {
     return { date: before.scheduled_date, technicianId: before.technician_id, reason: 'series_rescheduled_off_day', priority: 2 };
   }
-  const prevWin = String(before.window_start || '').slice(0, 5);
-  const nextWin = String((after && after.window_start) || '').slice(0, 5);
-  if (prevWin !== nextWin) {
+  if (String(before.window_start || '').slice(0, 5) !== String((after && after.window_start) || '').slice(0, 5)) {
     return { date: before.scheduled_date, technicianId: before.technician_id, reason: 'series_rescheduled_hour', priority: 1 };
   }
   return null;
@@ -487,27 +465,14 @@ async function reconcileSameHourTiesAfterSeriesMove(conn, moveRows) {
   for (const item of checks.values()) await reconcileSameHourTiesAfterLeave(conn, item);
 }
 
-async function reconcileSameHourTiesAfterStaffEdit(conn, {
-  scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek,
-} = {}) {
+async function reconcileSameHourTiesAfterStaffEdit(conn, { scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek } = {}) {
   if ((!scheduleMoveForNotice && !assignmentNeedsChange) || routeNumberTyped) return null;
-  return reconcileSameHourTiesAfterLeave(conn, {
-    date: scheduleMoveForNotice?.previousDate || commsPeek?.scheduled_date,
-    technicianId: commsPeek?.technician_id,
-    reason: 'staff_edit_move',
-  });
+  return reconcileSameHourTiesAfterLeave(conn, { date: scheduleMoveForNotice?.previousDate || commsPeek?.scheduled_date, technicianId: commsPeek?.technician_id, reason: 'staff_edit_move' });
 }
 
 module.exports = {
-  optimizeSameHourTies,
-  resolveLiveRouteInput,
-  reconcileSameHourTiesAfterLeave,
-  reconcileSameHourTiesOnStatusTransition,
-  reconcileSameHourTiesAfterReassign,
-  reconcileSameHourTiesAfterReschedule,
-  reconcileSameHourTiesAfterSeriesMove,
-  reconcileSameHourTiesAfterStaffEdit,
-  DEFAULT_MIN_SAVING_MILES,
-  MAX_TIE_GROUP_SIZE,
-  ARRIVAL_MARGIN_MIN,
+  optimizeSameHourTies, resolveLiveRouteInput, reconcileSameHourTiesAfterLeave,
+  reconcileSameHourTiesOnStatusTransition, reconcileSameHourTiesAfterReassign,
+  reconcileSameHourTiesAfterReschedule, reconcileSameHourTiesAfterSeriesMove,
+  reconcileSameHourTiesAfterStaffEdit, DEFAULT_MIN_SAVING_MILES, MAX_TIE_GROUP_SIZE, ARRIVAL_MARGIN_MIN,
 };

@@ -3140,15 +3140,8 @@ class SmartRebooker {
       await persistRescheduleRouteOrder(trx, {
         capacityCommitFit, sharedRouteOrder, newDateStr, serviceId, placementWindowChanged, useArrivalWindows, options, overlapAdvisory,
       });
-      if (routeOrderInvalidated && service.technician_id) {
-        await clearLoneSourceDayRouteOrder(trx, {
-          date: originalDate,
-          technicianId: service.technician_id,
-        });
-      }
-      await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesAfterReschedule(trx, {
-        routeOrderInvalidated, placementWindowChanged, originalDate, originalTechId: service.technician_id, newDateStr, committedTechId,
-      });
+      if (routeOrderInvalidated && service.technician_id) await clearLoneSourceDayRouteOrder(trx, { date: originalDate, technicianId: service.technician_id });
+      await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesAfterReschedule(trx, { routeOrderInvalidated, placementWindowChanged, originalDate, originalTechId: service.technician_id, newDateStr, committedTechId });
 
       if (service.status !== landedStatus) {
         await trx('job_status_history').insert({
@@ -5264,9 +5257,7 @@ class SmartRebooker {
           });
         }
       }
-      for (const vacated of vacatedDays.values()) {
-        await clearLoneSourceDayRouteOrder(trx, vacated);
-      }
+      for (const vacated of vacatedDays.values()) await clearLoneSourceDayRouteOrder(trx, vacated);
       await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesAfterSeriesMove(trx, moveRows);
 
       return touched;

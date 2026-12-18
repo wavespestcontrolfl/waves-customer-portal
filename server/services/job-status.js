@@ -793,9 +793,7 @@ async function transitionJobStatus({
       }
     }
 
-    const payloads = await buildPayloads(t, jobId, fromStatus, toStatus, transitionedBy);
-    await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesOnStatusTransition(t, { toStatus, payloads });
-    return payloads;
+    return require('./scheduling/same-hour-tie-order').reconcileSameHourTiesOnStatusTransition(t, { toStatus, payloads: await buildPayloads(t, jobId, fromStatus, toStatus, transitionedBy) });
   }
 
   function emitBoth(customerId, customerPayload, adminPayload) {
