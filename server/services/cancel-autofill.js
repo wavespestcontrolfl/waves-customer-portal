@@ -33,6 +33,7 @@ const { DISPATCH_DAY_END } = require('./day-replan/route-check');
 const { rowIsHeld, heldColumn } = require('./visit-hold');
 const { getAppointmentContacts } = require('./customer-contact');
 const { propertyTextsEnforced, loadVisitProperties, overlayPropertyPrefs } = require('./property-notification-prefs');
+const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS, OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
 
 const MAX_OFFERS_PER_CAMPAIGN = 3;
 const MAX_CAMPAIGNS_PER_TECH_DAY = 2;
@@ -219,7 +220,7 @@ async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shado
       if (p) blockedPhones.add(p);
     }
   }
-  const prefRows = await conn('notification_prefs').whereIn('customer_id', customerIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary');
+  const prefRows = await conn('notification_prefs').whereIn('customer_id', customerIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'appointment_reminder_24h');
   for (const row of prefRows) {
     prefsByCustomer.set(String(row.customer_id), row);
     if (row.sms_enabled === false) blockedCustomers.add(String(row.customer_id));
@@ -231,7 +232,7 @@ function primaryQualifiesForVisit(item, prefsByCustomer, visitProps) {
   const custPrefs = prefsByCustomer.get(String(item.row.customer_id)) || {};
   const propBundle = visitProps.get(item.row.id);
   const effectivePrefs = propBundle ? overlayPropertyPrefs(propBundle.property, propBundle.row, custPrefs) : custPrefs;
-  if (effectivePrefs.sms_enabled === false) return false;
+  if (effectivePrefs.sms_enabled === false || effectivePrefs.appointment_reminder_24h === false) return false;
   const contacts = getAppointmentContacts({ phone: item.row.phone, first_name: item.row.first_name, last_name: item.row.last_name }, effectivePrefs);
   return contacts.some((c) => c.role === 'primary');
 }
@@ -326,11 +327,16 @@ async function acquireCampaignWriteLocks(trx, { visit, slot, phones, customerIds
   await lockAutofillKeys(trx, [`tech:${visit.technician_id}:${slot.slotDate}`, visit.customer_id ? `cust:${visit.customer_id}` : null, ...phones.map((p) => `p:${p}`), ...customerIds.map((c) => `c:${c}`)].filter(Boolean));
 }
 
+function rowEligibleForMove(row) {
+  if (!row || row.customer_deleted_at || row.customer_active === false || rowIsHeld(row)) return false;
+  if (row.auto_dispatch_locked || row.auto_dispatch_excluded) return false;
+  if (OFFICE_REVIEW_PENDING_SOURCE_ACTIONS.includes(row.source_action) && row.customer_confirmed !== true) return false;
+  return !(DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(row.source_action) && row.status === 'pending');
+}
+
 function rowMatchesSnapshot(row, snap, phoneKey) {
   return Boolean(
-    row && !row.customer_deleted_at && !rowIsHeld(row)
-    && !row.auto_dispatch_locked && !row.auto_dispatch_excluded
-    && phoneLast10(row.phone) === phoneKey && dateOnlyString(row.scheduled_date) === snap.date
+    rowEligibleForMove(row) && phoneLast10(row.phone) === phoneKey && dateOnlyString(row.scheduled_date) === snap.date
     && hhmm(row.window_start) === snap.start && hhmm(row.window_end) === snap.end
     && row.status === snap.status && String(row.customer_id) === String(snap.customer_id)
     && (row.visit_id ? String(row.visit_id) : null) === (snap.visit_id || null),
@@ -357,11 +363,12 @@ async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx
   const svcIds = candidates.map((c) => c.scheduledServiceId);
   const custIds = [...new Set(candidates.map((c) => c.customerId))];
   const rows = await trx('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereIn('s.id', svcIds)
+    .forUpdate('s')
     .select('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id',
-      's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded',
-      'c.phone', 'c.first_name', 'c.last_name', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
+      's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
+      'c.phone', 'c.first_name', 'c.last_name', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
   const byId = new Map(rows.map((r) => [String(r.id), r]));
-  const prefRows = await trx('notification_prefs').whereIn('customer_id', custIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary');
+  const prefRows = await trx('notification_prefs').whereIn('customer_id', custIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'appointment_reminder_24h');
   const prefsByCustomer = new Map(prefRows.map((r) => [String(r.customer_id), r]));
   const visitProps = propertyTextsEnforced()
     ? await (deps.loadVisitProperties || loadVisitProperties)(trx, rows.map((r) => ({ id: r.id, customer_id: r.customer_id, property_id: r.property_id })))

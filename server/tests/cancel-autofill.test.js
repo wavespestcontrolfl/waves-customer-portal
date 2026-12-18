@@ -53,6 +53,7 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
     whereNotIn: jest.fn(() => chain),
     whereNull: jest.fn(() => chain),
     whereNotNull: jest.fn(() => chain),
+    forUpdate: jest.fn(() => chain),
     distinct: jest.fn(() => chain),
     select: jest.fn(() => chain),
     pluck: jest.fn(async () => rows),
@@ -295,7 +296,8 @@ describe('onVisitCancelledForAutofill guards', () => {
       id: 'svc-1', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
       estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
-      phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_deleted_at: null,
+      source_action: null, customer_confirmed: true,
+      phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_active: true, customer_deleted_at: null,
     }]);
     const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });

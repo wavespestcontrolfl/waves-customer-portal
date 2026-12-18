@@ -12931,7 +12931,7 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                 notifyCustomer: payload?.notifyCustomer === false ? 'caller_suppress' : 'caller',
                 // The batch's shared date set: one route refresh after the
                 // loop instead of a concurrent pass per cancelled row.
-                qualityDates, suppressCancelAutofill: true,
+                qualityDates, suppressCancelAutofill: serviceIds.length > 1,
               });
               // Part of a plan reduction → its ledger row commits WITH the
               // cancel (see bulkPlanReductions above).
