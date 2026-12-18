@@ -1650,13 +1650,10 @@ export function SmsTab({
   // Scheduled rows land in sms_log with status='scheduled' and are picked up by
   // the /5min cron in server/services/scheduler.js.
   const smsComposerRef = useRef(null);
-  // GATE_SERVER_DICTATION: customer/phone context, spoken breaks, numbers, and smart cleanup.
   const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody });
-  const { dictation } = smsDict;
-  const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } =
-    dictation;
+  const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } = smsDict.dictation;
   // The mic is open, opening or its clip is being transcribed: words are on the way, so Send waits.
-  const hearing = listening || dictationStarting || dictation.uploading;
+  const hearing = listening || dictationStarting || smsDict.dictation.uploading;
   // Leaving the tab ends the mic: a recording stops (its words still land), and
   // a mic still waiting for the permission prompt never starts in the hidden tab.
   useEffect(() => {
@@ -4229,7 +4226,7 @@ export function SmsTab({
           />
           </Field>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameMismatch={Boolean(nameCheck?.fix)} busy={sending || uploading || rewritingSms || aiDrafting || hearing || insertingResched || insertingReservice || insertingMoving || Boolean(insertingCustomerLink)} onConfirmVoiceSend={handleSend} />
+          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameCheck={nameCheck} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} onConfirmVoiceSend={handleSend} />
           <div className="mt-2 flex items-center gap-2">
             <Button
               variant="secondary"
@@ -4255,10 +4252,10 @@ export function SmsTab({
               <Button
                 variant={listening ? "danger" : "secondary"}
                 onClick={toggleDictation}
-                disabled={rewritingSms || dictation.uploading}
-                aria-busy={dictation.uploading || undefined}
-                aria-label={dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
-                title={dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
+                disabled={rewritingSms || smsDict.dictation.uploading}
+                aria-busy={smsDict.dictation.uploading || undefined}
+                aria-label={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
+                title={smsDict.dictation.uploading ? "Transcribing" : listening ? "Stop dictation" : "Start voice dictation"}
                 className={cn(
                   "sms-writing-tool ui-icon-action",
                   listening && "animate-pulse",
@@ -4271,7 +4268,7 @@ export function SmsTab({
                 )}
               </Button>
             )}
-            <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={rewritingSms || sending} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
+            <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={rewritingSms} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
             {/* Insert Link — opens the searchable link library sheet: the
                 per-customer minted links, per-office review links, the whole
                 website, app stores, and socials. */}

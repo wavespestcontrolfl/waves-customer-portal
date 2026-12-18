@@ -14,6 +14,17 @@ export function spliceComposerText(base, start, end, snippet) {
   return `${before}${lead}${snippet}${trail}${after}`;
 }
 
+function restoreCaret(el, nextCaret) {
+  if (!el) return;
+  el.focus();
+  const raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+    ? window.requestAnimationFrame
+    : (fn) => setTimeout(fn, 0);
+  raf(() => {
+    if (nextCaret != null && typeof el.setSelectionRange === "function") el.setSelectionRange(nextCaret, nextCaret);
+  });
+}
+
 function mergeMoneyWarnings(prev, incoming) {
   const changes = [...(prev?.changes || []), ...(incoming?.changes || [])];
   const ambiguous = [...(prev?.ambiguous || []), ...(incoming?.ambiguous || [])];
@@ -41,17 +52,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
       }
       return spliceComposerText(base, start, end, snippet);
     });
-    if (moveCaret && el) {
-      el.focus();
-      const raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
-        ? window.requestAnimationFrame
-        : (fn) => setTimeout(fn, 0);
-      raf(() => {
-        if (nextCaret != null && typeof el.setSelectionRange === "function") {
-          el.setSelectionRange(nextCaret, nextCaret);
-        }
-      });
-    }
+    if (moveCaret) restoreCaret(el, nextCaret);
   }, [setMsgBody, smsComposerRef]);
 
   const insertParagraphBreak = useCallback(() => {
@@ -152,9 +153,10 @@ function MoneyWarningBanner({ money, busy, onDismiss, onApply }) {
 }
 
 /** Spoken-money warning, 1-tap voice "send now" confirm bar, and Undo/Raw links for SMS dictation. */
-export default function SmsDictationAssist({ dict, msgBody, nameMismatch, busy, onConfirmVoiceSend }) {
+export default function SmsDictationAssist({ dict, msgBody, nameCheck, busyFlags, onConfirmVoiceSend }) {
+  const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
   const { money, undo, voiceSendConfirm, dismissMoney, applyMoneyChange, cancelVoiceSend, useRaw, undoLast } = dict;
-  const showSendConfirm = Boolean(voiceSendConfirm && String(msgBody || "").trim() && !nameMismatch);
+  const showSendConfirm = Boolean(voiceSendConfirm && String(msgBody || "").trim() && !nameCheck?.fix);
 
   return (
     <>
