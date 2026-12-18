@@ -805,7 +805,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
   };
   const bodyAppendOpt = await resolveInvoicePendingAgreementOpt({ invoice, customer, recipient, effectiveOverride, ccList, domain, previewOnly, barApproved });
   if (previewOnly || barApproved) {
-    const fingerprint = await require('./invoice-followups').renderedEmailFingerprint('invoice.sent', { ...templatePayload, invoice_url: INVOICE_EMAIL_PAY_LINK_TOKEN }, bodyAppendOpt.templateOpt).catch(() => null);
+    const fingerprint = await require('./invoice-followups').renderedEmailFingerprint('invoice.sent', { ...templatePayload, invoice_url: INVOICE_EMAIL_PAY_LINK_TOKEN }).catch(() => null);
     if (previewOnly) {
       return fingerprint
         ? { ok: true, preview: true, recipient: recipientPayload, cc: ccList, email: fingerprint }
