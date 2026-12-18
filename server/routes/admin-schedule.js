@@ -16446,8 +16446,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // spawn recurring children (scheduled_services inserts) — lock
       // customer-comms off an unlocked peek BEFORE any row lock in the trx
       // (assignment updates below take visit row locks).
-      const commsPeek = await trx('scheduled_services')
-        .where({ id: req.params.id })
+      const commsPeek = await trx('scheduled_services').where({ id: req.params.id })
         .first('customer_id', 'recurring_parent_id', 'recurring_ongoing', 'scheduled_date', 'technician_id', 'route_order');
       // Rung 1 (scheduling/occupancy.js ORDERING CONTRACT) — the date-wide
       // occupancy lock, BEFORE the maintenance/comms advisory locks and
@@ -18991,7 +18990,8 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // numbers its technician's day in the order the save check certified,
       // unless the office typed a new route number (the form sends the stored
       // one back on every save).
-      const routeNumberTyped = Number.isInteger(updates.route_order) && updates.route_order !== (commsPeek?.route_order ?? null);
+      const routeNumberTyped = Number.isInteger(updates.route_order)
+        && updates.route_order !== (commsPeek?.route_order ?? null);
       if (useArrivalWindows && (scheduleMoveForNotice || assignmentNeedsChange) && !routeNumberTyped) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
