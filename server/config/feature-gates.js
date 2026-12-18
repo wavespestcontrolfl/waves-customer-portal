@@ -6,6 +6,8 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ESTIMATE_PHOTO_WALKTHROUGH=true (owner 2026-12-18 "build now", $0/mo, dark by default: enables admin upload/edit/reorder/delete/publish of 1-6 EXIF-stripped site walkthrough photos per estimate [estimate_walkthrough_photos + frozen estimate_walkthrough_snapshots] and customer-facing display inside Estimate Glass service cards and EstimateProposalDocument PDF with instant live hide/delete pull and strict copy/no-annual-total validation. Read at call time via estimatePhotoWalkthroughLive(), strict 'true'. Off = admin routes answer 404 {enabled:false}, freeze skips, and public /data omits walkthroughPhotos byte-identically. Kill = unset.)
+ *   GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI=true (owner 2026-12-18 "build now", paid Gemini vision spend ~$0.08-$0.45/mo at 20-100 photo quotes/mo, dark by default: enables admin "Draft captions" Gemini vision pass grounded in Waves live county protocols with DB-backed per-estimate [3] and daily [40] caps and mandatory staff review [reviewed_at] before publish. Separate from GATE_ESTIMATE_PHOTO_WALKTHROUGH so killing AI never pulls already-sent customer photos. Read at call time via estimatePhotoWalkthroughAiLive(), strict 'true'. Off = /analyze answers 404 {enabled:false} and zero model calls run. Kill = unset.)
  *   GATE_ZELLE_LAST_NAME_MATCH=true (owner 2026-12-18 "fix + build", Fable 5.2 advised, $0/mo, dark by default: when GATE_ZELLE_BANK_RECONCILE is also live, allows a Zelle credit whose payer differs in first name [e.g. spouse/sibling] to auto-settle ONLY when exact cents, 0-30 day invoice age, simple single-word surname >=3 chars, unique customer surname across the entire DB, non-denied owner surname [default benetti], and zero prior ignored/no_match personal credits from that payer. Off = household last-name matches park ranked at top with a blank manual Apply picker. Read at call time via zelleLastNameMatchLive(), strict 'true'. Owner-flip only. Kill = unset, leaving GATE_ZELLE_BANK_RECONCILE intact.)
  *   GATE_CANCEL_AUTOFILL_SMS=true (owner 2026-12-18 "autofill", est. ~$0.05/day / ~$1-$2/mo Twilio SMS when flipped live, dark by default [modes: off | shadow | live]: when a future single visit cancels on an active tech's day outside the 24h lock, finds up to 3 nearby later-week customers [<=15 min added drive, <=3d pull-up on monthly/lawn cadences or <=7d on bi-monthly/quarterly, 14d cooldown, one open offer per phone_last10, skipping mass/series cancels] and records durable cancel_autofill_campaigns + cancel_autofill_offers rows; shadow records candidates only with $0 spend and zero customer texts, live [wired in follow-up PR 2b with atomic MOVE claim] sends 8 AM-8 PM ET Waves texts capped at 9/day. Read at call time via cancelAutofillSmsMode()/cancelAutofillSmsEnabled()/cancelAutofillSmsLive(). Off = zero DB queries and zero texts. Owner-flip only. Kill = unset.)
  *   GATE_EMAIL_DECISION_ROUTER=shadow (owner 2026-12-18 "ok swiotch, only if you thinks its better", est. ~$0.45/mo Gemini Decision 2 replacing ~$12-$15/mo Opus email_classify in live mode [net -$11 to -$14/mo], dark by default [off]. Modes: off | shadow | live. Runs Gemini Decision 2 [POST v1beta/decisions, 2500ms timeout, 3-failure/60s burst breaker] as a confidence-gated front-door router in email-classifier.js: off = byte-identical Opus only [$0 extra]; shadow = runs router alongside Opus and records emails.extracted_data.router_shadow with zero change to live classification; live = short-circuits Opus ONLY for high-confidence spam [>=0.90 + !isTransactionalOrAccountEmail], marketing_newsletter [>=0.85], or other [>=0.85] with combined non-action mass >=0.90 across all 12 calibrated categories, while always escalating known customers, attachments, replies/forwards, known vendor_email_domains, regulatory/payment-dispute domains, lead relays, and any error/timeout to Opus. Read at call time via emailDecisionRouterMode(). Owner-flip only. Kill = unset or off.)
@@ -9344,6 +9346,24 @@ function multiServiceSeparateVisitsMode(env = process.env) {
 }
 // GATE_MULTI_SERVICE_SEPARATE_VISITS reader, on its own line so gate PRs never conflict.
 module.exports.multiServiceSeparateVisitsMode = multiServiceSeparateVisitsMode;
+
+// GATE_ESTIMATE_PHOTO_WALKTHROUGH read at CALL time (owner 2026-12-18 "build now", $0/mo, DARK by default).
+// Strict `=== 'true'`. Enables admin walkthrough photo upload/edit/publish and customer Estimate Glass/PDF display.
+// Off = admin routes 404 {enabled:false}, freeze skips, /data omits walkthroughPhotos. Kill = unset.
+function estimatePhotoWalkthroughLive(env = process.env) {
+  return env.GATE_ESTIMATE_PHOTO_WALKTHROUGH === 'true';
+}
+// GATE_ESTIMATE_PHOTO_WALKTHROUGH reader, on its own line so gate PRs never conflict.
+module.exports.estimatePhotoWalkthroughLive = estimatePhotoWalkthroughLive;
+
+// GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI read at CALL time (owner 2026-12-18 "build now", paid Gemini vision, DARK by default).
+// Strict `=== 'true'`. Enables Gemini vision caption drafting for estimate walkthrough photos (separate kill switch from display).
+// Off = /analyze 404 {enabled:false}, zero model calls. Kill = unset.
+function estimatePhotoWalkthroughAiLive(env = process.env) {
+  return env.GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI === 'true';
+}
+// GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI reader, on its own line so gate PRs never conflict.
+module.exports.estimatePhotoWalkthroughAiLive = estimatePhotoWalkthroughAiLive;
 
 // GATE_SMS_30007_LINK_FALLBACK read at CALL time (owner 2026-12-04 "Yes (build resend):", DARK by default).
 // Strict 'off' | 'shadow' | 'true'. Unset or any other value is 'off'.

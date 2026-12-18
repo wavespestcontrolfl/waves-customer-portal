@@ -40,6 +40,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { clearEstimatePricingCache } = require('../services/estimate-pricing-cache');
 const { freezeRoofPointsForEstimate } = require('../services/estimate-roof-points');
 const { freezeExclusionStudioForEstimate } = require('../services/exclusion-studio-snapshot');
+const { freezeWalkthroughPhotosForEstimate, walkthroughFreezeField } = require('../services/estimate-walkthrough-snapshot');
 const { soldByLive, setEstimateSoldBy, listSellerCandidates, loadSoldByForList, soldByRowFields } = require('../services/estimate-sold-by');
 const {
   buildEstimatePricingAudit,
@@ -4311,7 +4312,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // only while the estimate has no later handoff: if this write fails, the older copy is not shown. Each group sibling
   // takes its copy below, once this send has published it. A re-send replaces the copy; no confirmed points now deletes
   // it. Never throws, so it cannot fail the send.
-  if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt })]);
+  const walkthroughFreeze = stampChannels.length > 0 ? (await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: lastDeliveredAt })]))[2] : null;
   // Use one handoff-anchored ordinary expiry for the navigation promise and
   // every ordinary sibling publication/reconciliation below. Recomputing
   // seven days later in the publication loop could leave the sibling's offer
@@ -4614,7 +4615,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           published = true;
           // The sibling's link went out with this real handoff: take its roof points copy now, under the same handoff
           // time its delivery state gets below (never throws).
-          if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(sibling, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(sibling, { deliveredAt: lastDeliveredAt, claimedEstimateData: sibling.estimate_data })]);
+          if (stampChannels.length > 0) await Promise.all([freezeRoofPointsForEstimate(sibling, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(sibling, { deliveredAt: lastDeliveredAt, claimedEstimateData: sibling.estimate_data }), freezeWalkthroughPhotosForEstimate(sibling, { deliveredAt: lastDeliveredAt })]);
           // A sibling is a delivered row of its own after the confirmed
           // handoff — same telemetry as the anchor (a fallback sibling
           // behind a SERVER anchor was invisible before; GH codex P2 on
@@ -4778,7 +4779,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ...(groupPublicationFailures > 0 ? { groupPublicationFailures } : {}),
     channels,
     sentChannels,
-    failedChannels,
+    failedChannels, ...walkthroughFreezeField(walkthroughFreeze),
   };
 }
 

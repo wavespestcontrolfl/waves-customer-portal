@@ -1,0 +1,139 @@
+'use strict';
+
+jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+jest.mock('../services/photos', () => ({
+  CUSTOMER_DWELL_TTL_SECONDS: 86400,
+  getViewUrl: jest.fn(async (key) => `https://signed.example/${encodeURIComponent(key)}`),
+}));
+
+const {
+  deriveEstimateGuaranteeScope,
+  validateWalkthroughFields,
+  findDisallowedWalkthroughReason,
+  isWalkthroughItemSafe,
+} = require('../services/estimate-walkthrough-sanitizer');
+const {
+  walkthroughFreezeField,
+  walkthroughPhotosEnabled,
+  walkthroughAiEnabled,
+} = require('../services/estimate-walkthrough-snapshot');
+
+describe('estimate walkthrough sanitizer', () => {
+  test('accepts clean per-visit protocol findings without pricing or banned claims', () => {
+    const out = validateWalkthroughFields({
+      serviceKey: 'lawn_care',
+      title: 'Thin turf along side fence',
+      finding: 'Damp soil and thinning turf observed beside the vinyl fence line.',
+      protocolNote: 'Targeted seasonal disease care and watering window guidance.',
+    });
+    expect(out.serviceKey).toBe('lawn_care');
+    expect(out.title).toBe('Thin turf along side fence');
+    expect(isWalkthroughItemSafe(out)).toBe(true);
+  });
+
+  test.each([
+    ['dollar sign', 'Saves $80 on your bundle', 'pest_control', 'all'],
+    ['spelled dollars', 'About twelve hundred dollars total', 'pest_control', 'all'],
+    ['per year wording', 'Includes four visits per year', 'pest_control', 'all'],
+    ['yearly wording', 'Yearly package covers beds', 'tree_shrub', 'all'],
+    ['annually wording', 'Billed annually for service', 'lawn_care', 'all'],
+    ['slash yr', 'Covers 4 stops / yr', 'pest_control', 'all'],
+    ['access code', 'Gate code 1234 unlocks the side yard', 'general', 'all'],
+    ['fixed re-entry minutes', 'Re-enter in 30 minutes after treatment.', 'lawn_care', 'all'],
+    ['spelled re-entry minutes', 'Return to the treated area after thirty minutes.', 'lawn_care', 'all'],
+    ['rodent-proof claim', 'Sealing vents makes the attic rodent-proof.', 'rodent_exclusion', 'all'],
+    ['eliminated overpromise', 'First visit eliminated all ant trails.', 'pest_control', 'all'],
+    ['safe word', 'Pet-safe perimeter application', 'pest_control', 'all'],
+    ['epa approved', 'Uses EPA-approved granules', 'lawn_care', 'all'],
+    ['priority scheduling', 'Includes priority scheduling', 'pest_control', 'all'],
+    ['infestation word', 'Active ant infestation on patio', 'pest_control', 'all'],
+    ['wrong brand', 'Waves Pest Control & Lawn team', 'lawn_care', 'all'],
+    ['fdacs license', 'Licensed & insured FL #JB351547', 'pest_control', 'all'],
+    ['non-WDO termite diagnosis', 'Observed active subterranean termite tubes', 'pest_control', 'all'],
+    ['rodent no-contract leak', 'Month-to-month with no long-term contract', 'rodent_bait', 'all'],
+    ['termite guarantee leak', 'Satisfaction guaranteed on every station', 'termite', 'all'],
+    ['general money-back on termite estimate', 'Backed by a money-back guarantee.', 'general', 'none'],
+    ['general free callbacks on commercial/rodent estimate', 'Free callbacks anytime between stops.', 'general', 'satisfaction'],
+  ])('rejects disallowed %s', (_label, badText, serviceKey, estimateScope) => {
+    const verdict = findDisallowedWalkthroughReason(badText, { serviceKey, estimateScope });
+    expect(verdict.ok).toBe(false);
+    expect(() => validateWalkthroughFields({
+      serviceKey,
+      title: 'Valid title',
+      finding: badText,
+      protocolNote: '',
+    }, { estimateScope })).toThrow(/disallowed/i);
+    expect(isWalkthroughItemSafe({ serviceKey, title: 'Valid', finding: badText, protocolNote: '' }, { estimateScope })).toBe(false);
+  });
+
+  test('derives estimate-wide guarantee scopes from termite and commercial estimates', () => {
+    expect(deriveEstimateGuaranteeScope({
+      estimate_data: { engineRequest: { selectedServices: ['termite_bait'] } },
+    })).toBe('none');
+    expect(deriveEstimateGuaranteeScope({ estimate_data: { proposal: { enabled: true } } })).toBe('satisfaction');
+    expect(deriveEstimateGuaranteeScope({
+      estimate_data: { engineRequest: { selectedServices: ['pest_control'] } },
+    })).toBe('all');
+    expect(deriveEstimateGuaranteeScope({}, { noGuaranteeClaims: true })).toBe('none');
+    expect(deriveEstimateGuaranteeScope({}, { noEstimateWideGuarantee: true })).toBe('satisfaction');
+  });
+
+  test('allows clean rodent station wording while blocking callbacks and guarantee words', () => {
+    expect(findDisallowedWalkthroughReason(
+      'Exterior tamper-resistant bait stations placed along garage wall and checked on scheduled visits.',
+      { serviceKey: 'rodent_bait' },
+    ).ok).toBe(true);
+    expect(findDisallowedWalkthroughReason('Satisfaction guaranteed on station placement.', { serviceKey: 'rodent_bait' }).ok).toBe(false);
+    expect(findDisallowedWalkthroughReason('Free callbacks between quarterly checks.', { serviceKey: 'rodent_bait' }).ok).toBe(false);
+  });
+
+  test('enforces field length limits and allowed service keys', () => {
+    expect(() => validateWalkthroughFields({
+      serviceKey: 'unknown_service',
+      title: 'Note',
+      finding: '',
+      protocolNote: '',
+    })).toThrow(/Unsupported service key/);
+
+    expect(() => validateWalkthroughFields({
+      serviceKey: 'general',
+      title: 'x'.repeat(121),
+      finding: '',
+      protocolNote: '',
+    })).toThrow(/120 characters/);
+
+    expect(() => validateWalkthroughFields({
+      serviceKey: 'general',
+      title: 'Ok',
+      finding: 'y'.repeat(401),
+      protocolNote: '',
+    })).toThrow(/400 characters/);
+  });
+});
+
+describe('estimate walkthrough gates and freeze field helper', () => {
+  afterEach(() => {
+    delete process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH;
+    delete process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI;
+  });
+
+  test('gates are strictly dark by default and require exact true string', () => {
+    expect(walkthroughPhotosEnabled()).toBe(false);
+    expect(walkthroughAiEnabled()).toBe(false);
+    process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH = '1';
+    expect(walkthroughPhotosEnabled()).toBe(false);
+    process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH = 'true';
+    expect(walkthroughPhotosEnabled()).toBe(true);
+    expect(walkthroughAiEnabled()).toBe(false);
+    process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI = 'true';
+    expect(walkthroughAiEnabled()).toBe(true);
+  });
+
+  test('walkthroughFreezeField omits key when empty and reports counts/reasons when populated', () => {
+    expect(walkthroughFreezeField(null)).toEqual({});
+    expect(walkthroughFreezeField({ publishedCount: 0, skippedCount: 0, skippedReasons: [] })).toEqual({});
+    expect(walkthroughFreezeField({ publishedCount: 2, skippedCount: 1, skippedReasons: ['unreviewed_ai'] })).toEqual({
+      walkthroughPhotos: { publishedCount: 2, skippedCount: 1, skippedReasons: ['unreviewed_ai'] },
+    });
+  });
+});
