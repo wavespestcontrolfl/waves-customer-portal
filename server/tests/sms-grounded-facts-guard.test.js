@@ -265,6 +265,8 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'A teammate will book the time you pick.',
       'A teammate is booking the time you pick.',
       "I'll have a teammate text you the pay link.",
+      "We'll have our billing team text you a link.",
+      "We'll have a member of our team send you the link.",
       "I'll have a teammate book the time you pick.",
       "We'll get someone to send your booking link.",
       'Our team is calling you back shortly.',
@@ -298,6 +300,8 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'We text you when your tech is on the way.',
       'Here is your pay link: portal.wavespestcontrol.com/pay and it is on its way too.',
       "I'm sending your pay link now: https://portal.wavespestcontrol.com/pay",
+      "I'll send your report: https://portal.wavespestcontrol.com/reports/abc, text us if needed.",
+      "I'll send your report: https://portal.wavespestcontrol.com/reports/abc and text us if needed.",
     ]) {
       expect(validateGroundedSmsDraft({
         reply: safe,

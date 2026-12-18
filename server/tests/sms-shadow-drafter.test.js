@@ -1348,6 +1348,8 @@ describe('draft kinds', () => {
         "A teammate's sending your booking link now.",
         'A teammate will book the time you pick.',
         "I'll have a teammate text you the pay link.",
+        "We'll have our billing team text you a link.",
+        "We'll have a member of our team send you the link.",
         "I'll have a teammate book the time you pick.",
         "You'll get a link shortly.",
         "You'll be texted a payment link.",
@@ -1414,6 +1416,8 @@ describe('draft kinds', () => {
         'Your booking link is being texted to you.',
         'A teammate will resend your pay link.',
         "I'll have a teammate text you the pay link.",
+        "We'll have our billing team text you a link.",
+        "We'll have a member of our team send you the link.",
       ]) {
         expect(validateReplyPromises({ reply: badNonB1, factsBlock, intendedActions: actions }).ok).toBe(false);
       }
@@ -1428,6 +1432,7 @@ describe('draft kinds', () => {
         'You can expect some activity after treatment, so text us if it persists.',
         'Please text us if you still see ants in the coming days.',
         'Please send a picture of where the ants are coming in.',
+        "I'll send your report: https://portal.wavespestcontrol.com/reports/abc, text us if needed.",
         'We text you when your tech is on the way.',
       ]) {
         expect(validateReplyPromises({ reply: good, factsBlock, intendedActions: actions }).ok).toBe(true);
@@ -1486,6 +1491,8 @@ describe('draft kinds', () => {
         'This charge was not authorized.',
         "This charge isn't mine.",
         "I can't pay because my card was declined.",
+        'My card keeps getting declined.',
+        "My payment hasn't gone through.",
       ]) {
         expect(validateReplyPromises({
           reply: 'Visit portal.wavespestcontrol.com.',
@@ -1494,6 +1501,21 @@ describe('draft kinds', () => {
           intendedActions: [{ type: 'send_payment_link' }],
         }).ok).toBe(false);
       }
+
+      // Unanswered prior dispute from the same sender carries into a follow-up text ("What should I do?")
+      const priorDisputeCtx = {
+        smsHistory: [
+          { direction: 'inbound', fromPhone: '+19415551234', body: 'You charged my card twice.' },
+        ],
+      };
+      expect(validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        context: priorDisputeCtx,
+        inboundMessage: 'What should I do?',
+        inboundPhone: '+19415551234',
+        intendedActions: [{ type: 'send_payment_link' }],
+      }).ok).toBe(false);
 
       const abstain = validateReplyPromises({
         reply: '',

@@ -12,8 +12,9 @@ const MONTH_DAY_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|ju
 const NUMERIC_DATE_RE = /(?<![\d/$])(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])(?:\/(20\d{2}|\d{2}))?(?!\d|\/)/g;
 const ISO_DATE_RE = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g;
 const DOLLAR_RE = /\$\s*(\d{1,5}(?:,\d{3})*(?:\.\d{1,2})?)/g;
-const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?(?:(?:\b(?:will|is\s+going\s+to|are\s+going\s+to|gonna)|['’]ll)\s+(?:(?:also|soon|gladly|be)\s+)*(?:text|re-?send|send|email|call|check|confirm|cancel|add|move|book|rebook|reschedule|schedule|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*|(?:\b(?:is|are)|['’](?:s|re))\s+(?:(?:also|currently|now|just|already|gladly)\s+)*(?:texting|re-?sending|sending|emailing|calling|checking|confirming|cancell?ing|adding|moving|booking|rebooking|rescheduling|scheduling|setting\s+up|working\s+on|following\s+up|reaching\s+out|getting\s+back|looking\s+into|updating)\b)/i;
-const DELEGATED_TEAMMATE_RE = /\b(?:(?:i|we)(?:['’](?:ll|m|re|ve)|\s+(?:will|am|are|can|have))?|let\s+(?:me|us))\s+(?:(?:be|also|gladly|going\s+to|gonna)\s+)*(?:have|having|get|getting|ask|asking)\s+(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,25}?\b(?:to\s+)?(?:text|re-?send|send|email|call|check|confirm|cancel|add|move|book|rebook|reschedule|schedule|set\s+up|follow\s+up|reach\s+out|get\s+back)\w*/i;
+const TEAMMATE_SUBJECT_SRC = '(?:a\\s+(?:teammate|team\\s+member|person|member\\s+of\\s+(?:the|our)\\s+(?:[a-z]+\\s+)?team)|someone|somebody|(?:the|our)\\s+(?:[a-z]+\\s+)?(?:office|team)|dispatch|staff)';
+const TEAMMATE_PROMISE_RE = new RegExp(`\\b${TEAMMATE_SUBJECT_SRC}\\b[^.?!]{0,30}?(?:(?:\\b(?:will|is\\s+going\\s+to|are\\s+going\\s+to|gonna)|['’]ll)\\s+(?:(?:also|soon|gladly|be)\\s+)*(?:text|re-?send|send|email|call|check|confirm|cancel|add|move|book|rebook|reschedule|schedule|set\\s+up|work\\s+out|follow\\s+up|reach\\s+out|get\\s+back)\\w*|(?:\\b(?:is|are)|['’](?:s|re))\\s+(?:(?:also|currently|now|just|already|gladly)\\s+)*(?:texting|re-?sending|sending|emailing|calling|checking|confirming|cancell?ing|adding|moving|booking|rebooking|rescheduling|scheduling|setting\\s+up|working\\s+on|following\\s+up|reaching\\s+out|getting\\s+back|looking\\s+into|updating)\\b)`, 'i');
+const DELEGATED_TEAMMATE_RE = new RegExp(`\\b(?:(?:i|we)(?:['’](?:ll|m|re|ve)|\\s+(?:will|am|are|can|have))?|let\\s+(?:me|us))\\s+(?:(?:be|also|gladly|going\\s+to|gonna)\\s+)*(?:have|having|get|getting|ask|asking)\\s+${TEAMMATE_SUBJECT_SRC}\\b[^.?!]{0,25}?\\b(?:to\\s+)?(?:text|re-?send|send|email|call|check|confirm|cancel|add|move|book|rebook|reschedule|schedule|set\\s+up|follow\\s+up|reach\\s+out|get\\s+back)\\w*`, 'i');
 const PASSIVE_SEND_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
 const PASSIVE_SEND_OBJECT_G_RE = new RegExp(`\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi');
 const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+(?:will|should|shall)|(?:['’]re|\\s+are)\\s+(?:going\\s+to|gonna)|\\s+can\\s+expect\\s+to)\\s+(?:get|receive|be\\s+(?:re-?sent|sent|texted|emailed))|watch\\s+for|expect)\\s+(?:(?:a|an|the|your|our|their|that|this|another)\\s+)?(?:(?!(?:and|or|but|so|if|when|while|then|to|us|me|back|anytime)\\b)[a-z0-9'-]+\\s+){0,3}${PASSIVE_SEND_OBJECT}s?(?!\\s+(?:us|me|back|anytime)\\b)\\b`, 'i');
@@ -197,8 +198,11 @@ function claimCarriesDeliveredUrl(sentence, match, checkCoordinatedObjects = fal
   const afterMatch = sentence.slice(match.index + match[0].length);
   if (checkCoordinatedObjects) {
     if (!DIRECT_FOLLOWING_URL_RE.test(afterMatch)) return false;
-    return [...afterMatch.matchAll(PASSIVE_SEND_OBJECT_G_RE)]
-      .every((obj) => DIRECT_FOLLOWING_URL_RE.test(afterMatch.slice(obj.index + obj[0].length)));
+    const afterFirstUrl = afterMatch.replace(DIRECT_FOLLOWING_URL_RE, '');
+    const coordTail = afterFirstUrl.split(/[,;—–]|\b(?:if|when|while|so|but|please|feel\s+free)\b/i)[0];
+    return [...coordTail.matchAll(PASSIVE_SEND_OBJECT_G_RE)]
+      .filter((obj) => !/^\s+(?:us|me|back|anytime)\b/i.test(coordTail.slice(obj.index + obj[0].length)))
+      .every((obj) => DIRECT_FOLLOWING_URL_RE.test(coordTail.slice(obj.index + obj[0].length)));
   }
   if (DIRECT_FOLLOWING_URL_RE.test(afterMatch)) return true;
   return Boolean(match[1] && DIRECT_FOLLOWING_URL_RE.test(sentence.slice(match.index + match[1].length)));
