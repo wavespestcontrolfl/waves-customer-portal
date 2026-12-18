@@ -2309,22 +2309,74 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(overnightRamp).toHaveLength(1);
       expect(overnightRamp[0]).toMatchObject({ scheduled_date: '2026-12-31', date_a: '2026-12-30', date_b: '2026-12-31' });
 
-      // Malformed huge estimated_duration_minutes stays bounded by audit horizon and completes immediately
+      // Malformed huge estimated_duration_minutes (normal, missing, and midnight window_end) stays bounded and completes immediately
       const tHuge = Date.now();
-      const hugeDur = findScheduledOverlaps([
-        {
-          id: 'hd-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
-          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
-          estimated_duration_minutes: 100000000, customer_name: 'Avery Vance',
-        },
-        {
-          id: 'hd-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
-          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
-          estimated_duration_minutes: 60, customer_name: 'Riley Chen',
-        },
-      ], { maxDate: '2026-12-31' });
-      expect(hugeDur).toHaveLength(1);
+      for (const endVal of ['10:00:00', null, '00:00:00']) {
+        const hugeDur = findScheduledOverlaps([
+          {
+            id: 'hd-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: endVal,
+            estimated_duration_minutes: 600000, customer_name: 'Avery Vance',
+          },
+          {
+            id: 'hd-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+            estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+          },
+        ], { maxDate: '2026-12-31' });
+        expect(hugeDur).toHaveLength(1);
+      }
       expect(Date.now() - tHuge).toBeLessThan(500);
+
+      // Out-of-order route (afternoon conflict ordered BEFORE two 9 AM stops) must NOT approve late morning arrivals
+      const lateMorningBehindAfternoon = findScheduledOverlaps([
+        {
+          id: 'lm-14', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          route_order: 1, visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:15:00', estimated_duration_minutes: 75,
+          lat: 27.410, lng: -82.510, customer_name: 'Jordan Park',
+        },
+        {
+          id: 'lm-15', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c4', property_id: 'prop-4',
+          route_order: 2, visit_id: null, status: 'confirmed', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 30,
+          lat: 27.415, lng: -82.515, customer_name: 'Taylor Ross',
+        },
+        {
+          id: 'lm-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          route_order: 3, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'lm-9b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          route_order: 4, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.405, lng: -82.505, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(lateMorningBehindAfternoon.find((r) => r.id_a === 'lm-9a' && r.id_b === 'lm-9b')?.physical_hour_ok).toBe(false);
+
+      // Two distinct properties sharing an address/coords stay unapproved even when an unrelated afternoon conflict triggers fallback
+      const sameAddrDiffPropWithAfternoon = findScheduledOverlaps([
+        {
+          id: 'sadp-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          route_order: 1, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.400, lng: -82.500, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sadp-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+          route_order: 2, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.400, lng: -82.500, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sadp-14', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          route_order: 3, visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:15:00', estimated_duration_minutes: 75,
+          lat: 27.410, lng: -82.510, customer_name: 'Jordan Park',
+        },
+        {
+          id: 'sadp-15', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c4', property_id: 'prop-4',
+          route_order: 4, visit_id: null, status: 'confirmed', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 30,
+          lat: 27.415, lng: -82.515, customer_name: 'Taylor Ross',
+        },
+      ]);
+      expect(sameAddrDiffPropWithAfternoon.find((r) => r.id_a === 'sadp-1' && r.id_b === 'sadp-2')?.physical_hour_ok).toBe(false);
 
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([

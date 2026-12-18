@@ -127,23 +127,17 @@ function isSamePremiseStop(a, b) {
   const allocA = allocationKey(a);
   return (allocA && allocA === allocationKey(b)) || samePlace(a, b);
 }
-function hasPairwiseConflict(rows, pred) {
-  for (let i = 0; i < rows.length; i += 1) for (let j = i + 1; j < rows.length; j += 1) if (!pred(rows[i], rows[j])) return true;
-  return false;
-}
+function hasPairwiseConflict(rows, pred) { for (let i = 0; i < rows.length; i += 1) for (let j = i + 1; j < rows.length; j += 1) if (!pred(rows[i], rows[j])) return true; return false; }
 const isAmbiguousByPred = (target, peers, pred = samePlace) => hasPairwiseConflict(peers.filter((o) => o !== target && pred(target, o)), pred);
 function splitVisitByConnectedWindows(rows) {
   const timed = rows.filter((r) => parseTimeUs(r.window_start) != null).sort((a, b) => parseTimeUs(a.window_start) - parseTimeUs(b.window_start));
   const windowless = rows.filter((r) => parseTimeUs(r.window_start) == null);
   if (timed.length <= 1) return [rows];
-  const compEnd = (comp) => physicalStopOccupiedEndUs({ rows: windowless.length ? [...comp, ...windowless] : comp });
+  const compEnd = (c) => physicalStopOccupiedEndUs({ rows: windowless.length ? [...c, ...windowless] : c });
   let comp = [timed[0]];
-  const components = [comp];
+  const [components] = [[comp]];
   let maxHi = compEnd(comp);
-  for (let i = 1; i < timed.length; i += 1) {
-    if (parseTimeUs(timed[i].window_start) <= maxHi) { comp.push(timed[i]); maxHi = Math.max(maxHi, compEnd(comp)); }
-    else { comp = [timed[i]]; components.push(comp); maxHi = compEnd(comp); }
-  }
+  for (let i = 1; i < timed.length; i += 1) { if (parseTimeUs(timed[i].window_start) <= maxHi) { comp.push(timed[i]); maxHi = Math.max(maxHi, compEnd(comp)); } else { comp = [timed[i]]; components.push(comp); maxHi = compEnd(comp); } }
   if (windowless.length) for (const c of components) c.push(...windowless);
   return components;
 }
@@ -151,23 +145,26 @@ const windowsOverlapAny = (wsA, wsB) => wsA.some((a) => wsB.some((b) => a.start 
 const sameWindowlessVisit = (a, b) => !a.windows.length && !b.windows.length && a.r.visit_id != null && String(a.r.visit_id) === String(b.r.visit_id);
 function findAmbiguousByEntries(entries) {
   const ambig = new Set();
-  for (const item of entries) {
-    const peers = entries.filter((o) => String(o.r.customer_id) === String(item.r.customer_id) && (windowsOverlapAny(item.windows, o.windows) || sameWindowlessVisit(item, o))).map((o) => o.r);
-    if (isAmbiguousByPred(item.r, peers, isSamePremiseStop)) ambig.add(item.r);
-  }
+  for (const item of entries) { const peers = entries.filter((o) => String(o.r.customer_id) === String(item.r.customer_id) && (windowsOverlapAny(item.windows, o.windows) || sameWindowlessVisit(item, o))).map((o) => o.r); if (isAmbiguousByPred(item.r, peers, isSamePremiseStop)) ambig.add(item.r); }
   return ambig;
 }
 function buildRowEntries(rows) {
   const timedByVisit = new Map();
-  const base = rows.map((r) => {
-    const { startUs, endUs } = rawRowBlockUs(r);
-    const w = startUs != null ? { start: startUs, end: endUs } : null;
-    if (w && r.visit_id != null) pushMap(timedByVisit, String(r.visit_id), w);
-    return { r, w };
-  });
+  const base = rows.map((r) => { const { startUs, endUs } = rawRowBlockUs(r); const w = startUs != null ? { start: startUs, end: endUs } : null; if (w && r.visit_id != null) pushMap(timedByVisit, String(r.visit_id), w); return { r, w }; });
   return base.map(({ r, w }) => ({ r, windows: w ? [w] : (r.visit_id != null ? (timedByVisit.get(String(r.visit_id)) || []) : []) }));
 }
 const findAmbiguousDayRows = (rows) => findAmbiguousByEntries(buildRowEntries(rows));
+function collapsePhysicalStopsBounded(rows) {
+  const origByCapped = new Map();
+  const capped = rows.map((r) => {
+    const { startUs, endUs } = rawRowBlockUs(r);
+    if (startUs == null || endUs == null || (endUs - startUs) <= US_PER_DAY) return r;
+    const copy = { ...r, slotWidthMin: 1440 };
+    origByCapped.set(copy, r);
+    return copy;
+  });
+  return collapsePhysicalStops(capped).map((ps) => (origByCapped.size ? { ...ps, lead: origByCapped.get(ps.lead) || ps.lead, rows: ps.rows.map((r) => origByCapped.get(r) || r) } : ps));
+}
 function splitConflictingPhysicalStops(physicalStops, dayAmbig = null) {
   const [ambig, out] = [dayAmbig || findAmbiguousDayRows(physicalStops.flatMap((ps) => ps.rows)), []];
   for (const ps of physicalStops) {
@@ -176,7 +173,7 @@ function splitConflictingPhysicalStops(physicalStops, dayAmbig = null) {
     for (const r of ps.rows) { const grp = ambig.has(r) ? null : groups.find((g) => !ambig.has(g[0]) && g.every((p) => isSamePremiseStop(p, r))); if (grp) grp.push(r); else groups.push([r]); }
     const finalGroups = groups.flatMap((g) => (g.some((r) => r.visit_id != null) ? splitVisitByConnectedWindows(g) : [g]));
     if (finalGroups.length === 1 && finalGroups[0].length === ps.rows.length) { out.push(ps); continue; }
-    for (const g of finalGroups) out.push(...collapsePhysicalStops(g));
+    for (const g of finalGroups) out.push(...collapsePhysicalStopsBounded(g));
   }
   return out;
 }
@@ -209,23 +206,32 @@ function cleanSharedHoursFromPhysical(physicalStops, techId) {
   }
   return approved;
 }
+function fallbackHourFits(hour, ordered, arrivals, invalidIds) {
+  const hourIdxs = ordered.reduce((acc, s, i) => { const st = parseTimeUs(s.window_start); if (st != null && Math.floor(st / US_PER_HOUR) === hour) acc.push(i); return acc; }, []);
+  if (!hourIdxs.length) return false;
+  const lastIdx = hourIdxs[hourIdxs.length - 1];
+  const cutoff = ordered.findIndex((s, i) => i > lastIdx && invalidIds.has(String(s.id)) && (parseTimeUs(s.window_start) ?? 0) >= (hour + 1) * US_PER_HOUR);
+  return arrivals.slice(0, cutoff >= 0 ? cutoff : ordered.length).every((a, i) => {
+    if (invalidIds.has(String(ordered[i].id))) return true;
+    const range = effectiveWindowRange(ordered[i]);
+    return !range || (Number.isFinite(a.arrivalMin) && a.arrivalMin <= range.endMin - ARRIVAL_MARGIN_MIN);
+  });
+}
+function fallbackOccupancyState(ordered) {
+  const rawBase = collapsePhysicalStopsBounded(ordered);
+  const splitBase = splitConflictingPhysicalStops(rawBase);
+  const [rawPrecise, splitPrecise] = [toPrecisePhysicalStops(rawBase), toPrecisePhysicalStops(splitBase)];
+  const [rawOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(rawPrecise), checkSharedHourOccupancy(splitPrecise), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
+  const invalidIds = new Set([...rawPrecise.filter((ps) => ps.hours.some((h) => rawOcc.invalidHours.has(h))), ...splitPrecise.filter((ps) => ps.hours.some((h) => splitOcc.invalidHours.has(h)))].flatMap((ps) => ps.rows.map((r) => String(r.id))));
+  const eligible = new Set(rawOcc.sharedHours.filter((h) => splitOcc.sharedHours.includes(h) && !rawOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h)));
+  return { eligible, invalidIds };
+}
 function fallbackVerifiedSharedHours(ordered, { origin, departureMin, blockedIntervals = [] }, candidateHours) {
   if (!candidateHours?.size || !ordered.length || !ordered.every((s) => parseTimeUs(s.window_start) != null && hasUsableCoords(s))) return new Set();
   const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: departureMin, origin, end: origin, reportLate: !blockedIntervals.some((b) => b && b.lat != null && b.lng != null), blockedIntervals });
   if (!sim || !Array.isArray(sim.arrivals) || sim.arrivals.length !== ordered.length || (sim.locatedBlockArrivals || []).some((b) => b.lateMinutes > 0)) return new Set();
-  const precise = toPrecisePhysicalStops(collapsePhysicalStops(ordered));
-  const invalidHours = checkSharedHourOccupancy(precise).invalidHours || new Map();
-  const invalidIds = new Set(precise.filter((ps) => ps.hours.some((h) => invalidHours.has(h))).flatMap((ps) => ps.rows.map((r) => String(r.id))));
-  const verified = new Set();
-  for (const hour of candidateHours) {
-    const cutoff = ordered.findIndex((s) => invalidIds.has(String(s.id)) && (parseTimeUs(s.window_start) ?? 0) >= (hour + 1) * US_PER_HOUR);
-    const ok = sim.arrivals.slice(0, cutoff >= 0 ? cutoff : ordered.length).every((a, i) => {
-      if (invalidIds.has(String(ordered[i].id))) return true;
-      const range = effectiveWindowRange(ordered[i]);
-      return !range || (Number.isFinite(a.arrivalMin) && a.arrivalMin <= range.endMin - ARRIVAL_MARGIN_MIN);
-    });
-    if (ok) verified.add(hour);
-  }
+  const [{ eligible, invalidIds }, verified] = [fallbackOccupancyState(ordered), new Set()];
+  for (const hour of candidateHours) if (eligible.has(hour) && fallbackHourFits(hour, ordered, sim.arrivals, invalidIds)) verified.add(hour);
   return verified;
 }
 function buildInMemoryDay(ordered, dayMeta, firstStart) {
@@ -283,9 +289,8 @@ function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
 }
 function prepareDayStops(dayStops) {
   const ordered = currentOrder(dayStops);
-  const basePhysical = collapsePhysicalStops(ordered);
-  let ambig = findAmbiguousDayRows(ordered);
-  let [physicalStops, occupancyStops] = [null, null];
+  const basePhysical = collapsePhysicalStopsBounded(ordered);
+  let [ambig, physicalStops, occupancyStops] = [findAmbiguousDayRows(ordered), null, null];
   for (let pass = 0; pass <= ordered.length; pass += 1) {
     physicalStops = splitConflictingPhysicalStops(basePhysical, ambig);
     occupancyStops = mergeSamePremiseOccupancyStops(physicalStops, ambig);
@@ -294,11 +299,7 @@ function prepareDayStops(dayStops) {
     ambig = new Set([...ambig, ...lateAmbig]);
   }
   const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(occupancyStops);
-  const timed = ordered.map((s) => ({
-    s, start: parseTimeUs(s.window_start), end: endById.get(String(s.id)),
-    locked: lockedById.has(String(s.id)) ? lockedById.get(String(s.id)) : (s.auto_dispatch_locked === true),
-    stopKey: stopKeyById.get(String(s.id)) || null, ambiguous: ambig.has(s),
-  })).filter((x) => x.start != null && x.end != null);
+  const timed = ordered.map((s) => ({ s, start: parseTimeUs(s.window_start), end: endById.get(String(s.id)), locked: lockedById.has(String(s.id)) ? lockedById.get(String(s.id)) : (s.auto_dispatch_locked === true), stopKey: stopKeyById.get(String(s.id)) || null, ambiguous: ambig.has(s) })).filter((x) => x.start != null && x.end != null);
   return { ordered, physicalStops, occupancyStops, timed };
 }
 const pushOverlapIfHit = (a, b, approvedHours, out) => {
