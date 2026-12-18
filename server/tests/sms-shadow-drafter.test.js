@@ -1310,6 +1310,7 @@ describe('draft kinds', () => {
       'A teammate will text their pay link.',
       'A teammate is texting you the pay link.',
       "A teammate's sending your booking link now.",
+      "I'll have a teammate text you the pay link.",
       'Our team is calling you back shortly.',
     ])('rejects %p', (reply) => {
       expect(validateNoFollowupPromise({ reply }).ok).toBe(false);
@@ -1339,9 +1340,11 @@ describe('draft kinds', () => {
         'A teammate will text your free re-service booking link.',
         'A teammate is texting you the pay link.',
         "A teammate's sending your booking link now.",
+        "I'll have a teammate text you the pay link.",
         "You'll get a link shortly.",
         'Watch for a text with your pay link.',
         'A link is on its way.',
+        'Your booking link is coming.',
         "Your link's on its way.",
         'Your link to book your free re-service is on its way.',
         'Your report from the technician is on its way.',
@@ -1358,14 +1361,22 @@ describe('draft kinds', () => {
         expect(validateReplyPromises({ reply: bad, factsBlock, intendedActions: actions }).ok).toBe(false);
         expect(validateGroundedSmsDraft({ reply: bad, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(false);
       }
-      // Also verify non-B1 real-answers rejects first-person send claims without a delivered URL
+      // Also verify non-B1 real-answers rejects first-person, bare-coming, and delegated send claims without a delivered URL
       delete process.env.GATE_SMS_PROMPT_B1;
-      expect(validateReplyPromises({ reply: "I'm sending your free re-service booking link now.", factsBlock, intendedActions: actions }).ok).toBe(false);
+      for (const badNonB1 of [
+        "I'm sending your free re-service booking link now.",
+        'Your booking link is coming.',
+        "I'll have a teammate text you the pay link.",
+      ]) {
+        expect(validateReplyPromises({ reply: badNonB1, factsBlock, intendedActions: actions }).ok).toBe(false);
+      }
       process.env.GATE_SMS_PROMPT_B1 = 'true';
       for (const good of [
         'You can pay anytime at portal.wavespestcontrol.com.',
         'Thanks for your text.',
+        'Thanks for your text, we are coming Tuesday.',
         'Text us anytime.',
+        'You can expect some activity after treatment, so text us if it persists.',
         'We text you when your tech is on the way.',
       ]) {
         expect(validateReplyPromises({ reply: good, factsBlock, intendedActions: actions }).ok).toBe(true);

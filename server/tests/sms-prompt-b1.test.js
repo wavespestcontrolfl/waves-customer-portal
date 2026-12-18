@@ -198,6 +198,7 @@ describe('validateB1Promises', () => {
   test.each([
     "I'm sending your free re-service booking link now.",
     'Your link is on its way.',
+    'Your booking link is coming.',
     "Your link's on its way.",
     'Your link to book your free re-service is on its way.',
     'Your report from the technician is on its way.',
@@ -232,7 +233,9 @@ describe('validateB1Promises', () => {
     expect(check('You can pay anytime at portal.wavespestcontrol.com.').ok).toBe(true);
     expect(check("You're covered for a free re-service. I have Tuesday, June 16 at 9:00 AM - 11:00 AM or 1:00 PM - 3:00 PM. Which works better?").ok).toBe(true);
     expect(check('Thanks for your text.').ok).toBe(true);
+    expect(check('Thanks for your text, we are coming Tuesday.').ok).toBe(true);
     expect(check('Text us anytime.').ok).toBe(true);
+    expect(check('You can expect some activity after treatment, so text us if it persists.').ok).toBe(true);
     expect(check('We text you when your tech is on the way.').ok).toBe(true);
     expect(check('A teammate will text your free re-service booking link.').ok).toBe(false);
     expect(check('Sorry about the ants. A teammate will text you the link to book the free re-service.').ok).toBe(false);
@@ -262,6 +265,8 @@ describe('validateB1Promises', () => {
     'The team is going to send you a confirmation.',
     'A teammate is texting you the pay link.',
     "A teammate's sending your booking link now.",
+    "I'll have a teammate text you the pay link.",
+    "We'll get someone to send your booking link.",
     'Our team is calling you back shortly.',
   ])('rejects a promised office action: %s', (reply) => {
     const r = check(reply);
@@ -528,6 +533,8 @@ describe('re-service offer validation with openings', () => {
   test.each([
     'The ants are back again. My autopay failed.',
     'The ants are back again. My card was declined.',
+    'The ants are back. My card on file was declined.',
+    'The ants are back. You charged my card twice.',
     'The ants are back again. My payment got declined.',
     "The ants are back again. My debit card didn't go through.",
     "The ants are back again. My autopay isn't working.",

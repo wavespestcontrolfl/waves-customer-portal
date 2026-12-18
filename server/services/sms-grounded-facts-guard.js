@@ -13,10 +13,11 @@ const NUMERIC_DATE_RE = /(?<![\d/$])(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])(?:\
 const ISO_DATE_RE = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g;
 const DOLLAR_RE = /\$\s*(\d{1,5}(?:,\d{3})*(?:\.\d{1,2})?)/g;
 const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?(?:(?:\b(?:will|is\s+going\s+to|are\s+going\s+to|gonna)|['’]ll)\s+(?:(?:also|soon|gladly|be)\s+)*(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*|(?:\b(?:is|are)|['’](?:s|re))\s+(?:(?:also|currently|now|just|already|gladly)\s+)*(?:texting|sending|emailing|calling|checking|confirming|cancell?ing|adding|moving|setting\s+up|working\s+on|following\s+up|reaching\s+out|getting\s+back|looking\s+into|updating)\b)/i;
+const DELEGATED_TEAMMATE_RE = /\b(?:(?:i|we)(?:['’](?:ll|m|re|ve)|\s+(?:will|am|are|can|have))?|let\s+(?:me|us))\s+(?:(?:be|also|gladly|going\s+to|gonna)\s+)*(?:have|having|get|getting|ask|asking)\s+(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,25}?\b(?:to\s+)?(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|follow\s+up|reach\s+out|get\s+back)\w*/i;
 const PASSIVE_SEND_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
-const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b.{0,45}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'i');
+const PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\s+(?:(?:a|an|the|your|our|their|that|this|another)\\s+)?(?:(?!(?:and|or|but|so|if|when|while|then|to|us|me|back|here)\\b)[a-z0-9'-]+\\s+){0,3}${PASSIVE_SEND_OBJECT}s?(?!\\s+(?:us|me|back|here|anytime)\\b)\\b`, 'i');
 const CLAIMED_SEND_RES = [
-  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b(${PASSIVE_SEND_OBJECT}s?)(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while|${PASSIVE_SEND_OBJECT}s?)\\b)).){0,80}?\\b(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming\\s+(?:your\\s+way|shortly|soon|right\\s+over|now)|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed)|(?:is|are)\\s+(?:sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away))\\b`, 'gi'),
+  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b(${PASSIVE_SEND_OBJECT}s?)(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while|we|i|you|they|he|she|${PASSIVE_SEND_OBJECT}s?)\\b|[,;—–])).){0,80}?\\b(?:being\\s+sent|on\\s+(?:its|the|their|your)\\s+way|coming\\b|headed\\s+your\\s+way|going\\s+out|will\\s+be\\s+(?:sent|texted|emailed)|(?:is|are)\\s+(?:sent|texted|emailed)\\s+(?:now|right\\s+now|right\\s+away))`, 'gi'),
   new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
 ];
 const DELIVERED_URL_SRC = '(?:https?:\\/\\/\\S+\\/\\S+|\\b(?:[a-z0-9-]+\\.)+(?:com|net|org)\\/\\S+|\\/l\\/\\w+)';
@@ -194,11 +195,15 @@ function hasUncarriedSendClaim(reply) {
   return String(reply || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean).some(sentenceHasUncarriedSendClaim);
 }
 
+function hasDelegatedTeammatePromise(reply) {
+  return DELEGATED_TEAMMATE_RE.test(String(reply || ''));
+}
+
 function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff, intendedActions = null) {
   // Split on sentence boundaries while keeping domains and coordinated objects intact.
   const sentences = String(reply || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
   return sentences.some((s) => (
-    (TEAMMATE_PROMISE_RE.test(s) && !(allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, s, intendedActions)))
+    ((TEAMMATE_PROMISE_RE.test(s) || DELEGATED_TEAMMATE_RE.test(s)) && !(allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, s, intendedActions)))
     || (!allowTeammateLinkHandoff && sentenceHasUncarriedSendClaim(s))
   ));
 }
@@ -240,4 +245,4 @@ function validateGroundedSmsDraft({ reply, factsBlock = '', inboundMessage = '',
   return { ok: hits.length === 0, violations: hits.map((h) => h.message), codes: hits.map((h) => h.code) };
 }
 
-module.exports = { validateGroundedSmsDraft, ungroundedStreetAddresses, ungroundedWaitWindows, ungroundedCalendarDates, ungroundedDollarAmounts, hasUncarriedSendClaim, hasUnownedTeammatePromise, solicitsSensitivePaymentDetails };
+module.exports = { validateGroundedSmsDraft, ungroundedStreetAddresses, ungroundedWaitWindows, ungroundedCalendarDates, ungroundedDollarAmounts, hasDelegatedTeammatePromise, hasUncarriedSendClaim, hasUnownedTeammatePromise, solicitsSensitivePaymentDetails };

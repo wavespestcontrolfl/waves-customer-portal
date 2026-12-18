@@ -229,6 +229,7 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       "You'll get a link shortly.",
       'Watch for a text.',
       'Your pay link is on its way.',
+      'Your booking link is coming.',
       "Your link's on its way.",
       'Your link to book your free re-service is on its way.',
       'Your report from the technician is on its way.',
@@ -237,6 +238,8 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       "I'll send a receipt and your booking link.",
       'A teammate is texting you the pay link.',
       "A teammate's sending your booking link now.",
+      "I'll have a teammate text you the pay link.",
+      "We'll get someone to send your booking link.",
       'Our team is calling you back shortly.',
       'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
       'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
@@ -256,7 +259,10 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
     }
     for (const safe of [
       'Thanks for your text.',
+      'Thanks for your text, we are coming Tuesday.',
       'Text us anytime.',
+      'You can expect some activity after treatment, so text us if it persists.',
+      'Watch for ant activity and text us if you see more.',
       'You can pay anytime at portal.wavespestcontrol.com.',
       'We text you when your tech is on the way.',
       'Here is your pay link: portal.wavespestcontrol.com/pay and it is on its way too.',
