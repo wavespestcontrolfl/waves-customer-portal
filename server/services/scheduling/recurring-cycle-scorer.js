@@ -1,14 +1,6 @@
 'use strict';
-
-/**
- * Pure-Node 12-Month Multi-Cycle Birth-Time Recurring Placement Scorer ($0/mo).
- *
- * Evaluates candidate anchor dates for a new recurring series across the next
- * 12 months of projected occurrences against existing physical stops on Waves'
- * shared drive-time model (auto-dispatch/geo.js -> drive-clock.js), aligning
- * mixed cadences onto shared SWFL corridors while protecting 9-stop same-week
- * reserve and avoiding 1-stop weekend spawns.
- */
+// Pure-Node 12-Month Multi-Cycle Birth-Time Recurring Placement Scorer ($0/mo).
+// Scores candidate anchors across 12 months on Waves' shared driveMin model.
 const logger = require('../logger');
 const { recurringBirthCorridorMode } = require('../../config/feature-gates');
 const { HQ, driveMin, resolveGeo } = require('../auto-dispatch/geo');
@@ -30,37 +22,27 @@ const CORRIDOR_ZIPS = Object.freeze({
 });
 
 const DEFAULTS = Object.freeze({
-  maxStopsSoftCap: 9,
-  weekendSpawnPenaltyMin: 45,
-  overCapPenaltyMin: 35,
-  corridorMatchCreditMin: 6,
-  candidateOffsetRadius: 5,
-  horizonDays: 365,
+  maxStopsSoftCap: 9, weekendSpawnPenaltyMin: 45, overCapPenaltyMin: 35,
+  corridorMatchCreditMin: 6, candidateOffsetRadius: 5, horizonDays: 365,
 });
-
 const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
 
 function corridorByLatLng(lat, lng) {
   if (lat == null || lng == null || lat === '' || lng === '') return 'unknown';
-  const la = Number(lat);
-  const ln = Number(lng);
+  const la = Number(lat); const ln = Number(lng);
   if (!Number.isFinite(la) || !Number.isFinite(ln)) return 'unknown';
   if (la >= 27.515) return 'north_manatee';
   if (ln <= -82.585 && la >= 27.38) return 'west_bradenton_ami';
   if (la >= 27.36) return 'lwr_core';
   return la >= 27.185 ? 'sarasota_osprey' : 'south_venice';
 }
-
 function corridorForLocation({ zip = null, lat = null, lng = null } = {}) {
   const z = String(zip || '').trim().slice(0, 5);
   if (/^\d{5}$/.test(z)) {
-    for (const [name, set] of Object.entries(CORRIDOR_ZIPS)) {
-      if (set.has(z)) return name;
-    }
+    for (const [name, set] of Object.entries(CORRIDOR_ZIPS)) { if (set.has(z)) return name; }
   }
   return corridorByLatLng(lat, lng);
 }
-
 function insertionDetourMin(dayStops, point, startPoint = HQ) {
   const geoStops = (dayStops || []).filter((s) => s && s.lat != null && s.lng != null);
   if (!geoStops.length) return 2 * driveMin(startPoint, point);
@@ -266,7 +248,7 @@ async function resolveParentLocation(conn, parent) {
   return { point: resolveGeo(enriched), zip: enriched.service_address_zip || enriched.customer_zip || null };
 }
 
-function loadUpcomingHorizonStops(conn, { baseDate, horizonEnd, parentId, technicianId, excludeIds = [] }) {
+function loadUpcomingHorizonStops(conn, { minDate, horizonEnd, parentId, technicianId, excludeIds = [] }) {
   const q = excludeHeld(
     conn('scheduled_services')
       .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
@@ -274,7 +256,7 @@ function loadUpcomingHorizonStops(conn, { baseDate, horizonEnd, parentId, techni
       .whereIn('scheduled_services.status', ['pending', 'confirmed'])
       .whereNotNull('scheduled_services.window_start')
       .where(bookedVisitOrLiveHold)
-      .whereBetween('scheduled_services.scheduled_date', [shiftDateStr(baseDate, 1), horizonEnd]),
+      .whereBetween('scheduled_services.scheduled_date', [minDate, horizonEnd]),
     'scheduled_services',
   );
   if (technicianId != null) {
@@ -313,18 +295,17 @@ function logBirthShadowResult(pattern, baseline, best) {
 }
 
 function buildHorizonQueryOpts(baseDate, parent, opts, candidates) {
+  let minDate = shiftDateStr(baseDate, 1);
   let maxDate = shiftDateStr(baseDate, DEFAULTS.horizonDays);
   for (const anchor of candidates) {
     const projected = projectCycleDates(anchor, opts.pattern, opts);
+    if (projected.length && projected[0] < minDate) minDate = projected[0];
     const last = projected[projected.length - 1];
     if (last && last > maxDate) maxDate = last;
   }
   return {
-    baseDate,
-    horizonEnd: maxDate,
-    parentId: parent.id || null,
-    technicianId: opts.technicianId ?? parent.technician_id ?? null,
-    excludeIds: opts.excludeIds || [],
+    minDate, horizonEnd: maxDate, parentId: parent.id || null,
+    technicianId: opts.technicianId ?? parent.technician_id ?? null, excludeIds: opts.excludeIds || [],
   };
 }
 

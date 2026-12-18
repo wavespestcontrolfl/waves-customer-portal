@@ -1481,26 +1481,26 @@ async function applySeededPrepayCoverage(conn, parent, columns, coverageDates = 
 }
 
 function scheduleBirthCorridorShadowAfterCommit(conn, existingDates, anchoredParent, parent, pattern, opts, skipWeekends, blackoutDates, insertedRows) {
-  if (existingDates.size > 1) return;
-  if (require('../config/feature-gates').recurringBirthCorridorMode() !== 'shadow') return;
+  if (existingDates.size > 1 || require('../config/feature-gates').recurringBirthCorridorMode() !== 'shadow') return;
+  const rows = Array.isArray(insertedRows) ? insertedRows : [];
+  const techSet = new Set(rows.map((r) => r.technician_id ?? null));
+  const technicianId = rows.length ? (techSet.size === 1 ? [...techSet][0] : null) : (opts.technicianId ?? parent.technician_id ?? null);
   const run = () => require('./scheduling/recurring-cycle-scorer').evaluateBirthCorridorShadow(
-    require('../models/db'),
-    anchoredParent,
+    require('../models/db'), anchoredParent,
     {
-      pattern,
+      pattern, technicianId, skipWeekends, blackoutDates,
       intervalDays: opts.recurringIntervalDays ?? parent.recurring_interval_days ?? null,
       nth: opts.recurringNth ?? parent.recurring_nth ?? null,
       weekday: opts.recurringWeekday ?? parent.recurring_weekday ?? null,
       weekendShift: opts.weekendShift || parent.weekend_shift || 'forward',
-      plannedCount: opts.plannedCount ?? null,
-      visitsPerYear: opts.visitsPerYear ?? null,
-      technicianId: opts.technicianId ?? parent.technician_id ?? null,
-      excludeIds: (insertedRows || []).map((r) => r.id).filter(Boolean),
-      skipWeekends,
-      blackoutDates,
+      plannedCount: opts.plannedCount ?? null, visitsPerYear: opts.visitsPerYear ?? null,
+      excludeIds: rows.map((r) => r.id).filter(Boolean),
     },
   ).catch((err) => require('./logger').warn(`[birth-corridor] shadow skipped: ${err.message}`));
-  if (conn.isTransaction && conn.executionPromise) conn.executionPromise.then(run, () => {});
+  const rootCommit = require('../utils/trx-commit-promise').commitPromiseOf(conn);
+  const localCommit = conn && conn.executionPromise;
+  if (rootCommit && localCommit && rootCommit !== localCommit) Promise.all([localCommit, rootCommit]).then(run, () => {});
+  else if (rootCommit || localCommit) (rootCommit || localCommit).then(run, () => {});
   else run();
 }
 
