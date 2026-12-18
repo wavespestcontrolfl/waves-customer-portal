@@ -21,7 +21,7 @@ import DictationButton from './DictationButton';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import SawSomethingButton from './SawSomethingButton';
+import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
 import '../../styles/tech-workflow.css';
 
 // Tips shown before the tech searches or opens the whole list.
@@ -328,33 +328,29 @@ export function SheetAccessCodes({ service }) {
 }
 
 export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true }) {
-  const address = liveAddressLine(visit?.address);
-  const contactLinks = contactLinksOf(contact);
+  const detailsDisabled = locked || dictationPending;
+  const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
+  const contactLinks = contactLinksOf(resolveHeaderContact(contact, service));
   return (
     <header className="tech-visit-header">
       <div className="tech-visit-header-text">
         <h2 id={titleId} className="tech-visit-title">{title}</h2>
-        {/* Name and service on their own lines (owner 2026-10-22). */}
-        <p className="tech-visit-muted">{customerNameOf(visit, service) || 'Customer'}</p>
-        {service?.serviceType && <p className="tech-visit-muted">{service.serviceType}</p>}
-        {address && <p className="tech-visit-muted">{address}</p>}
-        {contactLinks.length > 0 && (
-          <p className="tech-visit-muted tech-visit-contact">
-            {contactLinks.map((link) => <a key={link.key} href={link.href(link.value)}>{link.label(link.value)}</a>)}
-          </p>
-        )}
+        {/* Name, service, address, phone and email under the title (owner 2026-10-22; clickable 2026-12-18). */}
+        <HeaderMetaLines
+          service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
+          address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
+        />
         {!done && <SheetAccessCodes service={service} />}
       </div>
       {/* Details and Full form share one group that wraps (stacks) on a narrow
           phone, so neither is clipped beside the title and the close button. */}
       {!done && (
         <div className="tech-visit-header-actions">
-          <SawSomethingButton service={service} disabled={locked} />
           {onViewDetails && (
-            <Button variant="ghost" className="tech-visit-action" onClick={() => onViewDetails()} disabled={locked || dictationPending}>Details</Button>
+            <Button variant="ghost" className="tech-visit-action" onClick={() => onViewDetails()} disabled={detailsDisabled}>Details</Button>
           )}
           {fullFormOffered && (
-            <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
+            <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={detailsDisabled}>Full form</Button>
           )}
         </div>
       )}
@@ -1063,7 +1059,8 @@ function tipMark(tip, library) {
   return day ? techTipSentLabel(day) : null;
 }
 
-function TipOption({ tip, library, pressed, locked, onPick }) {
+function TipOption({ tip, library, pressed, locked, onPick, fullCopy = false }) {
+  const preview = fullCopy ? String(tip.copy || '').trim() : techTipSubtext(tip.copy);
   return (
     <Button
       type="button"
@@ -1075,7 +1072,7 @@ function TipOption({ tip, library, pressed, locked, onPick }) {
     >
       <span>
         {tip.label}
-        <span className="tech-visit-tip-copy">{[techTipSubtext(tip.copy), tipMark(tip, library)].filter(Boolean).join(' · ')}</span>
+        <span className="tech-visit-tip-copy">{[preview, tipMark(tip, library)].filter(Boolean).join(' · ')}</span>
       </span>
     </Button>
   );
@@ -1144,7 +1141,69 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // line is spoken the way the visit note is (owner 2026-10-09): `serviceId`,
 // `onClip` (our own transcriber, where the sheet's note uses it),
 // `onPendingChange`, `error`.
-export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null }) {
+const QUICK_PICK_TIP_LIMIT = 4;
+
+function quickPickTipsOf(library, everyTip) {
+  const primary = (library?.groups || []).flatMap((group) => group.tips || []);
+  const source = primary.length ? primary : everyTip;
+  const seen = new Set();
+  const picks = [];
+  for (const tip of source) {
+    if (!tip?.id || seen.has(tip.id)) continue;
+    seen.add(tip.id);
+    picks.push(tip);
+    if (picks.length >= QUICK_PICK_TIP_LIMIT) break;
+  }
+  return picks;
+}
+
+function TipBrowsePanel({ library, quickPicks, query, q, results, quiet, locked, onQuery, onPick }) {
+  const input = (
+    <Input
+      className="tech-visit-control"
+      type="search"
+      aria-label={quiet ? 'Search tips' : undefined}
+      value={query}
+      disabled={locked}
+      onChange={(e) => onQuery(e.target.value)}
+      placeholder="e.g. ants, porch light"
+    />
+  );
+  return (
+    <>
+      {quickPicks.length > 0 && !q && (
+        <div className="tech-visit-tile-grid" role="group" aria-label="Quick-pick tips">
+          {quickPicks.map((tip) => (
+            <Chip key={tip.id} disabled={locked} label={tip.label} pressed={false} onClick={() => onPick(tip.id)} />
+          ))}
+        </div>
+      )}
+      {quiet ? <div className="ui-field tech-visit-field">{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      <div className="tech-visit-tip-list">
+        {results.map((tip) => (
+          <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />
+        ))}
+        {!!q && !results.length && <p className="tech-visit-muted">No tips match.</p>}
+      </div>
+    </>
+  );
+}
+
+function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked, mic, onPick, onWriteOwn, onCustom }) {
+  return (
+    <>
+      {(picked || showWriteOwn) && (
+        <div className="tech-visit-tile-grid">
+          {picked && <Chip disabled={locked} label="Remove tip" onClick={() => onPick(picked.id)} />}
+          {showWriteOwn && <Chip disabled={locked} label="Write your own" onClick={onWriteOwn} />}
+        </div>
+      )}
+      {writingOwn && <OwnTipField customTip={customTip} onCustom={onCustom} locked={locked} mic={mic} />}
+    </>
+  );
+}
+
+export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = true, quickPick = false }) {
   const [query, setQuery] = useState('');
   const [writing, setWriting] = useState(false);
   const q = query.trim().toLowerCase();
@@ -1153,43 +1212,35 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
     [library],
   );
   const picked = tipId ? everyTip.find((tip) => tip.id === tipId) : null;
+  const quickPicks = useMemo(() => (quickPick ? quickPickTipsOf(library, everyTip) : []), [quickPick, library, everyTip]);
   const results = q ? rankTechTips(everyTip, q) : [];
-  const hasPick = !!tipId || !!customTip.trim();
-  const writingOwn = writing || !!customTip;
+  const hasPick = Boolean(tipId || customTip.trim());
+  const writingOwn = Boolean((allowCustom && writing) || customTip);
+  const headNote = hasPick ? '1 picked' : (quiet ? '' : 'Pick 1 (optional)');
   return (
     <section className="tech-visit-choice-section" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Tip for the customer</h3>
-        {(!quiet || hasPick) && <span className="tech-visit-muted">{hasPick ? '1 picked' : 'Pick 1 (optional)'}</span>}
+        {headNote && <span className="tech-visit-muted">{headNote}</span>}
       </div>
       {picked ? (
         <div className="tech-visit-tip-list">
-          <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} />
+          <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <>
-          {quiet ? (
-            <div className="ui-field tech-visit-field">
-              <Input className="tech-visit-control" type="search" aria-label="Search tips" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. ants, porch light" />
-            </div>
-          ) : (
-            <Field label="Search tips" className="tech-visit-field">
-              <Input className="tech-visit-control" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. ants, porch light" />
-            </Field>
-          )}
-          <div className="tech-visit-tip-list">
-            {results.map((tip) => (
-              <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />
-            ))}
-            {!!q && !results.length && <p className="tech-visit-muted">No tips match.</p>}
-          </div>
-        </>
+        <TipBrowsePanel library={library} quickPicks={quickPicks} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
-      <div className="tech-visit-tile-grid">
-        {picked && <Chip disabled={locked} label="Remove tip" onClick={() => onPick(picked.id)} />}
-        {!writingOwn && <Chip disabled={locked} label="Write your own" onClick={() => setWriting(true)} />}
-      </div>
-      {writingOwn && <OwnTipField customTip={customTip} onCustom={onCustom} locked={locked} mic={mic} />}
+      <TipFooterControls
+        picked={picked}
+        showWriteOwn={allowCustom && !writingOwn}
+        writingOwn={writingOwn}
+        customTip={customTip}
+        locked={locked}
+        mic={mic}
+        onPick={onPick}
+        onWriteOwn={() => setWriting(true)}
+        onCustom={onCustom}
+      />
     </section>
   );
 }

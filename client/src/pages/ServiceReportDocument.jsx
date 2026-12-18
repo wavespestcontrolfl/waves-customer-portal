@@ -197,7 +197,7 @@ const INTERACTION_LABELS = {
   not_home_full_access: 'Not home — full access to the service areas',
   not_home_partial_access: 'Not home — partial access to the service areas',
   customer_specific_concern: 'Spoke with someone about a specific concern',
-  tech_home_no_answer: 'Home — no answer at the door',
+  tech_home_no_answer: "Home — didn't speak with them",
   customer_home_spoke_with_them: 'Spoke with someone at the home',
   customer_home_no_answer: 'Home — no answer at the door',
   spoke: 'Spoke with someone at the home',

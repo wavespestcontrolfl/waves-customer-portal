@@ -3,7 +3,6 @@ import { Button } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import { CollapsibleWrapUp } from './FastCompleteSpeedParts';
 import VisitFollowUpComposer from './VisitFollowUpComposer';
-import SawSomethingButton from './SawSomethingButton';
 
 const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
@@ -120,9 +119,6 @@ export function LawnWrapUpFooter({ service, phase1, wrapUp, locked }) {
         />
       )}
       <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} hideComposer={inlineComposer} />
-      <div className="mt-2 flex justify-start">
-        <SawSomethingButton service={service} disabled={locked} />
-      </div>
     </>
   );
 }
