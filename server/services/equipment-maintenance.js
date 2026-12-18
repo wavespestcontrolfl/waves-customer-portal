@@ -393,8 +393,22 @@ async function costOfOwnership(equipmentId) {
 }
 
 // ─── Generate Maintenance Alert ──────────────────────────────────
+async function resolveSupersededDueAlerts(scheduleId) {
+  await db('maintenance_alerts')
+    .where('schedule_id', scheduleId)
+    .where('alert_type', 'maintenance_due')
+    .whereIn('status', ['new', 'acknowledged'])
+    .update({
+      status: 'resolved',
+      resolved_at: db.fn.now(),
+      updated_at: db.fn.now(),
+    });
+}
+
 /**
  * Create a maintenance alert, deduplicating by schedule + type.
+ * When a schedule escalates to overdue, resolve any open due-soon alert for it
+ * so the same task never stays open twice.
  */
 async function generateMaintenanceAlert(schedule, isOverdue) {
   try {
@@ -410,7 +424,10 @@ async function generateMaintenanceAlert(schedule, isOverdue) {
       .whereIn('status', ['new', 'acknowledged'])
       .first();
 
-    if (existing) return existing;
+    if (existing) {
+      if (isOverdue) await resolveSupersededDueAlerts(schedule.id);
+      return existing;
+    }
 
     const prefix = isOverdue ? 'OVERDUE' : 'DUE SOON';
     const title = `${prefix}: ${schedule.task_name} — ${schedule.equipment_name} ${schedule.asset_tag || ''}`.trim();
@@ -440,6 +457,7 @@ async function generateMaintenanceAlert(schedule, isOverdue) {
     };
 
     const [inserted] = await db('maintenance_alerts').insert(alert).returning('*');
+    if (isOverdue) await resolveSupersededDueAlerts(schedule.id);
     logger.info(`[equipment-maintenance] Alert created: ${title}`);
     return inserted;
   } catch (err) {

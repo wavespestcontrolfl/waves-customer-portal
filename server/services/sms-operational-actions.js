@@ -977,7 +977,7 @@ async function settleCommitmentAlert(trx, initial, id, { action, reviewedBy }) {
     ? require('./notification-service')._private.doneColumns({ by: `${channel}-commitments:${reviewedBy}`, resolution: `Follow-up ${action === 'dismiss' ? 'dismissed' : 'marked done'} by staff`, keepExisting: true, conn: trx })
     : { read_at: trx.fn.now() };
   if (initial.sms_log_id) await closeSmsCommitmentAlerts(trx, { commitmentId: id, smsLogId: initial.sms_log_id, settled }, update);
-  else await trx('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [`email-commitment:${id}`]).update(update);
+  else await require('./email-operational-actions').closeEmailCommitmentAlerts(trx, { commitmentId: id, emailId: initial.email_id, settled }, update);
 }
 
 // Done on a text follow-up bell (docs/admin-notifications.md: the emitter that
@@ -1495,9 +1495,10 @@ function bellParts({ row, message, group, names, closing, state }) {
     return { alert, promised: row.sms_context?.basis === 'promise', quoteLine: quote ? `“${quote.slice(0, 600)}”` : null,
       closingLine: closing, openStatus: alert.open, headline: quote && headlineWords(quote, rawQuote, row.description, names.redactedWords) };
   }
-  // The words each promise is quoted by. A promise from another text never falls back to this text's body.
+  // The words each promise is quoted by. A promise from another source never falls back to this message's body.
   const wordsOf = (item) => {
-    const raw = obligationWords(item, item.sms_log_id && item.sms_log_id !== message.id ? {} : message);
+    const itemSourceId = item.sms_log_id || item.email_id;
+    const raw = obligationWords(item, itemSourceId && itemSourceId !== message.id ? {} : message);
     return headlineWords(names.redactedWords(raw), raw, item.description, names.redactedWords);
   };
   const kinds = new Set(group.map((item) => item.kind));
@@ -1536,8 +1537,8 @@ function overdueBellCopy({ row, message, verdict, customerName, channelWord, pro
   // Several promises: one alert that names all of them. Same kind keeps the
   // kind's wording; mixed kinds fall back to a general follow-up.
   const group = Array.isArray(promises) && promises.length > 1 ? promises : null;
-  // Promises from more than one text (a customer's alert) name each text's day on its own line.
-  const texts = group ? new Set(group.map((item) => item.sms_log_id)).size : 1;
+  // Promises from more than one source (a customer's text alert or an email thread alert) name each day on its own line.
+  const texts = group ? new Set(group.map((item) => item.sms_log_id || item.email_id)).size : 1;
   const wording = OVERDUE_BELL_DETAIL[state] || OVERDUE_BELL_DETAIL.open;
   const closing = texts > 1 ? wording.records : `${wording.said(when, channelWord)} ${wording.records}`;
   const parts = bellParts({ row, message, group, names, closing, state: { channelWord, texts } });

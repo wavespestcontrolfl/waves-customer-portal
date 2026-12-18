@@ -587,9 +587,9 @@ const shouldIncludeNoShow = ({ includeNoShow, resolvedBy, initiatedBy }) => (
 // without letting the detector recreate the old window's alert. Runs inside a savepoint so a
 // missing table or DB error never aborts the caller's move.
 async function autoResolveOverdueAlertsForReschedule({
-  jobId, newDate, newWindowStart, newWindowEnd, resolvedBy, initiatedBy, includeNoShow, trx, now = new Date(),
+  jobId, newDate, newWindowStart, newWindowEnd, resolvedBy, initiatedBy, includeNoShow, arrivedAt, completedAt, trx, now = new Date(),
 } = {}) {
-  if (!jobId || !isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now })) return { resolved: 0 };
+  if (!jobId || arrivedAt || completedAt || !isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now })) return { resolved: 0 };
   const includeNoShowAlerts = shouldIncludeNoShow({ includeNoShow, resolvedBy, initiatedBy });
   try {
     let resolved = 0;
@@ -610,16 +610,17 @@ async function autoResolveOverdueAlertsForReschedule({
   }
 }
 
-async function autoResolveOverdueAlertsForReschedules({ moves = [], resolvedBy, initiatedBy, includeNoShow, trx, now = new Date() } = {}) {
+async function autoResolveOverdueAlertsForReschedules({ moves = [], resolvedBy, initiatedBy, includeNoShow, skipJobIds = null, trx, now = new Date() } = {}) {
   const { slotChanged } = require('./not-closed-out');
   const slotOf = (r) => ({ date: r?.scheduled_date, start: r?.window_start, end: r?.window_end });
   let resolved = 0;
   for (const move of moves) {
-    if (!move || (move.before && !slotChanged(slotOf(move.before), slotOf(move.after)))) continue;
+    if (!move || (skipJobIds && skipJobIds.has(String(move.id)))) continue;
+    if (move.before && !slotChanged(slotOf(move.before), slotOf(move.after))) continue;
     const after = move.after || {};
     const out = await autoResolveOverdueAlertsForReschedule({
       jobId: move.id, newDate: after.scheduled_date, newWindowStart: after.window_start, newWindowEnd: after.window_end,
-      resolvedBy, initiatedBy, includeNoShow, trx, now,
+      resolvedBy, initiatedBy, includeNoShow, arrivedAt: move.before?.arrived_at, completedAt: move.before?.completed_at, trx, now,
     });
     resolved += out.resolved;
   }

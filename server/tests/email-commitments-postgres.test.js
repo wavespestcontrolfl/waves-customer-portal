@@ -1137,4 +1137,86 @@ postgres('Email commitments on PostgreSQL', () => {
     expect(NotificationService.notifyAdmin).toHaveBeenCalledWith('alert', 'Comms — follow up with Synthetic Fixture',
       expect.stringContaining('“Did you come today”'), expect.anything());
   });
+
+  test('groups overdue email promises in the same Gmail thread into one bell and rewrites until the last one closes', async () => {
+    const actualNotifications = jest.requireActual('../services/notification-service');
+    NotificationService.notifyAdmin.mockImplementation(actualNotifications.notifyAdmin.bind(actualNotifications));
+    const threadId = `thr-${randomUUID().slice(0, 8)}`;
+    const e1 = await insertEmail({ customer_id: customerId, gmail_thread_id: threadId, classification: 'customer_request',
+      subject: 'Plant Replacement Plan', body_text: 'Please send plant photos' });
+    const e2 = await insertEmail({ customer_id: customerId, gmail_thread_id: threadId, classification: 'customer_request',
+      subject: 'Re: Plant Replacement Plan', body_text: 'Please call me about timing',
+      received_at: new Date(e1.received_at.getTime() + 60000) });
+    const [c1] = await mockPg('call_commitments').insert({
+      email_id: e1.id, email_customer_id: customerId, commitment_key: 'waves:other:thr1',
+      party: 'waves', kind: 'other', description: 'send plant photos', channel: 'email',
+      due_at: new Date(e1.received_at.getTime() + 1000), due_basis: 'default_kind', source: 'ai', extractor_version: 'sms-ops-v22:email',
+      evidence: JSON.stringify([{ quote: 'Please send plant photos', email_id: e1.id, matched: true, speaker: 'caller' }]),
+      sms_context: { channel: 'email', basis: 'request', customer_id: customerId, source_at: e1.received_at.toISOString() },
+    }).returning('*');
+    const [c2] = await mockPg('call_commitments').insert({
+      email_id: e2.id, email_customer_id: customerId, commitment_key: 'waves:callback:thr2',
+      party: 'waves', kind: 'callback', description: 'call me about timing', channel: 'email',
+      due_at: new Date(e2.received_at.getTime() + 1000), due_basis: 'default_kind', source: 'ai', extractor_version: 'sms-ops-v22:email',
+      evidence: JSON.stringify([{ quote: 'Please call me about timing', email_id: e2.id, matched: true, speaker: 'caller' }]),
+      sms_context: { channel: 'email', basis: 'request', customer_id: customerId, source_at: e2.received_at.toISOString() },
+    }).returning('*');
+    dispatchWithFallback.mockResolvedValue({ ok: true, json: { verdict: 'open', record_ref: null, quote: null } });
+
+    await refreshEmailCommitments({ conn: mockPg, now: new Date(e2.received_at.getTime() + 120000) });
+
+    const bells = await mockPg('notifications').where({ recipient_type: 'admin' }).whereNull('done_at');
+    expect(bells).toHaveLength(1);
+    const meta1 = typeof bells[0].metadata === 'string' ? JSON.parse(bells[0].metadata) : bells[0].metadata;
+    expect(meta1.dedupeKey).toBe(`email-commitment-thread:${customerId}:${threadId}`);
+    expect(meta1.commitment_ids.sort()).toEqual([c1.id, c2.id].sort());
+
+    // Closing one commitment keeps the shared thread bell open and rewrites it to the remaining open commitment.
+    await applySmsCommitmentUpdate(mockPg, c1.id, { customerId, action: 'fulfill', reviewedBy: randomUUID() });
+    const afterFirst = await mockPg('notifications').where({ id: bells[0].id }).first();
+    expect(afterFirst.done_at).toBeNull();
+    const meta2 = typeof afterFirst.metadata === 'string' ? JSON.parse(afterFirst.metadata) : afterFirst.metadata;
+    expect(meta2.commitment_ids).toEqual([c2.id]);
+
+    // Closing the final commitment closes the thread bell.
+    await applySmsCommitmentUpdate(mockPg, c2.id, { customerId, action: 'fulfill', reviewedBy: randomUUID() });
+    const afterSecond = await mockPg('notifications').where({ id: bells[0].id }).first();
+    expect(afterSecond.done_at).toBeTruthy();
+  });
+
+  test('keeps shared email thread bell open when a sibling promise is staff-confirmed (human_state = confirmed)', async () => {
+    const actualNotifications = jest.requireActual('../services/notification-service');
+    NotificationService.notifyAdmin.mockImplementation(actualNotifications.notifyAdmin.bind(actualNotifications));
+    const threadId = `thr-conf-${randomUUID().slice(0, 8)}`;
+    const e1 = await insertEmail({ customer_id: customerId, gmail_thread_id: threadId, classification: 'customer_request',
+      subject: 'Treatment plan', body_text: 'Please send photos and confirm next visit' });
+    const [c1] = await mockPg('call_commitments').insert({
+      email_id: e1.id, email_customer_id: customerId, commitment_key: 'waves:other:conf1',
+      party: 'waves', kind: 'other', description: 'send photos', channel: 'email',
+      due_at: new Date(e1.received_at.getTime() + 1000), due_basis: 'default_kind', source: 'ai', extractor_version: 'sms-ops-v22:email',
+      evidence: JSON.stringify([{ quote: 'Please send photos', email_id: e1.id, matched: true, speaker: 'caller' }]),
+      sms_context: { channel: 'email', basis: 'request', customer_id: customerId, source_at: e1.received_at.toISOString() },
+    }).returning('*');
+    const [c2] = await mockPg('call_commitments').insert({
+      email_id: e1.id, email_customer_id: customerId, commitment_key: 'waves:callback:conf2',
+      party: 'waves', kind: 'callback', description: 'confirm next visit', channel: 'email',
+      due_at: new Date(e1.received_at.getTime() + 1000), due_basis: 'default_kind', source: 'ai', extractor_version: 'sms-ops-v22:email',
+      evidence: JSON.stringify([{ quote: 'confirm next visit', email_id: e1.id, matched: true, speaker: 'caller' }]),
+      sms_context: { channel: 'email', basis: 'request', customer_id: customerId, source_at: e1.received_at.toISOString() },
+    }).returning('*');
+    dispatchWithFallback.mockResolvedValue({ ok: true, json: { verdict: 'open', record_ref: null, quote: null } });
+
+    await refreshEmailCommitments({ conn: mockPg, now: new Date(e1.received_at.getTime() + 120000) });
+    const [bell] = await mockPg('notifications').where({ recipient_type: 'admin' }).whereNull('done_at');
+    expect(bell).toBeTruthy();
+
+    // Staff keeps c2 open via human_state = 'confirmed' (e.g. Partly / Not yet).
+    await mockPg('call_commitments').where({ id: c2.id }).update({ human_state: 'confirmed' });
+    await applySmsCommitmentUpdate(mockPg, c1.id, { customerId, action: 'fulfill', reviewedBy: randomUUID() });
+
+    const after = await mockPg('notifications').where({ id: bell.id }).first();
+    expect(after.done_at).toBeNull();
+    const afterMeta = typeof after.metadata === 'string' ? JSON.parse(after.metadata) : after.metadata;
+    expect(afterMeta.commitment_ids).toEqual([c2.id]);
+  });
 });

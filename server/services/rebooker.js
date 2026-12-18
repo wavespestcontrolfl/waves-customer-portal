@@ -848,6 +848,13 @@ function singleMoveStamp(row, newDate, source) {
 const DATE_EXCEPTION_CLEAR = {
   date_exception: false, date_exception_source: null, date_exception_at: null, date_exception_cadence_date: null,
 };
+const hasFieldWork = (row) => Boolean(row && (row.arrived_at || row.completed_at || row.check_in_time || row.actual_start_time));
+
+function seriesMoveFieldWorkIds(siblings, carry) {
+  const partners = carry?.byVisit ? [...carry.byVisit.values()].flatMap((e) => e?.partners || []) : [];
+  return new Set([...(Array.isArray(siblings) ? siblings : []), ...partners].filter(hasFieldWork).map((r) => String(r.id)));
+}
+
 function snapshotRow(row) {
   const out = {};
   for (const col of SERIES_MOVE_SNAPSHOT_COLUMNS) {
@@ -3183,7 +3190,7 @@ class SmartRebooker {
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
         });
         await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, trx,
+          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, initiatedBy, arrivedAt: hasFieldWork(service), trx,
         });
       }
     });
@@ -3680,7 +3687,7 @@ class SmartRebooker {
           // Rewind evidence for needsLifecycleRewind below — a pending
           // sibling can still carry stale tracker stamps (or SMS guards)
           // from an aborted attempt that a partial reset left behind.
-          'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time',
+          'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time', 'completed_at',
           'track_sms_sent_at', 'arrival_sms_sent_at', ...require('./visit-hold').heldColumn(),
         );
       // GATE_VISIT_HOLD: a held sibling other than the anchor is counted for cadence but never moved.
@@ -3800,7 +3807,7 @@ class SmartRebooker {
         'property_id', 'customer_id', 'is_recurring', 'estimated_duration_minutes', 'service_type', 'service_id',
         'route_order', 'time_window', 'window_display', 'track_token_expires_at', 'recurring_dispatch_due_date', 'updated_at',
         'date_exception', 'date_exception_source', 'date_exception_at', 'date_exception_cadence_date',
-        'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time',
+        'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time', 'completed_at',
         'track_sms_sent_at', 'arrival_sms_sent_at', 'recurring_parent_id', 'customer_confirmed', 'reservation_expires_at',
       ];
       const readCarryPartners = async (rows) => {
@@ -5242,7 +5249,7 @@ class SmartRebooker {
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
       });
       await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedules({
-        moves: moveRows, resolvedBy: options.actorId, trx,
+        moves: moveRows, resolvedBy: options.actorId, initiatedBy, skipJobIds: seriesMoveFieldWorkIds(siblings, carry), trx,
       });
       const vacatedDays = new Map();
       for (const r of moveRows) {

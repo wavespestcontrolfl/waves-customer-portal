@@ -199,4 +199,44 @@ describe('autoResolveOverdueAlertsForReschedule (visit moved to a future date or
     })).toEqual({ resolved: 0 });
     expect(pastDay.trx).not.toHaveBeenCalled();
   });
+
+  test('admin-initiated reschedules without actorId still resolve no_show_detector alerts as human action', async () => {
+    const noShowRow = { id: 'alert-noshow-2', type: 'tech_late', payload: { source: 'no_show_detector', tracking_key: 'k2' }, resolved_at: 'NOW()' };
+    const { trx, update, whereRaw } = fakeTrx({
+      openAlerts: [{ id: 'alert-noshow-2', payload: { source: 'no_show_detector' } }],
+      updateReturns: [[noShowRow]],
+    });
+
+    const res = await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-17', newWindowEnd: '17:00', resolvedBy: null, initiatedBy: 'admin', trx, now: NOW,
+    });
+    expect(res).toEqual({ resolved: 1 });
+    expect(whereRaw).not.toHaveBeenCalledWith("COALESCE(payload->>'source', '') <> 'no_show_detector'");
+    expect(update.mock.calls[0][0].payload).toBeUndefined();
+  });
+
+  test('never auto-resolves overdue alerts on reschedule when arrival or completion is already logged', async () => {
+    const arrived = fakeTrx({ openAlertIds: ['alert-arrived'] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-17', newWindowEnd: '17:00', resolvedBy: 'admin-1', arrivedAt: '2026-12-04T18:00:00Z', trx: arrived.trx, now: NOW,
+    })).toEqual({ resolved: 0 });
+    expect(arrived.trx).not.toHaveBeenCalled();
+
+    const completed = fakeTrx({ openAlertIds: ['alert-completed'] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-17', newWindowEnd: '17:00', resolvedBy: 'admin-1', completedAt: '2026-12-04T18:30:00Z', trx: completed.trx, now: NOW,
+    })).toEqual({ resolved: 0 });
+    expect(completed.trx).not.toHaveBeenCalled();
+
+    const seriesSkip = fakeTrx({ openAlertIds: ['alert-series-arrived'] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedules({
+      moves: [{
+        id: 'visit-arrived',
+        before: { scheduled_date: '2026-12-04', window_start: '09:00', window_end: '11:00' },
+        after: { scheduled_date: '2026-12-17', window_start: '09:00', window_end: '11:00' },
+      }],
+      resolvedBy: 'admin-1', initiatedBy: 'admin', skipJobIds: new Set(['visit-arrived']), trx: seriesSkip.trx, now: NOW,
+    })).toEqual({ resolved: 0 });
+    expect(seriesSkip.trx).not.toHaveBeenCalled();
+  });
 });

@@ -105,6 +105,7 @@ describe('re-ring list', () => {
     expect(retention.ringRiskFor(keyed('series-price-guard:over-last-paid:r')).kind).toBe('event');
     expect(retention.ringRiskFor(keyed('sms-draft-canary:smsDraftDefault')).kind).toBe('periodic');
     expect(retention.ringRiskFor(keyed('email-commitment:9')).live).toBe('promiseOpen');
+    expect(retention.ringRiskFor(keyed('email-commitment-thread:c1:t1')).live).toBe('promiseOpen');
     expect(retention.ringRiskFor(keyed('sms-commitment-customer:c1')).live).toBe('promiseOpen');
     expect(retention.ringRiskFor(keyed('truck-kit:v1')).emitter).toBe('truck-kit');
     expect(retention.ringRiskFor(keyed('ops-digest:promised-estimate'))).toMatchObject({ emitter: 'promised-estimate', kind: 'periodic', live: 'promisedQuotesOwed' });
