@@ -682,12 +682,13 @@ function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
 }
 
 function isEveningCutoffExempt(seq, now = new Date()) {
-  if (!seq || seq.customer_requested) return true;
+  if (!seq) return true;
+  const isInitialStep = Number(seq.current_step || 0) === 0 && Number(seq.touches_sent || 0) === 0;
+  if (!isInitialStep) return false;
+  if (seq.customer_requested) return true;
   const isOperatorStarted = Boolean(seq.started_by && seq.started_by !== "post_service" && seq.started_by !== "yearly");
   if (isOperatorStarted) return true;
-  return Number(seq.current_step || 0) === 0
-    && Number(seq.touches_sent || 0) === 0
-    && parseDecision(seq.decision)?.reason === "after_report"
+  return parseDecision(seq.decision)?.reason === "after_report"
     && Boolean(seq.started_at)
     && etDateString(new Date(seq.started_at)) === etDateString(now);
 }
@@ -695,7 +696,8 @@ function isEveningCutoffExempt(seq, now = new Date()) {
 function eveningCutoffRetryAt(seq, step, now = new Date(), resolvedChannel = null) {
   const isSms = String(resolvedChannel || step?.channel || "sms").toLowerCase() === "sms";
   if (!isSms || isEveningCutoffExempt(seq, now)) return null;
-  return etParts(now).hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET
+  const hr = etParts(now).hour;
+  return hr < REVIEW_DELAYED_CUTOFF_START_HOUR_ET || hr >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET
     ? clampDelayedReviewSendET(now, { weekdaysOnly: Boolean(step?.weekdaysOnly) })
     : null;
 }

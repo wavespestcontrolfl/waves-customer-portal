@@ -65,8 +65,8 @@ describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
     expect([pw.year, pw.month, pw.day, pw.hour]).toEqual([2026, 12, 7, 10]);
   });
 
-  test('nextTouchRunAt shifts an evening-started Day-4 SMS reminder to 10:00 AM ET (Vincent D. regression guard)', () => {
-    // Vincent D.: visit ended Thu Dec 3 at 6:44 PM ET; Day-4 soft_reminder must NOT land at 6:49 PM Mon Dec 7.
+  test('nextTouchRunAt shifts an evening-started Day-4 SMS reminder to 10:00 AM ET (evening closeout regression guard)', () => {
+    // Visit ended Thu Dec 3 at 6:44 PM ET; Day-4 soft_reminder must NOT land at 6:49 PM Mon Dec 7.
     const startedAt = new Date('2026-12-03T18:44:00-05:00');
     const now = new Date('2026-12-03T18:59:00-05:00');
     const at = nextTouchRunAt({
@@ -219,12 +219,12 @@ describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
 });
 
 describe('Wrap-up 1-tap safe pest chips (lock-screen privacy & GSM-7 1-segment guard)', () => {
-  test('extracts Ronni R. mud daubers chip and excludes sensitive lock-screen pests', () => {
-    const ronniChips = PostVisitFollowUp.extractSafePestChips([
+  test('extracts mud daubers chip from visit notes and excludes sensitive lock-screen pests', () => {
+    const sampleChips = PostVisitFollowUp.extractSafePestChips([
       'Quarterly Pest Control Service',
       'Paper Wasp, Yellowjacket, or Mud Dauber? A Florida Wasp Identification Guide',
     ]);
-    expect(ronniChips.map((c) => c.key)).toEqual(['mud_daubers', 'wasps']);
+    expect(sampleChips.map((c) => c.key)).toEqual(['mud_daubers', 'wasps']);
 
     // Sensitive pests must NEVER produce lock-screen chips
     const sensitiveChips = PostVisitFollowUp.extractSafePestChips([
