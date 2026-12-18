@@ -143,6 +143,26 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     expect(await countUnreadInboundSms(office)).toEqual({ conversations: 0, messages: 0, needsReplyConversations: 2, unreadNeedsReplyConversations: 0 });
   });
 
+  test('office replies exclude internal addresses resolved from message metadata and linked logs on either side', async () => {
+    const { loadPendingSmsConversations, openInboxRows } = require('../services/sms-pending-conversations');
+    const internal = '+19415550199';
+    const excludePhones = [internal];
+    const update = (id, patch) => mockPg('messages').where({ conversation_id: id }).update(patch);
+    await seed({ read: true });
+    await update(await seed({ phone: null }), { metadata: { sms_contact_phone: internal } });
+    await update(await seed({ phone: '+19415550102', ours: null }), { metadata: { sms_our_endpoint_id: internal } });
+    for (const [from, to] of [[internal, '+19415550192'], ['+19415550103', internal]]) {
+      const sid = 'SM' + randomUUID();
+      await update(await seed({ phone: null, ours: null }), { twilio_sid: sid });
+      await mockPg('sms_log').insert({ id: randomUUID(), twilio_sid: sid, direction: 'inbound',
+        from_phone: from, to_phone: to, created_at: new Date(tick) });
+    }
+    const office = await countUnreadInboundSms({ role: 'admin', unreadOnly: true, excludePhones });
+    expect(office).toMatchObject({ needsReplyConversations: 1, unreadNeedsReplyConversations: 0 });
+    const rows = await loadPendingSmsConversations({ includeInboxState: true, excludePhones });
+    expect(openInboxRows(rows).map((row) => row.peer)).toEqual(['9415550100']);
+  });
+
   test('office reply count and filtered peers respect Done per line and reopen only on a newer question', async () => {
     const { loadPendingSmsConversations, openInboxRows } = require('../services/sms-pending-conversations');
     const office = { role: 'admin', unreadOnly: true };

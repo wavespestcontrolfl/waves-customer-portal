@@ -2418,7 +2418,12 @@ async function inboxPendingRows(req, customerId) {
   const rows = await loadPendingSmsConversations({
     excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
   });
-  return excludeHandled ? openInboxRows(rows) : rows;
+  if (!excludeHandled) return { pending: rows };
+  const pending = openInboxRows(rows);
+  // A change to the pending set shifts offsets between taps. Return only a digest.
+  const ids = pending.map((row) => row.id).sort();
+  const replyVersion = require('node:crypto').createHash('sha256').update(ids.join(',')).digest('base64url');
+  return { pending, replyVersion };
 }
 
 // GET /api/admin/communications/log — SMS history (reads unified messages
@@ -2444,6 +2449,7 @@ router.get('/log', async (req, res, next) => {
       messageAlias: 'messages', conversationAlias: 'conversations',
       customerAlias: 'customers', legacyAlias: 'sms_response',
     });
+    let replyVersion;
     let pendingIds = [];
     let pendingPeers = [];
 
@@ -2546,7 +2552,8 @@ router.get('/log', async (req, res, next) => {
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
-      const pending = await inboxPendingRows(req, customerId);
+      const { pending, replyVersion: version } = await inboxPendingRows(req, customerId);
+      replyVersion = version;
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);
       pendingPeers = [...new Set(pending.map((row) => row.peer).filter(Boolean))];
       // Shared-reader peers are derived from immutable event evidence. The
@@ -2674,7 +2681,7 @@ router.get('/log', async (req, res, next) => {
         media: m.media,
       };
     });
-    const payload = await logPage(req, messages, { page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
+    const payload = await logPage(req, messages, { replyVersion, page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
     res.json(await require('../services/sms-household-link-admin').attachThreadHouseholdSuggestion(
       db, payload, { req, contactFilter, anchorSid, messages: payload.messages },
     ));

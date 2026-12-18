@@ -8,12 +8,6 @@ export function requestInboxPreview(params, allowed, options, firstLoad) {
   return true;
 }
 
-export function requestNeedsReply(params, status, office) {
-  if (status !== "unanswered") return;
-  params.set("needsResponse", "true");
-  if (office) params.set("excludeHandled", "true");
-}
-
 export function usePhoneInbox(outlet, location, view, rows, customer) {
   const list = useRef(null);
   const phone = Boolean(outlet?.phoneLists && outlet.user?.role === "admin");
@@ -39,13 +33,15 @@ export function useReplyPages({ inbox, filter, search, request, loadSeq }) {
   const scope = (query = search.current, statusFilter = filter.current) => ({
     search: query, statusFilter, excludeHandled: statusFilter === "unanswered" && inbox.current.office,
   });
-  const begin = (query, status, options) => {
+  const begin = (params, query, status, options) => {
     const selected = scope(query, status);
+    if (status === "unanswered") params.set("needsResponse", "true");
+    if (selected.excludeHandled) params.set("excludeHandled", "true");
     pending.current = { selected, pages: options.returnPages || options.page || 1 };
     return selected;
   };
-  const commit = (dataScope) => {
-    loaded.current = dataScope;
+  const commit = (dataScope, replyVersion) => {
+    loaded.current = { ...dataScope, replyVersion };
     stale.current = false;
   };
   const onDone = (reload) => {

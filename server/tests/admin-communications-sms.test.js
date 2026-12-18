@@ -2804,6 +2804,9 @@ describe('admin communications SMS route', () => {
           headers: { Authorization: 'Bearer admin' },
         });
         expect(res.status).toBe(200);
+        const body = await res.json();
+        if (flag) expect(body.replyVersion).toEqual(expect.any(String));
+        else expect(body).not.toHaveProperty('replyVersion');
         expect(builder.whereRaw).toHaveBeenCalledWith(expect.stringContaining('= ANY (?::text[])'), [peers]);
       });
     },

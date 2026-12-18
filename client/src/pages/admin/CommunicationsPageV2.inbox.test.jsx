@@ -1907,6 +1907,46 @@ it("offers Done for older chats in phone Needs reply from the list and reader, n
   expect(JSON.parse(action[1].body)).toMatchObject({ action: "done", conversationIds: ["conv-1"] });
 });
 
+it("reconciles earlier phone reply pages when another staff member finishes a chat", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  let shifted = false;
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    return response({ messages: [replyRow(shifted ? page + 1 : page)], page, hasMore: true,
+      replyVersion: shifted ? "after" : "before" });
+  };
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  const more = async () => { fireEvent.click(phoneButton(/Load older conversations/)); await tick(); };
+  await more();
+  expect(logRequests()).toHaveLength(2);
+  shifted = true;
+  await more();
+  expect(screen.queryByText("Question 1")).toBeNull();
+  for (const id of [2, 3, 4]) expect(screen.getByText("Question " + id)).toBeVisible();
+  expect(logRequests()).toHaveLength(5);
+  await more();
+  expect(logRequests()).toHaveLength(6);
+  expect(screen.getByText("Question 5")).toBeVisible();
+});
+
+it("keeps the last good phone reply list when pages disagree during a refresh", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  let changed = false;
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    const newer = changed && page === 2;
+    return response({ messages: [replyRow(newer ? 3 : page)], page, hasMore: true,
+      replyVersion: newer ? "after" : "before" });
+  };
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  fireEvent.click(phoneButton(/Load older conversations/)); await tick();
+  changed = true;
+  await tick(30000);
+  expect(screen.getByText("Question 2")).toBeVisible();
+  expect(screen.queryByText("Question 3")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
+});
+
 it("rebuilds phone reply pages after Done so shifted conversations cannot be skipped", async () => {
   vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
   let shifted = false;

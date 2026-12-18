@@ -1,4 +1,4 @@
-import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, requestNeedsReply, unpackInboxPage } from "../../hooks/usePhoneInbox";
+import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
@@ -502,11 +502,30 @@ function shouldClosePendingThread(logData, openPhone) {
 
 // One log response from several refreshed pages.
 export function mergeRefreshedLogPages(pages, loadedPageCount) {
+  const replyVersion = pages[0]?.replyVersion;
+  if (pages.some((data) => !validLogPage(data) || data.replyVersion !== replyVersion)) {
+    return { error: "One or more message pages could not be refreshed." };
+  }
   return {
+    replyVersion,
     messages: mergeSmsMessages([], pages.flatMap((pageData) => pageData.messages)),
     hasMore: !!pages.at(-1)?.hasMore,
     page: pages.at(-1)?.page || loadedPageCount,
   };
+}
+
+// Only rebuild earlier pages if another staff member changed this list.
+// Reuse the newly fetched page and decline to mix versions mid-refresh.
+async function loadLogPages({ requested, pageAt, page, count, checkVersion, previousVersion }) {
+  const refresh = async (last) => {
+    const pages = await Promise.all(Array.from({ length: count }, (_, i) =>
+      last && i + 1 === count ? last : pageAt(i)));
+    return mergeRefreshedLogPages(pages, count);
+  };
+  if (count > page) return refresh();
+  const next = await requested();
+  if (!checkVersion || !validLogPage(next) || previousVersion === next.replyVersion) return next;
+  return { ...await refresh(next), replacePages: true };
 }
 
 function latestIncomingByThreadKey(incoming) {
@@ -2021,8 +2040,7 @@ export function SmsTab({
       page: String(page),
     });
     if (normalizedSearch) params.set("search", normalizedSearch);
-    const scope = replyPages.begin(normalizedSearch, requestedStatusFilter, options);
-    requestNeedsReply(params, requestedStatusFilter, scope.excludeHandled);
+    const scope = replyPages.begin(params, normalizedSearch, requestedStatusFilter, options);
     const preview = requestInboxPreview(params, phoneInbox.current.enabled && requestedStatusFilter === "all",
       options, replyPages.loaded.current == null || (options.background && phoneInbox.current.previewsOnly));
     const logUrl = `/admin/communications/log?${params.toString()}`;
@@ -2031,17 +2049,16 @@ export function SmsTab({
     const loadedPageCount = refreshPendingPages
       ? Math.max(page, smsPageRef.current)
       : options.returnPages || page;
-    const loadedPagesRequest = loadedPageCount > page
-      ? Promise.all(Array.from({ length: loadedPageCount }, (_, index) => {
+    const loadedPagesRequest = loadLogPages({
+      page, count: loadedPageCount,
+      pageAt: (index) => {
         const pageParams = new URLSearchParams(params);
         pageParams.set("page", String(index + 1));
         return adminFetch(`/admin/communications/log?${pageParams.toString()}`, { signal: controller.signal });
-      })).then((pages) => {
-        const hasInvalidPage = pages.some((pageData) => !validLogPage(pageData));
-        if (hasInvalidPage) return { error: "One or more message pages could not be refreshed." };
-        return mergeRefreshedLogPages(pages, loadedPageCount);
-      })
-      : adminFetch(logUrl, { signal: controller.signal });
+      },
+      requested: () => adminFetch(logUrl, { signal: controller.signal }),
+      checkVersion: append && scope.excludeHandled, previousVersion: replyPages.loaded.current?.replyVersion,
+    });
     const refreshingPending = refreshPendingPages && !append;
     const logRequest = Promise.resolve(loadedPagesRequest).then(async (logData) => {
       if (
@@ -2101,7 +2118,7 @@ export function SmsTab({
         const loaded = laterReads.length
           ? logData.messages.map((m) => (!m.isRead && laterReads.some((read) => pendingReadCovers(read.pending, m)) ? { ...m, isRead: true } : m))
           : logData.messages;
-        setMessages((prev) => append || retainHistory
+        setMessages((prev) => (append && !logData.replacePages) || retainHistory
           ? mergeSmsMessages(prev.filter((m) => !m.inboxPreview), loaded, { reconcileHousehold: !append })
           : loaded);
         if (options.open) setReadyToOpen(options.open);
@@ -2109,7 +2126,7 @@ export function SmsTab({
           setActiveThread(null);
           setSmsView("threads");
         }
-        replyPages.commit(scope);
+        replyPages.commit(scope, logData.replyVersion);
         smsPageRef.current = logData.page || page;
         setSmsPage(smsPageRef.current);
         setSmsHasMore(!!logData.hasMore);
