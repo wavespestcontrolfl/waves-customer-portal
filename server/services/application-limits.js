@@ -279,6 +279,84 @@ function scopeHistoryToTreatment(query, database, { propertyId, excludeScheduled
   return query;
 }
 
+function parseMoaGroups(raw) {
+  if (!raw) return [];
+  const cleaned = String(raw).replace(/\([^)]*\)/g, ' ');
+  const parts = cleaned.split(/[+,;/&]|(?:\band\b)/i);
+  const out = [];
+  for (const part of parts) {
+    const token = part
+      .replace(/\b(?:IRAC|FRAC|HRAC|MOA|GROUP|GRP)\b/gi, '')
+      .replace(/[:#-]/g, ' ')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, ' ');
+    if (token && !out.includes(token)) out.push(token);
+  }
+  return out;
+}
+
+function moaGroupsOverlap(a, b) {
+  const setA = parseMoaGroups(a);
+  if (!setA.length) return false;
+  const setB = new Set(parseMoaGroups(b));
+  return setA.some((token) => setB.has(token));
+}
+
+async function loadMoaHistory(database, customerId, product, proposedDate, opts) {
+  if (!product?.moa_group) return [];
+  const query = database('property_application_history as pah')
+    .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
+    .where('pah.customer_id', customerId)
+    .whereNotNull('pah.moa_group')
+    .where('pah.application_date', '<=', etCalendarDayOf(proposedDate))
+    .whereNull('pah.retracted_at');
+  if (product.category) {
+    query.where(function matchCategory() {
+      this.where('pc.category', product.category).orWhereNull('pah.product_id');
+    });
+  }
+  scopeHistoryToTreatment(query, database, opts, 'pah');
+  return query
+    .orderBy('pah.application_date', 'desc')
+    .orderBy('pah.id', 'desc')
+    .select('pah.id', 'pah.moa_group', 'pah.application_date', 'pah.product_id', 'pc.category as product_category')
+    .limit(20);
+}
+
+async function loadMoaLimits(database, product) {
+  if (!product?.moa_group) return [];
+  const rows = await database('product_limits').where({ match_type: 'moa_group' });
+  return rows.filter((row) => moaGroupsOverlap(row.match_value, product.moa_group));
+}
+
+function evaluateMoaRotation(limit, limitValue, moaHistory, product) {
+  const targetMoa = limit.match_type === 'moa_group' && limit.match_value ? limit.match_value : product.moa_group;
+  let consecutive = 0;
+  for (const app of moaHistory) {
+    if (moaGroupsOverlap(app.moa_group, targetMoa)) consecutive += 1;
+    else break;
+  }
+  const max = limitValue;
+  if (consecutive >= max) {
+    return {
+      violated: true,
+      message: `MOA rotation due: ${consecutive} consecutive ${targetMoa}.`,
+      current: consecutive,
+      max,
+    };
+  }
+  if (consecutive >= max - 1) {
+    return {
+      approaching: true,
+      message: `${targetMoa}: ${consecutive}/${max} consecutive. Rotate after next use.`,
+      current: consecutive,
+      max,
+    };
+  }
+  return { violated: false, current: consecutive, max };
+}
+
 class ApplicationLimitChecker {
   // opts.proposed ({ ratePer1000, unit }) is the application being planned: a yearly
   // cap shared across formulations counts it with the season's earlier ones. A
@@ -324,17 +402,14 @@ class ApplicationLimitChecker {
     const window = await this.countWindow(database, product, proposedDate);
     const countHistory = window.rolling ? await priorApplications().where('application_date', '>=', window.start) : history;
 
-    // MOA group history
-    const moaHistory = product.moa_group ? await database('property_application_history')
-      .where({ customer_id: customerId, moa_group: product.moa_group })
-      .whereNull('retracted_at')
-      .orderBy('application_date', 'desc').limit(10) : [];
+    // Chronological property+category MOA history up to proposedDate (unfiltered by target moa_group
+    // so intervening rotations properly reset consecutive streaks).
+    const moaHistory = await loadMoaHistory(database, customerId, product, proposedDate, opts);
 
     // Get applicable limits
     // The v13 program's own count cap (Celsius: 2) while GATE_LAWN_V13 is on; the stored row is the legacy value.
     const productLimits = await applyV13CountCaps(database, product, await database('product_limits').where({ product_id: productId }), productId);
-    const moaLimits = product.moa_group ? await database('product_limits')
-      .where({ match_type: 'moa_group', match_value: product.moa_group }) : [];
+    const moaLimits = await loadMoaLimits(database, product);
     const rawNitrogenLimits = this.isNitrogenFertilizer(product)
       ? await database('product_limits').where({ match_type: 'nitrogen' }).where(function () {
           this.whereNull('jurisdiction').orWhereIn('jurisdiction', [...jurisdictions, 'all']);
@@ -516,23 +591,8 @@ class ApplicationLimitChecker {
       }
 
       case 'consecutive_use_max':
-      case 'moa_rotation_max': {
-        let consecutive = 0;
-        for (const app of moaHistory) {
-          if (app.moa_group === product.moa_group) consecutive++;
-          else break;
-        }
-        const max = limitValue;
-        if (consecutive >= max) {
-          const alternatives = await database('products_catalog')
-            .where('category', product.category).whereNot('moa_group', product.moa_group)
-            .where({ active: true }).select('name', 'moa_group').limit(3);
-          const altNames = alternatives.map(a => `${a.name} (${a.moa_group})`).join(', ');
-          return { violated: true, message: `MOA rotation due: ${consecutive} consecutive ${product.moa_group}. Rotate to: ${altNames || 'check catalog'}.`, current: consecutive, max };
-        }
-        if (consecutive >= max - 1) return { approaching: true, message: `${product.moa_group}: ${consecutive}/${max} consecutive. Rotate after next use.`, current: consecutive, max };
-        return { violated: false, current: consecutive, max };
-      }
+      case 'moa_rotation_max':
+        return evaluateMoaRotation(limit, limitValue, moaHistory, product);
 
       default: return { violated: false };
     }
@@ -986,6 +1046,9 @@ class ApplicationLimitChecker {
 }
 
 module.exports = new ApplicationLimitChecker();
+module.exports.parseMoaGroups = parseMoaGroups;
+module.exports.moaGroupsOverlap = moaGroupsOverlap;
+module.exports.evaluateMoaRotation = evaluateMoaRotation;
 // What one bermuda removal row counts toward the label-rate cap (0 = nothing): the completion
 // check asks it before the row is written (lawn-bermuda-removal.js bermudaAreaViolation).
 module.exports.bermudaRowRate = bermudaRowRate;

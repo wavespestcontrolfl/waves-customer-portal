@@ -10920,10 +10920,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // blocks suggest "this should not have been applied," and
           // warnings suggest "this is right at the edge." Severity
           // on the alert mirrors the source.
-          const violations = [
-            ...result.blocks.map((v) => ({ ...v, alertSeverity: 'critical' })),
-            ...result.warnings.map((v) => ({ ...v, alertSeverity: 'warn' })),
-          ];
+          // Only persist moa_violation dispatch_alerts for actual violations
+          // (blocks or warn-severity limit hits) — never info approaching notices.
+          const violations = selectMoaAlertViolations(result);
           for (const v of violations) {
             // The shared active-ingredient yearly cap has its own step below.
             if (v.matchType === 'active_ingredient') continue;
@@ -17900,4 +17899,12 @@ module.exports.buildUnmintedSetupFeeAlertBody = buildUnmintedSetupFeeAlertBody;
 module.exports.buildTerminalSetupFeeNote = buildTerminalSetupFeeNote;
 module.exports.buildTerminalManualBillingBody = buildTerminalManualBillingBody;
 module.exports.productStatusInventoryBlock = productStatusInventoryBlock;
+function selectMoaAlertViolations(result) {
+  return [
+    ...(result?.blocks || []).map((v) => ({ ...v, alertSeverity: 'critical' })),
+    ...(result?.warnings || []).filter((v) => v.severity !== 'info').map((v) => ({ ...v, alertSeverity: 'warn' })),
+  ];
+}
+
 module.exports.assertSelectableProductForCompletion = assertSelectableProductForCompletion;
+module.exports.selectMoaAlertViolations = selectMoaAlertViolations;

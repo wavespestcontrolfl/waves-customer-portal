@@ -1,0 +1,139 @@
+'use strict';
+
+/**
+ * Pack 4 — Chemical MOA rotation safety tests.
+ *
+ * Covers:
+ * 1. Unfiltered "Rotate to: ..." catalog suggestions removed (no trunk-injection / wrong-site recommendations).
+ * 2. Chronological property + category MOA history up to proposedDate so intervening rotations reset streaks.
+ * 3. Multi-group MOA strings (e.g. "Group 28 + 4A") overlap single-group limits (e.g. "Group 4A").
+ * 4. Approaching (`severity: 'info'`) warnings do NOT emit persistent `moa_violation` dispatch alerts.
+ */
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const db = require('../models/db');
+const applicationLimits = require('../services/application-limits');
+const { parseMoaGroups, moaGroupsOverlap, evaluateMoaRotation } = applicationLimits;
+
+function chain({ rows = [], first: firstVal } = {}) {
+  const calls = [];
+  const q = { calls };
+  for (const m of ['where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'whereNot', 'orWhereNull', 'orWhereNotIn',
+    'andWhere', 'orWhere', 'select', 'orderBy', 'limit', 'leftJoin', 'join', 'from', 'count', 'whereNotExists']) {
+    q[m] = jest.fn((...args) => {
+      calls.push([m, ...args]);
+      if (typeof args[0] === 'function') args[0].call(q);
+      return q;
+    });
+  }
+  q.first = jest.fn(async () => firstVal);
+  q.then = (resolve, reject) => Promise.resolve(rows).then(resolve, reject);
+  return q;
+}
+
+describe('Pack 4 — parseMoaGroups & moaGroupsOverlap', () => {
+  test('splits multi-group MOA strings and strips label prefixes/parentheticals', () => {
+    expect(parseMoaGroups('Group 28 + 4A')).toEqual(['28', '4A']);
+    expect(parseMoaGroups('Group 28 + Group 4A')).toEqual(['28', '4A']);
+    expect(parseMoaGroups('IRAC Group 4A (Neonicotinoids)')).toEqual(['4A']);
+    expect(parseMoaGroups('FRAC 11 / 3')).toEqual(['11', '3']);
+    expect(moaGroupsOverlap('Group 28 + 4A', 'Group 4A')).toBe(true);
+    expect(moaGroupsOverlap('Group 28 + 4A', 'Group 28')).toBe(true);
+    expect(moaGroupsOverlap('Group 28 + 4A', 'Group 3A')).toBe(false);
+  });
+});
+
+describe('Pack 4 — evaluateMoaRotation', () => {
+  const limit = { match_type: 'moa_group', match_value: 'Group 4A', limit_type: 'moa_rotation_max' };
+  const product = { name: 'Acelepryn Xtra', moa_group: 'Group 28 + 4A', category: 'insecticide' };
+
+  test('intervening rotation (4A -> 3A -> 4A) breaks consecutive streak to 1', () => {
+    const history = [
+      { moa_group: 'Group 4A', application_date: '2026-10-01' },
+      { moa_group: 'Group 3A', application_date: '2026-08-01' },
+      { moa_group: 'Group 4A', application_date: '2026-06-01' },
+    ];
+    const res = evaluateMoaRotation(limit, 2, history, product);
+    expect(res.violated).toBeFalsy();
+    expect(res.approaching).toBe(true);
+    expect(res.current).toBe(1);
+  });
+
+  test('two consecutive overlapping applications trigger violation without unfiltered Rotate to suggestions', () => {
+    const history = [
+      { moa_group: 'Group 28 + 4A', application_date: '2026-10-01' },
+      { moa_group: 'Group 4A', application_date: '2026-08-01' },
+    ];
+    const res = evaluateMoaRotation(limit, 2, history, product);
+    expect(res).toEqual({
+      violated: true,
+      message: 'MOA rotation due: 2 consecutive Group 4A.',
+      current: 2,
+      max: 2,
+    });
+    expect(res.message).not.toMatch(/Rotate to:/i);
+  });
+});
+
+describe('Pack 4 — checkLimits MOA query scoping', () => {
+  beforeEach(() => { db.mockReset(); db.raw = jest.fn((sql) => ({ sql })); });
+
+  test('queries chronological property+category MOA history up to proposedDate without pre-filtering by target moa_group', async () => {
+    const product = { id: 'prod-xtra', name: 'Acelepryn Xtra', moa_group: 'Group 28 + 4A', category: 'insecticide', active_ingredient: 'Chlorantraniliprole + Thiamethoxam' };
+    const moaLimit = { id: 'lim-4a', match_type: 'moa_group', match_value: 'Group 4A', limit_type: 'moa_rotation_max', limit_value: '2', severity: 'warn' };
+    const moaQuery = chain({
+      rows: [
+        { id: 'h3', moa_group: 'Group 4A', application_date: '2026-10-01', product_category: 'insecticide' },
+        { id: 'h2', moa_group: 'Group 3A', application_date: '2026-08-01', product_category: 'insecticide' },
+        { id: 'h1', moa_group: 'Group 4A', application_date: '2026-06-01', product_category: 'insecticide' },
+      ],
+    });
+    const prodHistoryQuery = chain({ rows: [] });
+    const limitsCalls = [];
+
+    db.mockImplementation((table) => {
+      if (table === 'products_catalog') return chain({ first: product });
+      if (table === 'customers') return chain({ first: { id: 'cust-1', city: 'Sarasota' } });
+      if (table === 'property_application_history as pah') return moaQuery;
+      if (table === 'property_application_history') return prodHistoryQuery;
+      if (table === 'product_limits') {
+        const q = chain({ rows: limitsCalls.length === 1 ? [moaLimit] : [] });
+        limitsCalls.push(q);
+        return q;
+      }
+      if (table === 'service_records') return chain({ rows: [] });
+      throw new Error(`unexpected table ${table}`);
+    });
+
+    const result = await applicationLimits.checkLimits('cust-1', 'prod-xtra', '2026-11-01', db, { propertyId: 'prop-A' });
+    // Must filter by category, date <= proposedDate, propertyId scope, and NOT pre-filter by moa_group equality.
+    expect(moaQuery.calls).toContainEqual(['leftJoin', 'products_catalog as pc', 'pah.product_id', 'pc.id']);
+    expect(moaQuery.calls).toContainEqual(['where', 'pc.category', 'insecticide']);
+    expect(moaQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-11-01']);
+    expect(moaQuery.calls).toContainEqual(['whereNotNull', 'pah.moa_group']);
+    expect(moaQuery.calls.some((c) => c[0] === 'where' && c[1] && typeof c[1] === 'object' && 'moa_group' in c[1])).toBe(false);
+    expect(moaQuery.calls.some((c) => c[0] === 'whereNotExists')).toBe(true);
+
+    // Intervening Group 3A resets streak to 1 -> approaching info warning, NOT violation.
+    expect(result.blocks).toEqual([]);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: 'moa_rotation_max', severity: 'info', current: 1, max: 2 }),
+    ]);
+  });
+
+  test('selectMoaAlertViolations drops severity===info approaching warnings and keeps blocks and warn violations', () => {
+    const { selectMoaAlertViolations } = require('../services/complete-scheduled-service');
+    const out = selectMoaAlertViolations({
+      blocks: [{ type: 'moa_rotation_max', message: 'Hard block' }],
+      warnings: [
+        { type: 'moa_rotation_max', severity: 'info', message: 'Group 4A: 1/2 consecutive. Rotate after next use.' },
+        { type: 'moa_rotation_max', severity: 'warn', message: 'MOA rotation due: 2 consecutive Group 4A.' },
+      ],
+    });
+    expect(out).toEqual([
+      { type: 'moa_rotation_max', message: 'Hard block', alertSeverity: 'critical' },
+      { type: 'moa_rotation_max', severity: 'warn', message: 'MOA rotation due: 2 consecutive Group 4A.', alertSeverity: 'warn' },
+    ]);
+  });
+});
