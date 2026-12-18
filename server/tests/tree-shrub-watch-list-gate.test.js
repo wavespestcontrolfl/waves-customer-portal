@@ -5,14 +5,10 @@
 // never fail or change the main read; gate off = exactly one call, byte-
 // identical. Synthetic data.
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'test-gemini-key';
-process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-anthropic-key';
+process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || 'test-openai-key';
 
-jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const mockAnthropicCreate = jest.fn();
-jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({
-  messages: { create: (...args) => mockAnthropicCreate(...args) },
-})));
-// The watch read rides the shared dispatcher; the main read still uses its own fetch.
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+// Both main and watch reads ride the shared guarded dispatcher on separate policies.
 const mockDispatchWithFallback = jest.fn();
 jest.mock('../services/llm/call', () => ({
   ...jest.requireActual('../services/llm/call'),
@@ -33,31 +29,29 @@ const SCORES = {
   pest_signals: 'minor', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none',
   observations: 'Some thin foliage with scale-like bumps on a few leaves.',
 };
-const geminiResponse = (body) => ({
-  ok: true,
-  status: 200,
-  json: async () => ({ candidates: [{ content: { parts: [{ text: typeof body === 'string' ? body : JSON.stringify(body) }] } }] }),
-});
-const promptOf = (call) => JSON.parse(call[1].body).contents[0].parts[1].text;
-// The MAIN read's transport: global.fetch (the watch read never uses it).
-function serveMain(main = SCORES) {
-  global.fetch = jest.fn(async () => geminiResponse(main));
-}
-// The watch read's transport: the shared dispatcher, one answer per call.
+const mainAnswer = (json = SCORES, provider = 'gemini', model = 'gemini-4-neon') => ({ ok: true, json, provider, model });
 const watchAnswer = (json) => ({ ok: true, json, provider: 'gemini', model: 'gemini-3.6-flash' });
-function serveWatch(answer = watchAnswer({ watch_signals: [] })) {
+const mainCalls = () => mockDispatchWithFallback.mock.calls.filter(([p]) => p?.name === 'treeShrubAssessment');
+const watchCalls = () => mockDispatchWithFallback.mock.calls.filter(([p]) => p?.name === 'treeShrubWatchSignals');
+
+function serve({ main = mainAnswer(SCORES), watch = watchAnswer({ watch_signals: [] }) } = {}) {
   mockDispatchWithFallback.mockReset();
-  mockDispatchWithFallback.mockImplementation(async () => {
-    if (answer instanceof Error) throw answer;
-    return typeof answer === 'function' ? answer() : answer;
+  mockDispatchWithFallback.mockImplementation(async (policy, payload, options) => {
+    if (policy?.name === 'treeShrubWatchSignals') {
+      if (watch instanceof Error) throw watch;
+      return typeof watch === 'function' ? watch(policy, payload, options) : watch;
+    }
+    if (main instanceof Error) throw main;
+    const raw = typeof main === 'function' ? await main(policy, payload, options) : main;
+    if (raw && typeof raw === 'object' && 'ok' in raw) return raw;
+    return mainAnswer(raw);
   });
 }
-const serve = ({ main = SCORES, watch } = {}) => { serveMain(main); serveWatch(watch); };
 
 const saved = {};
 beforeEach(() => {
   jest.clearAllMocks();
-  serveWatch();
+  serve();
   for (const name of ['GATE_TS_WATCH_LIST', 'GATE_TS_TECH_FINDINGS_COPY']) {
     saved[name] = process.env[name];
     delete process.env[name];
@@ -114,24 +108,24 @@ describe('the MAIN prompt never depends on the watch list', () => {
 });
 
 describe('analyzePhoto: gate off or no month = exactly one call, as before', () => {
-  test('gate off with a month: one main call, the plain prompt, no dispatch, no watchSignals key', async () => {
+  test('gate off with a month: one main call, the plain prompt, no watch read, no watchSignals key', async () => {
     serve();
     const withMonth = await analyzePhoto('b64', 'image/jpeg', { month: 10 });
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(promptOf(global.fetch.mock.calls[0])).toBe(VISION_PROMPT);
-    expect(mockDispatchWithFallback).not.toHaveBeenCalled();
+    expect(mainCalls()).toHaveLength(1);
+    expect(mainCalls()[0][1].text).toBe(VISION_PROMPT);
+    expect(watchCalls()).toHaveLength(0);
     serve();
     const noMonth = await analyzePhoto('b64', 'image/jpeg');
     expect(withMonth).toEqual(noMonth);
-    expect(Object.keys(withMonth).sort()).toEqual(['claude', 'composite', 'divergenceFlags', 'gemini']);
+    expect(Object.keys(withMonth).sort()).toEqual(['claude', 'composite', 'divergenceFlags', 'gemini', 'openai']);
   });
-  test('gate on, no or bad month: one main call, no dispatch, no watchSignals key (every existing caller unchanged)', async () => {
+  test('gate on, no or bad month: one main call, no watch read, no watchSignals key (every existing caller unchanged)', async () => {
     process.env.GATE_TS_WATCH_LIST = 'true';
     for (const options of [undefined, {}, { month: 0 }, { month: 13 }, { month: 'x' }]) {
       serve();
       const result = await analyzePhoto('b64', 'image/jpeg', options);
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-      expect(mockDispatchWithFallback).not.toHaveBeenCalled();
+      expect(mainCalls()).toHaveLength(1);
+      expect(watchCalls()).toHaveLength(0);
       expect('watchSignals' in result).toBe(false);
     }
   });
@@ -140,42 +134,44 @@ describe('analyzePhoto: gate off or no month = exactly one call, as before', () 
 describe('analyzePhoto: gate on with a valid month', () => {
   beforeEach(() => { process.env.GATE_TS_WATCH_LIST = 'true'; });
 
-  test('per photo: one main fetch and one dispatch', async () => {
+  test('per photo: one main dispatch and one watch dispatch', async () => {
     serve({ watch: watchAnswer({ watch_signals: ['scale'] }) });
     await analyzePhoto('b64', 'image/jpeg', { month: 10 });
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(mockDispatchWithFallback).toHaveBeenCalledTimes(1);
+    expect(mainCalls()).toHaveLength(1);
+    expect(watchCalls()).toHaveLength(1);
   });
 
   test('the two reads run in parallel: the watch read starts before the main read answers', async () => {
     let releaseMain;
-    global.fetch = jest.fn(() => new Promise((resolve) => { releaseMain = () => resolve(geminiResponse(SCORES)); }));
+    serve({
+      main: () => new Promise((resolve) => { releaseMain = () => resolve(mainAnswer(SCORES)); }),
+    });
     const pending = analyzePhoto('b64', 'image/jpeg', { month: 10 });
     await new Promise((resolve) => setImmediate(resolve));
-    expect(mockDispatchWithFallback).toHaveBeenCalledTimes(1);
+    expect(watchCalls()).toHaveLength(1);
     releaseMain();
     expect((await pending).watchSignals).toEqual([]);
   });
 
-  test('the main call is byte-identical to the gate-off call: same prompt, same request body', async () => {
+  test('the main call is byte-identical to the gate-off call: same policy and payload', async () => {
     serve({ watch: watchAnswer({ watch_signals: ['scale'] }) });
     await analyzePhoto('b64', 'image/jpeg', { month: 10 });
-    const gateOnMain = global.fetch.mock.calls[0];
-    expect(promptOf(gateOnMain)).toBe(visionPromptText());
-    expect(promptOf(gateOnMain)).toBe(VISION_PROMPT);
+    const gateOnMain = mainCalls()[0];
+    expect(gateOnMain[1].text).toBe(visionPromptText());
+    expect(gateOnMain[1].text).toBe(VISION_PROMPT);
     delete process.env.GATE_TS_WATCH_LIST;
     serve();
     await analyzePhoto('b64', 'image/jpeg', { month: 10 });
-    const gateOffMain = global.fetch.mock.calls[0];
+    const gateOffMain = mainCalls()[0];
     expect(gateOnMain[0]).toBe(gateOffMain[0]);
-    expect(gateOnMain[1].body).toBe(gateOffMain[1].body);
+    expect(gateOnMain[1]).toEqual(gateOffMain[1]);
   });
 
   test('the main prompt carries no watch-list text and no item key from any month', async () => {
     for (const month of [1, 5, 10, 12]) {
       serve();
       await analyzePhoto('b64', 'image/jpeg', { month });
-      const prompt = promptOf(global.fetch.mock.calls[0]);
+      const prompt = mainCalls()[0][1].text;
       expect(prompt).not.toMatch(/watch.?list|watch_signals/i);
       for (const key of Object.keys(ITEMS)) expect(prompt).not.toContain(`- ${key}:`);
     }
@@ -184,18 +180,17 @@ describe('analyzePhoto: gate on with a valid month', () => {
   test('the watch read uses the treeShrubWatchSignals policy: Gemini first, OpenAI on a miss, no Claude', async () => {
     serve();
     await analyzePhoto('b64', 'image/jpeg', { month: 10 });
-    const [policy] = mockDispatchWithFallback.mock.calls[0];
+    const [policy] = watchCalls()[0];
     expect(policy).toBe(MODELS.TEXT_POLICIES.treeShrubWatchSignals);
     expect(policy.name).toBe('treeShrubWatchSignals');
     expect(policy.primary).toEqual({ provider: 'gemini', model: MODELS.GEMINI_PHOTO_ID_PLANT });
     expect(policy.fallback).toEqual({ provider: 'openai', model: MODELS.OPENAI_PLANT_ID });
-    expect(mockAnthropicCreate).not.toHaveBeenCalled();
   });
 
   test('the watch payload asks only for keys: the month block, one image, no observations, no scores', async () => {
     serve();
     await analyzePhoto('b64', 'image/png', { month: 10 });
-    const [, payload, options] = mockDispatchWithFallback.mock.calls[0];
+    const [, payload, options] = watchCalls()[0];
     expect(payload.text).toBe(watchListPromptBlock(10));
     expect(payload.system).toBeUndefined();
     expect(payload.images).toEqual([{ data: 'b64', mimeType: 'image/png' }]);
@@ -245,7 +240,7 @@ describe('analyzePhoto: gate on with a valid month', () => {
   test('the chain validator rejects a nonconforming answer so the next leg gets its turn, and accepts a conforming one', async () => {
     serve();
     await analyzePhoto('b64', 'image/jpeg', { month: 4 });
-    const { validate } = mockDispatchWithFallback.mock.calls[0][2];
+    const { validate } = watchCalls()[0][2];
     for (const bad of NONCONFORMING) expect(validate({ ok: true, json: { watch_signals: bad } })).toBe('schema_invalid:watch_signals');
     expect(validate({ ok: true, json: null })).toBe('schema_invalid:watch_signals');
     expect(validate({ ok: true, json: { watch_signals: ['scale', 'caterpillars'] } })).toBeNull();
@@ -268,7 +263,7 @@ describe('analyzePhoto: gate on with a valid month', () => {
     expect(result.composite).toEqual(reference.composite);
     expect(result.gemini).toEqual(reference.gemini);
     expect(result.claude).toBeNull();
-    expect(mockAnthropicCreate).not.toHaveBeenCalled();
+    expect(result.openai).toBeNull();
     expect(logger.warn).toHaveBeenCalled();
   });
 
@@ -291,21 +286,23 @@ describe('analyzePhoto: gate on with a valid month', () => {
     }
   });
 
-  test('a main read that is invalid still fails over to Claude, which is never given the watch list', async () => {
+  test('a main read validator rejects invalid scores so fallback runs with the plain prompt (no watch list)', async () => {
     serve({
-      main: { ...SCORES, foliage_fullness: 250 },
+      main: mainAnswer(SCORES, 'openai', 'gpt-6.2-sol'),
       watch: watchAnswer({ watch_signals: ['scale'] }),
     });
-    mockAnthropicCreate.mockResolvedValue({ content: [{ type: 'text', text: JSON.stringify(SCORES) }] });
     const result = await analyzePhoto('b64', 'image/jpeg', { month: 10 });
-    expect(mockAnthropicCreate).toHaveBeenCalledTimes(1);
-    expect(mockAnthropicCreate.mock.calls[0][0].messages[0].content[1].text).toBe(VISION_PROMPT);
+    const [policy, payload, options] = mainCalls()[0];
+    expect(policy).toBe(MODELS.TEXT_POLICIES.treeShrubAssessment);
+    expect(payload.text).toBe(VISION_PROMPT);
+    expect(options.validate({ ok: true, json: { ...SCORES, foliage_fullness: 250 } })).toBe('schema_invalid:tree_shrub');
+    expect(options.validate({ ok: true, json: SCORES })).toBeNull();
+    expect(result.openai).toMatchObject({ foliage_fullness: SCORES.foliage_fullness });
     expect(result.watchSignals).toEqual(['scale']);
   });
 
   test('a main read that cannot be had is null, as today, whatever the watch read says', async () => {
-    serve({ main: { garbage: true }, watch: watchAnswer({ watch_signals: ['scale'] }) });
-    mockAnthropicCreate.mockResolvedValue(null);
+    serve({ main: { ok: false, reason: 'all_providers_failed' }, watch: watchAnswer({ watch_signals: ['scale'] }) });
     expect(await analyzePhoto('b64', 'image/jpeg', { month: 10 })).toBeNull();
   });
 

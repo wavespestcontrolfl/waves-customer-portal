@@ -6,13 +6,15 @@
 // dropped unless the latest two visits were read in known, compatible light.
 // Synthetic data only.
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'test-gemini-key';
-process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-anthropic-key';
+process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || 'test-openai-key';
 
-jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const mockAnthropicCreate = jest.fn();
-jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({
-  messages: { create: (...args) => mockAnthropicCreate(...args) },
-})));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/llm/circuit-breaker', () => ({
+  beforeAttempt: () => ({ allow: true, disabled: false }),
+  afterAttempt: jest.fn(),
+  releaseReservation: jest.fn(),
+  providerCredential: (provider) => (provider === 'gemini' ? 'test-gemini-key' : provider === 'openai' ? 'test-openai-key' : null),
+}));
 
 const gates = require('../config/feature-gates');
 const {
@@ -32,7 +34,12 @@ const SCORES = {
 const geminiResponse = (body) => ({
   ok: true,
   status: 200,
-  json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(body) }] } }] }),
+  json: async () => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(body) }] } }] }),
+});
+const openaiResponse = (body) => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ id: 'resp_1', model: 'gpt-6.2-sol', status: 'completed', output_text: JSON.stringify(body) }),
 });
 const promptOf = (call) => JSON.parse(call[1].body).contents[0].parts[1].text;
 
@@ -110,11 +117,18 @@ describe('gate on: the read', () => {
     await analyzePhoto('abc', 'image/jpeg');
     expect(promptOf(global.fetch.mock.calls[0])).toBe(prompt);
 
-    // Gemini miss: the Claude stand-in gets the same ask.
-    global.fetch = jest.fn(async () => ({ ok: false, status: 500, statusText: 'x' }));
-    mockAnthropicCreate.mockResolvedValue({ content: [{ type: 'text', text: JSON.stringify({ ...SCORES, lighting: 'overcast', hard_shadows: 'no' }) }] });
+    // Gemini miss: the OpenAI Sol stand-in gets the same ask.
+    global.fetch = jest.fn(async (url) => (
+      String(url).includes('openai.com')
+        ? openaiResponse({ ...SCORES, lighting: 'overcast', hard_shadows: 'no' })
+        : { ok: false, status: 500, statusText: 'x' }
+    ));
     const out = await analyzePhoto('abc', 'image/jpeg');
-    expect(mockAnthropicCreate.mock.calls[0][0].messages[0].content[1].text).toBe(prompt);
+    const openaiCall = global.fetch.mock.calls.find(([url]) => String(url).includes('openai.com'));
+    expect(openaiCall).toBeTruthy();
+    const openaiBody = JSON.parse(openaiCall[1].body);
+    const openaiTextPart = openaiBody.input[0].content.find((part) => part.type === 'input_text');
+    expect(openaiTextPart.text).toBe(prompt);
     expect(out.composite).toMatchObject({ lighting: 'overcast', hard_shadows: 'no' });
   });
 
