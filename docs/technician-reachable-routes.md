@@ -83,6 +83,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/dispatch/:serviceId/fast-complete/voice-fill/clip` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/fast-complete/voice-fill/dictation` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/fast-complete/voice-fill/products` | admin-dispatch |
+| POST | `/api/admin/dispatch/:serviceId/field-finding-photo` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/lane-facts` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/lawn-reservice/fast-context` | admin-dispatch |
 | PATCH | `/api/admin/dispatch/:serviceId/note` | admin-dispatch |

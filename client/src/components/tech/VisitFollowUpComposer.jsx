@@ -105,6 +105,26 @@ function ReviewComposerCard({ meta, state, reviewHint, disabled }) {
       </div>
       <p className="tech-visit-muted">{scheduleLine}</p>
       {daysInvalid && <p className="tech-followup-err" role="alert">{`Wait days must be 0 to ${MAX_FOLLOWUP_DAYS}.`}</p>}
+      {Array.isArray(meta.pestChips) && meta.pestChips.length > 0 && (
+        <div className="tech-followup-chips" role="group" aria-label="Quick pest mentions">
+          <span className="tech-visit-muted" style={{ alignSelf: 'center', marginRight: 4 }}>Quick mention:</span>
+          {meta.pestChips.map((chip) => {
+            const active = state.reviewCustomNote.trim() === chip.middle;
+            return (
+              <button
+                key={chip.key || chip.label}
+                type="button"
+                disabled={disabled}
+                aria-pressed={active}
+                onClick={() => state.setReviewCustomNote(active ? '' : chip.middle)}
+                className={active ? 'ui-choice-chip ui-choice-chip-selected tech-followup-chip' : 'ui-choice-chip tech-followup-chip'}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional — Waves adds greeting &amp; link)</label>
       <textarea
         id={noteId}
@@ -185,8 +205,37 @@ function FollowUpDraftRow({ row, index, meta, disabled, onChange, onRemove }) {
   );
 }
 
-export default function VisitFollowUpComposer({ meta, state, willReview, oneTimeRecapOnly = false, allowFollowups = true, reviewHint = '', disabled = false }) {
-  if (!meta?.enabled) return null;
+function ComposerStatusCard({ isAdmin, previewStatus, onRetryPreview, disabled }) {
+  if (!isAdmin || previewStatus === 'idle' || previewStatus === 'ready') return null;
+  const isLoading = previewStatus === 'loading';
+  return (
+    <div className="tech-wrapup tech-followup-composer" aria-label="Follow-up and review composer status">
+      <div className="tech-wrapup-block tech-followup-card" role="status">
+        <span className="tech-product-editor-label" style={{ marginBottom: 4 }}>Review &amp; follow-up options</span>
+        {isLoading ? (
+          <p className="tech-visit-muted">Loading custom review text and follow-up options...</p>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <p className="tech-visit-muted" style={{ margin: 0 }}>Could not load custom review and follow-up options.</p>
+            {typeof onRetryPreview === 'function' && (
+              <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled} onClick={onRetryPreview}>
+                Retry
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function VisitFollowUpComposer({
+  meta, state, willReview, oneTimeRecapOnly = false, allowFollowups = true, reviewHint = '', disabled = false,
+  isAdmin, previewStatus, onRetryPreview,
+}) {
+  if (!meta?.enabled) {
+    return <ComposerStatusCard isAdmin={Boolean(isAdmin)} previewStatus={previewStatus || 'idle'} onRetryPreview={onRetryPreview} disabled={disabled} />;
+  }
   const showReviewCard = willReview && !oneTimeRecapOnly && meta.reviewComposerEnabled !== false;
   const pending = meta.pendingFollowups || [];
   const usedCount = pending.length + state.followups.length;

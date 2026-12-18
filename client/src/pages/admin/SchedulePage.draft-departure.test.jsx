@@ -209,7 +209,7 @@ describe('completion review preview availability', () => {
     expect(screen.getByText(/An existing cadence keeps its schedule/)).toBeTruthy();
     previewAvailable = false;
     await act(async () => vi.advanceTimersByTimeAsync(60000));
-    expect(screen.getByText(/Whether automated review texts can send is not known yet/)).toBeTruthy();
+    expect(screen.getByText(/Could not load review timing right now/)).toBeTruthy();
     expect(screen.queryByText(/An existing cadence keeps its schedule/)).toBeNull();
     previewAvailable = true;
     await act(async () => vi.advanceTimersByTimeAsync(60000));

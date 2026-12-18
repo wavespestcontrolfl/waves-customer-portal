@@ -17,17 +17,20 @@ const {
 const pricingEngine = require('../services/pricing-engine');
 const { breaksAlertRules } = require('../services/admin-alert-compose');
 
-function createFakeKnex({ customer = null, existingLead = null, insertError = null } = {}) {
+function createFakeKnex({ customer = null, existingLead = null, visitDupLead = null, insertError = null } = {}) {
   const inserts = [];
 
   function tableChain(table) {
     const chain = {
+      join: jest.fn(() => chain),
       where: jest.fn(() => chain),
       whereNull: jest.fn(() => chain),
       whereIn: jest.fn(() => chain),
+      whereRaw: jest.fn(() => chain),
       first: jest.fn(async () => {
         if (table === 'customers') return customer;
         if (table === 'leads') return existingLead;
+        if (String(table).startsWith('lead_activities')) return visitDupLead;
         return null;
       }),
       insert: jest.fn((row) => {
@@ -157,6 +160,8 @@ describe('recordFieldSpotFlag', () => {
       serviceKey: 'pest_control',
       service: 'Pest Control',
       note: 'Ant mounds along patio edge',
+      serviceDate: '2026-12-01',
+      technicianId: 'tech-2',
     });
     expect(trx.inserts).toHaveLength(2);
     expect(trx.inserts[0]).toMatchObject({
@@ -185,6 +190,8 @@ describe('recordFieldSpotFlag', () => {
       source: 'field_spot_flag',
       serviceId: 'svc-1',
       serviceKey: 'pest_control',
+      serviceDate: '2026-12-01',
+      technicianId: 'tech-2',
       notes: 'Ant mounds along patio edge',
     });
   });
@@ -880,5 +887,117 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
       if (prevV13 === undefined) delete process.env.GATE_LAWN_V13;
       else process.env.GATE_LAWN_V13 = prevV13;
     }
+  });
+
+  test('PR 1 Send an estimate: strict lawn measuredTurfSf rule, mosquito draft, rodent/termite lead-only, visit dedupe, photo verify, and admin-only estimateId', async () => {
+    const PHOTO_ID = '11111111-2222-4333-8444-555555555555';
+
+    // 1. cleanSpotFlag validates presets, grass note, and UUID photoId; termite only permits neutral inspection label
+    expect(cleanSpotFlag({
+      serviceKey: 'lawn_care',
+      observationKey: 'thin_brown_turf',
+      grassType: 'st_augustine',
+      photoId: PHOTO_ID,
+      note: 'Back right corner',
+    })).toEqual({
+      serviceKey: 'lawn_care',
+      label: 'Lawn Care',
+      observationKey: 'thin_brown_turf',
+      observationLabel: 'Thin or brown lawn areas',
+      grassType: 'st_augustine',
+      photoId: PHOTO_ID,
+      note: 'Back right corner',
+    });
+    expect(cleanSpotFlag({ serviceKey: 'termite', observationKey: 'active_termite_infestation', photoId: '../escape' })).toEqual({
+      serviceKey: 'termite',
+      label: 'Termite Control',
+      note: null,
+    });
+    expect(cleanSpotFlag({ serviceKey: 'termite', observationKey: 'wood_moisture_check' })).toEqual({
+      serviceKey: 'termite',
+      label: 'Termite Control',
+      observationKey: 'wood_moisture_check',
+      observationLabel: 'Exterior area to inspect',
+      note: null,
+    });
+
+    // 2. Visit-keyed dedupe prevents second lead for same visit + serviceKey even without 14d open lead match
+    const dupVisitTrx = createFakeKnex({
+      customer: { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera' },
+      visitDupLead: { id: 'lead-visit-dup-1' },
+    });
+    expect(await recordFieldSpotFlag(dupVisitTrx, {
+      completed: { id: 'svc-9', customerId: 'cust-1', date: '2026-12-18' },
+      spotFlag: { serviceKey: 'mosquito', observationKey: 'standing_water', photoId: PHOTO_ID },
+      actor: { techRole: 'admin', technicianId: 'tech-1', technician: { name: 'Adam' } },
+    })).toEqual({ status: 'duplicate', leadId: 'lead-visit-dup-1' });
+    expect(dupVisitTrx.inserts).toHaveLength(0);
+
+    // 3. Server derives photoKey strictly from completed.id + photoId and stamps showPhotoToCustomer:false
+    const photoTrx = createFakeKnex({
+      customer: { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', city: 'Sarasota', zip: '34231' },
+    });
+    const rec = await recordFieldSpotFlag(photoTrx, {
+      completed: { id: 'svc-9', customerId: 'cust-1', date: '2026-12-18' },
+      spotFlag: { serviceKey: 'lawn_care', observationKey: 'spreading_weeds', grassType: 'zoysia', photoId: PHOTO_ID },
+      actor: { techRole: 'admin', technicianId: 'tech-1', technician: { name: 'Adam' } },
+    });
+    expect(rec.photoKey).toBe(`service-photos/field-findings/svc-9/${PHOTO_ID}.jpg`);
+    const meta = JSON.parse(photoTrx.inserts[1].row.metadata);
+    expect(meta.photoKey).toBe(`service-photos/field-findings/svc-9/${PHOTO_ID}.jpg`);
+    expect(meta.showPhotoToCustomer).toBe(false);
+    expect(meta.grassType).toBe('zoysia');
+
+    // 4. Lawn with lot_sqft ONLY (no measuredTurfSf) MUST defer to office scoping and NEVER write customer_turf_profiles
+    const lotOnlyKnex = createDraftFakeKnex({
+      customer: {
+        id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231',
+        property_type: 'single_family', lawn_type: 'st_augustine', property_sqft: null, lot_sqft: 12000,
+      },
+    });
+    expect(await prepareSpotFlagDraftQuote(lotOnlyKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care', grassType: 'st_augustine',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+    expect(lotOnlyKnex.inserts).toHaveLength(0);
+    expect(lotOnlyKnex.updates).toHaveLength(0);
+
+    // 5. Mosquito auto-drafts cleanly with verified lotSqFt; Rodent & Termite stay strictly lead-only
+    const mosqKnex = createDraftFakeKnex();
+    const mosqRes = await prepareSpotFlagDraftQuote(mosqKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'mosquito', service: 'Mosquito Control',
+      observationKey: 'shaded_harborage', observationLabel: 'Shaded damp mosquito areas',
+      photoId: PHOTO_ID, photoKey: `service-photos/field-findings/svc-9/${PHOTO_ID}.jpg`,
+    }, { completed: { id: 'svc-9', customerId: 'cust-1', date: '2026-12-18' }, deps: realEngineDeps });
+    expect(mosqRes).toEqual({ draftQuoteStatus: 'draft_created', draftCreated: true, estimateId: 'est-draft-1' });
+    const mosqData = JSON.parse(mosqKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data);
+    expect(mosqData.fieldSpotFlag.photoKey).toBe(`service-photos/field-findings/svc-9/${PHOTO_ID}.jpg`);
+    expect(mosqData.fieldSpotFlag.showPhotoToCustomer).toBe(false);
+    expect(mosqData.fieldSpotFlag.observationLabel).toBe('Shaded damp mosquito areas');
+
+    for (const leadOnlyKey of ['rodent', 'termite']) {
+      const k = createDraftFakeKnex();
+      expect(await prepareSpotFlagDraftQuote(k, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: leadOnlyKey, service: leadOnlyKey,
+      }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false });
+      expect(k.inserts).toHaveLength(0);
+    }
+
+    // 6. Post-commit S3 photo check drops missing photo softly; admin receives estimateId while tech never does
+    const triggerNotification = jest.fn(async () => ({ ok: true }));
+    const missingPhotoKnex = createDraftFakeKnex();
+    const adminResp = await notifyAndPrepareSpotFlag(missingPhotoKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', customerName: 'Alex Rivera',
+      serviceKey: 'mosquito', service: 'Mosquito Control',
+      photoId: PHOTO_ID, photoKey: `service-photos/field-findings/svc-9/${PHOTO_ID}.jpg`,
+    }, {
+      svc: { id: 'svc-9', customer_id: 'cust-1', scheduled_date: '2026-12-18' },
+      actor: { techRole: 'admin', technicianId: 'tech-1', technician: { name: 'Adam' } },
+      deps: { ...realEngineDeps, triggerNotification, verifyFieldFindingPhotoExists: async () => false },
+    });
+    expect(adminResp).toEqual({ status: 'created', leadId: 'lead-1', draftCreated: true, estimateId: 'est-draft-1' });
+    const droppedData = JSON.parse(missingPhotoKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data);
+    expect(droppedData.fieldSpotFlag.photoKey).toBeUndefined();
+    expect(buildTechSpotFlagResponse({ status: 'created', leadId: 'lead-1' }, { draftCreated: true, estimateId: 'est-draft-1' }, { techRole: 'technician' }))
+      .toEqual({ status: 'created', leadId: 'lead-1', draftCreated: true });
   });
 });
