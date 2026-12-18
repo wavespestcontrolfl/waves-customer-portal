@@ -29,21 +29,22 @@ const FOLLOWUP_DAY_CHIPS = [
 export function useVisitFollowUpComposerState() {
   const [reviewCustomNote, setReviewCustomNote] = useState('');
   const [reviewDelayDays, setReviewDelayDays] = useState('');
-  const [reviewChannel, setReviewChannel] = useState('sms');
+  const [reviewChannel, setReviewChannel] = useState('');
   const [reviewFollowupCount, setReviewFollowupCount] = useState('');
   const [aiSkipReason, setAiSkipReason] = useState('');
   const [followups, setFollowups] = useState([]);
   const addFollowup = () => setFollowups((prev) => [...prev, { id: `fu-${Date.now()}-${prev.length}`, delayDays: '7', text: '' }]);
   const updateFollowup = (id, patch) => setFollowups((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const removeFollowup = (id) => setFollowups((prev) => prev.filter((r) => r.id !== id));
-  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setReviewChannel('sms'); setReviewFollowupCount(''); setAiSkipReason(''); setFollowups([]); };
+  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setReviewChannel(''); setReviewFollowupCount(''); setAiSkipReason(''); setFollowups([]); };
   const restore = (draft = {}) => {
-    setReviewCustomNote(typeof draft?.reviewCustomNote === 'string' ? draft.reviewCustomNote : '');
-    setReviewDelayDays(draft?.reviewDelayDays !== undefined && draft?.reviewDelayDays !== null ? String(draft.reviewDelayDays) : '');
-    setReviewChannel(draft?.reviewChannel === 'email' ? 'email' : 'sms');
-    setReviewFollowupCount(draft?.reviewFollowupCount !== undefined && draft?.reviewFollowupCount !== null ? String(draft.reviewFollowupCount) : '');
+    const d = draft || {};
+    setReviewCustomNote(typeof d.reviewCustomNote === 'string' ? d.reviewCustomNote : '');
+    setReviewDelayDays(d.reviewDelayDays != null ? String(d.reviewDelayDays) : '');
+    setReviewChannel(['email', 'sms'].includes(d.reviewChannel) ? d.reviewChannel : '');
+    setReviewFollowupCount(d.reviewFollowupCount != null ? String(d.reviewFollowupCount) : '');
     setAiSkipReason('');
-    setFollowups(normalizeRestoredFollowups(draft?.visitFollowups));
+    setFollowups(normalizeRestoredFollowups(d.visitFollowups));
   };
   return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, reviewChannel, setReviewChannel, reviewFollowupCount, setReviewFollowupCount, aiSkipReason, setAiSkipReason, followups, addFollowup, updateFollowup, removeFollowup, reset, restore };
 }

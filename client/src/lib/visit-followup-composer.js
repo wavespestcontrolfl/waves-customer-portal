@@ -181,7 +181,7 @@ export function parseDelayDaysInput(raw) {
 
 function appendReviewAiBodyFields(out, { aiRewriteEnabled, reviewChannel, reviewFollowupCount }) {
   if (!aiRewriteEnabled) return;
-  if (reviewChannel === 'email') out.reviewChannel = 'email';
+  if (reviewChannel === 'email' || reviewChannel === 'sms') out.reviewChannel = reviewChannel;
   const parsedCount = String(reviewFollowupCount ?? '').trim();
   if (parsedCount === '0' || parsedCount === '1' || parsedCount === '2') out.reviewFollowupCount = Number(parsedCount);
 }
@@ -227,12 +227,13 @@ export function composerHasCustomReviewDays(meta, reviewDelayDays) {
 }
 
 export function visitComposerHasDraft(state) {
+  const s = state || {};
   return Boolean(
-    String(state?.reviewCustomNote || '').trim()
-    || String(state?.reviewDelayDays ?? '').trim() !== ''
-    || state?.reviewChannel === 'email'
-    || String(state?.reviewFollowupCount ?? '').trim() !== ''
-    || (Array.isArray(state?.followups) && state.followups.length > 0),
+    String(s.reviewCustomNote || '').trim()
+    || String(s.reviewDelayDays ?? '').trim() !== ''
+    || ['email', 'sms'].includes(s.reviewChannel)
+    || String(s.reviewFollowupCount ?? '').trim() !== ''
+    || (Array.isArray(s.followups) && s.followups.length > 0),
   );
 }
 
@@ -241,7 +242,7 @@ export function visitComposerDraftPayload(state) {
   return {
     reviewCustomNote: String(state?.reviewCustomNote || ''),
     reviewDelayDays: String(state?.reviewDelayDays ?? ''),
-    ...(state?.reviewChannel === 'email' ? { reviewChannel: 'email' } : {}),
+    ...(state?.reviewChannel === 'email' || state?.reviewChannel === 'sms' ? { reviewChannel: state.reviewChannel } : {}),
     ...(String(state?.reviewFollowupCount ?? '').trim() !== '' ? { reviewFollowupCount: String(state.reviewFollowupCount) } : {}),
     visitFollowups: rows.map((r, i) => ({
       id: String(r?.id || `fu-draft-${i}`),
