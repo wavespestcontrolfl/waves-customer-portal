@@ -84,10 +84,10 @@ function PhotoProofStrip({ pins, isDoc, onImageError }) {
   );
 }
 
-export function pdfVisualFailureCount({ mistingLayout, mistingFailed, exclusionStudio, exclusionFailed, satelliteFailed }) {
-  if (mistingLayout) return mistingFailed ? 1 : 0;
-  if (exclusionStudio) return exclusionFailed ? 1 : 0;
-  return satelliteFailed ? 1 : 0;
+export function pdfVisualFailureCount({ mistingLayout, mistingFailed, exclusionStudio, exclusionFailed, fieldFindingPhoto, data, fieldFindingFailed, satelliteFailed }) {
+  const base = mistingLayout ? (mistingFailed ? 1 : 0) : exclusionStudio ? (exclusionFailed ? 1 : 0) : (satelliteFailed ? 1 : 0);
+  const findingPhoto = fieldFindingPhoto || data?.fieldFindingPhoto;
+  return base + (findingPhoto?.photoUrl && fieldFindingFailed ? 1 : 0);
 }
 
 function DiagramPanels({ showAerial, studio, address, runs, pins, spread, onAerialError }) {

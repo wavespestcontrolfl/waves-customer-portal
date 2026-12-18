@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimateSendDialog from './EstimateSendDialog';
+import { etDatetimeLocalValue } from '../../lib/timezone';
 const preview = {
  id:'qa-estimate', status:'draft', editVersion:'a'.repeat(64), updatedAt:'2026-01-01T12:00:00Z',
  customerName:'QA Recipient', customerPhone:'+19415550100', customerEmail:'qa@example.invalid', address:'100 Example Court',
@@ -602,5 +603,85 @@ describe('saved estimate send confirmation',()=>{
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body.offerTreatToday).toBe(true);
+ });
+
+ it('defaults draft yard-finding estimates to next 9:00 AM ET and supports 1-tap Send now instead',async()=>{
+  const futureIso=new Date(Date.now()+30*86400000).toISOString();
+  const previewYard={
+   ...preview,
+   status:'draft',
+   fieldFinding:{
+    isYardFinding:true,
+    gateMode:'pilot',
+    hasPhoto:true,
+    photoUrl:'https://signed.example/yard.jpg',
+    showPhotoToCustomer:false,
+    photoRemoved:false,
+    observationKey:'spreading_weeds',
+    observationChoices:{spreading_weeds:'Weeds spreading in lawn'},
+    defaultScheduledAt:futureIso,
+    thirdPartyPayerWarning:null,
+   },
+  };
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'
+   ? json({sent:true,channels:{email:{ok:true,providerAccepted:true}}})
+   : json(previewYard));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  const input=await screen.findByLabelText('Send later in Eastern time');
+  expect(input).toHaveValue(etDatetimeLocalValue(futureIso));
+  expect(screen.getByRole('button',{name:'Confirm scheduled send'})).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button',{name:'Send now instead'}));
+  expect(input).toHaveValue('');
+  fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.scheduledAt).toBeNull();
+ });
+
+ it('requires loaded preview before enabling photo, locks confirm while saving, syncs editVersion, and notifies editor on cancel',async()=>{
+  const futureIso=new Date(Date.now()+30*86400000).toISOString();
+  let shown=false;
+  let resolvePhotoPost;
+  const fetcher=vi.fn((url,opts)=>{
+   if(url.includes('/field-finding-photo')&&opts?.method==='POST'){
+    const body=JSON.parse(opts.body);
+    expect(body.expectedEditVersion).toBe('edit-v1');
+    shown=body.showPhotoToCustomer===true;
+    return new Promise((resolve)=>{ resolvePhotoPost=()=>resolve(json({ok:true,editVersion:'edit-v2',fieldFinding:{showPhotoToCustomer:shown}})); });
+   }
+   if(url.endsWith('/send')&&opts?.method==='POST'){
+    return json({sent:true,channels:{email:{ok:true,providerAccepted:true}}});
+   }
+   return json({
+    ...preview,
+    status:'draft',
+    editVersion:shown?'edit-v2':'edit-v1',
+    fieldFinding:{
+     isYardFinding:true,gateMode:'pilot',hasPhoto:true,photoUrl:'https://signed.example/yard.jpg',showPhotoToCustomer:shown,photoRemoved:false,
+     observationKey:'spreading_weeds',observationChoices:{spreading_weeds:'Weeds spreading in lawn'},
+     defaultScheduledAt:futureIso,thirdPartyPayerWarning:null,
+    },
+   });
+  });
+  vi.stubGlobal('fetch',fetcher);
+  const onClose=vi.fn();
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={onClose}/>);
+  const toggle=await screen.findByRole('checkbox',{name:/Show photo to customer/i});
+  expect(toggle).toBeDisabled();
+  fireEvent.load(screen.getByAltText('Yard finding photo'));
+  expect(toggle).not.toBeDisabled();
+  fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(toggle);
+  expect(screen.getByRole('button',{name:'Cancel'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'Close'})).toBeDisabled();
+  resolvePhotoPost();
+  await waitFor(()=>expect(screen.getByRole('checkbox',{name:/Show photo to customer/i})).toBeChecked());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm scheduled send'})).not.toBeDisabled());
+  expect(screen.queryByText(/This offer changed since the editor loaded/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  expect(onClose).toHaveBeenCalledWith({fieldFindingUpdated:true});
  });
 });

@@ -18,11 +18,12 @@ const { resolveLeadPromotionalConsent, buildPhoneDripHandoff } = require('./new-
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { CUSTOMER_STAGES, whereLiveCustomer } = require('./customer-stages');
 const { mailboxPrefsWinbackBlock, emailSuppressionWinbackBlock } = require('./lead-followup-queue');
+const { estimateEditVersion } = require('./admin-estimate-persistence');
 const { FIELD_FINDING_SERVICES, FIELD_FINDING_OBSERVATIONS, cleanObservation, safeFieldFindingPhotoKey, signFieldFindingPhotoKey } = require('./field-finding-photo');
 
 const BIG_6_HOLIDAY_KEYS = new Set(['new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas']);
-// Kept false in PR 2A so SMS/email never claim an embedded photo before PR 2B wires EstimateViewPage + EstimateProposalDocument.
-const CUSTOMER_PHOTO_RENDERER_READY = false;
+// Enabled in PR 2B alongside EstimateViewPage + EstimateProposalDocument fieldFindingPhoto renderers.
+const CUSTOMER_PHOTO_RENDERER_READY = true;
 const YARD_FINDING_SMS_KEYS = Object.freeze({ noPhoto: 'estimate_sent_yard_finding', withPhoto: 'estimate_sent_yard_finding_photo' });
 const YARD_FINDING_SMS_KEY_SET = new Set(Object.values(YARD_FINDING_SMS_KEYS));
 const YARD_FINDING_EMAIL_KEY = 'estimate.yard_finding_delivery';
@@ -117,12 +118,15 @@ function resolveUpdatedFlag(flag, { showPhotoToCustomer, observationKey, removeP
   return showPhotoToCustomer === false ? { next: { ...next, showPhotoToCustomer: false }, frozenAction: 'clear' } : { next, frozenAction: 'none' };
 }
 
-async function updateFieldFindingPhotoSettings(knex, estimateId, { showPhotoToCustomer, observationKey, removePhoto = false, actor = 'admin' } = {}) {
+async function updateFieldFindingPhotoSettings(knex, estimateId, { showPhotoToCustomer, observationKey, removePhoto = false, actor = 'admin', expectedEditVersion = null } = {}) {
   if (showPhotoToCustomer === true && !gateLive()) return { ok: false, status: 403, code: 'GATE_DARK', error: 'Yard-finding customer photo sharing is turned off.' };
   const nowIso = new Date().toISOString();
   return knex.transaction(async (trx) => {
-    const row = await trx('estimates').where({ id: estimateId }).forUpdate().first('id', 'customer_id', 'address', 'estimate_data');
+    const row = await trx('estimates').where({ id: estimateId }).forUpdate().first();
     if (!row) return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Estimate not found' };
+    if (expectedEditVersion && estimateEditVersion(row) !== expectedEditVersion) {
+      return { ok: false, status: 409, code: 'ESTIMATE_REVIEW_STALE', error: 'This offer changed since the dialog loaded. Reopen it and review the current version.' };
+    }
     const data = parseJson(row.estimate_data) || {};
     if (!data.fieldSpotFlag || typeof data.fieldSpotFlag !== 'object') return { ok: false, status: 400, code: 'NOT_YARD_FINDING', error: 'This estimate has no yard-finding record.' };
     const resolved = resolveUpdatedFlag(data.fieldSpotFlag, { showPhotoToCustomer, observationKey, removePhoto, actor, nowIso, row });
@@ -131,8 +135,9 @@ async function updateFieldFindingPhotoSettings(knex, estimateId, { showPhotoToCu
     if (resolved.frozenAction === 'remove' && nextData.fieldFindingPhotoFrozen) nextData.fieldFindingPhotoFrozen = { ...nextData.fieldFindingPhotoFrozen, removed: true, removedAt: nowIso };
     else if (resolved.frozenAction === 'clear') delete nextData.fieldFindingPhotoFrozen;
     await trx('estimates').where({ id: estimateId }).update({ estimate_data: JSON.stringify(nextData), updated_at: trx.fn.now() });
+    const updatedRow = await trx('estimates').where({ id: estimateId }).first();
     const f = resolved.next;
-    return { ok: true, fieldFinding: { showPhotoToCustomer: f.showPhotoToCustomer === true, photoRemoved: f.photoRemoved === true, observationKey: f.observationKey || null, observationLabel: f.observationLabel || null } };
+    return { ok: true, editVersion: updatedRow ? estimateEditVersion(updatedRow) : null, fieldFinding: { showPhotoToCustomer: f.showPhotoToCustomer === true, photoRemoved: f.photoRemoved === true, observationKey: f.observationKey || null, observationLabel: f.observationLabel || null } };
   });
 }
 
@@ -359,7 +364,8 @@ async function prepareYardFindingScheduleData(trx, lockedRow, opts = {}) {
   const lockedData = opts.lockedData || {};
   const base = opts.receipt ? { ...lockedData, manualSendAttempts: [...(opts.priorAttempts || []), opts.receipt].slice(-(opts.historyMax || 50)) } : null;
   if (!isYf) return base ? JSON.stringify(base) : null;
-  return JSON.stringify({ ...(base || lockedData), yardFindingScheduleMeta: { scheduledWhileGateLive: gateLive() } });
+  const meta = { scheduledWhileGateLive: gateLive(), ...(opts.scheduledAtIso ? { originalScheduledAt: opts.scheduledAtIso } : {}) };
+  return JSON.stringify({ ...(base || lockedData), yardFindingScheduleMeta: meta });
 }
 async function evaluateYardFindingSendGuards(knex, estimate, opts = {}) {
   const { sendMethod = 'both', now = new Date(), isScheduledRun = false, reviewedMessages = null, deps = {} } = opts;
@@ -395,7 +401,10 @@ function yardFindingSmsSendOverrides(knex, estimate, guard) {
   const lockedIds = [...new Set([estimate.customer_id, ...(guard.matchedCustomerIds || [])].filter(Boolean).map(String))];
   const lockedSet = new Set(lockedIds);
   const providerPreSendCheck = async ({ dbi } = {}) => {
-    const sms = await queryMarketingSmsCheck(dbi || knex, estimate, estimate.customer_phone, new Date());
+    const conn = dbi || knex;
+    const visitBlock = await checkVisitAndCustomerActive(conn, estimate, getFieldSpotFlag(estimate) || {});
+    if (visitBlock) return { ok: false, code: visitBlock.code, reason: visitBlock.reason };
+    const sms = await queryMarketingSmsCheck(conn, estimate, estimate.customer_phone, new Date());
     if (!sms.ok) return { ok: false, code: sms.code, reason: sms.reason };
     return (sms.matchedCustomerIds || []).some((cid) => !lockedSet.has(String(cid)))
       ? { ok: false, code: 'YARD_FINDING_LOCK_SET_CHANGED', reason: 'Matched customer accounts changed before SMS handoff', retryable: true }
@@ -417,7 +426,10 @@ function wrapYardFindingEmailFence(fenceOpts, { estimate, yardFinding }) {
     withProviderHandoff: (dispatch) => {
       const wrapped = (database, baseCheck) => dispatch(database, async () => {
         if (baseCheck) await baseCheck();
-        const pref = await checkMarketingEmailEligibility(database || db, estimate);
+        const conn = database || db;
+        const visitBlock = await checkVisitAndCustomerActive(conn, estimate, getFieldSpotFlag(estimate) || {});
+        if (visitBlock) throw Object.assign(new Error(visitBlock.reason), { providerBoundaryBlocked: true, code: visitBlock.code });
+        const pref = await checkMarketingEmailEligibility(conn, estimate);
         if (!pref.ok) throw Object.assign(new Error(pref.reason), { providerBoundaryBlocked: true, code: pref.code });
       });
       return baseHandoff ? baseHandoff(wrapped) : wrapped(db, null);

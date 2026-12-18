@@ -292,27 +292,24 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
       },
     });
 
-    // Default PR 2A state keeps photo-claim copy disabled until PR 2B ships customer Web+PDF renderers
-    expect(pub.CUSTOMER_PHOTO_RENDERER_READY).toBe(false);
-    expect(pub.yardFindingSmsSpec(withPhotoEst)).toEqual({
-      key: 'estimate_sent_yard_finding',
-      withPhoto: false,
-      vars: { visit_day_phrase: 'on Tuesday', finding_phrase: 'an exterior area to inspect' },
-    });
-    expect(pub.yardFindingEmailVariables(withPhotoEst).yard_finding_photo_note).toBe('');
-
-    const smsNoPhoto = pub.yardFindingSmsSpec(noPhotoEst, { rendererReady: true });
-    expect(smsNoPhoto).toEqual({
+    // PR 2B ships customer Web+PDF renderers so with-photo copy is active when photo is approved
+    expect(pub.CUSTOMER_PHOTO_RENDERER_READY).toBe(true);
+    expect(pub.yardFindingSmsSpec(noPhotoEst)).toEqual({
       key: 'estimate_sent_yard_finding',
       withPhoto: false,
       vars: { visit_day_phrase: 'on Tuesday', finding_phrase: 'lawn care needs' },
     });
-    const smsWithPhoto = pub.yardFindingSmsSpec(withPhotoEst, { rendererReady: true });
-    expect(smsWithPhoto).toEqual({
+    expect(pub.yardFindingEmailVariables(noPhotoEst).yard_finding_photo_note).toBe('');
+    expect(pub.yardFindingSmsSpec(withPhotoEst)).toEqual({
       key: 'estimate_sent_yard_finding_photo',
       withPhoto: true,
       vars: { visit_day_phrase: 'on Tuesday', finding_phrase: 'an exterior area to inspect' },
     });
+    expect(pub.yardFindingEmailVariables(withPhotoEst).yard_finding_photo_note).toContain('photo');
+
+    // Explicit rendererReady: false fallback still suppresses photo-claim copy cleanly
+    expect(pub.yardFindingSmsSpec(withPhotoEst, { rendererReady: false }).withPhoto).toBe(false);
+    expect(pub.yardFindingEmailVariables(withPhotoEst, { rendererReady: false }).yard_finding_photo_note).toBe('');
 
     // Verify seeded SMS templates against copy rules
     const noPhotoBody = MIGRATION_COPY.SMS_TEMPLATES.find((t) => t.template_key === 'estimate_sent_yard_finding').body;
@@ -531,6 +528,8 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     expect(await overrides.providerPreSendCheck({ dbi: okKnex })).toEqual({ ok: true });
     expect(await overrides.providerPreSendCheck({ dbi: cappedKnex })).toMatchObject({ ok: false, code: 'FLORIDA_3_PER_24H_CAP' });
     const driftedKnex = makeMockKnex({
+      scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'completed', service_address_line1: '100 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
       'customers as c_list': [
         { id: 'cust-1', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: 'sms', marketing_sms_consent_phone: '(941) 555-0199' },
         { id: 'cust-new-race', phone: '(941) 555-0199', sms_enabled: true, marketing_offers: true, marketing_channel: 'sms', marketing_sms_consent_phone: '(941) 555-0199' },
@@ -538,6 +537,11 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
       sms_log: { cnt: 0 },
     });
     expect(await overrides.providerPreSendCheck({ dbi: driftedKnex })).toMatchObject({ ok: false, code: 'YARD_FINDING_LOCK_SET_CHANGED', retryable: true });
+    const reopenedMidFlightKnex = makeMockKnex({
+      scheduled_services: { id: 'visit-42', customer_id: 'cust-1', status: 'in_progress' },
+      customers: { id: 'cust-1', deleted_at: null, active: true, pipeline_stage: 'active_customer', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' },
+    });
+    expect(await overrides.providerPreSendCheck({ dbi: reopenedMidFlightKnex })).toMatchObject({ ok: false, code: 'YARD_FINDING_VISIT_NOT_COMPLETED' });
 
     // 8. Turning gate OFF refuses reviewed/scheduled yard-finding sends (never bypasses consent)
     delete process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS;
@@ -570,6 +574,8 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     await expect(okFence.withProviderHandoff(async (_db, check) => check())).resolves.toBeUndefined();
     const optOutFence = pub.wrapYardFindingEmailFence({ withProviderHandoff: (fn) => fn(emailOptOutKnex, null) }, { estimate: est, yardFinding: true });
     await expect(optOutFence.withProviderHandoff(async (_db, check) => check())).rejects.toMatchObject({ providerBoundaryBlocked: true, code: 'NO_MARKETING_EMAIL_CONSENT' });
+    const reopenedEmailFence = pub.wrapYardFindingEmailFence({ withProviderHandoff: (fn) => fn(reopenedMidFlightKnex, null) }, { estimate: est, yardFinding: true });
+    await expect(reopenedEmailFence.withProviderHandoff(async (_db, check) => check())).rejects.toMatchObject({ providerBoundaryBlocked: true, code: 'YARD_FINDING_VISIT_NOT_COMPLETED' });
   });
 
   test('yard-finding estimates are excluded from noVisitLine, weekly Second-Look/Win-Back drips, and PDF fingerprint excludes expiring URL', () => {
@@ -660,8 +666,8 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     // 5. Schedule-time validation rejects grouped/proposal/CC schedules and preserves gate-OFF standard schedules
     delete process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS;
     const rawEst = makeEstimate();
-    const darkSchedJson = await pub.prepareYardFindingScheduleData(baseKnex, rawEst, { lockedData: JSON.parse(rawEst.estimate_data) });
-    expect(JSON.parse(darkSchedJson).yardFindingScheduleMeta).toEqual({ scheduledWhileGateLive: false });
+    const darkSchedJson = await pub.prepareYardFindingScheduleData(baseKnex, rawEst, { lockedData: JSON.parse(rawEst.estimate_data), scheduledAtIso: '2026-12-16T14:00:00Z' });
+    expect(JSON.parse(darkSchedJson).yardFindingScheduleMeta).toEqual({ scheduledWhileGateLive: false, originalScheduledAt: '2026-12-16T14:00:00Z' });
     const darkScheduledEst = { ...rawEst, scheduled_at: '2026-12-16T14:00:00Z', estimate_data: darkSchedJson };
     const darkRun = await pub.evaluateYardFindingSendGuards(baseKnex, darkScheduledEst, { sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z'), isScheduledRun: true });
     expect(darkRun.ok).toBe(true);
@@ -670,10 +676,13 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     await expect(pub.prepareYardFindingScheduleData(baseKnex, rawEst, { ccEmails: ['x@example.com'] }))
       .rejects.toMatchObject({ code: 'YARD_FINDING_CC_UNSUPPORTED', statusCode: 409 });
 
-    // 6. Operational delivery stamps never alter estimateOfferVersion
+    // 6. Operational delivery stamps never alter estimateOfferVersion, and stale expectedEditVersion blocks photo toggle
     const { estimateOfferVersion } = require('../services/estimate-offer-version');
     const vBefore = estimateOfferVersion(rawEst);
     const stamped = { ...rawEst, estimate_data: JSON.stringify({ ...JSON.parse(rawEst.estimate_data), fieldFindingPhotoFrozen: { version: 1 }, yardFindingScheduleMeta: { scheduledWhileGateLive: true } }) };
     expect(estimateOfferVersion(stamped)).toBe(vBefore);
+    process.env.GATE_FIELD_FINDING_ESTIMATE_PHOTOS = 'pilot';
+    const staleToggle = await pub.updateFieldFindingPhotoSettings(makeMockKnex({ estimates: rawEst }), 'est-1', { showPhotoToCustomer: true, expectedEditVersion: 'wrong-version' });
+    expect(staleToggle).toMatchObject({ ok: false, status: 409, code: 'ESTIMATE_REVIEW_STALE' });
   });
 });
