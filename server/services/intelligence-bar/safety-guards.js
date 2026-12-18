@@ -61,11 +61,11 @@ function sanitizeSmsDraft(text) {
     return `__WAVES_URL_${urls.length - 1}__`;
   });
   const cleaned = tokenized
+    .replace(new RegExp(LEGACY_BRAND_RE.source, 'gi'), 'Waves')
+    .replace(new RegExp(FULL_NAME_SMS_RE.source, 'gi'), 'Waves')
     .replace(SMS_LINE_SIGNOFF_RE, '')
     .replace(SMS_CLOSING_SIGNOFF_RE, (_, lead) => (lead === ',' ? '' : lead))
     .replace(SMS_INLINE_SIGNOFF_RE, '')
-    .replace(new RegExp(LEGACY_BRAND_RE.source, 'gi'), 'Waves')
-    .replace(new RegExp(FULL_NAME_SMS_RE.source, 'gi'), 'Waves')
     .trim();
   return cleaned.replace(/__WAVES_URL_(\d+)__/g, (_, i) => urls[Number(i)] || '');
 }
@@ -77,7 +77,12 @@ function stripHandTypedEmailSignOff(text) {
 }
 
 const { appendSavedGmailSignatureHtml } = require('../email/send-message');
-const { phoneIdentityKey, isLikelyE164 } = require('../../utils/phone');
+const { phoneIdentityKey, phoneMatchDigits } = require('../../utils/phone');
+
+function isUsableReplacementPhone(raw) {
+  const text = String(raw || '').trim();
+  return Boolean(text && /^[\d\s().+-]+$/.test(text) && phoneMatchDigits(text).length > 0);
+}
 
 function nameFieldChanges(currentRow, updates, key) {
   if (!Object.prototype.hasOwnProperty.call(updates, key)) return false;
@@ -91,13 +96,13 @@ function solePhoneLossRefusal(currentRow, updates) {
   const oldKey = phoneIdentityKey(currentRow.phone);
   if (!oldKey) return null;
   const newKey = phoneIdentityKey(updates.phone);
-  if (newKey === oldKey) return null;
+  if (newKey === oldKey && isUsableReplacementPhone(updates.phone)) return null;
 
   const slotKeys = SERVICE_CONTACT_PHONE_COLS.map((c) => phoneIdentityKey(currentRow[c])).filter(Boolean);
   if (slotKeys.includes(oldKey)) return null;
 
   let reason = null;
-  if (!newKey || !isLikelyE164(updates.phone)) {
+  if (!newKey || !isUsableReplacementPhone(updates.phone)) {
     reason = 'clearing or replacing the primary phone with an incomplete number leaves no usable copy on the account';
   } else if (nameFieldChanges(currentRow, updates, 'first_name') || nameFieldChanges(currentRow, updates, 'last_name')) {
     reason = 'swapping the account holder without saving their phone to a service contact slot';

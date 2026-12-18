@@ -81,6 +81,9 @@ describe('SMS brand & unsigned enforcement', () => {
     expect(SafetyGuards.sanitizeSmsDraft('See you Monday, thanks, Adam')).toBe('See you Monday');
     expect(SafetyGuards.sanitizeSmsDraft('See you Monday—Waves')).toBe('See you Monday');
     expect(SafetyGuards.sanitizeSmsDraft('We are on the way - Waves (941) 297-5749')).toBe('We are on the way');
+    const cleanedLegacy = SafetyGuards.sanitizeSmsDraft('See you Monday.\nThanks,\nWaves Pest Control & Lawn Care');
+    expect(cleanedLegacy).toBe('See you Monday.');
+    expect(SafetyGuards.smsBrandRefusal(cleanedLegacy)).toBeNull();
   });
 
   test('send_sms and sendSmsProposalRefusal refuse brand-violating texts before hitting Twilio', async () => {
@@ -298,8 +301,8 @@ describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () 
     expect(res).toMatchObject({ failed: true, modelResult: { code: 'sole_phone_loss_blocked' } });
   });
 
-  test('blocks blanking primary phone, incomplete phone replacements, swapping holder name + phone, and promoting a service contact phone over sole holder phone', () => {
-    for (const badPhone of ['', '0', '123']) {
+  test('blocks blanking primary phone, incomplete/malformed phone replacements, swapping holder name + phone, and promoting a service contact phone over sole holder phone', () => {
+    for (const badPhone of ['', '0', '123', '9415550199 ext 123']) {
       expect(SafetyGuards.solePhoneLossRefusal(alexRow, { phone: badPhone })).toMatchObject({
         code: 'sole_phone_loss_blocked',
         error: expect.stringContaining('+16145550101'),
@@ -319,8 +322,9 @@ describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () 
     });
   });
 
-  test('allows ordinary same-person phone corrections and swaps when the old phone is already saved in service_contact2_phone', () => {
+  test('allows ordinary same-person phone corrections (including formatted US numbers) and swaps when the old phone is already saved in service_contact2_phone', () => {
     expect(SafetyGuards.solePhoneLossRefusal(alexRow, { phone: '+19415550199' })).toBeNull();
+    expect(SafetyGuards.solePhoneLossRefusal(alexRow, { phone: '(941) 555-0199' })).toBeNull();
     const backedUp = { ...alexRow, service_contact2_phone: '+16145550101' };
     expect(SafetyGuards.solePhoneLossRefusal(backedUp, { first_name: 'Adeia', phone: '+19415550102' })).toBeNull();
   });
