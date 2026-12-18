@@ -1236,6 +1236,7 @@ router.get('/opportunities/detail', async (req, res, next) => {
     try {
       const rankData = await db('seo_rank_history as rh')
         .join('seo_target_keywords as kw', 'rh.keyword_id', 'kw.id')
+        .whereRaw(RankTracker._private.snapshotMatchesKeywordSql('rh', 'kw'))
         .whereBetween('rh.organic_position', [4, 20])
         .whereNotNull('rh.organic_position')
         .select(
@@ -1324,6 +1325,7 @@ router.get('/keywords/manage', async (req, res, next) => {
       try {
         latestRank = await db('seo_rank_history')
           .where('keyword_id', kw.id)
+          .whereRaw("(COALESCE(serp_features->>'query_key', '') = '' OR serp_features->>'query_key' = ?)", [RankTracker._private.serpQueryKey(kw)])
           .orderBy('check_date', 'desc')
           .first();
       } catch (_) { /* rank table may not have data */ }
@@ -1363,28 +1365,48 @@ router.post('/keywords/manage', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+const KEYWORD_DIRECT_FIELDS = [
+  ['city', 'primary_city'], ['service', 'service_category'], ['status', 'status'],
+  ['notes', 'notes'], ['content_url', 'content_url'], ['has_content', 'has_content'],
+  ['current_position', 'current_position'], ['best_position', 'best_position'], ['target_url', 'target_url'],
+];
+
+function buildKeywordUpdates(body) {
+  const updates = { updated_at: db.fn.now() };
+  if (body.keyword !== undefined) updates.keyword = body.keyword.trim();
+  if (body.priority !== undefined) updates.priority = Math.max(1, Math.min(3, parseInt(body.priority)));
+  if (body.search_volume !== undefined) { updates.monthly_volume = body.search_volume; updates.search_volume = body.search_volume; }
+  if (body.difficulty !== undefined) updates.difficulty = Math.max(0, Math.min(100, parseInt(body.difficulty)));
+  for (const [src, dest] of KEYWORD_DIRECT_FIELDS) {
+    if (body[src] !== undefined) updates[dest] = body[src];
+  }
+  return updates;
+}
+
 // PUT /api/admin/seo/keywords/manage/:id — update keyword
 router.put('/keywords/manage/:id', requireAdmin, async (req, res, next) => {
   try {
-    const { keyword, city, service, priority, search_volume, difficulty, status, notes, content_url, has_content, current_position, best_position, target_url } = req.body;
-
-    const updates = {};
-    if (keyword !== undefined) updates.keyword = keyword.trim();
-    if (city !== undefined) updates.primary_city = city;
-    if (service !== undefined) updates.service_category = service;
-    if (priority !== undefined) updates.priority = Math.max(1, Math.min(3, parseInt(priority)));
-    if (search_volume !== undefined) { updates.monthly_volume = search_volume; updates.search_volume = search_volume; }
-    if (difficulty !== undefined) updates.difficulty = Math.max(0, Math.min(100, parseInt(difficulty)));
-    if (status !== undefined) updates.status = status;
-    if (notes !== undefined) updates.notes = notes;
-    if (content_url !== undefined) updates.content_url = content_url;
-    if (has_content !== undefined) updates.has_content = has_content;
-    if (current_position !== undefined) updates.current_position = current_position;
-    if (best_position !== undefined) updates.best_position = best_position;
-    if (target_url !== undefined) updates.target_url = target_url;
-    updates.updated_at = db.fn.now();
-
-    const [updated] = await db('seo_target_keywords').where('id', req.params.id).update(updates).returning('*');
+    const updates = buildKeywordUpdates(req.body);
+    const updated = await db.transaction(async (trx) => {
+      const before = await trx('seo_target_keywords').where('id', req.params.id).forUpdate().first();
+      if (!before) return null;
+      const beforeKey = RankTracker._private.serpQueryKey(before);
+      const queryChanged = beforeKey !== RankTracker._private.serpQueryKey({ ...before, ...updates });
+      if (queryChanged) {
+        if (req.body.current_position === undefined) updates.current_position = null;
+        if (req.body.best_position === undefined) updates.best_position = null;
+      }
+      const [row] = await trx('seo_target_keywords').where('id', req.params.id).update(updates).returning('*');
+      if (queryChanged) {
+        await trx('seo_rank_history')
+          .where('keyword_id', row.id)
+          .whereRaw("COALESCE(serp_features->>'query_key', '') = ''")
+          .update({
+            serp_features: trx.raw("COALESCE(serp_features, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ query_key: beforeKey })]),
+          });
+      }
+      return row;
+    });
     if (!updated) return res.status(404).json({ error: 'Keyword not found' });
 
     res.json({ keyword: updated });
