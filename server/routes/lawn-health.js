@@ -154,11 +154,53 @@ function photoAssessmentLookupCriteria(customerId, assessmentId) {
 // customer-wide (no extra property reads, no echo — never dressed as the
 // selected house's). No selection / single home = the reader's own default.
 async function lawnSessionScope(req, propertyHistoryEnabled) {
-  if (!propertyHistoryEnabled) return { sessionPropertyId: undefined, scopeEcho: {} };
-  const { resolveSessionScope, resolvedScopePayload } = require('../services/account-properties');
-  const scope = await resolveSessionScope(req);
-  const sessionPropertyId = scope?.enabled && scope.scoped && scope.property ? scope.property.id : undefined;
-  return { sessionPropertyId, scopeEcho: scope?.enabled ? { propertyScope: resolvedScopePayload(scope) } : {} };
+  const { isContactIdentity } = require('../services/contact-capabilities');
+  const isContact = isContactIdentity(req);
+  if (!propertyHistoryEnabled && !isContact) {
+    return { sessionPropertyId: undefined, scopeEcho: {}, usePropertyHistory: false, closed: false };
+  }
+  const { sessionRecordScope, scopeEchoForRequest } = require('../services/contact-session-projection');
+  const scope = await sessionRecordScope(req);
+  const scoped = Boolean(scope?.scoped);
+  const propertyId = scope?.enabled && scoped && scope.property ? scope.property.id : undefined;
+  const closed = Boolean(isContact && scoped && (scope.closed || !propertyId));
+  return {
+    sessionPropertyId: propertyId,
+    scopeEcho: scope?.enabled ? { propertyScope: scopeEchoForRequest(req, scope) } : {},
+    usePropertyHistory: Boolean(propertyHistoryEnabled || (isContact && scoped)),
+    closed,
+  };
+}
+
+async function loadScopedLawnDashboardData(req, customerId) {
+  const propertyHistoryEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
+  const { sessionPropertyId, scopeEcho, usePropertyHistory, closed } = await lawnSessionScope(req, propertyHistoryEnabled);
+  const historyReader = usePropertyHistory ? require('../services/lawn-assessment-history') : null;
+  let eligibleVisitIds;
+  if (historyReader) {
+    eligibleVisitIds = closed
+      ? []
+      : await historyReader.eligibleVisitIds(await historyReader.visitEligibility({ customerId, propertyId: sessionPropertyId }, db), db);
+  }
+  let assessments = [];
+  if (!closed) {
+    assessments = usePropertyHistory
+      ? (await historyReader.latestForCustomer(customerId, { propertyId: sessionPropertyId }, db)).map((row) => ({ ...row, service_date: row.visit_date }))
+      : await db('lawn_assessments').where({ customer_id: customerId, confirmed_by_tech: true }).orderBy('service_date', 'asc');
+  }
+  return { usePropertyHistory, sessionPropertyId, scopeEcho, closed, eligibleVisitIds, assessments };
+}
+
+async function contactAssessmentPermitted(req, customerId, assessmentId) {
+  const { isContactIdentity } = require('../services/contact-capabilities');
+  if (!isContactIdentity(req)) return true;
+  const { contactRecordScope } = require('../services/contact-session-projection');
+  const scope = await contactRecordScope(req);
+  if (!scope || !scope.scoped) return true;
+  if (scope.closed || !scope.property?.id) return false;
+  const historyReader = require('../services/lawn-assessment-history');
+  const allowed = await historyReader.latestForCustomer(customerId, { propertyId: scope.property.id }, db);
+  return allowed.some((row) => String(row.id) === String(assessmentId));
 }
 
 // =========================================================================
@@ -172,12 +214,7 @@ router.get('/:customerId', async (req, res, next) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    const propertyHistoryEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
-    const historyReader = propertyHistoryEnabled ? require('../services/lawn-assessment-history') : null;
-    const { sessionPropertyId, scopeEcho } = await lawnSessionScope(req, propertyHistoryEnabled);
-    const eligibleVisitIds = historyReader
-      ? await historyReader.eligibleVisitIds(await historyReader.visitEligibility({ customerId, propertyId: sessionPropertyId }, db), db)
-      : undefined;
+    const { usePropertyHistory, sessionPropertyId, scopeEcho, closed, eligibleVisitIds, assessments } = await loadScopedLawnDashboardData(req, customerId);
 
     // Mowing height-of-cut (independent of a vision assessment) — latest reading
     // + trend for the card. Fail-soft helpers → null when none / feature off.
@@ -186,20 +223,15 @@ router.get('/:customerId', async (req, res, next) => {
       await getTurfHeightTrend(customerId, 12, db, null, { eligibleVisitIds }),
     );
 
-    // Get all confirmed assessments
-    const assessments = propertyHistoryEnabled
-      ? (await historyReader.latestForCustomer(customerId, { propertyId: sessionPropertyId }, db)).map((row) => ({ ...row, service_date: row.visit_date }))
-      : await db('lawn_assessments')
-      .where({ customer_id: customerId, confirmed_by_tech: true })
-      .orderBy('service_date', 'asc');
-
     if (!assessments.length) {
       // Under a session property the pending probe is that house's too — a
       // customer-wide probe would answer another house's draft/program under
       // an echo that vouches for the shown house.
-      const pending = await db('lawn_assessments')
-        .where({ customer_id: customerId, ...(sessionPropertyId ? { property_id: sessionPropertyId } : {}) })
-        .orderBy('service_date', 'asc');
+      const pending = closed
+        ? []
+        : await db('lawn_assessments')
+          .where({ customer_id: customerId, ...(sessionPropertyId ? { property_id: sessionPropertyId } : {}) })
+          .orderBy('service_date', 'asc');
 
       return res.json({
         ...scopeEcho,
@@ -368,7 +400,7 @@ router.get('/:customerId', async (req, res, next) => {
       // customer assessment): under a per-property read it would sit house
       // A's score next to house B's benchmark — omitted when a session
       // property was applied (GitHub codex #4322 r0 P1).
-      neighborBenchmark: propertyHistoryEnabled && sessionPropertyId ? null : normalizeNeighborBenchmark(neighborBenchmark),
+      neighborBenchmark: usePropertyHistory && sessionPropertyId ? null : normalizeNeighborBenchmark(neighborBenchmark),
       mowingHeight,
       assessmentCount: assessments.length,
       nextMilestone: assessments.length < 3
@@ -392,10 +424,14 @@ router.get('/:customerId/history', async (req, res, next) => {
     }
 
     const propertyHistoryEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
-    const { sessionPropertyId: historyPropertyId, scopeEcho: historyEcho } = await lawnSessionScope(req, propertyHistoryEnabled);
-    const assessments = propertyHistoryEnabled ? await require('../services/lawn-assessment-history').latestForCustomer(customerId, { propertyId: historyPropertyId }, db) : await db('lawn_assessments')
-      .where({ customer_id: customerId, confirmed_by_tech: true })
-      .orderBy('service_date', 'asc');
+    const { sessionPropertyId: historyPropertyId, scopeEcho: historyEcho, usePropertyHistory, closed } = await lawnSessionScope(req, propertyHistoryEnabled);
+    const assessments = closed
+      ? []
+      : usePropertyHistory
+        ? await require('../services/lawn-assessment-history').latestForCustomer(customerId, { propertyId: historyPropertyId }, db)
+        : await db('lawn_assessments')
+          .where({ customer_id: customerId, confirmed_by_tech: true })
+          .orderBy('service_date', 'asc');
 
     // Get best photo for each assessment
     const assessmentIds = assessments.map(a => a.id);
@@ -436,6 +472,10 @@ router.get('/:customerId/photos/:assessmentId', async (req, res, next) => {
 
     if (customerId !== req.customerId) {
       return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    if (!(await contactAssessmentPermitted(req, customerId, assessmentId))) {
+      return res.status(404).json({ error: 'Assessment not found' });
     }
 
     const assessment = await db('lawn_assessments')

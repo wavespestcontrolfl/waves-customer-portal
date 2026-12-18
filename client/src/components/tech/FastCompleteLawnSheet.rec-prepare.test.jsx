@@ -105,10 +105,18 @@ const pastSettle = () => act(async () => { await new Promise((resolve) => { setT
 async function analyze() {
   const input = await screen.findByLabelText('Add turf photos');
   await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-  fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByLabelText('Slot for photo 1');
-  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-  await screen.findByLabelText('Density score');
+  fireEvent.change(input, {
+    target: {
+      files: [
+        new File(['a'], 'a.jpg', { type: 'image/jpeg' }),
+        new File(['b'], 'b.jpg', { type: 'image/jpeg' }),
+      ],
+    },
+  });
+  await screen.findByLabelText('Slot for photo 2');
+  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+  }
 }
 async function confirmAssessment() {
   await analyze();

@@ -128,7 +128,7 @@ async function putVisitOnHold({
   const cleaned = cleanNote(note);
   const result = await conn.transaction(async (trx) => {
     const row = await trx('scheduled_services').where({ id: visitId }).forUpdate()
-      .first('id', 'status', 'held_at', 'customer_id', 'scheduled_date', 'reservation_expires_at', 'visit_id');
+      .first('id', 'status', 'held_at', 'customer_id', 'scheduled_date', 'technician_id', 'reservation_expires_at', 'visit_id');
     if (!row) throw holdError(404, 'not_found', 'Scheduled service not found');
     if (scopeReq) {
       const { technicianLiveVisitFilter } = require('./technician-visit-scope');
@@ -170,6 +170,9 @@ async function putVisitOnHold({
       resolution: 'held',
       resolvedBy: heldBy || 'system',
       trx,
+    });
+    await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesAfterLeave(trx, {
+      date: row.scheduled_date, technicianId: row.technician_id, reason: 'visit_held',
     });
     return { changed: true, visitId: row.id, heldAt: now, customerId: row.customer_id };
   });

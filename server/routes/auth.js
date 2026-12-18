@@ -195,7 +195,24 @@ async function holderLoginIdentity(phone) {
 // What /auth/me and verify-code tell the client about WHO is signed in.
 function actorPayload(contact) {
   if (!contact) return { kind: 'holder' };
-  return { kind: 'contact', slot: contact.slot, name: contact.name || '', phone: contact.phone, email: contact.email || '' };
+  const base = { kind: 'contact', slot: contact.slot, name: contact.name || '', phone: contact.phone, email: contact.email || '' };
+  if (!require('../config/feature-gates').contactFullAccessLive?.()) return base;
+  return {
+    ...base,
+    accessLevel: contact.accessLevel === 'full_access' ? 'full_access' : 'view_only',
+  };
+}
+
+async function resolveContactAccessForLogin(customer, contact) {
+  if (!contact || !customer) return contact;
+  const { isSecondaryProfile, withAccountPrimaryContact } = require('../services/customer-contact');
+  const { hasStoredFullAccessGrant, activeFullAccessGrant } = require('../services/contact-access-grants');
+  let effectiveCustomer = customer;
+  if (isSecondaryProfile(customer) && hasStoredFullAccessGrant(customer, contact.phoneKey)) {
+    effectiveCustomer = await withAccountPrimaryContact(customer);
+  }
+  const grant = activeFullAccessGrant(effectiveCustomer, contact.phoneKey);
+  return grant ? { ...contact, accessLevel: 'full_access' } : contact;
 }
 
 // The signed-in identity. For a CONTACT session (GATE_CONTACT_LOGIN) that is
@@ -496,7 +513,7 @@ router.post('/verify-code', verifyCodeLimiter, async (req, res, next) => {
       return res.status(401).json(invalidResponse);
     }
 
-    const contact = identity.contact || null;
+    const contact = await resolveContactAccessForLogin(customer, identity.contact || null);
     const contactKey = contact ? contact.phoneKey : null;
     const accountId = accountIdForCustomer(customer);
     // A contact's family is minted under the row's lock with the slot
@@ -506,6 +523,7 @@ router.post('/verify-code', verifyCodeLimiter, async (req, res, next) => {
       ? await createContactRefreshSession(customer.id, accountId, contactKey)
       : await createRefreshSession(customer.id, accountId);
     if (!refreshSession) return res.status(401).json(invalidResponse);
+    require('../services/contact-access-grants').touchContactGrantIfFullAccess(customer, contact);
     const token = generateToken(customer.id, accountId, refreshSession.familyId, { contactKey });
     const refreshToken = refreshSession.refreshToken;
 
@@ -548,6 +566,9 @@ router.post('/refresh', refreshLimiter, async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid refresh token', code });
     }
 
+    if (rotated.contactKey) {
+      void require('../services/contact-access-grants').touchFullAccessLastUsed(rotated.customer, rotated.contactKey);
+    }
     const newToken = generateToken(rotated.customer.id, rotated.accountId, rotated.familyId, {
       propertyId: rotated.propertyId || null,
       contactKey: rotated.contactKey || null,
@@ -588,6 +609,52 @@ router.post('/logout', refreshLimiter, async (req, res, next) => {
   }
 });
 
+async function buildContactMePayload(req, customer) {
+  const contact = req.contactSession;
+  const { contactRecordScope, contactAddress, CONTACT_PROPERTY_SCOPE_ECHO } = require('../services/contact-session-projection');
+  const { isViewOnlyContact, contactCapabilities } = require('../services/contact-capabilities');
+  const baseContactPayload = {
+    ...authCustomerPayload(customer, contact),
+    // The house the contact's reads are scoped to, not the row's address
+    // (a retired saved primary — codex #6363 r20 P2).
+    address: contactAddress(customer, await contactRecordScope(req)),
+    memberSince: customer.member_since,
+    cancelled: false,
+    cancelledAt: null,
+    actor: actorPayload(contact),
+    notificationPrefs: null,
+    propertyScope: CONTACT_PROPERTY_SCOPE_ECHO,
+  };
+  if (isViewOnlyContact(req)) return baseContactPayload;
+  const { isPayerWalletLocked } = require('../services/contact-access-grants');
+  const [annualPrepay, creditLedger, payerWalletLocked] = await Promise.all([
+    annualPrepayForCustomer(customer.id),
+    CustomerCredit.getLedger(customer.id, { limit: 100 }).catch(() => []),
+    isPayerWalletLocked(customer.id).catch(() => true),
+  ]);
+  return {
+    ...baseContactPayload,
+    property: {
+      lawnType: customer.lawn_type,
+      propertySqFt: customer.property_sqft,
+      lotSqFt: customer.lot_sqft,
+      bedSqFt: customer.bed_sqft,
+      palmCount: customer.palm_count,
+      canopyType: customer.canopy_type,
+    },
+    tier: customer.waveguard_tier,
+    monthlyRate: customer.monthly_rate != null ? parseFloat(customer.monthly_rate) : null,
+    referralCode: customer.referral_code,
+    accountCredit: CustomerCredit.round2(customer.account_credits || 0),
+    autoApplyAccountCredit: customer.auto_apply_account_credit === true,
+    profileEdit: false,
+    credits: CustomerCredit.portalCreditsFromLedger(creditLedger),
+    annualPrepay,
+    payerWalletLocked,
+    capabilities: contactCapabilities(req),
+  };
+}
+
 // =========================================================================
 // GET /api/auth/me — Get current authenticated customer
 // =========================================================================
@@ -597,27 +664,7 @@ router.post('/logout', refreshLimiter, async (req, res, next) => {
 router.get('/me', authenticate, async (req, res, next) => {
   try {
   const customer = req.customer;
-  // Contact session (GATE_CONTACT_LOGIN): the contact's own identity on the
-  // property they are a contact for. No referral code, credits, prepay,
-  // rate, or the holder's own phone/email — nothing the Billing / Refer
-  // tabs would render — and no holder notification prefs (the contact's
-  // choices live on /notifications/contact-preferences).
-  if (req.contactSession) {
-    const contact = req.contactSession;
-    const { contactRecordScope, contactAddress, CONTACT_PROPERTY_SCOPE_ECHO } = require('../services/contact-session-projection');
-    return res.json({
-      ...authCustomerPayload(customer, contact),
-      // The house the contact's reads are scoped to, not the row's address
-      // (a retired saved primary — codex #6363 r20 P2).
-      address: contactAddress(customer, await contactRecordScope(req)),
-      memberSince: customer.member_since,
-      cancelled: false,
-      cancelledAt: null,
-      actor: actorPayload(contact),
-      notificationPrefs: null,
-      propertyScope: CONTACT_PROPERTY_SCOPE_ECHO,
-    });
-  }
+  if (req.contactSession) return res.json(await buildContactMePayload(req, customer));
   const [prefs, annualPrepay, creditLedger] = await Promise.all([
     db('notification_prefs').where({ customer_id: customer.id }).first().catch(() => null),
     annualPrepayForCustomer(customer.id),
@@ -706,15 +753,32 @@ router.get('/me', authenticate, async (req, res, next) => {
 // property's customer row; every automatic apply seam reads this flag
 // (customer-credit.applyAccountCreditToInvoice).
 // =========================================================================
-router.put('/credit-preference', authenticate, async (req, res, next) => {
-  try {
-    const schema = Joi.object({ autoApplyAccountCredit: Joi.boolean().required() });
-    const { autoApplyAccountCredit } = await schema.validateAsync(req.body || {});
+async function saveCreditPreference(req, autoApplyAccountCredit) {
+  if (!require('../services/contact-capabilities').isContactIdentity(req)) {
     await db('customers')
       .where({ id: req.customer.id })
       .update({ auto_apply_account_credit: autoApplyAccountCredit, updated_at: db.fn.now() });
+    return;
+  }
+  await db.transaction(async (trx) => {
+    await require('../services/contact-access-grants').assertContactAutopayAuthorizedInTx(trx, req);
+    await trx('customers')
+      .where({ id: req.customer.id })
+      .update({ auto_apply_account_credit: autoApplyAccountCredit, updated_at: trx.fn.now() });
+  });
+}
+
+router.put('/credit-preference', authenticate, (req, res, next) => require('../services/contact-access-grants').requireContactWalletUnlocked(req, res, next), async (req, res, next) => {
+  try {
+    const schema = Joi.object({ autoApplyAccountCredit: Joi.boolean().required() });
+    const { autoApplyAccountCredit } = await schema.validateAsync(req.body || {});
+    await saveCreditPreference(req, autoApplyAccountCredit);
+    require('../services/contact-access-grants').notifyHolderIfContact(
+      req,
+      autoApplyAccountCredit ? 'turned on automatic account credit application' : 'turned off automatic account credit application',
+    );
     res.json({ autoApplyAccountCredit });
-  } catch (err) { next(err); }
+  } catch (err) { require('../services/contact-access-grants').sendContactAccessError(err, res, next); }
 });
 
 // =========================================================================
@@ -837,7 +901,8 @@ router.post('/select-property', authenticate, async (req, res, next) => {
         return sendSelectPropertyRotationError(res, switched);
       }
       const contactToken = generateToken(target.id, switched.accountId, switched.familyId, { contactKey: req.contactSession.phoneKey });
-      const targetContact = findServiceContactSlotByPhoneKey(target, req.contactSession.phoneKey);
+      const rawTargetContact = findServiceContactSlotByPhoneKey(target, req.contactSession.phoneKey);
+      const targetContact = await resolveContactAccessForLogin(target, rawTargetContact);
       return res.json({
         token: contactToken,
         refreshToken: switched.refreshToken,

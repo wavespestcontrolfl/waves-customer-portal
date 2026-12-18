@@ -187,6 +187,78 @@ async function loadBaselineFrontPhotoForVisit(scheduledService, currentAssessmen
   return url ? { url, date } : null;
 }
 
+const LAST_VISIT_PHOTO_ZONE_LABELS = Object.freeze({
+  front: 'Front',
+  close_up: 'Close-up',
+  canopy: 'Close-up',
+  blade_crown: 'Close-up',
+  trouble: 'Problem spot',
+  back: 'Back',
+  side: 'Side',
+});
+const LAST_VISIT_MAX_PHOTOS = 4;
+
+function effectiveVisitYmd(row) {
+  return toYmd(row?.service_id ? row.appointment_date : row?.service_date);
+}
+
+async function findPreviousRowForVisit(scheduledService, currentAssessmentId, { knex, propertyHistoryEnabled, customerId, visitDate }) {
+  if (propertyHistoryEnabled) {
+    const { previous } = await require('./lawn-assessment-history')
+      .historyBeforeVisit({ customerId, scheduledService, throughVisitDate: visitDate }, knex);
+    return previous || null;
+  }
+  const rows = await knex('lawn_assessments as la')
+    .leftJoin('scheduled_services as ss', 'la.service_id', 'ss.id')
+    .select('la.id', 'la.service_id', 'la.service_date', 'la.created_at', 'ss.scheduled_date as appointment_date')
+    .where('la.customer_id', customerId)
+    .where('la.confirmed_by_tech', true);
+  return (rows || [])
+    .filter((r) => {
+      if (currentAssessmentId && String(r.id) === String(currentAssessmentId)) return false;
+      if (r.service_id && String(r.service_id) === String(scheduledService.id)) return false;
+      const ymd = effectiveVisitYmd(r);
+      return Boolean(ymd && ymd < visitDate);
+    })
+    .sort((a, b) => effectiveVisitYmd(b).localeCompare(effectiveVisitYmd(a))
+      || (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0))[0] || null;
+}
+
+async function loadLastVisitPhotosForVisit(scheduledService, currentAssessmentId, { knex, photoService, propertyHistoryEnabled, lightMatchLive = false }) {
+  const customerId = scheduledService?.customer_id;
+  const visitDate = toYmd(scheduledService?.scheduled_date);
+  if (!customerId || !visitDate || !photoService) return [];
+  const prevRow = await findPreviousRowForVisit(scheduledService, currentAssessmentId, { knex, propertyHistoryEnabled, customerId, visitDate });
+  if (!prevRow?.id) return [];
+  const rows = await knex('lawn_assessment_photos')
+    .where({ assessment_id: prevRow.id, customer_visible: true })
+    .orderBy('photo_order', 'asc')
+    .limit(LAST_VISIT_MAX_PHOTOS);
+  const date = toYmd(prevRow.visit_date || effectiveVisitYmd(prevRow));
+  const signed = await Promise.all((rows || []).map(async (photo) => {
+    const key = lightMatchedPhotoS3Key(photo, lightMatchLive) || preferredPhotoS3Key(photo);
+    if (!key) return null;
+    const url = await photoService.getViewUrl(key, photoService.CUSTOMER_DWELL_TTL_SECONDS);
+    if (!url) return null;
+    const zone = String(photo.zone || '').trim().toLowerCase() || null;
+    return { id: String(photo.id || key), url, zone, label: (zone && LAST_VISIT_PHOTO_ZONE_LABELS[zone]) || 'Lawn photo', date };
+  }));
+  return signed.filter(Boolean);
+}
+
+async function loadLastVisitPhotosField(scheduledService, currentAssessmentId, { knex, photoService, propertyHistoryEnabled, lightMatchLive = false, onError }) {
+  if (!scheduledService || !photoService) return {};
+  try {
+    const lastVisitPhotos = await loadLastVisitPhotosForVisit(
+      scheduledService, currentAssessmentId || null, { knex, photoService, propertyHistoryEnabled, lightMatchLive },
+    );
+    return lastVisitPhotos.length ? { lastVisitPhotos } : {};
+  } catch (err) {
+    if (typeof onError === 'function') onError(err);
+    return {};
+  }
+}
+
 async function loadBaselineFrontPhotoField(scheduledService, currentAssessmentId, { knex, photoService, propertyHistoryEnabled, onError }) {
   if (!scheduledService || !photoService) return {};
   try {
@@ -228,5 +300,5 @@ function formatReportV2Progression(source, beforeAfter, { monthLabel, num, basel
 module.exports = {
   LIGHT_LABELS, lightLabelOf, formatPhotoTimeEt, preferredPhotoS3Key, lightMatchedPhotoS3Key,
   pickBaselineFrontPhoto, chooseDefaultBeforeIndex, buildProgressionFrames,
-  loadBaselineFrontPhotoForVisit, loadBaselineFrontPhotoField, formatReportV2Progression,
+  loadBaselineFrontPhotoForVisit, loadBaselineFrontPhotoField, loadLastVisitPhotosForVisit, loadLastVisitPhotosField, formatReportV2Progression,
 };

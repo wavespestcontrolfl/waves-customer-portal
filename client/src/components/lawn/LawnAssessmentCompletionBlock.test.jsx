@@ -78,9 +78,8 @@ describe('LawnAssessmentCompletionBlock', () => {
     });
     mount({ ref, compact: true, onProgress, request });
     expect(await screen.findByLabelText('Last visit scores')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] } });
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 1, canConfirm: true })));
+    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' }), new File(['y'], 'closeup.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 2, canConfirm: true })));
     await act(async () => { await ref.current.confirm(); });
     await waitFor(() => expect(request.mock.calls.some(([path, opts]) => path.endsWith('/assess') && JSON.parse(opts.body).scoringMode === 'tech')).toBe(true));
     await waitFor(() => expect(screen.getByLabelText('Last visit scores').textContent).toContain('No earlier visit to compare'));
@@ -130,27 +129,49 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.getByTestId('lawn-shot-list').lastElementChild.getAttribute('data-testid')).toBe('lawn-length-row');
   });
 
-  it('its handle runs confirm only when photos and all 4 scores are ready, and bands + +/-5 steppers fill scores quickly', async () => {
+  const fillAllScores = (val = 80) => {
+    for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: String(val) } });
+    }
+  };
+  const twoTurfFiles = () => [
+    new File(['a'], 'front.jpg', { type: 'image/jpeg' }),
+    new File(['b'], 'closeup.jpg', { type: 'image/jpeg' }),
+  ];
+
+  it('its handle runs confirm only when both Front + Close-up photos and all 4 scores are ready, with previous scores pre-filling steppers (no Quick start bands)', async () => {
     const ref = React.createRef();
     const onProgress = vi.fn();
-    const request = mount({ ref, compact: true, onProgress });
+    const request = vi.fn(async () => ({
+      shotListEnabled: true,
+      lastVisit: { date: '2026-11-12', overall: 75, scores: { turf_density: 80, weed_suppression: 70, color_health: 75, stress_damage: 75 } },
+      lastVisitPhotos: [
+        { id: 'lp-1', url: 'https://signed.example/last-front.jpg', zone: 'front', label: 'Front', date: '2026-11-12' },
+        { id: 'lp-2', url: 'https://signed.example/last-close.jpg', zone: 'close_up', label: 'Close-up', date: '2026-11-12' },
+      ],
+      assessment: null,
+    }));
+    mount({ ref, compact: true, onProgress, request });
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 0, assessed: false, canAddPhoto: true, canAnalyze: false, canConfirm: false })));
+    // Quick start band picker is removed; previous scores pre-fill the 4 steppers with Last: X hints.
+    expect(screen.queryByTestId('lawn-score-bands')).toBeNull();
+    expect(screen.getByLabelText('Density score').value).toBe('80');
+    expect(screen.getByTestId('lawn-prev-score-turf_density').textContent).toBe('Last: 80');
+    expect(screen.getByTestId('lawn-side-by-side-front')).toBeTruthy();
+    expect(screen.getByTestId('lawn-side-by-side-close_up')).toBeTruthy();
+    // +/-5 steppers adjust individually from the previous score.
+    fireEvent.click(screen.getByRole('button', { name: 'Lower Weed control score by 5' }));
+    expect(screen.getByLabelText('Weed control score').value).toBe('65');
+    // 0 photos -> canConfirm stays false until Front + Close-up are added.
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scoresReady: true, photosReady: false, canConfirm: false, missingPhotoLabel: 'Add Front & Close-up photos' }));
     ref.current.confirm();
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/admin/lawn-assessment/service/svc-1']);
-    // Quick start band sets all 4 scores; +/-5 steps adjust individually.
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-    expect(screen.getByLabelText('Density score').value).toBe('80');
-    fireEvent.click(screen.getByRole('button', { name: 'Lower Weed control score by 5' }));
-    expect(screen.getByLabelText('Weed control score').value).toBe('75');
-    // Still 0 photos -> canConfirm stays false until photo added.
-    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scoresReady: true, canConfirm: false }));
     const open = vi.spyOn(screen.getByLabelText('Add turf photos'), 'click');
     ref.current.openPhotoPicker();
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it('a photo still being read from the untagged picker holds Confirm until the read lands', async () => {
+  it('a photo still being read from the untagged picker holds Confirm until both Front + Close-up reads land', async () => {
     const pending = [];
     class HeldFileReader { readAsDataURL() { pending.push(() => { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); }); } }
     class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
@@ -160,16 +181,17 @@ describe('LawnAssessmentCompletionBlock', () => {
     const onProgress = vi.fn();
     const request = mount({ ref, compact: true, onProgress });
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fillAllScores(80);
     const input = screen.getByLabelText('Add turf photos');
-    const file = new File(['x'], 'a.jpg', { type: 'image/jpeg' });
-    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.change(input, { target: { files: twoTurfFiles() } });
     await waitFor(() => expect(pending).toHaveLength(1));
     ref.current.confirm();
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/admin/lawn-assessment/service/svc-1']);
     expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ canConfirm: false }));
     await act(async () => { pending[0](); });
-    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 1, canConfirm: true })));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => { pending[1](); });
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 2, photosReady: true, canConfirm: true })));
     vi.unstubAllGlobals();
   });
 
@@ -231,9 +253,9 @@ describe('LawnAssessmentCompletionBlock', () => {
 
     mount({ ref, compact: true, onProgress, request });
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['raw-bytes'], 'IMG_4K.jpg', { type: 'image/jpeg' })] } });
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 1, canConfirm: true })));
+    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: twoTurfFiles() } });
+    fillAllScores(80);
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 2, canConfirm: true })));
 
     await act(async () => { await ref.current.confirm(); });
     await screen.findByText('temporary confirm glitch');
@@ -290,15 +312,15 @@ describe('LawnAssessmentCompletionBlock', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     await screen.findByTestId('lawn-shot-list');
 
-    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'new.jpg', { type: 'image/jpeg' })] } });
-    await screen.findByLabelText('Slot for photo 1');
-    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: twoTurfFiles() } });
+    await screen.findByLabelText('Slot for photo 2');
+    fillAllScores(80);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
 
     await waitFor(() => expect(releaseAssess).toBeTypeOf('function'));
     expect(screen.getByRole('button', { name: 'Add turf photos' }).disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'Add photo for Front' }).disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Remove assessment photo' }).disabled).toBe(true);
+    expect(screen.getAllByRole('button', { name: 'Remove assessment photo' })[0].disabled).toBe(true);
     expect(screen.getByLabelText('Slot for photo 1').disabled).toBe(true);
 
     await act(async () => { releaseAssess(); });
@@ -350,7 +372,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(parentClose).not.toHaveBeenCalled();
   });
 
-  it('renders Visit-1 front lawn reference full-width before capture and collapses to Compare Visit 1 after adding a front photo', async () => {
+  it('renders Visit-1 front lawn reference side-by-side with today Front photo', async () => {
     class FixtureFileReader { readAsDataURL() { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); } }
     class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
     vi.stubGlobal('FileReader', FixtureFileReader);
@@ -362,12 +384,12 @@ describe('LawnAssessmentCompletionBlock', () => {
     }));
     mount({ compact: true, request });
     const thumbBtn = await screen.findByTestId('lawn-baseline-front-thumb');
-    expect(thumbBtn.textContent).toContain('Tap to zoom');
-    expect(thumbBtn.querySelector('img')?.className).toContain('h-[180px]');
+    expect(thumbBtn.textContent).toContain('Visit 1');
+    expect(thumbBtn.querySelector('img')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add photo for Front' }));
     fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] } });
-    await waitFor(() => expect(screen.getByTestId('lawn-baseline-front-thumb').textContent).toContain('Compare Visit 1'));
-    expect(screen.getByTestId('lawn-baseline-front-thumb').querySelector('img')).toBeNull();
+    await screen.findByAltText('Today Front');
+    expect(screen.getByTestId('lawn-side-by-side-front').textContent).toContain('Today');
     vi.unstubAllGlobals();
   });
 

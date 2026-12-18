@@ -200,8 +200,10 @@ function customerView(row) {
 }
 
 function staffView(row) {
+  const senderFirst = row.contact_sender_first_name || metaOf(row)?.contactSender?.firstName || null;
   return {
     id: row.id, direction: row.direction, body: row.body || '', createdAt: row.created_at, adminUserId: row.admin_user_id || null,
+    ...(senderFirst ? { senderLabel: `${senderFirst} (added contact)` } : {}),
     ...(isAiReply(row) ? { ai: true, ...(row.hand_off === 'true' ? { handOff: true } : {}) } : {}),
   };
 }
@@ -760,7 +762,13 @@ async function ringOffice(customer, threadId, message) {
         dedupeOpenOnly: true,
         refreshOnDedupe: true,
         bumpOnRefresh: true,
-        detail: [message.body, photoNote].filter(Boolean).join('\n\n'),
+        detail: [
+          metaOf(message)?.contactSender?.firstName
+            ? `[Sent by added contact: ${metaOf(message).contactSender.firstName}]`
+            : '',
+          message.body,
+          photoNote,
+        ].filter(Boolean).join('\n\n'),
         metadata: { customerId: customer.id, portalConversationId: threadId, portalMessageId: message.id },
       });
       return Boolean(result?.id) && !result.suppressed && (!result.deduped || (result.refreshed === true && result.rung !== false));
@@ -796,10 +804,19 @@ function startNightAi(customer, threadId, message) {
  * A signed-in customer writes in their portal thread.
  * @param {{ customer: { id: string, first_name?: string, last_name?: string }, body: string, clientRequestId?: string, files?: Array<{ buffer: Buffer, mimetype: string }> }} input
  */
-async function customerPost({ customer, body, clientRequestId = null, files = [] }) {
+async function customerPost({ customer, body, clientRequestId = null, files = [], contactActor = null }) {
   requireLive();
   const text = checkedBody(body, { withPhotos: files.length > 0 });
   const media = await storePhotos(customer.id, files);
+  const contactSender = contactActor
+    ? {
+      slot: contactActor.slot || null,
+      firstName: String(contactActor.name || '').trim().split(/\s+/)[0] || 'Added contact',
+      phoneFingerprint: contactActor.phoneKey
+        ? require('./service-contact-events').phoneFingerprint(contactActor.phoneKey)
+        : null,
+    }
+    : null;
   const saved = await db.transaction(async (trx) => {
     const thread = await threadWith(trx, customer.id);
     const prior = await priorSend(trx, thread.id, 'inbound', clientRequestId);
@@ -814,7 +831,10 @@ async function customerPost({ customer, body, clientRequestId = null, files = []
       body: text,
       deliveryStatus: 'received',
       messageType: 'portal_message',
-      metadata: clientRequestId ? { clientRequestId } : {},
+      metadata: {
+        ...(clientRequestId ? { clientRequestId } : {}),
+        ...(contactSender ? { contactSender } : {}),
+      },
     });
     return { message, threadId: thread.id };
   }).catch(async (err) => {
@@ -848,7 +868,8 @@ async function threadPage(threadId, before, view, photoTtlSeconds) {
   if (before) query.where('created_at', '<', before);
   const rows = await query.orderBy([{ column: 'created_at', order: 'desc' }, { column: 'id', order: 'desc' }])
     .limit(PAGE_SIZE + 1).select('id', 'direction', 'body', 'media', 'created_at', 'admin_user_id', 'message_type',
-      db.raw("metadata->>'handOff' AS hand_off"));
+      db.raw("metadata->>'handOff' AS hand_off"),
+      db.raw("metadata->'contactSender'->>'firstName' AS contact_sender_first_name"));
   const messages = await Promise.all(rows.slice(0, PAGE_SIZE).reverse().map((row) => shown(row, view, photoTtlSeconds)));
   return { messages, hasMore: rows.length > PAGE_SIZE };
 }

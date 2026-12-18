@@ -76,6 +76,19 @@ const { CUSTOMER_STAGES } = require('./customer-stages');
 const { QUIET_AGED_RULE, cardIsNewer } = require('./triage-auto-resolve');
 const { etParts, parseETDateTime, etDateString, formatETTime } = require('../utils/datetime-et');
 const { callEndedAt } = require('../utils/call-timeline');
+const {
+  AUDIT_BELL_DEDUPE_PREFIX,
+  auditMediaKey,
+  alreadyAlertedDateCheck,
+  splitOpenCallEntries,
+  applyUpgradedAuditHoldRefresh,
+  auditRowClearsCall: checkAuditRowClearsCall,
+  auditClearingRow: findAuditClearingRow,
+  classifyOpenAuditBookingMiss: classifyAuditBell,
+  auditMissAlert: buildAuditMissAlert,
+  ringAuditMiss,
+  runAuditBookingMissPass,
+} = require('./call-audit-booking-miss');
 
 // How far back each run looks. Four days: a Friday-evening call still sits
 // inside Monday morning's window even after a full weekend of gated-off or
@@ -707,7 +720,7 @@ async function alreadyAlerted(dedupeKey) {
 // status (the "later visits").
 async function loadBookingRows(entries, namesakes, conn = db) {
   const customerIds = evidenceCustomerIds(entries, namesakes);
-  const dates = [...new Set(entries.map((m) => m.slot.dateET))];
+  const dates = [...new Set(entries.map((m) => m.slot?.dateET).filter(Boolean))];
   const callIds = entries.map((m) => m.call.id);
   const sidPatterns = entries
     .map((m) => m.call.twilio_call_sid)
@@ -720,10 +733,12 @@ async function loadBookingRows(entries, namesakes, conn = db) {
       const markerPatterns = [...sidPatterns, ...callIds.map((id) => `%Call ID: ${id}%`)];
       this.orWhereRaw('(notes LIKE ANY(?) OR internal_notes LIKE ANY(?))', [markerPatterns, markerPatterns]);
       if (customerIds.length) {
-        this.orWhere(function ownCustomerOnDate() {
-          this.whereIn('customer_id', customerIds)
-            .whereRaw("to_char(scheduled_date, 'YYYY-MM-DD') = ANY(?)", [dates]);
-        });
+        if (dates.length) {
+          this.orWhere(function ownCustomerOnDate() {
+            this.whereIn('customer_id', customerIds)
+              .whereRaw("to_char(scheduled_date, 'YYYY-MM-DD') = ANY(?)", [dates]);
+          });
+        }
         if (!Number.isNaN(earliestCallAt.getTime())) {
           this.orWhere(function laterVisits() {
             this.whereIn('customer_id', customerIds).where('created_at', '>', earliestCallAt);
@@ -733,6 +748,7 @@ async function loadBookingRows(entries, namesakes, conn = db) {
     })
     .select(
       'id', 'customer_id', 'status', 'service_type', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes',
+      'recurring_parent_id', 'parent_service_id', 'followup_source_service_id',
       conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
     );
 }
@@ -795,6 +811,30 @@ function bookItAlert(m) {
   };
 }
 
+const sharedAuditEvidence = () => ({
+  rowCarriesCall, rowCreatedAfterCall, liveStatuses: NAMESAKE_LIVE_STATUSES, readJson, dayNumber, newestFirst, sameService,
+});
+const auditRowClearsCall = (row, call) => checkAuditRowClearsCall(row, call, sharedAuditEvidence());
+const auditClearingRow = (call, bookedRows) => findAuditClearingRow(call, bookedRows, sharedAuditEvidence());
+const auditMissAlert = (entry) => buildAuditMissAlert(entry, { callFacts, likelyAccountSentence, readJson });
+const classifyOpenAuditBookingMiss = (call, bookedRows, openRows, opts) => classifyAuditBell(call, bookedRows, openRows, {
+  ...sharedAuditEvidence(), ...opts, spokenSlot, windowStartMinutes,
+});
+
+function buildOpenSlotEntry(call, slotRows) {
+  const stamp = slotRows.find((r) => r.confirmed_date_et && /^\d{2}:\d{2}/.test(r.confirmed_time_et));
+  const ownSlot = extractConfirmedSlot(call.ai_extraction_enriched);
+  const slot = ownSlot || (stamp && {
+    dateET: stamp.confirmed_date_et,
+    minutes: windowStartMinutes(stamp.confirmed_time_et),
+    name: (/^Schedule — (?:book|review|check) (.+?)'s /.exec(stamp.title) || [])[1],
+    service: stamp.confirmed_service || (/^Schedule — (?:book|review) .+?'s (.+)$/.exec(stamp.title) || [])[1],
+  });
+  if (!slot) return null;
+  const held = callHoldReason(call);
+  return { call, slot, rows: slotRows, holdReason: ownSlot ? held : null, reviewOnly: !ownSlot && Boolean(held) };
+}
+
 // The close pass's plan (owner 2026-10-24), read-only: every open booking-miss
 // bell, not only the ones a new ring would reach, grouped by call, with that
 // call's verdict (classifyOpenBookingMiss). Returns [{ call, slot, plan }].
@@ -810,7 +850,11 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
     .orderBy('created_at', 'desc')
     .select(
       'id', 'title', 'created_at',
+      db.raw("metadata->>'dedupeKey' AS dedupe_key"),
       db.raw("metadata->>'call_log_id' AS call_log_id"),
+      db.raw("metadata->>'audit_media_key' AS audit_media_key"),
+      db.raw("metadata->>'audit_hold_reason' AS audit_hold_reason"),
+      db.raw("metadata->>'audit_excerpt' AS audit_excerpt"),
       db.raw("metadata->>'confirmed_date_et' AS confirmed_date_et"),
       db.raw("metadata->>'confirmed_time_et' AS confirmed_time_et"),
       db.raw("metadata->>'confirmed_service' AS confirmed_service"),
@@ -824,43 +868,23 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
 
   const calls = await db('call_log')
     .whereIn('id', [...byCall.keys()])
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'ai_extraction_enriched',
-      // callHoldReason's inputs.
-      'processing_status', 'processing_started_at', db.raw(LIVE_DECISION_SELECT),
+    .select('id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'transcription', 'ai_extraction', 'ai_extraction_enriched',
+      // callHoldReason's inputs and callStartedAt / valid-slot / auditMediaKey inputs.
+      'v2_extraction_status', 'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', db.raw(LIVE_DECISION_SELECT),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
-  // The slot comes from the call's extraction. When a reprocessed extraction no
-  // longer confirms one, the newest stamped bell stands in: its date and time,
-  // and the service it stamps (confirmed_service survives a date check's title;
-  // older bells carry the service only in a "book" title).
-  const entries = [];
-  for (const call of calls) {
-    const rows = byCall.get(call.id);
-    const stamp = rows.find((r) => r.confirmed_date_et && /^\d{2}:\d{2}/.test(r.confirmed_time_et));
-    const ownSlot = extractConfirmedSlot(call.ai_extraction_enriched);
-    const slot = ownSlot || (stamp && {
-      dateET: stamp.confirmed_date_et,
-      minutes: windowStartMinutes(stamp.confirmed_time_et),
-      name: (/^Schedule — (?:book|review|check) (.+?)'s /.exec(stamp.title) || [])[1],
-      service: stamp.confirmed_service || (/^Schedule — (?:book|review) .+?'s (.+)$/.exec(stamp.title) || [])[1],
-    });
-    // The hold reason belongs to the decision made on the extraction that confirmed the slot:
-    // a stamped slot stands in for a reprocessed call whose new decision is about another
-    // reading of the call, so it carries none. But when that new decision holds the call (it
-    // can restrict contact), the stamped slot's bell still asks only for a review (reviewOnly).
-    // callHoldReason itself needs a finished pass ('processed'), so a call still in processing
-    // carries neither.
-    const held = callHoldReason(call);
-    if (slot) entries.push({ call, slot, rows, holdReason: ownSlot ? held : null, reviewOnly: !ownSlot && Boolean(held) });
-  }
+  const entries = calls.flatMap((call) => splitOpenCallEntries(call, byCall.get(call.id), { buildOpenSlotEntry, callHoldReason, newestFirst }));
   if (!entries.length) return [];
 
   const { namesakes } = await loadNamesakeAccounts(entries);
   const bookedRows = await loadBookingRows(entries, namesakes);
   const taskCalls = await loadAgreedJobTaskCallIds(entries);
-  return entries.map(({ call, slot, rows, holdReason, reviewOnly }) => ({
-    call, slot, holdReason, reviewOnly,
-    plan: classifyOpenBookingMiss(call, slot, bookedRows, rows, { now, namesakes, officeTask: taskCalls.has(String(call.id)) }),
-  }));
+  return entries.map((e) => {
+    const plan = e.audit
+      ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell, holdReason: e.holdReason })
+      : classifyOpenBookingMiss(e.call, e.slot, bookedRows, e.rows, { now, namesakes, officeTask: taskCalls.has(String(e.call.id)) });
+    const auditExcerpt = applyUpgradedAuditHoldRefresh(e, plan, newestFirst);
+    return { call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly), auditExcerpt, plan };
+  });
 }
 
 // Dismiss on the Dispatch held-visit strip (owner 2026-11-01): a person decided not to book the
@@ -896,15 +920,16 @@ async function closeResolvedBookingMissBells({ now = new Date() } = {}) {
   const closeRows = ({ ids, resolution }, callId) => NotificationService._private.openToCloser(db('notifications').where({ recipient_type: 'admin' }).whereIn('id', ids), BELL_DEDUPE_PREFIX)
     .update(NotificationService._private.doneColumns({ by: BELL_DEDUPE_PREFIX, resolution, keepExisting: true, conn: db }))
     .catch((err) => { logger.warn(`[call-booking-miss] failed to close bell(s) for call ${callId}: ${err.message}`); return 0; });
-  for (const { call, slot, holdReason, reviewOnly, plan } of plans) {
+  for (const { call, slot, holdReason, reviewOnly, auditExcerpt, plan } of plans) {
     if (plan.ring) {
       // One alert budget per run (MAX_ALERTS_PER_RUN), shared with the ring path: past
       // it, a plan that needs a new bell waits for the next tick with its old bells open;
       // plain closes still run.
       if (raised >= MAX_ALERTS_PER_RUN) { waiting += 1; continue; }
-      // A replacement bell for a call the call agent held says why and asks for a review, as its first bell did.
-      const miss = { call, slot, mismatch: plan.ring.mismatch, holdReason, reviewOnly };
-      const outcome = await ringMiss(miss, { dedupeKey: plan.ring.dedupeKey })
+      const ringPromise = plan.ring.auditHold
+        ? ringAuditMiss({ call, finding: { transcript_excerpt: auditExcerpt }, holdReason, mediaKey: auditMediaKey(call) }, { dedupeKey: plan.ring.dedupeKey }, { callFacts, likelyAccountSentence, maskPhone, readJson })
+        : ringMiss({ call, slot, mismatch: plan.ring.mismatch, holdReason, reviewOnly }, { dedupeKey: plan.ring.dedupeKey });
+      const outcome = await ringPromise
         .catch((err) => { logger.warn(`[call-booking-miss] failed to raise the replacement bell for call ${call.id}: ${err.message}`); return 'failed'; });
       // Close the old bells only once the replacement stands ('rung' or an
       // existing row under the same key). A suppressed or failed raise keeps them.
@@ -979,7 +1004,8 @@ async function runInner({ now }) {
     .where({ v2_extraction_status: 'valid' })
     .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
     .whereNotNull('ai_extraction_enriched')
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'ai_extraction_enriched',
+    .select('id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone',
+      'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status',
       // callHoldReason's inputs, then heldWaitStart's (a held call's wait).
       'processing_status', 'processing_started_at', db.raw(LIVE_DECISION_SELECT),
       'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
@@ -990,38 +1016,47 @@ async function runInner({ now }) {
 
   // One pass to find the confirmed slots, then one bulk booking lookup.
   const provisional = computeBookingMisses(calls, [], { now });
-  if (!provisional.length) {
-    return { skipped: false, scanned: calls.length, misses: 0, alerted: 0, closed, raised };
-  }
-  const { namesakes, accounts } = await loadNamesakeAccounts(provisional);
-  const bookedRows = await loadBookingRows(provisional, namesakes);
-  const missed = computeBookingMisses(calls, bookedRows, { now, namesakes });
-  nameLikelyAccounts(missed, namesakes, accounts);
-  // A later visit changes what the bell says. Done on another day: the call
-  // was handled, so it never rings. On the calendar on another day: it rings
-  // as a date check (the verdict's mismatch), not as "nothing is on the calendar".
   const misses = [];
-  for (const m of missed) {
-    const { verdict, mismatch } = classifyOpenBookingMiss(m.call, m.slot, bookedRows, [], { now, namesakes });
-    m.mismatch = mismatch;
-    if (verdict !== 'done_other_day') misses.push(m);
-  }
-
-  const officeTaskCalls = await loadAgreedJobTaskCallIds(misses);
   let alerted = 0;
-  for (const m of misses) {
-    if (alerted + raised >= MAX_ALERTS_PER_RUN) {
-      logger.warn(`[call-booking-miss] per-run alert cap hit (${MAX_ALERTS_PER_RUN}); the rest ring next tick`);
-      break;
+  if (provisional.length) {
+    const { namesakes, accounts } = await loadNamesakeAccounts(provisional);
+    const bookedRows = await loadBookingRows(provisional, namesakes);
+    const missed = computeBookingMisses(calls, bookedRows, { now, namesakes });
+    nameLikelyAccounts(missed, namesakes, accounts);
+    for (const m of missed) {
+      const { verdict, mismatch } = classifyOpenBookingMiss(m.call, m.slot, bookedRows, [], { now, namesakes });
+      m.mismatch = mismatch;
+      if (verdict !== 'done_other_day') misses.push(m);
     }
-    if (officeTaskCalls.has(String(m.call.id))) continue;
-    const dedupeKey = `call-booking-miss:${m.call.id}`;
-    // Already rung once: the first ring stands alone (owner 2026-10-14).
-    if (await alreadyAlerted(dedupeKey)) continue;
-    const outcome = await ringMiss(m, { dedupeKey });
-    if (outcome === 'rung') alerted += 1;
+    const officeTaskCalls = await loadAgreedJobTaskCallIds(misses);
+    for (const m of misses) {
+      if (alerted + raised >= MAX_ALERTS_PER_RUN) {
+        logger.warn(`[call-booking-miss] per-run alert cap hit (${MAX_ALERTS_PER_RUN}); the rest ring next tick`);
+        break;
+      }
+      if (officeTaskCalls.has(String(m.call.id))) continue;
+      const dedupeKey = `call-booking-miss:${m.call.id}`;
+      // Already rung once (owner 2026-10-14): suppress plain repeats when an audit alert already
+      // fired for the SAME recording/transcript mediaKey, but allow fresh alerts after recording
+      // replacement and allow one date-check bell when reprocessing uncovers a wrong-day mismatch.
+      const mediaKey = auditMediaKey(m.call);
+      if (await alreadyAlerted(dedupeKey)) continue;
+      if (!m.mismatch && await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}:${mediaKey}`)) continue;
+      if (m.mismatch && await alreadyAlertedDateCheck(m.call.id, m.slot.dateET, clockOf(m.slot.minutes), mediaKey, m.mismatch)) continue;
+      const outcome = await ringMiss(m, { dedupeKey });
+      if (outcome === 'rung') alerted += 1;
+    }
   }
-  return { skipped: false, scanned: calls.length, misses: misses.length, alerted, closed, raised };
+  const audit = await runAuditBookingMissPass(
+    { now, windowStart, remainingBudget: Math.max(0, MAX_ALERTS_PER_RUN - raised - alerted) },
+    {
+      ...sharedAuditEvidence(),
+      extractConfirmedSlot, heldWaitStart, graceMinutes: GRACE_MINUTES, heldGraceMinutes: HELD_GRACE_MINUTES, maxAlertsPerRun: MAX_ALERTS_PER_RUN,
+      liveDecisionSelect: LIVE_DECISION_SELECT, callHoldReason,
+      loadNamesakeAccounts, loadBookingRows, nameLikelyAccounts, loadAgreedJobTaskCallIds, alreadyAlerted, callFacts, likelyAccountSentence, maskPhone,
+    },
+  );
+  return { skipped: false, scanned: calls.length, misses: misses.length + audit.misses, alerted: alerted + audit.alerted, closed, raised };
 }
 
 function likelyAccountSentence(account) {
@@ -1068,6 +1103,8 @@ async function ringMiss(m, { dedupeKey }) {
         confirmed_date_et: m.slot.dateET,
         confirmed_time_et: clockOf(m.slot.minutes),
         confirmed_service: m.slot.service || null,
+        audit_media_key: auditMediaKey(m.call),
+        audit_hold_reason: m.holdReason || null,
         ...(m.mismatch ? { mismatch: m.mismatch } : {}),
       },
     },
@@ -1127,22 +1164,27 @@ module.exports = {
   runCallBookingMissWatchdog,
   computeBookingMisses,
   classifyOpenBookingMiss,
+  classifyOpenAuditBookingMiss,
   planOpenBookingMissBells,
   closeResolvedBookingMissBells,
   closeBookingMissBellsForCall,
   dateCheckAlert,
   bookItAlert,
+  auditMissAlert,
   liveDecision,
   decisionHoldReason,
   extractConfirmedSlot,
   confirmedWallClockET,
   rowClearsSlot,
   rowCarriesCall,
+  auditRowClearsCall,
+  auditClearingRow,
   namesakeRowClearsSlot,
   loadNamesakeAccounts,
   loadBookingRows,
   LIVE_DECISION_SELECT,
   likelyAccountSentence,
+  AUDIT_BELL_DEDUPE_PREFIX,
   LOOKBACK_HOURS,
   GRACE_MINUTES,
   HELD_GRACE_MINUTES,

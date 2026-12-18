@@ -16,7 +16,9 @@ const { processCancellationRequest, PORTAL_CANCEL_REASON_PREFIX } = require('../
 const { sendCancellationConfirmations } = require('../services/cancellation-confirmations');
 const { onlyStaleVisitErrorsLeft } = require('../services/cancellation-stale-visit-verdict');
 const { hasCancellableWork } = require('../services/cancellation-eligibility');
-const { isSecondarySelection, resolveSessionScope } = require('../services/account-properties');
+const { isSecondarySelection } = require('../services/account-properties');
+const { sessionRecordScope } = require('../services/contact-session-projection');
+const { rejectContactCancellation, shouldOfferReservicePicker } = require('../services/contact-access-grants');
 const CancellationResolution = require('../services/cancellation-resolution');
 const { REASON_CODE_VALUES } = require('../services/cancellation-resolution/reason-codes');
 const { situationalHardStop } = require('../services/cancellation-resolution/resolve');
@@ -313,7 +315,54 @@ async function closeProcessedCancellation(requestId, result) {
 // response would otherwise 401 before reaching the dedupe/repair sweep below.
 // The gate right after validation keeps every OTHER category blocked for
 // inactive accounts, matching the strict middleware's behavior.
-router.post('/', authenticateAllowInactive, createLimiter, async (req, res, next) => {
+function formatTicketProperty(p) {
+  return {
+    id: String(p.id),
+    isPrimary: p.is_primary === true,
+    label: p.label || null,
+    address: [p.address_line1, p.address_line2].filter(Boolean).join(' ')
+      + (p.city ? `, ${p.city}` : '') + (p.state || p.zip ? `, ${[p.state, p.zip].filter(Boolean).join(' ')}` : ''),
+  };
+}
+
+function fallbackScopeFromRequest(req) {
+  if (req.property && String(req.property.customer_id || req.customer.id) === String(req.customer.id)) {
+    return {
+      forbidden: false,
+      requestScope: undefined,
+      requestProperty: formatTicketProperty(req.property),
+      resolvedPropertyId: String(req.property.id),
+      secondarySelection: req.property.is_primary !== true,
+    };
+  }
+  return { forbidden: false, requestScope: undefined, requestProperty: null, resolvedPropertyId: null, secondarySelection: false };
+}
+
+function contactScopeDenied(isContact, scope) {
+  return isContact && (!scope || scope.closed || (scope.scoped && !scope.property));
+}
+
+async function resolveCreateRequestScope(req, value) {
+  const isContact = Boolean(req.contactSession);
+  try {
+    const scope = await sessionRecordScope(req);
+    if (contactScopeDenied(isContact, scope)) return { forbidden: true };
+    const hasProp = Boolean(scope && scope.enabled && scope.property);
+    return {
+      forbidden: false,
+      requestScope: scope,
+      secondarySelection: isSecondarySelection(scope),
+      resolvedPropertyId: hasProp ? String(scope.property.id) : null,
+      requestProperty: hasProp && scope.scoped ? formatTicketProperty(scope.property) : null,
+    };
+  } catch (scopeErr) {
+    if (isContact || value.photoIdSource) throw scopeErr;
+    logger.warn(`Property scope check failed for ${req.customer.id}: ${scopeErr.message}`);
+    return fallbackScopeFromRequest(req);
+  }
+}
+
+router.post('/', authenticateAllowInactive, createLimiter, rejectContactCancellation, async (req, res, next) => {
   try {
     const { value, error } = createSchema.validate(req.body, { stripUnknown: true });
     if (error) return res.status(400).json({ error: error.details[0].message });
@@ -345,48 +394,11 @@ router.post('/', authenticateAllowInactive, createLimiter, async (req, res, next
     }
     let photoData = photoValidation.photos;
 
-    // Under a SECONDARY saved-property selection (GATE_APP_PROPERTY_SCOPE)
-    // GET /schedule withholds the picker (it books the primary address), so
-    // the guard steps aside with it and the ticket files (codex #4207 r1h).
-    // Same fail-open posture as the eligibility check below.
-    let secondarySelection = false;
-    let requestProperty = null;
-    // The property the session RESOLVED to, whether or not a property
-    // predicate applies (single home: scoped=false, but the customer still
-    // sees — and pins — that one property; uncapped codex r1p P1).
-    let resolvedPropertyId = null;
-    let requestScope;
-    // The server-validated saved property this ticket is about (codex #4207
-    // r1j): persisted on the row, part of the dedupe key, and shown to staff
-    // — a secondary-house ticket must name its house.
-    const ticketProperty = (p) => ({
-      id: String(p.id),
-      isPrimary: p.is_primary === true,
-      label: p.label || null,
-      address: [p.address_line1, p.address_line2].filter(Boolean).join(' ')
-        + (p.city ? `, ${p.city}` : '') + (p.state || p.zip ? `, ${[p.state, p.zip].filter(Boolean).join(' ')}` : ''),
-    });
-    try {
-      const scope = await resolveSessionScope(req);
-      requestScope = scope;
-      secondarySelection = isSecondarySelection(scope);
-      if (scope && scope.enabled && scope.property) resolvedPropertyId = String(scope.property.id);
-      if (scope && scope.enabled && scope.scoped && scope.property) requestProperty = ticketProperty(scope.property);
-    } catch (scopeErr) {
-      if (value.photoIdSource) throw scopeErr; // never widen private evidence access on a scope failure
-      logger.warn(`Property scope check failed for ${req.customer.id}: ${scopeErr.message}`);
-      // The resolver failed, but the auth middleware already validated the
-      // token's claim against an ACTIVE row of this customer (req.property).
-      // Keep that binding (uncapped codex r1n P1): treating the request as
-      // unscoped would steer a covered secondary-house issue into the
-      // primary-only picker guard and file every other ticket without its
-      // house. A claim-less session has no binding to keep — today's path.
-      if (req.property && String(req.property.customer_id || req.customer.id) === String(req.customer.id)) {
-        requestProperty = ticketProperty(req.property);
-        resolvedPropertyId = String(req.property.id);
-        secondarySelection = req.property.is_primary !== true;
-      }
+    const resolvedScope = await resolveCreateRequestScope(req, value);
+    if (resolvedScope.forbidden) {
+      return res.status(403).json({ error: 'Property is not available for this account' });
     }
+    const { requestScope, secondarySelection, resolvedPropertyId, requestProperty } = resolvedScope;
     // The house the customer saw must be the house this ticket binds to
     // (uncapped codex r1o P1). Fail CLOSED on a mismatch: a schedule-change
     // ticket stored and announced for the fallback address is worse than a
@@ -627,7 +639,7 @@ router.post('/', authenticateAllowInactive, createLimiter, async (req, res, next
     // one-time/lapsed) still file tickets — those genuinely are office calls.
     // Fail-open on lookup errors: a broken eligibility check must not block a
     // customer from reporting a problem.
-    if ((category === 'pest_issue' || category === 'lawn_concern') && !secondarySelection) {
+    if ((category === 'pest_issue' || category === 'lawn_concern') && shouldOfferReservicePicker(req, secondarySelection)) {
       try {
         const { reserviceStreamlineAccess } = require('../services/reservice-link');
         const access = await reserviceStreamlineAccess(req.customer.id);
@@ -1527,13 +1539,20 @@ const listSchema = Joi.object({
   offset: Joi.number().integer().min(0).default(0),
 });
 
+function applyContactRequestsScope(query, scope) {
+  if (!scope || !scope.scoped) return query;
+  if (scope.closed || !scope.property?.id) return query.whereRaw('1 = 0');
+  return query.whereRaw("service_requests.metadata->>'propertyId' = ?", [String(scope.property.id)]);
+}
+
 router.get('/', authenticate, async (req, res, next) => {
   try {
     const { value, error } = listSchema.validate(req.query, { stripUnknown: true });
     if (error) return res.status(400).json({ error: error.details[0].message });
     const { limit, offset, requestId } = value;
+    const contactScope = req.contactSession ? await sessionRecordScope(req) : null;
 
-    const requests = await db('service_requests')
+    const requests = await applyContactRequestsScope(db('service_requests')
       .where({ customer_id: req.customer.id, ...(requestId ? { 'service_requests.id': requestId } : {}) })
       // Admin-originated rows (the C3 cancel acceptance) are internal ops
       // records: their subject embeds the staff actor and their description
@@ -1556,16 +1575,16 @@ router.get('/', authenticate, async (req, res, next) => {
         'service_requests.created_at as createdAt',
         'service_requests.resolved_at as resolvedAt',
         'technicians.name as assignedTechnician'
-      )
+      ), contactScope)
       .orderBy('service_requests.created_at', 'desc')
       .limit(limit)
       .offset(offset);
 
-    const total = await db('service_requests')
+    const total = await applyContactRequestsScope(db('service_requests')
       .where({ customer_id: req.customer.id, ...(requestId ? { 'service_requests.id': requestId } : {}) })
       // Same admin-row exclusion as the page above — a total that counts
       // hidden rows produces empty or phantom pages (codex GH r28 P2).
-      .where((qb) => { qb.whereNull('source').orWhereNot('source', 'admin'); })
+      .where((qb) => { qb.whereNull('source').orWhereNot('source', 'admin'); }), contactScope)
       .count('id as count')
       .first();
 

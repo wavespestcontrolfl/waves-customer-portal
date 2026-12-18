@@ -4201,10 +4201,17 @@ router.post('/customer-link', requireAdmin, (req, res) => customerLinkHandler(re
 router.get('/link-library', async (req, res) => {
   try {
     const linkLibrary = require('../services/link-library');
-    const [links, lastSyncedAt] = await Promise.all([
+    const referralPartnersService = require('../services/referral-partners');
+    const isAdmin = req.techRole === 'admin';
+    const [links, lastSyncedAt, partners] = await Promise.all([
       linkLibrary.listLinks(),
       linkLibrary.sitemapLastSyncedAt(),
+      referralPartnersService.listPartners({ activeOnly: !isAdmin }).catch((err) => {
+        logger.warn(`referral-partners list skipped in link-library: ${err.message}`);
+        return [];
+      }),
     ]);
+    const activePartners = partners.filter((p) => p.active);
     const featureGates = require('../config/feature-gates');
     res.json({
       links,
@@ -4213,12 +4220,63 @@ router.get('/link-library', async (req, res) => {
       // Codex #4709 r3 P1: the composer omits "Free consultation" while
       // GATE_LEAD_INSPECTION_LINK is dark.
       consultationLinksEnabled: featureGates.leadInspectionLinkLive(),
+      referralPartners: activePartners.map(referralPartnersService.toQuickLinkRow),
+      ...(isAdmin ? { allReferralPartners: partners } : {}),
+      partnerNotifySmsEnabled: featureGates.partnerReferralTextsLive(),
     });
   } catch (err) {
     logger.error(`link-library list failed: ${err.message}`);
     res.status(500).json({ error: err.message });
   }
 });
+
+// Referral partners CRUD (Settings ▸ Link Library) & gated zero-PII partner heads-up SMS.
+const parsePartnerId = (raw) => (/^\d+$/.test(String(raw || '')) ? Number(raw) : null);
+const runPartnerRoute = (label, fn) => async (req, res) => {
+  try { await fn(req, res, require('../services/referral-partners')); } catch (err) {
+    logger.error(`referral-partners ${label} failed (${err?.code || err?.name || 'Error'})`);
+    res.status(500).json({ error: 'Referral partner request failed' });
+  }
+};
+
+router.get('/referral-partners', requireAdmin, runPartnerRoute('list', async (_req, res, svc) => {
+  const partners = await svc.listPartners({ activeOnly: false });
+  res.json({ partners, partnerNotifySmsEnabled: require('../config/feature-gates').partnerReferralTextsLive() });
+}));
+
+router.post('/referral-partners', requireAdmin, runPartnerRoute('create', async (req, res, svc) => {
+  const result = await svc.createPartner(req.body || {});
+  if (result.error) return res.status(result.status || 400).json({ error: result.error });
+  res.status(201).json({ partner: result.partner });
+}));
+
+router.patch('/referral-partners/:id', requireAdmin, runPartnerRoute('update', async (req, res, svc) => {
+  const id = parsePartnerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid id' });
+  const result = await svc.updatePartner(id, req.body || {});
+  if (result.error) return res.status(result.status || 400).json({ error: result.error, code: result.code });
+  res.json({ partner: result.partner });
+}));
+
+router.delete('/referral-partners/:id', requireAdmin, runPartnerRoute('delete', async (req, res, svc) => {
+  const id = parsePartnerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid id' });
+  const result = await svc.deletePartner(id);
+  if (result.error) return res.status(result.status || 400).json({ error: result.error });
+  res.json({ ok: true });
+}));
+
+router.post('/referral-partners/:id/notify', requireAdmin, runPartnerRoute('notify', async (req, res, svc) => {
+  const id = parsePartnerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid id' });
+  const result = await svc.sendPartnerHeadsUp({
+    partnerId: id,
+    idempotencyKey: req.body?.idempotencyKey ?? req.body?.idempotency_key ?? '',
+    adminUserId: req.technicianId || null,
+  });
+  if (!result.ok) return res.status(result.status || 400).json({ error: result.error, code: result.code });
+  res.json(result);
+}));
 
 // POST /api/admin/communications/link-library  { name, url, category?, clause?, keywords? }
 // Settings ▸ Link Library — add a hand-managed row.

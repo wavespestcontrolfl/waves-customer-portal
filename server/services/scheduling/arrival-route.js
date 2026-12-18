@@ -51,6 +51,7 @@ const COLUMNS = [
   'reservation_service_mix', 'reservation_policy_version',
   // Planning-minute inputs (planning-minutes.js), with service_type above.
   'recurring_parent_id', 'is_recurring', 'is_callback', 'followup_included', 'notes',
+  'auto_dispatch_locked', 'auto_dispatch_excluded',
 ];
 
 function arrivalWindowRoutingEnabled() {
@@ -1576,7 +1577,17 @@ async function clearLoneRouteOrder(sp, { context, serviceId, date, technicianId 
 // runs inside placeInSavepoint's savepoint, under the tech-day lock it holds. A day with no other numbered
 // stop is left without numbers: it lists by arrival time as it is.
 async function placeByTimeAfterRefusal(sp, { context, serviceId, source, date, technicianId, reason }) {
-  const order = timeFallbackOrder(context.rows, { ...context.target, id: serviceId, technician_id: technicianId });
+  const order = timeFallbackOrder(
+    context.rows,
+    { ...context.target, id: serviceId, technician_id: technicianId },
+    {
+      origin: context.home || RouteOptimizer.HQ,
+      blockedIntervals: blockedIntervalsFor(context.blocks, technicianId),
+      date,
+      now: context.now,
+      departureMin: context.vanDepartureMin,
+    },
+  );
   if (!order) return null;
   if (order.length === 1) {
     await clearLoneRouteOrder(sp, { context, serviceId, date, technicianId });

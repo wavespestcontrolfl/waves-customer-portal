@@ -68,11 +68,13 @@ describe('staff SMS surfaces use the interlocked wrapper', () => {
     'current_customer_quote_text', // the CALL / TEXT offer to a customer who sent the quote form
     'tech_line_text', // owns reserveHumanReply itself
   ]);
-  // Dedicated middleware for routes/admin-communications.js standalone single-visit on-site sends:
-  // intentionally bypasses customer sms-suggest-mode reserveHumanReply so texting a realtor/PM on
-  // another customer's visit never parks or sweeps their own customer account's AI suggestions.
+  // Dedicated middleware/services for non-customer or standalone staff SMS sends
+  // that intentionally bypass customer sms-suggest-mode reserveHumanReply:
+  // - onsite-contact-comms: texting a realtor/PM on another customer's visit
+  // - referral-partners: dark-gated zero-PII heads-up SMS to a local referral partner
   const STANDALONE_STAFF_CONVERSATIONAL = new Set([
     'services/onsite-contact-comms.js:admin_communications_manual_sms',
+    'services/referral-partners.js:admin_referral_partner_headsup',
   ]);
   test('no direct conversational send outside the automated list, anywhere in server/', () => {
     const serverDir = path.join(__dirname, '..');

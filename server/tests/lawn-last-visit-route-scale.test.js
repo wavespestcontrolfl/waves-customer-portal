@@ -14,6 +14,7 @@ jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn(() => false),
   gateEnvValue: jest.fn((name) => mockGates[name] === true),
   lawnPhotoLabelPickLive: jest.fn(() => false),
+  lawnPhotoLightMatchLive: jest.fn(() => false),
   lawnScoreScaleV2Live: jest.fn(() => mockGates.GATE_LAWN_SCORE_SCALE_V2 === true),
 }));
 jest.mock('../middleware/admin-auth', () => {

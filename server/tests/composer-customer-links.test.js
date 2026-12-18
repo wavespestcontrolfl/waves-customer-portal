@@ -45,6 +45,7 @@ jest.mock('../services/autopay-setup-link', () => ({ requestAutopaySetupLink: je
 jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn((g) => ['autopayCustomerSms', 'composerReceiptLinks'].includes(g)),
   leadInspectionLinkLive: jest.fn(() => true),
+  partnerReferralTextsLive: jest.fn(() => false),
 }));
 jest.mock('../services/appointment-card-request', () => ({
   claimCardLinkSend: jest.fn(),

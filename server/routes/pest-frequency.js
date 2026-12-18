@@ -16,6 +16,9 @@ const router = express.Router();
 const { authenticate } = require('../middleware/auth');
 const { pestFrequencyChangeLive } = require('../config/feature-gates');
 const pestFrequency = require('../services/pest-frequency-change');
+const { requireContactWalletUnlocked, notifyHolderIfContact } = require('../services/contact-access-grants');
+const { isContactIdentity } = require('../services/contact-capabilities');
+const { contactRecordScope } = require('../services/contact-session-projection');
 
 router.use(authenticate);
 
@@ -49,7 +52,10 @@ function chosenFrequency(req, res) {
 router.get('/', async (req, res, next) => {
   try {
     if (!pestFrequencyChangeLive()) return res.json({ available: false });
-    return res.json(await pestFrequency.status(req.customerId));
+    const out = isContactIdentity(req)
+      ? await pestFrequency.status(req.customerId, { propertyScope: await contactRecordScope(req) })
+      : await pestFrequency.status(req.customerId);
+    return res.json(out);
   } catch (err) { return next(err); }
 });
 
@@ -58,18 +64,28 @@ router.post('/preview', previewLimiter, async (req, res, next) => {
     if (!pestFrequencyChangeLive()) return res.status(404).json({ error: 'Not available' });
     const frequency = chosenFrequency(req, res);
     if (!frequency) return undefined;
-    return res.json(await pestFrequency.preview(req.customerId, frequency));
+    const out = isContactIdentity(req)
+      ? await pestFrequency.preview(req.customerId, frequency, { propertyScope: await contactRecordScope(req) })
+      : await pestFrequency.preview(req.customerId, frequency);
+    return res.json(out);
   } catch (err) { return sendServiceError(err, res, next); }
 });
 
-router.post('/confirm', confirmLimiter, async (req, res, next) => {
+router.post('/confirm', confirmLimiter, requireContactWalletUnlocked, async (req, res, next) => {
   try {
     if (!pestFrequencyChangeLive()) return res.status(404).json({ error: 'Not available' });
     const frequency = chosenFrequency(req, res);
     if (!frequency) return undefined;
-    return res.json(await pestFrequency.confirm(req.customerId, frequency, {
-      version: req.body?.version, ip: req.ip, userAgent: req.get('user-agent') || null,
-    }));
+    const propertyScope = isContactIdentity(req) ? await contactRecordScope(req) : null;
+    const result = await pestFrequency.confirm(req.customerId, frequency, {
+      version: req.body?.version,
+      ip: req.ip,
+      userAgent: req.get('user-agent') || null,
+      ...(propertyScope ? { propertyScope } : {}),
+      ...(isContactIdentity(req) ? { contactPhoneKey: req.contactSession?.phoneKey || null } : {}),
+    });
+    if (!result?._idempotentReplay) notifyHolderIfContact(req, `changed pest service frequency to ${frequency}`);
+    return res.json(result);
   } catch (err) { return sendServiceError(err, res, next); }
 });
 

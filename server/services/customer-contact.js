@@ -599,6 +599,11 @@ function loginAttestedPhoneKeys(customer = {}) {
   return new Set((Array.isArray(keys) ? keys : []).map((k) => phoneKeyOf(k)).filter(Boolean));
 }
 
+function adminVerifiedLoginPhoneKeys(customer = {}) {
+  const keys = parsedServicePrefs(customer).admin_verified_login_phone_keys;
+  return new Set((Array.isArray(keys) ? keys : []).map((k) => phoneKeyOf(k)).filter(Boolean));
+}
+
 function noLoginSlotPhoneKeys(customer = {}) {
   const keys = parsedServicePrefs(customer).no_login_slot_phone_keys;
   return new Set((Array.isArray(keys) ? keys : []).map((k) => phoneKeyOf(k)).filter(Boolean));
@@ -657,9 +662,16 @@ function contactSlotMayLogIn(customer, phoneKey) {
   const key = phoneKeyOf(phoneKey);
   if (!customer || !key) return false;
   if (unconfirmedAutoLinkedSmsKeys(customer).has(phoneIdentityKey(phoneKey))) return false;
+  const gates = require('../config/feature-gates');
+  // Admin-verified app access (GATE_CONTACT_FULL_ACCESS) authorizes portal
+  // sign-in independently of TCPA SMS consent so office grants never lift SMS
+  // unconsented holds or stamp account-wide text consent.
+  if (gates.contactFullAccessLive?.() && adminVerifiedLoginPhoneKeys(customer).has(key) && !noLoginSlotPhoneKeys(customer).has(key)) {
+    return true;
+  }
   if (!customer.service_contacts_consent_at || unconsentedSlotPhoneKeys(customer).has(key)) return false;
   if (noLoginSlotPhoneKeys(customer).has(key) && !loginAttestedPhoneKeys(customer).has(key)) return false;
-  if (!require('../config/feature-gates').contactLoginHolderOnlyLive()) return true;
+  if (!gates.contactLoginHolderOnlyLive()) return true;
   return loginAttestedPhoneKeys(customer).has(key);
 }
 
@@ -715,6 +727,7 @@ module.exports = {
   contactSlotMayLogIn,
   loginAttestedPrefs,
   loginAttestedPhoneKeys,
+  adminVerifiedLoginPhoneKeys,
   noLoginSlotPhoneKeys,
   promotedCallerSlotPhoneKeys,
   unconsentedSlotPhoneKeys,
