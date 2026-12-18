@@ -866,8 +866,8 @@ async function customerIsPayerBilled(database, customerId) {
 
 async function assertOptionalPrimaryPropertyScope(database, customer, opts) {
   if (!opts || !opts.requirePrimaryPropertyScope) return;
-  const { assertContactPrimaryPropertyAuthorized } = require('./contact-access-grants');
-  await assertContactPrimaryPropertyAuthorized(customer.id, { database, customer });
+  const { assertContactPurchaseAuthorizedUnderLock } = require('./contact-access-grants');
+  await assertContactPurchaseAuthorizedUnderLock(customer, opts.contactPhoneKey, { database });
 }
 
 async function assertTargetStillPurchasable(database, customer, serviceKey, opts) {
@@ -1015,7 +1015,7 @@ async function completedRetryResponse(customerId, completedPurchase) {
 }
 
 // ── confirm ──────────────────────────────────────────────────────────────
-async function confirm({ customerId, purchaseId, termsAccepted, ip, userAgent, requirePrimaryPropertyScope }) {
+async function confirm({ customerId, purchaseId, termsAccepted, ip, userAgent, requirePrimaryPropertyScope, contactPhoneKey }) {
   if (termsAccepted !== true) throw httpError(400, 'You must agree to the terms to confirm.');
   // The moment of the customer's authorization (terms + card consent). The
   // post-commit Auto Pay enrollment passes this as authorizedAt so an
@@ -1125,7 +1125,7 @@ async function confirm({ customerId, purchaseId, termsAccepted, ip, userAgent, r
       // disagreeing with the persisted billing model. The converter's own
       // later customer lock re-locks the same row on this trx (no-op).
       const freshCustomer = await trx('customers').where({ id: customerId }).forUpdate().first();
-      await assertTargetStillPurchasable(trx, freshCustomer, purchase.service_key, { requirePrimaryPropertyScope });
+      await assertTargetStillPurchasable(trx, freshCustomer, purchase.service_key, { requirePrimaryPropertyScope, contactPhoneKey });
 
       // Card revalidated + LOCKED inside the transaction (r10 P1): the
       // pre-transaction lookup is advisory — a card removed between it and

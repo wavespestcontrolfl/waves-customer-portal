@@ -185,12 +185,14 @@ function makeBuilder(table) {
 }
 
 async function callRoute(app, method, path, { token = null, body = null } = {}) {
-  const srv = app.listen(0);
+  const srv = app.listen(0, '127.0.0.1');
+  if (!srv.listening) await new Promise((resolve) => srv.once('listening', resolve));
   const { port } = srv.address();
   try {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
       method,
       headers: {
+        Connection: 'close',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
@@ -201,6 +203,7 @@ async function callRoute(app, method, path, { token = null, body = null } = {}) 
     try { json = JSON.parse(text); } catch { json = text; }
     return { status: res.status, body: json };
   } finally {
+    if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
     await new Promise((r) => srv.close(r));
   }
 }
@@ -700,13 +703,16 @@ describe('Admin Customer 360 contact access update helper', () => {
       disclosureVersion: ContactGrants.CONTACT_FULL_ACCESS_DISCLOSURE_VERSION,
     })).toThrow(/Tenants and managed-property occupants/);
 
-    // Auto Pay locked-tx revalidation rejects concurrent grant revocation or payer lock.
+    // Auto Pay & one-tap purchase locked-tx revalidation reject concurrent grant revocation or payer lock.
     resetDb({ service_preferences: { login_attested_phone_keys: ['9415550199'] } });
     await expect(
       ContactGrants.assertContactAutopayAuthorizedInTx(db, {
         customerId: CUSTOMER_ID,
         contactSession: { slot: 1, phoneKey: '9415550199' },
       }),
+    ).rejects.toMatchObject({ status: 403, code: 'CONTACT_ACCESS_REVOKED' });
+    await expect(
+      ContactGrants.assertContactPurchaseAuthorizedUnderLock(tables.customers[0], '9415550199', { database: db }),
     ).rejects.toMatchObject({ status: 403, code: 'CONTACT_ACCESS_REVOKED' });
     resetDb();
     PayerService.resolveForInvoice.mockResolvedValueOnce({ payerId: 'payer-99' });

@@ -218,7 +218,7 @@ router.post('/:purchaseId/confirm', confirmLimiter, requireContactWalletUnlocked
       termsAccepted: req.body?.termsAccepted,
       ip: req.ip,
       userAgent: req.get('user-agent') || null,
-      ...(isContactIdentity(req) ? { requirePrimaryPropertyScope: true } : {}),
+      ...(isContactIdentity(req) ? { requirePrimaryPropertyScope: true, contactPhoneKey: req.contactSession?.phoneKey || null } : {}),
     });
     if (!result?._idempotentReplay) notifyHolderIfContact(req, 'confirmed a one-tap service add-on');
     return res.json(result);

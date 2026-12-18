@@ -601,6 +601,14 @@ async function assertContactPrimaryPropertyAuthorized(customerId, { database = d
   return scope;
 }
 
+async function assertContactPurchaseAuthorizedUnderLock(customer, contactPhoneKey, { database = db } = {}) {
+  const hydrated = await hydrateCustomerForContactAccess(customer, { database });
+  if (!activeFullAccessGrant(hydrated, contactPhoneKey)) {
+    throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed.');
+  }
+  await assertContactPrimaryPropertyAuthorized(customer.id, { database, customer });
+}
+
 async function assertContactAutopayAuthorizedInTx(trx, req) {
   if (!isContactIdentity(req)) return;
   const locked = await trx('customers').where({ id: req.customerId, active: true }).whereNull('deleted_at').forUpdate().first();
@@ -837,6 +845,7 @@ module.exports = {
   guardContactAutopayRead,
   requireContactWalletUnlocked,
   assertContactAutopayAuthorizedInTx,
+  assertContactPurchaseAuthorizedUnderLock,
   sendContactAccessError,
   assertContactPrimaryPropertyAuthorized,
   requireContactPrimaryPropertyScope,
