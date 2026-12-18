@@ -201,6 +201,7 @@ it("loads and paginates the server needs-response filter, then restores the ordi
   setup("/admin/communications?needsResponse=true"); await tick();
   const filter = screen.getByRole("combobox", { name: "Filter conversations" });
   expect(filter).toHaveValue("unanswered");
+  expect(logRequests().at(-1)[0]).not.toContain("excludeHandled");
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.get("needsResponse")).toBe("true");
   expect(screen.getByText("Pending question 1")).toBeInTheDocument();
   expect(screen.queryByText("Recent ordinary message")).not.toBeInTheDocument();
@@ -1777,6 +1778,23 @@ function phoneInbox(path = "/admin/communications") {
 }
 
 const phoneButton = (name) => screen.getByRole("button", { name });
+
+it("removes Done from phone Needs reply immediately and reopens for a later question", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  const row = { ...inbound("a", "Visit today?"), createdAt: "2026-12-18T13:50:00Z",
+    conversationId: "conv-a", customerName: "Test office", responseNeedsResponse: true };
+  messages = [row];
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  expect(logRequests().at(-1)[0]).toContain("excludeHandled=true");
+  fireEvent.click(phoneButton("Mark Test office done")); await tick();
+  expect(screen.queryByText("Visit today?")).toBeNull();
+  expect(screen.getByText("No conversations found.")).toBeVisible();
+  expect(logRequests()).toHaveLength(1);
+  messages = [{ ...row, id: "b", body: "What about tomorrow?", createdAt: "2026-12-18T14:00:01Z",
+    inboxHandledAt: "2026-12-18T14:00:00Z" }];
+  await tick(30000);
+  expect(screen.getByText("What about tomorrow?")).toBeVisible();
+});
 
 it("keeps bulk read out of phone searches and limited results, even during a reload", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false, responseNeedsResponse: true }];

@@ -200,8 +200,9 @@ function VisitCard({ focus, isMobile, verifiedRole, onReviewVisit, onViewStop, o
   );
 }
 
-function ReplyShortcut({ unread, needsReply }) {
-  const isFallback = needsReply == null;
+function ReplyShortcut({ unread, replies }) {
+  const needsReply = replies?.total;
+  const isFallback = !replies;
   const label = isFallback
     ? `${unread} unread ${unread === 1 ? 'conversation needs' : 'conversations need'} a reply`
     : `${needsReply} ${needsReply === 1 ? 'chat needs' : 'chats need'} a reply`;
@@ -210,7 +211,7 @@ function ReplyShortcut({ unread, needsReply }) {
     <Link to="/admin/communications?needsResponse=true#tab=sms">
       <MessageCircle size={19} aria-hidden="true" />
       <span>{label}</span>
-      {!isFallback && unread > 0 && <strong>{unread} unread</strong>}
+      {replies?.unread > 0 && <strong>{replies.unread} unread</strong>}
       <ChevronRight size={18} aria-hidden="true" />
     </Link>
   );
@@ -218,8 +219,8 @@ function ReplyShortcut({ unread, needsReply }) {
 
 function RouteShortcuts({ focus, inlineVisit, unread, verifiedRole, services, owesCompletion, onReviewVisit }) {
   const outlet = useOutletContext();
-  const total = verifiedRole === 'admin' ? outlet?.needsReplyConversations : null;
-  const showReplies = (total ?? unread) > 0;
+  const replies = verifiedRole === 'admin' ? outlet?.needsReplyConversations : null;
+  const showReplies = (replies?.total ?? unread) > 0;
   const owed = owesCompletion ? services.filter(owesCompletion) : [];
   const next = focus.next;
   const needsAttention = showReplies || owed.length > 0;
@@ -227,7 +228,7 @@ function RouteShortcuts({ focus, inlineVisit, unread, verifiedRole, services, ow
   return (
     <div className={inlineVisit ? 'route-shortcuts phone-today-alerts' : 'route-shortcuts'}>
       {needsAttention && <h3 className={inlineVisit ? 'sr-only' : undefined}>Needs attention</h3>}
-      {showReplies && <ReplyShortcut unread={unread} needsReply={total} />}
+      {showReplies && <ReplyShortcut unread={unread} replies={replies} />}
       {owed.map((stop) => (
         <button key={stop.id} type="button" onClick={() => onReviewVisit(stop)}>
           <ClipboardCheck aria-hidden="true" size={19} />

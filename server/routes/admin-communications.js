@@ -26,7 +26,7 @@ const {
   canonicalSmsLegacyLinkSql,
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
-const { loadPendingSmsConversations, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
+const { loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
 const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
@@ -2411,6 +2411,16 @@ async function callHandler(req, res, next) {
 }
 router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
+// The phone Needs reply list must drop Done peers before search or paging.
+// Other readers use the original unanswered history, including handled rows.
+async function inboxPendingRows(req, customerId) {
+  const excludeHandled = req.techRole === 'admin' && !customerId && req.query.excludeHandled === 'true';
+  const rows = await loadPendingSmsConversations({
+    excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
+  });
+  return excludeHandled ? openInboxRows(rows) : rows;
+}
+
 // GET /api/admin/communications/log — SMS history (reads unified messages
 // table since PR 2; sms_log still gets dual-written for legacy consumers).
 router.get('/log', async (req, res, next) => {
@@ -2536,11 +2546,7 @@ router.get('/log', async (req, res, next) => {
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
-      const pending = await loadPendingSmsConversations({
-        excludePhones: ADMIN_PHONES,
-        customerId,
-        since: NEEDS_REPLY_SINCE,
-      });
+      const pending = await inboxPendingRows(req, customerId);
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);
       pendingPeers = [...new Set(pending.map((row) => row.peer).filter(Boolean))];
       // Shared-reader peers are derived from immutable event evidence. The

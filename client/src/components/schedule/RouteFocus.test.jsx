@@ -255,11 +255,12 @@ it('moves one day in either direction from the phone header', () => {
 });
 
 describe('phone Schedule reply shortcut', () => {
-  function schedule({ unread, needsReply, ...props }) {
+  function schedule({ unread, needsReply, openUnread = unread, ...props }) {
+    const replies = needsReply == null ? null : { total: needsReply, unread: openUnread };
     return (
       <MemoryRouter>
         <Routes>
-          <Route element={<Outlet context={{ needsReplyConversations: needsReply }} />}>
+          <Route element={<Outlet context={{ needsReplyConversations: replies }} />}>
             <Route index element={<RouteFocus {...BASE_PROPS} verifiedRole="admin" unread={unread} {...props}><div>Day controls</div></RouteFocus>} />
           </Route>
         </Routes>
@@ -275,7 +276,7 @@ describe('phone Schedule reply shortcut', () => {
     expect(screen.getByRole('link', { name: '5 chats need a reply' })).toHaveAttribute('href', url);
     rerender(schedule({ needsReply: 1, unread: 0 }));
     expect(screen.getByRole('link', { name: '1 chat needs a reply' })).toHaveAttribute('href', url);
-    rerender(schedule({ needsReply: 0, unread: 0 }));
+    rerender(schedule({ needsReply: 0, unread: 1, openUnread: 0 }));
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText('Needs attention')).toBeNull();
   });

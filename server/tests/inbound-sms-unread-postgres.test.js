@@ -28,6 +28,7 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     database = require('knex')({ client: 'pg', connection, pool: { min: 0, max: 1 } });
     mockPg = await database.transaction();
     await createSmsResponseTables(mockPg);
+    await mockPg.raw('ALTER TABLE conversations ADD COLUMN inbox_handled_at timestamptz, ADD COLUMN metadata jsonb');
   });
   afterAll(async () => { await mockPg?.rollback(); await database?.destroy(); });
   let tick;
@@ -137,9 +138,44 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     expect(await countUnreadInboundSms({ unreadOnly: true })).toEqual({ conversations: 1, messages: 1 });
     expect(await countUnreadInboundSms()).toEqual({ conversations: 2, messages: 3 });
     const office = { role: 'admin', unreadOnly: true };
-    expect(await countUnreadInboundSms(office)).toEqual({ conversations: 1, messages: 1, needsReplyConversations: 2 });
+    expect(await countUnreadInboundSms(office)).toEqual({ conversations: 1, messages: 1, needsReplyConversations: 2, unreadNeedsReplyConversations: 1 });
     await mockPg('messages').update({ is_read: true });
-    expect(await countUnreadInboundSms(office)).toEqual({ conversations: 0, messages: 0, needsReplyConversations: 2 });
+    expect(await countUnreadInboundSms(office)).toEqual({ conversations: 0, messages: 0, needsReplyConversations: 2, unreadNeedsReplyConversations: 0 });
+  });
+
+  test('office reply count and filtered peers respect Done per line and reopen only on a newer question', async () => {
+    const { loadPendingSmsConversations, openInboxRows } = require('../services/sms-pending-conversations');
+    const office = { role: 'admin', unreadOnly: true };
+    const second = await seed({ ours: '+19415550191', read: true });
+    const first = await seed({ read: true });
+    const doneAt = new Date(tick);
+    const peer = '9415550100';
+    const mark = (id, patch) => mockPg('conversations').where({ id }).update(patch);
+    const peerState = (handledAt) => ({ metadata: { inbox_peer_triage: { [peer]: { handledAt } } } });
+    const verify = async (total, unread) => {
+      const counts = await countUnreadInboundSms(office);
+      expect(counts.needsReplyConversations).toBe(total);
+      expect(counts.unreadNeedsReplyConversations).toBe(unread);
+      const rows = await loadPendingSmsConversations({ includeInboxState: true });
+      expect([...new Set(openInboxRows(rows).map((row) => row.peer))]).toEqual(total ? [peer] : []);
+    };
+    await mark(first, peerState(doneAt));
+    await verify(1, 0); // The older question on the other line is still active.
+    await mark(second, { inbox_handled_at: doneAt });
+    await verify(0, 0);
+    expect(await countUnreadInboundSms()).toEqual({ conversations: 1, messages: 2 });
+    await mark(second, peerState(null)); // A peer override supersedes conversation-wide Done.
+    await verify(1, 0);
+    await mark(second, peerState(doneAt));
+    await mockPg('messages').where({ conversation_id: second }).update({ is_read: false });
+    expect((await countUnreadInboundSms(office)).conversations).toBe(1);
+    await verify(0, 0);
+    await mockPg('messages').insert({
+      id: randomUUID(), conversation_id: first, channel: 'sms', direction: 'inbound',
+      message_type: 'inbound', delivery_status: 'received', body: 'Can you come tomorrow?',
+      is_read: false, created_at: new Date(tick += 1000),
+    });
+    await verify(1, 1);
   });
 
   // Owner 2026-11-19 ("Mark Texts Read" A): Mark all read on real SQL.

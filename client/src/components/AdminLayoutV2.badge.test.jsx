@@ -14,7 +14,7 @@ const mobile = vi.hoisted(() => ({ value: false }));
 vi.mock("../hooks/useUnreadConversations", () => ({
   useConversationCounts: (enabled) => {
     unread.enabledArgs.push(enabled);
-    return { unread: unread.value, needsReply: 12 };
+    return { unread: unread.value, needsReply: { total: 12, unread: unread.value } };
   },
 }));
 vi.mock("../hooks/useIsMobile", () => ({ default: () => mobile.value }));

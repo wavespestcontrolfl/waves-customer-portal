@@ -15,7 +15,10 @@ function conversationCounts(response) {
   const unread = response?.conversations;
   if (!Number.isSafeInteger(unread) || unread < 0) return null;
   const total = response.needsReplyConversations;
-  const needsReply = Number.isSafeInteger(total) && total >= unread ? total : null;
+  const openUnread = response.unreadNeedsReplyConversations ?? unread;
+  const valid = Number.isSafeInteger(total) && Number.isSafeInteger(openUnread)
+    && openUnread >= 0 && openUnread <= unread && openUnread <= total;
+  const needsReply = valid ? { total, unread: openUnread } : null;
   return { unread, needsReply };
 }
 
@@ -38,7 +41,8 @@ export function useConversationCounts(enabled = true, customerId = null) {
         const scope = customerId ? `?customerId=${encodeURIComponent(customerId)}` : "";
         const next = conversationCounts(await adminFetch(`/admin/communications/unread-count${scope}`));
         if (!cancelled && currentRequest === request && next) {
-          setCounts(prev => prev.unread === next.unread && prev.needsReply === next.needsReply ? prev : next);
+          setCounts(prev => prev.unread === next.unread && prev.needsReply?.total === next.needsReply?.total
+            && prev.needsReply?.unread === next.needsReply?.unread ? prev : next);
         }
       } catch {
         /* keep the last known count */

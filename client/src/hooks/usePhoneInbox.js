@@ -8,10 +8,17 @@ export function requestInboxPreview(params, allowed, options, firstLoad) {
   return true;
 }
 
-export function usePhoneInbox(outlet, location, view, rows) {
+export function requestNeedsReply(params, office) {
+  params.set("needsResponse", "true");
+  if (office) params.set("excludeHandled", "true");
+}
+
+export function usePhoneInbox(outlet, location, view, rows, customer) {
   const list = useRef(null);
+  const phone = outlet?.phoneLists && outlet.user?.role === "admin";
   list.current = {
-    enabled: outlet?.phoneLists && outlet.user?.role === "admin" && !location.search
+    office: phone && !customer,
+    enabled: phone && !location.search
       && !location.hash && view === "threads",
     previewsOnly: rows.length > 0 && rows.every((row) => row.inboxPreview),
   };

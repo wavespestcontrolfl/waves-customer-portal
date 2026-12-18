@@ -90,12 +90,12 @@ it("refreshes both counts together without adding a second request", async () =>
     .mockResolvedValueOnce({ conversations: 0, needsReplyConversations: 5 })
     .mockResolvedValueOnce({ conversations: 0, needsReplyConversations: 0 });
   const { result } = renderHook(() => useConversationCounts());
-  await waitFor(() => expect(result.current).toEqual({ unread: 2, needsReply: 5 }));
+  await waitFor(() => expect(result.current).toEqual({ unread: 2, needsReply: { total: 5, unread: 2 } }));
   expect(adminFetch).toHaveBeenCalledTimes(1);
   act(notifyUnreadChanged);
-  await waitFor(() => expect(result.current).toEqual({ unread: 0, needsReply: 5 }));
+  await waitFor(() => expect(result.current).toEqual({ unread: 0, needsReply: { total: 5, unread: 0 } }));
   act(notifyUnreadChanged);
-  await waitFor(() => expect(result.current).toEqual({ unread: 0, needsReply: 0 }));
+  await waitFor(() => expect(result.current).toEqual({ unread: 0, needsReply: { total: 0, unread: 0 } }));
   expect(adminFetch).toHaveBeenCalledTimes(3);
 });
 
@@ -103,7 +103,16 @@ it.each([undefined, -1, 1, 2.5, "5"])("falls back to unread for an unavailable o
   adminFetch.mockResolvedValueOnce({ conversations: 0, needsReplyConversations: 5 })
     .mockResolvedValueOnce({ conversations: 2, needsReplyConversations: total });
   const { result } = renderHook(() => useConversationCounts());
-  await waitFor(() => expect(result.current.needsReply).toBe(5));
+  await waitFor(() => expect(result.current.needsReply?.total).toBe(5));
   act(notifyUnreadChanged);
   await waitFor(() => expect(result.current).toEqual({ unread: 2, needsReply: null }));
+});
+
+it("keeps the badge independent from unread chats still waiting after Done", async () => {
+  adminFetch.mockResolvedValueOnce({ conversations: 2, needsReplyConversations: 1, unreadNeedsReplyConversations: 0 })
+    .mockResolvedValueOnce({ conversations: 2, needsReplyConversations: 1, unreadNeedsReplyConversations: 1 });
+  const { result } = renderHook(() => useConversationCounts());
+  await waitFor(() => expect(result.current).toEqual({ unread: 2, needsReply: { total: 1, unread: 0 } }));
+  act(notifyUnreadChanged);
+  await waitFor(() => expect(result.current.needsReply).toEqual({ total: 1, unread: 1 }));
 });

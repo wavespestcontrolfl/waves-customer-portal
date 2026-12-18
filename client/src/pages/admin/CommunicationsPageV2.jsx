@@ -1,4 +1,4 @@
-import { usePhoneInbox, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
+import { usePhoneInbox, requestInboxPreview, requestNeedsReply, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 // client/src/pages/admin/CommunicationsPageV2.jsx
@@ -83,6 +83,7 @@ import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCor
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
 import {
   applyMessageTriageFields,
+  matchesReplyFilter,
   orderVisibleSmsThreads,
   reconcileIncomingTriageFields,
   resolveReplyToCreatedAt,
@@ -1835,7 +1836,7 @@ export function SmsTab({
 
   // Threading
   const [smsView, setSmsView] = useState("threads");
-  const phoneInbox = usePhoneInbox(smsOutletContext, location, smsView, inboxRows);
+  const phoneInbox = usePhoneInbox(smsOutletContext, location, smsView, inboxRows, customer);
   const [activeThread, setActiveThread] = useState(null);
   const returnToThreads = useCallback(() => {
     setSmsView("threads");
@@ -2008,7 +2009,7 @@ export function SmsTab({
       page: String(page),
     });
     if (normalizedSearch) params.set("search", normalizedSearch);
-    if (requestedStatusFilter === "unanswered") params.set("needsResponse", "true");
+    if (requestedStatusFilter === "unanswered") requestNeedsReply(params, phoneInbox.current.office);
     const preview = requestInboxPreview(params, phoneInbox.current.enabled && requestedStatusFilter === "all",
       options, smsLoadedSearchRef.current == null || (options.background && phoneInbox.current.previewsOnly));
     const logUrl = `/admin/communications/log?${params.toString()}`;
@@ -3747,7 +3748,7 @@ export function SmsTab({
     if (statusFilter !== "all") {
       const hasUnseen = t.unread;
       if (statusFilter === "unread" && !hasUnseen) return false;
-      if (statusFilter === "unanswered" && !t.unanswered) return false;
+      if (statusFilter === "unanswered" && !matchesReplyFilter(t, phoneInbox.current.office)) return false;
       if (statusFilter === "unknown" && t.customerName) return false;
       if (statusFilter === "spam" && !t.spamTagged) return false;
     }

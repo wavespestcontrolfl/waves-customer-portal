@@ -82,6 +82,13 @@ function isMessageHandled(thread, m) {
   return ms != null && handledMs != null && ms <= handledMs;
 }
 
+// A successful Done patches local triage before the next server refresh.
+// Keep an open question on another line or after the handled boundary.
+export function matchesReplyFilter(thread, officePhone) {
+  if (!officePhone || !thread.unanswered || !thread.inboxHandledAt) return thread.unanswered;
+  return Boolean(unansweredSmsReply(thread.messages.filter((m) => !isMessageHandled(thread, m))));
+}
+
 function unansweredInboundInfo(thread) {
   if (!thread || !Array.isArray(thread.messages)) return { ms: null, conversationId: null };
   // Exclude inbound messages already covered by their own conversation's Done

@@ -63,19 +63,35 @@ function callStartedAtSql(alias = 'call_log') {
     ELSE ${alias}.created_at END)`;
 }
 
+// Join only the final canonical candidates. The badge and the phone list
+// see the same read/Done snapshot without loading whole conversation metadata.
+function inboxStateSql(enabled) {
+  if (!enabled) return { fields: '', joins: '' };
+  return {
+    fields: `, im.is_read, ic.inbox_handled_at,
+           ic.metadata->'inbox_peer_triage'->li.peer AS peer_triage`,
+    joins: `JOIN messages im ON im.id = li.id
+    JOIN conversations ic ON ic.id = im.conversation_id`,
+  };
+}
+
+function isAfterDone(inboundAt, handledAt, peerState) {
+  const boundary = peerState ? peerState.handledAt : handledAt;
+  return !boundary || Boolean(inboundAt && new Date(inboundAt) > new Date(boundary));
+}
+
+function openInboxRows(rows) {
+  return rows.filter((row) => isAfterDone(row.created_at, row.inbox_handled_at, row.peer_triage));
+}
+
 // Shared source for the Messages needs-response badge, filtered inbox, and
 // unanswered-text watcher. The watcher opts into legacy-only rows so a failed
 // canonical write cannot erase historical work; badge IDs remain canonical.
 async function loadPendingSmsConversations({
-  excludePhones = [],
-  customerId = null,
-  includeLegacyOnly = false,
-  cutoff = null,
-  since = null,
-  includeExpired = true,
-  limit = null,
-  dbh = db,
+  excludePhones = [], customerId, includeLegacyOnly = false, includeInboxState,
+  cutoff, since, includeExpired = true, limit, dbh,
 } = {}) {
+  const inbox = inboxStateSql(includeInboxState);
   const projectedContactPhone = `(CASE WHEN s.source = 'canonical' THEN
     CASE WHEN s.direction = 'inbound'
       THEN COALESCE(NULLIF(legacy.from_phone, ''), s.contact_phone)
@@ -359,8 +375,9 @@ async function loadPendingSmsConversations({
            prior_context.message_body AS prior_outbound_body,
            customer_match.id AS customer_id,
            NULLIF(TRIM(COALESCE(customer_match.first_name, '') || ' '
-             || COALESCE(customer_match.last_name, '')), '') AS customer_name
+             || COALESCE(customer_match.last_name, '')), '') AS customer_name${inbox.fields}
     FROM enriched_inbound li
+    ${inbox.joins}
     LEFT JOIN prior_context ON prior_context.id = li.id
     LEFT JOIN answered_inbound answered ON answered.inbound_id = li.id
     LEFT JOIN latest_stop stop ON stop.peer = li.peer
@@ -405,20 +422,30 @@ async function withoutReadRows(rows) {
   return rows.filter((row) => !read.has(row.id));
 }
 
+function countPeers(rows) {
+  return new Set(rows.map((row) => row.peer)).size;
+}
+
+function countOfficeReplies(pending) {
+  const open = openInboxRows(pending);
+  return {
+    needsReplyConversations: countPeers(open),
+    unreadNeedsReplyConversations: countPeers(open.filter((row) => !row.is_read)),
+  };
+}
+
 async function countPendingSmsConversations({
   excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false, role = null,
 } = {}) {
-  const pending = await loadPendingSmsConversations({ excludePhones, customerId, since });
-  const actionable = unreadOnly ? await withoutReadRows(pending) : pending;
+  const office = unreadOnly && role === 'admin' && !customerId;
+  const pending = await loadPendingSmsConversations({ excludePhones, customerId, since, includeInboxState: office });
+  let actionable = pending;
+  if (unreadOnly) actionable = office ? pending.filter((row) => !row.is_read) : await withoutReadRows(pending);
   const result = {
-    conversations: new Set(actionable.map((row) => row.peer)).size,
+    conversations: countPeers(actionable),
     messages: actionable.length,
+    ...(office ? countOfficeReplies(pending) : {}),
   };
-  // The shared office shortcut opens Needs reply, which also includes
-  // opened chats. Count the same peers before the badge's read filter.
-  if (unreadOnly && role === 'admin' && !customerId) {
-    result.needsReplyConversations = new Set(pending.map((row) => row.peer)).size;
-  }
   if (includePending) {
     result.pendingMessageIds = actionable
       .filter((row) => row.source === 'canonical')
@@ -427,4 +454,4 @@ async function countPendingSmsConversations({
   return result;
 }
 
-module.exports = { loadPendingSmsConversations, countPendingSmsConversations, callEndedAtSql, callStartedAtSql, NEEDS_REPLY_SINCE };
+module.exports = { isAfterDone, openInboxRows, loadPendingSmsConversations, countPendingSmsConversations, callEndedAtSql, callStartedAtSql, NEEDS_REPLY_SINCE };
