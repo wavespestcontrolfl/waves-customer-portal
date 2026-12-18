@@ -271,6 +271,29 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dash.results[0].aioPresent).toBe(true);
   });
 
+  test('getDashboard ignores stale citations whose query_key does not match the edited keyword or city', async () => {
+    mockHistoryRow = (whereArg) => {
+      if (whereArg?.keyword_id === 'kw-1') {
+        return {
+          ai_overview_cited: true,
+          serp_features: JSON.stringify({ ai_overview: true, query_key: 'pest control sarasota|sarasota' }),
+          ai_overview_sources: JSON.stringify([{ domain: 'wavespestcontrol.com', cited: true }]),
+        };
+      }
+      return {
+        ai_overview_cited: true,
+        serp_features: JSON.stringify({ ai_overview: true, query_key: 'termite treatment sarasota|sarasota' }),
+        ai_overview_sources: JSON.stringify([{ domain: 'wavespestcontrol.com', cited: true }]),
+      };
+    };
+
+    const dash = await AIOverviewTracker.getDashboard();
+
+    expect(dash.results[0]).toMatchObject({ keyword: 'pest control bradenton', aioPresent: false, wavesCited: false, sources: [] });
+    expect(dash.results[1]).toMatchObject({ keyword: 'termite treatment sarasota', aioPresent: true, wavesCited: true });
+    expect(dash.wavesCited).toBe(1);
+  });
+
   test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and reconciles the single shared daily alert', async () => {
     let todayReadCount = 0;
     mockUpsertWinner = { ai_overview_cited: false, organic_position: 9, serp_features: JSON.stringify({ ai_overview: false }) };

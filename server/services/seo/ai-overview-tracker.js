@@ -121,11 +121,13 @@ class AIOverviewTracker {
     const keywords = await db('seo_target_keywords').where('priority', 1);
     const results = [];
 
+    const { snapshotMatchesKeyword } = RankTracker._private;
     for (const kw of keywords) {
-      const latest = await db('seo_rank_history')
+      const rawLatest = await db('seo_rank_history')
         .where('keyword_id', kw.id)
         .orderBy('check_date', 'desc')
         .first();
+      const latest = rawLatest && snapshotMatchesKeyword(rawLatest, kw) ? rawLatest : null;
 
       let sources = [];
       try { sources = typeof latest?.ai_overview_sources === 'string' ? JSON.parse(latest.ai_overview_sources) : (latest?.ai_overview_sources || []); } catch { /* corrupt json */ }

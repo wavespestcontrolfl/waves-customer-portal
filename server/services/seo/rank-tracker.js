@@ -222,7 +222,7 @@ function extractSerpResultItems(serpData) {
 const CURRENT_QUERY_KEY_SQL = "lower(trim(COALESCE(k.keyword, ''))) || '|' || COALESCE(NULLIF(lower(trim(COALESCE(k.primary_city, ''))), ''), 'bradenton')";
 
 function snapshotMatchesKeywordSql(alias) {
-  return `(CASE WHEN COALESCE(${alias}.serp_features->>'query_key', '') <> '' THEN ${alias}.serp_features->>'query_key' = ${CURRENT_QUERY_KEY_SQL} ELSE COALESCE(k.updated_at <= COALESCE(${alias}.updated_at, ${alias}.created_at), true) END)`;
+  return `(COALESCE(${alias}.serp_features->>'query_key', '') = '' OR ${alias}.serp_features->>'query_key' = ${CURRENT_QUERY_KEY_SQL})`;
 }
 
 function serpQueryKey(kw) {
@@ -241,13 +241,8 @@ function parseSerpFeatures(raw) {
 
 function snapshotMatchesKeyword(row, kw) {
   if (!row || !kw) return Boolean(row);
-  const expectedKey = serpQueryKey(kw);
   const rowKey = parseSerpFeatures(row.serp_features)?.query_key;
-  if (rowKey) return rowKey === expectedKey;
-  const kwUpdated = kw.updated_at ? new Date(kw.updated_at).getTime() : NaN;
-  const rowTs = row.updated_at || row.created_at;
-  const rowWritten = rowTs ? new Date(rowTs).getTime() : NaN;
-  return !(Number.isFinite(kwUpdated) && Number.isFinite(rowWritten) && kwUpdated > rowWritten);
+  return !rowKey || rowKey === serpQueryKey(kw);
 }
 
 function parseSerpSnapshot(items, kw = null) {
@@ -289,10 +284,7 @@ async function loadDashboardHistory(kw, since, fetchSince, spanDays) {
   const latestDate = dateOnlyString(matching[0]?.check_date);
   if (!latestDate || latestDate < since) return [];
   const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
-  return matching.filter((r) => {
-    const d = dateOnlyString(r.check_date);
-    return d >= windowStart && d <= latestDate;
-  });
+  return matching.filter((r) => { const d = dateOnlyString(r.check_date); return d >= windowStart && d <= latestDate; });
 }
 
 function rankDelta(latest, baseline) {
@@ -301,10 +293,7 @@ function rankDelta(latest, baseline) {
   return curr && prev ? prev - curr : 0; // positive = improved
 }
 
-function rankTrend(delta) {
-  if (delta > 0) return 'improving';
-  return delta < 0 ? 'declining' : 'stable';
-}
+function rankTrend(delta) { return delta > 0 ? 'improving' : (delta < 0 ? 'declining' : 'stable'); }
 
 const inFlightKeywordClaims = new Map();
 const dailyAlertSerial = new Map();
@@ -314,91 +303,56 @@ async function withKeywordSerpClaim(keywordId, date, work) {
   while (inFlightKeywordClaims.has(key)) {
     const pending = inFlightKeywordClaims.get(key);
     let waited;
-    try {
-      waited = await pending;
-    } catch (err) {
+    try { waited = await pending; } catch (err) {
       if (inFlightKeywordClaims.get(key) === pending) inFlightKeywordClaims.delete(key);
       throw err;
     }
-    if (waited?.claimed) {
-      return { claimed: false, waited: true, reason: 'in_flight' };
-    }
+    if (waited?.claimed) return { claimed: false, waited: true, reason: 'in_flight' };
     if (inFlightKeywordClaims.get(key) === pending) inFlightKeywordClaims.delete(key);
   }
   const exec = (async () => {
-    const lockRes = await runExclusive(`seo-serp:${key}`, async () => ({
-      claimed: true,
-      value: await work(),
-    }), { recordHealth: false });
-    if (!lockRes || lockRes.skipped) {
-      return { claimed: false, waited: false, reason: lockRes?.reason || 'lease_held' };
-    }
-    return lockRes;
+    const lockRes = await runExclusive(`seo-serp:${key}`, async () => ({ claimed: true, value: await work() }), { recordHealth: false });
+    return (!lockRes || lockRes.skipped) ? { claimed: false, waited: false, reason: lockRes?.reason || 'lease_held' } : lockRes;
   })();
   inFlightKeywordClaims.set(key, exec);
-  try {
-    return await exec;
-  } finally {
+  try { return await exec; } finally {
     if (inFlightKeywordClaims.get(key) === exec) inFlightKeywordClaims.delete(key);
   }
 }
 
 async function loadTodayPriorityDrops(today) {
   const result = await db.raw(
-    `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr,
-            p.organic_position AS prev, p.check_date AS prev_date
+    `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr, p.organic_position AS prev, p.check_date AS prev_date
      FROM seo_target_keywords k
      JOIN seo_rank_history t ON t.keyword_id = k.id AND t.check_date = ?
      JOIN LATERAL (
-       SELECT h.organic_position, h.check_date
-       FROM seo_rank_history h
-       WHERE h.keyword_id = k.id
-         AND h.check_date < ?
-         AND ${snapshotMatchesKeywordSql('h')}
-       ORDER BY h.check_date DESC
-       LIMIT 1
+       SELECT h.organic_position, h.check_date FROM seo_rank_history h
+       WHERE h.keyword_id = k.id AND h.check_date < ? AND ${snapshotMatchesKeywordSql('h')}
+       ORDER BY h.check_date DESC LIMIT 1
      ) p ON true
-     WHERE k.priority = 1
-       AND ${snapshotMatchesKeywordSql('t')}
-       AND t.organic_position IS NOT NULL
-       AND p.organic_position IS NOT NULL
-       AND (t.organic_position - p.organic_position) >= 3
+     WHERE k.priority = 1 AND ${snapshotMatchesKeywordSql('t')}
+       AND t.organic_position IS NOT NULL AND p.organic_position IS NOT NULL AND (t.organic_position - p.organic_position) >= 3
      ORDER BY (t.organic_position - p.organic_position) DESC, k.keyword ASC`,
     [today, today],
   );
   return (result?.rows || []).map((r) => ({
-    keyword: r.keyword,
-    city: r.city,
-    from: Number(r.prev),
-    to: Number(r.curr),
-    delta: Number(r.curr) - Number(r.prev),
-    prevDate: dateOnlyString(r.prev_date),
+    keyword: r.keyword, city: r.city, from: Number(r.prev), to: Number(r.curr),
+    delta: Number(r.curr) - Number(r.prev), prevDate: dateOnlyString(r.prev_date),
   }));
 }
 
 const ALERT_LOCK_MAX_ATTEMPTS = 6;
 const ALERT_LOCK_RETRY_DELAY_MS = 250;
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function writeDailyRankDropAlert(today) {
   const drops = await loadTodayPriorityDrops(today);
   const dedupeKey = `owner-alert:seo-rank-drops:${today}`;
   if (!drops.length) {
-    await require('../ops-digest').resolveOpsDigest({
-      key: 'owner-alert:seo-rank-drops',
-      dedupeKey,
-      source: null,
-      resolvedBy: 'seo-rank-drops',
-      lockKey: dedupeKey,
-    });
+    await require('../ops-digest').resolveOpsDigest({ key: 'owner-alert:seo-rank-drops', dedupeKey, source: null, resolvedBy: 'seo-rank-drops', lockKey: dedupeKey });
     return { drops: [], recorded: true };
   }
-  const alertText = drops.slice(0, 3)
-    .map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta}${a.prevDate ? ` vs ${a.prevDate}` : ''})`)
-    .join('\n');
+  const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta}${a.prevDate ? ` vs ${a.prevDate}` : ''})`).join('\n');
   const res = await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
     action: 'check SEO rank drops',
     why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places since the prior check.`,
@@ -408,9 +362,7 @@ async function writeDailyRankDropAlert(today) {
     dedupeKey,
   });
   const recorded = Boolean(res?.ok === true && res?.channel === 'in_app');
-  if (!recorded) {
-    logger.warn(`[rank-tracker] daily rank-drop alert write failed (${res?.error || res?.channel || 'no_row'}) for ${today}`);
-  }
+  if (!recorded) logger.warn(`[rank-tracker] daily rank-drop alert write failed (${res?.error || res?.channel || 'no_row'}) for ${today}`);
   return { drops, recorded };
 }
 
@@ -446,6 +398,8 @@ async function refreshDailyRankDropAlert(today, options = {}) {
 
 const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb OR COALESCE(seo_rank_history.serp_features->>'fallback', '') = 'gsc') AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
 const FULL_SERP_EXCLUDED_SQL = "EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'";
+const QUERY_MISMATCH_SQL = "(COALESCE(seo_rank_history.serp_features->>'query_key', '') <> '' AND COALESCE(EXCLUDED.serp_features->>'query_key', '') <> '' AND seo_rank_history.serp_features->>'query_key' <> EXCLUDED.serp_features->>'query_key')";
+const REPLACE_FIELDS_SQL = `(${FULL_SERP_EXCLUDED_SQL} OR ${QUERY_MISMATCH_SQL})`;
 
 function hasPopulatedSerpRow(row, kw = null) {
   if (!row || (kw && !snapshotMatchesKeyword(row, kw))) return false;
@@ -465,31 +419,23 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot, kw) {
      )
      SELECT ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb
      FROM seo_target_keywords k
-     WHERE k.id = ?
-       AND (? = '' OR ${CURRENT_QUERY_KEY_SQL} = ?)
+     WHERE k.id = ? AND (? = '' OR ${CURRENT_QUERY_KEY_SQL} = ?)
      ON CONFLICT (keyword_id, check_date) DO UPDATE SET
-       organic_position = CASE WHEN ${FULL_SERP_EXCLUDED_SQL} THEN EXCLUDED.organic_position ELSE COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position) END,
-       map_pack_position = CASE WHEN ${FULL_SERP_EXCLUDED_SQL} THEN EXCLUDED.map_pack_position ELSE COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position) END,
+       organic_position = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.organic_position ELSE COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position) END,
+       map_pack_position = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.map_pack_position ELSE COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position) END,
        serp_features = EXCLUDED.serp_features,
        ai_overview_cited = EXCLUDED.ai_overview_cited,
        ai_overview_sources = EXCLUDED.ai_overview_sources,
-       competitor_positions = CASE WHEN ${FULL_SERP_EXCLUDED_SQL} THEN EXCLUDED.competitor_positions ELSE COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions) END,
+       competitor_positions = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.competitor_positions ELSE COALESCE(NULLIF(EXCLUDED.competitor_positions, '[]'::jsonb), seo_rank_history.competitor_positions) END,
        updated_at = NOW()
      WHERE ${UNPOPULATED_SERP_ROW_SQL}
         OR NOT EXISTS (SELECT 1 FROM seo_target_keywords k WHERE k.id = seo_rank_history.keyword_id AND ${snapshotMatchesKeywordSql('seo_rank_history')})
      RETURNING ai_overview_cited, organic_position, map_pack_position`,
     [
-      keywordId,
-      checkDate,
-      snapshot.organicPosition ?? null,
-      snapshot.mapPackPosition ?? null,
-      JSON.stringify(features),
-      Boolean(snapshot.aiOverviewCited),
-      JSON.stringify(snapshot.aiOverviewSources),
-      JSON.stringify(snapshot.competitorPositions),
-      keywordId,
-      incomingQueryKey,
-      incomingQueryKey,
+      keywordId, checkDate, snapshot.organicPosition ?? null, snapshot.mapPackPosition ?? null,
+      JSON.stringify(features), Boolean(snapshot.aiOverviewCited),
+      JSON.stringify(snapshot.aiOverviewSources), JSON.stringify(snapshot.competitorPositions),
+      keywordId, incomingQueryKey, incomingQueryKey,
     ],
   );
   const [written] = result?.rows || [];
@@ -497,23 +443,16 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot, kw) {
   const row = written || (hasPopulatedSerpRow(winner, kw) ? winner : null);
   if (!row) return { wrote: false, matched: false, cited: false, organicPosition: null, mapPackPosition: null };
   return {
-    wrote: Boolean(written),
-    matched: true,
-    cited: Boolean(row.ai_overview_cited),
-    organicPosition: row.organic_position ?? null,
-    mapPackPosition: row.map_pack_position ?? null,
+    wrote: Boolean(written), matched: true, cited: Boolean(row.ai_overview_cited),
+    organicPosition: row.organic_position ?? null, mapPackPosition: row.map_pack_position ?? null,
   };
 }
 
 function reusableTodayResult(todayRow, kw = null) {
   if (!hasPopulatedSerpRow(todayRow, kw)) return null;
   return {
-    reused: true,
-    wrote: false,
-    organicPosition: todayRow.organic_position ?? null,
-    previousPosition: undefined,
-    mapPackPosition: todayRow.map_pack_position ?? null,
-    serpFeatures: todayRow.serp_features || {},
+    reused: true, wrote: false, organicPosition: todayRow.organic_position ?? null,
+    previousPosition: undefined, mapPackPosition: todayRow.map_pack_position ?? null, serpFeatures: todayRow.serp_features || {},
   };
 }
 
@@ -531,17 +470,12 @@ async function fetchKeywordSnapshot(kw) {
     const queryKey = serpQueryKey(kw);
     return {
       snapshot: {
-        organicPosition: Math.round(parseFloat(gsc.position)),
-        mapPackPosition: null,
+        organicPosition: Math.round(parseFloat(gsc.position)), mapPackPosition: null,
         serpFeatures: queryKey ? { fallback: 'gsc', query_key: queryKey } : { fallback: 'gsc' },
-        competitorPositions: [],
-        aiOverviewCited: false,
-        aiOverviewSources: [],
+        competitorPositions: [], aiOverviewCited: false, aiOverviewSources: [],
       },
     };
-  } catch {
-    return { skipped: 'no_result' };
-  }
+  } catch { return { skipped: 'no_result' }; }
 }
 
 class RankTracker {
@@ -678,6 +612,8 @@ module.exports._private = {
   pageFacts,
   parseSerpSnapshot,
   refreshDailyRankDropAlert,
+  serpQueryKey,
+  snapshotMatchesKeyword,
   upsertDailySerpSnapshot,
   withKeywordSerpClaim,
   resultHost,

@@ -150,8 +150,8 @@ describe('checkKeyword', () => {
     await tracker.checkKeyword(keyword, '2026-11-22');
 
     expect(mockInserted[0].organic_position).toBeNull();
-    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc' THEN EXCLUDED.organic_position");
-    expect(mockInserted[0].sql).toContain("WHEN EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc' THEN EXCLUDED.map_pack_position");
+    expect(mockInserted[0].sql).toContain("EXCLUDED.serp_features <> '{}'::jsonb AND COALESCE(EXCLUDED.serp_features->>'fallback', '') <> 'gsc'");
+    expect(mockInserted[0].sql).toContain("seo_rank_history.serp_features->>'query_key' <> EXCLUDED.serp_features->>'query_key'");
     expect(JSON.parse(mockInserted[0].competitor_positions)).toEqual([]);
     expect(JSON.parse(mockInserted[0].serp_features).page).toEqual({
       items: 2, types: { organic: 2 }, organic: 2, repaired: 0, top_domains: ['unrelated-example.net', 'another-example.org'], top_hosts: ['', ''],
@@ -714,7 +714,7 @@ describe('checkKeyword', () => {
     expect(mockInserted[0].sql).toContain('OR NOT EXISTS (SELECT 1 FROM seo_target_keywords k');
   });
 
-  test('dashboard history and rank-drop alert SQL exclude conflicting query_key and pre-edit unkeyed legacy snapshots', async () => {
+  test('dashboard history and rank-drop alert SQL exclude conflicting query_key snapshots while keeping unkeyed legacy history intact after metadata edits', async () => {
     const db = require('../models/db');
     const editedKw = {
       id: 'kw-edited-week',
@@ -724,9 +724,8 @@ describe('checkKeyword', () => {
       updated_at: '2026-12-18T12:00:00Z',
     };
     const rows = [
-      { check_date: '2026-12-20', organic_position: 9, map_pack_position: null, serp_features: JSON.stringify({ query_key: 'mosquito control sarasota|sarasota' }), ai_overview_cited: false, competitor_positions: [], updated_at: '2026-12-20T10:05:00Z' },
-      { check_date: '2026-12-16', organic_position: 1, map_pack_position: 1, serp_features: JSON.stringify({ ai_overview: false }), ai_overview_cited: false, competitor_positions: [], created_at: '2026-12-16T10:05:00Z', updated_at: '2026-12-16T10:05:00Z' },
-      { check_date: '2026-12-13', organic_position: 2, map_pack_position: 1, serp_features: JSON.stringify({ query_key: 'pest control bradenton|bradenton' }), ai_overview_cited: false, competitor_positions: [], updated_at: '2026-12-13T10:05:00Z' },
+      { check_date: '2026-12-20', organic_position: 9, map_pack_position: null, serp_features: JSON.stringify({ query_key: 'mosquito control sarasota|sarasota' }), ai_overview_cited: false, competitor_positions: [] },
+      { check_date: '2026-12-13', organic_position: 2, map_pack_position: 1, serp_features: JSON.stringify({ query_key: 'pest control bradenton|bradenton' }), ai_overview_cited: false, competitor_positions: [] },
     ];
     jest.useFakeTimers().setSystemTime(new Date('2026-12-20T15:00:00Z'));
     try {
@@ -745,6 +744,11 @@ describe('checkKeyword', () => {
         trend: 'stable',
         history: [{ date: '2026-12-20', position: 9 }],
       });
+      // Unrelated metadata edits (notes/priority bumping updated_at) keep legacy unkeyed rows valid.
+      expect(tracker._private.snapshotMatchesKeyword(
+        { serp_features: JSON.stringify({ ai_overview: false }), updated_at: '2026-12-13T10:05:00Z' },
+        editedKw,
+      )).toBe(true);
     } finally {
       jest.useRealTimers();
     }
@@ -752,7 +756,7 @@ describe('checkKeyword', () => {
     await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
     const dropQuery = db.raw.mock.calls.find(([sql]) => String(sql).includes('SELECT k.keyword'))?.[0];
     expect(dropQuery).toContain("t.serp_features->>'query_key'");
-    expect(dropQuery).toContain('k.updated_at <= COALESCE(t.updated_at, t.created_at)');
-    expect(dropQuery).toContain('k.updated_at <= COALESCE(h.updated_at, h.created_at)');
+    expect(dropQuery).toContain("h.serp_features->>'query_key'");
+    expect(dropQuery).not.toContain('k.updated_at <=');
   });
 });
