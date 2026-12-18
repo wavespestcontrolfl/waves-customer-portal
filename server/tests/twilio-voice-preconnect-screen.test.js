@@ -191,7 +191,7 @@ describe('screenCandidate (who the screen may challenge)', () => {
       const hit = jest.spyOn(allUnknown, 'screenAllUnknownHit').mockResolvedValue(true);
       slotRows([]);
       await expect(screenCandidate('+19412360303', A)).resolves.toEqual({ knownCaller: false, allUnknownTrigger: true });
-      expect(hit).toHaveBeenCalledWith('+19412360303');
+      expect(hit).toHaveBeenCalledWith('+19412360303', { withReason: true });
     });
 
     test('a customer-slot phone is never a trial candidate, and the trial reads never run', async () => {
@@ -436,25 +436,64 @@ describe('screenCandidate (who the screen may challenge)', () => {
       expect(isConfirmedDeadAirVoicemail(realVoicemailRow)).toBe(false);
       expect(classifyVoicemail(realVoicemailRow)).toBe('lead');
 
-      // prior_spam callers stay strictly $0 DTMF-only even when GATE_CALL_SCREEN_VOICE_KEY is enabled.
+      // prior_spam callers stay strictly $0 DTMF-only across Smart Signals, STIR-B (first + retry),
+      // and trial-only (first + retry) even when GATE_CALL_SCREEN_VOICE_KEY is enabled.
       const prevVoiceKey = process.env.GATE_CALL_SCREEN_VOICE_KEY;
       try {
         process.env.GATE_CALL_SCREEN_VOICE_KEY = 'true';
-        const dtmfOnlyTwiml = await voiceRouter._test.resolvePreconnectScreenTwiML({
-          silentVoicemailRoute: false,
-          screenReentry: null,
-          screenDecision: 'gate',
-          smartReason: 'prior_spam',
-          callSid: 'CA_PRIOR_SPAM',
-          callStatus: 'ringing',
-          from: '+12125550170',
-          greetingUrl: 'https://portal.wavespestcontrol.com/audio/greeting.mp3',
-          numberConfig: TWILIO_NUMBERS.findByNumber('+19412972606'),
-          body: {},
-          query: {},
+
+        // 1. STIR-B under Smart Signals (first delivery + redelivery)
+        smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals']);
+        slotRows([]);
+        jest.spyOn(smartScreen, 'evaluateSmartScreen')
+          .mockResolvedValue({ bypassed: false, hit: false, reason: 'prior_spam' });
+        const stirBCand = await screenCandidate('+12125550170', B, { to: '+19412972606', callSid: 'CA_STIRB_SPAM' });
+        expect(stirBCand).toEqual({ knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' });
+        slotRows([]);
+        const stirBRetry = await screenCandidate('+12125550170', B, { to: '+19412972606', callSid: 'CA_STIRB_SPAM', redelivery: true });
+        expect(stirBRetry).toEqual({ knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' });
+        expect(preconnectScreenStamps({
+          screenDecision: 'gate', allUnknownTrigger: false, smartTrigger: false, smartReason: stirBCand.smartReason,
+        })).toEqual({ preconnect_screen: 'gated', preconnect_screen_reason: 'prior_spam' });
+
+        // 2. Trial-only path (first delivery + redelivery replay)
+        smartGatesOn(['callPreconnectScreen', 'callScreenAllUnknown']);
+        slotRows([]);
+        jest.spyOn(allUnknown, 'screenAllUnknownHit')
+          .mockResolvedValueOnce({ hit: true, priorSpam: true });
+        const trialCand = await screenCandidate('+12125550170', A, { to: '+19412972606', callSid: 'CA_TRIAL_SPAM' });
+        expect(trialCand).toEqual({ knownCaller: false, allUnknownTrigger: true, smartReason: 'prior_spam' });
+        expect(preconnectScreenStamps({
+          screenDecision: 'gate', allUnknownTrigger: true, smartTrigger: false, smartReason: trialCand.smartReason,
+        })).toEqual({
+          preconnect_screen: 'gated',
+          preconnect_screen_all_unknown: 'gated',
+          preconnect_screen_reason: 'prior_spam',
         });
-        expect(dtmfOnlyTwiml).toContain('input="dtmf"');
-        expect(dtmfOnlyTwiml).not.toContain('input="dtmf speech"');
+        jest.spyOn(allUnknown, 'storedTrialDecision')
+          .mockResolvedValueOnce({ gated: true, reason: 'prior_spam' });
+        await expect(replayStoredScreenChallenge({
+          owned: false, callSid: 'CA_TRIAL_SPAM', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
+        })).resolves.toEqual({ replayedTrial: true, replayedSmart: false, smartReason: 'prior_spam' });
+
+        // 3. Every prior_spam challenge produces $0 DTMF-only TwiML (never paid speech Gather).
+        for (const reason of [stirBCand.smartReason, stirBRetry.smartReason, trialCand.smartReason]) {
+          const dtmfOnlyTwiml = await voiceRouter._test.resolvePreconnectScreenTwiML({
+            silentVoicemailRoute: false,
+            screenReentry: null,
+            screenDecision: 'gate',
+            smartReason: reason,
+            callSid: 'CA_PRIOR_SPAM',
+            callStatus: 'ringing',
+            from: '+12125550170',
+            greetingUrl: 'https://portal.wavespestcontrol.com/audio/greeting.mp3',
+            numberConfig: TWILIO_NUMBERS.findByNumber('+19412972606'),
+            body: {},
+            query: {},
+          });
+          expect(dtmfOnlyTwiml).toContain('input="dtmf"');
+          expect(dtmfOnlyTwiml).not.toContain('input="dtmf speech"');
+        }
       } finally {
         if (prevVoiceKey !== undefined) process.env.GATE_CALL_SCREEN_VOICE_KEY = prevVoiceKey;
         else delete process.env.GATE_CALL_SCREEN_VOICE_KEY;

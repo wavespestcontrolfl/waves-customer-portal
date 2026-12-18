@@ -280,6 +280,15 @@ describe('evaluateSmartScreen safety and cost guards', () => {
     await expect(evaluateSmartScreen({ from: '+12125550170', voipLookupOn: true }))
       .resolves.toEqual({ bypassed: false, hit: true, reason: 'prior_spam' });
     expect(lookupSpy).not.toHaveBeenCalled();
+
+    // STIR-B and bypassOnly redeliveries still propagate prior_spam so Voice Key stays off ($0 DTMF).
+    fakeDbRow({ ...CLEAN_ROW, prior_spam: true });
+    await expect(evaluateSmartScreen({ from: '+12125550170', attestationB: true, voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: 'prior_spam' });
+    fakeDbRow({ ...CLEAN_ROW, prior_spam: true });
+    await expect(evaluateSmartScreen({ from: '+12125550170', bypassOnly: true, voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: 'prior_spam' });
+    expect(lookupSpy).not.toHaveBeenCalled();
   });
 
   test('any bypass flag (tech/lead/remembered/staff_replied_sms) overrides every risk signal and skips paid Lookup', async () => {

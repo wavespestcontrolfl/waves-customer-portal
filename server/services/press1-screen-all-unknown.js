@@ -209,41 +209,54 @@ async function knownCallerWithinLimit(from) {
 // A Twilio redelivery of the first /voice request repeats the first
 // delivery's trial decision (its call_log stamp) instead of reading again, so
 // one call never gets two answers. No stamp, or a failed read: no challenge.
-async function storedTrialDecision(callSid) {
+async function storedTrialDecision(callSid, { withReason = false } = {}) {
   try {
+    const cols = withReason
+      ? [
+        db.raw("metadata->>'preconnect_screen_all_unknown' AS decision"),
+        db.raw("metadata->>'preconnect_screen_reason' AS reason"),
+      ]
+      : [db.raw("metadata->>'preconnect_screen_all_unknown' AS decision")];
     const row = await onBoundedConnection((connection, left) => db('call_log')
       .connection(connection)
       .where('twilio_call_sid', callSid)
       .timeout(left, { cancel: true })
-      .first(db.raw("metadata->>'preconnect_screen_all_unknown' AS decision")));
-    return Boolean(row && row !== 'timeout' && row.decision === 'gated');
+      .first(...cols));
+    const gated = Boolean(row && row !== 'timeout' && row.decision === 'gated');
+    if (withReason) return { gated, reason: gated ? (row.reason || null) : null };
+    return gated;
   } catch (err) {
     logger.warn(`[preconnect-screen] stored trial decision read failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
-    return false;
+    return withReason ? { gated: false, reason: null } : false;
   }
 }
 
-async function screenAllUnknownHit(from) {
+async function screenAllUnknownHit(from, { withReason = false } = {}) {
+  const empty = withReason ? { hit: false, priorSpam: false } : false;
   const key = callerKey(from);
-  if (key.length < 10) return false;
-  if (TWILIO_NUMBERS.isInternalNumber(from)) return false;
+  if (key.length < 10) return empty;
+  if (TWILIO_NUMBERS.isInternalNumber(from)) return empty;
   try {
-    // ONE statement answers all three questions, on a bounded connection.
-    const row = await onBoundedConnection((connection, left) => db.select(
+    // ONE statement answers all questions, on a bounded connection.
+    const cols = [
       db.raw('EXISTS (?) AS tech', [technicianRows(key)]),
       db.raw('EXISTS (?) AS lead', [liveLeadRows(key)]),
       db.raw('EXISTS (?) AS remembered', [rememberedRows(key)]),
-    ).connection(connection).timeout(left, { cancel: true }).first());
+      ...(withReason ? [db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)])] : []),
+    ];
+    const row = await onBoundedConnection((connection, left) => db.select(...cols)
+      .connection(connection).timeout(left, { cancel: true }).first());
     if (row === 'timeout') {
       logger.warn('[preconnect-screen] all-unknown check ran past its limit (failing open, no challenge)');
-      return false;
+      return empty;
     }
-    if (!row) return false;
-    return !(row.tech || row.lead || row.remembered);
+    if (!row) return empty;
+    const hit = !(row.tech || row.lead || row.remembered);
+    return withReason ? { hit, priorSpam: Boolean(row.prior_spam) } : hit;
   } catch (err) {
     // A code only: a Knex error echoes the bound values, here the caller's number.
     logger.warn(`[preconnect-screen] all-unknown check failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
-    return false;
+    return empty;
   }
 }
 

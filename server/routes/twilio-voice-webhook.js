@@ -813,6 +813,8 @@ function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigge
   if (smartTrigger && screenDecision === 'gate') {
     stamps.preconnect_screen_smart = 'gated';
     if (smartReason) stamps.preconnect_screen_reason = smartReason;
+  } else if (smartReason === 'prior_spam' && screenDecision === 'gate') {
+    stamps.preconnect_screen_reason = 'prior_spam';
   }
   if (silentVoicemailRoute) stamps.spam_route = 'silent_voicemail';
   return stamps;
@@ -846,14 +848,18 @@ async function replayStoredScreenChallenge({ owned, callSid, screenReentry, lang
     return { replayedTrial: false, replayedSmart: false, smartReason: null };
   }
   const { trialOn, smartOn } = screenGateFlags();
-  const replayedTrial = trialOn && await press1ScreenAllUnknown.storedTrialDecision(callSid);
+  const trialReplay = trialOn
+    ? await press1ScreenAllUnknown.storedTrialDecision(callSid, { withReason: true })
+    : false;
+  const replayedTrial = Boolean(trialReplay && typeof trialReplay === 'object' ? trialReplay.gated : trialReplay);
+  const trialReason = (trialReplay && typeof trialReplay === 'object' && trialReplay.reason) || null;
   const smartReplay = !replayedTrial && smartOn
     ? await callSmartScreen.storedSmartDecision(callSid)
     : { gated: false, routeVoicemail: false, reason: null };
   return {
-    replayedTrial: Boolean(replayedTrial),
+    replayedTrial,
     replayedSmart: smartReplay.routeVoicemail ? 'voicemail' : Boolean(smartReplay.gated),
-    smartReason: smartReplay.reason || null,
+    smartReason: replayedTrial ? trialReason : (smartReplay.reason || null),
   };
 }
 
@@ -878,7 +884,16 @@ function smartCandidateResult(smart) {
     return { knownCaller: false, allUnknownTrigger: false, smartTrigger: 'voicemail', smartReason: smart.reason };
   }
   if (smart.hit) return { knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: smart.reason };
+  if (smart.reason === 'prior_spam') return { knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' };
   return null;
+}
+
+function trialCandidateResult(trialRes) {
+  const hit = Boolean(trialRes && typeof trialRes === 'object' ? trialRes.hit : trialRes);
+  const priorSpam = Boolean(trialRes && typeof trialRes === 'object' && trialRes.priorSpam);
+  return priorSpam
+    ? { knownCaller: false, allUnknownTrigger: hit, smartReason: 'prior_spam' }
+    : { knownCaller: false, allUnknownTrigger: hit };
 }
 
 async function screenCandidate(from, stirVerstat, opts = {}) {
@@ -895,8 +910,9 @@ async function screenCandidate(from, stirVerstat, opts = {}) {
     const outcome = smartCandidateResult(smart);
     if (outcome) return outcome;
   }
-  const allUnknownTrigger = Boolean(trialOn && !redelivery && !attestationB && await press1ScreenAllUnknown.screenAllUnknownHit(from));
-  return { knownCaller: false, allUnknownTrigger };
+  const trialRes = trialOn && !redelivery && !attestationB
+    && await press1ScreenAllUnknown.screenAllUnknownHit(from, { withReason: true });
+  return trialCandidateResult(trialRes);
 }
 
 // Press-1 prompt words. The end of the first prompt lives in ONE constant so

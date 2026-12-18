@@ -229,6 +229,7 @@ function buildSmartEvaluationSelect({ key, e164, toKey, callSid, includeSignals 
     db.raw('EXISTS (?) AS lead', [liveLeadRows(key)]),
     db.raw('EXISTS (?) AS remembered', [rememberedRows(key)]),
     db.raw('EXISTS (?) AS staff_replied_sms', [staffRepliedSmsRows(key)]),
+    db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)]),
   ];
   if (!includeSignals) return cols;
   cols.push(
@@ -248,7 +249,6 @@ function buildSmartEvaluationSelect({ key, e164, toKey, callSid, includeSignals 
     e164
       ? db.raw('(SELECT COALESCE(checked_at >= NOW() - make_interval(days => ?), FALSE) FROM phone_line_types WHERE phone = ? LIMIT 1) AS cached_line_fresh', [LINE_TYPE_CACHE_TTL_DAYS, e164])
       : db.raw('FALSE AS cached_line_fresh'),
-    db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)]),
   );
   return cols;
 }
@@ -380,7 +380,9 @@ async function evaluateSmartScreen(opts) {
   const includeSignals = !attestationB && !bypassOnly;
   const row = await readSmartSignalsRow({ key, e164, toKey: to ? callerKey(to) : '', callSid, includeSignals });
   if (!row || isBypassedRow(row)) return { bypassed: true, hit: false, reason: null };
-  if (!includeSignals) return { bypassed: false, hit: false, reason: null };
+  if (!includeSignals) {
+    return { bypassed: false, hit: false, reason: row.prior_spam ? 'prior_spam' : null };
+  }
   const voipCVoicemailEligible = Boolean(
     voipCVoicemailOn && isStirAttestationC(stirVerstat) && isOutOfAreaNanpKey(key),
   );
