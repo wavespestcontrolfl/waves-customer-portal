@@ -255,6 +255,46 @@ describe('Google Data Manager upload helpers', () => {
     expect(skipReason(candidate)).toBeNull();
   });
 
+  test('completed jobs prefer real completion timestamps over synthetic noon-ET service_date without trusting cross-day edits', () => {
+    const base = {
+      id: 'actual-ts',
+      estimate_id: 'est-1',
+      customer_id: 'cust-1',
+      service_record_id: 'sr-ts',
+      service_date: '2026-12-17',
+      invoice_total: '199.00',
+      customer_email: 'customer@example.com',
+    };
+
+    // 1) sr.ended_at wins (morning completion 8:30 AM EST = 13:30Z, not future 16:00Z).
+    expect(mapCompletedJobCandidate({
+      ...base,
+      service_ended_at: '2026-12-17T13:30:00.000Z',
+      scheduled_completed_at: '2026-12-17T13:35:00.000Z',
+      service_created_at: '2026-12-17T13:40:00.000Z',
+    }).eventTimestamp).toBe('2026-12-17T13:30:00.000Z');
+
+    // 2) ss.completed_at wins when sr.ended_at is absent.
+    expect(mapCompletedJobCandidate({
+      ...base,
+      scheduled_completed_at: '2026-12-17T14:05:00.000Z',
+      service_created_at: '2026-12-17T14:10:00.000Z',
+    }).eventTimestamp).toBe('2026-12-17T14:05:00.000Z');
+
+    // 3) Same-ET-day sr.created_at is used when explicit completion timestamps are null.
+    expect(mapCompletedJobCandidate({
+      ...base,
+      service_created_at: '2026-12-17T14:20:00.000Z',
+    }).eventTimestamp).toBe('2026-12-17T14:20:00.000Z');
+
+    // 4) Cross-day backfill created_at or later updated_at falls back to service_date rather than shifting dates.
+    expect(mapCompletedJobCandidate({
+      ...base,
+      service_created_at: '2026-12-20T18:00:00.000Z',
+      updated_at: '2026-12-22T18:00:00.000Z',
+    }).eventTimestamp).toBe('2026-12-17T16:00:00Z');
+  });
+
   test('summarizes skips for missing match keys, missing revenue, and already-sent rows', () => {
     const candidates = [
       {
@@ -835,6 +875,9 @@ describe('test records and junk leads (owner 2026-11-19)', () => {
       'l.customer_id as lead_customer_id',
       'lc.email as lead_customer_email', 'lc.phone as lead_customer_phone',
       'lc.first_name as lead_customer_first_name', 'lc.last_name as lead_customer_last_name',
+      'sr.ended_at as service_ended_at',
+      'ss.completed_at as scheduled_completed_at',
+      'sr.created_at as service_created_at',
     ]));
   });
 

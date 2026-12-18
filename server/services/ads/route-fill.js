@@ -737,9 +737,15 @@ async function syncGeoTargetsLocked(conn, campaign, diff, todayEt) {
   });
 }
 
+function isEmergencyStop(decision) {
+  return decision.budget_mode === 'stop'
+    && Boolean(decision.cpa_guard?.tripped || decision.monthly_cap_guard?.tripped);
+}
+
 /** Applies the live budget change through budgetManager.setMode (locked writer + active-hold recheck + audit trail). */
 async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
-  if (budgetPlan.budgetMatches) {
+  const verifyLiveStop = isEmergencyStop(decision) && budgetPlan.budgetMatches;
+  if (budgetPlan.budgetMatches && !verifyLiveStop) {
     return { ok: true, changed: false, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
   }
   const result = await getBudgetManager().setMode(campaign.id, decision.budget_mode, decision.reason, {
@@ -751,6 +757,7 @@ async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
     holdCheckDate: todayEt,
     verifyReadback: true,
     ...(decision.budget_mode === 'stop' ? { preventRaise: true } : {}),
+    ...(verifyLiveStop ? { forceLiveVerify: true } : {}),
   });
   if (result?.skipped === 'budget_hold') {
     return {
@@ -795,9 +802,12 @@ function livePushSkipReason(item, { todayEt, hourEt, lastPushDates, budgetPlan }
   const preflight = preflightSkipReason(item, { todayEt, budgetPlan });
   if (preflight) return preflight;
   const { campaign, decision, diff } = item;
-  if (!hasGeoDiff(decision, diff) && budgetPlan.budgetMatches) return 'no_change';
+  const verifyLiveStop = isEmergencyStop(decision) && budgetPlan.budgetMatches;
+  if (!verifyLiveStop && !hasGeoDiff(decision, diff) && budgetPlan.budgetMatches) return 'no_change';
   const isDownwardStop = decision.budget_mode === 'stop' && budgetPlan.isDecrease;
-  return isDownwardStop ? null : routineCadenceSkipReason(campaign.id, { todayEt, hourEt, lastPushDates });
+  return (isDownwardStop || verifyLiveStop)
+    ? null
+    : routineCadenceSkipReason(campaign.id, { todayEt, hourEt, lastPushDates });
 }
 
 async function stampPushCooldown(conn, lastPushDates, campaignId, todayEt, now) {
@@ -834,7 +844,7 @@ async function pushCampaignLive(item, { todayEt, hourEt, lastPushDates, conn, no
       return { attempted: true, ok: false, step: 'budget', geo: geoResult, error: budgetResult.error };
     }
 
-    if (!lockStamped) await stampPushCooldown(conn, lastPushDates, campaign.id, todayEt, now);
+    if (!lockStamped && budgetResult.changed) await stampPushCooldown(conn, lastPushDates, campaign.id, todayEt, now);
     logger.info(`[ads-route-fill] ${campaign.campaign_name}: live push ok (geo +${geoResult.added} -${geoResult.removed}, `
       + `budget ${budgetResult.changed ? `${budgetResult.mode} $${budgetResult.amount}` : 'unchanged'})`);
     return {
