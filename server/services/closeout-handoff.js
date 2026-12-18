@@ -358,9 +358,57 @@ async function loadRecentCustomerCommsField(knex, service, opts) {
   }
 }
 
+function recognizesGrassType(raw) {
+  if (!raw) return false;
+  const { normalizeGrassType } = require('./lawn-grass-context');
+  const { isBahiaGrass } = require('./lawn-program');
+  return Boolean(normalizeGrassType(raw) || isBahiaGrass(raw));
+}
+
+async function hasVisitGrassType(knex, { customerId, propertyId, customer, isPrimary }) {
+  if (propertyId) {
+    const prop = await knex('customer_properties').where({ id: propertyId, customer_id: customerId }).first('lawn_type').catch(() => null);
+    if (recognizesGrassType(prop?.lawn_type)) return true;
+  }
+  if (!isPrimary) return false;
+  const turf = await knex('customer_turf_profiles').where({ customer_id: customerId, active: true }).first('grass_type', 'track_key').catch(() => null);
+  return recognizesGrassType(turf?.grass_type || turf?.track_key || customer?.lawn_type);
+}
+
+async function resolveVisitScope(knex, customer, visitRow) {
+  const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
+  const { normalizedStampedStreet } = require('./estimate-property-linkage');
+  const primary = customer?.address_line1 ? normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip) : null;
+  const resolved = visitRow ? await resolveVisitPropertyScope(visitRow, knex, { propertyById: new Map(), estimateById: new Map() }).catch(() => ({ key: null })) : { key: null };
+  return {
+    streetScope: resolved.key ? { estimateStreet: resolved.key, customerPrimaryStreet: primary } : null,
+    isPrimary: !resolved.key || !primary || sameResolvedProperty(resolved.key, primary),
+  };
+}
+
+async function loadFieldFindingContext(knex, service) {
+  if (!knex || !service?.customerId) return {};
+  try {
+    const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
+    const [customer, visitRow] = await Promise.all([
+      knex('customers').where({ id: service.customerId }).whereNull('deleted_at').first('id', 'address_line1', 'address_line2', 'city', 'zip', 'lawn_type').catch(() => null),
+      service.id ? knex('scheduled_services').where({ id: service.id }).first('property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip').catch(() => null) : null,
+    ]);
+    const { streetScope, isPrimary } = await resolveVisitScope(knex, customer, visitRow);
+    const [owned, hasGrassType] = await Promise.all([
+      loadOwnedRecurringServiceKeys(knex, service.customerId, { streetScope }).catch(() => []),
+      hasVisitGrassType(knex, { customerId: service.customerId, propertyId: visitRow?.property_id, customer, isPrimary }),
+    ]);
+    return { fieldFindingContext: { ownedServiceKeys: Array.isArray(owned) ? [...new Set(owned)] : [], hasGrassType } };
+  } catch (err) {
+    logger.warn(`[closeout-handoff] field finding context unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
+    return {};
+  }
+}
+
 /**
  * Shared context-endpoint spread helper used by pest, lawn, and T&S fast context
- * routes. Returns `{ lastTechHandoff, hotspotMemory, customerRequest, recentCustomerComms }`
+ * routes. Returns `{ lastTechHandoff, hotspotMemory, customerRequest, recentCustomerComms, fieldFindingContext }`
  * when GATE_FAST_COMPLETE_PHASE1 is live, or `{}` when off/absent/ineligible.
  */
 async function handoffContextField(knex, contextOrService, explicitServiceLine = null, opts) {
@@ -371,7 +419,7 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
   if (!service?.customerId) return {};
   const serviceLine = explicitServiceLine || detectServiceLine(service.serviceType || '');
   try {
-    const [phase2, recentComms] = await Promise.all([
+    const [phase2, recentComms, fieldFinding] = await Promise.all([
       loadPhase2VisitContext(knex, service, serviceLine, {
         loadPage: loadHandoffCandidatePage,
         matchesLine: matchesHandoffServiceLine,
@@ -380,8 +428,9 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
         loadHandoff: loadLastTechHandoff,
       }),
       loadRecentCustomerCommsField(knex, service, opts),
+      loadFieldFindingContext(knex, service),
     ]);
-    return { ...phase2, ...recentComms };
+    return { ...phase2, ...recentComms, ...fieldFinding };
   } catch (err) {
     logger.warn(`[closeout-handoff] unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
     return {};
