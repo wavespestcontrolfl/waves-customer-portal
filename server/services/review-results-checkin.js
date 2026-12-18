@@ -18,6 +18,7 @@
  *   the normal neutral ask at 14 days max (STOP/opt-out always stops forever).
  */
 const { addETDays, etDateString, parseETDateTime, etParts } = require('../utils/datetime-et');
+const { validDateOnly, dateOnlyString } = require('../utils/date-only');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const OUTREACH = require('./review-outreach-templates');
 
@@ -52,7 +53,7 @@ function pickOnetimeCheckinTemplateKey({ serviceKey = '', serviceType = '', serv
 
 function normalizeAnchorDate(raw) {
   if (!raw) return null;
-  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+  if (typeof raw === 'string' && validDateOnly(raw.trim())) {
     return parseETDateTime(`${raw.trim()}T12:00:00`);
   }
   const d = new Date(raw);
@@ -145,9 +146,7 @@ async function isRecurringPestVisit1({ db, customerId, visit }) {
   if (isCommercialServiceRow(visit)) return false;
   const keys = qualifyingKeysForRow(visit);
   if (!keys.includes('pest_control')) return false;
-  const visitDay = typeof visit.scheduled_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(visit.scheduled_date)
-    ? visit.scheduled_date.slice(0, 10)
-    : etDateString(new Date(visit.scheduled_date));
+  const visitDay = dateOnlyString(visit.scheduled_date) || etDateString(new Date(visit.scheduled_date));
   const priorRows = await db('scheduled_services as s')
     .leftJoin('services as sv', 's.service_id', 'sv.id')
     .where({ 's.customer_id': customerId, 's.status': 'completed', 's.is_recurring': true })
