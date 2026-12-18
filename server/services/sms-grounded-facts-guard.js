@@ -28,7 +28,7 @@ const CLAIMED_SEND_RES = [
     + `(?:\\b(?:is|are|(?:will|should|shall)\\s+be)\\s+(?:(?:also|already|just|now|currently|still)\\s+)?${PASSIVE_DELIVERY_PRED}|\\b(?:will|should|shall)\\s+be\\s+(?:re-?sent|sent|texted|emailed)\\b|(?:(?<!\\b(?:is|are|was|were|be|been|being|will|would|could|should|may|might)\\s+)\\b${EXPLICIT_DELIVERY_PRED})))`,
     'gi',
   ),
-  new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:be\\s+)?(?:re-?sending|re-?send|sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
+  new RegExp(`\\b(?:i['’]m|i\\s+am|we['’]re|we\\s+are|i['’]ll|i\\s+will|we['’]ll|we\\s+will|let\\s+me)\\s+(?:(?:be|going\\s+to|gonna)\\s+)?(?:re-?sending|re-?send|sending|send|texting|text|emailing|email)\\b.{0,80}?\\b${PASSIVE_SEND_OBJECT}s?\\b`, 'gi'),
 ];
 const DELIVERED_URL_SRC = '(?:https?:\\/\\/\\S+\\/\\S+|\\b(?:[a-z0-9-]+\\.)+(?:com|net|org)\\/\\S+|\\/l\\/\\w+)';
 const DIRECT_FOLLOWING_URL_RE = new RegExp(`^(?:\\s+(?:to\\s+you|right\\s+now|right\\s+here|right\\s+over|here|now|over|below|at)){0,3}\\s*(?:[:\\-–—(]\\s*)?${DELIVERED_URL_SRC}`, 'i');

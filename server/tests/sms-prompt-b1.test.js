@@ -197,6 +197,8 @@ describe('validateB1Promises', () => {
 
   test.each([
     "I'm sending your free re-service booking link now.",
+    "We're going to send you a payment link.",
+    "I'm going to text you a link now.",
     'Your link is on its way.',
     'Your pay link will be on its way shortly.',
     'Your pay link should be coming soon.',
@@ -600,6 +602,9 @@ describe('re-service offer validation with openings', () => {
     'The ants are back. Do you charge extra for a re-service?',
     'The ants are back. Is there an extra charge for a re-service?',
     'The ants are back. Did my payment go through?',
+    'The ants are back. When will you charge me again?',
+    'The ants are back. How do I make two payments?',
+    'The ants are back. I am not disputing the charge.',
   ])('non-failing card or routine billing mention beside a pest report still owes the re-service offer: %s', (inboundMessage) => {
     const facts = factsWithOpenings();
     const d = freshDrafter();

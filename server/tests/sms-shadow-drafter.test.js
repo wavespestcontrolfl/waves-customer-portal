@@ -1368,6 +1368,8 @@ describe('draft kinds', () => {
         'Your report from the technician is on its way.',
         'Your report’s coming soon.',
         "I'm sending your free re-service booking link now.",
+        "We're going to send you a payment link.",
+        "I'm going to text you a link now.",
         "I'll send a receipt and your booking link.",
         'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
         'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
@@ -1383,6 +1385,8 @@ describe('draft kinds', () => {
       delete process.env.GATE_SMS_PROMPT_B1;
       for (const badNonB1 of [
         "I'm sending your free re-service booking link now.",
+        "We're going to send you a payment link.",
+        "I'm going to text you a link now.",
         'Your booking link is coming.',
         'Your booking link is being texted to you.',
         'A teammate will resend your pay link.',
@@ -1441,13 +1445,29 @@ describe('draft kinds', () => {
       });
       expect(abstain.ok).toBe(true);
 
-      const routinePayQ = validateReplyPromises({
-        reply: 'Visit portal.wavespestcontrol.com.',
+      const wrongEscalateNote = validateReplyPromises({
+        reply: "You're covered for a free re-service.",
         factsBlock,
-        inboundMessage: 'How do I pay my balance?',
-        intendedActions: [{ type: 'send_payment_link' }],
+        inboundMessage: 'The ants are back. My autopay failed.',
+        intendedActions: [{ type: 'escalate', note: 'send_reservice_link' }],
       });
-      expect(routinePayQ.ok).toBe(true);
+      expect(wrongEscalateNote.ok).toBe(false);
+      expect(wrongEscalateNote.violations.join(' ')).toMatch(/needs_person/);
+
+      for (const routineInbound of [
+        'How do I pay my balance?',
+        'When will you charge me again?',
+        'How do I make two payments?',
+        'I am not disputing the charge, just want to pay.',
+      ]) {
+        const routinePayQ = validateReplyPromises({
+          reply: 'Visit portal.wavespestcontrol.com.',
+          factsBlock,
+          inboundMessage: routineInbound,
+          intendedActions: [{ type: 'send_payment_link' }],
+        });
+        expect(routinePayQ.ok).toBe(true);
+      }
     });
   });
 
