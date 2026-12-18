@@ -742,9 +742,10 @@ function isTodayOrLockedOverlap(o, todayEt) {
 function overlapLineText(o, tag = null) {
   const unassignedA = o.tech_id_a === null;
   const unassignedB = o.tech_id_b === null;
+  const crossTech = o.tech_id_a != null && o.tech_id_b != null && String(o.tech_id_a) !== String(o.tech_id_b);
   const labelA = `${o.cust_a} (${fmtTime(o.start_a)}${unassignedA ? ', unassigned' : ''})`;
   const labelB = `${o.cust_b} (${fmtTime(o.start_b)}${unassignedB ? ', unassigned' : ''})`;
-  const kind = (unassignedA || unassignedB) ? 'Unassigned overlap' : 'Same-tech overlap';
+  const kind = (unassignedA || unassignedB) ? 'Unassigned overlap' : (crossTech ? 'Cross-tech overlap' : 'Same-tech overlap');
   const base = `${kind} on ${fmtDate(o.scheduled_date)} (${o.tech || 'Tech'}): ${labelA} vs ${labelB}`;
   return tag ? `${base} (${tag}).` : `${base}.`;
 }

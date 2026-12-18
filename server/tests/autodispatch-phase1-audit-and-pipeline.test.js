@@ -1839,6 +1839,72 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         const propPair = found.find((r) => [r.id_a, r.id_b].sort().join('|') === 'amb-p1|amb-p2');
         expect(propPair).toMatchObject({ locked_a: true, locked_b: true });
       }
+
+      // Stale visit_id containing two conflicting property_ids + address-only sibling stays route-order-independent (no false 10 AM)
+      const ambVisRows = [
+        { ...ambP1, id: 'av-p1', visit_id: 'vis-amb' },
+        { ...ambNull, id: 'av-null', visit_id: 'vis-amb' },
+        { ...ambP2, id: 'av-p2', visit_id: 'vis-amb' },
+      ];
+      for (const order of [
+        [ambVisRows[0], ambVisRows[1], ambVisRows[2]],
+        [ambVisRows[2], ambVisRows[1], ambVisRows[0]],
+        [ambVisRows[1], ambVisRows[0], ambVisRows[2]],
+      ]) {
+        const tagged = order.map((s, idx) => ({ ...s, route_order: idx + 1 }));
+        const found = findScheduledOverlaps([...tagged, amb10]);
+        expect(found.every((r) => r.id_a !== 'amb-10am' && r.id_b !== 'amb-10am')).toBe(true);
+      }
+
+      // Midnight-ending visit (16:00-00:00 or 24:00:00 with 60m est) catches overlapping 18:00 visit
+      for (const endStr of ['00:00:00', '24:00:00']) {
+        const midnightOverlaps = findScheduledOverlaps([
+          {
+            id: 'mid-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+            visit_id: null, status: 'confirmed', window_start: '16:00:00', window_end: endStr,
+            estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+          },
+          {
+            id: 'mid-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+            visit_id: null, status: 'confirmed', window_start: '18:00:00', window_end: '19:00:00',
+            estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+          },
+        ]);
+        expect(midnightOverlaps).toHaveLength(1);
+      }
+
+      // Cross-tech overlap respects GATE_MULTI_TECH_CONFIRM (caught when off, allowed when on)
+      const prevMultiTech = process.env.GATE_MULTI_TECH_CONFIRM;
+      const twoTechRows = [
+        {
+          id: 'mt-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mt-2', scheduled_date: '2026-12-31', technician_id: 't2', tech: 'TechB', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ];
+      try {
+        process.env.GATE_MULTI_TECH_CONFIRM = 'false';
+        const crossFound = findScheduledOverlaps(twoTechRows);
+        expect(crossFound).toHaveLength(1);
+        expect(crossFound[0]).toMatchObject({ tech: 'TechA / TechB', physical_hour_ok: false });
+        const crossComposed = composeNightlyAuditEmail({
+          todayEt: '2026-12-18',
+          run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+          overlaps: crossFound,
+        });
+        expect(crossComposed.text).toContain('Cross-tech overlap on 2026-12-31 (TechA / TechB):');
+
+        process.env.GATE_MULTI_TECH_CONFIRM = 'true';
+        expect(findScheduledOverlaps(twoTechRows)).toHaveLength(0);
+      } finally {
+        if (prevMultiTech === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
+        else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
+      }
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;

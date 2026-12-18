@@ -11,7 +11,8 @@ const { currentOrder, baseWorkDuration, workDuration, startCoVisitChain, advance
 const { premiseStampConflicts } = require('../stamped-address');
 const { allocationKey } = require('../scheduling/visit-capacity');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
-const { parseHHMM } = require('../scheduling/window-rules');
+const { parseHHMM, rowBlockMinutes } = require('../scheduling/window-rules');
+const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const sharedWindows = require('../scheduling/shared-arrival-windows');
 const {
   SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords,
@@ -29,9 +30,9 @@ const SIDE_FIELDS = Object.entries({
 });
 
 function rawRowDurationMin(row) {
-  const [start, end] = [parseHHMM(row.window_start), parseHHMM(row.window_end)];
-  const span = start != null && end != null && end > start ? end - start : 0;
-  return Math.max(span, Number(row.estimated_duration_minutes) > 0 ? Number(row.estimated_duration_minutes) : 0) || 60;
+  const { startMin, endMin } = rowBlockMinutes(row);
+  if (startMin != null && endMin != null) return endMin - startMin;
+  return Number(row?.estimated_duration_minutes) > 0 ? Number(row.estimated_duration_minutes) : 60;
 }
 
 function mergedCoVisitWorkMin(rows) {
@@ -138,7 +139,6 @@ function findAmbiguousDayRows(rows) {
     return { r, start, end: start != null ? start + rawRowDurationMin(r) : null };
   });
   for (const item of spans) {
-    if (item.r.visit_id != null || allocationKey(item.r)) continue;
     const peers = spans
       .filter((o) => String(o.r.customer_id) === String(item.r.customer_id)
         && (item.start == null || o.start == null || (item.start < o.end && o.start < item.end)))
@@ -214,15 +214,21 @@ function sideFields(r, locked, stopKey, s) {
   return out;
 }
 
+function pairTechMeta(a, b) {
+  const hasUnassigned = a.technician_id == null || b.technician_id == null;
+  const crossTech = !hasUnassigned && String(a.technician_id) !== String(b.technician_id);
+  const techId = crossTech ? null : (a.technician_id ?? b.technician_id ?? null);
+  const tech = crossTech ? ([a.tech, b.tech].filter(Boolean).join(' / ') || 'Tech') : (a.tech || b.tech || (techId == null ? 'Unassigned' : null));
+  return { hasUnassigned, crossTech, techId, tech };
+}
+
 function toOverlapPairRow(a, b, approvedHours) {
   const [first, second] = String(a.s.id) <= String(b.s.id) ? [a, b] : [b, a];
-  const hasUnassigned = first.s.technician_id == null || second.s.technician_id == null;
-  const techId = first.s.technician_id ?? second.s.technician_id ?? null;
+  const { hasUnassigned, crossTech, techId, tech } = pairTechMeta(first.s, second.s);
   const sameAlignedHour = first.start != null && first.start === second.start && first.start % 60 === 0;
   return {
-    scheduled_date: first.s.scheduled_date, technician_id: techId,
-    tech: first.s.tech || second.s.tech || (techId == null ? 'Unassigned' : null),
-    physical_hour_ok: !hasUnassigned && sameAlignedHour && approvedHours.has(Math.floor(first.start / 60)),
+    scheduled_date: first.s.scheduled_date, technician_id: techId, tech,
+    physical_hour_ok: !hasUnassigned && !crossTech && sameAlignedHour && approvedHours.has(Math.floor(first.start / 60)),
     ...sideFields(first.s, first.locked, first.stopKey, 'a'), ...sideFields(second.s, second.locked, second.stopKey, 'b'),
   };
 }
@@ -262,7 +268,6 @@ function findAmbiguousOccupancyRows(groups) {
       .filter((o) => o.startMin != null && o.occEnd != null && g.startMin < o.occEnd && o.startMin < g.occEnd)
       .flatMap((o) => o.rows);
     for (const r of g.rows) {
-      if (r.visit_id != null || allocationKey(r)) continue;
       const peers = overlapRows.filter((o) => String(o.customer_id) === String(r.customer_id));
       if (isAmbiguousByPlace(r, peers)) ambig.add(r);
     }
@@ -333,13 +338,28 @@ function groupStopsByDate(stops) {
   return byDate;
 }
 
+function blockedHoursForTech(idx, preps, unassignedHours, techScoped) {
+  const blocked = new Set(unassignedHours);
+  if (techScoped) return blocked;
+  preps.forEach((p, k) => { if (k !== idx) unassignedBlockedHours(p.prep.timed).forEach((h) => blocked.add(h)); });
+  return blocked;
+}
+
+function collectCrossTechOverlaps(preps, out) {
+  for (let i = 0; i < preps.length; i += 1) {
+    for (let j = i + 1; j < preps.length; j += 1) collectCrossOverlaps(preps[i].prep.timed, preps[j].prep.timed, out);
+  }
+}
+
 function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts) {
+  const techScoped = techScopedConfirmActive();
   const unPrep = unassigned.length ? prepareDayStops(unassigned) : null;
-  const blockedHours = unPrep ? unassignedBlockedHours(unPrep.timed) : null;
+  const unassignedHours = unPrep ? unassignedBlockedHours(unPrep.timed) : new Set();
   if (unPrep && unPrep.timed.length >= 2) collectPairOverlaps(unPrep.timed, out, new Set());
-  for (const [techKey, dayStops] of byTech.entries()) {
-    const prep = prepareDayStops(dayStops);
+  const preps = [...byTech.entries()].map(([techKey, dayStops]) => ({ techKey, prep: prepareDayStops(dayStops) }));
+  preps.forEach(({ techKey, prep }, idx) => {
     if (prep.timed.length >= 2) {
+      const blockedHours = blockedHoursForTech(idx, preps, unassignedHours, techScoped);
       const approvedHours = resolveDayApprovedHours(prep.ordered, prep.physicalStops, {
         dayMeta: opts.dayMetaByKey?.get(`${dateStr}|${techKey}`) || null,
         deferRouteCheck: opts.deferRouteCheck === true, blockedHours,
@@ -347,7 +367,8 @@ function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts) {
       collectPairOverlaps(prep.timed, out, approvedHours);
     }
     if (unPrep?.timed.length && prep.timed.length) collectCrossOverlaps(prep.timed, unPrep.timed, out);
-  }
+  });
+  if (!techScoped) collectCrossTechOverlaps(preps, out);
 }
 
 function findScheduledOverlaps(stops = [], opts = {}) {
@@ -409,7 +430,7 @@ function sameExplicitStopGroup(s1, s2) {
 }
 
 function sameOverlapStop(s1, s2) {
-  if (s1.unassigned !== s2.unassigned || !sameOverlapCustomer(s1, s2) || hasConflictingProperty(s1, s2)) return false;
+  if (String(s1.technician_id ?? '') !== String(s2.technician_id ?? '') || !sameOverlapCustomer(s1, s2) || hasConflictingProperty(s1, s2)) return false;
   if (sameExplicitStopGroup(s1, s2)) return true;
   if (s1.start !== s2.start) return false;
   if (s1.id != null && s2.id != null && String(s1.id) === String(s2.id)) return true;
