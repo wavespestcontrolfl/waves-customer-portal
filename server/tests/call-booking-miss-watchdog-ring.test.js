@@ -545,6 +545,7 @@ describe('officeClosedCall', () => {
 // skipped it, while the nightly self-audit recorded appointment_agreed false -> true in
 // call_audit_findings. The watchdog now rings one deduped bell when no visit exists.
 describe('audit-caught booking misses (self_audit appointment_agreed false -> true)', () => {
+  const { auditInputHash } = require('../services/call-self-audit');
   const AUDIT_CALL_ID = 'call-audit-miss-1';
   const offeredCall = (over = {}) => ({
     id: AUDIT_CALL_ID,
@@ -556,6 +557,8 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     to_phone: '+19415550100',
     processing_status: 'processed',
     v2_extraction_status: 'valid',
+    transcription: 'Agent: I will see you 10 a.m. on Sunday. Caller: That would be fine.',
+    ai_extraction: JSON.stringify({ appointment_confirmed: false }),
     ai_extraction_enriched: {
       caller: { name_full: 'Alex Sample', first_name: 'Alex', last_name: 'Sample' },
       service_request: { specific_service_name: 'Waves Assessment' },
@@ -563,7 +566,7 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     },
     ...over,
   });
-  const finding = (over = {}) => ({
+  const finding = (over = {}, forCall = offeredCall()) => ({
     id: 'finding-1',
     call_log_id: AUDIT_CALL_ID,
     audit_source: 'self_audit',
@@ -572,7 +575,7 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     new_value: 'true',
     call_created_at: '2026-10-02T20:09:00Z',
     transcript_excerpt: 'Agent: I will see you 10 a.m. on Sunday. Caller: That would be fine.',
-    detail: JSON.stringify({ verdict: { appointment_agreed: true } }),
+    detail: JSON.stringify({ verdict: { appointment_agreed: true }, audit_input_hash: auditInputHash(forCall) }),
     created_at: '2026-10-03T07:40:00Z',
     ...over,
   });
@@ -608,10 +611,17 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     }
   });
 
-  test('ignores findings whose stored auditor verdict is not boolean true (e.g. string "false")', async () => {
-    mockState.calls = [offeredCall()];
-    for (const detail of [JSON.stringify({ verdict: { appointment_agreed: 'false' } }), JSON.stringify({ verdict: {} }), null]) {
-      mockState.auditFindings = [finding({ detail })];
+  test('ignores findings whose stored auditor verdict is not boolean true or whose audit_input_hash is stale', async () => {
+    const c = offeredCall();
+    mockState.calls = [c];
+    for (const detail of [
+      JSON.stringify({ verdict: { appointment_agreed: 'false' }, audit_input_hash: auditInputHash(c) }),
+      JSON.stringify({ verdict: {}, audit_input_hash: auditInputHash(c) }),
+      JSON.stringify({ verdict: { appointment_agreed: true }, audit_input_hash: 'stale-hash-from-old-recording' }),
+      JSON.stringify({ verdict: { appointment_agreed: true } }),
+      null,
+    ]) {
+      mockState.auditFindings = [finding({ detail }, c)];
       NotificationService.notifyAdmin.mockClear();
       expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
       expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
@@ -668,11 +678,15 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
 
-    // If reprocessing reveals a wrong-day booking after a closed audit alert, allow one date-check bell
-    // (unless a date-check bell already exists for this call).
+    // If reprocessing reveals a wrong-day booking after a closed audit alert (including a visit
+    // booked during a post-call status_callback call), allow one date-check bell unless one exists.
+    mockState.calls = [missCall({
+      id: AUDIT_CALL_ID, v2_extraction_status: 'valid',
+      created_at: '2026-09-28T21:40:00Z', duration_seconds: 600, metadata: { source: 'status_callback' },
+    })];
     mockState.booked = [{
       id: 'visit-wrong-day', customer_id: 'cust-9', status: 'confirmed', service_type: 'Wasp Nest Removal',
-      sched_date: '2026-10-11', window_start: '11:00:00', created_at: '2026-09-28T22:15:00Z',
+      sched_date: '2026-10-11', window_start: '11:00:00', created_at: '2026-09-28T21:35:00Z',
     }];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
     expect(NotificationService.notifyAdmin.mock.calls[0][1]).toBe("Schedule — check Robin Example's visit date");
@@ -695,13 +709,15 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     // Invalid extraction (schema_failed) is skipped by primary SQL, so audit pass rings it.
     mockState.alertedKeys = new Set();
     NotificationService.notifyAdmin.mockClear();
-    mockState.calls = [offeredCall({
+    const schemaFailedCall = offeredCall({
       v2_extraction_status: 'schema_failed',
       ai_extraction_enriched: {
         caller: { name_full: 'Alex Sample' },
         scheduling: { status: 'confirmed', confirmed_start_at: '2026-10-04T10:00:00-04:00' },
       },
-    })];
+    });
+    mockState.calls = [schemaFailedCall];
+    mockState.auditFindings = [finding({}, schemaFailedCall)];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ alerted: 1 });
     expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}`);
   });

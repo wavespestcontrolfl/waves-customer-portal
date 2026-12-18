@@ -49,23 +49,23 @@ function auditCallerName(call) {
   return String(raw).replace(/\s+/g, ' ').trim() || 'Unknown caller';
 }
 
-function auditRowCreatedAtOrAfterCallStart(row, call) {
+function auditRowCreatedAfterCallStart(row, call) {
   const rowAt = row.created_at ? new Date(row.created_at).getTime() : NaN;
   const started = callStartedAt(call);
   const callAt = started ? started.getTime() : NaN;
-  return Number.isFinite(rowAt) && Number.isFinite(callAt) && rowAt >= callAt;
+  return Number.isFinite(rowAt) && Number.isFinite(callAt) && rowAt > callAt;
 }
 
 const isDerivedChildVisit = (row) => Boolean(row.recurring_parent_id || row.parent_service_id || row.followup_source_service_id);
 
 // Direct call provenance clears unconditionally. Without provenance, require a top-level live
 // visit (not a recurring, package, or completion follow-up child) with no conflicting call
-// provenance, created at/after call start, scheduled within [callDay, callDay+30d], and
+// provenance, created strictly after call start, scheduled within [callDay, callDay+30d], and
 // matching a valid V2 extraction's exact specific_service_name.
 function auditRowClearsCall(row, call, { sameService }) {
   if (rowCarriesCall(row, call)) return true;
   if (rowCarriesOtherCall(row, call) || !NAMESAKE_LIVE_STATUSES.has(row.status) || isDerivedChildVisit(row)) return false;
-  if (call.v2_extraction_status !== 'valid' || !auditRowCreatedAtOrAfterCallStart(row, call)) return false;
+  if (call.v2_extraction_status !== 'valid' || !auditRowCreatedAfterCallStart(row, call)) return false;
   const started = callStartedAt(call);
   const expectedService = readJson(call.ai_extraction_enriched)?.service_request?.specific_service_name || null;
   if (!started || !expectedService || !sameService(row.service_type, expectedService)) return false;
@@ -148,12 +148,17 @@ async function loadRecentAuditBookingFindings(windowStart) {
 }
 
 function selectAuditMissCandidates(calls, findingsByCall, now, { extractConfirmedSlot, heldWaitStart, heldGraceMinutes }) {
+  const { auditInputHash } = require('./call-self-audit');
   const graceCutoff = new Date(now.getTime() - heldGraceMinutes * 60 * 1000);
   const candidates = [];
   for (const call of calls) {
     const finding = findingsByCall.get(call.id);
     if (!finding || call.held_visit_dismissed_at || !call.processing_status || call.processing_status === 'processing') continue;
     if (call.v2_extraction_status === 'valid' && extractConfirmedSlot(call.ai_extraction_enriched)) continue;
+    // Verify the stored finding matches the call's current transcript/direction/extraction
+    // input hash (call-incidents.js:175) so replaced recordings or stale findings never ring.
+    const storedHash = readJson(finding.detail)?.audit_input_hash;
+    if (!storedHash || storedHash !== auditInputHash(call)) continue;
     const createdAt = call.created_at ? new Date(call.created_at) : null;
     const endedAt = createdAt ? heldWaitStart(call, createdAt) : null;
     if (!endedAt || endedAt > graceCutoff) continue;
@@ -187,8 +192,9 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
   const calls = await db('call_log')
     .whereIn('id', [...findingsByCall.keys()])
     .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'ai_extraction_enriched',
-      'v2_extraction_status', 'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
+    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone',
+      'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status', 'processing_status',
+      'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
   const candidates = selectAuditMissCandidates(calls, findingsByCall, now, deps);
   if (!candidates.length) return { misses: 0, alerted: 0 };

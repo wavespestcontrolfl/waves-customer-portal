@@ -396,12 +396,13 @@ function namesakeRowClearsSlot(row, call, slot) {
   return rowCreatedAfterCall(row, call);
 }
 
-// Strictly after the call: the created-at fence a namesake visit needs, and
-// the "later visits" evidence the date check and the done-on-another-day
-// close read.
+// Strictly after the call started (backing out duration on post-call rows so a visit
+// booked while staff was still on the phone shares the same boundary across audit clearing,
+// date checks, and done-on-another-day closes).
 function rowCreatedAfterCall(row, call) {
   const rowAt = row.created_at ? new Date(row.created_at).getTime() : NaN;
-  const callAt = call.created_at ? new Date(call.created_at).getTime() : NaN;
+  const started = callStartedAt(call);
+  const callAt = started ? started.getTime() : NaN;
   return Number.isFinite(rowAt) && Number.isFinite(callAt) && rowAt > callAt;
 }
 
@@ -748,7 +749,7 @@ async function loadBookingRows(entries, namesakes) {
         }
         if (!Number.isNaN(earliestCallAt.getTime())) {
           this.orWhere(function laterVisits() {
-            this.whereIn('customer_id', customerIds).where('created_at', '>=', earliestCallAt);
+            this.whereIn('customer_id', customerIds).where('created_at', '>', earliestCallAt);
           });
         }
       }
