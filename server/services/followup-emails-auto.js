@@ -145,12 +145,29 @@ function firstYearTotalsMatch(savedData, liveResult) {
   return sameCents(sY1, lY1) && sameCents(sFirst, lFirst);
 }
 
+function hasNonStandardPestOptions(pestCfg) {
+  if (!pestCfg || typeof pestCfg !== 'object') return false;
+  return [
+    pestCfg.initialRoachPriceOverride, pestCfg.priceOverride, pestCfg.customPrice,
+    pestCfg.overridePrice, pestCfg.initialFeeOverride, pestCfg.includeInitialRoach,
+    pestCfg.roachActivity, pestCfg.hasRoachActivity, pestCfg.roachSeverity,
+  ].some((v) => v !== undefined && v !== null && v !== false && v !== '');
+}
+
 function isStandardResidentialPestOnly(v1Input) {
-  if (String(v1Input?.propertyType || 'residential').trim().toLowerCase() !== 'residential') return false;
+  const { isCommercialProperty, normalizePropertyType, RESIDENTIAL_PROPERTY_TYPES } = require('./pricing-engine/commercial-helpers');
+  if (isCommercialProperty(v1Input || {}, { services: v1Input?.services })) return false;
+  const rawType = v1Input?.propertyType;
+  if (rawType && !RESIDENTIAL_PROPERTY_TYPES.has(normalizePropertyType(rawType))) return false;
   const enabled = Object.entries(v1Input?.services || {})
     .filter(([, cfg]) => cfg === true || (cfg && typeof cfg === 'object' && cfg.enabled !== false))
     .map(([k]) => k);
-  return enabled.length === 1 && enabled[0] === 'pest';
+  return enabled.length === 1 && enabled[0] === 'pest' && !hasNonStandardPestOptions(v1Input?.services?.pest);
+}
+
+function hasOnlyStandardPestLineItem(rawEngineResult) {
+  const items = Array.isArray(rawEngineResult?.lineItems) ? rawEngineResult.lineItems : [];
+  return items.length === 1 && items[0]?.service === 'pest_control' && !items[0]?.autoFiredFromRecurringPest;
 }
 
 function savedTotalsFromEstimate(est) {
@@ -165,7 +182,7 @@ async function recomputeWithUnattendedSettings(fresh, opts) {
   let captured = null;
   try {
     await persistence.serverRecomputeFromEstimateData(fresh, {
-      ...baseOpts, ...(opts?.withTrustedCatalogPricing ? { withTrustedCatalogPricing: opts.withTrustedCatalogPricing } : {}),
+      ...baseOpts, withTrustedCatalogPricing: opts?.withTrustedCatalogPricing,
       generateEstimate: (input) => { captured = input; throw Object.assign(new Error('capture'), { failClosed: true }); },
     });
   } catch (err) {
@@ -176,22 +193,27 @@ async function recomputeWithUnattendedSettings(fresh, opts) {
   if (opts?.recomputeFn) return opts.recomputeFn(fresh, opts);
   const priced = await dbBridge.withSettingsForUnattendedPrice(() => pricingEngine.generateEstimate(captured));
   if (priced?.priced !== true) return { recomputed: false, reason: `PRICING_SETTINGS_${priced?.reason || 'UNAVAILABLE'}`, infrastructureError: true };
+  if (!hasOnlyStandardPestLineItem(priced.value)) return { recomputed: false, reason: 'UNSUPPORTED_AUTO_SERVICE' };
   return persistence.serverRecomputeFromEstimateData(fresh, {
     ...baseOpts, withTrustedCatalogPricing: async () => captured, generateEstimate: () => priced.value,
   });
 }
 
 function classifyPricingFailure(res, opts) {
-  if (res?.infrastructureError || res?.reason === 'ENGINE_ERROR') {
+  if (!res) return { ok: false, reason: 'price_unverifiable' };
+  if (res.infrastructureError || res.reason === 'ENGINE_ERROR') {
     if (opts?.throwOnOutage) throw Object.assign(new Error('Second-Look live pricing unavailable'), { code: 'PRICING_OUTAGE' });
     return { ok: false, reason: 'pricing_outage', infrastructureError: true };
   }
-  if (res?.reason === 'UNSUPPORTED_AUTO_SERVICE') return { ok: false, reason: 'unsupported_auto_service' };
-  const live = res?.recomputed ? res.serverTotals : null;
-  if (!live || Math.max(positiveNumber(live.annualTotal), positiveNumber(live.onetimeTotal)) <= 0) {
-    return { ok: false, reason: 'price_unverifiable' };
-  }
+  if (res.reason === 'UNSUPPORTED_AUTO_SERVICE') return { ok: false, reason: 'unsupported_auto_service' };
+  if (res.rawEngineResult && !hasOnlyStandardPestLineItem(res.rawEngineResult)) return { ok: false, reason: 'unsupported_auto_service' };
+  const live = res.recomputed ? res.serverTotals : null;
+  if (!live || Math.max(positiveNumber(live.annualTotal), positiveNumber(live.onetimeTotal)) <= 0) return { ok: false, reason: 'price_unverifiable' };
   return null;
+}
+
+function isDeterministicPricingRejection(err) {
+  return Boolean(err?.failClosed === true || (err?.statusCode >= 400 && err?.statusCode < 500));
 }
 
 // Verifies an expired quote's saved totals match CURRENT live DB-backed standard residential pest pricing.
@@ -201,7 +223,8 @@ async function verifySecondLookCurrentPricing(est, opts) {
   if (!built) return { ok: false, reason: 'price_unverifiable' };
   if (built.discounted) return { ok: false, reason: 'discounted_quote' };
   let res;
-  try { res = await recomputeWithUnattendedSettings(built.fresh, opts); } catch {
+  try { res = await recomputeWithUnattendedSettings(built.fresh, opts); } catch (err) {
+    if (isDeterministicPricingRejection(err)) return { ok: false, reason: 'price_unverifiable' };
     res = { infrastructureError: true };
   }
   const failure = classifyPricingFailure(res, opts);

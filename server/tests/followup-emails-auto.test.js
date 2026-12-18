@@ -517,7 +517,51 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
     expect(await verifySecondLookCurrentPricing(mosquitoEst, pricingOpts))
       .toEqual({ ok: false, reason: 'unsupported_auto_service' });
 
-    // 7. Quote matching today's exact live engine totals passes.
+    // 7. Initial roach price override rejected (prevents reviving discounted initial roach quotes).
+    const roachOverrideEst = {
+      ...obsoleteEst,
+      annual_total: live.serverTotals.annualTotal,
+      monthly_total: live.serverTotals.monthlyTotal,
+      onetime_total: live.serverTotals.onetimeTotal,
+      estimate_data: {
+        engineInputs: {
+          ...engineInputs,
+          services: { pest: { enabled: true, frequency: 'quarterly', initialRoachPriceOverride: 25 } },
+        },
+        result: live.serverResult,
+      },
+    };
+    expect(await verifySecondLookCurrentPricing(roachOverrideEst, pricingOpts))
+      .toEqual({ ok: false, reason: 'unsupported_auto_service' });
+
+    // 8. Retired Tree & Shrub light tier throws failClosed 400 -> skipped individually, NOT PRICING_OUTAGE.
+    const retiredTsEst = {
+      pricing_authority: 'SERVER',
+      annual_total: 400,
+      estimate_data: {
+        engineInputs: { homeSqFt: 2000, propertyType: 'single_family', services: { treeShrub: { enabled: true, tier: 'light' } } },
+      },
+    };
+    expect(await verifySecondLookCurrentPricing(retiredTsEst, { ...pricingOpts, throwOnOutage: true }))
+      .toEqual({ ok: false, reason: 'price_unverifiable' });
+
+    // 9. Standard residential property types ('single_family' and 'Single Family') matching live totals pass.
+    for (const propertyType of ['single_family', 'Single Family']) {
+      const sfInputs = { ...engineInputs, propertyType };
+      const sfLive = await recomputeLive({ engineInputs: sfInputs });
+      const sfEst = {
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+        annual_total: sfLive.serverTotals.annualTotal,
+        monthly_total: sfLive.serverTotals.monthlyTotal,
+        onetime_total: sfLive.serverTotals.onetimeTotal,
+        updated_at: new Date('2026-12-18T15:00:00.100Z'),
+        estimate_data: { engineInputs: sfInputs, result: sfLive.serverResult },
+      };
+      expect(await verifySecondLookCurrentPricing(sfEst, pricingOpts)).toEqual({ ok: true });
+    }
+
+    // 10. Quote matching today's exact live engine totals passes.
     const currentEst = {
       pricing_authority: 'SERVER',
       pricing_version: 'v4.2',
@@ -530,7 +574,7 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
     expect(await verifySecondLookCurrentPricing(currentEst, pricingOpts))
       .toEqual({ ok: true });
 
-    // 8. sameEstimatePricingSnapshot catches same-second millisecond edits and estimate_data input changes.
+    // 11. sameEstimatePricingSnapshot catches same-second millisecond edits and estimate_data input changes.
     expect(sameEstimatePricingSnapshot(currentEst, { ...currentEst })).toBe(true);
     expect(sameEstimatePricingSnapshot(currentEst, { ...currentEst, updated_at: new Date('2026-12-18T15:00:00.250Z') })).toBe(false);
     expect(sameEstimatePricingSnapshot(currentEst, {

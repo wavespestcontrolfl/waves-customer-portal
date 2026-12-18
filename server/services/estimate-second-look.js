@@ -1241,6 +1241,12 @@ async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutof
     if (requireCurrentPrice && !sameEstimatePricingSnapshot(snap.liveEst, freshEst)) {
       return { ok: false, reason: 'estimate_modified_during_send' };
     }
+    if (requireCurrentPrice || crossQueueCooldownDays > 0) {
+      const contactVerdict = await checkBoundaryContactsInSnapshot(trx, freshEst, expectedEmail);
+      if (!contactVerdict.ok) return contactVerdict;
+      const crossVerdict = await checkSecondLookCrossQueue(trx, expectedEmail, { clock: new Date(clockMs()), crossQueueCooldownDays }, true);
+      if (!crossVerdict.ok) return crossVerdict;
+    }
     return verdict;
   });
   if (!finalSync?.ok) return finalSync;
