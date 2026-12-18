@@ -21009,6 +21009,13 @@ router.post('/:id/invoice', async (req, res, next) => {
         return { invoice, prepaidCredit: 0 };
       }
 
+      const {
+        planScheduledServicePrepayment,
+        guardOpenPaymentIntentBeforePrepaid,
+      } = require('../services/scheduled-service-prepaid');
+      const piGuard = await guardOpenPaymentIntentBeforePrepaid(invoice, svc, '[schedule]');
+      if (!piGuard.ok) return { invoice, prepaidCredit: 0 };
+
       return db.transaction(async (trx) => {
         // Combined-session reservation (codex #3427 r38 P0): applying a
         // recorded out-of-band prepayment changes the remainder (or
@@ -21035,6 +21042,10 @@ router.post('/:id/invoice', async (req, res, next) => {
         }
         if (!lockedInvoice) return { invoice, prepaidCredit: 0 };
         if (['paid', 'prepaid'].includes(lockedInvoice.status)) return { invoice: lockedInvoice, prepaidCredit: 0 };
+        if ((lockedInvoice.stripe_payment_intent_id || null) !== (piGuard.piId || null)) {
+          logger.error(`[schedule] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: PaymentIntent changed under lock`);
+          return { invoice: lockedInvoice, prepaidCredit: 0 };
+        }
 
         const invoiceTotalCents = toCents(lockedInvoice.total);
         // The prepayment settles the amount DUE (total − credit_applied), not
@@ -21065,7 +21076,6 @@ router.post('/:id/invoice', async (req, res, next) => {
           return { invoice: lockedInvoice, prepaidCredit: 0 };
         }
 
-        const { planScheduledServicePrepayment } = require('../services/scheduled-service-prepaid');
         const plan = planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql: trx.fn.now() });
         const [updatedInvoice] = await trx('invoices')
           .where({ id: lockedInvoice.id })

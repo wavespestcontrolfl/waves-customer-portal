@@ -226,6 +226,20 @@ describe('payment events', () => {
     const input = await loadForecastInput({ database, now: NOW, readCashBalances: cashOk, readStripeBalance: async () => ({}) });
     expect(input.visitCohort).toEqual([{ value: 100, ageDays: 16, paid: [{ lagDays: 5, amount: 100 }] }]);
     expect(input.invoiceCohort).toEqual([{ value: 100, ageDays: 16, paid: [{ lagDays: 5, amount: 100 }] }]);
+
+    // Full scheduled prepayment on an already-sent $150 invoice: total stays $150, status='paid',
+    // paid_at set, and total_preserved=true payment offsets it to $0 new post-send cash.
+    const fullPrepayDb = fakeDb({
+      raw: [
+        [/FROM scheduled_services ss/, []],
+        [/i\.credit_applied, i\.status/, [{ id: 'inv-full', sent_day: '2026-10-20', total: 150, credit_applied: 0, status: 'paid', paid_day: '2026-10-20', settled: 150 }]],
+        [/partial_payment/, [{ invoice_id: 'inv-full', paid_day: '2026-10-15', amount: 150, source: 'scheduled_service_prepaid' }]],
+      ],
+    });
+    const fullInput = await loadForecastInput({ database: fullPrepayDb, now: NOW, readCashBalances: cashOk, readStripeBalance: async () => ({}) });
+    expect(fullInput.invoiceCohort).toEqual([{ value: 0, ageDays: 16, paid: [] }]);
+    const partSql = fullPrepayDb.calls.find((c) => /FROM payments p/.test(c.sql)).sql;
+    expect(partSql).toContain("total_preserved");
   });
 });
 

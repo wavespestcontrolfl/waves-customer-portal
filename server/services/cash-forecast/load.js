@@ -204,8 +204,12 @@ async function readPartPayments(database, invoiceIds) {
       GREATEST(0, COALESCE(p.amount, 0) - COALESCE(p.refund_amount, 0)) AS amount,
       COALESCE(p.metadata->>'source', '') AS source
     FROM payments p
-    WHERE p.status = 'paid' AND p.metadata->>'partial_payment' = 'true'
-      AND p.metadata->>'invoice_id' = ANY(?::text[])`,
+    WHERE p.status = 'paid'
+      AND p.metadata->>'invoice_id' = ANY(?::text[])
+      AND (
+        p.metadata->>'partial_payment' = 'true'
+        OR (p.metadata->>'source' = 'scheduled_service_prepaid' AND p.metadata->>'total_preserved' = 'true')
+      )`,
   [invoiceIds.map(String)]).then((r) => r.rows);
 }
 

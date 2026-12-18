@@ -57,6 +57,7 @@ function planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowS
       source: 'scheduled_service_prepaid',
       method: svc.prepaid_method || null,
       note: svc.prepaid_note || null,
+      total_preserved: true,
       ...(paidByPrepayment ? {} : { partial_payment: true }),
     }),
   };
@@ -79,7 +80,22 @@ function completionInvoiceTotalDue(invoice) {
   return invoiceAmountDue(invoice);
 }
 
+async function guardOpenPaymentIntentBeforePrepaid(invoice, svc, logTag = '[schedule]') {
+  const existingPiId = invoice?.stripe_payment_intent_id || null;
+  if (!existingPiId) return { ok: true, piId: null };
+  const { guardOpenPaymentIntentForPrepaid } = require('./prepaid-pi-guard');
+  const guard = await guardOpenPaymentIntentForPrepaid(invoice);
+  if (!guard.ok) {
+    require('./logger').error(
+      `${logTag} Prepaid credit NOT applied to invoice ${invoice.invoice_number} for service ${svc?.id}: open PaymentIntent (${guard.reason})`,
+    );
+    return { ok: false, piId: existingPiId, reason: guard.reason };
+  }
+  return { ok: true, piId: guard.piId };
+}
+
 module.exports = {
   planScheduledServicePrepayment,
   completionInvoiceTotalDue,
+  guardOpenPaymentIntentBeforePrepaid,
 };

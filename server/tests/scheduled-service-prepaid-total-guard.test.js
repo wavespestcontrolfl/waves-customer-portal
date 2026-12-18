@@ -6,7 +6,11 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { planScheduledServicePrepayment, completionInvoiceTotalDue } = require('../services/scheduled-service-prepaid');
+const {
+  planScheduledServicePrepayment,
+  completionInvoiceTotalDue,
+  guardOpenPaymentIntentBeforePrepaid,
+} = require('../services/scheduled-service-prepaid');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 
 const NOW_SQL = 'NOW()';
@@ -70,6 +74,7 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
       scheduled_service_id: 'svc-1',
       source: 'scheduled_service_prepaid',
       method: 'cash',
+      total_preserved: true,
     });
   });
 
@@ -143,5 +148,24 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     expect(scheduleSrc).toContain('planScheduledServicePrepayment(lockedInvoice, svc');
     expect(completeSrc).not.toContain('total: remainingTotal');
     expect(scheduleSrc).not.toContain('total: remainingTotal');
+    expect(scheduleSrc).toContain('guardOpenPaymentIntentBeforePrepaid(invoice, svc');
+  });
+
+  test('guardOpenPaymentIntentBeforePrepaid blocks applying prepaid credit when a Stripe PaymentIntent is in flight', async () => {
+    const prepaidPiGuard = require('../services/prepaid-pi-guard');
+    const spy = jest.spyOn(prepaidPiGuard, 'guardOpenPaymentIntentForPrepaid')
+      .mockResolvedValueOnce({ ok: false, reason: 'in_flight_terminal_pi' });
+    try {
+      const verdict = await guardOpenPaymentIntentBeforePrepaid(
+        makeInvoice({ stripe_payment_intent_id: 'pi_live_terminal_123' }),
+        makeSvc(),
+        '[schedule]',
+      );
+      expect(verdict).toEqual({ ok: false, piId: 'pi_live_terminal_123', reason: 'in_flight_terminal_pi' });
+    } finally {
+      spy.mockRestore();
+    }
+    const clean = await guardOpenPaymentIntentBeforePrepaid(makeInvoice({ stripe_payment_intent_id: null }), makeSvc());
+    expect(clean).toEqual({ ok: true, piId: null });
   });
 });
