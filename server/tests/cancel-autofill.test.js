@@ -18,6 +18,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/scheduling/gap-candidates', () => ({
   analyzeGapCandidate: jest.fn(),
+  loadGapCandidate: jest.fn(),
 }));
 jest.mock('../services/scheduling/blackout-dates', () => ({
   getBlackoutDates: jest.fn(async () => new Set()),
@@ -299,7 +300,7 @@ describe('onVisitCancelledForAutofill guards', () => {
       source_action: null, customer_confirmed: true,
       phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_active: true, customer_deleted_at: null,
     }]);
-    const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true }]);
+    const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true, service_reminder_24h: true }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const offerInsert = makeChain([]);
     const trxCalls = [burstRecheck, cooldownRecheck, smsOfferRecheck, lockedVisits, lockedPrefs, campInsert, offerInsert];
@@ -350,6 +351,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['p:9415550111']);
     expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', slot_date: '2026-12-22', slot_start: '10:00', slot_end: '11:30' });
     expect(offerInsert._state.inserts[0]).toMatchObject({ campaign_id: 'camp-99', status: 'shadow', phone_last10: '9415550111', offered_end: '11:00' });
+    expect(lockedPrefs.select).toHaveBeenCalledWith('customer_id', 'sms_enabled', 'appointment_notify_primary', 'service_reminder_24h');
 
     const failingConn = jest.fn(() => { throw new Error('db_down'); });
     const errRes = await cancelAutofill.onVisitCancelledForAutofill('job-9', { conn: failingConn, now });

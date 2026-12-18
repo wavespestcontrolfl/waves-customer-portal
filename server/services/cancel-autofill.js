@@ -15,7 +15,7 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../utils/sms-time-format');
 const { parseHHMM, occupancyBlockFor } = require('./scheduling/window-rules');
 const { baseWorkDuration } = require('./route-reorder-window-fit');
-const { analyzeGapCandidate } = require('./scheduling/gap-candidates');
+const { analyzeGapCandidate, loadGapCandidate } = require('./scheduling/gap-candidates');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { applyAssignable, absentTechDays, shiftExcluding, loadTechShifts } = require('./technician-eligibility');
 const { loadTechStartPoints, homeFromMap } = require('./scheduling/tech-start-point');
@@ -115,18 +115,16 @@ async function findRecentBurstCancelIds(conn, visit, now) {
 }
 
 async function cancelBurstCampaigns(conn, visit, recentJobIds, now) {
-  const keys = [
-    visit.customer_id ? `cust:${visit.customer_id}` : null,
-    visit.technician_id ? `tech:${visit.technician_id}:${dateOnlyString(visit.scheduled_date)}` : null,
-  ].filter(Boolean);
+  const keys = [visit.customer_id ? `cust:${visit.customer_id}` : null, visit.technician_id ? `tech:${visit.technician_id}:${dateOnlyString(visit.scheduled_date)}` : null].filter(Boolean);
   const run = async (trx) => {
     await lockAutofillKeys(trx, keys);
     const invalidated = await trx('cancel_autofill_campaigns').whereIn('cancelled_service_id', recentJobIds).where('status', 'open')
       .update({ status: 'cancelled', skip_reason: 'mass_or_series_cancel', updated_at: now }).returning('id');
     const ids = invalidated.map((r) => r.id).filter(Boolean);
-    if (!ids.length) return;
-    await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send'])
-      .update({ status: 'cancelled', closed_at: now, closed_reason: 'mass_or_series_cancel', updated_at: now });
+    if (ids.length) {
+      await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send'])
+        .update({ status: 'cancelled', closed_at: now, closed_reason: 'mass_or_series_cancel', updated_at: now });
+    }
   };
   return typeof conn.transaction === 'function' ? conn.transaction(run) : run(conn);
 }
@@ -172,16 +170,12 @@ function slotCollidesWithRoute(ctx, { technicianId, startMin, endMin }) {
 }
 
 async function isSlotWorkableAndOpen(conn, { technicianId, slotDate, startMin, endMin, now = new Date(), deps = {} }) {
-  const blackout = await getBlackoutDates(slotDate, slotDate, conn, { strict: true });
-  if (blackout.has(slotDate)) return { ok: false, reason: 'blackout_day' };
-  const tech = await applyAssignable(conn('technicians').where('technicians.id', technicianId)).first('technicians.id');
-  if (!tech) return { ok: false, reason: 'tech_not_assignable' };
-  const absent = await absentTechDays(conn, { dateFrom: slotDate, dateTo: slotDate, technicianIds: [String(technicianId)] });
-  if (absent.has(`${technicianId}:${slotDate}`)) return { ok: false, reason: 'tech_absent' };
+  if ((await getBlackoutDates(slotDate, slotDate, conn, { strict: true })).has(slotDate)) return { ok: false, reason: 'blackout_day' };
+  if (!(await applyAssignable(conn('technicians').where('technicians.id', technicianId)).first('technicians.id'))) return { ok: false, reason: 'tech_not_assignable' };
+  if ((await absentTechDays(conn, { dateFrom: slotDate, dateTo: slotDate, technicianIds: [String(technicianId)] })).has(`${technicianId}:${slotDate}`)) return { ok: false, reason: 'tech_absent' };
   if (await shiftExcluding(conn, technicianId, slotDate, { startMin, endMin })) return { ok: false, reason: 'outside_tech_shift' };
   const conflicts = await (deps.findConflictingVisits || findConflictingVisits)({
-    db: conn, date: slotDate, windowStart: minsToHHMM(startMin), windowEnd: minsToHHMM(endMin),
-    includeHolds: true, includeInterviews: true, technicianId,
+    db: conn, date: slotDate, windowStart: minsToHHMM(startMin), windowEnd: minsToHHMM(endMin), includeHolds: true, includeInterviews: true, technicianId,
   });
   if (conflicts.length) return { ok: false, reason: 'slot_already_occupied' };
   const ctx = await (deps.loadDayRouteContext || loadDayRouteContext)(conn, slotDate, String(technicianId), now);
@@ -220,7 +214,7 @@ async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shado
       if (p) blockedPhones.add(p);
     }
   }
-  const prefRows = await conn('notification_prefs').whereIn('customer_id', customerIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'appointment_reminder_24h');
+  const prefRows = await conn('notification_prefs').whereIn('customer_id', customerIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'service_reminder_24h');
   for (const row of prefRows) {
     prefsByCustomer.set(String(row.customer_id), row);
     if (row.sms_enabled === false) blockedCustomers.add(String(row.customer_id));
@@ -232,14 +226,14 @@ function primaryQualifiesForVisit(item, prefsByCustomer, visitProps) {
   const custPrefs = prefsByCustomer.get(String(item.row.customer_id)) || {};
   const propBundle = visitProps.get(item.row.id);
   const effectivePrefs = propBundle ? overlayPropertyPrefs(propBundle.property, propBundle.row, custPrefs) : custPrefs;
-  if (effectivePrefs.sms_enabled === false || effectivePrefs.appointment_reminder_24h === false) return false;
+  if (effectivePrefs.sms_enabled === false || effectivePrefs.service_reminder_24h === false) return false;
   const contacts = getAppointmentContacts({ phone: item.row.phone, first_name: item.row.first_name, last_name: item.row.last_name }, effectivePrefs);
   return contacts.some((c) => c.role === 'primary');
 }
 
 function fitForCancelledSlot(candidate, ctx, { slotDate, slotStart, techId, block, now, today, fitInsideFn }) {
   const duration = baseWorkDuration({ ...candidate.service, planning_exempt: true });
-  if (duration > block.min || !candidate.dayOpen(slotDate)) return null;
+  if (duration > block.min || (candidate.dayOpen && !candidate.dayOpen(slotDate))) return null;
   const { routeFits = [] } = analyzeGapCandidate(candidate, ctx.stops, {
     date: slotDate, technicianId: techId, now, today, closed: false, home: ctx.home, modeledDepartureMinutes: ctx.departure,
     targetReturnMinutes: ctx.targetReturnMinutes ?? DISPATCH_DAY_END, blocks: ctx.scheduleBlocks, rampExtraMinutes: ctx.rampExtraMinutes, allowToday: false,
@@ -343,36 +337,43 @@ function rowMatchesSnapshot(row, snap, phoneKey) {
   );
 }
 
+function refitReloadedCandidate(reloaded, cand, { ctx, slot, block, now, today, deps }) {
+  if (reloaded.unavailable || !reloaded.service) return null;
+  const fromDay = dateOnlyString(reloaded.service.scheduled_date);
+  const daysUp = dayDiff(slot.slotDate, fromDay);
+  if (daysUp < 1 || daysUp > maxMoveUpDaysForVisit(reloaded.service)) return null;
+  if (reloaded.service.recurring_pattern === 'lawn_rounds_9'
+    && require('./rebooker').leavesOwnRound('lawn_rounds_9', fromDay, slot.slotDate)) return null;
+  const fit = fitForCancelledSlot({ ...reloaded, prospective: true }, ctx, {
+    slotDate: slot.slotDate, slotStart: slot.slotStart, techId: block.techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
+  });
+  return fit ? { ...cand, addedDriveMin: fit.addedDriveMin, offeredEnd: fit.windowEnd || cand.offeredEnd || slot.slotEnd } : null;
+}
+
 async function revalidateCandidateRow(trx, cand, fresh, { prefsByCustomer, visitProps, ctx, slot, block, now, today, deps }) {
   if (!rowMatchesSnapshot(fresh, cand.visitSnapshot, cand.phoneLast10)) return null;
   if (!primaryQualifiesForVisit({ row: fresh }, prefsByCustomer, visitProps)) return null;
   const to = `+1${cand.phoneLast10}`;
-  const supp = await (deps.loadSuppressionState || loadSuppressionState)({ to }, {}, trx);
-  if (supp.suppressionLoaded !== true || supp.suppression) return null;
-  if (await (deps.disclaimedNumberBlocksSend || disclaimedNumberBlocksSend)({ to, conn: trx })) return null;
-  if (!ctx || !cand.candidate) return cand;
-  const refreshedCand = { ...cand.candidate, service: { ...cand.candidate.service, ...fresh } };
-  const fit = fitForCancelledSlot(refreshedCand, ctx, {
-    slotDate: slot.slotDate, slotStart: slot.slotStart, techId: block.techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
-  });
-  return fit ? { ...cand, addedDriveMin: fit.addedDriveMin, offeredEnd: fit.windowEnd || cand.offeredEnd || slot.slotEnd } : null;
+  const { loadSuppressionState: loadSupp, disclaimedNumberBlocksSend: checkDisc, loadGapCandidate: loader } = {
+    loadSuppressionState, disclaimedNumberBlocksSend, loadGapCandidate, ...deps,
+  };
+  const supp = await loadSupp({ to }, {}, trx);
+  if (supp.suppressionLoaded !== true || supp.suppression || await checkDisc({ to, conn: trx })) return null;
+  return ctx ? refitReloadedCandidate(await loader(cand.scheduledServiceId, trx), cand, { ctx, slot, block, now, today, deps }) : cand;
 }
 
 async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx, now, deps }) {
   if (!candidates.length) return [];
   const svcIds = candidates.map((c) => c.scheduledServiceId);
   const custIds = [...new Set(candidates.map((c) => c.customerId))];
-  const rows = await trx('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereIn('s.id', svcIds)
-    .forUpdate('s')
+  const rows = await trx('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereIn('s.id', svcIds).forUpdate('s')
     .select('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id',
       's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
       'c.phone', 'c.first_name', 'c.last_name', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
   const byId = new Map(rows.map((r) => [String(r.id), r]));
-  const prefRows = await trx('notification_prefs').whereIn('customer_id', custIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'appointment_reminder_24h');
+  const prefRows = await trx('notification_prefs').whereIn('customer_id', custIds).select('customer_id', 'sms_enabled', 'appointment_notify_primary', 'service_reminder_24h');
   const prefsByCustomer = new Map(prefRows.map((r) => [String(r.customer_id), r]));
-  const visitProps = propertyTextsEnforced()
-    ? await (deps.loadVisitProperties || loadVisitProperties)(trx, rows.map((r) => ({ id: r.id, customer_id: r.customer_id, property_id: r.property_id })))
-    : new Map();
+  const visitProps = propertyTextsEnforced() ? await (deps.loadVisitProperties || loadVisitProperties)(trx, rows.map((r) => ({ id: r.id, customer_id: r.customer_id, property_id: r.property_id }))) : new Map();
   const block = { day: slot.slotDate, techId: String(visit.technician_id), start: slot.startMin, min: slot.durationMin };
   const today = etDateString(now);
   const out = [];
