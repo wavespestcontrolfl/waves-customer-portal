@@ -36,7 +36,7 @@ async function purgeExpiredPaidClicks(days = DEFAULT_RETENTION_DAYS) {
   return Number(res?.rowCount || 0);
 }
 
-async function verifyDayChunk(customer, day, chunk) {
+async function verifyDayChunk(customer, day, chunk, idsByGclid) {
   const inList = chunk.map((g) => `'${g}'`).join(', ');
   const rows = await customer.query(
     `SELECT click_view.gclid, campaign.id, segments.device
@@ -46,29 +46,24 @@ async function verifyDayChunk(customer, day, chunk) {
   let verified = 0;
   for (const r of rows) {
     const gclid = r?.click_view?.gclid;
-    if (!gclid) continue;
+    const ids = gclid ? idsByGclid.get(gclid) : null;
+    if (!ids?.length) continue;
     const campId = r?.campaign?.id != null ? String(r.campaign.id) : null;
     const device = enumName(enums.Device, r?.segments?.device);
     const updated = await db('ad_paid_clicks')
-      .where({ gclid, google_verified: false })
+      .whereIn('id', ids)
+      .andWhere({ google_verified: false })
       .update({ google_verified: true, google_campaign_id: campId, google_device: device });
     verified += Number(updated || 0);
   }
   return verified;
 }
 
-async function verifyPaidClicksWithGoogle(customer, now = new Date()) {
-  if (!customer || typeof customer.query !== 'function') return { checked: 0, verified: 0 };
-
-  const sinceDay = etDateString(addETDays(now, -VERIFY_LOOKBACK_DAYS));
-  const sinceInstant = parseETDateTime(`${sinceDay}T00:00`);
+async function collectUnverifiedByDay(sinceInstant) {
   const byDay = new Map();
   let checked = 0;
   let lastId = 0;
 
-  // Keyset-paginate across the full 3-day window (bounded by MAX_VERIFY_ROWS,
-  // comfortably above 3 * 2,000 daily cap) so unmatched GCLIDs cannot starve
-  // newer legitimate clicks.
   while (checked < MAX_VERIFY_ROWS) {
     const pageLimit = Math.min(VERIFY_PAGE_SIZE, MAX_VERIFY_ROWS - checked);
     const page = await db('ad_paid_clicks')
@@ -83,25 +78,36 @@ async function verifyPaidClicksWithGoogle(customer, now = new Date()) {
     lastId = page[page.length - 1].id;
     for (const row of page) {
       const day = etDateString(new Date(row.clicked_at));
-      if (!byDay.has(day)) byDay.set(day, new Set());
-      byDay.get(day).add(row.gclid);
+      if (!byDay.has(day)) byDay.set(day, new Map());
+      const idsByGclid = byDay.get(day);
+      if (!idsByGclid.has(row.gclid)) idsByGclid.set(row.gclid, []);
+      idsByGclid.get(row.gclid).push(row.id);
     }
     if (page.length < pageLimit) break;
   }
+  return { checked, byDay };
+}
+
+async function verifyPaidClicksWithGoogle(customer, now = new Date()) {
+  if (!customer || typeof customer.query !== 'function') return { checked: 0, verified: 0 };
+
+  const sinceDay = etDateString(addETDays(now, 1 - VERIFY_LOOKBACK_DAYS));
+  const sinceInstant = parseETDateTime(`${sinceDay}T00:00`);
+  const { checked, byDay } = await collectUnverifiedByDay(sinceInstant);
   if (!checked) return { checked: 0, verified: 0 };
 
   let verified = 0;
-  for (const [day, gclidSet] of byDay.entries()) {
-    const gclids = [...gclidSet].filter((g) => /^[A-Za-z0-9_-]{10,200}$/.test(g));
+  for (const [day, idsByGclid] of byDay.entries()) {
+    const gclids = [...idsByGclid.keys()].filter((g) => /^[A-Za-z0-9_-]{10,200}$/.test(g));
     for (let i = 0; i < gclids.length; i += VERIFY_CHUNK_SIZE) {
-      verified += await verifyDayChunk(customer, day, gclids.slice(i, i + VERIFY_CHUNK_SIZE));
+      verified += await verifyDayChunk(customer, day, gclids.slice(i, i + VERIFY_CHUNK_SIZE), idsByGclid);
     }
   }
   return { checked, verified };
 }
 
 async function readRepeatPaidClickIps(now = new Date()) {
-  const ipSinceDay = etDateString(addETDays(now, -REPEAT_IP_WINDOW_DAYS));
+  const ipSinceDay = etDateString(addETDays(now, 1 - REPEAT_IP_WINDOW_DAYS));
   const ipSinceInstant = parseETDateTime(`${ipSinceDay}T00:00`);
   const ipRes = await db.raw(
     `SELECT

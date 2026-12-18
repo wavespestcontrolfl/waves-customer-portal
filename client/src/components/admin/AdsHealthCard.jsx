@@ -249,17 +249,18 @@ function Timeline({ rows }) {
   );
 }
 
-function RepeatIpRow({ row, copied, onCopy }) {
+function RepeatIpRow({ row, copyStatus, onCopy }) {
   const verifiedNote = row.verifiedClicks > 0
     ? `${row.verifiedClicks} Google-confirmed${row.unverifiedClicks > 0 ? `, ${row.unverifiedClicks} unconfirmed` : ""}`
     : `${row.unverifiedClicks} unconfirmed`;
+  const buttonLabel = copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy failed" : "Copy IP";
   return (
     <TR>
       <TD className="text-ui-body align-top whitespace-nowrap">
         <div className="font-mono">{row.ipBucket}</div>
         <div className="flex flex-wrap [gap:4px] [margin-top:4px]">
           {row.becameLead && <Badge tone="strong">Became lead</Badge>}
-          {row.isMobileHint && <Badge tone="neutral">Mobile carrier IP (shared)</Badge>}
+          {row.isMobileHint && <Badge tone="neutral">Mobile device (may share carrier IP)</Badge>}
           {row.hasWebdriver && <Badge tone="alert">Automated browser</Badge>}
         </div>
       </TD>
@@ -270,7 +271,7 @@ function RepeatIpRow({ row, copied, onCopy }) {
       <TD className="text-ui-body whitespace-nowrap align-top">{whenET(row.lastSeenAt)}</TD>
       <TD className="text-ui-body align-top">
         <Button variant="secondary" className="whitespace-nowrap" onClick={() => onCopy(row.ipBucket)}>
-          {copied ? "Copied" : "Copy IP"}
+          {buttonLabel}
         </Button>
       </TD>
     </TR>
@@ -278,14 +279,20 @@ function RepeatIpRow({ row, copied, onCopy }) {
 }
 
 function RepeatPaidClickIps({ data }) {
-  const [copiedIp, setCopiedIp] = useState(null);
+  const [copyState, setCopyState] = useState({ ip: null, status: null });
   if (!data) return null;
   const repeatIps = data.repeatIps || [];
-  const handleCopy = (ip) => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(ip).catch(() => {});
+  const handleCopy = async (ip) => {
+    if (!navigator?.clipboard?.writeText) {
+      setCopyState({ ip, status: "failed" });
+      return;
     }
-    setCopiedIp(ip);
+    try {
+      await navigator.clipboard.writeText(ip);
+      setCopyState({ ip, status: "copied" });
+    } catch {
+      setCopyState({ ip, status: "failed" });
+    }
   };
   return (
     <Section title={`Repeat paid-click IPs (last ${data.windowDays || 7} days)`} data={data}>
@@ -309,7 +316,7 @@ function RepeatPaidClickIps({ data }) {
               <RepeatIpRow
                 key={row.ipBucket}
                 row={row}
-                copied={copiedIp === row.ipBucket}
+                copyStatus={copyState.ip === row.ipBucket ? copyState.status : null}
                 onCopy={handleCopy}
               />
             ))}
