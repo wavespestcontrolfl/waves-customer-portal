@@ -86,9 +86,8 @@ function rawWindowForMode(row, { orig, anchor, todayEt, neighbors, config }) {
   }
   if (config.guardMode === 'tiers') {
     const daysOut = routeTiers.daysBetween(todayEt, orig);
-    if (daysOut == null || daysOut < routeTiers.TIER2_MIN_DAYS_OUT) return null;
-    const radius = routeTiers.tierRadiusForDaysOut(daysOut);
-    return { dateFrom: shiftDateStr(anchor, -radius), dateTo: shiftDateStr(anchor, radius) };
+    const radius = daysOut != null ? routeTiers.tierRadiusForDaysOut(daysOut) : 0;
+    return radius > 0 ? routeTiers.tierMoveWindow({ origDate: orig, anchorDate: anchor, today: todayEt, radius }) : null;
   }
   const tol = config.dateToleranceDays || 7;
   return { dateFrom: shiftDateStr(orig, -tol), dateTo: shiftDateStr(orig, tol) };
