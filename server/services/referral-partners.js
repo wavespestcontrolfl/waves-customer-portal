@@ -1,21 +1,11 @@
-/**
- * Referral Partners — local trade pros Waves refers homeowners to via Quick
- * Links in the SMS and email composers (managed under Settings ▸ Link Library).
- *
- * Purely cooperative ($0 fee; strictly separate from `referral_promoters`).
- * Customer text is plain ASCII, unsigned ("Waves" only), with an independent
- * no-fee note. Optional partner heads-up SMS is server-owned, zero customer
- * PII, <=160 GSM-7 chars, idempotency-claimed, and gated by
- * GATE_PARTNER_REFERRAL_TEXTS (dark).
- */
-
+/** Cooperative local referral partners for Quick Links & dark-gated zero-PII partner heads-up SMS. */
 const db = require('../models/db');
+const logger = require('./logger');
 const { toE164, nanpNationalDigits, nanpPhoneProblem } = require('../utils/phone');
 const featureGates = require('../config/feature-gates');
 const { isRealProviderSend, isAmbiguousProviderOutcome } = require('./sms-auto-send');
 
 const isPartnerHeadsUpLive = () => featureGates.partnerReferralTextsLive();
-
 const MAX_URL_LENGTH = 500;
 const TEXT_SPECS = [
   { keys: ['businessName', 'business_name'], col: 'business_name', label: 'business name', max: 120, required: true },
@@ -32,21 +22,13 @@ const BOOL_SPECS = [
   { keys: ['active'], col: 'active', label: 'active' },
   { keys: ['notifySmsEnabled', 'notify_sms_enabled'], col: 'notify_sms_enabled', label: 'notifySmsEnabled' },
 ];
-
 const readInputKey = (input, keys) => {
   const hit = keys.find((k) => Object.hasOwn(input, k));
   return hit ? { present: true, raw: input[hit] } : { present: false, raw: undefined };
 };
-
-function sanitizePlainAscii(raw) {
-  return String(raw || '')
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, '-')
-    .replace(/[^\x20-\x7E]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+const sanitizePlainAscii = (raw) => String(raw || '')
+  .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-')
+  .replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
 
 function formatNanpDisplay(raw) {
   const digits = nanpNationalDigits(raw);
@@ -264,19 +246,26 @@ async function recordPartnerReferralReply({
     if (messageSid && typeof trx.raw === 'function') {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`partner_reply:${messageSid}`]);
     }
+    const readUnified = async () => (messageSid
+      ? trx('messages').where({ channel: 'sms', twilio_sid: messageSid }).first('is_read').then((r) => r?.is_read === true).catch(() => false)
+      : false);
     const existing = messageSid
       ? await trx('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).first('id')
       : null;
-    if (existing) return;
-    await trx('sms_log').insert({
-      customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
-      message_body: body, twilio_sid: messageSid, status: 'received',
-      message_type: 'partner_referral_reply', is_read: Boolean(isRead),
-      metadata: JSON.stringify({
-        locationId: numberConfig?.locationId, source: numberConfig?.type,
-        referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
-      }),
-    });
+    if (!existing) {
+      await trx('sms_log').insert({
+        customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
+        message_body: body, twilio_sid: messageSid, status: 'received',
+        message_type: 'partner_referral_reply', is_read: Boolean(isRead || await readUnified()),
+        metadata: JSON.stringify({
+          locationId: numberConfig?.locationId, source: numberConfig?.type,
+          referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
+        }),
+      });
+    }
+    if (!isRead && await readUnified()) {
+      await trx('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).update({ is_read: true }).catch(() => {});
+    }
   };
   if (typeof conn.transaction === 'function') await conn.transaction(writeRow);
   else await writeRow(conn);
@@ -340,18 +329,27 @@ function buildRejectedHeadsUp(outcome) {
 }
 
 async function settleHeadsUpClaim(conn, claimId, outcome, body, partnerId) {
-  const mark = (patch) => conn('referral_partner_notifications').where({ id: claimId }).update({ ...patch, updated_at: new Date() }).catch(() => {});
+  const mark = async (patch) => {
+    try {
+      await conn('referral_partner_notifications').where({ id: claimId }).update({ ...patch, updated_at: new Date() });
+      return true;
+    } catch (err) {
+      logger.error(`referral-partners claim settlement failed (${err?.code || err?.name || 'Error'})`);
+      return false;
+    }
+  };
   if (outcome?.sent && isRealProviderSend(outcome)) {
     const providerMessageId = outcome.providerMessageId || null;
-    await mark({ status: 'sent', provider_message_id: providerMessageId });
-    return { ok: true, sent: true, body, partnerId, providerMessageId };
+    const claimSettled = await mark({ status: 'sent', provider_message_id: providerMessageId });
+    return { ok: true, sent: true, body, partnerId, providerMessageId, ...(claimSettled ? {} : { claimSettled: false }) };
   }
   if (isAmbiguousProviderOutcome(outcome)) {
     await mark({ status: 'uncertain' });
     return { ok: false, status: 502, code: 'UNCERTAIN_DELIVERY', error: 'Delivery could not be confirmed; check Messages before retrying.' };
   }
-  await mark({ status: 'failed' });
-  return buildRejectedHeadsUp(outcome);
+  const released = await mark({ status: 'failed' });
+  const rejected = buildRejectedHeadsUp(outcome);
+  return released ? rejected : { ...rejected, claimSettled: false };
 }
 
 function makeHeadsUpHandoff({ conn, lockSmsPhone, checkGate, partner }) {

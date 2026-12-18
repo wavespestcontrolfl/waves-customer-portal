@@ -4234,8 +4234,8 @@ router.get('/link-library', async (req, res) => {
 const parsePartnerId = (raw) => (/^\d+$/.test(String(raw || '')) ? Number(raw) : null);
 const runPartnerRoute = (label, fn) => async (req, res) => {
   try { await fn(req, res, require('../services/referral-partners')); } catch (err) {
-    logger.error(`referral-partners ${label} failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    logger.error(`referral-partners ${label} failed (${err?.code || err?.name || 'Error'})`);
+    res.status(500).json({ error: 'Referral partner request failed' });
   }
 };
 
