@@ -108,6 +108,37 @@ function formatCustomerFullAddress(customer) {
   return [line1, city, tail].filter(Boolean).join(', ');
 }
 
+const normAddrCmp = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function savedCustomerAddressMatches(saved, rawAddress, patch) {
+  const savedLine1 = normAddrCmp(saved?.address_line1);
+  if (!savedLine1) return false;
+  if (savedLine1 === normAddrCmp(rawAddress)) return true;
+  if (!patch?.address_line1 || savedLine1 !== normAddrCmp(patch.address_line1)) return false;
+  return !patch.zip || !saved.zip || String(saved.zip).slice(0, 5) === String(patch.zip).slice(0, 5);
+}
+
+async function persistSmsIntakeAddressLive(customer, rawAddress, hadExisting) {
+  if (hadExisting) {
+    if (savedCustomerAddressMatches(customer, rawAddress, null)) return { saved: true };
+    const resolved = await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'live' });
+    return savedCustomerAddressMatches(customer, rawAddress, resolved) ? { saved: true } : { saved: false, conflict: true };
+  }
+  const patch = (await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'live' })) || { address_line1: rawAddress };
+  const updatedCount = await db('customers')
+    .where({ id: customer.id })
+    .where((qb) => qb.whereNull('address_line1').orWhere('address_line1', ''))
+    .update(patch);
+  const fresh = await db('customers').where({ id: customer.id }).first('address_line1', 'city', 'state', 'zip');
+  if (!updatedCount) {
+    if (!savedCustomerAddressMatches(fresh, rawAddress, patch)) return { saved: false, conflict: true };
+    Object.assign(customer, fresh);
+    return { saved: true };
+  }
+  Object.assign(customer, fresh && fresh.address_line1 ? fresh : patch);
+  return { saved: true };
+}
+
 async function persistSmsIntakeAddress(customer, rawAddress) {
   const mode = sharedAddressResolverMode();
   const hadExisting = Boolean(customer.address_line1 && String(customer.address_line1).trim());
@@ -120,17 +151,7 @@ async function persistSmsIntakeAddress(customer, rawAddress) {
     }
     return { saved: true };
   }
-  // In live mode, never overwrite an existing saved address; route conflicting replies to human inbox.
-  if (hadExisting) return { saved: false, conflict: true };
-  const patch = (await resolveSmsIntakeAddress(rawAddress, { hadExistingAddress: false, resolverMode: 'live' })) || { address_line1: rawAddress };
-  const updatedCount = await db('customers')
-    .where({ id: customer.id })
-    .where((qb) => qb.whereNull('address_line1').orWhere('address_line1', ''))
-    .update(patch);
-  if (!updatedCount) return { saved: false, conflict: true };
-  const fresh = await db('customers').where({ id: customer.id }).first('address_line1', 'city', 'state', 'zip');
-  Object.assign(customer, fresh && fresh.address_line1 ? fresh : patch);
-  return { saved: true };
+  return persistSmsIntakeAddressLive(customer, rawAddress, hadExisting);
 }
 
 async function persistAddressAndMarkClarified(customer, rawAddress) {
@@ -624,4 +645,4 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
   return { handled: false };
 }
 
-module.exports = { handleIntakeReply, recordCallTextReply, resolveSmsIntakeAddress };
+module.exports = { handleIntakeReply, recordCallTextReply, resolveSmsIntakeAddress, _test: { savedCustomerAddressMatches } };

@@ -422,8 +422,11 @@ function extractUnitFromRawAddress(raw) {
 function hasUnconsumedTailSegments(raw, parsed, unit) {
   const parts = String(raw || '').split(',').slice(1);
   if (!parts.length) return false;
-  const strip = [parsed.city, parsed.state, parsed.zip, 'FL', 'Florida', ...(unit ? unit.split(/\s+/) : [])]
-    .filter(Boolean).map((t) => String(t).trim().toLowerCase());
+  const strip = [
+    parsed.city, parsed.state, parsed.zip,
+    'united states of america', 'united states', 'usa', 'us', 'fl', 'florida',
+    ...(unit ? unit.split(/\s+/) : []),
+  ].filter(Boolean).map((t) => String(t).trim().toLowerCase());
   for (const seg of parts) {
     let rem = seg.trim().toLowerCase();
     for (const tok of strip) {

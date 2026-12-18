@@ -376,6 +376,9 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
       const validateMock = async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} });
       const live = await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211', { validate: validateMock, resolveCountyGis: gisMock, resolverMode: 'live' });
       expect(live.state).toBe(STATES.CONFIRMED);
+      // Google-formatted trailing ', USA' country tail is accepted by county GIS fallback
+      const withUsa = await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211, USA', { validate: validateMock, resolveCountyGis: gisMock, resolverMode: 'live' });
+      expect(withUsa.state).toBe(STATES.CONFIRMED);
     // Trailing compound unit ('Bldg 2 Apt 4') is preserved in full; multi-address raw input is rejected before parsing
     let seenStatusUnit = null;
     await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211, Bldg 2 Apt 4', {
@@ -450,5 +453,9 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
       state: 'FL',
       zip: '34211',
     });
+    const { _test: intakeTest } = require('../services/lead-intake');
+    expect(intakeTest.savedCustomerAddressMatches({ address_line1: '11743 SAMPLE RINA CV', zip: '34211' }, '11743 Sample Rina Cv, Lakewood Ranch 34211', { address_line1: '11743 SAMPLE RINA CV', zip: '34211' })).toBe(true);
+    expect(intakeTest.savedCustomerAddressMatches({ address_line1: '11743 SAMPLE RINA CV', zip: '34211' }, '11743 Sample Rina Cv', null)).toBe(true);
+    expect(intakeTest.savedCustomerAddressMatches({ address_line1: '999 Other Rd', zip: '34211' }, '11743 Sample Rina Cv', { address_line1: '11743 SAMPLE RINA CV', zip: '34211' })).toBe(false);
   });
 });
