@@ -5220,8 +5220,7 @@ const ReviewService = {
     const prefChannel = prefs && prefs.review_request_channel;
     const allowSms = canSms && (noLinkSend || prefChannel !== "email");
     const allowEmail = canEmail && !noLinkSend;
-    let intended = noLinkSend ? "sms" : channel === "email" ? "email" : "sms";
-    if (!noLinkSend && !strictChannel && prefChannel === "email") intended = "email";
+    const intended = noLinkSend ? "sms" : (channel === "email" || (!strictChannel && prefChannel === "email")) ? "email" : "sms";
 
     // The intended channel when allowed; else the other one unless the
     // operator chose the channel (strictChannel — Quick Links Email-only,
