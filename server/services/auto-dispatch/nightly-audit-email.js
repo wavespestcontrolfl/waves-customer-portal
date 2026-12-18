@@ -462,7 +462,6 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
     LEFT JOIN customers c ON c.id = s.customer_id
     LEFT JOIN technicians t ON t.id = s.technician_id
     WHERE s.scheduled_date BETWEEN ? AND ?
-      AND s.technician_id IS NOT NULL
       AND s.customer_id IS NOT NULL
       AND (s.window_start IS NOT NULL OR s.visit_id IS NOT NULL)
       AND s.status IN ('pending', 'confirmed')

@@ -403,6 +403,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     expect(capturedSql).toContain('s.is_recurring');
     expect(capturedSql).toContain('t.ramp_extra_minutes');
     expect(capturedSql).toContain('(s.window_start IS NOT NULL OR s.visit_id IS NOT NULL)');
+    expect(capturedSql).not.toContain('s.technician_id IS NOT NULL');
 
     // Long job with short calendar window_end (07:00-08:00, 180m) collides with 09:00 stop
     const longJobOverlaps = findScheduledOverlaps([
@@ -993,6 +994,126 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
         },
       ]);
       expect(longCoVisitHour.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+
+      // Unassigned visit overlapping an assigned stop is always a hard conflict (and blocks that hour from shared approval)
+      const unassignedBlocked = findScheduledOverlaps([
+        {
+          id: 'ua-assigned-1', scheduled_date: '2026-12-27', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          service_type: 'Quarterly Pest Control Service', lat: 27.4, lng: -82.5, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ua-assigned-2', scheduled_date: '2026-12-27', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'p2',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'ua-null', scheduled_date: '2026-12-27', technician_id: null, tech: null, customer_id: 'c3', property_id: 'p3',
+          status: 'pending', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          service_type: 'Quarterly Pest Control Service', lat: 27.42, lng: -82.52, customer_name: 'Jordan Park',
+        },
+      ]);
+      expect(unassignedBlocked.length).toBe(3);
+      expect(unassignedBlocked.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+      expect(unassignedBlocked.every((r) => r.technician_id === 't1' && r.tech === 'TechA')).toBe(true);
+
+      // Single assigned stop colliding with a single unassigned stop is caught even when tech has only 1 stop that day
+      const soloVsUnassigned = findScheduledOverlaps([
+        {
+          id: 'solo-a', scheduled_date: '2026-12-28', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'solo-u', scheduled_date: '2026-12-28', technician_id: null, tech: null, customer_id: 'c2', property_id: 'p2',
+          status: 'pending', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(soloVsUnassigned).toHaveLength(1);
+      expect(soloVsUnassigned[0]).toMatchObject({ technician_id: 't1', tech: 'TechA', physical_hour_ok: false });
+
+      // Two overlapping unassigned visits on the same date emit once with tech = 'Unassigned'
+      const unassignedPair = findScheduledOverlaps([
+        {
+          id: 'un-1', scheduled_date: '2026-12-29', technician_id: null, tech: null, customer_id: 'c1', property_id: 'p1',
+          status: 'pending', window_start: '13:00:00', window_end: '14:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'un-2', scheduled_date: '2026-12-29', technician_id: null, tech: null, customer_id: 'c2', property_id: 'p2',
+          status: 'pending', window_start: '13:00:00', window_end: '14:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(unassignedPair).toHaveLength(1);
+      expect(unassignedPair[0]).toMatchObject({ technician_id: null, tech: 'Unassigned', physical_hour_ok: false });
+
+      // Windowless unlocked visit_id sibling keeps a future overlap HIGH unresolved (not downgraded to staff-locked)
+      const unlockedWindowlessSibling = findScheduledOverlaps([
+        {
+          id: 'wul-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-wul', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'wul-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-wul', status: 'confirmed', window_start: null, window_end: null,
+          estimated_duration_minutes: 60, auto_dispatch_locked: false, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'wul-3', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'p2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(unlockedWindowlessSibling).toHaveLength(1);
+      expect(unlockedWindowlessSibling[0].locked_a && unlockedWindowlessSibling[0].locked_b).toBe(false);
+      const composedWul = composeNightlyAuditEmail({
+        todayEt: '2026-12-18',
+        run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+        overlaps: unlockedWindowlessSibling,
+      });
+      expect(composedWul.highCount).toBe(1);
+      expect(composedWul.text).toContain('unresolved — needs person');
+
+      // Combined v2 allocation with null property_id and null addresses must not self-conflict and must dedupe to 1 alert
+      const v2NullAddrMix = { version: 2, allocatedServiceIds: ['v2n-1', 'v2n-2'] };
+      const v2NullAddrOverlaps = findScheduledOverlaps([
+        {
+          id: 'v2n-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, reservation_service_mix: v2NullAddrMix, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'v2n-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, reservation_service_mix: v2NullAddrMix, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'v2n-other', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(v2NullAddrOverlaps.every((r) => r.customer_id_a !== r.customer_id_b)).toBe(true);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(v2NullAddrOverlaps)).toHaveLength(1);
+
+      // Grouped visit_id with wider booked spans (two 60m windows, 30m estimates) occupies summed 120m span -> catches 10:00 overlap
+      const groupedSpanOverlap = findScheduledOverlaps([
+        {
+          id: 'gs-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-span', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 30, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gs-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-span', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 30, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gs-10am', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'p2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+          estimated_duration_minutes: 30, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(groupedSpanOverlap)).toHaveLength(1);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
