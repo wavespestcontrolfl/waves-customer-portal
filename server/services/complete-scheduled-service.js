@@ -13290,7 +13290,6 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
     }
     const toCents = (value) => Math.max(0, Math.round((Number(value) || 0) * 100));
-    const centsToDollars = (cents) => (cents / 100).toFixed(2);
     const applyPrepaidCreditToInvoice = async (invoiceRow) => {
       // Applying annual-prepay coverage to a PRE-EXISTING invoice is deferred to a
       // dedicated follow-up — it needs non-cash accounting (the money was already
@@ -13353,11 +13352,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
           return lockedInvoice;
         }
         const { invoiceAmountDue } = require('../services/invoice-helpers');
-        const invoiceTotalCents = toCents(lockedInvoice.total);
         const amountDueCents = toCents(invoiceAmountDue(lockedInvoice));
         if (!(amountDueCents > 0)) return lockedInvoice;
-        // A part payment is already on this invoice: this application reduces total and would paid-flip it with the part still in
-        // amount_paid. The office settles it from the Invoices page.
+        // A part payment is already on this invoice: the office settles the rest from the Invoices page.
         if (toCents(lockedInvoice.amount_paid) > 0) {
           logger.warn(`[dispatch] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: a part payment is on it — the office records the rest`);
           return lockedInvoice;
@@ -13370,50 +13367,16 @@ async function completeScheduledService(completionInput, packetContext = null) {
           .first('id');
         if (existingCredit) return lockedInvoice;
 
-        const creditCents = Math.min(prepaidCents, amountDueCents);
-        const remainingDueCents = Math.max(0, amountDueCents - creditCents);
-        const remainingTotalCents = Math.max(0, invoiceTotalCents - creditCents);
-        const prepaidCredit = centsToDollars(creditCents);
-        const remainingTotal = centsToDollars(remainingTotalCents);
-        const stamp = etDateString();
-        const noteLine = `[${stamp}] Prepaid amount applied after tax: $${prepaidCredit}`;
-        const nextNotes = lockedInvoice.notes ? `${lockedInvoice.notes}\n${noteLine}` : noteLine;
-        const paidByPrepayment = remainingDueCents <= 0;
-        flippedPaidByPrepayment = paidByPrepayment;
+        const { planScheduledServicePrepayment } = require('../services/scheduled-service-prepaid');
+        const plan = planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql: trx.fn.now() });
+        flippedPaidByPrepayment = plan.paidByPrepayment;
         const [updatedInvoice] = await trx('invoices')
           .where({ id: lockedInvoice.id })
-          .update({
-            total: remainingTotal,
-            status: paidByPrepayment ? 'paid' : lockedInvoice.status,
-            paid_at: paidByPrepayment ? trx.fn.now() : lockedInvoice.paid_at,
-            notes: nextNotes,
-            payment_method: svc.prepaid_method || lockedInvoice.payment_method || null,
-            payment_reference: svc.prepaid_note || lockedInvoice.payment_reference || null,
-            payment_recorded_at: svc.prepaid_at || trx.fn.now(),
-            updated_at: trx.fn.now(),
-          })
+          .update(plan.invoiceUpdate)
           .returning('*');
-        const creditedInvoice = updatedInvoice || {
-          ...lockedInvoice,
-          total: remainingTotal,
-          status: paidByPrepayment ? 'paid' : lockedInvoice.status,
-          notes: nextNotes,
-        };
-        await trx('payments').insert({
-          customer_id: svc.customer_id,
-          amount: prepaidCredit,
-          status: 'paid',
-          description: `Prepaid credit applied to invoice ${creditedInvoice.invoice_number}`,
-          payment_date: etDateString(),
-          metadata: JSON.stringify({
-            invoice_id: lockedInvoice.id,
-            scheduled_service_id: svc.id,
-            source: 'scheduled_service_prepaid',
-            method: svc.prepaid_method || null,
-            note: svc.prepaid_note || null,
-          }),
-        });
-        if (paidByPrepayment) {
+        const creditedInvoice = updatedInvoice || { ...lockedInvoice, ...plan.invoiceUpdate };
+        await trx('payments').insert(plan.paymentInsert);
+        if (plan.paidByPrepayment) {
           // The recorded prepayment fully settled the invoice — complete any
           // active payment plan on the SAME trx (codex r5 P1; mirrors the
           // admin-schedule prepaid-at-visit path).

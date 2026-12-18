@@ -1,0 +1,139 @@
+'use strict';
+
+/**
+ * Pack 3b billing guard tests — scheduled_service_prepaid must NEVER overwrite
+ * or reduce `invoices.total`.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { planScheduledServicePrepayment } = require('../services/scheduled-service-prepaid');
+const { invoiceAmountDue } = require('../services/invoice-helpers');
+
+const NOW_SQL = 'NOW()';
+
+function makeInvoice(overrides = {}) {
+  return {
+    id: 'inv-1',
+    invoice_number: 'WPC-2026-9901',
+    customer_id: 'cust-1',
+    status: 'sent',
+    total: '150.00',
+    credit_applied: '0.00',
+    amount_paid: '0.00',
+    paid_at: null,
+    notes: null,
+    payment_method: null,
+    payment_reference: null,
+    ...overrides,
+  };
+}
+
+function makeSvc(overrides = {}) {
+  return {
+    id: 'svc-1',
+    customer_id: 'cust-1',
+    prepaid_method: 'cash',
+    prepaid_note: 'Paid at door',
+    prepaid_at: '2026-12-17T14:00:00Z',
+    ...overrides,
+  };
+}
+
+describe('planScheduledServicePrepayment — never overwrites invoices.total', () => {
+  test('full prepayment marks invoice paid, keeps invoices.total untouched, and resets amount_paid to 0', () => {
+    const inv = makeInvoice({ total: '150.00' });
+    const plan = planScheduledServicePrepayment(inv, makeSvc(), {
+      prepaidCents: 15000,
+      nowSql: NOW_SQL,
+      stamp: '2026-12-17',
+    });
+    expect(plan.paidByPrepayment).toBe(true);
+    expect(plan.prepaidCredit).toBe('150.00');
+    expect(plan.invoiceUpdate).not.toHaveProperty('total');
+    expect(plan.invoiceUpdate).toMatchObject({
+      status: 'paid',
+      paid_at: NOW_SQL,
+      amount_paid: 0,
+      payment_method: 'cash',
+      payment_reference: 'Paid at door',
+    });
+    const after = { ...inv, ...plan.invoiceUpdate };
+    expect(Number(after.total)).toBe(150);
+    expect(plan.paymentInsert).toMatchObject({
+      customer_id: 'cust-1',
+      amount: '150.00',
+      status: 'paid',
+      payment_date: '2026-12-17',
+    });
+    expect(JSON.parse(plan.paymentInsert.metadata)).toMatchObject({
+      invoice_id: 'inv-1',
+      scheduled_service_id: 'svc-1',
+      source: 'scheduled_service_prepaid',
+      method: 'cash',
+    });
+  });
+
+  test('partial prepayment preserves invoices.total, records amount_paid, and reduces invoiceAmountDue to the exact remainder', () => {
+    const inv = makeInvoice({ total: '150.00', status: 'sent' });
+    const plan = planScheduledServicePrepayment(inv, makeSvc({ prepaid_method: 'zelle' }), {
+      prepaidCents: 5000,
+      nowSql: NOW_SQL,
+      stamp: '2026-12-17',
+    });
+    expect(plan.paidByPrepayment).toBe(false);
+    expect(plan.prepaidCredit).toBe('50.00');
+    expect(plan.invoiceUpdate).not.toHaveProperty('total');
+    expect(plan.invoiceUpdate.status).toBe('sent');
+    expect(plan.invoiceUpdate.paid_at).toBeNull();
+    expect(plan.invoiceUpdate.amount_paid).toBe(50);
+
+    const after = { ...inv, ...plan.invoiceUpdate };
+    expect(Number(after.total)).toBe(150);
+    expect(invoiceAmountDue(after)).toBe(100);
+    expect(plan.paymentInsert.amount).toBe('50.00');
+    expect(JSON.parse(plan.paymentInsert.metadata)).toMatchObject({
+      invoice_id: 'inv-1',
+      scheduled_service_id: 'svc-1',
+      source: 'scheduled_service_prepaid',
+      partial_payment: true,
+    });
+  });
+
+  test('prepayment plus existing account credit settles the net amount due without reducing invoices.total', () => {
+    const inv = makeInvoice({ total: '214.00', credit_applied: '50.00' });
+    const plan = planScheduledServicePrepayment(inv, makeSvc(), {
+      prepaidCents: 16400,
+      nowSql: NOW_SQL,
+      stamp: '2026-12-17',
+    });
+    expect(plan.paidByPrepayment).toBe(true);
+    expect(plan.creditCents).toBe(16400);
+    expect(plan.prepaidCredit).toBe('164.00');
+    expect(plan.invoiceUpdate).not.toHaveProperty('total');
+    expect(plan.invoiceUpdate.status).toBe('paid');
+    expect(plan.invoiceUpdate.amount_paid).toBe(0);
+    expect(plan.paymentInsert.amount).toBe('164.00');
+  });
+
+  test('over-prepayment caps applied credit at amount due without altering invoices.total', () => {
+    const inv = makeInvoice({ total: '120.00' });
+    const plan = planScheduledServicePrepayment(inv, makeSvc(), {
+      prepaidCents: 20000,
+      nowSql: NOW_SQL,
+      stamp: '2026-12-17',
+    });
+    expect(plan.paidByPrepayment).toBe(true);
+    expect(plan.prepaidCredit).toBe('120.00');
+    expect(plan.invoiceUpdate).not.toHaveProperty('total');
+    expect(plan.paymentInsert.amount).toBe('120.00');
+  });
+
+  test('both completion and charge-now prepayment paths delegate to planScheduledServicePrepayment and never write remainingTotal to invoices.total', () => {
+    const completeSrc = fs.readFileSync(path.join(__dirname, '../services/complete-scheduled-service.js'), 'utf8');
+    const scheduleSrc = fs.readFileSync(path.join(__dirname, '../routes/admin-schedule.js'), 'utf8');
+    expect(completeSrc).toContain('planScheduledServicePrepayment(lockedInvoice, svc');
+    expect(scheduleSrc).toContain('planScheduledServicePrepayment(lockedInvoice, svc');
+    expect(completeSrc).not.toContain('total: remainingTotal');
+    expect(scheduleSrc).not.toContain('total: remainingTotal');
+  });
+});

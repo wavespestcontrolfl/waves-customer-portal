@@ -1,0 +1,76 @@
+'use strict';
+
+const { etDateString } = require('../utils/datetime-et');
+const { invoiceAmountDue } = require('./invoice-helpers');
+
+function toCents(amount) {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num * 100);
+}
+
+function centsToDollars(cents) {
+  return (cents / 100).toFixed(2);
+}
+
+/**
+ * Plans the invoice update and payments ledger insert when applying a recorded
+ * scheduled_service prepayment (cash/check/Zelle/card-at-visit).
+ *
+ * Invariant: NEVER reduces `invoices.total`.
+ * - Full prepayment (remainingDueCents <= 0): flips status to `paid`, sets
+ *   `paid_at`, and resets `amount_paid` to `0` (matching manual payment, Stripe,
+ *   Invoice PDF, and admin-schedule prepaid-receipt conventions).
+ * - Partial prepayment (remainingDueCents > 0): leaves `invoices.total` and
+ *   `status` untouched and records `amount_paid = prepaidCredit` so
+ *   `invoiceAmountDue(invoice)` equals the unpaid remainder across every rail.
+ */
+function planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql, stamp = etDateString() }) {
+  const amountDueCents = toCents(invoiceAmountDue(lockedInvoice));
+  const creditCents = Math.min(prepaidCents, amountDueCents);
+  const remainingDueCents = Math.max(0, amountDueCents - creditCents);
+  const prepaidCredit = centsToDollars(creditCents);
+  const paidByPrepayment = remainingDueCents <= 0;
+  const noteLine = `[${stamp}] Prepaid amount applied after tax: $${prepaidCredit}`;
+  const nextNotes = lockedInvoice.notes ? `${lockedInvoice.notes}\n${noteLine}` : noteLine;
+
+  const invoiceUpdate = {
+    status: paidByPrepayment ? 'paid' : lockedInvoice.status,
+    paid_at: paidByPrepayment ? nowSql : lockedInvoice.paid_at,
+    amount_paid: paidByPrepayment ? 0 : Number(prepaidCredit),
+    notes: nextNotes,
+    payment_method: svc.prepaid_method || lockedInvoice.payment_method || null,
+    payment_reference: svc.prepaid_note || lockedInvoice.payment_reference || null,
+    payment_recorded_at: svc.prepaid_at || nowSql,
+    updated_at: nowSql,
+  };
+
+  const paymentInsert = {
+    customer_id: svc.customer_id,
+    amount: prepaidCredit,
+    status: 'paid',
+    description: `Prepaid credit applied to invoice ${lockedInvoice.invoice_number}`,
+    payment_date: stamp,
+    metadata: JSON.stringify({
+      invoice_id: lockedInvoice.id,
+      scheduled_service_id: svc.id,
+      source: 'scheduled_service_prepaid',
+      method: svc.prepaid_method || null,
+      note: svc.prepaid_note || null,
+      ...(paidByPrepayment ? {} : { partial_payment: true }),
+    }),
+  };
+
+  return {
+    creditCents,
+    remainingDueCents,
+    prepaidCredit,
+    paidByPrepayment,
+    invoiceUpdate,
+    paymentInsert,
+  };
+}
+
+module.exports = {
+  planScheduledServicePrepayment,
+};
