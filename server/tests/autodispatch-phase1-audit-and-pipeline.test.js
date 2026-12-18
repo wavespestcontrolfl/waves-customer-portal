@@ -2165,7 +2165,39 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         },
       ], { minDate: '2026-12-31' });
       expect(overnightSpill).toHaveLength(1);
-      expect(overnightSpill[0]).toMatchObject({ scheduled_date: '2026-12-31', id_a: 'ov-next', id_b: 'ov-night', physical_hour_ok: false });
+      expect(overnightSpill[0]).toMatchObject({
+        scheduled_date: '2026-12-31', date_a: '2026-12-31', date_b: '2026-12-30',
+        id_a: 'ov-next', id_b: 'ov-night', physical_hour_ok: false,
+      });
+      const composedOvernight = composeNightlyAuditEmail({
+        todayEt: '2026-12-18',
+        run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+        overlaps: overnightSpill,
+      });
+      expect(composedOvernight.text).toContain('Riley Chen (2026-12-31 12 AM) vs Avery Vance (2026-12-30 11 PM)');
+
+      // Assigned vs unassigned for the SAME customer and property must still raise an Unassigned overlap alert
+      const sameHouseUnassigned = findScheduledOverlaps([
+        {
+          id: 'shu-assigned', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'shu-unassigned', scheduled_date: '2026-12-31', technician_id: null, tech: null, customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'pending', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Avery Vance',
+        },
+      ]);
+      expect(sameHouseUnassigned).toHaveLength(1);
+      expect(sameHouseUnassigned[0]).toMatchObject({ technician_id: 't1', tech: 'TechA', physical_hour_ok: false });
+      const composedShu = composeNightlyAuditEmail({
+        todayEt: '2026-12-18',
+        run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+        overlaps: sameHouseUnassigned,
+      });
+      expect(composedShu.highCount).toBe(1);
+      expect(composedShu.text).toContain('Unassigned overlap on 2026-12-31 (TechA):');
 
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([

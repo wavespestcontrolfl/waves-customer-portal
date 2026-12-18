@@ -111,6 +111,7 @@ function buildPhysicalStopMaps(physicalStops) {
 }
 const hasConflictingProperty = (a, b) => (a.property_id != null && b.property_id != null ? String(a.property_id) !== String(b.property_id) : premiseStampConflicts(effectivePremise(a), effectivePremise(b)));
 function isSamePremiseStop(a, b) {
+  if (String(a.technician_id ?? '') !== String(b.technician_id ?? '')) return false;
   if (a.customer_id == null || b.customer_id == null || String(a.customer_id) !== String(b.customer_id) || hasConflictingProperty(a, b)) return false;
   if (a.visit_id != null && b.visit_id != null && String(a.visit_id) === String(b.visit_id)) return true;
   const allocA = allocationKey(a);
@@ -201,7 +202,7 @@ function verifiedSharedHoursInMemory(ordered, dayMeta = null) {
   const v = routeFitsSharedHour({ stops: ordered, origin: dayMeta?.origin || { lat: Number(ordered[0].lat), lng: Number(ordered[0].lng) }, departureMin: Number.isFinite(dayMeta?.departureMin) ? dayMeta.departureMin : firstStart, blockedIntervals: dayMeta?.blockedIntervals || [], allowEqualHourPermutations: false });
   return v.fits === true && Array.isArray(v.sharedHours) ? new Set(v.sharedHours) : new Set();
 }
-function sideFields(r, locked, stopKey, s) { const out = { [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null }; for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col]; return out; }
+function sideFields(r, locked, stopKey, s) { const out = { [`date_${s}`]: fmtDate(r.scheduled_date), [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null }; for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col]; return out; }
 function pairTechMeta(a, b) {
   const hasUnassigned = a.technician_id == null || b.technician_id == null;
   const crossTech = !hasUnassigned && String(a.technician_id) !== String(b.technician_id);
@@ -253,16 +254,15 @@ function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
   }
   return groups;
 }
-function prepareDayStops(dayStops, extraEntries = [], forcedAmbig = null) {
+function prepareDayStops(dayStops) {
   const ordered = currentOrder(dayStops);
   const basePhysical = collapsePhysicalStops(ordered);
-  let ambig = new Set([...(forcedAmbig || []), ...findAmbiguousByEntries([...buildRowEntries(ordered), ...extraEntries])]);
-  let [physicalStops, occupancyStops, entries] = [null, null, null];
+  let ambig = findAmbiguousDayRows(ordered);
+  let [physicalStops, occupancyStops] = [null, null];
   for (let pass = 0; pass <= ordered.length; pass += 1) {
     physicalStops = splitConflictingPhysicalStops(basePhysical, ambig);
     occupancyStops = mergeSamePremiseOccupancyStops(physicalStops, ambig);
-    entries = occupancyEntries(occupancyStops);
-    const lateAmbig = findAmbiguousByEntries([...entries, ...extraEntries]);
+    const lateAmbig = findAmbiguousByEntries(occupancyEntries(occupancyStops));
     if (!ordered.some((r) => lateAmbig.has(r) && !ambig.has(r))) break;
     ambig = new Set([...ambig, ...lateAmbig]);
   }
@@ -272,7 +272,7 @@ function prepareDayStops(dayStops, extraEntries = [], forcedAmbig = null) {
     locked: lockedById.has(String(s.id)) ? lockedById.get(String(s.id)) : (s.auto_dispatch_locked === true),
     stopKey: stopKeyById.get(String(s.id)) || null, ambiguous: ambig.has(s),
   })).filter((x) => x.start != null && x.end != null);
-  return { ordered, physicalStops, occupancyStops, timed, ambig, entries };
+  return { ordered, physicalStops, occupancyStops, timed };
 }
 const pushOverlapIfHit = (a, b, approvedHours, out) => {
   if (a.stopKey && b.stopKey && a.stopKey === b.stopKey) return;
@@ -324,35 +324,10 @@ function collectSpilloverOverlaps(preps, unPrep, spill, techScoped, out) {
     if (peerSpill.length) collectCrossOverlaps(prep.timed, peerSpill, out);
   }
 }
-function nextAmbigSet(prep, peerEntries) {
-  const cross = findAmbiguousByEntries([...prep.entries, ...peerEntries]);
-  const added = prep.ordered.filter((r) => cross.has(r) && !prep.ambig.has(r));
-  return added.length ? new Set([...prep.ambig, ...added]) : null;
-}
-function refineDatePrepsStep(preps, unPrep, unassigned, techScoped) {
-  let [changed, nextUnPrep] = [false, unPrep];
-  if (nextUnPrep) { const allTechEntries = preps.flatMap((p) => p.prep.entries); const nextUn = nextAmbigSet(nextUnPrep, allTechEntries); if (nextUn) { nextUnPrep = prepareDayStops(unassigned, allTechEntries, nextUn); changed = true; } }
-  const unEntries = nextUnPrep?.entries || [];
-  for (const p of preps) {
-    const peers = techScoped ? unEntries : [...preps.filter((o) => o !== p).flatMap((o) => o.prep.entries), ...unEntries];
-    const nextTech = nextAmbigSet(p.prep, peers);
-    if (nextTech) { p.prep = prepareDayStops(p.dayStops, peers, nextTech); changed = true; }
-  }
-  return { changed, unPrep: nextUnPrep };
-}
-function resolveDatePreps(byTech, unassigned, techScoped) {
-  const allAssigned = [...byTech.values()].flat();
-  let unPrep = unassigned.length ? prepareDayStops(unassigned, buildRowEntries(allAssigned)) : null;
-  const unEntries = unPrep?.entries || [];
-  const preps = [...byTech.entries()].map(([techKey, dayStops]) => ({ techKey, dayStops, prep: prepareDayStops(dayStops, techScoped ? unEntries : [...buildRowEntries(allAssigned.filter((r) => String(r.technician_id) !== techKey)), ...unEntries]) }));
-  if (unPrep || (!techScoped && preps.length >= 2)) {
-    for (let pass = 0; pass < unassigned.length + allAssigned.length; pass += 1) { const step = refineDatePrepsStep(preps, unPrep, unassigned, techScoped); unPrep = step.unPrep; if (!step.changed) break; }
-  }
-  return { preps, unPrep };
-}
 function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts, spillByDate) {
   const techScoped = techScopedConfirmActive();
-  const { preps, unPrep } = resolveDatePreps(byTech, unassigned, techScoped);
+  const unPrep = unassigned.length ? prepareDayStops(unassigned) : null;
+  const preps = [...byTech.entries()].map(([techKey, dayStops]) => ({ techKey, prep: prepareDayStops(dayStops) }));
   if (unPrep?.timed.length) addSpilloverItems(spillByDate, dateStr, null, unPrep.timed);
   preps.forEach(({ techKey, prep }) => addSpilloverItems(spillByDate, dateStr, techKey, prep.timed));
   if (opts.minDate && dateStr < opts.minDate) return;
@@ -399,7 +374,7 @@ function exceedsSharedDuration(row) {
   const rowB = { window_start: row.start_b, window_end: row.end_b, estimated_duration_minutes: row.dur_b };
   return !hasAlignedSharedBounds(rowA) || !hasAlignedSharedBounds(rowB) || rawRowDurationUs(rowA) > maxSharedUs || rawRowDurationUs(rowB) > maxSharedUs;
 }
-function toSharedOverlapStop(row, s) { const out = { scheduled_date: row.scheduled_date, technician_id: row[`tech_id_${s}`] !== undefined ? row[`tech_id_${s}`] : row.technician_id }; for (const [k, col] of SIDE_FIELDS) out[col] = row[`${k}_${s}`]; return out; }
+function toSharedOverlapStop(row, s) { const out = { scheduled_date: row[`date_${s}`] ?? row.scheduled_date, technician_id: row[`tech_id_${s}`] !== undefined ? row[`tech_id_${s}`] : row.technician_id }; for (const [k, col] of SIDE_FIELDS) out[col] = row[`${k}_${s}`]; return out; }
 function overlapStopPremise(r, s) {
   const [stop, startUs] = [toSharedOverlapStop(r, s), parseTimeUs(r[`start_${s}`])];
   return { ...stop, alloc_key: r[`alloc_${s}`] || allocationKey(stop), unassigned: r[`tech_id_${s}`] === null, stop_key: r[`stop_key_${s}`] || null, cust_name: String(r[`cust_${s}`] || '').trim().toLowerCase(), start: startUs != null ? String(startUs) : String(r[`start_${s}`] || '').trim() };

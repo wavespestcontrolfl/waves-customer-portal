@@ -739,14 +739,22 @@ function isTodayOrLockedOverlap(o, todayEt) {
   return Boolean(todayEt && fmtDate(o.scheduled_date) === todayEt) || (o.locked_a === true && o.locked_b === true);
 }
 
+function overlapSideLabel(cust, start, sideDate, showDates, unassigned) {
+  return `${cust} (${showDates ? `${sideDate} ` : ''}${fmtTime(start)}${unassigned ? ', unassigned' : ''})`;
+}
+
 function overlapLineText(o, tag = null) {
   const unassignedA = o.tech_id_a === null;
   const unassignedB = o.tech_id_b === null;
   const crossTech = o.tech_id_a != null && o.tech_id_b != null && String(o.tech_id_a) !== String(o.tech_id_b);
-  const labelA = `${o.cust_a} (${fmtTime(o.start_a)}${unassignedA ? ', unassigned' : ''})`;
-  const labelB = `${o.cust_b} (${fmtTime(o.start_b)}${unassignedB ? ', unassigned' : ''})`;
+  const collisionDate = fmtDate(o.scheduled_date);
+  const dateA = o.date_a ? fmtDate(o.date_a) : collisionDate;
+  const dateB = o.date_b ? fmtDate(o.date_b) : collisionDate;
+  const showDates = dateA !== dateB || dateA !== collisionDate;
+  const labelA = overlapSideLabel(o.cust_a, o.start_a, dateA, showDates, unassignedA);
+  const labelB = overlapSideLabel(o.cust_b, o.start_b, dateB, showDates, unassignedB);
   const kind = (unassignedA || unassignedB) ? 'Unassigned overlap' : (crossTech ? 'Cross-tech overlap' : 'Same-tech overlap');
-  const base = `${kind} on ${fmtDate(o.scheduled_date)} (${o.tech || 'Tech'}): ${labelA} vs ${labelB}`;
+  const base = `${kind} on ${collisionDate} (${o.tech || 'Tech'}): ${labelA} vs ${labelB}`;
   return tag ? `${base} (${tag}).` : `${base}.`;
 }
 
