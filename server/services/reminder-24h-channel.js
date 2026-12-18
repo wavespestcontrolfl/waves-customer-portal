@@ -76,7 +76,7 @@ function resolve24hChannelForPrefs(prefs) {
     prefsUnavailable: prefs?.unavailable === true,
     explicitChoice: prefs?.reminder24hChannelExplicit === true,
     smsEnabled: prefs?.smsEnabled !== false,
-    emailEnabled: prefs?.emailEnabled !== false,
+    emailEnabled: prefs?.emailEnabled !== false && prefs?.ownerEmailEnabled !== false,
     hasEmail: prefs?.hasAccountEmail !== false,
   });
 }

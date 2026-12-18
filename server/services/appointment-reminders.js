@@ -3088,7 +3088,8 @@ async function visitPrefsRow(customerId, scheduledServiceId = null, conn = db) {
 function reminder24hInputsFromRows(prefs, channelPrefs, { hasAccountEmail = true } = {}) {
   return {
     smsEnabled: prefs?.sms_enabled !== false,
-    emailEnabled: prefs?.email_enabled !== false && channelPrefs?.email_enabled !== false,
+    emailEnabled: prefs?.email_enabled !== false,
+    ownerEmailEnabled: channelPrefs?.email_enabled !== false,
     serviceReminder24h: prefs?.service_reminder_24h !== false,
     reminder24hChannel: apptChannel(channelPrefs?.service_reminder_24h_channel, { preserveAppChoice: true }),
     reminder24hChannelExplicit: channelPrefs?.service_reminder_24h_channel_explicit === true,
@@ -3221,6 +3222,7 @@ async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = 
     // sentinel above already fails the promotion closed when this could
     // not actually be read.
     emailEnabled: reminder24hInputs.emailEnabled,
+    ownerEmailEnabled: reminder24hInputs.ownerEmailEnabled,
     appointmentConfirmation: prefs?.appointment_confirmation !== false,
     serviceReminder72h: prefs?.service_reminder_72h !== false,
     serviceReminder24h: reminder24hInputs.serviceReminder24h,

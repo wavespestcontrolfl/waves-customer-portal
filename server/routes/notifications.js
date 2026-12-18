@@ -1170,7 +1170,7 @@ router.put('/preferences', async (req, res, next) => {
       .filter(([key]) => updates[key] === false).map(([, channel]) => channel);
     const disablesBillingDelivery = disabledBillingChannels.length || updates.paymentConfirmationSms === false;
     const primaryId = (Object.keys(channelDbUpdates).length || hasBillingArrayUpdates || updates.billingEmail !== undefined || disablesBillingDelivery)
-      ? await resolvePrimaryProfileId(req)
+      ? await resolvePrimaryProfileId(req, db, { onError: 'throw' })
       : req.customerId;
     const existingPrimary = String(primaryId) === String(req.customerId) ? existing : await ensurePrefs(primaryId);
 

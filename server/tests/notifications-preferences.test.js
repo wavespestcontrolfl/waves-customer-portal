@@ -279,6 +279,14 @@ describe('account-level channel routing', () => {
     expect(id).toBe('solo-1');
   });
 
+  test('resolvePrimaryProfileId throws on DB error when onError=throw (channel writes never save to wrong profile)', async () => {
+    db.mockImplementation(() => ({ where: jest.fn().mockReturnThis(), first: jest.fn(async () => { throw new Error('db timeout'); }) }));
+    await expect(resolvePrimaryProfileId({ customerId: 'secondary-1', customer: { account_id: 'acct-1' } }, db, { onError: 'throw' }))
+      .rejects.toThrow('db timeout');
+    const src = require('fs').readFileSync(require.resolve('../routes/notifications'), 'utf8');
+    expect(src).toContain("resolvePrimaryProfileId(req, db, { onError: 'throw' })");
+  });
+
   test('CHANNEL_DB_COLUMNS lists the account-level channel columns', () => {
     expect(CHANNEL_DB_COLUMNS).toEqual([
       'appointment_confirmation_channel',

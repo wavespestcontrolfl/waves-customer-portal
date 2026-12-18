@@ -1153,8 +1153,12 @@ describe('resolve24hChannel & GATE_REMINDER_24H_ALWAYS_EMAIL (24h always-email p
     const secondary = await getReminderPrefs('secondary-1');
     expect(secondary.reminder24hChannelExplicit).toBe(true);
     expect(secondary.hasAccountEmail).toBe(true);
-    expect(secondary.emailEnabled).toBe(false);
+    // Own emailEnabled stays intact for unrelated notices (72h/confirmation/app), while ownerEmailEnabled blocks 24h promotion
+    expect(secondary.emailEnabled).toBe(true);
+    expect(secondary.ownerEmailEnabled).toBe(false);
     expect(secondary.primaryCustomerId).toBe('primary-1');
+    reminder24hAlwaysEmailLive.mockReturnValue(true);
+    expect(require('../services/reminder-24h-channel').resolve24hChannelForPrefs({ ...secondary, reminder24hChannelExplicit: false })).toBe('sms');
 
     // Primary customer with no email marks hasAccountEmail=false
     setQueues({
