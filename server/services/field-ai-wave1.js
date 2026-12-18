@@ -16,7 +16,6 @@ const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday, validDateOnly } = requ
 
 const CONFIRMED_GRASS_TYPES = Object.freeze(['st_augustine', 'zoysia', 'bermuda', 'bahia', 'mixed']);
 const MATT_SPOT_CHECK_END_DATE = '2027-02-03';
-const MAX_FLAG_PHOTO_BYTES = 2 * 1024 * 1024;
 const CLOSEUP_ZONES = ['close_up', 'blade_crown', 'trouble'];
 const NUMERIC_RE_SQL = '^[0-9]+(\\.[0-9]+)?$';
 
@@ -29,31 +28,6 @@ const SAW_SOMETHING_TAGS = Object.freeze({
   mosquito: Object.freeze({ label: 'Mosquito breeding', needsOwnerApproval: false }),
   recheck: Object.freeze({ label: 'Unpaid recheck', needsOwnerApproval: true }),
 });
-
-function detectImageType(buf) {
-  if (!buf || buf.length < 12) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: 'png', mime: 'image/png' };
-  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
-  return null;
-}
-
-async function parseAndUploadFlagPhoto(flagId, dataUrl) {
-  if (!dataUrl) return null;
-  const match = /^data:image\/(?:jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl).trim());
-  if (!match) throw Object.assign(new Error('Invalid photo format. Use JPEG, PNG, or WebP.'), { statusCode: 400 });
-  const buf = Buffer.from(match[1], 'base64');
-  if (!buf.length || buf.length > MAX_FLAG_PHOTO_BYTES) throw Object.assign(new Error('Photo must be under 2 MB.'), { statusCode: 400 });
-  const detected = detectImageType(buf);
-  if (!detected) throw Object.assign(new Error('Photo bytes do not match a valid image.'), { statusCode: 400 });
-  const s3Key = `service-photos/field-flags/${flagId}.${detected.ext}`;
-  try {
-    await PhotoService.putPhotoBuffer(s3Key, buf, detected.mime, { flag_id: flagId });
-    return s3Key;
-  } catch {
-    throw Object.assign(new Error('Photo upload failed. Keep this form open and tap Send again.'), { statusCode: 503 });
-  }
-}
 
 function parseMetaObject(raw) {
   if (!raw) return {};
@@ -295,5 +269,5 @@ async function getWeeklyScoreboard({ asOfDate, technicianId, dbh = db } = {}) {
 
 module.exports = {
   CONFIRMED_GRASS_TYPES, MATT_SPOT_CHECK_END_DATE, SAW_SOMETHING_TAGS, NUMERIC_RE_SQL,
-  parseAndUploadFlagPhoto, resolveFlagPhotoViewUrl, listUnconfirmedGrassLawns, confirmLawnGrassType, getWeeklyScoreboard,
+  resolveFlagPhotoViewUrl, listUnconfirmedGrassLawns, confirmLawnGrassType, getWeeklyScoreboard,
 };

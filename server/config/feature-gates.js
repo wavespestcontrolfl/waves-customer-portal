@@ -6,6 +6,8 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ZELLE_LAST_NAME_MATCH=true (owner 2026-12-18 "fix + build", Fable 5.2 advised, $0/mo, dark by default: when GATE_ZELLE_BANK_RECONCILE is also live, allows a Zelle credit whose payer differs in first name [e.g. spouse/sibling] to auto-settle ONLY when exact cents, 0-30 day invoice age, simple single-word surname >=3 chars, unique customer surname across the entire DB, non-denied owner surname [default benetti], and zero prior ignored/no_match personal credits from that payer. Off = household last-name matches park ranked at top with a blank manual Apply picker. Read at call time via zelleLastNameMatchLive(), strict 'true'. Owner-flip only. Kill = unset, leaving GATE_ZELLE_BANK_RECONCILE intact.)
+ *   GATE_CANCEL_AUTOFILL_SMS=true (owner 2026-12-18 "autofill", est. ~$0.05/day / ~$1-$2/mo Twilio SMS when flipped live, dark by default [modes: off | shadow | live]: when a future single visit cancels on an active tech's day outside the 24h lock, finds up to 3 nearby later-week customers [<=15 min added drive, <=3d pull-up on monthly/lawn cadences or <=7d on bi-monthly/quarterly, 14d cooldown, one open offer per phone_last10, skipping mass/series cancels] and records durable cancel_autofill_campaigns + cancel_autofill_offers rows; shadow records candidates only with $0 spend and zero customer texts, live [wired in follow-up PR 2b with atomic MOVE claim] sends 8 AM-8 PM ET Waves texts capped at 9/day. Read at call time via cancelAutofillSmsMode()/cancelAutofillSmsEnabled()/cancelAutofillSmsLive(). Off = zero DB queries and zero texts. Owner-flip only. Kill = unset.)
  *   GATE_EMAIL_DECISION_ROUTER=shadow (owner 2026-12-18 "ok swiotch, only if you thinks its better", est. ~$0.45/mo Gemini Decision 2 replacing ~$12-$15/mo Opus email_classify in live mode [net -$11 to -$14/mo], dark by default [off]. Modes: off | shadow | live. Runs Gemini Decision 2 [POST v1beta/decisions, 2500ms timeout, 3-failure/60s burst breaker] as a confidence-gated front-door router in email-classifier.js: off = byte-identical Opus only [$0 extra]; shadow = runs router alongside Opus and records emails.extracted_data.router_shadow with zero change to live classification; live = short-circuits Opus ONLY for high-confidence spam [>=0.90 + !isTransactionalOrAccountEmail], marketing_newsletter [>=0.85], or other [>=0.85] with combined non-action mass >=0.90 across all 12 calibrated categories, while always escalating known customers, attachments, replies/forwards, known vendor_email_domains, regulatory/payment-dispute domains, lead relays, and any error/timeout to Opus. Read at call time via emailDecisionRouterMode(). Owner-flip only. Kill = unset or off.)
  *   GATE_FOLLOWUP_EMAILS_AUTO=true (owner 2026-12-18 "ok do your picks" -> auto send both, $0/mo inside existing SendGrid plan, dark by default: enables the Tue/Fri 10:31 AM ET autonomous weekly runner [server/services/followup-emails-auto.js] for the two already-built idle email queues — Expired-Quote Second-Look [GATE_ESTIMATE_SECOND_LOOK] and 90-Day Lead Win-Back [GATE_NEW_LEAD_FOLLOWUP_WINBACK] — capped at 20 emails per rolling 7 days per queue, requiring current pricing on Second-Look [skips >60d / pricing_drift / outdated pricing_version], enforcing a shared fail-closed 14-day cross-queue marketing cooldown across Second-Look, Win-Back, and One-Time Plan Offer, and re-verifying the auto gate at the provider boundary so unsetting halts mid-batch immediately. Zero texts sent. Off = scheduler exits before acquiring any DB lock and runWeeklyAutoFollowupEmails returns skipped:'gate_off' with zero DB queries or sends. Kill = unset.)
  *   GATE_SHARED_ADDRESS_RESOLVER=true (owner 2026-12-18 "all rec + shared free" + replay-before-live, $0/mo free county ArcGIS rolls, dark by default [off]. Modes: off | shadow | live. Enables $0 shared County Parcel GIS exact-match fallback + SWFL town/postal-city corroboration across phone call recovery, inbound estimate address status, and new SMS lead intake [never overwrites existing customer addresses, fail-closed on any county error, fuzzy single-typo hits stay suggestion-only, Punta Gorda/DeSoto/non-served Hillsborough excluded, zero owner names stored]. Read at call time via sharedAddressResolverMode()/sharedAddressResolverEnabled()/sharedAddressResolverLive(). Named kill-switch risk: wrong-house dispatch + external county GIS availability. Kill = unset or off.)
@@ -9846,6 +9848,39 @@ function emailDecisionRouterMode(env = process.env) {
 }
 // GATE_EMAIL_DECISION_ROUTER reader, on its own line so gate PRs never conflict.
 module.exports.emailDecisionRouterMode = emailDecisionRouterMode;
+
+// GATE_CANCEL_AUTOFILL_SMS read at CALL time (owner 2026-12-18 "autofill", DARK by default).
+// Modes: 'off' | 'shadow' | 'live' (accepts 'true' as 'live'). Off = zero DB queries, zero texts ($0).
+// Shadow = records cancel_autofill_campaigns + cancel_autofill_offers rows only, zero texts ($0).
+// Live = sends up to 3 nearby Waves MOVE texts (8 AM-8 PM ET, 9/day cap, ~$1-$2/mo Twilio SMS; owner-flip only). Kill = unset.
+function cancelAutofillSmsMode(env = process.env) {
+  const raw = String(env.GATE_CANCEL_AUTOFILL_SMS || '').trim().toLowerCase();
+  if (raw === 'shadow') return 'shadow';
+  if (raw === 'live' || raw === 'true') return 'live';
+  return 'off';
+}
+function cancelAutofillSmsEnabled(env = process.env) {
+  return cancelAutofillSmsMode(env) !== 'off';
+}
+function cancelAutofillSmsLive(env = process.env) {
+  return cancelAutofillSmsMode(env) === 'live';
+}
+// GATE_CANCEL_AUTOFILL_SMS readers, on their own lines so gate PRs never conflict.
+module.exports.cancelAutofillSmsMode = cancelAutofillSmsMode;
+module.exports.cancelAutofillSmsEnabled = cancelAutofillSmsEnabled;
+module.exports.cancelAutofillSmsLive = cancelAutofillSmsLive;
+
+// GATE_ZELLE_LAST_NAME_MATCH read at CALL time (owner 2026-12-18 "fix + build", Fable 5.2 advised, DARK by default).
+// Strict 'true'. When GATE_ZELLE_BANK_RECONCILE is also live, allows a Zelle credit whose payer differs in first name
+// (e.g. spouse/sibling) to auto-settle ONLY when: exact cents, 0-30 day invoice age, simple whole surname (>=3 chars),
+// exactly one open exact-cent invoice and one customer in the entire database shares that surname, surname is not in
+// the owner-family deny list (default 'benetti'), and payer has no prior ignored/no_match personal transfer.
+// Named kill-switch risk: wrong auto-settlement on a mixed personal checking account. Kill = unset (leaves GATE_ZELLE_BANK_RECONCILE intact).
+function zelleLastNameMatchLive(env = process.env) {
+  return env.GATE_ZELLE_LAST_NAME_MATCH === 'true';
+}
+// GATE_ZELLE_LAST_NAME_MATCH reader, on its own line so gate PRs never conflict.
+module.exports.zelleLastNameMatchLive = zelleLastNameMatchLive;
 
 // GATE_PARTNER_REFERRAL_TEXTS read at CALL time (owner 2026-12-18 "add our referral partners as quick links,
 // name, google business profile, etc" + double-text heads-up, DARK by default).

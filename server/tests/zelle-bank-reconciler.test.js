@@ -42,6 +42,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../config/feature-gates', () => ({
   gateEnvValue: (name) => ['1', 'true', 'on'].includes(String(process.env[name] || '').toLowerCase()),
   zelleBankReconcileLive: jest.requireActual('../config/feature-gates').zelleBankReconcileLive,
+  zelleLastNameMatchLive: jest.requireActual('../config/feature-gates').zelleLastNameMatchLive,
   isEnabled: jest.fn(() => false),
   gates: {},
 }));
@@ -95,7 +96,7 @@ function builder(table) {
   const t = tables[table] || (tables[table] = { firsts: [], returning: [], selects: [], calls: [] });
   const b = {};
   const chain = (name) => { b[name] = jest.fn((...args) => { t.calls.push([name, ...args]); if (name === 'where' && args[0] && typeof args[0] === 'object') b.whereArg = args[0]; return b; }); };
-  ['where', 'whereIn', 'orWhereIn', 'whereNot', 'whereNotNull', 'whereRaw', 'whereNotExists', 'orWhere', 'join', 'leftJoin', 'orderBy', 'limit', 'onConflict', 'ignore', 'insert'].forEach(chain);
+  ['where', 'whereIn', 'orWhereIn', 'whereNot', 'whereNull', 'whereNotNull', 'whereRaw', 'whereNotExists', 'orWhere', 'join', 'leftJoin', 'orderBy', 'limit', 'onConflict', 'ignore', 'insert'].forEach(chain);
   b.forUpdate = jest.fn(() => { t.calls.push(['forUpdate']); b.locked = true; return b; });
   b.forShare = jest.fn(() => { t.calls.push(['forShare']); return b; });
   b.first = jest.fn(async (...args) => {
@@ -145,6 +146,8 @@ beforeEach(() => {
   fed = new Map();
   db.mockImplementation((table) => builder(table));
   delete process.env.GATE_ZELLE_BANK_RECONCILE;
+  delete process.env.GATE_ZELLE_LAST_NAME_MATCH;
+  delete process.env.ZELLE_LAST_NAME_DENY_SURNAMES;
   delete process.env.ZELLE_BARE_NAME_ACCOUNTS;
   OpenBalance.openSelfPayInvoicesByAmountDue.mockImplementation(async () => []);
   OpenBalance.rowIsSelfPayDue.mockImplementation(async () => true);
@@ -663,5 +666,198 @@ describe('bare person-name accounts (ZELLE_BARE_NAME_ACCOUNTS)', () => {
     expect(tables[BANK].calls.filter(([m]) => m === 'limit')).toEqual([['limit', 2], ['limit', 2]]);
     expect(tables[BANK].calls.some(([m, sql]) => m === 'whereRaw' && String(sql).includes('(bt.txn_date, bt.created_at, bt.id) >'))).toBe(true);
     expect(recordManualPayment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('last-name ranking, dark GATE_ZELLE_LAST_NAME_MATCH, and cross-apply mismatch lesson check', () => {
+  const mercerInv = openRow({
+    id: 'inv-mercer', invoice_number: 'WPC-2026-0041', customer_id: 'cust-mercer',
+    total: '350.00', service_date: '2026-09-30T00:00:00.000Z',
+    created_at: new Date('2026-09-30T15:19:00Z'),
+    customer_first_name: 'Alex', customer_last_name: 'Mercer',
+  });
+  const vanceInv = openRow({
+    id: 'inv-vance', invoice_number: 'WPC-2026-0092', customer_id: 'cust-vance',
+    total: '350.00', service_date: '2026-10-24T00:00:00.000Z',
+    created_at: new Date('2026-10-24T12:00:00Z'),
+    customer_first_name: 'Sam', customer_last_name: 'Vance',
+  });
+
+  test('parks household payer as name_mismatch when GATE_ZELLE_LAST_NAME_MATCH is off, ranking surname match above older unrelated invoice', async () => {
+    feed(bankRow({ plaid_transaction_id: 'ptx-household', amount: '350.00', original_description: 'Zelle money received from PAT VANCE' }));
+    claimed({ id: 'notice-household', plaid_transaction_id: 'ptx-household', payer_name: 'Pat Vance', amount_cents: 35000 });
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockImplementation(exactOnly([mercerInv, vanceInv]));
+
+    expect(await reconcileZelleBankFeed({ now: NOW })).toMatchObject({ read: 1, decided: 1, failed: 0 });
+    expect(recordManualPayment).not.toHaveBeenCalled();
+    const parked = closesOf(NOTICES).find((u) => u.status === 'parked');
+    expect(parked.park_reason).toBe('name_mismatch');
+    const cands = JSON.parse(parked.candidates);
+    expect(cands.map((c) => c.invoice_id)).toEqual(['inv-vance', 'inv-mercer']);
+    expect(cands[0]).toMatchObject({ invoice_id: 'inv-vance', exact_amount: true, name_match: false, last_name_match: true });
+    expect(cands[1]).toMatchObject({ invoice_id: 'inv-mercer', exact_amount: true, name_match: false, last_name_match: false });
+  });
+
+  test('auto-applies unique household surname match under GATE_ZELLE_LAST_NAME_MATCH=true when all 7 guardrails pass and fences customer identity under lock', async () => {
+    process.env.GATE_ZELLE_LAST_NAME_MATCH = 'true';
+    feed(bankRow({ plaid_transaction_id: 'ptx-household', amount: '350.00', original_description: 'Zelle money received from PAT VANCE' }));
+    claimed({ id: 'notice-household', plaid_transaction_id: 'ptx-household', payer_name: 'Pat Vance', amount_cents: 35000 });
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-vance', last_name: 'Vance' }]], calls: [] };
+    tables.bank_transactions.firsts.push(AS_FED, AS_FED, AS_FED);
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockImplementation(exactOnly([mercerInv, vanceInv]));
+
+    expect(await reconcileZelleBankFeed({ now: NOW })).toMatchObject({ read: 1, decided: 1, failed: 0 });
+    expect(recordManualPayment).toHaveBeenCalledWith('inv-vance', expect.objectContaining({
+      method: 'zelle', reference: 'Pat Vance', expectedAmountCents: 35000,
+    }));
+    const { settlementFence } = recordManualPayment.mock.calls[0][1];
+    // Happy path under lock passes when customer & uniqueness still hold
+    tables[NOTICES].firsts.push({ id: 'notice-household' });
+    tables.bank_transactions.firsts.push(AS_FED);
+    tables.customers.firsts.push({ id: 'cust-vance', last_name: 'Vance' });
+    tables.customers.selects.push([{ id: 'cust-vance', last_name: 'Vance' }]);
+    expect(await settlementFence(db, { id: 'inv-vance', customer_id: 'cust-vance' })).toBe(true);
+    // Concurrent customer merge before lock aborts settlement
+    tables[NOTICES].firsts.push({ id: 'notice-household' });
+    tables.bank_transactions.firsts.push(AS_FED);
+    expect(await settlementFence(db, { id: 'inv-vance', customer_id: 'cust-merged-other' })).toBe(false);
+    // Concurrent surname collision under lock aborts settlement
+    tables[NOTICES].firsts.push({ id: 'notice-household' });
+    tables.bank_transactions.firsts.push(AS_FED);
+    tables.customers.firsts.push({ id: 'cust-vance', last_name: 'Vance' });
+    tables.customers.selects.push([{ id: 'cust-vance', last_name: 'Vance' }, { id: 'cust-dup', last_name: 'Vance' }]);
+    expect(await settlementFence(db, { id: 'inv-vance', customer_id: 'cust-vance' })).toBe(false);
+    const applied = closesOf(NOTICES).find((u) => u.status === 'auto_applied');
+    expect(applied).toMatchObject({ status: 'auto_applied', match_method: 'amount_last_name', matched_invoice_id: 'inv-vance' });
+  });
+
+  test('refuses last-name auto-apply on denied surname, >30d age, accented/duplicate surname, compound-vs-simple ambiguity, or ignored prefixed bank credit', async () => {
+    process.env.GATE_ZELLE_LAST_NAME_MATCH = 'true';
+    const baseOpts = { cutoffMs: NOW, noticeId: 'notice-1' };
+
+    // 1. Owner family surname denied (all other guardrails satisfied so ONLY the deny list blocks it)
+    const ownerInv = openRow({ id: 'inv-b', customer_id: 'cust-b', customer_first_name: 'Jordan', customer_last_name: 'Benetti', created_at: new Date('2026-10-20T12:00:00Z') });
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-b', last_name: 'Benetti' }]], calls: [] };
+    expect(await _private.resolveLastNameAutoMatch({ payerName: 'Morgan Benetti', amountCents: 11700 }, [ownerInv], [ownerInv], baseOpts)).toBeNull();
+
+    // 2. Invoice older than 30 days
+    const oldVance = { ...vanceInv, created_at: new Date('2026-09-10T12:00:00Z') };
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-vance', last_name: 'Vance' }]], calls: [] };
+    expect(await _private.resolveLastNameAutoMatch({ payerName: 'Pat Vance', amountCents: 35000 }, [oldVance], [oldVance], baseOpts)).toBeNull();
+
+    // 3. Accented spelling collision across all customer records (Nunez vs Nuñez)
+    const nunezInv = openRow({ id: 'inv-n', customer_id: 'cust-n1', customer_first_name: 'Jose', customer_last_name: 'Nunez', created_at: new Date('2026-10-20T12:00:00Z') });
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-n1', last_name: 'Nunez' }, { id: 'cust-n2', last_name: 'Nuñez' }]], calls: [] };
+    expect(await _private.resolveLastNameAutoMatch({ payerName: 'Maria Nunez', amountCents: 11700 }, [nunezInv], [nunezInv], baseOpts)).toBeNull();
+    expect(tables.customers.calls.some(([m]) => m === 'whereNull')).toBe(false);
+
+    // 4. Compound/multi-word payer surname rejected even when only the trailing surname has an open invoice
+    const simpleInv = openRow({ id: 'inv-l', customer_id: 'cust-l', customer_first_name: 'Luis', customer_last_name: 'Lopez', created_at: new Date('2026-10-20T12:00:00Z') });
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-l', last_name: 'Lopez' }]], calls: [] };
+    expect(await _private.resolveLastNameAutoMatch({ payerName: 'Pat Garcia Lopez', amountCents: 11700 }, [simpleInv], [simpleInv], baseOpts)).toBeNull();
+
+    // 5. Prior ignored/no_match notice from same payer in reversed "Last, First" format
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-vance', last_name: 'Vance' }]], calls: [] };
+    tables['inbound_payment_notices as pn'] = { firsts: [], returning: [], selects: [[{ id: 'prev-notice', payer_name: 'Vance, Pat' }]], calls: [] };
+    expect(await _private.resolveLastNameAutoMatch({ payerName: 'Pat Vance', amountCents: 35000 }, [vanceInv], [vanceInv], baseOpts)).toBeNull();
+
+    // 6. Prior ignored prefixed Zelle bank transaction in alternate format blocks auto-apply
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-vance', last_name: 'Vance' }]], calls: [] };
+    tables['inbound_payment_notices as pn'] = { firsts: [], returning: [], selects: [[]], calls: [] };
+    tables['bank_transactions as ib'] = {
+      firsts: [], returning: [], calls: [],
+      selects: [[{ id: 'bt-ign', account_label: 'capital-one-checking-0001', description: 'Zelle', original_description: 'Zelle money received from VANCE, PAT' }]],
+    };
+    expect(await _private.resolveLastNameAutoMatch({ payerName: 'Pat Vance', amountCents: 35000 }, [vanceInv], [vanceInv], baseOpts)).toBeNull();
+  });
+
+  test('parks as multiple_matches when rowIsSelfPayDue hits a payer resolve failure on a sibling invoice', async () => {
+    process.env.GATE_ZELLE_LAST_NAME_MATCH = 'true';
+    const vanceInv2 = openRow({
+      id: 'inv-vance-2', invoice_number: 'WPC-2026-0093', customer_id: 'cust-vance',
+      total: '350.00', service_date: '2026-10-22T00:00:00.000Z',
+      created_at: new Date('2026-10-22T12:00:00Z'),
+      customer_first_name: 'Sam', customer_last_name: 'Vance',
+    });
+    feed(bankRow({ plaid_transaction_id: 'ptx-incomplete', amount: '350.00', original_description: 'Zelle money received from PAT VANCE' }));
+    claimed({ id: 'notice-incomplete', plaid_transaction_id: 'ptx-incomplete', payer_name: 'Pat Vance', amount_cents: 35000 });
+    tables.customers = { firsts: [], returning: [], selects: [[{ id: 'cust-vance', last_name: 'Vance' }]], calls: [] };
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockImplementation(exactOnly([vanceInv, vanceInv2]));
+    OpenBalance.rowIsSelfPayDue.mockImplementation(async (_cid, row, opts = {}) => {
+      if (row.id === 'inv-vance-2') {
+        opts.onResolveFailure?.(new Error('payer lookup down'));
+        return false;
+      }
+      return true;
+    });
+
+    expect(await reconcileZelleBankFeed({ now: NOW })).toMatchObject({ read: 1, decided: 1, failed: 0 });
+    expect(recordManualPayment).not.toHaveBeenCalled();
+    expect(closesOf(NOTICES).find((u) => u.status === 'parked')).toMatchObject({ park_reason: 'multiple_matches' });
+  });
+
+  test('paginates exact-amount candidates past 25 rows so a newer household surname match ranks first in the picker', async () => {
+    const page1 = Array.from({ length: 25 }, (_, i) => openRow({
+      id: `inv-old-${i}`, invoice_number: `WPC-2026-02${String(i).padStart(2, '0')}`,
+      customer_id: `cust-old-${i}`, customer_first_name: 'Casey', customer_last_name: `Other${i}`,
+      total: '350.00', service_date: '2026-09-01T00:00:00.000Z',
+      created_at: new Date('2026-09-01T12:00:00Z'), cursor_created_at: '2026-09-01T12:00:00.000000+00',
+    }));
+    feed(bankRow({ plaid_transaction_id: 'ptx-page2', amount: '350.00', original_description: 'Zelle money received from PAT VANCE' }));
+    claimed({ id: 'notice-page2', plaid_transaction_id: 'ptx-page2', payer_name: 'Pat Vance', amount_cents: 35000 });
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockImplementation(async (cents, opts = {}) => {
+      if (opts.toleranceCents) return [];
+      return opts.after ? [vanceInv] : page1;
+    });
+
+    expect(await reconcileZelleBankFeed({ now: NOW })).toMatchObject({ read: 1, decided: 1, failed: 0 });
+    expect(recordManualPayment).not.toHaveBeenCalled();
+    const parked = closesOf(NOTICES).find((u) => u.status === 'parked');
+    expect(parked.park_reason).toBe('multiple_matches');
+    const cands = JSON.parse(parked.candidates);
+    expect(cands).toHaveLength(25);
+    expect(cands[0]).toMatchObject({ invoice_id: 'inv-vance', last_name_match: true });
+  });
+
+  test('alertCrossAppliedMismatches paginates past 25 exact-amount invoices and raises a valid Billing alert', async () => {
+    tables['inbound_payment_notices as mn'] = {
+      firsts: [], returning: [], calls: [],
+      selects: [[{
+        id: 'notice-household', source: BANK_SOURCE, payer_name: 'Pat Vance', amount_cents: 35000,
+        matched_invoice_id: 'inv-mercer', matched_invoice_number: 'WPC-2026-0041',
+        matched_first_name: 'Alex', matched_last_name: 'Mercer',
+        applied_at: new Date('2026-10-24T17:00:00Z'),
+      }]],
+    };
+    const page1 = Array.from({ length: 25 }, (_, i) => openRow({
+      id: `inv-other-${i}`, invoice_number: `WPC-2026-01${String(i).padStart(2, '0')}`,
+      customer_id: `cust-other-${i}`, customer_first_name: 'Casey', customer_last_name: `Other${i}`,
+      total: '350.00', created_at: new Date('2026-10-01T12:00:00Z'), cursor_created_at: '2026-10-01T12:00:00.000000+00',
+    }));
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockImplementation(async (cents, opts = {}) => (
+      opts.after ? [vanceInv] : page1
+    ));
+
+    expect(await _private.alertCrossAppliedMismatches({ now: NOW })).toBe(1);
+    expect(OpenBalance.openSelfPayInvoicesByAmountDue).toHaveBeenCalledWith(35000, {
+      after: { created_at: '2026-10-01T12:00:00.000000+00', id: 'inv-other-24' },
+    });
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledWith(
+      'payment',
+      "Billing — check Pat Vance's $350.00 Zelle",
+      expect.stringContaining('WPC-2026-0041'),
+      expect.objectContaining({
+        dedupeKey: 'zelle-notice:notice-household:mismatch',
+        bellDefault: true,
+        link: '/admin/invoices?invoice=inv-mercer',
+        detail: expect.stringContaining('Alex Mercer'),
+      }),
+    );
+    const alert = _private.crossAppliedMismatchAlert({
+      id: 'notice-household', source: BANK_SOURCE, payer_name: 'Pat Vance', amount_cents: 35000,
+      matched_invoice_id: 'inv-mercer', matched_invoice_number: 'WPC-2026-0041',
+      matched_first_name: 'Alex', matched_last_name: 'Mercer',
+    }, vanceInv);
+    expect(() => composeAdminAlert(alert.spec)).not.toThrow();
   });
 });

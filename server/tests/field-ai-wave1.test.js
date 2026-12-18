@@ -37,8 +37,6 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const fieldAiRouter = require('../routes/admin-field-ai');
 const { confirmLawnGrassType, listUnconfirmedGrassLawns, getWeeklyScoreboard } = require('../services/field-ai-wave1');
-const { composeAdminAlert } = require('../services/admin-alert-compose');
-const { OWNER_ALERT_KINDS } = jest.requireActual('../services/owner-alerts');
 
 const app = express();
 app.use(express.json({ limit: '5mb' }));
@@ -64,9 +62,7 @@ async function postJson(path, body) {
 const CUST_ID = '22222222-2222-4222-8222-222222222222';
 const VISIT_ID = '33333333-3333-4333-8333-333333333333';
 const TECH_A_ID = '44444444-4444-4444-8444-444444444444';
-const TECH_B_ID = '55555555-5555-4555-8555-555555555555';
 const FLAG_ID = '66666666-6666-4666-8666-666666666666';
-const TINY_JPEG_DATA_URL = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1]).toString('base64')}`;
 
 function setupVisitQuery(visitRow, { notifRow = null, auditRow = null } = {}) {
   mockDb.mockImplementation((table) => {
@@ -135,53 +131,17 @@ describe('Wave 1 Field AI — Grass-Type Confirmation & Unconfirmed List', () =>
   });
 });
 
-describe('Wave 1 Field AI — Saw Something Photo Flag Guardrails', () => {
-  test('technician CANNOT flag a visit assigned to another technician (fail-closed 403)', async () => {
+describe('Wave 1 Field AI — Saw Something Retired & Historical Flag Photo Read', () => {
+  test('POST /api/admin/field-ai/saw-something is removed (404) while historical GET /flag-photo/:flagId stays readable for admin', async () => {
     mockAuth = { techRole: 'technician', technicianId: TECH_A_ID, technician: { name: 'Field Tech' } };
-    setupVisitQuery({ id: VISIT_ID, customer_id: CUST_ID, technician_id: TECH_B_ID, first_name: 'Alex', last_name: 'Sample' });
-    const res = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Spotted hedge' });
-    expect(res.status).toBe(403);
+    const removedRes = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Spotted hedge' });
+    expect(removedRes.status).toBe(404);
     expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
-  });
 
-  test('returns 503 and preserves client state when S3 photo upload fails (never returns silent 201)', async () => {
-    mockAuth = { techRole: 'technician', technicianId: TECH_A_ID, technician: { name: 'Field Tech' } };
-    setupVisitQuery({ id: VISIT_ID, customer_id: CUST_ID, technician_id: TECH_A_ID, first_name: 'Alex', last_name: 'Sample' });
-    mockPutPhotoBuffer.mockRejectedValueOnce(new Error('S3 down'));
-    const res = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'fire_ants', photoDataUrl: TINY_JPEG_DATA_URL });
-    expect(res.status).toBe(503);
-    expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
-  });
-
-  test('technician CAN flag own visit with valid /admin/ dated link & durable notifications photo lookup even if audit_log is empty; never sends SMS', async () => {
-    mockAuth = { techRole: 'technician', technicianId: TECH_A_ID, technician: { name: 'Field Tech' } };
     setupVisitQuery(
       { id: VISIT_ID, customer_id: CUST_ID, technician_id: TECH_A_ID, scheduled_date: '2027-01-14', first_name: 'Alex', last_name: 'Sample' },
       { notifRow: { metadata: { flagId: FLAG_ID, tag: 'recheck', serviceId: VISIT_ID, serviceDate: '2027-01-14', photoS3Key: `service-photos/field-flags/${FLAG_ID}.jpg` } }, auditRow: null },
     );
-    const clientFlagId = '88888888-8888-4888-8888-888888888888';
-    const noPhotoRes = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Palms yellowing', clientFlagId });
-    expect(noPhotoRes.status).toBe(201);
-    const retryRes = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Palms yellowing', clientFlagId });
-    expect(retryRes.status).toBe(201);
-    expect(retryRes.body.flagId).toBe(noPhotoRes.body.flagId);
-    expect(mockRecordOwnerAlert.mock.calls[0][1].link).toBe(`/admin/schedule?date=2027-01-14&appointment=${VISIT_ID}`);
-
-    const res = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'recheck', note: 'Corner thinning', photoDataUrl: TINY_JPEG_DATA_URL });
-    expect(res.status).toBe(201);
-    expect(res.body.needsOwnerApproval).toBe(true);
-    expect(res.body.photoViewPath).toMatch(/^\/admin\/compliance\?tab=field-ai&flagPhoto=/);
-    const alertPayload = mockRecordOwnerAlert.mock.calls[2][1];
-    expect(alertPayload.why).toContain('needs owner approval');
-    expect(alertPayload.metadata.serviceDate).toBe('2027-01-14');
-    const kindSpec = OWNER_ALERT_KINDS['tech-saw-something'];
-    expect(() => composeAdminAlert({
-      area: kindSpec.area, severity: kindSpec.severity, doneWhen: kindSpec.doneWhen, who: 'person',
-      action: alertPayload.action, why: alertPayload.why, link: alertPayload.link, subject: alertPayload.subject,
-    })).not.toThrow();
-    expect(mockSendSMS).not.toHaveBeenCalled();
-
-    // Admin fetches signed flag photo from durable notifications row even when audit_log is empty
     mockAuth = { techRole: 'admin', technicianId: '11111111-1111-4111-8111-111111111111', adminUser: { id: 'admin-1', name: 'Owner' } };
     const viewRes = await fetch(`${baseUrl}/api/admin/field-ai/flag-photo/${FLAG_ID}`);
     expect(viewRes.status).toBe(200);

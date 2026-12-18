@@ -283,12 +283,87 @@ function phase1ContextField() {
   return featureGates.fastCompletePhase1Live?.() === true ? { fastCompletePhase1: true } : {};
 }
 
+const RECENT_COMMS_MAX_ITEMS = 3;
+const RECENT_COMMS_MAX_CHARS = 180;
+const CALL_PROVENANCE_RE = /\s*\((?:the customer called|Waves called the customer|caller unknown);\s*[^)]*\)/i;
+const RECENT_COMM_NON_SMS_RE = /^(Call|Customer email)\s+(\d{4}-\d{2}-\d{2}):\s+(.+)$/;
+
+const recentCallsAllowed = () => featureGates.reportWriterRulesLive?.() === true && featureGates.techReportCallCommsLive?.() === true;
+const techVisitTextsAllowed = () => featureGates.techVisitTextsLive?.() === true;
+
+function screenNonSmsCommLine(rawLine, codes, screenBody) {
+  const cleaned = String(rawLine || '').replace(CALL_PROVENANCE_RE, '').replace(/\s+/g, ' ').trim();
+  const match = cleaned.match(RECENT_COMM_NON_SMS_RE);
+  if (!match) return null;
+  const [, label, day, body] = match;
+  if (screenBody(body, { codes }) !== 'ok') return null;
+  const safeBody = redactAccessCodes(body).replace(/\s+/g, ' ').trim();
+  return safeBody ? { day, ts: Date.parse(`${day}T12:00:00Z`) || 0, line: cutAtWord(`${label} ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+}
+
+async function loadGatedRecentSmsEntries(knex, service, visitTexts) {
+  if (!techVisitTextsAllowed() || !service?.scheduledDate) return { unavailable: false, entries: [] };
+  const { etDateString } = require('../utils/datetime-et');
+  const res = await visitTexts(knex, {
+    id: service.id || null,
+    customer_id: service.customerId,
+    scheduled_date: service.scheduledDate,
+    service_type: service.serviceType || null,
+  });
+  if (res?.unavailable) return { unavailable: true, entries: [] };
+  const entries = (res?.texts || [])
+    .filter((t) => t?.direction === 'inbound' && String(t?.body || '').trim())
+    .map((t) => {
+      const atDate = t.at instanceof Date ? t.at : new Date(t.at);
+      const ts = atDate.getTime();
+      const day = Number.isNaN(ts) ? '' : (etDateString(atDate) || '');
+      const safeBody = redactAccessCodes(String(t.body || '')).replace(/\s+/g, ' ').trim();
+      return day && safeBody ? { day, ts, line: cutAtWord(`Customer text ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+    })
+    .filter(Boolean);
+  return { unavailable: false, entries };
+}
+
+async function loadRecentCustomerCommsField(knex, service, opts) {
+  if (!opts?.includeRecentComms || !service?.customerId) return {};
+  try {
+    const { readStoredCodes, screenBodyForTechnician, visitTexts } = require('./tech-visit-texts');
+    const codes = await readStoredCodes(knex, service.customerId);
+    if (codes === false) return {};
+    const { buildCustomerWordsContext } = require('./completion-comms-context');
+    const [smsRes, wordsOut] = await Promise.all([
+      loadGatedRecentSmsEntries(knex, service, visitTexts),
+      buildCustomerWordsContext({
+        customerId: service.customerId,
+        scheduledServiceId: service.id || null,
+        originDate: service.scheduledDate || null,
+        knex,
+        excludeCalls: !recentCallsAllowed(),
+        structuredCallsOnly: true,
+      }),
+    ]);
+    if (smsRes.unavailable) return {};
+    const nonSmsEntries = String(wordsOut?.text || '')
+      .split('\n')
+      .map((line) => screenNonSmsCommLine(line, codes, screenBodyForTechnician))
+      .filter(Boolean);
+    const items = [...smsRes.entries, ...nonSmsEntries]
+      .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : b.ts - a.ts))
+      .slice(0, RECENT_COMMS_MAX_ITEMS)
+      .map((entry) => entry.line);
+    return items.length ? { recentCustomerComms: items } : {};
+  } catch (err) {
+    logger.warn(`[closeout-handoff] recent customer comms unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
+    return {};
+  }
+}
+
 /**
  * Shared context-endpoint spread helper used by pest, lawn, and T&S fast context
- * routes. Returns `{ lastTechHandoff }` when GATE_FAST_COMPLETE_PHASE1 is live
- * and an eligible visit has a prior note, or `{}` when off/absent/ineligible.
+ * routes. Returns `{ lastTechHandoff, hotspotMemory, customerRequest, recentCustomerComms }`
+ * when GATE_FAST_COMPLETE_PHASE1 is live, or `{}` when off/absent/ineligible.
  */
-async function handoffContextField(knex, contextOrService, explicitServiceLine = null) {
+async function handoffContextField(knex, contextOrService, explicitServiceLine = null, opts) {
   if (featureGates.fastCompletePhase1Live?.() !== true) return {};
   const isContextWrapper = contextOrService && Object.prototype.hasOwnProperty.call(contextOrService, 'eligible');
   if (isContextWrapper && contextOrService.eligible !== true) return {};
@@ -296,13 +371,17 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
   if (!service?.customerId) return {};
   const serviceLine = explicitServiceLine || detectServiceLine(service.serviceType || '');
   try {
-    return await loadPhase2VisitContext(knex, service, serviceLine, {
-      loadPage: loadHandoffCandidatePage,
-      matchesLine: matchesHandoffServiceLine,
-      summarize: summarizeHandoffNote,
-      shortDate: formatShortDate,
-      loadHandoff: loadLastTechHandoff,
-    });
+    const [phase2, recentComms] = await Promise.all([
+      loadPhase2VisitContext(knex, service, serviceLine, {
+        loadPage: loadHandoffCandidatePage,
+        matchesLine: matchesHandoffServiceLine,
+        summarize: summarizeHandoffNote,
+        shortDate: formatShortDate,
+        loadHandoff: loadLastTechHandoff,
+      }),
+      loadRecentCustomerCommsField(knex, service, opts),
+    ]);
+    return { ...phase2, ...recentComms };
   } catch (err) {
     logger.warn(`[closeout-handoff] unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
     return {};

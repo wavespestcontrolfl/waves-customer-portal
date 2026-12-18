@@ -306,11 +306,28 @@ async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas,
   return normalizeWriterOutcome(res, svc.id);
 }
 
+async function hasConfirmedPhotoCaptions({ knex, svc, nextBody, autoCtx, loadStagedCaptionsFn }) {
+  if (require('../config/feature-gates').reportPhotoContentLive?.() !== true) return false;
+  if (!Array.isArray(nextBody?.photoCaptionsSeen)) return false;
+  const seen = nextBody.photoCaptionsSeen.filter((c) => typeof c === 'string' && c.trim().length > 0);
+  const captions = asList(autoCtx?.photoCaptions).filter((c) => typeof c === 'string' && c.trim().length > 0);
+  if (!seen.length || captions.length !== seen.length || !captions.every((c, i) => c === seen[i])) return false;
+  const ServicePhotos = require('./service-photos');
+  const readCaptions = loadStagedCaptionsFn || ServicePhotos.stagedReportPhotoCaptions;
+  try {
+    const captionsNow = await readCaptions(knex, svc.id);
+    return ServicePhotos.photoCaptionsSeenMatches(nextBody.photoCaptionsSeen, captionsNow);
+  } catch {
+    return false;
+  }
+}
+
 async function generateAutoReportBody({
-  knex, svc, actor, autoCtx, rawNote, extracted, cleanNoteFn, generateReportFn, buildDeterministicFn, screenFallbackFn,
+  knex, svc, actor, autoCtx, rawNote, extracted, cleanNoteFn, generateReportFn, buildDeterministicFn, screenFallbackFn, loadStagedCaptionsFn,
 }) {
   const { nextBody, areas, actions, observations } = extracted;
   const hasFullNote = countNoteWords(rawNote) >= MIN_AI_REPORT_WORDS;
+  const hasPhotoCaptions = await hasConfirmedPhotoCaptions({ knex, svc, nextBody, autoCtx, loadStagedCaptionsFn });
   const ownNoteLive = !autoCtx.mode && require('../config/feature-gates').reportOwnNoteLive();
 
   if (ownNoteLive) {
@@ -324,10 +341,11 @@ async function generateAutoReportBody({
     return { ok: true, body: { ...nextBody, technicianNotes: rawNote, reportNote: { source: cleaned.source, text: cleaned.text } } };
   }
 
-  // Full note: delegate to canonical /generate-report (which already owns its AI
-  // call, wording screens, and screened deterministic fallback). Never bypass its
+  // Full note OR captioned photos (owner 2026-12-18 "do your picks" — photos ai):
+  // delegate to canonical /generate-report (which already owns its AI call,
+  // wording screens, and screened deterministic fallback). Never bypass its
   // 503 safety refusal with unscreened prose.
-  if (hasFullNote) {
+  if (hasFullNote || hasPhotoCaptions) {
     const draft = await tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn });
     if (!draft.ok) return draft;
     return { ok: true, body: { ...nextBody, technicianNotes: draft.text, reportDraftBase: draft.text } };
@@ -356,6 +374,7 @@ const DEFAULT_PREPARE_DEPS = {
   generateReportFn: null,
   buildDeterministicFn: null,
   screenFallbackFn: null,
+  loadStagedCaptionsFn: null,
 };
 
 async function prepareStagedAutoReport(opts) {
