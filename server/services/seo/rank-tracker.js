@@ -246,22 +246,18 @@ function parseSerpSnapshot(items) {
   };
 }
 
-async function loadDashboardHistory(keywordId, since, days) {
-  const latest = await db('seo_rank_history')
+async function loadDashboardHistory(keywordId, since, fetchSince, spanDays) {
+  const rows = await db('seo_rank_history')
     .where('keyword_id', keywordId)
-    .where('check_date', '>=', since)
-    .orderBy('check_date', 'desc')
-    .first();
-  const latestDate = dateOnlyString(latest?.check_date);
-  if (!latestDate) return [];
-  const requested = Number(days);
-  const spanDays = Number.isFinite(requested) && requested > 0 ? requested : 7;
-  const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
-  return db('seo_rank_history')
-    .where('keyword_id', keywordId)
-    .where('check_date', '>=', windowStart)
-    .where('check_date', '<=', latestDate)
+    .where('check_date', '>=', fetchSince)
     .orderBy('check_date', 'desc');
+  const latestDate = dateOnlyString(rows[0]?.check_date);
+  if (!latestDate || latestDate < since) return [];
+  const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
+  return rows.filter((r) => {
+    const d = dateOnlyString(r.check_date);
+    return d >= windowStart && d <= latestDate;
+  });
 }
 
 function rankDelta(latest, baseline) {
@@ -283,16 +279,17 @@ function priorityRankDrop(kw, result) {
     : null;
 }
 
-async function recordRankDropAlerts(alerts, today) {
+async function recordRankDropAlerts(alerts, today, { source } = {}) {
   if (!alerts.length) return;
   const alertText = alerts.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
+  const dedupeKey = source ? `owner-alert:seo-rank-drops:${source}:${today}` : `owner-alert:seo-rank-drops:${today}`;
   await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
     action: 'check SEO rank drops',
     why: `${alerts.length} priority keyword${alerts.length === 1 ? '' : 's'} fell 3 or more places today.`,
     subject: { type: 'check', id: 'seo-rank-drops' },
     text: `SEO Rank Drops:\n${alertText}${alerts.length > 3 ? `\n+${alerts.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
     link: '/admin/ads',
-    dedupeKey: `owner-alert:seo-rank-drops:${today}`,
+    dedupeKey,
   });
 }
 
@@ -427,13 +424,17 @@ class RankTracker {
    * Get rankings dashboard data.
    */
   async getDashboard(days = 7) {
-    const since = etDateString(addETDays(new Date(), -days));
+    const requested = Number(days);
+    const spanDays = Number.isFinite(requested) && requested > 0 ? requested : 7;
+    const now = new Date();
+    const since = etDateString(addETDays(now, -spanDays));
+    const fetchSince = etDateString(addETDays(now, -(spanDays * 2)));
 
     const keywords = await db('seo_target_keywords').orderBy('priority').orderBy('keyword');
 
     const rankings = [];
     for (const kw of keywords) {
-      const history = await loadDashboardHistory(kw.id, since, days);
+      const history = await loadDashboardHistory(kw.id, since, fetchSince, spanDays);
       const latest = history[0] || null;
       const baseline = history.length > 1 ? history[history.length - 1] : null;
       const delta = rankDelta(latest, baseline);

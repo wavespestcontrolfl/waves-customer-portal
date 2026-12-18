@@ -114,7 +114,7 @@ class AIOverviewTracker {
     }
 
     if (alerts.length > 0 && RankTracker._private?.recordRankDropAlerts) {
-      await RankTracker._private.recordRankDropAlerts(alerts, today);
+      await RankTracker._private.recordRankDropAlerts(alerts, today, { source: 'aio' });
     }
 
     logger.info(`AI Overview: ${checked} checked (${reused} reused from rank tracker), ${cited} citing Waves`);

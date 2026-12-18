@@ -283,6 +283,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledWith(
       'seo-rank-drops',
       expect.objectContaining({
+        dedupeKey: expect.stringMatching(/^owner-alert:seo-rank-drops:aio:\d{4}-\d{2}-\d{2}$/),
         text: expect.stringContaining('3→8 (↓5)'),
       }),
     );
