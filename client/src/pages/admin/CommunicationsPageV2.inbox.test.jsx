@@ -1861,6 +1861,38 @@ it("keeps a phone Load older request when Done lands before its next page", asyn
   expect(screen.queryByRole("button", { name: /Load older conversations/ })).toBeNull();
 });
 
+it.each(["filter", "search"])("waits for the phone reply %s before offering Done on older chats", async (change) => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  const older = replyRow(1, "2026-10-12T13:00:00Z");
+  messages = [change === "filter" ? { ...older, responseNeedsResponse: undefined } : older];
+  phoneInbox(change === "filter" ? "/admin/communications" : "/admin/communications?needsResponse=true#tab=sms");
+  await tick();
+  const done = () => screen.queryByRole("button", { name: "Mark Office 1 done" });
+  expect(Boolean(done())).toBe(change === "search");
+  let finish;
+  loadLog = () => new Promise((resolve) => { finish = resolve; });
+  if (change === "filter") fireEvent.click(phoneButton("Needs reply"));
+  else fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Office" } });
+  await tick();
+  expect(screen.getByText("Question 1")).toBeVisible();
+  expect(done()).toBeNull();
+  await act(async () => finish(response({ error: "Unavailable" }, 503)));
+  await tick();
+  expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
+  expect(done()).toBeNull();
+  loadLog = () => response({ messages: [older], page: 1 });
+  fireEvent.click(phoneButton("Try again")); await tick();
+  expect(done()).toBeEnabled();
+});
+
+it("requires server confirmation for Done on an older chat added to phone Needs reply", async () => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  messages = [{ ...replyRow(1, "2026-10-12T13:00:00Z"), responseNeedsResponse: undefined }];
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  expect(screen.getByText("Question 1")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mark Office 1 done" })).toBeNull();
+});
+
 it("offers Done for older chats in phone Needs reply from the list and reader, not All", async () => {
   vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
   messages = [replyRow(1, "2026-10-12T13:00:00Z")];

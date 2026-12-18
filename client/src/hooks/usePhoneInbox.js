@@ -67,6 +67,7 @@ export function useReplyPages({ inbox, filter, search, request, loadSeq }) {
     return { page: page + 1, append: true };
   };
   return { loaded, begin, commit, onDone, nextPage,
+    isOfficeList: (value, query, status) => value?.excludeHandled === true && sameScope(value, scope(query, status)),
     isCurrent: (value) => sameScope(value, scope()),
     isLoaded: (value) => sameScope(loaded.current, value) };
 }

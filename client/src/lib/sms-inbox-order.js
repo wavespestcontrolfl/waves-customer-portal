@@ -227,7 +227,8 @@ export function orderVisibleSmsThreads(threadList, blocked, smsThreadKey, office
   // All. Offer Done in the row and reader without pinning or reordering.
   if (officeReplies) {
     for (const thread of rest) {
-      thread.needsReply = !thread.spamTagged && matchesReplyFilter(thread, true);
+      const confirmed = thread.messages.some((m) => m.responseNeedsResponse === true && !isMessageHandled(thread, m));
+      thread.needsReply = confirmed && !thread.spamTagged && matchesReplyFilter(thread, true);
     }
   }
   return [...needsReply, ...rest];

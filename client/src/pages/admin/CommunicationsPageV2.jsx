@@ -1589,8 +1589,8 @@ function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, 
 }
 
 // The list may show previews. Only complete threads can enter the reader.
-function useInboxThreads(inboxRows, blocked, hiddenReads, officePhone, statusFilter) {
-  const officeReplies = officePhone && statusFilter === "unanswered";
+// Previous rows can remain visible while a new search or filter loads.
+function useInboxThreads(inboxRows, blocked, hiddenReads, officeReplies) {
   const threads = useMemo(() => {
     const threadMap = {};
     const sorted = [...inboxRows].sort(
@@ -3635,7 +3635,8 @@ export function SmsTab({
     }
   };
 
-  const { threads, completeThreads } = useInboxThreads(inboxRows, blocked, hiddenReads, phoneInbox.current.office, statusFilter);
+  const officeReplies = replyPages.isOfficeList(smsLoadedScope, smsSearch.trim(), statusFilter);
+  const { threads, completeThreads } = useInboxThreads(inboxRows, blocked, hiddenReads, officeReplies);
   const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged: () => {
     replyPages.onDone(loadData);
     notifyUnreadChanged();
