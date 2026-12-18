@@ -43,7 +43,7 @@ function appointmentTimeParts(value) {
   return { date: etDateString(dt), windowStart: hhmm };
 }
 const AppointmentEmail = require('./appointment-email');
-const { CUSTOMER_24H_EMAIL_COLUMNS, resolve24hChannel, resolve24hChannelForPrefs, resolveHasAppointmentEmail } = require('./reminder-24h-channel');
+const { resolve24hChannel, resolve24hChannelForPrefs, resolveHasAccountEmail } = require('./reminder-24h-channel');
 const NotificationService = require('./notification-service');
 const { buildRescheduleLink, rescheduledTextLine } = require('./reschedule-link');
 const { buildAppointmentLink } = require('./appointment-link');
@@ -1390,6 +1390,23 @@ function isBookedAfterNoPick(svc) {
 const DAY_72H_KEY = 'reminder_72h_day_v1';
 const DAY_72H_NO_PICK_KEY = 'reminder_72h_no_reply_day_v1';
 const DAY_CONFIRMATION_KEYS = Object.freeze({ v2: 'appointment_confirmation_day_v2', v1: 'appointment_confirmation_day_v1' });
+
+// Revalidate a promoted or App-routed 24h channel inside withReminderSendFence
+// after acquiring customer-comms so a concurrent portal opt-out (selecting Text
+// or turning email/SMS/reminder off) is honored before either send path runs.
+async function recheckFenced24hChannel(r, storedChannel, channel24, { nightSkip = false } = {}) {
+  const promoted = storedChannel === 'sms' && channel24 === 'both';
+  if (!promoted && !(nightSkip && channel24 === 'push')) return { channel: channel24 };
+  const livePrefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
+  if (livePrefs.unavailable) return { held: true, reason: 'preferences_unavailable' };
+  const liveChannel = resolve24hChannelForPrefs(livePrefs);
+  if (nightSkip) {
+    const stillValid = livePrefs.serviceReminder24h && liveChannel === channel24;
+    return stillValid ? { channel: liveChannel } : { held: true, reason: 'preferences_changed' };
+  }
+  if (!reminder24hWillSend(livePrefs)) return { held: true, reason: 'preferences_changed' };
+  return { channel: liveChannel };
+}
 
 /** Will the 24-hour reminder actually go out for this customer? The ONE predicate the 24-hour branch of the reminder scan
  *  skips-and-closes on (the reminder is on, and a text-only effective channel is not paired with texts being off), shared
@@ -3012,7 +3029,7 @@ async function resolveChannelPrefsRow(customerId, prefs = null, customerRow = nu
   const swallow = () => { resolutionFailed = true; return null; };
   const customer = (customerRow && customerRow.account_id !== undefined)
     ? customerRow
-    : await conn('customers').where({ id: customerId }).first('account_id', 'is_primary_profile', ...CUSTOMER_24H_EMAIL_COLUMNS).catch(swallow);
+    : await conn('customers').where({ id: customerId }).first('account_id', 'is_primary_profile', 'email').catch(swallow);
   let primary = null;
   if (customer && customer.is_primary_profile !== true && customer.account_id) {
     primary = await conn('customers')
@@ -3025,7 +3042,7 @@ async function resolveChannelPrefsRow(customerId, prefs = null, customerRow = nu
     }
   }
   if (resolutionFailed) return { ...(channelPrefs || {}), __prefsUnavailable: true };
-  if (!resolveHasAppointmentEmail(customer, primary, prefs)) return Object.assign({ __hasAppointmentEmail: false }, channelPrefs);
+  if (!resolveHasAccountEmail(customer, primary)) return Object.assign({ __hasAccountEmail: false }, channelPrefs);
   return channelPrefs;
 }
 
@@ -3060,14 +3077,14 @@ async function visitPrefsRow(customerId, scheduledServiceId = null, conn = db) {
 // The preference fields reminder24hWillSend reads, from the customer's notification_prefs row and the owner-resolved
 // channel row. THE one place that maps them: getReminderPrefs (the senders) and loadReminder24hAnswers (the office's bulk
 // read) both call it, so the two cannot drift.
-function reminder24hInputsFromRows(prefs, channelPrefs, { hasAppointmentEmail = true } = {}) {
+function reminder24hInputsFromRows(prefs, channelPrefs, { hasAccountEmail = true } = {}) {
   return {
     smsEnabled: prefs?.sms_enabled !== false,
     emailEnabled: prefs?.email_enabled !== false,
     serviceReminder24h: prefs?.service_reminder_24h !== false,
     reminder24hChannel: apptChannel(channelPrefs?.service_reminder_24h_channel, { preserveAppChoice: true }),
     reminder24hChannelExplicit: channelPrefs?.service_reminder_24h_channel_explicit === true,
-    hasAppointmentEmail: hasAppointmentEmail !== false,
+    hasAccountEmail: hasAccountEmail !== false,
   };
 }
 
@@ -3080,7 +3097,7 @@ function reminder24hInputsFromRows(prefs, channelPrefs, { hasAppointmentEmail = 
 async function loadCustomerReminderContext(conn, ids) {
   const out = new Map();
   if (!ids.length) return out;
-  const customers = await conn('customers').whereIn('id', ids).select('id', 'account_id', 'is_primary_profile', ...CUSTOMER_24H_EMAIL_COLUMNS);
+  const customers = await conn('customers').whereIn('id', ids).select('id', 'account_id', 'is_primary_profile', 'email');
   const accounts = [...new Set(customers.filter((c) => c.is_primary_profile !== true && c.account_id).map((c) => c.account_id))];
   const owners = accounts.length
     ? await conn('customers').whereIn('account_id', accounts).where({ is_primary_profile: true }).select('id', 'account_id', 'email') : [];
@@ -3111,7 +3128,7 @@ function reminder24hAnswer({ own, channel, customer, primary }, overlay) {
   return reminder24hWillSend({
     unavailable: false,
     ...reminder24hInputsFromRows(prefs, channel, {
-      hasAppointmentEmail: resolveHasAppointmentEmail(customer, primary, prefs),
+      hasAccountEmail: resolveHasAccountEmail(customer, primary),
     }),
   });
 }
@@ -3172,7 +3189,7 @@ async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = 
   const prefs = await visitPrefsRow(customerId, scheduledServiceId, conn);
   const channelPrefs = await resolveChannelPrefsRow(customerId, prefs, null, conn);
   const reminder24hInputs = reminder24hInputsFromRows(prefs, channelPrefs, {
-    hasAppointmentEmail: channelPrefs?.__hasAppointmentEmail !== false,
+    hasAccountEmail: channelPrefs?.__hasAccountEmail !== false,
   });
 
   return {
@@ -3213,7 +3230,7 @@ async function getReminderPrefs(customerId, { scheduledServiceId = null, conn = 
     reminder72hChannelExplicit: channelPrefs?.service_reminder_72h_channel_explicit === true,
     reminder24hChannel: reminder24hInputs.reminder24hChannel,
     reminder24hChannelExplicit: reminder24hInputs.reminder24hChannelExplicit,
-    hasAppointmentEmail: reminder24hInputs.hasAppointmentEmail,
+    hasAccountEmail: reminder24hInputs.hasAccountEmail,
   };
 }
 
@@ -5540,15 +5557,11 @@ const AppointmentReminders = {
                   continue;
                 }
                 const emailRes = await withReminderSendFence(r, '24h', async () => {
-                  if (channel24 === 'push') {
-                    const currentPrefs = await getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
-                    if (currentPrefs.unavailable || currentPrefs.reminder24hChannel !== 'push') {
-                      return { held: true, reason: 'preferences_changed' };
-                    }
-                  }
+                  const check = await recheckFenced24hChannel(r, prefs.reminder24hChannel, channel24, { nightSkip: true });
+                  if (check.held) return { held: true, reason: check.reason };
                   return sendAppointmentNoticeEmail({
                     kind: '24h',
-                    requestedChannel: channel24,
+                    requestedChannel: check.channel,
                     customerId: r.customer_id,
                     scheduledServiceId: r.scheduled_service_id,
                     apptTime: nightCopy ? nightCopy.apptTime : apptTime,
@@ -5646,56 +5659,60 @@ const AppointmentReminders = {
             const reminder24Meta = {};
             // GATE_LAWN_PREVISIT_LINE: the lawn sentence, read once for the visit and only when an SMS actually renders.
             let lawnLine24;
-            const reached24 = await withReminderSendFence(r, '24h', () => deliverAppointmentNotice({
-              channel: channel24,
-              kind: '24h',
-              customerId: r.customer_id,
-              scheduledServiceId: r.scheduled_service_id,
-              apptTime: apptCopy24,
-              cardHoldNote: copy24 ? copy24.holdNote : null,
-              emailIdempotencyKey: ownsVisit24 ? visitReminderEmailKey('24h', claim24.dedupeKey) : null,
-              serviceLabel,
-              rescheduleUrl: reschedule.url,
-              // callback_number_needed hold (P1-C + owner ruling
-              // 2026-09-25, codex round-2 finding #7) — see the 72h twin
-              // above: gated at the safeSendAppointment boundary now, which
-              // returns a plain false and lets the normal email fallback
-              // run instead of deferring. visit_id carries the grouped
-              // occurrence (finding #5).
-              smsAttempt: () => safeSendAppointment(customer, prefs.raw, async (contact) => {
-                const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
-                const ladder = {};
-                if (lawnLine24 === undefined) {
-                  lawnLine24 = await require('./lawn-previsit-line').lawnPrevisitLineForVisit({ scheduledServiceId: r.scheduled_service_id, customerId: r.customer_id, apptTime: apptCopy24 });
-                }
-                const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id }), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
-                if (lawnBody24) {
-                  reminder24Meta.templateKey = ladder.templateKey;
-                  return lawnBody24;
-                }
-                const rendered24 = await renderAppointmentPageTemplate(
-                  'reminder_24h',
-                  // v2: the page carries the detail — body keeps the arrival
-                  // window + fee disclosure and hands off to the link.
-                  // BOTH var sets carry {window} AND {time}: getTemplate
-                  // suppresses the whole SMS on an unresolved placeholder,
-                  // and this render must survive either body shape (v2 or
-                  // legacy) plus an admin edit that reintroduces {time}.
-                  async () => {
-                    const appointment24 = await buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id });
-                    return { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
-                  },
-                  { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
-                  { workflow: 'appointment_reminder_24h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
-                  ladder,
-                );
-                // Read by safeSendAppointment after this render (see the
-                // confirmation twin): the row that rendered, v2 or base.
-                if (ladder.templateKey) reminder24Meta.templateKey = ladder.templateKey;
-                return rendered24;
-              }, 'appointment_reminder', 'appointment_reminder_24h', Object.assign(reminder24Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy24 ? apptCopy24.getTime() : undefined, notificationEventKey: ownsVisit24 ? claim24.dedupeKey : undefined }), { sendOutcome: smsOutcome24, expectedChannel: channel24 }),
-              smsOutcome: smsOutcome24,
-            }));
+            const reached24 = await withReminderSendFence(r, '24h', async () => {
+              const check = await recheckFenced24hChannel(r, prefs.reminder24hChannel, channel24);
+              if (check.held) { smsOutcome24.blockedCode = 'REMINDER_PREFERENCES_HOLD'; return false; }
+              return deliverAppointmentNotice({
+                channel: check.channel,
+                kind: '24h',
+                customerId: r.customer_id,
+                scheduledServiceId: r.scheduled_service_id,
+                apptTime: apptCopy24,
+                cardHoldNote: copy24 ? copy24.holdNote : null,
+                emailIdempotencyKey: ownsVisit24 ? visitReminderEmailKey('24h', claim24.dedupeKey) : null,
+                serviceLabel,
+                rescheduleUrl: reschedule.url,
+                // callback_number_needed hold (P1-C + owner ruling
+                // 2026-09-25, codex round-2 finding #7) — see the 72h twin
+                // above: gated at the safeSendAppointment boundary now, which
+                // returns a plain false and lets the normal email fallback
+                // run instead of deferring. visit_id carries the grouped
+                // occurrence (finding #5).
+                smsAttempt: () => safeSendAppointment(customer, prefs.raw, async (contact) => {
+                  const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
+                  const ladder = {};
+                  if (lawnLine24 === undefined) {
+                    lawnLine24 = await require('./lawn-previsit-line').lawnPrevisitLineForVisit({ scheduledServiceId: r.scheduled_service_id, customerId: r.customer_id, apptTime: apptCopy24 });
+                  }
+                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id }), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
+                  if (lawnBody24) {
+                    reminder24Meta.templateKey = ladder.templateKey;
+                    return lawnBody24;
+                  }
+                  const rendered24 = await renderAppointmentPageTemplate(
+                    'reminder_24h',
+                    // v2: the page carries the detail — body keeps the arrival
+                    // window + fee disclosure and hands off to the link.
+                    // BOTH var sets carry {window} AND {time}: getTemplate
+                    // suppresses the whole SMS on an unresolved placeholder,
+                    // and this render must survive either body shape (v2 or
+                    // legacy) plus an admin edit that reintroduces {time}.
+                    async () => {
+                      const appointment24 = await buildAppointmentLink(r.scheduled_service_id, { customerId: r.customer_id });
+                      return { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
+                    },
+                    { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
+                    { workflow: 'appointment_reminder_24h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
+                    ladder,
+                  );
+                  // Read by safeSendAppointment after this render (see the
+                  // confirmation twin): the row that rendered, v2 or base.
+                  if (ladder.templateKey) reminder24Meta.templateKey = ladder.templateKey;
+                  return rendered24;
+                }, 'appointment_reminder', 'appointment_reminder_24h', Object.assign(reminder24Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy24 ? apptCopy24.getTime() : undefined, notificationEventKey: ownsVisit24 ? claim24.dedupeKey : undefined }), { sendOutcome: smsOutcome24, expectedChannel: check.channel }),
+                smsOutcome: smsOutcome24,
+              });
+            });
             if (reached24 === null) smsOutcome24.blockedCode = 'MOVE_HOLD';
 
             // Boundary hold — leave the row UNMARKED and let the next
@@ -7535,6 +7552,7 @@ AppointmentReminders._test = {
   apptChannel,
   resolve72hChannel,
   resolve24hChannel,
+  recheckFenced24hChannel,
   resolveConfirmationChannel,
   isOneTimeVisit,
   deliverAppointmentNotice,
