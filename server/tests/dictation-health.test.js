@@ -35,6 +35,16 @@ describe('dictation-health (silent failure monitor)', () => {
     expect(raiseAlert).not.toHaveBeenCalled();
   });
 
+  test('retries alert if writer returns null', async () => {
+    const raiseAlert = jest.fn(async () => null);
+    const now = new Date('2026-12-17T20:00:00Z');
+    recordDictationFailure('cleanup', 'http_500', { now, raiseAlert });
+    recordDictationFailure('cleanup', 'http_500', { now, raiseAlert });
+    expect(recordDictationFailure('cleanup', 'http_500', { now, raiseAlert })).toBe(true);
+    await new Promise((r) => setImmediate(r));
+    expect(recordDictationFailure('cleanup', 'http_500', { now, raiseAlert })).toBe(true);
+  });
+
   test('prunes failures older than 24 hours', () => {
     const raiseAlert = jest.fn(async () => ({}));
     const day1 = new Date('2026-12-16T10:00:00Z');

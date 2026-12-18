@@ -40,6 +40,7 @@ async function defaultRaiseAlert(lane, count, reason, etDay) {
     severity: 'needs-you',
   }, {
     dedupeKey: `dictation-health:${lane}:${etDay}`,
+    bellDefault: true,
     metadata: { lane, count, latestReason: reason },
   });
 }
@@ -58,6 +59,9 @@ function recordDictationFailure(lane, reason, { now = new Date(), raiseAlert = d
   const cleanReason = sanitizeReason(reason);
   Promise.resolve()
     .then(() => raiseAlert(lane, count, cleanReason, etDay))
+    .then((written) => {
+      if (!written) bucket.alertedDay = null;
+    })
     .catch((err) => {
       bucket.alertedDay = null;
       logger.warn(`[dictation-health] alert failed lane=${lane} name=${String(err?.name || 'Error').slice(0, 40)}`);
