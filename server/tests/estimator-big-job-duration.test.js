@@ -620,6 +620,22 @@ describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative c
       });
       const multiProfile = await resolveCatalogSlotProfile(multiOneTimeEst, { serviceMode: 'one_time' });
       expect(multiProfile.durationMinutes).toBe(120);
+
+      // Enforced catalog minimums (e.g. 180m min_duration_minutes) are preserved when reconciling one-time durations
+      linkSpy.mockResolvedValueOnce({
+        service_key: 'rodent_trapping_exclusion',
+        default_duration_minutes: 180,
+        scheduling_duration_policy: { version: 1, default_duration_minutes: 180, min_duration_minutes: 180, max_duration_minutes: 240 },
+      });
+      const minCatalogEst = {
+        estimate_data: {
+          oneTimeBreakdown: { items: [{ service: 'rodent_exclusion', name: 'Rodent Exclusion', price: 850, estimatedOnSiteMinutes: 105 }] },
+          engineResult: { lineItems: [{ service: 'rodent_exclusion', estimatedOnSiteMinutes: 105, price: 850 }] },
+        },
+      };
+      const minCatalogProfile = await resolveCatalogSlotProfile(minCatalogEst, { serviceMode: 'one_time' });
+      expect(minCatalogProfile.durationMinutes).toBe(180);
+      expect(minCatalogProfile.services[0].durationMinutes).toBe(180);
     } finally {
       linkSpy.mockRestore();
       if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;

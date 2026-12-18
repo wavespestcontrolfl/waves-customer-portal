@@ -1110,7 +1110,10 @@ function reconcileOneTimeCatalogDuration(profile, services, estimate, userOpts, 
     pricingAuthority: estimate.pricing_authority || estimate.pricingAuthority || null,
     showOneTimeOption: Boolean(estimate.show_one_time_option || estimate.showOneTimeOption),
   });
-  const durationMinutes = summary.onSiteMinutes > 60 && summary.lines.length >= services.length ? summary.slotMinutes : fallback;
+  const catalogFloor = Math.max(...services.map((s) => Number(s.durationMinutes) || 0), 0);
+  const durationMinutes = summary.onSiteMinutes > 60 && summary.lines.length >= services.length
+    ? Math.max(summary.slotMinutes, catalogFloor)
+    : fallback;
   if (services.length === 1) services[0] = { ...services[0], durationMinutes };
   return durationMinutes;
 }
