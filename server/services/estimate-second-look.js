@@ -23,10 +23,8 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { estimateSecondLookLive, followupEmailsAutoLive } = require('../config/feature-gates');
 const {
-  positiveNumber,
-  lockWeeklySecondLookCap,
-  checkSecondLookCrossQueue,
-  checkAutoSecondLookClaimGuards,
+  positiveNumber, checkAutoSecondLookGates, verifySecondLookCurrentPricing,
+  sameEstimatePricingSnapshot, lockWeeklySecondLookCap, checkSecondLookCrossQueue, checkAutoSecondLookClaimGuards,
 } = require('./followup-emails-auto');
 const { customerConvertedSince } = require('./estimate-conversion-guard');
 const { leadConvertedSince, phoneConvertedSince } = require('./estimate-conversion-since');
@@ -896,6 +894,7 @@ async function listSecondLookCandidates({
     if (onlyCurrentPrice && candidate.priceStatus !== 'current') continue;
     const asyncRes = await evaluateAsyncEligibility(est, syncRes, ctx);
     if (!asyncRes.ok) continue;
+    if (onlyCurrentPrice && !(await verifySecondLookCurrentPricing(est)).ok) continue;
     eligible.push(candidate);
   }
 
@@ -1008,7 +1007,7 @@ async function lockEmailAdvisory(trx, email) {
   }
 }
 
-async function acquireLockedClaim(estimateId, initialEmail, ctx) {
+async function acquireLockedClaim(estimateId, initialEmail, ctx, precheckedEst = null) {
   const runTx = typeof db.transaction === 'function'
     ? (fn) => db.transaction(fn)
     : (fn) => fn(db);
@@ -1042,9 +1041,7 @@ async function acquireLockedClaim(estimateId, initialEmail, ctx) {
       if (!syncRes.ok) return { claimed: false, reason: syncRes.reason };
 
       const autoGuard = await checkAutoSecondLookClaimGuards(
-        trx,
-        ctx,
-        () => evaluatePriceReview(est, syncRes.lines, ctx.clock).priceStatus === 'current',
+        trx, est, ctx, () => evaluatePriceReview(est, syncRes.lines, ctx.clock).priceStatus === 'current', precheckedEst,
       );
       if (!autoGuard.ok) return { claimed: false, reason: autoGuard.reason };
 
@@ -1144,10 +1141,8 @@ async function runReadOnlySnapshot(fn) {
 
 function checkBoundaryPriceStatus(liveEst, lines, clockMs, requireCurrentPrice) {
   if (!requireCurrentPrice) return { ok: true };
-  const review = evaluatePriceReview(liveEst, lines, new Date(clockMs));
-  return review.priceStatus === 'current'
-    ? { ok: true }
-    : { ok: false, reason: 'price_review_required' };
+  return evaluatePriceReview(liveEst, lines, new Date(clockMs)).priceStatus === 'current'
+    ? { ok: true } : { ok: false, reason: 'price_review_required' };
 }
 
 function checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs, requireCurrentPrice) {
@@ -1204,16 +1199,9 @@ async function checkBoundaryConversion(liveEst) {
 // DNC, suppression, mailbox opt-outs, and conversion state right before SendGrid
 // dispatch inside one read-only REPEATABLE READ snapshot (modeled on
 // estimate-follow-up.js::followupMayStillSend).
-async function secondLookMayStillSend(estimateId, expectedEmail, {
-  lookbackCutoff,
-  pinnedNowMs = null,
-  requireCurrentPrice = false,
-  crossQueueCooldownDays = 0,
-  requireAutoGate = false,
-} = {}) {
-  if (requireAutoGate && followupEmailsAutoLive() !== true) {
-    return { ok: false, reason: 'auto_followup_gate_disabled' };
-  }
+async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutoff, pinnedNowMs = null, requireCurrentPrice = false, crossQueueCooldownDays = 0, requireAutoGate = false } = {}) {
+  const entryGate = checkAutoSecondLookGates(requireAutoGate);
+  if (!entryGate.ok) return entryGate;
   const clockMs = () => (pinnedNowMs != null ? pinnedNowMs : Date.now());
   const snap = await runReadOnlySnapshot(async (trx) => {
     const liveEst = await trx('estimates').where({ id: estimateId }).first();
@@ -1228,10 +1216,7 @@ async function secondLookMayStillSend(estimateId, expectedEmail, {
     const contactVerdict = await checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail);
     if (!contactVerdict.ok) return contactVerdict;
 
-    const crossVerdict = await checkSecondLookCrossQueue(trx, expectedEmail, {
-      clock: new Date(clockMs()),
-      crossQueueCooldownDays,
-    }, true);
+    const crossVerdict = await checkSecondLookCrossQueue(trx, expectedEmail, { clock: new Date(clockMs()), crossQueueCooldownDays }, true);
     if (!crossVerdict.ok) return crossVerdict;
 
     return { ok: true, liveEst };
@@ -1244,14 +1229,22 @@ async function secondLookMayStillSend(estimateId, expectedEmail, {
   const conversionVerdict = await checkBoundaryConversion(snap.liveEst);
   if (!conversionVerdict.ok) return conversionVerdict;
 
-  if (requireAutoGate && followupEmailsAutoLive() !== true) {
-    return { ok: false, reason: 'auto_followup_gate_disabled' };
+  if (requireCurrentPrice) {
+    const livePriceVerdict = await verifySecondLookCurrentPricing(snap.liveEst);
+    if (!livePriceVerdict.ok) return livePriceVerdict;
   }
 
-  return runReadOnlySnapshot(async (trx) => {
+  const finalSync = await runReadOnlySnapshot(async (trx) => {
     const freshEst = await trx('estimates').where({ id: estimateId }).first();
-    return checkLiveOpenEstimateSync(freshEst, expectedEmail, lookbackCutoff, clockMs(), requireCurrentPrice);
+    const verdict = checkLiveOpenEstimateSync(freshEst, expectedEmail, lookbackCutoff, clockMs(), requireCurrentPrice);
+    if (!verdict.ok) return verdict;
+    if (requireCurrentPrice && !sameEstimatePricingSnapshot(snap.liveEst, freshEst)) {
+      return { ok: false, reason: 'estimate_modified_during_send' };
+    }
+    return verdict;
   });
+  if (!finalSync?.ok) return finalSync;
+  return checkAutoSecondLookGates(requireAutoGate);
 }
 
 function createSecondLookBoundaryCheck(est, email, outcome, ctx) {
@@ -1473,13 +1466,20 @@ async function dispatchSecondLookEmail(est, email, claim, ctx, extendedAt) {
 }
 
 async function processSingleApprove(estimateId, ctx) {
-  const previewEst = await db('estimates').where({ id: estimateId }).first('id', 'customer_email');
+  const previewEst = ctx.requireCurrentPrice
+    ? await db('estimates').where({ id: estimateId }).first()
+    : await db('estimates').where({ id: estimateId }).first('id', 'customer_email');
   if (!previewEst) return { estimateId, status: 'skipped', reason: 'not_found' };
 
   const initialEmailCheck = checkEmailEligibility(previewEst);
   if (!initialEmailCheck.ok) return { estimateId, status: 'skipped', reason: initialEmailCheck.reason };
 
-  const claimRes = await acquireLockedClaim(estimateId, initialEmailCheck.email, ctx);
+  if (ctx.requireCurrentPrice) {
+    const livePrice = await verifySecondLookCurrentPricing(previewEst);
+    if (!livePrice.ok) return { estimateId, status: 'skipped', reason: livePrice.reason };
+  }
+
+  const claimRes = await acquireLockedClaim(estimateId, initialEmailCheck.email, ctx, previewEst);
   if (!claimRes.claimed) return { estimateId, status: 'skipped', reason: claimRes.reason };
 
   let extendedAt = claimRes.extendedAt;

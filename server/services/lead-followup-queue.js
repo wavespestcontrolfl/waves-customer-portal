@@ -531,7 +531,9 @@ async function countWeeklyWinbackUsed(conn, now) {
   const weekSince = new Date(now.getTime() - WINBACK_WEEKLY_WINDOW_DAYS * 24 * 3600 * 1000);
   const row = await conn('lead_followup_winback_sends')
     .whereIn('status', ['claimed', 'sent'])
-    .where('created_at', '>=', weekSince)
+    .where((q) => {
+      q.where('created_at', '>=', weekSince).orWhere('sent_at', '>=', weekSince);
+    })
     .count('* as cnt')
     .first();
   return Number(row?.cnt || 0);
@@ -732,13 +734,20 @@ async function claimWinbackLead(conn, { leadId, actor, batchKey, now, crossQueue
   });
 }
 
-async function winbackBoundaryReason(conn, leadId, expectedEmail, claimId, { crossQueueCooldownDays = 0, requireAutoGate = false } = {}) {
+function winbackGateBlockReason(requireAutoGate) {
   if (leadFollowupWinbackLive() !== true) return 'winback_gate_disabled';
   if (requireAutoGate && followupEmailsAutoLive() !== true) return 'auto_followup_gate_disabled';
+  return null;
+}
+
+async function winbackBoundaryReason(conn, leadId, expectedEmail, claimId, { crossQueueCooldownDays = 0, requireAutoGate = false } = {}) {
+  const entryGate = winbackGateBlockReason(requireAutoGate);
+  if (entryGate) return entryGate;
   const freshLead = await conn('leads').where({ id: leadId }).whereNull('deleted_at').first(...WINBACK_LEAD_COLS);
   if (!freshLead) return 'lead_deleted';
   if (normalizeEmail(freshLead.email) !== expectedEmail) return 'email_changed';
-  return winbackEmailBlockReason(conn, freshLead, expectedEmail, new Date(), { excludeClaimId: claimId, crossQueueCooldownDays });
+  const blocked = await winbackEmailBlockReason(conn, freshLead, expectedEmail, new Date(), { excludeClaimId: claimId, crossQueueCooldownDays });
+  return blocked || winbackGateBlockReason(requireAutoGate);
 }
 
 function createWinbackBoundaryCheck(conn, leadId, expectedEmail, claimId, outcome, opts = {}) {
@@ -816,7 +825,7 @@ async function settleWinbackResult(conn, { lead, claim, res, boundaryOutcome, ac
   return recordWinbackFailure(conn, { claimId: claim.id, leadId: lead.id, status: 'failed_retryable', outcomeStatus: 'failed', reason });
 }
 
-async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batchKey, now, crossQueueCooldownDays = 0, requireAutoGate = false }) {
+async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batchKey, now, nowFn, crossQueueCooldownDays = 0, requireAutoGate = false }) {
   const quoteUrl = await mintWinbackQuoteUrl(lead);
   const firstName = safeGreetingName(lead) || 'there';
   const serviceLabel = serviceLabelFor(lead, track);
@@ -868,7 +877,8 @@ async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batc
     return { status: 'failed', leadId: lead.id, retryable: true, reason: errCode };
   }
 
-  return settleWinbackResult(conn, { lead, claim, res, boundaryOutcome, actor, batchKey, now });
+  const settledNow = typeof nowFn === 'function' ? nowFn() : now;
+  return settleWinbackResult(conn, { lead, claim, res, boundaryOutcome, actor, batchKey, now: settledNow });
 }
 
 function assertWinbackGatesOpen(requireAutoGate) {
@@ -886,7 +896,7 @@ function assertWinbackGatesOpen(requireAutoGate) {
   }
 }
 
-async function approveAndSendWinback({ leadIds = [], actor = 'admin', now = new Date(), conn = db, crossQueueCooldownDays, requireAutoGate } = {}) {
+async function approveAndSendWinback({ leadIds = [], actor = 'admin', now = null, conn = db, crossQueueCooldownDays, requireAutoGate } = {}) {
   assertWinbackGatesOpen(requireAutoGate);
   const uniqueIds = [...new Set((Array.isArray(leadIds) ? leadIds : []).map((id) => String(id || '').trim()))]
     .filter((id) => UUID_RE.test(id));
@@ -897,17 +907,19 @@ async function approveAndSendWinback({ leadIds = [], actor = 'admin', now = new 
     throw Object.assign(new Error(`Maximum ${MAX_WINBACK_BATCH} leads per Approve-First batch`), { status: 400 });
   }
 
-  const batchKey = etDateString(now);
+  const nowFn = () => (now != null ? now : new Date());
+  const batchKey = etDateString(nowFn());
   const summary = { sent: 0, skipped: 0, failed: 0, results: [] };
   for (const leadId of uniqueIds) {
     try {
-      const claimed = await claimWinbackLead(conn, { leadId, actor, batchKey, now, crossQueueCooldownDays, requireAutoGate });
+      const claimNow = nowFn();
+      const claimed = await claimWinbackLead(conn, { leadId, actor, batchKey, now: claimNow, crossQueueCooldownDays, requireAutoGate });
       if (claimed.skipped) {
         summary.skipped += 1;
         summary.results.push({ leadId, status: 'skipped', reason: claimed.skipped });
         continue;
       }
-      const outcome = await sendClaimedWinback(conn, { ...claimed, actor, batchKey, now, crossQueueCooldownDays, requireAutoGate });
+      const outcome = await sendClaimedWinback(conn, { ...claimed, actor, batchKey, now: claimNow, nowFn, crossQueueCooldownDays, requireAutoGate });
       summary[outcome.status] += 1;
       summary.results.push(outcome);
     } catch (err) {

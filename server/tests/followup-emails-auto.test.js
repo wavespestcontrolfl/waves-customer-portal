@@ -26,6 +26,9 @@ const {
   isAutoFollowupWeekday,
   countWeeklySecondLookUsed,
   hasRecentCrossQueueMarketingEmail,
+  planOfferCrossQueueGuard,
+  verifySecondLookCurrentPricing,
+  sameEstimatePricingSnapshot,
   runWeeklyAutoFollowupEmails,
   runAutoFollowupEmailsTick,
 } = require('../services/followup-emails-auto');
@@ -34,12 +37,20 @@ function makeQueryChain(result) {
   const chain = {
     join: jest.fn(() => chain),
     leftJoin: jest.fn(() => chain),
-    where: jest.fn(() => chain),
-    orWhere: jest.fn(() => chain),
+    where: jest.fn((arg) => {
+      if (typeof arg === 'function') arg(chain);
+      return chain;
+    }),
+    orWhere: jest.fn((arg) => {
+      if (typeof arg === 'function') arg(chain);
+      return chain;
+    }),
     whereIn: jest.fn(() => chain),
     whereRaw: jest.fn(() => chain),
+    orWhereRaw: jest.fn(() => chain),
     whereNull: jest.fn(() => chain),
     whereNotNull: jest.fn(() => chain),
+    orWhereNotNull: jest.fn(() => chain),
     whereNot: jest.fn(() => chain),
     orderBy: jest.fn(() => chain),
     limit: jest.fn(() => chain),
@@ -325,5 +336,189 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
       leadIds: ['22222222-2222-4222-8222-222222222222'],
       requireAutoGate: true,
     })).rejects.toMatchObject({ status: 409, code: 'AUTO_FOLLOWUP_GATE_DISABLED' });
+  });
+
+  test('hasRecentCrossQueueMarketingEmail pairs sent_at for accepted rows and COALESCE(updated_at,created_at) only for uncertain handoffs', async () => {
+    let emailChain = null;
+    const conn = jest.fn((table) => {
+      if (table === 'email_messages') {
+        emailChain = makeQueryChain({ id: 'msg-uncertain-1' });
+        return emailChain;
+      }
+      return makeQueryChain(null);
+    });
+
+    const hit = await hasRecentCrossQueueMarketingEmail(conn, 'alex@example.com', new Date('2026-12-18T15:00:00Z'), {
+      ownTemplates: ['estimate.second_look'],
+      otherSendTable: 'lead_followup_winback_sends',
+      cooldownDays: 14,
+    });
+    expect(hit).toBe(true);
+    expect(emailChain.whereNotNull).toHaveBeenCalledWith('sent_at');
+    expect(emailChain.whereNull).toHaveBeenCalledWith('sent_at');
+    expect(emailChain.whereRaw).toHaveBeenCalledWith(
+      "LOWER(COALESCE(provider_handoff_phase, '')) = ?",
+      ['started'],
+    );
+    expect(emailChain.whereRaw).toHaveBeenCalledWith(
+      'COALESCE(updated_at, created_at) >= ?',
+      [expect.any(Date)],
+    );
+    expect(emailChain.orWhere).not.toHaveBeenCalledWith('updated_at', '>=', expect.any(Date));
+  });
+
+  test('planOfferCrossQueueGuard is a zero-DB no-op while auto gate is off and blocks bidirectionally when on', async () => {
+    const conn = jest.fn(() => { throw new Error('must not query when auto gate off'); });
+    delete process.env.GATE_FOLLOWUP_EMAILS_AUTO;
+    expect(await planOfferCrossQueueGuard(conn, 'alex@example.com')).toBeNull();
+    expect(conn).not.toHaveBeenCalled();
+
+    process.env.GATE_FOLLOWUP_EMAILS_AUTO = 'true';
+    const seenTables = [];
+    const liveConn = jest.fn((table) => {
+      seenTables.push(table);
+      if (table === 'lead_followup_winback_sends') return makeQueryChain({ id: 'wb-1' });
+      return makeQueryChain(null);
+    });
+    const verdict = await planOfferCrossQueueGuard(liveConn, 'alex@example.com', new Date('2026-12-18T15:00:00Z'));
+    expect(verdict).toEqual({ reason: 'CROSS_QUEUE_COOLDOWN', retryable: true });
+    expect(seenTables).toEqual(['estimate_second_look_sends', 'lead_followup_winback_sends']);
+  });
+
+  test('production runWeeklyAutoFollowupEmails omits pinned now for Second-Look and fails job_health on per-recipient failures', async () => {
+    process.env.GATE_FOLLOWUP_EMAILS_AUTO = 'true';
+    process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+    process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK = 'true';
+    const conn = jest.fn(() => makeQueryChain({ cnt: '0' }));
+    const secondLook = {
+      listSecondLookCandidates: jest.fn(async () => ({ candidates: [{ estimateId: 'est-1' }] })),
+      approveAndSendSecondLook: jest.fn(async () => ({ ok: true, sent: 0, skipped: 0, failed: 1 })),
+    };
+    const winback = {
+      MAX_WINBACK_BATCH: 20,
+      getFollowUpQueue: jest.fn(async () => ({ winback: [{ leadId: 'lead-1' }], counts: { winbackWeeklyRemaining: 20 } })),
+      approveAndSendWinback: jest.fn(async () => ({ sent: 1, skipped: 0, failed: 0 })),
+    };
+
+    await expect(runWeeklyAutoFollowupEmails({ conn, deps: { secondLook, winback } }))
+      .rejects.toThrow(/second_look:failed_1/);
+    expect(secondLook.approveAndSendSecondLook).toHaveBeenCalledWith(expect.objectContaining({
+      now: undefined,
+      requireAutoGate: true,
+    }));
+    expect(winback.approveAndSendWinback).toHaveBeenCalledWith(expect.objectContaining({
+      now: undefined,
+      requireAutoGate: true,
+    }));
+  });
+
+  test('estimate-second-look provider boundary stops mid-batch if GATE_ESTIMATE_SECOND_LOOK flips off', async () => {
+    const secondLook = require('../services/estimate-second-look');
+    delete process.env.GATE_ESTIMATE_SECOND_LOOK;
+    process.env.GATE_FOLLOWUP_EMAILS_AUTO = 'true';
+
+    const verdict = await secondLook._private.secondLookMayStillSend(
+      '11111111-1111-4111-8111-111111111111',
+      'alex@example.com',
+      { lookbackCutoff: new Date('2026-06-01T00:00:00Z'), requireAutoGate: true },
+    );
+    expect(verdict).toEqual({ ok: false, reason: 'second_look_gate_disabled' });
+  });
+
+  test('verifySecondLookCurrentPricing rejects obsolete v4.2 quotes, non-SERVER authority, and unverifiable quotes using live engine', async () => {
+    const persistence = require('../services/admin-estimate-persistence');
+    const engineInputs = {
+      homeSqFt: 8000,
+      propertyType: 'residential',
+      services: { pest: { enabled: true, frequency: 'quarterly' } },
+    };
+    // Run the real pricing engine (skipping DB config sync) to capture today's authoritative 8,000 sq ft price.
+    const live = await persistence.serverRecomputeFromEstimateData(
+      { engineInputs },
+      { needsSync: () => false, replaySavedPricingKnobs: false, withTrustedCatalogPricing: async (i) => i },
+    );
+    expect(live.recomputed).toBe(true);
+    expect(live.serverTotals.annualTotal).toBeGreaterThan(512);
+
+    const recomputeLive = (fresh) => persistence.serverRecomputeFromEstimateData(fresh, {
+      needsSync: () => false,
+      replaySavedPricingKnobs: false,
+      withTrustedCatalogPricing: async (i) => i,
+    });
+
+    // 1. Obsolete 8,000 sq ft v4.2 quote saved at $128/visit ($512/yr) must be rejected as price_outdated.
+    const obsoleteEst = {
+      pricing_authority: 'SERVER',
+      pricing_version: 'v4.2',
+      annual_total: 512,
+      monthly_total: 42.67,
+      onetime_total: 0,
+      estimate_data: {
+        engineInputs,
+        result: { recurring: { totalAnnual: 512, totalMonthly: 42.67 }, oneTime: { total: 0 } },
+      },
+    };
+    expect(await verifySecondLookCurrentPricing(obsoleteEst, { recomputeFn: recomputeLive }))
+      .toEqual({ ok: false, reason: 'price_outdated' });
+
+    // 2. Non-SERVER authority rejected.
+    expect(await verifySecondLookCurrentPricing({ ...obsoleteEst, pricing_authority: 'CLIENT_FALLBACK' }, { recomputeFn: recomputeLive }))
+      .toEqual({ ok: false, reason: 'pricing_authority_required' });
+
+    // 3. Unverifiable quote with no replayable inputs rejected.
+    expect(await verifySecondLookCurrentPricing({ pricing_authority: 'SERVER', annual_total: 512, estimate_data: {} }, { recomputeFn: recomputeLive }))
+      .toEqual({ ok: false, reason: 'price_unverifiable' });
+
+    // 4. One-cent discrepancy rejected (exact integer cents, never loose tolerance).
+    const offByOneCent = {
+      ...obsoleteEst,
+      annual_total: Number((live.serverTotals.annualTotal - 0.01).toFixed(2)),
+      monthly_total: live.serverTotals.monthlyTotal,
+      onetime_total: live.serverTotals.onetimeTotal,
+      estimate_data: { engineInputs, result: live.serverResult },
+    };
+    expect(await verifySecondLookCurrentPricing(offByOneCent, { recomputeFn: recomputeLive }))
+      .toEqual({ ok: false, reason: 'price_outdated' });
+
+    // 5. Quote matching today's exact live engine totals passes.
+    const currentEst = {
+      pricing_authority: 'SERVER',
+      pricing_version: 'v4.2',
+      annual_total: live.serverTotals.annualTotal,
+      monthly_total: live.serverTotals.monthlyTotal,
+      onetime_total: live.serverTotals.onetimeTotal,
+      updated_at: new Date('2026-12-18T15:00:00.100Z'),
+      estimate_data: { engineInputs, result: live.serverResult },
+    };
+    expect(await verifySecondLookCurrentPricing(currentEst, { recomputeFn: recomputeLive }))
+      .toEqual({ ok: true });
+
+    // 6. sameEstimatePricingSnapshot catches same-second millisecond edits and estimate_data input changes.
+    expect(sameEstimatePricingSnapshot(currentEst, { ...currentEst })).toBe(true);
+    expect(sameEstimatePricingSnapshot(currentEst, { ...currentEst, updated_at: new Date('2026-12-18T15:00:00.250Z') })).toBe(false);
+    expect(sameEstimatePricingSnapshot(currentEst, {
+      ...currentEst,
+      estimate_data: { engineInputs: { ...engineInputs, homeSqFt: 8500 }, result: live.serverResult },
+    })).toBe(false);
+  });
+
+  test('verifySecondLookCurrentPricing fails closed when unattended DB pricing settings cannot load', async () => {
+    const dbBridge = require('../services/pricing-engine/db-bridge');
+    const spy = jest.spyOn(dbBridge, 'withSettingsForUnattendedPrice').mockResolvedValue({ priced: false, reason: 'not_loaded' });
+    try {
+      const est = {
+        pricing_authority: 'SERVER',
+        annual_total: 448,
+        monthly_total: 37.33,
+        onetime_total: 0,
+        estimate_data: {
+          engineInputs: { homeSqFt: 2000, propertyType: 'residential', services: { pest: { enabled: true, frequency: 'quarterly' } } },
+        },
+      };
+      expect(await verifySecondLookCurrentPricing(est)).toEqual({ ok: false, reason: 'price_unverifiable' });
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
