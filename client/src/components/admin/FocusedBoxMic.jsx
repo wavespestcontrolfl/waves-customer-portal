@@ -411,6 +411,14 @@ function UndoToast({ undoEntry, notice, host, onUndo }) {
   );
 }
 
+function buildBoxDictationContext(pageData, pinned, focused) {
+  return {
+    customerId: pageData?.customer_id ? String(pageData.customer_id) : undefined,
+    serviceId: pageData?.appointment_id ? String(pageData.appointment_id) : undefined,
+    channel: detectDictationChannel(pinned || focused, pageData),
+  };
+}
+
 function useBoxUndo() {
   const [undoEntry, setUndoEntry] = useState(null);
   useAutoClearNotice(undoEntry, setUndoEntry);
@@ -430,11 +438,7 @@ function FocusedBoxMicInner() {
   const [pinned, setPinned] = useState(null);
   const [notice, setNotice] = useState(null);
   const { undoEntry, setUndoEntry, handleUndo } = useBoxUndo();
-  const dictationContext = {
-    customerId: pageData?.customer_id ? String(pageData.customer_id) : undefined,
-    serviceId: pageData?.appointment_id ? String(pageData.appointment_id) : undefined,
-    channel: detectDictationChannel(pinned || focused, pageData),
-  };
+  const dictationContext = buildBoxDictationContext(pageData, pinned, focused);
 
   const onTranscript = useCallback((text) => {
     const session = sessionRef.current;

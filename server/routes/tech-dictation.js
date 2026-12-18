@@ -150,20 +150,20 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
 const hasMoneyNotes = (m) => Boolean(m && (m.changes.length || m.ambiguous.length));
 const moneySignature = (m) => JSON.stringify([m.changes.map((c) => c.to), m.ambiguous.map((a) => a.heard)]);
 
+const SUGGESTION_CHANNELS = new Set(['sms', 'tech_note']);
+
 async function finalizeDictationTranscript(heard, { channel = 'general', recordName = null, cleanupContext = null } = {}) {
-  // Search boxes want literal text with zero prose expansion, breaks, or AI cleanup.
   if (channel === 'search') return dictationAnswer(heard, { rawText: heard, cleaned: false });
   const rawMoney = normalizeSpokenMoney(heard);
   const { text: formatted, commands } = formatDictationDeterministic(heard, { channel });
   const cleanupRes = await maybeCleanupTranscript(formatted, { context: cleanupContext, channel });
   const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
-  const working = moneyChanged ? formatted : cleanupRes.text;
-  const { text: respelled, fixes } = respellRecordName(working, recordName || {});
+  const { text: respelled, fixes } = respellRecordName(moneyChanged ? formatted : cleanupRes.text, recordName || {});
   if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
   const finalText = channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled;
   const cleaned = (!moneyChanged && cleanupRes.cleaned) || formatted !== heard;
-  const suggestions = (channel === 'sms' || channel === 'tech_note')
-    ? buildDictationSuggestions(finalText, { recordName, customerNames: cleanupContext?.customerNames || [] })
+  const suggestions = SUGGESTION_CHANNELS.has(channel)
+    ? buildDictationSuggestions(finalText, { recordName, customerNames: cleanupContext?.customerNames })
     : [];
   return dictationAnswer(finalText, { rawText: heard, cleaned, commands, rawMoney, suggestions });
 }
@@ -179,7 +179,8 @@ async function maybeCleanupTranscript(formatted, { context = null, channel = 'ge
 
 // Suggests "$61.33" for "sixty-one thirty-three" where a money cue is next to it, and flags an amount
 // that could be $61.33 or $6,133. The heard text is never rewritten.
-function dictationAnswer(text, { rawText, cleaned = false, commands = null, rawMoney = null, suggestions = null } = {}) {
+function dictationAnswer(text, opts = {}) {
+  const { rawText, cleaned, commands, rawMoney, suggestions } = opts;
   const finalMoney = normalizeSpokenMoney(text);
   const money = hasMoneyNotes(finalMoney) ? finalMoney : (rawMoney || finalMoney);
   if (hasMoneyNotes(money)) {
