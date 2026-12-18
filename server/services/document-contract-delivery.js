@@ -462,15 +462,22 @@ async function prepareDelivery(contractId, req, { channel, action }) {
   };
 }
 
-async function activatePreparedDelivery(prepared, req, { channel, action }, trx) {
-  const locked = await trx('customer_contracts')
-    .where({ id: prepared.contract.id })
-    .forUpdate()
-    .first();
+function assertExpectedDeliveryTarget({ customerId, recipientEmail, expectedCustomerId, expectedRecipientEmail }) {
+  if (expectedCustomerId && String(customerId) !== String(expectedCustomerId)) {
+    throw deliveryError('Document request customer changed before delivery.', 409, 'DOCUMENT_REQUEST_RECIPIENT_MISMATCH');
+  }
+  if (expectedRecipientEmail && clean(recipientEmail).toLowerCase() !== clean(expectedRecipientEmail).toLowerCase()) {
+    throw deliveryError('Document request recipient changed before delivery.', 409, 'DOCUMENT_REQUEST_RECIPIENT_MISMATCH');
+  }
+}
+
+async function activatePreparedDelivery(prepared, req, { channel, action, expectedCustomerId, expectedRecipientEmail }, trx) {
+  const locked = await trx('customer_contracts').where({ id: prepared.contract.id }).forUpdate().first();
   if (!locked) throw deliveryError('Document request not found', 404, 'DOCUMENT_REQUEST_NOT_FOUND');
   if (TERMINAL_STATUSES.has(String(locked.status || '').toLowerCase())) {
     throw deliveryError(`Cannot deliver a ${locked.status} document request.`, 409, 'DOCUMENT_REQUEST_TERMINAL');
   }
+  assertExpectedDeliveryTarget({ customerId: locked.customer_id, recipientEmail: locked.recipient_email, expectedCustomerId, expectedRecipientEmail });
   const sharedAt = new Date();
   const previousDeliveryState = {
     status: locked.status,
@@ -792,12 +799,7 @@ async function activateCommittedDelivery(prepared, req, options) {
 }
 
 async function deliverDocumentRequest(contractId, req = {}, {
-  channel,
-  action = 'send',
-  smsPurpose,
-  smsConsentBasis,
-  smsEntryPoint,
-  smsMetadata,
+  channel, action = 'send', expectedCustomerId, expectedRecipientEmail, smsPurpose, smsConsentBasis, smsEntryPoint, smsMetadata,
 } = {}) {
   if (!['email', 'sms'].includes(channel)) throw deliveryError('channel must be email or sms', 400, 'INVALID_CHANNEL');
   if (!['send', 'reminder'].includes(action)) throw deliveryError('action must be send or reminder', 400, 'INVALID_ACTION');
@@ -831,6 +833,7 @@ async function deliverDocumentRequest(contractId, req = {}, {
   let recipient;
   try {
     recipient = await validatePreparedChannel(prepared, channel);
+    assertExpectedDeliveryTarget({ customerId: prepared.contract.customer_id, recipientEmail: recipient, expectedCustomerId, expectedRecipientEmail });
   } catch (err) {
     await safeRecordDeliveryFailure(prepared.contract, req, { channel, action, err });
     logger.warn(`[document-delivery] ${channel} ${action} failed for contract ${contractId}: ${err.message}`);
@@ -848,7 +851,7 @@ async function deliverDocumentRequest(contractId, req = {}, {
     };
   }
 
-  const activated = await activateCommittedDelivery(prepared, req, { channel, action });
+  const activated = await activateCommittedDelivery(prepared, req, { channel, action, expectedCustomerId, expectedRecipientEmail });
   try {
     const result = await sendPreparedChannel(activated, req, {
       channel,

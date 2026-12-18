@@ -383,11 +383,16 @@ function followupEmailPayload({ recipient, customer, invoice, invoiceTitle, invo
 
 // The rendered email for a payload: subject, plain text, the template content hash and one digest over all of them (what the
 // card pins). Null when the template is not set up.
-async function renderedEmailFingerprint(templateKey, payload) {
+async function renderedEmailFingerprint(templateKey, payload, { bodyAppend = null } = {}) {
   const Library = require('./email-template-library');
   const loaded = await Library.loadTemplateByKey(templateKey);
   if (!loaded?.template || !loaded.activeVersion) return null;
-  const rendered = Library.renderTemplate({ template: loaded.template, version: loaded.activeVersion, payload });
+  const rendered = Library.renderTemplate({
+    template: loaded.template,
+    version: loaded.activeVersion,
+    payload,
+    ...(bodyAppend ? { bodyAppend } : {}),
+  });
   const subject = String(rendered.subject || '').replace(/\s+/g, ' ').trim();
   const text = String(rendered.text || '').trim();
   const contentHash = Library.templateContentHash(loaded.template, loaded.activeVersion);

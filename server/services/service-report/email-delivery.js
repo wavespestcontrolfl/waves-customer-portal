@@ -572,6 +572,27 @@ async function loadServiceRecord(recordId) {
     .then((row) => (row ? applyReportIdentitySnapshot(row) : row));
 }
 
+function reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }) {
+  const { joinBodyAppends } = require('../doc-offer-email-line');
+  const isPrimary = recipient.role === 'primary';
+  return joinBodyAppends(isPrimary ? pendingAgreementAppend : null, isPrimary ? offerLine : null, followUsLine());
+}
+
+async function postSendReportAgreementReminder(pendingAgreementAppend, templateOutcomes, service, data) {
+  const primaryDelivered = templateOutcomes.some(
+    (o) => o.status === 'fulfilled' && o.value?.recipient?.role === 'primary' && !o.value.result?.blocked && o.value.result?.sent !== false && !o.value.result?.deduped,
+  );
+  if (!primaryDelivered) return;
+  await require('../closeout-pending-agreement').maybeTriggerCloseoutReminder(pendingAgreementAppend, {
+    customerId: service.customer_id,
+    serviceType: service.service_type || data?.serviceType || '',
+    visitId: service.scheduled_service_id || null,
+    visitDate: service.service_date || data?.serviceDate || null,
+    db,
+    logger,
+  });
+}
+
 async function sendServiceReportV1Email(recordId, {
   token, reportUrl, pdfUrl, forceFreshPdf = false, verifyBeforeSend = null, verifySendSealHeld = null,
   idempotencyKeySuffix = '',
@@ -813,13 +834,8 @@ async function sendServiceReportV1Email(recordId, {
       logger.warn(`[report-email] offer line skipped (code=${err?.code || 'none'})`);
     }
   }
-  const { joinBodyAppends } = require('../doc-offer-email-line');
-
-  // Post-render fence (codex P1 #3093 r36): a recommendation run that
-  // starts after the worker's one-time sanitize check can overwrite the
-  // assessment while the attachment renders. The caller re-verifies the
-  // generation/version state HERE — after the render, before dispatch — and
-  // a false result aborts retryably instead of emailing divergent copy.
+  const pendingAgreementAppend = await require('../closeout-pending-agreement').buildReportEmailPendingAgreementAppend({ recipients, service, data, reportUrl: fullReportUrl, db, logger });
+  // Post-render fence (codex P1 #3093 r36): re-verify assessment revision before dispatch.
   if (typeof verifyBeforeSend === 'function') {
     // Report WHICH assessment this render actually used (codex P1 #3135 r3).
     // The worker resolves the assessment before the render and the builder
@@ -892,7 +908,7 @@ async function sendServiceReportV1Email(recordId, {
           inspectionCreditNote,
           firstReport,
         }),
-        bodyAppend: joinBodyAppends(recipient.role === 'primary' ? offerLine : null, followUsLine()),
+        bodyAppend: reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }),
         recipientType: 'customer',
         recipientId: service.customer_id || null,
         triggerEventId: `service_report_ready:${recordId}:${recipient.role || 'recipient'}`,
@@ -926,6 +942,7 @@ async function sendServiceReportV1Email(recordId, {
       failed.push({ recipient, error: outcome.reason });
     }
   }
+  await postSendReportAgreementReminder(pendingAgreementAppend, templateOutcomes, service, data);
   let legacyRecipients = recipients;
   if (!sent.length && failed.length && failed.every(({ error }) => canFallbackFromTemplateEmailError(error))) {
     if (!legacyTemplateFallbackAllowed()) {
@@ -955,8 +972,7 @@ async function sendServiceReportV1Email(recordId, {
       attachedPdf: !!pdf,
     };
   } else if (sent.length) {
-    const partial = blocked.length ? `; ${blocked.length} blocked` : '';
-    logger.info(`[service-report-v1-email] Sent template service report ${recordId} to ${sent.length} recipient(s) for customer ${service.customer_id || 'unknown'}${partial}`);
+    logger.info(`[service-report-v1-email] Sent template service report ${recordId} to ${sent.length} recipient(s) for customer ${service.customer_id || 'unknown'}${blocked.length ? `; ${blocked.length} blocked` : ''}`);
     return {
       ok: true,
       messageId: emailMessageId(sent[0]) || null,
