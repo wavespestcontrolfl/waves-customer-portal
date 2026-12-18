@@ -29,13 +29,18 @@ const logger = require('./logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { phoneKeySql } = require('../middleware/spam-block');
 const { voiceKnownCallerPhoneExists } = require('../utils/known-caller-phone');
-const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { whereNotSandboxCall, VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('./voice-agent/relay-protocol');
 
 const READ_TIMEOUT_MS = 1500;
 const TALK_SECONDS = 30;
 const MESSAGE_SECONDS = 10;
 // Sandy's call outcomes.
 const AI_OUTCOMES = ['ai_handled', 'ai_transferred'];
+// Confirmed spam/vendor classifications that veto the remembered-caller bypass
+// at the phone-number level (owner 2026-12-18 "fix both"). Deliberately excludes
+// metadata->>'spam_route' so a real caller routed to voicemail who leaves a
+// genuine message can still earn the remembered bypass.
+const CONFIRMED_SPAM_DISPOSITIONS = Object.freeze(['vendor_logged', 'spam_discarded']);
 
 // Same key as phoneKeySql gives a stored column: '1' + last 10 for a US number.
 function callerKey(phone) {
@@ -81,6 +86,21 @@ const NO_SPEECH_SQL = String.raw`\[(VOICEMAIL|NO SPEECH)\]|\[Recording had no us
 // prod 2026-11-24 held one. Those prove nothing.
 const CARRIER_GREETING_SQL = String.raw`forwarded to (an automated voice messaging system|voice ?mail)|(person|party) you('re| are) (trying to reach|calling) is (not available|unavailable)|is not available\. at the tone|at the tone,? please record`;
 
+// Number-level veto SQL: any confirmed spam or sales-vendor inbound call for this
+// phone revokes the remembered-caller bypass (even if an earlier voicemail or
+// call was not yet classified as spam). Never keys on routing stamps like
+// metadata.spam_route so a real caller routed to voicemail can still earn trust.
+function confirmedSpamVetoSql() {
+  const dispPlaceholders = CONFIRMED_SPAM_DISPOSITIONS.map(() => '?').join(', ');
+  return `NOT EXISTS (SELECT 1 FROM call_log sp WHERE sp.direction = 'inbound'`
+    + ` AND COALESCE(sp.source, '') <> ? AND COALESCE(sp.source, '') <> ?`
+    + ` AND right(regexp_replace(sp.from_phone, '\\D', '', 'g'), 10) = ?`
+    + ` AND ${phoneKeySql('sp.from_phone')} = ?`
+    + ` AND (COALESCE(sp.processing_status, '') = 'spam'`
+    + ` OR COALESCE(sp.disposition, '') IN (${dispPlaceholders})`
+    + ` OR COALESCE(sp.metadata->>'is_spam', '') = 'true'))`;
+}
+
 // Inbound history only: a person the office called back is almost always on
 // a lead, and the lead check already lets them through.
 function rememberedRows(key) {
@@ -91,6 +111,11 @@ function rememberedRows(key) {
     // history read is an index lookup; the full key check follows.
     .whereRaw("right(regexp_replace(from_phone, '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
     .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key])
+    // Number-level spam/vendor veto: confirmed spam or vendor callers never
+    // earn a free screening bypass on callback.
+    .whereRaw(confirmedSpamVetoSql(), [
+      VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, key.slice(-10), key, ...CONFIRMED_SPAM_DISPOSITIONS,
+    ])
     // Sandy's time counts toward duration_seconds on a transfer, so any call
     // Sandy touched proves nothing here.
     .whereRaw(`COALESCE(call_outcome, '') NOT IN (${AI_OUTCOMES.map(() => '?').join(', ')})`, AI_OUTCOMES)
@@ -221,10 +246,12 @@ module.exports = {
   technicianRows,
   liveLeadRows,
   rememberedRows,
+  confirmedSpamVetoSql,
   onBoundedConnection,
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,
   AI_OUTCOMES,
+  CONFIRMED_SPAM_DISPOSITIONS,
   READ_TIMEOUT_MS,
   TALK_SECONDS,
   MESSAGE_SECONDS,

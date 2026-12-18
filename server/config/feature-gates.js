@@ -94,6 +94,7 @@
  *   GATE_CALL_SCREEN_SMART_SIGNALS=true (owner 2026-12-08 "smart lookup"; needs GATE_CALL_PRECONNECT_SCREEN: expands safe bypasses across all press-1 screening including STIR-B — customers across 5 slots, live leads, staff/active techs, Google Ask Maps 833, remembered callers, and staff-replied SMS threads — and screens risky unknowns via $0 behavioral/network signals: active 7-digit spam blocks, repeat/cross-line silent callers, prior undelivered non-landline SMS, toll-free lines, and 180-day cached nonFixedVoip; fails open on timeout/error. Read at call time via callScreenSmartSignalsLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOIP_LOOKUP=true (owner 2026-12-08 "smart lookup", ~$0.48-$0.80/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: runs Twilio Lookup v2 line_type_intelligence on cache miss/expiry with a hard 800 ms fail-open timeout and 180-day cache in phone_line_types, screening only nonFixedVoip and never landline/fixedVoip or broken-cache reads. Read at call time via callScreenVoipLookupLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOICE_KEY=true (owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello", ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN: plays opening + FL §934.03 recording/transcription disclosure before a single <Gather input="dtmf speech"> ("press 1 or say hello", 1-5 spoken words or any key passes; Gather #2 stays $0 DTMF-only fallback and retries failed/over-cap speech; disclosed=1 prevents double disclosure). Read at call time via callScreenVoiceKeyLive(); dark by default. Kill = unset.)
+ *   GATE_CALL_SCREEN_VOIP_C_VOICEMAIL=true (owner 2026-12-18 "fix both", $0/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: routes non-bypassed unknown out-of-area +1 NANP callers outside regional SWFL area codes 941/239/813/727/656/863 with BOTH STIR/SHAKEN C-level attestation (/-C$/) AND exact nonFixedVoip line type directly to Waves voicemail via buildSilentVoicemailTwiML instead of press-1, stopping live call-center reps from pressing 1 while letting any rare real caller leave a transcribed voicemail. Named kill-switch risk: a real caller routed to voicemail. Zero extra Twilio Lookups. Read at call time via callScreenVoipCVoicemailLive(); dark by default. Kill = unset.)
  *   GATE_LEAD_CALL_FALLBACK=true (owner 2026-12-14 "ok do your rec", ~$0.10-$0.20/mo: routes bare CALL replies during weekday office hours Mon-Fri 8 AM-5 PM ET to Virginia first (from WAVES_CSR_NUMBER_MAP / VIRGINIA_PHONE, 18 s timeout), falls back to Adam's cell if unanswered, and sends one 1-segment GSM-7 fallback text when the final staff ring goes unanswered (8 AM-8 PM ET, idempotent per root ring row, capped at <=3 automated outbound texts per phone in 24 h). Read at call time via leadCallFallbackLive(); dark by default; off = byte-identical Adam-only ring with no fallback text. Kill = unset.)
  *   GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT=true (owner 2026-12-14 "build now", $0/mo: adds a default-OFF tech toggle on single-service quotes and on the active On Site Waves Assessment job card so a customer accepting on site can choose "Treat today while tech is here" instead of booking a future day. Holds assessment auto-closeout for 30 minutes while armed (ends immediately if the tech starts another stop), creates a fresh paid Visit 1 already on_site via createScheduledService (preserving Oct 21 protection against adopting assessment rows), suppresses duplicate booking/reminder/arrival texts, quietly closes the original free assessment post-commit, and notifies the tech. Read at call time via estimateConvertOnsiteAssessmentLive(); dark by default. Kill = unset.)
  *   GATE_CUSTOMER_APP_NOTIFICATIONS=true (customer App first preferences, account device resolution; strict opt-in via gateEnvValue)
@@ -1987,6 +1988,12 @@ const gates = {
   // disclosure before a single <Gather input="dtmf speech"> (1-5 words or any
   // key passes; Gather #2 stays $0 DTMF-only fallback). Kill = unset.
   callScreenVoiceKey: process.env.GATE_CALL_SCREEN_VOICE_KEY === 'true',
+  // Smart Risk Shield out-of-area virtual-VoIP + STIR-C voicemail route (owner 2026-12-18
+  // "fix both", $0/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS;
+  // read at call time via callScreenVoipCVoicemailLive()). Routes non-bypassed unknown
+  // out-of-area +1 NANP callers (outside 941/239/813/727/656/863) with STIR-C AND exact
+  // nonFixedVoip straight to Waves voicemail instead of press-1. Kill = unset.
+  callScreenVoipCVoicemail: process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL === 'true',
   // CALL-reply Virginia-first routing + missed-CALL 1-segment GSM-7 fallback text
   // (owner 2026-12-14 "ok do your rec", ~$0.10-$0.20/mo; read at call time via
   // leadCallFallbackLive()). Rings Virginia first Mon-Fri 8 AM-5 PM ET, falls back
@@ -9775,3 +9782,14 @@ function sameDayReminderDigestLive(env = process.env) {
 }
 // GATE_SAME_DAY_REMINDER_DIGEST reader, on its own line so gate PRs never conflict.
 module.exports.sameDayReminderDigestLive = sameDayReminderDigestLive;
+
+// GATE_CALL_SCREEN_VOIP_C_VOICEMAIL read at CALL time (owner 2026-12-18 "fix both", DARK by default).
+// Strict 'true'. Routes non-bypassed unknown out-of-area +1 NANP callers (outside 941/239/813/727/656/863)
+// with BOTH STIR/SHAKEN C attestation (/-C$/) AND exact nonFixedVoip straight to Waves voicemail instead of
+// press-1 (requires GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS). $0/mo (zero extra Lookups).
+// Named kill-switch risk: a real caller routed to voicemail. Kill = unset.
+function callScreenVoipCVoicemailLive(env = process.env) {
+  return env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL === 'true';
+}
+// GATE_CALL_SCREEN_VOIP_C_VOICEMAIL reader, on its own line so gate PRs never conflict.
+module.exports.callScreenVoipCVoicemailLive = callScreenVoipCVoicemailLive;
