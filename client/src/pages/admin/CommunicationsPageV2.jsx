@@ -500,23 +500,27 @@ function shouldClosePendingThread(logData, openPhone) {
   return !logData.messages.some((message) => smsMessageThreadKey(message) === openKey);
 }
 
+// The extra row from the log's existing hasMore check anchors the next page.
+function consecutivePages(previous, next) {
+  return previous.replyVersion === next.replyVersion
+    && (previous.replyNextId === undefined || previous.replyNextId === (next.messages[0]?.id ?? null));
+}
+
 // One log response from several refreshed pages.
 export function mergeRefreshedLogPages(pages, loadedPageCount) {
-  const replyVersion = pages[0]?.replyVersion;
-  if (pages.some((data) => !validLogPage(data) || data.replyVersion !== replyVersion)) {
+  if (pages.some((data, i) => !validLogPage(data) || (i > 0 && !consecutivePages(pages[i - 1], data)))) {
     return { error: "One or more message pages could not be refreshed." };
   }
   return {
-    replyVersion,
+    replyVersion: pages[0]?.replyVersion, replyNextId: pages.at(-1)?.replyNextId,
     messages: mergeSmsMessages([], pages.flatMap((pageData) => pageData.messages)),
     hasMore: !!pages.at(-1)?.hasMore,
     page: pages.at(-1)?.page || loadedPageCount,
   };
 }
 
-// Only rebuild earlier pages if another staff member changed this list.
-// Reuse the newly fetched page and decline to mix versions mid-refresh.
-async function loadLogPages({ requested, pageAt, page, count, checkVersion, previousVersion }) {
+// Reuse the new page when a shift requires reloading earlier pages.
+async function loadLogPages({ requested, pageAt, page, count, previous }) {
   const refresh = async (last) => {
     const pages = await Promise.all(Array.from({ length: count }, (_, i) =>
       last && i + 1 === count ? last : pageAt(i)));
@@ -524,7 +528,7 @@ async function loadLogPages({ requested, pageAt, page, count, checkVersion, prev
   };
   if (count > page) return refresh();
   const next = await requested();
-  if (!checkVersion || !validLogPage(next) || previousVersion === next.replyVersion) return next;
+  if (!previous || !validLogPage(next) || consecutivePages(previous, next)) return next;
   return { ...await refresh(next), replacePages: true };
 }
 
@@ -1608,7 +1612,6 @@ function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, 
 }
 
 // The list may show previews. Only complete threads can enter the reader.
-// Previous rows can remain visible while a new search or filter loads.
 function useInboxThreads(inboxRows, blocked, hiddenReads, officeReplies) {
   const threads = useMemo(() => {
     const threadMap = {};
@@ -2057,12 +2060,13 @@ export function SmsTab({
         return adminFetch(`/admin/communications/log?${pageParams.toString()}`, { signal: controller.signal });
       },
       requested: () => adminFetch(logUrl, { signal: controller.signal }),
-      checkVersion: append && scope.excludeHandled, previousVersion: replyPages.loaded.current?.replyVersion,
+      previous: append && scope.excludeHandled && replyPages.loaded.current,
     });
-    const refreshingPending = refreshPendingPages && !append;
+    const refreshingPending = (data) => (refreshPendingPages && !append)
+      || (scope.excludeHandled && (options.returnPages > 1 || data?.replacePages));
     const logRequest = Promise.resolve(loadedPagesRequest).then(async (logData) => {
       if (
-        !refreshingPending
+        !refreshingPending(logData)
         || !logData?.hasMore
         || !validLogPage(logData)
       ) {
@@ -2122,11 +2126,11 @@ export function SmsTab({
           ? mergeSmsMessages(prev.filter((m) => !m.inboxPreview), loaded, { reconcileHousehold: !append })
           : loaded);
         if (options.open) setReadyToOpen(options.open);
-        if (refreshingPending && shouldClosePendingThread(logData, activeThreadRef.current?.contactPhone)) {
+        if (refreshingPending(logData) && shouldClosePendingThread(logData, activeThreadRef.current?.contactPhone)) {
           setActiveThread(null);
           setSmsView("threads");
         }
-        replyPages.commit(scope, logData.replyVersion);
+        replyPages.commit(scope, logData);
         smsPageRef.current = logData.page || page;
         setSmsPage(smsPageRef.current);
         setSmsHasMore(!!logData.hasMore);

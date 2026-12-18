@@ -24,8 +24,7 @@ function sameScope(a, b) {
   return a?.search === b.search && a.statusFilter === b.statusFilter && a.excludeHandled === b.excludeHandled;
 }
 
-// The shared phone list excludes Done, but desktop keeps that history. Both
-// the current request and the loaded pages must belong to the selected list.
+// Track requested and loaded lists separately. Only the phone list excludes Done.
 export function useReplyPages({ inbox, filter, search, request, loadSeq }) {
   const loaded = useRef(null);
   const pending = useRef(null);
@@ -40,8 +39,8 @@ export function useReplyPages({ inbox, filter, search, request, loadSeq }) {
     pending.current = { selected, pages: options.returnPages || options.page || 1 };
     return selected;
   };
-  const commit = (dataScope, replyVersion) => {
-    loaded.current = { ...dataScope, replyVersion };
+  const commit = (dataScope, { replyVersion, replyNextId }) => {
+    loaded.current = { ...dataScope, replyVersion, replyNextId };
     stale.current = false;
   };
   const onDone = (reload) => {
@@ -59,7 +58,8 @@ export function useReplyPages({ inbox, filter, search, request, loadSeq }) {
   };
   const nextPage = (rows, page) => {
     if (!sameScope(loaded.current, scope())) return {};
-    if (stale.current || rows.some((m) => m.inboxPreview)) return { returnPages: page + 1 };
+    // A history match can change search results without changing pending IDs.
+    if (stale.current || (loaded.current.excludeHandled && loaded.current.search) || rows.some((m) => m.inboxPreview)) return { returnPages: page + 1 };
     return { page: page + 1, append: true };
   };
   return { loaded, begin, commit, onDone, nextPage,

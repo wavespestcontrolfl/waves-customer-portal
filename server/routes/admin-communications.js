@@ -2412,18 +2412,19 @@ async function callHandler(req, res, next) {
 router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
 // The phone Needs reply list must drop Done peers before search or paging.
-// Other readers use the original unanswered history, including handled rows.
 async function inboxPendingRows(req, customerId) {
   const excludeHandled = req.techRole === 'admin' && !customerId && req.query.excludeHandled === 'true';
   const rows = await loadPendingSmsConversations({
     excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
   });
-  if (!excludeHandled) return { pending: rows };
-  const pending = openInboxRows(rows);
-  // A change to the pending set shifts offsets between taps. Return only a digest.
-  const ids = pending.map((row) => row.id).sort();
+  return { pending: excludeHandled ? openInboxRows(rows) : rows, excludeHandled };
+}
+
+function replyPaging(enabled, pendingIds, next) {
+  if (!enabled) return {};
+  const ids = [...pendingIds].sort();
   const replyVersion = require('node:crypto').createHash('sha256').update(ids.join(',')).digest('base64url');
-  return { pending, replyVersion };
+  return { replyVersion, replyNextId: next?.id ?? null };
 }
 
 // GET /api/admin/communications/log — SMS history (reads unified messages
@@ -2449,7 +2450,7 @@ router.get('/log', async (req, res, next) => {
       messageAlias: 'messages', conversationAlias: 'conversations',
       customerAlias: 'customers', legacyAlias: 'sms_response',
     });
-    let replyVersion;
+    let phoneReplies = false;
     let pendingIds = [];
     let pendingPeers = [];
 
@@ -2552,8 +2553,8 @@ router.get('/log', async (req, res, next) => {
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
-      const { pending, replyVersion: version } = await inboxPendingRows(req, customerId);
-      replyVersion = version;
+      const { pending, excludeHandled } = await inboxPendingRows(req, customerId);
+      phoneReplies = excludeHandled;
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);
       pendingPeers = [...new Set(pending.map((row) => row.peer).filter(Boolean))];
       // Shared-reader peers are derived from immutable event evidence. The
@@ -2681,7 +2682,8 @@ router.get('/log', async (req, res, next) => {
         media: m.media,
       };
     });
-    const payload = await logPage(req, messages, { replyVersion, page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
+    const boundary = replyPaging(phoneReplies, pendingIds, rowsPlusOne[effectiveLimit]);
+    const payload = await logPage(req, messages, { ...boundary, page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
     res.json(await require('../services/sms-household-link-admin').attachThreadHouseholdSuggestion(
       db, payload, { req, contactFilter, anchorSid, messages: payload.messages },
     ));

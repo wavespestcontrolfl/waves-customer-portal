@@ -1907,6 +1907,49 @@ it("offers Done for older chats in phone Needs reply from the list and reader, n
   expect(JSON.parse(action[1].body)).toMatchObject({ action: "done", conversationIds: ["conv-1"] });
 });
 
+it.each(["search", "history"])("rebuilds phone pages if %s moves a row without changing pending IDs", async (kind) => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  let shifted = false;
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    const index = shifted ? page : page + 1;
+    // The matching set can change above an otherwise stable page boundary.
+    const nextId = kind === "search" ? undefined : index + 1;
+    return response({ messages: [replyRow(index)], page, hasMore: true, replyVersion: "same", replyNextId: nextId });
+  };
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  if (kind === "search") {
+    fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Office" } });
+    await tick();
+  }
+  shifted = true;
+  fireEvent.click(phoneButton(/Load older conversations/)); await tick();
+  expect(screen.getByText("Question 1")).toBeVisible();
+  expect(screen.getByText("Question 2")).toBeVisible();
+});
+
+it.each([true, false])("confirms the open phone chat after replacing pages, still waiting %s", async (waiting) => {
+  vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
+  let shifted = false;
+  loadLog = (url) => {
+    const page = Number(url.searchParams.get("page"));
+    const replyVersion = shifted ? "after" : "before";
+    if (url.searchParams.has("phone")) return response({ messages: waiting ? [replyRow(1)] : [], page, replyVersion });
+    return response({ messages: [replyRow(shifted ? page + 1 : page)], page, hasMore: true, replyVersion });
+  };
+  phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
+  fireEvent.click(screen.getByText("Question 1")); await tick();
+  const before = logRequests().length;
+  shifted = true;
+  fireEvent.click(phoneButton(/Load older SMS history/)); await tick();
+  expect(logRequests().slice(before).filter(([url]) => String(url).includes("phone="))).toHaveLength(1);
+  if (waiting) expect(phoneButton("Done")).toBeEnabled();
+  else {
+    expect(screen.queryAllByText("Question 1")).toHaveLength(0);
+    expect(screen.getByText("Question 2")).toBeVisible();
+  }
+});
+
 it("reconciles earlier phone reply pages when another staff member finishes a chat", async () => {
   vi.setSystemTime(new Date("2026-12-18T14:00:00Z"));
   let shifted = false;

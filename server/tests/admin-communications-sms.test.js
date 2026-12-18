@@ -2789,7 +2789,7 @@ describe('admin communications SMS route', () => {
 
   test.each([['', ['9415550100', '9415550101']], ['&excludeHandled=true', ['9415550101']]])(
     'only the office phone filter drops Done before paging (%s)', async (flag, peers) => {
-      const builder = makeQueryBuilder([]);
+      const builder = makeQueryBuilder([smsMessageRow({ id: 'b' }), smsMessageRow({ id: 'older' })]);
       db.mockReturnValue(builder);
       const question = { source: 'canonical', message_body: 'Please call me?', created_at: new Date('2026-12-17T15:00:00Z') };
       db.raw.mockImplementation(async (sql) => (
@@ -2800,13 +2800,16 @@ describe('admin communications SMS route', () => {
           ] } : { rows: [] }
       ));
       await withServer(async (baseUrl) => {
-        const res = await fetch(`${baseUrl}/admin/communications/log?needsResponse=true${flag}`, {
+        const res = await fetch(`${baseUrl}/admin/communications/log?needsResponse=true&limit=1${flag}`, {
           headers: { Authorization: 'Bearer admin' },
         });
         expect(res.status).toBe(200);
         const body = await res.json();
-        if (flag) expect(body.replyVersion).toEqual(expect.any(String));
-        else expect(body).not.toHaveProperty('replyVersion');
+        if (flag) expect(body).toMatchObject({ replyVersion: expect.any(String), replyNextId: 'older' });
+        else {
+          expect(body).not.toHaveProperty('replyVersion');
+          expect(body).not.toHaveProperty('replyNextId');
+        }
         expect(builder.whereRaw).toHaveBeenCalledWith(expect.stringContaining('= ANY (?::text[])'), [peers]);
       });
     },
