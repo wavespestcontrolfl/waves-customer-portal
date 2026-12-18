@@ -18,7 +18,7 @@ const logger = require('../logger');
 const sendgrid = require('../sendgrid-mail');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
-const { toDateStr } = require('./dates');
+const { toDateStr, shiftDateStr } = require('./dates');
 const { heldSqlGuard } = require('../visit-hold');
 const { stampedDivergesSql } = require('../stamped-address');
 const {
@@ -467,8 +467,8 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
       AND s.status IN ('pending', 'confirmed')
       ${heldSqlGuard('s')}
     ORDER BY s.scheduled_date, s.window_start, s.id
-  `, [todayEt, horizonEnd]);
-  const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true });
+  `, [shiftDateStr(todayEt, -1), horizonEnd]);
+  const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true, minDate: todayEt });
   return { rows: await verifyDbSharedOverlapCandidates(conn, candidates) };
 }
 

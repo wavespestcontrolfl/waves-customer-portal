@@ -856,7 +856,7 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       },
     };
     await nightlyAuditEmail._private.queryScheduledOverlaps(fakeConn, '2026-12-18', '2027-01-17');
-    expect(capturedBindings).toEqual(['2026-12-18', '2027-01-17']);
+    expect(capturedBindings).toEqual(['2026-12-17', '2027-01-17']);
     expect(capturedSql).toContain('s.reservation_service_mix');
     expect(capturedSql).toContain('s.estimated_duration_minutes');
     expect(capturedSql).toContain('s.property_id');
@@ -2084,6 +2084,88 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(nonAlignedStart).toHaveLength(1);
       expect(nonAlignedStart[0].physical_hour_ok).toBe(false);
       expect(nightlyAuditEmail.isApprovedSharedOverlap(nonAlignedStart[0])).toBe(false);
+
+      // Merged 9 AM occupancy (2x 40m at same property with slightly different coords -> 10:20) blocks 10 AM shared-hour approval
+      const mergedBlocksShared = findScheduledOverlaps([
+        {
+          id: 'mbs-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 40,
+          lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mbs-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 40,
+          lat: 27.405, lng: -82.505, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mbs-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 30,
+          lat: 27.410, lng: -82.510, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'mbs-4', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 30,
+          lat: 27.411, lng: -82.511, customer_name: 'Jordan Park',
+        },
+      ]);
+      expect(mergedBlocksShared.some((r) => (r.id_a === 'mbs-3' && r.id_b === 'mbs-4') || (r.id_a === 'mbs-4' && r.id_b === 'mbs-3'))).toBe(true);
+      expect(mergedBlocksShared.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+
+      // Mixed grouped (2x 30m in visit_id = 2h span) + ungrouped (2x 15m = 30m work) occupies 09:00-11:00, NOT 09:00-12:00 (no false 11 AM alert)
+      const mixedGroupUngrouped = findScheduledOverlaps([
+        {
+          id: 'mgu-g1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-mix', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mgu-g2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-mix', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mgu-u1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 15,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mgu-u2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 15,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mgu-11am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(mixedGroupUngrouped).toHaveLength(0);
+
+      // Overnight job (23:00-01:00 on Dec 30) spills into Dec 31 00:00-01:00 and catches midnight booking (including across minDate boundary)
+      const overnightSpill = findScheduledOverlaps([
+        {
+          id: 'ov-prev-daytime', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c9', property_id: 'prop-9',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Taylor Ross',
+        },
+        {
+          id: 'ov-prev-daytime-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c10', property_id: 'prop-10',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Morgan Shaw',
+        },
+        {
+          id: 'ov-night', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '23:00:00', window_end: '01:00:00', estimated_duration_minutes: 120,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ov-next', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '00:00:00', window_end: '01:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Riley Chen',
+        },
+      ], { minDate: '2026-12-31' });
+      expect(overnightSpill).toHaveLength(1);
+      expect(overnightSpill[0]).toMatchObject({ scheduled_date: '2026-12-31', id_a: 'ov-next', id_b: 'ov-night', physical_hour_ok: false });
 
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([
