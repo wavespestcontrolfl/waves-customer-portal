@@ -4,7 +4,7 @@ import { cleanup, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearStaffDeviceData } from "../lib/adminAuth";
 import {
-  forgetPhoneLists, PhoneListPreview, switchPhoneTab, usePhoneListPosition, usePhoneListReturn,
+  forgetPhoneLists, PhoneListPreview, switchPhoneTab, usePhoneListPosition, usePhoneListReturn, useRecentDays,
 } from "./usePhoneListReturn";
 
 const user = { id: "staff-one", role: "admin" };
@@ -106,4 +106,20 @@ it("retapping the tab scrolls to the top without saving a position", () => {
   switchPhoneTab(true);
   expect(main.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
   expect(read()).toBeNull();
+});
+
+it("previews only the selected recent day for this staff session", () => {
+  const labels = vi.fn(() => [{ id: "visit", name: "Example", detail: "9 AM" }]);
+  const { result, rerender } = renderHook(({ date, ready, context }) => useRecentDays({ outlet: context, date, ready, getRows: labels }),
+    { initialProps: { date: options.date, ready: true, context: outlet } });
+  rerender({ date: "2026-12-19", ready: false, context: outlet });
+  expect(result.current).toBeNull();
+  rerender({ date: options.date, ready: false, context: outlet });
+  expect(result.current.rows[0].name).toBe("Example");
+  rerender({ date: options.date, ready: false, context: { ...outlet, user: { ...user, id: "another" } } });
+  expect(result.current).toBeNull();
+  clearStaffDeviceData();
+  rerender({ date: options.date, ready: false, context: outlet });
+  expect(result.current).toBeNull();
+  expect(labels).toHaveBeenCalledTimes(1);
 });

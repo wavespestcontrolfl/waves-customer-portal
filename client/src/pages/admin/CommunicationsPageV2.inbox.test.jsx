@@ -1662,3 +1662,75 @@ it.each(["unread", "alert"])("keeps the older %s visible in a long phone convers
   await tick(4000);
   expect(screen.getByText("History item 1")).toBeVisible();
 });
+
+function phoneInbox(path = "/admin/communications") {
+  render(<MemoryRouter initialEntries={[path]}><Routes>
+    <Route element={<Outlet context={{ user: { id: "fixture", role: "admin" }, phoneLists: true }} />}>
+      <Route path="*" element={<SmsTab active />} />
+    </Route>
+  </Routes></MemoryRouter>);
+}
+
+const previewRow = { ...inbound("a", undefined), previewText: "Short preview", inboxPreview: true, isRead: false };
+
+it("opens only a complete phone thread and acknowledges it after the detail response", async () => {
+  let resolve;
+  loadLog = (url) => {
+    expect(url.searchParams.get("view")).toBe("inbox");
+    return url.searchParams.get("expandId") === "a" ? new Promise((done) => { resolve = done; })
+      : response({ inboxRows: [previewRow], page: 1 });
+  };
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByText("Short preview"));
+  await tick();
+  expect(screen.getByText("Opening conversation…")).toBeVisible();
+  expect(readPosts("/messages/read")).toHaveLength(0);
+  expect(document.querySelector(".staff-conversation-header")).toBeNull();
+  resolve(response({ inboxRows: [{ ...inbound("a", "Complete request"), isRead: false }], page: 1 }));
+  await tick();
+  expect(document.getElementById("sms-message-a")).toHaveTextContent("Complete request");
+  expect(readPosts("/messages/read")).toHaveLength(1);
+});
+
+it.each([
+  ["partial", [previewRow]],
+  ["moved", [{ ...inbound("a", "Changed phone", "+19415550101"), isRead: false }]],
+  ["missing", [{ ...inbound("other", "Wrong record"), isRead: false }]],
+])("never opens or acknowledges a %s inbox result", async (_, inboxRows) => {
+  loadLog = (url) => response({ inboxRows: url.searchParams.has("expandId") ? inboxRows : [previewRow], page: 1 });
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByText("Short preview")); await tick();
+  expect(screen.getByText(/This conversation changed/)).toBeInTheDocument();
+  expect(document.querySelector(".staff-conversation-header")).toBeNull();
+  expect(readPosts("/messages/read")).toHaveLength(0);
+});
+
+it("ignores a delayed phone detail after Back and searches full history", async () => {
+  let resolve;
+  loadLog = (url) => {
+    if (url.searchParams.has("expandId")) return new Promise((done) => { resolve = done; });
+    if (url.searchParams.get("search")) return response({ messages: [inbound("b", "Older text")] });
+    return response({ inboxRows: [previewRow], page: 1 });
+  };
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByText("Short preview")); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+  resolve(response({ inboxRows: [{ ...inbound("a", "Late text"), isRead: false }] }));
+  await tick();
+  expect(screen.getByText("Short preview")).toBeVisible();
+  expect(readPosts("/messages/read")).toHaveLength(0);
+  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "Older" } });
+  await tick();
+  expect(logRequests().at(-1)[0]).not.toContain("view=inbox");
+  expect(screen.getByText("Older text")).toBeVisible();
+});
+
+it("upgrades both pages from a phone preview when loading older conversations", async () => {
+  loadLog = (url) => url.searchParams.has("view") ? response({ inboxRows: [previewRow], hasMore: true, page: 1 })
+    : response({ messages: [url.searchParams.get("page") === "1" ? inbound("a", "Full first") : inbound("b", "Full second", "+19415550101")] });
+  phoneInbox(); await tick();
+  fireEvent.click(screen.getByRole("button", { name: /Load older conversations/ })); await tick();
+  expect(screen.getByText("Full first")).toBeVisible();
+  expect(screen.getByText("Full second")).toBeVisible();
+  expect(screen.queryByText("Short preview")).toBeNull();
+});
