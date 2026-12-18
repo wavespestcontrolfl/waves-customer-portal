@@ -8,6 +8,7 @@ import { accessLinesOf } from '../../lib/schedule-access';
 import { shortAddress } from '../../pages/tech/visitBrief';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import { customerMessageHref } from './customerMessageHref';
+import { compactDayStop } from './visitActions';
 import { NOT_OCCUPYING } from './openHours';
 import './RouteFocus.css';
 
@@ -53,7 +54,17 @@ export function selectRouteFocus(params) {
     return { kind: 'multi_active', stops: activeStops, onSiteCount, enRouteCount: activeStops.length - onSiteCount, doneCount, totalCount, leftCount: remaining.length };
   }
   if (!remaining.length || !isUnambiguousSingleTech(sorted, remaining)) return null;
-  return { kind: 'next', stop: remaining[0], doneCount, totalCount, leftCount: remaining.length };
+  return { kind: 'next', stop: remaining[0], firstInList: remaining[0] === sorted[0], doneCount, totalCount, leftCount: remaining.length };
+}
+
+// DaySegment uses this same sort and only interleaves hours and reminders.
+// Never replace the summary when an earlier service or a closeout needs attention.
+export function selectRouteLayout(params) {
+  const focus = selectRouteFocus(params);
+  if (!params.compactDay || params.verifiedRole !== 'admin' || focus?.kind !== 'next' || !focus.firstInList) return { focus };
+  const { stop } = focus;
+  if (!compactDayStop(stop, params.date) || !stop.address || (params.owesCompletion && params.services.some(params.owesCompletion))) return { focus };
+  return { focus, inlineVisit: { stop, notes: accessNotesOf(stop) } };
 }
 
 function stopStatusMeta(kind, stop) {
@@ -189,13 +200,13 @@ function VisitCard({ focus, isMobile, verifiedRole, onReviewVisit, onViewStop, o
   );
 }
 
-function RouteShortcuts({ focus, unread, services, owesCompletion, onReviewVisit }) {
+function RouteShortcuts({ focus, inlineVisit, unread, services, owesCompletion, onReviewVisit }) {
   const owed = owesCompletion ? services.filter(owesCompletion) : [];
   const next = focus.next;
   if (!next && !owed.length && !unread) return null;
   return (
-    <div className="route-shortcuts">
-      {Boolean(unread || owed.length) && <h3>Needs attention</h3>}
+    <div className={inlineVisit ? 'route-shortcuts phone-today-alerts' : 'route-shortcuts'}>
+      {Boolean(unread || owed.length) && <h3 className={inlineVisit ? 'sr-only' : undefined}>Needs attention</h3>}
       {unread > 0 && (
         <Link to="/admin/communications?needsResponse=true#tab=sms">
           <MessageCircle aria-hidden="true" size={19} />
@@ -235,10 +246,11 @@ export function PendingDayControls({ date, onShiftDay, onToday }) {
   );
 }
 
-export default function RouteFocus({ children, ...props }) {
+export default function RouteFocus({ children, layout, ...props }) {
   const [expanded, setExpanded] = useState(false);
-  const focus = selectRouteFocus(props);
+  const { focus, inlineVisit } = layout ?? selectRouteLayout(props);
   if (!focus) return children ?? null;
+  if (inlineVisit) return <>{children}<RouteShortcuts {...props} focus={focus} inlineVisit={inlineVisit} /></>;
   const compact = props.isMobile && Boolean(children);
   return <>
     <VisitCard {...props} focus={focus} />
