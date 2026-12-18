@@ -16,6 +16,7 @@ const { HQ, resolveGeo } = require('./geo');
 const { stopPlanningMinutes } = require('./route-model');
 const { isEligibleForAutoDispatch, lapsedPlanKeys, planKey } = require('./eligibility');
 const { clampHardDateBounds } = require('./placement-guards');
+const { isPackageFollowupVisit } = require('./package-followup-guard');
 const { getAutoDispatchConfig } = require('./config');
 const routeTiers = require('./route-tiers');
 const flexTier = require('./flex-tier');
@@ -140,7 +141,7 @@ function withinOwnFreeze(row, nowDate) {
 function rowBaseLocked(row, guards) {
   if (row.auto_dispatch_locked || row.auto_dispatch_excluded || row.customer_asked_time) return true;
   if (row.customer_pick_by && new Date(row.customer_pick_by).getTime() > guards.nowDate.getTime()) return true;
-  if (isAssessmentVisit(row) || withinOwnFreeze(row, guards.nowDate)) return true;
+  if (isAssessmentVisit(row) || isPackageFollowupVisit(row) || withinOwnFreeze(row, guards.nowDate)) return true;
   return !isEligibleForAutoDispatch(row, {
     today: guards.todayEt,
     lockWindowDays: guards.config.lockWindowDays,
@@ -216,8 +217,8 @@ async function loadPerDateLocks(conn, rows, nowDate) {
   const proofreaderIds = new Set(); const manualSmsIds = new Set(); let failed = false;
   for (const [d, list] of byDate.entries()) {
     const [held, smsLocked] = await Promise.all([
-      loadProofreaderHoldIds(conn, list, d).catch(() => { failed = true; return new Set(list.map((r) => r.id)); }),
-      loadManualSmsTimePromiseIds(conn, list, d, nowDate).catch(() => { failed = true; return new Set(list.map((r) => r.id)); }),
+      loadProofreaderHoldIds(conn, list, d, { throwOnError: true }).catch(() => { failed = true; return new Set(list.map((r) => r.id)); }),
+      loadManualSmsTimePromiseIds(conn, list, d, nowDate, { throwOnError: true }).catch(() => { failed = true; return new Set(list.map((r) => r.id)); }),
     ]);
     for (const id of held) proofreaderIds.add(String(id));
     for (const id of smsLocked) manualSmsIds.add(String(id));
@@ -328,23 +329,31 @@ function checkDayHourlyPlacements(dayMoves, day, dayRows, blocks, rowById, now) 
     if (!units.has(k)) units.set(k, []);
     units.get(k).push(r);
   }
-  const simRows = dayRows.map(withResolvedGeo);
+  const simRows = dayRows.map((r) => ({ ...withResolvedGeo(r), technician_id: day.technicianId }));
   const shiftStart = day.shiftStartMin ?? 8 * 60;
   const shiftEnd = day.shiftEndMin ?? 17 * 60;
   for (const unitRows of units.values()) {
     const head = withResolvedGeo(unitRows[0]);
     const dur = unitRows.reduce((s, r) => s + stopPlanningMinutes(r), 0);
-    const target = { ...head, visit_id: null };
+    const target = { ...head, technician_id: day.technicianId, visit_id: null, estimated_duration_minutes: dur, planning_exempt: true };
     const ctx = {
       target, rows: simRows, date: day.date, now, grouped: false, activeTarget: false, activeStop: null,
       prospective: true, insertTarget: true, placedAt: null, routeOrderPinned: false,
       blocks, home: day.startPoint || HQ, preserveCapacity: true,
     };
     const { placements } = enumerateArrivalPlacements(ctx, {
-      durationMinutes: dur, earliestStartMin: shiftStart, latestServiceEndMin: shiftEnd, dayEndMin: Math.max(shiftEnd, 18 * 60),
+      durationMinutes: dur, earliestStartMin: shiftStart, departureMin: shiftStart,
+      latestServiceEndMin: shiftEnd, shiftEndMin: shiftEnd, dayEndMin: Math.max(shiftEnd, 18 * 60),
     });
     if (!placements.length) { unitRows.forEach((r) => rejected.push(String(r.id))); continue; }
-    simRows.push({ ...target, id: `shadow:${target.id}`, scheduled_date: day.date, technician_id: day.technicianId, window_start: placements[0].windowStart, window_end: placements[0].windowEnd, route_order: null });
+    const groupVisitId = unitRows.length > 1 ? `shadow:${head.id}` : null;
+    for (const member of unitRows) {
+      simRows.push({
+        ...withResolvedGeo(member), id: `shadow:${member.id}`, visit_id: groupVisitId,
+        scheduled_date: day.date, technician_id: day.technicianId,
+        window_start: placements[0].windowStart, window_end: placements[0].windowEnd, route_order: null,
+      });
+    }
   }
   return rejected;
 }

@@ -159,5 +159,27 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       new Date('2026-12-18T09:40:00Z'),
     );
     expect(rejected.has('mover')).toBe(true);
+
+    // Co-visit pair preserves aggregate work duration in simRows and honors technician shiftEndMin
+    const shortShiftSnap = {
+      rawRows: [
+        { id: 'co-1', visit_id: 'vg-1', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', estimated_duration_minutes: 60, lat: 27.588, lng: -82.426, customer_id: 'c-1', service_type: 'Custom A' },
+        { id: 'co-2', visit_id: 'vg-1', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', estimated_duration_minutes: 60, lat: 27.588, lng: -82.426, customer_id: 'c-1', service_type: 'Custom B' },
+        { id: 'next-m', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '10:00', window_end: '11:00', estimated_duration_minutes: 60, lat: 27.589, lng: -82.425, customer_id: 'c-2', service_type: 'Custom C' },
+      ],
+      dayBlocks: [],
+      // Shift 08:00-11:00 (180 min) can fit the 120-min co-visit pair (plus travel from HQ) but NOT another 60-min stop after it
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 11 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+    };
+    const coRej = findHourlyInfeasibleIds(
+      [
+        { serviceId: 'co-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+        { serviceId: 'co-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+        { serviceId: 'next-m', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+      ],
+      shortShiftSnap,
+      new Date('2026-12-18T09:40:00Z'),
+    );
+    expect(coRej.has('next-m')).toBe(true);
   });
 });
