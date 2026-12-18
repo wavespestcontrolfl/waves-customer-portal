@@ -848,7 +848,7 @@ function singleMoveStamp(row, newDate, source) {
 const DATE_EXCEPTION_CLEAR = {
   date_exception: false, date_exception_source: null, date_exception_at: null, date_exception_cadence_date: null,
 };
-const hasFieldWork = (row) => Boolean(row && (row.arrived_at || row.completed_at || row.check_in_time));
+const hasFieldWork = (row) => Boolean(row && (row.arrived_at || row.completed_at || row.check_in_time || row.actual_start_time));
 
 function seriesMoveFieldWorkIds(siblings, carry) {
   const partners = carry?.byVisit ? [...carry.byVisit.values()].flatMap((e) => e?.partners || []) : [];
@@ -3190,7 +3190,7 @@ class SmartRebooker {
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
         });
         await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, initiatedBy, arrivedAt: service.arrived_at || service.check_in_time, completedAt: service.completed_at, trx,
+          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, initiatedBy, arrivedAt: service.arrived_at || service.check_in_time || service.actual_start_time, completedAt: service.completed_at, trx,
         });
       }
     });
