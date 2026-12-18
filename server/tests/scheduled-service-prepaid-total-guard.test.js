@@ -217,10 +217,12 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
       };
     });
     try {
+      await expect(assertPrepaymentSafeUnderLock(makeTrx(null), makeInvoice({ status: 'processing' })))
+        .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_COLLECTIBLE' });
       await expect(assertPrepaymentSafeUnderLock(makeTrx({ id: 'pay-disp-1' }), makeInvoice()))
         .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_DISPUTE_OPEN' });
       await expect(assertPrepaymentSafeUnderLock(makeTrx(null), makeInvoice()))
-        .rejects.toMatchObject({ code: 'STRIPE_CHARGE_IN_PROGRESS' });
+        .rejects.toMatchObject({ statusCode: 409, code: 'STRIPE_CHARGE_IN_PROGRESS' });
     } finally {
       spy.mockRestore();
     }

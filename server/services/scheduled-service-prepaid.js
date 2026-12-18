@@ -108,13 +108,36 @@ async function guardOpenPaymentIntentBeforePrepaid(dbConn, invoice, svc, logTag 
   return { skip: false, ok: true, piId: guard.piId };
 }
 
-// Verifies inside the invoice row lock that no saved-card charge attempt is
-// still pending/ambiguous and no unresolved card dispute sits on this invoice
-// (matching invoice-manual-payment.js:176-180). Throws a 409 error when blocked.
+const NON_COLLECTIBLE_FOR_PREPAID = new Set([
+  'paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled',
+]);
+const RECONCILIATION_CONFLICT_CODES = new Set([
+  'STRIPE_CHARGE_IN_PROGRESS', 'STRIPE_AMBIGUOUS_OUTCOME', 'DEPOSIT_RECONCILIATION_REQUIRED',
+]);
+
+// Verifies inside the invoice row lock that the invoice is still collectible
+// (not processing/settled/void), no saved-card charge attempt is pending or
+// ambiguous, and no unresolved card dispute sits on this invoice.
 async function assertPrepaymentSafeUnderLock(trx, lockedInvoice) {
   if (!lockedInvoice?.id) return;
+  const status = String(lockedInvoice.status || '').trim().toLowerCase();
+  if (NON_COLLECTIBLE_FOR_PREPAID.has(status)) {
+    const err = new Error(`Invoice is ${status} and cannot accept a prepayment right now.`);
+    err.status = 409;
+    err.statusCode = 409;
+    err.code = 'INVOICE_NOT_COLLECTIBLE';
+    throw err;
+  }
   const { assertNoInvoiceChargeReconciliationPending } = require('./stripe');
-  await assertNoInvoiceChargeReconciliationPending(lockedInvoice.id, trx);
+  try {
+    await assertNoInvoiceChargeReconciliationPending(lockedInvoice.id, trx);
+  } catch (err) {
+    if (RECONCILIATION_CONFLICT_CODES.has(err?.code)) {
+      err.status = 409;
+      err.statusCode = 409;
+    }
+    throw err;
+  }
   const openDispute = await trx('payments')
     .whereRaw("(metadata->>'dispute_invoice_id' = CAST(? AS text) OR metadata->>'invoice_id' = CAST(? AS text))", [lockedInvoice.id, lockedInvoice.id])
     .whereRaw("((status = 'disputed' AND metadata->>'dispute_final' IS NULL) OR metadata->>'dispute_final' IN ('won', 'warning_closed'))")
