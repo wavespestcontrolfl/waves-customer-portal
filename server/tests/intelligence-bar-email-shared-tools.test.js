@@ -63,6 +63,12 @@ describe('classifyEmailDeliveryStatus & draft labeling', () => {
       cc_address: '',
       bcc_address: '',
     })).toEqual({ is_draft: false, delivery_status: 'received' });
+    expect(classifyEmailDeliveryStatus(['SENT', 'INBOX'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'contact@wavespestcontrol.com',
+      cc_address: null,
+      bcc_address: null,
+    })).toEqual({ is_draft: false, delivery_status: 'unknown' });
     expect(classifyEmailDeliveryStatus(['SENT'], {
       from_address: 'Waves <contact@wavespestcontrol.com>',
       to_address: 'contact@wavespestcontrol.com',
@@ -113,7 +119,8 @@ describe('classifyEmailDeliveryStatus & draft labeling', () => {
       },
       {
         id: 'e3', from_name: 'Waves Office', from_address: 'contact@wavespestcontrol.com',
-        to_address: 'contact@wavespestcontrol.com', subject: '[EA-1] Self control note',
+        to_address: 'contact@wavespestcontrol.com', cc_address: '', bcc_address: '',
+        subject: '[EA-1] Self control note',
         body_text: 'approved', received_at: '2026-12-04T18:55:00Z',
         classification: null, has_attachments: false, customer_id: null,
         label_ids: ['SENT', 'INBOX'], auto_action: null,

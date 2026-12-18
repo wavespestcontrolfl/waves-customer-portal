@@ -63,7 +63,7 @@ Use for: "what came in today?", "morning inbox briefing", "any urgent emails?", 
   },
   {
     name: 'search_emails',
-    description: `Search emails by sender, subject, body content, category, or date range. Check is_draft and delivery_status on each row: delivery_status="sent" means an outbound sent message (SENT without INBOX; SENT+INBOX self-addressed mail is "received"); is_draft=true (delivery_status="draft_snapshot") is a historical Gmail draft snapshot, never a sent reply, and does not prove the draft is still pending in Gmail Drafts (deleted/superseded drafts keep their stored DRAFT label — check the thread for a later "sent" row).
+    description: `Search emails by sender, subject, body content, category, or date range. Check is_draft and delivery_status on each row: "sent" means a SENT message with an external recipient; "received" means inbound or confirmed self-only mail; "unknown" means delivery scope could not be confirmed (e.g., incomplete legacy Cc/Bcc headers); is_draft=true (delivery_status="draft_snapshot") is a historical Gmail draft snapshot, never a sent reply, and does not prove the draft is still pending in Gmail Drafts (check the thread for a later "sent" row).
 Use for: "find the SiteOne invoice from last week", "emails from Henderson", "show me all lead inquiries this month", "any emails about termite"`,
     input_schema: {
       type: 'object',
@@ -80,7 +80,7 @@ Use for: "find the SiteOne invoice from last week", "emails from Henderson", "sh
   },
   {
     name: 'get_email_thread',
-    description: `Get a full email conversation thread. Shows all messages in order with bodies and delivery_status ("received", "sent" for SENT without INBOX, or "draft_snapshot" for a historical Gmail draft snapshot). Never report is_draft=true rows as sent replies, and do not claim a draft_snapshot is still sitting pending in Gmail Drafts because discarded or superseded drafts retain their stored DRAFT label.
+    description: `Get a full email conversation thread. Shows all messages in order with bodies and delivery_status ("received", "sent" for SENT mail with external recipients, "unknown" when recipient capture is incomplete, or "draft_snapshot" for a historical Gmail draft snapshot). Never report is_draft=true or "unknown" rows as confirmed sent replies, and do not claim a draft_snapshot is still sitting pending in Gmail Drafts because discarded or superseded drafts retain their stored DRAFT label.
 Use for: "show me the conversation with Henderson", "pull up that SiteOne thread", "what did we say to the customer who asked about lawn care?"`,
     input_schema: {
       type: 'object',
@@ -376,10 +376,10 @@ function classifySentRecipientScope(row, hasInbox) {
   const fromSet = new Set(froms);
   const known = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
   if (known.some((addr) => !fromSet.has(addr))) return 'sent';
-  if (hasInbox) return 'received';
   const complete = capturedRecipients(row);
   if (!complete) return 'unknown';
-  return complete.length > 0 && complete.every((addr) => fromSet.has(addr)) ? 'received' : 'sent';
+  if (complete.length > 0 && complete.every((addr) => fromSet.has(addr))) return 'received';
+  return hasInbox ? 'received' : 'sent';
 }
 
 function classifyEmailDeliveryStatus(labelIds, row = null) {
