@@ -97,6 +97,22 @@ function Row({ label, value, strong, note, testId }) {
   );
 }
 
+function PeriodBadges({ sheet }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <strong>{sheet.period.label}</strong>
+      <span className="text-sm text-ink-secondary">Due {readableDate(sheet.due_date)}</span>
+      {sheet.filing?.status === "skipped" && <Badge tone="neutral">Skipped</Badge>}
+      {sheet.late && <Badge tone="alert">Late</Badge>}
+      {sheet.period.in_progress && <Badge tone="warn">In progress</Badge>}
+    </div>
+  );
+}
+
+const DOR_FILING_NOTE = (
+  <div className="text-sm text-ink-secondary">File on the Florida Department of Revenue site and copy these numbers across. Enter the "less" lines as positive amounts, as shown.</div>
+);
+
 function FilingBox({ sheet, busy, onMarkFiled }) {
   const { filing, lines } = sheet;
   const [filedDate, setFiledDate] = useState(() => etDateString());
@@ -104,15 +120,31 @@ function FilingBox({ sheet, busy, onMarkFiled }) {
   const [confirmation, setConfirmation] = useState("");
   const [amountError, setAmountError] = useState("");
   if (!filing) {
-    return <div className="text-sm text-ink-secondary">No filing calendar row for this period, so it cannot be marked filed here.</div>;
+    return (
+      <>
+        {DOR_FILING_NOTE}
+        <div className="text-sm text-ink-secondary">No filing calendar row for this period, so it cannot be marked filed here.</div>
+      </>
+    );
+  }
+  if (filing.status === "skipped") {
+    return (
+      <div className="flex flex-col gap-1 text-sm text-ink-secondary" data-testid="filing-skipped">
+        <strong>Skipped</strong>
+        <div>This filing period is marked skipped and does not need a return here.</div>
+      </div>
+    );
   }
   if (filing.status === "filed" || filing.status === "paid") {
     return (
-      <div className="flex flex-col gap-1 text-sm" data-testid="filing-done">
-        <strong>Filed {filing.filed_date}</strong>
-        <div>Amount paid: {money(filing.amount_paid)}</div>
-        {filing.confirmation_number && <div>Confirmation number: {filing.confirmation_number}</div>}
-      </div>
+      <>
+        {DOR_FILING_NOTE}
+        <div className="flex flex-col gap-1 text-sm" data-testid="filing-done">
+          <strong>Filed {filing.filed_date}</strong>
+          <div>Amount paid: {money(filing.amount_paid)}</div>
+          {filing.confirmation_number && <div>Confirmation number: {filing.confirmation_number}</div>}
+        </div>
+      </>
     );
   }
   const submit = (e) => {
@@ -134,18 +166,21 @@ function FilingBox({ sheet, busy, onMarkFiled }) {
     });
   };
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2">
-      <strong>Mark filed</strong>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input aria-label="Filed date" type="date" className="flex-1 min-w-[160px]" disabled={busy} value={filedDate} onChange={(e) => setFiledDate(e.target.value)} />
-        <Input aria-label="Amount paid" inputMode="decimal" className="flex-1 min-w-[140px]" disabled={busy} value={amount} onChange={(e) => setAmount(e.target.value)} />
-        <Input aria-label="Confirmation number" placeholder="Confirmation number" className="flex-1 min-w-[180px]" disabled={busy} value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
-      </div>
-      {amountError && <ActionFeedback error>{amountError}</ActionFeedback>}
-      <div>
-        <Button type="submit" variant="primary" disabled={busy}>Mark filed</Button>
-      </div>
-    </form>
+    <>
+      {DOR_FILING_NOTE}
+      <form onSubmit={submit} className="flex flex-col gap-2">
+        <strong>Mark filed</strong>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input aria-label="Filed date" type="date" className="flex-1 min-w-[160px]" disabled={busy} value={filedDate} onChange={(e) => setFiledDate(e.target.value)} />
+          <Input aria-label="Amount paid" inputMode="decimal" className="flex-1 min-w-[140px]" disabled={busy} value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <Input aria-label="Confirmation number" placeholder="Confirmation number" className="flex-1 min-w-[180px]" disabled={busy} value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+        </div>
+        {amountError && <ActionFeedback error>{amountError}</ActionFeedback>}
+        <div>
+          <Button type="submit" variant="primary" disabled={busy}>Mark filed</Button>
+        </div>
+      </form>
+    </>
   );
 }
 
@@ -219,12 +254,7 @@ export default function SalesTaxTab() {
           {!sheet && !sheetError && <div className="text-sm text-ink-secondary">Loading the worksheet…</div>}
           {sheet && (
             <>
-              <div className="flex flex-wrap items-center gap-2">
-                <strong>{sheet.period.label}</strong>
-                <span className="text-sm text-ink-secondary">Due {readableDate(sheet.due_date)}</span>
-                {sheet.late && <Badge tone="alert">Late</Badge>}
-                {sheet.period.in_progress && <Badge tone="warn">In progress</Badge>}
-              </div>
+              <PeriodBadges sheet={sheet} />
               {sheet.warnings?.length > 0 && (
                 <div className="flex flex-col gap-1 text-sm" data-testid="warnings">
                   {sheet.warnings.map((w) => <div key={w.code + w.text}>{w.text}</div>)}
@@ -253,7 +283,6 @@ export default function SalesTaxTab() {
                   </TBody>
                 </Table>
               </div>
-              <div className="text-sm text-ink-secondary">File on the Florida Department of Revenue site and copy these numbers across. Enter the "less" lines as positive amounts, as shown.</div>
               <FilingBox key={sheet.filing?.id ?? "none"} sheet={sheet} busy={busy} onMarkFiled={markFiled} />
               {error && <ActionFeedback error>{error}</ActionFeedback>}
             </>

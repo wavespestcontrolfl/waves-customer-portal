@@ -86,7 +86,7 @@ describe('runSunbizAnnualReportReminder', () => {
     const result = await runSunbizAnnualReportReminder(new Date('2027-07-09T12:00:00Z'));
 
     expect(result).toEqual({ fired: false, filingRowCreated: false, lateFeeApplied: true, reason: 'past_due_sweep' });
-    expect(sweepQ.whereNotIn).toHaveBeenCalledWith('status', ['filed', 'paid']);
+    expect(sweepQ.whereNotIn).toHaveBeenCalledWith('status', ['filed', 'paid', 'skipped']);
     expect(updateQ.update).toHaveBeenCalledWith(expect.objectContaining({ amount_due: 538.75 }));
     expect(updateQ.update.mock.calls[0][0].notes).toContain('$400 statutory late fee');
     expect(mockNotifyAdmin).not.toHaveBeenCalled();
@@ -94,12 +94,13 @@ describe('runSunbizAnnualReportReminder', () => {
 
   test('past May 1 but already filed (or fee already applied): leaves the row alone', async () => {
     const ensureQ = chain({ first: { id: 'row-1' } });
-    const sweepQ = chain({ first: undefined }); // filed/paid rows fall out of the whereNotIn
+    const sweepQ = chain({ first: undefined }); // filed/paid/skipped rows fall out of the whereNotIn
     db.mockReturnValueOnce(ensureQ).mockReturnValueOnce(sweepQ);
 
     const result = await runSunbizAnnualReportReminder(new Date('2027-07-09T12:00:00Z'));
 
     expect(result).toEqual({ fired: false, filingRowCreated: false, lateFeeApplied: false, reason: 'past_due_sweep' });
+    expect(sweepQ.whereNotIn).toHaveBeenCalledWith('status', ['filed', 'paid', 'skipped']);
     expect(db).toHaveBeenCalledTimes(2);
   });
 

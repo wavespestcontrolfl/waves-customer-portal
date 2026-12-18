@@ -315,6 +315,7 @@ async function getFilingDeadlines(input) {
   const isDone = (f) => ['filed', 'paid', 'skipped'].includes(f.status);
   const overdue = filings.filter(f => toDateStr(f.due_date) < today && !isDone(f));
 
+  const nextOpen = filings.find(f => !isDone(f)) || null;
   return {
     filings: filings.map(f => ({
       id: f.id, type: f.filing_type, title: f.title, period: f.period_label,
@@ -324,7 +325,7 @@ async function getFilingDeadlines(input) {
       overdue: toDateStr(f.due_date) < today && !isDone(f),
     })),
     overdue_count: overdue.length,
-    next_due: filings[0] ? { title: filings[0].title, date: filings[0].due_date, days: daysUntil(filings[0].due_date) } : null,
+    next_due: nextOpen ? { title: nextOpen.title, date: nextOpen.due_date, days: daysUntil(nextOpen.due_date) } : null,
   };
 }
 
