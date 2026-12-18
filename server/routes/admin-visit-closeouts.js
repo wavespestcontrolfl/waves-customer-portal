@@ -10,6 +10,7 @@ const { completionOwnershipError } = require('../services/complete-scheduled-ser
 const { saveVisitCompletionPacket, runVisitCompletionPacketEffects, visitCloseoutMemberQuery, retainedCloseoutMembers } = require('../services/visit-completion-packets');
 const { dateOnly } = require('../services/visit-groups');
 const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
+const { sanitizeTechVisitCloseoutInvoice, sanitizeTechCompletionPayload } = require('../services/tech-response-filter');
 
 const router = express.Router();
 router.use(adminAuthenticate, requireTechOrAdmin, noStore);
@@ -44,7 +45,9 @@ router.get('/:visitId', async (req, res, next) => {
   try {
     const { visit, members, packet, retainedIds } = req.visitCloseout;
     const invoice = packet
-      ? await db('invoices').where({ visit_completion_packet_id: packet.id }).first('id', 'status', 'total')
+      ? await db('invoices')
+        .where({ visit_completion_packet_id: packet.id })
+        .first('id', 'status', 'total', 'credit_applied', 'amount_paid')
       : null;
     return res.json({
       visitId: visit.id, serviceDate: dateOnly(visit.scheduled_date),
@@ -54,7 +57,7 @@ router.get('/:visitId', async (req, res, next) => {
       // recovery worker's retry marker, not an intervention request.
       packet: packet ? { id: packet.id, status: packet.status,
         officeReview: packet.status === 'failed' || (packet.status === 'done' && Boolean(packet.error)) } : null,
-      invoice: invoice ? { id: invoice.id, status: invoice.status, total: Number(invoice.total) } : null,
+      invoice: sanitizeTechVisitCloseoutInvoice(req, invoice),
       canRevokeSummary: req.techRole === 'admin' && Boolean(visit.summary_token_issued_at) && !visit.summary_token_revoked_at,
       summaryRevoked: Boolean(visit.summary_token_revoked_at),
     });
@@ -68,9 +71,9 @@ router.post('/:visitId', async (req, res, next) => {
       idempotencyKey: req.get('Idempotency-Key'),
       actor: { techRole: req.techRole, technicianId: req.technicianId },
     });
-    if (!saved.body.packetId) return res.status(saved.status).json(saved.body);
+    if (!saved.body.packetId) return res.status(saved.status).json(sanitizeTechCompletionPayload(req, saved.body));
     const result = await runVisitCompletionPacketEffects(saved.body.packetId);
-    return res.status(result.status).json({ ...result.body, canRevokeSummary: req.techRole === 'admin' && Boolean(result.body.summaryUrl) });
+    return res.status(result.status).json(sanitizeTechCompletionPayload(req, { ...result.body, canRevokeSummary: req.techRole === 'admin' && Boolean(result.body.summaryUrl) }));
   } catch (err) { return next(err); }
 });
 
@@ -79,7 +82,7 @@ router.post('/:visitId/resume', async (req, res, next) => {
     const { packet } = req.visitCloseout;
     if (!packet) return res.status(404).json({ error: 'Saved visit closeout not found.' });
     const result = await runVisitCompletionPacketEffects(packet.id, undefined, { actor: { techRole: req.techRole, technicianId: req.technicianId } });
-    return res.status(result.status).json({ ...result.body, canRevokeSummary: req.techRole === 'admin' && Boolean(result.body.summaryUrl) });
+    return res.status(result.status).json(sanitizeTechCompletionPayload(req, { ...result.body, canRevokeSummary: req.techRole === 'admin' && Boolean(result.body.summaryUrl) }));
   } catch (err) { return next(err); }
 });
 

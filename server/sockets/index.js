@@ -59,7 +59,7 @@ const logger = require('../services/logger');
 const db = require('../models/db');
 const { staffTokenVersionMatches } = require('../middleware/admin-auth');
 const { sessionMfaBlock } = require('../services/staff-mfa');
-const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked } = require('../services/staff-token-revocation');
 const { techRoom, technicianRoomsLive } = require('./tech-rooms');
 
 // Module-level singleton so service modules (server/services/*.js)
@@ -90,6 +90,9 @@ function disconnectSocket(socket, reason = 'credential_revoked') {
 // account-wide (credential revocations, logout-all).
 function sameStaffSession(socket, session) {
   if (!session) return true;
+  if (typeof session.sid === 'string' && session.sid && socket.staffTokenSid) {
+    return socket.staffTokenSid === session.sid;
+  }
   if (typeof session.jti === 'string' && session.jti) {
     return socket.staffTokenJti === session.jti;
   }
@@ -127,9 +130,10 @@ async function revalidateStaffSocket(socket) {
     tech = await db('technicians')
       .where({ id: socket.userId })
       .first('id', 'active', 'role', 'auth_token_version', 'must_change_password', 'mfa_enabled_at');
-    if (socket.staffTokenJti) {
-      tokenRevoked = await isStaffTokenRevoked(socket.staffTokenJti);
-    }
+    tokenRevoked = await isStaffSessionRevoked({
+      jti: socket.staffTokenJti,
+      sid: socket.staffTokenSid,
+    });
   } catch (err) {
     logger.error(`[socket] staff recheck failed: tech_id=${socket.userId} error=${err.message}`);
     disconnectSocket(socket, 'auth_backend_unavailable');
