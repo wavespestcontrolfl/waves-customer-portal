@@ -300,10 +300,12 @@ async function buildAdsHealth(now = new Date()) {
   const notes = [];
   const customer = getCustomer();
   const configured = Boolean(customer);
-  const [serving, disapprovals, uploadCheck, googleRows, budgetRows, holdRows, negativeRows, googleUploads, metaUploads, paidClicks] = await Promise.all([
+  const clickQualityMod = require('./click-quality');
+  const [serving, disapprovals, uploadCheck, hygiene, googleRows, budgetRows, holdRows, negativeRows, googleUploads, metaUploads, clickQuality, paidClicks] = await Promise.all([
     configured ? servingSection() : null,
     configured ? disapprovalSection() : null,
     configured ? uploadCheckSection(customer) : null,
+    configured ? attempt('Search safeguards', notes, null, () => clickQualityMod.readCampaignHygiene(customer)) : null,
     configured ? attempt('Google change history', notes, [], () => googleChanges(customer, firstDay, lastDay)) : [],
     attempt('The budget log', notes, [], () => budgetChanges(since)),
     attempt('Lifted holds', notes, [], () => holdLifts(since)),
@@ -311,6 +313,7 @@ async function buildAdsHealth(now = new Date()) {
     // Live uploads only: Google validation runs (validate_only) and Meta test events are dry runs.
     attempt('Google upload counts', notes, null, () => uploadCounts(db('google_ads_conversion_uploads').where('validate_only', false), since)),
     attempt('Meta upload counts', notes, null, () => uploadCounts(db('meta_conversion_uploads').where('test_mode', false), since)),
+    attempt('Click quality', notes, null, () => clickQualityMod.readClickQualitySummary(now)),
     attempt('Repeat paid-click IPs', notes, null, () => require('./paid-clicks').readRepeatPaidClickIps(now)),
   ]);
   const names = new Map((serving?.campaigns || []).map((c) => [c.id, c.name]));
@@ -324,8 +327,9 @@ async function buildAdsHealth(now = new Date()) {
     .slice(0, MAX_TIMELINE);
   return {
     generatedAt: now.toISOString(),
-    google: { configured, serving, disapprovals, uploadCheck },
+    google: { configured, serving, disapprovals, uploadCheck, hygiene },
     uploads: { google: googleUploads, meta: metaUploads },
+    clickQuality,
     paidClicks,
     timeline,
     notes,
