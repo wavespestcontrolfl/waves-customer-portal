@@ -2,11 +2,11 @@
  * The ONE native email send, shared by POST /api/admin/email/send (the Email page's Send) and the Intelligence Bar's
  * compose_email card (services/intelligence-bar/compose-email-tools.js), so the two can never drift.
  *
- * It does exactly what the route always did and nothing more: one Gmail message from the connected mailbox
- * (gmail-client.sendMessage: From "Waves Pest Control <GMAIL_USER_EMAIL>", the recipient, a UTF-8 subject, an HTML body,
- * In-Reply-To / References and a thread id when it answers a message). No signature is added, no copy is logged or linked
- * to a customer, and there is no suppression or opt-out check: the page's own composer is the only gate. Only the Gmail
- * message id is logged, never the recipient.
+ * It sends one Gmail message from the connected mailbox (gmail-client.sendMessage: From "Waves Pest Control
+ * <GMAIL_USER_EMAIL>", the recipient, a UTF-8 subject, an HTML body with the saved Waves Gmail signature appended
+ * inside the idempotency fence, In-Reply-To / References and a thread id when it answers a message). No copy is logged
+ * or linked to a customer, and there is no suppression or opt-out check: the page's own composer is the only gate.
+ * Only the Gmail message id is logged, never the recipient.
  *
  * Returns { status, json } so the route can answer with it unchanged:
  *   200 { success, status: 'provider_accepted', messageId }   Gmail accepted it
@@ -42,7 +42,11 @@ function pruneIdempotencyCache(now = Date.now()) {
 async function performGmailSend({ to, subject, body, threadId, inReplyTo }) {
   try {
     const gmailClient = require('./gmail-client');
-    const result = await gmailClient.sendMessage(to, subject || '(no subject)', body, threadId, inReplyTo);
+    const signed = await appendSavedGmailSignatureHtml(body, gmailClient, logger, 'send');
+    if (!signed.ok) {
+      return { status: 502, json: { status: 'failed', error: signed.error } };
+    }
+    const result = await gmailClient.sendMessage(to, subject || '(no subject)', signed.html, threadId, inReplyTo);
     // Log only the provider message id — no recipient address, even masked.
     if (!result?.id) return { status: 202, json: { status: 'outcome_unknown', error: 'Check the Sent folder before retrying.' } };
     logger.info(`[email] Sent email: ${result.id}`);
@@ -104,7 +108,6 @@ const SIGNATURE_MISSING_ERROR = 'Saved Waves Gmail signature could not be loaded
 
 async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, log = logger, contextId = 'send') {
   const html = String(encodedBody || '');
-  if (/class=["'][^"']*\bgmail_signature\b/i.test(html)) return { ok: true, html };
   try {
     const rawSig = typeof gmailClient?.getSendAsSignature === 'function'
       ? await gmailClient.getSendAsSignature()
@@ -114,9 +117,11 @@ async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, log = log
       if (log && log.warn) log.warn(`[email] saved signature unavailable (${contextId}) — refusing unsigned send`);
       return { ok: false, error: SIGNATURE_MISSING_ERROR };
     }
+    const sigDiv = `<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature}</div>`;
+    if (html.trimEnd().endsWith(sigDiv)) return { ok: true, html };
     return {
       ok: true,
-      html: `${html}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature}</div>`,
+      html: `${html}<div><br></div>${sigDiv}`,
     };
   } catch (err) {
     if (log && log.warn) log.warn(`[email] saved signature lookup failed (${contextId}): ${err.message}`);
@@ -124,4 +129,17 @@ async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, log = log
   }
 }
 
-module.exports = { sendEmailMessage, encodeEmailBody, appendSavedGmailSignatureHtml, __resetIdempotencyCache };
+async function requireSavedGmailSignatureHtml(encodedBody, gmailClient, log = logger, contextId = 'send') {
+  const signed = await appendSavedGmailSignatureHtml(encodedBody, gmailClient, log, contextId);
+  if (!signed.ok) throw new Error(signed.error);
+  return signed.html;
+}
+
+module.exports = {
+  sendEmailMessage,
+  encodeEmailBody,
+  appendSavedGmailSignatureHtml,
+  requireSavedGmailSignatureHtml,
+  SIGNATURE_MISSING_ERROR,
+  __resetIdempotencyCache,
+};

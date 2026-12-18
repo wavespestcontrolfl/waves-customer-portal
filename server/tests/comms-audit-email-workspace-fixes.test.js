@@ -559,6 +559,27 @@ describe('H01: POST /send and sendEmailMessage idempotency fence', () => {
     expect(gmail.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  test('duplicate retry returns cached accepted outcome even if saved signature lookup fails on the retry', async () => {
+    installDb();
+    gmail.sendMessage.mockResolvedValue({ id: 'gmail-cached-1' });
+    gmail.getSendAsSignature
+      .mockResolvedValueOnce('<div>Waves</div>')
+      .mockRejectedValueOnce(new Error('signature cache expired'));
+    const reqInit = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': 'attempt-sig-retry-12345' },
+      body: JSON.stringify({ to: 'a@b.com', subject: 'Hi', body: 'Hello' }),
+    };
+    const r1 = await fetch(`${baseUrl}/send`, reqInit);
+    const r2 = await fetch(`${baseUrl}/send`, reqInit);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(await r2.json()).toEqual({ success: true, status: 'provider_accepted', messageId: 'gmail-cached-1' });
+    expect(gmail.sendMessage).toHaveBeenCalledTimes(1);
+    expect(gmail.getSendAsSignature).toHaveBeenCalledTimes(1);
+    gmail.getSendAsSignature.mockReset().mockResolvedValue('<div>Waves</div>');
+  });
+
   test('definite 502 failure clears idempotency fence so retry can succeed', async () => {
     gmail.sendMessage
       .mockRejectedValueOnce(new Error('pre-send error'))

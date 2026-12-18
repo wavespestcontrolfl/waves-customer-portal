@@ -8,7 +8,7 @@ const { classifyEmail } = require('../services/email/email-classifier');
 const { executeAutoAction } = require('../services/email/email-actions');
 const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
-const { sendEmailMessage, appendSavedGmailSignatureHtml } = require('../services/email/send-message');
+const { sendEmailMessage } = require('../services/email/send-message');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
@@ -409,15 +409,11 @@ async function sourceMessageId(replyEmailId, threadId) {
 // compose_email card.
 router.post('/send', async (req, res) => {
   try {
-    const { to, subject, body: rawBody, threadId, replyEmailId } = req.body;
-    if (!to || !rawBody) return res.status(400).json({ status: 'failed', error: 'to and body required' });
+    const { to, subject, body, threadId, replyEmailId } = req.body;
+    if (!to || !body) return res.status(400).json({ status: 'failed', error: 'to and body required' });
 
     const rawKey = req.get?.('X-Idempotency-Key') || req.headers?.['x-idempotency-key'] || req.body?.idempotencyKey;
     const idempotencyKey = typeof rawKey === 'string' && /^[\w:-]{8,128}$/.test(rawKey.trim()) ? rawKey.trim() : null;
-
-    const signed = await appendSavedGmailSignatureHtml(rawBody, gmailClient, logger, 'admin-email-send');
-    if (!signed.ok) return res.status(502).json({ status: 'failed', error: signed.error });
-    const body = signed.html;
 
     // A reply joins its conversation only with the source Message-ID in
     // In-Reply-To / References as well as the thread id (Gmail's threading

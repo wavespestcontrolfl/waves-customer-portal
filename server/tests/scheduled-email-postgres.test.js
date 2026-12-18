@@ -21,7 +21,7 @@ jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => { req.techRole = 'admin'; req.technicianId = null; next(); },
   requireAdmin: (req, res, next) => next(),
 }));
-jest.mock('../services/email/gmail-client', () => ({ sendMessage: jest.fn() }));
+jest.mock('../services/email/gmail-client', () => ({ sendMessage: jest.fn(), getSendAsSignature: jest.fn(async () => '<div>Waves</div>') }));
 jest.mock('../services/email/email-sync', () => ({ syncEmails: jest.fn() }));
 jest.mock('../services/email/email-classifier', () => ({ classifyEmail: jest.fn() }));
 jest.mock('../services/email/email-actions', () => ({ executeAutoAction: jest.fn() }));
@@ -120,7 +120,14 @@ jest.setTimeout(30000);
     await makeDue(first.body.scheduled.id);
     gmail.sendMessage.mockImplementation(async (...args) => { await args[5].beforeSend(); return { id: 'gmail-fixture-1' }; });
     expect((await sendDueScheduledEmails()).results).toEqual(['sent']);
-    expect(gmail.sendMessage).toHaveBeenCalledWith('fixture@example.invalid', 'Fixture', 'Hi<br>there', null, null, expect.objectContaining({ timeoutMs: 60000 }));
+    expect(gmail.sendMessage).toHaveBeenCalledWith(
+      'fixture@example.invalid',
+      'Fixture',
+      'Hi<br>there<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      null,
+      null,
+      expect.objectContaining({ timeoutMs: 60000 }),
+    );
     expect(await row(first.body.scheduled.id)).toMatchObject({ status: 'sent', gmail_message_id: 'gmail-fixture-1', attempts: 1 });
     expect((await sendDueScheduledEmails()).results).toEqual([]);
     expect(gmail.sendMessage).toHaveBeenCalledTimes(1);
@@ -134,7 +141,14 @@ jest.setTimeout(30000);
     await makeDue(body.scheduled.id);
     gmail.sendMessage.mockResolvedValue({ id: 'gmail-fixture-2' });
     await sendDueScheduledEmails();
-    expect(gmail.sendMessage).toHaveBeenCalledWith('fixture@example.invalid', 'Fixture', 'Hi<br>there', 'thread-fixture', '<source-fixture@example.invalid>', expect.objectContaining({ timeoutMs: 60000 }));
+    expect(gmail.sendMessage).toHaveBeenCalledWith(
+      'fixture@example.invalid',
+      'Fixture',
+      'Hi<br>there<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      'thread-fixture',
+      '<source-fixture@example.invalid>',
+      expect.objectContaining({ timeoutMs: 60000 }),
+    );
   });
 
   test('an alert whose write failed is raised on the next run, and the failing run reads as failed', async () => {

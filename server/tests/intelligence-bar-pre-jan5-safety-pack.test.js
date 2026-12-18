@@ -33,6 +33,8 @@ const SafetyGuards = require('../services/intelligence-bar/safety-guards');
 const commsTools = require('../services/intelligence-bar/comms-tools');
 const emailTools = require('../services/intelligence-bar/email-tools');
 const { executeTool } = require('../services/intelligence-bar/tools');
+const { sendEmailMessage, __resetIdempotencyCache } = require('../services/email/send-message');
+const { sendOne: sendScheduledOne } = require('../services/email/scheduled-email-sender');
 
 describe('SMS brand & unsigned enforcement', () => {
   beforeEach(() => {
@@ -43,6 +45,7 @@ describe('SMS brand & unsigned enforcement', () => {
     expect(SafetyGuards.smsBrandRefusal('Hi, this is Waves confirming your Thursday visit.')).toBeNull();
     expect(SafetyGuards.smsBrandRefusal('View your prep guide at https://wavespestcontrol.com/prep')).toBeNull();
     expect(SafetyGuards.smsBrandRefusal('Yes, we can help.\nThanks!\nWaves will arrive Thursday at 9 AM.')).toBeNull();
+    expect(SafetyGuards.smsBrandRefusal('Thanks for choosing Waves!')).toBeNull();
 
     for (const bad of [
       'Hi, this is Waves Pest Control confirming your visit.',
@@ -52,6 +55,9 @@ describe('SMS brand & unsigned enforcement', () => {
       'See you at 2pm.\nWaves',
       'See you at 2pm.\nThanks,\nAdam',
       'See you at 2pm.\nBest,\nAdam Benetti',
+      'See you Monday. Thanks, Waves',
+      'Thanks, Adam',
+      'All set! Best, The Waves Team',
     ]) {
       expect(SafetyGuards.smsBrandRefusal(bad)).toMatchObject({
         blocked: true,
@@ -65,8 +71,11 @@ describe('SMS brand & unsigned enforcement', () => {
       .toBe('Hi Taylor, Waves can come Tuesday. Info: https://wavespestcontrol.com/pest');
     expect(SafetyGuards.sanitizeSmsDraft('Yes, we can help.\nThanks!\nWaves will arrive Thursday at 9 AM.'))
       .toBe('Yes, we can help.\nThanks!\nWaves will arrive Thursday at 9 AM.');
+    expect(SafetyGuards.sanitizeSmsDraft('Thanks for choosing Waves!')).toBe('Thanks for choosing Waves!');
     expect(SafetyGuards.sanitizeSmsDraft('See you Tuesday at 9 AM - Adam')).toBe('See you Tuesday at 9 AM');
     expect(SafetyGuards.sanitizeSmsDraft('See you Tuesday at 9 AM.\nWaves')).toBe('See you Tuesday at 9 AM.');
+    expect(SafetyGuards.sanitizeSmsDraft('See you Monday. Thanks, Waves')).toBe('See you Monday.');
+    expect(SafetyGuards.sanitizeSmsDraft('See you Monday, thanks, Adam')).toBe('See you Monday');
   });
 
   test('send_sms and sendSmsProposalRefusal refuse brand-violating texts before hitting Twilio', async () => {
@@ -181,6 +190,57 @@ describe('Gmail saved signature attachment on IB email replies (fail-closed)', (
     expect(errRes).toMatchObject({ blocked: true, error: expect.stringContaining('signature') });
     expect(gmailClient.sendMessage).not.toHaveBeenCalled();
   });
+
+  test('quoted or empty gmail_signature markers cannot bypass fetching/attaching the real saved Waves signature', async () => {
+    const quotedHtml = 'Thanks!<div class="gmail_quote"><div class="gmail_signature">Customer Sig</div></div>';
+    gmailClient.getSendAsSignature.mockResolvedValueOnce('');
+    const failed = await SafetyGuards.appendSavedGmailSignatureHtml(quotedHtml, gmailClient, null, 'quoted-test');
+    expect(failed).toMatchObject({ ok: false, error: expect.stringContaining('signature') });
+
+    gmailClient.getSendAsSignature.mockResolvedValueOnce('<table><tr><td>Waves</td></tr></table>');
+    const signed = await SafetyGuards.appendSavedGmailSignatureHtml(quotedHtml, gmailClient, null, 'quoted-test');
+    expect(signed.ok).toBe(true);
+    expect(signed.html.endsWith('<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><table><tr><td>Waves</td></tr></table></div>')).toBe(true);
+  });
+
+  test('sendEmailMessage checks idempotency fence before fetching signature on retries', async () => {
+    __resetIdempotencyCache();
+    gmailClient.getSendAsSignature
+      .mockResolvedValueOnce('<div>Waves</div>')
+      .mockRejectedValueOnce(new Error('transient signature failure'));
+    gmailClient.sendMessage.mockResolvedValueOnce({ id: 'gmail-idem-1' });
+
+    const first = await sendEmailMessage({ to: 'a@example.invalid', subject: 'Hi', body: 'Hello', idempotencyKey: 'key-sig-idem-123' });
+    const second = await sendEmailMessage({ to: 'a@example.invalid', subject: 'Hi', body: 'Hello', idempotencyKey: 'key-sig-idem-123' });
+    expect(first).toEqual({ status: 200, json: { success: true, status: 'provider_accepted', messageId: 'gmail-idem-1' } });
+    expect(second).toEqual(first);
+    expect(gmailClient.getSendAsSignature).toHaveBeenCalledTimes(1);
+    expect(gmailClient.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('scheduled-email-sender appends saved Gmail signature and requeues instead of sending unsigned when unavailable', async () => {
+    const updates = [];
+    const conn = Object.assign(() => ({
+      where: () => ({ update: async (fields) => { updates.push(fields); return 1; } }),
+    }), { fn: { now: () => 'now()' } });
+    const row = { id: 'sched-1', to_address: 'a@example.invalid', subject: 'Hi', body_html: 'Scheduled body', thread_id: null, attempts: 1 };
+
+    const missingSigGmail = { sendMessage: jest.fn(), getSendAsSignature: jest.fn(async () => '') };
+    await expect(sendScheduledOne(row, { conn, gmail: missingSigGmail })).resolves.toBe('retry');
+    expect(missingSigGmail.sendMessage).not.toHaveBeenCalled();
+    expect(updates[0]).toMatchObject({ status: 'scheduled', last_error: expect.stringContaining('signature') });
+
+    const okGmail = { sendMessage: jest.fn(async () => ({ id: 'gmail-sched-1' })), getSendAsSignature: jest.fn(async () => '<div>Waves</div>') };
+    await expect(sendScheduledOne(row, { conn, gmail: okGmail })).resolves.toBe('sent');
+    expect(okGmail.sendMessage).toHaveBeenCalledWith(
+      'a@example.invalid',
+      'Hi',
+      'Scheduled body<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      null,
+      null,
+      expect.any(Object),
+    );
+  });
 });
 
 describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () => {
@@ -245,6 +305,29 @@ describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () 
     expect(SafetyGuards.solePhoneLossRefusal(backedUp, { first_name: 'Adeia', phone: '+19415550102' })).toBeNull();
   });
 
+  test('does not mistake a different country code sharing the last 10 digits for a backup copy (phoneIdentityKey)', () => {
+    const intlRow = {
+      ...alexRow,
+      phone: '+446145550101',
+      service_contact_phone: '+16145550101',
+      service_contact2_phone: null,
+      service_contact3_phone: null,
+    };
+    expect(SafetyGuards.solePhoneLossRefusal(intlRow, { phone: '' })).toMatchObject({
+      code: 'sole_phone_loss_blocked',
+      error: expect.stringContaining('+446145550101'),
+    });
+    expect(SafetyGuards.solePhoneLossRefusal(intlRow, { first_name: 'Adeia', phone: '+19415550199' })).toMatchObject({
+      code: 'sole_phone_loss_blocked',
+      error: expect.stringContaining('+446145550101'),
+    });
+    // Replacing with a different-country number sharing the last 10 digits during a swap is also blocked
+    expect(SafetyGuards.solePhoneLossRefusal(intlRow, { first_name: 'Adeia', phone: '+16145550101' })).toMatchObject({
+      code: 'sole_phone_loss_blocked',
+      error: expect.stringContaining('+446145550101'),
+    });
+  });
+
   test('enforces sole-phone-loss guard inside update_customer under the row lock', async () => {
     const lockedRow = { ...alexRow, deleted_at: null, pipeline_stage: 'active_customer', updated_at: '2026-12-18T00:00:00Z' };
     const trx = jest.fn((table) => {
@@ -276,22 +359,83 @@ describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () 
     });
   });
 
-  test('enforces sole-phone-loss guard on bulk_update_customers fast path', () => {
-    const skipped = [];
+  test('enforces sole-phone-loss guard on bulk_update_customers fast path and surfaces phone_blocked in receipts', async () => {
     const safeRow = {
       id: 'cust-2', first_name: 'Jordan', last_name: 'Safe',
       phone: '+19415550188', service_contact_phone: null, service_contact2_phone: null, service_contact3_phone: null,
+      deleted_at: null, pipeline_stage: 'active_customer', monthly_rate: '0',
     };
-    const remaining = SafetyGuards.filterBulkPhoneBlockedRows(
-      [alexRow, safeRow],
-      { phone: '+19415550102' },
-      ['cust-1', 'cust-2'],
-      skipped,
+    const makeTrx = (rows) => {
+      const trx = jest.fn((table) => {
+        if (table === 'customers') {
+          return {
+            whereIn: () => ({
+              forUpdate: () => ({ whereNull: () => ({ select: async () => rows }) }),
+              where: () => ({ whereRaw: () => ({ count: async () => [{ n: 0 }] }) }),
+              update: async () => rows.length - 1,
+            }),
+          };
+        }
+        throw new Error(`unexpected trx table ${table}`);
+      });
+      trx.raw = jest.fn(async () => ({}));
+      return trx;
+    };
+
+    // Partial block on fast path: warning explains phone refusal, never "no longer live"
+    db.transaction.mockImplementationOnce(async (fn) => fn(makeTrx([alexRow, safeRow])));
+    const partial = await executeTool('bulk_update_customers', {
+      customer_ids: ['cust-1', 'cust-2'],
+      updates: { phone: '+19415550102' },
+    }, {});
+    expect(partial.success).toBe(true);
+    expect(partial.skipped_customers).toEqual([expect.objectContaining({ customer_id: 'cust-1', phone_blocked: true })]);
+    expect(partial.warning).toContain('+16145550101');
+    expect(partial.warning).not.toContain('no longer live');
+
+    // All-blocked on fast path: error explains phone refusal explicitly
+    db.transaction.mockImplementationOnce(async (fn) => fn(makeTrx([alexRow])));
+    const allBlocked = await executeTool('bulk_update_customers', {
+      customer_ids: ['cust-1'],
+      updates: { phone: '+19415550102' },
+    }, {});
+    expect(allBlocked.success).toBeUndefined();
+    expect(allBlocked.error).toContain('+16145550101');
+    expect(allBlocked.error).not.toContain('deleted/merged');
+  });
+
+  test('bulk_update_customers per-row path fails closed when all rows are phone-blocked and surfaces refusal reason', async () => {
+    const lockedRow = { ...alexRow, deleted_at: null, pipeline_stage: 'active_customer', email: 'old@example.invalid' };
+    const trx = jest.fn((table) => {
+      if (table === 'customers') {
+        return { where: () => ({ forUpdate: () => ({ first: async () => lockedRow }) }) };
+      }
+      throw new Error(`unexpected trx table ${table}`);
+    });
+    trx.raw = jest.fn(async () => ({}));
+    db.mockImplementation((table) => {
+      if (table === 'customers') return { where: () => ({ first: async () => lockedRow }) };
+      throw new Error(`unexpected db table ${table}`);
+    });
+    db.transaction.mockImplementation(async (fn) => fn(trx));
+
+    const res = await executeTool('bulk_update_customers', {
+      customer_ids: ['cust-1'],
+      updates: { email: 'new@example.invalid', phone: '+19415550102' },
+    }, {});
+    expect(res.success).toBeUndefined();
+    expect(res.error).toContain('+16145550101');
+    expect(res.error).not.toContain('no longer resolved');
+    expect(res.errors).toEqual([expect.objectContaining({ customer_id: 'cust-1', phone_blocked: true })]);
+  });
+
+  test('bulk receipt warning helper never misclassifies phone_blocked as no longer live or no longer resolved', () => {
+    const warn = SafetyGuards.formatBulkSkipWarning(
+      [{ customer_id: 'cust-1', error: 'Changing this customer\'s phone would erase +16145550101.', phone_blocked: true }],
+      { bulkRateError: 'already had a monthly bill', otherLabel: 'no longer resolved at commit', prefix: '1 of 2 customers were NOT updated', suffix: '; 1 updated' },
     );
-    expect(remaining).toEqual(['cust-2']);
-    expect(skipped).toEqual([
-      expect.objectContaining({ customer_id: 'cust-1', phone_blocked: true }),
-    ]);
+    expect(warn).toContain('+16145550101');
+    expect(warn).not.toContain('no longer resolved');
   });
 });
 

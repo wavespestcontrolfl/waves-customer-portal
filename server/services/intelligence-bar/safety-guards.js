@@ -11,9 +11,14 @@ const URL_RE = /(?:https?:\/\/\S+|\b(?:www\.)?wavespestcontrol\.com\S*)/gi;
 const LEGACY_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?)\b/i;
 const FULL_NAME_SMS_RE = /\bwaves\s+pest\s+control\b/i;
 const SMS_SIGNER_NAME = String.raw`(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves(?:\s+pest\s+control)?(?:\s+team)?|adam(?:\s+benetti)?)`;
+const SMS_CLOSING_PHRASE = String.raw`(?:best\s+regards|kind\s+regards|warm\s+regards|best|regards|sincerely|thank\s+you|thanks)`;
 const SMS_INLINE_SIGNOFF_RE = new RegExp(String.raw`\s+[-\u2013\u2014]\s*${SMS_SIGNER_NAME}\s*[.!]?\s*$`, 'i');
+const SMS_CLOSING_SIGNOFF_RE = new RegExp(
+  String.raw`(^|[.!?,\n])\s*${SMS_CLOSING_PHRASE}[,!]?\s+${SMS_SIGNER_NAME}\s*[.!]?\s*$`,
+  'i',
+);
 const SMS_LINE_SIGNOFF_RE = new RegExp(
-  String.raw`(?:^|\n)\s*(?:(?:best|best regards|kind regards|warm regards|regards|sincerely|thanks|thank you)[,!]?\s*\n\s*)?(?:[-\u2013\u2014]\s*)?${SMS_SIGNER_NAME}\s*[.!]?\s*$`,
+  String.raw`(?:^|\n)\s*(?:${SMS_CLOSING_PHRASE}[,!]?\s*\n\s*)?(?:[-\u2013\u2014]\s*)?${SMS_SIGNER_NAME}\s*[.!]?\s*$`,
   'i',
 );
 const EMAIL_HAND_SIGNOFF_RE = /\n{1,2}\s*(?:best|best regards|kind regards|warm regards|regards|sincerely|thank you|thanks)[,!]?\s*\n\s*(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves\s+pest\s+control(?:\s+team)?|adam(?:\s+benetti)?(?:\s*\n[\s\S]{0,120})?)\s*$/i;
@@ -26,7 +31,7 @@ function stripUrlsForBrandCheck(text) {
 function hasSmsSignOff(text) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return false;
-  return SMS_INLINE_SIGNOFF_RE.test(trimmed) || SMS_LINE_SIGNOFF_RE.test(trimmed);
+  return SMS_INLINE_SIGNOFF_RE.test(trimmed) || SMS_CLOSING_SIGNOFF_RE.test(trimmed) || SMS_LINE_SIGNOFF_RE.test(trimmed);
 }
 
 function smsBrandRefusal(message) {
@@ -53,6 +58,7 @@ function sanitizeSmsDraft(text) {
   });
   const cleaned = tokenized
     .replace(SMS_LINE_SIGNOFF_RE, '')
+    .replace(SMS_CLOSING_SIGNOFF_RE, (_, lead) => (lead === ',' ? '' : lead))
     .replace(SMS_INLINE_SIGNOFF_RE, '')
     .replace(new RegExp(LEGACY_BRAND_RE.source, 'gi'), 'Waves')
     .replace(new RegExp(FULL_NAME_SMS_RE.source, 'gi'), 'Waves')
@@ -67,12 +73,7 @@ function stripHandTypedEmailSignOff(text) {
 }
 
 const { appendSavedGmailSignatureHtml } = require('../email/send-message');
-
-function phoneDigits10(value) {
-  const digits = String(value || '').replace(/\D/g, '');
-  if (!digits) return '';
-  return digits.length > 10 ? digits.slice(-10) : digits;
-}
+const { phoneIdentityKey } = require('../../utils/phone');
 
 function nameFieldChanges(currentRow, updates, key) {
   if (!Object.prototype.hasOwnProperty.call(updates, key)) return false;
@@ -83,20 +84,20 @@ function nameFieldChanges(currentRow, updates, key) {
 
 function solePhoneLossRefusal(currentRow, updates) {
   if (!currentRow || !updates || !Object.prototype.hasOwnProperty.call(updates, 'phone')) return null;
-  const oldDigits = phoneDigits10(currentRow.phone);
-  if (!oldDigits) return null;
-  const newDigits = phoneDigits10(updates.phone);
-  if (newDigits === oldDigits) return null;
+  const oldKey = phoneIdentityKey(currentRow.phone);
+  if (!oldKey) return null;
+  const newKey = phoneIdentityKey(updates.phone);
+  if (newKey === oldKey) return null;
 
-  const slotDigits = SERVICE_CONTACT_PHONE_COLS.map((c) => phoneDigits10(currentRow[c])).filter(Boolean);
-  if (slotDigits.includes(oldDigits)) return null;
+  const slotKeys = SERVICE_CONTACT_PHONE_COLS.map((c) => phoneIdentityKey(currentRow[c])).filter(Boolean);
+  if (slotKeys.includes(oldKey)) return null;
 
   let reason = null;
-  if (!newDigits) {
+  if (!newKey) {
     reason = 'clearing the primary phone leaves no copy on the account';
   } else if (nameFieldChanges(currentRow, updates, 'first_name') || nameFieldChanges(currentRow, updates, 'last_name')) {
     reason = 'swapping the account holder without saving their phone to a service contact slot';
-  } else if (slotDigits.includes(newDigits)) {
+  } else if (slotKeys.includes(newKey)) {
     reason = 'promoting an existing service contact number over the sole copy of the account holder phone';
   }
   if (!reason) return null;
@@ -220,6 +221,40 @@ function mapBulkRowLockError(customerId, err) {
   return null;
 }
 
+function partitionBulkSkips(rows) {
+  const phoneBlocked = rows.filter((r) => r.phone_blocked);
+  const churnBlocked = rows.filter((r) => r.churn_blocked && !r.phone_blocked);
+  const rateBlocked = rows.filter((r) => r.rate_blocked && !r.phone_blocked && !r.churn_blocked);
+  const other = rows.length - phoneBlocked.length - churnBlocked.length - rateBlocked.length;
+  return { phoneBlocked, churnBlocked, rateBlocked, other };
+}
+
+function formatBulkAllSkippedError(rows, bulkRateError) {
+  const { phoneBlocked, churnBlocked, rateBlocked, other } = partitionBulkSkips(rows);
+  if (phoneBlocked.length === rows.length) {
+    return `None of the approved customers were updated: ${phoneBlocked.map((r) => r.error).join('; ')}`;
+  }
+  if (rateBlocked.length === rows.length) {
+    return `None of the approved customers were updated: every one ${bulkRateError}.`;
+  }
+  const parts = [];
+  if (phoneBlocked.length) parts.push(`${phoneBlocked.length} refused to prevent sole phone loss (${phoneBlocked.map((r) => r.error).join('; ')})`);
+  if (churnBlocked.length) parts.push(`${churnBlocked.length} refused (${churnBlocked.map((r) => r.error).join('; ')})`);
+  if (rateBlocked.length) parts.push(`${rateBlocked.length} ${bulkRateError}`);
+  if (other) parts.push(`${other} deleted/merged since the card was pending`);
+  return `None of the approved customers could be updated (${parts.join('; ')}) — nothing was updated.`;
+}
+
+function formatBulkSkipWarning(rows, { bulkRateError, otherLabel, prefix, suffix = '', woundDownMessage = null }) {
+  const { phoneBlocked, churnBlocked, rateBlocked, other } = partitionBulkSkips(rows);
+  const parts = [];
+  if (phoneBlocked.length) parts.push(`${phoneBlocked.length} refused (${phoneBlocked.map((r) => r.error).join('; ')})`);
+  if (churnBlocked.length) parts.push(`${churnBlocked.length} refused (${churnBlocked.map((r) => r.error).join('; ')})`);
+  if (rateBlocked.length) parts.push(`${rateBlocked.length} ${bulkRateError}`);
+  if (other) parts.push(`${other} ${otherLabel}`);
+  return `${prefix} — ${parts.join('; ')}${suffix}.${woundDownMessage ? ` ${woundDownMessage}` : ''}`;
+}
+
 module.exports = {
   SERVICE_CONTACT_PHONE_COLS,
   smsBrandRefusal,
@@ -233,4 +268,6 @@ module.exports = {
   loadAndCheckPhoneReplaceProposal,
   mapUpdateCustomerLockError,
   mapBulkRowLockError,
+  formatBulkAllSkippedError,
+  formatBulkSkipWarning,
 };

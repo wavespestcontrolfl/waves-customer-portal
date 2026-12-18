@@ -9,11 +9,11 @@
  *                   services/email/send-message.js sendEmailMessage: the SAME function the route calls.
  *
  * What the route's send does (read end to end): one Gmail message from the connected mailbox (From "Waves Pest Control
- * <GMAIL_USER_EMAIL>"), To the one address, a UTF-8 subject, an HTML body, and a thread only when replying (a compose has
- * none, so it is a new thread). No signature, attachment, tracking or unsubscribe link is added; no copy is saved or linked
- * to a customer; there is no suppression or opt-out check; only the Gmail message id is logged. The page's composer sends
- * plain text as HTML with the four HTML characters escaped and newlines as <br> (encodeEmailBody); the bar sends its carded
- * text through the same encoding.
+ * <GMAIL_USER_EMAIL>"), To the one address, a UTF-8 subject, an HTML body with the saved Waves Gmail signature
+ * appended automatically, and a thread only when replying (a compose has none, so it is a new thread). No attachment,
+ * tracking or unsubscribe link is added; no copy is saved or linked to a customer; there is no suppression or opt-out
+ * check; only the Gmail message id is logged. The page's composer sends plain text as HTML with the four HTML characters
+ * escaped and newlines as <br> (encodeEmailBody); the bar sends its carded text through the same encoding.
  *
  * Scope, on purpose (the stop rule): ONE recipient, plain text, no CC or BCC, no attachment, no thread. A bulk send, a
  * list, an attachment or a reply stays on the Email page or on send_email_reply. A portal link to a customer's account is
@@ -49,9 +49,9 @@ const COMPOSE_EMAIL_TOOLS = [
   {
     name: 'compose_email',
     description: `Send ONE new email (not a reply) to ONE person: the Email page's Compose and Send, from the office mailbox. The first call returns a PREVIEW and sends nothing: To (name and address), From, the subject, the exact body, and what the send does. The operator approves on the confirmation card; the confirmed run re-checks the recipient, subject and body and refuses if anything changed, then sends exactly what the card showed.
-Effects: one email goes to the recipient as a new thread from the office address. It is plain text, sent as written: no signature, attachment, tracking link or unsubscribe link is added. It cannot be unsent. No copy is saved or linked to the customer; it appears in the Gmail Sent folder. No opt-out or suppression check runs (the Email page's Send runs none either). Portal links to a customer's account (appointment, report, receipt, payment, estimate links) are refused in the body.
+Effects: one email goes to the recipient as a new thread from the office address. It is plain text with the saved Waves Gmail signature appended automatically; no attachment, tracking link or unsubscribe link is added. It cannot be unsent. No copy is saved or linked to the customer; it appears in the Gmail Sent folder. No opt-out or suppression check runs (the Email page's Send runs none either). Portal links to a customer's account (appointment, report, receipt, payment, estimate links) are refused in the body.
 One recipient, plain text only: no CC or BCC, no attachments, no lists or bulk sends. To answer an existing email use draft_email_reply and send_email_reply; to text a customer use send_sms. Every send needs the operator's approval on the card, the owner's included.
-Give customer_id (the customer's email on file is used) OR email_address (any address the operator named), plus subject and body. Find a customer with query_customers first. Write the body as the operator asked; do not add a signature or invent facts. Keep it SHORT, the owner's rule for customer emails: a greeting, the answer in one or two sentences, any ask as one question. No recap of the history, no apology paragraph. The body is at most ${BODY_MAX} characters; a longer one is refused and no card is offered. Refused with the reason: customer not found or no email on file, an invalid address, an empty subject or body, a body or subject that is too long, a portal link in the body.
+Give customer_id (the customer's email on file is used) OR email_address (any address the operator named), plus subject and body. Find a customer with query_customers first. Write the body as the operator asked; do not add a hand-typed signature (the saved Waves Gmail signature is appended automatically) or invent facts. Keep it SHORT, the owner's rule for customer emails: a greeting, the answer in one or two sentences, any ask as one question. No recap of the history, no apology paragraph. The body is at most ${BODY_MAX} characters; a longer one is refused and no card is offered. Refused with the reason: customer not found or no email on file, an invalid address, an empty subject or body, a body or subject that is too long, a portal link in the body.
 Use for: "email Sam Sample about tomorrow's visit", "send an email to office@vendor.example asking for a quote", "write a new email to this customer", "email the property manager".`,
     input_schema: {
       type: 'object',
@@ -113,7 +113,7 @@ function normalizedContent(input) {
 function planEffects({ toLabel, from, linked }) {
   return [
     { kind: 'comms', text: `One new email goes to ${toLabel} from ${from}. It starts a new thread; it is not a reply.` },
-    { kind: 'comms', text: 'It is sent as plain text, exactly as shown. No signature, attachment, tracking link or unsubscribe link is added.' },
+    { kind: 'comms', text: 'It is sent as plain text, with the saved Waves Gmail signature appended automatically. No attachment, tracking link or unsubscribe link is added.' },
     { kind: 'operational', text: 'No opt-out or suppression check runs before it goes (the Email page\'s Send runs none either).' },
     { kind: 'operational', text: 'Portal links to a customer\'s account (appointment, report, receipt, payment or estimate links) are refused in the body.' },
     { kind: 'operational', text: 'No copy is saved or linked to the customer. The message appears in the Gmail Sent folder.' },
@@ -188,12 +188,12 @@ async function commitCompose(input, actionContext) {
   if (!firstRun(actionContext?.operationId)) {
     return refusal('This email was already sent by this confirmation. Nothing was sent again. Check the Gmail Sent folder.', 'duplicate_confirm', { failed: true });
   }
-  const { sendEmailMessage, encodeEmailBody } = require('../email/send-message');
+  const { sendEmailMessage, encodeEmailBody, SIGNATURE_MISSING_ERROR } = require('../email/send-message');
   let reply;
   try {
     reply = await sendEmailMessage({ to: plan.pinned_recipient.email, subject: plan.subject, body: encodeEmailBody(plan.body) });
   } catch (err) {
-    logger.error(`[intelligence-bar:compose-email] send threw (${err?.code || err?.name || 'error'})`);
+    logger.error(`[intelligence-bar:compose-email] send threw (${err?.code || 'error'})`);
     return { outcome_unknown: true, code: 'execution_interrupted', warning: 'The send was interrupted: Gmail may or may not have sent it. Check the Gmail Sent folder before creating another email.' };
   }
   if (reply.status === 200 && reply.json?.messageId) {
@@ -212,7 +212,10 @@ async function commitCompose(input, actionContext) {
   if (reply.status === 202) {
     return { outcome_unknown: true, warning: 'Gmail did not confirm the send. Check the Gmail Sent folder before creating another email.' };
   }
-  return { failed: true, code: 'send_not_accepted', error: 'Gmail did not accept the email, so nothing was sent. Try again.' };
+  const error = reply.json?.error === SIGNATURE_MISSING_ERROR
+    ? SIGNATURE_MISSING_ERROR
+    : 'Gmail did not accept the email, so nothing was sent. Try again.';
+  return { failed: true, code: 'send_not_accepted', error };
 }
 
 // ── card lines (authorization-contract.js) ──────────────────────

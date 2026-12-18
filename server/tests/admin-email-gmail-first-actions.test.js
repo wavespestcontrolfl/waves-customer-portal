@@ -19,6 +19,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: (req, res, next) => next(), requireAdmin: (req, res, next) => next() }));
 jest.mock('../services/email/gmail-client', () => ({
   modifyLabels: jest.fn(), archiveMessage: jest.fn(), trashMessage: jest.fn(), sendMessage: jest.fn(),
+  getSendAsSignature: jest.fn(async () => '<div>Waves</div>'),
 }));
 jest.mock('../services/email/email-sync', () => ({ syncEmails: jest.fn() }));
 jest.mock('../services/email/email-classifier', () => ({ classifyEmail: jest.fn() }));
@@ -164,12 +165,16 @@ describe('opening an email marks it read in Gmail first', () => {
 
 describe('a reply carries the source Message-ID', () => {
   const reply = { to: 'fixture@example.invalid', subject: 'Re: Fixture', body: 'Test only', threadId: 'thread-1' };
-  beforeEach(() => gmail.sendMessage.mockResolvedValue({ id: 'sent-1' }));
+  const signedReplyBody = `${reply.body}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>`;
+  beforeEach(() => {
+    gmail.sendMessage.mockResolvedValue({ id: 'sent-1' });
+    gmail.getSendAsSignature.mockResolvedValue('<div>Waves</div>');
+  });
 
   test('replyEmailId resolves the stored Message-ID into In-Reply-To', async () => {
     const res = await call('post', '/send', { body: { ...reply, replyEmailId: 'email-1' } });
     expect(res.body).toMatchObject({ status: 'provider_accepted', messageId: 'sent-1' });
-    expect(gmail.sendMessage).toHaveBeenCalledWith(reply.to, reply.subject, reply.body, 'thread-1', '<source-1@mail.example>');
+    expect(gmail.sendMessage).toHaveBeenCalledWith(reply.to, reply.subject, signedReplyBody, 'thread-1', '<source-1@mail.example>');
   });
 
   test('a row with no captured Message-ID (or no row) still sends, without the header', async () => {
@@ -181,14 +186,14 @@ describe('a reply carries the source Message-ID', () => {
 
   test('a row from another thread gives no header (it would contradict the thread id)', async () => {
     await call('post', '/send', { body: { ...reply, threadId: 'thread-2', replyEmailId: 'email-1' } });
-    expect(gmail.sendMessage).toHaveBeenCalledWith(reply.to, reply.subject, reply.body, 'thread-2', null);
+    expect(gmail.sendMessage).toHaveBeenCalledWith(reply.to, reply.subject, signedReplyBody, 'thread-2', null);
   });
 
   test('a failed lookup only loses the header; the reply still goes', async () => {
     db.mockImplementation(() => { throw new Error('db down'); });
     const res = await call('post', '/send', { body: { ...reply, replyEmailId: 'email-1' } });
     expect(res.body.status).toBe('provider_accepted');
-    expect(gmail.sendMessage).toHaveBeenCalledWith(reply.to, reply.subject, reply.body, 'thread-1', null);
+    expect(gmail.sendMessage).toHaveBeenCalledWith(reply.to, reply.subject, signedReplyBody, 'thread-1', null);
   });
 });
 

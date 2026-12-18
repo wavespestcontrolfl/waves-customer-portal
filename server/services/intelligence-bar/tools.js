@@ -2195,9 +2195,11 @@ async function bulkUpdateCustomers(customerIds, updates) {
       // overwritten — the bill would lose every service line. Decided BEFORE
       // the churn guard below, so a skipped row never has its billing wound
       // down by a write that then does not update it (Codex #6085 r1).
-      if (clean.monthly_rate !== undefined) {
-        const withBill = await require('./rate-change').customersWithBill(trx, liveRows);
-        const billedIds = new Set(liveRows.filter((r) => withBill.has(String(r.id)) && bulkRateChanges(r, clean.monthly_rate)).map((r) => String(r.id)));
+      if (clean.monthly_rate !== undefined && targetIds.length) {
+        const survivingIdSet = new Set(targetIds.map(String));
+        const survivingRows = liveRows.filter((r) => survivingIdSet.has(String(r.id)));
+        const withBill = await require('./rate-change').customersWithBill(trx, survivingRows);
+        const billedIds = new Set(survivingRows.filter((r) => withBill.has(String(r.id)) && bulkRateChanges(r, clean.monthly_rate)).map((r) => String(r.id)));
         if (billedIds.size) {
           targetIds = targetIds.filter((id) => !billedIds.has(String(id)));
           skipped.push(...[...billedIds].map((cid) => ({ customer_id: cid, error: BULK_RATE_BILLED_ERROR, rate_blocked: true })));
@@ -2299,11 +2301,8 @@ async function bulkUpdateCustomers(customerIds, updates) {
     logger.info(`[intelligence-bar] Bulk updated ${count} customers:`, logUpdates);
     notifyBulkLaneStamps(laneStampIds);
     if (!count && skippedRows.length) {
-      const rateBlocked = skippedRows.filter((r) => r.rate_blocked).length;
       return {
-        error: rateBlocked === skippedRows.length
-          ? `None of the approved customers were updated: every one ${BULK_RATE_BILLED_ERROR}.`
-          : `None of the approved customers could be updated (deleted/merged since the card was pending, still billing/scheduled for a churn move${rateBlocked ? `, or ${rateBlocked} ${BULK_RATE_BILLED_ERROR}` : ''}) — nothing was updated.`,
+        error: require('./safety-guards').formatBulkAllSkippedError(skippedRows, BULK_RATE_BILLED_ERROR),
         skipped_customers: skippedRows,
       };
     }
@@ -2338,16 +2337,12 @@ async function bulkUpdateCustomers(customerIds, updates) {
       // per-row bulk branch's own warning below.
       ...(skippedRows.length ? {
         skipped_customers: skippedRows,
-        warning: (() => {
-          const churnBlocked = skippedRows.filter((r) => r.churn_blocked);
-          const rateBlocked = skippedRows.filter((r) => r.rate_blocked);
-          const other = skippedRows.length - churnBlocked.length - rateBlocked.length;
-          const parts = [];
-          if (churnBlocked.length) parts.push(`${churnBlocked.length} refused (${churnBlocked.map((r) => r.error).join('; ')})`);
-          if (rateBlocked.length) parts.push(`${rateBlocked.length} ${BULK_RATE_BILLED_ERROR}`);
-          if (other) parts.push(`${other} no longer live`);
-          return `${skippedRows.length} approved customer(s) were NOT updated — ${parts.join('; ')}.${woundDownMessage ? ` ${woundDownMessage}` : ''}`;
-        })(),
+        warning: require('./safety-guards').formatBulkSkipWarning(skippedRows, {
+          bulkRateError: BULK_RATE_BILLED_ERROR,
+          otherLabel: 'no longer live',
+          prefix: `${skippedRows.length} approved customer(s) were NOT updated`,
+          woundDownMessage,
+        }),
       } : {}),
       // Churn billing disarm disclosure (GitHub Codex #4684 r4) — how many
       // of the approved rows actually went through churnGuardForRow's
@@ -2558,6 +2553,12 @@ async function bulkUpdateCustomers(customerIds, updates) {
   if (churnWoundDownCount) woundDownParts.push(`Billing wound down for ${churnWoundDownCount} customer(s): Auto Pay off (customer + saved methods), next charge date and armed retries cleared.`);
   if (railsRepairedCount) woundDownParts.push(`${railsRepairedCount} customer(s) were already churned — only saved-method Auto Pay and armed retries were repaired.`);
   const woundDownMessage = woundDownParts.length ? woundDownParts.join(' ') : null;
+  if (!count && errors.length) {
+    return {
+      error: require('./safety-guards').formatBulkAllSkippedError(errors, BULK_RATE_BILLED_ERROR),
+      errors,
+    };
+  }
   return {
     success: true,
     updated_count: count,
@@ -2568,21 +2569,18 @@ async function bulkUpdateCustomers(customerIds, updates) {
       errors,
       // The confirm card renders `warning` — a partial bulk update must never
       // read as a clean Done (W0B).
-      // Churn refusals carry their own actionable reason (GitHub Codex
-      // #4684 r6 P2) — the card renders only `warning`, so "no longer
-      // resolved" must not paper over a "use Cancel plan…" instruction.
+      // Churn and phone-loss refusals carry their own actionable reason
+      // (GitHub Codex #4684 r6 P2) — the card renders only `warning`, so "no
+      // longer resolved" must not paper over actionable refusal reasons.
       // The wind-down sentence (Codex #4715 r2 P2) is appended last — the
       // card hides `message` whenever `warning` is also present.
-      warning: (() => {
-        const churnBlocked = errors.filter((e) => e.churn_blocked);
-        const rateBlocked = errors.filter((e) => e.rate_blocked);
-        const other = errors.length - churnBlocked.length - rateBlocked.length;
-        const parts = [];
-        if (churnBlocked.length) parts.push(`${churnBlocked.length} refused (${churnBlocked.map((e) => e.error).join('; ')})`);
-        if (rateBlocked.length) parts.push(`${rateBlocked.length} ${BULK_RATE_BILLED_ERROR}`);
-        if (other) parts.push(`${other} no longer resolved at commit`);
-        return `${errors.length} of ${count + errors.length} customers were NOT updated — ${parts.join('; ')}; ${count} updated.${woundDownMessage ? ` ${woundDownMessage}` : ''}`;
-      })(),
+      warning: require('./safety-guards').formatBulkSkipWarning(errors, {
+        bulkRateError: BULK_RATE_BILLED_ERROR,
+        otherLabel: 'no longer resolved at commit',
+        prefix: `${errors.length} of ${count + errors.length} customers were NOT updated`,
+        suffix: `; ${count} updated`,
+        woundDownMessage,
+      }),
     } : {}),
     // Churn billing disarm disclosure (GitHub Codex #4684 r4) — same
     // contract as the fast CASE path above.
