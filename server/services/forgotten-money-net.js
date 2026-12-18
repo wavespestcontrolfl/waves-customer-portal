@@ -114,6 +114,7 @@ async function loadStuckOnSite(conn, todayEt, limit) {
     .orderBy('s.id', 'desc')
     .select(
       's.id', 's.customer_id', 's.scheduled_date', 's.service_type', 's.estimated_price',
+      's.prepaid_amount', 's.prepaid_method', 's.annual_prepay_term_id',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
       conn.raw(`(SELECT i.status FROM invoices i WHERE ${VISIT_INVOICE_LINK_SQL} AND i.status <> 'void' ORDER BY i.created_at DESC LIMIT 1) AS invoice_status`),
     );
@@ -126,8 +127,15 @@ async function loadStuckOnSite(conn, todayEt, limit) {
     phone: r.phone,
   }));
 
+  const outstandingOf = (r) => {
+    if (r.annual_prepay_term_id || r.prepaid_method === 'annual_prepay') return 0;
+    const gross = Number(r.estimated_price) || 0;
+    const prepaid = Math.max(0, Number(r.prepaid_amount) || 0);
+    return Math.round(Math.max(0, gross - prepaid) * 100) / 100;
+  };
+
   const totalEstimatedUsd = Math.round(
-    real.reduce((sum, r) => sum + (Number(r.estimated_price) || 0), 0) * 100,
+    real.reduce((sum, r) => sum + outstandingOf(r), 0) * 100,
   ) / 100;
 
   const items = real.slice(0, limit).map((r) => {
@@ -139,7 +147,7 @@ async function loadStuckOnSite(conn, todayEt, limit) {
       shortName: shortName(r.first_name, r.last_name, 'Customer'),
       scheduledDate: dateStr,
       serviceType: r.service_type || 'Visit',
-      estimatedPrice: Number(r.estimated_price) || 0,
+      estimatedPrice: outstandingOf(r),
       invoiceStatus: r.invoice_status || null,
       link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(dateStr || todayEt)}&appointment=${encodeURIComponent(r.id)}`,
     };
@@ -282,10 +290,9 @@ async function listAllOpenEstimateCommitments(conn, callSince, now) {
   return all;
 }
 
-function isEligibleCommitmentQuote(r, minMs, now) {
+function isEligibleCommitmentQuote(r, minMs, maxMs, now) {
   if (!r.overdue) return false;
-  const callMs = new Date(r.call_started_at || r.created_at).getTime();
-  if (!Number.isFinite(callMs) || callMs < minMs) return false;
+  if (!inQuoteWindow(r.call_started_at || r.created_at, minMs, maxMs)) return false;
   if (r.snoozed_until && new Date(r.snoozed_until) > now) return false;
   const contactPhone = r.phone || (String(r.direction || '').startsWith('outbound') ? r.to_phone : r.from_phone);
   return !isInternalTestContact({
@@ -296,10 +303,10 @@ function isEligibleCommitmentQuote(r, minMs, now) {
   });
 }
 
-function collectCommitmentQuotes(rows, { minMs, now }) {
+function collectCommitmentQuotes(rows, { minMs, maxMs, now }) {
   const byCallId = new Map();
   for (const r of pagerRows(rows || [])) {
-    if (!isEligibleCommitmentQuote(r, minMs, now)) continue;
+    if (!isEligibleCommitmentQuote(r, minMs, maxMs, now)) continue;
     const callKey = String(r.call_log_id);
     if (byCallId.has(callKey)) continue;
     byCallId.set(callKey, {
@@ -308,7 +315,7 @@ function collectCommitmentQuotes(rows, { minMs, now }) {
       callerName: fullDisplayName(r.customer_first_name, r.customer_last_name, 'Caller'),
       shortName: shortName(r.customer_first_name, r.customer_last_name, 'Caller'),
       callAt: r.call_started_at || r.created_at,
-      serviceName: String(r.summary || '').trim() || 'Quote',
+      serviceName: String(r.description || r.summary || '').trim() || 'Quote',
       askedLines: null,
       link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.call_log_id)}`,
     });

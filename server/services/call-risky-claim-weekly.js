@@ -18,6 +18,7 @@ const defaultDb = require('../models/db');
 const logger = require('./logger');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isInternalTestContact } = require('./internal-test-customers');
+const { soundCheckView } = require('./call-intelligence');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
 const {
@@ -66,7 +67,8 @@ async function loadWeekRiskyClaims(conn, week) {
     .whereRaw("cl.metadata->'sound_check'->'note' IS NOT NULL")
     .orderBy('cl.created_at', 'desc')
     .select(
-      'cl.id', 'cl.created_at', 'cl.direction', 'cl.customer_id', 'cl.from_phone', 'cl.to_phone', 'cl.metadata',
+      'cl.id', 'cl.created_at', 'cl.direction', 'cl.customer_id', 'cl.from_phone', 'cl.to_phone',
+      'cl.recording_url', 'cl.metadata',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
     );
 
@@ -80,15 +82,15 @@ async function loadWeekRiskyClaims(conn, week) {
     })) continue;
 
     const meta = parseJson(row.metadata) || {};
-    const note = meta?.sound_check?.note;
-    if (!note || note.no_conversation === true) continue;
-    if (note.caller_upset === true) upsetCount += 1;
-    if (note.risky_claim?.flag === true) {
+    const view = soundCheckView(meta, row);
+    if (!view || view.status !== 'done' || view.no_conversation) continue;
+    if (view.caller_upset === true) upsetCount += 1;
+    if (view.risky_claim?.flag === true) {
       claims.push({
         callLogId: row.id,
         createdAt: row.created_at,
         caller: shortName(row.first_name, row.last_name, 'Caller'),
-        what: String(note.risky_claim.what || 'Flagged risky claim').trim().slice(0, 240),
+        what: String(view.risky_claim.what || 'Flagged risky claim').trim().slice(0, 240),
         link: `${CALLS_LINK}&call=${encodeURIComponent(row.id)}`,
       });
     }

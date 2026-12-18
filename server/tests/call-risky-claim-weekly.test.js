@@ -7,6 +7,7 @@ jest.mock('../services/admin-alert-episodes', () => ({
 
 const episodes = require('../services/admin-alert-episodes');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
+const { recordingKey } = require('../services/call-sound-check');
 const {
   runWeeklyRiskyClaimBell,
   KEY_PREFIX,
@@ -41,8 +42,11 @@ describe('call-risky-claim-weekly', () => {
         customer_id: 'cust-1',
         first_name: 'Alex',
         last_name: 'Rivera',
+        recording_url: 'https://example.invalid/rec-safe.mp3',
         metadata: {
           sound_check: {
+            status: 'done',
+            recording_key: recordingKey('https://example.invalid/rec-safe.mp3'),
             note: {
               no_conversation: false,
               caller_upset: true,
@@ -76,8 +80,11 @@ describe('call-risky-claim-weekly', () => {
         customer_id: 'cust-10',
         first_name: 'Jordan',
         last_name: 'Patel',
+        recording_url: 'https://example.invalid/rec-risky-1.mp3',
         metadata: {
           sound_check: {
+            status: 'done',
+            recording_key: recordingKey('https://example.invalid/rec-risky-1.mp3'),
             note: {
               no_conversation: false,
               caller_upset: false,
@@ -90,6 +97,25 @@ describe('call-risky-claim-weekly', () => {
         },
       },
       {
+        id: 'call-stale-recording',
+        created_at: '2026-12-16T18:30:00Z',
+        direction: 'inbound',
+        customer_id: 'cust-11',
+        first_name: 'Taylor',
+        last_name: 'Stale',
+        recording_url: 'https://example.invalid/rec-replaced.mp3',
+        metadata: {
+          sound_check: {
+            status: 'done',
+            recording_key: recordingKey('https://example.invalid/rec-old.mp3'),
+            note: {
+              no_conversation: false,
+              risky_claim: { flag: true, what: 'Obsolete replaced recording claim' },
+            },
+          },
+        },
+      },
+      {
         id: 'call-demo',
         created_at: '2026-12-16T19:00:00Z',
         direction: 'inbound',
@@ -97,8 +123,11 @@ describe('call-risky-claim-weekly', () => {
         first_name: 'Demo',
         last_name: 'Account',
         email: 'appreview+demo@wavespestcontrol.com',
+        recording_url: 'https://example.invalid/rec-demo.mp3',
         metadata: {
           sound_check: {
+            status: 'done',
+            recording_key: recordingKey('https://example.invalid/rec-demo.mp3'),
             note: {
               no_conversation: false,
               risky_claim: { flag: true, what: 'Demo noise' },
