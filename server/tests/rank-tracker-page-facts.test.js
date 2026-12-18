@@ -116,18 +116,16 @@ describe('checkKeyword', () => {
     });
   });
 
-  test('no result or empty items from DataForSEO uses ignore() so it never overwrites a valid same-day snapshot', async () => {
+  test('no result or empty items from DataForSEO skips persistence so failed weekly scans neither erase same-day snapshots nor insert empty rows', async () => {
     for (const payload of [null, { tasks: [{ result: [{ items: null }] }] }, { tasks: [{ result: [{ items: [] }] }] }]) {
       mockInserted.length = 0;
-      mockChain.ignore.mockClear();
       mockChain.merge.mockClear();
       dataforseo.serpOrganic.mockResolvedValueOnce(payload);
 
-      await tracker.checkKeyword(keyword, '2026-11-22');
+      const res = await tracker.checkKeyword(keyword, '2026-11-22');
 
-      expect(mockInserted[0].organic_position).toBeNull();
-      expect(JSON.parse(mockInserted[0].serp_features)).toEqual({});
-      expect(mockChain.ignore).toHaveBeenCalledTimes(1);
+      expect(res.skipped).toBe('no_result');
+      expect(mockInserted).toHaveLength(0);
       expect(mockChain.merge).not.toHaveBeenCalled();
     }
   });
@@ -249,73 +247,99 @@ describe('checkKeyword', () => {
     expect(mockInserted).toHaveLength(0);
   });
 
-  test('getDashboard(7) bounds the weekly fallback to the prior 7-day interval and includes it in trend history', async () => {
+  test('getDashboard(7) anchors its comparison window to the latest snapshot consistently across Sun-Sat and mixed daily/weekly history', async () => {
     const db = require('../models/db');
-    const kwImproving = { id: 'kw-imp', keyword: 'pest control sarasota', primary_city: 'Sarasota', priority: 1 };
+    const kwMixed = { id: 'kw-mix', keyword: 'pest control sarasota', primary_city: 'Sarasota', priority: 1 };
     const kwDeclining = { id: 'kw-dec', keyword: 'lawn care bradenton', primary_city: 'Bradenton', priority: 1 };
     const kwMissedWeek = { id: 'kw-missed', keyword: 'termite control venice', primary_city: 'Venice', priority: 2 };
 
-    const historyByKw = {
-      'kw-imp': {
-        window: [{ check_date: '2026-12-13', organic_position: 4, map_pack_position: 2, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
-        older: [{ check_date: '2026-12-06', organic_position: 7 }],
-      },
-      'kw-dec': {
-        window: [{ check_date: '2026-12-13', organic_position: 9, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
-        older: [{ check_date: '2026-12-06', organic_position: 5 }],
-      },
-      'kw-missed': {
-        // Missed the Dec 6 Sunday run; only a 14-day-old Nov 29 snapshot exists — must NOT be reported as a 7-day change.
-        window: [{ check_date: '2026-12-13', organic_position: 6, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
-        older: [{ check_date: '2026-11-29', organic_position: 14 }],
-      },
+    // All stored snapshots descending by check_date.
+    // kw-mix has prior Sunday #10 (Dec 6), Saturday manual check #1 (Dec 12), and Sunday #3 (Dec 13):
+    // both Sunday and Monday must anchor to [Dec 6, Dec 13] and report +7 (never flipping to -2 on Monday).
+    const rowsByKw = {
+      'kw-mix': [
+        { check_date: '2026-12-13', organic_position: 3, map_pack_position: 2, serp_features: {}, ai_overview_cited: false, competitor_positions: [] },
+        { check_date: '2026-12-12', organic_position: 1, map_pack_position: 2, serp_features: {}, ai_overview_cited: false, competitor_positions: [] },
+        { check_date: '2026-12-06', organic_position: 10, map_pack_position: 3, serp_features: {}, ai_overview_cited: false, competitor_positions: [] },
+      ],
+      'kw-dec': [
+        { check_date: '2026-12-13', organic_position: 9, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] },
+        { check_date: '2026-12-06', organic_position: 5, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] },
+      ],
+      'kw-missed': [
+        { check_date: '2026-12-13', organic_position: 6, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] },
+        { check_date: '2026-11-29', organic_position: 14, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] },
+      ],
     };
 
-    const prevFilters = [];
-    db.mockImplementation((table) => {
-      if (table === 'seo_target_keywords') {
-        const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve([kwImproving, kwDeclining, kwMissedWeek]) };
-        return q;
-      }
-      if (table === 'seo_rank_history') {
-        let kwId = null;
-        const dateBounds = [];
-        const q = {
-          where(col, a, b) {
-            if (col === 'keyword_id') kwId = a;
-            else if (col === 'check_date') dateBounds.push({ op: a, bound: b });
+    const runDashboardAt = async (isoNow) => {
+      jest.useFakeTimers().setSystemTime(new Date(isoNow));
+      try {
+        db.mockImplementation((table) => {
+          if (table === 'seo_target_keywords') {
+            const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve([kwMixed, kwDeclining, kwMissedWeek]) };
             return q;
-          },
-          orderBy() { return q; },
-          first() {
-            prevFilters.push({ kwId, dateBounds });
-            const lt = dateBounds.find((c) => c.op === '<')?.bound;
-            const gte = dateBounds.find((c) => c.op === '>=')?.bound;
-            const match = (historyByKw[kwId]?.older || []).find(
-              (r) => (!lt || r.check_date < lt) && (!gte || r.check_date >= gte),
-            );
-            return Promise.resolve(match);
-          },
-          then(resolve) {
-            return Promise.resolve(historyByKw[kwId]?.window || []).then(resolve);
-          },
-        };
-        return q;
+          }
+          if (table === 'seo_rank_history') {
+            let kwId = null;
+            const dateBounds = [];
+            const filterRows = () => (rowsByKw[kwId] || []).filter((r) => dateBounds.every(({ op, bound }) => {
+              if (op === '>=') return r.check_date >= bound;
+              if (op === '<=') return r.check_date <= bound;
+              if (op === '<') return r.check_date < bound;
+              return true;
+            }));
+            const q = {
+              where(col, a, b) {
+                if (col === 'keyword_id') kwId = a;
+                else if (col === 'check_date') dateBounds.push({ op: a, bound: b });
+                return q;
+              },
+              orderBy() { return q; },
+              first() { return Promise.resolve(filterRows()[0]); },
+              then(resolve) { return Promise.resolve(filterRows()).then(resolve); },
+            };
+            return q;
+          }
+          throw new Error(`unexpected table ${table}`);
+        });
+        return await tracker.getDashboard(7);
+      } finally {
+        jest.useRealTimers();
       }
-      throw new Error(`unexpected table ${table}`);
-    });
+    };
 
-    const res = await tracker.getDashboard(7);
-    expect(prevFilters).toEqual([
-      { kwId: 'kw-imp', dateBounds: [{ op: '<', bound: '2026-12-13' }, { op: '>=', bound: '2026-12-06' }] },
-      { kwId: 'kw-dec', dateBounds: [{ op: '<', bound: '2026-12-13' }, { op: '>=', bound: '2026-12-06' }] },
-      { kwId: 'kw-missed', dateBounds: [{ op: '<', bound: '2026-12-13' }, { op: '>=', bound: '2026-12-06' }] },
-    ]);
-    expect(res.rankings.map((r) => ({ id: r.id, pos: r.currentPosition, delta: r.delta, trend: r.trend, history: r.history }))).toEqual([
-      { id: 'kw-imp', pos: 4, delta: 3, trend: 'improving', history: [{ date: '2026-12-13', position: 4 }, { date: '2026-12-06', position: 7 }] },
-      { id: 'kw-dec', pos: 9, delta: -4, trend: 'declining', history: [{ date: '2026-12-13', position: 9 }, { date: '2026-12-06', position: 5 }] },
-      { id: 'kw-missed', pos: 6, delta: 0, trend: 'stable', history: [{ date: '2026-12-13', position: 6 }] },
-    ]);
-    expect(res.summary).toEqual({ total: 3, improving: 1, declining: 1, stable: 1, inMapPack: 1 });
+    const onSunday = await runDashboardAt('2026-12-13T15:00:00Z');
+    const onMonday = await runDashboardAt('2026-12-14T15:00:00Z');
+
+    const summarize = (res) => res.rankings.map((r) => ({
+      id: r.id, pos: r.currentPosition, delta: r.delta, trend: r.trend, history: r.history,
+    }));
+    const expected = [
+      {
+        id: 'kw-mix',
+        pos: 3,
+        delta: 7,
+        trend: 'improving',
+        history: [{ date: '2026-12-13', position: 3 }, { date: '2026-12-12', position: 1 }, { date: '2026-12-06', position: 10 }],
+      },
+      {
+        id: 'kw-dec',
+        pos: 9,
+        delta: -4,
+        trend: 'declining',
+        history: [{ date: '2026-12-13', position: 9 }, { date: '2026-12-06', position: 5 }],
+      },
+      {
+        id: 'kw-missed',
+        pos: 6,
+        delta: 0,
+        trend: 'stable',
+        history: [{ date: '2026-12-13', position: 6 }],
+      },
+    ];
+    expect(summarize(onSunday)).toEqual(expected);
+    expect(summarize(onMonday)).toEqual(expected);
+    expect(onMonday.summary).toEqual({ total: 3, improving: 1, declining: 1, stable: 1, inMapPack: 1 });
   });
 });

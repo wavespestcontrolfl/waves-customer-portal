@@ -246,19 +246,21 @@ function parseSerpSnapshot(items) {
   };
 }
 
-async function loadDashboardBaseline(keywordId, history, days) {
-  if (history.length > 1) return history[history.length - 1];
-  const latestDate = dateOnlyString(history[0]?.check_date);
-  if (!latestDate) return null;
-  const spanDays = Math.max(Number(days) || 7, 7);
-  const earliestBaseline = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
-  const prior = await db('seo_rank_history')
+async function loadDashboardHistory(keywordId, since, days) {
+  const latest = await db('seo_rank_history')
     .where('keyword_id', keywordId)
-    .where('check_date', '<', latestDate)
-    .where('check_date', '>=', earliestBaseline)
+    .where('check_date', '>=', since)
     .orderBy('check_date', 'desc')
     .first();
-  return prior || null;
+  const latestDate = dateOnlyString(latest?.check_date);
+  if (!latestDate) return [];
+  const spanDays = Math.max(Number(days) || 7, 7);
+  const windowStart = etDateString(addETDays(new Date(`${latestDate}T12:00:00Z`), -spanDays));
+  return db('seo_rank_history')
+    .where('keyword_id', keywordId)
+    .where('check_date', '>=', windowStart)
+    .where('check_date', '<=', latestDate)
+    .orderBy('check_date', 'desc');
 }
 
 function rankDelta(latest, baseline) {
@@ -302,6 +304,7 @@ class RankTracker {
           logger.warn('Rank tracker: stopping run — DataForSEO returned 402 Payment Required');
           break;
         }
+        if (result?.skipped) continue;
         tracked++;
 
         // Check for rank drop alert (3+ position drop on priority 1)
@@ -384,9 +387,17 @@ class RankTracker {
       } catch { /* GSC might not have this keyword */ }
     }
 
-    // Store: only merge over an existing same-day row when we have a real result;
-    // a failed/empty response uses ignore() so it cannot erase a valid concurrent snapshot.
-    const upsert = db('seo_rank_history').insert({
+    if (!hasResult) {
+      return {
+        skipped: 'no_result',
+        organicPosition: null,
+        previousPosition,
+        mapPackPosition: null,
+        serpFeatures: {},
+      };
+    }
+
+    await db('seo_rank_history').insert({
       keyword_id: kw.id,
       check_date: date,
       organic_position: snapshot.organicPosition,
@@ -395,8 +406,7 @@ class RankTracker {
       ai_overview_cited: snapshot.aiOverviewCited,
       ai_overview_sources: JSON.stringify(snapshot.aiOverviewSources),
       competitor_positions: JSON.stringify(snapshot.competitorPositions),
-    }).onConflict(['keyword_id', 'check_date']);
-    await (hasResult ? upsert.merge() : upsert.ignore());
+    }).onConflict(['keyword_id', 'check_date']).merge();
 
     return {
       organicPosition: snapshot.organicPosition,
@@ -416,15 +426,10 @@ class RankTracker {
 
     const rankings = [];
     for (const kw of keywords) {
-      const history = await db('seo_rank_history')
-        .where('keyword_id', kw.id)
-        .where('check_date', '>=', since)
-        .orderBy('check_date', 'desc');
-
+      const history = await loadDashboardHistory(kw.id, since, days);
       const latest = history[0] || null;
-      const baseline = await loadDashboardBaseline(kw.id, history, days);
+      const baseline = history.length > 1 ? history[history.length - 1] : null;
       const delta = rankDelta(latest, baseline);
-      const trendHistory = history.length === 1 && baseline ? [...history, baseline] : history;
 
       rankings.push({
         ...kw,
@@ -436,7 +441,7 @@ class RankTracker {
         serpFeatures: latest?.serp_features,
         aiOverviewCited: latest?.ai_overview_cited,
         competitorPositions: latest?.competitor_positions,
-        history: trendHistory.map(h => ({ date: h.check_date, position: h.organic_position })),
+        history: history.map(h => ({ date: h.check_date, position: h.organic_position })),
       });
     }
 
