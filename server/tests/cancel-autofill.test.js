@@ -294,6 +294,8 @@ describe('onVisitCancelledForAutofill guards', () => {
     const lockedVisits = makeChain([{
       id: 'svc-1', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
+      estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
+      phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_deleted_at: null,
     }]);
     const lockedPrefs = makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true }]);
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
@@ -320,6 +322,7 @@ describe('onVisitCancelledForAutofill guards', () => {
       now,
       deps: {
         isSlotWorkableAndOpen: workableSpy,
+        loadSuppressionState: jest.fn(async () => ({ suppressionLoaded: true, suppression: null })),
         findCandidates: jest.fn(async () => [
           {
             customerId: 'cust-1', scheduledServiceId: 'svc-1', phoneLast10: '9415550111',
@@ -431,6 +434,21 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
 
     expect(picked.map((p) => p.scheduledServiceId)).toEqual(['v-good-2', 'v-good-3', 'v-good-1']);
     expect(picked.map((p) => p.addedDriveMin)).toEqual([4, 8, 12]);
+    // 60m visit filling a 90m (10:00-11:30) opening derives offeredEnd='11:00' from fitInside.length, NOT 11:30.
+    const wideSlot = { slotDate: '2026-12-22', slotStart: '10:00', slotEnd: '11:30', startMin: 600, endMin: 690, durationMin: 90 };
+    analyzeGapCandidate.mockReturnValueOnce({
+      routeFits: [{ windowStart: '10:00', windowEnd: '11:00', estimatedArrival: '10:00', estimatedDeparture: '11:00', addedDriveMinutes: 4 }],
+    });
+    const wideCalls = [makeChain([]), makeChain([]), makeChain([]), makeChain([])];
+    const widePicked = await cancelAutofill.findCancellationFillCandidates(jest.fn(() => wideCalls.shift()), cancelledVisit, wideSlot, {
+      now: new Date('2026-12-18T15:00:00.000Z'),
+      deps: {
+        fillList: { movableVisits: jest.fn(async () => ({ visits: [mkVisit('v-60m', 'cust-20', '9415550020', '2026-12-24')] })), fitInside: require('../services/day-replan/fill-list')._internals.fitInside },
+        loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, targetReturnMinutes: 1020, home: null, rampExtraMinutes: 0 })),
+        loadSuppressionState: jest.fn(async () => ({ suppressionLoaded: true, suppression: null })),
+      },
+    });
+    expect(widePicked[0].offeredEnd).toBe('11:00');
   });
 
   test('honors propertyTextsEnforced gate: ignores property overrides when off, enforces when scope + texts gates are on', async () => {
