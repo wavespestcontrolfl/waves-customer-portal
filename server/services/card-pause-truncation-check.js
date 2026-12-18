@@ -26,6 +26,9 @@ function resolveSinceDate(since) {
 async function readPostDeployCardPauses(knex, since) {
   const cp = "c.metadata -> 'live_transcription' -> 'card_pause'";
   return knex('call_log as c').where('c.created_at', '>=', since)
+    .whereRaw("(c.status IN ('completed', 'busy', 'failed', 'no-answer', 'canceled') OR (c.metadata ->> 'ended_at') IS NOT NULL)")
+    .whereRaw("COALESCE(c.processing_status, '') NOT IN ('', 'pending', 'processing', 'retrying')")
+    .whereRaw("COALESCE(c.transcription_provider, '') <> 'twilio_realtime'")
     .whereRaw(`((jsonb_typeof(${cp} -> 'windows') = 'array' AND jsonb_array_length(${cp} -> 'windows') > 0) OR (jsonb_typeof(${cp} -> 'windows') IS DISTINCT FROM 'array' AND ((${cp} ->> 'first_paused_at') IS NOT NULL OR (${cp} ->> 'paused_at') IS NOT NULL)))`)
     .orderBy('c.created_at', 'desc')
     .select(

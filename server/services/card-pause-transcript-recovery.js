@@ -16,27 +16,22 @@ const PAUSE_END_SLACK_MS = 5000;
 const LIVE_SETTLE_GRACE_MS = 15000;
 const MAX_STORED_WINDOWS = 10;
 const MAX_CONSECUTIVE_FILLERS = 3;
-
 const TERMINAL_CALL_STATUSES = new Set(['completed', 'busy', 'failed', 'no-answer', 'canceled']);
 const ONE_DIGIT_WORDS = new Set(['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
 const TWO_DIGIT_WORDS = new Set(['ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']);
 const OH_WORDS = new Set(['oh', 'o']);
 const CONNECTOR_WORDS = new Set(['and', 'slash', 'dash', 'over', 'point']);
 const FILLER_WORDS = new Set(['uh', 'um', 'erm', 'hmm', 'mm', 'mhm', 'mmhmm', 'ah', 'er', 'wait', 'hold', 'like', 'okay', 'ok', 'yeah', 'yes', 'yep', 'sorry', 'then', 'next']);
-
 const CARD_DETAIL_CUE_RE = /\b(?:cvv|cvc|cid|csc|security\s+code|code\s+on\s+the\s+back|digits?\s+on\s+the\s+back|three[- ]?digit|four[- ]?digit|back\s+of\s+(?:the\s+)?card|expir(?:ation|es|y)|exp\s+date|valid\s+thru|card\s+numbers?|card\s+ending|card\s+starts|last\s+four|routing\s+number|account\s+number|billing\s+zip)\b/i;
 const CARD_BRAND_NUM_RE = /\b(?:visa|mastercard|amex|american\s+express|discover)\b[^.?!]{0,40}(?:\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|oh|double|triple)\b)/i;
 const ANY_NUM_TOKEN_RE = /\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|oh|double|triple)\b/i;
-
 function parseJsonObject(value) {
   if (!value) return {};
   if (typeof value === 'object' && !Array.isArray(value)) return value;
   if (typeof value !== 'string') return {};
   try { const p = JSON.parse(value); return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; } catch { return {}; }
 }
-
-const parseMs = (v) => { const ms = v == null ? NaN : (typeof v === 'number' ? v : Date.parse(v)); return Number.isFinite(ms) ? ms : null; };
-
+const parseMs = (v) => { const ms = v == null ? NaN : (v instanceof Date ? v.getTime() : (typeof v === 'number' ? v : Date.parse(v))); return Number.isFinite(ms) ? ms : null; };
 function stripCardPauseSupplement(text) {
   const raw = String(text || '');
   const idx = raw.indexOf(`\n\n${CARD_PAUSE_BLOCK_HEADER}\n`);
@@ -57,9 +52,11 @@ function extendPauseWindow(state, resumeDueIso) {
   if (next.length) next[next.length - 1].resume_due_at = resumeDueIso;
   return { first_paused_at: state?.first_paused_at || state?.paused_at || null, windows: next.slice(-MAX_STORED_WINDOWS) };
 }
-function closePauseWindow(state, resumedAtIso) {
+function closePauseWindow(state, resumedAtIso, { terminalEnd = false } = {}) {
   const next = existingWindows(state);
-  for (let i = next.length - 1; i >= 0; i -= 1) { if (!next[i].resumed_at) { next[i].resumed_at = resumedAtIso; break; } }
+  for (let i = next.length - 1; i >= 0; i -= 1) {
+    if (!next[i].resumed_at) { next[i].resumed_at = resumedAtIso; if (terminalEnd) next[i].terminal_end = true; break; }
+  }
   return { ...(state?.first_paused_at ? { first_paused_at: state.first_paused_at } : {}), windows: next.slice(-MAX_STORED_WINDOWS) };
 }
 function dropUnlandedFirstPauseWindow(state) {
@@ -92,11 +89,12 @@ function windowBounds(win, { callEndedAtMs, terminalEndCode }) {
 }
 function extractPauseWindows(cardPause, callEndedAtMs = null) {
   if (!hasCardPauseFired(cardPause)) return [];
-  const terminalEndCode = String(cardPause.last_error_code || '') === '21220';
-  const rawList = Array.isArray(cardPause.windows)
+  const hasArray = Array.isArray(cardPause.windows);
+  const legacyTerminal = !hasArray && String(cardPause.last_error_code || '') === '21220';
+  const rawList = hasArray
     ? cardPause.windows
     : [{ paused_at: cardPause.first_paused_at || cardPause.paused_at, resume_due_at: cardPause.resume_due_at || null, resumed_at: cardPause.resumed_at || null }];
-  return rawList.map((w, i) => windowBounds(w, { callEndedAtMs, terminalEndCode: i === rawList.length - 1 && terminalEndCode })).filter(Boolean);
+  return rawList.map((w, i) => windowBounds(w, { callEndedAtMs, terminalEndCode: Boolean(w?.terminal_end) || (legacyTerminal && i === rawList.length - 1) })).filter(Boolean);
 }
 
 function classifyNumberToken(rawWord) {
@@ -210,13 +208,16 @@ function hasInterruptedCodeReading(rawText) {
   const digits = toks.reduce((sum, t) => sum + (t.info.kind === 'mult' ? 2 : t.info.digits), 0);
   return digits >= 3 && toks.some((t) => t.info.kind !== 'oh');
 }
+const hasNearbyNumberToken = (rows, startIdx) => rows.slice(startIdx, startIdx + 5).some((r) => ANY_NUM_TOKEN_RE.test(String(r?.text || '')));
 function hasCardDetailSpeech(rows) {
+  const bySpeaker = { caller: [], staff: [] };
   for (let i = 0; i < rows.length; i += 1) {
     const text = String(rows[i]?.text || '');
     if (!text) continue;
-    if (scrubPansDetailed(text).count > 0 || CARD_BRAND_NUM_RE.test(text) || hasInterruptedCodeReading(text)) return true;
-    if (!CARD_DETAIL_CUE_RE.test(text)) continue;
-    for (let j = i; j < Math.min(rows.length, i + 5); j += 1) { if (ANY_NUM_TOKEN_RE.test(String(rows[j]?.text || ''))) return true; }
+    const bucket = bySpeaker[rows[i]?.speaker === 'staff' ? 'staff' : 'caller'];
+    bucket.push(text);
+    if (scrubPansDetailed(text).count > 0 || CARD_BRAND_NUM_RE.test(text) || hasInterruptedCodeReading(bucket.slice(-3).join(' '))) return true;
+    if (CARD_DETAIL_CUE_RE.test(text) && hasNearbyNumberToken(rows, i)) return true;
   }
   return false;
 }
@@ -316,7 +317,6 @@ async function fileCardPauseAdvisoryCard({ callLogId, reason, pauses, db, buildT
   await db('triage_items').insert(card).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
   return true;
 }
-
 async function runLockedRecovery(trx, { call, callSid, transcription, transcriptionProvenance, procToken, now }) {
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`call_live_utterances:${callSid}`]);
   const q = trx('call_log').where({ id: call.id });
@@ -341,34 +341,31 @@ async function runLockedRecovery(trx, { call, callSid, transcription, transcript
   if (transcriptionProvenance) transcriptionProvenance.metadata = { ...(transcriptionProvenance.metadata || {}), ...outcome.metadataPatch };
   return { ownershipLost: false, outcome };
 }
-
 async function applyCardPauseRecovery({ call, callSid, transcription, transcriptionProvenance, procToken, db, buildTriageItem, now = Date.now() }) {
   const initialCardPause = parseJsonObject(parseJsonObject(call?.metadata).live_transcription).card_pause;
-  if (!callSid || !transcription || String(transcription).includes(CARD_PAUSE_BLOCK_HEADER) || !hasCardPauseFired(initialCardPause)) {
-    return { transcription, ownershipLost: false, outcome: { action: 'none' } };
-  }
+  if (!callSid || !transcription || String(transcription).includes(CARD_PAUSE_BLOCK_HEADER) || !hasCardPauseFired(initialCardPause)) return { transcription, ownershipLost: false, outcome: { action: 'none' } };
   const locked = typeof db.transaction === 'function'
     ? await db.transaction((trx) => runLockedRecovery(trx, { call, callSid, transcription, transcriptionProvenance, procToken, now }))
     : await runLockedRecovery(db, { call, callSid, transcription, transcriptionProvenance, procToken, now });
   if (locked.ownershipLost) return { transcription, ownershipLost: true, outcome: locked.outcome };
   const { outcome } = locked;
   if (outcome.action !== 'supplemented') {
-    if (outcome.action === 'advisory_card') {
-      await fileCardPauseAdvisoryCard({ callLogId: call.id, reason: outcome.reason, pauses: outcome.pauses, db, buildTriageItem })
-        .catch((err) => logger.warn(`[call-proc] card-pause advisory card insert failed for call ${call.id}: ${err.message}`));
-    }
+    if (outcome.action === 'advisory_card') await fileCardPauseAdvisoryCard({ callLogId: call.id, reason: outcome.reason, pauses: outcome.pauses, db, buildTriageItem }).catch((err) => logger.warn(`[call-proc] card-pause advisory card insert failed for call ${call.id}: ${err.message}`));
     return { transcription, ownershipLost: false, outcome };
   }
-  if (outcome.partialCoverage) {
-    await fileCardPauseAdvisoryCard({ callLogId: call.id, reason: 'partial_pause_window_coverage', pauses: outcome.pauses, db, buildTriageItem })
-      .catch((err) => logger.warn(`[call-proc] card-pause partial-coverage card failed for call ${call.id}: ${err.message}`));
-  }
+  if (outcome.partialCoverage) await fileCardPauseAdvisoryCard({ callLogId: call.id, reason: 'partial_pause_window_coverage', pauses: outcome.pauses, db, buildTriageItem }).catch((err) => logger.warn(`[call-proc] card-pause partial-coverage card failed for call ${call.id}: ${err.message}`));
   return { transcription: outcome.transcription, ownershipLost: false, outcome };
+}
+async function stripSupplementIfQuarantined(db, callId, transcription) {
+  if (!callId || !transcription || !String(transcription).includes(CARD_PAUSE_BLOCK_HEADER)) return transcription;
+  const fresh = await db('call_log').where({ id: callId }).first('transcription_metadata', 'metadata');
+  const liveMeta = parseJsonObject(parseJsonObject(fresh?.metadata).live_transcription);
+  return isCallQuarantinedOrPanDetected(fresh, liveMeta, false) ? stripCardPauseSupplement(transcription) : transcription;
 }
 
 module.exports = {
   CARD_PAUSE_BLOCK_HEADER, CARD_PAUSE_TRIAGE_FLAG, PAUSE_START_SLACK_MS, PAUSE_END_SLACK_MS, LIVE_SETTLE_GRACE_MS,
-  stripCardPauseSupplement, appendPauseWindow, extendPauseWindow, closePauseWindow, dropUnlandedFirstPauseWindow,
+  stripCardPauseSupplement, stripSupplementIfQuarantined, appendPauseWindow, extendPauseWindow, closePauseWindow, dropUnlandedFirstPauseWindow,
   hasCardPauseFired, extractPauseWindows, scrubPausedSupplementText, scrubRowsAcrossBoundaries, hasCardDetailSpeech,
   recoverCardPauseTranscriptGap, fileCardPauseAdvisoryCard, applyCardPauseRecovery,
 };

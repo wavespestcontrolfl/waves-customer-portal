@@ -353,7 +353,7 @@ function stateAfterFailure(current, step, err, code) {
   // A failure a retry cannot fix is kept; any other is released: the next stored utterance retries.
   const failedResumeIso = new Date().toISOString();
   return TERMINAL_RESUME_CODES.has(code)
-    ? { ...base, ...closePauseWindow(base, failedResumeIso), resumed_at: failedResumeIso, pending: null, pause_sent: false }
+    ? { ...base, ...closePauseWindow(base, failedResumeIso, { terminalEnd: code === '21220' }), resumed_at: failedResumeIso, pending: null, pause_sent: false }
     : base;
 }
 

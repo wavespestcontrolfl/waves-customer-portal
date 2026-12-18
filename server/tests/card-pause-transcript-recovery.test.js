@@ -2,11 +2,13 @@ const {
   CARD_PAUSE_BLOCK_HEADER,
   CARD_PAUSE_TRIAGE_FLAG,
   stripCardPauseSupplement,
+  stripSupplementIfQuarantined,
   appendPauseWindow,
   extendPauseWindow,
   closePauseWindow,
   dropUnlandedFirstPauseWindow,
   hasCardPauseFired,
+  extractPauseWindows,
   scrubPausedSupplementText,
   scrubRowsAcrossBoundaries,
   hasCardDetailSpeech,
@@ -105,6 +107,11 @@ describe('card-pause-transcript-recovery (PCI-safe)', () => {
       ])).toBe(true);
       expect(hasCardDetailSpeech([
         { speaker: 'caller', text: 'Four, let me see, one one' },
+      ])).toBe(true);
+      // Cross-utterance interrupted security code across adjacent caller utterances
+      expect(hasCardDetailSpeech([
+        { speaker: 'caller', text: 'The code is four' },
+        { speaker: 'caller', text: 'Let me check, one one' },
       ])).toBe(true);
       expect(hasCardDetailSpeech([
         { speaker: 'staff', text: 'Do you want to put a credit card on file?' },
@@ -410,6 +417,43 @@ describe('card-pause-transcript-recovery (PCI-safe)', () => {
       expect(cleared.windows).toEqual([]);
       expect(cleared.pauses).toBe(0);
       expect(hasCardPauseFired(cleared)).toBe(false);
+    });
+
+    test('P1 guards: Date timestamps preserve milliseconds, rejected re-pause 21220 does not reopen closed window, and pre-extraction quarantine check strips supplement', async () => {
+      // Millisecond precision on JS Date objects returned by Postgres pg driver
+      const msCall = {
+        id: 'call-ms',
+        status: 'completed',
+        created_at: new Date('2026-12-16T21:10:40.000Z'),
+        duration_seconds: 90,
+        metadata: {
+          ended_at: '2026-12-16T21:12:10.000Z',
+          live_transcription: {
+            card_pause: {
+              pauses: 1,
+              last_error_code: '21220',
+              windows: [{ paused_at: '2026-12-16T21:11:18.100Z', resume_due_at: '2026-12-16T21:12:48.100Z', resumed_at: '2026-12-16T21:11:40.000Z' }],
+            },
+          },
+        },
+      };
+      // Closed window without terminal_end must NOT be reopened to Infinity by a later rejected pause's last_error_code=21220
+      const bounds = extractPauseWindows(msCall.metadata.live_transcription.card_pause, Date.parse('2026-12-16T21:12:10.000Z'));
+      expect(bounds).toHaveLength(1);
+      expect(Number.isFinite(bounds[0].actualEndMs)).toBe(true);
+
+      // Utterance at 18.500ms as Date object must be inside pause starting at 18.100ms (not dropped to 18.000ms)
+      const dbMs = makeDb([{ id: 'u1', speaker: 'caller', text: 'Cash works Friday', pan_masked: false, spoken_at: new Date('2026-12-16T21:11:18.500Z') }]);
+      const msRes = await recoverCardPauseTranscriptGap({
+        call: msCall, callSid: 'CAms', transcription: 'Agent: Hi', db: dbMs, now: Date.parse('2026-12-16T21:13:00.000Z'),
+      });
+      expect(msRes.action).toBe('supplemented');
+      expect(msRes.partialCoverage).toBe(false);
+
+      // Pre-extraction quarantine check strips supplement from in-memory transcript if late PAN landed
+      const dbLatePan = makeDb([], { freshCallRow: { transcription_metadata: {}, metadata: { live_transcription: { pan_detected: true } } } });
+      const cleaned = await stripSupplementIfQuarantined(dbLatePan, 'call-ms', msRes.transcription);
+      expect(cleaned).toBe('Agent: Hi');
     });
 
     test('idempotent: skips calls that already contain the labelled pause supplement header', async () => {

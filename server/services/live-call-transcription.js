@@ -425,10 +425,12 @@ async function purgeLiveUtterances(callSid) {
  */
 async function purgeQuarantinedLiveText({ limit = 25 } = {}) {
   try {
+    // Only sweep live-only pan_detected once the call has ended so active calls keep extending card pauses.
     const result = await db.raw(
       `SELECT c.twilio_call_sid AS call_sid FROM call_log c
         WHERE (COALESCE(c.transcription_metadata ->> 'pan_detected', '') = 'true'
-               OR COALESCE(c.metadata -> 'live_transcription' ->> 'pan_detected', '') = 'true')
+               OR (COALESCE(c.metadata -> 'live_transcription' ->> 'pan_detected', '') = 'true'
+                   AND (c.status IN ('completed', 'busy', 'failed', 'no-answer', 'canceled') OR (c.metadata ->> 'ended_at') IS NOT NULL)))
           AND COALESCE(c.source, '') <> ?
           AND (
             EXISTS (SELECT 1 FROM call_live_utterances u WHERE u.call_sid = c.twilio_call_sid)

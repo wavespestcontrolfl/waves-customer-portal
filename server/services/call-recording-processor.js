@@ -13606,6 +13606,7 @@ const CallRecordingProcessor = {
       }
     }
 
+    transcription = await require('./card-pause-transcript-recovery').stripSupplementIfQuarantined(db, call.id, transcription);
     const retiredV1PreRun = await runV2FirstIfV1Retired({
       call, callSid, transcription, contactPhone, knownCaller, knownCallerLookupFailed,
       bookableServiceNames, priorCall, assessmentLaneActive, systemPromptLayout, stageTimings,
