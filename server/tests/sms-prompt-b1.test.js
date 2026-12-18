@@ -51,15 +51,15 @@ describe('version identity', () => {
   test('B1 off keeps 25_n / 26_n; on mints 27_n / 28_n following the scheduler gate (each with the e tag)', () => {
     const d = freshDrafter();
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers109n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers113n+e');
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers110n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers114n+e');
     process.env.GATE_SMS_PROMPT_B1 = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers112n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers116n+e');
     delete process.env.GATE_SMS_OFFERS_SCHEDULER;
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers111n+e');
-    expect(d.B1_PROMPT_VERSION).toBe('house_voice_v12_real_answers111n');
-    expect(d.B1_NEXT_OF_SERIES_PROMPT_VERSION).toBe('house_voice_v12_real_answers112n');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers115n+e');
+    expect(d.B1_PROMPT_VERSION).toBe('house_voice_v12_real_answers115n');
+    expect(d.B1_NEXT_OF_SERIES_PROMPT_VERSION).toBe('house_voice_v12_real_answers116n');
   });
 
   test('the longest identity (every tag) fits the varchar(40) columns', () => {
@@ -68,7 +68,7 @@ describe('version identity', () => {
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
     process.env.GATE_SMS_VOICE_PROFILE_PIN = '3';
     const longest = d.currentPromptVersion();
-    expect(longest).toBe('house_voice_v12_real_answers112n+ev');
+    expect(longest).toBe('house_voice_v12_real_answers116n+ev');
     expect(longest.length).toBe(35);
     expect(longest.length).toBeLessThanOrEqual(40);
   });
@@ -81,20 +81,20 @@ describe('version identity', () => {
 
   test('the sealed exam contract: 103n / 104n need the same facts as 101n, so frozen items stay compatible', () => {
     const { requiredFactMarkers, forbiddenFactMarkers } = require('../services/sms-sealed-eval');
-    for (const v of ['house_voice_v12_real_answers111n', 'house_voice_v12_real_answers112n+c']) {
-      expect(requiredFactMarkers(v)).toEqual(requiredFactMarkers('house_voice_v12_real_answers109n'));
-      expect(forbiddenFactMarkers(v)).toEqual(forbiddenFactMarkers('house_voice_v12_real_answers109n'));
+    for (const v of ['house_voice_v12_real_answers115n', 'house_voice_v12_real_answers116n+c']) {
+      expect(requiredFactMarkers(v)).toEqual(requiredFactMarkers('house_voice_v12_real_answers113n'));
+      expect(forbiddenFactMarkers(v)).toEqual(forbiddenFactMarkers('house_voice_v12_real_answers113n'));
     }
   });
 
-  test('a facts block with the re-service openings section keeps the exam contract for 109n and 111n', () => {
+  test('a facts block with the re-service openings section keeps the exam contract for 113n and 115n', () => {
     const d = freshDrafter();
     const { itemCompatibleWith } = require('../services/sms-sealed-eval');
     on();
     const facts = d.buildFactsBlock(baseContext, { now: NOW, reserviceOpeningsBlock: '- Tuesday, June 16: 9:00 AM - 11:00 AM' });
     expect(facts).toContain('FREE RE-SERVICE OPENINGS (');
-    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers111n')).toBe(true);
-    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers109n')).toBe(true);
+    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers115n')).toBe(true);
+    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers113n')).toBe(true);
   });
 });
 
@@ -366,7 +366,7 @@ describe('generateGroundedDraft wiring (single pass, nothing is sent)', () => {
     const onRun = await draftFor(ctx, 'ok thanks');
     expect(onSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'cust-1', serviceType: 'Pest Control' });
     expect(onRun.factsBlock).toContain('Tuesday, June 16: 9:00 AM - 11:00 AM');
-    expect(onRun.promptVersion).toBe('house_voice_v12_real_answers111n');
+    expect(onRun.promptVersion).toBe('house_voice_v12_real_answers115n');
   });
 
   test('a missed visit with a linked estimate for another service keeps the hand-off: no OPEN TIMES at all', async () => {
