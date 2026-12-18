@@ -369,13 +369,14 @@ function normalizeEmailLabels(labelIds) {
   return [];
 }
 
-function classifySentRecipientScope(row) {
-  if (!row) return 'sent';
+function classifySentRecipientScope(row, hasInbox) {
+  if (!row) return hasInbox ? 'received' : 'sent';
   const froms = extractEmailAddresses(row.from_address);
-  if (!froms.length) return 'sent';
+  if (!froms.length) return hasInbox ? 'received' : 'sent';
   const fromSet = new Set(froms);
   const known = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
   if (known.some((addr) => !fromSet.has(addr))) return 'sent';
+  if (hasInbox) return 'received';
   const complete = capturedRecipients(row);
   if (!complete) return 'unknown';
   return complete.length > 0 && complete.every((addr) => fromSet.has(addr)) ? 'received' : 'sent';
@@ -384,14 +385,15 @@ function classifySentRecipientScope(row) {
 function classifyEmailDeliveryStatus(labelIds, row = null) {
   const labels = normalizeEmailLabels(labelIds);
   const isDraft = labels.includes('DRAFT') && !labels.includes('SENT');
-  // Match email-sync.js / email-customer-link.js: SENT+INBOX and archived
-  // self-addressed mail (where Gmail archiving strips INBOX) are inbound/self
-  // mail, not outbound replies to a customer. When Cc/Bcc headers were never
-  // captured (NULL) on a self-addressed row, return unknown instead of guessing.
+  // Match email-sync.js / email-customer-link.js: self-addressed SENT mail
+  // (whether still carrying INBOX or archived without INBOX) is inbound/self
+  // mail, while SENT mail with any known external recipient stays sent even
+  // when the sender is also copied (SENT+INBOX). When Cc/Bcc headers were
+  // never captured (NULL) on an archived self-addressed row, return unknown.
   // Synced DRAFT rows keep their DRAFT label even if discarded (historical snapshot).
   let deliveryStatus = 'unknown';
   if (isDraft) deliveryStatus = 'draft_snapshot';
-  else if (labels.includes('SENT') && !labels.includes('INBOX')) deliveryStatus = classifySentRecipientScope(row);
+  else if (labels.includes('SENT')) deliveryStatus = classifySentRecipientScope(row, labels.includes('INBOX'));
   else if (labels.length > 0) deliveryStatus = 'received';
   return { is_draft: isDraft, delivery_status: deliveryStatus };
 }
