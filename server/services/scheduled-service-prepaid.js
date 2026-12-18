@@ -111,13 +111,10 @@ async function guardOpenPaymentIntentBeforePrepaid(dbConn, invoice, svc, logTag 
 const NON_COLLECTIBLE_FOR_PREPAID = new Set([
   'paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled',
 ]);
-const RECONCILIATION_CONFLICT_CODES = new Set([
-  'STRIPE_CHARGE_IN_PROGRESS', 'STRIPE_AMBIGUOUS_OUTCOME', 'DEPOSIT_RECONCILIATION_REQUIRED',
-]);
 
 // Verifies inside the invoice row lock that the invoice is still collectible
 // (not processing/settled/void), no saved-card charge attempt is pending or
-// ambiguous, and no unresolved card dispute sits on this invoice.
+// ambiguous/orphaned, and no unresolved card dispute sits on this invoice.
 async function assertPrepaymentSafeUnderLock(trx, lockedInvoice) {
   if (!lockedInvoice?.id) return;
   const status = String(lockedInvoice.status || '').trim().toLowerCase();
@@ -128,11 +125,14 @@ async function assertPrepaymentSafeUnderLock(trx, lockedInvoice) {
     err.code = 'INVOICE_NOT_COLLECTIBLE';
     throw err;
   }
-  const { assertNoInvoiceChargeReconciliationPending } = require('./stripe');
+  const {
+    assertNoInvoiceChargeReconciliationPending,
+    savedCardChargeSuppressesAlternateCollection,
+  } = require('./stripe');
   try {
     await assertNoInvoiceChargeReconciliationPending(lockedInvoice.id, trx);
   } catch (err) {
-    if (RECONCILIATION_CONFLICT_CODES.has(err?.code)) {
+    if (savedCardChargeSuppressesAlternateCollection(err)) {
       err.status = 409;
       err.statusCode = 409;
     }

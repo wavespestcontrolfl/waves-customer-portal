@@ -204,11 +204,12 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     expect(clean).toEqual({ skip: false, ok: true, piId: null });
   });
 
-  test('assertPrepaymentSafeUnderLock refuses pending/ambiguous saved-card charge attempts and unresolved card disputes', async () => {
+  test('assertPrepaymentSafeUnderLock refuses non-collectible, pending/ambiguous/orphaned saved-card charges, and unresolved card disputes as 409', async () => {
     const StripeService = require('../services/stripe');
     const spy = jest.spyOn(StripeService, 'assertNoInvoiceChargeReconciliationPending')
       .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(Object.assign(new Error('saved-card charge in progress'), { code: 'STRIPE_CHARGE_IN_PROGRESS' }));
+      .mockRejectedValueOnce(Object.assign(new Error('saved-card charge in progress'), { code: 'STRIPE_CHARGE_IN_PROGRESS' }))
+      .mockRejectedValueOnce(Object.assign(new Error('orphaned Stripe charge'), { code: 'STRIPE_CHARGED_DB_FAILED' }));
     const makeTrx = (disputeRow) => jest.fn((table) => {
       expect(table).toBe('payments');
       return {
@@ -223,8 +224,24 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
         .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_DISPUTE_OPEN' });
       await expect(assertPrepaymentSafeUnderLock(makeTrx(null), makeInvoice()))
         .rejects.toMatchObject({ statusCode: 409, code: 'STRIPE_CHARGE_IN_PROGRESS' });
+      await expect(assertPrepaymentSafeUnderLock(makeTrx(null), makeInvoice()))
+        .rejects.toMatchObject({ statusCode: 409, code: 'STRIPE_CHARGED_DB_FAILED' });
     } finally {
       spy.mockRestore();
     }
+  });
+
+  test('complete-scheduled-service suppresses autopay, payment links, and mobile collection whenever prepayment application is blocked', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '../services/complete-scheduled-service.js'), 'utf8');
+    // Every conflict exit inside applyPrepaidCreditToInvoice sets prepaidReconciliationHold = true and returns null
+    const holdMarks = src.match(/prepaidReconciliationHold = true;\s*return null;/g) || [];
+    expect(holdMarks.length).toBeGreaterThanOrEqual(3);
+    // Both callers (mint/adopted + preMintedInvoice) clear invoice, payUrl, and invoiceCreated when held
+    const holdSuppressions = src.match(/if \(prepaidReconciliationHold\) \{\s*(?:\/\/[^\n]*\n\s*)*invoice = null;\s*payUrl = null;\s*invoiceCreated = false;/g) || [];
+    expect(holdSuppressions.length).toBe(2);
+    expect(src).toContain('&& !chemicalAddOnBillingHoldApplies && !prepaidReconciliationHold');
+    expect(src).toContain('billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit || prepaidReconciliationHold)');
   });
 });

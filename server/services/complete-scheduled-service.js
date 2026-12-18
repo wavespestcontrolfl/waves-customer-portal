@@ -13290,6 +13290,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
     }
     const toCents = (value) => Math.max(0, Math.round((Number(value) || 0) * 100));
+    let prepaidReconciliationHold = false;
     const applyPrepaidCreditToInvoice = async (invoiceRow) => {
       // Applying annual-prepay coverage to a PRE-EXISTING invoice is deferred to a
       // dedicated follow-up — it needs non-cash accounting (the money was already
@@ -13331,7 +13332,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const guard = await guardOpenPaymentIntentForPrepaid(invoiceRow);
         if (!guard.ok) {
           logger.error(`[dispatch] Prepaid credit NOT applied to invoice ${invoiceRow.invoice_number} for service ${svc.id}: open PaymentIntent (${guard.reason}) — a card/ACH payment may still settle; manual reconciliation needed`);
-          return invoiceRow;
+          prepaidReconciliationHold = true;
+          return null;
         }
         prepaidPiId = guard.piId;
       }
@@ -13349,7 +13351,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // pass rather than mark paid alongside a live session.
         if ((lockedInvoice.stripe_payment_intent_id || null) !== (prepaidPiId || null)) {
           logger.error(`[dispatch] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: PaymentIntent changed under lock — manual reconciliation needed`);
-          return lockedInvoice;
+          prepaidReconciliationHold = true;
+          return null;
         }
         const { invoiceAmountDue } = require('../services/invoice-helpers');
         const amountDueCents = toCents(invoiceAmountDue(lockedInvoice));
@@ -13375,7 +13378,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
           await assertPrepaymentSafeUnderLock(trx, lockedInvoice);
         } catch (fenceErr) {
           logger.error(`[dispatch] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: ${fenceErr.message}`);
-          return lockedInvoice;
+          prepaidReconciliationHold = true;
+          return null;
         }
         const plan = planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql: trx.fn.now() });
         flippedPaidByPrepayment = plan.paidByPrepayment;
@@ -13964,18 +13968,26 @@ async function completeScheduledService(completionInput, packetContext = null) {
           } catch (e) { logger.warn(`[dispatch] backfill accrual-skip review log failed: ${e.message}`); }
         }
         invoice = await applyPrepaidCreditToInvoice(invoice);
-        // An adopted concurrent invoice may already be settled — mirror the
-        // pre-minted suppressor's SMS branch instead of promising a fresh
-        // invoice.
-        if (adoptedConcurrentInvoice && ['paid', 'prepaid'].includes(invoice.status)) {
-          alreadyPaid = true;
+        if (prepaidReconciliationHold) {
+          // Prepayment reconciliation/dispute/PI conflict: suppress automatic
+          // charges, payment links, and mobile collection on the unreduced invoice.
+          invoice = null;
+          payUrl = null;
+          invoiceCreated = false;
         } else {
-          invoiceCreated = true;
+          // An adopted concurrent invoice may already be settled — mirror the
+          // pre-minted suppressor's SMS branch instead of promising a fresh
+          // invoice.
+          if (adoptedConcurrentInvoice && ['paid', 'prepaid'].includes(invoice.status)) {
+            alreadyPaid = true;
+          } else {
+            invoiceCreated = true;
+          }
+          payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
+            kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
+            codePrefix: invoiceShortCodePrefix(invoice),
+          });
         }
-        payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
-          kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
-          codePrefix: invoiceShortCodePrefix(invoice),
-        });
       } catch (invErr) {
         // A claimed setup fee whose mint failed goes back POSITIVE on the
         // series parent (guarded on the exact negative marker) — otherwise
@@ -14349,14 +14361,20 @@ async function completeScheduledService(completionInput, packetContext = null) {
         logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on pre-minted invoice ${preMintedInvoice.id} pending chemical add-on billing review`);
       } else {
         preMintedInvoice = await applyPrepaidCreditToInvoice(preMintedInvoice);
-        invoice = preMintedInvoice;
-        payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
-          kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
-          codePrefix: invoiceShortCodePrefix(invoice),
-        });
-        // Treat already-paid / prepaid pre-mint as the same SMS branch.
-        if (invoice.status === 'paid' || invoice.status === 'prepaid') alreadyPaid = true;
-        else invoiceCreated = true;
+        if (prepaidReconciliationHold) {
+          invoice = null;
+          payUrl = null;
+          invoiceCreated = false;
+        } else {
+          invoice = preMintedInvoice;
+          payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
+            kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
+            codePrefix: invoiceShortCodePrefix(invoice),
+          });
+          // Treat already-paid / prepaid pre-mint as the same SMS branch.
+          if (invoice.status === 'paid' || invoice.status === 'prepaid') alreadyPaid = true;
+          else invoiceCreated = true;
+        }
       }
     }
 
@@ -14414,7 +14432,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // (GATE_SERIES_PRICE_GUARDS; off = the two log lines above only).
     // Non-blocking: the closeout is already committed.
     if (!packetEffects && !recapReviewOnly && !systemQuietCloseout && !isBackfillCompletion
-      && !chemicalAddOnBillingHoldApplies
+      && !chemicalAddOnBillingHoldApplies && !prepaidReconciliationHold
       && SeriesPriceGuards.seriesPriceGuardsLive()
       && SeriesPriceGuards.unbilledCompletionAlertDue({
         visitPerformed, isCallback: svc.is_callback, serviceType: svc.service_type, reviewedVisitPrice,
@@ -17454,7 +17472,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       svc,
       record,
       review: addonBillingReview,
-      billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit),
+      billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit || prepaidReconciliationHold),
       confirmedCovered: Boolean(alreadyPaid || prepaidCovered || autopayCoversVisit || annualPrepayCovered),
       billingAlertSent: Boolean(chemicalAddOnBillingHoldApplies),
       completionInput,
