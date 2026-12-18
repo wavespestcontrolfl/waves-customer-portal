@@ -214,8 +214,8 @@ function pageFacts(items) {
 }
 
 function extractSerpResultItems(serpData) {
-  const result = serpData?.tasks?.[0]?.result?.[0];
-  return result ? (result.items || []) : null;
+  const items = serpData?.tasks?.[0]?.result?.[0]?.items;
+  return Array.isArray(items) && items.length > 0 ? items : null;
 }
 
 function parseSerpSnapshot(items) {

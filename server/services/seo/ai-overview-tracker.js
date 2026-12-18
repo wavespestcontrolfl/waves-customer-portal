@@ -41,6 +41,13 @@ async function persistTodayAiOverview(keywordId, today, items, wavesCited, sourc
   });
 }
 
+function serpItemsFromResponse(data) {
+  const { extractSerpResultItems } = RankTracker._private || {};
+  if (extractSerpResultItems) return extractSerpResultItems(data);
+  const rawItems = data?.tasks?.[0]?.result?.[0]?.items;
+  return Array.isArray(rawItems) && rawItems.length > 0 ? rawItems : null;
+}
+
 class AIOverviewTracker {
   async checkKeyword(kw, today) {
     // RankTracker runs at 5:05 AM ET Sunday and already parses AI Overviews from the same
@@ -53,12 +60,10 @@ class AIOverviewTracker {
       return { reused: false, cited: false };
     }
 
-    const { extractSerpResultItems, findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
+    const { findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
     const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
     const data = await dataforseo.serpOrganic(kw.keyword, location);
-    const items = extractSerpResultItems
-      ? extractSerpResultItems(data)
-      : (data?.tasks?.[0]?.result?.[0] ? (data.tasks[0].result[0].items || []) : null);
+    const items = serpItemsFromResponse(data);
     if (!items) return { reused: false, cited: false };
 
     const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');

@@ -116,15 +116,20 @@ describe('checkKeyword', () => {
     });
   });
 
-  test('no result from DataForSEO stores an empty features object via ignore() so it never overwrites a valid same-day snapshot', async () => {
-    dataforseo.serpOrganic.mockResolvedValue(null);
+  test('no result or empty items from DataForSEO uses ignore() so it never overwrites a valid same-day snapshot', async () => {
+    for (const payload of [null, { tasks: [{ result: [{ items: null }] }] }, { tasks: [{ result: [{ items: [] }] }] }]) {
+      mockInserted.length = 0;
+      mockChain.ignore.mockClear();
+      mockChain.merge.mockClear();
+      dataforseo.serpOrganic.mockResolvedValueOnce(payload);
 
-    await tracker.checkKeyword(keyword, '2026-11-22');
+      await tracker.checkKeyword(keyword, '2026-11-22');
 
-    expect(mockInserted[0].organic_position).toBeNull();
-    expect(JSON.parse(mockInserted[0].serp_features)).toEqual({});
-    expect(mockChain.ignore).toHaveBeenCalledTimes(1);
-    expect(mockChain.merge).not.toHaveBeenCalled();
+      expect(mockInserted[0].organic_position).toBeNull();
+      expect(JSON.parse(mockInserted[0].serp_features)).toEqual({});
+      expect(mockChain.ignore).toHaveBeenCalledTimes(1);
+      expect(mockChain.merge).not.toHaveBeenCalled();
+    }
   });
 
   test('finds Waves and rivals through repaired google.com/url?q= wrappers, captures map pack rank, and distinguishes AIO citations from top-level references', async () => {

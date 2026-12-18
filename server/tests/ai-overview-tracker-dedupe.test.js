@@ -182,12 +182,20 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(JSON.parse(mockInserts[0].ai_overview_sources)).toEqual([]);
     expect(JSON.parse(mockInserts[0].serp_features)).toMatchObject({ ai_overview: false });
 
-    // Simulate today's persisted row now present in DB: second same-day scan reuses kw-1 at $0.
+    // Simulate today's persisted row now present in DB: second same-day scan reuses kw-1 at $0,
+    // and empty/null items SERP payloads for kw-2 are skipped without persisting or blocking retries.
     storedToday.set('kw-1', mockInserts[0]);
-    dataforseo.serpOrganic.mockResolvedValueOnce(null); // kw-2 still fails
+    dataforseo.serpOrganic.mockResolvedValueOnce({ tasks: [{ result: [{ items: [] }] }] });
     const second = await AIOverviewTracker.trackDaily();
     expect(second).toEqual({ checked: 2, cited: 0, reused: 1 });
+    expect(mockInserts).toHaveLength(1);
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3); // only kw-2 retried, kw-1 reused
+
+    dataforseo.serpOrganic.mockResolvedValueOnce({ tasks: [{ result: [{ items: null }] }] });
+    const third = await AIOverviewTracker.trackDaily();
+    expect(third).toEqual({ checked: 2, cited: 0, reused: 1 });
+    expect(mockInserts).toHaveLength(1);
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(4);
   });
 
   test('getDashboard excludes explicitly uncited potential sources from citationCounts while keeping metadata', async () => {
