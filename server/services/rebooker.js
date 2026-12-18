@@ -848,19 +848,11 @@ function singleMoveStamp(row, newDate, source) {
 const DATE_EXCEPTION_CLEAR = {
   date_exception: false, date_exception_source: null, date_exception_at: null, date_exception_cadence_date: null,
 };
+const hasFieldWork = (row) => Boolean(row && (row.arrived_at || row.completed_at || row.check_in_time));
+
 function seriesMoveFieldWorkIds(siblings, carry) {
-  const ids = new Set();
-  for (const row of Array.isArray(siblings) ? siblings : []) {
-    if (row && (row.arrived_at || row.completed_at || row.check_in_time)) ids.add(String(row.id));
-  }
-  if (carry?.byVisit) {
-    for (const entry of carry.byVisit.values()) {
-      for (const partner of entry?.partners || []) {
-        if (partner && (partner.arrived_at || partner.completed_at || partner.check_in_time)) ids.add(String(partner.id));
-      }
-    }
-  }
-  return ids;
+  const partners = carry?.byVisit ? [...carry.byVisit.values()].flatMap((e) => e?.partners || []) : [];
+  return new Set([...(Array.isArray(siblings) ? siblings : []), ...partners].filter(hasFieldWork).map((r) => String(r.id)));
 }
 
 function snapshotRow(row) {
@@ -3695,7 +3687,7 @@ class SmartRebooker {
           // Rewind evidence for needsLifecycleRewind below — a pending
           // sibling can still carry stale tracker stamps (or SMS guards)
           // from an aborted attempt that a partial reset left behind.
-          'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time',
+          'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time', 'completed_at',
           'track_sms_sent_at', 'arrival_sms_sent_at', ...require('./visit-hold').heldColumn(),
         );
       // GATE_VISIT_HOLD: a held sibling other than the anchor is counted for cadence but never moved.
@@ -3815,7 +3807,7 @@ class SmartRebooker {
         'property_id', 'customer_id', 'is_recurring', 'estimated_duration_minutes', 'service_type', 'service_id',
         'route_order', 'time_window', 'window_display', 'track_token_expires_at', 'recurring_dispatch_due_date', 'updated_at',
         'date_exception', 'date_exception_source', 'date_exception_at', 'date_exception_cadence_date',
-        'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time',
+        'track_state', 'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time', 'completed_at',
         'track_sms_sent_at', 'arrival_sms_sent_at', 'recurring_parent_id', 'customer_confirmed', 'reservation_expires_at',
       ];
       const readCarryPartners = async (rows) => {

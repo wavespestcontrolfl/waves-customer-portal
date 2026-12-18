@@ -467,8 +467,9 @@ async function ringEmailThreadBell(trx, { row, email, message, verdict, now }) {
   };
   const members = orderEmailThreadMembers({ listedIds, threadRows, scanned, now });
   const [lead] = members;
-  // Ring again when a genuinely new email joins an existing open thread bell; multiple promises from the same email never re-ring.
-  const joins = Boolean(standing && !priorSpoke.includes(String(row.email_id)));
+  // Ring again when any newly included email joins an existing open thread bell; multiple promises from an already-spoken email never re-ring.
+  const priorSpokeSet = new Set(priorSpoke);
+  const joins = Boolean(standing && members.some((item) => !priorSpokeSet.has(String(item.email_id))));
   const bell = await ringOverdueBell(trx, {
     row: lead,
     message: buildEmailBellMessage(lead, customerId, message),

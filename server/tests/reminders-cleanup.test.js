@@ -49,9 +49,9 @@ describe('TaxAdvisor syncReportAlerts deduplication', () => {
 
   test('updates oldest open/reviewed row, separates distinct deadlines, dismisses duplicates, and locks inside a transaction', async () => {
     const { conn, rows } = makeFakeTaxDb([
-      { id: 'old-1', alert_type: 'compliance', title: 'FL Sales Tax Return (DR-15)', action_by_date: '2027-01-20', status: 'reviewed', report_id: 'rep-1', created_at: '2026-12-06' },
-      { id: 'dup-1', alert_type: 'compliance', title: '  fl sales tax return (dr-15) ', action_by_date: '2027-01-20', status: 'new', report_id: 'rep-2', created_at: '2026-12-13' },
-      { id: 'unmentioned-1', alert_type: 'compliance', title: 'Annual Report Due', action_by_date: '2027-05-01', status: 'new', report_id: 'rep-1', created_at: '2026-12-06' },
+      { id: 'old-1', alert_type: 'compliance', title: 'FL Sales Tax Return (DR-15)', action_by_date: new Date('2027-01-20T00:00:00.000Z'), status: 'reviewed', report_id: 'rep-1', created_at: '2026-12-06' },
+      { id: 'dup-1', alert_type: 'compliance', title: '  fl sales tax return (dr-15) ', action_by_date: new Date('2027-01-20T00:00:00.000Z'), status: 'new', report_id: 'rep-2', created_at: '2026-12-13' },
+      { id: 'unmentioned-1', alert_type: 'compliance', title: 'Annual Report Due', action_by_date: new Date('2027-05-01T00:00:00.000Z'), status: 'new', report_id: 'rep-1', created_at: '2026-12-06' },
     ]);
 
     const out = await syncReportAlerts([

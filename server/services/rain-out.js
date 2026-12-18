@@ -3713,7 +3713,7 @@ async function writeHandOff({ service, dueDate, pickBy, initiatedBy, reasonCode,
     // (rescheduleOnce's rule; savepoint-confined, never blocks the write).
     await require('./not-closed-out').resolveForService({ serviceId: locked.id, resolution: 'rebooked', resolvedBy: initiatedBy, trx });
     await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-      jobId: locked.id, newDate: dueDate, newWindowEnd: null, resolvedBy: null, trx,
+      jobId: locked.id, newDate: dueDate, newWindowEnd: null, resolvedBy: null, arrivedAt: locked.arrived_at || locked.check_in_time, completedAt: locked.completed_at, trx,
     });
     return { ok: true, locked, status, rewound };
   });

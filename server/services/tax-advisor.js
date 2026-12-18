@@ -174,10 +174,11 @@ function withPartialNote(report, gaps) {
   return report;
 }
 
+const { dateOnlyString } = require('../utils/date-only');
 const OPEN_TAX_ALERT_STATUSES = ['new', 'reviewed', 'acknowledged'];
 
 function normalizeAlertKey(alertType, title, actionByDate = null) {
-  const deadline = taxDate(actionByDate) || '';
+  const deadline = (actionByDate instanceof Date ? dateOnlyString(actionByDate) : taxDate(actionByDate)) || '';
   return `${String(alertType || '').trim().toLowerCase()}::${String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()}::${deadline}`;
 }
 

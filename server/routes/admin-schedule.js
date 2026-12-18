@@ -12743,7 +12743,7 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                   snapshot: { date: bulkTargetDate, windowStart: nextStartRaw || null, windowEnd: nextEndRaw || null },
                 } : null;
                 await require('../services/dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-                  jobId: id, newDate: bulkTargetDate, newWindowStart: nextStartRaw, newWindowEnd: nextEndRaw, resolvedBy: req.technicianId, trx,
+                  jobId: id, newDate: bulkTargetDate, newWindowStart: nextStartRaw, newWindowEnd: nextEndRaw, resolvedBy: req.technicianId, arrivedAt: svc.arrived_at || svc.check_in_time, completedAt: svc.completed_at, trx,
                 });
               }
               // Rebooker-parity side effects of the live → confirmed flip.
