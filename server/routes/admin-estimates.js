@@ -1669,12 +1669,12 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
     if (!freshRow || !serviceGuideInputsMatch(freshRow, serviceGuideSnapshot)) throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { providerBoundaryBlocked: true });
   };
   const baseHandoff = pdfPieces.templateOptions.withProviderHandoff;
-  const templateFenceOptions = serviceGuideSnapshot ? {
+  const templateFenceOptions = fieldFindingPub.wrapYardFindingEmailFence(serviceGuideSnapshot ? {
     withProviderHandoff: (dispatch) => {
       const wrapped = (database, baseCheck) => dispatch(database, async () => { if (baseCheck) await baseCheck(); await assertServiceGuideSnapshot(database); });
       return baseHandoff ? baseHandoff(wrapped) : wrapped(db, null);
     },
-  } : pdfPieces.templateOptions;
+  } : pdfPieces.templateOptions, { estimate, yardFinding });
   if (reviewedProvider && reviewedProvider !== provider) return { ok: false, error: 'The reviewed email provider changed. Review the message again before sending.' };
   if (reviewedProvider === 'smtp') {
     const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, proposalMode, updated: isUpdated });

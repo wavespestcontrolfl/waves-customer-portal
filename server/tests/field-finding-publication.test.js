@@ -55,7 +55,7 @@ function makeEstimate(overrides = {}) {
 function makeMockKnex(handlers = {}) {
   const fn = (table) => {
     const chain = {};
-    for (const m of ['where', 'whereNull', 'whereNotIn', 'whereIn', 'leftJoin', 'join', 'forUpdate', 'select', 'orderBy', 'limit', 'count']) {
+    for (const m of ['where', 'whereNull', 'whereNotIn', 'whereIn', 'leftJoin', 'join', 'forUpdate', 'select', 'orderBy', 'limit', 'count', 'modify']) {
       chain[m] = () => chain;
     }
     chain.first = async (...cols) => {
@@ -170,6 +170,19 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
     const outcome = await pub.freezeFieldFindingPhotoForEstimate(est, { deliveredAt: new Date().toISOString(), knex });
     expect(outcome).toBe('cleared');
     expect(JSON.parse(savedPatch.estimate_data).fieldFindingPhotoFrozen).toBeUndefined();
+
+    // Even if locked DB row was toggled ON mid-flight after delivery started, unapproved claimed snapshot never freezes photo
+    const midFlightRow = JSON.parse(est.estimate_data);
+    midFlightRow.fieldSpotFlag.showPhotoToCustomer = true;
+    midFlightRow.fieldSpotFlag.boundCustomerId = 'cust-1';
+    midFlightRow.fieldSpotFlag.boundAddress = '100 Main St, Bradenton, FL 34205';
+    let midFlightPatch = null;
+    const midKnex = makeMockKnex({
+      estimates: { id: 'est-1', customer_id: 'cust-1', address: '100 Main St, Bradenton, FL 34205', estimate_data: JSON.stringify(midFlightRow) },
+      onUpdate: (_t, patch) => { midFlightPatch = patch; },
+    });
+    expect(await pub.freezeFieldFindingPhotoForEstimate(est, { deliveredAt: new Date().toISOString(), knex: midKnex })).toBe('cleared');
+    expect(JSON.parse(midFlightPatch.estimate_data).fieldFindingPhotoFrozen).toBeUndefined();
   });
 
   test('admin toggle blocks while gate OFF, rejects non-preset captions, and post-send removePhoto hides immediately', async () => {
@@ -397,9 +410,10 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
       sendMethod: 'both', now: new Date('2026-12-16T14:05:00Z'), isScheduledRun: true,
     });
     expect(owned).toMatchObject({ ok: false, code: 'YARD_FINDING_ALREADY_OWNED' });
-    // Verify real DB columns only (no nonexistent customers.status)
+    // Verify real DB columns only (no nonexistent customers.status; includes has_multi_home)
     const custCols = selectedCols.find(([t]) => t === 'customers')[1];
     expect(custCols).toContain('active');
+    expect(custCols).toContain('has_multi_home');
     expect(custCols).not.toContain('status');
     expect(loadOwnedRecurringServiceKeys.mock.calls.at(-1)[2]).toMatchObject({ streetScope: expect.objectContaining({ estimateStreet: expect.any(String) }) });
 
@@ -502,14 +516,28 @@ describe('GATE_FIELD_FINDING_ESTIMATE_PHOTOS & yard-finding publication guards',
       reviewedMessages: { smsTemplate: 'estimate_sent_yard_finding_photo', email: { yardFinding: true } },
     })).toMatchObject({ ok: false, code: 'YARD_FINDING_GATE_OFF' });
 
-    // 9. Third-party payer warning detects visit payer_id and fails closed on DB error
+    // 9. Third-party payer & rental occupancy/relationship/contact_role warning + CC & boundary email block
     const payerKnex = makeMockKnex({
-      customers: { id: 'cust-1', payer_id: null, property_type: 'single_family' },
-      scheduled_services: { id: 'visit-42', payer_id: 'payer-9', self_pay_override: false },
+      customers: { id: 'cust-1', payer_id: null, property_type: 'single_family', contact_role: 'owner' },
+      scheduled_services: { id: 'visit-42', payer_id: 'payer-9', self_pay_override: false, property_id: 'prop-1' },
+      customer_properties: { id: 'prop-1', occupancy_type: 'owner_occupied', relationship: 'own_home' },
     });
     expect(await pub.detectThirdPartyPayerWarning(payerKnex, est)).toMatch(/Different payer or rental/i);
+    const rentalPropKnex = makeMockKnex({
+      customers: { id: 'cust-1', payer_id: null, property_type: 'single_family', contact_role: 'owner' },
+      scheduled_services: { id: 'visit-42', payer_id: null, self_pay_override: false, property_id: 'prop-2' },
+      customer_properties: { id: 'prop-2', occupancy_type: 'rental_investment', relationship: 'rental_owned' },
+    });
+    expect(await pub.detectThirdPartyPayerWarning(rentalPropKnex, est)).toMatch(/Different payer or rental/i);
     const errKnex = makeMockKnex({ customers: () => { throw new Error('db err'); } });
     expect(await pub.detectThirdPartyPayerWarning(errKnex, est)).toMatch(/Could not verify third-party payer/i);
+
+    // CC recipients are refused on yard-finding promotional emails and boundary fence rechecks opt-out
+    expect(pub.emailChannelPreBlock(est, { yardFindingGuard: { isYardFinding: true }, ccEmails: ['other@example.com'] })).toMatchObject({ ok: false, blocked: true, code: 'YARD_FINDING_CC_UNSUPPORTED' });
+    const fenced = pub.wrapYardFindingEmailFence({}, { estimate: est, yardFinding: true });
+    await expect(fenced.withProviderHandoff(async (_db, check) => check())).resolves.toBeUndefined().catch(() => {});
+    const optOutFence = pub.wrapYardFindingEmailFence({ withProviderHandoff: (fn) => fn(emailOptOutKnex, null) }, { estimate: est, yardFinding: true });
+    await expect(optOutFence.withProviderHandoff(async (_db, check) => check())).rejects.toMatchObject({ providerBoundaryBlocked: true, code: 'NO_MARKETING_EMAIL_CONSENT' });
   });
 
   test('yard-finding estimates are excluded from noVisitLine, weekly Second-Look/Win-Back drips, and PDF fingerprint excludes expiring URL', () => {
