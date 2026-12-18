@@ -1222,6 +1222,66 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       expect(busyDeduped).toHaveLength((35 * 34) / 2);
       expect(nightlyAuditEmail._private.dedupeOverlaps(busyDeduped)).toBe(busyDeduped);
       expect(elapsedMs).toBeLessThan(250);
+
+      // Single-stop occupancy includes technician ramp_extra_minutes (60m + 30m ramp at 09:00 catches 10:00 conflict)
+      const rampSingleStop = findScheduledOverlaps([
+        {
+          id: 'rmp-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          ramp_extra_minutes: 30, service_type: 'Custom Inspection Service', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'rmp-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'p2',
+          status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          service_type: 'Custom Inspection Service', customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(rampSingleStop).toHaveLength(1);
+      expect(rampSingleStop[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
+
+      // Conflicting property_ids sharing address/coords do NOT combine occupancy into false 10:00 conflicts or leak unlocked state
+      const splitConflictProps = findScheduledOverlaps([
+        {
+          id: 'scp-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          route_order: 1, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: true, lat: 27.4, lng: -82.5, service_address_line1: '100 Oak Ln',
+          service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'scp-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+          route_order: 2, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: false, lat: 27.4, lng: -82.5, service_address_line1: '100 Oak Ln',
+          service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'scp-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-C',
+          route_order: 3, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: true, lat: 27.41, lng: -82.51, service_address_line1: '300 Elm St',
+          service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+      ]);
+      // Only the real 09:00 prop-A vs prop-B conflict should appear — ZERO false 10:00 conflicts
+      expect(splitConflictProps).toHaveLength(1);
+      expect(splitConflictProps[0]).toMatchObject({ id_a: 'scp-1', id_b: 'scp-2', locked_a: true, locked_b: false });
+
+      // Order-independent dedupe when an address-only row shares an address with two distinct known property_ids
+      const baseOrd = {
+        scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', start_a: '09:00:00', start_b: '09:00:00',
+        addr1_a: '100 Oak Ln', addr_city_a: 'Bradenton', addr_zip_a: '34211',
+        customer_id_a: 'c1', cust_a: 'Avery Vance', id_b: 'other-9', customer_id_b: 'c2', property_id_b: 'prop-other', cust_b: 'Riley Chen',
+        locked_a: false, locked_b: false,
+      };
+      const rowNull = { ...baseOrd, id_a: 'o-null', property_id_a: null };
+      const rowP1 = { ...baseOrd, id_a: 'o-p1', property_id_a: 'prop-1' };
+      const rowP2 = { ...baseOrd, id_a: 'o-p2', property_id_a: 'prop-2' };
+      const perms = [
+        [rowNull, rowP1, rowP2], [rowNull, rowP2, rowP1],
+        [rowP1, rowNull, rowP2], [rowP1, rowP2, rowNull],
+        [rowP2, rowNull, rowP1], [rowP2, rowP1, rowNull],
+      ];
+      for (const perm of perms) {
+        expect(nightlyAuditEmail._private.dedupeOverlaps(perm)).toHaveLength(3);
+      }
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;

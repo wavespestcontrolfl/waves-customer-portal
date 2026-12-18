@@ -17,13 +17,19 @@ const {
 } = require('../scheduling/shared-arrival-windows');
 
 const fmtDate = (val) => toDateStr(val) || '?';
+const DEDUPED_OVERLAPS = Symbol('dedupedOverlaps');
+const SIDE_FIELDS = Object.entries({
+  id: 'id', customer_id: 'customer_id', property_id: 'property_id', visit_id: 'visit_id', status: 'status',
+  start: 'window_start', end: 'window_end', dur: 'estimated_duration_minutes', svc: 'service_type',
+  rpv: 'reservation_policy_version', rsm: 'reservation_service_mix', held: 'held_at', cust: 'customer_name',
+  addr1: 'service_address_line1', addr2: 'service_address_line2', addr_city: 'service_address_city', addr_zip: 'service_address_zip',
+  cust_addr1: 'customer_address_line1', cust_addr2: 'customer_address_line2', cust_city: 'customer_city', cust_state: 'customer_state', cust_zip: 'customer_zip',
+});
 
 function rawRowDurationMin(row) {
-  const start = parseHHMM(row.window_start);
-  const end = parseHHMM(row.window_end);
+  const [start, end] = [parseHHMM(row.window_start), parseHHMM(row.window_end)];
   const span = start != null && end != null && end > start ? end - start : 0;
-  const dur = Number(row.estimated_duration_minutes) > 0 ? Number(row.estimated_duration_minutes) : 0;
-  return Math.max(span, dur) || 60;
+  return Math.max(span, Number(row.estimated_duration_minutes) > 0 ? Number(row.estimated_duration_minutes) : 0) || 60;
 }
 
 function physicalStopOccupiedEnd(ps) {
@@ -36,12 +42,9 @@ function physicalStopOccupiedEnd(ps) {
     if (start != null) maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur);
   }
   if (maxRowEnd == null || ps.startMin == null) return maxRowEnd;
+  const workEnd = Number.isFinite(ps.workMin) && ps.workMin > 0 ? ps.startMin + ps.workMin : 0;
   const isGrouped = ps.rows.some((r) => r.visit_id != null || Boolean(allocationKey(r)));
-  if (isGrouped) return Math.max(maxRowEnd, ps.startMin + summedSpan);
-  if (ps.rows.length > 1 && Number.isFinite(ps.workMin) && ps.workMin > 0) {
-    return Math.max(maxRowEnd, ps.startMin + ps.workMin);
-  }
-  return maxRowEnd;
+  return Math.max(maxRowEnd, workEnd, isGrouped ? ps.startMin + summedSpan : 0);
 }
 
 function buildPhysicalStopMaps(physicalStops, ordered = []) {
@@ -57,10 +60,9 @@ function buildPhysicalStopMaps(physicalStops, ordered = []) {
   const lockedById = new Map();
   for (const ps of physicalStops) {
     const psEnd = physicalStopOccupiedEnd(ps);
-    const allLocked = ps.rows.length > 0 && ps.rows.every((r) => {
-      const ak = allocationKey(r);
-      return r.auto_dispatch_locked === true && (!ak || allocLocked.get(ak) === true);
-    });
+    const allLocked = ps.rows.length > 0 && ps.rows.every((r) => (
+      r.auto_dispatch_locked === true && (!allocationKey(r) || allocLocked.get(allocationKey(r)) === true)
+    ));
     for (const r of ps.rows) {
       const id = String(r.id);
       const end = Math.max(psEnd ?? -1, allocEndById.get(id) ?? -1);
@@ -75,8 +77,28 @@ function isSamePremiseStop(a, b) {
   if (a.customer_id == null || b.customer_id == null || String(a.customer_id) !== String(b.customer_id)) return false;
   if (a.visit_id != null && b.visit_id != null && String(a.visit_id) === String(b.visit_id)) return true;
   const allocA = allocationKey(a);
-  if (allocA && allocA === allocationKey(b)) return true;
-  return samePlace(a, b);
+  return (allocA && allocA === allocationKey(b)) || samePlace(a, b);
+}
+
+function hasPairwiseConflict(rows, pred) {
+  for (let i = 0; i < rows.length; i += 1) for (let j = i + 1; j < rows.length; j += 1) if (!pred(rows[i], rows[j])) return true;
+  return false;
+}
+const isAmbiguousByPlace = (target, peers) => hasPairwiseConflict(peers.filter((o) => o !== target && samePlace(target, o)), samePlace);
+
+function splitConflictingPhysicalStops(physicalStops) {
+  const out = [];
+  for (const ps of physicalStops) {
+    if (ps.rows.length <= 1 || !hasPairwiseConflict(ps.rows, isSamePremiseStop)) { out.push(ps); continue; }
+    const ambig = new Set(ps.rows.filter((r) => r.visit_id == null && !allocationKey(r) && isAmbiguousByPlace(r, ps.rows)));
+    const groups = [];
+    for (const r of ps.rows) {
+      const grp = ambig.has(r) ? null : groups.find((g) => !ambig.has(g[0]) && g.every((p) => isSamePremiseStop(p, r)));
+      if (grp) grp.push(r); else groups.push([r]);
+    }
+    for (const g of groups) out.push(...collapsePhysicalStops(g));
+  }
+  return out;
 }
 
 function unassignedBlockedHours(unassignedTimed) {
@@ -89,24 +111,13 @@ function unassignedBlockedHours(unassignedTimed) {
   return blocked;
 }
 
-function hasConflictingPremises(ps) {
-  for (let i = 0; i < ps.rows.length; i += 1) {
-    for (let j = i + 1; j < ps.rows.length; j += 1) {
-      if (!isSamePremiseStop(ps.rows[i], ps.rows[j])) return true;
-    }
-  }
-  return false;
-}
-
 function cleanSharedHoursFromPhysical(physicalStops, techId) {
   const occ = checkSharedHourOccupancy(physicalStops);
   if (!occ.ok) return new Set();
   const maxSharedMin = SHARED_WINDOW_MAX_WIDTH_MIN || 60;
   const approved = new Set();
   for (const hour of occ.sharedHours) {
-    const inHourStops = physicalStops.filter((ps) => ps.hours.includes(hour));
-    if (inHourStops.some(hasConflictingPremises)) continue;
-    const inHourRows = inHourStops.flatMap((ps) => ps.rows);
+    const inHourRows = physicalStops.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
     const allClean = inHourRows.length > 0 && inHourRows.every((r) => (
       !isHardConflictRow(r, techId) && !(Number(r.estimated_duration_minutes) > maxSharedMin) && hasUsableCoords(r)
     ));
@@ -119,27 +130,18 @@ function fullDayRouteFitsInMemory(ordered, dayMeta = null) {
   if (!ordered.length || !ordered.every(hasUsableCoords)) return false;
   const firstStart = ordered.map((s) => parseHHMM(s.window_start)).find((m) => m != null);
   if (firstStart == null) return false;
-  const origin = dayMeta?.origin || { lat: Number(ordered[0].lat), lng: Number(ordered[0].lng) };
-  const departureMin = Number.isFinite(dayMeta?.departureMin) ? dayMeta.departureMin : firstStart;
   return routeFitsSharedHour({
-    stops: ordered, origin, departureMin,
+    stops: ordered,
+    origin: dayMeta?.origin || { lat: Number(ordered[0].lat), lng: Number(ordered[0].lng) },
+    departureMin: Number.isFinite(dayMeta?.departureMin) ? dayMeta.departureMin : firstStart,
     blockedIntervals: dayMeta?.blockedIntervals || [], allowEqualHourPermutations: false,
   }).fits === true;
 }
 
 function sideFields(r, locked, s) {
-  return {
-    [`id_${s}`]: r.id, [`tech_id_${s}`]: r.technician_id ?? null, [`customer_id_${s}`]: r.customer_id,
-    [`property_id_${s}`]: r.property_id, [`visit_id_${s}`]: r.visit_id, [`alloc_${s}`]: allocationKey(r),
-    [`status_${s}`]: r.status, [`start_${s}`]: r.window_start, [`end_${s}`]: r.window_end,
-    [`dur_${s}`]: r.estimated_duration_minutes, [`svc_${s}`]: r.service_type,
-    [`rpv_${s}`]: r.reservation_policy_version, [`rsm_${s}`]: r.reservation_service_mix,
-    [`held_${s}`]: r.held_at, [`locked_${s}`]: locked, [`cust_${s}`]: r.customer_name,
-    [`addr1_${s}`]: r.service_address_line1, [`addr2_${s}`]: r.service_address_line2,
-    [`addr_city_${s}`]: r.service_address_city, [`addr_zip_${s}`]: r.service_address_zip,
-    [`cust_addr1_${s}`]: r.customer_address_line1, [`cust_addr2_${s}`]: r.customer_address_line2,
-    [`cust_city_${s}`]: r.customer_city, [`cust_state_${s}`]: r.customer_state, [`cust_zip_${s}`]: r.customer_zip,
-  };
+  const out = { [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked };
+  for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col];
+  return out;
 }
 
 function toOverlapPairRow(a, b, approvedHours) {
@@ -164,7 +166,7 @@ function resolveDayApprovedHours(ordered, physicalStops, { dayMeta = null, defer
 
 function prepareDayStops(dayStops) {
   const ordered = currentOrder(dayStops);
-  const physicalStops = collapsePhysicalStops(ordered);
+  const physicalStops = splitConflictingPhysicalStops(collapsePhysicalStops(ordered));
   const { endById, lockedById } = buildPhysicalStopMaps(physicalStops, ordered);
   const timed = ordered
     .map((s) => ({
@@ -175,14 +177,12 @@ function prepareDayStops(dayStops) {
   return { ordered, physicalStops, timed };
 }
 
-function pushOverlapIfHit(a, b, approvedHours, out) {
+const pushOverlapIfHit = (a, b, approvedHours, out) => {
   if (!isSamePremiseStop(a.s, b.s) && a.start < b.end && b.start < a.end) out.push(toOverlapPairRow(a, b, approvedHours));
-}
+};
 
 function collectPairOverlaps(timed, out, approvedHours) {
-  for (let i = 0; i < timed.length; i += 1) {
-    for (let j = i + 1; j < timed.length; j += 1) pushOverlapIfHit(timed[i], timed[j], approvedHours, out);
-  }
+  for (let i = 0; i < timed.length; i += 1) for (let j = i + 1; j < timed.length; j += 1) pushOverlapIfHit(timed[i], timed[j], approvedHours, out);
 }
 
 function collectCrossOverlaps(techTimed, unassignedTimed, out) {
@@ -212,13 +212,13 @@ function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts) {
   for (const [techKey, dayStops] of byTech.entries()) {
     const prep = prepareDayStops(dayStops);
     if (prep.timed.length >= 2) {
-      const dayMeta = opts.dayMetaByKey ? opts.dayMetaByKey.get(`${dateStr}|${techKey}`) : null;
       const approvedHours = resolveDayApprovedHours(prep.ordered, prep.physicalStops, {
-        dayMeta, deferRouteCheck: opts.deferRouteCheck === true, blockedHours,
+        dayMeta: opts.dayMetaByKey?.get(`${dateStr}|${techKey}`) || null,
+        deferRouteCheck: opts.deferRouteCheck === true, blockedHours,
       });
       collectPairOverlaps(prep.timed, out, approvedHours);
     }
-    if (unPrep && unPrep.timed.length > 0 && prep.timed.length > 0) collectCrossOverlaps(prep.timed, unPrep.timed, out);
+    if (unPrep?.timed.length && prep.timed.length) collectCrossOverlaps(prep.timed, unPrep.timed, out);
   }
 }
 
@@ -253,32 +253,19 @@ async function verifyDbSharedOverlapCandidates(conn, overlapRows) {
 const exceedsSharedDuration = (row) => Number(row.dur_a) > (SHARED_WINDOW_MAX_WIDTH_MIN || 60) || Number(row.dur_b) > (SHARED_WINDOW_MAX_WIDTH_MIN || 60);
 
 function toSharedOverlapStop(row, s) {
-  return {
-    id: row[`id_${s}`], technician_id: row[`tech_id_${s}`] !== undefined ? row[`tech_id_${s}`] : row.technician_id,
-    customer_id: row[`customer_id_${s}`], scheduled_date: row.scheduled_date, visit_id: row[`visit_id_${s}`],
-    status: row[`status_${s}`], window_start: row[`start_${s}`], window_end: row[`end_${s}`],
-    estimated_duration_minutes: row[`dur_${s}`], service_type: row[`svc_${s}`],
-    reservation_policy_version: row[`rpv_${s}`], reservation_service_mix: row[`rsm_${s}`], held_at: row[`held_${s}`],
-  };
+  const out = { scheduled_date: row.scheduled_date, technician_id: row[`tech_id_${s}`] !== undefined ? row[`tech_id_${s}`] : row.technician_id };
+  for (const [k, col] of SIDE_FIELDS) out[col] = row[`${k}_${s}`];
+  return out;
 }
-
 function overlapStopPremise(r, s) {
+  const stop = toSharedOverlapStop(r, s);
   return {
-    id: r[`id_${s}`], visit_id: r[`visit_id_${s}`], property_id: r[`property_id_${s}`],
-    alloc_key: r[`alloc_${s}`] || allocationKey(toSharedOverlapStop(r, s)), unassigned: r[`tech_id_${s}`] === null,
-    customer_id: r[`customer_id_${s}`], cust_name: String(r[`cust_${s}`] || '').trim().toLowerCase(),
-    start: r[`start_${s}`] ? String(r[`start_${s}`]).slice(0, 5) : '',
-    service_address_line1: r[`addr1_${s}`], service_address_line2: r[`addr2_${s}`],
-    service_address_city: r[`addr_city_${s}`], service_address_zip: r[`addr_zip_${s}`],
-    customer_address_line1: r[`cust_addr1_${s}`], customer_address_line2: r[`cust_addr2_${s}`],
-    customer_city: r[`cust_city_${s}`], customer_state: r[`cust_state_${s}`], customer_zip: r[`cust_zip_${s}`],
+    ...stop, alloc_key: r[`alloc_${s}`] || allocationKey(stop), unassigned: r[`tech_id_${s}`] === null,
+    cust_name: String(r[`cust_${s}`] || '').trim().toLowerCase(), start: r[`start_${s}`] ? String(r[`start_${s}`]).slice(0, 5) : '',
   };
 }
-
 const sameOverlapCustomer = (s1, s2) => (
-  s1.customer_id != null && s2.customer_id != null
-    ? String(s1.customer_id) === String(s2.customer_id)
-    : Boolean(s1.cust_name && s1.cust_name === s2.cust_name)
+  s1.customer_id != null && s2.customer_id != null ? String(s1.customer_id) === String(s2.customer_id) : Boolean(s1.cust_name && s1.cust_name === s2.cust_name)
 );
 
 function sameOverlapStop(s1, s2) {
@@ -287,41 +274,48 @@ function sameOverlapStop(s1, s2) {
   if (s1.alloc_key != null && s2.alloc_key != null && s1.alloc_key === s2.alloc_key) return true;
   if (s1.start !== s2.start) return false;
   if (s1.id != null && s2.id != null && String(s1.id) === String(s2.id)) return true;
-  return samePlace(s1, s2);
+  return !(s1.ambiguous || s2.ambiguous) && samePlace(s1, s2);
 }
-
-const DEDUPED_OVERLAPS = Symbol('dedupedOverlaps');
 
 function overlapBucketKey(r, pA, pB) {
-  const kA = pA.cust_name || (pA.customer_id != null ? `id:${pA.customer_id}` : '');
-  const kB = pB.cust_name || (pB.customer_id != null ? `id:${pB.customer_id}` : '');
-  const [lo, hi] = kA <= kB ? [kA, kB] : [kB, kA];
-  return `${fmtDate(r.scheduled_date)}|${r.technician_id ?? ''}|${lo}|${hi}`;
+  const [kA, kB] = [pA, pB].map((p) => p.cust_name || (p.customer_id != null ? `id:${p.customer_id}` : ''));
+  return `${fmtDate(r.scheduled_date)}|${r.technician_id ?? ''}|${kA <= kB ? `${kA}|${kB}` : `${kB}|${kA}`}`;
 }
-
 const sameOverlapPremisePair = (a1, a2, b1, b2) => (
   (sameOverlapStop(a1, b1) && sameOverlapStop(a2, b2)) || (sameOverlapStop(a1, b2) && sameOverlapStop(a2, b1))
 );
-
+function markAmbiguousBucketStops(items) {
+  const stops = items.flatMap((it) => [it.pA, it.pB]);
+  for (const s of stops) {
+    if (s.visit_id != null || s.alloc_key != null) continue;
+    const peers = stops.filter((o) => o !== s && s.unassigned === o.unassigned && s.start === o.start && sameOverlapCustomer(s, o));
+    if (isAmbiguousByPlace(s, peers)) s.ambiguous = true;
+  }
+}
+function dedupeBucket(items) {
+  if (items.length === 1) return [items[0]];
+  markAmbiguousBucketStops(items);
+  const groups = [];
+  for (const it of items) {
+    const hit = groups.find((g) => g.members.every((m) => sameOverlapPremisePair(m.pA, m.pB, it.pA, it.pB)));
+    if (!hit) { groups.push({ row: { ...it.row }, idx: it.idx, members: [it] }); continue; }
+    hit.members.push(it);
+    if ((hit.row.locked_a === true && hit.row.locked_b === true) && !(it.row.locked_a === true && it.row.locked_b === true)) hit.row = { ...it.row };
+  }
+  return groups;
+}
 function dedupeOverlaps(rows = []) {
   if (!Array.isArray(rows) || !rows.length || rows[DEDUPED_OVERLAPS]) return Array.isArray(rows) ? rows : [];
-  const out = [];
   const buckets = new Map();
-  for (const r of rows) {
-    const [pA, pB] = [overlapStopPremise(r, 'a'), overlapStopPremise(r, 'b')];
-    const key = overlapBucketKey(r, pA, pB);
-    const bucket = buckets.get(key) || [];
-    const hit = bucket.find((item) => sameOverlapPremisePair(item.pA, item.pB, pA, pB));
-    if (!hit) {
-      const entry = { row: { ...r }, pA, pB, outIdx: out.length };
-      out.push(entry.row);
-      bucket.push(entry);
-      if (!buckets.has(key)) buckets.set(key, bucket);
-    } else if ((hit.row.locked_a === true && hit.row.locked_b === true) && !(r.locked_a === true && r.locked_b === true)) {
-      hit.row = { ...r };
-      out[hit.outIdx] = hit.row;
-    }
-  }
+  rows.forEach((row, idx) => {
+    const [pA, pB] = [overlapStopPremise(row, 'a'), overlapStopPremise(row, 'b')];
+    const key = overlapBucketKey(row, pA, pB);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push({ row, pA, pB, idx });
+  });
+  const kept = [];
+  for (const items of buckets.values()) kept.push(...dedupeBucket(items));
+  const out = kept.sort((a, b) => a.idx - b.idx).map((g) => ({ ...g.row }));
   out[DEDUPED_OVERLAPS] = true;
   return out;
 }
