@@ -19,7 +19,9 @@ import {
 } from './PestReportV2';
 import { FourteenDayTimeline } from '../livingVisuals/LivingVisuals';
 import { reportSectionsForText } from '../ReportSections';
-export default function PestReportV2Section({ data, print = false, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null }) {
+export default function PestReportV2Section({
+  data, print = false, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null, hidePrimaryMove,
+}) {
   if (!data) return null;
   // The four-section report carries its own "What to expect"; the card would
   // say the same thing twice.
@@ -45,7 +47,7 @@ export default function PestReportV2Section({ data, print = false, token = null,
       />
       {/* Only a recorded treatment map belongs in the hero. Older payloads
           may still carry defense rows; they no longer create a schematic. */}
-      {data.primaryMove ? <PestPrimaryMove primaryMove={data.primaryMove} /> : null}
+      <PestPrimaryMove primaryMove={hidePrimaryMove ? null : data.primaryMove} />
       {/* What the homeowner flagged during the visit — acknowledged as its own
           card so it never reads as ignored (owner audit 2026-07-29). */}
       {data.customerConcern ? <PestCustomerConcern concern={data.customerConcern} /> : null}

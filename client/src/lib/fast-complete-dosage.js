@@ -16,14 +16,15 @@ const round1 = (value) => Math.round(value * 10) / 10;
 const roundQuarter = (value) => Math.max(0.5, Math.round(value * 4) / 4);
 const fmtNum = (value) => String(round1(value));
 const fmtSqft = (sqft) => `${Math.round(sqft).toLocaleString('en-US')} sq ft`;
+const fmtLinearFt = (ft) => `${Math.round(ft).toLocaleString('en-US')} ft perimeter`;
 
 // General Pest FlowZone tank tiers calibrated against 60d applied history and
 // EPA label caps (Taurus SC 0.4 fl oz/gal = 0.03%; Crosscheck Plus <= 0.64 fl oz/gal).
 export const PEST_TANK_TIERS = [
-  { gal: 3, maxSqft: 1799, taurus: 1.2, crosscheck: 1.9, crosscheckRate: 0.63, surfactant: 0.2 },
-  { gal: 4, maxSqft: 2799, taurus: 1.6, crosscheck: 2.5, crosscheckRate: 0.625, surfactant: 0.25 },
-  { gal: 6, maxSqft: 4199, taurus: 2.4, crosscheck: 3.75, crosscheckRate: 0.625, surfactant: 0.375 },
-  { gal: 8, maxSqft: Infinity, taurus: 3.2, crosscheck: 5.0, crosscheckRate: 0.625, surfactant: 0.5 },
+  { gal: 3, maxSqft: 1799, maxLinearFt: 180, taurus: 1.2, crosscheck: 1.9, crosscheckRate: 0.63, surfactant: 0.2 },
+  { gal: 4, maxSqft: 2799, maxLinearFt: 240, taurus: 1.6, crosscheck: 2.5, crosscheckRate: 0.625, surfactant: 0.25 },
+  { gal: 6, maxSqft: 4199, maxLinearFt: 310, taurus: 2.4, crosscheck: 3.75, crosscheckRate: 0.625, surfactant: 0.375 },
+  { gal: 8, maxSqft: Infinity, maxLinearFt: Infinity, taurus: 3.2, crosscheck: 5.0, crosscheckRate: 0.625, surfactant: 0.5 },
 ];
 
 const HOUSE_MIX_SPECS = [
@@ -259,11 +260,29 @@ export function suggestedStationBaitDose(row, stationBait, servicedOrActiveCount
 export function pestTankTierForHomeSqft(homeSqft) {
   const sqft = Number(homeSqft);
   if (!(sqft > 0)) {
-    return { ...PEST_TANK_TIERS[1], known: false, homeSqft: null };
+    return { ...PEST_TANK_TIERS[1], known: false, homeSqft: null, linearFtPerimeter: null };
   }
   const rounded = Math.round(sqft);
   const tier = PEST_TANK_TIERS.find((item) => rounded <= item.maxSqft) || PEST_TANK_TIERS[PEST_TANK_TIERS.length - 1];
-  return { ...tier, known: true, homeSqft: rounded };
+  return { ...tier, known: true, homeSqft: rounded, linearFtPerimeter: null };
+}
+
+export function pestTankTierForProperty(dosageHints) {
+  const sqft = Number(dosageHints?.homeSqft);
+  const linearFt = Number(dosageHints?.linearFtPerimeter);
+  const hasSqft = sqft > 0;
+  const hasLinear = linearFt > 0;
+  if (!hasSqft && !hasLinear) {
+    return { ...PEST_TANK_TIERS[1], known: false, homeSqft: null, linearFtPerimeter: null };
+  }
+  const roundedSqft = hasSqft ? Math.round(sqft) : null;
+  const roundedLinear = hasLinear ? Math.round(linearFt) : null;
+  const sqftTier = hasSqft ? (PEST_TANK_TIERS.find((item) => roundedSqft <= item.maxSqft) || PEST_TANK_TIERS[PEST_TANK_TIERS.length - 1]) : null;
+  const linearTier = hasLinear ? (PEST_TANK_TIERS.find((item) => roundedLinear <= item.maxLinearFt) || PEST_TANK_TIERS[PEST_TANK_TIERS.length - 1]) : null;
+  const chosen = sqftTier && linearTier
+    ? (linearTier.gal > sqftTier.gal ? linearTier : sqftTier)
+    : (sqftTier || linearTier);
+  return { ...chosen, known: true, homeSqft: roundedSqft, linearFtPerimeter: roundedLinear };
 }
 
 function formatMixAmountForUnit(flOz, amountUnit) {
@@ -323,7 +342,7 @@ export function detectCurrentPestTankGal(rows) {
 
 export function applyPropertySizedPestRows(rows, dosageHints) {
   if (!Array.isArray(rows) || !rows.length) return rows;
-  const tier = pestTankTierForHomeSqft(dosageHints?.homeSqft);
+  const tier = pestTankTierForProperty(dosageHints);
   if (!tier.known) return rows;
   const patches = pestTankPatchesForGallons(rows, tier.gal);
   return rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
@@ -387,16 +406,24 @@ function specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topc
   return anyEntered ? { text: `Custom · ${label}`, unknown: false } : null;
 }
 
+function pestSizeParts(tier) {
+  return [
+    tier.homeSqft ? fmtSqft(tier.homeSqft) : null,
+    tier.linearFtPerimeter ? fmtLinearFt(tier.linearFtPerimeter) : null,
+  ].filter(Boolean).join(' · ');
+}
+
 export function productSizingBadge({
   houseMix = false, rows = [], dosageHints = null, programKey = null, visitReason = null, topchoiceYearly = null,
 } = {}) {
   if (houseMix) {
-    const tier = pestTankTierForHomeSqft(dosageHints?.homeSqft);
+    const tier = pestTankTierForProperty(dosageHints);
     if (!tier.known) return { text: 'Default · size unknown', unknown: true };
+    const sizeText = pestSizeParts(tier);
     const currentGal = detectCurrentPestTankGal(rows);
     return currentGal
-      ? { text: `Auto · ${currentGal} gal · ${fmtSqft(tier.homeSqft)}`, unknown: false }
-      : { text: `Custom · ${fmtSqft(tier.homeSqft)}`, unknown: false };
+      ? { text: `Auto · ${currentGal} gal · ${sizeText}`, unknown: false }
+      : { text: `Custom · ${sizeText}`, unknown: false };
   }
   return specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topchoiceYearly });
 }

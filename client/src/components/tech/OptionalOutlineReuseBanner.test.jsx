@@ -35,8 +35,8 @@ describe('OptionalOutlineReuseBanner', () => {
         onEdit={onEdit}
       />,
     );
-    expect(screen.getByText(/Saved home outline \(245 ft\)/)).toBeTruthy();
-    expect(screen.getByText(/Optional: included on report/)).toBeTruthy();
+    expect(screen.getByText(/Home perimeter outline \(245 ft\)/)).toBeTruthy();
+    expect(screen.getByText(/Included on report · optional/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Skip this visit' }));
     expect(onToggleSkip).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -50,7 +50,7 @@ describe('OptionalOutlineReuseBanner', () => {
         onEdit={onEdit}
       />,
     );
-    expect(screen.getByText(/Skipped for this visit \(optional\)/)).toBeTruthy();
+    expect(screen.getByText(/Skipped for this visit/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Use outline' })).toBeTruthy();
   });
 
@@ -129,7 +129,7 @@ describe('OptionalOutlineReuseBanner', () => {
         onTrace={vi.fn()}
       />,
     );
-    expect(screen.getByText(/Skipped for this visit \(optional\)/)).toBeTruthy();
+    expect(screen.getByText(/Skipped for this visit/)).toBeTruthy();
     expect(screen.getByTestId('skip-payload').textContent).toBe('{"skipOutlineReuse":true}');
 
     fireEvent.click(screen.getByRole('button', { name: 'Use outline' }));
