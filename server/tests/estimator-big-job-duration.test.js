@@ -1534,4 +1534,63 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       estimatedMinutes: 300,
     });
   });
+
+  test('large termite bait installs (>=150m / 40 stations) still keep termite_bait_install_office_schedule reason', () => {
+    const largeBaitEst = {
+      estimate_data: {
+        engineResult: {
+          lineItems: [{ service: 'termite_bait', stations: 40, installation: { price: 1400 }, monitoring: { monthly: 65 } }],
+        },
+      },
+    };
+    expect(evaluateMultiHourOfficeSchedule(largeBaitEst, null, { serviceMode: 'recurring' })).toMatchObject({
+      multiHourOfficeSchedule: true,
+      officeScheduleReason: 'termite_bait_install_office_schedule',
+      onSiteMinutes: 150,
+      slotMinutes: 180,
+    });
+  });
+
+  test('pre-PR saved rental termite bait estimate (lacking hasTermiteInstall) still holds via termite_station_rental rider & tmBait.sta', () => {
+    const legacyRental = {
+      pricing_authority: 'SERVER',
+      estimate_data: {
+        result: {
+          results: { tmBait: { sta: 25 } },
+          recurring: {
+            services: [
+              { service: 'termite_bait', name: 'Termite Bait', mo: 45 },
+              { service: 'termite_station_rental', name: 'Termite Station Rental', mo: 25 },
+            ],
+          },
+          oneTime: { total: 0, items: [] },
+        },
+      },
+    };
+    expect(evaluateMultiHourOfficeSchedule(legacyRental, null, { serviceMode: 'recurring' })).toMatchObject({
+      multiHourOfficeSchedule: true,
+      officeScheduleReason: 'termite_bait_install_office_schedule',
+      onSiteMinutes: 105,
+      slotMinutes: 120,
+    });
+  });
+
+  test('resolveAdminScheduleLineDuration rounds >60m big jobs to whole hours even when legacy catalog default is non-whole-hour (195m)', () => {
+    const { resolveAdminScheduleLineDuration } = require('../services/pricing-engine/service-duration');
+    const res = resolveAdminScheduleLineDuration(
+      { service: 'bora_care', estimatedOnSiteMinutes: 198 },
+      { service_key: 'bora_care', default_duration_minutes: 195 },
+      { estimate_data: {} },
+      'one_time',
+    );
+    expect(res.duration).toBe(180);
+    // Genuine higher whole-hour catalog minimum (240m) is preserved
+    const higherCatalog = resolveAdminScheduleLineDuration(
+      { service: 'bora_care', estimatedOnSiteMinutes: 198 },
+      { service_key: 'bora_care', default_duration_minutes: 240 },
+      { estimate_data: {} },
+      'one_time',
+    );
+    expect(higherCatalog.duration).toBe(240);
+  });
 });

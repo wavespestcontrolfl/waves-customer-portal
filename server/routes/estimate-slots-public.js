@@ -1259,7 +1259,7 @@ router.post('/:token/recurring-card-intent', depositLimiter, async (req, res) =>
         return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'commercial_manual_billing' }, { retireSetupIntentId: replaceSetupIntentId || null });
       }
       if (!treatAsOneTime
-        && multiHourScheduleRefusal(estimate, { serviceMode: 'recurring', browse: false })
+        && multiHourScheduleRefusal(estimate, { serviceMode: 'recurring', ...parseFirstVisitServiceField(req.body.firstVisitService), browse: false })
         && !(await hasLinkedUpcomingAppointmentForEstimate(estimate, estData))) {
         return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'multi_hour_office_schedule' }, { retireSetupIntentId: replaceSetupIntentId || null });
       }

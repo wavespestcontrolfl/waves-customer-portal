@@ -12533,7 +12533,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // #3750): the authority this price carried when it was locked, read
       // from the row this CAS update locks — the pricing-authority gate
       // recognizes a LOCKED sibling only through it.
-      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase(), ...(multiHourOfficeSchedule ? { multiHourOfficeSchedule: true } : {}) };
+      const acceptedFirstVisit = typeof req.body?.firstVisitService === 'string' && req.body.firstVisitService.trim()
+        ? req.body.firstVisitService.trim().toLowerCase()
+        : null;
+      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase(), ...(multiHourOfficeSchedule ? { multiHourOfficeSchedule: true, ...(acceptedFirstVisit ? { acceptedFirstVisitService: acceptedFirstVisit } : {}) } : {}) };
       if (nextEstimateData) {
         // Freeze the RENDERED setup fee at acceptance (PR #3476, Codex
         // r10 P1): a fee-less stored snapshot is repaired WITH the fee at
@@ -23593,6 +23596,20 @@ async function respondAlreadyAccepted(res, estimate) {
 //   accept-time label; informational-only in this payload).
 // - invoiceKind for a standard conversion invoice: null, exactly as the
 //   first-time response reported it.
+function resolveRetryMultiHourHold(estimate, estData, { reservationCommitted, siteConfirmationHold, treatAsOneTime }) {
+  if (reservationCommitted || siteConfirmationHold || isCommercialAutoAcceptEstimate(estimate) || isRodentGuaranteeOnlyEstimate(estimate, estData)) {
+    return { held: false, minutes: null, multiDay: false };
+  }
+  const opts = { serviceMode: treatAsOneTime ? 'one_time' : 'recurring' };
+  if (estData.acceptedFirstVisitService) opts.firstVisitService = estData.acceptedFirstVisitService;
+  const check = require('../services/pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(estimate, estData, opts);
+  return {
+    held: check.multiHourOfficeSchedule === true || estData.multiHourOfficeSchedule === true,
+    minutes: check.slotMinutes || check.onSiteMinutes || null,
+    multiDay: check.multiDay === true,
+  };
+}
+
 async function buildAlreadyAcceptedSuccessPayload(estimate) {
   const rawEstData = parseEstimateDataSafe(estimate) || {};
   const estData = withSupplementedRecurringServices(rawEstData) || rawEstData || {};
@@ -23686,16 +23703,10 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   // honors label/service fields — so a lawn estimate whose FIRST row is a
   // discount line still routes to the lawn funnel instead of
   // bookingServiceFor('')'s pest-control default.
-  const retryMultiHourCheck = (!reservationCommitted && !siteConfirmationHold
-    && !isCommercialAutoAcceptEstimate(estimate)
-    && !isRodentGuaranteeOnlyEstimate(estimate, estData))
-    ? require('../services/pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(
-      estimate, estData, { serviceMode: treatAsOneTime ? 'one_time' : 'recurring' },
-    )
-    : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
-  const retryMultiHourOfficeSchedule = retryMultiHourCheck.multiHourOfficeSchedule === true;
-  const retryMultiHourMinutes = retryMultiHourCheck.slotMinutes || retryMultiHourCheck.onSiteMinutes || null;
-  const retryMultiHourMultiDay = retryMultiHourCheck.multiDay === true;
+  const retryMultiHour = resolveRetryMultiHourHold(estimate, estData, { reservationCommitted, siteConfirmationHold, treatAsOneTime });
+  const retryMultiHourOfficeSchedule = retryMultiHour.held;
+  const retryMultiHourMinutes = retryMultiHour.minutes;
+  const retryMultiHourMultiDay = retryMultiHour.multiDay;
 
   let bookingUrl = null; let retryCatalogDisabled = false;
   if (treatAsOneTime && !billByInvoice && !reservationCommitted && !retryMultiHourOfficeSchedule) {

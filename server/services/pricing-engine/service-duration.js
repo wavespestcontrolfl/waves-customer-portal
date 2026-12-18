@@ -730,20 +730,31 @@ function findMappedTermiteInstallRow(container = {}) {
     .find((item) => TERMITE_INSTALL_KEYS.has(inferCanonicalServiceKey(item))) || null;
 }
 
+function containerTermiteRentalStations(container = {}) {
+  if (!container || typeof container !== 'object') return null;
+  const rows = container.recurring?.services || container.results?.recurring?.services || [];
+  if (!Array.isArray(rows) || !rows.some((r) => inferCanonicalServiceKey(r) === 'termite_station_rental')) return null;
+  return { stations: positiveNumber(container.results?.tmBait?.sta ?? container.tmBait?.sta) };
+}
+
 function tagTermiteInstallRow(row, estData, container = null) {
   if (inferCanonicalServiceKey(row) !== 'termite_bait' || row.monitoringOnly === true) return row;
   if (isTermiteInstallPresent(row, estData)) return { ...row, _treatTermiteAsInstall: true };
   const mappedInstall = container ? findMappedTermiteInstallRow(container) : null;
-  if (!mappedInstall) return row;
-  const installStations = positiveNumber(mappedInstall.stations) ?? positiveNumber(mappedInstall.stationCount);
-  const installMin = positiveNumber(mappedInstall.installEstimatedOnSiteMinutes)
-    ?? positiveNumber(mappedInstall.estimatedOnSiteMinutes);
-  return {
-    ...row,
-    _treatTermiteAsInstall: true,
-    ...(installStations ? { stations: installStations } : {}),
-    ...(installMin ? { installEstimatedOnSiteMinutes: Math.round(installMin) } : {}),
-  };
+  if (mappedInstall) {
+    const installStations = positiveNumber(mappedInstall.stations) ?? positiveNumber(mappedInstall.stationCount);
+    const installMin = positiveNumber(mappedInstall.installEstimatedOnSiteMinutes)
+      ?? positiveNumber(mappedInstall.estimatedOnSiteMinutes);
+    return {
+      ...row,
+      _treatTermiteAsInstall: true,
+      ...(installStations ? { stations: installStations } : {}),
+      ...(installMin ? { installEstimatedOnSiteMinutes: Math.round(installMin) } : {}),
+    };
+  }
+  const rental = container ? containerTermiteRentalStations(container) : null;
+  if (!rental) return row;
+  return { ...row, _treatTermiteAsInstall: true, ...(rental.stations ? { stations: rental.stations } : {}) };
 }
 
 function attachMappedPestDiagnostics(row, container) {
@@ -1016,7 +1027,7 @@ function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall 
 function buildMultiHourOfficeVerdict(summary) {
   const baitInstallOfficeHold = summary.hasTermiteBaitInstall === true;
   const exceeds = summary.exceedsSelfBookCutoff === true;
-  const officeScheduleReason = !exceeds && baitInstallOfficeHold ? TERMITE_BAIT_INSTALL_OFFICE_REASON : null;
+  const officeScheduleReason = baitInstallOfficeHold ? TERMITE_BAIT_INSTALL_OFFICE_REASON : null;
   return {
     multiHourOfficeSchedule: exceeds || baitInstallOfficeHold,
     ...(officeScheduleReason ? { officeScheduleReason } : {}),
@@ -1138,8 +1149,9 @@ function resolveAdminScheduleLineDuration(line, matched, estimate, kind, duratio
     pricingAuthority,
   });
   const isBig = Number(engineMinutes) > ROUTINE_SLOT_THRESHOLD_MINUTES;
-  const engineSlot = isBig ? roundToNearestHour(engineMinutes) : 0;
-  const duration = Math.max(Number(catalogDuration) || 0, engineSlot) || null;
+  const duration = isBig
+    ? roundToNearestHour(Math.max(Number(catalogDuration) || 0, engineMinutes))
+    : (Number(catalogDuration) || null);
   if (isExclusion && durationState) durationState.exclusionAllocated = true;
   return {
     duration,
@@ -1151,7 +1163,7 @@ function resolveAdminScheduleLineDuration(line, matched, estimate, kind, duratio
 function containerHasTermiteInstall(container, estData) {
   if (!container || typeof container !== 'object') return false;
   const tmInstall = container.oneTime?.tmInstall ?? container.results?.oneTime?.tmInstall;
-  if (positiveNumber(tmInstall) || findMappedTermiteInstallRow(container)) return true;
+  if (positiveNumber(tmInstall) || findMappedTermiteInstallRow(container) || containerTermiteRentalStations(container)) return true;
   return Array.isArray(container.lineItems)
     && container.lineItems.some((li) => inferCanonicalServiceKey(li) === 'termite_bait' && isTermiteInstallPresent(li, estData));
 }
