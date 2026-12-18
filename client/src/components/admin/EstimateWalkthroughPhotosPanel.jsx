@@ -87,26 +87,10 @@ function PhotoFields({ photoId, draft, setField }) {
         </Field>
       </div>
       <Field label="What we saw (max 400 chars)" id={`wt-finding-${photoId}`}>
-        <textarea
-          id={`wt-finding-${photoId}`}
-          rows={2}
-          maxLength={400}
-          value={draft.finding}
-          onChange={(e) => setField('finding', e.target.value)}
-          placeholder="Plain-English observation from the walk"
-          className="w-full rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 text-zinc-900"
-        />
+        <textarea id={`wt-finding-${photoId}`} rows={2} maxLength={400} value={draft.finding} onChange={(e) => setField('finding', e.target.value)} placeholder="Plain-English observation from the walk" className="w-full rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 text-zinc-900" />
       </Field>
       <Field label="How our protocol handles it (max 400 chars)" id={`wt-protocol-${photoId}`}>
-        <textarea
-          id={`wt-protocol-${photoId}`}
-          rows={2}
-          maxLength={400}
-          value={draft.protocolNote}
-          onChange={(e) => setField('protocolNote', e.target.value)}
-          placeholder="How the selected Waves protocol addresses this"
-          className="w-full rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 text-zinc-900"
-        />
+        <textarea id={`wt-protocol-${photoId}`} rows={2} maxLength={400} value={draft.protocolNote} onChange={(e) => setField('protocolNote', e.target.value)} placeholder="How the selected Waves protocol addresses this" className="w-full rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 text-zinc-900" />
       </Field>
     </>
   );
@@ -131,15 +115,20 @@ function PhotoEditorRow({ photo, index, total, busy, onSave, onToggleVisible, on
   const [rowError, setRowError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => { setDraft(initialDraft(photo)); }, [photo]);
+  const { serviceKey, title, finding, protocolNote } = photo;
+  useEffect(() => {
+    setDraft({ serviceKey: serviceKey || 'general', title: title || '', finding: finding || '', protocolNote: protocolNote || '' });
+  }, [serviceKey, title, finding, protocolNote]);
   const setField = (key, val) => setDraft((prev) => ({ ...prev, [key]: val }));
   const unreviewedAi = photo.aiGenerated && !photo.reviewedAt;
 
   const handleSave = async () => {
     setRowError('');
     setSaving(true);
-    try { await onSave(photo.id, draft); }
-    catch (err) { setRowError(err.message || 'Could not save caption.'); }
+    try {
+      const saved = await onSave(photo.id, draft);
+      if (saved) setDraft(initialDraft(saved));
+    } catch (err) { setRowError(err.message || 'Could not save caption.'); }
     finally { setSaving(false); }
   };
 
@@ -195,28 +184,28 @@ function WalkthroughPanelHeader({ count, maxPhotos, publishedCount, canPublish, 
   );
 }
 
-function useWalkthroughActions(estimateId, photos, { setState, setBusy, setError, setNotice, load }) {
+function useWalkthroughActions(estimateId, photos, { isCurrent, setState, setBusy, setError, setNotice, load }) {
   const baseUrl = estimateId ? `${API_BASE}/admin/estimates/${encodeURIComponent(estimateId)}/walkthrough-photos` : '';
   const runBusy = async (fn, successMsg = '') => {
     setBusy(true); setError(''); setNotice('');
     try {
       const res = await fn();
-      if (successMsg) setNotice(typeof successMsg === 'function' ? successMsg(res) : successMsg);
-    } catch (err) { setError(err.message || 'Action failed.'); }
-    finally { setBusy(false); }
+      if (isCurrent() && successMsg) setNotice(typeof successMsg === 'function' ? successMsg(res) : successMsg);
+    } catch (err) { if (isCurrent()) setError(err.message || 'Action failed.'); }
+    finally { if (isCurrent()) setBusy(false); }
   };
 
   const patchPhoto = async (photoId, payload) => {
-    await apiJson(`${baseUrl}/${encodeURIComponent(photoId)}`, { method: 'PATCH', headers: adminHeaders(true), body: JSON.stringify(payload) }, 'Could not update photo.');
-    await load();
+    const body = await apiJson(`${baseUrl}/${encodeURIComponent(photoId)}`, { method: 'PATCH', headers: adminHeaders(true), body: JSON.stringify(payload) }, 'Could not update photo.');
+    if (isCurrent()) await load();
+    return body?.photo || null;
   };
 
   const uploadFile = (file, serviceKey) => runBusy(async () => {
     const form = new FormData();
-    form.append('photo', file);
-    form.append('serviceKey', serviceKey);
+    form.append('photo', file); form.append('serviceKey', serviceKey);
     await apiJson(baseUrl, { method: 'POST', headers: adminHeaders(false), body: form }, 'Photo upload failed.');
-    await load();
+    if (isCurrent()) await load();
   }, 'Photo uploaded. Add captions and save.');
 
   const movePhoto = (index, delta) => {
@@ -226,34 +215,29 @@ function useWalkthroughActions(estimateId, photos, { setState, setBusy, setError
     [ids[index], ids[next]] = [ids[next], ids[index]];
     runBusy(async () => {
       const body = await apiJson(`${baseUrl}/order`, { method: 'PUT', headers: adminHeaders(true), body: JSON.stringify({ photoIds: ids }) }, 'Could not reorder photos.');
-      setState({ status: 'ready', data: body });
+      if (isCurrent()) setState({ status: 'ready', estimateId, data: body });
     });
   };
 
   const deletePhoto = (photoId) => runBusy(async () => {
     await apiJson(`${baseUrl}/${encodeURIComponent(photoId)}`, { method: 'DELETE', headers: adminHeaders(false) }, 'Could not delete photo.');
-    await load();
+    if (isCurrent()) await load();
   });
 
   const publishPhotos = () => runBusy(async () => {
     const body = await apiJson(`${baseUrl}/publish`, { method: 'POST', headers: adminHeaders(true), body: JSON.stringify({}) }, 'Could not publish photos.');
-    await load();
+    if (isCurrent()) await load();
     return body;
   }, (b) => `Published ${b.publishedCount || 0} photo${b.publishedCount === 1 ? '' : 's'} to the estimate link (no text or email sent).`);
 
   const draftCaptions = () => runBusy(async () => {
     const body = await apiJson(`${baseUrl}/analyze`, { method: 'POST', headers: adminHeaders(true), body: JSON.stringify({}) }, 'Could not draft captions.');
-    await load();
+    if (isCurrent()) await load();
     return body;
   }, (b) => `Drafted captions for ${b.updatedCount || 0} photo${b.updatedCount === 1 ? '' : 's'}. Review each caption before sending.`);
 
   return {
-    patchPhoto,
-    uploadFile,
-    movePhoto,
-    deletePhoto,
-    publishPhotos,
-    draftCaptions,
+    patchPhoto, uploadFile, movePhoto, deletePhoto, publishPhotos, draftCaptions,
     toggleVisible: (p) => runBusy(() => patchPhoto(p.id, { visibleToCustomer: !p.visibleToCustomer })),
     markReviewed: (id) => runBusy(() => patchPhoto(id, { markReviewed: true })),
   };
@@ -297,38 +281,51 @@ const buildPreviewHref = (url) => (url ? `${url}${url.includes('?') ? '&' : '?'}
 export default function EstimateWalkthroughPhotosPanel(props) {
   const estimateId = resolvePanelEstimateId(props);
   const { savedViewUrl = null } = props;
-  const [state, setState] = useState({ status: 'idle', data: null });
+  const [state, setState] = useState({ status: 'idle', estimateId: null, data: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [uploadServiceKey, setUploadServiceKey] = useState('general');
+  const activeEstimateRef = useRef(estimateId);
+  const loadSeqRef = useRef(0);
+  const abortRef = useRef(null);
 
   const load = useCallback(async () => {
-    if (!estimateId) { setState({ status: 'unsaved', data: null }); return; }
+    if (!estimateId) { setState({ status: 'unsaved', estimateId: null, data: null }); return; }
+    const seq = ++loadSeqRef.current;
+    abortRef.current?.abort();
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    abortRef.current = ctrl;
     try {
-      const body = await apiJson(`${API_BASE}/admin/estimates/${encodeURIComponent(estimateId)}/walkthrough-photos`, { headers: adminHeaders(false) }, 'Could not load walkthrough photos.');
-      setState({ status: 'ready', data: body });
+      const body = await apiJson(`${API_BASE}/admin/estimates/${encodeURIComponent(estimateId)}/walkthrough-photos`, { headers: adminHeaders(false), ...(ctrl ? { signal: ctrl.signal } : {}) }, 'Could not load walkthrough photos.');
+      if (activeEstimateRef.current !== estimateId || seq !== loadSeqRef.current) return;
+      setState({ status: 'ready', estimateId, data: body });
     } catch (err) {
-      if (err.status === 404) { setState({ status: 'disabled', data: null }); return; }
+      if (err?.name === 'AbortError' || activeEstimateRef.current !== estimateId || seq !== loadSeqRef.current) return;
+      if (err.status === 404) { setState({ status: 'disabled', estimateId, data: null }); return; }
       setError(err.message || 'Could not load walkthrough photos.');
-      setState((prev) => ({ status: prev.data ? 'ready' : 'error', data: prev.data }));
+      setState((prev) => (prev.estimateId === estimateId && prev.data ? prev : { status: 'error', estimateId, data: null }));
     }
   }, [estimateId]);
 
-  useEffect(() => { setError(''); setNotice(''); load(); }, [load]);
+  useEffect(() => {
+    activeEstimateRef.current = estimateId;
+    setState({ status: estimateId ? 'loading' : 'unsaved', estimateId, data: null });
+    setBusy(false); setError(''); setNotice('');
+    load();
+    return () => { abortRef.current?.abort(); };
+  }, [estimateId, load]);
 
-  const data = state.data || { photos: [], maxPhotos: 6, publishedCount: 0, canPublish: false };
+  const isCurrent = () => activeEstimateRef.current === estimateId;
+  const scopedData = state.estimateId === estimateId ? state.data : null;
+  const data = scopedData || { photos: [], maxPhotos: 6, publishedCount: 0, canPublish: false };
   const photos = Array.isArray(data.photos) ? data.photos : [];
-  const actions = useWalkthroughActions(estimateId, photos, { setState, setBusy, setError, setNotice, load });
+  const actions = useWalkthroughActions(estimateId, photos, { isCurrent, setState, setBusy, setError, setNotice, load });
 
   if (!estimateId) {
-    return (
-      <div data-testid="walkthrough-photos-unsaved" className="mt-4 rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-14 text-zinc-600">
-        Save the estimate to attach site walkthrough photos.
-      </div>
-    );
+    return <div data-testid="walkthrough-photos-unsaved" className="mt-4 rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-14 text-zinc-600">Save the estimate to attach site walkthrough photos.</div>;
   }
-  if (state.status !== 'ready') return null;
+  if (state.status !== 'ready' || state.estimateId !== estimateId) return null;
 
   const maxPhotos = Number(data.maxPhotos || 6);
   const remaining = Math.max(0, maxPhotos - photos.length);
