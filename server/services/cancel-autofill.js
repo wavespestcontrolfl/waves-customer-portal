@@ -371,18 +371,22 @@ function rowEligibleForMove(row) {
   return !(DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(row.source_action) && row.status === 'pending');
 }
 
-function visitIdentityTuple(row) {
-  return [
+function visitMatchesOfferSnapshot(row, snap, customerId) {
+  if (!row || !snap || rowIsHeld(row)) return false;
+  const s = typeof snap === 'string' ? JSON.parse(snap) : snap;
+  const norm = (v) => (v == null ? '' : String(v));
+  const expected = [s.date, s.start, s.end, norm(s.status), norm(customerId), norm(s.visit_id), norm(s.service_type), norm(s.recurring_pattern)].join('|');
+  const actual = [
     dateOnlyString(row.scheduled_date), hhmm(row.window_start), hhmm(row.window_end),
-    row.status || '', String(row.customer_id || ''), row.visit_id ? String(row.visit_id) : '',
+    norm(row.status), norm(row.customer_id), norm(row.visit_id), norm(row.service_type), norm(row.recurring_pattern),
   ].join('|');
+  return actual === expected;
 }
 
 function rowMatchesSnapshot(row, snap, phoneKey, technicianId = null) {
   if (!rowEligibleForMove(row) || row.is_recurring !== true || row.is_callback) return false;
   if (technicianId && String(row.technician_id || '') !== String(technicianId)) return false;
-  const expected = [snap.date, snap.start, snap.end, snap.status || '', String(snap.customer_id || ''), snap.visit_id ? String(snap.visit_id) : ''].join('|');
-  return phoneLast10(row.phone) === phoneKey && visitIdentityTuple(row) === expected;
+  return phoneLast10(row.phone) === phoneKey && visitMatchesOfferSnapshot(row, snap, snap.customer_id);
 }
 
 function refitReloadedCandidate(reloaded, cand, { ctx, slot, block, now, today, deps }) {
@@ -418,7 +422,7 @@ async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx
   const custIds = [...new Set(candidates.map((c) => c.customerId))];
   const rows = await trx('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereIn('s.id', svcIds).forUpdate('s')
     .select('s.id', 's.customer_id', 's.property_id', 's.technician_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id', 's.service_type',
-      's.is_recurring', 's.is_callback', 's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
+      's.recurring_pattern', 's.is_recurring', 's.is_callback', 's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
       'c.phone', 'c.first_name', 'c.last_name', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
   const byId = new Map(rows.map((r) => [String(r.id), r]));
   const coVisits = await trx('scheduled_services').whereIn('customer_id', custIds).whereNotIn('id', svcIds)
@@ -557,7 +561,7 @@ module.exports = {
   MAX_OFFERS_PER_CAMPAIGN, MAX_CAMPAIGNS_PER_TECH_DAY, MAX_AUTOFILL_SMS_PER_DAY, MAX_ADDED_DRIVE_MIN,
   COOLDOWN_DAYS, SHORT_CADENCE_MAX_MOVE_UP_DAYS, LONG_CADENCE_MAX_MOVE_UP_DAYS, LEAD_TIME_BEFORE_LOCK_HOURS,
   MASS_CANCEL_WINDOW_MINUTES, ROUTE_OCCUPYING_FROM_STATUSES, errorCode, hhmm, phoneLast10, shortDayLabel,
-  lockAutofillKeys, rowEligibleForMove, isMassOrSeriesCancel,
+  lockAutofillKeys, rowEligibleForMove, visitMatchesOfferSnapshot, isMassOrSeriesCancel,
   maxMoveUpDaysForVisit, campaignExpiresAt, buildVisitSnapshot, buildOfferMessage,
   resolveSlotBounds, slotCollidesWithRoute, isSlotWorkableAndOpen, findCancellationFillCandidates,
   onVisitCancelledForAutofill, invalidateRestoredVisitCampaign,

@@ -752,7 +752,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         findCandidates: jest.fn(async () => [{
           customerId: 'cust-1', scheduledServiceId: 'svc-addon', phoneLast10: '9415550111',
           fromDate: '2026-12-24', fromStart: '13:00', offeredEnd: '11:00', addedDriveMin: 5,
-          visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null },
+          visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null, service_type: 'Pest Control' },
         }]),
       },
     });

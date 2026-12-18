@@ -12,30 +12,23 @@ const { parseHHMM } = require('./scheduling/window-rules');
 const { isWithinSendWindowET } = require('./messaging/send-window');
 const { sendCustomerMessage, classifyDeliveryCertainty } = require('./messaging/send-customer-message');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { rowIsHeld, heldColumn } = require('./visit-hold');
+const { heldColumn } = require('./visit-hold');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { countRestorations } = require('./cancel-generation-fence');
 const { getAppointmentContacts } = require('./customer-contact');
 const { propertyTextsEnforced, loadVisitProperties, overlayPropertyPrefs } = require('./property-notification-prefs');
 const {
-  MAX_AUTOFILL_SMS_PER_DAY, MASS_CANCEL_WINDOW_MINUTES, errorCode, hhmm, phoneLast10, rowEligibleForMove,
-  isMassOrSeriesCancel, buildOfferMessage, lockAutofillKeys, isSlotWorkableAndOpen,
+  MAX_AUTOFILL_SMS_PER_DAY, MASS_CANCEL_WINDOW_MINUTES, errorCode, phoneLast10, rowEligibleForMove,
+  visitMatchesOfferSnapshot, isMassOrSeriesCancel, buildOfferMessage, lockAutofillKeys, isSlotWorkableAndOpen,
 } = require('./cancel-autofill');
 
 const ABANDONED_SENDING_MS = 15 * 60000;
-const parseSnap = (raw) => (!raw ? {} : (typeof raw === 'string' ? JSON.parse(raw) : raw));
 
 function visitMatchesSnapshot(visit, offer, technicianId) {
-  const snap = parseSnap(offer.visit_snapshot);
-  return Boolean(
-    rowEligibleForMove(visit) && visit.is_recurring === true && !visit.is_callback && !rowIsHeld(visit)
-    && String(visit.technician_id || '') === String(technicianId)
-    && dateOnlyString(visit.scheduled_date) === snap.date
-    && hhmm(visit.window_start) === snap.start && hhmm(visit.window_end) === snap.end
-    && visit.status === snap.status && String(visit.customer_id) === String(offer.customer_id)
-    && (visit.visit_id ? String(visit.visit_id) : null) === (snap.visit_id ? String(snap.visit_id) : null),
-  );
+  if (!rowEligibleForMove(visit) || visit.is_recurring !== true || visit.is_callback) return false;
+  return String(visit.technician_id || '') === String(technicianId)
+    && visitMatchesOfferSnapshot(visit, offer.visit_snapshot, offer.customer_id);
 }
 
 async function resolveWavesLine(conn, sendResult) {
@@ -145,7 +138,7 @@ async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
   const visit = await conn('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id')
     .where('s.id', offer.scheduled_service_id)
     .first('s.id', 's.customer_id', 's.property_id', 's.technician_id', 's.scheduled_date', 's.window_start', 's.window_end',
-      's.status', 's.visit_id', 's.service_type', 's.is_recurring', 's.is_callback',
+      's.status', 's.visit_id', 's.service_type', 's.recurring_pattern', 's.is_recurring', 's.is_callback',
       's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
       'c.first_name', 'c.last_name', 'c.phone', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
   if (!visitMatchesSnapshot(visit, offer, campaign.technician_id) || phoneLast10(visit.phone) !== offer.phone_last10) {
@@ -175,14 +168,27 @@ async function validateOfferBeforeSend(conn, offer, campaign, { now, deps }) {
   return { ok: true, visit, slotDate };
 }
 
-async function verifyOfferStillOwnedAtDispatch(conn, offer, campaign, now, deps) {
+async function verifyOfferStillOwnedAtDispatch(conn, offer, campaign, deps) {
+  const checkNow = new Date();
   const owned = await conn('cancel_autofill_offers as o').join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
-    .where({ 'o.id': offer.id, 'o.status': 'sending', 'c.status': 'open' }).where('c.expires_at', '>', now).first('o.id');
+    .where({ 'o.id': offer.id, 'o.status': 'sending', 'c.status': 'open' }).where('c.expires_at', '>', checkNow).first('o.id');
   if (!owned) return { ok: false, code: 'CAMPAIGN_CLOSED', reason: 'Campaign or offer no longer owned before dispatch' };
   const cancelled = await conn('scheduled_services').where({ id: campaign.cancelled_service_id }).first('status');
   if (!cancelled || cancelled.status !== 'cancelled') return { ok: false, code: 'CANCELLED_VISIT_RESTORED', reason: 'Cancelled visit was restored before dispatch' };
   const gen = await (deps.countRestorations || countRestorations)(conn, campaign.cancelled_service_id);
   if (gen !== Number(campaign.cancel_generation || 0)) return { ok: false, code: 'CANCELLED_VISIT_RESTORED', reason: 'Cancellation generation changed before dispatch' };
+  const visit = await conn('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id')
+    .where('s.id', offer.scheduled_service_id)
+    .first('s.id', 's.customer_id', 's.property_id', 's.technician_id', 's.scheduled_date', 's.window_start', 's.window_end',
+      's.status', 's.visit_id', 's.service_type', 's.recurring_pattern', 's.is_recurring', 's.is_callback',
+      's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
+      'c.first_name', 'c.last_name', 'c.phone', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
+  if (!visitMatchesSnapshot(visit, offer, campaign.technician_id) || phoneLast10(visit.phone) !== offer.phone_last10) {
+    return { ok: false, code: 'VISIT_CHANGED', reason: 'Offered visit or phone changed before dispatch' };
+  }
+  if (!(await hasLiveContactPermission(conn, offer, visit, deps))) {
+    return { ok: false, code: 'PREFS_OPTED_OUT', reason: 'Customer opted out before dispatch' };
+  }
   return { ok: true };
 }
 
@@ -246,7 +252,7 @@ async function sendOneAutofillOffer(conn, offer, campaign, { now = new Date(), d
       to: toE164(check.visit.phone) || `+1${offer.phone_last10}`, customerId: offer.customer_id,
       appointmentId: offer.scheduled_service_id, identityTrustLevel: 'service_contact_authorized',
       entryPoint: 'cancel_autofill_offer', body, enforceMoveHold: true,
-      providerPreSendCheck: ({ database } = {}) => verifyOfferStillOwnedAtDispatch(database || conn, offer, campaign, now, deps),
+      providerPreSendCheck: ({ dbi, database } = {}) => verifyOfferStillOwnedAtDispatch(dbi || database || conn, offer, campaign, deps),
       metadata: { original_message_type: 'cancel_autofill_offer', cancelAutofillCampaignId: campaign.id, cancelAutofillOfferId: offer.id },
     });
     return recordSendOutcome(conn, offer, res, now);

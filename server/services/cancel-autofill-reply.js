@@ -15,11 +15,13 @@ const { parseHHMM } = require('./scheduling/window-rules');
 const { phoneIdentitySql } = require('./sms-response-policy');
 const { sendCustomerMessage, classifyDeliveryCertainty } = require('./messaging/send-customer-message');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { rowIsHeld, heldColumn } = require('./visit-hold');
+const { heldColumn } = require('./visit-hold');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { countRestorations } = require('./cancel-generation-fence');
-const { errorCode, hhmm, phoneLast10, shortDayLabel, rowEligibleForMove, isSlotWorkableAndOpen } = require('./cancel-autofill');
+const {
+  errorCode, hhmm, phoneLast10, shortDayLabel, rowEligibleForMove, visitMatchesOfferSnapshot, isSlotWorkableAndOpen,
+} = require('./cancel-autofill');
 
 const REPLY_LOOKBACK_HOURS = 48;
 const EFFECTS_MIN_AGE_MS = 5 * 60000;
@@ -127,17 +129,8 @@ async function sendSlotTakenReplyOnce(conn, offer, { fromPhone, customer, smsLog
   return { sent: false, alreadyNotified: false, markRead: false };
 }
 
-function snapshotMatchesRow(row, snap, customerId) {
-  return Boolean(
-    row && !rowIsHeld(row) && dateOnlyString(row.scheduled_date) === snap.date
-    && hhmm(row.window_start) === snap.start && hhmm(row.window_end) === snap.end
-    && row.status === snap.status && String(row.customer_id) === String(customerId)
-    && (row.visit_id ? String(row.visit_id) : null) === (snap?.visit_id ? String(snap.visit_id) : null),
-  );
-}
-
 function assertLockedRowMovable(row, snap, customerId, technicianId) {
-  if (!snapshotMatchesRow(row, snap, customerId) || !rowEligibleForMove(row)
+  if (!visitMatchesOfferSnapshot(row, snap, customerId) || !rowEligibleForMove(row)
     || row.is_recurring !== true || row.is_callback || String(row.technician_id || '') !== String(technicianId)) {
     throw guardError('VISIT_CHANGED');
   }
@@ -173,7 +166,8 @@ function buildAutofillMoveGuard({ campaign, offer, snap, phoneKey, smsLogId, mes
 
     const svcCols = [
       'scheduled_date', 'window_start', 'window_end', 'status', 'customer_id', 'visit_id', 'technician_id',
-      'is_recurring', 'is_callback', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'source_action', 'customer_confirmed', ...heldColumn(),
+      'service_type', 'recurring_pattern', 'is_recurring', 'is_callback',
+      'auto_dispatch_locked', 'auto_dispatch_excluded', 'source_action', 'customer_confirmed', ...heldColumn(),
     ];
     const row = await trx('scheduled_services').where({ id: offer.scheduled_service_id }).forUpdate().first(...svcCols);
     assertLockedRowMovable(row, snap, offer.customer_id, campaign.technician_id);
@@ -314,7 +308,7 @@ async function executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone,
   const page = deps.reschedulePublic || require('../routes/reschedule-public')._internals;
   const svc = await page.loadById(offer.scheduled_service_id, dbh);
   const sameTech = svc && String(svc.technician_id || '') === String(campaign.technician_id);
-  if (!sameTech || svc.customer_deleted_at || !snapshotMatchesRow(svc, snap, offer.customer_id)) return { handled: false, reason: 'visit_changed' };
+  if (!sameTech || svc.customer_deleted_at || !visitMatchesOfferSnapshot(svc, snap, offer.customer_id)) return { handled: false, reason: 'visit_changed' };
   const eligible = await page.pageEligibility(svc, now, dbh);
   if (!eligible.ok) return { handled: false, reason: 'not_eligible' };
 
@@ -348,10 +342,12 @@ function classifyClosedOffer(offer, campaign, now) {
   return { expired };
 }
 
-async function resolveEligibleReplyContext({ dbh, phoneKey, toLine, messageSid, now }) {
+async function resolveEligibleReplyContext({ dbh, phoneKey, toLine, messageSid, repliedAt, now }) {
   const cutoff = new Date(now.getTime() - REPLY_LOOKBACK_HOURS * 3600000);
+  const replyTs = repliedAt || now;
   const offer = await dbh('cancel_autofill_offers as o').join('cancel_autofill_campaigns as c', 'c.id', 'o.campaign_id')
     .where({ 'o.phone_last10': phoneKey, 'o.waves_line': toLine })
+    .where('o.sent_at', '<=', replyTs)
     .where((q) => q
       .where((openQ) => openQ.where('o.status', 'sent').where('c.status', 'open').where('c.expires_at', '>', now))
       .orWhere((closedQ) => closedQ.whereIn('o.status', ['sent', 'accepted', 'slot_taken', 'expired', 'cancelled']).where('o.sent_at', '>=', cutoff)))
@@ -374,7 +370,7 @@ async function reserveCancelAutofillReply(opts) {
   const toLine = phoneLast10(toPhone);
   if (!phoneKey || !toLine) return { matched: false };
   try {
-    const ctx = await resolveEligibleReplyContext({ dbh, phoneKey, toLine, messageSid, now });
+    const ctx = await resolveEligibleReplyContext({ dbh, phoneKey, toLine, messageSid, repliedAt, now });
     if (ctx.status === 'duplicate') return { matched: true, duplicate: true };
     if (ctx.status !== 'ok') return { matched: false };
     return {
@@ -400,7 +396,7 @@ async function processReservedAutofillReply({ offer, customer, fromPhone, phoneK
       const replyRes = await sendSlotTakenReplyOnce(dbh, offer, { fromPhone, customer, smsLogId, messageSid, expired: closed.expired, now, deps });
       return { handled: true, outcome: 'slot_taken', markRead: replyRes.markRead };
     }
-    return executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone, phoneKey, smsLogId, messageSid, repliedAt: repliedAt || now, now, deps });
+    return await executeAutofillClaim({ dbh, campaign, offer, customer, fromPhone, phoneKey, smsLogId, messageSid, repliedAt: repliedAt || now, now, deps });
   } catch (err) {
     logger.warn(`[cancel-autofill] reply handler failed: ${errorCode(err)}`);
     return { handled: false };

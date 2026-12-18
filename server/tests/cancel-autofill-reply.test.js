@@ -96,7 +96,7 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
     id: 'off-1', campaign_id: 'camp-1', customer_id: 'cust-1', scheduled_service_id: 'svc-cand',
     phone_last10: '9415550111', offered_date: '2026-12-22', offered_start: '10:00', offered_end: '11:00',
     from_date: '2026-12-24', from_start: '13:00',
-    visit_snapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null, service_type: 'Pest Control' },
+    visit_snapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null, service_type: 'Pest Control', recurring_pattern: 'bimonthly' },
   };
   const daytimeET = new Date('2026-12-18T15:00:00.000Z'); // 10:00 AM EST
   const nightET = new Date('2026-12-19T02:00:00.000Z'); // 9:00 PM EST
@@ -145,7 +145,7 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
         makeChain([{
           id: 'svc-cand', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
           window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
-          service_type: 'Pest Control', is_recurring: true, is_callback: false,
+          service_type: 'Pest Control', recurring_pattern: 'bimonthly', is_recurring: true, is_callback: false,
           auto_dispatch_locked: false, auto_dispatch_excluded: false, source_action: null, customer_confirmed: true,
           first_name: 'Jordan', last_name: 'Test', phone: '+19415550111', customer_active: true, customer_deleted_at: null,
         }]),
@@ -199,7 +199,7 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
       makeChain([{
         id: 'svc-cand', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
         window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
-        service_type: 'Pest Control', is_recurring: true, is_callback: false,
+        service_type: 'Pest Control', recurring_pattern: 'bimonthly', is_recurring: true, is_callback: false,
         auto_dispatch_locked: false, auto_dispatch_excluded: false, source_action: null, customer_confirmed: true,
         first_name: 'Jordan', last_name: 'Test', phone: '+19415550111', customer_active: true, customer_deleted_at: null,
       }]),
@@ -233,7 +233,7 @@ describe('cancel-autofill-delivery (live send, 8 AM ET drain, quiet hours, 9/day
       makeChain([{
         id: 'svc-cand', customer_id: 'cust-1', property_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-24',
         window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
-        service_type: 'Pest Control', is_recurring: true, is_callback: false,
+        service_type: 'Pest Control', recurring_pattern: 'bimonthly', is_recurring: true, is_callback: false,
         auto_dispatch_locked: false, auto_dispatch_excluded: false, source_action: null, customer_confirmed: true,
         first_name: 'Jordan', last_name: 'Test', phone: '+19415550111', customer_active: true, customer_deleted_at: null,
       }]),
@@ -261,7 +261,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
     offered_date: '2026-12-22', offered_start: '10:00', offered_end: '11:00',
     from_date: '2026-12-24', from_start: '13:00', status: 'sent', sent_at: sentAt,
     provider_message_id: 'SM_OFFER_1', replied_message_sid: null,
-    visit_snapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null, service_type: 'Pest Control' },
+    visit_snapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed', customer_id: 'cust-1', visit_id: null, service_type: 'Pest Control', recurring_pattern: 'bimonthly' },
   };
   const campaign = {
     id: 'camp-1', cancelled_service_id: 'svc-cancelled', cancel_generation: 0, technician_id: 'tech-1',
@@ -306,6 +306,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
     const svc = {
       id: 'svc-cand', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
+      service_type: 'Pest Control', recurring_pattern: 'bimonthly',
       is_recurring: true, is_callback: false, auto_dispatch_locked: false, auto_dispatch_excluded: false,
       source_action: null, customer_confirmed: true, customer_active: true, customer_deleted_at: null, customer_phone: '+19415550111',
     };

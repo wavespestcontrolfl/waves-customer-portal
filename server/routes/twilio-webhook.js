@@ -2124,7 +2124,7 @@ async function finishAsyncAutofillReply({ reserved, smsLogEntry, MessageSid, Fro
       logger.info(`[cancel-autofill] reply handled (${out.outcome})`);
       await markAutofillInboundRead(smsLogEntry.id, MessageSid);
     }
-  } catch (e) { logger.error(`Cancel autofill async reply failed: ${e.message}`); }
+  } catch (e) { logger.error(`Cancel autofill async reply failed (${e?.code || e?.name || 'error'})`); }
 }
 
 async function tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res }) {
@@ -2139,7 +2139,7 @@ async function tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, 
     if (!reserved.duplicate) setImmediate(() => { void finishAsyncAutofillReply({ reserved, smsLogEntry, MessageSid, From }); });
     return true;
   } catch (e) {
-    logger.error(`Cancel autofill reply check failed: ${e.message}`);
+    logger.error(`Cancel autofill reply check failed (${e?.code || e?.name || 'error'})`);
     return false;
   }
 }
