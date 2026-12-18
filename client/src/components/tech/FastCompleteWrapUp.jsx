@@ -118,8 +118,9 @@ function makeFieldFindingPhotoUploader(serviceId, requestRef) {
   };
 }
 
-function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef }) {
-  const spotFlagOn = spotFlagEnabled === true && reviewMarker !== true;
+function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin }) {
+  const roleAllowed = typeof fieldFindingContext?.barEnabled === 'boolean' ? fieldFindingContext.barEnabled : isAdmin;
+  const spotFlagOn = spotFlagEnabled === true && reviewMarker !== true && roleAllowed;
   const serviceId = service?.id || null;
   return {
     spotFlagOn,
@@ -136,8 +137,8 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const enabled = gate === true;
   const requestRef = useRef(request);
   requestRef.current = request;
-  const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef });
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
+  const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin });
   const [choice, setChoice] = useState(() => initialWrapUpChoice(service));
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
   const [notice, setNotice] = useState('');

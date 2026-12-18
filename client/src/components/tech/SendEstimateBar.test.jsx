@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useWrapUp } from './FastCompleteWrapUp';
 import SendEstimateBar from './SendEstimateBar';
+import { fieldFindingContextFromContext } from './FastCompleteSpeedParts';
 import { SavedView } from './FastCompleteParts';
 import FieldFindingPreviewCard from '../admin/FieldFindingPreviewCard';
 
@@ -32,10 +33,19 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe('SendEstimateBar', () => {
-  test('hidden for non-admin techs during Adam pilot and hidden when spotFlagEnabled is false (re-service)', () => {
+  test('hidden for non-admin techs during Adam pilot, opens when server barEnabled is true, and hidden when spotFlagEnabled is false', () => {
     setRole('technician');
     const { rerender } = render(<Harness request={makeRequest()} />);
     expect(screen.queryByRole('region', { name: 'Send an estimate' })).toBeNull();
+
+    rerender(<Harness request={makeRequest()} fieldFindingContext={{ ownedServiceKeys: [], hasGrassType: false, barEnabled: false }} />);
+    expect(screen.queryByRole('region', { name: 'Send an estimate' })).toBeNull();
+
+    rerender(<Harness request={makeRequest()} fieldFindingContext={{ ownedServiceKeys: [], hasGrassType: false, barEnabled: true }} />);
+    expect(screen.getByRole('region', { name: 'Send an estimate' })).toBeTruthy();
+
+    expect(fieldFindingContextFromContext({ fieldFindingContext: { ownedServiceKeys: ['pest_control'], hasGrassType: true, barEnabled: false } }))
+      .toEqual({ ownedServiceKeys: ['pest_control'], hasGrassType: true, barEnabled: false });
 
     setRole('admin');
     rerender(<Harness request={makeRequest()} spotFlagEnabled={false} />);

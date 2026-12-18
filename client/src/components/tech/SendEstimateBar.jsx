@@ -145,7 +145,7 @@ function ExpandedPanel({ view, onClose }) {
 
 export default function SendEstimateBar({ wrapUp }) {
   const [open, setOpen] = useState(() => Boolean(wrapUp?.view?.choice?.spotFlag?.serviceKey));
-  if (!wrapUp?.enabled || !wrapUp.view?.spotFlagEnabled || !wrapUp.isAdmin) return null;
+  if (!wrapUp?.enabled || !wrapUp.view?.spotFlagEnabled) return null;
   if (!open) return <CollapsedBar spotFlag={wrapUp.view.choice.spotFlag} onOpen={() => setOpen(true)} />;
   return <ExpandedPanel view={wrapUp.view} onClose={() => setOpen(false)} />;
 }
