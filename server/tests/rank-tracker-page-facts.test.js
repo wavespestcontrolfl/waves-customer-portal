@@ -240,4 +240,69 @@ describe('checkKeyword', () => {
     expect(runRes).toEqual({ tracked: 0, alerts: [] });
     expect(mockInserted).toHaveLength(0);
   });
+
+  test('getDashboard(7) compares a lone weekly snapshot inside the 7-day window against the preceding weekly snapshot', async () => {
+    const db = require('../models/db');
+    const kwImproving = { id: 'kw-imp', keyword: 'pest control sarasota', primary_city: 'Sarasota', priority: 1 };
+    const kwDeclining = { id: 'kw-dec', keyword: 'lawn care bradenton', primary_city: 'Bradenton', priority: 1 };
+    const kwNew = { id: 'kw-new', keyword: 'termite control venice', primary_city: 'Venice', priority: 2 };
+
+    const historyByKw = {
+      'kw-imp': {
+        window: [{ check_date: '2026-12-13', organic_position: 4, map_pack_position: 2, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
+        prev: { check_date: '2026-12-06', organic_position: 7 },
+      },
+      'kw-dec': {
+        window: [{ check_date: '2026-12-13', organic_position: 9, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
+        prev: { check_date: '2026-12-06', organic_position: 5 },
+      },
+      'kw-new': {
+        window: [{ check_date: '2026-12-13', organic_position: 6, map_pack_position: null, serp_features: {}, ai_overview_cited: false, competitor_positions: [] }],
+        prev: undefined,
+      },
+    };
+
+    const prevFilters = [];
+    db.mockImplementation((table) => {
+      if (table === 'seo_target_keywords') {
+        const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve([kwImproving, kwDeclining, kwNew]) };
+        return q;
+      }
+      if (table === 'seo_rank_history') {
+        let kwId = null;
+        let op = null;
+        let bound = null;
+        const q = {
+          where(col, a, b) {
+            if (col === 'keyword_id') kwId = a;
+            else if (col === 'check_date') { op = a; bound = b; }
+            return q;
+          },
+          orderBy() { return q; },
+          first() {
+            prevFilters.push({ kwId, op, bound });
+            return Promise.resolve(historyByKw[kwId]?.prev);
+          },
+          then(resolve) {
+            return Promise.resolve(historyByKw[kwId]?.window || []).then(resolve);
+          },
+        };
+        return q;
+      }
+      throw new Error(`unexpected table ${table}`);
+    });
+
+    const res = await tracker.getDashboard(7);
+    expect(prevFilters).toEqual([
+      { kwId: 'kw-imp', op: '<', bound: '2026-12-13' },
+      { kwId: 'kw-dec', op: '<', bound: '2026-12-13' },
+      { kwId: 'kw-new', op: '<', bound: '2026-12-13' },
+    ]);
+    expect(res.rankings.map((r) => ({ id: r.id, pos: r.currentPosition, delta: r.delta, trend: r.trend }))).toEqual([
+      { id: 'kw-imp', pos: 4, delta: 3, trend: 'improving' },
+      { id: 'kw-dec', pos: 9, delta: -4, trend: 'declining' },
+      { id: 'kw-new', pos: 6, delta: 0, trend: 'stable' },
+    ]);
+    expect(res.summary).toEqual({ total: 3, improving: 1, declining: 1, stable: 1, inMapPack: 1 });
+  });
 });

@@ -84,10 +84,27 @@ test('the 5 AM event normalizer is retired and no longer registered', () => {
   expect(matches).toEqual([]);
 });
 
-test('paid DataForSEO rank, AI Overview, and link-indexer sweeps run weekly on Sunday alongside daily free GSC/GBP syncs', () => {
-  expect(registrationFor('RankTracker.trackRanks')[0]).toBe('0 2 * * 0');
-  expect(registrationFor('AIOverviewTracker.trackDaily')[0]).toBe('30 2 * * 0');
-  expect(registrationFor('link-prospect-indexer')[0]).toBe('0 5 * * 0');
+test('paid DataForSEO rank, AI Overview, and link-indexer sweeps run weekly on DST-safe Sunday morning slots alongside daily free GSC/GBP syncs', () => {
+  const rankExpr = registrationFor('RankTracker.trackRanks')[0];
+  const aioExpr = registrationFor('AIOverviewTracker.trackDaily')[0];
+  const indexerExpr = registrationFor('link-prospect-indexer')[0];
+
+  expect(rankExpr).toBe('5 5 * * 0');
+  expect(aioExpr).toBe('35 5 * * 0');
+  expect(indexerExpr).toBe('25 5 * * 0');
   expect(registrationFor('SearchConsole.syncAllDomains')[0]).toBe('0 6 * * *');
   expect(registrationFor('GoogleBusiness.syncPerformanceDaily')[0]).toBe('30 6 * * *');
+
+  // Verify every weekly Sunday slot fires cleanly outside DST missing/repeated hours
+  // (2027-03-14 spring-forward skips 2:00-2:59 AM ET; 2026-11-01 fall-back repeats 1:00-1:59 AM ET).
+  const dstSundays = [
+    new Date('2027-03-14T09:05:00Z'), // 5:05 AM EDT (spring-forward Sunday)
+    new Date('2026-11-01T10:05:00Z'), // 5:05 AM EST (fall-back Sunday)
+  ];
+  for (const [expr, minuteOffset] of [[rankExpr, 0], [indexerExpr, 20], [aioExpr, 30]]) {
+    const matcher = new TimeMatcher(expr, 'America/New_York');
+    for (const base of dstSundays) {
+      expect(matcher.match(new Date(base.getTime() + minuteOffset * 60000))).toBe(true);
+    }
+  }
 });

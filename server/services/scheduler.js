@@ -3841,8 +3841,8 @@ function initScheduledJobs() {
   // SEO COMMAND CENTER CRONS (gated behind GATE_SEO_INTELLIGENCE)
   // =========================================================================
 
-  // WEEKLY SUNDAY 2AM — Rank tracking (all keywords once a week; runs in tandem with daily free GSC/GBP syncs)
-  cron.schedule('0 2 * * 0', async () => {
+  // WEEKLY SUNDAY 5:05AM — Rank tracking (all keywords once a week; DST-safe, runs alongside daily free GSC/GBP syncs)
+  cron.schedule('5 5 * * 0', async () => {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: SEO rank tracking');
     try {
@@ -3851,8 +3851,8 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Rank tracking failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // WEEKLY SUNDAY 2:30AM — AI Overview check (top 20 keywords; reuses Sunday rank-tracker rows)
-  cron.schedule('30 2 * * 0', async () => {
+  // WEEKLY SUNDAY 5:35AM — AI Overview check (top 20 keywords; DST-safe, reuses Sunday rank-tracker rows)
+  cron.schedule('35 5 * * 0', async () => {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: AI Overview tracking');
     try {
@@ -4134,8 +4134,8 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Link prospect verifier failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // WEEKLY SUNDAY 5:00AM — Link prospect indexer (linking-page index via DataForSEO + target-page via GSC)
-  cron.schedule('0 5 * * 0', async () => {
+  // WEEKLY SUNDAY 5:25AM — Link prospect indexer (linking-page index via DataForSEO + target-page via GSC; DST-safe)
+  cron.schedule('25 5 * * 0', async () => {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: Link prospect indexer');
     try {

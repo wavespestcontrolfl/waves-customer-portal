@@ -3,7 +3,7 @@ const logger = require('../logger');
 const dataforseo = require('./dataforseo');
 const { isOwnedUrl } = require('./aeo-measurement');
 const { WAVES_LOCATIONS } = require('../../config/locations');
-const { etParts, etDateString, addETDays } = require('../../utils/datetime-et');
+const { etParts, etDateString, addETDays, dateOnlyString } = require('../../utils/datetime-et');
 
 const TRACKED_COMPETITORS = ['turnerpest.com', 'hoskinspest.com', 'hometeampestdefense.com', 'orkin.com', 'terminix.com', 'trulynolen.com', 'nozzlenolen.com'];
 const WAVES_PLACE_IDS = new Set(WAVES_LOCATIONS.map((l) => l.googlePlaceId).filter(Boolean));
@@ -386,10 +386,20 @@ class RankTracker {
         .where('check_date', '>=', since)
         .orderBy('check_date', 'desc');
 
-      const latest = history[0];
-      const oldest = history[history.length - 1];
-      const delta = latest && oldest && latest.organic_position && oldest.organic_position
-        ? oldest.organic_position - latest.organic_position // positive = improved
+      const latest = history[0] || null;
+      let baseline = history.length > 1 ? history[history.length - 1] : null;
+      if (latest && !baseline) {
+        const latestDate = dateOnlyString(latest.check_date);
+        if (latestDate) {
+          baseline = await db('seo_rank_history')
+            .where('keyword_id', kw.id)
+            .where('check_date', '<', latestDate)
+            .orderBy('check_date', 'desc')
+            .first() || null;
+        }
+      }
+      const delta = latest && baseline && latest.organic_position && baseline.organic_position
+        ? baseline.organic_position - latest.organic_position // positive = improved
         : 0;
 
       rankings.push({
