@@ -216,6 +216,34 @@ router.get('/send-time-preview', adminAuthenticate, requireTechOrAdmin, technici
 
 router.use(adminAuthenticate, requireAdmin);
 
+function parseAiRewriteBody(body = {}) {
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const d = body.delayDays === '' || body.delayDays == null ? 0 : Number(body.delayDays);
+  return {
+    cue: body.cue,
+    firstName: str(body.firstName),
+    techName: str(body.techName),
+    serviceName: str(body.serviceName),
+    closing: str(body.closing),
+    delayDays: Number.isInteger(d) && d >= 0 && d <= 30 ? d : 0,
+  };
+}
+
+// POST /api/admin/reviews/compose-ai-options — 1-call 5-option AI middle-line
+// rewrite for Wrap-up review asks (GATE_VISIT_FOLLOWUP_AI_REWRITE, admin-only).
+router.post('/compose-ai-options', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').visitFollowupAiRewriteLive()) {
+      return res.status(404).json({ enabled: false, error: 'AI review rewrite is disabled.' });
+    }
+    const result = await require('../services/review-wrapup-ai').generateReviewMiddleOptions(parseAiRewriteBody(req.body || {}));
+    return res.json({ enabled: true, ...result });
+  } catch (err) {
+    if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    return next(err);
+  }
+});
+
 // GET /api/admin/reviews — all reviews with filters
 router.get('/', async (req, res, next) => {
   try {

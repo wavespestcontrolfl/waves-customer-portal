@@ -1,0 +1,158 @@
+// Guard tests for PR 2 (GATE_VISIT_FOLLOWUP_AI_REWRITE, owner 2026-12-18):
+// 1. 1-call 5-option AI middle-line rewrite returns up to 5 verified 1-segment options.
+// 2. Deterministic negative-cue guard skips without calling the LLM ($0).
+// 3. Lock-screen sensitive-pest blocklist + BANNED_RULES filter out unsafe model outputs.
+// 4. Hard 50/day cap rejects 51st call with 429 daily_cap_reached.
+// 5. Channel (sms|email, never both) and total follow-up count (0|1|2, no stacking) overrides.
+
+jest.mock('../models/db', () => {
+  const fn = jest.fn();
+  fn.raw = jest.fn((s) => s);
+  return fn;
+});
+
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
+
+const WrapupAi = require('../services/review-wrapup-ai');
+const PostVisitFollowUp = require('../services/post-visit-followup');
+
+describe('Wrap-up 5-option AI review rewrite (GATE_VISIT_FOLLOWUP_AI_REWRITE)', () => {
+  beforeEach(() => {
+    WrapupAi.resetDailyCallsForTest();
+  });
+
+  test('returns 5 verified 1-segment options from a single LLM call for mud daubers cue', async () => {
+    const invokeModel = jest.fn(async () => ({
+      parsed: {
+        skip_reason: null,
+        options: [
+          'Glad we handled those mud daubers around your home.',
+          'Appreciate you having us out for those mud daubers.',
+          'Good getting those mud dauber spots taken care of.',
+          'Thanks for trusting us with those mud daubers.',
+          'Happy we got those mud daubers taken care of.',
+        ],
+      },
+    }));
+    const res = await WrapupAi.generateReviewMiddleOptions({
+      cue: 'mud daubers',
+      firstName: 'Pat',
+      techName: 'Adam',
+      serviceName: 'Quarterly Pest Control Service',
+      closing: 'Share how it went:',
+      delayDays: 0,
+      invokeModel,
+    });
+    expect(invokeModel).toHaveBeenCalledTimes(1);
+    expect(res.skipReason).toBeNull();
+    expect(res.options).toHaveLength(5);
+    expect(res.dailyRemaining).toBe(WrapupAi.MAX_DAILY_CALLS - 1);
+  });
+
+  test('deterministic bad-cue guard returns skipReason without spending an LLM call', async () => {
+    const invokeModel = jest.fn();
+    const res = await WrapupAi.generateReviewMiddleOptions({
+      cue: 'customer was mad about mud daubers and still seeing bugs',
+      firstName: 'Pat',
+      techName: 'Adam',
+      invokeModel,
+    });
+    expect(invokeModel).not.toHaveBeenCalled();
+    expect(res.options).toEqual([]);
+    expect(res.skipReason).toMatch(/skip the review ask/i);
+  });
+
+  test('filters out sensitive lock-screen pests, Google review coaching, and banned claims from AI output', () => {
+    const valid = WrapupAi.filterVerifiedOptions([
+      'Glad we treated those German roaches in your kitchen.',
+      'Please leave us a 5-star Google review if you are happy!',
+      'Glad we cleared the bed bugs safely with EPA product.',
+      'Glad we handled those mud daubers for you.',
+    ], {
+      firstName: 'Pat',
+      techName: 'Adam',
+      closing: 'Share how it went:',
+      delayDays: 0,
+    });
+    expect(valid).toEqual(['Glad we handled those mud daubers for you.']);
+  });
+
+  test('enforces 50 calls/day hard cap', async () => {
+    const invokeModel = jest.fn(async () => ({
+      parsed: { skip_reason: null, options: ['Glad we handled those mud daubers for you.'] },
+    }));
+    const now = new Date('2026-12-18T15:00:00Z');
+    for (let i = 0; i < WrapupAi.MAX_DAILY_CALLS; i += 1) {
+      await WrapupAi.generateReviewMiddleOptions({ cue: 'mud daubers', firstName: 'Ronni', techName: 'Adam', now, invokeModel });
+    }
+    await expect(
+      WrapupAi.generateReviewMiddleOptions({ cue: 'mud daubers', firstName: 'Ronni', techName: 'Adam', now, invokeModel }),
+    ).rejects.toMatchObject({ statusCode: 429, code: 'daily_cap_reached' });
+    expect(invokeModel).toHaveBeenCalledTimes(WrapupAi.MAX_DAILY_CALLS);
+  });
+});
+
+describe('Wrap-up review channel and 0-2 total follow-up count overrides', () => {
+  const prevComposer = process.env.GATE_VISIT_FOLLOWUP_COMPOSER;
+  const prevAi = process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE;
+  const prevSeq = process.env.GATE_REVIEW_SEQUENCES;
+
+  beforeEach(() => {
+    process.env.GATE_VISIT_FOLLOWUP_COMPOSER = 'true';
+    process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE = 'true';
+    process.env.GATE_REVIEW_SEQUENCES = 'true';
+  });
+
+  afterAll(() => {
+    process.env.GATE_VISIT_FOLLOWUP_COMPOSER = prevComposer;
+    process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE = prevAi;
+    process.env.GATE_REVIEW_SEQUENCES = prevSeq;
+  });
+
+  test('applyComposerPlanOverrides sets exact total reminders (0, 1, or 2) without stacking and supports email channel', () => {
+    const baseRecurring = [{ day: 0, channel: 'sms', templateKey: 'day0_ask' }];
+    const baseOneTime = [
+      { day: 0, channel: 'sms', templateKey: 'day0_ask' },
+      { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
+      { day: 7, channel: 'email', templateKey: 'final_nudge' },
+    ];
+
+    const zero = PostVisitFollowUp.applyComposerPlanOverrides(baseOneTime, { reviewChannel: 'email', reviewFollowupCount: 0 });
+    expect(zero).toEqual([{ day: 0, channel: 'email', strictChannel: true, templateKey: 'review_request_email' }]);
+
+    const opener = PostVisitFollowUp.applyComposerPlanOverrides([{ day: 0, channel: 'sms', templateKey: 'first_treatment_ask' }], { reviewChannel: 'email', reviewFollowupCount: 2 });
+    expect(opener).toEqual([{ day: 0, channel: 'email', strictChannel: true, templateKey: 'first_treatment_ask' }]);
+
+    const one = PostVisitFollowUp.applyComposerPlanOverrides(baseRecurring, { reviewChannel: 'sms', reviewFollowupCount: 1 });
+    expect(one).toHaveLength(2);
+    expect(one[1].templateKey).toBe('soft_reminder');
+
+    const two = PostVisitFollowUp.applyComposerPlanOverrides(baseRecurring, { reviewFollowupCount: 2 });
+    expect(two).toHaveLength(3);
+    expect(two[2].templateKey).toBe('final_nudge');
+  });
+
+  test('refuses "both" channel, missing email on email channel, and follow-up count > 2', () => {
+    const base = {
+      actor: { techRole: 'admin' },
+      requestReview: true,
+      serviceDate: '2026-12-18',
+      firstName: 'Pat',
+      techName: 'Adam',
+      hasEmail: true,
+    };
+    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewChannel: 'both' } })).toThrow(/SMS or Email/i);
+    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, hasEmail: false, body: { reviewChannel: 'email' } })).toThrow(/no email address/i);
+    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewFollowupCount: 3 } })).toThrow(/0 to 2/i);
+  });
+
+  test('is a strict no-op when GATE_VISIT_FOLLOWUP_AI_REWRITE is off', () => {
+    process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE = 'false';
+    const base = [{ day: 0, channel: 'sms', templateKey: 'day0_ask' }];
+    expect(PostVisitFollowUp.applyComposerPlanOverrides(base, { reviewChannel: 'email', reviewFollowupCount: 2 })).toBe(base);
+  });
+});

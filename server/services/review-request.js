@@ -729,7 +729,7 @@ async function applyPreSendStepHolds(service, { seq, plan, step, stepIsAsk, skip
 }
 
 function sequenceStepSig(s = {}) {
-  return [s.day, s.channel, s.templateKey, Boolean(s.weekdaysOnly), s.sendHourET ?? ''].join('|');
+  return [s.day, s.channel, s.templateKey, Boolean(s.weekdaysOnly), Boolean(s.strictChannel), s.sendHourET ?? ''].join('|');
 }
 
 function sameSequencePlan(a, b) {
@@ -738,20 +738,21 @@ function sameSequencePlan(a, b) {
 }
 
 async function persistReresolvedPlan(seq, currentPlan, re) {
-  if (!re?.plan || sameSequencePlan(re.plan, currentPlan)) return { plan: currentPlan, deferred: null };
-  const firstStep = re.plan[0] || null;
+  const targetPlan = re?.plan ? require("./post-visit-followup").reapplyStoredComposerOverrides(re.plan, seq.ask_context) : null;
+  if (!targetPlan || sameSequencePlan(targetPlan, currentPlan)) return { plan: currentPlan, deferred: null };
+  const firstStep = targetPlan[0] || null;
   const deferTo = firstStep && Number(firstStep.day) > 0 && firstStep.sendHourET
     ? baseNextTouchAt(seq.started_at || new Date(), firstStep, firstStep.day, new Date())
     : null;
   const deferFuture = deferTo && deferTo.getTime() > Date.now();
   await db("review_sequences").where({ id: seq.id, status: "active" }).update({
-    plan: JSON.stringify(re.plan),
+    plan: JSON.stringify(targetPlan),
     series_final: re.seriesFinal === true,
     ...(deferFuture ? { next_run_at: deferTo, decision: sequenceDecision({ reason: "results_checkin", plannedAt: deferTo, nextEvalAt: deferTo }) } : {}),
     updated_at: new Date(),
   });
   seq.series_final = re.seriesFinal === true;
-  return { plan: re.plan, deferred: deferFuture ? { ran: false, deferred: true, reason: "results_checkin", retryAt: deferTo } : null };
+  return { plan: targetPlan, deferred: deferFuture ? { ran: false, deferred: true, reason: "results_checkin", retryAt: deferTo } : null };
 }
 /**
  * When the next sequence touch should fire. Base schedule is
@@ -2185,7 +2186,7 @@ const ReviewService = {
     customerRequested = null,
     // What happened to the report text ({ status: 'sent'|'paid', at }).
     reportTextAnchor = null, isBackfill,
-    askContext, firstTouchAtOverride, customReviewDelayDays,
+    askContext, firstTouchAtOverride, customReviewDelayDays, reviewChannel, reviewFollowupCount,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
@@ -2261,19 +2262,17 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${resolved.skip})`);
         return { started: false, reason: resolved.skip };
       }
-      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan: resolved.plan, isBackfill });
+      const composerSvc = require("./post-visit-followup");
+      const effectivePlan = composerSvc.applyComposerPlanOverrides(resolved.plan, { reviewChannel, reviewFollowupCount });
+      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan: effectivePlan, isBackfill });
       const result = await this.startReviewSequence({
-        customerId,
-        serviceRecordId,
-        scheduledServiceId,
-        serviceType: svcType,
-        techName: tName,
+        customerId, serviceRecordId, scheduledServiceId, serviceType: svcType, techName: tName,
         startedBy: "post_service",
         firstTouchAt,
-        plan: resolved.plan,
+        plan: effectivePlan,
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
-        askContext: effectiveAskContext,
+        askContext: composerSvc.mergeComposerAskContext(effectiveAskContext, { reviewChannel, reviewFollowupCount }),
         decision: sequenceDecision({
           reason: customerRequested ? "customer_requested" : timingReason,
           plannedAt: firstTouchAt,
@@ -5221,8 +5220,7 @@ const ReviewService = {
     const prefChannel = prefs && prefs.review_request_channel;
     const allowSms = canSms && (noLinkSend || prefChannel !== "email");
     const allowEmail = canEmail && !noLinkSend;
-    let intended = noLinkSend ? "sms" : channel === "email" ? "email" : "sms";
-    if (!noLinkSend && prefChannel === "email") intended = "email";
+    const intended = noLinkSend ? "sms" : (channel === "email" || (!strictChannel && prefChannel === "email")) ? "email" : "sms";
 
     // The intended channel when allowed; else the other one unless the
     // operator chose the channel (strictChannel — Quick Links Email-only,
@@ -5356,7 +5354,7 @@ const ReviewService = {
     // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
     const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
 
-    persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, voiceVisit, voiceTechName, techName });
+    persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, emailContact, voiceVisit, voiceTechName, techName });
 
     if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled) {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service
@@ -6919,7 +6917,7 @@ const ReviewService = {
    * started_at carries the intended firstTouchAt; completed_at records the
    * parking time for the 24h age cap. Write failures propagate.
    */
-  async _parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested = null, decision = null }) {
+  async _parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested = null, askContext, decision = null }) {
     const existingPark = await db("review_sequences")
       .where({ customer_id: customerId })
       .whereIn("status", ["deferred", "redeeming"])
@@ -6955,6 +6953,7 @@ const ReviewService = {
       service_type: serviceType || null,
       started_by: startedBy || null,
       started_at: firstTouchAt || null,
+      ...require("./post-visit-followup").askContextInsertColumn(askContext),
       completed_at: new Date(),
     });
   },
@@ -7067,7 +7066,7 @@ const ReviewService = {
         // Deliberately OUTSIDE the proof's catch (r26 P2): a parking-write
         // failure must propagate to the caller, never degrade into
         // already_active with no retry.
-        await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, decision });
+        await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, askContext, decision });
         return { started: false, reason: "deferred_inflight", deferred: true };
       }
       if (!supersedeOpenerId && !proceedFresh) {
@@ -7264,7 +7263,7 @@ const ReviewService = {
           // The cron CLAIMED the opener between the proof and the commit
           // (codex #3243 r27 P2) — its send is now in flight, so the final
           // parks durably instead of vanishing into already_active.
-          await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, decision });
+          await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, askContext, decision });
           return { started: false, reason: "deferred_inflight", deferred: true };
         }
         if (existing) return this._alreadyActive(existing, customerRequested, retryEnrollment);
@@ -7753,7 +7752,7 @@ const ReviewService = {
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
         askContext: seq.ask_context,
-        eveningCutoff: { seq, step },
+        strictChannel: Boolean(step.strictChannel), eveningCutoff: { seq, step },
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
@@ -7919,7 +7918,7 @@ const ReviewService = {
           scheduledServiceId: row.scheduled_service_id,
           firstTouchAt: row.started_at ? new Date(row.started_at) : null,
           seriesFinal: row.series_final === true,
-          customerRequested: parseDecision(row.customer_requested),
+          customerRequested: parseDecision(row.customer_requested), askContext: parseDecision(row.ask_context),
           decision: parkedReason ? sequenceDecision({ reason: parkedReason, plannedAt: parkedAtISO, nextEvalAt: parkedAtISO }) : null,
         });
       } catch (err) {
