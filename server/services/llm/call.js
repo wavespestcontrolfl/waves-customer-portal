@@ -927,6 +927,9 @@ function dispatchGeminiRoute(route, args) {
     if (!args.questions || typeof args.questions !== 'object' || Array.isArray(args.questions)) {
       return { ok: false, reason: 'gemini_decision_requires_questions' };
     }
+    if (args.images?.length || args.documents?.length || args.audio?.length) {
+      return { ok: false, reason: 'gemini_decision_unsupported_media' };
+    }
     return callGeminiDecision(args);
   }
   if (args.questions) return { ok: false, reason: 'gemini_text_no_questions' };

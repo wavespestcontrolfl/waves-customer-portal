@@ -469,14 +469,13 @@ function buildInitialExtractedData(vendorMatch, parsed) {
   });
 }
 
-function withReplyHeaderMeta(rawExtracted, parsed) {
+function withReplyHeaderMeta(parsed) {
   if (!parsed?.in_reply_to && !parsed?.has_references) return {};
-  let prev = rawExtracted && typeof rawExtracted === 'object' ? rawExtracted : null;
-  if (!prev && typeof rawExtracted === 'string' && rawExtracted.trim()) {
-    try { prev = JSON.parse(rawExtracted); } catch { prev = null; }
-  }
-  if (prev?.has_reply_header === true) return {};
-  return { extracted_data: JSON.stringify({ ...(prev || {}), has_reply_header: true }) };
+  return {
+    extracted_data: db.raw(
+      "COALESCE(CASE WHEN extracted_data IS NOT NULL AND jsonb_typeof(extracted_data::jsonb) = 'object' THEN extracted_data::jsonb ELSE '{}'::jsonb END, '{}'::jsonb) || '{\"has_reply_header\":true}'::jsonb",
+    ),
+  };
 }
 
 async function upsertEmail(parsed, { backfill = false } = {}) {
@@ -580,7 +579,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,
       bcc_address: existing.bcc_address ?? parsed.bcc_address ?? null,
       ...resolveReplyToFields(existing, parsed),
-      ...withReplyHeaderMeta(existing.extracted_data, parsed),
+      ...withReplyHeaderMeta(parsed),
       authentication_results: parsed.authentication_results || existing.authentication_results || null,
       updated_at: new Date(),
     };
@@ -995,6 +994,6 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
 }
 
 module.exports = {
-  syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible,
+  syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, withReplyHeaderMeta, customerEmailBellEligible,
   sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES, isHistoryExpiredError, buildRecoveryPlan, buildRecoveryListQuery,
 };

@@ -11,8 +11,12 @@ function geminiDecisionModel(model) {
   return Boolean(entry && entry.provider === PROVIDER.GEMINI && Array.isArray(entry.caps) && entry.caps.includes('decision'));
 }
 
-function validateGeminiDecisionRequest({ model, input, questions }) {
+const hasUnsupportedMedia = ({ images, documents, audio }) => Boolean(images?.length || documents?.length || audio?.length);
+
+function validateGeminiDecisionRequest(args) {
+  const { model, input, questions } = args;
   if (!geminiDecisionModel(model)) return 'gemini_unknown_model';
+  if (hasUnsupportedMedia(args)) return 'gemini_decision_unsupported_media';
   if (!questions || typeof questions !== 'object' || Array.isArray(questions) || !Object.keys(questions).length) {
     return 'gemini_decision_requires_questions';
   }
@@ -28,20 +32,22 @@ function extractGeminiDecisionAnswers(data) {
   return answers;
 }
 
-function prepareGeminiDecisionCall({ model, input, questions }) {
+function prepareGeminiDecisionCall(args) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) return { error: 'no_key' };
-  const invalidReason = validateGeminiDecisionRequest({ model, input, questions });
+  const invalidReason = validateGeminiDecisionRequest(args);
   if (invalidReason) return { error: invalidReason };
+  const { model, input, questions } = args;
   try { return { apiKey, bodyText: JSON.stringify({ model, input, questions }) }; } catch { return { error: 'error' }; }
 }
 
 async function runGeminiDecision(
-  { model, input, questions, timeoutMs = 2500, laneId, promptVersion, policyLabel } = {},
+  args = {},
   { failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs, observeLlmDispatch },
 ) {
+  const { model, timeoutMs = 2500, laneId, promptVersion, policyLabel } = args;
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
-  const prep = prepareGeminiDecisionCall({ model, input, questions });
+  const prep = prepareGeminiDecisionCall(args);
   if (prep.error) return failedLeg(base, { latencyMs: 0 }, prep.error);
   const t0 = nowMs();
   if (observeLlmDispatch) observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });

@@ -18,6 +18,7 @@ const MODELS = require('../config/models');
 const { knownGateCatalog } = require('../config/feature-gates');
 const { policyFor } = require('../services/agent-control/lane-policies');
 const { parseMessage } = require('../services/email/gmail-client');
+const { withReplyHeaderMeta } = require('../services/email/email-sync');
 const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const metrics = require('../services/llm-dispatch-metrics');
 const spendWriteGuard = require('../services/spend-write-guard');
@@ -126,6 +127,19 @@ describe('Gemini Decision 2 adapter & dispatch guards', () => {
     expect(throttled).toEqual({ ok: false, reason: 'gemini_429' });
   });
 });
+
+function mockEmptyLeadChain(firstResult = null) {
+  const q = {
+    whereNull: () => q,
+    whereIn: () => q,
+    where: (arg) => {
+      if (typeof arg === 'function') arg({ whereRaw: () => q, orWhereRaw: () => q });
+      return q;
+    },
+    first: async () => firstResult,
+  };
+  return q;
+}
 
 describe('email-decision-router safety guards', () => {
   test('preEscalationReason catches customers, replies/forwards, attachments, known vendors, anchored .gov/FL domains, and lead relays', () => {
@@ -244,6 +258,7 @@ describe('email-decision-router safety guards', () => {
       if (table === 'customers') {
         return { whereNull: () => ({ where: () => ({ first: async () => null }) }) };
       }
+      if (table === 'leads') return mockEmptyLeadChain(null);
       throw new Error(`unexpected table ${table}`);
     });
     const origKey = process.env.GEMINI_API_KEY;
@@ -282,6 +297,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
     db.mockImplementation((table) => {
       if (table === 'vendor_email_domains') return { select: jest.fn(async () => [{ domain: 'siteone.com', vendor_name: 'SiteOne' }]) };
       if (table === 'customers') return { whereNull: () => ({ where: () => ({ first: async () => null }) }) };
+      if (table === 'leads') return mockEmptyLeadChain(null);
       throw new Error(`unexpected table ${table}`);
     });
     process.env.GEMINI_API_KEY = 'test-key';
@@ -309,6 +325,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
             confidence: 0.94,
             probabilities: makeProbs({ marketing_newsletter: 0.94, other: 0.04, spam: 0.02 }),
           },
+          is_urgent: { type: 'noul', answer: 'no', confidence: 0.96 },
         },
         usage: { total_input_tokens: 400, total_output_tokens: 0 },
       }),
@@ -344,6 +361,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
             confidence: 0.93,
             probabilities: makeProbs({ marketing_newsletter: 0.93, other: 0.05, spam: 0.02 }),
           },
+          is_urgent: { type: 'noul', answer: 'no', confidence: 0.95 },
         },
         usage: { total_input_tokens: 410, total_output_tokens: 0 },
       }),
@@ -422,6 +440,7 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
     db.mockImplementation((table) => {
       if (table === 'vendor_email_domains') return { select: jest.fn(async () => []) };
       if (table === 'customers') return { whereNull: () => ({ where: () => ({ first: async () => null }) }) };
+      if (table === 'leads') return mockEmptyLeadChain(null);
       if (table === 'emails') {
         const q = {
           where: () => q,
@@ -614,12 +633,89 @@ describe('classifyEmailContent GATE_EMAIL_DECISION_ROUTER modes (off | shadow | 
       ok: true,
       status: 200,
       json: async () => ({
-        answers: { category: { type: 'choice', choice: 'other', confidence: 0.70, probabilities: makeProbs({ other: 0.70, lead_inquiry: 0.30 }) } },
+        answers: {
+          category: { type: 'choice', choice: 'other', confidence: 0.70, probabilities: makeProbs({ other: 0.70, lead_inquiry: 0.30 }) },
+          is_urgent: { type: 'noul', answer: 'no', confidence: 0.95 },
+        },
         usage: { total_input_tokens: 100, total_output_tokens: 0 },
       }),
     });
     const lowRes = await routeEmailWithDecision2({ id: 'e-low-1', from_address: 'promo@cold.com', subject: 'Hello' });
     expect(lowRes.skipOpus).toBe(false);
     expect(metrics.failCall).not.toHaveBeenCalled();
+  });
+
+  test('open lead sender starting a new thread escalates to Opus without calling GD2', async () => {
+    process.env.GATE_EMAIL_DECISION_ROUTER = 'live';
+    const spyOpus = jest.spyOn(llmCall, 'dispatchWithFallback').mockResolvedValue({
+      ok: true,
+      json: { category: 'lead_inquiry', confidence: 0.95, is_urgent: true, summary: 'Lead follow-up', extracted: {} },
+    });
+    db.mockImplementation((table) => {
+      if (table === 'vendor_email_domains') return { select: jest.fn(async () => []) };
+      if (table === 'customers') return { whereNull: () => ({ where: () => ({ first: async () => null }) }) };
+      if (table === 'leads') return mockEmptyLeadChain({ id: 'lead-42' });
+      throw new Error(`unexpected table ${table}`);
+    });
+
+    const out = await classifyEmailContent({
+      id: 'e-lead-1',
+      from_address: 'prospect@gmail.com',
+      subject: 'Quick question',
+      body_text: 'Still interested in termite service.',
+    });
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(spyOpus).toHaveBeenCalledTimes(1);
+    expect(out.category).toBe('lead_inquiry');
+  });
+
+  test('urgent other notice escalates to Opus instead of short-circuiting with is_urgent=false', async () => {
+    process.env.GATE_EMAIL_DECISION_ROUTER = 'live';
+    const spyOpus = jest.spyOn(llmCall, 'dispatchWithFallback').mockResolvedValue({
+      ok: true,
+      json: { category: 'other', confidence: 0.94, is_urgent: true, summary: 'Account lockout alert', extracted: {} },
+    });
+    global.fetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        answers: {
+          category: { type: 'choice', choice: 'other', confidence: 0.93, probabilities: makeProbs({ other: 0.93, spam: 0.04, marketing_newsletter: 0.03 }) },
+          is_urgent: { type: 'noul', answer: 'yes', confidence: 0.91 },
+        },
+        usage: { total_input_tokens: 200, total_output_tokens: 0 },
+      }),
+    });
+
+    const out = await classifyEmailContent({
+      id: 'e-urgent-other',
+      from_address: 'alerts@hosting-provider.com',
+      subject: 'Action required on your account',
+      body_text: 'Your account will be suspended tomorrow.',
+    });
+    expect(spyOpus).toHaveBeenCalledTimes(1);
+    expect(out.is_urgent).toBe(true);
+  });
+
+  test('dispatch and callGeminiDecision reject unsupported images, documents, and audio before fetch', async () => {
+    const basePayload = {
+      input: 'Check email',
+      questions: { q: { type: 'noul', instructions: 'yes?' } },
+    };
+    const rImg = await llmCall.dispatch(MODELS.ROUTES.geminiDecision, { ...basePayload, images: [{ mimeType: 'image/png', data: 'abc' }] });
+    const rPdf = await llmCall.dispatch(MODELS.ROUTES.geminiDecision, { ...basePayload, documents: [{ mimeType: 'application/pdf', data: 'abc' }] });
+    const rAud = await llmCall.dispatch(MODELS.ROUTES.geminiDecision, { ...basePayload, audio: [{ mimeType: 'audio/mp3', data: 'abc' }] });
+    expect(rImg).toEqual({ ok: false, reason: 'gemini_decision_unsupported_media' });
+    expect(rPdf).toEqual({ ok: false, reason: 'gemini_decision_unsupported_media' });
+    expect(rAud).toEqual({ ok: false, reason: 'gemini_decision_unsupported_media' });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('email-sync withReplyHeaderMeta merges has_reply_header atomically via JSONB raw expression without overwriting existing classification', () => {
+    db.raw = jest.fn((sql) => ({ __raw: sql }));
+    expect(withReplyHeaderMeta({ in_reply_to: '', has_references: false })).toEqual({});
+    const patch = withReplyHeaderMeta({ in_reply_to: '<msg-1@example.com>', has_references: false });
+    expect(db.raw).toHaveBeenCalledTimes(1);
+    expect(patch.extracted_data.__raw).toContain("|| '{\"has_reply_header\":true}'::jsonb");
   });
 });
