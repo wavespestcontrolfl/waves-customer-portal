@@ -134,7 +134,11 @@ function rowFingerprint(row, { omitExpiry = false } = {}) {
 // billing-dependent proposal lines, the call to action state and the satellite
 // path are covered at once, and a new input the page learns to print is
 // covered as soon as it is added to this list.
-const { walkthroughPhotosFingerprint } = require('./estimate-walkthrough-snapshot');
+const {
+  walkthroughPhotosFingerprint,
+  rememberDeliveryWalkthroughCapture,
+  clearDeliveryWalkthroughCapture,
+} = require('./estimate-walkthrough-snapshot');
 
 function documentInputProjection(payload) {
   const estimate = payload?.estimate || {};
@@ -263,6 +267,7 @@ function pdfBoundaryCheck(estimateId, expectedFingerprint, { validThrough = null
       throw unavailable;
     }
     if (reason) {
+      clearDeliveryWalkthroughCapture(estimateId);
       const veto = new Error(`estimate ${estimateId} not sent with a PDF: ${reason}`);
       veto.providerBoundaryBlocked = true;
       veto.reason = reason;
@@ -377,6 +382,7 @@ async function openEstimateEmailPdf({ estimateId, templateKey, validThrough = nu
 // be built at all).
 async function deliveryPdfFence(freshEstimate, { recipient, validThrough = null } = {}) {
   if (!freshEstimate?.id || !sameRecipient(freshEstimate.customer_email, recipient)) return null;
+  await rememberDeliveryWalkthroughCapture(freshEstimate).catch(() => {});
   const fingerprint = await fullFingerprint(freshEstimate, { omitExpiry: true, delivery: true, validThrough });
   const opts = { validThrough, recipient, delivery: true };
   return {

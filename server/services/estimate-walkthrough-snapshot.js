@@ -6,39 +6,23 @@ const PhotoService = require('./photos');
 const featureGates = require('../config/feature-gates');
 const { addressKey, addressZip } = require('./misting-layout-validate');
 const {
-  deriveEstimateGuaranteeScope,
-  normalizeServiceKey,
-  cleanText,
-  isWalkthroughItemSafe,
+  deriveEstimateGuaranteeScope, normalizeServiceKey, cleanText, isWalkthroughItemSafe,
 } = require('./estimate-walkthrough-sanitizer');
 
 const PHOTOS_TABLE = 'estimate_walkthrough_photos';
 const SNAPSHOTS_TABLE = 'estimate_walkthrough_snapshots';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PHOTO_ORDER = [
-  { column: 'sort_order', order: 'asc' },
-  { column: 'created_at', order: 'asc' },
-  { column: 'id', order: 'asc' },
+  { column: 'sort_order', order: 'asc' }, { column: 'created_at', order: 'asc' }, { column: 'id', order: 'asc' },
 ];
-
 const isUuid = (v) => UUID_RE.test(String(v || '').trim());
 const errCode = (err) => err?.code || 'error';
 const timeMs = (v) => (v ? new Date(v).getTime() : NaN);
 const lowerId = (v) => (v ? String(v).toLowerCase() : null);
-
+const walkthroughPhotosEnabled = () => Boolean(featureGates.estimatePhotoWalkthroughLive?.());
+const walkthroughAiEnabled = () => Boolean(featureGates.estimatePhotoWalkthroughAiLive?.());
 function operationalError(message, statusCode = 400) {
-  const err = new Error(message);
-  err.isOperational = true;
-  err.statusCode = statusCode;
-  return err;
-}
-
-function walkthroughPhotosEnabled() {
-  return Boolean(featureGates.estimatePhotoWalkthroughLive?.());
-}
-
-function walkthroughAiEnabled() {
-  return Boolean(featureGates.estimatePhotoWalkthroughAiLive?.());
+  return Object.assign(new Error(message), { isOperational: true, statusCode });
 }
 
 function parseJson(value, fallback = null) {
@@ -120,7 +104,27 @@ async function writeFrozenSnapshot(estimate, eligible, at, { knex }) {
   return written.length > 0;
 }
 
-async function freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt, knex = db } = {}) {
+const DELIVERY_CAPTURES = new Map();
+const DELIVERY_CAPTURE_TTL_MS = 5 * 60 * 1000;
+
+async function rememberDeliveryWalkthroughCapture(estimate, { knex = db } = {}) {
+  if (!walkthroughPhotosEnabled() || !estimate?.id) return null;
+  const rows = await knex(PHOTOS_TABLE).where({ estimate_id: estimate.id }).orderBy(PHOTO_ORDER).select();
+  const classified = classifyRowsForFreeze(rows, estimate);
+  if (DELIVERY_CAPTURES.size >= 50) DELIVERY_CAPTURES.clear();
+  DELIVERY_CAPTURES.set(estimate.id, { at: Date.now(), cid: lowerId(estimate.customer_id), addr: String(estimate.address || ''), classified });
+  return classified;
+}
+const clearDeliveryWalkthroughCapture = (estimateId) => { if (estimateId) DELIVERY_CAPTURES.delete(estimateId); };
+function consumeDeliveryWalkthroughCapture(estimate) {
+  const entry = estimate?.id ? DELIVERY_CAPTURES.get(estimate.id) : null;
+  if (!entry) return null;
+  DELIVERY_CAPTURES.delete(estimate.id);
+  return Date.now() - entry.at <= DELIVERY_CAPTURE_TTL_MS && entry.cid === lowerId(estimate.customer_id) && sameHome(entry.addr, estimate.address)
+    ? entry.classified : null;
+}
+
+async function freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt, knex = db, useLiveRows = false } = {}) {
   if (!walkthroughPhotosEnabled()) {
     return { status: 'disabled', publishedCount: 0, skippedCount: 0, skippedReasons: [] };
   }
@@ -130,8 +134,11 @@ async function freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt, knex 
 
   try {
     const at = new Date(deliveredAt).toISOString();
-    const rows = await knex(PHOTOS_TABLE).where({ estimate_id: estimate.id }).orderBy(PHOTO_ORDER).select();
-    const { eligible, skippedCount, skippedReasons } = classifyRowsForFreeze(rows, estimate);
+    const captured = useLiveRows ? null : consumeDeliveryWalkthroughCapture(estimate);
+    const { eligible, skippedCount, skippedReasons } = captured || classifyRowsForFreeze(
+      await knex(PHOTOS_TABLE).where({ estimate_id: estimate.id }).orderBy(PHOTO_ORDER).select(),
+      estimate,
+    );
 
     if (!eligible.length) {
       const cleared = await writeFrozenSnapshot(estimate, [], at, { knex });
@@ -177,7 +184,7 @@ async function publishWalkthroughPhotos(estimateId, { knex = db } = {}) {
       Number.isFinite(existingMs) ? existingMs : 0,
     );
     const publishedAt = new Date(floorMs).toISOString();
-    const result = await freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: publishedAt, knex: trx });
+    const result = await freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: publishedAt, knex: trx, useLiveRows: true });
     return { ...result, publishedAt };
   });
 }
@@ -306,6 +313,7 @@ function walkthroughPhotosFingerprint(payload) {
 module.exports = {
   PHOTOS_TABLE, SNAPSHOTS_TABLE, PHOTO_ORDER, isUuid, operationalError,
   walkthroughPhotosEnabled, walkthroughAiEnabled, parseJson, sameHome, holderMatches,
-  classifyRowsForFreeze, freezeWalkthroughPhotosForEstimate, publishWalkthroughPhotos,
+  classifyRowsForFreeze, rememberDeliveryWalkthroughCapture, clearDeliveryWalkthroughCapture,
+  freezeWalkthroughPhotosForEstimate, publishWalkthroughPhotos,
   walkthroughPhotosDocBlock, walkthroughFreezeField, walkthroughPhotosFingerprint,
 };

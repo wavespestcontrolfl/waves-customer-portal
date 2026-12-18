@@ -28,6 +28,7 @@ jest.mock('../services/photos', () => ({
 
 const { randomUUID } = require('node:crypto');
 const {
+  rememberDeliveryWalkthroughCapture,
   freezeWalkthroughPhotosForEstimate,
   publishWalkthroughPhotos,
   walkthroughPhotosDocBlock,
@@ -203,10 +204,17 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     expect(staleAfterClear.status).toBe('skipped');
     expect(await walkthroughPhotosDocBlock(sentEst, { knex: trx })).toEqual({});
 
-    // Re-publish p1 & p2 then verify live instant pull on hide and delete.
+    // Re-publish p1 & p2, prove delivery PDF capture freezes pre-handoff captions even if an edit lands mid-send,
+    // and verify live instant pull on hide and delete.
     await trx('estimate_walkthrough_photos').where({ id: p2.id }).update({ visible_to_customer: true });
     const repub = await publishWalkthroughPhotos(est.id, { knex: trx });
     expect(repub.publishedCount).toBe(2);
+
+    await rememberDeliveryWalkthroughCapture(sentEst, { knex: trx });
+    await trx('estimate_walkthrough_photos').where({ id: p1.id }).update({ title: 'Post-handoff draft edit' });
+    const capturedFreeze = await freezeWalkthroughPhotosForEstimate(sentEst, { deliveredAt: new Date(Date.now() + 2000).toISOString(), knex: trx });
+    expect(capturedFreeze.status).toBe('frozen');
+    expect((await walkthroughPhotosDocBlock(sentEst, { knex: trx })).walkthroughPhotos.items[0].title).toBe('Updated turf caption');
 
     await trx('estimate_walkthrough_photos').where({ id: p2.id }).update({ visible_to_customer: false });
     expect((await walkthroughPhotosDocBlock(sentEst, { knex: trx })).walkthroughPhotos.items.map((i) => i.id)).toEqual([p1.id]);

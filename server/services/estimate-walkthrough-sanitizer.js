@@ -1,7 +1,7 @@
 'use strict';
 
 const { copyAllowedInScope, guaranteeScope } = require('../../shared/estimate-copy-claims.cjs');
-const { customerCopyViolations, containsReportAccessCode, noteRecordCopyViolations } = require('./service-report/technician-report-copy');
+const { noteRecordCopyViolations } = require('./service-report/technician-report-copy');
 
 const ALLOWED_SERVICE_KEYS = Object.freeze([
   'pest_control', 'lawn_care', 'tree_shrub', 'rodent_bait', 'rodent_exclusion', 'mosquito', 'termite', 'general',
@@ -12,12 +12,12 @@ const MAX_FINDING_CHARS = 400;
 const MAX_PROTOCOL_NOTE_CHARS = 400;
 
 const DISALLOWED_PATTERNS = Object.freeze([
-  { code: 'dollar_amount', label: 'dollar amounts', re: /\$|\b(?:dollars?|usd(?=\b|\d))/i },
+  { code: 'dollar_amount', label: 'dollar amounts', re: /\$|\bdollars?\b|(?<![a-z])usd(?![a-z])/i },
   { code: 'annual_wording', label: 'yearly or annual wording', re: /\b(?:per\s+year|yearly|annually|a\s+year|annual)\b|\/\s*(?:yr|year)\b/i },
   { code: 'reentry_minutes', label: 'fixed re-entry timing', re: /\b(?:re[- ]?enter|stay\s+off|keep\s+(?:people|pets|kids)\s+off)\b[^.!?]{0,40}\b\d+\s*(?:min(?:ute)?s?|hrs?|hours?)\b/i },
   { code: 'banned_claim', label: 'banned safety or service claim', re: /\b(?:pet[- ]?safe|kid[- ]?safe|child[- ]?safe|safe|epa[- ]?approved|priority\s+scheduling|infestation)\b/i },
   { code: 'wrong_brand_name', label: 'wrong company name', re: /\b(?:waves\s+lawn|waves\s+pest\s+control\s*(?:&|and)\s*lawn)\b/i },
-  { code: 'license_claim', label: 'license or insurance claim', re: /\b(?:jb\s*\d{4,}|fdacs\s+licens\w*|licensed\s*(?:&|and)\s*insured)\b/i },
+  { code: 'license_claim', label: 'license or insurance claim', re: /\b(?:jb\s*\d{4,}|fdacs\s+licens\w*|licensed(?:\s*(?:&|and)\s*insured)?|insured\s*(?:&|and)\s*licensed)\b/i },
 ]);
 
 const NON_WDO_TERMITE_RE = /\b(?:termites?|wood[- ]?destroying\s+(?:organisms?|insects?)|wdo)\b/i;
@@ -65,9 +65,6 @@ function findDisallowedWalkthroughReason(text, { serviceKey = 'general', estimat
   const value = cleanText(text);
   if (!value) return { ok: true };
 
-  if (containsReportAccessCode(value)) {
-    return { ok: false, code: 'access_code', label: 'access code or credential', match: 'access code' };
-  }
   for (const rule of DISALLOWED_PATTERNS) {
     const match = rule.re.exec(value);
     if (match) return { ok: false, code: rule.code, label: rule.label, match: match[0] };
@@ -78,12 +75,13 @@ function findDisallowedWalkthroughReason(text, { serviceKey = 'general', estimat
       return { ok: false, code: 'wdo_diagnosis', label: 'termite/WDO diagnosis on a non-termite item', match: wdoMatch[0] };
     }
   }
-  const copyViolations = customerCopyViolations(value);
+  const copyViolations = noteRecordCopyViolations(value);
   if (copyViolations.length) {
-    return { ok: false, code: 'customer_copy_violation', label: 'disallowed customer copy', match: String(copyViolations[0]) };
-  }
-  if (noteRecordCopyViolations(value).includes('note_record_time')) {
-    return { ok: false, code: 'reentry_timing', label: 'fixed re-entry or drying timing', match: 'timing' };
+    const code = copyViolations.includes('access_code') || copyViolations.includes('note_record_access_code')
+      ? 'access_code'
+      : 'customer_copy_violation';
+    const label = code === 'access_code' ? 'access code or credential' : 'disallowed customer copy';
+    return { ok: false, code, label, match: String(copyViolations[0]) };
   }
 
   const effectiveScope = effectiveGuaranteeScope(estimateScope, serviceKey);
