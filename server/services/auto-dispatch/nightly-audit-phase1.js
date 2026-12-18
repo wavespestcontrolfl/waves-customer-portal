@@ -298,18 +298,46 @@ function findMultiQuestionServices(entries) {
   return new Set([...qsBySvc.entries()].filter(([, set]) => set.size > 1).map(([k]) => k));
 }
 
+function mergeEntryList(list) {
+  const out = list[0];
+  for (let i = 1; i < list.length; i += 1) mergeEntryInto(out, list[i]);
+  return out;
+}
+
+function dedupeCachedRetries(entries) {
+  const buckets = new Map();
+  const passthrough = [];
+  for (const e of entries) {
+    const rk = retryQuestionKey(e);
+    if (!rk) { passthrough.push(e); continue; }
+    if (!buckets.has(rk)) buckets.set(rk, []);
+    buckets.get(rk).push(e);
+  }
+  const out = [...passthrough];
+  for (const list of buckets.values()) {
+    const concrete = new Set(list.filter((e) => e.why !== 'kept_unsure').map((e) => e.why));
+    if (concrete.size <= 1) {
+      out.push(mergeEntryList(list));
+      continue;
+    }
+    const byWhy = new Map();
+    for (const e of list) {
+      if (!byWhy.has(e.why)) byWhy.set(e.why, []);
+      byWhy.get(e.why).push(e);
+    }
+    for (const sub of byWhy.values()) out.push(mergeEntryList(sub));
+  }
+  return out;
+}
+
 function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } = {}) {
   const labelOf = customerLabel || defaultLabel;
-  const dedupedRetries = [];
-  const retryByKey = new Map();
+  const rawEntries = [];
   holds.forEach((row, idx) => {
     if (row.reason_code === 'PROOFREADER_HOLD') return;
-    const entry = toUnsureEntry(row, driveSavedMinutes ? driveSavedMinutes(row).minutes : null, idx);
-    const rk = retryQuestionKey(entry);
-    if (rk && retryByKey.has(rk)) { mergeEntryInto(retryByKey.get(rk), entry); return; }
-    if (rk) retryByKey.set(rk, entry);
-    dedupedRetries.push(entry);
+    rawEntries.push(toUnsureEntry(row, driveSavedMinutes ? driveSavedMinutes(row).minutes : null, idx));
   });
+  const dedupedRetries = dedupeCachedRetries(rawEntries);
   const multiQuestionSvcs = findMultiQuestionServices(dedupedRetries);
   const baseGroups = new Map();
   for (const entry of dedupedRetries) {

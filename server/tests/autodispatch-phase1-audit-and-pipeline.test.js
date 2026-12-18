@@ -816,5 +816,28 @@ describe("4. Proofreader unsure hold deduplication", () => {
       },
     ];
     expect(buildUnsureHoldIssues(priorNightKeptVsIncomplete)).toHaveLength(2);
+
+    // Same question with BOTH model_unsure and record_incomplete + kept_unsure keeps all 3 distinct across all 6 permutations
+    const baseTri = {
+      scheduled_service_id: 'tri-1', customer_id: 'c-tri', property_id: 'p-tri', visit_id: null,
+      old_technician_id: 't1', new_technician_id: 't1', reason_code: 'PROOFREADER_UNSURE',
+      first_name: 'Casey', last_name: 'West', city: 'Sarasota',
+      old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+      route_metrics_snapshot: { road: { saving_minutes: 15 } },
+    };
+    const triM = { ...baseTri, constraints_checked: { proofreader: { why: 'model_unsure', question: 'sha-tri', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } } };
+    const triR = { ...baseTri, constraints_checked: { proofreader: { why: 'record_incomplete', question: 'sha-tri', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } } };
+    const triK = { ...baseTri, constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-tri', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } } };
+    const triPerms = [
+      [triM, triR, triK], [triM, triK, triR], [triR, triM, triK],
+      [triR, triK, triM], [triK, triM, triR], [triK, triR, triM],
+    ];
+    for (const perm of triPerms) {
+      const texts = buildUnsureHoldIssues(perm).map((i) => i.text).sort();
+      expect(texts).toHaveLength(3);
+      expect(texts.some((t) => t.includes('model_unsure'))).toBe(true);
+      expect(texts.some((t) => t.includes('record_incomplete'))).toBe(true);
+      expect(texts.some((t) => t.includes('kept_unsure'))).toBe(true);
+    }
   });
 });
