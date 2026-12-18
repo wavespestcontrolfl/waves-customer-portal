@@ -447,7 +447,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
 async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
   const res = await conn.raw(`
     SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech,
-           s.customer_id, s.property_id, s.visit_id, s.status,
+           s.customer_id, s.property_id, s.visit_id, s.status, s.route_order,
            s.window_start, s.window_end, s.estimated_duration_minutes, s.service_type,
            s.reservation_policy_version, s.reservation_service_mix, s.held_at, s.auto_dispatch_locked,
            COALESCE(s.lat, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.latitude END) AS lat,

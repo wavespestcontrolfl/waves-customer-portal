@@ -554,7 +554,7 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
         route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
         constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
       },
-      // Reciprocal nearby multi-property pairing (different properties, same customer + tech + text evidence) -> 1 issue picking 55 min
+      // Nearby multi-property holds stay separate (no partner property identity in audit logs)
       {
         scheduled_service_id: 'm1', customer_id: 'c-multi', property_id: 'prop-a', visit_id: null,
         old_technician_id: 't1', new_technician_id: 't1',
@@ -571,22 +571,13 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
         route_metrics_snapshot: { drive_saving_minutes: 18, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
         constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'text', reason: 'time_masked' }] } },
       },
-      // Different blocking channel for same dates -> must NOT merge
-      {
-        scheduled_service_id: 'm3', customer_id: 'c-multi', property_id: 'prop-c', visit_id: null,
-        old_technician_id: 't1', new_technician_id: 't1',
-        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
-        old_scheduled_date: '2027-01-08', new_scheduled_date: '2027-01-07',
-        route_metrics_snapshot: { drive_saving_minutes: 20, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
-        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
-      },
     ]);
 
     expect(holdIssues).toHaveLength(4);
     expect(holdIssues[0].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-16, ~24 min\) \(\+1 paired visit\): record_incomplete \(unverified email sender\)\./);
     expect(holdIssues[1].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-12, ~15 min\): kept_unsure \(unverified email sender\)\./);
-    expect(holdIssues[2].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~55 min\) \(\+1 paired visit\): kept_unsure \(time masked near access code in text\)\./);
-    expect(holdIssues[3].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~20 min\): kept_unsure \(unverified email sender\)\./);
+    expect(holdIssues[2].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~55 min\): kept_unsure \(time masked near access code in text\)\./);
+    expect(holdIssues[3].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-07, ~18 min\): kept_unsure \(time masked near access code in text\)\./);
   });
 
   test('dedupeOverlaps uses samePlace when property_id is null so distinct or unverified premises never collapse', () => {
@@ -768,28 +759,84 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       ]);
       expect(sameCustDiffProp).toHaveLength(1);
 
-      // Two short co-visit services at one premise (combined <=60m) + 1 other short stop -> 2 physical stops (approved shared!)
+      // Two short co-visit services at one premise (adjacent route_order 1,2, combined <=60m) + 1 nearby short stop -> approved shared
       const shortCoVisitHour = findScheduledOverlaps([
         {
-          id: 'cv-1', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          id: 'cv-1', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 1,
           status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
           service_type: 'Quarterly Pest Control Service', lat: 27.4, lng: -82.5,
           service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
         },
         {
-          id: 'cv-2', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          id: 'cv-2', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 2,
           status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
           service_type: 'Monthly Lawn Care Service', lat: 27.4, lng: -82.5,
           service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
         },
         {
-          id: 'other-9', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          id: 'other-9', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null, route_order: 3,
           status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 25,
           service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51,
           service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
         },
       ]);
       expect(shortCoVisitHour.every((r) => nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+
+      // Same stops ordered A-B-A (route_order 1, 3, 2) -> 3 physical stops, NOT approved shared
+      const abaRouteOrder = findScheduledOverlaps([
+        {
+          id: 'aba-1', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 1,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
+          service_type: 'Quarterly Pest Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'aba-b', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null, route_order: 2,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 25,
+          service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+        {
+          id: 'aba-2', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null, route_order: 3,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
+          service_type: 'Monthly Lawn Care Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+      ]);
+      expect(abaRouteOrder.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+
+      // Missing coordinates fail closed (not approved shared)
+      const missingCoords = findScheduledOverlaps([
+        {
+          id: 'mc-1', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 30,
+          service_type: 'Quarterly Pest Control Service', lat: null, lng: null, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mc-2', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 30,
+          service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(missingCoords).toHaveLength(1);
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(missingCoords[0])).toBe(false);
+
+      // Grouped visit_id with two 60m services at 09:00 occupies until 11:00 -> catches 10:00 conflict
+      const groupedVisitConflict = findScheduledOverlaps([
+        {
+          id: 'gv-1', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-99',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gv-2', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-99',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'gv-other', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(groupedVisitConflict)).toHaveLength(1);
 
       // Same premise co-visit whose combined work >60m + 1 other stop -> NOT approved shared (exclusive!)
       const longCoVisitHour = findScheduledOverlaps([

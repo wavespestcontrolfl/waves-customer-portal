@@ -136,15 +136,11 @@ function buildDoubleMoveIssues(moves = [], dayReplan = null, customerLabelFn = n
 }
 
 const PAIRING_SAME_HOUSE_CODE = 'PAIRED_SAME_TECH_CO_VISIT';
-const PAIRING_NEARBY_CODE = 'PAIRED_NEARBY_MULTI_PROPERTY';
 
 function pairingKindOf(row) {
   const snap = parseJsonObj(row?.route_metrics_snapshot);
   const codes = snap?.candidate_score_breakdown?.reason_codes;
-  if (!Array.isArray(codes)) return null;
-  if (codes.includes(PAIRING_SAME_HOUSE_CODE)) return 'same_house';
-  if (codes.includes(PAIRING_NEARBY_CODE)) return 'nearby';
-  return null;
+  return Array.isArray(codes) && codes.includes(PAIRING_SAME_HOUSE_CODE) ? 'same_house' : null;
 }
 
 function fullUnreadEvidenceKey(unread) {
@@ -223,18 +219,12 @@ function mergeEntryInto(target, incoming) {
 }
 
 function directedPairingKey(entry, reverse = false) {
-  if (!entry.cust || !entry.pairKind || !entry.propertyId || !entry.oldTechId || !entry.newTechId) return null;
+  if (!entry.cust || entry.pairKind !== 'same_house' || !entry.propertyId || !entry.oldTechId || !entry.newTechId) return null;
   if (entry.oldDate === '?' || entry.newDate === '?' || entry.oldDate === entry.newDate) return null;
   const [fromDate, toDate, fromTech, toTech] = reverse
     ? [entry.newDate, entry.oldDate, entry.newTechId, entry.oldTechId]
     : [entry.oldDate, entry.newDate, entry.oldTechId, entry.newTechId];
-  const propScope = entry.pairKind === 'same_house' ? `|${entry.propertyId}` : '';
-  return `${entry.pairKind}|${entry.cust}${propScope}|${fromDate}|${toDate}|${fromTech}|${toTech}|${entry.causeKey}`;
-}
-
-function matchesReciprocalPremise(a, b) {
-  if (!a.propertyId || !b.propertyId) return false;
-  return a.pairKind === 'same_house' ? a.propertyId === b.propertyId : a.propertyId !== b.propertyId;
+  return `same_house|${entry.cust}|${entry.propertyId}|${fromDate}|${toDate}|${fromTech}|${toTech}|${entry.causeKey}`;
 }
 
 function findUniqueReciprocalPartner(entry, byDir, consumed) {
@@ -244,7 +234,7 @@ function findUniqueReciprocalPartner(entry, byDir, consumed) {
   const rev = rk ? byDir.get(rk) : null;
   if (fwd?.length !== 1 || rev?.length !== 1) return null;
   const partner = rev[0];
-  if (partner === entry || consumed.has(partner) || !matchesReciprocalPremise(entry, partner)) return null;
+  if (partner === entry || consumed.has(partner)) return null;
   return partner;
 }
 
