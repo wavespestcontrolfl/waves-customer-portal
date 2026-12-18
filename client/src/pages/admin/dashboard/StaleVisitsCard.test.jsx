@@ -89,3 +89,44 @@ it('omits the review-window badge when recentCount is zero', () => {
   expect(screen.queryByText(/in 7d review window/)).not.toBeInTheDocument();
   expect(screen.queryByText('review window')).not.toBeInTheDocument();
 });
+
+it('renders invoice status badge, Load more pagination button, and EOD unbilled/ambiguous reconciliation panels', () => {
+  render(
+    <MemoryRouter>
+      <StaleVisitsCard
+        data={{
+          total: 60,
+          recentCount: 1,
+          reviewWindowDays: 7,
+          hasMore: true,
+          visits: [
+            {
+              id: 'v-1',
+              href: '/admin/dispatch?tab=schedule&date=2026-12-12',
+              customer: { name: 'Fixture Customer' },
+              metadata: {
+                serviceType: 'General Pest Control',
+                scheduledDate: '2026-12-12',
+                status: 'on_site',
+                daysOverdue: 3,
+                withinReviewWindow: true,
+                invoiceStatus: 'draft',
+              },
+            },
+          ],
+          unbilledCompleted: [
+            { id: 'u-1', customerName: 'Pat Unbilled', serviceType: 'Lawn Care', scheduledDate: '2026-12-10', estimatedPrice: 149, href: '/admin/dispatch?tab=schedule&date=2026-12-10' },
+          ],
+          ambiguousCharges: [
+            { id: 'a-1', invoiceNumber: 'WPC-900', customerName: 'Sam Stuck', amount: 129, href: '/admin/invoices?search=WPC-900' },
+          ],
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('invoice draft')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Oldest first' })).toBeInTheDocument();
+  expect(screen.getByText(/Completed self-pay stops without an invoice/)).toBeInTheDocument();
+  expect(screen.getByText(/Verify each invoice in Stripe Dashboard/)).toBeInTheDocument();
+});

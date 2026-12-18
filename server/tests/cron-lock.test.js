@@ -131,21 +131,26 @@ describe('cron-lock runExclusive', () => {
 
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
-    const herd = Array.from({ length: 10 }, (_, i) =>
+    const herd = Array.from({ length: 8 }, (_, i) =>
       runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
 
-    // 11th distinct job while 10 lock connections are pinned: it must wait
-    // (holding no connection), not skip — date-scoped once-a-day jobs like
-    // monthly billing cannot recover a dropped tick tomorrow.
+    // 9th distinct scheduled job while 8 scheduled slots are pinned (2 of 10
+    // reserved for interactive HTTP routes): it must wait without a connection.
     const overflowBody = jest.fn(async () => 'billed');
     const overflow = runExclusive('billing-monthly', overflowBody, { recordHealth: false, waitForSlot: true });
     await new Promise((resolve) => setImmediate(resolve));
     expect(overflowBody).not.toHaveBeenCalled();
-    // No 11th pool connection was checked out while waiting.
-    expect(db.client.acquireConnection).toHaveBeenCalledTimes(10);
+    // No 9th scheduled pool connection was checked out while waiting.
+    expect(db.client.acquireConnection).toHaveBeenCalledTimes(8);
+
+    // Interactive HTTP lock STILL succeeds using one of the 2 reserved slots
+    // even while scheduled crons are at their cap.
+    const interactiveBody = jest.fn(async () => 'sent-now');
+    await expect(runExclusive('review-send:cust-99', interactiveBody, { recordHealth: false })).resolves.toBe('sent-now');
+    expect(interactiveBody).toHaveBeenCalledTimes(1);
 
     release('swept');
-    await expect(Promise.all(herd)).resolves.toEqual(Array(10).fill('swept'));
+    await expect(Promise.all(herd)).resolves.toEqual(Array(8).fill('swept'));
     // The waiter gets the freed slot and runs to completion.
     await expect(overflow).resolves.toBe('billed');
     expect(overflowBody).toHaveBeenCalledTimes(1);
@@ -158,24 +163,22 @@ describe('cron-lock runExclusive', () => {
   test('the holder cap scales down with the active pool size (small dev/test pools)', async () => {
     const conn = mockConnection(true);
     db.client.acquireConnection.mockResolvedValue(conn);
-    // Dev/test pools max out at 10 — the cap must leave half of THAT, not
-    // assume prod's 20 (ten holders on a ten-connection pool is the
-    // deadlock this module exists to prevent).
+    // Dev/test pools max out at 10 -> cap 5 total (3 scheduled + 2 reserved interactive).
     db.client.pool = { max: 10 };
     try {
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
-      const herd = Array.from({ length: 5 }, (_, i) =>
+      const herd = Array.from({ length: 3 }, (_, i) =>
         runExclusive(`small-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
 
       const overflowBody = jest.fn(async () => 'ran');
       const overflow = runExclusive('small-overflow', overflowBody, { recordHealth: false, waitForSlot: true });
       await new Promise((resolve) => setImmediate(resolve));
       expect(overflowBody).not.toHaveBeenCalled();
-      expect(db.client.acquireConnection).toHaveBeenCalledTimes(5);
+      expect(db.client.acquireConnection).toHaveBeenCalledTimes(3);
 
       release('swept');
-      await expect(Promise.all(herd)).resolves.toEqual(Array(5).fill('swept'));
+      await expect(Promise.all(herd)).resolves.toEqual(Array(3).fill('swept'));
       await expect(overflow).resolves.toBe('ran');
     } finally {
       delete db.client.pool;
@@ -283,7 +286,7 @@ describe('cron-lock runExclusive', () => {
 
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
-      const herd = Array.from({ length: 10 }, (_, i) =>
+      const herd = Array.from({ length: 8 }, (_, i) =>
         runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
       await Promise.resolve();
 
@@ -311,7 +314,7 @@ describe('cron-lock runExclusive', () => {
       expect(bindings[1].getTime()).toBe(secondArrivedAt);
 
       release('swept');
-      await expect(Promise.all(herd)).resolves.toEqual(Array(10).fill('swept'));
+      await expect(Promise.all(herd)).resolves.toEqual(Array(8).fill('swept'));
       expect(firstBody).not.toHaveBeenCalled();
       expect(secondBody).not.toHaveBeenCalled();
     } finally {
@@ -327,7 +330,7 @@ describe('cron-lock runExclusive', () => {
 
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
-      const herd = Array.from({ length: 10 }, (_, i) =>
+      const herd = Array.from({ length: 8 }, (_, i) =>
         runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
       await Promise.resolve();
 
@@ -362,7 +365,7 @@ describe('cron-lock runExclusive', () => {
 
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
-      const herd = Array.from({ length: 10 }, (_, i) =>
+      const herd = Array.from({ length: 8 }, (_, i) =>
         runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
       await Promise.resolve();
 
@@ -377,27 +380,28 @@ describe('cron-lock runExclusive', () => {
       expect(lateBody).not.toHaveBeenCalled();
 
       release('swept');
-      await expect(Promise.all(herd)).resolves.toEqual(Array(10).fill('swept'));
+      await expect(Promise.all(herd)).resolves.toEqual(Array(8).fill('swept'));
     } finally {
       jest.useRealTimers();
     }
   });
 
-  test('request-scoped locks (recordHealth: false) never wait behind the herd', async () => {
+  test('request-scoped locks (recordHealth: false) use reserved interactive slots and fail fast once full cap is hit', async () => {
     const conn = mockConnection(true);
     db.client.acquireConnection.mockResolvedValue(conn);
     db.client.pool = { max: 10 };
     try {
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
-      const herd = Array.from({ length: 5 }, (_, i) =>
-        runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
+      const herd = [
+        ...Array.from({ length: 3 }, (_, i) =>
+          runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true })),
+        ...Array.from({ length: 2 }, (_, i) =>
+          runExclusive(`interactive-${i}`, () => gate, { recordHealth: false, waitForSlot: false })),
+      ];
 
-      // Cap is full: an admin-route dynamic lock must neither wait (an
-      // HTTP request parked behind a long cron would mutate after the
-      // client gave up) nor bypass the cap (a burst of request locks would
-      // pin the half of the pool reserved for job bodies and web routes).
-      // It fails fast with the skip every caller already maps to "retry".
+      // Full cap (3 scheduled + 2 reserved interactive = 5) is full: a 3rd
+      // concurrent admin-route dynamic lock must fail fast without waiting.
       const sendBody = jest.fn(async () => 'sent');
       const denied = await runExclusive('review-send:cust-42', sendBody, { recordHealth: false });
       expect(denied).toEqual({ skipped: true, reason: 'no_connection' });
@@ -425,8 +429,12 @@ describe('cron-lock runExclusive', () => {
 
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
-    const herd = Array.from({ length: 10 }, (_, i) =>
-      runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
+    const herd = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true })),
+      ...Array.from({ length: 2 }, (_, i) =>
+        runExclusive(`http-hold-${i}`, () => gate, { recordHealth: false, waitForSlot: false })),
+    ];
     await new Promise((resolve) => setImmediate(resolve));
 
     // Same shared entry point, no options — reached from an admin route:
@@ -517,7 +525,7 @@ describe('cron-lock runExclusive', () => {
 
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
-      const herd = Array.from({ length: 10 }, (_, i) =>
+      const herd = Array.from({ length: 8 }, (_, i) =>
         runExclusive(`herd-${i}`, () => gate, { recordHealth: false, waitForSlot: true }));
       await Promise.resolve();
 

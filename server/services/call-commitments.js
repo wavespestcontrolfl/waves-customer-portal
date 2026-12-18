@@ -3247,7 +3247,9 @@ async function resolveMakePayment({ conn, call, after, until, customerId }) {
       .where("p.created_at", ">", after)
       .whereRaw("p.payment_date >= (?::timestamptz AT TIME ZONE 'America/New_York')::date", [after])
       .whereRaw("(p.metadata::jsonb ->> 'invoice_id' = i.id::text OR p.metadata::jsonb ->> 'waves_invoice_id' = i.id::text"
-        + " OR (p.stripe_payment_intent_id IS NOT NULL AND p.stripe_payment_intent_id = i.stripe_payment_intent_id))");
+        + " OR (p.stripe_payment_intent_id IS NOT NULL AND p.stripe_payment_intent_id = i.stripe_payment_intent_id)"
+        + " OR (p.metadata IS NULL AND p.customer_id = i.customer_id AND i.invoice_number IS NOT NULL"
+        + " AND LEFT(p.description, LENGTH('Invoice ' || i.invoice_number || ' —')) = 'Invoice ' || i.invoice_number || ' —'))");
   });
   const direct = await conn("invoices as i")
     .join("scheduled_services as ss", "ss.id", "i.scheduled_service_id")

@@ -460,6 +460,11 @@ async function recordVerifiedLeadSmsOutreach(leadIds, { to, cleanBody, result, p
   }
 }
 
+function cronLockSkipResponse(result, busyMessage, heldMessage) {
+  if (result?.reason === 'no_connection') return { status: 503, error: busyMessage };
+  return { status: 409, error: heldMessage };
+}
+
 async function sendSmsHandler(req, res, next) {
   // req.ibAgentPins is set only by sendSmsFromBar (never an HTTP field); see the adapter below.
   const barPins = req.ibAgentPins || null;
@@ -1233,7 +1238,12 @@ async function sendSmsHandler(req, res, next) {
           { recordHealth: false },
         );
         if (seam?.skipped) {
-          return abortUnsent(409, 'A review request to this customer is already being sent — try again in a moment.');
+          const skip = cronLockSkipResponse(
+            seam,
+            'System is busy right now — try sending again in a moment.',
+            'A review request to this customer is already being sent — try again in a moment.',
+          );
+          return abortUnsent(skip.status, skip.error);
         }
         if (seam.consent) {
           return abortUnsent(422, 'This customer can no longer receive a review request by text (preferences, already-reviewed flag, or the record was removed) — remove the review link before sending.');
@@ -4266,7 +4276,12 @@ router.post('/link-library/sync', requireAdmin, async (req, res) => {
       { recordHealth: false },
     );
     if (result?.skipped) {
-      return res.status(409).json({ error: 'A sitemap sync is already running — try again in a moment' });
+      const skip = cronLockSkipResponse(
+        result,
+        'System is busy right now — try again in a moment',
+        'A sitemap sync is already running — try again in a moment',
+      );
+      return res.status(skip.status).json({ error: skip.error });
     }
     res.json(result);
   } catch (err) {

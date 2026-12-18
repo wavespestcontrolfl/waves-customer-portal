@@ -4,6 +4,8 @@ const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const { LATE_CLOSE_ASK_MAX_DAYS } = require('../services/review-visit-day');
+const { applyStaleVisitEligibility } = require('../services/stale-visit-sweep');
+const { INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
 const {
   syncCommandCenterAlerts,
   applyAlertLifecycle,
@@ -394,7 +396,6 @@ async function getCustomerIssues() {
   });
 }
 
-const STALE_VISIT_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
 const STALE_VISIT_LIST_LIMIT = 50;
 
 // Plain DATE columns come back from pg as Date objects — normalize to the
@@ -412,44 +413,155 @@ function daysPast(dateStr, todayStr) {
 
 // Past-dated visits still sitting in an open status — the backlog the 6PM
 // missed-appointment check (yesterday→today, pending/confirmed only) and the
-// today-scoped late detectors never see. Fed by the same query shape the
-// nightly stale-visit sweep bells on (services/stale-visit-sweep.js); this
-// endpoint is the read surface the dashboard card lists rows from.
-async function getStaleVisits(now = new Date()) {
+const STALE_VISIT_MAX_LIMIT = 200;
+const UNBILLED_LOOKBACK_DAYS = 30;
+const AMBIGUOUS_CHARGE_MIN_AGE_MS = 30 * 60 * 1000;
+const DEAD_INVOICE_STATUSES = ['void', 'cancelled', 'canceled'];
+
+async function loadInvoiceStatusByVisitIds(visitIds) {
+  const byVisit = new Map();
+  if (!visitIds.length) return byVisit;
+  try {
+    const rows = await db('invoices')
+      .whereIn('scheduled_service_id', visitIds)
+      .whereNotIn('status', DEAD_INVOICE_STATUSES)
+      .orderBy('created_at', 'desc')
+      .select('id', 'scheduled_service_id', 'status');
+    for (const r of rows || []) {
+      const key = String(r.scheduled_service_id);
+      if (!byVisit.has(key)) byVisit.set(key, { id: r.id, status: r.status });
+    }
+  } catch {
+    // Best-effort badge enrichment; stale-visit list stays available even if invoice read fails.
+  }
+  return byVisit;
+}
+
+async function loadUnbilledCompletedVisits(today, lookbackStart) {
+  try {
+    const query = db('scheduled_services as s')
+      .leftJoin('customers as c', 's.customer_id', 'c.id')
+      .where('s.status', 'completed')
+      .where('s.scheduled_date', '>=', lookbackStart)
+      .where('s.scheduled_date', '<=', today)
+      .whereRaw('COALESCE(s.estimated_price, 0) > 0')
+      .whereRaw('COALESCE(s.is_callback, false) = false')
+      .whereNull('s.payer_id')
+      .whereRaw('(c.payer_id IS NULL OR COALESCE(s.self_pay_override, false) = true)')
+      .whereRaw("COALESCE(s.prepaid_method, '') <> 'annual_prepay_invoice'")
+      .whereNotExists(function hasOwnInvoice() {
+        this.select(db.raw('1')).from('invoices as i')
+          .leftJoin('service_records as sr', 'sr.id', 'i.service_record_id')
+          .whereRaw('COALESCE(i.scheduled_service_id, sr.scheduled_service_id) = s.id')
+          .whereNotIn('i.status', DEAD_INVOICE_STATUSES);
+      })
+      .whereNotExists(function hasCombinedInvoice() {
+        this.select(db.raw('1')).from('invoices as fi')
+          .whereRaw('fi.id = s.first_application_invoice_id')
+          .whereNotIn('fi.status', DEAD_INVOICE_STATUSES);
+      });
+    if (INTERNAL_TEST_CUSTOMER_IDS.length) {
+      query.where((q) => q.whereNull('s.customer_id').orWhereNotIn('s.customer_id', INTERNAL_TEST_CUSTOMER_IDS));
+    }
+    const rows = await query
+      .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.estimated_price', 'c.first_name', 'c.last_name')
+      .orderBy('s.scheduled_date', 'desc')
+      .orderBy('s.id', 'desc')
+      .limit(50);
+    return (rows || []).map((row) => {
+      const scheduledDate = dateOnly(row.scheduled_date);
+      return {
+        id: row.id,
+        customerId: row.customer_id,
+        customerName: customerName(row),
+        serviceType: row.service_type || 'Scheduled service',
+        scheduledDate,
+        estimatedPrice: Number(row.estimated_price || 0),
+        href: dispatchDayHref(scheduledDate),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function loadAmbiguousNullPiCharges(now) {
+  try {
+    const cutoff = new Date(now.getTime() - AMBIGUOUS_CHARGE_MIN_AGE_MS);
+    const rows = await db('stripe_invoice_charge_attempts as a')
+      .join('invoices as i', 'a.invoice_id', 'i.id')
+      .leftJoin('customers as c', 'i.customer_id', 'c.id')
+      .where('a.status', 'ambiguous')
+      .whereNull('a.resolved_at')
+      .whereNull('a.stripe_payment_intent_id')
+      .where('a.created_at', '<', cutoff)
+      .orderBy('a.created_at', 'asc')
+      .limit(25)
+      .select('a.id', 'a.invoice_id', 'a.amount', 'a.error_message', 'a.created_at', 'i.invoice_number', 'i.customer_id', 'c.first_name', 'c.last_name');
+    return (rows || []).map((row) => {
+      const createdMs = row.created_at ? new Date(row.created_at).getTime() : now.getTime();
+      const search = encodeURIComponent(row.invoice_number || row.invoice_id || '');
+      return {
+        id: row.id,
+        invoiceId: row.invoice_id,
+        invoiceNumber: row.invoice_number || null,
+        customerId: row.customer_id,
+        customerName: customerName(row),
+        amount: Number(row.amount || 0),
+        createdAt: row.created_at,
+        minutesStuck: Math.max(0, Math.round((now.getTime() - createdMs) / 60000)),
+        guidance: 'Verify in Stripe Dashboard first before re-charging — no automatic retry or blind unlock.',
+        href: `/admin/invoices?search=${search}`,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function getEodReconciliationExtras(now = new Date()) {
+  const today = etDateString(now);
+  const lookbackStart = etDateString(addETDays(now, -UNBILLED_LOOKBACK_DAYS));
+  const [unbilledCompleted, ambiguousCharges] = await Promise.all([
+    loadUnbilledCompletedVisits(today, lookbackStart),
+    loadAmbiguousNullPiCharges(now),
+  ]);
+  return { unbilledCompleted, ambiguousCharges };
+}
+
+// Past-dated open visits (pending/confirmed/en_route/on_site) — the backlog the
+// today-scoped late detectors never see. Shares applyStaleVisitEligibility with
+// the nightly stale-visit sweep (services/stale-visit-sweep.js) so the bell
+// count and dashboard card always match.
+async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT, offset = 0, sort = 'newest' } = {}) {
   const today = etDateString(now);
   const reviewWindowStart = etDateString(addETDays(now, -LATE_CLOSE_ASK_MAX_DAYS));
-  // scheduled_date is an ET wall-clock DATE — compare it to an ET calendar
-  // date string, never a UTC instant.
-  const base = () => db('scheduled_services as s')
-    .whereIn('s.status', STALE_VISIT_STATUSES)
-    .where('s.scheduled_date', '<', today);
+  const safeLimit = Math.min(Math.max(1, Number(limit) || STALE_VISIT_LIST_LIMIT), STALE_VISIT_MAX_LIMIT);
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  const safeSort = sort === 'oldest' ? 'oldest' : 'newest';
+  const dir = safeSort === 'oldest' ? 'asc' : 'desc';
+
+  const base = () => applyStaleVisitEligibility(db('scheduled_services as s'), today, 's');
   const [counts] = await base().select(
     db.raw('COUNT(*) AS count'),
     db.raw('COUNT(*) FILTER (WHERE s.scheduled_date >= ?) AS recent_count', [reviewWindowStart]),
   );
-  // Show newest past-dated open visits first so stops still inside the 7-day
-  // late-close review-ask window surface at the top instead of being buried
-  // below older backlog rows.
-  const rows = await base()
+  const listQuery = base()
     .leftJoin('customers as c', 's.customer_id', 'c.id')
-    .select(
-      's.id',
-      's.customer_id',
-      's.service_type',
-      's.scheduled_date',
-      's.status',
-      'c.first_name',
-      'c.last_name',
-    )
-    .orderBy('s.scheduled_date', 'desc')
-    .orderBy('s.id', 'desc')
-    .limit(STALE_VISIT_LIST_LIMIT);
+    .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.status', 'c.first_name', 'c.last_name')
+    .orderBy('s.scheduled_date', dir)
+    .orderBy('s.id', dir)
+    .limit(safeLimit);
+  if (safeOffset > 0) listQuery.offset(safeOffset);
+  const rows = await listQuery;
+  const invoicesByVisit = await loadInvoiceStatusByVisitIds(rows.map((r) => r.id));
 
   const visits = rows.map((row) => {
     const name = customerName(row);
     const scheduledDate = dateOnly(row.scheduled_date);
     const daysOverdue = daysPast(scheduledDate, today);
     const withinReviewWindow = daysOverdue != null && daysOverdue >= 1 && daysOverdue <= LATE_CLOSE_ASK_MAX_DAYS;
+    const inv = invoicesByVisit.get(String(row.id)) || null;
     return issue({
       id: `${row.id}_stale_visit`,
       type: 'stale_visit',
@@ -468,14 +580,21 @@ async function getStaleVisits(now = new Date()) {
         scheduledDate,
         daysOverdue,
         withinReviewWindow,
+        invoiceId: inv?.id || null,
+        invoiceStatus: inv?.status || 'none',
       },
     });
   });
+  const total = Number(counts?.count || 0);
   return {
     visits,
-    total: Number(counts?.count || 0),
+    total,
     recentCount: Number(counts?.recent_count || 0),
     reviewWindowDays: LATE_CLOSE_ASK_MAX_DAYS,
+    limit: safeLimit,
+    offset: safeOffset,
+    sort: safeSort,
+    hasMore: safeOffset + visits.length < total,
   };
 }
 
@@ -579,8 +698,15 @@ router.get('/', async (req, res, next) => {
 // the actionable day-of alerts.
 router.get('/stale-visits', async (req, res, next) => {
   try {
-    const { visits, total, recentCount, reviewWindowDays } = await getStaleVisits();
-    res.json({ visits, total, recentCount, reviewWindowDays, generatedAt: new Date().toISOString() });
+    const now = new Date();
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const stale = await getStaleVisits(now, {
+      limit: req.query.limit,
+      offset,
+      sort: req.query.sort,
+    });
+    const extras = offset === 0 ? await getEodReconciliationExtras(now) : {};
+    res.json({ ...stale, ...extras, generatedAt: now.toISOString() });
   } catch (err) {
     next(err);
   }
@@ -614,4 +740,4 @@ router.get('/alerts/:id/events', async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports.__private = { getJobsNeedingAttention, getStaleVisits };
+module.exports.__private = { getJobsNeedingAttention, getStaleVisits, getEodReconciliationExtras };
