@@ -5148,14 +5148,18 @@ function AcceptanceModeCard({ acceptance }) {
     );
   }
   if (acceptance.mode === 'multi_hour_office_schedule') {
+    const isBaitInstall = acceptance.reason === 'termite_bait_install_office_schedule';
     return (
       <div style={estimateCard()}>
         <div style={{ fontSize: 20, fontWeight: 700, color: ESTIMATE_TEXT, marginBottom: 8 }}>
-          Approve online — our office will schedule your visit.
+          {isBaitInstall
+            ? 'Approve online — our office will schedule your installation.'
+            : 'Approve online — our office will schedule your visit.'}
         </div>
         <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-          This service takes over 2 hours, so we reserve a dedicated time block rather than a standard
-          arrival window. Approve below and a Waves team member will call to schedule your visit.
+          {isBaitInstall
+            ? 'We confirm station inventory and your yard layout before locking in your installation time. Approve below and a Waves team member will call to schedule your visit.'
+            : 'This service takes over 2 hours, so we reserve a dedicated time block rather than a standard arrival window. Approve below and a Waves team member will call to schedule your visit.'}
         </div>
       </div>
     );
@@ -5185,6 +5189,14 @@ function AcceptanceModeCard({ acceptance }) {
       </a>
     </div>
   );
+}
+
+function SlotPickerFooter({ acceptance, token, serviceMode, selectedSlotId, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
+  if (acceptance.mode === 'multi_hour_office_schedule') {
+    return <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={onSent} />;
+  }
+  if (!firstVisitRequestOffered || serviceMode === 'one_time' || selectedSlotId || existingAppointment) return null;
+  return <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={onSent} />;
 }
 
 function AcceptanceFallbackSection({ acceptance, token, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
@@ -6569,6 +6581,59 @@ function AuthoredProposalExclusionCard({ studio, address }) {
 const sameDayCreditAcceptField = (data) => (data?.estimate?.sameDayCreditActive !== undefined ? { acceptedSameDayCreditActive: data.estimate.sameDayCreditActive } : {});
 const isRefreshableTermsOrCredit409 = (code) => code === 'TERMS_VERSION_STALE' || code === 'SAME_DAY_CREDIT_EXPIRED';
 
+function recurringCardIntentBody(serviceMode, paymentMethodPreference, firstVisitService, extra = {}) {
+  return JSON.stringify({
+    serviceMode,
+    paymentMethodPreference,
+    ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
+    ...extra,
+  });
+}
+
+function resolveEffectiveRecurringCardPolicy(basePolicy, multiHourManualScheduleAccept) {
+  if (!basePolicy || !multiHourManualScheduleAccept || !basePolicy.required) return basePolicy;
+  return {
+    ...basePolicy,
+    required: false,
+    exemptReason: 'multi_hour_office_schedule',
+    afterVisitConsent: false,
+    afterVisitPaused: false,
+    afterVisitAutopayOff: false,
+    setupFeeAfterFirstVisit: false,
+    prepayAfterFirstVisit: false,
+  };
+}
+
+function toMultiHourAcceptance(base, src) {
+  return {
+    ...base,
+    mode: 'multi_hour_office_schedule',
+    ctaLabel: 'Approve estimate',
+    reason: src.reason || null,
+    ...(src.estimatedMinutes ? { estimatedMinutes: src.estimatedMinutes } : {}),
+    ...(src.multiDay === true ? { multiDay: true } : {}),
+  };
+}
+
+function resolveEffectiveAcceptance(rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride) {
+  let resolved = rawAcceptance;
+  if (modeMultiHourOverride) {
+    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+      resolved = toMultiHourAcceptance(rawAcceptance, modeMultiHourOverride);
+    } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+      resolved = { ...rawAcceptance, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment', reason: null };
+    }
+  }
+  if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
+    return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment', reason: null };
+  }
+  if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling
+    && (resolved.mode === 'standard_slot_pick' || resolved.mode === 'multi_hour_office_schedule')) {
+    return toMultiHourAcceptance(resolved, slotMultiHourOverride);
+  }
+  return resolved;
+}
+
 function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = null }) {
   const { token } = useParams();
   // Root subscription to the module-global glass-copy flag: a change
@@ -7059,39 +7124,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const services = useMemo(() => pricingServices(data?.pricing), [data]);
   const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
   const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
-  const acceptance = useMemo(() => {
-    let resolved = rawAcceptance;
-    if (modeMultiHourOverride) {
-      if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
-        resolved = {
-          ...rawAcceptance,
-          mode: 'multi_hour_office_schedule',
-          ctaLabel: 'Approve estimate',
-          ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
-          ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
-        };
-      } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
-        resolved = {
-          ...rawAcceptance,
-          mode: 'standard_slot_pick',
-          ctaLabel: 'Pick appointment',
-        };
-      }
-    }
-    if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
-      return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment' };
-    }
-    if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling && resolved.mode === 'standard_slot_pick') {
-      return {
-        ...resolved,
-        mode: 'multi_hour_office_schedule',
-        ctaLabel: 'Approve estimate',
-        ...(slotMultiHourOverride.estimatedMinutes ? { estimatedMinutes: slotMultiHourOverride.estimatedMinutes } : {}),
-        ...(slotMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
-      };
-    }
-    return resolved;
-  }, [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride]);
+  const acceptance = useMemo(
+    () => resolveEffectiveAcceptance(rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride),
+    [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride],
+  );
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
@@ -7107,6 +7143,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const multiHourManualScheduleAccept = (
     acceptance.mode === 'multi_hour_office_schedule' && slotMultiHourOverride !== false
   ) || (serviceMode !== 'one_time' && Boolean(slotMultiHourOverride?.multiHourManualScheduling));
+  const effectiveRecurringCardPolicy = useMemo(
+    () => resolveEffectiveRecurringCardPolicy(data?.recurringCardPolicy, multiHourManualScheduleAccept),
+    [data?.recurringCardPolicy, multiHourManualScheduleAccept],
+  );
   const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
@@ -8772,7 +8812,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             // Every after-visit cohort attests what its capture rendered — the
             // held ones (Auto Pay paused / off) their base card / ACH text too
             // (GitHub Codex #5481 r7). Gate-off policies carry none of these.
-            const pol = data?.recurringCardPolicy;
+            const pol = effectiveRecurringCardPolicy;
             // ...and so does a capture that rendered the setup-fee promise
             // (GATE_PAF_SETUP_FEE), the PR-B cohort or not.
             if (paymentPreference === 'prepay_annual'
@@ -9247,7 +9287,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // with the actual preference either way, and /recurring-card-intent
     // 409-exempts when nothing is owed, so a stale snapshot degrades
     // gracefully in both directions.
-    const recurringCardPolicy = data?.recurringCardPolicy;
+    const recurringCardPolicy = effectiveRecurringCardPolicy;
     if (serviceMode !== 'one_time' && !recurringCardSetupIntentIdRef.current
         && (recurringCardForceRef.current
           || (recurringCardPolicy?.required && !prepayOutsideCardLane))) {
@@ -9257,7 +9297,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         const r = await fetch(`${API_BASE}/public/estimates/${token}/recurring-card-intent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ serviceMode, paymentMethodPreference: paymentPreference }),
+          body: recurringCardIntentBody(serviceMode, paymentPreference, firstVisitService),
         });
         const body = await r.json().catch(() => ({}));
         if (r.status === 409 && body.code === 'ACCEPT_NEEDS_OFFICE_REVIEW') {
@@ -9304,7 +9344,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // and the supersede applies to it like per-application.
     const recurringCardLaneActive = serviceMode !== 'one_time'
       && !prepayOutsideCardLane
-      && (data?.recurringCardPolicy?.required || !!recurringCardSetupIntentIdRef.current);
+      && (effectiveRecurringCardPolicy?.required || !!recurringCardSetupIntentIdRef.current);
     // One-time: a REQUIRED card hold supersedes the deposit server-side
     // whether it is satisfied by a captured SetupIntent OR a saved consented
     // card (the /card-hold-intent 409 'saved_method' path sets no ref) —
@@ -9494,7 +9534,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       const r = await fetch(`${API_BASE}/public/estimates/${token}/recurring-card-intent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ serviceMode, paymentMethodPreference: paymentPreference, replaceSetupIntentId: setupIntentId }),
+        body: recurringCardIntentBody(serviceMode, paymentPreference, firstVisitService, { replaceSetupIntentId: setupIntentId }),
       });
       const body = await r.json().catch(() => ({}));
       if (r.status === 409 && body.code === 'ACCEPT_NEEDS_OFFICE_REVIEW') {
@@ -9598,7 +9638,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const inlineAutoPayActive = seamlessAutoPay
     && serviceMode !== 'one_time'
     && !prepayOutsideCardLaneView
-    && data?.recurringCardPolicy?.required === true;
+    && effectiveRecurringCardPolicy?.required === true;
 
   // Pre-mint the Auto Pay SetupIntent as the review renders so the Payment
   // Element is interactive by the time the customer reads the card. A mint
@@ -9618,7 +9658,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         const r = await fetch(`${API_BASE}/public/estimates/${token}/recurring-card-intent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ serviceMode, paymentMethodPreference: paymentPreference }),
+          body: recurringCardIntentBody(serviceMode, paymentPreference, firstVisitService),
         });
         const body = await r.json().catch(() => ({}));
         // Parked for the office (B18): the page leaves checkout for the review state whatever the staleness below says.
@@ -10114,10 +10154,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const setupFeeServerAnswer = setupFeePromiseOverride?.key === afterVisitSelectionKey ? setupFeePromiseOverride.value : null;
   // Every surface that renders the setup-fee promise reads THIS, so the copy,
   // the payment options and the attestation always agree.
-  const setupFeePromiseEnabled = setupFeeServerAnswer ?? !!data?.recurringCardPolicy?.setupFeeAfterFirstVisit;
+  const setupFeePromiseEnabled = setupFeeServerAnswer ?? !!effectiveRecurringCardPolicy?.setupFeeAfterFirstVisit;
   // GATE_PAF_PREPAY: the in-lane annual prepay is charged after the first
   // visit (server implies prepayInLane). Absent = today's charge-at-confirm copy.
-  const prepayAfterVisit = !!data?.recurringCardPolicy?.prepayAfterFirstVisit;
+  const prepayAfterVisit = !!effectiveRecurringCardPolicy?.prepayAfterFirstVisit;
   prepayAfterVisitRenderedRef.current = prepayAfterVisit;
   const setupFeeAfterVisitCopy = paymentPreference !== 'prepay_annual' && setupFeeBilledWithFirstVisit({
     enabled: setupFeePromiseEnabled,
@@ -10131,7 +10171,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   setupFeeAfterVisitShownRef.current = !!setupFeeAfterVisitCopy;
   // The ONE payment-timing answer every surface below renders from.
   const paymentTiming = resolvePaymentTiming({
-    policy: data?.recurringCardPolicy,
+    policy: effectiveRecurringCardPolicy,
     paymentPreference,
     serviceMode,
     // A setup fee stamped on the first visit (GATE_PAF_SETUP_FEE) leaves
@@ -11032,9 +11072,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
                 selectedFrequency={combinedFrequency}
                 cardHold={data?.cardHoldPolicy || null}
-                prepayInLane={!!data?.recurringCardPolicy?.prepayInLane}
+                prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}
-                prepayCardCapture={!!data?.recurringCardPolicy?.required}
+                prepayCardCapture={!!effectiveRecurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
                 firstVisitDiscount={pricing?.firstVisitDiscount || null}
@@ -11188,9 +11228,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             siteConfirmationHold={!!estimate.siteConfirmationHold}
             manualScheduling={!!reservation?.manualScheduling}
             serviceMode={serviceMode}
-            prepayInLane={!!data?.recurringCardPolicy?.prepayInLane}
+            prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
             prepayAfterVisit={prepayAfterVisit}
-            prepayCardCapture={!!data?.recurringCardPolicy?.required}
+            prepayCardCapture={!!effectiveRecurringCardPolicy?.required}
             captureMethodType={inlineAutoPayActive && inlineCardIntent ? inlineCardState.methodType : 'card'}
             depositNote={serviceMode === 'one_time' && data?.cardHoldPolicy?.requiredForOneTime
               ? `A card on file holds your visit — not charged today. We charge the final total after completion; a ${fmtMoney(data.cardHoldPolicy.noShowFeeAmount)} fee applies only if you cancel within ${data.cardHoldPolicy.cancelWindowHours} hours or aren't home. Rescheduling is free but doesn't reset the cancellation window. ${CARD_SURCHARGE_DISCLOSURE}`
@@ -11199,13 +11239,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   ? `A ${fmtMoney(data.depositPolicy.oneTimeAmount)} deposit is due today — it is applied to your invoice.`
                   : paymentPreference === 'prepay_annual'
                     ? `A ${fmtMoney(data.depositPolicy.recurringAmount)} deposit is due today to hold your spot — it is applied to your annual prepay invoice.`
-                    : `A ${fmtMoney(serviceMode === 'one_time' ? data.depositPolicy.oneTimeAmount : data.depositPolicy.recurringAmount)} deposit is due today to hold your spot — it is applied to your first invoice.${serviceMode !== 'one_time' && data?.recurringCardPolicy?.required ? ' You’ll also save a card for Auto Pay — after each completed service, it’s charged automatically.' : ''}`)
+                    : `A ${fmtMoney(serviceMode === 'one_time' ? data.depositPolicy.oneTimeAmount : data.depositPolicy.recurringAmount)} deposit is due today to hold your spot — it is applied to your first invoice.${serviceMode !== 'one_time' && effectiveRecurringCardPolicy?.required ? ' You’ll also save a card for Auto Pay — after each completed service, it’s charged automatically.' : ''}`)
                 // Deposit retired (card-on-file booking spec): the Auto Pay
                 // disclosure must stand on its own once no deposit is owed —
                 // the recurring accept is "$0 today, charged per application".
                 // When the capture renders INLINE, its own copy carries the
                 // Auto Pay disclosure — keep only the surcharge line here.
-                : (serviceMode !== 'one_time' && data?.recurringCardPolicy?.required && !prepayOutsideCardLaneView
+                : (serviceMode !== 'one_time' && effectiveRecurringCardPolicy?.required && !prepayOutsideCardLaneView
                   ? (paymentPreference === 'prepay_annual'
                     // In-lane prepay (GATE_PREPAY_CARD_AND_CHARGE): the card
                     // IS charged at confirm — never show the "$0 today" story.
@@ -11370,7 +11410,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const bookingContent = (
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !treatTodayView.hasPick ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
+            {canShowSlotPicker && pickTimePrompt > 0 && !treatTodayView.hasPick ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
             <OnsiteTreatTodayCard offer={treatTodayView.cardOffer} selected={Boolean(treatToday.selectedId)} disabled={ctaPhase === 'submitting'} onSelectToday={treatToday.selectToday} onPickOtherDay={treatToday.pickOtherDay} />
             {treatTodayView.showPicker ? (
               <div aria-disabled={ctaPhase === 'submitting' || undefined} style={ctaPhase === 'submitting' ? { pointerEvents: 'none', opacity: 0.65 } : undefined}>
@@ -11409,9 +11449,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   // A refused plan quote from a slot read (codex pre-push P1): the same banner.
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
                 />
-                {firstVisitRequestOffered && serviceMode !== 'one_time' && !selectedSlotId && !existingAppointment ? (
-                  <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={setSentFirstVisitRequest} />
-                ) : null}
+                <SlotPickerFooter acceptance={acceptance} token={token} serviceMode={serviceMode} selectedSlotId={selectedSlotId} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
               </div>
             ) : (
               <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
@@ -11443,9 +11481,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
                 selectedFrequency={combinedFrequency}
                 cardHold={data?.cardHoldPolicy || null}
-                prepayInLane={!!data?.recurringCardPolicy?.prepayInLane}
+                prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}
-                prepayCardCapture={!!data?.recurringCardPolicy?.required}
+                prepayCardCapture={!!effectiveRecurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
                 firstVisitDiscount={pricing?.firstVisitDiscount || null}

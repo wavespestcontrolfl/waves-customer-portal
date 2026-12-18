@@ -4155,8 +4155,8 @@ function durationMinutesForRecurringService(svc = {}, pattern = null, parentRow 
   // bait stores install duration separately so quarterly checks stay 60m).
   const calibratedOnSite = firstPositiveNumber(svc.estimatedOnSiteMinutes);
   if (calibratedOnSite && calibratedOnSite > 60) {
-    const { roundUpToQuarterHour } = require('./pricing-engine/service-duration');
-    return roundUpToQuarterHour(calibratedOnSite);
+    const { roundToNearestHour } = require('./pricing-engine/service-duration');
+    return roundToNearestHour(calibratedOnSite);
   }
   // The new policy resolves defaults from the catalog at the booking
   // boundary. Follow-ups inherit that reserved allowance, including custom
@@ -7641,7 +7641,7 @@ const EstimateConverter = {
                 if (catalogRow.default_duration_minutes && !identityOnlyCatalogKey(unit.catalogServiceKey)) {
                   const bigJobMinutes = firstPositiveNumber(unit.service.estimatedOnSiteMinutes);
                   const bigJobSlot = bigJobMinutes && bigJobMinutes > 60
-                    ? require('./pricing-engine/service-duration').roundUpToQuarterHour(bigJobMinutes)
+                    ? require('./pricing-engine/service-duration').roundToNearestHour(bigJobMinutes)
                     : 0;
                   standaloneRow.estimated_duration_minutes = Math.max(
                     protectedDuration || serviceDurationMinutes(catalogRow),
@@ -8236,7 +8236,7 @@ const EstimateConverter = {
               if (catalogRow.default_duration_minutes && !identityOnlyCatalogKey(unit.catalogServiceKey)) {
                 const bigJobMinutes = firstPositiveNumber(svc.estimatedOnSiteMinutes);
                 const bigJobSlot = bigJobMinutes && bigJobMinutes > 60
-                  ? require('./pricing-engine/service-duration').roundUpToQuarterHour(bigJobMinutes)
+                  ? require('./pricing-engine/service-duration').roundToNearestHour(bigJobMinutes)
                   : 0;
                 svc.estimatedDurationMinutes = Math.max(serviceDurationMinutes(catalogRow),
                   bigJobSlot,

@@ -177,6 +177,51 @@ function findSlotsBody({ query, serviceMode, selectedFrequency, serviceCadences,
   });
 }
 
+function renderSlotPickerStateCard({ loading, error, onRetry, data, serviceMode, firstVisitService, onFirstVisitServiceChange, website }) {
+  if (loading) {
+    return (
+      <div style={estimateCard({ color: W.textCaption, fontSize: 14 })}>
+        Loading available times…
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div data-website-card="" style={estimateCard()}>
+        <div style={{ fontSize: 14, color: W.textBody }}>
+          Couldn't load times right now. <a href="tel:+19412975749" style={{ color: W.blueDeeper }}>Call (941) 297-5749</a> and we'll get you scheduled.
+        </div>
+        <button
+          type="button"
+          onClick={onRetry}
+          style={{ ...GOLD_CTA, display: 'block', width: '100%', marginTop: 12 }}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+  if (data?.multiHourManualScheduling === true) {
+    return multiHourChooserOnlyCard({ data, serviceMode, firstVisitService, onFirstVisitServiceChange, website });
+  }
+  return undefined;
+}
+
+function multiHourChooserOnlyCard({ data, serviceMode, firstVisitService, onFirstVisitServiceChange, website }) {
+  const choices = serviceMode !== 'one_time' ? data?.metadata?.serviceProfile?.firstVisitChoices : null;
+  if (!Array.isArray(choices) || choices.length < 2 || typeof onFirstVisitServiceChange !== 'function') return null;
+  return (
+    <div data-website-card="" className={website ? undefined : 'gc-sched'} style={estimateCard()}>
+      <FirstVisitServiceChooser
+        serviceMode={serviceMode}
+        data={data}
+        firstVisitService={firstVisitService}
+        onChange={onFirstVisitServiceChange}
+      />
+    </div>
+  );
+}
+
 function FirstVisitServiceChooser({ serviceMode, data, firstVisitService, onChange }) {
   const profile = data?.metadata?.serviceProfile;
   const choices = serviceMode !== 'one_time' ? profile?.firstVisitChoices : null;
@@ -838,30 +883,17 @@ export default function SlotPicker({
     </div>
   );
 
-  if (loading) {
-    return (
-      <div style={estimateCard({ color: W.textCaption, fontSize: 14 })}>
-        Loading available times…
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div data-website-card="" style={estimateCard()}>
-        <div style={{ fontSize: 14, color: W.textBody }}>
-          Couldn't load times right now. <a href="tel:+19412975749" style={{ color: W.blueDeeper }}>Call (941) 297-5749</a> and we'll get you scheduled.
-        </div>
-        <button
-          type="button"
-          onClick={() => setRetryCount((c) => c + 1)}
-          style={{ ...GOLD_CTA, display: 'block', width: '100%', marginTop: 12 }}
-        >
-          Try again
-        </button>
-      </div>
-    );
-  }
+  const stateCard = renderSlotPickerStateCard({
+    loading,
+    error,
+    onRetry: () => setRetryCount((c) => c + 1),
+    data,
+    serviceMode,
+    firstVisitService,
+    onFirstVisitServiceChange,
+    website,
+  });
+  if (stateCard !== undefined) return stateCard;
 
   // The API lists are engine-ordered; the glass heading claims a soonest
   // opening only from the REAL first slot (owner 2026-07-06: name the actual

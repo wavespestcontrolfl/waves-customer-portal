@@ -84,4 +84,15 @@ describe('FirstVisitRequest (GATE_ESTIMATE_APPROVE_PREFERRED_TIME)', () => {
     expect(firstVisitRequestSummary({ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'], window: 'morning' })).toBe('any day Mon to Sat, mornings');
     expect(firstVisitRequestSummary(null)).toBe('');
   });
+
+  it('multiHour mode shows target-timeframe note placeholder without adding one on standard mode', () => {
+    const { unmount } = render(<FirstVisitRequest token="t1" multiHour />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pick your preferred days & time of day' }));
+    expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'e.g. early January, or your pour date');
+    unmount();
+
+    render(<FirstVisitRequest token="t1" />);
+    fireEvent.click(screen.getByRole('button', { name: /None of these times work/ }));
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('placeholder');
+  });
 });
