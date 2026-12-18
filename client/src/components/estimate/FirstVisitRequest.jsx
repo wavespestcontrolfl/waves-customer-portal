@@ -83,6 +83,7 @@ const REQUEST_COPY = {
     offerStyle: secondaryButton,
     heading: 'Tell us which days work best for your visit.',
     pendingBody: 'Our office will call or text you to lock in your dedicated time block.',
+    notePlaceholder: 'e.g. early January, or your pour date',
     cancelLabel: 'Cancel',
   },
 };
@@ -115,6 +116,7 @@ function FirstVisitRequestForm({ copy, days, windowKey, note, error, ready, disa
           value={note}
           maxLength={REQUEST_NOTE_MAX}
           rows={3}
+          placeholder={copy.notePlaceholder || undefined}
           onChange={(e) => onChangeNote(e.target.value)}
           style={{ width: '100%', boxSizing: 'border-box', padding: 12, borderRadius: 10, border: '1px solid #C9C3B3', fontSize: 16, fontFamily: 'inherit', color: W.navy }}
         />

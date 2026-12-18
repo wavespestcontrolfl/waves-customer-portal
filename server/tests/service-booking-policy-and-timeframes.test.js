@@ -134,13 +134,30 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     })).toEqual({ service_id: 'svc-roach', service_key_snapshot: 'cockroach_control' });
   });
 
-  test('Slab Pre-Treat sliding scale: 30m <=250 sf + 5m per 250 sf', () => {
+  test('Slab Pre-Treat: Dec 8 sliding scale <=3,000 sf and pricing rig-refill hours >3,000 sf (6,500 sf = 271m -> 5h)', () => {
     expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 200 })).toBe(30);
     expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 250 })).toBe(30);
     expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 500 })).toBe(35);
     expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 1000 })).toBe(45);
     expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 2000 })).toBe(65);
-    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 5000 })).toBe(125);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 3000 })).toBe(85);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 5000 })).toBe(230);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 6500 })).toBe(271);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 6500, laborHrs: 4.52 })).toBe(271);
+  });
+
+  test('Whole-hour rounding (>60m blocks): :29 rounds down, :30+ rounds up', () => {
+    const { roundToNearestHour } = require('../services/pricing-engine/service-duration');
+    expect(roundToNearestHour(61)).toBe(60);
+    expect(roundToNearestHour(89)).toBe(60);
+    expect(roundToNearestHour(90)).toBe(120);
+    expect(roundToNearestHour(130)).toBe(120);
+    expect(roundToNearestHour(149)).toBe(120);
+    expect(roundToNearestHour(150)).toBe(180);
+    expect(roundToNearestHour(151)).toBe(180);
+    expect(roundToNearestHour(195)).toBe(180);
+    expect(roundToNearestHour(271)).toBe(300);
+    expect(roundToNearestHour(445)).toBe(420);
   });
 
   test('Rodent Exclusion sliding scale: 30m 1st pt, +20m pts 2-4, +15m pts 5-8, +12m pts 9+', () => {

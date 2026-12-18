@@ -7,10 +7,19 @@
  */
 
 const { BED_BUG, RODENT, SPECIALTY } = require('./constants');
+const {
+  TERMITE_BAIT_INSTALL_OFFICE_REASON,
+  roundToNearestHour,
+  multiHourMetadataFields,
+  multiHourHoldMessage,
+  buildMultiHourHoldRefusalBody,
+  buildMultiHourAcceptNotification,
+} = require('./multi-hour-hold-copy');
 
 const MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES = 120;
 const MULTI_DAY_THRESHOLD_MINUTES = 480;
 const ROUTINE_SLOT_THRESHOLD_MINUTES = 60;
+const PRESLAB_SMALL_SLAB_MAX_SQFT = 3000;
 
 const LAWN_TAPER_THRESHOLD_SQFT = 20000;
 const LAWN_BASE_MINUTES = 12;
@@ -209,21 +218,23 @@ function termiteBaitInstallMinutes(line = {}) {
     ?? positiveNumber(line.stationCount)
     ?? positiveNumber(line.installation?.stations);
   if (!stations) return positiveNumber(line.installEstimatedOnSiteMinutes);
-  return Math.round(30 + stations * 5);
+  // Owner 2026-12-18: 30m setup + 3m/station (top of industry auger range; 20 st = 90m -> 2h whole-hour block).
+  return Math.round(30 + stations * 3);
 }
 
 function trenchingOnSiteMinutes(line = {}) {
   const dirt = nonNegativeNumber(line.dirtLF);
   const concrete = nonNegativeNumber(line.concreteLF);
+  // Owner 2026-12-18: solo-tech benchmark (45m setup + 1.5m/LF dirt + 3.5m/LF concrete; 150d+50c = 445m -> 7h).
   if (dirt > 0 || concrete > 0) {
-    return Math.round(45 + dirt * 0.7 + concrete * 1.8);
+    return Math.round(45 + dirt * 1.5 + concrete * 3.5);
   }
   const perimeter = positiveNumber(line.perimeter) ?? positiveNumber(line.perimeterLF);
   if (!perimeter) return positiveNumber(line.estimatedOnSiteMinutes);
   const pct = Math.min(100, Math.max(0, nonNegativeNumber(line.concretePct)));
   const derivedConcrete = perimeter * (pct / 100);
   const derivedDirt = perimeter - derivedConcrete;
-  return Math.round(45 + derivedDirt * 0.7 + derivedConcrete * 1.8);
+  return Math.round(45 + derivedDirt * 1.5 + derivedConcrete * 3.5);
 }
 
 function parseBarrelEaveFt(line = {}) {
@@ -377,11 +388,38 @@ function foamOnSiteMinutes(line = {}) {
   return hours ? Math.round(hours * 60) : null;
 }
 
+function preSlabPricingLaborMinutes(slabSqFt) {
+  const cfg = SPECIALTY.preSlabTermiticide || {};
+  const labor = cfg.labor || {};
+  const large = cfg.largeSlabRules || {};
+  const minHrs = labor.minHours || 1;
+  const baseHrs = labor.baseHours || 0.5;
+  const perSqFt = labor.hoursPerSqFt || (1 / 1500);
+  const threshold = large.thresholdSqFt || 5000;
+  let hrs;
+  if (slabSqFt > threshold && large.rigSqFtPerHourAboveThreshold > 0) {
+    const atThreshold = baseHrs + threshold * perSqFt;
+    hrs = Math.min(large.maxHours || 16, Math.max(minHrs, atThreshold + (slabSqFt - threshold) / large.rigSqFtPerHourAboveThreshold));
+  } else {
+    hrs = Math.min(labor.maxHours || 5, Math.max(minHrs, baseHrs + slabSqFt * perSqFt));
+  }
+  return Math.round(hrs * 60);
+}
+
 function preSlabOnSiteMinutes(line = {}) {
   const slabSqFt = positiveNumber(line.slabSqFt) ?? positiveNumber(line.measurements?.slabSqFt?.value);
   if (slabSqFt) {
-    // Owner locked 2026-12-08: 30m <=250 sq ft + sliding +5m per 250 sq ft (cap 300m).
-    return Math.min(300, 30 + Math.ceil(Math.max(0, slabSqFt - 250) / 250) * 5);
+    // Owner 2026-12-08 small slabs <=3,000 sf: 30m <=250 sf + 5m per 250 sf.
+    if (slabSqFt <= PRESLAB_SMALL_SLAB_MAX_SQFT) {
+      return 30 + Math.ceil(Math.max(0, slabSqFt - 250) / 250) * 5;
+    }
+    // Owner 2026-12-18 large slabs >3,000 sf: align calendar block to pricing rig-refill hours (6,500 sf = 271m -> 5h).
+    // Preserve frozen pricing-time duration (laborHrs or mapped estimatedOnSiteMinutes, e.g. preSlabLargeRules=false) before formula fallback.
+    const hours = positiveNumber(line.laborHrs) ?? positiveNumber(line.laborHours);
+    if (hours) return Math.round(hours * 60);
+    const stamped = positiveNumber(line.estimatedOnSiteMinutes);
+    if (stamped) return Math.round(stamped);
+    return preSlabPricingLaborMinutes(slabSqFt);
   }
   const direct = positiveNumber(line.estimatedOnSiteMinutes);
   if (direct) return Math.round(direct);
@@ -536,13 +574,13 @@ function isOneTimeEngineLine(line = {}) {
 
 function isTermiteInstallPresent(line = {}, estData = {}) {
   if (!line || typeof line !== 'object' || line.monitoringOnly === true) return false;
-  const stations = positiveNumber(line.stations) ?? positiveNumber(line.stationCount);
-  if (!stations) return false;
-  const installPrice = positiveNumber(line.installation?.price)
-    ?? positiveNumber(line.installation?.retailValue)
-    ?? positiveNumber(estData?.oneTime?.tmInstall)
-    ?? positiveNumber(estData?.result?.oneTime?.tmInstall);
-  return !!(installPrice || line.ownership === 'rent' || line.installation);
+  if (line.hasTermiteInstall === true) return true;
+  if (!(positiveNumber(line.stations) ?? positiveNumber(line.stationCount))) return false;
+  return Boolean(
+    line.installation
+    || line.ownership === 'rent'
+    || positiveNumber(estData?.oneTime?.tmInstall ?? estData?.result?.oneTime?.tmInstall),
+  );
 }
 
 const PROPERTY_INPUT_KEYS = ['stories', 'roofType', 'homeSqFt', 'footprint', 'turfSf', 'lawnSqFt', 'lotSqFt', 'mosquitoTreatableSqFt'];
@@ -592,23 +630,40 @@ function isSkippableExclusionRow(row) {
     && row.component !== 'whole_home_minimum';
 }
 
+function isTermiteInstallRowForSummary(service, row) {
+  return TERMITE_INSTALL_KEYS.has(service)
+    || (service === 'termite_bait' && row._treatTermiteAsInstall === true);
+}
+
+function durationRowMinutes(row, service, property, isOneTime) {
+  const isInstall = isOneTime || (service === 'termite_bait' && row._treatTermiteAsInstall === true);
+  return estimateLineOnSiteMinutes(row, { property, isInstall });
+}
+
+function durationServiceForRow(row) {
+  if (!row || typeof row !== 'object' || row.included === true || row.onProgram === true) return null;
+  const service = inferCanonicalServiceKey(row);
+  return (!service || NON_WORK_SERVICE_KEYS.has(service)) ? null : service;
+}
+
 function summarizeDurationRows(rows, property, { isOneTime }) {
   let exclusionMax = 0;
   let totalMinutes = 0;
   let maxLineMinutes = 0;
+  let hasTermiteBaitInstall = false;
   const lines = [];
 
   for (const row of rows) {
-    if (!row || typeof row !== 'object' || row.included === true || row.onProgram === true) continue;
-    const service = inferCanonicalServiceKey(row);
-    if (!service || NON_WORK_SERVICE_KEYS.has(service)) continue;
+    const service = durationServiceForRow(row);
+    if (!service) continue;
     if (service === 'rodent_exclusion' || service === 'exclusion') {
-      if (isSkippableExclusionRow(row)) continue;
-      exclusionMax = Math.max(exclusionMax, estimateLineOnSiteMinutes(row, { property, isInstall: isOneTime }) || 0);
+      if (!isSkippableExclusionRow(row)) {
+        exclusionMax = Math.max(exclusionMax, estimateLineOnSiteMinutes(row, { property, isInstall: isOneTime }) || 0);
+      }
       continue;
     }
-    const isInstall = isOneTime || (service === 'termite_bait' && row._treatTermiteAsInstall === true);
-    const mins = estimateLineOnSiteMinutes(row, { property, isInstall });
+    if (isTermiteInstallRowForSummary(service, row)) hasTermiteBaitInstall = true;
+    const mins = durationRowMinutes(row, service, property, isOneTime);
     if (!(mins > 0)) continue;
     totalMinutes += mins;
     maxLineMinutes = Math.max(maxLineMinutes, mins);
@@ -621,7 +676,7 @@ function summarizeDurationRows(rows, property, { isOneTime }) {
     lines.push({ service: 'rodent_exclusion', name: 'Rodent Exclusion', minutes: exclusionMax });
   }
 
-  return { totalMinutes, maxLineMinutes, lines };
+  return { totalMinutes, maxLineMinutes, lines, hasTermiteBaitInstall };
 }
 
 function isActiveRecurringRow(row, removed) {
@@ -885,27 +940,28 @@ function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
       showOneTimeOption,
       firstVisitService: options.firstVisitService,
     });
-  const { totalMinutes, maxLineMinutes, lines } = summarizeDurationRows(rows, property, {
+  const { totalMinutes, maxLineMinutes, lines, hasTermiteBaitInstall } = summarizeDurationRows(rows, property, {
     isOneTime: serviceMode === 'one_time',
   });
 
   const onSiteMinutes = totalMinutes > 0 ? Math.round(totalMinutes) : null;
   const hasBigLine = maxLineMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES;
   const isOneTime = serviceMode === 'one_time';
-  const exceedsSelfBookCutoff = isOneTime
-    ? (onSiteMinutes || 0) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES
-    : (hasBigLine && (onSiteMinutes || 0) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES);
-
   const effectiveVisitMinutes = isOneTime ? onSiteMinutes : (hasBigLine ? onSiteMinutes : null);
   const slotMinutes = effectiveVisitMinutes && effectiveVisitMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES
-    ? roundUpToQuarterHour(effectiveVisitMinutes)
+    ? roundToNearestHour(effectiveVisitMinutes)
     : null;
+  const bookedMinutes = slotMinutes || onSiteMinutes || 0;
+  const exceedsSelfBookCutoff = isOneTime
+    ? bookedMinutes > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES
+    : (hasBigLine && bookedMinutes > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES);
 
   return {
     onSiteMinutes,
     slotMinutes,
     maxLineMinutes: maxLineMinutes > 0 ? Math.round(maxLineMinutes) : null,
     exceedsSelfBookCutoff,
+    hasTermiteBaitInstall,
     multiDay: (onSiteMinutes || 0) > MULTI_DAY_THRESHOLD_MINUTES,
     lines,
   };
@@ -957,6 +1013,19 @@ function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall 
   return candidates.length > 0 ? Math.max(...candidates) : null;
 }
 
+function buildMultiHourOfficeVerdict(summary) {
+  const baitInstallOfficeHold = summary.hasTermiteBaitInstall === true;
+  const exceeds = summary.exceedsSelfBookCutoff === true;
+  const officeScheduleReason = !exceeds && baitInstallOfficeHold ? TERMITE_BAIT_INSTALL_OFFICE_REASON : null;
+  return {
+    multiHourOfficeSchedule: exceeds || baitInstallOfficeHold,
+    ...(officeScheduleReason ? { officeScheduleReason } : {}),
+    onSiteMinutes: summary.onSiteMinutes,
+    slotMinutes: summary.slotMinutes,
+    multiDay: summary.multiDay === true,
+  };
+}
+
 function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, options = {}) {
   const estData = estDataOverride ? parseEstimateDataSafe(estDataOverride) : parseEstimateDataSafe(estimate?.estimate_data);
   const pricingAuthority = options.pricingAuthority ?? estimate?.pricing_authority ?? estimate?.pricingAuthority ?? null;
@@ -974,12 +1043,7 @@ function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, 
     showOneTimeOption,
     estimate,
   });
-  return {
-    multiHourOfficeSchedule: summary.exceedsSelfBookCutoff === true,
-    onSiteMinutes: summary.onSiteMinutes,
-    slotMinutes: summary.slotMinutes,
-    multiDay: summary.multiDay === true,
-  };
+  return buildMultiHourOfficeVerdict(summary);
 }
 
 function findExclusionJobMinutes(lineItems) {
@@ -1036,14 +1100,6 @@ function stampLineItemDurations(lineItems = [], property = {}) {
   return lineItems;
 }
 
-function multiHourMetadataFields(check = {}) {
-  const minutes = positiveNumber(check.slotMinutes) ?? positiveNumber(check.onSiteMinutes) ?? positiveNumber(check.estimatedMinutes);
-  const fields = {};
-  if (minutes) fields.estimatedMinutes = Math.round(minutes);
-  if (check.multiDay === true) fields.multiDay = true;
-  return fields;
-}
-
 function durationMetadataFields(minutes, { multiDayFlag = true } = {}) {
   const n = positiveNumber(minutes);
   if (!n) return {};
@@ -1082,7 +1138,7 @@ function resolveAdminScheduleLineDuration(line, matched, estimate, kind, duratio
     pricingAuthority,
   });
   const isBig = Number(engineMinutes) > ROUTINE_SLOT_THRESHOLD_MINUTES;
-  const engineSlot = isBig ? roundUpToQuarterHour(engineMinutes) : 0;
+  const engineSlot = isBig ? roundToNearestHour(engineMinutes) : 0;
   const duration = Math.max(Number(catalogDuration) || 0, engineSlot) || null;
   if (isExclusion && durationState) durationState.exclusionAllocated = true;
   return {
@@ -1092,44 +1148,32 @@ function resolveAdminScheduleLineDuration(line, matched, estimate, kind, duratio
   };
 }
 
+function containerHasTermiteInstall(container, estData) {
+  if (!container || typeof container !== 'object') return false;
+  const tmInstall = container.oneTime?.tmInstall ?? container.results?.oneTime?.tmInstall;
+  if (positiveNumber(tmInstall) || findMappedTermiteInstallRow(container)) return true;
+  return Array.isArray(container.lineItems)
+    && container.lineItems.some((li) => inferCanonicalServiceKey(li) === 'termite_bait' && isTermiteInstallPresent(li, estData));
+}
+
 function hasTermiteInstallLine(row = {}, estData = {}, pricingAuthority = null) {
-  if (positiveNumber(row.stations)) return true;
-  const container = authoritativeContainerFor(estData, pricingAuthority) || estData;
-  if (positiveNumber(container?.oneTime?.tmInstall) || positiveNumber(container?.results?.oneTime?.tmInstall)) return true;
-  if (findMappedTermiteInstallRow(container)) return true;
-  const lines = Array.isArray(container?.lineItems) ? container.lineItems : [];
-  return lines.some((li) => inferCanonicalServiceKey(li) === 'termite_bait' && isTermiteInstallPresent(li, estData));
+  if (row && row.monitoringOnly === true) return false;
+  if (row && (row.hasTermiteInstall === true || positiveNumber(row.stations))) return true;
+  return containerHasTermiteInstall(authoritativeContainerFor(estData, pricingAuthority) || estData, estData);
 }
 
 function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey = '', { capacityLive = false, pricingAuthority = null } = {}) {
   const explicit = positiveNumber(row.estimatedDurationMinutes)
     ?? positiveNumber(row.estimated_duration_minutes)
     ?? positiveNumber(row.durationMinutes);
-  if (capacityLive && explicit) return explicit;
   if (explicit && explicit > ROUTINE_SLOT_THRESHOLD_MINUTES) {
-    return capacityLive ? Math.ceil(explicit) : roundUpToQuarterHour(explicit);
+    return roundToNearestHour(explicit);
   }
+  if (capacityLive && explicit) return explicit;
   const isInstall = serviceKey === 'termite_bait' && hasTermiteInstallLine(row, estData, pricingAuthority);
   const calibrated = resolveDurationForMappedLine(row, estData, { isInstall, pricingAuthority });
   if (!calibrated || calibrated <= ROUTINE_SLOT_THRESHOLD_MINUTES) return null;
-  return capacityLive ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated);
-}
-
-function buildMultiHourAcceptNotification({ customerName = '', serviceLabel = 'One-time service', waveguardTier = 'Bronze', monthlyText = '', proposedNote = '', treatAsOneTime = false, multiHourMinutes = null, multiHourMultiDay = false } = {}) {
-  const planLabel = treatAsOneTime ? serviceLabel : `${waveguardTier} WaveGuard ${monthlyText}${proposedNote}`;
-  const customerPlanLabel = treatAsOneTime ? serviceLabel : `${waveguardTier} WaveGuard plan`;
-  const hours = multiHourMinutes ? Math.round((Number(multiHourMinutes) / 60) * 10) / 10 : null;
-  const hoursLabel = hours ? `${hours} hr${hours === 1 ? '' : 's'}` : 'multi-hour';
-  const multiDayTag = multiHourMultiDay ? ', multi-day' : '';
-  return {
-    adminTitle: `${treatAsOneTime ? 'One-time estimate' : 'Estimate'} accepted (schedule block): ${customerName}`,
-    adminBody: `${planLabel} approved (est. ${hoursLabel}${multiDayTag}). Held from self-booking (>2h) — call to schedule a dedicated block.`,
-    adminNext: `Next: call to schedule this ${hoursLabel} job`,
-    adminDoneWhen: 'visit_booked',
-    customerTitle: treatAsOneTime ? 'One-time service approved' : 'Estimate approved',
-    customerBody: `Your ${customerPlanLabel} estimate is approved. A Waves team member will call to schedule a dedicated time block for your service.`,
-    customerLink: '/?tab=schedule',
-  };
+  return roundToNearestHour(calibrated);
 }
 
 const ONE_TIME_SNAPSHOT_RE = /^one_time_|^area_addon_|install|exclusion|sanitation|trapping|trench|liquid|bora|pre_slab|bed_bug|flea|wasp|roach|dethatch|plugging|top_dress|foam_drill|dead_animal|stinging/;
@@ -1298,7 +1342,9 @@ module.exports = {
   MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES,
   MULTI_DAY_THRESHOLD_MINUTES,
   ROUTINE_SLOT_THRESHOLD_MINUTES,
+  TERMITE_BAIT_INSTALL_OFFICE_REASON,
   roundUpToQuarterHour,
+  roundToNearestHour,
   estimateLineOnSiteMinutes,
   estimateInstallOnSiteMinutes,
   estimateVisitDurationSummary,
@@ -1308,6 +1354,8 @@ module.exports = {
   buildEstimatedLaborReport,
   attachDurationLaborReports,
   multiHourMetadataFields,
+  multiHourHoldMessage,
+  buildMultiHourHoldRefusalBody,
   durationMetadataFields,
   mappedBigJobDurationFields,
   resolveAdminScheduleLineDuration,

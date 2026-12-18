@@ -5148,14 +5148,18 @@ function AcceptanceModeCard({ acceptance }) {
     );
   }
   if (acceptance.mode === 'multi_hour_office_schedule') {
+    const isBaitInstall = acceptance.reason === 'termite_bait_install_office_schedule';
     return (
       <div style={estimateCard()}>
         <div style={{ fontSize: 20, fontWeight: 700, color: ESTIMATE_TEXT, marginBottom: 8 }}>
-          Approve online — our office will schedule your visit.
+          {isBaitInstall
+            ? 'Approve online — our office will schedule your installation.'
+            : 'Approve online — our office will schedule your visit.'}
         </div>
         <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-          This service takes over 2 hours, so we reserve a dedicated time block rather than a standard
-          arrival window. Approve below and a Waves team member will call to schedule your visit.
+          {isBaitInstall
+            ? 'We confirm station inventory and your yard layout before locking in your installation time. Approve below and a Waves team member will call to schedule your visit.'
+            : 'This service takes over 2 hours, so we reserve a dedicated time block rather than a standard arrival window. Approve below and a Waves team member will call to schedule your visit.'}
         </div>
       </div>
     );
@@ -5185,6 +5189,14 @@ function AcceptanceModeCard({ acceptance }) {
       </a>
     </div>
   );
+}
+
+function SlotPickerFooter({ acceptance, token, serviceMode, selectedSlotId, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
+  if (acceptance.mode === 'multi_hour_office_schedule') {
+    return <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={onSent} />;
+  }
+  if (!firstVisitRequestOffered || serviceMode === 'one_time' || selectedSlotId || existingAppointment) return null;
+  return <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={onSent} />;
 }
 
 function AcceptanceFallbackSection({ acceptance, token, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
@@ -6569,6 +6581,36 @@ function AuthoredProposalExclusionCard({ studio, address }) {
 const sameDayCreditAcceptField = (data) => (data?.estimate?.sameDayCreditActive !== undefined ? { acceptedSameDayCreditActive: data.estimate.sameDayCreditActive } : {});
 const isRefreshableTermsOrCredit409 = (code) => code === 'TERMS_VERSION_STALE' || code === 'SAME_DAY_CREDIT_EXPIRED';
 
+function toMultiHourAcceptance(base, src) {
+  return {
+    ...base,
+    mode: 'multi_hour_office_schedule',
+    ctaLabel: 'Approve estimate',
+    reason: src.reason || null,
+    ...(src.estimatedMinutes ? { estimatedMinutes: src.estimatedMinutes } : {}),
+    ...(src.multiDay === true ? { multiDay: true } : {}),
+  };
+}
+
+function resolveEffectiveAcceptance(rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride) {
+  let resolved = rawAcceptance;
+  if (modeMultiHourOverride) {
+    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+      resolved = toMultiHourAcceptance(rawAcceptance, modeMultiHourOverride);
+    } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+      resolved = { ...rawAcceptance, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment', reason: null };
+    }
+  }
+  if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
+    return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment', reason: null };
+  }
+  if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling
+    && (resolved.mode === 'standard_slot_pick' || resolved.mode === 'multi_hour_office_schedule')) {
+    return toMultiHourAcceptance(resolved, slotMultiHourOverride);
+  }
+  return resolved;
+}
+
 function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = null }) {
   const { token } = useParams();
   // Root subscription to the module-global glass-copy flag: a change
@@ -7059,39 +7101,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const services = useMemo(() => pricingServices(data?.pricing), [data]);
   const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
   const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
-  const acceptance = useMemo(() => {
-    let resolved = rawAcceptance;
-    if (modeMultiHourOverride) {
-      if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
-        resolved = {
-          ...rawAcceptance,
-          mode: 'multi_hour_office_schedule',
-          ctaLabel: 'Approve estimate',
-          ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
-          ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
-        };
-      } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
-        resolved = {
-          ...rawAcceptance,
-          mode: 'standard_slot_pick',
-          ctaLabel: 'Pick appointment',
-        };
-      }
-    }
-    if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
-      return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment' };
-    }
-    if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling && resolved.mode === 'standard_slot_pick') {
-      return {
-        ...resolved,
-        mode: 'multi_hour_office_schedule',
-        ctaLabel: 'Approve estimate',
-        ...(slotMultiHourOverride.estimatedMinutes ? { estimatedMinutes: slotMultiHourOverride.estimatedMinutes } : {}),
-        ...(slotMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
-      };
-    }
-    return resolved;
-  }, [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride]);
+  const acceptance = useMemo(
+    () => resolveEffectiveAcceptance(rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride),
+    [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride],
+  );
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
@@ -11370,7 +11383,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const bookingContent = (
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !treatTodayView.hasPick ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
+            {canShowSlotPicker && pickTimePrompt > 0 && !treatTodayView.hasPick ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
             <OnsiteTreatTodayCard offer={treatTodayView.cardOffer} selected={Boolean(treatToday.selectedId)} disabled={ctaPhase === 'submitting'} onSelectToday={treatToday.selectToday} onPickOtherDay={treatToday.pickOtherDay} />
             {treatTodayView.showPicker ? (
               <div aria-disabled={ctaPhase === 'submitting' || undefined} style={ctaPhase === 'submitting' ? { pointerEvents: 'none', opacity: 0.65 } : undefined}>
@@ -11409,9 +11422,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   // A refused plan quote from a slot read (codex pre-push P1): the same banner.
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
                 />
-                {firstVisitRequestOffered && serviceMode !== 'one_time' && !selectedSlotId && !existingAppointment ? (
-                  <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={setSentFirstVisitRequest} />
-                ) : null}
+                <SlotPickerFooter acceptance={acceptance} token={token} serviceMode={serviceMode} selectedSlotId={selectedSlotId} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
               </div>
             ) : (
               <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />

@@ -587,13 +587,13 @@ function deadAnimalProfileFields(service, item) {
 // dropping back to the 60m catalog default.
 function calibratedOneTimeProfileFields(service, item, estData, rowAuthority) {
   if (ON_SITE_MINUTE_ENGINE_KEYS.has(service)) return {};
-  const { resolveDurationForMappedLine, roundUpToQuarterHour, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('./pricing-engine/service-duration');
+  const { resolveDurationForMappedLine, roundToNearestHour, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('./pricing-engine/service-duration');
   const calibrated = resolveDurationForMappedLine(item, estData, {
     isInstall: true,
     pricingAuthority: rowAuthority?.pricingAuthority ?? null,
   });
   if (!calibrated || calibrated <= ROUTINE_SLOT_THRESHOLD_MINUTES) return {};
-  return { durationMinutes: capacityEnabled() ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated) };
+  return { durationMinutes: roundToNearestHour(calibrated) };
 }
 
 // Billable one-time services for a one-time accept, so the reserved appointment's
@@ -910,12 +910,10 @@ function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null
     duration = Math.max(duration, capacityEnabled() ? Math.ceil(floor) : Math.ceil(floor / 15) * 15);
   }
   if (estData) {
-    const { estimateVisitDurationSummary } = require('./pricing-engine/service-duration');
+    const { estimateVisitDurationSummary, roundToNearestHour } = require('./pricing-engine/service-duration');
     const summary = estimateVisitDurationSummary(estData, { serviceMode: 'one_time', pricingAuthority, showOneTimeOption });
     if (summary.onSiteMinutes && summary.onSiteMinutes > 60) {
-      const calibrated = capacityEnabled()
-        ? Math.ceil(summary.onSiteMinutes)
-        : (summary.slotMinutes || Math.ceil(summary.onSiteMinutes / 15) * 15);
+      const calibrated = summary.slotMinutes || roundToNearestHour(summary.onSiteMinutes);
       duration = Math.max(duration, calibrated);
     }
   }

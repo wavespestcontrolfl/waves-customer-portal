@@ -6190,8 +6190,8 @@ function priceTermiteBait(property, options = {}) {
     perimeterSource: perimeterResolution.source,
     perimeterWasManualOverride: perimeterResolution.wasManualOverride,
     stations,
-    // Install visit duration ONLY (30 + stations * 5); quarterly monitoring checks remain untouched at catalog default.
-    installEstimatedOnSiteMinutes: Math.round(30 + stations * 5),
+    // Install visit duration ONLY (30 + stations * 3); quarterly monitoring checks remain untouched at catalog default.
+    installEstimatedOnSiteMinutes: require('./service-duration')._internals.termiteBaitInstallMinutes({ stations }),
     measurements: {
       footprintSqFt: measurementObject(footprintResolution.value, footprintResolution.source),
       perimeterLF: measurementObject(perimeter, perimeterResolution.source),
@@ -8080,7 +8080,7 @@ function priceTrenching(property = {}, options = {}, replay, renewalReplay) {
     : uniqueList(manualReviewReasons);
 
   const trenchingDurationFields = require('./service-duration').durationMetadataFields(
-    Math.round(45 + measurements.dirtLF * 0.7 + measurements.concreteLF * 1.8),
+    require('./service-duration')._internals.trenchingOnSiteMinutes({ dirtLF: measurements.dirtLF, concreteLF: measurements.concreteLF }),
   );
 
   return {
@@ -8721,7 +8721,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     fullContainerProductCost: roundMoney(fullContainerProductCost),
     laborHrs: roundMoney(laborHrs),
     // Read-only calibrated duration by treated slabSqFt (never mutates laborCost or customer price).
-    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt }),
+    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt, laborHrs }),
     laborCost: roundMoney(laborCost),
     complianceAdminCost: roundMoney(complianceAdminCost),
     driveCost: roundMoney(driveCost),

@@ -517,7 +517,6 @@ async function slotBrowseRefusal(estimate) {
   return null;
 }
 
-const MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE = 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.';
 
 async function hasLinkedUpcomingAppointmentForEstimate(estimate, estData) {
   if (typeof findLinkedUpcomingAppointment !== 'function') return false;
@@ -527,49 +526,42 @@ async function hasLinkedUpcomingAppointmentForEstimate(estimate, estData) {
   return !!(await findLinkedUpcomingAppointment(estimate, estData, serviceModes ? { serviceModes } : {}));
 }
 
+function multiHourChooserMetadata(estimate, opts) {
+  try {
+    const slotAvail = require('../services/estimate-slot-availability');
+    const p = slotAvail.resolveEstimateSlotProfile(estimate, opts);
+    if (p?.firstVisitChoices?.length > 1) {
+      return { metadata: { serviceProfile: { firstVisitChoices: p.firstVisitChoices, selectedFirstService: p.selectedFirstService } } };
+    }
+  } catch { /* fail-open on mocked unit suites */ }
+  return {};
+}
+
 function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selectedFrequency = '', serviceCadences = undefined, firstVisitService = undefined, browse = false } = {}) {
   const estData = parseEstimateData(estimate);
   if (isCommercialAutoEstimate(estimate) || isRodentGuaranteeOnlyEstimate(estimate, estData)) return null;
-  const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
-  const check = evaluateMultiHourOfficeSchedule(estimate, estData, {
-    serviceMode,
-    selectedFrequency,
-    serviceCadences,
-    ...(firstVisitService ? { firstVisitService } : {}),
-  });
+  const {
+    evaluateMultiHourOfficeSchedule,
+    multiHourMetadataFields,
+    multiHourHoldMessage,
+    buildMultiHourHoldRefusalBody,
+  } = require('../services/pricing-engine/service-duration');
+  const opts = { serviceMode, selectedFrequency, serviceCadences, ...(firstVisitService ? { firstVisitService } : {}) };
+  const check = evaluateMultiHourOfficeSchedule(estimate, estData, opts);
   if (!check.multiHourOfficeSchedule) return null;
-  const durationFields = {
-    ...(check.slotMinutes || check.onSiteMinutes ? { estimatedMinutes: check.slotMinutes || check.onSiteMinutes } : {}),
-    ...(check.multiDay ? { multiDay: true } : {}),
-  };
   if (browse) {
-    let chooserMeta = {};
-    try {
-      const slotAvail = require('../services/estimate-slot-availability');
-      const p = slotAvail.resolveEstimateSlotProfile(estimate, { serviceMode, selectedFrequency, serviceCadences, firstVisitService });
-      if (p?.firstVisitChoices?.length > 1) {
-        chooserMeta = { metadata: { serviceProfile: { firstVisitChoices: p.firstVisitChoices, selectedFirstService: p.selectedFirstService } } };
-      }
-    } catch { /* fail-open on mocked unit suites */ }
     return {
       status: 200,
       body: {
         primary: [], expander: [], availableSlots: [], summary: null,
         multiHourManualScheduling: true,
-        ...durationFields,
-        ...chooserMeta,
-        message: MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE,
+        ...multiHourMetadataFields(check),
+        ...multiHourChooserMetadata(estimate, opts),
+        message: multiHourHoldMessage(check),
       },
     };
   }
-  return {
-    status: 409,
-    body: {
-      error: MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE,
-      multiHourManualScheduling: true,
-      ...durationFields,
-    },
-  };
+  return { status: 409, body: buildMultiHourHoldRefusalBody(check) };
 }
 
 router.get('/:token/available-slots', async (req, res) => {
