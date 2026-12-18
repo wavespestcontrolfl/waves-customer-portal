@@ -99,8 +99,7 @@ describe('lifecycle (payment.*) emails that carry a pay / update-card link', () 
     expect(filesMatching(/\.sendPaymentRetryNotice\(|\.sendPaymentMethodExpiring\(|\.sendPaymentFailed\(|\.sendAchFailureNotice\(/)).toEqual([
       'routes/stripe-webhook.js', // sendPaymentFailed + sendAchFailureNotice (the four payment.ach_* emails): customerInitiated from the PI's own markers
       'services/autopay-notifications.js', // sendPaymentMethodExpiring
-      'services/billing-cron.js', // sendPaymentRetryNotice (via billing-retry-email-obligation)
-      'services/billing-retry-email-obligation.js',
+      'services/billing-retry-email-obligation.js', // sendPaymentRetryNotice + sendPaymentFailed (also serves billing-cron legacy fallback via dispatchLegacyFailureEmail)
       'services/workflows/payment-expiry.js',
     ]);
   });

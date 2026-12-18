@@ -15,8 +15,14 @@
  *    and dunning collects — arming would double-collect);
  *  - non-monthly PIs and rows that were already 'failed' (sync lane, the
  *    cron armed those) are untouched;
- *  - 3 prior attempts = ladder exhausted (mirrors the sweep's
- *    retry_count < 3 window) — no re-arm;
+ *  - 2 prior failed attempts on ACH = NACHA 2-retry cap reached (3 total
+ *    attempts max): routes immediately to terminal finalization (`ach_no_retry`
+ *    + `ach_cap_exhausted`) instead of arming another +2d bank debit;
+ *  - non-insufficient_funds ACH returns (account_closed, debit_not_authorized,
+ *    missing code) never arm a 2-day bank retry; they park with ach_no_retry
+ *    and Day-6 grace so processPaymentRetries finalizes without re-debiting;
+ *  - failed ACH intents missing last_payment_error.payment_method still enter
+ *    the ACH allowlist/cap via payment_method_types or payment_methods lookup;
  *  - arming is idempotent (whereNull guards) under webhook redelivery;
  *  - the invoice-link lookup FAILS CLOSED (Codex #2822 P1): a transient
  *    DB error rejects the handler (webhook 500s, Stripe redelivers)
@@ -80,7 +86,9 @@ function resetMockState() {
     webhookEvent: null,
     failInvoiceLookup: false, // invoices .first() throws (fail-closed path)
     priorFailedCount: 0,   // payments count() result (prior attempts)
+    priorAchFailedCount: null, // optional separate count for bank-only prior attempts
     customer: { id: 'cust-1', first_name: 'Pat', phone: '+15550001111' },
+    paymentMethodRow: null, // payment_methods .first() lookup
     recentFailures: 1,     // ach_failure_log count inside the trx
     updates: [],           // { table, wheres, patch } outside transactions
     trxUpdates: [],
@@ -104,8 +112,11 @@ function mockMakeBuilder(table, sink) {
   b.columnInfo = async () => ({ stripe_event_id: {} });
   b.first = async () => {
     if (table === 'stripe_webhook_events') return mockState.webhookEvent;
+    const hasBankFilter = b._wheres.some((w) => w && w.whereRaw && String(w.whereRaw[0] || '').includes('us_bank_account'));
     if (table === 'payments') {
-      if (b._counted) return { cnt: mockState.priorFailedCount };
+      if (b._counted) {
+        return { cnt: hasBankFilter && mockState.priorAchFailedCount != null ? mockState.priorAchFailedCount : mockState.priorFailedCount };
+      }
       const wantsProcessing = b._wheres.some((w) => w && w.status === 'processing');
       if (wantsProcessing) return mockState.processingRow;
       return mockState.paymentRow;
@@ -115,6 +126,7 @@ function mockMakeBuilder(table, sink) {
       return mockState.invoiceRow;
     }
     if (table === 'customers') return mockState.customer;
+    if (table === 'payment_methods') return mockState.paymentMethodRow;
     if (table === 'ach_failure_log') {
       if (b._counted) return { cnt: mockState.recentFailures };
       return null;
@@ -266,13 +278,123 @@ describe('async monthly-autopay bounce arming', () => {
     expect(armUpdates()).toHaveLength(0);
   });
 
-  test('ladder position carries prior failed attempts for the obligation month', async () => {
-    mockState.priorFailedCount = 2;
+  test('ladder position carries prior failed attempts for the obligation month (1 prior -> 2nd ACH retry)', async () => {
+    mockState.priorFailedCount = 1;
     await armMonthlyAutopayRetryForAsyncFailure(achBouncePI(), processingRow());
 
     const arms = armUpdates();
     expect(arms).toHaveLength(1);
+    expect(arms[0].patch.retry_count).toBe(1);
+  });
+
+  test('3 prior attempts on ACH (ladder exhausted) stamps ladder_exhausted=true so even a fallback card cannot run a 4th retry', async () => {
+    mockState.priorFailedCount = 3;
+    mockState.priorAchFailedCount = 1;
+    await armMonthlyAutopayRetryForAsyncFailure(achBouncePI(), processingRow({ payment_method_id: 'pm-bank-1' }));
+
+    const arms = armUpdates();
+    expect(arms).toHaveLength(1);
+    const db = require('../models/db');
+    const stamped = JSON.parse(db.raw.mock.calls[db.raw.mock.calls.length - 1][1][0]);
+    expect(stamped).toMatchObject({ ach_no_retry: true, ladder_exhausted: true });
+  });
+
+  test('2 prior card failures do NOT consume the ACH retry allowance (0 prior ACH attempts still arms ACH retry)', async () => {
+    mockState.priorFailedCount = 2;
+    mockState.priorAchFailedCount = 0;
+    const before = Date.now();
+    await armMonthlyAutopayRetryForAsyncFailure(achBouncePI(), processingRow());
+
+    const arms = armUpdates();
+    expect(arms).toHaveLength(1);
+    // +2 days normal ACH retry (NOT capped immediately)
+    const nextRetryMs = new Date(arms[0].patch.next_retry_at).getTime();
+    const twoDays = 2 * 24 * 60 * 60 * 1000;
+    expect(nextRetryMs - before).toBeGreaterThanOrEqual(twoDays - 60 * 1000);
+    expect(nextRetryMs - before).toBeLessThanOrEqual(twoDays + 60 * 1000);
+  });
+
+  test('2 prior ACH attempts = NACHA 2-retry cap reached: routes to immediate terminal finalization (ach_no_retry + ach_cap_exhausted), NOT a +2d bank retry', async () => {
+    mockState.priorFailedCount = 2;
+    const before = Date.now();
+    await armMonthlyAutopayRetryForAsyncFailure(achBouncePI(), processingRow({ payment_method_id: 'pm-bank-1' }));
+
+    const arms = armUpdates();
+    expect(arms).toHaveLength(1);
     expect(arms[0].patch.retry_count).toBe(2);
+    // Due immediately for next sweep's pre-charge finalization (NOT +2 days out).
+    expect(Math.abs(new Date(arms[0].patch.next_retry_at).getTime() - before)).toBeLessThan(60 * 1000);
+    const db = require('../models/db');
+    const lastRawCall = db.raw.mock.calls[db.raw.mock.calls.length - 1];
+    const stamped = JSON.parse(lastRawCall[1][0]);
+    expect(stamped).toMatchObject({ ach_no_retry: true, ach_cap_exhausted: true, hard_decline_pm_id: 'pm-bank-1' });
+  });
+
+  test('failed ACH intent missing last_payment_error.payment_method still enforces ACH policy via payment_method_types or payment_methods lookup', async () => {
+    const { isAchPaymentIntent } = require('../services/stripe-invoice-state');
+    isAchPaymentIntent.mockReturnValue(false);
+    try {
+      // Case 1: single-type payment_method_types: ['us_bank_account']
+      mockState.updates = [];
+      mockState.priorFailedCount = 0;
+      const incompletePi = achBouncePI({
+        status: 'requires_payment_method',
+        payment_method_types: ['us_bank_account'],
+        last_payment_error: { message: 'Account closed', code: 'account_closed' },
+      });
+      await armMonthlyAutopayRetryForAsyncFailure(incompletePi, processingRow());
+      const db = require('../models/db');
+      const stamped1 = JSON.parse(db.raw.mock.calls[db.raw.mock.calls.length - 1][1][0]);
+      expect(stamped1).toMatchObject({ ach_no_retry: true, hard_decline_code: 'account_closed' });
+
+      // Case 2: payment_method_types omitted -> falls back to payment_methods row lookup
+      mockState.updates = [];
+      mockState.paymentMethodRow = { method_type: 'us_bank_account' };
+      const minimalPi = achBouncePI({
+        status: 'requires_payment_method',
+        payment_method_types: ['card', 'us_bank_account'],
+        last_payment_error: { message: 'Debit not authorized', code: 'debit_not_authorized' },
+      });
+      await armMonthlyAutopayRetryForAsyncFailure(minimalPi, processingRow({ payment_method_id: 'pm-bank-lookup' }));
+      const stamped2 = JSON.parse(db.raw.mock.calls[db.raw.mock.calls.length - 1][1][0]);
+      expect(stamped2).toMatchObject({ ach_no_retry: true, hard_decline_code: 'debit_not_authorized' });
+    } finally {
+      isAchPaymentIntent.mockReturnValue(true);
+    }
+  });
+
+  test('permanent ACH return (account_closed / debit_not_authorized / missing code) parks with ach_no_retry + Day-6 grace instead of a +2d bank retry', async () => {
+    for (const code of ['account_closed', 'debit_not_authorized', null]) {
+      mockState.updates = [];
+      mockState.priorFailedCount = 0;
+      const before = Date.now();
+      const pi = achBouncePI({
+        last_payment_error: {
+          message: 'Bank account cannot be debited.',
+          ...(code ? { code } : {}),
+          payment_method: { id: 'pm_bank_1', type: 'us_bank_account' },
+        },
+      });
+      await armMonthlyAutopayRetryForAsyncFailure(pi, processingRow({ payment_method_id: 'pm-row-1' }));
+
+      const arms = armUpdates();
+      expect(arms).toHaveLength(1);
+      // Day-6 grace (~6 days - 1 hour), NOT the 2-day bank retry cadence.
+      const nextRetryMs = new Date(arms[0].patch.next_retry_at).getTime();
+      const fiveDays = 5 * 24 * 60 * 60 * 1000;
+      const sixDays = 6 * 24 * 60 * 60 * 1000;
+      expect(nextRetryMs - before).toBeGreaterThanOrEqual(fiveDays);
+      expect(nextRetryMs - before).toBeLessThanOrEqual(sixDays);
+      // Metadata merge stamps ach_no_retry + failing PM ids via db.raw.
+      const db = require('../models/db');
+      const lastRawCall = db.raw.mock.calls[db.raw.mock.calls.length - 1];
+      expect(lastRawCall[0]).toContain("COALESCE(metadata, '{}'::jsonb) || ?::jsonb");
+      const stamped = JSON.parse(lastRawCall[1][0]);
+      expect(stamped.ach_no_retry).toBe(true);
+      expect(stamped.hard_decline_code).toBe(code || 'unknown');
+      expect(stamped.hard_decline_pm_id).toBe('pm-row-1');
+      expect(stamped.hard_decline_stripe_pm_id).toBe('pm_bank_1');
+    }
   });
 
   test('a never-attempted collections-hold placeholder does not count toward the ladder position', async () => {
@@ -288,11 +410,19 @@ describe('async monthly-autopay bounce arming', () => {
     }
   });
 
-  test('3 prior attempts = ladder exhausted (mirrors the sweep\'s retry_count < 3 bound) — no re-arm', async () => {
-    mockState.priorFailedCount = 3;
-    await armMonthlyAutopayRetryForAsyncFailure(achBouncePI(), processingRow());
-
-    expect(armUpdates()).toHaveLength(0);
+  test('3 prior non-ACH attempts = ladder exhausted (mirrors the sweep\'s retry_count < 3 bound) — no re-arm', async () => {
+    const { isAchPaymentIntent } = require('../services/stripe-invoice-state');
+    isAchPaymentIntent.mockReturnValue(false);
+    try {
+      mockState.priorFailedCount = 3;
+      const cardBouncePi = achBouncePI({
+        last_payment_error: { message: 'declined', code: 'card_declined', payment_method: { type: 'card' } },
+      });
+      await armMonthlyAutopayRetryForAsyncFailure(cardBouncePi, processingRow());
+      expect(armUpdates()).toHaveLength(0);
+    } finally {
+      isAchPaymentIntent.mockReturnValue(true);
+    }
   });
 
   test('invoice-link lookup error fails closed: rejects for redelivery, never arms, no status flip', async () => {
