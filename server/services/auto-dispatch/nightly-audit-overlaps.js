@@ -4,14 +4,15 @@
 const { toDateStr } = require('./dates');
 const { samePlace } = require('./current-conflict');
 const RouteOptimizer = require('../route-optimizer');
-const { currentOrder, effectiveWindowRange, simulateArrivalRoute, baseWorkDuration, workDuration, startCoVisitChain, advanceCoVisit, effectivePremise } = require('../route-reorder-window-fit');
+const { currentOrder, effectiveWindowRange, simulateArrivalRoute, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
 const { allocationKey } = require('../scheduling/visit-capacity');
+const { plannedWorkMinutes } = require('../scheduling/planning-minutes');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { parseHHMM } = require('../scheduling/window-rules');
 const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const sharedWindows = require('../scheduling/shared-arrival-windows');
-const { ARRIVAL_MARGIN_MIN, SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords, collapsePhysicalStops, checkSharedHourOccupancy, isHardConflictRow, routeFitsSharedHour } = sharedWindows;
+const { ARRIVAL_MARGIN_MIN, SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords, collapsePhysicalStops, checkSharedHourOccupancy, arrivalsKeepMargin, isHardConflictRow, routeFitsSharedHour } = sharedWindows;
 const OCCUPANCY_FAIL_REASONS = new Set(['shared_hour_cap_exceeded', 'exclusive_stop_overlap', 'non_aligned_overlap']);
 const fmtDate = (val) => toDateStr(val) || '?';
 const [TIME_RE, END_OF_DAY_RE] = [/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/, /^24:00(?::00(?:\.0+)?)?$/];
@@ -61,24 +62,31 @@ function coveredHoursUs(startUs, endUs) {
   for (let h = first; h <= last; h += 1) out.push(h);
   return out;
 }
-function normalizeOvernightRow(r) {
-  const [startUs, endUs] = [parseTimeUs(r?.window_start), parseTimeUs(r?.window_end, true)];
-  if (startUs == null || endUs == null || endUs >= startUs) return r;
-  const totalMin = Math.floor((endUs + US_PER_DAY) / US_PER_MIN);
-  return { ...r, window_end: `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}` };
+function preciseBaseWorkUs(r) {
+  const planned = plannedWorkMinutes(r);
+  if (planned != null) return Math.round(planned * US_PER_MIN);
+  return rawRowDurationUs(r);
 }
-function mergedCoVisitWorkMin(rows) {
-  const norm = rows.map(normalizeOvernightRow);
-  if (norm.length === 1) return workDuration(norm[0]);
-  let chain = { clock: 0, arrivalMin: 0, ...startCoVisitChain(norm[0]) };
-  for (const r of norm.slice(1)) chain = advanceCoVisit(chain, r);
-  return chain.coMerged;
+function preciseEstimateUs(r) {
+  const planned = plannedWorkMinutes(r);
+  if (planned != null) return Math.round(planned * US_PER_MIN);
+  const raw = 'raw_estimate_minutes' in r ? r.raw_estimate_minutes : r.estimated_duration_minutes;
+  return Math.max(0, Math.round((Number(raw) || 0) * US_PER_MIN));
+}
+function mergedCoVisitWorkUs(rows) {
+  let [floor, estimates, ramp] = [0, 0, 0];
+  for (const r of rows) {
+    floor = Math.max(floor, preciseBaseWorkUs(r));
+    estimates += preciseEstimateUs(r);
+    ramp = Math.max(ramp, Math.round(normalizeRampMinutes(r.ramp_extra_minutes) * US_PER_MIN));
+  }
+  return Math.max(floor, estimates) + ramp;
 }
 function suffixMaxEndUs(rows, timedStarts) {
   let maxEnd = 0;
   for (const s of timedStarts) {
     const suffix = rows.filter((r) => { const rs = parseTimeUs(r.window_start); return rs != null && rs >= s; });
-    maxEnd = Math.max(maxEnd, s + Math.round(mergedCoVisitWorkMin(suffix) * US_PER_MIN));
+    maxEnd = Math.max(maxEnd, s + mergedCoVisitWorkUs(suffix));
   }
   return maxEnd;
 }
@@ -93,7 +101,7 @@ function explicitGroupMaxEndUs(rows) {
     const start = stopStartUs(gRows);
     if (start == null) continue;
     let [sumSpan, sumBase, maxRamp] = [0, 0, 0];
-    for (const r of gRows) { sumSpan += rawRowDurationUs(r); sumBase += Math.round(baseWorkDuration(normalizeOvernightRow(r)) * US_PER_MIN); maxRamp = Math.max(maxRamp, Math.round(normalizeRampMinutes(r.ramp_extra_minutes) * US_PER_MIN)); }
+    for (const r of gRows) { sumSpan += rawRowDurationUs(r); sumBase += preciseBaseWorkUs(r); maxRamp = Math.max(maxRamp, Math.round(normalizeRampMinutes(r.ramp_extra_minutes) * US_PER_MIN)); }
     maxEndRef.v = Math.max(maxEndRef.v, start + Math.max(sumSpan, sumBase) + maxRamp);
   }
   return maxEndRef.v;
@@ -106,8 +114,8 @@ function physicalStopOccupiedEndUs(ps) {
     if (start != null) { timedStarts.add(start); minStart = minStart == null ? start : Math.min(minStart, start); maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur); }
   }
   if (maxRowEnd == null || minStart == null) return maxRowEnd;
-  const workMin = Math.max(Number.isFinite(ps.workMin) ? ps.workMin : 0, ps.rows.length ? mergedCoVisitWorkMin(ps.rows) : 0);
-  const baseEnd = Math.max(maxRowEnd, workMin > 0 ? minStart + Math.round(workMin * US_PER_MIN) : 0, explicitGroupMaxEndUs(ps.rows));
+  const workEnd = ps.rows.length ? minStart + mergedCoVisitWorkUs(ps.rows) : 0;
+  const baseEnd = Math.max(maxRowEnd, workEnd, explicitGroupMaxEndUs(ps.rows));
   return timedStarts.size > 1 ? Math.max(baseEnd, suffixMaxEndUs(ps.rows, timedStarts)) : baseEnd;
 }
 function buildPhysicalStopMaps(physicalStops) {
@@ -157,8 +165,7 @@ const findAmbiguousDayRows = (rows) => findAmbiguousByEntries(buildRowEntries(ro
 function collapsePhysicalStopsBounded(rows) {
   const origByCapped = new Map();
   const capped = rows.map((r) => {
-    const { startUs, endUs } = rawRowBlockUs(r);
-    if (startUs == null || endUs == null || (endUs - startUs) <= US_PER_DAY) return r;
+    if (rawRowDurationUs(r) <= US_PER_DAY && !(Number(r?.slotWidthMin) > 1440)) return r;
     const copy = { ...r, slotWidthMin: 1440 };
     origByCapped.set(copy, r);
     return copy;
@@ -206,33 +213,18 @@ function cleanSharedHoursFromPhysical(physicalStops, techId) {
   }
   return approved;
 }
-function fallbackHourFits(hour, ordered, arrivals, invalidIds) {
-  const hourIdxs = ordered.reduce((acc, s, i) => { const st = parseTimeUs(s.window_start); if (st != null && Math.floor(st / US_PER_HOUR) === hour) acc.push(i); return acc; }, []);
-  if (!hourIdxs.length) return false;
-  const lastIdx = hourIdxs[hourIdxs.length - 1];
-  const cutoff = ordered.findIndex((s, i) => i > lastIdx && invalidIds.has(String(s.id)) && (parseTimeUs(s.window_start) ?? 0) >= (hour + 1) * US_PER_HOUR);
-  return arrivals.slice(0, cutoff >= 0 ? cutoff : ordered.length).every((a, i) => {
-    if (invalidIds.has(String(ordered[i].id))) return true;
-    const range = effectiveWindowRange(ordered[i]);
-    return !range || (Number.isFinite(a.arrivalMin) && a.arrivalMin <= range.endMin - ARRIVAL_MARGIN_MIN);
-  });
-}
-function fallbackOccupancyState(ordered) {
+function fallbackEligibleSharedHours(ordered) {
   const rawBase = collapsePhysicalStopsBounded(ordered);
   const splitBase = splitConflictingPhysicalStops(rawBase);
-  const [rawPrecise, splitPrecise] = [toPrecisePhysicalStops(rawBase), toPrecisePhysicalStops(splitBase)];
-  const [rawOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(rawPrecise), checkSharedHourOccupancy(splitPrecise), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
-  const invalidIds = new Set([...rawPrecise.filter((ps) => ps.hours.some((h) => rawOcc.invalidHours.has(h))), ...splitPrecise.filter((ps) => ps.hours.some((h) => splitOcc.invalidHours.has(h)))].flatMap((ps) => ps.rows.map((r) => String(r.id))));
-  const eligible = new Set(rawOcc.sharedHours.filter((h) => splitOcc.sharedHours.includes(h) && !rawOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h)));
-  return { eligible, invalidIds };
+  const [rawOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(rawBase)), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase)), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
+  return new Set(rawOcc.sharedHours.filter((h) => splitOcc.sharedHours.includes(h) && !rawOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h)));
 }
 function fallbackVerifiedSharedHours(ordered, { origin, departureMin, blockedIntervals = [] }, candidateHours) {
   if (!candidateHours?.size || !ordered.length || !ordered.every((s) => parseTimeUs(s.window_start) != null && hasUsableCoords(s))) return new Set();
   const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: departureMin, origin, end: origin, reportLate: !blockedIntervals.some((b) => b && b.lat != null && b.lng != null), blockedIntervals });
-  if (!sim || !Array.isArray(sim.arrivals) || sim.arrivals.length !== ordered.length || (sim.locatedBlockArrivals || []).some((b) => b.lateMinutes > 0)) return new Set();
-  const [{ eligible, invalidIds }, verified] = [fallbackOccupancyState(ordered), new Set()];
-  for (const hour of candidateHours) if (eligible.has(hour) && fallbackHourFits(hour, ordered, sim.arrivals, invalidIds)) verified.add(hour);
-  return verified;
+  if (!sim || !arrivalsKeepMargin(sim, ordered, ARRIVAL_MARGIN_MIN) || (sim.locatedBlockArrivals || []).some((b) => b.lateMinutes > 0)) return new Set();
+  const eligible = fallbackEligibleSharedHours(ordered);
+  return new Set([...candidateHours].filter((h) => eligible.has(h)));
 }
 function buildInMemoryDay(ordered, dayMeta, firstStart) {
   return { origin: dayMeta?.origin || { lat: Number(ordered[0].lat), lng: Number(ordered[0].lng) }, departureMin: Number.isFinite(dayMeta?.departureMin) ? dayMeta.departureMin : firstStart, blockedIntervals: dayMeta?.blockedIntervals || [] };
@@ -281,7 +273,7 @@ function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
     const prevMaxEnd = Math.max(groups[i].occEndUs ?? 0, groups[j].occEndUs ?? 0);
     for (const r of [...groups[i].rows, ...groups[j].rows]) byId.set(String(r.id), r);
     const [rows, startUs] = [sortRowsCanonically([...byId.values()]), Math.min(groups[i].startUs, groups[j].startUs)];
-    groups[i] = { ...groups[i], rows, startUs, startMin: Math.floor(startUs / US_PER_MIN), workMin: mergedCoVisitWorkMin(rows) };
+    groups[i] = { ...groups[i], rows, startUs, startMin: Math.floor(startUs / US_PER_MIN), workMin: mergedCoVisitWorkUs(rows) / US_PER_MIN };
     groups[i].occEndUs = Math.max(prevMaxEnd, physicalStopOccupiedEndUs(groups[i]));
     groups.splice(j, 1);
   }
