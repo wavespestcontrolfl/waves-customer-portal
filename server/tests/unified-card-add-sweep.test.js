@@ -185,6 +185,10 @@ describe('engaged-caller quiet-hours bypass (owner 2026-12-18: no 10-min cutoff;
     expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', duration_seconds: 0 }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', metadata: { ended_at: 'not-a-timestamp' } }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', duration_seconds: 90 }, now)).toBe(true);
+    // Third-party recipient who never called (e.g. realtor booking for buyer) stays fenced; caller's own number (incl. ANI redirect) passes
+    expect(cardAddCustomerInitiated({ ...freshInbound, from_phone: '+19415550999' }, now, { recipientPhone: '+19415550202' })).toBe(false);
+    expect(cardAddCustomerInitiated({ ...freshInbound, from_phone: '+19415550999' }, now, { recipientPhone: '' })).toBe(false);
+    expect(cardAddCustomerInitiated({ ...freshInbound, from_phone: '+19415550999' }, now, { recipientPhone: '941-555-0999' })).toBe(true);
     expect(cardAddCustomerInitiated({ created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'unknown', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'outbound-api', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);

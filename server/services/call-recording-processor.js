@@ -1797,10 +1797,23 @@ function isFreshCallEnd(call, now) {
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
 }
 
-function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false } = {}) {
+function phoneLast10(v) {
+  const d = String(v || '').replace(/\D/g, '');
+  return d.length >= 10 ? d.slice(-10) : '';
+}
+
+function recipientMatchesInboundCaller(call, recipientPhone) {
+  if (recipientPhone === undefined) return true;
+  const caller = phoneLast10(call?.from_phone);
+  const recipient = phoneLast10(recipientPhone);
+  return Boolean(caller && recipient && caller === recipient);
+}
+
+function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false, recipientPhone } = {}) {
   const row = call || {};
   if (isReprocess || isVoicemail || isVoicemailCallRow(row)) return false;
   if (!String(row.direction || '').toLowerCase().startsWith('inbound')) return false;
+  if (!recipientMatchesInboundCaller(row, recipientPhone)) return false;
   return isFreshCallEnd(row, now);
 }
 
@@ -1812,10 +1825,11 @@ function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlag
   for (const code of redundantNotConfirmedCards(v2Extraction, surviving)) unneededCards.add(code);
 }
 
-function cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction) {
+function cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, recipientPhone) {
   return cardAddCustomerInitiated(call, Date.now(), {
     isReprocess: Boolean(opts?.force || wasAlreadyProcessed),
     isVoicemail: Boolean(voicemailChannel || v2CanonicalExtraction?.meta?.is_voicemail),
+    recipientPhone: recipientPhone || '',
   });
 }
 
@@ -24597,7 +24611,7 @@ const CallRecordingProcessor = {
             logger.info(`[call-proc] Skipping card-request SMS for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
             await stampCallSmsClearanceAndRequestCard({
-              db, scheduledServiceId, smsRecipient, customerInitiated: cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction), heldForBillingParty, logger,
+              db, scheduledServiceId, smsRecipient, customerInitiated: cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, smsRecipient), heldForBillingParty, logger,
             });
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview) {
             await runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldForBillingParty, logger });

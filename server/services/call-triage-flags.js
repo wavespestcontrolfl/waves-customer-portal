@@ -1051,6 +1051,7 @@ function hasOutstandingSchedulingWindow(sched = {}, extraction = null) {
   const urgency = String(extraction?.service_request?.urgency || '').trim().toLowerCase();
   return [
     sched.agent_committed_booking, sched.caller_accepted_slot,
+    sched.confirmed_start_at, sched.proposed_start_at,
     sched.requested_date_range_start, sched.requested_date_range_end,
     sched.callback_window_start, sched.callback_window_end,
     sched.follow_up_start_at, sched.follow_up_mentioned === true,

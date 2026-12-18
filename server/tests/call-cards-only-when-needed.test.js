@@ -259,6 +259,8 @@ describe('redundantNotConfirmedCards: zero silently lost calls (owner 2026-12-18
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', preferred_time_of_day: 'morning' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', scheduling_notes_raw: 'first slot of the day' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', follow_up_start_at: '2026-12-20T14:00:00Z' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', confirmed_start_at: '2026-12-20T14:00:00Z' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', proposed_start_at: '2026-12-20T14:00:00Z' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', follow_up_mentioned: true } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' }, service_request: { urgency: 'within_48_hours' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested' }, service_request: { urgency: 'scheduling_flexible' } }, ['quote_promised'])).toEqual(['not_confirmed']);
