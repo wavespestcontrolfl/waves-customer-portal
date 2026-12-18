@@ -12,6 +12,7 @@ const {
 const PHOTOS_TABLE = 'estimate_walkthrough_photos';
 const SNAPSHOTS_TABLE = 'estimate_walkthrough_snapshots';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WALKTHROUGH_KEY_RE = /^estimate-walkthrough\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/i;
 const PHOTO_ORDER = [
   { column: 'sort_order', order: 'asc' }, { column: 'created_at', order: 'asc' }, { column: 'id', order: 'asc' },
 ];
@@ -165,7 +166,7 @@ function copyIsCurrent(snapshotRow, estimate) {
 async function signCustomerItems(items, estimateScope) {
   const signed = [];
   for (const item of items) {
-    if (!item?.s3Key || !isWalkthroughItemSafe(item, { estimateScope }) || !PhotoService?.getViewUrl) continue;
+    if (!item?.s3Key || !WALKTHROUGH_KEY_RE.test(String(item.s3Key)) || !isWalkthroughItemSafe(item, { estimateScope }) || !PhotoService?.getViewUrl) continue;
     let imageUrl = null;
     try {
       imageUrl = await PhotoService.getViewUrl(item.s3Key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS);
@@ -207,27 +208,34 @@ function snapshotEligibleForEstimate(snapshotRow, estimate) {
 
 async function resolveFrozenBlock(snapshotRow, liveVisibleRows, estimate, estimateScope) {
   const frozen = parseJson(snapshotRow.snapshot, []);
-  const ownedVisibleIds = new Set(
+  const liveKeyById = new Map(
     liveVisibleRows
       .filter((r) => holderMatches(r, estimate) && sameHome(r.address_snapshot, estimate.address))
-      .map((r) => r.id),
+      .map((r) => [r.id, r.s3_key]),
   );
-  const activeItems = (Array.isArray(frozen) ? frozen : []).filter((item) => ownedVisibleIds.has(item.id));
+  const activeItems = (Array.isArray(frozen) ? frozen : [])
+    .filter((item) => item?.id && item?.s3Key && liveKeyById.get(item.id) === item.s3Key);
   const items = await signCustomerItems(activeItems, estimateScope);
   return items.length ? { walkthroughPhotos: { items } } : {};
 }
 
 async function resolvePendingBlock(liveVisibleRows, estimate, estimateScope, { preview, capture = null }) {
   const classified = classifyRowsForFreeze(liveVisibleRows, estimate, { estimateScope });
-  if (capture) capture.result = classified;
   const items = await signCustomerItems(classified.eligible, estimateScope);
+  if (capture) {
+    const renderedIds = new Set(items.map((item) => item.id));
+    capture.result = {
+      ...classified,
+      eligible: classified.eligible.filter((item) => renderedIds.has(item.id)),
+    };
+  }
   if (!items.length) return {};
   return preview ? { walkthroughPhotos: { items, preview: true } } : { walkthroughPhotos: { items } };
 }
 
 async function walkthroughPhotosDocBlock(estimate, opts = {}) {
   const { knex = db } = opts;
-  if (!walkthroughPhotosEnabled() || opts.regulatedSurface === true || !estimate?.id) return {};
+  if (!walkthroughPhotosEnabled() || opts.regulatedSurface === true || opts.omitWalkthroughPhotos === true || !estimate?.id) return {};
   try {
     const estimateScope = deriveEstimateGuaranteeScope(estimate, opts);
     const liveVisibleRows = await knex(PHOTOS_TABLE)
