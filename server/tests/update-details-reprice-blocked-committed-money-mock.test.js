@@ -87,7 +87,7 @@ const COLS = {
   line_discount_type: {}, line_discount_amount: {}, line_discount_dollars: {},
   service_id: {}, service_key_snapshot: {}, service_category_snapshot: {}, notes: {}, is_recurring: {},
   recurring_parent_id: {}, technician_id: {}, payer_id: {}, po_number: {}, self_pay_override: {},
-  annual_prepay_term_id: {}, prepaid_amount: {}, is_callback: {},
+  annual_prepay_term_id: {}, prepaid_amount: {}, is_callback: {}, create_invoice_on_complete: {},
 };
 
 // A $100, undiscounted, self-pay visit — no annual term, no hand prepayment.
@@ -97,7 +97,7 @@ const STORED = {
   discount_dollars: null, is_recurring: false, recurring_parent_id: null, technician_id: null,
   service_id: 'svc-old', service_key_snapshot: 'pest_control', service_category_snapshot: 'pest',
   window_start: null, window_end: null, payer_id: null, po_number: null, self_pay_override: false,
-  annual_prepay_term_id: null, prepaid_amount: null, is_callback: false,
+  annual_prepay_term_id: null, prepaid_amount: null, is_callback: false, create_invoice_on_complete: true,
 };
 
 // Two shapes share `.raw()` here: plain embedded column expressions (e.g.
@@ -113,6 +113,7 @@ function rawImpl(sql) {
 }
 
 let invoiceFixture = [];
+let completionAttemptFixture = [];
 // Every jest.fn() created for the scheduled_services table's `forUpdate` —
 // used to prove the mint lock is acquired before the FIRST row lock this
 // transaction takes on the edited visit (jest's invocationCallOrder is a
@@ -161,7 +162,11 @@ function chain(table) {
   c.insert = jest.fn(async () => []);
   c.del = jest.fn(async () => 0);
   c.delete = jest.fn(async () => 0);
-  const rows = table === 'invoices' ? invoiceFixture : [];
+  const rows = table === 'invoices'
+    ? invoiceFixture
+    : table === 'service_completion_attempts'
+      ? completionAttemptFixture
+      : [];
   const thenable = Object.assign(c, {
     then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject),
     catch: (fn) => Promise.resolve(rows).catch(fn),
@@ -186,6 +191,7 @@ afterAll((done) => { server.close(done); });
 beforeEach(() => {
   captured.length = 0;
   invoiceFixture = [];
+  completionAttemptFixture = [];
   insideTxn = false;
   concurrentEstimatedPrice = null;
   forUpdateSpy.mockClear();
@@ -277,22 +283,33 @@ test('changed price is refused (409) with an invoice paid entirely by account cr
   expect(body.code).toBe('REPRICE_BLOCKED_COMMITTED_MONEY');
 });
 
-test('changed price is allowed when there is no covered invoice — mint lock is acquired BEFORE the first visit-row FOR UPDATE', async () => {
+test('changed price is allowed when there is no covered invoice — mint lock and stop lock are acquired BEFORE the first visit-row FOR UPDATE', async () => {
   invoiceFixture = [];
-  const { status, body } = await put({ estimatedPrice: 150, notes: 'price change, nothing committed' });
-  console.log('allowed:', status, JSON.stringify(body));
-  expect(acquireScheduledInvoiceMintLock).toHaveBeenCalledWith(expect.anything(), 'svc-1');
-  expect(forUpdateSpy).toHaveBeenCalled();
-  const mintOrder = acquireScheduledInvoiceMintLock.mock.invocationCallOrder[0];
-  const rowLockOrder = forUpdateSpy.mock.invocationCallOrder[0];
-  expect(mintOrder).toBeLessThan(rowLockOrder);
-  const write = captured.find((c) => c.table === 'scheduled_services');
-  expect(write).toBeDefined();
-  expect(Number(write.payload.estimated_price)).toBeCloseTo(150, 2);
+  completionAttemptFixture = [];
+  const VisitGroups = require('../services/visit-groups');
+  const stopLockSpy = jest.spyOn(VisitGroups, 'lockStopForRow').mockResolvedValue('cust-1:2099-01-15');
+  try {
+    const { status, body } = await put({ estimatedPrice: 150, notes: 'price change, nothing committed' });
+    console.log('allowed:', status, JSON.stringify(body));
+    expect(acquireScheduledInvoiceMintLock).toHaveBeenCalledWith(expect.anything(), 'svc-1');
+    expect(stopLockSpy).toHaveBeenCalledWith(expect.anything(), 'svc-1');
+    expect(forUpdateSpy).toHaveBeenCalled();
+    const mintOrder = acquireScheduledInvoiceMintLock.mock.invocationCallOrder[0];
+    const stopLockOrder = stopLockSpy.mock.invocationCallOrder[0];
+    const rowLockOrder = forUpdateSpy.mock.invocationCallOrder[0];
+    expect(mintOrder).toBeLessThan(rowLockOrder);
+    expect(stopLockOrder).toBeLessThan(rowLockOrder);
+    const write = captured.find((c) => c.table === 'scheduled_services');
+    expect(write).toBeDefined();
+    expect(Number(write.payload.estimated_price)).toBeCloseTo(150, 2);
+  } finally {
+    stopLockSpy.mockRestore();
+  }
 });
 
 test('a combined price + technician-assignment save takes the tech-day fence BEFORE the mint lock (Codex P2 on #5253: avoids the ABBA deadlock against estimate-public.js\'s accept, which takes the same two locks occupancy -> tech-day fence -> mint)', async () => {
   invoiceFixture = [];
+  completionAttemptFixture = [];
   await put({
     estimatedPrice: 150, technicianId: 'tech-2', notes: 'price change + tech assignment',
   });
@@ -364,6 +381,28 @@ test("the 'following' sibling locks and refusals run before the Bill-To Stripe s
   expect(earlyAt).toBeLessThan(releaseAt);
   // The propagation itself still re-runs the same phase (re-entrant locks).
   expect(src).toMatch(/const targets = await lockAndGuardFollowingSiblings\(conn, \{/);
+});
+
+test('changed price via HTTP PUT /:id/update-details refuses 409 REPRICE_BLOCKED_ACTIVE_COMPLETION when a completion claim exists; unchanged price still passes', async () => {
+  completionAttemptFixture = [{ service_id: 'svc-1', status: 'pending' }];
+  const blocked = await put({ estimatedPrice: 150, notes: 'price change during completion' });
+  expect(blocked.status).toBe(409);
+  expect(blocked.body.code).toBe('REPRICE_BLOCKED_ACTIVE_COMPLETION');
+  expect(captured.find((c) => c.table === 'scheduled_services')).toBeUndefined();
+
+  await put({ estimatedPrice: 100, notes: 'notes-only save while completion active' });
+  expect(captured.find((c) => c.table === 'scheduled_services')).toBeDefined();
+});
+
+test('flipping create_invoice_on_complete (without price changes) refuses 409 REPRICE_BLOCKED_ACTIVE_COMPLETION during completion; unchanged flag passes', async () => {
+  completionAttemptFixture = [{ service_id: 'svc-1', status: 'pending' }];
+  const blocked = await put({ createInvoice: false, notes: 'flip invoice flag mid-completion' });
+  expect(blocked.status).toBe(409);
+  expect(blocked.body.code).toBe('REPRICE_BLOCKED_ACTIVE_COMPLETION');
+  expect(captured.find((c) => c.table === 'scheduled_services')).toBeUndefined();
+
+  await put({ createInvoice: true, notes: 'echo unchanged flag during completion' });
+  expect(captured.find((c) => c.table === 'scheduled_services')).toBeDefined();
 });
 
 test('estimate accept onto ANY existing appointment takes the mint lock before its first row lock', () => {
