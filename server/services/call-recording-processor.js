@@ -117,7 +117,8 @@ const COMPLETED_STATUSES = new Set(['processed', 'voicemail', 'spam']);
  * bare AI segment (no recorded part) is not a recording transcript at all.
  */
 function recordedPartOfComposite(text) {
-  const t = String(text || '');
+  const { stripCardPauseSupplement } = require('./card-pause-transcript-recovery');
+  const t = stripCardPauseSupplement(text);
   if (!t.startsWith('[AI segment]')) return t || null;
   const m = t.match(/\n\n\[(?:Staff|Voicemail) segment\]\n([\s\S]*)$/);
   return m && m[1].trim() ? m[1] : null;
@@ -13441,10 +13442,14 @@ const CallRecordingProcessor = {
     }
 
     if (transcription) {
-      await updateUnifiedVoiceMessage(
-        { ...call, transcription },
-        { body: transcription }
-      );
+      if (transcriptionProvenance?.provider !== LIVE_TRANSCRIPTION_PROVIDER) {
+        const pauseRec = await require('./card-pause-transcript-recovery').applyCardPauseRecovery({
+          call, callSid, transcription, transcriptionProvenance, procToken, db, buildTriageItem,
+        });
+        if (pauseRec.ownershipLost) return abandonToPeer('the card-pause supplement transcript write');
+        transcription = pauseRec.transcription;
+      }
+      await updateUnifiedVoiceMessage({ ...call, transcription }, { body: transcription });
     }
 
     if (!transcription) {

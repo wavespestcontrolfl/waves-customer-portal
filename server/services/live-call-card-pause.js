@@ -78,6 +78,12 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { isEnabled } = require('../config/feature-gates');
 const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
+const {
+  appendPauseWindow,
+  extendPauseWindow,
+  closePauseWindow,
+  dropUnlandedFirstPauseWindow,
+} = require('./card-pause-transcript-recovery');
 
 const PAUSE_MS = 90 * 1000;
 // A timer can fire a few ms before the stored end; the timer path treats an end this close as due.
@@ -221,9 +227,9 @@ function wantedStep(state, nowMs, slackMs, holdHeld) {
     return { done: { action: 'hold_keeps_paused' }, next: state };
   }
   if (kind === 'resume') return { kind, next: state, dueAtMs };
-  // No pause request was ever sent and the window is over: there is nothing to undo.
+  // No pause request was ever sent and the window is over: remove the unlanded window so recovery sees no gap.
   if (kind === 'pause' && !state.pause_sent) {
-    return { done: { action: 'none', reason: 'pause_not_sent' }, next: { ...state, resumed_at: new Date(nowMs).toISOString(), pending: null } };
+    return { done: { action: 'none', reason: 'pause_not_sent' }, next: { ...state, ...dropUnlandedFirstPauseWindow(state), resumed_at: new Date(nowMs).toISOString(), pending: null } };
   }
   // Whatever the recording is doing, it must run again now (a resume of a running one is harmless).
   return { kind: 'resume', next: { ...state, pending: 'resume' }, dueAtMs };
@@ -310,15 +316,25 @@ function successState(current, step) {
     };
   }
   if (current.pending === step.send) {
+    const resumedIso = new Date(nowMs).toISOString();
     return step.send === 'pause'
       ? { ...current, pending: null }
-      : { ...current, resumed_at: new Date(nowMs).toISOString(), pending: null, pause_sent: false };
+      : { ...current, ...closePauseWindow(current, resumedIso), resumed_at: resumedIso, pending: null, pause_sent: false };
   }
   if (step.send !== 'resume') return current;
-  // The recording runs again, so the pause that follows is a first request. With the window still ahead
-  // and nothing pending, the pause must be sent again.
+  // The recording runs again: close the landed pause window first, then track any replacement
+  // pause as a new window so a later rejection cannot erase the earlier recorded gap.
+  const nowIso = new Date(nowMs).toISOString();
+  const closed = closePauseWindow(current, nowIso);
   const windowAhead = new Date(current.resume_due_at).getTime() > nowMs;
-  return windowAhead && !current.pending ? { ...current, pending: 'pause', pause_sent: false } : { ...current, pause_sent: false };
+  const needsRepause = current.pending === 'pause' || (windowAhead && !current.pending);
+  const winPatch = needsRepause ? appendPauseWindow({ ...current, ...closed }, nowIso, current.resume_due_at) : closed;
+  return {
+    ...current, ...winPatch,
+    ...(needsRepause ? { pauses: (Number(current.pauses) || 1) + 1 } : {}),
+    ...(windowAhead && !current.pending ? { pending: 'pause' } : {}),
+    pause_sent: false,
+  };
 }
 
 function stateAfterFailure(current, step, err, code) {
@@ -331,12 +347,13 @@ function stateAfterFailure(current, step, err, code) {
     // Refused for good: the first request never paused anything, so go back to unpaused. A retry may
     // follow an earlier request that landed: keep the window and let the end resume it.
     return step.first
-      ? { ...base, paused_at: null, resume_due_at: null, pending: null, pause_sent: false }
+      ? { ...base, ...dropUnlandedFirstPauseWindow(base), paused_at: null, resume_due_at: null, pending: null, pause_sent: false }
       : { ...base, pending: null };
   }
   // A failure a retry cannot fix is kept; any other is released: the next stored utterance retries.
+  const failedResumeIso = new Date().toISOString();
   return TERMINAL_RESUME_CODES.has(code)
-    ? { ...base, resumed_at: new Date().toISOString(), pending: null, pause_sent: false }
+    ? { ...base, ...closePauseWindow(base, failedResumeIso), resumed_at: failedResumeIso, pending: null, pause_sent: false }
     : base;
 }
 
@@ -553,11 +570,12 @@ async function pauseOrExtend(callSid) {
     if (isPaused(state)) {
       // A resume that was decided but not confirmed is replaced: the recording must end up paused.
       const pending = state.pending === 'resume' ? 'pause' : state.pending || null;
-      await stampCardPause(trx, callSid, { ...state, resume_due_at: dueAt, pending });
+      await stampCardPause(trx, callSid, { ...state, ...extendPauseWindow(state, dueAt), resume_due_at: dueAt, pending });
       return { action: 'extend', dueAtMs, pending };
     }
+    const pausedIso = new Date(nowMs).toISOString();
     await stampCardPause(trx, callSid, {
-      ...state, paused_at: new Date(nowMs).toISOString(), resume_due_at: dueAt, resumed_at: null,
+      ...state, ...appendPauseWindow(state, pausedIso, dueAt), paused_at: pausedIso, resume_due_at: dueAt, resumed_at: null,
       pauses: (Number(state.pauses) || 0) + 1, pending: 'pause', pause_sent: false,
     });
     return { action: 'pause', dueAtMs, pending: 'pause' };

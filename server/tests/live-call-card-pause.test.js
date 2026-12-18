@@ -563,8 +563,25 @@ describe('live call card pause: two server processes sharing one database', () =
     expect(statuses()).toEqual(['paused', 'in-progress', 'paused']);
     // Paused, window kept, nothing pending, lease released: the end resumes it later.
     expect(db.__state.cardPause).toMatchObject({ pending: null, resumed_at: null, resume_due_at: '2026-11-16T15:03:01.000Z', sender: null });
+    expect(db.__state.cardPause.windows).toHaveLength(2);
+    expect(db.__state.cardPause.windows[0].resumed_at).toBeTruthy();
     await advance(91 * 1000);
     expect(statuses()).toEqual(['paused', 'in-progress', 'paused', 'in-progress']);
+  });
+
+  test('a rejected re-pause after a landed resume preserves the earlier closed pause window', async () => {
+    const a = loadInstance();
+    const b = loadInstance();
+    await utter(a, "what's the card number");
+    const resume = hang('in-progress');
+    await advance(91 * 1000);
+    await expect(utter(b, 'and the cvv')).resolves.toMatchObject({ action: 'extend' });
+    mockUpdate.mockRejectedValueOnce(Object.assign(new Error('not in progress'), { code: 21220, status: 400 }));
+    resume.land();
+    await advance(1000);
+    expect(db.__state.cardPause.windows).toHaveLength(1);
+    expect(db.__state.cardPause.windows[0].resumed_at).toBeTruthy();
+    expect(db.__state.cardPause.pauses).toBe(1);
   });
 
   test('a stored utterance while another process holds the lease sends nothing and does not wait', async () => {
@@ -854,6 +871,21 @@ describe('live call card pause: recovery sweep after a restart', () => {
     jest.setSystemTime(new Date('2026-11-16T15:00:20Z'));
     await a.recoverOpenPauses();
     expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  test('an unsent pause whose window ended removes the unlanded window and decrements pauses', async () => {
+    seed({
+      pending: 'pause',
+      pause_sent: false,
+      first_paused_at: '2026-11-16T15:00:00.000Z',
+      windows: [{ paused_at: '2026-11-16T15:00:00.000Z', resume_due_at: '2026-11-16T15:01:30.000Z', resumed_at: null }],
+    });
+    const a = restarted();
+    jest.setSystemTime(new Date('2026-11-16T15:02:00Z'));
+    await a.recoverOpenPauses();
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(db.__state.cardPause).toMatchObject({ pauses: 0, windows: [], first_paused_at: null, pending: null });
+    expect(db.__state.cardPause.resumed_at).toBeTruthy();
   });
 
   test.each([
