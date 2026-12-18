@@ -179,3 +179,20 @@ test('photoZoneLabel turns stored zones into customer wording', () => {
   expect(['front', 'close_up', 'trouble', 'back', 'side', null, 'garage'].map(photoZoneLabel))
     .toEqual(['Front yard', 'Close-up', 'Trouble spot', 'Back yard', 'Side yard', null, null]);
 });
+
+test('buildUserText and contextHash include previous light-matched photo comparison instructions when priorPhotos are provided', () => {
+  const { buildUserText, contextHash } = require('../services/lawn-visit-input');
+  const todayPhotos = [{ data: Buffer.from('today').toString('base64'), mimeType: 'image/jpeg' }];
+  const withoutPriorText = buildUserText(1, { region: 'SWFL' });
+  const emptyPriorText = buildUserText(1, { region: 'SWFL' }, { priorPhotos: [] });
+  expect(emptyPriorText).toBe(withoutPriorText);
+
+  const priorPhotos = [
+    { zone: 'front', label: 'Front', date: '2026-11-12', lightMatched: true, data: Buffer.from('prior1').toString('base64'), mimeType: 'image/jpeg' },
+  ];
+  const withPriorText = buildUserText(1, { region: 'SWFL' }, { priorPhotos });
+  expect(withPriorText).toContain('PREVIOUS VISIT REFERENCE PHOTOS (1): Front (2026-11-12, same-light matched)');
+  expect(withPriorText).toContain('NEVER rate or cite the previous reference image(s)');
+  expect(contextHash({ photos: todayPhotos, photoZones: ['front'], visionContext: { region: 'SWFL' } }))
+    .not.toBe(contextHash({ photos: todayPhotos, photoZones: ['front'], priorPhotos, visionContext: { region: 'SWFL' } }));
+});

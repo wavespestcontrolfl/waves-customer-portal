@@ -63,6 +63,8 @@ export function useNextVisit({ enabled, customerId, requestRef }) {
 // reviewed ({ reviewedOn } or null). Once it says so, no review goes out, so the poll stops as for a box off.
 export function useReviewPreview({ enabled, isAdmin = false, willReview, firstAskOpen = true, serviceId, serviceType, requestRef }) {
   const [preview, setPreview] = useState(null);
+  const [previewStatus, setPreviewStatus] = useState('idle');
+  const [retrySeq, setRetrySeq] = useState(0);
   // First review ask: the server's read that this customer was never asked. Kept when the
   // preview is cleared (box off), since the box still needs its label and its reason then.
   const [firstAsk, setFirstAsk] = useState(false);
@@ -82,22 +84,31 @@ export function useReviewPreview({ enabled, isAdmin = false, willReview, firstAs
   previewRef.current = preview;
   const failureNoticedRef = useRef(false);
   const fetchPreview = () => requestRef.current(reviewSendPreviewPath(serviceType, serviceId)).catch(() => null);
+  const retryPreview = () => setRetrySeq((n) => n + 1);
   useEffect(() => {
     if (!enabled || !willReview || marked) {
       setPreview(null);
-      if (!enabled || !firstAskOpen) return undefined;
+      if (!enabled || !firstAskOpen) {
+        setPreviewStatus('idle');
+        return undefined;
+      }
       // One read still names the first ask while the box is off (a failed first read, then the box
       // turned off), so the box knows the server will keep that ask on. No poll; the timing preview
       // stays unknown. The full form's CompletionPanel does the same.
       let gone = false;
+      setPreviewStatus('loading');
       fetchPreview().then((data) => {
         const verdict = firstReviewAskFrom(data);
         if (!gone && verdict !== null) setFirstAsk(verdict);
-        if (!gone) applyFacts(data);
+        if (!gone) {
+          applyFacts(data);
+          setPreviewStatus(data && typeof data.schedulerEnabled === 'boolean' ? 'ready' : 'error');
+        }
       });
       return () => { gone = true; };
     }
     let cancelled = false;
+    setPreviewStatus('loading');
     const load = () => fetchPreview().then((data) => {
       // The first-ask verdict lands even if the box was just turned off (that stops the poll): the box
       // then turns itself back on unless the one reason was confirmed.
@@ -106,12 +117,13 @@ export function useReviewPreview({ enabled, isAdmin = false, willReview, firstAs
       applyFacts(data);
       if (cancelled) return;
       setPreview(data);
+      setPreviewStatus(data && typeof data.schedulerEnabled === 'boolean' ? 'ready' : 'error');
       if (data) failureNoticedRef.current = false;
     });
     load();
     const timer = setInterval(load, PREVIEW_POLL_MS);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [enabled, firstAskOpen, marked, serviceId, serviceType, willReview, requestRef]);
+  }, [enabled, firstAskOpen, marked, serviceId, serviceType, willReview, requestRef, retrySeq]);
 
   const recheck = async (reviewTiming, { reportTextExpected = true } = {}) => {
     const fresh = await fetchPreview();
@@ -122,5 +134,5 @@ export function useReviewPreview({ enabled, isAdmin = false, willReview, firstAs
     if (verdict?.dropShown) setPreview(null);
     return verdict;
   };
-  return { preview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons, composerMeta: isAdmin ? composerMeta : null };
+  return { preview, previewStatus, retryPreview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons, composerMeta: isAdmin ? composerMeta : null };
 }

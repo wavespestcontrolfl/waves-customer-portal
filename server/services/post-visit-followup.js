@@ -29,6 +29,62 @@ const NOW_FOLLOWUP_DELAY_MS = 10 * 60 * 1000;
 const DAY0_SAMPLE_URL = 'portal.wavespestcontrol.com/l/1234567890123';
 const DEFAULT_CLOSING = 'Mind dropping a quick review?';
 const MAX_NAME_CHARS = 20;
+const MAX_SAFE_PEST_CHIPS = 4;
+
+// Strict lock-screen privacy allowlist for 1-tap Wrap-up review chips (owner 2026-12-18).
+// Sensitive pests (roaches, cockroaches, bed bugs, rats, mice, rodents, fleas) are intentionally
+// excluded so they never appear on a customer's phone lock screen. Every middle line is date-neutral
+// (no "today"), plain ASCII, and verified <= 1 GSM-7 segment by unit tests.
+const SAFE_PEST_CHIP_CATALOG = Object.freeze([
+  { key: 'mud_daubers', label: 'Mud daubers', re: /\bmud\s*daubers?\b/i, middle: 'Glad we handled those mud daubers for you.' },
+  { key: 'wasps', label: 'Wasps', re: /\b(?:paper\s+)?wasps?|yellow\s*jackets?|hornets?\b/i, middle: 'Glad we handled those wasps for you.' },
+  { key: 'bees', label: 'Bees', re: /\b(?:honey\s*)?bees?\b/i, middle: 'Glad we took care of that bee activity.' },
+  { key: 'fire_ants', label: 'Fire ants', re: /\bfire\s*ants?\b/i, middle: 'Glad we treated those fire ant mounds.' },
+  { key: 'ants', label: 'Ants', re: /\b(?:ghost|sugar|crazy|carpenter|big[- ]?headed|white[- ]?footed|pavement)?\s*ants?\b/i, middle: 'Glad we treated those ants around your home.' },
+  { key: 'spiders', label: 'Spiders', re: /\bspiders?|cobwebs?|spider\s*webs?\b/i, middle: 'Glad we took care of the spiders and webs.' },
+  { key: 'mosquitoes', label: 'Mosquitoes', re: /\bmosquito(?:es)?\b/i, middle: 'Glad we treated your yard for mosquitoes.' },
+  { key: 'chinch_bugs', label: 'Chinch bugs', re: /\bchinch\s*bugs?\b/i, middle: 'Glad we treated those chinch bug spots.' },
+  { key: 'weeds', label: 'Lawn weeds', re: /\b(?:sedge|nutsedge|crabgrass|dollarweed|broadleaf|weeds?)\b/i, middle: 'Glad we treated those weed spots for you.' },
+]);
+
+function extractSafePestChips(sources = []) {
+  const haystack = (Array.isArray(sources) ? sources : [sources])
+    .filter((s) => typeof s === 'string' && s.trim())
+    .join(' \n ');
+  if (!haystack) return [];
+  const chips = [];
+  for (const entry of SAFE_PEST_CHIP_CATALOG) {
+    if (entry.re.test(haystack)) {
+      chips.push({ key: entry.key, label: entry.label, middle: entry.middle });
+      if (chips.length >= MAX_SAFE_PEST_CHIPS) break;
+    }
+  }
+  return chips;
+}
+
+function parseStructuredNotesSafe(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function flattenNoteList(val) {
+  if (Array.isArray(val)) return val.map((v) => (typeof v === 'string' ? v : v?.label || v?.name || '')).join(' ');
+  return typeof val === 'string' ? val : '';
+}
+
+function collectVisitPestSources({ visit, latestRecord } = {}) {
+  const sn = parseStructuredNotesSafe(latestRecord?.structured_notes);
+  return [
+    visit?.service_type,
+    visit?.customer_request,
+    visit?.notes,
+    sn?.blogPost?.title,
+    flattenNoteList(sn?.pestsTargeted),
+    flattenNoteList(sn?.observations),
+    flattenNoteList(sn?.formObservations),
+  ].filter(Boolean).map(String);
+}
 
 const BIG_6_HOLIDAY_KEYS = Object.freeze(new Set([
   'new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas',
@@ -429,14 +485,17 @@ async function resolveCustomReviewBodyForSend(opts = {}, conn = db) {
 }
 
 async function loadCompletionComposerContext(serviceId, database) {
-  if (!serviceId) return { visit: null, serviceDate: null, techName: '', recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null };
+  if (!serviceId) return { visit: null, latestRecord: null, serviceDate: null, techName: '', recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null };
   const visit = await database('scheduled_services as s').leftJoin('technicians as t', 's.technician_id', 't.id')
-    .where('s.id', serviceId).first('s.id', 's.customer_id', 's.scheduled_date', 't.name as tech_name');
+    .where('s.id', serviceId).first('s.id', 's.customer_id', 's.scheduled_date', 's.service_type', 's.customer_request', 's.notes', 't.name as tech_name');
   const customer = visit?.customer_id ? await database('customers').where({ id: visit.customer_id }).first() : null;
   const recipient = customer ? await resolveOnSiteSmsRecipient(customer, database) : { phone: '', name: '', isAccountHolder: true };
   const allPending = customer?.id ? await listPendingFollowupsForCustomer(customer.id, database) : [];
   const pending = allPending.filter((p) => String(p.scheduledServiceId || '') !== String(serviceId));
-  return { visit, serviceDate: visit?.scheduled_date || null, techName: visit?.tech_name || '', recipient, pending, customerId: customer?.id || null };
+  const latestRecord = visit?.id
+    ? await database('service_records').where({ scheduled_service_id: visit.id }).orderBy('created_at', 'desc').first('structured_notes').catch(() => null)
+    : null;
+  return { visit, latestRecord, serviceDate: visit?.scheduled_date || null, techName: visit?.tech_name || '', recipient, pending, customerId: customer?.id || null };
 }
 
 function completionComposerFlags(opts) {
@@ -563,8 +622,9 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   const ctx = await loadCompletionComposerContext(serviceId, conn).catch(() => null);
   if (!ctx?.customerId) return base;
   const pendingFollowups = await listPendingFollowupsForCustomer(ctx.customerId, conn).catch(() => []);
+  const composerPestChips = extractSafePestChips(collectVisitPestSources(ctx));
   return {
-    ...base, pendingFollowups,
+    ...base, pendingFollowups, composerPestChips,
     composerFirstName: firstToken(ctx.recipient.name),
     composerTechName: firstToken(ctx.visit?.tech_name),
     composerClosing: require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId }),
@@ -574,7 +634,8 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
 
 module.exports = {
   FOLLOWUP_MESSAGE_TYPE, FOLLOWUP_ENTRY_POINT, MAX_FOLLOWUP_DAYS, MAX_PENDING_FOLLOWUPS_PER_CUSTOMER,
-  FOLLOWUP_EXPIRY_HOURS, DAY0_SAMPLE_URL, BIG_6_HOLIDAY_KEYS,
+  FOLLOWUP_EXPIRY_HOURS, DAY0_SAMPLE_URL, BIG_6_HOLIDAY_KEYS, SAFE_PEST_CHIP_CATALOG,
+  extractSafePestChips, collectVisitPestSources,
   normalizeComposerText, buildGreeting, formatCustomReviewTemplate, formatFollowupSms,
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,

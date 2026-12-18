@@ -367,6 +367,7 @@ describe('lawnPreSprayBriefForVisit end-to-end checks', () => {
         mechanical_damage: { level: 'minor', evidence: 'Frayed tips' },
       },
       observations: 'Close-up shows Gray Leaf Spot and reclaimed water box.',
+      vision_context: JSON.stringify({ priorPhotoCount: 2, priorPhotoDate: '2026-11-12', priorPhotosLightMatched: true }),
     };
     const photoBrief = buildPreSprayPhotoBrief(run, { id: 'la-10' });
     expect(photoBrief).toMatchObject({
@@ -376,6 +377,8 @@ describe('lawnPreSprayBriefForVisit end-to-end checks', () => {
       fallbackUsed: false,
       photoCount: 2,
       needsCloseup: false,
+      comparedToPriorDate: '2026-11-12',
+      priorPhotosLightMatched: true,
       handChecks: ['Check oval lesions on new blades'],
     });
     expect(photoBrief.signals.map((s) => s.code)).toEqual(['fungal', 'overwatering', 'mechanical']);

@@ -652,17 +652,128 @@ function shiftToWeekdayMorning(date) {
   return parseETDateTime(naive);
 }
 
+const REVIEW_DELAYED_CUTOFF_START_HOUR_ET = 9;
+const REVIEW_DELAYED_CUTOFF_END_HOUR_ET = 17; // owner 2026-12-18: delayed/cold SMS stops at 5 PM ET
+
+function clampDelayedReviewSendET(date, { weekdaysOnly = false } = {}) {
+  const base = date instanceof Date ? date : new Date(date);
+  const p = etParts(base);
+  let target = base;
+  if (p.hour < REVIEW_DELAYED_CUTOFF_START_HOUR_ET) {
+    target = parseETDateTime(`${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}T10:00`);
+  } else if (p.hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET) {
+    const next = etParts(addETDays(base, 1));
+    target = parseETDateTime(`${next.year}-${String(next.month).padStart(2, "0")}-${String(next.day).padStart(2, "0")}T10:00`);
+  }
+  return weekdaysOnly ? shiftToWeekdayMorning(target) : target;
+}
+function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
+  const isSms = String(step?.channel || "sms").toLowerCase() === "sms";
+  if (dayOffset > 0 && isSms) return clampDelayedReviewSendET(date, { weekdaysOnly: Boolean(step?.weekdaysOnly) });
+  return step?.weekdaysOnly ? shiftToWeekdayMorning(date) : date;
+}
+function isEveningCutoffExempt(seq, now = new Date()) {
+  if (!seq) return true;
+  if (Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return false;
+  if (seq.customer_requested || (seq.started_by && seq.started_by !== "post_service" && seq.started_by !== "yearly")) return true;
+  return parseDecision(seq.decision)?.reason === "after_report" && Boolean(seq.started_at) && etDateString(new Date(seq.started_at)) === etDateString(now);
+}
+function eveningCutoffRetryAt(seq, step, now = new Date(), resolvedChannel = null) {
+  const isSms = String(resolvedChannel || step?.channel || "sms").toLowerCase() === "sms";
+  if (!isSms || isEveningCutoffExempt(seq, now)) return null;
+  return etParts(now).hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET ? clampDelayedReviewSendET(now, { weekdaysOnly: Boolean(step?.weekdaysOnly) }) : null;
+}
+function resolveChannelAndCutoff({ intended, allowed, strictChannel, reviewBlocked, emailBlocked, smsBlocked, eveningCutoff }) {
+  const other = { sms: "email", email: "sms" }[intended];
+  const actualChannel = allowed[intended] ? intended : (!strictChannel && allowed[other] ? other : null);
+  if (!actualChannel) {
+    const optedOut = reviewBlocked || (intended === "email" ? emailBlocked : smsBlocked);
+    return { outcome: { ok: false, reason: optedOut ? "opted_out" : "no_contact", blocked: optedOut, terminal: true } };
+  }
+  if (eveningCutoff && actualChannel === "sms") {
+    const retryAt = eveningCutoffRetryAt(eveningCutoff.seq, eveningCutoff.step, new Date(), actualChannel);
+    if (retryAt) return { outcome: { ok: false, deferred: true, reason: "evening_cutoff", nextAllowedAt: retryAt } };
+  }
+  return { actualChannel };
+}
+function persistTimingOverrideContext({ firstTouchAtOverride, customReviewDelayDays, delayMinutes, askContext }) {
+  const customOverride = Boolean(firstTouchAtOverride || customReviewDelayDays != null || (delayMinutes !== undefined && delayMinutes !== null));
+  const effectiveAskContext = customOverride
+    ? { ...(askContext && typeof askContext === "object" ? askContext : {}), customTimingOverride: true }
+    : askContext;
+  return { customOverride, effectiveAskContext };
+}
+async function applyCheckinReplyHold(seq, plan) {
+  const replyHold = await require("./review-results-checkin").evaluateCheckinReplyHold({ db, seq, plan });
+  if (!replyHold?.hold) return null;
+  await db("review_sequences").where({ id: seq.id, status: "active" })
+    .update({ next_run_at: replyHold.retryAt, decision: sequenceDecision({ reason: "checkin_reply_hold", plannedAt: replyHold.retryAt, nextEvalAt: replyHold.retryAt, detail: replyHold.detail }), updated_at: new Date() });
+  return { ran: false, deferred: true, reason: "checkin_reply_hold", retryAt: replyHold.retryAt };
+}
+async function applyPreSendStepHolds(service, { seq, plan, step, stepIsAsk, skipStep }) {
+  if (stepIsAsk && require("../config/feature-gates").isEnabled("reviewAskTechVoice")) {
+    const held = await require("./review-ask-holds").askHold(seq, { shiftRetry: step.weekdaysOnly ? shiftToWeekdayMorning : null });
+    if (held) return service._applyAskHold[held.kind].call(service, seq, held, skipStep);
+  }
+  if (stepIsAsk) {
+    const replyHeld = await applyCheckinReplyHold(seq, plan);
+    if (replyHeld) return replyHeld;
+  }
+  const eveningRetryAt = eveningCutoffRetryAt(seq, step);
+  if (eveningRetryAt) {
+    await db("review_sequences").where({ id: seq.id, status: "active" })
+      .update({ next_run_at: eveningRetryAt, decision: sequenceDecision({ reason: "evening_cutoff", plannedAt: eveningRetryAt, nextEvalAt: eveningRetryAt }), updated_at: new Date() });
+    return { ran: false, deferred: true, reason: "evening_cutoff", retryAt: eveningRetryAt };
+  }
+  return null;
+}
+
+function sequenceStepSig(s = {}) {
+  return [s.day, s.channel, s.templateKey, Boolean(s.weekdaysOnly), s.sendHourET ?? ''].join('|');
+}
+
+function sameSequencePlan(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length
+    && a.every((s, i) => sequenceStepSig(s) === sequenceStepSig(b[i]));
+}
+
+async function persistReresolvedPlan(seq, currentPlan, re) {
+  if (!re?.plan || sameSequencePlan(re.plan, currentPlan)) return { plan: currentPlan, deferred: null };
+  const firstStep = re.plan[0] || null;
+  const deferTo = firstStep && Number(firstStep.day) > 0 && firstStep.sendHourET
+    ? baseNextTouchAt(seq.started_at || new Date(), firstStep, firstStep.day, new Date())
+    : null;
+  const deferFuture = deferTo && deferTo.getTime() > Date.now();
+  await db("review_sequences").where({ id: seq.id, status: "active" }).update({
+    plan: JSON.stringify(re.plan),
+    series_final: re.seriesFinal === true,
+    ...(deferFuture ? { next_run_at: deferTo, decision: sequenceDecision({ reason: "results_checkin", plannedAt: deferTo, nextEvalAt: deferTo }) } : {}),
+    updated_at: new Date(),
+  });
+  seq.series_final = re.seriesFinal === true;
+  return { plan: re.plan, deferred: deferFuture ? { ran: false, deferred: true, reason: "results_checkin", retryAt: deferTo } : null };
+}
 /**
  * When the next sequence touch should fire. Base schedule is
- * started_at + step.day days; three corrections:
+ * started_at + step.day days; four corrections:
  *  - catch-up: a base time already in the past fires in ~60s, EXCEPT
  *  - the 3-day rule: a later step never fires sooner than 72h after the
  *    touch that just went out (`now` is the send moment);
+ *  - evening cutoff (owner 2026-12-18): follow-up SMS steps never land
+ *    outside 9:00 AM–5:00 PM ET (shifted to 10:00 AM ET);
  *  - weekdaysOnly steps land Mon-Fri (ET) — Sat/Sun shifts to Monday 10 AM.
  */
+function baseNextTouchAt(startedAt, step, dayOffset, now) {
+  const anchor = step?.anchorAt || startedAt;
+  if (step?.sendHourET) {
+    return require("./review-results-checkin").computeCheckinStepSendAtET({ baseDate: anchor, dayOffset, sendHourET: step.sendHourET, now });
+  }
+  return new Date(new Date(anchor).getTime() + dayOffset * 86400000);
+}
+
 function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date() }) {
   const dayOffset = Number(step?.day) || 0;
-  let at = new Date(new Date(startedAt).getTime() + dayOffset * 86400000);
+  let at = baseNextTouchAt(startedAt, step, dayOffset, now);
   if (at <= now) at = new Date(now.getTime() + 60000);
   // The 3-day rule spaces ASKS from the last ASK: a private no-link check-in
   // an admin plan places on a later day keeps its own day (codex #4141 r2),
@@ -674,8 +785,7 @@ function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date()
     const minAt = new Date(now.getTime() + ASK_SPACING_MS);
     if (at < minAt) at = minAt;
   }
-  if (step?.weekdaysOnly) at = shiftToWeekdayMorning(at);
-  return at;
+  return applyDelayedSmsCutoffET(at, step, dayOffset);
 }
 
 /**
@@ -1173,15 +1283,32 @@ function parseFutureClampedDate(raw) {
   return new Date(Math.max(parsed.getTime(), Date.now()));
 }
 
-function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType }) {
+function checkinFirstTouch(plan, completedAt, customReviewDelayDays) {
+  const firstStep = Array.isArray(plan) ? plan[0] : null;
+  if (!firstStep || !(Number(firstStep.day) > 0) || !firstStep.sendHourET || customReviewDelayDays != null) return null;
+  const firstTouchAt = require("./review-results-checkin").computeCheckinStepSendAtET({
+    baseDate: completedAt ? new Date(completedAt) : new Date(),
+    dayOffset: firstStep.day,
+    sendHourET: firstStep.sendHourET,
+  });
+  return { firstTouchAt, timingReason: "results_checkin" };
+}
+
+function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan = null, isBackfill = false }) {
   const overrideAt = parseFutureClampedDate(firstTouchAtOverride);
   if (overrideAt) return { firstTouchAt: overrideAt, timingReason: "operator_timing" };
   const explicitDelay = Number(delayMinutes);
   if (delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay)) {
     return { firstTouchAt: new Date(Date.now() + Math.max(0, explicitDelay) * 60000), timingReason: "operator_timing" };
   }
-  const reportDueAt = afterReportDueAt(reportTextAnchor);
-  if (reportDueAt !== null) return { firstTouchAt: reportDueAt, timingReason: "after_report" };
+  const checkin = checkinFirstTouch(plan, completedAt, customReviewDelayDays);
+  if (checkin) return checkin;
+  // Backdated late office closeouts must follow the 9 AM–5 PM smart send window
+  // (never fire at 6 PM via after_report; owner 2026-12-18 "same-day ok").
+  if (!isBackfill) {
+    const reportDueAt = afterReportDueAt(reportTextAnchor);
+    if (reportDueAt !== null) return { firstTouchAt: reportDueAt, timingReason: "after_report" };
+  }
   if (customReviewDelayDays === 0) return { firstTouchAt: new Date(), timingReason: "smart_window" };
   const baseAt = completedAt ? new Date(completedAt) : new Date();
   return { firstTouchAt: calculateReviewSendPlan(baseAt, svcType).at, timingReason: "smart_window" };
@@ -1591,7 +1718,18 @@ const ReviewService = {
     // GATE_REVIEW_ASK_RESULTS_VISIT: every SENDABLE plan passes the one verdict; skips and errors stay.
     if (!resolved?.plan) return resolved;
     const skip = await resultsVisitSkipFor(args);
-    return skip ? { skip } : resolved;
+    if (skip) return { skip };
+    return require("./review-results-checkin").applyResultsCheckinPlan({
+      resolved,
+      db,
+      customerId: args.customerId,
+      scheduledServiceId: args.scheduledServiceId || null,
+      serviceRecordId: args.serviceRecordId || null,
+      customerRequested: args.customerRequested || null,
+      customOverride: Boolean(args.customOverride),
+      askContext: args.askContext || null,
+      completedAt: args.completedAt || null,
+    });
   },
 
   async _resolveSequencePlanBase({ customerId, serviceRecordId = null, scheduledServiceId = null, _attempt = 0 }) {
@@ -2046,7 +2184,7 @@ const ReviewService = {
     // Recorded on the sequence; the ask still goes at the next cadence tick.
     customerRequested = null,
     // What happened to the report text ({ status: 'sent'|'paid', at }).
-    reportTextAnchor = null,
+    reportTextAnchor = null, isBackfill,
     askContext, firstTouchAtOverride, customReviewDelayDays,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
@@ -2109,10 +2247,9 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=manual_ask_recent)`);
         return { started: false, reason: "manual_ask_recent" };
       }
-      // Per-type cadence plan (owner spec 2026-08-05): recurring = one ask,
-      // one-time = full cadence, multi-treatment = one after the first visit
-      // then the cadence after the final one (middle visits send nothing).
-      const resolved = await this.resolveSequencePlanForEnrollment({ customerId, serviceRecordId, scheduledServiceId, customerRequested });
+      // Per-type cadence plan (recurring = one ask, one-time = full cadence, multi-treatment = final).
+      const { customOverride, effectiveAskContext } = persistTimingOverrideContext({ firstTouchAtOverride, customReviewDelayDays, delayMinutes, askContext });
+      const resolved = await this.resolveSequencePlanForEnrollment({ customerId, serviceRecordId, scheduledServiceId, customerRequested, customOverride, askContext: effectiveAskContext, completedAt });
       if (resolved.error) {
         // Fail toward FEWER sends: enrolling on a guessed plan risks a
         // 3-touch cadence where one ask (or none) was owed. The payment/
@@ -2124,9 +2261,7 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${resolved.skip})`);
         return { started: false, reason: resolved.skip };
       }
-      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({
-        delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType,
-      });
+      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, plan: resolved.plan, isBackfill });
       const result = await this.startReviewSequence({
         customerId,
         serviceRecordId,
@@ -2138,7 +2273,7 @@ const ReviewService = {
         plan: resolved.plan,
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
-        askContext,
+        askContext: effectiveAskContext,
         decision: sequenceDecision({
           reason: customerRequested ? "customer_requested" : timingReason,
           plannedAt: firstTouchAt,
@@ -4923,7 +5058,7 @@ const ReviewService = {
     // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
-    staffComposer, askContext,
+    staffComposer, askContext, eveningCutoff,
   }) {
     if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
@@ -5093,13 +5228,11 @@ const ReviewService = {
     // operator chose the channel (strictChannel — Quick Links Email-only,
     // owner ruling 2026-09-03: an unavailable channel is a refusal, never a
     // swap); else nothing.
-    const allowed = { sms: allowSms, email: allowEmail };
-    const other = { sms: "email", email: "sms" }[intended];
-    const actualChannel = allowed[intended] ? intended : (!strictChannel && allowed[other] ? other : null);
-    if (!actualChannel) {
-      const optedOut = reviewBlocked || (intended === "email" ? emailBlocked : smsBlocked);
-      return { ok: false, reason: optedOut ? "opted_out" : "no_contact", blocked: optedOut, terminal: true };
-    }
+    const resolvedChannel = resolveChannelAndCutoff({
+      intended, allowed: { sms: allowSms, email: allowEmail }, strictChannel, reviewBlocked, emailBlocked, smsBlocked, eveningCutoff,
+    });
+    if (resolvedChannel.outcome) return resolvedChannel.outcome;
+    const { actualChannel } = resolvedChannel;
 
     // Effective template + what we RECORD for analytics. A manual send with no
     // chosen template defaults to the standard friendly ask (audit P1). Email
@@ -7248,6 +7381,7 @@ const ReviewService = {
           scheduledServiceId: seq.scheduled_service_id,
           // A recorded "customer asked for the link" never takes the results-visit skip.
           customerRequested: seq.customer_requested || null,
+          askContext: seq.ask_context || null,
         });
         if (re.error) {
           // Defer, never send on a possibly-stale plan (codex #3235 r19 P1):
@@ -7270,15 +7404,9 @@ const ReviewService = {
           });
           return { ran: false, stopped: true, reason: re.skip };
         }
-        if (re.plan && JSON.stringify(re.plan) !== JSON.stringify(plan)) {
-          await db("review_sequences").where({ id: seq.id, status: "active" }).update({
-            plan: JSON.stringify(re.plan),
-            series_final: re.seriesFinal === true,
-            updated_at: new Date(),
-          });
-          plan = re.plan;
-          seq.series_final = re.seriesFinal === true;
-        }
+        const swap = await persistReresolvedPlan(seq, plan, re);
+        plan = swap.plan;
+        if (swap.deferred) return swap.deferred;
       } catch {
         // Same posture as re.error (codex r19): a blip mid-swap must defer,
         // not send against a possibly half-updated plan/flag pair.
@@ -7590,12 +7718,9 @@ const ReviewService = {
     // 2026-10-01), read for an ask after every other check
     // (review-ask-holds.js askHold decides; this applies it). Every hold is
     // recorded with its reason (the review page shows it).
-    if (stepIsAsk && require("../config/feature-gates").isEnabled("reviewAskTechVoice")) {
-      const held = await require("./review-ask-holds").askHold(seq, { shiftRetry: stepForSpacing.weekdaysOnly ? shiftToWeekdayMorning : null });
-      if (held) return this._applyAskHold[held.kind].call(this, seq, held, skipStep);
-    }
-
     const step = plan[seq.current_step] || {};
+    const stepHold = await applyPreSendStepHolds(this, { seq, plan, step, stepIsAsk, skipStep });
+    if (stepHold) return stepHold;
 
     // Final atomic claim right before sending: an admin Stop (or a completing
     // touch on a sibling row) can land between the reads above and here. Flip
@@ -7628,6 +7753,7 @@ const ReviewService = {
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
         askContext: seq.ask_context,
+        eveningCutoff: { seq, step },
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
@@ -8760,6 +8886,9 @@ ReviewService.__private = {
   LEGACY_REVIEW_TICK_MINUTES,
   sequenceDecision,
   nextTouchRunAt,
+  clampDelayedReviewSendET,
+  eveningCutoffRetryAt,
+  resolvePostServiceFirstTouch,
   shiftToWeekdayMorning,
   buildReviewUrl,
   persistedReviewRetryAt,

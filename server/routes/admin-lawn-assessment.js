@@ -125,11 +125,24 @@ function preSprayPhotoBriefField(visitRun, assessment) {
   return brief ? { preSprayPhotoBrief: brief } : {};
 }
 
-async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs, skipReferee = false }) {
+async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, scheduledService = null, propertyHistoryEnabled = false, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs, skipReferee = false }) {
   const scale2 = scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale');
-  const visitAnalysis = techScoringMode
-    ? buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 })
-    : await visitAssessment.analyzeVisit({ photos, visionContext, shotList: shotListEnabled, scale2, timeoutMs, skipReferee });
+  if (techScoringMode) {
+    const visitAnalysis = buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 });
+    return { visitAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
+  }
+  const priorPhotos = scheduledService
+    ? await require('../services/lawn-photo-progression').loadLastVisitComparisonImagesForVisit(scheduledService, {
+      knex: db,
+      photoService: PhotoService,
+      propertyHistoryEnabled,
+      lightMatchLive: lightMatchLive(),
+      onError: (err) => logger.warn(`[lawn-assessment] prior comparison photos skipped for ${serviceId}: ${err.message}`),
+    })
+    : [];
+  const visitAnalysis = await visitAssessment.analyzeVisit({
+    photos, priorPhotos, visionContext, shotList: shotListEnabled, scale2, timeoutMs, skipReferee,
+  });
   return { visitAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
 }
 
@@ -1030,13 +1043,8 @@ router.post('/assess', async (req, res, next) => {
     if (visitAssessmentEnabled) {
       let allPoor;
       ({ visitAnalysis, qualityResults, resultByPhotoIndex, allPoor } = await analyzeOrBuildTechVisit({
-        db,
-        scale2Live: scoreScaleV2Live(),
-        customerId,
-        serviceId,
-        photos,
-        shotListEnabled,
-        techScoringMode, visionContext, timeoutMs: aiTimeoutMs(), skipReferee: preSprayMode,
+        db, scale2Live: scoreScaleV2Live(), customerId, serviceId, scheduledService, propertyHistoryEnabled,
+        photos, shotListEnabled, techScoringMode, visionContext, timeoutMs: aiTimeoutMs(), skipReferee: preSprayMode,
       }));
       if (allPoor) return allPhotosFailed(qualityResults);
     } else if (!techScoringMode) {

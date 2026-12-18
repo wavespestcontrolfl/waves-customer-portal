@@ -17,6 +17,8 @@ jest.mock('../config/feature-gates', () => ({
   // GATE_REVIEW_ASK_RESULTS_VISIT: the call-time reader, driven by the same flags object.
   reviewAskResultsVisitLive: () => mockGates.reviewAskResultsVisit === true,
   reviewAskDay0CommsLive: () => mockGates.reviewAskDay0Comms === true,
+  reviewCheckinOnetimeLive: () => mockGates.reviewCheckinOnetime === true,
+  reviewCheckinRecurringPestLive: () => mockGates.reviewCheckinRecurringPest === true,
   gates: mockGates,
 }));
 // Personalized-ask drafter (own suite: review-ask-drafter.test.js). Default

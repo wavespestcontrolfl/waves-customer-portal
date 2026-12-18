@@ -184,4 +184,41 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(checkComposerText('Swept the spider webs around your lanai today', { kind: 'follow_up', firstName: 'Anita', delayDays: 3 }).warnings).toHaveLength(1);
     expect(latestWrapUp.fields({})).toMatchObject({ requestReview: false });
   });
+
+  test('FastCompleteWrapUp shows explicit Retry card on preview failure and renders 1-tap safe pest chips after retry', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
+    let shouldFail = true;
+    const request = vi.fn(async (path) => {
+      if (path.includes('/send-time-preview')) {
+        if (shouldFail) throw new Error('network error');
+        return {
+          schedulerEnabled: true,
+          reviewSequencesEnabled: true,
+          visitFollowupComposerEnabled: true,
+          reviewComposerEnabled: true,
+          pendingFollowups: [],
+          composerFirstName: 'Ronni',
+          composerTechName: 'Adam',
+          composerClosing: 'Share how it went:',
+          composerServiceDate: '2026-12-18',
+          composerPestChips: [
+            { key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we took care of those mud daubers around your home.' },
+          ],
+        };
+      }
+      return {};
+    });
+    function RetryHarness() {
+      const wrapUp = useWrapUp({ gate: true, service: { id: 'svc-r', customerId: 'cust-r', serviceType: 'Quarterly Pest Control Service' }, request, base: '/admin/dispatch/svc-r' });
+      return <FastCompleteWrapUp wrapUp={wrapUp} />;
+    }
+    render(<RetryHarness />);
+    await waitFor(() => expect(screen.getByText(/Could not load custom review and follow-up options/i)).toBeTruthy());
+    expect(screen.queryByText(/send-time preview has not loaded/i)).toBeNull();
+    shouldFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const chip = await screen.findByRole('button', { name: 'Mud daubers' });
+    fireEvent.click(chip);
+    await waitFor(() => expect(screen.getByLabelText('Review text preview').textContent).toContain('mud daubers'));
+  });
 });
