@@ -71,7 +71,7 @@ const {
   markUnhandledExplicitOptinAsks,
 } = require('./call-explicit-optin-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
-const { callStartedAt, callEndedAt: callTimelineEndedAt } = require('../utils/call-timeline');
+const { callStartedAt, callEndedAt: callTimelineEndedAt, callDurationSeconds } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
 const { isInDesotoExclusion } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
@@ -1782,7 +1782,16 @@ function isVoicemailCallRow(call) {
   return [call.answered_by, call.call_outcome].some((v) => String(v || '').toLowerCase() === 'voicemail');
 }
 
+const ENDED_AT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
+function hasReliableCallEnd(call) {
+  const rawEnd = callMetadataObject(call)?.ended_at;
+  if (typeof rawEnd === 'string' && ENDED_AT_ISO_RE.test(rawEnd) && Number.isFinite(Date.parse(rawEnd))) return true;
+  return callDurationSeconds(call) > 0;
+}
+
 function isFreshCallEnd(call, now) {
+  if (!hasReliableCallEnd(call)) return false;
   const ended = callTimelineEndedAt(call);
   const ms = ended ? now - ended.getTime() : Number.NaN;
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;

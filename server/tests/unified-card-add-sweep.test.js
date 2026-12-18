@@ -181,6 +181,10 @@ describe('engaged-caller quiet-hours bypass (owner 2026-12-18: no 10-min cutoff;
     expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', duration_seconds: 120, metadata: { source: 'twilio_studio_recording_status' } }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', duration_seconds: 120, metadata: { source: 'status_callback', inserted_on_status: 'completed' } }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', metadata: { source: 'twilio_recording_status_recovered', ended_at: '2026-12-01T06:14:00.000Z' } }, now)).toBe(false);
+    // Missing or malformed ended_at with zero duration stays fenced; positive duration on normal /voice row passes
+    expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', duration_seconds: 0 }, now)).toBe(false);
+    expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', metadata: { ended_at: 'not-a-timestamp' } }, now)).toBe(false);
+    expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', duration_seconds: 90 }, now)).toBe(true);
     expect(cardAddCustomerInitiated({ created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'unknown', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'outbound-api', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);

@@ -1043,15 +1043,18 @@ function isDefaultNoAskAuthDrop(status, relationship, extraction) {
 }
 
 const EXPLICIT_DAYPARTS = new Set(['morning', 'afternoon', 'evening']);
+const TIME_SENSITIVE_URGENCY = new Set(['emergency_same_day', 'within_48_hours', 'within_one_week']);
 
-function hasOutstandingSchedulingWindow(sched = {}) {
+function hasOutstandingSchedulingWindow(sched = {}, extraction = null) {
   const pref = String(sched.preferred_time_of_day || '').trim().toLowerCase();
   const notes = String(sched.scheduling_notes_raw || '').trim();
+  const urgency = String(extraction?.service_request?.urgency || '').trim().toLowerCase();
   return [
     sched.agent_committed_booking, sched.caller_accepted_slot,
     sched.requested_date_range_start, sched.requested_date_range_end,
     sched.callback_window_start, sched.callback_window_end,
-    sched.follow_up_start_at, notes, EXPLICIT_DAYPARTS.has(pref),
+    sched.follow_up_start_at, sched.follow_up_mentioned === true,
+    notes, EXPLICIT_DAYPARTS.has(pref), TIME_SENSITIVE_URGENCY.has(urgency),
     Array.isArray(sched.blackout_dates) && sched.blackout_dates.length > 0,
   ].some(Boolean);
 }
@@ -1073,14 +1076,14 @@ function shouldDropRedundantAuthCard({ status, relationship, extraction, list, d
   if (status === 'none') return true;
   const sched = extraction?.scheduling || {};
   return QUOTE_DROP_AUTH_STATUSES.has(status)
-    && !hasOutstandingSchedulingWindow(sched)
+    && !hasOutstandingSchedulingWindow(sched, extraction)
     && otherVisible.includes('quote_promised');
 }
 
 function redundantNotConfirmedCards(extraction, keptFlags = []) {
   if (!extraction) return [];
   const sched = extraction.scheduling || {};
-  if (String(sched.status || 'none') !== 'requested' || hasOutstandingSchedulingWindow(sched)) return [];
+  if (String(sched.status || 'none') !== 'requested' || hasOutstandingSchedulingWindow(sched, extraction)) return [];
   const surviving = Array.isArray(keptFlags) ? keptFlags : [];
   const disp = extraction.recommended_disposition;
   if (disp === 'estimate_send' && surviving.includes('quote_promised')) return ['not_confirmed'];
