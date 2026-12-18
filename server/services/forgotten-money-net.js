@@ -49,10 +49,9 @@ const COMMITMENT_MAX_PAGES = 10;
 const REPLACED_NOTE = "Replaced by today's forgotten-money list";
 const CLEARED_NOTE = 'Cleared — no open forgotten-money items';
 
-// Canonical 4-way visit -> invoice link (matches rate-review.js VISIT_INVOICE_LINK_SQL).
+// Canonical direct, service-record, and completion-packet visit -> invoice link.
 const VISIT_INVOICE_LINK_SQL = `(i.scheduled_service_id = s.id
   OR EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = s.id AND i.service_record_id = sr.id)
-  OR s.first_application_invoice_id = i.id
   OR EXISTS (SELECT 1 FROM visit_completion_packet_items pm2 WHERE pm2.invoice_id = i.id AND pm2.scheduled_service_id = s.id))`;
 
 function parseJson(raw) {
@@ -94,9 +93,10 @@ function formatMoney(amount) {
 }
 
 function shortDateEt(ymd) {
-  if (!ymd) return '';
-  const d = parseETDateTime(`${String(ymd).slice(0, 10)}T12:00:00`);
-  return Number.isNaN(d.getTime()) ? String(ymd).slice(0, 10) : formatETDayDate(d).replace(/^\w+, /, '');
+  const iso = dateOnlyString(ymd);
+  if (!iso) return '';
+  const d = parseETDateTime(`${iso}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? iso : formatETDayDate(d).replace(/^\w+, /, '');
 }
 
 async function loadStuckOnSite(conn, todayEt, limit, offset = 0) {
