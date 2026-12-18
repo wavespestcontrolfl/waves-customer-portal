@@ -711,6 +711,7 @@ describe('checkKeyword', () => {
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
     expect(JSON.parse(mockInserted[0].serp_features).query_key).toBe('mosquito control sarasota|sarasota');
     expect(mockInserted[0].sql).toContain('FROM seo_target_keywords k');
+    expect(mockInserted[0].sql).toContain('FOR SHARE');
     expect(mockInserted[0].sql).toContain('OR NOT EXISTS (SELECT 1 FROM seo_target_keywords k');
   });
 

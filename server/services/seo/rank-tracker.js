@@ -420,6 +420,7 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot, kw) {
      SELECT ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb
      FROM seo_target_keywords k
      WHERE k.id = ? AND (? = '' OR ${CURRENT_QUERY_KEY_SQL} = ?)
+     FOR SHARE
      ON CONFLICT (keyword_id, check_date) DO UPDATE SET
        organic_position = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.organic_position ELSE COALESCE(EXCLUDED.organic_position, seo_rank_history.organic_position) END,
        map_pack_position = CASE WHEN ${REPLACE_FIELDS_SQL} THEN EXCLUDED.map_pack_position ELSE COALESCE(EXCLUDED.map_pack_position, seo_rank_history.map_pack_position) END,

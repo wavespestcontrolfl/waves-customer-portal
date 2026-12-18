@@ -1388,9 +1388,20 @@ router.put('/keywords/manage/:id', requireAdmin, async (req, res, next) => {
     const updated = await db.transaction(async (trx) => {
       const before = await trx('seo_target_keywords').where('id', req.params.id).forUpdate().first();
       if (!before) return null;
+      const beforeKey = RankTracker._private.serpQueryKey(before);
+      const queryChanged = beforeKey !== RankTracker._private.serpQueryKey({ ...before, ...updates });
+      if (queryChanged) {
+        if (req.body.current_position === undefined) updates.current_position = null;
+        if (req.body.best_position === undefined) updates.best_position = null;
+      }
       const [row] = await trx('seo_target_keywords').where('id', req.params.id).update(updates).returning('*');
-      if (RankTracker._private.serpQueryKey(before) !== RankTracker._private.serpQueryKey(row)) {
-        await trx('seo_rank_history').where('keyword_id', row.id).del();
+      if (queryChanged) {
+        await trx('seo_rank_history')
+          .where('keyword_id', row.id)
+          .whereRaw("COALESCE(serp_features->>'query_key', '') = ''")
+          .update({
+            serp_features: trx.raw("COALESCE(serp_features, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ query_key: beforeKey })]),
+          });
       }
       return row;
     });

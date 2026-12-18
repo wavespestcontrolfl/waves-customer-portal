@@ -2,8 +2,8 @@ const express = require('express');
 const http = require('http');
 
 let mockBeforeRow = null;
-let mockUpdatedRow = null;
-const mockDeletedHistoryFor = [];
+let mockLastKeywordUpdates = null;
+const mockStampedHistory = [];
 
 const mockDb = jest.fn();
 mockDb.fn = { now: jest.fn(() => 'NOW()') };
@@ -13,21 +13,28 @@ mockDb.transaction = jest.fn(async (cb) => {
       return {
         where: jest.fn(() => ({
           forUpdate: jest.fn(() => ({ first: jest.fn(async () => mockBeforeRow) })),
-          update: jest.fn((updates) => ({
-            returning: jest.fn(async () => [mockUpdatedRow || { ...mockBeforeRow, ...updates }]),
-          })),
+          update: jest.fn((updates) => {
+            mockLastKeywordUpdates = updates;
+            return { returning: jest.fn(async () => [{ ...mockBeforeRow, ...updates }]) };
+          }),
         })),
       };
     }
     if (table === 'seo_rank_history') {
       return {
         where: jest.fn((col, val) => ({
-          del: jest.fn(async () => { mockDeletedHistoryFor.push({ col, val }); return 1; }),
+          whereRaw: jest.fn((sql) => ({
+            update: jest.fn(async (patch) => {
+              mockStampedHistory.push({ col, val, sql, patch });
+              return 1;
+            }),
+          })),
         })),
       };
     }
     throw new Error(`Unexpected table ${table}`);
   });
+  trx.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
   return cb(trx);
 });
 
@@ -76,25 +83,51 @@ function requestPut(path, body) {
 
 beforeEach(() => {
   mockBeforeRow = null;
-  mockUpdatedRow = null;
-  mockDeletedHistoryFor.length = 0;
+  mockLastKeywordUpdates = null;
+  mockStampedHistory.length = 0;
   jest.clearAllMocks();
 });
 
 describe('PUT /api/admin/seo/keywords/manage/:id', () => {
-  test('clears seo_rank_history when keyword or primary_city changes', async () => {
-    mockBeforeRow = { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
+  test('preserves history by stamping unkeyed legacy snapshots with the prior query_key and clears stored positions on keyword or city edit', async () => {
+    mockBeforeRow = {
+      id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton',
+      priority: 1, current_position: 4, best_position: 2,
+    };
     const res = await requestPut('/keywords/manage/kw-1', { city: 'Sarasota', priority: 1 });
     expect(res.status).toBe(200);
     expect(res.body.keyword.primary_city).toBe('Sarasota');
-    expect(mockDeletedHistoryFor).toEqual([{ col: 'keyword_id', val: 'kw-1' }]);
+    expect(mockLastKeywordUpdates.current_position).toBeNull();
+    expect(mockLastKeywordUpdates.best_position).toBeNull();
+    expect(mockStampedHistory).toHaveLength(1);
+    expect(mockStampedHistory[0]).toMatchObject({ col: 'keyword_id', val: 'kw-1' });
+    expect(JSON.parse(mockStampedHistory[0].patch.serp_features.bindings[0])).toEqual({
+      query_key: 'pest control bradenton|bradenton',
+    });
   });
 
-  test('preserves seo_rank_history when only metadata fields (notes, priority, status) change', async () => {
-    mockBeforeRow = { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
+  test('keeps explicit replacement positions when supplied alongside a keyword or city edit', async () => {
+    mockBeforeRow = {
+      id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton',
+      priority: 1, current_position: 4, best_position: 2,
+    };
+    const res = await requestPut('/keywords/manage/kw-1', { keyword: 'mosquito control', current_position: 7, best_position: 5 });
+    expect(res.status).toBe(200);
+    expect(mockLastKeywordUpdates.current_position).toBe(7);
+    expect(mockLastKeywordUpdates.best_position).toBe(5);
+    expect(mockStampedHistory).toHaveLength(1);
+  });
+
+  test('leaves seo_rank_history and stored positions untouched when only metadata fields change', async () => {
+    mockBeforeRow = {
+      id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton',
+      priority: 1, current_position: 4, best_position: 2,
+    };
     const res = await requestPut('/keywords/manage/kw-1', { notes: 'updated note', priority: 2, status: 'active' });
     expect(res.status).toBe(200);
     expect(res.body.keyword.priority).toBe(2);
-    expect(mockDeletedHistoryFor).toHaveLength(0);
+    expect(mockLastKeywordUpdates.current_position).toBeUndefined();
+    expect(mockLastKeywordUpdates.best_position).toBeUndefined();
+    expect(mockStampedHistory).toHaveLength(0);
   });
 });
