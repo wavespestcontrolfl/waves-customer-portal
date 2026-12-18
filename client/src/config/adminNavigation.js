@@ -495,9 +495,9 @@ const WORKSPACE_GROUPS = [
   },
 ];
 
-// Phone Menu (/admin/more) groups (owner 2026-12-01): 3 short sections totaling
-// 13 rows for the owner (Quick access, 5 collapsible business groups, System).
-const MOBILE_QUICK_ACCESS_IDS = ["today", "pipeline", "invoices", "dashboard"];
+// Recruiting stays in Team as well as the office phone shortcuts.
+const OFFICE_SHORTCUTS = ["today", "invoices", "dashboard", "recruiting"];
+const FIELD_SHORTCUTS = ["pipeline", "invoices", "dashboard"];
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["recovery", "payers", "banking", "taxes", "books"] },
   { id: "fieldOps", label: "Field Ops", icon: Wrench, itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
@@ -545,7 +545,7 @@ export function getAdminMobileMenu(role, { fieldView = false, flags = {} } = {})
     .filter((item) => isItemVisibleForRole(item, role, flags));
 
   return {
-    quickAccess: pick(MOBILE_QUICK_ACCESS_IDS),
+    quickAccess: pick(fieldView ? FIELD_SHORTCUTS : OFFICE_SHORTCUTS),
     businessGroups: MOBILE_BUSINESS_GROUPS.map((group) => ({
       ...group,
       items: pick(group.itemIds),

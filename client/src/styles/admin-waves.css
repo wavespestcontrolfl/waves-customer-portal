@@ -108,6 +108,55 @@
 .admin-shell-v2 .admin-nav-group-active svg { color: var(--waves-ocean); }
 .admin-shell-v2 .admin-nav-children { border-left-color: var(--border-default); }
 
+/* Office phone Menu. The shell supplies light and dark theme colors. */
+.admin-shell-v2 .office-menu .admin-nav-item {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.admin-shell-v2 .office-menu :is(.office-menu-shortcuts, .office-menu-system) .admin-nav-item {
+  justify-content: center;
+  text-align: center;
+  padding: 8px;
+  min-height: 48px;
+  font-size: 16px;
+  color: var(--text-primary);
+  background: var(--surface-primary);
+}
+.admin-shell-v2 .office-menu .office-menu-shortcuts .admin-nav-item {
+  min-height: 56px;
+  color: var(--waves-ocean);
+  background: var(--waves-ice);
+  font-weight: 700;
+}
+.admin-shell-v2 .office-menu-shortcuts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.admin-shell-v2 .office-menu-system .admin-nav-item span { flex: initial; }
+.admin-shell-v2 .office-menu .admin-workspace-group { scroll-margin-bottom: var(--admin-float-bottom); }
+.admin-shell-v2 .office-menu button[aria-expanded] {
+  min-height: 60px;
+  padding: 8px 12px;
+  gap: 12px;
+  color: var(--text-primary);
+  font-size: 16px;
+  line-height: 1.25;
+}
+.admin-shell-v2 .office-menu .admin-nav-item > svg:first-child { color: var(--waves-ocean); }
+.admin-shell-v2 .office-menu-hint {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+.admin-shell-v2 .office-menu .admin-nav-item:is(:hover, :active, [aria-expanded="true"]) {
+  background: var(--surface-hover);
+  color: var(--waves-ocean);
+}
+.admin-shell-v2 .office-menu .admin-nav-item:focus-visible {
+  outline: 2px solid var(--waves-ocean);
+  outline-offset: -2px;
+}
+
 .admin-shell-v2 .waves-section-row {
   display: flex; align-items: stretch; flex: 1 1 auto; min-width: 0;
 }
