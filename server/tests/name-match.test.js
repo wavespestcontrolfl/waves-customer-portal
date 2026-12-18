@@ -12,6 +12,9 @@ const {
   firstNameVariants,
   sameFirstName,
   payerNameCorroborates,
+  payerLastNameMatches,
+  isSimpleWholeSurname,
+  samePayerIdentity,
 } = require('../utils/name-match');
 
 describe('normalizeNamePart', () => {
@@ -156,4 +159,49 @@ describe('payerNameCorroborates', () => {
 test('foldNameLetters folds accents and table letters but keeps word boundaries', () => {
   expect(foldNameLetters('Søren Łukow-Næs, José')).toBe('Soren Lukow-Naes, Jose');
   expect(normalizeNameFolded('Søren Łukow')).toBe('sorenlukow');
+});
+
+describe('payerLastNameMatches & isSimpleWholeSurname (household Zelle guard)', () => {
+  test('matches sibling/spouse with same surname and rejects mismatched or short surnames', () => {
+    expect(payerLastNameMatches('Pat Vance', { first_name: 'Sam', last_name: 'Vance' })).toBe(true);
+    expect(payerLastNameMatches('PAT VANCE', { first_name: 'Sam', last_name: 'Vance' })).toBe(true);
+    expect(payerLastNameMatches('Vance, Pat', { first_name: 'Sam', last_name: 'Vance' })).toBe(true);
+    expect(payerLastNameMatches('Pat Vance', { first_name: 'Alex', last_name: 'Mercer' })).toBe(false);
+    expect(payerLastNameMatches('Vance', { first_name: 'Sam', last_name: 'Vance' })).toBe(false);
+    expect(payerLastNameMatches('Jane Li', { first_name: 'John', last_name: 'Li' })).toBe(false);
+  });
+
+  test('respects surname particles and folds diacritics', () => {
+    expect(payerLastNameMatches('JOSE DE LA CRUZ', { first_name: 'Maria', last_name: 'De La Cruz' })).toBe(true);
+    expect(payerLastNameMatches('JOSE DE LA CRUZ', { first_name: 'Maria', last_name: 'Cruz' })).toBe(false);
+    expect(payerLastNameMatches('MARÍA NUÑEZ', { first_name: 'Jose', last_name: 'Nunez' })).toBe(true);
+  });
+
+  test('isSimpleWholeSurname accepts single whole surnames and rejects compound, hyphenated, and joint lines', () => {
+    expect(isSimpleWholeSurname('Pat Vance', 'Vance')).toBe(true);
+    expect(isSimpleWholeSurname('Pat A Vance', 'Vance')).toBe(true);
+    expect(isSimpleWholeSurname('Vance, Pat', 'Vance')).toBe(true);
+    expect(isSimpleWholeSurname('Pat Vance Jr', 'Vance')).toBe(true);
+    expect(isSimpleWholeSurname('Pat Vance, Jr.', 'Vance')).toBe(true);
+    expect(isSimpleWholeSurname('Mary Kelly S', 'Kelly')).toBe(false);
+    expect(isSimpleWholeSurname('Kelly, LLC', 'Kelly')).toBe(false);
+    expect(isSimpleWholeSurname('Kelly Properties LLC', 'Kelly')).toBe(false);
+    expect(isSimpleWholeSurname('Pat Garcia Lopez', 'Lopez')).toBe(false);
+    expect(isSimpleWholeSurname('Vance, Pat Marie', 'Vance')).toBe(false);
+    expect(isSimpleWholeSurname('Pat Vance-Smith', 'Vance-Smith')).toBe(false);
+    expect(isSimpleWholeSurname('Pat Vance-Smith', 'Smith')).toBe(false);
+    expect(isSimpleWholeSurname('Jose De La Cruz', 'De La Cruz')).toBe(false);
+    expect(isSimpleWholeSurname('Jose De La Cruz', 'Cruz')).toBe(false);
+    expect(isSimpleWholeSurname('Pat & Sam Vance', 'Vance')).toBe(false);
+    expect(isSimpleWholeSurname('Vance', 'Vance')).toBe(false);
+  });
+
+  test('samePayerIdentity equates alternate name orderings, initials, suffixes, and accents without conflating siblings', () => {
+    expect(samePayerIdentity('Pat Vance', 'Vance, Pat')).toBe(true);
+    expect(samePayerIdentity('Pat A Vance', 'VANCE, PAT JR')).toBe(true);
+    expect(samePayerIdentity('José Nuñez', 'Nunez, Jose')).toBe(true);
+    expect(samePayerIdentity('Pat & Sam Vance', 'Pat Vance')).toBe(true);
+    expect(samePayerIdentity('Pat Vance', 'Sam Vance')).toBe(false);
+    expect(samePayerIdentity('Pat Vance', 'Alex Mercer')).toBe(false);
+  });
 });
