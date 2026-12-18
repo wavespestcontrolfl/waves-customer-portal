@@ -16,6 +16,7 @@ import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
 import { normalizeApplicationMethod } from '../../lib/product-rate-prefill';
 import { accessLinesOf } from '../../lib/schedule-access';
+import { getAdminUser } from '../../lib/adminAuth';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
@@ -369,6 +370,18 @@ export function completionAdvisoriesOf(response) {
   return [...new Set(list.filter((text) => typeof text === 'string' && text.trim()))];
 }
 
+function SpotFlagReviewLink({ response }) {
+  const flag = response?.fieldSpotFlag?.status === 'created' && getAdminUser()?.role === 'admin' ? response.fieldSpotFlag : null;
+  if (!flag) return null;
+  const href = flag.estimateId ? `/admin/estimates?editEstimateId=${encodeURIComponent(flag.estimateId)}` : (flag.leadId ? `/admin/leads?lead=${encodeURIComponent(flag.leadId)}` : null);
+  if (!href) return null;
+  return (
+    <a className="ui-btn ui-btn-secondary tech-visit-action tech-visit-wide" href={href}>
+      {flag.estimateId ? 'Review estimate' : 'Review yard lead'}
+    </a>
+  );
+}
+
 export function SavedView({ service, summary, notice, response, onCompleted, children }) {
   const advisories = completionAdvisoriesOf(response);
   return (
@@ -381,6 +394,7 @@ export function SavedView({ service, summary, notice, response, onCompleted, chi
         {children}
       </div>
       <div className="tech-visit-actions">
+        <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
           <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => service.driveway.onOpenNextAfterSave()}>
             {`Next: ${service.driveway.nextLabel} →`}
