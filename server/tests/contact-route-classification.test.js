@@ -221,11 +221,12 @@ describe('contact-route-policy — exhaustive deny-by-default portal route class
     // Static siblings over parameterized siblings:
     expect(classifyContactRoute('GET', '/api/services/stats/summary')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
     expect(classifyContactRoute('GET', '/api/services/svc-123')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
-    expect(classifyContactRoute('POST', '/api/billing/cards/setup-intent')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
+    expect(classifyContactRoute('POST', '/api/billing/cards/setup-intent')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
     expect(classifyContactRoute('GET', '/api/documents/service-report/rec-1')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
-    expect(classifyContactRoute('GET', '/api/documents/contract/c-1/download')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
+    expect(classifyContactRoute('GET', '/api/documents/contract/c-1/download')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
     expect(classifyContactRoute('POST', '/api/requests/cancel-resolution')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
     expect(VIEW_ONLY_CONTACT_ROUTES.length).toBeGreaterThan(10);
-    expect(FULL_ACCESS_CONTACT_ROUTES.length).toBeGreaterThan(VIEW_ONLY_CONTACT_ROUTES.length);
+    // PR 1 foundation opens zero new routes to full_access ahead of PR 2 handler guards.
+    expect(FULL_ACCESS_CONTACT_ROUTES).toEqual(VIEW_ONLY_CONTACT_ROUTES);
   });
 });

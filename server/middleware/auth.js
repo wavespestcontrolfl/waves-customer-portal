@@ -699,6 +699,42 @@ async function revokeCustomerRefreshSessions(customerId, accountId = null, reaso
   return query.update({ revoked_at: new Date(), revoke_reason: reason, updated_at: new Date() });
 }
 
+// Selected saved property (GATE_APP_PROPERTY_SCOPE). Honored only when the row
+// is THIS customer's and active; anything else resolves to no selection. A DB
+// error returns a retryable 503 rather than silently falling back to primary.
+async function resolveSessionPropertyScope(customer, decoded) {
+  if (!decoded.propertyId || !require('../config/feature-gates').gateEnvValue('GATE_APP_PROPERTY_SCOPE')) {
+    return { ok: true, property: null };
+  }
+  try {
+    const property = await db('customer_properties')
+      .where({ id: decoded.propertyId, customer_id: customer.id, active: true })
+      .first();
+    return { ok: true, property: property || null };
+  } catch (lookupErr) {
+    logger.warn(`[auth] property-claim lookup failed: ${lookupErr.message}`);
+    return {
+      ok: false,
+      status: 503,
+      body: {
+        error: 'Property selection is temporarily unavailable. Please try again.',
+        code: 'PROPERTY_SCOPE_UNAVAILABLE',
+      },
+    };
+  }
+}
+
+async function loadAdmittedCustomer(decoded, { allowInactive, allowCancelledRead }) {
+  const query = db('customers').where({ id: decoded.customerId }).whereNull('deleted_at');
+  if (!allowInactive && !allowCancelledRead) query.where({ active: true });
+  const customer = await query.first();
+  if (!customer) return null;
+  const admitted = customer.active === true
+    || allowInactive
+    || (allowCancelledRead && sessionCustomerAdmitted(customer));
+  return admitted ? customer : null;
+}
+
 /**
  * Verify JWT token and attach customer to request
  */
@@ -721,21 +757,8 @@ async function authenticateCore(req, res, next, { allowInactive = false, allowCa
       return res.status(401).json({ error: 'Invalid token type' });
     }
 
-    const query = db('customers')
-      .where({ id: decoded.customerId })
-      .whereNull('deleted_at');
-    if (!allowInactive && !allowCancelledRead) query.where({ active: true });
-    const customer = await query.first();
-
-    // Fail closed: an inactive row passes only through the allowance the
-    // route asked for — any inactive (allowInactive) or a gated cancelled
-    // read (allowCancelledRead + GATE_CANCEL_FLOW_V2 + churned stage).
-    const admitted = !!customer && (
-      customer.active === true
-      || allowInactive
-      || (allowCancelledRead && sessionCustomerAdmitted(customer))
-    );
-    if (!admitted) {
+    const customer = await loadAdmittedCustomer(decoded, { allowInactive, allowCancelledRead });
+    if (!customer) {
       return res.status(401).json({ error: 'Customer not found or inactive' });
     }
 
@@ -760,37 +783,10 @@ async function authenticateCore(req, res, next, { allowInactive = false, allowCa
     req.customerInactive = customer.active !== true;
     req.accountId = decoded.accountId || customerAccountId;
     req.authSessionId = decoded.sessionId || null;
-    // Selected saved property (GATE_APP_PROPERTY_SCOPE). Honored only when
-    // the row is THIS customer's and active; anything else — another
-    // customer's property, a row the office retired, gate off — resolves to
-    // "no selection", which every property-scoped read treats as the
-    // primary. Fail-safe rather than 401: no other customer's data is
-    // reachable through the claim, and a property retired mid-session must
-    // not sign the customer out.
-    req.propertyId = null;
-    req.property = null;
-    if (decoded.propertyId && require('../config/feature-gates').gateEnvValue('GATE_APP_PROPERTY_SCOPE')) {
-      let property;
-      try {
-        property = await db('customer_properties')
-          .where({ id: decoded.propertyId, customer_id: customer.id, active: true })
-          .first();
-      } catch (lookupErr) {
-        // Infrastructure failure, not "no such row" (codex #4199 r1 P2): a
-        // silent fall-back to the primary would answer the WRONG home's
-        // visits and texts. Retryable 503 — never the outer catch's 401,
-        // which the client reads as a dead session.
-        logger.warn(`[auth] property-claim lookup failed: ${lookupErr.message}`);
-        return res.status(503).json({
-          error: 'Property selection is temporarily unavailable. Please try again.',
-          code: 'PROPERTY_SCOPE_UNAVAILABLE',
-        });
-      }
-      if (property) {
-        req.propertyId = property.id;
-        req.property = property;
-      }
-    }
+    const scopeLookup = await resolveSessionPropertyScope(customer, decoded);
+    if (!scopeLookup.ok) return res.status(scopeLookup.status).json(scopeLookup.body);
+    req.propertyId = scopeLookup.property ? scopeLookup.property.id : null;
+    req.property = scopeLookup.property;
     req.portalActor = resolvePortalActor(req);
     req.contactCapabilities = contactCapabilities(req);
     return runWithPortalActor(req.portalActor, () => next());

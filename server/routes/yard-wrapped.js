@@ -15,7 +15,6 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/auth');
-const { isViewOnlyContact } = require('../services/contact-capabilities');
 const logger = require('../services/logger');
 const { yardWrappedYearFor, buildYardWrapped } = require('../services/yard-wrapped');
 const { sessionRecordScope } = require('../services/contact-session-projection');
@@ -27,7 +26,7 @@ const OFF = { enabled: false };
 
 router.get('/', async (req, res) => {
   try {
-    const year = isViewOnlyContact(req) ? null : yardWrappedYearFor({ customer: req.customer });
+    const year = req.contactSession ? null : yardWrappedYearFor({ customer: req.customer });
     if (!year) return res.json(OFF);
     const scope = await sessionRecordScope(req);
     const card = await buildYardWrapped({ customerId: req.customerId, year, scope });

@@ -3,7 +3,6 @@ const router = express.Router();
 const Joi = require('joi');
 const db = require('../models/db');
 const { authenticate } = require('../middleware/auth');
-const { isContactIdentity, isViewOnlyContact } = require('../services/contact-capabilities');
 const logger = require('../services/logger');
 const NotificationService = require('../services/notification-service');
 const { normalizeServiceType } = require('../utils/service-normalizer');
@@ -227,7 +226,7 @@ router.get('/', async (req, res, next) => {
     // escape hatch: that plan-coverage payload returns before the contact
     // projection below and carries the holder's plan and cancellable-work
     // facts (codex #6363 r14 P2). The flag reads as unset for a contact.
-    const allProperties = value.allProperties && !isContactIdentity(req);
+    const allProperties = value.allProperties && !req.contactSession;
     // ET calendar day, matching the etDateString() lower bound below — a UTC
     // cutoff rolls the window an ET-evening early (scheduled_date is a DATE).
     const cutoffDate = etDateString(addETDays(new Date(), days));
@@ -478,7 +477,7 @@ router.get('/', async (req, res, next) => {
         ...dayOnlyFields(hidden.has(String(s.id))),
       })),
     };
-    res.json(isViewOnlyContact(req) ? contactSchedulePayload(payload) : payload);
+    res.json(req.contactSession ? contactSchedulePayload(payload) : payload);
   } catch (err) {
     next(err);
   }
@@ -994,7 +993,7 @@ router.get('/next', async (req, res, next) => {
   try {
     // Same allProperties escape hatch as GET / (plan-coverage evidence).
     // Never for a contact session — see GET / (codex #6363 r14 P2).
-    const allProperties = !isContactIdentity(req) && ['1', 'true'].includes(String(req.query?.allProperties || '').toLowerCase());
+    const allProperties = !req.contactSession && ['1', 'true'].includes(String(req.query?.allProperties || '').toLowerCase());
     const scope = allProperties ? null : await sessionRecordScope(req);
     const nextQuery = db('scheduled_services')
       .where({ 'scheduled_services.customer_id': req.customerId });
@@ -1017,7 +1016,7 @@ router.get('/next', async (req, res, next) => {
       // r22 P2): the resolved scope would otherwise name the primary
       // property's id (or its closed state) to a client whose scope is off.
       const empty = { propertyScope: allProperties ? undefined : resolvedScopePayload(scope), next: null };
-      return res.json(isViewOnlyContact(req) ? contactNextPayload(empty) : empty);
+      return res.json(req.contactSession ? contactNextPayload(empty) : empty);
     }
     // GATE_DAY_ONLY_PROMISE (part C1): ONE read for this payload (both branches below).
     const hidden = await dayOnlyIds(db, [nextService]);
@@ -1068,7 +1067,7 @@ router.get('/next', async (req, res, next) => {
         ...dayOnlyFields(hidden.has(String(nextService.id))),
       },
     };
-    res.json(isViewOnlyContact(req) ? contactNextPayload(payload) : payload);
+    res.json(req.contactSession ? contactNextPayload(payload) : payload);
   } catch (err) {
     next(err);
   }

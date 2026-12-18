@@ -11,7 +11,6 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/auth');
-const { isViewOnlyContact } = require('../services/contact-capabilities');
 const logger = require('../services/logger');
 const { mosquitoMistingLive } = require('../config/feature-gates');
 const { sessionRecordScope } = require('../services/contact-session-projection');
@@ -23,7 +22,7 @@ router.use(authenticate);
 router.get('/', async (req, res, next) => {
   try {
     if (!mosquitoMistingLive()) return res.json({ system: null });
-    if (isViewOnlyContact(req)) return res.json({ system: null });
+    if (req.contactSession) return res.json({ system: null });
     const scope = await sessionRecordScope(req);
     const system = await getPortalMistingSystem({ customerId: req.customerId, scope });
     res.json({ propertyScope: resolvedScopePayload(scope), system });

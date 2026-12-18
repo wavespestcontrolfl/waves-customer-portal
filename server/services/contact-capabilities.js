@@ -5,28 +5,19 @@
  *
  * Separates two distinct concerns that previously both tested `req.contactSession`:
  *   1. Identity (`isContactIdentity(req)`): WHO is acting (contact's own push
- *      device, own notification prefs, non-PII actor attribution in audit logs,
- *      property-slot isolation). Stays true for EVERY contact session.
+ *      device, own notification prefs, keyed non-PII actor fingerprint in
+ *      audit logs, property-slot isolation). Stays true for EVERY contact.
  *   2. View-only restriction (`isViewOnlyContact(req)`): WHAT a view-only
- *      contact is blocked from. In PR 1 this always equals Boolean(req.contactSession)
- *      (zero behavior change); PR 2 flips only this layer for explicitly granted
- *      full-access contacts behind GATE_CONTACT_FULL_ACCESS.
+ *      contact is blocked from. In PR 1 every contact session stays view_only
+ *      (zero behavior change); PR 2 unlocks explicitly granted full-access
+ *      contacts behind GATE_CONTACT_FULL_ACCESS.
  */
 
-const crypto = require('crypto');
 const { AsyncLocalStorage } = require('async_hooks');
 const { CONTACT_ROUTE_TIERS, routeMatchesContactTier } = require('../config/contact-route-policy');
+const { phoneFingerprint } = require('./service-contact-events');
 
 const portalActorStore = new AsyncLocalStorage();
-
-function contactPhoneFingerprint(phoneKey) {
-  const digits = String(phoneKey || '').replace(/\D/g, '');
-  if (!digits) return { phone_last4: null, phone_hash: null };
-  return {
-    phone_last4: digits.slice(-4),
-    phone_hash: crypto.createHash('sha256').update(digits).digest('hex').slice(0, 12),
-  };
-}
 
 function resolvePortalActor(req = {}) {
   const customerId = req.customerId || (req.customer && req.customer.id) || null;
@@ -81,7 +72,6 @@ function contactCapabilities(req) {
     canManageProperty: fullAccess,
     canManageBilling: fullAccess,
     canManageAutopay: fullAccess,
-    // Always holder-only (owner ruling 2026-12-18: cancel holder only)
     canCancelPlan: false,
     canManageContacts: false,
     canEditPrimaryProfile: false,
@@ -112,15 +102,16 @@ function getCurrentPortalActor() {
   return portalActorStore.getStore() || null;
 }
 
-// Non-PII audit descriptor: never logs contact names or full phone numbers
-// into audit_log metadata (only slot, last 4 digits, and truncated SHA-256).
+// Non-PII audit descriptor reusing service-contact-events.js keyed HMAC
+// phoneFingerprint (fails closed to null without server secret; never logs
+// contact names or phone digits into audit_log metadata).
 function portalActorAuditMetadata(actor = getCurrentPortalActor()) {
   if (!actor || actor.kind !== 'contact') return null;
   const { slot = null, phoneKey = null, accessLevel = 'view_only' } = actor;
   return {
     kind: 'contact',
     slot,
-    ...contactPhoneFingerprint(phoneKey),
+    phone_fingerprint: phoneKey ? phoneFingerprint(phoneKey) : null,
     access_level: accessLevel,
   };
 }
@@ -133,7 +124,6 @@ function attachPortalActorMetadata(metadata) {
 }
 
 module.exports = {
-  contactPhoneFingerprint,
   resolvePortalActor,
   contactCapabilities,
   isContactIdentity,
