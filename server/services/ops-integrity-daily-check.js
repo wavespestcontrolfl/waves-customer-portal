@@ -4,7 +4,7 @@
 //      the annual prepay completion text, and would miss renewal tracking).
 //   2. Single-visit project-backed reports sent in the last 14 days (older than 1 hour,
 //      not held for payment) whose project is not closed and whose linked scheduled visit
-//      is still open (e.g. stuck on_site after report delivery).
+//      is still open (excluding terminal and rescheduled rows).
 //
 // Bounded watch: retires automatically after RETIRES_AFTER_ET (owner 2026-11-26 rule).
 // Read-only: writes no business records, texts or emails no customers, calls no paid API.
@@ -26,6 +26,8 @@ const RETIRES_AFTER_ET = '2027-03-31';
 const SENT_LOOKBACK_DAYS = 14;
 const SENT_GRACE_MINUTES = 60;
 const LISTED_MAX = 25;
+const CANDIDATE_PAGE_SIZE = 50;
+const MAX_CANDIDATE_PAGES = 10;
 const LINK = '/admin/projects';
 const OPS_INBOX = 'contact@wavespestcontrol.com';
 const fromEmail = () => process.env.SENDGRID_FROM_EMAIL || OPS_INBOX;
@@ -63,7 +65,7 @@ async function readLegacyPrepayUnstamped(knex, todayEt) {
     );
 }
 
-async function readUnclosedSentProjectCandidates(knex, now) {
+async function readUnclosedSentProjectPage(knex, now, { limit = CANDIDATE_PAGE_SIZE, offset = 0 } = {}) {
   const since = new Date(now.getTime() - SENT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
   const cutoff = new Date(now.getTime() - SENT_GRACE_MINUTES * 60 * 1000);
   return knex('projects as p')
@@ -74,9 +76,11 @@ async function readUnclosedSentProjectCandidates(knex, now) {
     .where('p.sent_at', '<=', cutoff)
     .where('p.status', '<>', 'closed')
     .whereRaw("COALESCE(p.report_hold_status, '') NOT IN ('held', 'releasing')")
-    .whereNotIn('ss.status', ['completed', 'cancelled', 'skipped', 'no_show'])
+    .whereNotIn('ss.status', ['completed', 'cancelled', 'skipped', 'no_show', 'rescheduled'])
     .orderBy('p.sent_at', 'desc')
-    .limit(LISTED_MAX)
+    .orderBy('p.id', 'desc')
+    .limit(limit)
+    .offset(offset)
     .select(
       'p.id as project_id',
       'p.project_type',
@@ -92,9 +96,10 @@ async function readUnclosedSentProjectCandidates(knex, now) {
     );
 }
 
-async function filterSingleVisitProjectBacked(candidates, knex, resolveProfile) {
+async function filterSingleVisitProjectBacked(candidates, knex, resolveProfile, maxFindings = LISTED_MAX) {
   const findings = [];
   for (const row of candidates) {
+    if (findings.length >= maxFindings) break;
     const profile = await resolveProfile({
       id: row.scheduled_service_id,
       service_id: row.service_id,
@@ -104,6 +109,26 @@ async function filterSingleVisitProjectBacked(candidates, knex, resolveProfile) 
     // Skip multi-visit / auto-schedule follow-up projects that intentionally stay open.
     if (profile.followupPolicy === 'auto_schedule') continue;
     findings.push(row);
+  }
+  return findings;
+}
+
+async function readUnclosedSingleVisitProjects(knex, now, resolveProfile) {
+  const findings = [];
+  for (let page = 0; page < MAX_CANDIDATE_PAGES && findings.length < LISTED_MAX; page += 1) {
+    const candidates = await readUnclosedSentProjectPage(knex, now, {
+      limit: CANDIDATE_PAGE_SIZE,
+      offset: page * CANDIDATE_PAGE_SIZE,
+    });
+    if (!candidates.length) break;
+    const eligible = await filterSingleVisitProjectBacked(
+      candidates,
+      knex,
+      resolveProfile,
+      LISTED_MAX - findings.length,
+    );
+    findings.push(...eligible);
+    if (candidates.length < CANDIDATE_PAGE_SIZE) break;
   }
   return findings;
 }
@@ -198,11 +223,10 @@ async function runOpsIntegrityDailyCheck({
     return { retired: true, prepayFindings: [], unclosedProjects: [] };
   }
 
-  const [prepayFindings, candidates] = await Promise.all([
+  const [prepayFindings, unclosedProjects] = await Promise.all([
     readLegacyPrepayUnstamped(knex, todayEt),
-    readUnclosedSentProjectCandidates(knex, now),
+    readUnclosedSingleVisitProjects(knex, now, resolveProfile),
   ]);
-  const unclosedProjects = await filterSingleVisitProjectBacked(candidates, knex, resolveProfile);
 
   if (!prepayFindings.length && !unclosedProjects.length) {
     await retire(OPS_KEY);
@@ -235,9 +259,11 @@ module.exports = {
   runScheduledTick,
   OPS_KEY,
   RETIRES_AFTER_ET,
+  CANDIDATE_PAGE_SIZE,
   _private: {
     readLegacyPrepayUnstamped,
-    readUnclosedSentProjectCandidates,
+    readUnclosedSentProjectPage,
+    readUnclosedSingleVisitProjects,
     filterSingleVisitProjectBacked,
     composeDigest,
   },

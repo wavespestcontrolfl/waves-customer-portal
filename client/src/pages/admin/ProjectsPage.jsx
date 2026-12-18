@@ -2057,6 +2057,7 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
+      const confirmedAutoClose = project.status !== "sent" && willAutoCloseBeforeSend({ project, closeoutPreview, willResolveBilling: false });
       const actionLabel =
         reportOnlyConfirmHeadline({ project, closeoutPreview }) +
         heldSendNote(pv) +
@@ -2078,7 +2079,7 @@ export function ProjectDetail({
       const d = await readJsonResponse(r, "Could not send report");
       if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
       setDelivery(d.channels || null);
-      const outcome = await finishAfterProjectSend({ projectId, mode: "send_report", holdReport: false, d, project, closeoutPreview, adminFetch, readJsonResponse, deliverySummary, sendWithInvoiceNotice });
+      const outcome = await finishAfterProjectSend({ projectId, mode: "send_report", holdReport: false, confirmedAutoClose, d, project, closeoutPreview, adminFetch, readJsonResponse, deliverySummary, sendWithInvoiceNotice });
       if (outcome.error) setError(outcome.error);
       else setNotice(outcome.notice);
       onChanged?.(outcome.visitCompleted ? { visitCompleted: true } : undefined);
@@ -2229,7 +2230,7 @@ export function ProjectDetail({
       const d = await readJsonResponse(r, "Could not send report + invoice");
       if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
       setDelivery(d.channels || null);
-      const outcome = await finishAfterProjectSend({ projectId, mode: holdReport ? "hold_report" : "send_with_invoice", holdReport, d, project, closeoutPreview, adminFetch, readJsonResponse, deliverySummary, sendWithInvoiceNotice });
+      const outcome = await finishAfterProjectSend({ projectId, mode: holdReport ? "hold_report" : "send_with_invoice", holdReport, confirmedAutoClose: willAutoClose, d, project, closeoutPreview, adminFetch, readJsonResponse, deliverySummary, sendWithInvoiceNotice });
       if (outcome.error) setError(outcome.error);
       else setNotice(outcome.notice);
       onChanged?.(outcome.visitCompleted ? { visitCompleted: true } : undefined);

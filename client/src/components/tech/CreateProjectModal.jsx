@@ -12,7 +12,7 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import WdoSignaturePad from './WdoSignaturePad';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
-import { postSendDeliveryAllowsAutoClose } from '../../lib/projectAutoClose';
+import { isDeliveryEmailUncertain } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
   wdoSectionTwoContradictionClient,
@@ -297,13 +297,16 @@ function heldSendStopReason(sent) {
 }
 
 function assertDeliveryReadyForClose(sent, documentLabel, { withInvoice = false, onUncertain } = {}) {
+  // Check uncertainty BEFORE !sent.sent: a normal WDO email timeout returns
+  // sent=false with email.uncertain=true and must disable retries instead of
+  // prompting a potentially duplicate invoice email.
+  if (isDeliveryEmailUncertain(sent)) {
+    onUncertain?.();
+    throw new Error('The email outcome is unknown. Check that the customer got it on the Reports page before finishing. Tap Save for later.');
+  }
   if (!sent.sent) {
     const noun = withInvoice ? `The invoice and ${documentLabel} were` : `The ${documentLabel} was`;
     throw new Error(`${noun} not delivered. Please retry.`);
-  }
-  if (!postSendDeliveryAllowsAutoClose(sent, { holdReport: false })) {
-    onUncertain?.();
-    throw new Error('The email outcome is unknown. Check that the customer got it on the Reports page before finishing. Tap Save for later.');
   }
 }
 

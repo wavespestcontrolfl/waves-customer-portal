@@ -2,13 +2,14 @@ const {
   runOpsIntegrityDailyCheck,
   OPS_KEY,
   RETIRES_AFTER_ET,
+  CANDIDATE_PAGE_SIZE,
   _private: { filterSingleVisitProjectBacked, composeDigest },
 } = require('../services/ops-integrity-daily-check');
 
-function makeKnex({ prepayRows = [], projectRows = [] } = {}) {
+function makeKnex({ prepayRows = [], projectPages = [[]] } = {}) {
+  let currentOffset = 0;
   return jest.fn((table) => {
     const isServices = String(table).startsWith('scheduled_services');
-    const rows = isServices ? prepayRows : projectRows;
     const chain = {
       join: jest.fn(() => chain),
       where: jest.fn(() => chain),
@@ -19,7 +20,15 @@ function makeKnex({ prepayRows = [], projectRows = [] } = {}) {
       whereRaw: jest.fn(() => chain),
       orderBy: jest.fn(() => chain),
       limit: jest.fn(() => chain),
-      select: jest.fn(async () => rows),
+      offset: jest.fn((n) => {
+        currentOffset = n;
+        return chain;
+      }),
+      select: jest.fn(async () => {
+        if (isServices) return prepayRows;
+        const pageIndex = Math.floor(currentOffset / CANDIDATE_PAGE_SIZE);
+        return projectPages[pageIndex] || [];
+      }),
     };
     return chain;
   });
@@ -76,6 +85,47 @@ describe('ops-integrity-daily-check (read-only)', () => {
     expect(kept.map((r) => r.project_id)).toEqual(['p-wdo']);
   });
 
+  test('paginates candidates so non-project-backed rows on page 1 do not hide eligible projects on page 2', async () => {
+    const page1 = Array.from({ length: CANDIDATE_PAGE_SIZE }, (_, idx) => ({
+      project_id: `skip-${idx}`,
+      scheduled_service_id: `svc-skip-${idx}`,
+      project_type: 'general',
+      service_type: 'Quarterly Pest Control',
+      visit_status: 'on_site',
+      scheduled_date: '2026-12-17',
+      sent_at: '2026-12-17T20:00:00.000Z',
+      first_name: 'Synthetic',
+      last_name: `Skip${idx}`,
+    }));
+    const page2 = [{
+      project_id: 'proj-page2',
+      scheduled_service_id: 'svc-wdo-2',
+      project_type: 'wdo_inspection',
+      service_type: 'WDO Inspection Service',
+      visit_status: 'on_site',
+      scheduled_date: '2026-12-16',
+      sent_at: '2026-12-16T20:00:00.000Z',
+      first_name: 'Synthetic',
+      last_name: 'PageTwo',
+    }];
+    const knex = makeKnex({ projectPages: [page1, page2] });
+    knex.raw = (sql) => sql;
+    const deliver = jest.fn(async (opts) => ({ ok: true, key: opts.key }));
+    const res = await runOpsIntegrityDailyCheck({
+      knex,
+      now: new Date('2026-12-18T04:34:00.000Z'),
+      deliver,
+      retire: jest.fn(),
+      resolveProfile: jest.fn(async (svc) => (
+        svc.id === 'svc-wdo-2'
+          ? { projectBacked: true, followupPolicy: 'none' }
+          : { projectBacked: false, followupPolicy: 'none' }
+      )),
+    });
+    expect(res.unclosedProjects.map((p) => p.project_id)).toEqual(['proj-page2']);
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+
   test('delivers ops digest with fallOff=true when either check finds rows', async () => {
     const prepayRows = [{
       id: 'visit-1',
@@ -83,8 +133,8 @@ describe('ops-integrity-daily-check (read-only)', () => {
       service_type: 'Quarterly Pest Control Service',
       prepaid_amount: '111.15',
       status: 'pending',
-      first_name: 'Gene',
-      last_name: 'Jentil',
+      first_name: 'Synthetic',
+      last_name: 'CustomerA',
     }];
     const projectRows = [{
       project_id: 'proj-1',
@@ -96,10 +146,10 @@ describe('ops-integrity-daily-check (read-only)', () => {
       service_type: 'WDO Inspection Service',
       visit_status: 'on_site',
       scheduled_date: '2026-12-17',
-      first_name: 'Angela',
-      last_name: 'Cozzi',
+      first_name: 'Synthetic',
+      last_name: 'CustomerB',
     }];
-    const knex = makeKnex({ prepayRows, projectRows });
+    const knex = makeKnex({ prepayRows, projectPages: [projectRows] });
     knex.raw = (sql) => sql;
     const deliver = jest.fn(async (opts) => ({ ok: true, key: opts.key }));
     const retire = jest.fn();
@@ -122,8 +172,8 @@ describe('ops-integrity-daily-check (read-only)', () => {
       itemKeys: ['prepay:visit-1', 'project:proj-1'],
     }));
     const digest = composeDigest(prepayRows, projectRows);
-    expect(digest.text).toContain('Gene Jentil');
-    expect(digest.text).toContain('Angela Cozzi');
+    expect(digest.text).toContain('Synthetic CustomerA');
+    expect(digest.text).toContain('Synthetic CustomerB');
     expect(digest.text).toContain(RETIRES_AFTER_ET);
   });
 });

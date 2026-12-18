@@ -4120,7 +4120,7 @@ router.post('/:id/send', requireAdmin, async (req, res, next) => {
         });
         channels.email = result.ok
           ? { ok: true, messageId: result.messageId || null }
-          : { ok: false, error: result.reason || result.error || 'Email send blocked/failed' };
+          : { ok: false, error: result.reason || result.error || 'Email send blocked/failed', uncertain: invoiceEmailUncertain(result) };
       } catch (e) {
         logger.error(`[projects] send email failed: ${e.message}`);
         channels.email = { ok: false, error: e.message };

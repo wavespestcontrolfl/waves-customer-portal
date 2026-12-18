@@ -8,7 +8,9 @@ function isCloseoutEligible(project, closeoutPreview) {
   if (!closeoutPreview) return false;
   const service = closeoutPreview.serviceCompletion;
   const followup = closeoutPreview.followup;
-  return Boolean(service && service.willCompleteService && !(followup && followup.unsupported));
+  if (!service || !service.willCompleteService) return false;
+  if (String(service.status || "").toLowerCase() === "rescheduled") return false;
+  return !(followup && followup.unsupported);
 }
 
 export function willAutoCloseBeforeSend({
@@ -23,16 +25,20 @@ export function willAutoCloseBeforeSend({
   return Boolean(billing && billing.required && !billing.resolved);
 }
 
+export function isDeliveryEmailUncertain(delivery) {
+  return Boolean(delivery && delivery.channels && delivery.channels.email && delivery.channels.email.uncertain);
+}
+
 export function postSendDeliveryAllowsAutoClose(
   delivery,
   { holdReport = false } = {},
 ) {
+  if (isDeliveryEmailUncertain(delivery)) return false;
   if (!delivery || delivery.sent !== true || delivery.delivery_status === "failed") {
     return false;
   }
   if (holdReport && delivery.report_held !== true) return false;
-  const email = delivery.channels && delivery.channels.email;
-  return !(email && email.uncertain);
+  return true;
 }
 
 export function shouldAutoCloseProjectAfterSend({
@@ -59,22 +65,22 @@ export function reportOnlyConfirmHeadline({ project, closeoutPreview }) {
 function sendFallbackNotice(mode, d, { deliverySummary, sendWithInvoiceNotice }) {
   if (mode !== "send_report") return sendWithInvoiceNotice(d);
   const summary = deliverySummary(d.channels);
-  if (d.channels && d.channels.email && d.channels.email.uncertain) {
-    return `Report delivered. The email outcome is unknown — check that the customer got it before closing. ${summary}`.trim();
+  if (isDeliveryEmailUncertain(d)) {
+    return `The report email outcome is unknown — check that the customer got it before resending or closing. ${summary}`.trim();
   }
   return `Report delivered. ${summary}`.trim();
 }
 
-async function refreshCloseoutAfterSend(projectId, fallbackProject, fallbackPreview, { adminFetch, readJsonResponse }) {
+async function refreshCloseoutAfterSend(projectId, { adminFetch, readJsonResponse }) {
   try {
     const pr = await adminFetch(`/admin/projects/${projectId}`);
     const pd = await readJsonResponse(pr, "Could not refresh closeout preview");
-    return {
-      project: pd?.project || fallbackProject,
-      closeoutPreview: pd?.closeoutPreview || fallbackPreview,
-    };
+    if (!pd || !pd.project || !pd.closeoutPreview) {
+      return { project: null, closeoutPreview: null };
+    }
+    return { project: pd.project, closeoutPreview: pd.closeoutPreview };
   } catch {
-    return { project: fallbackProject, closeoutPreview: { canClose: false } };
+    return { project: null, closeoutPreview: null };
   }
 }
 
@@ -105,6 +111,7 @@ export async function finishAfterProjectSend({
   projectId,
   mode,
   holdReport,
+  confirmedAutoClose = false,
   d,
   project,
   closeoutPreview,
@@ -113,6 +120,11 @@ export async function finishAfterProjectSend({
   deliverySummary,
   sendWithInvoiceNotice,
 }) {
+  // Check email uncertainty BEFORE d.sent === false: a normal WDO email timeout
+  // returns sent=false with email.uncertain=true and must not prompt a duplicate resend.
+  if (isDeliveryEmailUncertain(d)) {
+    return { visitCompleted: false, notice: sendFallbackNotice(mode, d, { deliverySummary, sendWithInvoiceNotice }) };
+  }
   if (d.sent === false || d.delivery_status === "failed") {
     return {
       visitCompleted: false,
@@ -120,14 +132,13 @@ export async function finishAfterProjectSend({
     };
   }
   const canTryClose =
-    postSendDeliveryAllowsAutoClose(d, { holdReport })
-    && project
-    && project.status !== "closed"
-    && Boolean(closeoutPreview && closeoutPreview.serviceCompletion && closeoutPreview.serviceCompletion.willCompleteService);
+    confirmedAutoClose === true
+    && postSendDeliveryAllowsAutoClose(d, { holdReport })
+    && isCloseoutEligible(project, closeoutPreview);
   if (!canTryClose) {
     return { visitCompleted: false, notice: sendFallbackNotice(mode, d, { deliverySummary, sendWithInvoiceNotice }) };
   }
-  const fresh = await refreshCloseoutAfterSend(projectId, project, closeoutPreview, { adminFetch, readJsonResponse });
+  const fresh = await refreshCloseoutAfterSend(projectId, { adminFetch, readJsonResponse });
   if (!shouldAutoCloseProjectAfterSend({
     holdReport,
     delivery: d,
