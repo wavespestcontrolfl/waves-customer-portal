@@ -186,7 +186,7 @@ function cleanSharedHoursFromPhysical(physicalStops, techId) {
   for (const hour of occ.sharedHours) {
     const inHourRows = physicalStops.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
     const allClean = inHourRows.length > 0 && inHourRows.every((r) => (
-      !isHardConflictRow(r, techId) && !(Number(r.estimated_duration_minutes) > maxSharedMin) && hasUsableCoords(r)
+      !isHardConflictRow(r, techId) && !(rawRowDurationMin(r) > maxSharedMin) && hasUsableCoords(r)
     ));
     if (allClean) approved.add(hour);
   }
@@ -299,19 +299,23 @@ function prepareDayStops(dayStops) {
   const ordered = currentOrder(dayStops);
   const dayAmbig = findAmbiguousDayRows(ordered);
   const physicalStops = splitConflictingPhysicalStops(collapsePhysicalStops(ordered), dayAmbig);
-  const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(mergeSamePremiseOccupancyStops(physicalStops, dayAmbig));
+  const occupancyStops = mergeSamePremiseOccupancyStops(physicalStops, dayAmbig);
+  const allAmbig = new Set([...dayAmbig, ...findAmbiguousOccupancyRows(occupancyStops)]);
+  const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(occupancyStops);
   const timed = ordered
     .map((s) => ({
       s, start: parseHHMM(s.window_start), end: endById.get(String(s.id)),
       locked: lockedById.has(String(s.id)) ? lockedById.get(String(s.id)) : (s.auto_dispatch_locked === true),
       stopKey: stopKeyById.get(String(s.id)) || null,
+      ambiguous: allAmbig.has(s),
     }))
     .filter((x) => x.start != null && x.end != null);
   return { ordered, physicalStops, timed };
 }
 
 const pushOverlapIfHit = (a, b, approvedHours, out) => {
-  if (!isSamePremiseStop(a.s, b.s) && a.start < b.end && b.start < a.end) out.push(toOverlapPairRow(a, b, approvedHours));
+  const samePremise = !(a.ambiguous || b.ambiguous) && isSamePremiseStop(a.s, b.s);
+  if (!samePremise && a.start < b.end && b.start < a.end) out.push(toOverlapPairRow(a, b, approvedHours));
 };
 
 function collectPairOverlaps(timed, out, approvedHours) {
@@ -404,7 +408,10 @@ async function verifyDbSharedOverlapCandidates(conn, overlapRows) {
   });
 }
 
-const exceedsSharedDuration = (row) => Number(row.dur_a) > (SHARED_WINDOW_MAX_WIDTH_MIN || 60) || Number(row.dur_b) > (SHARED_WINDOW_MAX_WIDTH_MIN || 60);
+const exceedsSharedDuration = (row) => (
+  rawRowDurationMin({ window_start: row.start_a, window_end: row.end_a, estimated_duration_minutes: row.dur_a }) > (SHARED_WINDOW_MAX_WIDTH_MIN || 60)
+  || rawRowDurationMin({ window_start: row.start_b, window_end: row.end_b, estimated_duration_minutes: row.dur_b }) > (SHARED_WINDOW_MAX_WIDTH_MIN || 60)
+);
 
 function toSharedOverlapStop(row, s) {
   const out = { scheduled_date: row.scheduled_date, technician_id: row[`tech_id_${s}`] !== undefined ? row[`tech_id_${s}`] : row.technician_id };

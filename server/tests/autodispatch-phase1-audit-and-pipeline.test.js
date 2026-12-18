@@ -1838,6 +1838,8 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         expect(found.every((r) => r.id_a !== 'amb-10am' && r.id_b !== 'amb-10am')).toBe(true);
         const propPair = found.find((r) => [r.id_a, r.id_b].sort().join('|') === 'amb-p1|amb-p2');
         expect(propPair).toMatchObject({ locked_a: true, locked_b: true });
+        // Ambiguous unlocked address-only stop also flags unresolved overlap against the locked properties
+        expect(found.some((r) => !(r.locked_a && r.locked_b) && (r.id_a === 'amb-null' || r.id_b === 'amb-null'))).toBe(true);
       }
 
       // Stale visit_id containing two conflicting property_ids + address-only sibling stays route-order-independent (no false 10 AM)
@@ -1872,6 +1874,23 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         ]);
         expect(midnightOverlaps).toHaveLength(1);
       }
+
+      // Same-start midnight-ending booking (16:00-00:00 with 60m est) + nearby 16:00 stop must NOT qualify as shared hour
+      const midnightSameStart = findScheduledOverlaps([
+        {
+          id: 'ms-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '16:00:00', window_end: '00:00:00',
+          estimated_duration_minutes: 60, lat: 27.4, lng: -82.5, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ms-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '16:00:00', window_end: '17:00:00',
+          estimated_duration_minutes: 30, lat: 27.41, lng: -82.51, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(midnightSameStart).toHaveLength(1);
+      expect(midnightSameStart[0].physical_hour_ok).toBe(false);
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(midnightSameStart[0])).toBe(false);
 
       // Cross-tech overlap respects GATE_MULTI_TECH_CONFIRM (caught when off, allowed when on)
       const prevMultiTech = process.env.GATE_MULTI_TECH_CONFIRM;
