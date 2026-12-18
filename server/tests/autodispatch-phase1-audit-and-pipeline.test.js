@@ -228,17 +228,23 @@ describe('2. Nightly auto-dispatch audit email (Phase 1 visibility & signal clea
   });
 
   test('explains 0-minute packing gains accurately and uses planned_drive_min for applied plans', () => {
-    // Positive block widening shows exact gain + slot delta
+    // Positive block widening reads stored baseline close_gaps.now.slots
     const gainTag = formatPackGainTag({
       reason: 'packed',
-      close_gaps: { p1: { endSavedMin: 105, gainMin: 90, now: { biggestMin: 255, slots: 3 }, packed: { biggestMin: 345, slots: 4 } } },
+      close_gaps: {
+        now: { biggestMin: 255, slots: 3 },
+        p1: { endSavedMin: 105, gainMin: 90, packed: { biggestMin: 345, slots: 4 } },
+      },
     });
     expect(gainTag).toBe(' (finishes 1h 45m earlier, widens open block +90m to 345m, +1 slot)');
 
     // Accepted for ends_earlier alone (no new block width) labels final availability accurately
     const finalOnlyTag = formatPackGainTag({
       reason: 'packed',
-      close_gaps: { p1: { endSavedMin: 60, gainMin: 0, now: { biggestMin: 180, slots: 2 }, packed: { biggestMin: 180, slots: 2 } } },
+      close_gaps: {
+        now: { biggestMin: 180, slots: 2 },
+        p1: { endSavedMin: 60, gainMin: 0, packed: { biggestMin: 180, slots: 2 } },
+      },
     });
     expect(finalOnlyTag).toBe(' (finishes 1h earlier, leaves 180-min open block / 2 slots)');
 
@@ -322,13 +328,15 @@ describe('2. Nightly auto-dispatch audit email (Phase 1 visibility & signal clea
     expect(holdIssues[1].text).toMatch(/Taylor Brooks \(Lakewood Ranch\) \(2027-01-22, ~12 min\):/);
     expect(holdIssues[2].text).toMatch(/Jordan Park.*~55 min.*time masked near access code in text/);
 
-    // Physical GPS deduplication counts a grouped visit (same arrival timestamp) ONCE
+    // Physical GPS deduplication: drive counted once per arrival, on-site once per leg_group_key, null miles flagged partial
     const dedupGps = nightlyAuditPhase1.summarizePhysicalGpsRows([
-      { scheduled_service_id: 's1', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 30 },
-      { scheduled_service_id: 's2', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 30 },
-      { scheduled_service_id: 's3', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T15:10:00Z', leg_group_key: 'g2', drive_minutes: 15, drive_miles: 6.2, gps_on_site_minutes: 25 },
+      { scheduled_service_id: 's1', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 15 },
+      { scheduled_service_id: 's2', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 15 },
+      { scheduled_service_id: 's2b', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T14:00:00Z', leg_group_key: 'g1b', drive_minutes: 20, drive_miles: 10.5, gps_on_site_minutes: 15 },
+      { scheduled_service_id: 's3', technician_id: 't1', service_date: '2026-12-16', gps_arrived_at: '2026-12-16T15:10:00Z', leg_group_key: 'g2', drive_minutes: 15, drive_miles: null, gps_on_site_minutes: 25 },
     ], '2026-12-16');
-    expect(dedupGps).toEqual({ date: '2026-12-16', matched: 2, driveMin: 35, driveMiles: 16.7, onsiteMin: 55 });
+    expect(dedupGps).toEqual({ date: '2026-12-16', matched: 2, driveMin: 35, driveMiles: 10.5, milesIncomplete: true, onsiteMin: 55 });
+    expect(formatGpsRealityLine(dedupGps)).toContain('(10.5+ mi partial)');
 
     const gpsLine = formatGpsRealityLine({ date: '2026-12-16', matched: 7, driveMin: 144, driveMiles: 66.4, onsiteMin: 181 });
     expect(gpsLine).toBe("Yesterday's truck GPS (Wed Dec 16): 7 matched stops · 144 min driving (66.4 mi) · 181 min on-site · 44% windshield.");

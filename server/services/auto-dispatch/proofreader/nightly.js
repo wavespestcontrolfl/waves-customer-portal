@@ -678,7 +678,8 @@ async function raiseStuckHoldAlert(conn, candidate, nights, raiseAdminAlert) {
   const dedupeKey = `${STUCK_HOLD_KEY_PREFIX}${service.id}:${date}`;
   const kindWord = reasonCode === REASON_CODE.hold ? 'held' : 'could not clear';
   const evidence = formatUnreadEvidence(unread);
-  const evidenceTag = evidence ? ` Blocked by: ${evidence}.` : '';
+  const evidenceLabel = why === 'record_incomplete' ? 'Blocked by' : 'Unread context';
+  const evidenceTag = evidence ? ` ${evidenceLabel}: ${evidence}.` : '';
   return raiseAdminAlert('schedule_conflict', {
     area: 'Schedule',
     action: names.fitAction('Schedule', who, [

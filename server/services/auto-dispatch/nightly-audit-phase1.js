@@ -40,12 +40,12 @@ function formatHoursMins(min) {
   return rem ? `${h}h ${rem}m` : `${h}h`;
 }
 
-function formatBlockTag(p1) {
+function formatBlockTag(p1, baseNow) {
   const gainMin = finiteNum(p1.gainMin);
   const biggest = finiteNum(p1.packed?.biggestMin);
   if (!(biggest > 0)) return null;
   const slots = finiteNum(p1.packed?.slots);
-  const nowSlots = finiteNum(p1.now?.slots);
+  const nowSlots = finiteNum(baseNow?.slots ?? p1.now?.slots);
   if (gainMin > 0) {
     const delta = slots != null && nowSlots != null ? slots - nowSlots : 0;
     const deltaTag = delta > 0 ? `, +${delta} ${delta === 1 ? 'slot' : 'slots'}` : '';
@@ -57,12 +57,13 @@ function formatBlockTag(p1) {
 
 function formatPackGainTag(plan) {
   if (plan?.reason !== 'packed') return null;
-  const p1 = parseJsonObj(plan.close_gaps)?.p1;
+  const cg = parseJsonObj(plan.close_gaps);
+  const p1 = cg?.p1;
   if (!p1) return null;
   const bits = [];
   const endSaved = finiteNum(p1.endSavedMin);
   if (endSaved > 0) bits.push(`finishes ${formatHoursMins(endSaved)} earlier`);
-  const blockTag = formatBlockTag(p1);
+  const blockTag = formatBlockTag(p1, cg.now);
   if (blockTag) bits.push(blockTag);
   return bits.length ? ` (${bits.join(', ')})` : null;
 }
@@ -140,11 +141,10 @@ function buildDoubleMoveIssues(moves = [], dayReplan = null, customerLabelFn = n
   return out;
 }
 
-function unsureGroupKey(row, pr, why, idx) {
+function unsureGroupKey(row, why, idx) {
   const cust = row.customer_id != null ? String(row.customer_id) : null;
   const dateStr = fmtDate(row.old_scheduled_date);
   if (cust && row.visit_id != null) return `visit|${cust}|${dateStr}|${row.visit_id}|${why}`;
-  if (cust && pr.entry_id != null) return `entry|${cust}|${dateStr}|${pr.entry_id}|${why}`;
   return `single|${row.scheduled_service_id != null ? String(row.scheduled_service_id) : idx}`;
 }
 
@@ -152,7 +152,7 @@ function mergeUnsureGroup(groups, row, saved, idx) {
   const pr = row.constraints_checked?.proofreader || {};
   const evidence = formatUnreadEvidence(pr.unread);
   const why = pr.why || row.reason_description || 'record incomplete';
-  const key = unsureGroupKey(row, pr, why, idx);
+  const key = unsureGroupKey(row, why, idx);
   const prev = groups.get(key);
   if (!prev) {
     groups.set(key, { row, why, evidence, entryId: pr.entry_id || null, bestSave: saved, extraCount: 0 });
@@ -192,26 +192,36 @@ function physicalGpsKey(row) {
 }
 
 function summarizePhysicalGpsRows(rows = [], dateStr) {
-  const seen = new Set();
+  const seenArrivals = new Set();
+  const seenGroups = new Set();
   let matched = 0;
   let driveMin = 0;
   let driveMiles = 0;
+  let milesKnown = 0;
+  let missingMiles = 0;
   let onsiteMin = 0;
   for (const row of rows) {
-    const key = physicalGpsKey(row);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    matched += 1;
-    driveMin += Number(row.drive_minutes || 0);
-    driveMiles += Number(row.drive_miles || 0);
-    onsiteMin += Number(row.gps_on_site_minutes || 0);
+    const arrivalKey = physicalGpsKey(row);
+    if (!seenArrivals.has(arrivalKey)) {
+      seenArrivals.add(arrivalKey);
+      matched += 1;
+      driveMin += Number(row.drive_minutes || 0);
+      const miles = finiteNum(row.drive_miles);
+      if (miles != null) { driveMiles += miles; milesKnown += 1; } else { missingMiles += 1; }
+    }
+    const groupKey = `${row.technician_id || ''}|${fmtDate(row.service_date)}|${row.leg_group_key || row.scheduled_service_id || arrivalKey}`;
+    if (!seenGroups.has(groupKey)) {
+      seenGroups.add(groupKey);
+      onsiteMin += Number(row.gps_on_site_minutes || 0);
+    }
   }
   if (matched <= 0) return null;
   return {
     date: dateStr,
     matched,
     driveMin: Math.round(driveMin),
-    driveMiles: Math.round(driveMiles * 10) / 10,
+    driveMiles: milesKnown > 0 ? Math.round(driveMiles * 10) / 10 : null,
+    milesIncomplete: missingMiles > 0,
     onsiteMin: Math.round(onsiteMin),
   };
 }
@@ -231,11 +241,16 @@ async function loadYesterdayGpsSummary(conn, nowDate) {
   }
 }
 
+function formatGpsMilesTag(gps) {
+  if (gps.driveMiles == null) return '';
+  return gps.milesIncomplete ? ` (${gps.driveMiles}+ mi partial)` : ` (${gps.driveMiles} mi)`;
+}
+
 function formatGpsRealityLine(gps) {
   if (!gps || !(gps.matched > 0)) return null;
   const total = gps.driveMin + gps.onsiteMin;
   const pctTag = total > 0 ? ` · ${Math.round((gps.driveMin / total) * 100)}% windshield` : '';
-  return `Yesterday's truck GPS (${fmtShortDate(gps.date)}): ${gps.matched} matched stops · ${gps.driveMin} min driving (${gps.driveMiles} mi) · ${gps.onsiteMin} min on-site${pctTag}.`;
+  return `Yesterday's truck GPS (${fmtShortDate(gps.date)}): ${gps.matched} matched stops · ${gps.driveMin} min driving${formatGpsMilesTag(gps)} · ${gps.onsiteMin} min on-site${pctTag}.`;
 }
 
 const formatHighWasteLines = (dayReplan) => (dayReplan?.highWasteDays || []).map((d) => (
