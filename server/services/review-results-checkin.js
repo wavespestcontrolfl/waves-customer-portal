@@ -50,13 +50,23 @@ function pickOnetimeCheckinTemplateKey({ serviceKey = '', serviceType = '', serv
   return 'checkin_onetime_general';
 }
 
+function normalizeAnchorDate(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+    return parseETDateTime(`${raw.trim()}T12:00:00`);
+  }
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function buildOnetimeCheckinPlan(visit = {}, { anchorAt = null } = {}) {
   const templateKey = pickOnetimeCheckinTemplateKey({
     serviceKey: visit?.service_key,
     serviceType: visit?.service_type,
     serviceName: visit?.service_name,
   });
-  const anchor = anchorAt ? new Date(anchorAt).toISOString() : null;
+  const anchorDate = normalizeAnchorDate(anchorAt);
+  const anchor = anchorDate ? anchorDate.toISOString() : null;
   return [
     { day: 3, channel: 'sms', templateKey, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
     { day: 5, channel: 'sms', templateKey: OUTREACH.DAY0_ASK_TEMPLATE_KEY, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
@@ -65,7 +75,8 @@ function buildOnetimeCheckinPlan(visit = {}, { anchorAt = null } = {}) {
 }
 
 function buildRecurringPestV1CheckinPlan({ anchorAt = null } = {}) {
-  const anchor = anchorAt ? new Date(anchorAt).toISOString() : null;
+  const anchorDate = normalizeAnchorDate(anchorAt);
+  const anchor = anchorDate ? anchorDate.toISOString() : null;
   return [
     { day: 5, channel: 'sms', templateKey: 'checkin_recurring_pest_v1', sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
     { day: 8, channel: 'sms', templateKey: OUTREACH.DAY0_ASK_TEMPLATE_KEY, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
@@ -202,11 +213,13 @@ async function resolveCheckinSentAt(db, seq) {
   return seq.last_touch_at ? new Date(seq.last_touch_at) : new Date(seq.started_at || Date.now());
 }
 
+const NOTIF_CUSTOMER_MATCH_SQL = "COALESCE(metadata->>'customerId', metadata->>'customer_id', metadata->'payload'->>'customerId', metadata->'payload'->>'threadId', metadata->'subject'->>'id') = ?";
+
 async function isPraiseCardUntouchedPastFallback(db, customerId, checkinSentAt, replyAt, now) {
   const card = await db('notifications')
     .where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
     .whereNull('done_at')
-    .whereRaw("metadata->>'customerId' = ?", [String(customerId)])
+    .whereRaw(NOTIF_CUSTOMER_MATCH_SQL, [String(customerId)])
     .where('created_at', '>=', checkinSentAt)
     .orderBy('created_at', 'desc')
     .first('id', 'created_at')
@@ -221,7 +234,7 @@ async function isCheckinIssueResolved(db, customerId, replyAt) {
   const closedAlert = await db('notifications')
     .where({ recipient_type: 'admin' })
     .whereIn('category', ['inbound_sms', PRAISE_CARD_CATEGORY])
-    .whereRaw("metadata->>'customerId' = ?", [String(customerId)])
+    .whereRaw(NOTIF_CUSTOMER_MATCH_SQL, [String(customerId)])
     .whereNotNull('done_at')
     .where('done_at', '>=', replyAt)
     .orderBy('done_at', 'desc')
@@ -250,13 +263,21 @@ async function evaluateCheckinReplyHold({ db, seq, plan, now = new Date() } = {}
   const maxHoldAt = new Date(checkinSentAt.getTime() + REPLY_HOLD_MAX_DAYS * 86400000);
   if (now.getTime() >= maxHoldAt.getTime()) return null;
 
-  const inbound = await db('sms_log')
-    .where({ customer_id: seq.customer_id, direction: 'inbound' })
-    .where('created_at', '>=', checkinSentAt)
-    .modify(excludeUnresolvedSendReservations)
-    .orderBy('created_at', 'desc')
-    .first('id', 'created_at')
-    .catch(() => null);
+  let inbound;
+  try {
+    inbound = await db('sms_log')
+      .where({ customer_id: seq.customer_id, direction: 'inbound' })
+      .where('created_at', '>=', checkinSentAt)
+      .modify(excludeUnresolvedSendReservations)
+      .orderBy('created_at', 'desc')
+      .first('id', 'created_at');
+  } catch {
+    return {
+      hold: true,
+      retryAt: new Date(Math.min(now.getTime() + 30 * 60000, maxHoldAt.getTime())),
+      detail: { reason: 'inbound_lookup_unavailable', maxHoldAt: maxHoldAt.toISOString() },
+    };
+  }
   if (!inbound?.created_at) return null;
 
   const replyAt = new Date(inbound.created_at);

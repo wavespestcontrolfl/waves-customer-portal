@@ -652,6 +652,34 @@ function shiftToWeekdayMorning(date) {
   return parseETDateTime(naive);
 }
 
+function persistTimingOverrideContext({ firstTouchAtOverride, customReviewDelayDays, delayMinutes, askContext }) {
+  const customOverride = Boolean(firstTouchAtOverride || customReviewDelayDays != null || (delayMinutes !== undefined && delayMinutes !== null));
+  const effectiveAskContext = customOverride
+    ? { ...(askContext && typeof askContext === "object" ? askContext : {}), customTimingOverride: true }
+    : askContext;
+  return { customOverride, effectiveAskContext };
+}
+
+async function applyPreSendCheckinHolds(service, { seq, plan, stepForSpacing, stepIsAsk, skipStep }) {
+  if (!stepIsAsk) return null;
+  if (require("../config/feature-gates").isEnabled("reviewAskTechVoice")) {
+    const held = await require("./review-ask-holds").askHold(seq, { shiftRetry: stepForSpacing.weekdaysOnly ? shiftToWeekdayMorning : null });
+    if (held) return service._applyAskHold[held.kind].call(service, seq, held, skipStep);
+  }
+  const replyHold = await require("./review-results-checkin").evaluateCheckinReplyHold({ db, seq, plan });
+  if (replyHold?.hold) {
+    await db("review_sequences")
+      .where({ id: seq.id, status: "active" })
+      .update({
+        next_run_at: replyHold.retryAt,
+        decision: sequenceDecision({ reason: "checkin_reply_hold", plannedAt: replyHold.retryAt, nextEvalAt: replyHold.retryAt, detail: replyHold.detail }),
+        updated_at: new Date(),
+      });
+    return { ran: false, deferred: true, reason: "checkin_reply_hold", retryAt: replyHold.retryAt };
+  }
+  return null;
+}
+
 /**
  * When the next sequence touch should fire. Base schedule is
  * started_at + step.day days; three corrections:
@@ -2137,16 +2165,9 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=manual_ask_recent)`);
         return { started: false, reason: "manual_ask_recent" };
       }
-      // Per-type cadence plan (owner spec 2026-08-05): recurring = one ask,
-      // one-time = full cadence, multi-treatment = one after the first visit
-      // then the cadence after the final one (middle visits send nothing).
-      const customOverride = Boolean(firstTouchAtOverride || customReviewDelayDays != null || (delayMinutes !== undefined && delayMinutes !== null));
-      const effectiveAskContext = customOverride
-        ? { ...(askContext && typeof askContext === "object" ? askContext : {}), customTimingOverride: true }
-        : askContext;
-      const resolved = await this.resolveSequencePlanForEnrollment({
-        customerId, serviceRecordId, scheduledServiceId, customerRequested, customOverride, askContext: effectiveAskContext, completedAt,
-      });
+      // Per-type cadence plan (recurring = one ask, one-time = full cadence, multi-treatment = final).
+      const { customOverride, effectiveAskContext } = persistTimingOverrideContext({ firstTouchAtOverride, customReviewDelayDays, delayMinutes, askContext });
+      const resolved = await this.resolveSequencePlanForEnrollment({ customerId, serviceRecordId, scheduledServiceId, customerRequested, customOverride, askContext: effectiveAskContext, completedAt });
       if (resolved.error) {
         // Fail toward FEWER sends: enrolling on a guessed plan risks a
         // 3-touch cadence where one ask (or none) was owed. The payment/
@@ -7625,23 +7646,8 @@ const ReviewService = {
     // 2026-10-01), read for an ask after every other check
     // (review-ask-holds.js askHold decides; this applies it). Every hold is
     // recorded with its reason (the review page shows it).
-    if (stepIsAsk && require("../config/feature-gates").isEnabled("reviewAskTechVoice")) {
-      const held = await require("./review-ask-holds").askHold(seq, { shiftRetry: stepForSpacing.weekdaysOnly ? shiftToWeekdayMorning : null });
-      if (held) return this._applyAskHold[held.kind].call(this, seq, held, skipStep);
-    }
-    if (stepIsAsk) {
-      const replyHold = await require("./review-results-checkin").evaluateCheckinReplyHold({ db, seq, plan });
-      if (replyHold?.hold) {
-        await db("review_sequences")
-          .where({ id: seq.id, status: "active" })
-          .update({
-            next_run_at: replyHold.retryAt,
-            decision: sequenceDecision({ reason: "checkin_reply_hold", plannedAt: replyHold.retryAt, nextEvalAt: replyHold.retryAt, detail: replyHold.detail }),
-            updated_at: new Date(),
-          });
-        return { ran: false, deferred: true, reason: "checkin_reply_hold", retryAt: replyHold.retryAt };
-      }
-    }
+    const checkinHold = await applyPreSendCheckinHolds(this, { seq, plan, stepForSpacing, stepIsAsk, skipStep });
+    if (checkinHold) return checkinHold;
 
     const step = plan[seq.current_step] || {};
 
