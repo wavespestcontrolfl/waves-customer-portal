@@ -148,6 +148,29 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       options: { minDestDaysOut: 1 },
     });
     expect(frozenRes.moves).toEqual([]);
+    // Blank/zero coordinates and invalid startPoint also freeze the day via hasUsableCoords
+    const blankCoordRes = solveMultiDaySchedule({
+      stops: [
+        { id: 'blank-geo', serviceDate: '2026-12-24', technicianId: 'tech-1', lat: '', lng: '', locked: false },
+        { id: 'good-on-blank', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, locked: false, minDate: '2026-12-22', maxDate: '2026-12-28' },
+        { id: 'good-on-bad-depot', serviceDate: '2026-12-26', technicianId: 'tech-1', ...PARRISH_1, locked: false, minDate: '2026-12-22', maxDate: '2026-12-28' },
+        { id: 'anc-23', serviceDate: '2026-12-23', technicianId: 'tech-1', ...PARRISH_2, locked: true },
+      ],
+      days: makeDays(['2026-12-23', '2026-12-24', '2026-12-26'], ['tech-1'], {
+        '2026-12-26': { startPoint: { lat: '', lng: '' } },
+      }),
+      todayEt,
+    });
+    expect(blankCoordRes.moves).toEqual([]);
+    // Zero time budget exits immediately during preprocessing with timedOut=true and zero moves
+    const timeoutRes = solveMultiDaySchedule({
+      stops: [{ id: 't1', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, locked: false, minDate: '2026-12-22', maxDate: '2026-12-28' }],
+      days: makeDays(['2026-12-23', '2026-12-24']),
+      todayEt,
+      options: { timeBudgetMs: 0 },
+    });
+    expect(timeoutRes.timedOut).toBe(true);
+    expect(timeoutRes.moves).toEqual([]);
   });
 
   test('never collapses recurring siblings onto one date, never ping-pongs lone stops across empty days, and honors customer blackouts & preferred weekdays', () => {
