@@ -8102,9 +8102,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             reviewSuppression,
             // First review ask audit: a never-asked customer's "no ask" was kept on (forcedOn) or
             // turned off with the "Complaint on site" reason. Absent when the lock did not act.
-            ...(reviewFirstAskLock && (reviewFirstAskLock.forcedOn || reviewFirstAskLock.optOutReason)
-              ? { reviewFirstAskLock: { neverAsked: true, forcedOn: reviewFirstAskLock.forcedOn, optOutReason: reviewFirstAskLock.optOutReason } }
-              : {}),
+            ...(reviewFirstAskLock && (reviewFirstAskLock.forcedOn || reviewFirstAskLock.optOutReason) ? { reviewFirstAskLock: { neverAsked: true, forcedOn: reviewFirstAskLock.forcedOn, optOutReason: reviewFirstAskLock.optOutReason } } : {}),
             reviewTiming: (!reviewFirstAskLock?.forcedOn && reviewTiming) || null,
             reviewDelayMinutes: completionReviewDelayMinutes == null ? null : completionReviewDelayMinutes,
             reviewScheduledFor: (!reviewFirstAskLock?.forcedOn && reviewScheduledFor) || null,
@@ -8114,8 +8112,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             reviewChannel: visitComposerPlan.noteReviewChannel,
             reviewFollowupCount: visitComposerPlan.noteReviewFollowupCount,
             // Frozen off with requestReview on incomplete / internal-only / backfill completions.
-            customerRequestedReview: (isIncompleteVisit || isInternalOnlyCompletion || (isBackfillCompletion && !lateCloseReviewKept))
-              ? null : (customerRequestedReview || null),
+            customerRequestedReview: (isIncompleteVisit || isInternalOnlyCompletion || (isBackfillCompletion && !lateCloseReviewKept)) ? null : (customerRequestedReview || null),
             incompleteReason,
             customerConcernText: concernText || null,
             customerRecap: effectiveCustomerRecap || null,
