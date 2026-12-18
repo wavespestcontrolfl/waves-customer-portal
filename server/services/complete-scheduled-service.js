@@ -3701,6 +3701,68 @@ async function revalidatePricingSnapshotUnderStopLock({ lockTrx, svc, idempotenc
   };
 }
 
+async function checkLockedStopMemberConflict({ lockTrx, svc, member, completionInput, issuedInvoiceCloseout }) {
+  if (member && String(member.technician_id ?? '') !== String(svc.technician_id ?? '')) {
+    const lockedOwnershipError = completionOwnershipError({
+      role: completionInput.actor.techRole,
+      actorTechnicianId: completionInput.actor.technicianId,
+      assignedTechnicianId: member.technician_id,
+    });
+    if (lockedOwnershipError) {
+      return { action: 'conflict', status: lockedOwnershipError.status, payload: lockedOwnershipError.payload };
+    }
+    return { action: 'conflict', status: 409, payload: {
+      error: 'This visit was reassigned to another technician while it was being completed. Reload and try again.',
+      code: 'service_reassigned',
+    } };
+  }
+  if (issuedInvoiceCloseout && member?.visit_id) {
+    const open = await require('../services/visit-groups').openMembers(lockTrx, member.visit_id);
+    if (open.length >= 2) {
+      return { action: 'conflict', status: 409, payload: {
+        error: 'This visit is part of a grouped stop — the whole stop closes together, so the invoice-issued closeout leaves it open.',
+        code: 'visit_grouped', visitId: member.visit_id,
+      } };
+    }
+  }
+  return null;
+}
+
+async function resolveLockedPacketOwnership({ lockTrx, svc, member, packetContext, packetEffects, idempotencyKey }) {
+  const visitId = member ? member.visit_id : null;
+  const packet = visitId
+    ? await lockTrx('visit_completion_packets').where({ visit_id: visitId }).first('id', 'status')
+    : null;
+  const ownedItem = packetContext && packet && packet.status === 'processing'
+    ? await lockTrx('visit_completion_packet_items').where({
+      id: packetContext.itemId, packet_id: packet.id,
+      scheduled_service_id: svc.id, status: 'processing',
+      derived_idempotency_key: idempotencyKey,
+    }).first('id', 'service_record_id', 'attempt_count')
+    : null;
+  const behaviorVersion = member ? Number(member.behavior_version) : 0;
+  const needsPacket = Boolean(packet || packetContext || behaviorVersion >= 2);
+  if ((needsPacket && !ownedItem) || (packetEffects && !ownedItem.service_record_id)) {
+    return { conflict: { action: 'conflict', status: 409, payload: {
+      error: 'This service is owned by a visit closeout. Resume the visit closeout.',
+      code: 'visit_grouped', visitId,
+    } } };
+  }
+  return { ownedItem, ownedPacketVisitId: ownedItem ? visitId : null };
+}
+
+async function finalizePacketEffectsAttemptClaim({ lockTrx, packetEffects, attemptClaim, ownedItem }) {
+  if (!packetEffects) return;
+  const recordChanged = ['resume', 'replay'].includes(attemptClaim.action)
+    && (attemptClaim.serviceRecordId || attemptClaim.payload?.serviceRecordId) !== ownedItem.service_record_id;
+  if (recordChanged) throw new Error('Visit member completion record changed');
+  if (attemptClaim.action === 'resume') {
+    await lockTrx('visit_completion_packet_items').where({ id: ownedItem.id }).update({
+      attempt_count: lockTrx.raw('attempt_count + 1'), updated_at: lockTrx.fn.now(),
+    });
+  }
+}
+
 async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput) {
   const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
   if (holdConflict) return holdConflict;
@@ -5493,82 +5555,25 @@ async function completeScheduledService(completionInput, packetContext = null) {
             .leftJoin('service_visits as visit', 'visit.id', 'member.visit_id')
             .where('member.id', svc.id).first('member.visit_id', 'visit.behavior_version', 'member.technician_id');
           // Ownership was checked on the unlocked `svc` snapshot. A
-          // reassignment (dispatch drag, tech-out auto-assign) that committed
-          // since is refused HERE, before the claim: the former tech gets the
-          // same 403 as the unlocked check; anyone else a 409 on the stale
-          // view (#4759 r12 P1). This is the early exit only — writers such as
-          // assignDispatchJob never take the stop lock, so one can still land
-          // after this read. The authoritative check is the FOR UPDATE row
-          // read in the record transaction (the service_reassigned throw
-          // after lockedSvcRow below), which every technician_id writer's UPDATE serializes against
-          // (r13 P1). No row lock here: a concurrent duplicate completion
-          // must see the pending claim and 409 at once, not wait out the
-          // other request's whole record transaction.
-          if (member && String(member.technician_id ?? '') !== String(svc.technician_id ?? '')) {
-            const lockedOwnershipError = completionOwnershipError({
-              role: completionInput.actor.techRole,
-              actorTechnicianId: completionInput.actor.technicianId,
-              assignedTechnicianId: member.technician_id,
-            });
-            if (lockedOwnershipError) {
-              return { action: 'conflict', status: lockedOwnershipError.status, payload: lockedOwnershipError.payload };
-            }
-            return { action: 'conflict', status: 409, payload: {
-              error: 'This visit was reassigned to another technician while it was being completed. Reload and try again.',
-              code: 'service_reassigned',
-            } };
-          }
-          // Invoice-issued closeout: the grouped-stop refusal ran unlocked
-          // in invoice-issued-closeout.js; a grouping write that grouped
-          // this row since would otherwise let a packet-less open group
-          // complete this member alone and dissolve (pre-push r8 P1). The
-          // whole stop closes together — re-checked HERE under the stop
-          // lock, before the claim.
-          if (issuedInvoiceCloseout && member?.visit_id) {
-            const open = await require('../services/visit-groups').openMembers(lockTrx, member.visit_id);
-            if (open.length >= 2) {
-              return { action: 'conflict', status: 409, payload: {
-                error: 'This visit is part of a grouped stop — the whole stop closes together, so the invoice-issued closeout leaves it open.',
-                code: 'visit_grouped', visitId: member.visit_id,
-              } };
-            }
-          }
-          const packet = member?.visit_id
-            ? await lockTrx('visit_completion_packets').where({ visit_id: member.visit_id }).first('id', 'status')
-            : null;
-          const ownedItem = packetContext && packet?.status === 'processing'
-            ? await lockTrx('visit_completion_packet_items').where({
-              id: packetContext.itemId, packet_id: packet.id,
-              scheduled_service_id: svc.id, status: 'processing',
-              derived_idempotency_key: idempotencyKey,
-            }).first('id', 'service_record_id', 'attempt_count')
-            : null;
-          if (((packet || packetContext || Number(member?.behavior_version) >= 2) && !ownedItem) || (packetEffects && !ownedItem.service_record_id)) {
-            return { action: 'conflict', status: 409, payload: {
-              error: 'This service is owned by a visit closeout. Resume the visit closeout.',
-              code: 'visit_grouped', visitId: member?.visit_id || null,
-            } };
-          }
-          ownedPacketVisitId = ownedItem ? member.visit_id : null;
+          // reassignment or invoice-issued grouping that committed since is
+          // refused HERE under the stop lock, before the claim (#4759 r12 P1).
+          const memberConflict = await checkLockedStopMemberConflict({ lockTrx, svc, member, completionInput, issuedInvoiceCloseout });
+          if (memberConflict) return memberConflict;
+          const packetCheck = await resolveLockedPacketOwnership({ lockTrx, svc, member, packetContext, packetEffects, idempotencyKey });
+          if (packetCheck.conflict) return packetCheck.conflict;
+          ownedPacketVisitId = packetCheck.ownedPacketVisitId;
           const preClaimConflict = await refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput);
           if (preClaimConflict) return preClaimConflict;
+          const submittedBody = bodyAsSubmitted(completionInput.body, productIdsAsSubmitted);
           const attemptClaim = await CompletionAttempts.claimCompletionAttempt({
             serviceId: svc.id,
             idempotencyKey,
             // Both packet phases hash what the effects resume will present.
             requestHash: CompletionAttempts.hashCompletionRequest(packetContext
-              ? CompletionAttempts.withoutPhotoBytes(bodyAsSubmitted(completionInput.body, productIdsAsSubmitted))
-              : bodyAsSubmitted(completionInput.body, productIdsAsSubmitted)),
+              ? CompletionAttempts.withoutPhotoBytes(submittedBody)
+              : submittedBody),
           }, lockTrx);
-          if (packetEffects && ['resume', 'replay'].includes(attemptClaim.action)
-              && (attemptClaim.serviceRecordId || attemptClaim.payload?.serviceRecordId) !== ownedItem.service_record_id) {
-            throw new Error('Visit member completion record changed');
-          }
-          if (packetEffects && attemptClaim.action === 'resume') {
-            await lockTrx('visit_completion_packet_items').where({ id: ownedItem.id }).update({
-              attempt_count: lockTrx.raw('attempt_count + 1'), updated_at: lockTrx.fn.now(),
-            });
-          }
+          await finalizePacketEffectsAttemptClaim({ lockTrx, packetEffects, attemptClaim, ownedItem: packetCheck.ownedItem });
           return attemptClaim;
         });
         break;
