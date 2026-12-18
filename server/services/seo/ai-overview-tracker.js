@@ -6,9 +6,9 @@ const RankTracker = require('./rank-tracker');
 
 const { hasPopulatedSerpRow } = RankTracker._private;
 
-async function persistTodayAiOverview(keywordId, today, items, wavesCited, sources, hasAio) {
+async function persistTodayAiOverview(kw, today, items, wavesCited, sources, hasAio) {
   const { parseSerpSnapshot, upsertDailySerpSnapshot } = RankTracker._private || {};
-  const parsed = parseSerpSnapshot ? parseSerpSnapshot(items) : null;
+  const parsed = parseSerpSnapshot ? parseSerpSnapshot(items, kw) : null;
   const snapshot = parsed
     ? { ...parsed, aiOverviewCited: wavesCited, aiOverviewSources: sources }
     : {
@@ -19,7 +19,7 @@ async function persistTodayAiOverview(keywordId, today, items, wavesCited, sourc
       aiOverviewSources: sources,
       competitorPositions: [],
     };
-  return upsertDailySerpSnapshot(keywordId, today, snapshot);
+  return upsertDailySerpSnapshot(kw.id, today, snapshot);
 }
 
 function serpItemsFromResponse(data) {
@@ -31,7 +31,7 @@ function serpItemsFromResponse(data) {
 
 async function runClaimedAiOverviewCheck(kw, today) {
   const rechecked = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
-  if (hasPopulatedSerpRow(rechecked)) {
+  if (hasPopulatedSerpRow(rechecked, kw)) {
     return { reused: true, wrote: false, cited: Boolean(rechecked.ai_overview_cited) };
   }
   if (dataforseo.isPaymentRequired?.()) {
@@ -50,7 +50,7 @@ async function runClaimedAiOverviewCheck(kw, today) {
   const { sources, wavesCited } = aio
     ? (extractAiOverviewSources ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false })
     : { sources: [], wavesCited: false };
-  const persisted = await persistTodayAiOverview(kw.id, today, items, wavesCited, sources, Boolean(aio));
+  const persisted = await persistTodayAiOverview(kw, today, items, wavesCited, sources, Boolean(aio));
   return { reused: false, wrote: persisted.wrote, cited: persisted.cited };
 }
 
@@ -59,7 +59,7 @@ class AIOverviewTracker {
     // RankTracker runs at 5:05 AM ET Sunday and already parses AI Overviews from the same
     // DataForSEO organic SERP response. Reuse today's row instead of paying twice.
     const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
-    if (hasPopulatedSerpRow(todayRow)) {
+    if (hasPopulatedSerpRow(todayRow, kw)) {
       return { reused: true, wrote: false, cited: Boolean(todayRow.ai_overview_cited) };
     }
     if (dataforseo.configured === false) {
@@ -74,7 +74,7 @@ class AIOverviewTracker {
     }
 
     const afterWait = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
-    if (hasPopulatedSerpRow(afterWait)) {
+    if (hasPopulatedSerpRow(afterWait, kw)) {
       return { reused: true, wrote: false, cited: Boolean(afterWait.ai_overview_cited) };
     }
     return { reused: false, wrote: false, cited: false, skipped: 'in_progress' };

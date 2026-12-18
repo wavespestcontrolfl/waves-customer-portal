@@ -664,4 +664,48 @@ describe('checkKeyword', () => {
     expect(runExclusive).toHaveBeenCalledTimes(2);
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
   });
+
+  test('when the first concurrent scan succeeds on DataForSEO but fails DB persistence, the waiting scan propagates the error instead of issuing a duplicate paid request', async () => {
+    const db = require('../models/db');
+    const kwPersistFail = { id: 'kw-persist-fail', keyword: 'termite control bradenton', primary_city: 'Bradenton', priority: 1 };
+    let releaseSerp;
+    dataforseo.serpOrganic.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseSerp = () => resolve(page([
+        { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 3 },
+      ]));
+    }));
+    db.raw.mockRejectedValueOnce(new Error('db_write_failed'));
+
+    const first = tracker.checkKeyword(kwPersistFail, '2026-12-20');
+    const second = aiOverviewTracker.checkKeyword(kwPersistFail, '2026-12-20');
+    await new Promise((r) => setImmediate(r));
+    releaseSerp();
+
+    await expect(first).rejects.toThrow('db_write_failed');
+    await expect(second).rejects.toThrow('db_write_failed');
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
+    expect(runExclusive).toHaveBeenCalledTimes(1);
+  });
+
+  test('editing a keyword or primary city invalidates same-day snapshot reuse and allows replacement via query_key mismatch', async () => {
+    const editedKw = { id: 'kw-edit', keyword: 'mosquito control sarasota', primary_city: 'Sarasota', priority: 1 };
+    mockChain.first.mockResolvedValue({
+      organic_position: 2,
+      map_pack_position: 1,
+      serp_features: JSON.stringify({ ai_overview: false, query_key: 'pest control bradenton|bradenton' }),
+      ai_overview_cited: false,
+    });
+    dataforseo.serpOrganic.mockResolvedValueOnce(page([
+      { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 7 },
+    ]));
+
+    const res = await tracker.checkKeyword(editedKw, '2026-12-20');
+
+    expect(res.reused).toBeUndefined();
+    expect(res.wrote).toBe(true);
+    expect(res.organicPosition).toBe(7);
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockInserted[0].serp_features).query_key).toBe('mosquito control sarasota|sarasota');
+    expect(mockInserted[0].sql).toContain("seo_rank_history.serp_features->>'query_key' <> ?");
+  });
 });

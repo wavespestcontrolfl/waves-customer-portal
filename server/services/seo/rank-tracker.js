@@ -219,7 +219,12 @@ function extractSerpResultItems(serpData) {
   return Array.isArray(items) && items.length > 0 ? items : null;
 }
 
-function parseSerpSnapshot(items) {
+function serpQueryKey(kw) {
+  if (!kw) return '';
+  return `${String(kw.keyword || '').trim().toLowerCase()}|${String(kw.primary_city || 'Bradenton').trim().toLowerCase()}`;
+}
+
+function parseSerpSnapshot(items, kw = null) {
   const wavesResult = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), 'wavespestcontrol.com'));
   const competitorPositions = TRACKED_COMPETITORS.map((domain) => {
     const comp = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), domain));
@@ -227,6 +232,7 @@ function parseSerpSnapshot(items) {
   }).filter((c) => c.position);
 
   const aio = findAiOverview(items);
+  const queryKey = serpQueryKey(kw);
   const serpFeatures = {
     faq: items.some(i => i.type === 'faq'),
     paa: items.some(i => i.type === 'people_also_ask'),
@@ -235,6 +241,7 @@ function parseSerpSnapshot(items) {
     video: items.some(i => i.type === 'video'),
     featured_snippet: items.some(i => i.type === 'featured_snippet'),
     page: pageFacts(items),
+    ...(queryKey ? { query_key: queryKey } : {}),
   };
   const extracted = aio ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false };
   return {
@@ -279,8 +286,14 @@ async function withKeywordSerpClaim(keywordId, date, work) {
   const key = `${keywordId}:${date}`;
   while (inFlightKeywordClaims.has(key)) {
     const pending = inFlightKeywordClaims.get(key);
-    const waited = await pending.catch(() => null);
-    if (waited?.claimed && !waited.value?.skipped) {
+    let waited;
+    try {
+      waited = await pending;
+    } catch (err) {
+      if (inFlightKeywordClaims.get(key) === pending) inFlightKeywordClaims.delete(key);
+      throw err;
+    }
+    if (waited?.claimed) {
       return { claimed: false, waited: true, reason: 'in_flight' };
     }
     if (inFlightKeywordClaims.get(key) === pending) inFlightKeywordClaims.delete(key);
@@ -403,11 +416,20 @@ async function refreshDailyRankDropAlert(today, options = {}) {
 
 const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
 
-function hasPopulatedSerpRow(row) {
+function parseSerpFeatures(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function hasPopulatedSerpRow(row, kw = null) {
   if (!row) return false;
+  const features = parseSerpFeatures(row.serp_features);
+  const expectedKey = serpQueryKey(kw);
+  if (expectedKey && features?.query_key && features.query_key !== expectedKey) return false;
   if (row.ai_overview_cited === true) return true;
-  if (typeof row.serp_features === 'string') return row.serp_features !== '{}' && row.serp_features.length > 2;
-  return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
+  return Boolean(features && Object.keys(features).length > 0);
 }
 
 async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
@@ -419,6 +441,7 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
     aiOverviewSources = [],
     competitorPositions = [],
   } = snapshot;
+  const incomingQueryKey = serpFeatures?.query_key || '';
   const result = await db.raw(
     `INSERT INTO seo_rank_history (
        keyword_id, check_date, organic_position, map_pack_position,
@@ -442,6 +465,7 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
        END,
        updated_at = NOW()
      WHERE ${UNPOPULATED_SERP_ROW_SQL}
+        OR (? <> '' AND COALESCE(seo_rank_history.serp_features->>'query_key', '') <> '' AND seo_rank_history.serp_features->>'query_key' <> ?)
      RETURNING ai_overview_cited, organic_position, map_pack_position`,
     [
       keywordId,
@@ -452,6 +476,8 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
       Boolean(aiOverviewCited),
       JSON.stringify(aiOverviewSources),
       JSON.stringify(competitorPositions),
+      incomingQueryKey,
+      incomingQueryKey,
     ],
   );
   const written = result?.rows?.[0];
@@ -472,8 +498,8 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
   };
 }
 
-function reusableTodayResult(todayRow) {
-  if (!hasPopulatedSerpRow(todayRow)) return null;
+function reusableTodayResult(todayRow, kw = null) {
+  if (!hasPopulatedSerpRow(todayRow, kw)) return null;
   return {
     reused: true,
     wrote: false,
@@ -490,7 +516,7 @@ async function fetchKeywordSnapshot(kw) {
     const serpData = dataforseo.isPaymentRequired() ? null : await dataforseo.serpOrganic(kw.keyword, location);
     if (!serpData && dataforseo.isPaymentRequired()) return { skipped: 'payment_required' };
     const items = extractSerpResultItems(serpData);
-    return items ? { snapshot: parseSerpSnapshot(items) } : { skipped: 'no_result' };
+    return items ? { snapshot: parseSerpSnapshot(items, kw) } : { skipped: 'no_result' };
   }
   try {
     const gsc = await db('gsc_queries').where('query', kw.keyword).orderBy('date', 'desc').first();
@@ -557,12 +583,12 @@ class RankTracker {
 
   async checkKeyword(kw, date) {
     // Fast path: reuse an already-populated same-day SERP snapshot without taking a claim.
-    const existing = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first());
+    const existing = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first(), kw);
     if (existing) return existing;
 
     const claim = await withKeywordSerpClaim(kw.id, date, async () => {
       // Recheck inside the claim in case another scan just populated today's row.
-      const rechecked = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first());
+      const rechecked = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first(), kw);
       if (rechecked) return rechecked;
 
       const prev = await db('seo_rank_history')
@@ -591,7 +617,7 @@ class RankTracker {
     if (claim.reason && claim.reason !== 'lease_held' && claim.reason !== 'in_flight') {
       throw new Error(`SERP claim unavailable (${claim.reason})`);
     }
-    const afterWait = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first());
+    const afterWait = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first(), kw);
     if (afterWait) return afterWait;
     return { skipped: 'in_progress', wrote: false, organicPosition: null, previousPosition: undefined, mapPackPosition: null, serpFeatures: {} };
   }
