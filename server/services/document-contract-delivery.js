@@ -1089,7 +1089,7 @@ async function reminderEventExists(contractId, offsetDays, conn = db) {
 async function hasRecentCloseoutReminder(trx, contractId, now) {
   const row = await trx('customer_contract_events').where({ contract_id: contractId })
     .where((b) => b.where({ event_type: 'closeout_reminder_sent' }).andWhere('created_at', '>=', new Date(now.getTime() - 12 * 60 * 60 * 1000))
-      .orWhere((o) => o.where({ event_type: 'closeout_reminder_claim' }).andWhere('created_at', '>=', new Date(now.getTime() - 2 * 60 * 1000))))
+      .orWhere((o) => o.where({ event_type: 'closeout_reminder_claim' }).andWhere('created_at', '>=', new Date(now.getTime() - 5 * 60 * 1000))))
     .first('id');
   return !!row;
 }

@@ -231,7 +231,7 @@ describe('closeout-pending-agreement', () => {
     expect(missingRes).toEqual({ ok: false, status: 404, error: 'Report not found' });
   });
 
-  test('triggerCloseoutPendingAgreementReminder caps to 1 email, pins recipient, ignores SMS/share events, and sets actorType=system', async () => {
+  test('triggerCloseoutPendingAgreementReminder caps to 1 email, preserves recent active links, and sets actorType=system', async () => {
     process.env.GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL = 'true';
     const contracts = [
       {
@@ -248,15 +248,27 @@ describe('closeout-pending-agreement', () => {
       },
     ];
     const deliver = jest.fn(async () => ({ ok: true }));
-    const smsOnlyDb = createMockDb({
+    // Recent active share link / SMS suppresses automatic rotation so live tokens are never invalidated
+    const recentLinkDb = createMockDb({
       contracts,
       events: [
         { id: 'ev-share', contract_id: 'ctr-1', event_type: 'share_link_created', created_at: '2026-12-18T11:55:00Z' },
-        { id: 'ev-sms', contract_id: 'ctr-1', event_type: 'reminder_sent', metadata: { channel: 'sms' }, created_at: '2026-12-18T11:56:00Z' },
+        { id: 'ev-sms', contract_id: 'ctr-1', event_type: 'sms_sent', created_at: '2026-12-18T11:56:00Z' },
       ],
     });
+    const skipped = await triggerCloseoutPendingAgreementReminder({
+      customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: recentLinkDb, deliver, now: NOW,
+    });
+    expect(skipped).toEqual({ attempted: 1, sent: 0, skippedCooldown: 1 });
+    expect(deliver).not.toHaveBeenCalled();
+
+    // Outside the 12h window, automatic closeout emails once with actorType=system and enforces cooldown
+    const quietDb = createMockDb({
+      contracts,
+      events: [{ id: 'ev-old', contract_id: 'ctr-1', event_type: 'email_sent', created_at: '2026-12-16T08:00:00Z' }],
+    });
     const sent = await triggerCloseoutPendingAgreementReminder({
-      customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: smsOnlyDb, deliver, now: NOW,
+      customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: quietDb, deliver, now: NOW,
     });
     expect(sent).toEqual({ attempted: 1, sent: 1, skippedCooldown: 0 });
     expect(deliver).toHaveBeenCalledTimes(1);
@@ -265,10 +277,9 @@ describe('closeout-pending-agreement', () => {
       expect.objectContaining({ actorType: 'system' }),
       expect.objectContaining({ channel: 'email', action: 'reminder', expectedCustomerId: 'cust-1', expectedRecipientEmail: 'maija@example.com' }),
     );
-    // Durable cooldown marker survives even if deliverDocumentRequest didn't write email_sent
-    expect(smsOnlyDb._events.some((e) => e.event_type === CLOSEOUT_SENT_EVENT)).toBe(true);
+    expect(quietDb._events.some((e) => e.event_type === CLOSEOUT_SENT_EVENT)).toBe(true);
     const second = await triggerCloseoutPendingAgreementReminder({
-      customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: smsOnlyDb, deliver, now: NOW,
+      customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: quietDb, deliver, now: NOW,
     });
     expect(second).toEqual({ attempted: 1, sent: 0, skippedCooldown: 1 });
   });
@@ -354,7 +365,7 @@ describe('closeout-pending-agreement', () => {
     expect(list[0].id).toBe('ctr-prop-a');
     expect(Object.keys(list[0]).sort()).toEqual(['id', 'isExpired', 'recipientEmailHint', 'status', 'title']);
 
-    // Unsafe title falls back to neutral label and active reminder_claimed blocks concurrent closeout send
+    // Unsafe title falls back to neutral label, active reminder_claimed blocks, completed SMS reminder_claimed does not block public resend
     const unsafeDb = createMockDb({
       contracts: [{
         id: 'ctr-unsafe', customer_id: 'cust-1', contract_type: 'document_template',
@@ -362,7 +373,7 @@ describe('closeout-pending-agreement', () => {
         title: 'Bora-Care 100% Safe Nontoxic Guarantee', status: 'sent',
         recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
       }],
-      events: [{ id: 'ev-sched', contract_id: 'ctr-unsafe', event_type: 'reminder_claimed', created_at: '2026-12-18T11:55:00Z' }],
+      events: [{ id: 'ev-sched', contract_id: 'ctr-unsafe', event_type: 'reminder_claimed', metadata: { reminderOffsetDays: 3 }, created_at: '2026-12-18T11:55:00Z' }],
     });
     const screened = await loadCloseoutPendingAgreements({ customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: unsafeDb, now: NOW });
     expect(screened).toHaveLength(1);
@@ -371,5 +382,23 @@ describe('closeout-pending-agreement', () => {
     const blocked = await triggerCloseoutPendingAgreementReminder({ customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: unsafeDb, deliver, now: NOW });
     expect(blocked).toEqual({ attempted: 1, sent: 0, skippedCooldown: 1 });
     expect(deliver).not.toHaveBeenCalled();
+
+    // Once that scheduled SMS reminder completes, public customer resend is allowed
+    unsafeDb._events.push({ id: 'ev-done', contract_id: 'ctr-unsafe', event_type: 'reminder_sent', metadata: { channel: 'sms', reminderOffsetDays: 3 }, created_at: '2026-12-18T11:56:00Z' });
+    const pubRes = await requestPublicReportAgreementEmail({ contractId: 'ctr-unsafe', customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: unsafeDb, deliver, now: NOW });
+    expect(pubRes.status).toBe(200);
+    expect(deliver).toHaveBeenCalledTimes(1);
+
+    // Bundled estimate link does NOT leak termite agreement onto a pest visit
+    const bundledDb = createMockDb({
+      contracts: [{
+        id: 'ctr-termite', customer_id: 'cust-1', contract_type: 'document_template',
+        document_template_document_type: 'service_agreement',
+        title: 'Termite Protection Agreement', status: 'sent',
+        recipient_email: 'maija@example.com', requires_signature_snapshot: true,
+        document_variables_snapshot: { estimate_id: 'est-bundle' }, created_at: '2026-12-15T12:00:00Z',
+      }],
+    });
+    expect(await loadCloseoutPendingAgreements({ customerId: 'cust-1', serviceType: 'Quarterly Pest Control', sourceEstimateId: 'est-bundle', visitDate: VISIT_DATE, db: bundledDb, now: NOW })).toEqual([]);
   });
 });

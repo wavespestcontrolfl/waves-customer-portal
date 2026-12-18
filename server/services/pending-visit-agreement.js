@@ -224,6 +224,7 @@ module.exports = {
   clean,
   maskEmail,
   visitAgreementScope,
+  contractFamily,
   matchesVisitAgreement,
   serializePendingContract,
   fetchCustomerDocumentContracts,

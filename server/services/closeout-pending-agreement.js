@@ -3,10 +3,10 @@ const defaultLogger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const { isCommercialServiceReport } = require('./service-report/commercial-partner-mode');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
-const { clean, maskEmail, visitAgreementScope, matchesVisitAgreement, serializePendingContract, fetchCustomerDocumentContracts } = require('./pending-visit-agreement');
+const { clean, maskEmail, visitAgreementScope, contractFamily, matchesVisitAgreement, serializePendingContract, fetchCustomerDocumentContracts } = require('./pending-visit-agreement');
 
 const CUSTOMER_ELIGIBLE_STATUSES = new Set(['sent', 'viewed']);
-const [CLOSEOUT_REMINDER_COOLDOWN_MS, PUBLIC_REPORT_RESEND_COOLDOWN_MS, ACTIVE_CLAIM_TTL_MS] = [12 * 3600e3, 5 * 60e3, 2 * 60e3];
+const [CLOSEOUT_REMINDER_COOLDOWN_MS, PUBLIC_REPORT_RESEND_COOLDOWN_MS, ACTIVE_CLAIM_TTL_MS] = [12 * 3600e3, 5 * 60e3, 5 * 60e3];
 const [UNLINKED_BEFORE_VISIT_MS, UNLINKED_AFTER_VISIT_MS] = [90 * 86400e3, 7 * 86400e3];
 const [CLOSEOUT_CLAIM_EVENT, CLOSEOUT_SENT_EVENT, SUPERSEDED_EVENT] = ['closeout_reminder_claim', 'closeout_reminder_sent', 'superseded_reprocessed'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -55,26 +55,19 @@ function snapshotScope(row) {
     prop: clean(vars.property_id || vars.property?.id || vars.service_address || vars.property?.address).toLowerCase(),
   } : { visit: '', est: '', prop: '' };
 }
-const hasDirectVisitOrEstimateLink = (row, { visitId, sourceEstimateId }) => {
-  const s = snapshotScope(row);
-  return Boolean((visitId && s.visit === String(visitId)) || (sourceEstimateId && s.est === String(sourceEstimateId)));
-};
-function isEffectivelyLive(row, now) {
-  if (!CUSTOMER_ELIGIBLE_STATUSES.has(clean(row?.status).toLowerCase())) return false;
-  if (!row?.share_token_expires_at) return true;
-  const exp = new Date(row.share_token_expires_at);
-  return Number.isNaN(exp.getTime()) || exp >= now;
-}
-function matchesCloseoutWindow(row, ctx, ids) {
-  if (hasDirectVisitOrEstimateLink(row, ids)) return true;
+function matchesUnlinkedWindow(row, ctx) {
   if (ctx.multiProperty || !ctx.visitDate) return false;
   const vars = parseSnapshot(row);
   const snapDate = parseVisitDate(vars?.service?.date || vars?.service_date || vars?.agreement?.start_date);
-  if (snapDate && Math.abs(snapDate.getTime() - ctx.visitDate.getTime()) > UNLINKED_AFTER_VISIT_MS) return false;
+  if (snapDate && Math.abs(snapDate - ctx.visitDate) > UNLINKED_AFTER_VISIT_MS) return false;
   const created = parseVisitDate(row.created_at);
-  if (!created) return false;
-  const delta = created.getTime() - ctx.visitDate.getTime();
-  return delta >= -UNLINKED_BEFORE_VISIT_MS && delta <= UNLINKED_AFTER_VISIT_MS;
+  return Boolean(created && (created - ctx.visitDate) >= -UNLINKED_BEFORE_VISIT_MS && (created - ctx.visitDate) <= UNLINKED_AFTER_VISIT_MS);
+}
+function matchesCloseoutWindow(row, ctx, { visitId, sourceEstimateId }, scope) {
+  const s = snapshotScope(row);
+  if (visitId && s.visit === String(visitId)) return true;
+  if (sourceEstimateId && s.est === String(sourceEstimateId)) return Boolean(scope?.family && scope.family !== 'other' && contractFamily(row) === scope.family);
+  return matchesUnlinkedWindow(row, ctx);
 }
 const sameReplacementScope = (a, b) => (!a.prop || !b.prop || a.prop === b.prop) && (!a.visit || !b.visit || a.visit === b.visit) && (!a.est || !b.est || a.est === b.est);
 function isSupersededByNewer(row, allContracts) {
@@ -99,6 +92,11 @@ function serializeCloseoutContract(row, now) {
   const { id, title, status, isExpired } = serializePendingContract({ ...row, customer_email: null }, now);
   return { id, title: safeAgreementTitle(title), status, isExpired, recipientEmailHint: maskEmail(email) };
 }
+function isEffectivelyLive(row, now) {
+  if (!CUSTOMER_ELIGIBLE_STATUSES.has(clean(row?.status).toLowerCase())) return false;
+  const exp = row?.share_token_expires_at ? new Date(row.share_token_expires_at) : null;
+  return !exp || Number.isNaN(exp.getTime()) || exp >= now;
+}
 async function loadCloseoutPendingAgreements(options = {}) {
   const db = options.db || defaultDb;
   const now = options.now || new Date();
@@ -107,7 +105,7 @@ async function loadCloseoutPendingAgreements(options = {}) {
   const ctx = await resolveVisitContext({ sourceEstimateId: options.sourceEstimateId, visitId: options.visitId, visitDate: options.visitDate, customerId: options.customerId, db });
   const ids = { visitId: options.visitId || null, sourceEstimateId: ctx.sourceEstimateId };
   const allContracts = await fetchCustomerDocumentContracts(options.customerId, db);
-  const candidates = allContracts.filter((r) => isEffectivelyLive(r, now) && isServiceAgreementContract(r) && Boolean(validContractEmail(r)) && matchesVisitAgreement(r, scope, { ...ids, now }) && matchesCloseoutWindow(r, ctx, ids));
+  const candidates = allContracts.filter((r) => isEffectivelyLive(r, now) && isServiceAgreementContract(r) && Boolean(validContractEmail(r)) && matchesVisitAgreement(r, scope, { ...ids, now }) && matchesCloseoutWindow(r, ctx, ids, scope));
   return (await filterOutSupersededContracts(candidates, allContracts, db)).map((row) => serializeCloseoutContract(row, now)).filter(Boolean);
 }
 async function buildCloseoutPendingAgreementAppend(options = {}) {
@@ -121,27 +119,28 @@ async function buildCloseoutPendingAgreementAppend(options = {}) {
     ? { html: `<strong>Action needed:</strong> ${escapeHtml(msg)}<a href="${escapeHtml(anchor)}" style="color:#0F6CBD;font-weight:600;text-decoration:underline;">request a fresh link from your service report</a>.`, text: `Action needed: ${msg}request a fresh link from your service report: ${anchor}`, contracts: [target] }
     : { html: `<strong>Action needed:</strong> ${escapeHtml(`${msg}reply to this email and we will resend it right away.`)}`, text: `Action needed: ${msg}reply to this email and we will resend it right away.`, contracts: [target] };
 }
-function isEmailDeliveryEvent(ev) {
+function parseEventMeta(ev) {
+  let m = ev?.metadata;
+  if (typeof m === 'string') { try { m = JSON.parse(m); } catch { return null; } }
+  return m && typeof m === 'object' ? m : null;
+}
+function isCooldownDeliveryEvent(ev, actorType) {
   if (!ev) return false;
   if (ev.event_type === 'email_sent' || ev.event_type === CLOSEOUT_SENT_EVENT) return true;
-  if (ev.event_type !== 'reminder_sent') return false;
-  let meta = ev.metadata;
-  if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = null; } }
-  return clean(meta?.channel).toLowerCase() === 'email';
+  if (actorType === 'system' && ['sms_sent', 'share_link_created', 'viewed', 'reminder_sent'].includes(ev.event_type)) return true;
+  return ev.event_type === 'reminder_sent' && clean(parseEventMeta(ev)?.channel).toLowerCase() === 'email';
 }
-async function hasActiveSendOrCooldown(trx, contractId, cooldownMs, now) {
-  const emailCutoff = new Date(now.getTime() - cooldownMs);
-  const claimCutoff = new Date(now.getTime() - ACTIVE_CLAIM_TTL_MS);
-  const schedClaimCutoff = new Date(now.getTime() - 2 * 60 * 60 * 1000);
-  const minCutoff = new Date(Math.min(emailCutoff.getTime(), claimCutoff.getTime(), schedClaimCutoff.getTime()));
+async function hasActiveSendOrCooldown(trx, contractId, cooldownMs, now, actorType) {
+  const [emailCutoff, claimCutoff, schedCutoff] = [new Date(now - cooldownMs), new Date(now - ACTIVE_CLAIM_TTL_MS), new Date(now - 2 * 3600e3)];
   const rows = await trx('customer_contract_events').where({ contract_id: contractId })
-    .whereIn('event_type', ['email_sent', 'reminder_sent', 'reminder_claimed', CLOSEOUT_SENT_EVENT, CLOSEOUT_CLAIM_EVENT])
-    .where('created_at', '>=', minCutoff).select('id', 'event_type', 'metadata', 'created_at');
+    .whereIn('event_type', ['email_sent', 'sms_sent', 'share_link_created', 'viewed', 'reminder_sent', 'reminder_claimed', CLOSEOUT_SENT_EVENT, CLOSEOUT_CLAIM_EVENT])
+    .where('created_at', '>=', new Date(Math.min(emailCutoff, claimCutoff, schedCutoff))).select('id', 'event_type', 'metadata', 'created_at');
+  const doneOffsets = new Set(rows.filter((e) => e.event_type === 'reminder_sent').map((e) => clean(parseEventMeta(e)?.reminderOffsetDays)).filter(Boolean));
   return rows.some((ev) => {
     const dt = new Date(ev.created_at);
     if (ev.event_type === CLOSEOUT_CLAIM_EVENT) return dt >= claimCutoff;
-    if (ev.event_type === 'reminder_claimed') return dt >= schedClaimCutoff;
-    return dt >= emailCutoff && isEmailDeliveryEvent(ev);
+    if (ev.event_type === 'reminder_claimed') return dt >= schedCutoff && !doneOffsets.has(clean(parseEventMeta(ev)?.reminderOffsetDays));
+    return dt >= emailCutoff && isCooldownDeliveryEvent(ev, actorType);
   });
 }
 async function claimContractEmailSend({ contractId, customerId, actorType, cooldownMs, db = defaultDb, now = new Date() }) {
@@ -151,7 +150,7 @@ async function claimContractEmailSend({ contractId, customerId, actorType, coold
     const liveRow = await trx('customer_contracts').where({ id: contractId, customer_id: customerId }).first('id', 'status', 'recipient_email', 'share_token_expires_at');
     if (!isEffectivelyLive(liveRow, now) || !validContractEmail(liveRow)) return { claimed: false, reason: 'ineligible' };
     if (await trx('customer_contract_events').where({ contract_id: liveRow.id, event_type: SUPERSEDED_EVENT }).first('id')) return { claimed: false, reason: 'ineligible' };
-    if (await hasActiveSendOrCooldown(trx, contractId, cooldownMs, now)) return { claimed: false, reason: 'cooldown' };
+    if (await hasActiveSendOrCooldown(trx, contractId, cooldownMs, now, actorType)) return { claimed: false, reason: 'cooldown' };
     const inserted = await trx('customer_contract_events').insert({
       contract_id: contractId, customer_id: customerId, event_type: CLOSEOUT_CLAIM_EVENT,
       actor_type: actorType, metadata: JSON.stringify({ channel: 'email' }), created_at: now,
