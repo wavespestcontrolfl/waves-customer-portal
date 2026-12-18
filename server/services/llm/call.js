@@ -704,12 +704,12 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
       logger.warn(`[llm] Gemini ${resp.status}`);
       return failedLeg(base, { latencyMs: elapsedMs(t0) }, `gemini_${resp.status}`);
     }
-    const data = (await resp.json()) || {};
-    const candidate = (data.candidates || [])[0] || {};
-    const out = geminiText(data);
+    const rawData = await resp.json();
+    const data = (rawData && typeof rawData === 'object' && !Array.isArray(rawData)) ? rawData : {};
     const served = { servedModel: data.modelVersion, providerRef: data.responseId, usage: usageOf('gemini', data), latencyMs: elapsedMs(t0) };
-    const code = geminiVerdict(data, candidate, maxTokens);
+    const code = geminiEnvelopeError(rawData, maxTokens);
     if (code) return failedLeg(base, served, code);
+    const out = geminiText(data);
     return settleLeg(base, served, out, jsonMode, { model, usage: served.usage });
   } catch (err) {
     const reason = isTimeoutError(err) ? 'gemini_timeout' : 'error';
