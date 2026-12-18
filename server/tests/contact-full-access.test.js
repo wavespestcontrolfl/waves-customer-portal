@@ -609,6 +609,33 @@ describe('Admin Customer 360 contact access update helper', () => {
     const saveOnlyAllowed = await ContactGrants.contactSaveOnlyAuthorizedInTx(db, CUSTOMER_ID, { metadata: meta });
     expect(saveOnlyAllowed).toBe(false);
 
+    // completeContactConsentAndEnrollInTx tolerates synchronous undefined return from sendEnrollmentConfirmation.
+    resetDb();
+    const syncMeta = ContactGrants.contactStripeMetadata({
+      customer: tables.customers[0],
+      contactSession: { slot: 1, phoneKey: '9415550199' },
+    });
+    const autopayEnrollment = require('../services/autopay-enrollment');
+    const syncConfirmSpy = jest.fn(() => undefined);
+    const enrollSpy = jest.spyOn(autopayEnrollment, 'enrollConsentedMethod').mockResolvedValueOnce({
+      enrolled: true,
+      methodId: 'pm-row-1',
+      sendEnrollmentConfirmation: syncConfirmSpy,
+    });
+    try {
+      const doneEnroll = await ContactGrants.completeContactConsentAndEnrollInTx({
+        customerId: CUSTOMER_ID,
+        setupIntent: { metadata: syncMeta },
+        isBank: false,
+        needsConsent: false,
+        enrollArgs: { customerId: CUSTOMER_ID, paymentMethodId: 'pm-row-1', source: 'portal_add_card' },
+      });
+      expect(doneEnroll.enrolled).toBe(true);
+      expect(syncConfirmSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      enrollSpy.mockRestore();
+    }
+
     // Locked autopay helper returns empty wallet payload without reading cards (P0-6).
     PayerService.resolveForInvoice.mockResolvedValueOnce({ payerId: 'payer-42' });
     let captured = null;

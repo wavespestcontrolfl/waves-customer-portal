@@ -551,9 +551,11 @@ async function completeContactConsentAndEnrollInTx({ customerId, setupIntent, is
     return res;
   });
   if (typeof enrollment?.sendEnrollmentConfirmation === 'function') {
-    await enrollment.sendEnrollmentConfirmation().catch((err) => {
-      logger.warn(`[contact-access-grants] post-commit enrollment confirmation failed for ${customerId}: ${err.message}`);
-    });
+    await Promise.resolve()
+      .then(() => enrollment.sendEnrollmentConfirmation())
+      .catch((err) => {
+        logger.warn(`[contact-access-grants] post-commit enrollment confirmation failed for ${customerId}: ${err.message}`);
+      });
   }
   return enrollment;
 }
