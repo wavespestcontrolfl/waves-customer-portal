@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
 import { formatWindow, sortByWindow } from './MobileDispatchList';
@@ -200,20 +200,34 @@ function VisitCard({ focus, isMobile, verifiedRole, onReviewVisit, onViewStop, o
   );
 }
 
-function RouteShortcuts({ focus, inlineVisit, unread, services, owesCompletion, onReviewVisit }) {
+function ReplyShortcut({ unread, needsReply }) {
+  const isFallback = needsReply == null;
+  const label = isFallback
+    ? `${unread} unread ${unread === 1 ? 'conversation needs' : 'conversations need'} a reply`
+    : `${needsReply} ${needsReply === 1 ? 'chat needs' : 'chats need'} a reply`;
+
+  return (
+    <Link to="/admin/communications?needsResponse=true#tab=sms">
+      <MessageCircle size={19} aria-hidden="true" />
+      <span>{label}</span>
+      {!isFallback && unread > 0 && <strong>{unread} unread</strong>}
+      <ChevronRight size={18} aria-hidden="true" />
+    </Link>
+  );
+}
+
+function RouteShortcuts({ focus, inlineVisit, unread, verifiedRole, services, owesCompletion, onReviewVisit }) {
+  const outlet = useOutletContext();
+  const total = verifiedRole === 'admin' ? outlet?.needsReplyConversations : null;
+  const showReplies = (total ?? unread) > 0;
   const owed = owesCompletion ? services.filter(owesCompletion) : [];
   const next = focus.next;
-  if (!next && !owed.length && !unread) return null;
+  const needsAttention = showReplies || owed.length > 0;
+  if (!next && !needsAttention) return null;
   return (
     <div className={inlineVisit ? 'route-shortcuts phone-today-alerts' : 'route-shortcuts'}>
-      {Boolean(unread || owed.length) && <h3 className={inlineVisit ? 'sr-only' : undefined}>Needs attention</h3>}
-      {unread > 0 && (
-        <Link to="/admin/communications?needsResponse=true#tab=sms">
-          <MessageCircle aria-hidden="true" size={19} />
-          <span>{unread} unread {unread === 1 ? 'conversation needs' : 'conversations need'} a reply</span>
-          <ChevronRight aria-hidden="true" size={18} />
-        </Link>
-      )}
+      {needsAttention && <h3 className={inlineVisit ? 'sr-only' : undefined}>Needs attention</h3>}
+      {showReplies && <ReplyShortcut unread={unread} needsReply={total} />}
       {owed.map((stop) => (
         <button key={stop.id} type="button" onClick={() => onReviewVisit(stop)}>
           <ClipboardCheck aria-hidden="true" size={19} />

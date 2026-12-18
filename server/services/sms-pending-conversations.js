@@ -406,7 +406,7 @@ async function withoutReadRows(rows) {
 }
 
 async function countPendingSmsConversations({
-  excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false,
+  excludePhones = [], customerId = null, includePending = false, since = null, unreadOnly = false, role = null,
 } = {}) {
   const pending = await loadPendingSmsConversations({ excludePhones, customerId, since });
   const actionable = unreadOnly ? await withoutReadRows(pending) : pending;
@@ -414,6 +414,11 @@ async function countPendingSmsConversations({
     conversations: new Set(actionable.map((row) => row.peer)).size,
     messages: actionable.length,
   };
+  // The shared office shortcut opens Needs reply, which also includes
+  // opened chats. Count the same peers before the badge's read filter.
+  if (unreadOnly && role === 'admin' && !customerId) {
+    result.needsReplyConversations = new Set(pending.map((row) => row.peer)).size;
+  }
   if (includePending) {
     result.pendingMessageIds = actionable
       .filter((row) => row.source === 'canonical')

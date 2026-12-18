@@ -76,10 +76,20 @@ test('the badge count drops needs-a-reply texts somebody already read; a thread 
     { id: 'read-2', peer: '9415550101', message_body: 'Also the side yard' },
   ];
   mockPluck = (compiled) => (compiled.sql.includes('"is_read" = ?') ? ['read-1', 'read-2'] : []);
-  expect(await countUnreadInboundSms({ role: 'admin', unreadOnly: true })).toEqual({ conversations: 1, messages: 1 });
+  expect(await countUnreadInboundSms({ role: 'admin', unreadOnly: true })).toEqual({
+    conversations: 1, messages: 1, needsReplyConversations: 2,
+  });
+  expect(mockQueries.map((q) => q.method)).toEqual(['raw', 'pluck']);
   const readLookup = mockQueries.find((q) => q.method === 'pluck');
   expect(readLookup.sql).toContain('from "messages" where "id" in');
   expect(readLookup.bindings).toEqual(expect.arrayContaining(['read-1', 'unread-1', 'read-2', true]));
+});
+
+test('only the unscoped office count includes the shared Needs reply total', async () => {
+  const customerId = '00000000-0000-4000-8000-000000000001';
+  for (const scope of [{ role: 'admin', customerId }, { role: 'technician' }, {}]) {
+    expect(await countUnreadInboundSms({ ...scope, unreadOnly: true })).toEqual({ conversations: 0, messages: 0 });
+  }
 });
 
 test('Mark all read selects unread inbound texts up to the boundary, never recruiting replies, then reads them through the one writer', async () => {

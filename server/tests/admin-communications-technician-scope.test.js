@@ -233,10 +233,11 @@ describe('routes', () => {
 
     test('an admin still gets the shared unread count from the unscoped reader', async () => {
       const read = require('../services/inbound-sms-read');
-      read.countUnreadInboundSms.mockResolvedValue({ conversations: 7, messages: 9 });
+      const counts = { conversations: 7, messages: 9, needsReplyConversations: 10 };
+      read.countUnreadInboundSms.mockResolvedValue(counts);
       const res = await call('GET', '/api/admin/communications/unread-count', 'admin');
-      expect(res.body).toEqual({ conversations: 7, messages: 9 });
-      expect(read.countUnreadInboundSms).toHaveBeenCalledWith(expect.objectContaining({ unreadOnly: true }));
+      expect(res.body).toEqual(counts);
+      expect(read.countUnreadInboundSms).toHaveBeenCalledWith(expect.objectContaining({ role: 'admin', unreadOnly: true }));
       expect(mockLoadPending).not.toHaveBeenCalled();
     });
   });

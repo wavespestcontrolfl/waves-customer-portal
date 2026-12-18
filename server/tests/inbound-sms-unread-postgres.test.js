@@ -136,6 +136,10 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     await mockPg('messages').where({ conversation_id: second }).update({ is_read: true });
     expect(await countUnreadInboundSms({ unreadOnly: true })).toEqual({ conversations: 1, messages: 1 });
     expect(await countUnreadInboundSms()).toEqual({ conversations: 2, messages: 3 });
+    const office = { role: 'admin', unreadOnly: true };
+    expect(await countUnreadInboundSms(office)).toEqual({ conversations: 1, messages: 1, needsReplyConversations: 2 });
+    await mockPg('messages').update({ is_read: true });
+    expect(await countUnreadInboundSms(office)).toEqual({ conversations: 0, messages: 0, needsReplyConversations: 2 });
   });
 
   // Owner 2026-11-19 ("Mark Texts Read" A): Mark all read on real SQL.

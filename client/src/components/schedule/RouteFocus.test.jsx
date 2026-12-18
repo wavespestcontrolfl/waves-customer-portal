@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -252,4 +252,42 @@ it('moves one day in either direction from the phone header', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
   expect(onShiftDay.mock.calls).toEqual([[-1], [1]]);
+});
+
+describe('phone Schedule reply shortcut', () => {
+  function schedule({ unread, needsReply, ...props }) {
+    return (
+      <MemoryRouter>
+        <Routes>
+          <Route element={<Outlet context={{ needsReplyConversations: needsReply }} />}>
+            <Route index element={<RouteFocus {...BASE_PROPS} verifiedRole="admin" unread={unread} {...props}><div>Day controls</div></RouteFocus>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+  }
+
+  it('keeps opened chats one tap from Needs reply until none remain', () => {
+    const { rerender } = render(schedule({ needsReply: 5, unread: 2 }));
+    const url = '/admin/communications?needsResponse=true#tab=sms';
+    expect(screen.getByRole('link', { name: '5 chats need a reply 2 unread' })).toHaveAttribute('href', url);
+    rerender(schedule({ needsReply: 5, unread: 0 }));
+    expect(screen.getByRole('link', { name: '5 chats need a reply' })).toHaveAttribute('href', url);
+    rerender(schedule({ needsReply: 1, unread: 0 }));
+    expect(screen.getByRole('link', { name: '1 chat needs a reply' })).toHaveAttribute('href', url);
+    rerender(schedule({ needsReply: 0, unread: 0 }));
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText('Needs attention')).toBeNull();
+  });
+
+  it('keeps the existing unread shortcut without an office total and leaves other views alone', () => {
+    const { rerender } = render(schedule({ unread: 1 }));
+    expect(screen.getByRole('link', { name: '1 unread conversation needs a reply' })).toBeVisible();
+    rerender(schedule({ verifiedRole: 'technician', unread: 1, needsReply: 5 }));
+    expect(screen.getByRole('link', { name: '1 unread conversation needs a reply' })).toBeVisible();
+    rerender(schedule({ verifiedRole: 'technician', unread: 0, needsReply: 5 }));
+    expect(screen.queryByRole('link')).toBeNull();
+    rerender(schedule({ isMobile: false, unread: 2, needsReply: 5 }));
+    expect(screen.queryByRole('link')).toBeNull();
+  });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import useUnreadConversations, { notifyUnreadChanged } from "./useUnreadConversations";
+import useUnreadConversations, { notifyUnreadChanged, useConversationCounts } from "./useUnreadConversations";
 import { adminFetch } from "../utils/admin-fetch";
 vi.mock("../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
 beforeEach(() => {
@@ -83,4 +83,27 @@ it("refreshes from a visible push and removes its listener on unmount", async ()
   } finally {
     delete navigator.serviceWorker;
   }
+});
+
+it("refreshes both counts together without adding a second request", async () => {
+  adminFetch.mockResolvedValueOnce({ conversations: 2, needsReplyConversations: 5 })
+    .mockResolvedValueOnce({ conversations: 0, needsReplyConversations: 5 })
+    .mockResolvedValueOnce({ conversations: 0, needsReplyConversations: 0 });
+  const { result } = renderHook(() => useConversationCounts());
+  await waitFor(() => expect(result.current).toEqual({ unread: 2, needsReply: 5 }));
+  expect(adminFetch).toHaveBeenCalledTimes(1);
+  act(notifyUnreadChanged);
+  await waitFor(() => expect(result.current).toEqual({ unread: 0, needsReply: 5 }));
+  act(notifyUnreadChanged);
+  await waitFor(() => expect(result.current).toEqual({ unread: 0, needsReply: 0 }));
+  expect(adminFetch).toHaveBeenCalledTimes(3);
+});
+
+it.each([undefined, -1, 1, 2.5, "5"])("falls back to unread for an unavailable or inconsistent total of %j", async total => {
+  adminFetch.mockResolvedValueOnce({ conversations: 0, needsReplyConversations: 5 })
+    .mockResolvedValueOnce({ conversations: 2, needsReplyConversations: total });
+  const { result } = renderHook(() => useConversationCounts());
+  await waitFor(() => expect(result.current.needsReply).toBe(5));
+  act(notifyUnreadChanged);
+  await waitFor(() => expect(result.current).toEqual({ unread: 2, needsReply: null }));
 });
