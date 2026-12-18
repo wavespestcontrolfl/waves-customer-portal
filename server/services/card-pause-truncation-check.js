@@ -8,6 +8,7 @@ const { deliverOpsDigest } = require('./ops-digest');
 const { retireIfClean } = require('./ops-digest-fall-off');
 const { etDateString } = require('../utils/datetime-et');
 const { CARD_PAUSE_TRIAGE_FLAG } = require('./card-pause-transcript-recovery');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const OPS_KEY = 'card-pause-truncation-check';
 const DEPLOY_FLOOR_ISO = '2026-12-18T00:00:00.000Z';
 const RETIRES_AFTER_ET = '2027-01-05';
@@ -22,7 +23,7 @@ function resolveSinceDate(since) {
 }
 async function readPostDeployCardPauses(knex, since) {
   const cp = "c.metadata -> 'live_transcription' -> 'card_pause'";
-  return knex('call_log as c').where('c.created_at', '>=', since)
+  return whereNotSandboxCall(knex('call_log as c'), 'c.source').where('c.created_at', '>=', since)
     .whereRaw("(c.status IN ('completed', 'busy', 'failed', 'no-answer', 'canceled') OR (c.metadata ->> 'ended_at') IS NOT NULL)")
     .whereRaw("COALESCE(c.processing_status, '') NOT IN ('', 'pending', 'processing', 'retrying')")
     .whereRaw("COALESCE(c.transcription_provider, '') <> 'twilio_realtime'")
