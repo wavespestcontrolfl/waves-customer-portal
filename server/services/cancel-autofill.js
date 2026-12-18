@@ -19,7 +19,7 @@ const featureGates = require('../config/feature-gates');
 const { etDateString, dateOnlyString, parseETDateTime } = require('../utils/datetime-et');
 const { phoneIdentityKey } = require('../utils/phone');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../utils/sms-time-format');
-const { parseHHMM } = require('./scheduling/window-rules');
+const { parseHHMM, occupancyBlockFor } = require('./scheduling/window-rules');
 const { baseWorkDuration } = require('./route-reorder-window-fit');
 const { analyzeGapCandidate } = require('./scheduling/gap-candidates');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
@@ -33,6 +33,9 @@ const { QUALITY_EXCLUDED_STATUSES, dayStopSelect } = require('./scheduling/day-q
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { loadDayBlocks } = require('./scheduling/day-blocks');
 const { DISPATCH_DAY_END } = require('./day-replan/route-check');
+const { rowIsHeld, heldColumn } = require('./visit-hold');
+const { getAppointmentContacts } = require('./customer-contact');
+const { loadVisitProperties, overlayPropertyPrefs } = require('./property-notification-prefs');
 
 const MAX_OFFERS_PER_CAMPAIGN = 3;
 const MAX_CAMPAIGNS_PER_TECH_DAY = 2;
@@ -119,15 +122,12 @@ function buildOfferMessage({ firstName, serviceType, slotDate, slotStart, fromDa
 
 function resolveSlotBounds(visit) {
   const slotDate = dateOnlyString(visit?.scheduled_date);
-  const slotStart = hhmm(visit?.window_start);
-  if (!slotDate || !slotStart || !/^\d{2}:00$/.test(slotStart)) return null;
-  const startMin = parseHHMM(slotStart);
-  const rawEnd = hhmm(visit.window_end);
-  const endMin = rawEnd && parseHHMM(rawEnd) > startMin
-    ? parseHHMM(rawEnd)
-    : startMin + Math.max(60, Number(visit.estimated_duration_minutes) || 60);
-  const slotEnd = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
-  return { slotDate, slotStart, slotEnd, startMin, endMin, durationMin: endMin - startMin };
+  const block = occupancyBlockFor(visit);
+  if (!slotDate || !block || !/^\d{2}:00$/.test(block.start)) return null;
+  const startMin = parseHHMM(block.start);
+  const endMin = parseHHMM(block.end);
+  if (startMin == null || endMin == null || endMin <= startMin) return null;
+  return { slotDate, slotStart: block.start, slotEnd: block.end, startMin, endMin, durationMin: endMin - startMin };
 }
 
 async function isMassOrSeriesCancel(conn, visit, now) {
@@ -203,17 +203,21 @@ async function isSlotWorkableAndOpen(conn, { technicianId, slotDate, startMin, e
   return collision ? { ok: false, reason: collision } : { ok: true, ctx };
 }
 
-/** Fail closed: DB errors on cooldown, open-offer, or opt-out reads propagate to abort the hook. */
-async function loadBlockedPhonesAndCustomers(conn, phones, customerIds, now) {
+/** Fail closed: DB errors on cooldown, open-offer, or preference reads propagate to abort the hook. */
+async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shadowMode = true } = {}) {
   const blockedPhones = new Set();
   const blockedCustomers = new Set();
-  if (!phones.length) return { blockedPhones, blockedCustomers };
+  const prefsByCustomer = new Map();
+  if (!phones.length) return { blockedPhones, blockedCustomers, prefsByCustomer };
 
   const cooldownCutoff = new Date(now.getTime() - COOLDOWN_DAYS * 86400000);
+  const cooldownStatuses = shadowMode
+    ? ['accepted', 'slot_taken', 'declined', 'shadow']
+    : ['accepted', 'slot_taken', 'declined'];
   const recentOffers = await conn('cancel_autofill_offers')
     .where((q) => q.whereIn('phone_last10', phones).orWhereIn('customer_id', customerIds))
     .where((q) => q.whereIn('status', ['pending_send', 'sent'])
-      .orWhere((s) => s.whereIn('status', ['accepted', 'slot_taken', 'declined']).where('created_at', '>=', cooldownCutoff)))
+      .orWhere((s) => s.whereIn('status', cooldownStatuses).where('created_at', '>=', cooldownCutoff)))
     .select('phone_last10', 'customer_id');
   for (const row of recentOffers) {
     if (row.phone_last10) blockedPhones.add(row.phone_last10);
@@ -227,13 +231,30 @@ async function loadBlockedPhonesAndCustomers(conn, phones, customerIds, now) {
     .pluck('phone_last10');
   for (const p of openSmsOffers) blockedPhones.add(p);
 
-  const optedOut = await conn('notification_prefs')
+  const prefRows = await conn('notification_prefs')
     .whereIn('customer_id', customerIds)
-    .where('sms_enabled', false)
-    .pluck('customer_id');
-  for (const id of optedOut) blockedCustomers.add(String(id));
+    .select('customer_id', 'sms_enabled', 'appointment_notify_primary');
+  for (const row of prefRows) {
+    prefsByCustomer.set(String(row.customer_id), row);
+    if (row.sms_enabled === false) blockedCustomers.add(String(row.customer_id));
+  }
 
-  return { blockedPhones, blockedCustomers };
+  return { blockedPhones, blockedCustomers, prefsByCustomer };
+}
+
+function primaryQualifiesForVisit(item, prefsByCustomer, visitProps) {
+  const custPrefs = prefsByCustomer.get(String(item.row.customer_id)) || {};
+  const propBundle = visitProps.get(item.row.id);
+  const effectivePrefs = propBundle
+    ? overlayPropertyPrefs(propBundle.property, propBundle.row, custPrefs)
+    : custPrefs;
+  if (effectivePrefs.sms_enabled === false) return false;
+  const contacts = getAppointmentContacts({
+    phone: item.row.phone,
+    first_name: item.row.first_name,
+    last_name: item.row.last_name,
+  }, effectivePrefs);
+  return contacts.some((c) => c.role === 'primary');
 }
 
 function fitForCancelledSlot(candidate, ctx, { slotDate, slotStart, techId, block, now, today, fitInsideFn }) {
@@ -264,8 +285,9 @@ function pickTopDistinctByPhone(matched, maxOffers) {
   return picked;
 }
 
-async function scoreCandidateForSlot(conn, item, { blockedPhones, blockedCustomers, ctx, slot, techId, block, now, today, deps }) {
+async function scoreCandidateForSlot(conn, item, { blockedPhones, blockedCustomers, prefsByCustomer, visitProps, ctx, slot, techId, block, now, today, deps }) {
   if (blockedPhones.has(item.phoneLast10) || blockedCustomers.has(String(item.row.customer_id))) return null;
+  if (!primaryQualifiesForVisit(item, prefsByCustomer, visitProps)) return null;
   const fit = fitForCancelledSlot(item.candidate, ctx, {
     slotDate: slot.slotDate, slotStart: slot.slotStart, techId, block, now, today, fitInsideFn: deps.fillList?.fitInside,
   });
@@ -287,13 +309,19 @@ async function scoreCandidateForSlot(conn, item, { blockedPhones, blockedCustome
  * Find up to `maxOffers` nearby later-week candidates that fit a cancelled slot.
  * Pure local route math (zero paid routing APIs).
  */
-async function findCancellationFillCandidates(conn, cancelledVisit, slot, { now = new Date(), maxOffers = MAX_OFFERS_PER_CAMPAIGN, ctx: preloadedCtx = null, deps = {} } = {}) {
-  const fillListMod = deps.fillList || require('./day-replan/fill-list')._internals;
+async function findCancellationFillCandidates(conn, cancelledVisit, slot, opts = {}) {
+  const now = opts.now ?? new Date();
+  const maxOffers = opts.maxOffers ?? MAX_OFFERS_PER_CAMPAIGN;
+  const shadowMode = opts.shadowMode ?? true;
+  const { fillList, loadVisitProperties: loadProps, loadDayRouteContext: loadCtx } = {
+    loadVisitProperties,
+    loadDayRouteContext,
+    ...opts.deps,
+  };
+  const fillListMod = fillList ?? require('./day-replan/fill-list')._internals;
   const techId = String(cancelledVisit.technician_id);
   const block = { day: slot.slotDate, techId, start: slot.startMin, min: slot.durationMin };
   const { visits = [] } = await fillListMod.movableVisits(conn, [block]);
-  if (!visits.length) return [];
-
   const preliminary = visits
     .map((v) => ({ ...v, phoneLast10: phoneLast10(v.row?.phone), daysUp: dayDiff(slot.slotDate, v.day) }))
     .filter((v) => v.phoneLast10
@@ -304,13 +332,19 @@ async function findCancellationFillCandidates(conn, cancelledVisit, slot, { now 
 
   const phones = [...new Set(preliminary.map((v) => v.phoneLast10))];
   const customerIds = [...new Set(preliminary.map((v) => String(v.row.customer_id)))];
-  const { blockedPhones, blockedCustomers } = await loadBlockedPhonesAndCustomers(conn, phones, customerIds, now);
-  const ctx = preloadedCtx || await (deps.loadDayRouteContext || loadDayRouteContext)(conn, slot.slotDate, techId, now);
+  const { blockedPhones, blockedCustomers, prefsByCustomer } = await loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shadowMode });
+  const visitProps = await loadProps(
+    conn,
+    preliminary.map((v) => ({ id: v.row.id, customer_id: v.row.customer_id, property_id: v.row.property_id })),
+  );
+  const ctx = opts.ctx ?? await loadCtx(conn, slot.slotDate, techId, now);
   const today = etDateString(now);
 
   const matched = [];
   for (const item of preliminary) {
-    const scored = await scoreCandidateForSlot(conn, item, { blockedPhones, blockedCustomers, ctx, slot, techId, block, now, today, deps });
+    const scored = await scoreCandidateForSlot(conn, item, {
+      blockedPhones, blockedCustomers, prefsByCustomer, visitProps, ctx, slot, techId, block, now, today, deps: opts.deps || {},
+    });
     if (scored) matched.push(scored);
   }
   return pickTopDistinctByPhone(matched, maxOffers);
@@ -357,10 +391,13 @@ async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates 
 }
 
 async function evaluateCancellationEligibility(conn, jobId, now, deps) {
-  const visit = await conn('scheduled_services').where({ id: jobId }).first(
+  const cols = [
     'id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes', 'status',
-  );
+    heldColumn(),
+  ].filter(Boolean);
+  const visit = await conn('scheduled_services').where({ id: jobId }).first(...cols);
   if (!visit || visit.status !== 'cancelled' || !visit.technician_id) return { skip: 'not_eligible_cancelled_visit' };
+  if (rowIsHeld(visit)) return { skip: 'visit_was_held' };
   const slot = resolveSlotBounds(visit);
   if (!slot) return { skip: 'invalid_or_off_hour_slot' };
   const expiresAt = campaignExpiresAt(slot.slotDate, slot.slotStart);
@@ -373,13 +410,14 @@ async function evaluateCancellationEligibility(conn, jobId, now, deps) {
     .whereIn('status', ['open', 'claimed'])
     .count('id as cnt')
     .first();
-  if (Number(existingForDay?.cnt || 0) >= MAX_CAMPAIGNS_PER_TECH_DAY) return { skip: 'tech_day_cap' };
+  if (Number(existingForDay?.cnt) >= MAX_CAMPAIGNS_PER_TECH_DAY) return { skip: 'tech_day_cap' };
 
-  const workable = await (deps.isSlotWorkableAndOpen || isSlotWorkableAndOpen)(conn, {
+  const { isSlotWorkableAndOpen: checkWorkable } = { isSlotWorkableAndOpen, ...deps };
+  const workable = await checkWorkable(conn, {
     technicianId: visit.technician_id, slotDate: slot.slotDate, startMin: slot.startMin, endMin: slot.endMin, now, deps,
   });
   if (!workable.ok) return { skip: workable.reason };
-  return { visit, slot, expiresAt, ctx: workable.ctx || null };
+  return { visit, slot, expiresAt, ctx: workable.ctx };
 }
 
 /**
