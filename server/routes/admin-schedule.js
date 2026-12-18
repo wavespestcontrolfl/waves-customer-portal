@@ -21012,6 +21012,7 @@ router.post('/:id/invoice', async (req, res, next) => {
       const {
         planScheduledServicePrepayment,
         guardOpenPaymentIntentBeforePrepaid,
+        assertPrepaymentSafeUnderLock,
       } = require('../services/scheduled-service-prepaid');
       const piGuard = await guardOpenPaymentIntentBeforePrepaid(db, invoice, svc, '[schedule]');
       if (piGuard.skip) {
@@ -21094,6 +21095,7 @@ router.post('/:id/invoice', async (req, res, next) => {
           return { invoice: lockedInvoice, prepaidCredit: 0 };
         }
 
+        await assertPrepaymentSafeUnderLock(trx, lockedInvoice);
         const plan = planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql: trx.fn.now() });
         const [updatedInvoice] = await trx('invoices')
           .where({ id: lockedInvoice.id })

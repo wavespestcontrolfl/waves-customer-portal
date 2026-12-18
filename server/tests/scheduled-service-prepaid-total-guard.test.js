@@ -10,6 +10,7 @@ const {
   planScheduledServicePrepayment,
   completionInvoiceTotalDue,
   guardOpenPaymentIntentBeforePrepaid,
+  assertPrepaymentSafeUnderLock,
 } = require('../services/scheduled-service-prepaid');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 
@@ -201,5 +202,27 @@ describe('planScheduledServicePrepayment — never overwrites invoices.total', (
     }
     const clean = await guardOpenPaymentIntentBeforePrepaid(makeDb(null), makeInvoice({ stripe_payment_intent_id: null }), makeSvc());
     expect(clean).toEqual({ skip: false, ok: true, piId: null });
+  });
+
+  test('assertPrepaymentSafeUnderLock refuses pending/ambiguous saved-card charge attempts and unresolved card disputes', async () => {
+    const StripeService = require('../services/stripe');
+    const spy = jest.spyOn(StripeService, 'assertNoInvoiceChargeReconciliationPending')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(Object.assign(new Error('saved-card charge in progress'), { code: 'STRIPE_CHARGE_IN_PROGRESS' }));
+    const makeTrx = (disputeRow) => jest.fn((table) => {
+      expect(table).toBe('payments');
+      return {
+        whereRaw: function wr() { return this; },
+        first: async () => disputeRow,
+      };
+    });
+    try {
+      await expect(assertPrepaymentSafeUnderLock(makeTrx({ id: 'pay-disp-1' }), makeInvoice()))
+        .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_DISPUTE_OPEN' });
+      await expect(assertPrepaymentSafeUnderLock(makeTrx(null), makeInvoice()))
+        .rejects.toMatchObject({ code: 'STRIPE_CHARGE_IN_PROGRESS' });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

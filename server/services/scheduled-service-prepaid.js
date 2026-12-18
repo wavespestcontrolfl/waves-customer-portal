@@ -108,8 +108,29 @@ async function guardOpenPaymentIntentBeforePrepaid(dbConn, invoice, svc, logTag 
   return { skip: false, ok: true, piId: guard.piId };
 }
 
+// Verifies inside the invoice row lock that no saved-card charge attempt is
+// still pending/ambiguous and no unresolved card dispute sits on this invoice
+// (matching invoice-manual-payment.js:176-180). Throws a 409 error when blocked.
+async function assertPrepaymentSafeUnderLock(trx, lockedInvoice) {
+  if (!lockedInvoice?.id) return;
+  const { assertNoInvoiceChargeReconciliationPending } = require('./stripe');
+  await assertNoInvoiceChargeReconciliationPending(lockedInvoice.id, trx);
+  const openDispute = await trx('payments')
+    .whereRaw("(metadata->>'dispute_invoice_id' = CAST(? AS text) OR metadata->>'invoice_id' = CAST(? AS text))", [lockedInvoice.id, lockedInvoice.id])
+    .whereRaw("((status = 'disputed' AND metadata->>'dispute_final' IS NULL) OR metadata->>'dispute_final' IN ('won', 'warning_closed'))")
+    .first('id');
+  if (openDispute) {
+    const err = new Error('This invoice has an unsettled card dispute — resolve it before applying a prepayment.');
+    err.status = 409;
+    err.statusCode = 409;
+    err.code = 'INVOICE_DISPUTE_OPEN';
+    throw err;
+  }
+}
+
 module.exports = {
   planScheduledServicePrepayment,
   completionInvoiceTotalDue,
   guardOpenPaymentIntentBeforePrepaid,
+  assertPrepaymentSafeUnderLock,
 };

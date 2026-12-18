@@ -13367,7 +13367,16 @@ async function completeScheduledService(completionInput, packetContext = null) {
           .first('id');
         if (existingCredit) return lockedInvoice;
 
-        const { planScheduledServicePrepayment } = require('../services/scheduled-service-prepaid');
+        const {
+          planScheduledServicePrepayment,
+          assertPrepaymentSafeUnderLock,
+        } = require('../services/scheduled-service-prepaid');
+        try {
+          await assertPrepaymentSafeUnderLock(trx, lockedInvoice);
+        } catch (fenceErr) {
+          logger.error(`[dispatch] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: ${fenceErr.message}`);
+          return lockedInvoice;
+        }
         const plan = planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql: trx.fn.now() });
         flippedPaidByPrepayment = plan.paidByPrepayment;
         const [updatedInvoice] = await trx('invoices')
