@@ -117,7 +117,8 @@ const COMPLETED_STATUSES = new Set(['processed', 'voicemail', 'spam']);
  * bare AI segment (no recorded part) is not a recording transcript at all.
  */
 function recordedPartOfComposite(text) {
-  const t = String(text || '');
+  const { stripCardPauseSupplement } = require('./card-pause-transcript-recovery');
+  const t = stripCardPauseSupplement(text);
   if (!t.startsWith('[AI segment]')) return t || null;
   const m = t.match(/\n\n\[(?:Staff|Voicemail) segment\]\n([\s\S]*)$/);
   return m && m[1].trim() ? m[1] : null;
@@ -13427,25 +13428,16 @@ const CallRecordingProcessor = {
       }
       if (live?.text) {
         transcription = live.text;
-        transcriptionProvenance = { provider: LIVE_TRANSCRIPTION_PROVIDER, model: null,
-          metadata: { source: 'live_transcription', recording_transcription_unavailable: true, utterances: live.utterances,
-            ...(live.panMasked ? { pan_detected_live: true } : {}) } };
-        const wroteLive = await db('call_log').where({ id: call.id }).where('processing_token', procToken).update({
-          transcription, transcription_provider: LIVE_TRANSCRIPTION_PROVIDER, transcription_status: 'completed',
-          transcription_model: null, transcript_structured: null,
-          transcription_metadata: transcriptionMetadataWrite(transcriptionProvenance.metadata), updated_at: new Date(),
-        });
+        transcriptionProvenance = { provider: LIVE_TRANSCRIPTION_PROVIDER, model: null, metadata: { source: 'live_transcription', recording_transcription_unavailable: true, utterances: live.utterances, ...(live.panMasked ? { pan_detected_live: true } : {}) } };
+        const wroteLive = await db('call_log').where({ id: call.id }).where('processing_token', procToken).update({ transcription, transcription_provider: LIVE_TRANSCRIPTION_PROVIDER, transcription_status: 'completed', transcription_model: null, transcript_structured: null, transcription_metadata: transcriptionMetadataWrite(transcriptionProvenance.metadata), updated_at: new Date() });
         if (!wroteLive) return abandonToPeer('the live backup transcript write');
         logger.info(`[call-proc] No recording for ${maskSid(callSid)} — using the live transcript (${live.utterances} utterances)`);
       }
     }
 
-    if (transcription) {
-      await updateUnifiedVoiceMessage(
-        { ...call, transcription },
-        { body: transcription }
-      );
-    }
+    const pauseRec = await require('./card-pause-transcript-recovery').recoverAndSyncPausedCall({ call, callSid, transcription, transcriptionProvenance, procToken, db, buildTriageItem, liveProvider: LIVE_TRANSCRIPTION_PROVIDER, updateUnifiedVoiceMessage });
+    if (pauseRec.ownershipLost) return abandonToPeer('the card-pause supplement transcript write');
+    transcription = pauseRec.transcription;
 
     if (!transcription) {
       logger.warn(`[call-proc] No transcription available for ${callSid}`);
@@ -13601,6 +13593,7 @@ const CallRecordingProcessor = {
       }
     }
 
+    transcription = await require('./card-pause-transcript-recovery').stripSupplementIfQuarantined(db, call.id, transcription);
     const retiredV1PreRun = await runV2FirstIfV1Retired({
       call, callSid, transcription, contactPhone, knownCaller, knownCallerLookupFailed,
       bookableServiceNames, priorCall, assessmentLaneActive, systemPromptLayout, stageTimings,

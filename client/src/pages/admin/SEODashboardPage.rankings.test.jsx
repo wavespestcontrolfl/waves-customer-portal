@@ -64,6 +64,11 @@ it("lists a keyword that moved from #10 to #3 under Biggest Gains, not Drops", a
   expect(within(gains).getByText(/#10 → #3 \+7/)).toBeInTheDocument();
   const drops = cardFor("Biggest Drops (7 days)");
   expect(within(drops).queryByText("gain keyword")).not.toBeInTheDocument();
+  const row = screen.getAllByText("gain keyword").find((el) => el.closest("tr"))?.closest("tr");
+  const polyline = row.querySelector("polyline");
+  expect(polyline).toHaveAttribute("stroke", "#15803D");
+  const [, yStart, , yEnd] = polyline.getAttribute("points").split(/[ ,]+/).map(Number);
+  expect(yEnd).toBeLessThan(yStart); // rank #10 -> #3 rises upward
 });
 
 it("lists a keyword that moved from #3 to #10 under Biggest Drops", async () => {
@@ -80,6 +85,11 @@ it("lists a keyword that moved from #3 to #10 under Biggest Drops", async () => 
   expect(within(drops).getByText(/#3 → #10 -7/)).toBeInTheDocument();
   const gains = cardFor("Biggest Gains (7 days)");
   expect(within(gains).queryByText("drop keyword")).not.toBeInTheDocument();
+  const row = screen.getAllByText("drop keyword").find((el) => el.closest("tr"))?.closest("tr");
+  const polyline = row.querySelector("polyline");
+  expect(polyline).toHaveAttribute("stroke", "#991B1B");
+  const [, yStart, , yEnd] = polyline.getAttribute("points").split(/[ ,]+/).map(Number);
+  expect(yEnd).toBeGreaterThan(yStart); // rank #3 -> #10 falls downward
 });
 
 it("filters by the stored service category and labels the pills", async () => {

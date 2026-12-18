@@ -53,7 +53,7 @@ function groupByCustomer(services) {
   return Array.from(groups.values());
 }
 
-export default function ScheduleClientSearch({ onSelect, className, autoFocus = false }) {
+export default function ScheduleClientSearch({ onSelect, className, autoFocus = false, placeholder = "Search clients for upcoming appointments…" }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -150,7 +150,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          placeholder="Search clients for upcoming appointments…"
+          placeholder={placeholder}
           aria-label="Search clients for upcoming appointments"
           className="w-full h-11 md:h-10 pl-9 pr-11 text-16 md:text-14 rounded-[10px] bg-white border-hairline border-zinc-300 text-zinc-900 placeholder:text-ink-tertiary u-focus-ring"
         />

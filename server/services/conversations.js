@@ -400,6 +400,19 @@ function voiceCallLinkFlags(call) {
   return { isStandaloneOnSiteCall, explicitUnlink, messageMetadata };
 }
 
+// Strip any card-pause live supplement from a voice-message patch if the call
+// was PAN-quarantined (serialized under message:voice:<sid> with purgeLiveUtterances).
+async function stripQuarantinedSupplementFromPatch(trx, callSid, patch) {
+  const { CARD_PAUSE_BLOCK_HEADER, stripCardPauseSupplement } = require('./card-pause-transcript-recovery');
+  if (typeof patch.body !== 'string' || !patch.body.includes(CARD_PAUSE_BLOCK_HEADER)) return;
+  const fresh = await trx('call_log').where('twilio_call_sid', callSid).first('transcription_metadata', 'metadata');
+  const safeObj = (v) => { if (!v) return {}; if (typeof v === 'object') return v; try { return JSON.parse(v) || {}; } catch { return {}; } };
+  const live = safeObj(fresh?.metadata).live_transcription || {};
+  if (safeObj(fresh?.transcription_metadata).pan_detected === true || live.quarantined_at || live.pan_detected === true) {
+    patch.body = stripCardPauseSupplement(patch.body);
+  }
+}
+
 async function syncVoiceMessageForCall(callSid, extraPatch = {}) {
   if (!callSid) return null;
 
@@ -443,10 +456,8 @@ async function syncVoiceMessageForCall(callSid, extraPatch = {}) {
 
     return await db.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`message:voice:${call.twilio_call_sid}`]);
-
-      const existing = await trx('messages')
-        .where({ channel: 'voice', twilio_sid: call.twilio_call_sid })
-        .first();
+      await stripQuarantinedSupplementFromPatch(trx, call.twilio_call_sid, patch);
+      const existing = await trx('messages').where({ channel: 'voice', twilio_sid: call.twilio_call_sid }).first();
       if (existing) {
         let sourceConversationId = null;
         let targetConversationId = null;

@@ -4,46 +4,83 @@ const dataforseo = require('./dataforseo');
 const { etDateString } = require('../../utils/datetime-et');
 const RankTracker = require('./rank-tracker');
 
-function hasPopulatedSerpRow(row) {
-  if (!row) return false;
-  if (row.ai_overview_cited === true) return true;
-  if (typeof row.serp_features === 'string') return row.serp_features !== '{}' && row.serp_features.length > 2;
-  return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
+const { hasPopulatedSerpRow } = RankTracker._private;
+
+async function persistTodayAiOverview(kw, today, items, wavesCited, sources, hasAio) {
+  const { parseSerpSnapshot, upsertDailySerpSnapshot } = RankTracker._private || {};
+  const parsed = parseSerpSnapshot ? parseSerpSnapshot(items, kw) : null;
+  const snapshot = parsed
+    ? { ...parsed, aiOverviewCited: wavesCited, aiOverviewSources: sources }
+    : {
+      organicPosition: null,
+      mapPackPosition: null,
+      serpFeatures: { ai_overview: hasAio },
+      aiOverviewCited: wavesCited,
+      aiOverviewSources: sources,
+      competitorPositions: [],
+    };
+  return upsertDailySerpSnapshot(kw.id, today, snapshot, kw);
+}
+
+function serpItemsFromResponse(data) {
+  const { extractSerpResultItems } = RankTracker._private || {};
+  if (extractSerpResultItems) return extractSerpResultItems(data);
+  const rawItems = data?.tasks?.[0]?.result?.[0]?.items;
+  return Array.isArray(rawItems) && rawItems.length > 0 ? rawItems : null;
+}
+
+async function runClaimedAiOverviewCheck(kw, today) {
+  const rechecked = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
+  if (hasPopulatedSerpRow(rechecked, kw)) {
+    return { reused: true, wrote: false, cited: Boolean(rechecked.ai_overview_cited) };
+  }
+  if (dataforseo.isPaymentRequired?.()) {
+    return { reused: false, wrote: false, cited: false, skipped: 'payment_required' };
+  }
+  const { findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
+  const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
+  const data = await dataforseo.serpOrganic(kw.keyword, location);
+  if (!data && dataforseo.isPaymentRequired?.()) {
+    return { reused: false, wrote: false, cited: false, skipped: 'payment_required' };
+  }
+  const items = serpItemsFromResponse(data);
+  if (!items) return { reused: false, wrote: false, cited: false, skipped: 'no_result' };
+
+  const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');
+  const { sources, wavesCited } = aio
+    ? (extractAiOverviewSources ? extractAiOverviewSources(aio) : { sources: [], wavesCited: false })
+    : { sources: [], wavesCited: false };
+  const persisted = await persistTodayAiOverview(kw, today, items, wavesCited, sources, Boolean(aio));
+  if (!persisted.wrote && !persisted.matched) {
+    return { reused: false, wrote: false, cited: false, skipped: 'stale_keyword' };
+  }
+  return { reused: false, wrote: persisted.wrote, cited: persisted.cited };
 }
 
 class AIOverviewTracker {
   async checkKeyword(kw, today) {
-    // RankTracker runs at 2:00 AM ET and already parses AI Overviews from the same
+    // RankTracker runs at 5:05 AM ET Sunday and already parses AI Overviews from the same
     // DataForSEO organic SERP response. Reuse today's row instead of paying twice.
     const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
-    if (hasPopulatedSerpRow(todayRow)) {
-      return { reused: true, cited: Boolean(todayRow.ai_overview_cited) };
+    if (hasPopulatedSerpRow(todayRow, kw)) {
+      return { reused: true, wrote: false, cited: Boolean(todayRow.ai_overview_cited) };
     }
     if (dataforseo.configured === false) {
-      return { reused: false, cited: false };
+      return { reused: false, wrote: false, cited: false, skipped: 'unconfigured' };
     }
 
-    const { findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
-    const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
-    const data = await dataforseo.serpOrganic(kw.keyword, location);
-    const items = data?.tasks?.[0]?.result?.[0]?.items || [];
-    const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');
-    if (!aio) return { reused: false, cited: false };
-
-    const { sources, wavesCited } = extractAiOverviewSources
-      ? extractAiOverviewSources(aio)
-      : { sources: [], wavesCited: false };
-    const latest = todayRow || await db('seo_rank_history')
-      .where('keyword_id', kw.id)
-      .orderBy('check_date', 'desc')
-      .first();
-    if (latest) {
-      await db('seo_rank_history').where('id', latest.id).update({
-        ai_overview_cited: wavesCited,
-        ai_overview_sources: JSON.stringify(sources),
-      });
+    const { withKeywordSerpClaim, serpQueryKey } = RankTracker._private;
+    const claim = await withKeywordSerpClaim(kw.id, today, () => runClaimedAiOverviewCheck(kw, today), serpQueryKey(kw));
+    if (claim.claimed) return claim.value;
+    if (claim.reason && claim.reason !== 'lease_held' && claim.reason !== 'in_flight') {
+      throw new Error(`SERP claim unavailable (${claim.reason})`);
     }
-    return { reused: false, cited: wavesCited };
+
+    const afterWait = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
+    if (hasPopulatedSerpRow(afterWait, kw)) {
+      return { reused: true, wrote: false, cited: Boolean(afterWait.ai_overview_cited) };
+    }
+    return { reused: false, wrote: false, cited: false, skipped: 'in_progress' };
   }
 
   async trackDaily() {
@@ -56,12 +93,21 @@ class AIOverviewTracker {
     for (const kw of keywords) {
       try {
         const res = await this.checkKeyword(kw, today);
+        if (res.skipped === 'payment_required') {
+          logger.warn('AI Overview tracker: stopping run — DataForSEO returned 402 Payment Required');
+          break;
+        }
+        if (res.skipped) continue;
         if (res.reused) reused++;
         if (res.cited) cited++;
         checked++;
       } catch (err) {
         logger.error(`AIO check failed for "${kw.keyword}": ${err.message}`);
       }
+    }
+
+    if (keywords.length > 0 && RankTracker._private?.refreshDailyRankDropAlert) {
+      await RankTracker._private.refreshDailyRankDropAlert(today);
     }
 
     logger.info(`AI Overview: ${checked} checked (${reused} reused from rank tracker), ${cited} citing Waves`);
@@ -75,11 +121,14 @@ class AIOverviewTracker {
     const keywords = await db('seo_target_keywords').where('priority', 1);
     const results = [];
 
+    const { snapshotMatchesKeyword, serpQueryKey } = RankTracker._private;
     for (const kw of keywords) {
-      const latest = await db('seo_rank_history')
+      const rawLatest = await db('seo_rank_history')
         .where('keyword_id', kw.id)
+        .whereRaw("(COALESCE(serp_features->>'query_key', '') = '' OR serp_features->>'query_key' = ?)", [serpQueryKey(kw)])
         .orderBy('check_date', 'desc')
         .first();
+      const latest = rawLatest && snapshotMatchesKeyword(rawLatest, kw) ? rawLatest : null;
 
       let sources = [];
       try { sources = typeof latest?.ai_overview_sources === 'string' ? JSON.parse(latest.ai_overview_sources) : (latest?.ai_overview_sources || []); } catch { /* corrupt json */ }

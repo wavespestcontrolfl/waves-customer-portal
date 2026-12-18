@@ -268,13 +268,15 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // invoice already had a live pay link delivered to the texting number within 7 days, and BILLING & MONEY RULES add the
 // recent-pay-link exception plus a hard rule against collecting card/bank/verification-code details by text. No existing
 // 2026-12-17 owner ruling (furthest north is Palmetto, Parrish, Duette): Company Fact line 22 retired the 6 South
-// Hillsborough towns, so COMPANY_FACTS_CURRENT_PROMPT_NUMBER moves to 109 and prompt versions move to 109n / 110n (here)
-// and 111n / 112n (B1). sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
+// Hillsborough towns (took 109n..112n).
+// 2026-12-18 owner ruling ("ok clean up", TAEXX 3-fact cleanup): Company Fact line 28 reworded (in-wall tube systems), so
+// COMPANY_FACTS_CURRENT_PROMPT_NUMBER moves to 113 (took 113n..116n).
 // 2026-12-17 owner ruling ("ok do this", Fable 5.2 advised): remove the leftover "a teammate will text your pay/re-service link"
 // exception in DRAFT KINDS / B1 / BILLING & MONEY RULES (3 of 4 live unsafe drafts), add ABSTAIN for failed-charge/autopay
 // disputes and ban confirming unstated addresses/account settings as on file. No Company Fact line changed, so
-// COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 109 and prompt versions move to 113n / 114n (here) and 115n / 116n (B1).
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}113n`;
+// COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 113 and prompt versions move to 117n / 118n (here) and 119n / 120n (B1).
+// sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}117n`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -284,16 +286,16 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}113n`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}114n`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}118n`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
-// reach the facts. A prompt AND facts revision, so both bases move once more: "115n" (scheduler gate off) / "116n" (on). Same
-// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers116n'
+// reach the facts. A prompt AND facts revision, so both bases move once more: "119n" (scheduler gate off) / "120n" (on). Same
+// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers120n'
 // is 32 chars, 39 with the six tags b c e l m v (+ separator), 40 with a patch letter — under PROMPT_VERSION_COLUMN_MAX (40), pinned by a test. The
 // effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the earlier cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}115n`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}116n`;
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}119n`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}120n`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──
@@ -1853,11 +1855,11 @@ function stripNonEventNegations(text) {
     .replace(NEGATED_REACTION_PRED_RE, (m) => ' '.repeat(m.length));
 }
 const FAILED_OUTBOUND_STATUS_RE = /^(?:failed|undelivered|canceled|cancelled)$/i;
-const AUTOMATED_OUTBOUND_TYPE_RE = /^(?:reminder|automated|system|campaign|drip|broadcast|en_route|on_the_way|review|survey)/i;
+const AUTOMATED_OUTBOUND_TYPE_RE = /^(?:reminder|automated|system|campaign|drip|broadcast|en_route|on_the_way|review|survey|confirmation|prep_info|autopay_|payment_|booking_|job_)/i;
 function isHumanOutboundReplyToSender(m, sender) {
   if (m.direction !== 'outbound') return false;
   if (m.status && FAILED_OUTBOUND_STATUS_RE.test(String(m.status))) return false;
-  if (m.automated === true || AUTOMATED_OUTBOUND_TYPE_RE.test(String(m.messageType || m.message_type || m.source || ''))) return false;
+  if (m.automated === true || AUTOMATED_OUTBOUND_TYPE_RE.test(String(m.type || m.messageType || m.message_type || m.source || ''))) return false;
   return !(sender && m.toPhone && phoneIdentityKey(m.toPhone) !== sender);
 }
 function unansweredSameSenderTexts(inboundMessage, context, inboundPhone) {

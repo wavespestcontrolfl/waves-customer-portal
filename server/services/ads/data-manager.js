@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { runExclusive } = require('../../utils/cron-lock');
 const { loadMarketingSuppression, normPhone: consentNormPhone } = require('./ad-audience-consent');
 const matchFields = require('./ad-match-fields');
@@ -619,9 +620,20 @@ function completedJobContact(row) {
   };
 }
 
+function resolveCompletedJobTimestamp(row) {
+  const explicit = toRfc3339(row.service_ended_at || row.scheduled_completed_at || row.completed_at);
+  if (explicit) return explicit;
+  const serviceDate = dateOnlyString(row.service_date);
+  const createdIso = toRfc3339(row.service_created_at || row.created_at);
+  if (serviceDate && createdIso && etDateString(new Date(createdIso)) === serviceDate) {
+    return createdIso;
+  }
+  return toRfc3339(row.service_date) || createdIso || toRfc3339(row.updated_at);
+}
+
 function mapCompletedJobCandidate(row) {
   const valueDecision = completedJobConversionValue(row);
-  const eventTimestamp = toRfc3339(row.service_date || row.completed_at || row.updated_at || row.created_at);
+  const eventTimestamp = resolveCompletedJobTimestamp(row);
   return {
     internalTest: jobIsInternalTest(row),
     recurringRepeatVisit: valueDecision.recurringRepeatVisit,
@@ -784,6 +796,7 @@ async function collectCompletedJobCandidates({ since, endDate, limit = MAX_LIMIT
   const rows = await db('estimate_actuals as ea')
     .join('estimates as e', 'e.id', 'ea.estimate_id')
     .leftJoin('service_records as sr', 'sr.id', 'ea.service_record_id')
+    .leftJoin('scheduled_services as ss', 'ss.id', 'ea.scheduled_service_id')
     .leftJoin(invoiceRollup, 'inv.service_record_id', 'ea.service_record_id')
     .leftJoin('customers as c', 'c.id', 'ea.customer_id')
     .leftJoin('leads as l', function joinLeads() {
@@ -844,7 +857,9 @@ async function collectCompletedJobCandidates({ since, endDate, limit = MAX_LIMIT
       'inv.invoice_id',
       'inv.invoice_total',
       'inv.invoice_status',
-      'sr.updated_at as completed_at',
+      'sr.ended_at as service_ended_at',
+      'ss.completed_at as scheduled_completed_at',
+      'sr.created_at as service_created_at',
     )
     .orderBy('ea.service_date', 'desc');
 

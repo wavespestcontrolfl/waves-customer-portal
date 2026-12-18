@@ -219,6 +219,60 @@ describe('uploadConversions', () => {
     expect(r.sent).toBe(0);
     expect(r.skipped).toEqual([{ event_id: 'waves_qualified_lead:L1', reason: 'already_sent' }]);
   });
+
+  test('live: HTTP 200 with unreadable JSON is logged failed and never marked sent', async () => {
+    process.env.META_CAPI_ALLOW_UPLOADS = 'true';
+    mockCollect.mockResolvedValue([lead()]);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => { throw new SyntaxError('Unexpected end of JSON input'); },
+    });
+
+    const r = await MetaCapi.uploadConversions({ conversionType: 'qualified_lead', validateOnly: false });
+    expect(r).toMatchObject({ sent: 0, error: 'Meta CAPI returned unreadable JSON response' });
+    expect(insertCalls).toHaveLength(1);
+    expect(insertCalls[0]).toMatchObject({
+      status: 'failed',
+      event_id: 'waves_qualified_lead:L1',
+      error_message: 'Meta CAPI returned unreadable JSON response',
+    });
+  });
+
+  test('live: partial or missing events_received is logged failed so retries happen instead of silent drops', async () => {
+    process.env.META_CAPI_ALLOW_UPLOADS = 'true';
+    mockCollect.mockResolvedValue([
+      lead({ transactionId: 'waves_qualified_lead:L1' }),
+      lead({ transactionId: 'waves_qualified_lead:L2', leadId: 'L2' }),
+    ]);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ events_received: 1, fbtrace_id: 'partial-1' }),
+    });
+
+    const r = await MetaCapi.uploadConversions({ conversionType: 'qualified_lead', validateOnly: false });
+    expect(r.sent).toBe(0);
+    expect(r.error).toMatch(/receipt mismatch: sent 2, received 1/);
+    expect(insertCalls).toHaveLength(2);
+    expect(insertCalls.every((row) => row.status === 'failed')).toBe(true);
+  });
+
+  test('live: HTTP 200 with missing events_received fails closed and protects already-sent rows', async () => {
+    process.env.META_CAPI_ALLOW_UPLOADS = 'true';
+    mockCollect.mockResolvedValue([lead()]);
+    priorRow = { status: 'sent' };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ fbtrace_id: 'no-count' }),
+    });
+
+    const r = await MetaCapi.uploadConversions({ conversionType: 'qualified_lead', validateOnly: false, force: true });
+    expect(r.sent).toBe(0);
+    expect(r.error).toMatch(/receipt mismatch: sent 1, received missing/);
+    expect(insertCalls).toHaveLength(0);
+  });
 });
 
 

@@ -48,18 +48,18 @@ describe('gate reader', () => {
 });
 
 describe('version identity', () => {
-  test('B1 off keeps 113n / 114n; on mints 115n / 116n following the scheduler gate (each with the e tag)', () => {
+  test('B1 off keeps 117n / 118n; on mints 119n / 120n following the scheduler gate (each with the e tag)', () => {
     const d = freshDrafter();
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers113n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers117n+e');
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers114n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers118n+e');
     process.env.GATE_SMS_PROMPT_B1 = 'true';
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers116n+e');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers120n+e');
     delete process.env.GATE_SMS_OFFERS_SCHEDULER;
-    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers115n+e');
-    expect(d.B1_PROMPT_VERSION).toBe('house_voice_v12_real_answers115n');
-    expect(d.B1_NEXT_OF_SERIES_PROMPT_VERSION).toBe('house_voice_v12_real_answers116n');
+    expect(d.currentPromptVersion()).toBe('house_voice_v12_real_answers119n+e');
+    expect(d.B1_PROMPT_VERSION).toBe('house_voice_v12_real_answers119n');
+    expect(d.B1_NEXT_OF_SERIES_PROMPT_VERSION).toBe('house_voice_v12_real_answers120n');
   });
 
   test('the longest identity (every tag) fits the varchar(40) columns', () => {
@@ -68,7 +68,7 @@ describe('version identity', () => {
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
     process.env.GATE_SMS_VOICE_PROFILE_PIN = '3';
     const longest = d.currentPromptVersion();
-    expect(longest).toBe('house_voice_v12_real_answers116n+ev');
+    expect(longest).toBe('house_voice_v12_real_answers120n+ev');
     expect(longest.length).toBe(35);
     expect(longest.length).toBeLessThanOrEqual(40);
   });
@@ -79,22 +79,22 @@ describe('version identity', () => {
     expect(d.currentPromptVersion()).toBe(`${d.PROMPT_VERSION}+e`);
   });
 
-  test('the sealed exam contract: 115n / 116n need the same facts as 113n, so frozen items stay compatible', () => {
+  test('the sealed exam contract: 119n / 120n need the same facts as 117n, so frozen items stay compatible', () => {
     const { requiredFactMarkers, forbiddenFactMarkers } = require('../services/sms-sealed-eval');
-    for (const v of ['house_voice_v12_real_answers115n', 'house_voice_v12_real_answers116n+c']) {
-      expect(requiredFactMarkers(v)).toEqual(requiredFactMarkers('house_voice_v12_real_answers113n'));
-      expect(forbiddenFactMarkers(v)).toEqual(forbiddenFactMarkers('house_voice_v12_real_answers113n'));
+    for (const v of ['house_voice_v12_real_answers119n', 'house_voice_v12_real_answers120n+c']) {
+      expect(requiredFactMarkers(v)).toEqual(requiredFactMarkers('house_voice_v12_real_answers117n'));
+      expect(forbiddenFactMarkers(v)).toEqual(forbiddenFactMarkers('house_voice_v12_real_answers117n'));
     }
   });
 
-  test('a facts block with the re-service openings section keeps the exam contract for 113n and 115n', () => {
+  test('a facts block with the re-service openings section keeps the exam contract for 117n and 119n', () => {
     const d = freshDrafter();
     const { itemCompatibleWith } = require('../services/sms-sealed-eval');
     on();
     const facts = d.buildFactsBlock(baseContext, { now: NOW, reserviceOpeningsBlock: '- Tuesday, June 16: 9:00 AM - 11:00 AM' });
     expect(facts).toContain('FREE RE-SERVICE OPENINGS (');
-    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers115n')).toBe(true);
-    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers113n')).toBe(true);
+    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers119n')).toBe(true);
+    expect(itemCompatibleWith(facts, 'house_voice_v12_real_answers117n')).toBe(true);
   });
 });
 
@@ -170,7 +170,7 @@ describe('system prompt: gate off vs on', () => {
     expect(p).toContain('Say only what this message delivers or what the customer can do now');
     expect(p).toContain('Never confirm that an address, autopay setting, or account detail mentioned by the customer is on file');
     expect(p).toContain('For a failed charge, double charge, autopay error, or card/billing dispute, return ABSTAIN');
-    // Prompt lint across all 4 gate-on variants (113n, 114n, 115n, 116n): no teammate link promise and no conflicting "we'll text their pay link"
+    // Prompt lint across all 4 gate-on variants (117n, 118n, 119n, 120n): no teammate link promise and no conflicting "we'll text their pay link"
     for (const [b1, sched] of [[false, false], [false, true], [true, false], [true, true]]) {
       delete process.env.GATE_SMS_PROMPT_B1;
       delete process.env.GATE_SMS_OFFERS_SCHEDULER;
@@ -473,7 +473,7 @@ describe('generateGroundedDraft wiring (single pass, nothing is sent)', () => {
     const onRun = await draftFor(ctx, 'ok thanks');
     expect(onSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'cust-1', serviceType: 'Pest Control' });
     expect(onRun.factsBlock).toContain('Tuesday, June 16: 9:00 AM - 11:00 AM');
-    expect(onRun.promptVersion).toBe('house_voice_v12_real_answers115n');
+    expect(onRun.promptVersion).toBe('house_voice_v12_real_answers119n');
   });
 
   test('a missed visit with a linked estimate for another service keeps the hand-off: no OPEN TIMES at all', async () => {

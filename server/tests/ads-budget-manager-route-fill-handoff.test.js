@@ -186,6 +186,87 @@ describe('setMode preventRaise and verifyReadback', () => {
     expect(mockDbRows.updates).toHaveLength(0);
   });
 
+  test('forceLiveVerify on a stopped row verifies live Google Ads budget: noop writes nothing, upward drift slashes immediately', async () => {
+    // 1) Live Google is already at $0.50 floor -> read-only verify noop (zero DB/log writes).
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({
+      success: true,
+      noop: true,
+      platformCampaignId: '24535212382',
+      dailyBudget: 0.5,
+      previousDailyBudget: 0.5,
+    });
+
+    const verified = await budgetManager.setMode('c-route', 'stop', 'Monthly cap guard', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      respectActiveHold: true,
+      holdCheckDate: '2026-11-23',
+      preventRaise: true,
+      verifyReadback: true,
+      forceLiveVerify: true,
+    });
+
+    expect(mockGoogle.updateBudget).toHaveBeenCalledWith('24535212382', 0.5, {
+      requireDirection: 'decrease',
+      allowAtOrBelow: true,
+      verifyReadback: true,
+    });
+    expect(verified).toMatchObject({ noop: true, newMode: 'stop', newBudget: 0.5, googleAdsUpdated: false, livePushAttempted: true });
+    expect(mockDbRows.updates).toHaveLength(0);
+    expect(mockDbRows.logs).toHaveLength(0);
+
+    // 2) Live Google was manually raised to $50/day while local DB still said stop/$0.50 -> slash immediately and log.
+    mockGoogle.updateBudget.mockResolvedValueOnce({
+      success: true,
+      platformCampaignId: '24535212382',
+      dailyBudget: 0.5,
+      previousDailyBudget: 50,
+    });
+
+    const slashed = await budgetManager.setMode('c-route', 'stop', 'Monthly cap guard', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      respectActiveHold: true,
+      holdCheckDate: '2026-11-23',
+      preventRaise: true,
+      verifyReadback: true,
+      forceLiveVerify: true,
+    });
+
+    expect(slashed).toMatchObject({ newMode: 'stop', newBudget: 0.5, googleAdsUpdated: true, livePushAttempted: true });
+    expect(slashed.noop).toBeUndefined();
+    expect(mockDbRows.updates).toHaveLength(1);
+    expect(mockDbRows.logs).toHaveLength(1);
+    expect(mockDbRows.logs[0]).toMatchObject({ new_mode: 'stop', new_budget: 0.5, google_ads_updated: true });
+
+    // 3) Active owner hold still takes precedence even when forceLiveVerify is true.
+    mockGoogle.updateBudget.mockClear();
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop',
+      daily_budget_base: 50,
+      daily_budget_current: 0.5,
+      metadata: { route_line: 'pest', budget_hold: { mode: 'base', until: '2026-11-25' } },
+    })];
+    const held = await budgetManager.setMode('c-route', 'stop', 'Monthly cap guard', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      respectActiveHold: true,
+      holdCheckDate: '2026-11-23',
+      preventRaise: true,
+      verifyReadback: true,
+      forceLiveVerify: true,
+    });
+    expect(held).toMatchObject({ skipped: 'budget_hold', updated: false, googleAdsUpdated: false });
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+  });
+
   test('post-mutation read-back failure triggers compensating rollbackAfterLivePush with pre-mutation live amount', async () => {
     mockDbRows.campaigns = [makeCampaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })];
     mockGoogle.updateBudget.mockResolvedValueOnce({

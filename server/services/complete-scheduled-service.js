@@ -10913,24 +10913,23 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const alertedMoa = new Set();
         for (const p of products) {
           if (!p.productId) continue;
-          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null, service: svc });
+          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id });
           // checkLimits returns blocks (hard_block severity) and
           // warnings (warn/info severity). We surface BOTH for MOA
           // violations — operationally the difference is that hard
           // blocks suggest "this should not have been applied," and
           // warnings suggest "this is right at the edge." Severity
           // on the alert mirrors the source.
-          const violations = [
-            ...result.blocks.map((v) => ({ ...v, alertSeverity: 'critical' })),
-            ...result.warnings.map((v) => ({ ...v, alertSeverity: 'warn' })),
-          ];
+          const productCatalog = await connection('products_catalog').where({ id: p.productId }).first();
+          // Only persist moa_violation dispatch_alerts for actual violations
+          // (blocks or warn-severity limit hits) — never info approaching notices.
+          const violations = selectMoaAlertViolations(result, productCatalog?.moa_group);
           for (const v of violations) {
             // The shared active-ingredient yearly cap has its own step below.
             if (v.matchType === 'active_ingredient') continue;
             // Only the MOA-rotation family of limit violations produces moa_violation alerts.
             if (!['moa_rotation_max', 'consecutive_use_max'].includes(v.type)) continue;
-            const productCatalog = await connection('products_catalog').where({ id: p.productId }).first();
-            const moaGroup = productCatalog?.moa_group;
+            const moaGroup = v.alertMoaGroup;
             if (!moaGroup || alertedMoa.has(moaGroup)) continue;
             alertedMoa.add(moaGroup);
             // The packet item lock serializes the existing alert writer. Its
@@ -17900,4 +17899,13 @@ module.exports.buildUnmintedSetupFeeAlertBody = buildUnmintedSetupFeeAlertBody;
 module.exports.buildTerminalSetupFeeNote = buildTerminalSetupFeeNote;
 module.exports.buildTerminalManualBillingBody = buildTerminalManualBillingBody;
 module.exports.productStatusInventoryBlock = productStatusInventoryBlock;
+function selectMoaAlertViolations(result, fallbackMoaGroup = null) {
+  const resolveGroup = (v) => (v.moaGroup || ((v.matchType === 'moa_group' && v.matchValue) ? v.matchValue : fallbackMoaGroup));
+  return [
+    ...(result?.blocks || []).map((v) => ({ ...v, alertSeverity: 'critical', alertMoaGroup: resolveGroup(v) })),
+    ...(result?.warnings || []).filter((v) => v.severity !== 'info').map((v) => ({ ...v, alertSeverity: 'warn', alertMoaGroup: resolveGroup(v) })),
+  ];
+}
+
 module.exports.assertSelectableProductForCompletion = assertSelectableProductForCompletion;
+module.exports.selectMoaAlertViolations = selectMoaAlertViolations;

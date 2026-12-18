@@ -1509,12 +1509,14 @@ describe('draft kinds', () => {
       }
 
       // Unanswered prior dispute from the same sender carries through failed/automated/other-phone outbounds
+      // (using ContextAggregator's normalized `type: m.message_type` shape)
       const priorDisputeCtx = {
         smsHistory: [
-          { direction: 'outbound', toPhone: '+19415551234', status: 'failed', body: 'Failed send' },
-          { direction: 'outbound', toPhone: '+19415551234', messageType: 'reminder', body: 'Visit reminder' },
-          { direction: 'outbound', toPhone: '+19415559999', body: 'Reply to spouse' },
-          { direction: 'inbound', fromPhone: '+19415551234', body: 'You charged my card twice.' },
+          { direction: 'outbound', toPhone: '+19415551234', status: 'failed', type: 'manual', body: 'Failed send' },
+          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'reminder', body: 'Visit reminder' },
+          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'review_request', body: 'How did we do?' },
+          { direction: 'outbound', toPhone: '+19415559999', status: 'delivered', type: 'manual', body: 'Reply to spouse' },
+          { direction: 'inbound', fromPhone: '+19415551234', type: 'inbound', body: 'You charged my card twice.' },
         ],
       };
       expect(validateReplyPromises({

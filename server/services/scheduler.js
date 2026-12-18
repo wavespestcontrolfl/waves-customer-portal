@@ -3853,8 +3853,8 @@ function initScheduledJobs() {
   // SEO COMMAND CENTER CRONS (gated behind GATE_SEO_INTELLIGENCE)
   // =========================================================================
 
-  // DAILY 2AM — Rank tracking (priority 1 daily, all on Sunday)
-  cron.schedule('0 2 * * *', async () => {
+  // WEEKLY SUNDAY 5:05AM — Rank tracking (all keywords once a week; DST-safe, runs alongside daily free GSC/GBP syncs)
+  cron.schedule('5 5 * * 0', async () => {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: SEO rank tracking');
     try {
@@ -3863,8 +3863,8 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Rank tracking failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // DAILY 2:30AM — AI Overview check (top 20 keywords)
-  cron.schedule('30 2 * * *', async () => {
+  // WEEKLY SUNDAY 5:35AM — AI Overview check (top 20 keywords; DST-safe, reuses Sunday rank-tracker rows)
+  cron.schedule('35 5 * * 0', async () => {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: AI Overview tracking');
     try {
@@ -4146,8 +4146,8 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Link prospect verifier failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // DAILY 5:00AM — Link prospect indexer (linking-page index via DataForSEO + target-page via GSC)
-  cron.schedule('0 5 * * *', async () => {
+  // WEEKLY SUNDAY 5:25AM — Link prospect indexer (linking-page index via DataForSEO + target-page via GSC; DST-safe)
+  cron.schedule('25 5 * * 0', async () => {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: Link prospect indexer');
     try {
@@ -8349,11 +8349,8 @@ function initScheduledJobs() {
   cron.schedule('32 23 * * *', async () => {
     try {
       await runExclusive('text-name-spelling-check', async () => {
-        const { runTextNameSpellingCheck } = require('./text-name-spelling-check');
-        const result = await runTextNameSpellingCheck();
+        const result = await require('./text-name-spelling-check').runTextNameSpellingCheck();
         logger.info(`[text-name-spelling] cron run: ${JSON.stringify({ checked: result.checked, found: result.findings.length })}`);
-        // A finding that could not be delivered must read as a FAILED run in
-        // job_health: rethrow so runExclusive records it.
         if (result.delivery && result.delivery.ok === false) {
           throw new Error(`text-name-spelling-check: the finding was not delivered (${result.delivery.error || 'send failed'})`);
         }
@@ -8361,6 +8358,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Text name spelling check failed: ${err.message}`);
     }
+    await require('./ops-integrity-daily-check').runScheduledTick(runExclusive);
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -8401,11 +8399,8 @@ function initScheduledJobs() {
   cron.schedule('30 23 * * *', async () => {
     try {
       await runExclusive('late-sent-bill-check', async () => {
-        const { runLateSentBillCheck } = require('./late-sent-bill-check');
-        const result = await runLateSentBillCheck();
+        const result = await require('./late-sent-bill-check').runLateSentBillCheck();
         logger.info(`[late-sent-bill] cron run: ${JSON.stringify({ found: result.found })}`);
-        // A finding that could not be delivered must read as a FAILED run in
-        // job_health: rethrow so runExclusive records it.
         if (result.delivery && result.delivery.ok === false) {
           throw new Error(`late-sent-bill-check: the finding was not delivered (${result.delivery.error || 'send failed'})`);
         }
@@ -8413,6 +8408,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Late-sent bill check failed: ${err.message}`);
     }
+    await require('./card-pause-truncation-check').runScheduledTick(runExclusive);
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

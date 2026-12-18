@@ -23,7 +23,6 @@ vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults
 vi.mock('./OnHoldStrip', () => ({ default: () => null }));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 vi.mock('../../components/schedule/TimeGridDay', () => ({ default: () => <div data-testid="day-grid">Day grid</div> }));
-vi.mock('../../components/schedule/MobileDispatchList', async (original) => ({ ...await original(), default: () => <div data-testid="mobile-list">Mobile list</div> }));
 vi.mock('./SchedulePage', () => ({
   CompletionPanel: ({ service }) => <div data-testid="completion-panel">Completion for {service.id}</div>,
   EditServiceModal: ({ service }) => <div data-testid="edit-service-modal">Edit modal for {service.id}</div>,
@@ -70,7 +69,16 @@ function renderPage({ role = 'technician', date = TODAY, activeTab = 'board', is
   );
 }
 
+const NEXT = {
+  ...ACTIVE_STOP, id: 'visit-1', status: 'confirmed', technicianName: 'Alex Tech',
+  propertyAlerts: [...ACTIVE_STOP.propertyAlerts, { type: 'pet', text: 'Dog in backyard. Use the front door.' },
+    { type: 'chemical', text: 'No spray near the pond.' }],
+};
+const LATER = { ...NEXT, id: 'visit-2', customerName: 'Lee Sample', windowStart: '12:00', windowEnd: '13:00', propertyAlerts: [] };
+let appointments;
+
 beforeEach(() => {
+  appointments = [ACTIVE_STOP];
   localStorage.clear();
   sessionStorage.clear();
   vi.stubGlobal('scrollTo', vi.fn());
@@ -78,7 +86,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ alerts: [] }) })));
   adminFetch.mockImplementation(async (url) => {
     if (String(url).startsWith('/admin/schedule?date=')) {
-      return { date: TODAY, services: [ACTIVE_STOP], technicians: [{ id: 'tech-1', name: 'Adam' }], techSummary: [] };
+      return { date: TODAY, services: appointments, technicians: [{ id: 'tech-1', name: 'Adam' }], techSummary: [] };
     }
     if (String(url).startsWith('/admin/communications')) {
       return { messages: [], customer: { id: ACTIVE_STOP.customerId, phone: ACTIVE_STOP.customerPhone } };
@@ -127,12 +135,69 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
   it('does not render RouteFocus on stale/non-today date or unknown role', async () => {
     renderPage({ role: 'admin', date: '2026-09-12', isMobile: true });
-    await screen.findByTestId('mobile-list');
+    await screen.findByText(ACTIVE_STOP.customerName);
     expect(screen.queryByTestId('route-focus')).not.toBeInTheDocument();
 
     cleanup();
     renderPage({ role: null, date: TODAY, isMobile: true });
-    await screen.findByTestId('mobile-list');
+    await screen.findByText(ACTIVE_STOP.customerName);
     expect(screen.queryByTestId('route-focus')).not.toBeInTheDocument();
+  });
+});
+
+
+describe('Today on an office phone', () => {
+  it('puts Review and all warnings on the first scheduled visit, once, in service order', async () => {
+    appointments = [LATER, NEXT];
+    renderPage({ role: 'admin' });
+    const review = await screen.findByRole('button', { name: 'Review visit' });
+    expect(screen.queryByTestId('route-focus')).toBeNull();
+    expect(screen.getByText('Next visit')).toBeVisible();
+    expect(screen.getByText('Jordan Brooks')).toBeVisible();
+    const cards = document.querySelectorAll('[data-place-id]');
+    expect(Array.from(cards, el => el.dataset.placeId)).toEqual(['visit-1', 'visit-2']);
+    const first = within(cards[0]);
+    expect(first.getByTestId('schedule-access-line')).toHaveTextContent('#4812');
+    expect(first.getByText('Dog in backyard. Use the front door.')).toBeVisible();
+    expect(first.getByText('No spray near the pond.')).toBeVisible();
+    expect(first.getByText(/Pest \+ mosquito · Alex Tech/)).toBeVisible();
+    expect(first.getByRole('link', { name: /Google Maps/ })).toBeVisible();
+    for (const name of ['Tech En Route', 'Review visit', 'Message Jordan Brooks', 'Reschedule Jordan Brooks', 'More actions for Jordan Brooks']) {
+      expect(first.getByRole('button', { name })).toBeEnabled();
+    }
+    fireEvent.click(review);
+    expect(await screen.findByTestId('completion-panel')).toHaveTextContent('Completion for visit-1');
+    expect(adminFetch.mock.calls.filter(([, options]) => options?.method && options.method !== 'GET')).toEqual([]);
+  });
+
+  it('shares one set of arrows with the calendar, search and day tools', async () => {
+    appointments = [NEXT];
+    renderPage({ role: 'admin' });
+    const calendar = await screen.findByRole('button', { name: /Choose day/ });
+    expect(calendar).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Day strip')).toBeNull();
+    fireEvent.click(calendar);
+    expect(screen.getByText('Day strip')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Previous day' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Next day' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Day tools' }));
+    expect(screen.queryByText('Day strip')).toBeNull();
+    expect(calendar).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: 'Search appointments' })).toBeEnabled();
+  });
+
+  it.each([
+    ['technician', [NEXT], 'technician', true],
+    ['active visit', [NEXT, ACTIVE_STOP], 'admin', true],
+    ['earlier completed visit', [{ ...ACTIVE_STOP, windowStart: '07:00', status: 'completed' }, NEXT], 'admin', true],
+    ['incomplete assignment', [{ ...NEXT, technicianName: '' }], 'admin', true],
+    ['mixed route', [NEXT, { ...LATER, technicianId: 'tech-2' }], 'admin', false],
+    ['unassigned', [{ ...NEXT, technicianId: null }], 'admin', false],
+  ])('keeps the existing view for %s', async (_, services, role, hasHero) => {
+    appointments = services;
+    renderPage({ role });
+    await screen.findAllByText('Jordan Brooks');
+    expect(Boolean(screen.queryByTestId('route-focus'))).toBe(hasHero);
+    expect(screen.queryByRole('button', { name: /Choose day/ })).toBeNull();
   });
 });

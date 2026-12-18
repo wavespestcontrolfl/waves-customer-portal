@@ -765,7 +765,7 @@ async function supersedeOlderDigests({ key, row, conn = null, enabled }) {
 // for legacy rows without one. A delayed 10:00 failure inserted at 10:20
 // must clear under a 10:10 clean observation. The ingest route rejects
 // older re-posts under the same advisory lock, keeping this stamp monotonic.
-async function resolveOpsDigest({ key, source, resolvedBy = 'ops-crons', lockKey = null, notAfter = null, alsoRetire = null, throwOnError = false } = {}) {
+async function resolveOpsDigest({ key, dedupeKey, source, resolvedBy = 'ops-crons', lockKey = null, notAfter = null, alsoRetire = null, throwOnError = false } = {}) {
   const opsKey = String(key || '').trim();
   if (!opsKey) return 0;
   const db = require('../models/db');
@@ -776,6 +776,7 @@ async function resolveOpsDigest({ key, source, resolvedBy = 'ops-crons', lockKey
       .where({ recipient_type: 'admin', category: CATEGORY })
       .whereRaw("COALESCE(metadata->>'resolved', '') <> 'true'")
       .whereRaw("metadata->>'opsKey' = ?", [opsKey]);
+    if (dedupeKey) q = q.whereRaw("metadata->>'dedupeKey' = ?", [String(dedupeKey)]);
     if (source === null) q = q.whereRaw("metadata->>'source' IS NULL");
     else if (source) q = q.whereRaw("metadata->>'source' = ?", [String(source)]);
     if (notAfter) q = q.whereRaw("COALESCE(NULLIF(metadata->>'observedAt', '')::timestamptz, created_at) < ?::timestamptz", [notAfter]);

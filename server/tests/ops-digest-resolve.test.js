@@ -67,6 +67,21 @@ test('source: null scopes to rows with NO source (the in-process senders)', asyn
   expect(q.whereRaw).not.toHaveBeenCalledWith("metadata->>'source' = ?", expect.anything());
 });
 
+test('dedupeKey scopes retirement to that exact dedupeKey instead of closing earlier days', async () => {
+  const q = chain(1);
+  mockDb.mockReturnValue(q);
+  expect(await resolveOpsDigest({
+    key: 'owner-alert:seo-rank-drops',
+    dedupeKey: 'owner-alert:seo-rank-drops:2026-12-20',
+    source: null,
+    resolvedBy: 'seo-rank-drops',
+    lockKey: 'owner-alert:seo-rank-drops:2026-12-20',
+  })).toBe(1);
+  expect(q.whereRaw).toHaveBeenCalledWith("metadata->>'opsKey' = ?", ['owner-alert:seo-rank-drops']);
+  expect(q.whereRaw).toHaveBeenCalledWith("metadata->>'dedupeKey' = ?", ['owner-alert:seo-rank-drops:2026-12-20']);
+  expect(mockTrxRaw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?))', ['admin:owner-alert:seo-rank-drops:2026-12-20']);
+});
+
 test('no source filter when source is omitted; blank key is a no-op', async () => {
   const q = chain(1);
   mockDb.mockReturnValue(q);

@@ -14,6 +14,11 @@ import useIsMobile from "../../hooks/useIsMobile";
 import useDictationPending from "../../hooks/dictationPending";
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from "../../lib/wdoProfileToFindings";
 import {
+  willAutoCloseBeforeSend,
+  reportOnlyConfirmHeadline,
+  finishAfterProjectSend,
+} from "../../lib/projectAutoClose";
+import {
   INTERNAL_FINDING_KEYS,
   isWdoFieldVisible,
   redactInspectionFeeCues,
@@ -1825,6 +1830,7 @@ export function ProjectDetail({
         setSentLink("");
       }
       setDelivery(d.project.delivery_channels || null);
+      return d;
     } catch (e) {
       // A background refresh must never blank or error-swap a
       // mounted editor (Codex r11 P2 + house review): keep the stale data,
@@ -1833,6 +1839,7 @@ export function ProjectDetail({
         setError(e.message || "Could not load project");
         setData(null);
       }
+      return null;
     } finally {
       if (!background) setLoading(false);
     }
@@ -2052,10 +2059,9 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
+      const confirmedAutoClose = project.status !== "sent" && willAutoCloseBeforeSend({ project, closeoutPreview, willResolveBilling: false });
       const actionLabel =
-        (project.status === "sent"
-          ? "Resend report to customer?"
-          : "Send report to customer? This generates a public link and marks the project as Sent.") +
+        reportOnlyConfirmHeadline({ project, closeoutPreview }) +
         heldSendNote(pv) +
         (routingLines ? `\n\n${routingLines}` : "");
       if (!(await confirmAsk(actionLabel, { confirmLabel: "Send" }))) {
@@ -2075,15 +2081,11 @@ export function ProjectDetail({
       const d = await readJsonResponse(r, "Could not send report");
       if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
       setDelivery(d.channels || null);
-      if (d.sent === false || d.delivery_status === "failed") {
-        setError(
-          `Delivery failed; project remains in review. ${deliverySummary(d.channels)}`.trim(),
-        );
-      } else {
-        setNotice(`Report delivered. ${deliverySummary(d.channels)}`.trim());
-      }
+      const outcome = await finishAfterProjectSend({ mode: "send_report", holdReport: false, confirmedAutoClose, d, project, closeoutPreview, loadProjectDetail: () => load({ background: true, hydrateRevision: savedRevision }), postCloseProject: () => closeHeldProjectAfterSend(projectId), readJsonResponse, deliverySummary, sendWithInvoiceNotice });
+      if (outcome.error) setError(outcome.error);
+      else setNotice(outcome.notice);
+      onChanged?.(outcome.visitCompleted ? { visitCompleted: true } : undefined);
       await load({ background: true, hydrateRevision: savedRevision });
-      onChanged?.();
     } catch (e) {
       setError(e.message || "Could not send report");
     } finally {
@@ -2205,12 +2207,11 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
-      const willAutoClose = Boolean(
-        holdReport
-          && project?.status !== "closed"
-          && closeoutPreview?.serviceCompletion?.willCompleteService
-          && !closeoutPreview?.followup?.unsupported,
-      );
+      const willAutoClose = willAutoCloseBeforeSend({
+        project,
+        closeoutPreview,
+        willResolveBilling: true,
+      });
       const confirmMessage = sendWithInvoiceConfirmMessage({
         holdReport, willAutoClose, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
       });
@@ -2231,21 +2232,10 @@ export function ProjectDetail({
       const d = await readJsonResponse(r, "Could not send report + invoice");
       if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
       setDelivery(d.channels || null);
-      let visitCompleted = false;
-      if (d.sent === false) {
-        setError(`Delivery failed; project remains in review. ${deliverySummary(d.channels)}`.trim());
-      } else if (shouldAutoCloseHeldProject({ holdReport, d, project, closeoutPreview })) {
-        const closed = await closeHeldProjectAfterSend(projectId, d);
-        if (closed.ok) {
-          visitCompleted = closed.visitCompleted;
-          setNotice(closed.notice);
-        } else {
-          setError(closed.error);
-        }
-      } else {
-        setNotice(sendWithInvoiceNotice(d));
-      }
-      onChanged?.(visitCompleted ? { visitCompleted: true } : undefined);
+      const outcome = await finishAfterProjectSend({ mode: holdReport ? "hold_report" : "send_with_invoice", holdReport, confirmedAutoClose: willAutoClose, d, project, closeoutPreview, loadProjectDetail: () => load({ background: true, hydrateRevision: savedRevision }), postCloseProject: () => closeHeldProjectAfterSend(projectId), readJsonResponse, deliverySummary, sendWithInvoiceNotice });
+      if (outcome.error) setError(outcome.error);
+      else setNotice(outcome.notice);
+      onChanged?.(outcome.visitCompleted ? { visitCompleted: true } : undefined);
       await load({ background: true, hydrateRevision: savedRevision });
     } catch (e) {
       setError(e.message || "Could not send report + invoice");
@@ -3953,37 +3943,6 @@ function HoldUnavailableNote({ canAdminActions, project }) {
   );
 }
 
-function shouldAutoCloseHeldProject({ holdReport, d, project, closeoutPreview }) {
-  return Boolean(
-    holdReport
-      && d?.report_held === true
-      && !d?.channels?.email?.uncertain
-      && project?.status !== "closed"
-      && closeoutPreview?.serviceCompletion?.willCompleteService
-      && !closeoutPreview?.followup?.unsupported,
-  );
-}
-
-async function closeHeldProjectAfterSend(projectId, d) {
-  const number = d.invoice?.invoice_number || "";
-  const summary = deliverySummary(d.channels);
-  try {
-    const cr = await adminFetch(`/admin/projects/${projectId}/close`, { method: "POST" });
-    const closed = await readJsonResponse(cr, "Could not close project");
-    const serviceText = closed.serviceCompleted ? " and service closed" : "";
-    return {
-      ok: true,
-      visitCompleted: !!closed.serviceCompleted,
-      notice: `Invoice ${number} sent${serviceText}. The report is held and goes out by itself once the invoice is paid. ${summary}`.trim(),
-    };
-  } catch {
-    return {
-      ok: false,
-      error: `Invoice ${number} was sent and the report is held, but the service could not be closed. Tap Close project to retry.`,
-    };
-  }
-}
-
 function holdBody(holdReport, billingFingerprint) {
   // The send hands back the fingerprint of the invoice amount the operator confirmed in the preview.
   return holdReport ? { hold_report_until_paid: true, ...(billingFingerprint ? { expected_billing_fingerprint: billingFingerprint } : {}) } : {};
@@ -4010,8 +3969,11 @@ function sendWithInvoiceConfirmMessage({ holdReport, willAutoClose = false, verb
       `\n\nAfter payment the report goes to: ${[release?.recipient, ...(release?.copies || [])].filter(Boolean).join(", ") || "no one yet (no email on file)"}`
     );
   }
+  const headline = willAutoClose
+    ? `${verb} invoice${invoiceLabel} for ${amount} together with the ${reportNoun}, and finish this service?`
+    : `${verb} invoice${invoiceLabel} for ${amount} together with the ${reportNoun}?`;
   return (
-    `${verb} invoice${invoiceLabel} for ${amount} together with the ${reportNoun}?\n\n` +
+    `${headline}\n\n` +
     `The customer gets one email (${emailContents}) and one text (report + pay links).` +
     (routingLines ? `\n\n${routingLines}` : "")
   );
@@ -4040,6 +4002,11 @@ function sendWithInvoiceNotice(d) {
   // Only a hold the server confirmed: a plain send whose email outcome is unknown already sent its link by text.
   if (d.channels?.email?.uncertain && d.report_held) {
     return `Invoice ${number}: the invoice email outcome is unknown. Check that the customer got it before resending. The report stays held until the invoice is paid. ${summary}`.trim();
+  }
+  if (d.channels?.email?.uncertain) {
+    return d.sent === false
+      ? `Invoice ${number}: email delivery outcome is unknown — check that the customer got it before resending or closing. ${summary}`.trim()
+      : `Report + invoice ${number} delivered. Email delivery outcome is unknown — check that the customer got it before closing. ${summary}`.trim();
   }
   return d.report_held
     ? `Invoice ${number} sent. The report is held and goes out by itself once the invoice is paid. ${summary}`.trim()
@@ -4125,6 +4092,10 @@ function DeliveryPanel({ channels, status }) {
       </div>{" "}
     </div>
   );
+}
+
+function closeHeldProjectAfterSend(projectId) {
+  return adminFetch(`/admin/projects/${projectId}/close`, { method: "POST" });
 }
 
 function Label({ children, style, htmlFor }) {
