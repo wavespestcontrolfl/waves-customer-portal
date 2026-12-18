@@ -14,7 +14,7 @@
  *      fail closed.
  */
 
-const { Scanner } = require('./route-surface/scan');
+const { Scanner, routeKey } = require('./route-surface/scan');
 const {
   CONTACT_ROUTE_TIERS,
   CONTACT_ROUTE_POLICY,
@@ -27,13 +27,13 @@ const {
 
 const CUSTOMER_AUTH_GUARDS = new Set(['authenticate', 'authenticateAllowInactive']);
 // Post-authenticate router.use(...) gate/passthrough middlewares flagged as
-// USE entries by route-surface/scan.js (none serve data; any new authenticated
-// USE responder fails CI unless explicitly reviewed).
-const REVIEWED_CUSTOMER_AUTH_USE_MIDDLEWARE = new Set([
-  'USE /api/photo-id (server/routes/photo-id.js)',
-  'USE /api/customer/activity (server/routes/customer-activity.js)',
-  'USE /api/portal-messages (server/routes/portal-messages.js)',
-]);
+// USE entries by route-surface/scan.js, pinned with their responder digest via
+// routeKey() so replacing a middleware or adding a duplicate fails CI.
+const REVIEWED_CUSTOMER_AUTH_USE_MIDDLEWARE = [
+  'server/routes/customer-activity.js @ /api/customer/activity :: USE /api/customer/activity (inline function#5e453660)',
+  'server/routes/photo-id.js @ /api/photo-id :: USE /api/photo-id (inline function#183db379)',
+  'server/routes/portal-messages.js @ /api/portal-messages :: USE /api/portal-messages (inline function#231a71b3)',
+];
 
 describe('contact-route-policy — exhaustive deny-by-default portal route classification', () => {
   const scanResult = new Scanner().scan();
@@ -50,9 +50,8 @@ describe('contact-route-policy — exhaustive deny-by-default portal route class
       .filter((route) => !route.resolved)
       .map((route) => `${route.method} ${route.path} (${route.router})`);
     expect(unresolved).toEqual([]);
-    const useKeys = customerUseEntries.map((r) => `${r.method} ${r.path} (${r.router})`);
-    const unexpectedUse = useKeys.filter((k) => !REVIEWED_CUSTOMER_AUTH_USE_MIDDLEWARE.has(k));
-    expect(unexpectedUse).toEqual([]);
+    const actualUseKeys = customerUseEntries.map(routeKey).sort();
+    expect(actualUseKeys).toEqual(REVIEWED_CUSTOMER_AUTH_USE_MIDDLEWARE);
     expect(customerRoutes.length).toBeGreaterThan(100);
   });
 
