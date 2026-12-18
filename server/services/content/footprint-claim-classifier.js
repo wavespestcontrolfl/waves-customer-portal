@@ -43,7 +43,8 @@ function footprintLists() {
   let served = [];
   try {
     const { CITY_TO_LOCATION } = require('../../config/locations');
-    served = Object.keys(CITY_TO_LOCATION || {});
+    const { isNotYetServedLocality } = require('../excluded-localities');
+    served = Object.keys(CITY_TO_LOCATION || {}).filter((c) => !isNotYetServedLocality(c));
   } catch { served = []; }
   let outOfArea = [];
   try {
@@ -158,5 +159,5 @@ async function refineFootprintFindings(findings) {
 module.exports = {
   classifyFootprintEvidence,
   refineFootprintFindings,
-  _internals: { verdictCache, cacheKey, systemPrompt, MAX_EVIDENCE_PAIRS },
+  _internals: { verdictCache, cacheKey, footprintLists, systemPrompt, MAX_EVIDENCE_PAIRS },
 };

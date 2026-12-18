@@ -110,4 +110,17 @@ describe('guardrails evidence contract', () => {
     const text = 'Naples is outside our service area, but we serve Sarasota and Venice.';
     expect(guardrailInternals.offFootprintCityFinding(text)).toBeNull();
   });
+
+  test('classifier served and outOfArea territory lists are disjoint and exclude South Hillsborough towns', () => {
+    const { served, outOfArea } = _internals.footprintLists();
+    const servedSet = new Set(served.map((c) => c.toLowerCase()));
+    const outSet = new Set(outOfArea.map((c) => c.toLowerCase()));
+    for (const town of ['ruskin', 'apollo beach', 'sun city center', 'wimauma', 'gibsonton', 'riverview']) {
+      expect(servedSet.has(town)).toBe(false);
+      expect(outSet.has(town)).toBe(true);
+    }
+    for (const city of servedSet) {
+      expect(outSet.has(city)).toBe(false);
+    }
+  });
 });

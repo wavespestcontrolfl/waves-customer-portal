@@ -1347,7 +1347,9 @@ commit), `find-slots` answers the same `409 MOVE_LIMIT`, and `GET` answers `stat
 `reason: 'move_limit'`. No new payload field, no new route; the existing text-or-call card shows. A single-visit move made
 within 15 minutes of another customer move of the visit sends no `appointment_rescheduled` text; once the visit has been
 quiet for 15 minutes the confirmation sweep sends one text with the latest time. The page's pin lookup for a visit with no pin of its own uses the memoized
-`services/geocoder.js` and saves the pin through `persistServicePin`, so a page view makes no repeat Google request.
+`services/geocoder.js` (`requireInServiceArea: false` so existing visits outside
+the new-customer admission boundary keep self-service rescheduling) and saves the
+pin through `persistServicePin`, so a page view makes no repeat Google request.
 
 Reschedule GET `nextVisit` (owner 2026-10-09; `GATE_RESCHEDULE_NEXT_VISIT_DATE`,
 dark, read at call time in `routes/reschedule-public.js`): `GET
@@ -5343,6 +5345,21 @@ wants it today" when all three answers are known and name a problem
 service line beside the answers ("- Wants Pest Control - Not sure, condo,
 wants it today"); the lead's source row (`lead_source_id`) is NOT changed by
 a quiz: a quiz is a form, not a traffic source.
+Both `/api/webhooks/lead` and `/api/leads` also enforce a server-side
+out-of-service-area backstop (`server/services/lead-service-area-guard.js`,
+owner 2026-12-17: furthest north is Palmetto, Parrish, and Duette): when a
+submitted Florida address definitively matches a listed exclusion in
+`server/services/excluded-localities.js` (DeSoto, Punta Gorda, or the 6 South
+Hillsborough towns / 7 Hillsborough-only ZIPs `33534`, `33569`, `33570`, `33572`,
+`33573`, `33578`, `33579`; shared ZIP `33598` is decided by town/county so
+Duette stays served and Wimauma is rejected), with no contradicting served
+county/city/ZIP, both the verified path and the unverified tokenless hold path
+return the same uniform HTTP `400` `{ error, code: 'out_of_area', outOfArea: { city, zip } }`
+(with canonical allowlisted geographic values only, no phone/customer lookup so
+there is zero existence oracle) before creating a customer, lead, draft estimate,
+unverified hold, or sending any SMS or email; blank addresses, unknown ZIP typos,
+explicit non-FL states, shared ZIPs without an excluded town, and conflicting
+signals remain fail-open.
 Two admin views read the stored answers: the Leads
 screen prints them under the lead (`client/src/lib/leadQuizAnswers.js`, the
 same fixed tokens; an unknown token prints nothing), and the lead funnel's
@@ -6304,11 +6321,11 @@ center/zoom/size, and the whole success body also runs the shared Maps-key
 scrub (`scrubMapsKeysDeep`) as a last line. The marketing site's quote form
 renders `closeUrl` as a plain `<img src>`, which is why the URL is absolute.
 `satellite.inServiceArea` is the coordinate box AND no excluded place: a geocoded or typed city, ZIP or
-address part naming DeSoto, Punta Gorda or a place held until a second technician is hired (the
-`NOT_YET_SERVED_*` lists, empty since the hire: Rotonda West, Placida, Boca Grande, Babcock Ranch, Gulf Cove /
-El Jobean, Charlotte Harbor and Deep Creek are served), `namesExcludedPlace` over
+address part naming DeSoto, Punta Gorda or a not-yet-served place (`NOT_YET_SERVED_*`: Hillsborough County,
+Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton, Riverview, and Hillsborough-only ZIPs
+33534/33569/33570/33572/33573/33578/33579; owner 2026-12-17), `namesExcludedPlace` over
 `services/excluded-localities.js`, is `false`, for a fresh lookup and a cached one alike. A property whose only locality
-evidence is a ZIP Punta Gorda shares with a served town (33980 / 33982 / 33983), with no city in the geocode, the record or
+evidence is a shared excluded ZIP (33980 / 33982 / 33983 Punta Gorda, or 33598 Wimauma/Duette), with no known town in the geocode, the record or
 any address text (a state / ZIP tail such as "FL 33982" is not a city), is `null`, unknown (`namesSharedZipWithoutCity`), fresh and cached alike; the quote wizard and the
 call lookup treat only `true` as served.
 `/api/public/map-image/:token` (GET/HEAD, read-only signed satellite image
@@ -9326,9 +9343,8 @@ the far-south zone of a typed address that matches the profile, so the
 booking, a refusal's fresh times and the retry read the zone the list read.
 Any other typed address writes its own city: a city the funnel does not need,
 a city in a zone with no truck rule (Sarasota), a place the area check refuses
-(that booking then reads no zone), a typed address that names a served South
-Hillsborough town by city or ZIP (the area check may admit it by that name
-alone), and, with the funnel off, every city. Phase one judges the match on the
+(including Hillsborough County and all six South Hillsborough towns — that
+booking then reads no zone), and, with the funnel off, every city. Phase one judges the match on the
 same view of the profile as the list (its pin can be the primary property's). A profile phase one corrects in place to another
 typed address takes that address's city for all three: the city on file
 named the old address. With the funnel on, the booking transaction also refuses with
@@ -9340,9 +9356,7 @@ page gets the answer an account change under the booking fence already gets:
 times and a refused booking's list) reads the same fallback when the address
 is that customer's own property (the same street and unit, and ZIP or pin) and
 the city is one phase one keeps (never a place the area check refuses, nor over
-a typed South Hillsborough town, unless phase one keeps the whole profile: a
-staff-verified pin, and the typed address matches the customer's row by its own
-ZIP or pin, which the list reads from that row too), so a list never offers an hour that
+an excluded locality or excluded ZIP), so a list never offers an hour that
 zone refuses, nor hides one the booking admits. With the funnel off a list reads no
 fallback and no row. A failed read of that row is no fallback (logged): the list
 reads the address's own zone only, and with none it serves the unfiltered list, as
@@ -9464,25 +9478,25 @@ street-level quality filtering but `requireInServiceArea:false` (the box
 alone is never grounds to discard a geocode as unresolvable); checked
 against the service area via `checkServiceArea`, applied uniformly to every
 resolved location including a customer's stored coordinates: first, the
-address's own city or a Punta Gorda-only ZIP (33950, 33951, 33955; 33980, 33982 and 33983 are shared with served towns, so the city decides) is out
+address's own city or an excluded-only ZIP (DeSoto, Punta Gorda 33950/33951/33955, or South Hillsborough 33534/33569/33570/33572/33573/33578/33579; shared ZIPs 33980, 33982, 33983, and 33598 are decided by city/county) is out
 (Punta Gorda is not served per the 2026-10-22 owner ruling, although Charlotte
 County is; `services/excluded-localities.js`, city / ZIP only, no coordinate
-box), and so is a place held until a second technician is hired (the
-`NOT_YET_SERVED_*` lists, empty since the hire; owner ruling 2026-11-23 held
-Rotonda West, Placida, Boca Grande, Babcock Ranch, Gulf Cove / El Jobean,
-Charlotte Harbor and Deep Creek for a few hours); then county via
+box), and so is any not-yet-served place (`NOT_YET_SERVED_*`: Hillsborough County
+and the 6 South Hillsborough towns — Ruskin, Apollo Beach, Sun City Center,
+Wimauma, Gibsonton, Riverview — per owner ruling 2026-12-17; furthest north is
+Palmetto, Parrish, and Duette); then county via
 `services/address-validation`'s `reverseGeocodeCounty` when a Google key is
 configured (a null county is NOT permission — 503
-`{ error: 'service_area_unavailable' }`, recoverable; a DeSoto county is out,
-DeSoto is not served per the 2026-09-30 owner ruling; when that county is
+`{ error: 'service_area_unavailable' }`, recoverable; DeSoto and Hillsborough
+counties are out; when that county is
 Charlotte, a second lookup, `reverseGeocodeLocality`, reads the locality and
 ZIP Google places on the coordinate: an excluded locality or Punta Gorda-only
 ZIP is out even when the submitted address names none, and a failed or empty
 lookup, or no locality on a shared ZIP 33980 / 33982 / 33983, is 503
 `{ error: 'service_area_unavailable' }`, recoverable), else the explicit
-no-key fallback: outside the coarse box is out; an address with a blank city (or a state / ZIP tail, or only the city
-the ZIP itself maps to, which the lead webhook fills in for a cityless submission) on a
-ZIP Punta Gorda shares with a served town (33980 / 33982 / 33983) cannot be told from Punta Gorda with no lookup to
+no-key fallback: outside the coarse box (latMax 27.66) is out; an address with a blank city (or a state / ZIP tail, or only the city
+the ZIP itself maps to) on any
+shared excluded ZIP (33980 / 33982 / 33983 / 33598) cannot be told from the excluded town with no lookup to
 place the pin, so it is 503 `{ error: 'service_area_unavailable' }`, recoverable (`sharedZipNeedsCity` in
 `services/excluded-localities.js`, the same answer the keyed path gives for that ZIP); inside the DeSoto exclusion
 rectangle (`DESOTO_EXCLUSION`) the point is out unless the address's own ZIP

@@ -884,14 +884,12 @@ describe('Codex #4737 r20 P2: an elapsed same-day visit is not a future visit', 
   });
 });
 
-describe('Codex #4737 r17: south Hillsborough is served; the in-booking and waitlist checks are lead-wide', () => {
-  test('P1: a Ruskin (south Hillsborough) address is in area; a Tampa one is not', async () => {
+describe('Codex #4737 r17: south Hillsborough is out of area (owner 2026-12-17); the in-booking and waitlist checks are lead-wide', () => {
+  test('P1: both Ruskin (south Hillsborough) and Tampa are out of area', async () => {
     firstResults.leads = LEAD_ROW;
-    mockCounty.mockResolvedValueOnce('Hillsborough');
-    mockBuildAvailability.mockResolvedValueOnce({ slots: [], days: [{ date: FUTURE_DATE, slots: [] }] });
-    const served = await callAvailability(mintLeadConsultationToken(LEAD_ID), { address: '100 Shell Point Rd, Ruskin, FL 33570' });
-    expect(served.statusCode).toBe(200);
-    expect(served.body.error).toBeUndefined();
+    const ruskin = await callAvailability(mintLeadConsultationToken(LEAD_ID), { address: '100 Shell Point Rd, Ruskin, FL 33570' });
+    expect(ruskin.statusCode).toBe(422);
+    expect(ruskin.body.error).toBe('out_of_area');
     mockCounty.mockResolvedValueOnce('Hillsborough');
     const tampa = await callAvailability(mintLeadConsultationToken(LEAD_ID), { address: '1 Main St, Tampa, FL 33602' });
     expect(tampa.statusCode).toBe(422);
@@ -1936,7 +1934,7 @@ describe('POST /:token commit', () => {
             id: 'cust-1', phone: '9415550101', address_line1: '111 A St', address_line2: null,
             city: 'Bradenton', state: 'FL', zip: '34209', latitude: LOC_A.lat, longitude: LOC_A.lng,
           };
-          return { location: { lat: 27.7, lng: -82.7 } };
+          return { location: { lat: 27.5, lng: -82.6 } };
         }
         return { location: null };
       });
@@ -2382,7 +2380,6 @@ describe('POST /:token commit', () => {
       ['with the funnel off', false, 'Nokomis', 'Laurel', '34209', 'Sarasota'],
       ['and a profile city the area check refuses', true, 'Punta Gorda', 'Charlotte Harbor', '33980', 'Charlotte'],
       ['and a profile city in a zone with no truck rule', true, 'Sarasota', 'Bee Ridge', '34233', 'Sarasota'],
-      ['and a typed South Hillsborough town the area check admits by its name alone', true, 'Venice', 'Wimauma', '34285', 'Hillsborough County'],
     ])('a typed city in no zone at the profile\'s address, %s: phase 1 writes the typed city', async (_label, funnel, storedCity, typedCity, zip, county) => {
       Object.assign(mockFarSouthGates, { perTruck: true, funnel });
       const zoneReads = jest.fn(() => [

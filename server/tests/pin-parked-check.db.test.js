@@ -1431,13 +1431,13 @@ describeDb('pin check after a visit (PostgreSQL)', () => {
 
   test('a stop outside the service-area box is never offered as a pin (verify_pin would refuse it)', async () => {
     const techId = await technician();
-    const edge = { lat: 27.945, lng: -82.45 };
+    const edge = { lat: 27.655, lng: -82.45 };
     const customerId = await customer(edge);
     await completedVisit(customerId, techId, { lat: edge.lat, lng: edge.lng });
-    await truckStopsAt({ lat: 27.9552, lng: edge.lng }, 30); // about 1.1 km north, past the box's top edge
+    await truckStopsAt({ lat: 27.6652, lng: edge.lng }, 30); // about 1.1 km north, past the box's top edge (27.66)
     expect((await run()).created).toBe(0);
     await mockPg('bouncie_webhook_log').del();
-    await truckStopsAt({ lat: 27.9352, lng: edge.lng }, 30); // the same distance south, inside the box
+    await truckStopsAt({ lat: 27.6452, lng: edge.lng }, 30); // the same distance south, inside the box
     expect((await run()).created).toBe(1);
   });
 });

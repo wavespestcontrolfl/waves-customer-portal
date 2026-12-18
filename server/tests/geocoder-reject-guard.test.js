@@ -54,11 +54,13 @@ describe('isInServiceAreaBox', () => {
   test('Bradenton is in, Fort Worth / Ontario / a half-set pair are out', () => {
     expect(isInServiceAreaBox(27.4989, -82.5748)).toBe(true);
     expect(isInServiceAreaBox('27.4989', '-82.5748')).toBe(true);
-    // Served south-Hillsborough cities (SOUTH_HILLSBOROUGH_CITIES) sit north
-    // of the Manatee county line and must stay inside the box.
-    expect(isInServiceAreaBox(27.886, -82.326)).toBe(true); // Riverview
-    expect(isInServiceAreaBox(27.853, -82.383)).toBe(true); // Gibsonton
-    expect(isInServiceAreaBox(27.771, -82.407)).toBe(true); // Apollo Beach
+    // Manatee northern edge stays inside the box; South Hillsborough sits north
+    // of latMax 27.66 (owner ruling 2026-12-17: furthest north is Palmetto/Parrish/Duette).
+    expect(isInServiceAreaBox(27.639, -82.469)).toBe(true); // Northernmost Palmetto
+    expect(isInServiceAreaBox(27.589, -82.129)).toBe(true); // Duette
+    expect(isInServiceAreaBox(27.886, -82.326)).toBe(false); // Riverview
+    expect(isInServiceAreaBox(27.853, -82.383)).toBe(false); // Gibsonton
+    expect(isInServiceAreaBox(27.771, -82.407)).toBe(false); // Apollo Beach
     expect(isInServiceAreaBox(32.7555, -97.3308)).toBe(false);
     expect(isInServiceAreaBox(43.65, -79.38)).toBe(false);
     expect(isInServiceAreaBox(27.4989, null)).toBe(false);

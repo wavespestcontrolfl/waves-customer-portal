@@ -23,7 +23,6 @@
  */
 
 const { validateAddress, STATUSES } = require('../address-validation');
-const { servedSouthHillsborough } = require('../service-area');
 const { isCountyGap } = require('../property-lookup/address-status');
 const { normalizeState } = require('../../utils/address-normalizer');
 
@@ -107,23 +106,9 @@ function noteFor(status, result, hintUsed) {
   return ADVICE.filter(([applies]) => applies(flags)).map(([, text]) => text).join(' ');
 }
 
-// The provider's county rule knows Manatee, Sarasota and Charlotte only, so it
-// reports the six served south-Hillsborough towns as outside the service area.
-// The shared predicate (service-area.js servedSouthHillsborough) decides:
-// Hillsborough County AND a served town, by Google's city or ZIP. The status is
-// re-derived the way the provider derives it for an in-area address.
-function servedHillsborough(result, state) {
-  // An explicit non-Florida state from the operator is the provider's veto; keep it.
-  if (state && state !== DEFAULT_STATE) return result;
-  if (result.status !== STATUSES.OUT_OF_SERVICE_AREA) return result;
-  const n = result.normalized || {};
-  if (normalizeState(n.state) !== DEFAULT_STATE) return result;
-  if (!servedSouthHillsborough(result.county, { city: n.city, zip: n.postal_code })) return result;
-  let status = STATUSES.VALIDATED_ACCEPT;
-  if (result.hasUnconfirmed) status = STATUSES.CONFIRM_NEEDED;
-  else if (result.hasReplaced) status = STATUSES.CORRECTED;
-  return { ...result, status, inServiceArea: true };
-}
+// South Hillsborough is not served right now (owner ruling 2026-12-17: furthest
+// north is Palmetto, Parrish, and Duette), so Hillsborough County stays
+// OUT_OF_SERVICE_AREA from the provider without an override.
 
 // Google confirmed a complete premise and only the separate county lookup
 // failed (shared rule: property-lookup/address-status.js isCountyGap). That is
@@ -158,7 +143,7 @@ function heldOnStateMismatch(result, state) {
 const STATE_MISMATCH_NOTE = 'Google resolved this address in a different state than the state the operator gave. Do not save it: tell the operator both states and ask which is right.';
 
 function shape(providerResult, given, state) {
-  const result = heldOnStateMismatch(servedHillsborough(outsideFlorida(providerResult), state), state);
+  const result = heldOnStateMismatch(outsideFlorida(providerResult), state);
   // isCountyGap also covers "only the unit is missing"; that stays an
   // explicit hold, so only a result with nothing missing is a pure lookup gap.
   const missing = Array.isArray(result.missingComponents) ? result.missingComponents : [];

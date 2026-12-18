@@ -116,18 +116,18 @@ describe('legacyGeographicVeto', () => {
     })).toEqual(expect.objectContaining({ reason: 'desoto_locality' }));
   });
 
-  test('a served south-Hillsborough ZIP with no city stays bookable (Codex r7 P2)', () => {
+  test('a south-Hillsborough ZIP with no city is vetoed (owner 2026-12-17)', () => {
     expect(legacyGeographicVeto({
       addressValidation: { status: 'out_of_service_area', inServiceArea: false, county: 'Hillsborough County', normalized: { postal_code: '33570' } },
       extracted: {},
-    })).toBeNull();
+    })).toEqual(expect.objectContaining({ reason: 'not_yet_served_locality' }));
   });
 
-  test('served south-Hillsborough towns stay bookable in the legacy path', () => {
+  test('south-Hillsborough towns are vetoed in the legacy path (owner 2026-12-17)', () => {
     expect(legacyGeographicVeto({
       addressValidation: { status: 'out_of_service_area', inServiceArea: false, county: 'Hillsborough County' },
       extracted: { city: 'Riverview', zip: '33578' },
-    })).toBeNull();
+    })).toEqual(expect.objectContaining({ reason: 'not_yet_served_locality' }));
   });
 });
 
@@ -136,7 +136,7 @@ describe('legacyGeographicVeto: conflicting evidence and on-file address (Codex 
     expect(legacyGeographicVeto({ extracted: { city: 'Riverview', zip: '34266' } })).not.toBeNull();
   });
 
-  test('a DeSoto AV verdict is not exempted by a Riverview city; only a Hillsborough verdict is', () => {
+  test('DeSoto, Hardee, and Hillsborough AV verdicts all veto Riverview (owner 2026-12-17)', () => {
     expect(legacyGeographicVeto({
       addressValidation: { status: 'out_of_service_area', inServiceArea: false, county: 'DeSoto County' },
       extracted: { city: 'Riverview', zip: '33578' },
@@ -148,7 +148,7 @@ describe('legacyGeographicVeto: conflicting evidence and on-file address (Codex 
     expect(legacyGeographicVeto({
       addressValidation: { status: 'out_of_service_area', inServiceArea: false, county: 'Hillsborough County' },
       extracted: { city: 'Riverview', zip: '33578' },
-    })).toBeNull();
+    })).toEqual(expect.objectContaining({ reason: 'not_yet_served_locality' }));
   });
 
   test('known caller who states no address: an on-file Arcadia profile is vetoed', () => {

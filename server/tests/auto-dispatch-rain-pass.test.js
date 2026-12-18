@@ -452,7 +452,7 @@ describe('auto-dispatch rain pass', () => {
         now: NOW, db: {},
         deps: deps([
           wetStop(), wetStop({ id: 'v2', point: { lat: 27.5, lng: -82.4 } }),
-          wetStop({ id: 'v3', point: { lat: 27.6, lng: -82.4 } }), wetStop({ id: 'v4', point: { lat: 27.7, lng: -82.4 } }),
+          wetStop({ id: 'v3', point: { lat: 27.6, lng: -82.4 } }), wetStop({ id: 'v4', point: { lat: 27.3, lng: -82.4 } }),
         ], { nwsOnly: true }),
       });
       expect(rows.every((r) => r.reason === 'no_forecast')).toBe(true);
@@ -468,7 +468,7 @@ describe('auto-dispatch rain pass', () => {
         now: NOW, db: {},
         deps: deps([
           wetStop(), wetStop({ id: 'v2', point: { lat: 27.5, lng: -82.4 } }),
-          wetStop({ id: 'v4', point: { lat: 27.7, lng: -82.4 } }),
+          wetStop({ id: 'v4', point: { lat: 27.6, lng: -82.4 } }),
         ], { nwsOnly: true }),
       });
       // Stops are judged v2, v4, then visit-1: two areas fail, then visit-1's area is read from the cache only.

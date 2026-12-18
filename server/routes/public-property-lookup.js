@@ -9,7 +9,7 @@ const { resolveLeadSource } = require('../services/lead-source-resolver');
 const { firstSourceEvidenceObjectSql, sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
 const { normalizeLeadAddress, formatAddress } = require('../utils/address-normalizer');
 const { normalizeWebAdditionalProperties } = require('../utils/intake-normalize');
-const { zipToCity } = require('../utils/zip-to-city');
+const { inferredLeadZipCity } = require('../services/lead-service-area-guard');
 const { verifyLeadPrefillToken, verifyLeadAttachToken } = require('../utils/lead-prefill-token');
 const { applyQuizHandoffLeadPredicate } = require('../services/lead-statuses');
 const { verifyTurnstileToken } = require('../utils/turnstile');
@@ -67,7 +67,7 @@ function buildTokenAttachPatch(args) {
     email: String(args.email).toLowerCase().trim(),
     phone: args.normPhone,
     address: args.lookupAddress,
-    city: args.normalizedAddress.city || zipToCity(args.normalizedAddress.zip) || null,
+    city: args.normalizedAddress.city || inferredLeadZipCity(args.normalizedAddress.zip) || null,
     zip: args.normalizedAddress.zip || null,
     ...heardAboutFillIfEmpty(db, wizardHeardAbout),
     status: db.raw("CASE WHEN status = 'unresponsive' THEN 'new' ELSE status END"),
@@ -497,7 +497,7 @@ router.post('/property-lookup', lookupLimiter, async (req, res) => {
         email: String(email).toLowerCase().trim(),
         phone: normPhone,
         address: lookupAddress,
-        city: normalizedAddress.city || zipToCity(normalizedAddress.zip) || null,
+        city: normalizedAddress.city || inferredLeadZipCity(normalizedAddress.zip) || null,
         zip: normalizedAddress.zip || null,
         lead_type: 'quote_wizard',
         first_contact_channel: 'website_quote',

@@ -428,10 +428,11 @@ function normalizePostType(postType) {
 
 // The ONE service-area vocabulary. A served locality that is not itself a
 // service-area label resolves to its office's area (config/locations
-// CITY_TO_LOCATION: Ruskin → Parrish, Anna Maria → Bradenton); a footprint
-// region resolves to its areas. Anything else → [] (not publishable). The
-// topic-targeting gate validates semantic city fields through this, so a
-// row the gate accepts always carries schema-valid service_areas_tag.
+// CITY_TO_LOCATION: Duette → Parrish, Anna Maria → Bradenton); a footprint
+// region resolves to its areas. Anything else (including excluded South
+// Hillsborough towns) → [] (not publishable). The topic-targeting gate
+// validates semantic city fields through this, so a row the gate accepts
+// always carries schema-valid service_areas_tag.
 const OFFICE_SERVICE_AREA = Object.freeze({ bradenton: 'Bradenton', sarasota: 'Sarasota', venice: 'Venice', parrish: 'Parrish' });
 const REGION_SERVICE_AREAS = Object.freeze({
   'manatee county': ['Bradenton', 'Lakewood Ranch', 'Palmetto', 'Parrish'],
@@ -453,6 +454,9 @@ function serviceAreasForCity(city) {
   const locality = key.replace(/\s+(?:fl|florida)$/, '');
   if (REGION_SERVICE_AREAS[locality]) return [...REGION_SERVICE_AREAS[locality]];
   for (const area of SERVICE_AREAS) if (area.toLowerCase() === locality) return [area];
+  let notYetServed = false;
+  try { notYetServed = require('../excluded-localities').isNotYetServedLocality(locality); } catch { notYetServed = false; }
+  if (notYetServed) return [];
   let officeByCity = {};
   try { ({ CITY_TO_LOCATION: officeByCity } = require('../../config/locations')); } catch { officeByCity = {}; }
   const office = officeByCity?.[locality];

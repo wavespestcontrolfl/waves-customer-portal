@@ -205,34 +205,40 @@ describe('check_address result', () => {
   });
 });
 
-describe('check_address served south-Hillsborough towns', () => {
+describe('check_address unserved south-Hillsborough towns (owner 2026-12-17)', () => {
   const hills = (overrides = {}) => google({
     status: 'out_of_service_area', inServiceArea: false, county: 'Hillsborough County',
     normalized: normalized({ city: 'Ruskin', postal_code: '33570' }),
     ...overrides,
   });
 
-  test('a served town is inside the service area', async () => {
+  test('Ruskin / South Hillsborough stays outside the service area', async () => {
     validateAddress.mockResolvedValue(hills());
     const out = await run({ address: '100 Example Way, Ruskin, FL 33570' });
-    expect(out.status).toBe('validated_accept');
-    expect(out.in_service_area).toBe(true);
-    expect(out.note).not.toMatch(/outside the service area/);
+    expect(out.status).toBe('out_of_service_area');
+    expect(out.in_service_area).toBe(false);
+    expect(out.note).toMatch(/outside the service area/);
   });
 
-  test('a replaced part still reads as corrected', async () => {
+  test('a replaced part on a South Hillsborough address still stays out of service area', async () => {
     validateAddress.mockResolvedValue(hills({ hasReplaced: true }));
-    expect((await run({ address: '100 Example Way, Ruskin, FL 33570' })).status).toBe('corrected');
+    const out = await run({ address: '100 Example Way, Ruskin, FL 33570' });
+    expect(out.status).toBe('out_of_service_area');
+    expect(out.in_service_area).toBe(false);
   });
 
-  test('an unconfirmed part still asks for confirmation', async () => {
+  test('an unconfirmed part on a South Hillsborough address still stays out of service area', async () => {
     validateAddress.mockResolvedValue(hills({ hasUnconfirmed: true }));
-    expect((await run({ address: '100 Example Way, Ruskin, FL 33570' })).status).toBe('confirm_needed');
+    const out = await run({ address: '100 Example Way, Ruskin, FL 33570' });
+    expect(out.status).toBe('out_of_service_area');
+    expect(out.in_service_area).toBe(false);
   });
 
-  test('an explicit FL state field still gets the exception', async () => {
+  test('an explicit FL state field does not override Hillsborough County out-of-area verdict', async () => {
     validateAddress.mockResolvedValue(hills());
-    expect((await run({ address: '100 Example Way, Ruskin', state: 'FL' })).status).toBe('validated_accept');
+    const out = await run({ address: '100 Example Way, Ruskin', state: 'FL' });
+    expect(out.status).toBe('out_of_service_area');
+    expect(out.in_service_area).toBe(false);
   });
 
   test('an explicit non-Florida state keeps the out-of-area verdict', async () => {

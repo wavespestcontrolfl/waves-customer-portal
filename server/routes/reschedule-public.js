@@ -810,7 +810,9 @@ async function resolveVisitPin(svc, address, resolveBookingCoords) {
     return resolveBookingCoords({ address: address || null, city: svc.city || null });
   }
   if (address) {
-    const { location, permanent } = await require('../services/geocoder').geocodeAddressWithStatus(address);
+    // Existing-visit rescheduling preserves street-level pins outside the
+    // new-customer admission boundary (owner 2026-12-17: exclusion is new leads only).
+    const { location, permanent } = await require('../services/geocoder').geocodeAddressWithStatus(address, { requireInServiceArea: false });
     if (location) {
       await saveVisitPin(svc, location, address);
       return location;

@@ -3641,9 +3641,11 @@ const OUT_OF_AREA_CITY_CANDIDATES = Object.freeze([
   'Avon Park', 'Okeechobee', 'Clewiston', 'Belle Glade', 'Jensen Beach',
   'Hobe Sound', 'Key West', 'Key Largo', 'Islamorada', 'Everglades City',
   'Fort Myers Beach', 'North Fort Myers', 'Ave Maria',
-  // Hillsborough County is NOT here: its south end is served (locations.js),
-  // so the topic-targeting gate treats the county as out-of-area only when no
-  // served locality anchors the targeting (SPLIT_COUNTY_RE).
+  // Owner ruling 2026-12-17: furthest north served is Palmetto, Parrish, and
+  // Duette — Hillsborough County and all six South Hillsborough towns are
+  // outside the footprint. ("Riverview Boulevard / Drive / High School" stay
+  // exempt via GEO_COMPOUND_EXEMPT_RE.)
+  'Hillsborough County', 'Ruskin', 'Apollo Beach', 'Sun City Center', 'Wimauma', 'Gibsonton', 'Riverview',
   'Pasco County', 'Hernando County', 'Citrus County',
   'Marion County', 'Volusia County', 'Brevard County', 'Seminole County',
   'Osceola County', 'Orange County', 'Palm Beach County', 'Martin County',
@@ -3694,7 +3696,9 @@ function outOfAreaCities() {
     ({ CITY_TO_LOCATION: footprint } = require('../../config/locations'));
   } catch { footprint = null; }
   if (!footprint) return [...OUT_OF_AREA_CITY_CANDIDATES]; // fail closed: full blocklist
-  return OUT_OF_AREA_CITY_CANDIDATES.filter((c) => !footprint[c.toLowerCase()]);
+  let isNotYetServed = () => false;
+  try { ({ isNotYetServedLocality: isNotYetServed } = require('../excluded-localities')); } catch { /* ignore */ }
+  return OUT_OF_AREA_CITY_CANDIDATES.filter((c) => !footprint[c.toLowerCase()] || isNotYetServed(c));
 }
 
 // "our techs/team/technicians" needs an OPERATION VERB within two words — a
@@ -4623,7 +4627,7 @@ const LIST_ITEM_MARKER_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
 // stripped before the prose footprint scan AND the topic-targeting gate's
 // out-of-area matchers (the gate imports this so both scans agree).
 // Turf-cultivar shorthand in LAWN context ("doveweed in st augustine", "…lawn is Bermuda") is the grass, not the city / country; a following service or geo word keeps the geographic reading ("pest control in St. Augustine", "Bermuda pest control").
-const GEO_COMPOUND_EXEMPT_RE = /\b(?:san\s+jose\s+scales?|portland\s+cement|columbus\s+grass|boston\s+(?:fern|ivy|terrier)s?|baltimore\s+orioles?|nashville\s+warblers?|savannah\s+sparrows?|houston\s+toads?|denver\s+boots?|memphis\s+style|chicago\s+style|new\s+york\s+style|philadelphia\s+cream\s+cheese|buffalo\s+grass|kentucky\s+bluegrass|bermuda\s*grass|st\.?\s*augustine\s*(?:grass|lawns?|sod|turf)|phoenix\s+palms?|jupiter\s+plants?|(?:navel|sour|sweet|blood|mandarin|valencia|wild|bitter)\s+oranges?|oranges?\s+(?:(?:pests?|bugs?|insects?)\b(?!\s+(?:control|removal|exterminat\w*|treatments?|services?|compan\w+)\b)|trees?|groves?|oil|peels?|juice|blossoms?|rust\s+mites?)|(?:doveweed|torpedo\s*grass|dollarweed|crabgrass|nutsedge|sedges?|weeds?|grubs?|chinch\s+bugs?|sod\s+webworms?|armyworms?|mole\s+crickets?|brown\s+patch|large\s+patch|gray\s+leaf\s+spot|dollar\s+spot|take-?all\s+root\s+rot|fungus|thatch|fertiliz\w+|mowing|watering|overseeding|weed\s+control|lawns?|turf|sod)\s+(?:in|on|for|into)\s+(?:st\.?\s*augustine|bermuda|zoysia|bahia|centipede)(?:\s*grass)?\b(?!\s+(?:pest|termite|exterminat\w*|rodent|mosquito|county|fl\b|florida|island|beach|homes?|homeowners|households|houses|residents|neighborhoods|neighbourhoods|communities|properties|families|businesses|customers|hoas?|condos?|apartments|area))|\b(?:is|are|was|were|vs\.?|versus|or|and|than|to)\s+(?:bermuda|zoysia|bahia|centipede|st\.?\s*augustine)(?:\s*grass)?\b(?!\s+(?:pest|termite|exterminat\w*|rodent|mosquito|county|fl\b|florida|island|beach|triangle|homes?|homeowners|households|houses|residents|neighborhoods|neighbourhoods|communities|properties|families|businesses|customers|hoas?|condos?|apartments|area)))\b/gi;
+const GEO_COMPOUND_EXEMPT_RE = /\b(?:riverview\s+(?:blvd\.?|boulevard|dr\.?|drive|high\s+school)|san\s+jose\s+scales?|portland\s+cement|columbus\s+grass|boston\s+(?:fern|ivy|terrier)s?|baltimore\s+orioles?|nashville\s+warblers?|savannah\s+sparrows?|houston\s+toads?|denver\s+boots?|memphis\s+style|chicago\s+style|new\s+york\s+style|philadelphia\s+cream\s+cheese|buffalo\s+grass|kentucky\s+bluegrass|bermuda\s*grass|st\.?\s*augustine\s*(?:grass|lawns?|sod|turf)|phoenix\s+palms?|jupiter\s+plants?|(?:navel|sour|sweet|blood|mandarin|valencia|wild|bitter)\s+oranges?|oranges?\s+(?:(?:pests?|bugs?|insects?)\b(?!\s+(?:control|removal|exterminat\w*|treatments?|services?|compan\w+)\b)|trees?|groves?|oil|peels?|juice|blossoms?|rust\s+mites?)|(?:doveweed|torpedo\s*grass|dollarweed|crabgrass|nutsedge|sedges?|weeds?|grubs?|chinch\s+bugs?|sod\s+webworms?|armyworms?|mole\s+crickets?|brown\s+patch|large\s+patch|gray\s+leaf\s+spot|dollar\s+spot|take-?all\s+root\s+rot|fungus|thatch|fertiliz\w+|mowing|watering|overseeding|weed\s+control|lawns?|turf|sod)\s+(?:in|on|for|into)\s+(?:st\.?\s*augustine|bermuda|zoysia|bahia|centipede)(?:\s*grass)?\b(?!\s+(?:pest|termite|exterminat\w*|rodent|mosquito|county|fl\b|florida|island|beach|homes?|homeowners|households|houses|residents|neighborhoods|neighbourhoods|communities|properties|families|businesses|customers|hoas?|condos?|apartments|area))|\b(?:is|are|was|were|vs\.?|versus|or|and|than|to)\s+(?:bermuda|zoysia|bahia|centipede|st\.?\s*augustine)(?:\s*grass)?\b(?!\s+(?:pest|termite|exterminat\w*|rodent|mosquito|county|fl\b|florida|island|beach|triangle|homes?|homeowners|households|houses|residents|neighborhoods|neighbourhoods|communities|properties|families|businesses|customers|hoas?|condos?|apartments|area)))\b/gi;
 
 function offFootprintCityFinding(text) {
   // Link DESTINATIONS are invisible to readers — a blocked city inside a

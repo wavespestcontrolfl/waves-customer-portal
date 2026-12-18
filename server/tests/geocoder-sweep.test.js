@@ -131,7 +131,7 @@ describe('sweepUngeocodedCustomers', () => {
     // But an address EDIT lifts the exclusion — the corrected address gets
     // a fresh attempt on the next sweep.
     customersById['cust-3'].address_line1 = '3 Corrected Ave';
-    mockGoogle('OK', { lat: 27.7, lng: -82.3 });
+    mockGoogle('OK', { lat: 27.45, lng: -82.38 });
     const third = await sweepUngeocodedCustomers();
     expect(third).toEqual({ checked: 1, geocoded: 1, unresolved: 0 });
     expect(updates.filter((u) => u.table === 'customers')).toHaveLength(1);

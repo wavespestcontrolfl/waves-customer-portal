@@ -173,23 +173,11 @@ const STATE_ABBR_RE = new RegExp(
   + `|\\b(?:${SERVICE_INTENT})\\s+(?:(?:${SERVICE_FILLER})\\s+)?(?!(?:${SERVICE_TOKENS})\\b)[a-z]+,?\\s+(or)(?=\\s*(?:$|[,:;|?!–—-]))`,
   'i'
 );
-// Hillsborough County is split: its south end (SOUTH_HILLSBOROUGH_CITIES in
-// config/locations.js) is served from Parrish; the rest is Tampa. County-wide
-// targeting is out-of-area UNLESS one of those south-Hillsborough towns
-// anchors it — a served city elsewhere ("Hillsborough County vs Sarasota
-// County") does not. That is why the county stays OUT of the shared prose
-// blocklist: "Ruskin, in south Hillsborough County" is a true claim.
+// Hillsborough County is entirely out-of-footprint (owner ruling 2026-12-17:
+// furthest north is Palmetto, Parrish, and Duette). Fallback regex if
+// content-guardrails fails to load.
 const SPLIT_COUNTY_RE = /\bhillsborough county\b/i;
 const FOOTPRINT_VERNACULAR_RE = /\b(?:saw\s+palmetto|palmetto\s+bugs?|laurel\s+oaks?|cherry\s+laurel|laurel\s+wilt)\b/gi;
-let southHillsboroughCache;
-function southHillsboroughRe() {
-  if (southHillsboroughCache !== undefined) return southHillsboroughCache;
-  try {
-    const { SOUTH_HILLSBOROUGH_CITIES } = require('../../config/locations');
-    southHillsboroughCache = cityRe(SOUTH_HILLSBOROUGH_CITIES || []);
-  } catch { southHillsboroughCache = null; } // fail closed: the county always blocks
-  return southHillsboroughCache;
-}
 // Place names that are also ordinary words or person names. Deliberately
 // NOT in the shared content-guardrails blocklist (which scans body prose);
 // here they count only with geographic context — "in/near <Name>" or
@@ -461,7 +449,9 @@ function footprintCities() {
   const names = new Set((CITIES || []).map((c) => String(c)));
   try {
     const { CITY_TO_LOCATION } = require('../../config/locations');
+    const { isNotYetServedLocality } = require('../excluded-localities');
     for (const key of Object.keys(CITY_TO_LOCATION || {})) {
+      if (isNotYetServedLocality(key)) continue;
       names.add(key.replace(/\b\w/g, (ch) => ch.toUpperCase()));
     }
   } catch { /* scoring-config CITIES is the floor */ }
@@ -522,8 +512,9 @@ function classifyGeoScope(text) {
     ...findAll(cityRe(footprintCities()), tg.replace(FOOTPRINT_VERNACULAR_RE, ' ')),
     ...findAll(footprintContextRe(), tg),
   ];
+  const guardrailCities = findAll(cityRe(outOfAreaCityList()), tg);
   const out_of_area = [
-    ...findAll(cityRe(outOfAreaCityList()), tg),
+    ...guardrailCities,
     ...findAll(OUT_OF_STATE_RE, tg),
     ...findAll(OUT_OF_COUNTRY_RE, tg),
     ...findAll(NATIONWIDE_RE, tg),
@@ -531,7 +522,8 @@ function classifyGeoScope(text) {
     ...findAll(NAME_STATE_RE, tg),
     ...findAll(CONTEXT_PLACE_RE, tg.replace(CONTEXT_PLACE_FOOTPRINT_RE, ' ')),
     ...findAll(STATE_ABBR_RE, tg).map((s) => s.toUpperCase()),
-    ...(SPLIT_COUNTY_RE.test(t) && !southHillsboroughRe()?.test(t) ? ['Hillsborough County'] : []),
+    ...(SPLIT_COUNTY_RE.test(t) && !guardrailCities.some((c) => /^hillsborough county$/i.test(c))
+      ? ['Hillsborough County'] : []),
   ];
   const regional = findAll(REGIONAL_RE, t);
   const statewide = STATEWIDE_RE.test(t.replace(STATEWIDE_EXEMPT_RE, ' '));
