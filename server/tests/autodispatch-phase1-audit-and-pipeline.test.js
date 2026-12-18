@@ -716,5 +716,106 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     ];
     expect(buildUnsureHoldIssues(retryRows)).toHaveLength(2);
     expect(buildUnsureHoldIssues([...retryRows].reverse())).toHaveLength(2);
+
+    // Ambiguous 4-property nearby holds (2 forward + 2 reverse) must stay separate and order-independent
+    const mkNearby = (id, prop, fromD, toD, save) => ({
+      scheduled_service_id: id, customer_id: 'c-ambig', property_id: prop, visit_id: null,
+      old_technician_id: 't1', new_technician_id: 't1',
+      reason_code: 'PROOFREADER_UNSURE', first_name: 'Pat', last_name: 'Bell', city: 'Sarasota',
+      old_scheduled_date: fromD, new_scheduled_date: toD,
+      route_metrics_snapshot: { drive_saving_minutes: save, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
+      constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+    });
+    const ambig = [
+      mkNearby('a1', 'pa', '2027-01-08', '2027-01-07', 40),
+      mkNearby('a2', 'pb', '2027-01-08', '2027-01-07', 10),
+      mkNearby('a3', 'pc', '2027-01-07', '2027-01-08', 25),
+      mkNearby('a4', 'pd', '2027-01-07', '2027-01-08', 15),
+    ];
+    expect(buildUnsureHoldIssues(ambig)).toHaveLength(4);
+    expect(buildUnsureHoldIssues([...ambig].reverse())).toHaveLength(4);
+  });
+
+  test('findScheduledOverlaps excludes null-customer holds, keeps same-customer different-property overlaps, and respects physical-stop shared hours', () => {
+    const prevGate = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+    try {
+      // Null-customer reservation must never trigger an overlap
+      const withNullCust = findScheduledOverlaps([
+        {
+          id: 'res-null', scheduled_date: '2026-12-20', technician_id: 't1', customer_id: null,
+          status: 'pending', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+        },
+        {
+          id: 'booked-1', scheduled_date: '2026-12-20', technician_id: 't1', customer_id: 'c1', property_id: 'p1',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+      ]);
+      expect(withNullCust).toHaveLength(0);
+
+      // Same customer at two DIFFERENT properties overlapping -> must be caught
+      const sameCustDiffProp = findScheduledOverlaps([
+        {
+          id: 'm1', scheduled_date: '2026-12-20', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          status: 'confirmed', window_start: '10:00:00', window_end: '12:00:00', estimated_duration_minutes: 120,
+          service_address_line1: '100 Oak Ln', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'm2', scheduled_date: '2026-12-20', technician_id: 't1', customer_id: 'c1', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '200 Pine Rd', customer_name: 'Avery Vance',
+        },
+      ]);
+      expect(sameCustDiffProp).toHaveLength(1);
+
+      // Two short co-visit services at one premise (combined <=60m) + 1 other short stop -> 2 physical stops (approved shared!)
+      const shortCoVisitHour = findScheduledOverlaps([
+        {
+          id: 'cv-1', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
+          service_type: 'Quarterly Pest Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'cv-2', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 20,
+          service_type: 'Monthly Lawn Care Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'other-9', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 25,
+          service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(shortCoVisitHour.every((r) => nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+
+      // Same premise co-visit whose combined work >60m + 1 other stop -> NOT approved shared (exclusive!)
+      const longCoVisitHour = findScheduledOverlaps([
+        {
+          id: 'lv-1', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 45,
+          service_type: 'Rodent Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'lv-2', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: null,
+          status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 45,
+          service_type: 'WDO Inspection Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'other-14', scheduled_date: '2026-12-21', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 30,
+          service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(longCoVisitHour.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
+    }
   });
 });

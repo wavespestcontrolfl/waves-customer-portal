@@ -20,6 +20,7 @@ const { isInternalEmailRecipient } = require('../../utils/internal-email-recipie
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { toDateStr } = require('./dates');
 const { heldSqlGuard } = require('../visit-hold');
+const { stampedDivergesSql } = require('../stamped-address');
 const {
   sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
 } = require('../scheduling/shared-arrival-windows');
@@ -166,12 +167,17 @@ function customerLabel(row) {
   return row.city ? `${name} (${row.city})` : name;
 }
 
+function hourStopCountFor(row, hourStopCounts) {
+  if (!hourStopCounts) return Number(row.hour_stop_count || 2);
+  const hourKey = `${fmtDate(row.scheduled_date)}|${row.technician_id}|${String(row.start_a).slice(0, 5)}`;
+  return hourStopCounts.get(hourKey)?.size || 2;
+}
+
 function isApprovedSharedOverlap(row, hourStopCounts = null) {
   if (!sharedArrivalWindowsLive() || !row.start_a || !row.start_b) return false;
   if (String(row.start_a) !== String(row.start_b) || exceedsSharedDuration(row)) return false;
-  const hourKey = `${fmtDate(row.scheduled_date)}|${row.technician_id}|${String(row.start_a).slice(0, 5)}`;
-  const hourCount = hourStopCounts ? (hourStopCounts.get(hourKey)?.size || 2) : Number(row.hour_stop_count || 2);
-  if (hourCount > MAX_STOPS_PER_SHARED_HOUR) return false;
+  if (typeof row.physical_hour_ok === 'boolean') return row.physical_hour_ok;
+  if (hourStopCountFor(row, hourStopCounts) > MAX_STOPS_PER_SHARED_HOUR) return false;
   const rowA = toSharedOverlapStop(row, 'a');
   const rowB = toSharedOverlapStop(row, 'b');
   return !isHardConflictRow(rowA, row.technician_id)
@@ -444,6 +450,8 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
            s.customer_id, s.property_id, s.visit_id, s.status,
            s.window_start, s.window_end, s.estimated_duration_minutes, s.service_type,
            s.reservation_policy_version, s.reservation_service_mix, s.held_at, s.auto_dispatch_locked,
+           COALESCE(s.lat, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.latitude END) AS lat,
+           COALESCE(s.lng, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.longitude END) AS lng,
            s.service_address_line1, s.service_address_line2, s.service_address_city, s.service_address_zip,
            c.address_line1 AS customer_address_line1, c.address_line2 AS customer_address_line2,
            c.city AS customer_city, c.state AS customer_state, c.zip AS customer_zip,
@@ -453,6 +461,7 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
     LEFT JOIN technicians t ON t.id = s.technician_id
     WHERE s.scheduled_date BETWEEN ? AND ?
       AND s.technician_id IS NOT NULL
+      AND s.customer_id IS NOT NULL
       AND s.window_start IS NOT NULL
       AND s.status IN ('pending', 'confirmed')
       ${heldSqlGuard('s')}

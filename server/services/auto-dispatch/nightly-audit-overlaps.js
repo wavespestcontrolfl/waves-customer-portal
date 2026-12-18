@@ -1,13 +1,18 @@
 'use strict';
 
 /**
- * Overlap window (reusing visit-capacity.js occupiedRows) & co-visit deduplication
- * helpers for nightly-audit-email.js ($0/mo, read-only).
+ * Overlap window (reusing visit-capacity.js occupiedRows + shared-arrival-windows.js
+ * physical-stop occupancy) & co-visit deduplication helpers for nightly-audit-email.js.
  */
 const { toDateStr } = require('./dates');
 const { samePlace } = require('./current-conflict');
 const { allocationKey, occupiedRows } = require('../scheduling/visit-capacity');
-const { SHARED_WINDOW_MAX_WIDTH_MIN } = require('../scheduling/shared-arrival-windows');
+const {
+  SHARED_WINDOW_MAX_WIDTH_MIN,
+  collapsePhysicalStops,
+  checkSharedHourOccupancy,
+  isHardConflictRow,
+} = require('../scheduling/shared-arrival-windows');
 
 const fmtDate = (val) => toDateStr(val) || '?';
 
@@ -20,12 +25,49 @@ function effectiveEndMin(occ) {
   return Math.max(baseEnd, occ.startMin + posDur);
 }
 
-function toOverlapPairRow(a, b) {
+function isSamePremiseStop(a, b) {
+  if (a.customer_id == null || b.customer_id == null) return false;
+  if (String(a.customer_id) !== String(b.customer_id)) return false;
+  if (a.visit_id != null && b.visit_id != null && String(a.visit_id) === String(b.visit_id)) return true;
+  return samePlace(a, b);
+}
+
+function orderStopsForPhysicalGrouping(dayStops) {
+  return [...dayStops].sort((a, b) => (
+    String(a.window_start || '').localeCompare(String(b.window_start || ''))
+    || String(a.customer_id || '').localeCompare(String(b.customer_id || ''))
+    || String(a.property_id || '').localeCompare(String(b.property_id || ''))
+    || String(a.id || '').localeCompare(String(b.id || ''))
+  ));
+}
+
+function approvedSharedHoursForDay(dayStops, techId) {
+  const ordered = orderStopsForPhysicalGrouping(dayStops);
+  const physicalStops = collapsePhysicalStops(ordered);
+  const occ = checkSharedHourOccupancy(physicalStops);
+  const maxSharedMin = SHARED_WINDOW_MAX_WIDTH_MIN || 60;
+  const approved = new Set();
+  for (const hour of occ.sharedHours) {
+    const inHour = physicalStops.filter((ps) => ps.hours.includes(hour));
+    const allClean = inHour.every((ps) => ps.rows.every((r) => (
+      !isHardConflictRow(r, techId) && !(Number(r.estimated_duration_minutes) > maxSharedMin)
+    )));
+    if (allClean) approved.add(hour);
+  }
+  return approved;
+}
+
+function toOverlapPairRow(a, b, approvedHours) {
   const [first, second] = String(a.id) <= String(b.id) ? [a, b] : [b, a];
+  const sameAlignedHour = first.startMin != null
+    && first.startMin === second.startMin
+    && first.startMin % 60 === 0;
+  const physicalHourOk = sameAlignedHour && approvedHours.has(Math.floor(first.startMin / 60));
   return {
     scheduled_date: first.scheduled_date,
     technician_id: first.technician_id,
     tech: first.tech || second.tech || null,
+    physical_hour_ok: physicalHourOk,
     id_a: first.id, customer_id_a: first.customer_id, property_id_a: first.property_id,
     visit_id_a: first.visit_id, status_a: first.status,
     start_a: first.window_start, end_a: first.window_end, dur_a: first.estimated_duration_minutes,
@@ -49,15 +91,16 @@ function toOverlapPairRow(a, b) {
 
 function collectDayOverlaps(dayStops, out) {
   const occupied = occupiedRows(dayStops).map((o) => ({ ...o, effectiveEnd: effectiveEndMin(o) }));
+  const approvedHours = approvedSharedHoursForDay(dayStops, dayStops[0]?.technician_id);
   for (let i = 0; i < occupied.length; i += 1) {
     const a = occupied[i];
     if (a.startMin == null || a.effectiveEnd == null) continue;
     for (let j = i + 1; j < occupied.length; j += 1) {
       const b = occupied[j];
       if (b.startMin == null || b.effectiveEnd == null) continue;
-      if (String(a.customer_id) === String(b.customer_id)) continue;
+      if (isSamePremiseStop(a, b)) continue;
       if (a.startMin < b.effectiveEnd && b.startMin < a.effectiveEnd) {
-        out.push(toOverlapPairRow(a, b));
+        out.push(toOverlapPairRow(a, b, approvedHours));
       }
     }
   }
@@ -66,7 +109,7 @@ function collectDayOverlaps(dayStops, out) {
 function findScheduledOverlaps(stops = []) {
   const byTechDay = new Map();
   for (const s of stops) {
-    if (!s || s.technician_id == null || !s.window_start) continue;
+    if (!s || s.technician_id == null || s.customer_id == null || !s.window_start) continue;
     const key = `${fmtDate(s.scheduled_date)}|${s.technician_id}`;
     if (!byTechDay.has(key)) byTechDay.set(key, []);
     byTechDay.get(key).push(s);

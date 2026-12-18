@@ -222,14 +222,14 @@ function mergeEntryInto(target, incoming) {
   }
 }
 
-function hasOppositeDates(a, b) {
-  if (a.oldDate === '?' || a.newDate === '?' || a.oldDate === a.newDate) return false;
-  return a.oldDate === b.newDate && a.newDate === b.oldDate;
-}
-
-function matchesReciprocalTech(a, b) {
-  if (!a.oldTechId || !a.newTechId || !b.oldTechId || !b.newTechId) return false;
-  return a.oldTechId === b.newTechId && a.newTechId === b.oldTechId;
+function directedPairingKey(entry, reverse = false) {
+  if (!entry.cust || !entry.pairKind || !entry.propertyId || !entry.oldTechId || !entry.newTechId) return null;
+  if (entry.oldDate === '?' || entry.newDate === '?' || entry.oldDate === entry.newDate) return null;
+  const [fromDate, toDate, fromTech, toTech] = reverse
+    ? [entry.newDate, entry.oldDate, entry.newTechId, entry.oldTechId]
+    : [entry.oldDate, entry.newDate, entry.oldTechId, entry.newTechId];
+  const propScope = entry.pairKind === 'same_house' ? `|${entry.propertyId}` : '';
+  return `${entry.pairKind}|${entry.cust}${propScope}|${fromDate}|${toDate}|${fromTech}|${toTech}|${entry.causeKey}`;
 }
 
 function matchesReciprocalPremise(a, b) {
@@ -237,10 +237,15 @@ function matchesReciprocalPremise(a, b) {
   return a.pairKind === 'same_house' ? a.propertyId === b.propertyId : a.propertyId !== b.propertyId;
 }
 
-function isReciprocalPair(a, b) {
-  if (a.paired || b.paired || !a.cust || a.cust !== b.cust) return false;
-  if (!a.pairKind || a.pairKind !== b.pairKind || a.causeKey !== b.causeKey) return false;
-  return hasOppositeDates(a, b) && matchesReciprocalTech(a, b) && matchesReciprocalPremise(a, b);
+function findUniqueReciprocalPartner(entry, byDir, consumed) {
+  const dk = directedPairingKey(entry, false);
+  const rk = directedPairingKey(entry, true);
+  const fwd = dk ? byDir.get(dk) : null;
+  const rev = rk ? byDir.get(rk) : null;
+  if (fwd?.length !== 1 || rev?.length !== 1) return null;
+  const partner = rev[0];
+  if (partner === entry || consumed.has(partner) || !matchesReciprocalPremise(entry, partner)) return null;
+  return partner;
 }
 
 function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds }, labelOf) {
@@ -254,6 +259,29 @@ function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds
   };
 }
 
+function mergeUnambiguousReciprocalPairs(entries) {
+  const byDir = new Map();
+  for (const e of entries) {
+    const dk = directedPairingKey(e, false);
+    if (!dk) continue;
+    if (!byDir.has(dk)) byDir.set(dk, []);
+    byDir.get(dk).push(e);
+  }
+  const merged = [];
+  const consumed = new Set();
+  for (const e of entries) {
+    if (consumed.has(e)) continue;
+    const partner = findUniqueReciprocalPartner(e, byDir, consumed);
+    if (partner) {
+      mergeEntryInto(e, partner);
+      consumed.add(partner);
+    }
+    consumed.add(e);
+    merged.push(e);
+  }
+  return merged;
+}
+
 function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } = {}) {
   const labelOf = customerLabel || defaultLabel;
   const baseGroups = new Map();
@@ -265,18 +293,7 @@ function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } 
     if (prev) mergeEntryInto(prev, entry);
     else baseGroups.set(key, entry);
   });
-
-  const merged = [];
-  for (const entry of baseGroups.values()) {
-    const partner = merged.find((prev) => isReciprocalPair(prev, entry));
-    if (partner) {
-      mergeEntryInto(partner, entry);
-      partner.paired = true;
-    } else {
-      merged.push(entry);
-    }
-  }
-  return merged.map((g) => formatUnsureGroupIssue(g, labelOf));
+  return mergeUnambiguousReciprocalPairs([...baseGroups.values()]).map((g) => formatUnsureGroupIssue(g, labelOf));
 }
 
 function physicalGpsKey(row) {
