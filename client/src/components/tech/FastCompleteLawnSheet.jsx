@@ -111,7 +111,8 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, RecentCustomerCommsStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import useTipBlogPairing from './useTipBlogPairing';
 import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -387,6 +388,8 @@ const optionalContextFields = (raw) => {
     lastTechHandoff: handoffFromContext(data),
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
+    recentCustomerComms: recentCustomerCommsFromContext(data),
+    onSiteAt: data.onSiteAt || null,
     undoSend: undoSendFromContext(data),
     hasCurrentTreatmentZone: data.hasCurrentTreatmentZone === true,
     hasPriorTreatmentZone: data.hasPriorTreatmentZone === true,
@@ -1193,12 +1196,12 @@ function useProductRows(ctx, catalog) {
 // ── what is missing, and the body ───────────────────────────────────────────
 
 // The three reasons that read as the button's own label (owner 2026-10-04, updated 2026-12-04).
-export const ADD_PHOTO = 'Add a photo';
+export const ADD_PHOTO = 'Add Front & Close-up photos';
 export const SCORE_LAWN = 'Score the lawn';
 export const CONFIRM_ASSESSMENT = 'Confirm the assessment';
 // The full form's own wording for a visit with no product (SchedulePage).
 export const ADD_PRODUCTS = 'Products applied required';
-const LABEL_REASONS = new Set([ADD_PHOTO, SCORE_LAWN, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
+const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', SCORE_LAWN, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
 
 const unusableMessage = (reason) => (reason === 'property_check_failed' ? PROPERTY_CHECK_MESSAGE : PROPERTY_SCOPE_MESSAGE);
 // Optional: only a typed length outside the server's range holds Complete.
@@ -1225,13 +1228,8 @@ function footerFor({ barAction, missingReason, submission, submit }) {
 function barActionFor({ missingReason, dictationPending, progress, block }) {
   if (dictationPending) return null;
   if (progress.confirming) return { label: 'Confirming...', disabled: true };
-  const step = {
-    [ADD_PHOTO]: ['canAddPhoto', 'openPhotoPicker'],
-    [CONFIRM_ASSESSMENT]: ['canConfirm', 'confirm'],
-  }[missingReason];
-  if (!step) return null;
-  const [can, run] = step;
-  return { label: missingReason, disabled: !progress[can], onClick: () => block.current?.[run]() };
+  if (missingReason !== CONFIRM_ASSESSMENT) return null;
+  return { label: missingReason, disabled: !progress.canConfirm, onClick: () => block.current?.confirm() };
 }
 
 // A place of a row (its first by default), in the closed list's own words (the label rides the row's chips; the id is the fallback).
@@ -1307,7 +1305,7 @@ const noProductNoteJoined = (note, rows, newSod) => {
   return text.includes(newSod.noProductNote) ? text : [text, newSod.noProductNote].filter(Boolean).join(' ');
 };
 
-function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos, assessed, canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
+function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, assessed, canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
   const missingSpot = rows.find((row) => row.spotRule && !row.spotExempt && !(row.spotArea > 0) && !hasAmount(row));
   // GATE_LAWN_TROUBLE_AREAS: a spot row names its place. A missing place holds Complete; a place the maps do not take (a take-all
@@ -1322,7 +1320,7 @@ function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, fo
     [tetrinoBusy, 'Wait for the scout decision to save.'],
     [assessmentReady === false, 'Wait for the lawn check to finish.'],
     [unusable, unusableMessage(ctx.assessment?.unusableReason)],
-    [!assessmentId && !assessed && photos === 0, ADD_PHOTO],
+    [!assessmentId && !assessed && !photosReady, missingPhotoLabel],
     [!assessmentId && !canConfirm, SCORE_LAWN],
     [!assessmentId, CONFIRM_ASSESSMENT],
     // The server says the new sod holds every planned product, so an empty list is honest.
@@ -1488,9 +1486,10 @@ function LawnSheetHeader({ titleId, title, showDetails, detailsDisabled, onDetai
 // customer calls (owner 2026-10-06): the server rings the caller's phone, then
 // the customer sees the Waves number, never the caller's own cell. Any other
 // login keeps the plain tel: link it had.
-function CustomerContact({ service, visit, request }) {
+function CustomerContact({ service, visit, request, onViewDetails }) {
   const canCall = useCanAccessCalls();
-  const customerId = service?.customerId || service?.routedCustomerId || null;
+  const svc = service || {};
+  const customerId = svc.customerId || svc.routedCustomerId || null;
   const [email, setEmail] = useState('');
   useEffect(() => {
     let live = true;
@@ -1501,18 +1500,24 @@ function CustomerContact({ service, visit, request }) {
       .catch(() => { if (live) setEmail(''); });
     return () => { live = false; };
   }, [request, customerId]);
-  const name = visit?.customerName || service?.customerName || 'Customer';
-  const address = service?.fullAddress || service?.address || '';
+  const name = visit?.customerName || svc.customerName || 'Customer';
+  const serviceType = visit?.serviceType || svc.serviceType || '';
+  const address = svc.fullAddress || svc.address || '';
   return (
     <div className="tech-lawn-contact">
       {customerId
         ? <a className="tech-lawn-name" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{name}</a>
         : <div className="tech-lawn-name">{name}</div>}
-      {address ? <a href={directionsHref(address, service?.gateWaypoint)} target="_blank" rel="noopener noreferrer">{address}</a> : null}
-      {service?.customerPhone
+      {serviceType ? (
+        onViewDetails
+          ? <button type="button" className="tech-visit-header-link" onClick={onViewDetails}>{serviceType}</button>
+          : <div className="tech-visit-muted">{serviceType}</div>
+      ) : null}
+      {address ? <a href={directionsHref(address, svc.gateWaypoint)} target="_blank" rel="noopener noreferrer">{address}</a> : null}
+      {svc.customerPhone
         ? (canCall
-          ? <CallBridgeLink styledButton className="tech-lawn-call" phone={service.customerPhone} customerName={name === 'Customer' ? '' : name} customerIdHint={customerId}>{service.customerPhone}</CallBridgeLink>
-          : <a href={`tel:${service.customerPhone}`}>{service.customerPhone}</a>)
+          ? <CallBridgeLink styledButton className="tech-lawn-call" phone={svc.customerPhone} customerName={name === 'Customer' ? '' : name} customerIdHint={customerId}>{svc.customerPhone}</CallBridgeLink>
+          : <a href={`tel:${svc.customerPhone}`}>{svc.customerPhone}</a>)
         : null}
       {email ? <a href={`mailto:${email}`} style={{ wordBreak: 'break-word' }}>{email}</a> : null}
     </div>
@@ -1597,7 +1602,7 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
     <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} dialogClassName="tech-lawn-sheet" onDismiss={close} hiddenProps={overlay ? INERT : undefined} overlay={overlay} suspended={sheetSuspended} {...frameProps}>
       <LawnSheetHeader titleId={titleId} title={done ? 'Service complete' : 'Complete service'} showDetails={!done && !!onViewDetails} detailsDisabled={submitting || wrapChecking || dictationPending} onDetails={() => onViewDetails?.()} backDisabled={submitting || wrapChecking} onBack={close} />
       <ChinchNymphsProvider month={ctx.addOnsMonth}>
-        <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+        <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
       </ChinchNymphsProvider>
     </FastCompleteFrame>
   );
@@ -1667,7 +1672,7 @@ function waitingView(ctx, catalog, catalogError) {
   return null;
 }
 
-function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
   if (submission.done) {
     return (
       <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
@@ -1698,7 +1703,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   return (
     <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
-      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
       <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
     </StagedSheetBody>
   );
@@ -1952,8 +1957,9 @@ function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, lock
   );
 }
 
-function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, refreshPlaces, onWrapChecking }) {
-  const base = `/admin/dispatch/${service?.id}`;
+function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking }) {
+  const serviceId = service?.id;
+  const base = `/admin/dispatch/${serviceId}`;
   // From the context's findingsType only (the live profile), never the schedule row.
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
   const products = useProductRows(ctx, catalog);
@@ -2092,7 +2098,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // The photo step reports back: the confirmed assessment's id (null until
   // there is one), whether a lookup, analysis or confirm is in flight, and how
   // many photos are held / whether an analysis result is on screen.
-  const [progress, setProgress] = useState({ photos: 0, assessed: false, canConfirm: false });
+  const [progress, setProgress] = useState({ photos: 0, photosReady: false, missingPhotoLabel: '', assessed: false, canConfirm: false });
   const block = useRef(null);
   // The tips are ranked by this visit's assessment, so they are read again each
   // time an analysis or confirm settles.
@@ -2100,7 +2106,9 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const tipsAvailable = !!tips;
   // The blog post search is offered while the server answers available.
   const blog = useBlogPostOffer({ base, request });
-  const blockService = useMemo(() => ({ id: service?.id, customerId: ctx.raw?.customerId ?? service?.routedCustomerId ?? null }), [service?.id, service?.routedCustomerId, ctx.raw?.customerId]);
+  const tipBlog = useTipBlogPairing({ service, form, tips, blog, setForm });
+  const onSiteAt = onSiteSinceOf(service?.onSiteAt, ctx.visit, ctx.onSiteAt);
+  const blockService = useMemo(() => ({ id: serviceId, customerId: ctx.raw?.customerId ?? service?.routedCustomerId ?? null }), [serviceId, service?.routedCustomerId, ctx.raw?.customerId]);
   const [traced, setTraced] = useState(false); const outlineReuse = useLawnOutlineReuseSkip(ctx, traced, service);
 
   const { stockRow, checkingStock, checkStock } = useStockHold({ ctx, service, rows, products, request });
@@ -2152,7 +2160,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // While the rooted tick is saved and the holds are read again, the sheet waits (a released line is not yet back).
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos: progress.photos, assessed: progress.assessed, canConfirm: progress.canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow })));
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady: progress.photosReady, missingPhotoLabel: progress.missingPhotoLabel || ADD_PHOTO, assessed: progress.assessed, canConfirm: progress.canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow })));
   const barAction = barActionFor({ missingReason, dictationPending, progress, block });
   const footerWarnings = [...limitWarningsOf(rows), ...heldPlaceWarningsOf(rows), ...tetrinoWarnings, ...missingAreaWarningsOf(rows, lawnSqft)];
   const buildBody = () => ({ ...completionBody({ newSod, form: addonCheck.withNote(form), rows, ctx: sheetCtx, assessmentId, gaugeHeightIn, lawnSqft, propertyAreas: propertyAreas.data, explicitArea: propertyAreas.explicit, typed, tipsAvailable, guideCards: guideCardsOf(guide), guideChecks, chinchTap, tetrinoScout: sheetCtx.tetrinoScout && tetrinoRecorded ? tetrinoScout : null, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...addonCheck.notDoneField(), ...outlineReuse.field() });
@@ -2186,17 +2194,18 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body" {...picker.coverProps}>
-        <CustomerContact service={service} visit={ctx.visit} request={request} />
+        <CustomerContact service={service} visit={ctx.visit} request={request} onViewDetails={onViewDetails} />
         <SheetAccessCodes service={service} />
-        <ClockHeader enabled={phase1} service={service} standardMinutes={20}>
-          <TimeOnSite since={service?.onSiteAt} />
+        <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}>
+          <TimeOnSite since={onSiteAt} />
         </ClockHeader>
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
+          <RecentCustomerCommsStrip enabled={phase1} items={ctx.recentCustomerComms} />
           <HotspotMemoryStrip enabled={phase1 && !(areas?.known?.length > 0)} hotspots={ctx.hotspotMemory} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={locked} micInside />
           <section className="tech-visit-choice-section">
             <div className="tech-visit-section-head">
               <h3 className="tech-visit-section-title">Lawn assessment</h3>
@@ -2229,17 +2238,9 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
               locked={locked || dictationPending}
             />
           )}
-          <ProductsSection ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} onClearArea={clearArea} onTreatArea={treatArea} clearFlushRef={clearFlushRef} onWeedPlace={(placeId) => setWeedPlaces([placeId])} onWeedPlaces={setWeedPlaces} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} weedArea={weedArea} onWeedArea={setWeedArea} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} quickAmounts={phase1} />
-          <PropertyServiceAreas
-            request={request}
-            serviceId={service?.id}
-            serviceLine="lawn"
-            disabled={locked || dictationPending}
-            visitArea={propertyAreas.visitArea}
-            refreshToken={propertyAreas.refreshToken}
-            onMeasurements={propertyAreas.onMeasurements}
-            onUnavailable={propertyAreas.onUnavailable}
-            onVisitAreaChange={propertyAreas.setVisitArea}
+          <ProductsSection
+            ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} onClearArea={clearArea} onTreatArea={treatArea} clearFlushRef={clearFlushRef} onWeedPlace={(placeId) => setWeedPlaces([placeId])} onWeedPlaces={setWeedPlaces} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} weedArea={weedArea} onWeedArea={setWeedArea} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} quickAmounts={phase1}
+            propertyAreasSlot={<PropertyServiceAreas request={request} serviceId={serviceId} serviceLine="lawn" disabled={locked || dictationPending} visitArea={propertyAreas.visitArea} refreshToken={propertyAreas.refreshToken} onMeasurements={propertyAreas.onMeasurements} onUnavailable={propertyAreas.onUnavailable} onVisitAreaChange={propertyAreas.setVisitArea} />}
           />
           <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />
           {typed && (
@@ -2251,21 +2252,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           )}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          {tipsAvailable && (
-            <TipSection
-              quiet
-              library={tips}
-              tipId={form.tipId}
-              customTip={form.customTip}
-              locked={locked}
-              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-              onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-              mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
-            />
-          )}
-          {blog.available && (
-            <BlogPostSection quiet search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
-          )}
+          {tipsAvailable && <TipSection quiet allowCustom={false} quickPick placeholder="e.g. mowing height, watering" library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
+          {(blog.available || form.blogPost) && <BlogPostSection quiet placeholder="e.g. dollarweed" search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
           <LawnWrapUpFooter service={service} phase1={phase1} wrapUp={wrapUp} locked={locked} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -2292,11 +2280,44 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
 // Each product on the sheet: the plan's, or one the tech added. The method and
 // the amount can change and any product can go (a removed plan product is
 // recorded as skipped). No area and no rate box.
-function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, onClearArea, onTreatArea, clearFlushRef, onWeedPlace, onWeedPlaces, gov, rows, products, catalog, lawnSqft, weedArea, onWeedArea, guide = null, guideChecks = {}, onGuideCheck, chinchTap = null, onChinchTap, locked, other, popover, inlineSearch, quickAmounts = false }) {
+const isBaseBroadcastRow = (row) => row.planned && normalizeApplicationMethod(row.plannedMethod) !== 'spot_treatment';
+
+function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, onClearArea, onTreatArea, clearFlushRef, onWeedPlace, onWeedPlaces, gov, rows, products, catalog, lawnSqft, weedArea, onWeedArea, guide = null, guideChecks = {}, onGuideCheck, chinchTap = null, onChinchTap, locked, other, popover, inlineSearch, quickAmounts = false, propertyAreasSlot }) {
   const { updateRow, removeRow, addProduct } = products;
   // The weed mix's one area control sits under its first row.
   const areaHost = rows.find((row) => row.weedGroup && row.spotRule);
   const surfactantNote = weedMix?.surfactant;
+  const baseRows = rows.filter(isBaseBroadcastRow);
+  const extraRows = rows.filter((row) => !isBaseBroadcastRow(row));
+  const renderRow = (row) => (
+    <React.Fragment key={row.productId}>
+      <ProductEditor
+        row={row}
+        methods={ctx.methods}
+        lawnSqft={lawnSqft}
+        locked={locked}
+        quickAmounts={quickAmounts}
+        note={[
+          surfactantNote && row.weedGroup && sameId(surfactantNote.productId, row.productId) ? surfactantNote.note : takeAllRowNote(gov, row.productId),
+          row.sodSwap?.reason,
+          sodRowNote(newSod, row.productId),
+          ...grassWarningsForProduct(ctx.grassProductWarnings, row.name),
+          row.placeRule && row.place ? '' : limitRowNote(gov, row.productId),
+          heldRowNote(gov, row),
+        ].filter(Boolean).join(' ') || null}
+        onChange={(patch) => updateRow(row.productId, patch)}
+        onRemove={() => removeRow(row.productId)}
+      >
+        {row.placeRule && !row.weedGroup && areas ? <PlaceControl areas={areas} row={row} locked={locked} onChange={(places) => updateRow(row.productId, { pickedPlaces: places })} /> : null}
+        <SpotTargetControl row={row} config={ctx.spotTargets} chinch={chinch} chinchTap={chinchTap} takeAll={gov.takeAll} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} />
+      </ProductEditor>
+      {row === areaHost && (
+        <SpotAreaControl title="Weed spots" value={weedArea} locked={locked} onChange={onWeedArea}>
+          {row.placeRule && areas ? <PlaceControl areas={areas} row={row} title="Weed spots" locked={locked} onChange={onWeedPlaces} /> : null}
+        </SpotAreaControl>
+      )}
+    </React.Fragment>
+  );
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
@@ -2306,37 +2327,9 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
         <p className="tech-visit-muted" role="status">The planned products could not be loaded. Add what you applied.</p>
       )}
       {newSod?.noWholeLawn && <p className="tech-visit-muted" role="status">{newSod.noWholeLawn}</p>}
-      {rows.map((row) => (
-        <React.Fragment key={row.productId}>
-          <ProductEditor
-            row={row}
-            methods={ctx.methods}
-            lawnSqft={lawnSqft}
-            locked={locked}
-            quickAmounts={quickAmounts}
-            note={[
-              surfactantNote && row.weedGroup && sameId(surfactantNote.productId, row.productId) ? surfactantNote.note : takeAllRowNote(gov, row.productId),
-              row.sodSwap?.reason,
-              sodRowNote(newSod, row.productId),
-              ...grassWarningsForProduct(ctx.grassProductWarnings, row.name),
-              // A row on a place takes that place's verdict (a limit there is on the footer, limitWarningsOf); the guide's
-              // lawn-wide words follow one place and are only for a row with no place yet.
-              row.placeRule && row.place ? '' : limitRowNote(gov, row.productId),
-              heldRowNote(gov, row),
-            ].filter(Boolean).join(' ') || null}
-            onChange={(patch) => updateRow(row.productId, patch)}
-            onRemove={() => removeRow(row.productId)}
-          >
-            {row.placeRule && !row.weedGroup && areas ? <PlaceControl areas={areas} row={row} locked={locked} onChange={(places) => updateRow(row.productId, { pickedPlaces: places })} /> : null}
-            <SpotTargetControl row={row} config={ctx.spotTargets} chinch={chinch} chinchTap={chinchTap} takeAll={gov.takeAll} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} />
-          </ProductEditor>
-          {row === areaHost && (
-            <SpotAreaControl title="Weed spots" value={weedArea} locked={locked} onChange={onWeedArea}>
-              {row.placeRule && areas ? <PlaceControl areas={areas} row={row} title="Weed spots" locked={locked} onChange={onWeedPlaces} /> : null}
-            </SpotAreaControl>
-          )}
-        </React.Fragment>
-      ))}
+      {baseRows.map(renderRow)}
+      {propertyAreasSlot}
+      {extraRows.map(renderRow)}
       {areas && <KnownTroubleAreas known={areas.known} unavailable={areas.knownUnavailable} locked={locked} treatDisabled={gov.locked} clear={onClearArea} onTreat={onTreatArea} flushRef={clearFlushRef} />}
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} areas={areas} onWeedPlace={onWeedPlace} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />

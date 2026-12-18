@@ -173,12 +173,12 @@ describe('prompt v32: the day/time conflict rule and billing_choice, in both lay
   const oneMessage = buildExtractionPrompt(TRANSCRIPT, PHONE, '2026-10-29', CALL_OPTS);
   const { system } = buildExtractionPromptParts(TRANSCRIPT, PHONE, '2026-10-29', CALL_OPTS);
 
-  test('this is the v37 cohort, one hash per layout', () => {
-    expect(PROMPT_VERSION).toBe('v37');
-    expect(PROMPT_HASH).toMatch(/^v37-[a-f0-9]{12}$/);
-    expect(APS_PROMPT_HASH).toMatch(/^v37a-[a-f0-9]{12}$/);
-    expect(SYSTEM_PROMPT_HASH).toMatch(/^v37s-[a-f0-9]{12}$/);
-    expect(SYSTEM_APS_PROMPT_HASH).toMatch(/^v37b-[a-f0-9]{12}$/);
+  test('this is the v38 cohort, one hash per layout', () => {
+    expect(PROMPT_VERSION).toBe('v38');
+    expect(PROMPT_HASH).toMatch(/^v38-[a-f0-9]{12}$/);
+    expect(APS_PROMPT_HASH).toMatch(/^v38a-[a-f0-9]{12}$/);
+    expect(SYSTEM_PROMPT_HASH).toMatch(/^v38s-[a-f0-9]{12}$/);
+    expect(SYSTEM_APS_PROMPT_HASH).toMatch(/^v38b-[a-f0-9]{12}$/);
     expect(new Set([PROMPT_HASH, APS_PROMPT_HASH, SYSTEM_PROMPT_HASH, SYSTEM_APS_PROMPT_HASH]).size).toBe(4);
   });
 

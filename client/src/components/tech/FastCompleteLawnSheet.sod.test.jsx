@@ -167,10 +167,18 @@ const heldGroup = () => screen.queryByRole('group', { name: 'Held for new sod' }
 async function confirmAssessment() {
   const input = await screen.findByLabelText('Add turf photos');
   await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
-  fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByLabelText('Slot for photo 1');
-  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
-  await screen.findByLabelText('Density score');
+  fireEvent.change(input, {
+    target: {
+      files: [
+        new File(['a'], 'a.jpg', { type: 'image/jpeg' }),
+        new File(['b'], 'b.jpg', { type: 'image/jpeg' }),
+      ],
+    },
+  });
+  await screen.findByLabelText('Slot for photo 2');
+  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
+  }
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm assessment' }));
   await screen.findByText('Assessment confirmed');
 }
@@ -614,8 +622,8 @@ describe('the October bag swap and the all-held message', () => {
 
     test('the photo and the confirmed assessment are still required', async () => {
       await openSheet(context(FLAGGED, onlyBag));
-      // Before the photo the bar asks for the photo, not for a product.
-      expect(completeButton().textContent).toContain('Add a photo');
+      // Before the photos the bar asks for Front & Close-up photos, not for a product.
+      await waitFor(() => expect(completeButton().textContent).toContain('Add Front & Close-up photos'));
       expect(completeButton().textContent).not.toContain('Products applied required');
     });
 

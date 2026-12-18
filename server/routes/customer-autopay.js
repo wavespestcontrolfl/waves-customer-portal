@@ -21,6 +21,65 @@ const { dateOnlyString } = require('../utils/date-only');
 const { computeChargeAmount, isCardMethodType } = require('../services/stripe-pricing');
 const PaymentLifecycleEmail = require('../services/payment-lifecycle-email');
 const { AUTOPAY_OFF_UPDATES, disableAutopayInTransaction, sendAutopayDisabledNotice } = require('../services/autopay-disable');
+const { isContactIdentity } = require('../services/contact-capabilities');
+const {
+  guardContactAutopayRead,
+  requireContactWalletUnlocked,
+  assertContactAutopayAuthorizedInTx,
+  sendContactAccessError,
+  notifyHolderIfContact,
+  notifyAutopayChangeIfContact,
+} = require('../services/contact-access-grants');
+
+async function checkAutopayConsentRequirement(req, selectedPaymentMethod) {
+  const ConsentService = require('../services/payment-method-consents');
+  const hasConsent = await ConsentService.hasEnrollmentScopedConsent(
+    req.customerId,
+    selectedPaymentMethod.stripe_payment_method_id,
+  );
+  if (hasConsent) return { needsRecord: false };
+  if (req.body?.consent_accepted !== true) {
+    return {
+      status: 409,
+      body: {
+        error: 'This payment method has not been authorized for Auto Pay yet. Review and accept the authorization to continue.',
+        code: 'consent_required',
+        method_type: selectedPaymentMethod.method_type || 'card',
+      },
+    };
+  }
+  const { consentVersionStaleResponse, renderedConsentVersionIsCurrent } = require('../services/payment-method-consent-text');
+  if (!renderedConsentVersionIsCurrent(req.body?.consentTextVersion)) {
+    return { status: 409, body: consentVersionStaleResponse() };
+  }
+  return { needsRecord: true };
+}
+
+async function recordAutopayConsentInTx(trx, req, selectedPaymentMethod, needsRecord) {
+  if (!needsRecord) return;
+  const ConsentService = require('../services/payment-method-consents');
+  await ConsentService.recordConsent({
+    customerId: req.customerId,
+    paymentMethodId: selectedPaymentMethod.id,
+    stripePaymentMethodId: selectedPaymentMethod.stripe_payment_method_id,
+    source: 'portal_autopay_enable',
+    methodType: selectedPaymentMethod.method_type || 'card',
+    ip: req.ip,
+    userAgent: req.get('user-agent') || null,
+    database: trx,
+  });
+}
+
+async function updateAutopayPauseUnderLock(req, patch) {
+  if (!isContactIdentity(req)) {
+    await db('customers').where({ id: req.customerId }).update(patch);
+    return;
+  }
+  await db.transaction(async (trx) => {
+    await assertContactAutopayAuthorizedInTx(trx, req);
+    await trx('customers').where({ id: req.customerId }).update(patch);
+  });
+}
 
 router.use(authenticate);
 
@@ -118,7 +177,7 @@ const autopayWriteLimiter = rateLimit({
 /**
  * GET /api/billing/autopay — current autopay state for the authenticated customer.
  */
-router.get('/', async (req, res, next) => {
+router.get('/', guardContactAutopayRead, async (req, res, next) => {
   try {
     const customer = await db('customers')
       .where({ id: req.customerId })
@@ -261,7 +320,7 @@ router.get('/', async (req, res, next) => {
  * PUT /api/billing/autopay — update autopay settings.
  * Body: { autopay_enabled?, autopay_payment_method_id?, billing_day? }
  */
-router.put('/', autopayWriteLimiter, async (req, res, next) => {
+router.put('/', autopayWriteLimiter, requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const { autopay_enabled, billing_day } = req.body || {};
     // '' means "clear" (same as null) — but it must never reach the uuid
@@ -401,46 +460,15 @@ router.put('/', autopayWriteLimiter, async (req, res, next) => {
       return res.json({ success: true, updated: false });
     }
 
-    // Consent scope (same gate enrollConsentedMethod enforces): a method may
-    // only ENTER the in-charge Auto Pay role with an enrollment-qualifying
-    // (v8+) consent row on file. A card saved through the estimate card-hold
-    // capture only authorized that visit's charges — without this check
-    // "use this card" promotes it to recurring billing with no authorization
-    // of record (and the enrollment-email backstop below skips exactly these
-    // customers, so no disclosure would go out either). The client shows the
-    // full authorization copy and re-submits with consent_accepted; that
-    // acceptance is recorded as the audit row BEFORE any flag moves.
+    // Validate consent preconditions before opening the write transaction;
+    // the actual consent row inserts inside the transaction under the customer
+    // lock so concurrent payer assignment or contact revocation cannot slip in
+    // between consent recording and the Auto Pay update.
+    let needsConsentRecord = false;
     if (shouldMirrorAutopayMethod) {
-      const ConsentService = require('../services/payment-method-consents');
-      const hasConsent = await ConsentService.hasEnrollmentScopedConsent(
-        req.customerId,
-        selectedPaymentMethod.stripe_payment_method_id
-      );
-      if (!hasConsent) {
-        if (req.body?.consent_accepted !== true) {
-          return res.status(409).json({
-            error: 'This payment method has not been authorized for Auto Pay yet. Review and accept the authorization to continue.',
-            code: 'consent_required',
-            method_type: selectedPaymentMethod.method_type || 'card',
-          });
-        }
-        // The prompt's retry attests the consent version it rendered; a
-        // stale or absent one is refused before the row is written (codex
-        // #5434 r1 P1).
-        const { consentVersionStaleResponse, renderedConsentVersionIsCurrent } = require('../services/payment-method-consent-text');
-        if (!renderedConsentVersionIsCurrent(req.body?.consentTextVersion)) {
-          return res.status(409).json(consentVersionStaleResponse());
-        }
-        await ConsentService.recordConsent({
-          customerId: req.customerId,
-          paymentMethodId: selectedPaymentMethod.id,
-          stripePaymentMethodId: selectedPaymentMethod.stripe_payment_method_id,
-          source: 'portal_autopay_enable',
-          methodType: selectedPaymentMethod.method_type || 'card',
-          ip: req.ip,
-          userAgent: req.get('user-agent') || null,
-        });
-      }
+      const consentCheck = await checkAutopayConsentRequirement(req, selectedPaymentMethod);
+      if (consentCheck.status) return res.status(consentCheck.status).json(consentCheck.body);
+      needsConsentRecord = consentCheck.needsRecord;
     }
 
     let selectedGone = false;
@@ -449,6 +477,7 @@ router.put('/', autopayWriteLimiter, async (req, res, next) => {
     let disabledTransition = false;
     let disabledMethodId = null;
     await db.transaction(async (trx) => {
+      await assertContactAutopayAuthorizedInTx(trx, req);
       if (updates.autopay_enabled === false) {
         // The shared disable path (services/autopay-disable.js) — the same
         // one staff turn Auto Pay off through. It locks the customer row
@@ -474,6 +503,8 @@ router.put('/', autopayWriteLimiter, async (req, res, next) => {
           .first('id');
         if (!locked) { selectedGone = true; return; }
       }
+
+      await recordAutopayConsentInTx(trx, req, selectedPaymentMethod, needsConsentRecord);
 
       if (Object.keys(updates).length > 0) {
         await trx('customers').where({ id: req.customerId }).update(updates);
@@ -549,8 +580,8 @@ router.put('/', autopayWriteLimiter, async (req, res, next) => {
       } catch { /* best-effort */ }
     }
 
-    res.json({ success: true, updated: true, changes: Object.keys(updates) });
-  } catch (err) { next(err); }
+    notifyAutopayChangeIfContact(req, updates); res.json({ success: true, updated: true, changes: Object.keys(updates) });
+  } catch (err) { sendContactAccessError(err, res, next); }
 });
 
 const MAX_AUTOPAY_PAUSE_DAYS = 60;
@@ -582,7 +613,7 @@ function buildAutopayPauseAlertCopy(customer, untilStr, reason) {
  * POST /api/billing/autopay/pause — pause autopay until a date.
  * Body: { until: 'YYYY-MM-DD', reason?: string }
  */
-router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
+router.post('/pause', autopayWriteLimiter, requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const { until, reason } = req.body || {};
     if (!until) return res.status(400).json({ error: 'until date required (YYYY-MM-DD)' });
@@ -608,7 +639,7 @@ router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
       return res.status(400).json({ error: `Auto Pay can be paused for up to ${MAX_AUTOPAY_PAUSE_DAYS} days.` });
     }
 
-    await db('customers').where({ id: req.customerId }).update({
+    await updateAutopayPauseUnderLock(req, {
       autopay_paused_until: untilStr,
       autopay_pause_reason: cleanReason || null,
     });
@@ -649,24 +680,26 @@ router.post('/pause', autopayWriteLimiter, async (req, res, next) => {
       logger.warn(`[customer-autopay] pause admin alert failed for customer ${req.customerId}: ${summarizePauseAlertErr(alertErr)}`);
     }
 
+    notifyHolderIfContact(req, `paused Auto Pay through ${untilStr}`);
     res.json({ success: true, paused_until: untilStr });
-  } catch (err) { next(err); }
+  } catch (err) { sendContactAccessError(err, res, next); }
 });
 
 /**
  * POST /api/billing/autopay/resume — clear pause immediately.
  */
-router.post('/resume', autopayWriteLimiter, async (req, res, next) => {
+router.post('/resume', autopayWriteLimiter, requireContactWalletUnlocked, async (req, res, next) => {
   try {
-    await db('customers').where({ id: req.customerId }).update({
+    await updateAutopayPauseUnderLock(req, {
       autopay_paused_until: null,
       autopay_pause_reason: null,
     });
 
     await logAutopay(req.customerId, 'autopay_resumed', { details: {} });
 
+    notifyHolderIfContact(req, 'resumed Auto Pay');
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) { sendContactAccessError(err, res, next); }
 });
 
 router.MAX_AUTOPAY_PAUSE_DAYS = MAX_AUTOPAY_PAUSE_DAYS;

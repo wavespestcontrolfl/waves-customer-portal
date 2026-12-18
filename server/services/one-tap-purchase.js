@@ -864,8 +864,15 @@ async function customerIsPayerBilled(database, customerId) {
   return !!resolved?.payerId;
 }
 
-async function assertTargetStillPurchasable(database, customer, serviceKey) {
+async function assertOptionalPrimaryPropertyScope(database, customer, opts) {
+  if (!opts || !opts.requirePrimaryPropertyScope) return;
+  const { assertContactPurchaseAuthorizedUnderLock } = require('./contact-access-grants');
+  await assertContactPurchaseAuthorizedUnderLock(customer, opts.contactPhoneKey, { database });
+}
+
+async function assertTargetStillPurchasable(database, customer, serviceKey, opts) {
   if (!customer || customer.active === false || customer.deleted_at) throw httpError(409, OFFER_CHANGED);
+  await assertOptionalPrimaryPropertyScope(database, customer, opts);
   if (customerPreservesMonthlyMembership(customer)) {
     throw httpError(409, 'One-tap purchase is not available on this account — send us a request instead.');
   }
@@ -993,7 +1000,7 @@ async function completedRetryResponse(customerId, completedPurchase) {
       .first('scheduled_date', 'window_start', 'service_type')
     : null;
   const retryCustomer = await db('customers').where({ id: customerId }).first('email');
-  return {
+  return Object.defineProperty({
     success: true,
     firstVisit: visit ? {
       date: dateOnly(visit.scheduled_date),
@@ -1004,11 +1011,11 @@ async function completedRetryResponse(customerId, completedPurchase) {
     label: visit?.service_type || String(completedPurchase.service_key || 'service').replace(/_/g, ' '),
     emailQueued: !!(retryCustomer?.email && String(retryCustomer.email).includes('@')),
     pricing: await completedPricing(completedPurchase.estimate_id),
-  };
+  }, '_idempotentReplay', { value: true, enumerable: false });
 }
 
 // ── confirm ──────────────────────────────────────────────────────────────
-async function confirm({ customerId, purchaseId, termsAccepted, ip, userAgent }) {
+async function confirm({ customerId, purchaseId, termsAccepted, ip, userAgent, requirePrimaryPropertyScope, contactPhoneKey }) {
   if (termsAccepted !== true) throw httpError(400, 'You must agree to the terms to confirm.');
   // The moment of the customer's authorization (terms + card consent). The
   // post-commit Auto Pay enrollment passes this as authorizedAt so an
@@ -1118,7 +1125,7 @@ async function confirm({ customerId, purchaseId, termsAccepted, ip, userAgent })
       // disagreeing with the persisted billing model. The converter's own
       // later customer lock re-locks the same row on this trx (no-op).
       const freshCustomer = await trx('customers').where({ id: customerId }).forUpdate().first();
-      await assertTargetStillPurchasable(trx, freshCustomer, purchase.service_key);
+      await assertTargetStillPurchasable(trx, freshCustomer, purchase.service_key, { requirePrimaryPropertyScope, contactPhoneKey });
 
       // Card revalidated + LOCKED inside the transaction (r10 P1): the
       // pre-transaction lookup is advisory — a card removed between it and

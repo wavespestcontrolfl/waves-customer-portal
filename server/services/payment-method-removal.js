@@ -29,11 +29,18 @@ const { isPaused, getAutopaySelectedMethodIds } = require('./autopay-eligibility
  *
  * Resolves `{ status, body, removedMethod }` — the caller sends status/body.
  */
-async function removePaymentMethod({ customerId, methodId, guard, source }) {
+async function assertOptionalContactRemovalGrantInTx(trx, customerId, contactPhoneKey) {
+  if (!contactPhoneKey) return;
+  const { assertContactBillingAuthorizedInTx } = require('./contact-access-grants');
+  await assertContactBillingAuthorizedInTx(trx, customerId, contactPhoneKey);
+}
+
+async function removePaymentMethod({ customerId, methodId, guard, source, contactPhoneKey }) {
   let outcome = null; // { status, body } when the request ends early
   let removedMethod = null;
   let autopayDisabled = false;
   await db.transaction(async (trx) => {
+    await assertOptionalContactRemovalGrantInTx(trx, customerId, contactPhoneKey);
     const customer = await trx('customers')
       .where({ id: customerId })
       .forUpdate()

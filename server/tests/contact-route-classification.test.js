@@ -103,6 +103,8 @@ describe('contact-route-policy — exhaustive deny-by-default portal route class
       ['POST', '/api/property/termite-annual-plan/decline'],
       ['POST', '/api/property/moving'],
       ['POST', '/api/reports/tok-abc/capa'],
+      ['POST', '/api/ai/chat'],
+      ['POST', '/api/ai/chat/report'],
     ];
 
     for (const [method, pathname] of mustStayHolderOnly) {
@@ -114,12 +116,11 @@ describe('contact-route-policy — exhaustive deny-by-default portal route class
 
   it('resolves overlapping parameterized routes conservatively regardless of path casing', () => {
     // Matches both GET /api/documents/:id/download (view_only) and
-    // GET /api/documents/annual-plan/:id (holder_only) — holder_only must win,
-    // including under mixed-case paths that Express routes case-insensitively.
-    expect(classifyContactRoute('GET', '/api/documents/annual-plan/download')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
-    expect(classifyContactRoute('GET', '/api/documents/Annual-Plan/download')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    // GET /api/documents/annual-plan/:id (full_access) — the more restrictive
+    // full_access tier must win over view_only, including under mixed casing.
+    expect(classifyContactRoute('GET', '/api/documents/annual-plan/download')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
+    expect(classifyContactRoute('GET', '/api/documents/Annual-Plan/download')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
     expect(routeMatchesContactTier({ method: 'GET', baseUrl: '/api/documents', path: '/Annual-Plan/download' }, CONTACT_ROUTE_TIERS.VIEW_ONLY)).toBe(false);
-    expect(routeMatchesContactTier({ method: 'GET', baseUrl: '/api/documents', path: '/Annual-Plan/download' }, CONTACT_ROUTE_TIERS.FULL_ACCESS)).toBe(false);
     expect(classifyContactRoute('GET', '/api/Auth/Me')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
   });
 
@@ -129,12 +130,12 @@ describe('contact-route-policy — exhaustive deny-by-default portal route class
     expect(routeMatchesContactTier({ method: 'POST', baseUrl: '/api/future', path: '/unclassified-endpoint' }, CONTACT_ROUTE_TIERS.FULL_ACCESS)).toBe(false);
     expect(classifyContactRoute('GET', '/api/services/stats/summary')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
     expect(classifyContactRoute('GET', '/api/services/svc-123')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
-    expect(classifyContactRoute('POST', '/api/billing/cards/setup-intent')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    expect(classifyContactRoute('POST', '/api/billing/cards/setup-intent')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
     expect(classifyContactRoute('GET', '/api/documents/service-report/rec-1')).toBe(CONTACT_ROUTE_TIERS.VIEW_ONLY);
-    expect(classifyContactRoute('GET', '/api/documents/contract/c-1/download')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
+    expect(classifyContactRoute('GET', '/api/documents/contract/c-1/download')).toBe(CONTACT_ROUTE_TIERS.FULL_ACCESS);
+    expect(classifyContactRoute('POST', '/api/documents/share/doc-1')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
     expect(classifyContactRoute('POST', '/api/requests/cancel-resolution')).toBe(CONTACT_ROUTE_TIERS.HOLDER_ONLY);
     expect(VIEW_ONLY_CONTACT_ROUTES.length).toBeGreaterThan(10);
-    // PR 1 foundation opens zero new routes to full_access ahead of PR 2 handler guards.
-    expect(FULL_ACCESS_CONTACT_ROUTES).toEqual(VIEW_ONLY_CONTACT_ROUTES);
+    expect(FULL_ACCESS_CONTACT_ROUTES.length).toBeGreaterThan(VIEW_ONLY_CONTACT_ROUTES.length);
   });
 });

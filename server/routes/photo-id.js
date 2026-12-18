@@ -63,7 +63,16 @@ const {
 } = require('../services/tree-shrub-assessment');
 const { storeFunnelPhotos, storeTreeShrubCustomerPhotos } = require('../utils/funnel-photos');
 const { reserviceStreamlineAccess } = require('../services/reservice-link');
-const { resolveSessionScope, applyPropertyPredicate, isSecondarySelection } = require('../services/account-properties');
+const { applyPropertyPredicate, isSecondarySelection } = require('../services/account-properties');
+const { sessionRecordScope } = require('../services/contact-session-projection');
+const { isContactIdentity } = require('../services/contact-capabilities');
+
+// Never expose standing /reservice/:token bearers to contact sessions;
+// revoking a contact must immediately cut off all booking access.
+function reserviceAccessForSession(req) {
+  if (isContactIdentity(req)) return Promise.resolve(null);
+  return reserviceStreamlineAccess(req.customer.id);
+}
 const { etDateString } = require('../utils/datetime-et');
 const { customerPhotoViews } = require('../services/customer-photo-id-evidence');
 const {
@@ -320,11 +329,11 @@ function prefillFor(lane, kind, { location, note } = {}) {
 // resolved.
 async function resolvePropertyScope(req, { strict = false } = {}) {
   try {
-    const scope = await resolveSessionScope(req);
+    const scope = await sessionRecordScope(req);
     return { ...scope, isSecondary: isSecondarySelection(scope) };
   } catch (err) {
     logger.warn(`[photo-id] property scope resolution failed: ${err.message}`);
-    if (strict) throw err;
+    if (strict || isContactIdentity(req)) throw err;
     return {
       customerId: req.customerId, enabled: false, multi: false, scoped: false, closed: false, property: null, isSecondary: false,
     };
@@ -558,7 +567,7 @@ async function handlePest(req, res, {
 
   const pestResult = pestPublicResult(contract);
   const lane = pestReserviceLane(contract);
-  const access = await reserviceStreamlineAccess(req.customer.id);
+  const access = await reserviceAccessForSession(req);
   const kind = v2
     ? pestNextStepKindV2(v2, contract, access, isSecondary)
     : pestNextStepKind(pestResult, publicIdentificationLabel(contract), lane, access, partial, isSecondary);
@@ -961,7 +970,7 @@ async function handleLawn(req, res, { note, location, propertyId, isSecondary })
     complete: !partial && !noUsableScores && !signalsUnassessed,
     build: () => lawnResult,
   });
-  const access = await reserviceStreamlineAccess(req.customer.id);
+  const access = await reserviceAccessForSession(req);
   const kind = plantNextStepKind(v2Result && v2Result.v2) || (lawnUnclear ? 'unclear' : laneOutcomeKind('lawn', access, isSecondary));
   const nextStep = buildNextStep(kind, {
     url: kind === 'reservice' && access ? `/reservice/${access.token}` : undefined,
@@ -1158,7 +1167,7 @@ async function handleTreeShrub(req, res, { note, location, propertyId, isSeconda
   });
 
   const noUsableScores = treeResult.scores.overall == null;
-  const access = await reserviceStreamlineAccess(req.customer.id);
+  const access = await reserviceAccessForSession(req);
   // Tree & shrub is never a self-serve reservice lane (reservice-scheduler.js
   // explicitly excludes it from both 'pest' and 'lawn' — codex r5 P1) — a
   // null lane always resolves to 'request', whatever the customer's plan
@@ -1416,7 +1425,7 @@ router.get('/', async (req, res, next) => {
       treeQuery.orderBy('created_at', 'desc').limit(20).select('id', 'created_at', 'overall_score', 'composite_scores', 'result_v2'),
     ]);
 
-    const access = await reserviceStreamlineAccess(customerId);
+    const access = await reserviceAccessForSession(req);
     const items = [
       ...pestRows.map((row) => ({
         id: row.id, type: 'pest', created_at: row.created_at, headline: pestHeadline(row),
@@ -1455,7 +1464,7 @@ router.get('/:type/:id', async (req, res, next) => {
 
     res.set('Cache-Control', 'private, no-store');
     const photos = await customerPhotoViews(type, row.id);
-    const access = await reserviceStreamlineAccess(req.customer.id);
+    const access = await reserviceAccessForSession(req);
 
     if (type === 'pest') {
       const issuesEnabled = isEnabled('customerPhotoIdIssues');

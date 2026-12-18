@@ -10,6 +10,14 @@ const SERVER_OWNED_PREF_KEYS = [
   // The phones the signed-in holder's own portal contacts save listed for contact login
   // (GATE_CONTACT_LOGIN_HOLDER_ONLY): written only by that save, never client-writable.
   'login_attested_phone_keys',
+  // Explicit per-phone full-access grants written only by the holder's portal save
+  // or verified owner/admin 360 action (GATE_CONTACT_FULL_ACCESS): never client-writable
+  // from service preferences or estimate acceptance.
+  'contact_access_grants',
+  // Admin-verified app login keys (GATE_CONTACT_FULL_ACCESS): authorizes portal
+  // sign-in separately from TCPA SMS consent (service_contacts_consent_at /
+  // unconsented_slot_phone_keys), pruned by trigger 20261218100000 on slot edits.
+  'admin_verified_login_phone_keys',
   // Third-party slot phones (e.g. realtor/lender arranger on a buyer-created account)
   // that may receive appointment texts but may never use contact login unless the
   // account holder explicitly attests them in the portal.

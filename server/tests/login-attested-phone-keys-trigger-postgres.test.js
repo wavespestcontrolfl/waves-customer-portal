@@ -91,4 +91,35 @@ const SKIP = !process.env.DATABASE_URL;
     await setRow({ service_preferences: JSON.stringify({ unconsented_slot_phone_keys: ['9415550999'] }), service_contact2_phone: null });
     expect(await keys()).toBeUndefined();
   });
+
+  test('contact_access_grants prunes removed or replaced slot phones and preserves surviving slots', async () => {
+    const nowIso = new Date().toISOString();
+    await setRow({
+      service_contact_phone: '+19415550202',
+      service_contact2_phone: '(941) 555-0303',
+      service_contact3_phone: null,
+      service_preferences: JSON.stringify({
+        login_attested_phone_keys: ['9415550202', '9415550303'],
+        admin_verified_login_phone_keys: ['9415550202', '9415550303'],
+        contact_access_grants: {
+          9415550202: { level: 'full_access', granted_by: 'holder', granted_at: nowIso, last_used_at: nowIso },
+          9415550303: { level: 'full_access', granted_by: 'admin', granted_at: nowIso, last_used_at: nowIso },
+        },
+      }),
+    });
+    // Removing slot 1 prunes 9415550202 from login_attested, admin_verified_login, and contact_access_grants.
+    await setRow({ service_contact_phone: null });
+    const row = await db('customers').where({ id: customerId }).first('service_preferences');
+    const prefs = typeof row.service_preferences === 'string' ? JSON.parse(row.service_preferences) : row.service_preferences;
+    expect(prefs.login_attested_phone_keys).toEqual(['9415550303']);
+    expect(prefs.admin_verified_login_phone_keys).toEqual(['9415550303']);
+    expect(Object.keys(prefs.contact_access_grants)).toEqual(['9415550303']);
+
+    // Re-adding 9415550202 later must NOT restore its grant or admin login key.
+    await setRow({ service_contact_phone: '+1 (941) 555-0202' });
+    const rowAfter = await db('customers').where({ id: customerId }).first('service_preferences');
+    const prefsAfter = typeof rowAfter.service_preferences === 'string' ? JSON.parse(rowAfter.service_preferences) : rowAfter.service_preferences;
+    expect(prefsAfter.admin_verified_login_phone_keys).toEqual(['9415550303']);
+    expect(Object.keys(prefsAfter.contact_access_grants)).toEqual(['9415550303']);
+  });
 });

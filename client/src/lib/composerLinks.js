@@ -73,9 +73,9 @@ export const STATIC_BOOKING_LINKS = [
 // — a second click must not stack a duplicate link.
 // A how-to guide row (`steps`) is matched on its title line instead: the
 // guides share deep links, so a URL match would refuse a second guide.
-export function appendStaticLinkClause(body, { url, clause, guide = null }) {
+export function appendStaticLinkClause(body, { url, clause, guide = null, category = null, phone = null }) {
   const b = String(body || "");
-  if (staticLinkPresent(b, guide || { url })) return b;
+  if (staticLinkPresent(b, guide || { url, category, phone })) return b;
   if (!b.trim()) return clause;
   return `${b.replace(/\s+$/, "")}\n\n${clause}`;
 }
@@ -83,9 +83,14 @@ export function appendStaticLinkClause(body, { url, clause, guide = null }) {
 // Whether a static row is already in the draft (see appendStaticLinkClause).
 // A URL counts only as a whole link: the login link is a prefix of every
 // login?next= link, and a guide's deep link must not read as "Portal login".
+// A referral partner may have no URL (phone-only), so match on phone or URL.
 export function staticLinkPresent(body, link) {
   if (Array.isArray(link.steps)) return howToGuidePresent(body, link);
   const text = String(body || "");
+  if (link.category === "partners") {
+    const phone = String(link.phone || "").trim();
+    if (phone && text.includes(phone)) return true;
+  }
   const url = String(link.url || "");
   if (!url) return false;
   for (let at = text.indexOf(url); at !== -1; at = text.indexOf(url, at + 1)) {
@@ -97,9 +102,13 @@ export function staticLinkPresent(body, link) {
 
 // The rendered insert text for a library row: "{clause}: {url}" with the
 // row's name standing in when no clause was authored (sitemap rows). A
-// how-to guide row renders its numbered steps.
+// how-to guide row renders its numbered steps. A referral partner row carries
+// its complete customer-facing clause (phone + optional URL + disclaimer).
 export function libraryLinkClause(link) {
   if (Array.isArray(link.steps)) return howToGuideText(link);
+  if (link.category === "partners") {
+    return String(link.clause || "").trim() || `${link.name || "Referral partner"}${link.phone ? `, ${link.phone}` : ""}`;
+  }
   const prefix = String(link.clause || "").trim() || String(link.name || "").trim() || "More info";
   return `${prefix}: ${link.url}`;
 }

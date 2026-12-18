@@ -77,7 +77,7 @@ describe('contact-capabilities — identity vs view-only restriction & keyed non
     expect(contactMayReachRoute({ ...req, method: 'GET', baseUrl: '/api/billing', path: '/balance' })).toBe(false);
   });
 
-  it('keeps identity true, holder-only locks false, and PR 1 non-view-only routes closed even if accessLevel=full_access', () => {
+  it('keeps identity true, unlocks full_access tier routes, and locks holder-only + unclassified routes closed', () => {
     const req = {
       customerId: 'cust-1',
       contactSession: { phoneKey: '9415550199', slot: 1, name: 'Taylor Guest', accessLevel: 'full_access' },
@@ -94,9 +94,9 @@ describe('contact-capabilities — identity vs view-only restriction & keyed non
     expect(caps.canEditPrimaryProfile).toBe(false);
     expect(caps.canDeleteAccount).toBe(false);
     expect(caps.canViewAccountWideProperties).toBe(false);
-    // View-only routes stay open; holder_only & unclassified routes stay closed in PR 1
+    // View-only & full_access routes open; holder_only & unclassified routes stay closed
     expect(contactMayReachRoute({ ...req, method: 'GET', baseUrl: '/api/schedule', path: '' })).toBe(true);
-    expect(contactMayReachRoute({ ...req, method: 'GET', baseUrl: '/api/billing', path: '/balance' })).toBe(false);
+    expect(contactMayReachRoute({ ...req, method: 'GET', baseUrl: '/api/billing', path: '/balance' })).toBe(true);
     expect(contactMayReachRoute({ ...req, method: 'POST', baseUrl: '/api/requests', path: '/cancel-resolution' })).toBe(false);
     expect(contactMayReachRoute({ ...req, method: 'DELETE', baseUrl: '/api/auth', path: '/account' })).toBe(false);
     expect(contactMayReachRoute({ ...req, method: 'POST', baseUrl: '/api/unclassified', path: '/write' })).toBe(false);
