@@ -996,10 +996,7 @@ export default function MobileAppointmentDetailSheet({
         )}
 
         <VisitAgreementBanner serviceId={service.id} adminActions={adminActions} adminFetch={adminFetch} style={{ marginTop: 12 }} />
-
-        {/* Billing lane + what completing this visit will do — server-computed
-            from the same predicates the completion path uses, so the office
-            sees the money outcome before the visit instead of after. */}
+        {/* Server-computed billing lane + completion money outcome. */}
         <BillingLaneCard
           billingLane={service.billingLane}
           adminActions={adminActions}
