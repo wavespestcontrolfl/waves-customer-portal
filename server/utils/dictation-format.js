@@ -101,6 +101,14 @@ function parseSmallNumber(raw) {
   return null;
 }
 
+const FRACTION_RULES = [
+  [/\btwo[-\s]thirds\b/gi, '2/3'],
+  [/\bone[-\s]third\b/gi, '1/3'],
+  [/\bthree[-\s](?:quarters|fourths)\b/gi, '3/4'],
+  [/\bone[-\s](?:quarter|fourth)\b/gi, '1/4'],
+  [/\bone[-\s]half\b/gi, '1/2'],
+];
+
 function formatDictationNumbers(rawText) {
   let text = String(rawText || '');
   if (!text) return text;
@@ -115,14 +123,7 @@ function formatDictationNumbers(rawText) {
   );
 
   // 2. Common fractions: "Two thirds" -> "2/3"
-  const FRACTIONS = [
-    [/\btwo[-\s]thirds\b/gi, '2/3'],
-    [/\bone[-\s]third\b/gi, '1/3'],
-    [/\bthree[-\s](?:quarters|fourths)\b/gi, '3/4'],
-    [/\bone[-\s](?:quarter|fourth)\b/gi, '1/4'],
-    [/\bone[-\s]half\b/gi, '1/2'],
-  ];
-  for (const [re, out] of FRACTIONS) text = text.replace(re, out);
+  for (const [re, out] of FRACTION_RULES) text = text.replace(re, out);
 
   // 3. Decimal percentages: "point zero six percent" -> "0.06%", "one point zero six percent" -> "1.06%"
   const digitToken = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
