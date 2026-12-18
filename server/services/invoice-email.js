@@ -267,31 +267,19 @@ function invoiceEmailHoldRefusal(invoice, options) {
 }
 
 function isReportPubliclyLinkable(rec, customer) {
-  if (!rec?.report_view_token || rec.report_template_version !== 'service_report_v1') return false;
-  if (customer?.property_type === 'commercial') return false;
+  if (!rec?.report_view_token || rec.report_template_version !== 'service_report_v1' || customer?.property_type === 'commercial') return false;
   let notes = rec.structured_notes;
   if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { notes = null; } }
-  if (notes?.reportHeld === true || notes?.reportHeld === 'true') return false;
-  if (notes?.typedReportDelivery && notes.typedReportDelivery !== 'auto_send') return false;
-  return true;
+  return notes?.reportHeld !== true && notes?.reportHeld !== 'true' && (!notes?.typedReportDelivery || notes.typedReportDelivery === 'auto_send');
 }
-
 function invoiceRecordLookupFilter(invoice) {
   if (invoice.service_record_id) return { id: invoice.service_record_id, customer_id: invoice.customer_id };
-  if (invoice.scheduled_service_id) return { scheduled_service_id: invoice.scheduled_service_id, customer_id: invoice.customer_id };
-  return null;
+  return invoice.scheduled_service_id ? { scheduled_service_id: invoice.scheduled_service_id, customer_id: invoice.customer_id } : null;
 }
-
 function completedVisitFromRecord(rec, invoice, customer, domain) {
   const reportUrl = isReportPubliclyLinkable(rec, customer) ? `${domain}/report/${rec.report_view_token}` : null;
-  return {
-    visitId: invoice.scheduled_service_id || rec.scheduled_service_id || null,
-    serviceType: rec.service_type || invoice.service_type || '',
-    visitDate: rec.service_date || invoice.service_date || null,
-    reportUrl,
-  };
+  return { visitId: invoice.scheduled_service_id || rec.scheduled_service_id || null, serviceType: rec.service_type || invoice.service_type || '', visitDate: rec.service_date || invoice.service_date || null, reportUrl };
 }
-
 async function findCompletedInvoiceVisit(invoice, customer, domain) {
   const filter = invoiceRecordLookupFilter(invoice);
   if (!filter) return null;
@@ -300,41 +288,31 @@ async function findCompletedInvoiceVisit(invoice, customer, domain) {
   if (rec?.status === 'completed') return completedVisitFromRecord(rec, invoice, customer, domain);
   if (!invoice.scheduled_service_id) return null;
   const svc = await db('scheduled_services').where({ id: invoice.scheduled_service_id, customer_id: invoice.customer_id }).first('id', 'status', 'service_type', 'scheduled_date').catch(() => null);
-  if (svc?.status !== 'completed') return null;
-  return { visitId: svc.id, serviceType: svc.service_type || invoice.service_type || '', visitDate: svc.scheduled_date || invoice.service_date || null, reportUrl: null };
+  return svc?.status === 'completed' ? { visitId: svc.id, serviceType: svc.service_type || invoice.service_type || '', visitDate: svc.scheduled_date || invoice.service_date || null, reportUrl: null } : null;
 }
-
 function isSelfPayHomeownerInvoice({ invoice, customer, recipient, effectiveOverride, ccList }) {
   const holderEmail = cleanEmail(customer?.email);
   return !effectiveOverride && !invoice?.payer_id && (!Array.isArray(ccList) || ccList.length === 0)
     && recipient?.role === 'primary' && Boolean(holderEmail) && cleanEmail(recipient?.email) === holderEmail;
 }
-
 async function resolveInvoicePendingAgreementOpt(params) {
   const closeoutAgreements = require('./closeout-pending-agreement');
   if (!closeoutAgreements.isCloseoutGateOn() || !isSelfPayHomeownerInvoice(params)) return { templateOpt: {} };
   try {
-    const completedVisit = await findCompletedInvoiceVisit(params.invoice, params.customer, params.domain);
-    if (!completedVisit) return { templateOpt: {} };
-    const visitProbe = { customer_id: params.invoice.customer_id, scheduled_service_id: completedVisit.visitId, service_type: completedVisit.serviceType };
-    if (await closeoutAgreements.isServiceCommercialForAgreement(visitProbe, { db })) return { templateOpt: {} };
-    const append = await closeoutAgreements.buildCloseoutPendingAgreementAppend({
-      customerId: params.invoice.customer_id, serviceType: completedVisit.serviceType,
-      visitId: completedVisit.visitId, visitDate: completedVisit.visitDate, reportUrl: completedVisit.reportUrl, db,
-    });
-    return append ? { templateOpt: { bodyAppend: append }, bodyAppend: append, serviceType: completedVisit.serviceType, visitId: completedVisit.visitId, visitDate: completedVisit.visitDate } : { templateOpt: {} };
+    const visit = await findCompletedInvoiceVisit(params.invoice, params.customer, params.domain);
+    if (!visit || await closeoutAgreements.isServiceCommercialForAgreement({ customer_id: params.invoice.customer_id, scheduled_service_id: visit.visitId, service_type: visit.serviceType }, { db })) return { templateOpt: {} };
+    const append = await closeoutAgreements.buildCloseoutPendingAgreementAppend({ customerId: params.invoice.customer_id, serviceType: visit.serviceType, visitId: visit.visitId, visitDate: visit.visitDate, reportUrl: visit.reportUrl, db });
+    return append ? { templateOpt: { bodyAppend: append }, bodyAppend: append, ...visit } : { templateOpt: {} };
   } catch (err) {
     logger.warn(`[invoice-email] pending agreement note skipped (code=${err?.code || 'none'})`);
     return { templateOpt: {} };
   }
 }
-
-async function postSendInvoiceAgreementReminder(agreementCtx, invoice, sendResult) {
+async function postSendInvoiceAgreementReminder(ctx, invoice, sendResult) {
   if (sendResult?.deduped) return;
-  await require('./closeout-pending-agreement').maybeTriggerCloseoutReminder(agreementCtx.bodyAppend, {
-    customerId: invoice.customer_id, serviceType: agreementCtx.serviceType || invoice.service_type || '',
-    visitId: agreementCtx.visitId || invoice.scheduled_service_id || null,
-    visitDate: agreementCtx.visitDate || invoice.service_date || null, db, logger,
+  await require('./closeout-pending-agreement').maybeTriggerCloseoutReminder(ctx.bodyAppend, {
+    customerId: invoice.customer_id, serviceType: ctx.serviceType || invoice.service_type || '',
+    visitId: ctx.visitId || invoice.scheduled_service_id || null, visitDate: ctx.visitDate || invoice.service_date || null, db, logger,
   });
 }
 

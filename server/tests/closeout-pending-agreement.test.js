@@ -7,12 +7,23 @@ const {
   requestPublicReportAgreementEmail,
 } = require('../services/closeout-pending-agreement');
 
-function createMockDb({ contracts = [], events = [], services = [], properties = [{ id: 'prop-1', customer_id: 'cust-1' }] } = {}) {
+function createMockDb({
+  contracts = [], events = [], services = [], properties = [{ id: 'prop-1', customer_id: 'cust-1' }],
+  customers = [{ id: 'cust-1', active: true, deleted_at: null }],
+} = {}) {
   const eventStore = [...events];
   let nextId = 1;
   let txQueue = Promise.resolve();
 
   function mockDb(table) {
+    if (table.startsWith('customers')) {
+      const state = { id: null };
+      const q = {
+        where: (obj) => { if (obj?.id) state.id = obj.id; return q; },
+        first: async () => customers.find((row) => row.id === state.id) || null,
+      };
+      return q;
+    }
     if (table.startsWith('scheduled_services')) {
       const state = { id: null };
       const q = {
@@ -278,7 +289,12 @@ describe('closeout-pending-agreement', () => {
     expect(deliverSlow).toHaveBeenCalledWith(
       'ctr-race',
       expect.objectContaining({ actorType: 'customer' }),
-      expect.objectContaining({ expectedCustomerId: 'cust-1', expectedRecipientEmail: 'maija@example.com' }),
+      expect.objectContaining({
+        expectedCustomerId: 'cust-1',
+        expectedRecipientEmail: 'maija@example.com',
+        requireLiveUnexpired: true,
+        deliverySource: 'closeout_reminder',
+      }),
     );
     expect(JSON.stringify(r1)).not.toContain('SECRET');
 
@@ -287,5 +303,44 @@ describe('closeout-pending-agreement', () => {
     expect((await requestPublicReportAgreementEmail({ contractId: 'ctr-race', customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: failDb, deliver: deliverFailThenOk, now: NOW })).status).toBe(503);
     expect(failDb._events.filter((e) => e.event_type === CLOSEOUT_CLAIM_EVENT)).toHaveLength(0);
     expect((await requestPublicReportAgreementEmail({ contractId: 'ctr-race', customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: failDb, deliver: deliverFailThenOk, now: NOW })).status).toBe(200);
+  });
+
+  test('excludes inactive customers, allowlists public fields, and scopes replacement checks by property', async () => {
+    process.env.GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL = 'true';
+    const inactiveDb = createMockDb({
+      customers: [{ id: 'cust-1', active: false, deleted_at: null }],
+      contracts: [{
+        id: 'ctr-live', customer_id: 'cust-1', contract_type: 'document_template',
+        title: 'Bora-Care Wood Treatment Agreement', status: 'sent',
+        recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
+      }],
+    });
+    expect(await loadCloseoutPendingAgreements({ customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: inactiveDb, now: NOW })).toEqual([]);
+
+    const multiPropDb = createMockDb({
+      properties: [{ id: 'prop-a', customer_id: 'cust-1' }, { id: 'prop-b', customer_id: 'cust-1' }],
+      contracts: [
+        {
+          id: 'ctr-prop-a', customer_id: 'cust-1', contract_type: 'document_template',
+          document_template_key: 'service_agreement.termite_annual',
+          title: 'Termite Agreement (Prop A)', status: 'sent',
+          recipient_email: 'maija@example.com', requires_signature_snapshot: true,
+          document_variables_snapshot: { scheduled_service_id: 'visit-a', property_id: 'prop-a' },
+          created_at: '2026-12-10T12:00:00Z',
+        },
+        {
+          id: 'ctr-prop-b', customer_id: 'cust-1', contract_type: 'document_template',
+          document_template_key: 'service_agreement.termite_annual',
+          title: 'Termite Agreement (Prop B)', status: 'signed',
+          recipient_email: 'maija@example.com', requires_signature_snapshot: true,
+          document_variables_snapshot: { scheduled_service_id: 'visit-b', property_id: 'prop-b' },
+          created_at: '2026-12-15T12:00:00Z',
+        },
+      ],
+    });
+    const list = await loadCloseoutPendingAgreements({ customerId: 'cust-1', serviceType: 'Termite', visitId: 'visit-a', visitDate: VISIT_DATE, db: multiPropDb, now: NOW });
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe('ctr-prop-a');
+    expect(Object.keys(list[0]).sort()).toEqual(['id', 'isExpired', 'recipientEmailHint', 'status', 'title']);
   });
 });

@@ -462,23 +462,33 @@ async function prepareDelivery(contractId, req, { channel, action }) {
   };
 }
 
-function assertExpectedDeliveryTarget({ customerId, recipientEmail, expectedCustomerId, expectedRecipientEmail }) {
-  if (expectedCustomerId && String(customerId) !== String(expectedCustomerId)) {
-    throw deliveryError('Document request customer changed before delivery.', 409, 'DOCUMENT_REQUEST_RECIPIENT_MISMATCH');
-  }
-  if (expectedRecipientEmail && clean(recipientEmail).toLowerCase() !== clean(expectedRecipientEmail).toLowerCase()) {
-    throw deliveryError('Document request recipient changed before delivery.', 409, 'DOCUMENT_REQUEST_RECIPIENT_MISMATCH');
-  }
+function assertExpectedDeliveryTarget({ customerId, recipientEmail, expectedCustomerId, expectedRecipientEmail, requireLiveUnexpired, status, shareTokenExpiresAt, now }) {
+  if (expectedCustomerId && String(customerId) !== String(expectedCustomerId)) throw deliveryError('Document request customer changed before delivery.', 409, 'DOCUMENT_REQUEST_RECIPIENT_MISMATCH');
+  if (expectedRecipientEmail && clean(recipientEmail).toLowerCase() !== clean(expectedRecipientEmail).toLowerCase()) throw deliveryError('Document request recipient changed before delivery.', 409, 'DOCUMENT_REQUEST_RECIPIENT_MISMATCH');
+  if (!requireLiveUnexpired) return;
+  const st = String(status || '').toLowerCase();
+  const exp = shareTokenExpiresAt ? new Date(shareTokenExpiresAt) : null;
+  if (!['sent', 'viewed'].includes(st) || (exp && !Number.isNaN(exp.getTime()) && exp <= (now || new Date()))) throw deliveryError('Document request is no longer live for reminder delivery.', 409, 'DOCUMENT_REQUEST_NOT_LIVE');
+}
+async function lockActiveTargetCustomer(trx, { requireLiveUnexpired, expectedCustomerId }) {
+  if (!requireLiveUnexpired || !expectedCustomerId) return;
+  const cust = await trx('customers').where({ id: expectedCustomerId }).forUpdate().first('id', 'active', 'deleted_at');
+  if (!cust || cust.active === false || cust.deleted_at) throw deliveryError('Document request customer is inactive.', 409, 'DOCUMENT_REQUEST_CUSTOMER_INACTIVE');
 }
 
-async function activatePreparedDelivery(prepared, req, { channel, action, expectedCustomerId, expectedRecipientEmail }, trx) {
+async function activatePreparedDelivery(prepared, req, options, trx) {
+  const { channel, action, expectedCustomerId, expectedRecipientEmail, requireLiveUnexpired } = options;
+  await lockActiveTargetCustomer(trx, options);
   const locked = await trx('customer_contracts').where({ id: prepared.contract.id }).forUpdate().first();
   if (!locked) throw deliveryError('Document request not found', 404, 'DOCUMENT_REQUEST_NOT_FOUND');
   if (TERMINAL_STATUSES.has(String(locked.status || '').toLowerCase())) {
     throw deliveryError(`Cannot deliver a ${locked.status} document request.`, 409, 'DOCUMENT_REQUEST_TERMINAL');
   }
-  assertExpectedDeliveryTarget({ customerId: locked.customer_id, recipientEmail: locked.recipient_email, expectedCustomerId, expectedRecipientEmail });
   const sharedAt = new Date();
+  assertExpectedDeliveryTarget({
+    customerId: locked.customer_id, recipientEmail: locked.recipient_email, expectedCustomerId, expectedRecipientEmail,
+    requireLiveUnexpired, status: locked.status, shareTokenExpiresAt: locked.share_token_expires_at, now: sharedAt,
+  });
   const previousDeliveryState = {
     status: locked.status,
     share_token_hash: locked.share_token_hash,
@@ -761,12 +771,13 @@ async function recordDeliveryFailure(contract, req, { channel, action, err }, co
   });
 }
 
-async function recordDeliverySuccess(contract, req, { channel, action, recipient, result, reminderOffsetDays = null }, conn = db) {
+async function recordDeliverySuccess(contract, req, { channel, action, recipient, result, reminderOffsetDays = null, source = null }, conn = db) {
   const metadata = {
     channel,
     action,
     recipient,
     reminderOffsetDays,
+    ...(source ? { source } : {}),
     provider: result.provider,
     providerMessageId: result.providerMessageId || null,
     auditLogId: result.auditLogId || null,
@@ -799,7 +810,7 @@ async function activateCommittedDelivery(prepared, req, options) {
 }
 
 async function deliverDocumentRequest(contractId, req = {}, {
-  channel, action = 'send', expectedCustomerId, expectedRecipientEmail, smsPurpose, smsConsentBasis, smsEntryPoint, smsMetadata,
+  channel, action = 'send', expectedCustomerId, expectedRecipientEmail, requireLiveUnexpired, deliverySource, smsPurpose, smsConsentBasis, smsEntryPoint, smsMetadata,
 } = {}) {
   if (!['email', 'sms'].includes(channel)) throw deliveryError('channel must be email or sms', 400, 'INVALID_CHANNEL');
   if (!['send', 'reminder'].includes(action)) throw deliveryError('action must be send or reminder', 400, 'INVALID_ACTION');
@@ -833,7 +844,10 @@ async function deliverDocumentRequest(contractId, req = {}, {
   let recipient;
   try {
     recipient = await validatePreparedChannel(prepared, channel);
-    assertExpectedDeliveryTarget({ customerId: prepared.contract.customer_id, recipientEmail: recipient, expectedCustomerId, expectedRecipientEmail });
+    assertExpectedDeliveryTarget({
+      customerId: prepared.contract.customer_id, recipientEmail: recipient, expectedCustomerId, expectedRecipientEmail,
+      requireLiveUnexpired, status: prepared.contract.status, shareTokenExpiresAt: prepared.contract.share_token_expires_at,
+    });
   } catch (err) {
     await safeRecordDeliveryFailure(prepared.contract, req, { channel, action, err });
     logger.warn(`[document-delivery] ${channel} ${action} failed for contract ${contractId}: ${err.message}`);
@@ -851,7 +865,7 @@ async function deliverDocumentRequest(contractId, req = {}, {
     };
   }
 
-  const activated = await activateCommittedDelivery(prepared, req, { channel, action, expectedCustomerId, expectedRecipientEmail });
+  const activated = await activateCommittedDelivery(prepared, req, { channel, action, expectedCustomerId, expectedRecipientEmail, requireLiveUnexpired });
   try {
     const result = await sendPreparedChannel(activated, req, {
       channel,
@@ -865,6 +879,7 @@ async function deliverDocumentRequest(contractId, req = {}, {
       recipient,
       result,
       reminderOffsetDays: req?.reminderOffsetDays ?? null,
+      source: deliverySource,
     });
 
     return {
@@ -1114,12 +1129,15 @@ async function releaseReminderClaim(contractId, offsetDays) {
   }
 }
 
-async function hasPriorDelivery(contractId) {
-  const row = await db('customer_contract_events')
-    .where({ contract_id: contractId })
-    .whereIn('event_type', ['email_sent', 'sms_sent'])
+async function hasPriorDelivery(contractId, now = new Date()) {
+  const row = await db('customer_contract_events').where({ contract_id: contractId }).whereIn('event_type', ['email_sent', 'sms_sent'])
+    .whereRaw("COALESCE(metadata->>'source', '') <> 'closeout_reminder'").first('id');
+  if (!row) return false;
+  const recentCloseout = await db('customer_contract_events').where({ contract_id: contractId })
+    .where((b) => b.where({ event_type: 'closeout_reminder_sent' }).andWhere('created_at', '>=', new Date(now.getTime() - 12 * 60 * 60 * 1000))
+      .orWhere((o) => o.where({ event_type: 'closeout_reminder_claim' }).andWhere('created_at', '>=', new Date(now.getTime() - 2 * 60 * 1000))))
     .first('id');
-  return !!row;
+  return !recentCloseout;
 }
 
 async function processDueDocumentReminders({ now = new Date(), limit = 25 } = {}) {
@@ -1148,7 +1166,7 @@ async function processDueDocumentReminders({ now = new Date(), limit = 25 } = {}
         skipped += 1;
         continue;
       }
-      if (!(await hasPriorDelivery(contract.id))) {
+      if (!(await hasPriorDelivery(contract.id, now))) {
         skipped += 1;
         continue;
       }
