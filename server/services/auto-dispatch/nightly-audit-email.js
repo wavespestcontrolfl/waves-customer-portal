@@ -567,7 +567,7 @@ async function loadNightAuditData(conn, nowDate) {
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
   const overlaps = dedupeOverlaps(
     rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)),
-  ).slice(0, 20);
+  );
 
   return {
     todayEt,
@@ -740,7 +740,12 @@ function isTodayOrLockedOverlap(o, todayEt) {
 }
 
 function overlapLineText(o, tag = null) {
-  const base = `Same-tech overlap on ${fmtDate(o.scheduled_date)} (${o.tech || 'Tech'}): ${o.cust_a} (${fmtTime(o.start_a)}) vs ${o.cust_b} (${fmtTime(o.start_b)})`;
+  const unassignedA = o.tech_id_a === null;
+  const unassignedB = o.tech_id_b === null;
+  const labelA = `${o.cust_a} (${fmtTime(o.start_a)}${unassignedA ? ', unassigned' : ''})`;
+  const labelB = `${o.cust_b} (${fmtTime(o.start_b)}${unassignedB ? ', unassigned' : ''})`;
+  const kind = (unassignedA || unassignedB) ? 'Unassigned overlap' : 'Same-tech overlap';
+  const base = `${kind} on ${fmtDate(o.scheduled_date)} (${o.tech || 'Tech'}): ${labelA} vs ${labelB}`;
   return tag ? `${base} (${tag}).` : `${base}.`;
 }
 
@@ -822,6 +827,7 @@ function buildIssuesList(data) {
 function buildInformationalSections(data) {
   const manualOverlaps = dedupeOverlaps(data.overlaps || [])
     .filter((o) => isTodayOrLockedOverlap(o, data.todayEt))
+    .slice(0, 20)
     .map((o) => overlapLineText(o, (data.todayEt && fmtDate(o.scheduled_date) === data.todayEt) ? 'today — needs person' : 'staff-locked — needs person'));
   const protectedHolds = (data.proofreaderHolds || [])
     .filter((h) => h.reason_code === 'PROOFREADER_HOLD')

@@ -8,7 +8,7 @@
 const { toDateStr } = require('./dates');
 const { samePlace } = require('./current-conflict');
 const { currentOrder } = require('../route-reorder-window-fit');
-const { allocationKey } = require('../scheduling/visit-capacity');
+const { allocationKey, occupiedRows } = require('../scheduling/visit-capacity');
 const { parseHHMM } = require('../scheduling/window-rules');
 const {
   SHARED_WINDOW_MAX_WIDTH_MIN, sharedArrivalWindowsLive, hasUsableCoords,
@@ -44,15 +44,27 @@ function physicalStopOccupiedEnd(ps) {
   return maxRowEnd;
 }
 
-function buildPhysicalStopMaps(physicalStops) {
+function buildPhysicalStopMaps(physicalStops, ordered = []) {
+  const allocEndById = new Map();
+  const allocLocked = new Map();
+  for (const r of occupiedRows(ordered)) {
+    const ak = allocationKey(r);
+    if (!ak) continue;
+    if (r.endMin != null) allocEndById.set(String(r.id), r.endMin);
+    allocLocked.set(ak, (allocLocked.has(ak) ? allocLocked.get(ak) : true) && r.auto_dispatch_locked === true);
+  }
   const endById = new Map();
   const lockedById = new Map();
   for (const ps of physicalStops) {
-    const end = physicalStopOccupiedEnd(ps);
-    const allLocked = ps.rows.length > 0 && ps.rows.every((r) => r.auto_dispatch_locked === true);
+    const psEnd = physicalStopOccupiedEnd(ps);
+    const allLocked = ps.rows.length > 0 && ps.rows.every((r) => {
+      const ak = allocationKey(r);
+      return r.auto_dispatch_locked === true && (!ak || allocLocked.get(ak) === true);
+    });
     for (const r of ps.rows) {
       const id = String(r.id);
-      if (end != null) endById.set(id, end);
+      const end = Math.max(psEnd ?? -1, allocEndById.get(id) ?? -1);
+      if (end >= 0) endById.set(id, end);
       lockedById.set(id, allLocked);
     }
   }
@@ -147,7 +159,7 @@ function resolveDayApprovedHours(ordered, physicalStops, { dayMeta = null, defer
 function prepareDayStops(dayStops) {
   const ordered = currentOrder(dayStops);
   const physicalStops = collapsePhysicalStops(ordered);
-  const { endById, lockedById } = buildPhysicalStopMaps(physicalStops);
+  const { endById, lockedById } = buildPhysicalStopMaps(physicalStops, ordered);
   const timed = ordered
     .map((s) => ({
       s,
@@ -274,6 +286,7 @@ function overlapStopPremise(r, s) {
   return {
     id: r[`id_${s}`], visit_id: r[`visit_id_${s}`], property_id: r[`property_id_${s}`],
     alloc_key: r[`alloc_${s}`] || allocationKey(toSharedOverlapStop(r, s)),
+    unassigned: r[`tech_id_${s}`] === null,
     customer_id: r[`customer_id_${s}`],
     cust_name: String(r[`cust_${s}`] || '').trim().toLowerCase(),
     start: r[`start_${s}`] ? String(r[`start_${s}`]).slice(0, 5) : '',
@@ -290,7 +303,7 @@ function sameOverlapCustomer(s1, s2) {
 }
 
 function sameOverlapStop(s1, s2) {
-  if (!sameOverlapCustomer(s1, s2)) return false;
+  if (s1.unassigned !== s2.unassigned || !sameOverlapCustomer(s1, s2)) return false;
   if (s1.visit_id != null && s2.visit_id != null && String(s1.visit_id) === String(s2.visit_id)) return true;
   if (s1.alloc_key != null && s2.alloc_key != null && s1.alloc_key === s2.alloc_key) return true;
   if (s1.start !== s2.start) return false;

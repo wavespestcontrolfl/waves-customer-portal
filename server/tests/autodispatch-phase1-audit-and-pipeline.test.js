@@ -1114,6 +1114,72 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
         },
       ]);
       expect(nightlyAuditEmail._private.dedupeOverlaps(groupedSpanOverlap)).toHaveLength(1);
+
+      // Partially split v2 allocation (2 members in visit_id + 1 member split off) still occupies 3h (09:00-12:00) -> catches 11:00 conflict
+      const splitV2Mix = { version: 2, allocatedServiceIds: ['sv2-1', 'sv2-2', 'sv2-3'] };
+      const splitV2Overlaps = findScheduledOverlaps([
+        {
+          id: 'sv2-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-part', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, reservation_service_mix: splitV2Mix, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sv2-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: 'vis-part', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, reservation_service_mix: splitV2Mix, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sv2-3', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'p1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, reservation_service_mix: splitV2Mix, auto_dispatch_locked: false, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sv2-11am', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'p2',
+          visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'sv2-12pm', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'p3',
+          visit_id: null, status: 'confirmed', window_start: '12:00:00', window_end: '13:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Jordan Park',
+        },
+      ]);
+      const dedupedSplitV2 = nightlyAuditEmail._private.dedupeOverlaps(splitV2Overlaps);
+      expect(dedupedSplitV2).toHaveLength(1);
+      expect(dedupedSplitV2[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
+      expect(dedupedSplitV2[0].locked_a && dedupedSplitV2[0].locked_b).toBe(false);
+
+      // Unassigned overlap email formatting explicitly labels unassigned visit(s) and never gets hidden by >20 today overlaps
+      const manyTodayPlusFuture = [
+        ...Array.from({ length: 7 }, (_, i) => ({
+          id: `today-u-${i}`, scheduled_date: '2026-12-18', technician_id: null, tech: null,
+          customer_id: `cu-${i}`, property_id: `pu-${i}`, status: 'pending',
+          window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          customer_name: `Today Cust ${i}`,
+        })),
+        {
+          id: 'fut-a', scheduled_date: '2026-12-19', technician_id: 't1', tech: 'TechA',
+          customer_id: 'cf-1', property_id: 'pf-1', status: 'confirmed',
+          window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Avery Vance',
+        },
+        {
+          id: 'fut-u', scheduled_date: '2026-12-19', technician_id: null, tech: null,
+          customer_id: 'cf-2', property_id: 'pf-2', status: 'pending',
+          window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          customer_name: 'Riley Chen',
+        },
+      ];
+      const allFound = nightlyAuditEmail._private.dedupeOverlaps(findScheduledOverlaps(manyTodayPlusFuture));
+      expect(allFound.length).toBe(22);
+      const composedMany = composeNightlyAuditEmail({
+        todayEt: '2026-12-18',
+        run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+        overlaps: allFound,
+      });
+      expect(composedMany.highCount).toBe(1);
+      expect(composedMany.text).toContain('Unassigned overlap on 2026-12-19 (TechA): Avery Vance (10 AM) vs Riley Chen (10 AM, unassigned)');
+      expect(composedMany.text).toContain('Today / Staff-Locked Overlaps — Needs Person (20):');
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
