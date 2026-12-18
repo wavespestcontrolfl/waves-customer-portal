@@ -1683,6 +1683,57 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         expect(deduped).toHaveLength(1);
         expect(deduped[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
       }
+
+      // Unrelated customer at the same address at 2 PM must NOT suppress Customer 1's 9 AM co-visit occupancy
+      const unrelatedCustSameAddr = findScheduledOverlaps([
+        {
+          id: 'ucsa-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ucsa-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ucsa-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+        {
+          id: 'ucsa-2pm-other-cust', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-other-at-oak',
+          visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 60,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Jordan Park',
+        },
+      ]);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(unrelatedCustSameAddr)).toHaveLength(1);
+
+      // Disconnected visit_id (9 AM + 2 PM) with an unlocked windowless sibling STILL catches 10 AM conflict as unresolved
+      const discVisitWithWindowless = findScheduledOverlaps([
+        {
+          id: 'dvw-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-disc-wl', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dvw-wl', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-disc-wl', status: 'confirmed', window_start: null, window_end: null,
+          estimated_duration_minutes: 60, auto_dispatch_locked: false, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dvw-2pm', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-disc-wl', status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dvw-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(discVisitWithWindowless).toHaveLength(1);
+      expect(discVisitWithWindowless[0].locked_a && discVisitWithWindowless[0].locked_b).toBe(false);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;

@@ -124,7 +124,7 @@ function splitVisitByConnectedWindows(rows) {
       maxHi = hi;
     }
   }
-  if (components.length === 1 && windowless.length) components[0].push(...windowless);
+  if (windowless.length) for (const c of components) c.push(...windowless);
   return components;
 }
 
@@ -134,7 +134,10 @@ function splitConflictingPhysicalStops(physicalStops) {
     const hasVisit = ps.rows.some((r) => r.visit_id != null);
     const needsSplit = ps.rows.length > 1 && (hasPairwiseConflict(ps.rows, isSamePremiseStop) || hasVisit);
     if (!needsSplit) { out.push(ps); continue; }
-    const ambig = new Set(ps.rows.filter((r) => r.visit_id == null && !allocationKey(r) && isAmbiguousByPlace(r, ps.rows)));
+    const ambig = new Set(ps.rows.filter((r) => (
+      r.visit_id == null && !allocationKey(r)
+      && isAmbiguousByPlace(r, ps.rows.filter((o) => String(o.customer_id) === String(r.customer_id)))
+    )));
     const groups = [];
     for (const r of ps.rows) {
       const grp = ambig.has(r) ? null : groups.find((g) => !ambig.has(g[0]) && g.every((p) => isSamePremiseStop(p, r)));
@@ -240,15 +243,32 @@ function findFirstMergePair(groups, ambig) {
   return null;
 }
 
+function findAmbiguousOccupancyRows(groups) {
+  const ambig = new Set();
+  for (const g of groups) {
+    if (g.startMin == null || g.occEnd == null) continue;
+    const overlapRows = groups
+      .filter((o) => o.startMin != null && o.occEnd != null && g.startMin < o.occEnd && o.startMin < g.occEnd)
+      .flatMap((o) => o.rows);
+    for (const r of g.rows) {
+      if (r.visit_id != null || allocationKey(r)) continue;
+      const peers = overlapRows.filter((o) => String(o.customer_id) === String(r.customer_id));
+      if (isAmbiguousByPlace(r, peers)) ambig.add(r);
+    }
+  }
+  return ambig;
+}
+
 function mergeSamePremiseOccupancyStops(physicalStops) {
-  const allRows = physicalStops.flatMap((ps) => ps.rows);
-  const ambig = new Set(allRows.filter((r) => r.visit_id == null && !allocationKey(r) && isAmbiguousByPlace(r, allRows)));
   const groups = physicalStops
     .map((ps) => ({ ...ps, rows: sortRowsCanonically(ps.rows), occEnd: physicalStopOccupiedEnd(ps) }))
     .sort((a, b) => (a.startMin ?? 99999) - (b.startMin ?? 99999) || rowOrderKey(a.rows[0]).localeCompare(rowOrderKey(b.rows[0])));
+  const ambig = findAmbiguousOccupancyRows(groups);
   for (let pair = findFirstMergePair(groups, ambig); pair; pair = findFirstMergePair(groups, ambig)) {
     const [i, j] = pair;
-    const rows = sortRowsCanonically([...groups[i].rows, ...groups[j].rows]);
+    const byId = new Map();
+    for (const r of [...groups[i].rows, ...groups[j].rows]) byId.set(String(r.id), r);
+    const rows = sortRowsCanonically([...byId.values()]);
     const startMin = Math.min(groups[i].startMin, groups[j].startMin);
     const workMin = mergedCoVisitWorkMin(rows);
     groups[i] = { ...groups[i], rows, startMin, workMin };
