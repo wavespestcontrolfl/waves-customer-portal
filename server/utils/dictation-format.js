@@ -147,7 +147,7 @@ function formatDictationNumbers(rawText) {
   const minPat = '(?:fifteen|thirty|forty[-\\s]five|forty|ten|twenty[-\\s]five|twenty|fifty|oh\\s+five|o\\s+five)';
 
   // "morning at seven [thirty]" / "afternoon at two [thirty]" / "evening at six"
-  const compoundMinTrail = '(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|a\\.?m\\.?|p\\.?m\\.?|o\'clock))';
+  const compoundMinTrail = '(?![-\\s]+(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|a\\.?m\\.?|p\\.?m\\.?|o\'clock))';
   text = text.replace(
     new RegExp(`\\b(morning|afternoon|evening)\\s+(at|around|by|before|after)\\s+(${hourPat})(?!\\s+(?:${minPat})\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'clock))(?:\\s+(${minPat}))?\\b${compoundMinTrail}`, 'gi'),
     (_, period, prep, hr, min) => {
