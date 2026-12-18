@@ -30,8 +30,6 @@ function parseArgs(argv) {
 }
 
 async function resolveMatch(conn, row, tripDay, endTimes) {
-  const linked = await mileageService.loadWorkedNonTestJob(conn, row.job_id);
-  if (linked) return linked;
   if (row.end_lat == null || row.end_lng == null) return null;
   const eventTime = row.bouncie_trip_id ? (endTimes.get(String(row.bouncie_trip_id)) || null) : null;
   return mileageService.matchTripToJob(parseFloat(row.end_lat), parseFloat(row.end_lng), tripDay, {

@@ -358,23 +358,35 @@ describe('revertAutoJobMatchedTrips & POST /admin/mileage/revert-auto-job-match'
 });
 
 describe('backfill-auto-job-match-mileage CLI', () => {
-  test('defaults to dry-run and writes nothing without --apply', async () => {
+  test('defaults to dry-run, revalidates legacy rows via coords + eventTime, and writes nothing without --apply', async () => {
     expect(parseArgs([])).toEqual({ apply: false, includeUnmatched: false, since: null, until: null });
     const rowsChain = makeChain([
       {
         id: 'ml-hist-1', trip_date: '2026-11-10', distance_miles: 10, job_id: 'job-1',
-        customer_id: 'cust-1', technician_id: 'tech-1', equipment_id: 'eq-1',
+        bouncie_trip_id: 'bt-1', vehicle_id: 'imei-1', customer_id: 'cust-1', technician_id: 'tech-1', equipment_id: 'eq-1',
+        end_lat: 27.43, end_lng: -82.41, purpose: 'unclassified', classification_method: 'job_match_suggested',
+      },
+      {
+        id: 'ml-hist-stale', trip_date: '2026-11-10', distance_miles: 6, job_id: 'job-1',
+        bouncie_trip_id: 'bt-late', vehicle_id: 'imei-1', customer_id: 'cust-1', technician_id: 'tech-1', equipment_id: 'eq-1',
         end_lat: 27.43, end_lng: -82.41, purpose: 'unclassified', classification_method: 'job_match_suggested',
       },
     ]);
     const fencesChain = makeChain([]);
-    const jobChain = makeChain([{
-      job_id: 'job-1', customer_id: 'cust-1', status: 'completed',
+    // 2026-11-10 10:00 EST = 15:00Z (in window); 2026-11-10 20:00 EST = 2026-11-11T01:00Z (>4h outside 09:00-11:00 window!)
+    const webhookLogChain = makeChain([
+      { payload: { transactionId: 'bt-1', end: { timestamp: '2026-11-10T15:00:00Z' } } },
+      { payload: { transactionId: 'bt-late', end: { timestamp: '2026-11-11T01:00:00Z' } } },
+    ]);
+    const svcRow = {
+      job_id: 'job-1', customer_id: 'cust-1', technician_id: 'tech-1', status: 'completed',
+      window_start: '09:00:00', window_end: '11:00:00',
       first_name: 'Pat', last_name: 'Sample', email: 'pat@example.com', phone: '9415550199',
-    }]);
-    const calls = [rowsChain, fencesChain, jobChain];
+      latitude: 27.43, longitude: -82.41,
+    };
+    const calls = [rowsChain, fencesChain, webhookLogChain, makeChain([svcRow]), makeChain([svcRow])];
     const conn = jest.fn(() => calls.shift());
     const result = await runBackfill(conn, { apply: false });
-    expect(result).toMatchObject({ apply: false, scanned: 1, eligible: 1, updated: 0, miles: 10, deduction: 7.6 });
+    expect(result).toMatchObject({ apply: false, scanned: 2, eligible: 1, skippedUnworked: 1, updated: 0, miles: 10, deduction: 7.6 });
   });
 });
