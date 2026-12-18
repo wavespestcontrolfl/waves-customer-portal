@@ -106,7 +106,8 @@ export function oneTapVisitCompletionBody({
 }) {
   const active = rows.filter((row) => row.active);
   const rawNote = form.note.trim();
-  const captions = photoCaptionsOf(visitPhotos.photos);
+  const photosConfirmed = readAnswered(visitPhotos);
+  const captions = photosConfirmed ? photoCaptionsOf(visitPhotos.photos) : [];
   return {
     visitOutcome: 'completed',
     ...(visitIdentity ? { expectedVisit: visitIdentity } : {}),
@@ -151,7 +152,7 @@ export function oneTapVisitCompletionBody({
       })),
     },
     ...(promiseMarks.length ? { promiseMarks } : {}),
-    ...(readAnswered(visitPhotos) ? { photoCaptionsSeen: captions } : {}),
+    ...(photosConfirmed ? { photoCaptionsSeen: captions } : {}),
     techTips: techTipsOf(form, tipsAvailable),
     ...(form.blogPost ? { blogPostId: form.blogPost.id } : {}),
     ...customerText,

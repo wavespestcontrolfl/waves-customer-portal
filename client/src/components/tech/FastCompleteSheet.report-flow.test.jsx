@@ -647,8 +647,8 @@ describe('generate and read', () => {
     await waitFor(() => expect(screen.queryByText('Paired from tip')).toBeNull());
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('WHAT WE FOUND');
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await screen.findByText('What we found');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
     await screen.findByRole('button', { name: 'Remove tip' });
     expect(screen.queryByText('Paired from tip')).toBeNull();
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();

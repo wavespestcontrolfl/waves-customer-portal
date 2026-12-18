@@ -306,13 +306,20 @@ async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas,
   return normalizeWriterOutcome(res, svc.id);
 }
 
+function hasConfirmedPhotoCaptions(nextBody, autoCtx) {
+  if (require('../config/feature-gates').reportPhotoContentLive?.() !== true) return false;
+  if (!Array.isArray(nextBody?.photoCaptionsSeen)) return false;
+  const seen = nextBody.photoCaptionsSeen.filter((c) => typeof c === 'string' && c.trim().length > 0);
+  const captions = asList(autoCtx?.photoCaptions).filter((c) => typeof c === 'string' && c.trim().length > 0);
+  return seen.length > 0 && captions.length === seen.length && captions.every((c, i) => c === seen[i]);
+}
+
 async function generateAutoReportBody({
   knex, svc, actor, autoCtx, rawNote, extracted, cleanNoteFn, generateReportFn, buildDeterministicFn, screenFallbackFn,
 }) {
   const { nextBody, areas, actions, observations } = extracted;
   const hasFullNote = countNoteWords(rawNote) >= MIN_AI_REPORT_WORDS;
-  const photoContentLive = require('../config/feature-gates').reportPhotoContentLive?.() === true;
-  const hasPhotoCaptions = photoContentLive && asList(autoCtx?.photoCaptions).some((c) => typeof c === 'string' && c.trim().length > 0);
+  const hasPhotoCaptions = hasConfirmedPhotoCaptions(nextBody, autoCtx);
   const ownNoteLive = !autoCtx.mode && require('../config/feature-gates').reportOwnNoteLive();
 
   if (ownNoteLive) {

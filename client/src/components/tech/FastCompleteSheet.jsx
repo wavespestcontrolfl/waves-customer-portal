@@ -2217,13 +2217,14 @@ function ReportFlowForm({
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
   const [blogPairedPostId, setBlogPairedPostId] = useState(null);
-  const blogManualTouchedRef = useRef(false);
+  const blogManualTouchedRef = useRef(Boolean(service?.restoredFromUndo));
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;
   const visitPromises = useVisitPromises({ base, request });
   const blog = useBlogPostOffer({ base, request });
+  useReconcileTipBlog({ blogAvailable: blog.available, tipId: form.tipId, blogPost: form.blogPost, blogPosts: diagUi.tips?.blogPosts, manualBlogTouchedRef: blogManualTouchedRef, setForm, onBlogPairedPostId: setBlogPairedPostId });
   // A description saved or a photo removed in the note's box reads the
   // photos again, as closing the photo manager does.
   const [photoReloads, setPhotoReloads] = useState(0);
@@ -2706,10 +2707,6 @@ function useReconcileTipBlog({ blogAvailable, tipId, blogPost, blogPosts, manual
 }
 
 function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustomTip, blogPairedPostId, onBlogPairedPostId, manualBlogTouchedRef, locked, mic }) {
-  useReconcileTipBlog({
-    blogAvailable: blog.available, tipId: form.tipId, blogPost: form.blogPost, blogPosts: tips?.blogPosts,
-    manualBlogTouchedRef, setForm, onBlogPairedPostId,
-  });
   const handlePickTip = (id) => {
     const next = applyTipPickWithBlog(form, id, {
       blogPosts: tips?.blogPosts,
