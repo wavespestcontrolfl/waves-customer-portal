@@ -9,6 +9,7 @@ const mockLimit = jest.fn();
 const mockDb = jest.fn(() => {
   const b = {
     where: jest.fn(() => b),
+    orderBy: jest.fn(() => b),
     select: jest.fn(() => b),
     limit: (...a) => mockLimit(...a),
     update: (...a) => mockUpdate(...a),
@@ -45,6 +46,35 @@ describe('verifyPaidClicksWithGoogle & purgeExpiredPaidClicks', () => {
       google_verified: true,
       google_campaign_id: '22594274874',
       google_device: 'MOBILE',
+    });
+  });
+
+  test('keyset-paginates past a full 1,000-row batch so unmatched rows cannot starve newer clicks', async () => {
+    const page1 = Array.from({ length: 1000 }, (_, i) => ({
+      id: i + 1,
+      gclid: `UNMATCHED_GCLID_${String(i).padStart(4, '0')}`,
+      clicked_at: '2026-12-16T15:00:00.000Z',
+    }));
+    const page2 = [
+      { id: 1001, gclid: 'Cj0KCQiRealMatchAfterBatch1001', clicked_at: '2026-12-16T19:00:00.000Z' },
+    ];
+    mockLimit.mockResolvedValueOnce(page1).mockResolvedValueOnce(page2);
+    const customer = {
+      query: jest.fn(async (gaql) => (
+        gaql.includes('Cj0KCQiRealMatchAfterBatch1001')
+          ? [{ click_view: { gclid: 'Cj0KCQiRealMatchAfterBatch1001' }, campaign: { id: 22594274874 }, segments: { device: 'DESKTOP' } }]
+          : []
+      )),
+    };
+    mockUpdate.mockResolvedValueOnce(1);
+
+    const out = await PaidClicks.verifyPaidClicksWithGoogle(customer, NOW);
+    expect(out).toEqual({ checked: 1001, verified: 1 });
+    expect(mockLimit).toHaveBeenCalledTimes(2);
+    expect(mockUpdate).toHaveBeenCalledWith({
+      google_verified: true,
+      google_campaign_id: '22594274874',
+      google_device: 'DESKTOP',
     });
   });
 

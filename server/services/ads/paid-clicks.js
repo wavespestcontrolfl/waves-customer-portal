@@ -15,6 +15,8 @@ const { etDateString, addETDays, parseETDateTime } = require('../../utils/dateti
 
 const REPEAT_IP_WINDOW_DAYS = 7;
 const VERIFY_LOOKBACK_DAYS = 3;
+const VERIFY_PAGE_SIZE = 1000;
+const MAX_VERIFY_ROWS = 10000;
 const VERIFY_CHUNK_SIZE = 200;
 const DEFAULT_RETENTION_DAYS = 60;
 const MAX_REPEAT_IPS = 20;
@@ -60,19 +62,33 @@ async function verifyPaidClicksWithGoogle(customer, now = new Date()) {
 
   const sinceDay = etDateString(addETDays(now, -VERIFY_LOOKBACK_DAYS));
   const sinceInstant = parseETDateTime(`${sinceDay}T00:00`);
-  const unverified = await db('ad_paid_clicks')
-    .where('google_verified', false)
-    .where('clicked_at', '>=', sinceInstant)
-    .select('id', 'gclid', 'clicked_at')
-    .limit(1000);
-  if (!unverified.length) return { checked: 0, verified: 0 };
-
   const byDay = new Map();
-  for (const row of unverified) {
-    const day = etDateString(new Date(row.clicked_at));
-    if (!byDay.has(day)) byDay.set(day, new Set());
-    byDay.get(day).add(row.gclid);
+  let checked = 0;
+  let lastId = 0;
+
+  // Keyset-paginate across the full 3-day window (bounded by MAX_VERIFY_ROWS,
+  // comfortably above 3 * 2,000 daily cap) so unmatched GCLIDs cannot starve
+  // newer legitimate clicks.
+  while (checked < MAX_VERIFY_ROWS) {
+    const pageLimit = Math.min(VERIFY_PAGE_SIZE, MAX_VERIFY_ROWS - checked);
+    const page = await db('ad_paid_clicks')
+      .where('google_verified', false)
+      .where('clicked_at', '>=', sinceInstant)
+      .where('id', '>', lastId)
+      .orderBy('id', 'asc')
+      .select('id', 'gclid', 'clicked_at')
+      .limit(pageLimit);
+    if (!page.length) break;
+    checked += page.length;
+    lastId = page[page.length - 1].id;
+    for (const row of page) {
+      const day = etDateString(new Date(row.clicked_at));
+      if (!byDay.has(day)) byDay.set(day, new Set());
+      byDay.get(day).add(row.gclid);
+    }
+    if (page.length < pageLimit) break;
   }
+  if (!checked) return { checked: 0, verified: 0 };
 
   let verified = 0;
   for (const [day, gclidSet] of byDay.entries()) {
@@ -81,7 +97,7 @@ async function verifyPaidClicksWithGoogle(customer, now = new Date()) {
       verified += await verifyDayChunk(customer, day, gclids.slice(i, i + VERIFY_CHUNK_SIZE));
     }
   }
-  return { checked: unverified.length, verified };
+  return { checked, verified };
 }
 
 async function readRepeatPaidClickIps(now = new Date()) {
