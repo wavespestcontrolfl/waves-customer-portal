@@ -118,7 +118,7 @@ it('renders invoice status badge, Load more pagination button, and EOD unbilled/
             { id: 'u-1', customerName: 'Pat Unbilled', serviceType: 'Lawn Care', scheduledDate: '2026-12-10', estimatedPrice: 149, href: '/admin/dispatch?tab=schedule&date=2026-12-10' },
           ],
           ambiguousCharges: [
-            { id: 'a-1', invoiceNumber: 'WPC-900', customerName: 'Sam Stuck', amount: 129, href: '/admin/invoices?search=WPC-900' },
+            { id: 'a-1', invoiceNumber: 'WPC-900', customerName: 'Sam Stuck', amount: 129, href: '/admin/invoices?invoice=inv-900' },
           ],
         }}
       />
@@ -129,4 +129,34 @@ it('renders invoice status badge, Load more pagination button, and EOD unbilled/
   expect(screen.getByRole('button', { name: 'Oldest first' })).toBeInTheDocument();
   expect(screen.getByText(/Completed self-pay stops without an invoice/)).toBeInTheDocument();
   expect(screen.getByText(/Verify each invoice in Stripe Dashboard/)).toBeInTheDocument();
+});
+
+it('expands reconciliation rows beyond 6 and renders explicit section errors instead of empty lists', () => {
+  const sevenUnbilled = Array.from({ length: 7 }, (_, i) => ({
+    id: `u-${i + 1}`,
+    customerName: `Customer ${i + 1}`,
+    serviceType: 'Lawn Care',
+    scheduledDate: '2026-12-10',
+    estimatedPrice: 100 + i,
+    href: '/admin/dispatch?tab=schedule&date=2026-12-10',
+  }));
+  render(
+    <MemoryRouter>
+      <StaleVisitsCard
+        data={{
+          total: 0,
+          visits: [],
+          unbilledCompleted: sevenUnbilled,
+          ambiguousCharges: [],
+          ambiguousChargesError: 'Stuck card charges could not be loaded.',
+          invoiceStatusUnavailable: true,
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByText('Customer 7')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Show all (7)' }));
+  expect(screen.getByText('Customer 7')).toBeInTheDocument();
+  expect(screen.getByText('Stuck card charges could not be loaded.')).toBeInTheDocument();
+  expect(screen.getByText('Invoice status badges could not be loaded right now.')).toBeInTheDocument();
 });

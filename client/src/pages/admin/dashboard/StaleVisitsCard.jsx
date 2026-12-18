@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
 import { ArrowRight } from "lucide-react";
 import { RowLink } from "./RowLink";
@@ -70,22 +70,48 @@ function StaleVisitRow({ item, inReviewWindow }) {
   );
 }
 
-function EodExtraList({ title, hint, tone, rows, valueKey }) {
+const EXTRA_PREVIEW_LIMIT = 6;
+
+function EodExtraList({ title, hint, tone, rows, valueKey, error, onRetry, fullListHref, fullListLabel }) {
+  const [expanded, setExpanded] = useState(false);
+  if (error) {
+    return (
+      <ActionFeedback error onRetry={onRetry}>
+        {error}
+      </ActionFeedback>
+    );
+  }
   if (!rows.length) return null;
   const styles = tone === "rose"
     ? { box: "border-rose-200 bg-rose-50/70", title: "text-rose-900", row: "border-rose-200/80 hover:bg-rose-50/40", val: "text-rose-900" }
     : { box: "border-amber-200 bg-amber-50/70", title: "text-amber-900", row: "border-amber-200/80 hover:bg-amber-50/40", val: "text-amber-900" };
+  const visible = expanded ? rows : rows.slice(0, EXTRA_PREVIEW_LIMIT);
+  const canExpand = rows.length > EXTRA_PREVIEW_LIMIT;
   return (
     <div className={`rounded-sm border p-2.5 ${styles.box}`}>
-      <div className={`text-ui-caption font-semibold ${styles.title} mb-1`}>{title}: {rows.length}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <div className={`text-ui-caption font-semibold ${styles.title}`}>{title}: {rows.length}</div>
+        <div className="flex items-center gap-2">
+          {canExpand && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => setExpanded((v) => !v)}>
+              {expanded ? "Show fewer" : `Show all (${rows.length})`}
+            </Button>
+          )}
+          {fullListHref && (
+            <RowLink href={fullListHref} className="text-ui-caption font-medium underline text-ink-secondary hover:text-zinc-900">
+              {fullListLabel}
+            </RowLink>
+          )}
+        </div>
+      </div>
       {hint && <div className="text-ui-caption text-rose-800 mb-1.5">{hint}</div>}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
-        {rows.slice(0, 6).map((row) => (
+        {visible.map((row) => (
           <RowLink key={row.id} href={row.href} className={`flex min-h-9 items-center justify-between gap-2 rounded-sm bg-white px-2.5 py-1.5 text-ui-caption text-zinc-900 no-underline border ${styles.row}`}>
             <span className="truncate">
               <span className="font-medium">{row.invoiceNumber || row.customerName}</span>
               {" · "}
-              {row.invoiceNumber ? row.customerName : `${row.serviceType} · ${row.scheduledDate}`}
+              {row.invoiceNumber ? row.customerName : `${row.serviceType} · ${row.scheduledDate || "unscheduled"}`}
             </span>
             <span className={`u-nums font-medium whitespace-nowrap ${styles.val}`}>${Number(row[valueKey] || 0).toFixed(2)}</span>
           </RowLink>
@@ -95,17 +121,32 @@ function EodExtraList({ title, hint, tone, rows, valueKey }) {
   );
 }
 
-function EodExtrasSection({ unbilledCompleted, ambiguousCharges }) {
-  if (!unbilledCompleted.length && !ambiguousCharges.length) return null;
+function EodExtrasSection({
+  unbilledCompleted, unbilledCompletedError, ambiguousCharges, ambiguousChargesError, onRetry,
+}) {
+  if (!unbilledCompleted.length && !ambiguousCharges.length && !unbilledCompletedError && !ambiguousChargesError) {
+    return null;
+  }
   return (
     <div className="mt-3 space-y-2 border-t border-zinc-200 pt-3">
-      <EodExtraList title="Completed self-pay stops without an invoice (last 30d)" tone="amber" rows={unbilledCompleted} valueKey="estimatedPrice" />
+      <EodExtraList
+        title="Completed self-pay stops without an invoice (last 30d)"
+        tone="amber"
+        rows={unbilledCompleted}
+        valueKey="estimatedPrice"
+        error={unbilledCompletedError}
+        onRetry={onRetry}
+        fullListHref="/admin/billing-recovery"
+        fullListLabel="Open Billing Recovery"
+      />
       <EodExtraList
         title="Stuck card charges without a Stripe PaymentIntent (>30m)"
         hint="Verify each invoice in Stripe Dashboard before re-charging. No automatic retry is run."
         tone="rose"
         rows={ambiguousCharges}
         valueKey="amount"
+        error={ambiguousChargesError}
+        onRetry={onRetry}
       />
     </div>
   );
@@ -133,17 +174,34 @@ function StaleVisitsFeedback({ data, error, pending, onRetry }) {
 }
 
 function mergeStaleVisitsPage(base, res, append) {
-  const nextVisits = Array.isArray(res?.visits) ? res.visits : [];
-  const prior = Array.isArray(base?.visits) ? base.visits : [];
+  const src = base || {};
+  const next = res || {};
+  const nextVisits = Array.isArray(next.visits) ? next.visits : [];
+  const prior = Array.isArray(src.visits) ? src.visits : [];
   const mergedVisits = append
     ? [...prior, ...nextVisits.filter((v) => !prior.some((e) => e.id === v.id))]
     : nextVisits;
   return {
-    ...base,
-    ...res,
+    ...src,
+    ...next,
     visits: mergedVisits,
-    unbilledCompleted: res?.unbilledCompleted ?? base?.unbilledCompleted ?? [],
-    ambiguousCharges: res?.ambiguousCharges ?? base?.ambiguousCharges ?? [],
+    unbilledCompleted: next.unbilledCompleted ?? src.unbilledCompleted ?? [],
+    ambiguousCharges: next.ambiguousCharges ?? src.ambiguousCharges ?? [],
+  };
+}
+
+function mergeDashboardRefresh(prev, fresh) {
+  if (!fresh) return null;
+  if (!prev) return null;
+  return {
+    ...prev,
+    total: fresh.total ?? prev.total,
+    recentCount: fresh.recentCount ?? prev.recentCount,
+    unbilledCompleted: fresh.unbilledCompleted ?? prev.unbilledCompleted,
+    unbilledCompletedError: fresh.unbilledCompletedError ?? null,
+    ambiguousCharges: fresh.ambiguousCharges ?? prev.ambiguousCharges,
+    ambiguousChargesError: fresh.ambiguousChargesError ?? null,
+    invoiceStatusUnavailable: fresh.invoiceStatusUnavailable ?? prev.invoiceStatusUnavailable,
   };
 }
 
@@ -151,23 +209,25 @@ function useStaleVisitsPaging(data) {
   const [override, setOverride] = useState(null);
   const [paging, setPaging] = useState(false);
   const [pageError, setPageError] = useState(null);
+  const reqIdRef = useRef(0);
 
   useEffect(() => {
-    setOverride(null);
-    setPageError(null);
+    setOverride((prev) => mergeDashboardRefresh(prev, data));
   }, [data]);
 
   async function loadPage({ nextSort, nextOffset, append }) {
+    const reqId = ++reqIdRef.current;
     setPaging(true);
     setPageError(null);
     try {
       const qs = new URLSearchParams({ sort: nextSort, limit: String(PAGE_SIZE), offset: String(nextOffset) });
       const res = await adminFetch(`/admin/command-center/stale-visits?${qs.toString()}`);
+      if (reqId !== reqIdRef.current) return;
       setOverride((prev) => mergeStaleVisitsPage(prev || data || {}, res, append));
     } catch {
-      setPageError("Could not load more overdue visits.");
+      if (reqId === reqIdRef.current) setPageError("Could not load more overdue visits.");
     } finally {
-      setPaging(false);
+      if (reqId === reqIdRef.current) setPaging(false);
     }
   }
 
@@ -200,22 +260,31 @@ function StaleVisitsHeader({ activeData, hasVisits, sort, paging, recentCount, r
   );
 }
 
+function asList(val) {
+  return Array.isArray(val) ? val : [];
+}
+
 function normalizeStaleData(activeData) {
-  const visits = Array.isArray(activeData?.visits) ? activeData.visits : [];
-  const unbilledCompleted = Array.isArray(activeData?.unbilledCompleted) ? activeData.unbilledCompleted : [];
-  const ambiguousCharges = Array.isArray(activeData?.ambiguousCharges) ? activeData.ambiguousCharges : [];
-  const { total, reviewWindowDays, recentCount } = staleVisitsCounts(activeData, visits);
-  const sort = activeData?.sort === "oldest" ? "oldest" : "newest";
+  const src = activeData || {};
+  const visits = asList(src.visits);
+  const unbilledCompleted = asList(src.unbilledCompleted);
+  const ambiguousCharges = asList(src.ambiguousCharges);
+  const { total, reviewWindowDays, recentCount } = staleVisitsCounts(src, visits);
+  const hasContent = visits.length + unbilledCompleted.length + ambiguousCharges.length > 0;
+  const hasSectionError = Boolean(src.unbilledCompletedError || src.ambiguousChargesError);
   return {
     visits,
     unbilledCompleted,
+    unbilledCompletedError: src.unbilledCompletedError || null,
     ambiguousCharges,
+    ambiguousChargesError: src.ambiguousChargesError || null,
+    invoiceStatusUnavailable: Boolean(src.invoiceStatusUnavailable),
     total,
     reviewWindowDays,
     recentCount,
-    sort,
-    isEmpty: !visits.length && !unbilledCompleted.length && !ambiguousCharges.length,
-    hasMore: activeData?.hasMore === true || total > visits.length,
+    sort: src.sort === "oldest" ? "oldest" : "newest",
+    isEmpty: !hasContent && !hasSectionError,
+    hasMore: src.hasMore === true || total > visits.length,
   };
 }
 
@@ -256,6 +325,11 @@ export default function StaleVisitsCard({ data, error, pending = false, onRetry 
       <CardBody>
         <StaleVisitsFeedback data={activeData} error={error} pending={pending} onRetry={onRetry} />
         {pageError && <ActionFeedback error className="mb-2">{pageError}</ActionFeedback>}
+        {view.invoiceStatusUnavailable && (
+          <ActionFeedback error onRetry={onRetry} className="mb-2">
+            Invoice status badges could not be loaded right now.
+          </ActionFeedback>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           {view.visits.map((item) => (
             <StaleVisitRow key={item.id} item={item} inReviewWindow={isInsideReviewWindow(item, view.reviewWindowDays)} />
@@ -269,7 +343,13 @@ export default function StaleVisitsCard({ data, error, pending = false, onRetry 
           paging={paging}
           onLoadMore={() => loadPage({ nextSort: view.sort, nextOffset: view.visits.length, append: true })}
         />
-        <EodExtrasSection unbilledCompleted={view.unbilledCompleted} ambiguousCharges={view.ambiguousCharges} />
+        <EodExtrasSection
+          unbilledCompleted={view.unbilledCompleted}
+          unbilledCompletedError={view.unbilledCompletedError}
+          ambiguousCharges={view.ambiguousCharges}
+          ambiguousChargesError={view.ambiguousChargesError}
+          onRetry={onRetry}
+        />
       </CardBody>
     </UiSurface>
   );

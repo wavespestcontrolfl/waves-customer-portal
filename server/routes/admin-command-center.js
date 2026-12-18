@@ -1,11 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const { LATE_CLOSE_ASK_MAX_DAYS } = require('../services/review-visit-day');
 const { applyStaleVisitEligibility } = require('../services/stale-visit-sweep');
-const { INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
 const {
   syncCommandCenterAlerts,
   applyAlertLifecycle,
@@ -418,70 +418,76 @@ const UNBILLED_LOOKBACK_DAYS = 30;
 const AMBIGUOUS_CHARGE_MIN_AGE_MS = 30 * 60 * 1000;
 const DEAD_INVOICE_STATUSES = ['void', 'cancelled', 'canceled'];
 
-async function loadInvoiceStatusByVisitIds(visitIds) {
-  const byVisit = new Map();
-  if (!visitIds.length) return byVisit;
-  try {
-    const rows = await db('invoices')
-      .whereIn('scheduled_service_id', visitIds)
-      .whereNotIn('status', DEAD_INVOICE_STATUSES)
-      .orderBy('created_at', 'desc')
-      .select('id', 'scheduled_service_id', 'status');
-    for (const r of rows || []) {
-      const key = String(r.scheduled_service_id);
-      if (!byVisit.has(key)) byVisit.set(key, { id: r.id, status: r.status });
-    }
-  } catch {
-    // Best-effort badge enrichment; stale-visit list stays available even if invoice read fails.
-  }
-  return byVisit;
+function recordVisitInvoiceMatch(byVisit, visitId, inv) {
+  if (!visitId) return;
+  const key = String(visitId);
+  if (!byVisit.has(key)) byVisit.set(key, inv);
 }
 
-async function loadUnbilledCompletedVisits(today, lookbackStart) {
+async function loadInvoiceStatusByVisitIds(visitRows) {
+  const byVisit = new Map();
+  const visitIds = visitRows.map((r) => r.id).filter(Boolean);
+  if (!visitIds.length) return { ok: true, byVisit };
+  const combinedToVisits = new Map();
+  for (const r of visitRows) {
+    if (!r.first_application_invoice_id) continue;
+    const invKey = String(r.first_application_invoice_id);
+    const list = combinedToVisits.get(invKey) || [];
+    list.push(r.id);
+    combinedToVisits.set(invKey, list);
+  }
+  const combinedIds = [...combinedToVisits.keys()];
   try {
-    const query = db('scheduled_services as s')
-      .leftJoin('customers as c', 's.customer_id', 'c.id')
-      .where('s.status', 'completed')
-      .where('s.scheduled_date', '>=', lookbackStart)
-      .where('s.scheduled_date', '<=', today)
-      .whereRaw('COALESCE(s.estimated_price, 0) > 0')
-      .whereRaw('COALESCE(s.is_callback, false) = false')
-      .whereNull('s.payer_id')
-      .whereRaw('(c.payer_id IS NULL OR COALESCE(s.self_pay_override, false) = true)')
-      .whereRaw("COALESCE(s.prepaid_method, '') <> 'annual_prepay_invoice'")
-      .whereNotExists(function hasOwnInvoice() {
-        this.select(db.raw('1')).from('invoices as i')
-          .leftJoin('service_records as sr', 'sr.id', 'i.service_record_id')
-          .whereRaw('COALESCE(i.scheduled_service_id, sr.scheduled_service_id) = s.id')
-          .whereNotIn('i.status', DEAD_INVOICE_STATUSES);
+    const rows = await db('invoices as i')
+      .leftJoin('service_records as sr', 'sr.id', 'i.service_record_id')
+      .whereNotIn('i.status', DEAD_INVOICE_STATUSES)
+      .where((q) => {
+        q.whereIn('i.scheduled_service_id', visitIds)
+          .orWhereIn('sr.scheduled_service_id', visitIds);
+        if (combinedIds.length) q.orWhereIn('i.id', combinedIds);
       })
-      .whereNotExists(function hasCombinedInvoice() {
-        this.select(db.raw('1')).from('invoices as fi')
-          .whereRaw('fi.id = s.first_application_invoice_id')
-          .whereNotIn('fi.status', DEAD_INVOICE_STATUSES);
-      });
-    if (INTERNAL_TEST_CUSTOMER_IDS.length) {
-      query.where((q) => q.whereNull('s.customer_id').orWhereNotIn('s.customer_id', INTERNAL_TEST_CUSTOMER_IDS));
+      .orderBy('i.created_at', 'desc')
+      .select('i.id', 'i.scheduled_service_id', 'sr.scheduled_service_id as sr_scheduled_service_id', 'i.status');
+    for (const r of rows || []) {
+      const inv = { id: r.id, status: r.status };
+      recordVisitInvoiceMatch(byVisit, r.scheduled_service_id, inv);
+      recordVisitInvoiceMatch(byVisit, r.sr_scheduled_service_id, inv);
+      for (const vid of combinedToVisits.get(String(r.id)) || []) {
+        recordVisitInvoiceMatch(byVisit, vid, inv);
+      }
     }
-    const rows = await query
-      .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.estimated_price', 'c.first_name', 'c.last_name')
-      .orderBy('s.scheduled_date', 'desc')
-      .orderBy('s.id', 'desc')
-      .limit(50);
-    return (rows || []).map((row) => {
-      const scheduledDate = dateOnly(row.scheduled_date);
-      return {
-        id: row.id,
+    return { ok: true, byVisit };
+  } catch (err) {
+    logger.warn(`[command-center] stale-visit invoice badge lookup failed: ${err.message}`);
+    return { ok: false, byVisit };
+  }
+}
+
+async function loadUnbilledCompletedVisits() {
+  try {
+    const { listUninvoicedLeaks } = require('./admin-billing-recovery');
+    const result = await listUninvoicedLeaks(UNBILLED_LOOKBACK_DAYS);
+    const combined = [...(result?.leaks || []), ...(result?.needs_review || [])];
+    const seen = new Set();
+    const items = [];
+    for (const row of combined) {
+      const id = row.scheduled_service_id;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      items.push({
+        id,
         customerId: row.customer_id,
-        customerName: customerName(row),
+        customerName: row.customer || 'Unknown customer',
         serviceType: row.service_type || 'Scheduled service',
-        scheduledDate,
-        estimatedPrice: Number(row.estimated_price || 0),
-        href: dispatchDayHref(scheduledDate),
-      };
-    });
-  } catch {
-    return [];
+        scheduledDate: row.scheduled_date || null,
+        estimatedPrice: Number(row.price || 0),
+        href: row.scheduled_date ? dispatchDayHref(row.scheduled_date) : '/admin/billing-recovery',
+      });
+    }
+    return { items, error: null };
+  } catch (err) {
+    logger.warn(`[command-center] unbilled completed stops load failed: ${err.message}`);
+    return { items: [], error: 'Unbilled completed stops could not be loaded.' };
   }
 }
 
@@ -491,16 +497,17 @@ async function loadAmbiguousNullPiCharges(now) {
     const rows = await db('stripe_invoice_charge_attempts as a')
       .join('invoices as i', 'a.invoice_id', 'i.id')
       .leftJoin('customers as c', 'i.customer_id', 'c.id')
-      .where('a.status', 'ambiguous')
+      .where((q) => {
+        q.where('a.status', 'ambiguous')
+          .orWhere((sub) => sub.where('a.status', 'claimed').whereNotNull('a.submitted_at'));
+      })
       .whereNull('a.resolved_at')
       .whereNull('a.stripe_payment_intent_id')
       .where('a.created_at', '<', cutoff)
       .orderBy('a.created_at', 'asc')
-      .limit(25)
       .select('a.id', 'a.invoice_id', 'a.amount', 'a.error_message', 'a.created_at', 'i.invoice_number', 'i.customer_id', 'c.first_name', 'c.last_name');
-    return (rows || []).map((row) => {
+    const items = (rows || []).map((row) => {
       const createdMs = row.created_at ? new Date(row.created_at).getTime() : now.getTime();
-      const search = encodeURIComponent(row.invoice_number || row.invoice_id || '');
       return {
         id: row.id,
         invoiceId: row.invoice_id,
@@ -511,22 +518,29 @@ async function loadAmbiguousNullPiCharges(now) {
         createdAt: row.created_at,
         minutesStuck: Math.max(0, Math.round((now.getTime() - createdMs) / 60000)),
         guidance: 'Verify in Stripe Dashboard first before re-charging — no automatic retry or blind unlock.',
-        href: `/admin/invoices?search=${search}`,
+        href: invoiceHref({ id: row.invoice_id }),
       };
     });
-  } catch {
-    return [];
+    return { items, error: null };
+  } catch (err) {
+    logger.warn(`[command-center] ambiguous null-PI charges load failed: ${err.message}`);
+    return { items: [], error: 'Stuck card charges could not be loaded.' };
   }
 }
 
 async function getEodReconciliationExtras(now = new Date()) {
-  const today = etDateString(now);
-  const lookbackStart = etDateString(addETDays(now, -UNBILLED_LOOKBACK_DAYS));
-  const [unbilledCompleted, ambiguousCharges] = await Promise.all([
-    loadUnbilledCompletedVisits(today, lookbackStart),
+  const [unbilled, ambiguous] = await Promise.all([
+    loadUnbilledCompletedVisits(),
     loadAmbiguousNullPiCharges(now),
   ]);
-  return { unbilledCompleted, ambiguousCharges };
+  return {
+    unbilledCompleted: unbilled.items,
+    unbilledCompletedTotal: unbilled.items.length,
+    unbilledCompletedError: unbilled.error,
+    ambiguousCharges: ambiguous.items,
+    ambiguousChargesTotal: ambiguous.items.length,
+    ambiguousChargesError: ambiguous.error,
+  };
 }
 
 // Past-dated open visits (pending/confirmed/en_route/on_site) — the backlog the
@@ -539,7 +553,6 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
   const safeLimit = Math.min(Math.max(1, Number(limit) || STALE_VISIT_LIST_LIMIT), STALE_VISIT_MAX_LIMIT);
   const safeOffset = Math.max(0, Number(offset) || 0);
   const safeSort = sort === 'oldest' ? 'oldest' : 'newest';
-  const dir = safeSort === 'oldest' ? 'asc' : 'desc';
 
   const base = () => applyStaleVisitEligibility(db('scheduled_services as s'), today, 's');
   const [counts] = await base().select(
@@ -548,20 +561,24 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
   );
   const listQuery = base()
     .leftJoin('customers as c', 's.customer_id', 'c.id')
-    .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.status', 'c.first_name', 'c.last_name')
-    .orderBy('s.scheduled_date', dir)
-    .orderBy('s.id', dir)
-    .limit(safeLimit);
+    .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.status', 's.first_application_invoice_id', 'c.first_name', 'c.last_name');
+  if (safeSort === 'oldest') {
+    listQuery.orderBy('s.scheduled_date', 'asc').orderBy('s.id', 'asc');
+  } else {
+    listQuery.orderBy('s.scheduled_date', 'desc').orderBy('s.id', 'desc');
+  }
+  listQuery.limit(safeLimit);
   if (safeOffset > 0) listQuery.offset(safeOffset);
   const rows = await listQuery;
-  const invoicesByVisit = await loadInvoiceStatusByVisitIds(rows.map((r) => r.id));
+  const invoiceLookup = await loadInvoiceStatusByVisitIds(rows);
 
   const visits = rows.map((row) => {
     const name = customerName(row);
     const scheduledDate = dateOnly(row.scheduled_date);
     const daysOverdue = daysPast(scheduledDate, today);
     const withinReviewWindow = daysOverdue != null && daysOverdue >= 1 && daysOverdue <= LATE_CLOSE_ASK_MAX_DAYS;
-    const inv = invoicesByVisit.get(String(row.id)) || null;
+    const inv = invoiceLookup.byVisit.get(String(row.id)) || null;
+    const invoiceStatus = invoiceLookup.ok ? (inv?.status || 'none') : null;
     return issue({
       id: `${row.id}_stale_visit`,
       type: 'stale_visit',
@@ -581,7 +598,7 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
         daysOverdue,
         withinReviewWindow,
         invoiceId: inv?.id || null,
-        invoiceStatus: inv?.status || 'none',
+        invoiceStatus,
       },
     });
   });
@@ -595,6 +612,7 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
     offset: safeOffset,
     sort: safeSort,
     hasMore: safeOffset + visits.length < total,
+    invoiceStatusUnavailable: !invoiceLookup.ok,
   };
 }
 

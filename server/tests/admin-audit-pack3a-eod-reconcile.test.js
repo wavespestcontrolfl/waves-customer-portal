@@ -83,17 +83,20 @@ describe('Pack 3a — permit-sync consecutive failure office bell', () => {
 });
 
 describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD extras', () => {
-  test('supports oldest-first sort, offset pagination, hasMore, invoiceStatus badges, and read-only unbilled/ambiguous sections', async () => {
+  test('supports oldest-first sort, offset pagination, combined/SR invoice badges, Billing Recovery reuse, stale submitted claims, and explicit read errors', async () => {
     await new Promise((resolve, reject) => {
       jest.isolateModules(() => {
         (async () => {
           const callsByTable = [];
+          let failInvoiceRead = false;
           const makeChain = (table, resolveRows) => {
             const calls = [];
             callsByTable.push({ table, calls });
             const c = {
-              where(...a) { calls.push(['where', ...a]); return c; },
+              where(...a) { calls.push(['where', ...a]); if (typeof a[0] === 'function') a[0].call(c, c); return c; },
+              orWhere(...a) { calls.push(['orWhere', ...a]); if (typeof a[0] === 'function') a[0].call(c, c); return c; },
               whereIn(...a) { calls.push(['whereIn', ...a]); return c; },
+              orWhereIn(...a) { calls.push(['orWhereIn', ...a]); return c; },
               whereNotIn(...a) { calls.push(['whereNotIn', ...a]); return c; },
               whereNull(...a) { calls.push(['whereNull', ...a]); return c; },
               whereNotNull(...a) { calls.push(['whereNotNull', ...a]); return c; },
@@ -107,7 +110,7 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
               limit(...a) { calls.push(['limit', ...a]); return c; },
               offset(...a) { calls.push(['offset', ...a]); return c; },
               select(...a) { calls.push(['select', ...a]); return c; },
-              then(res, rej) { return Promise.resolve(resolveRows(calls)).then(res, rej); },
+              then(res, rej) { return Promise.resolve().then(() => resolveRows(calls)).then(res, rej); },
             };
             return c;
           };
@@ -117,14 +120,20 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
                 if (calls.some(([m, a]) => m === 'select' && a?.__raw?.includes('COUNT(*)'))) {
                   return [{ count: 120, recent_count: 4 }];
                 }
-                if (calls.some(([m, c, v]) => m === 'where' && c === 's.status' && v === 'completed')) {
-                  return [{ id: 'unb-1', customer_id: 'c-9', service_type: 'General Pest', scheduled_date: '2026-12-10', estimated_price: '149.00', first_name: 'Pat', last_name: 'Unbilled' }];
-                }
-                return [{ id: 'v-old', customer_id: 'c-1', service_type: 'Lawn Care', scheduled_date: '2026-11-01', status: 'pending', first_name: 'Sam', last_name: 'Backlog' }];
+                return [
+                  { id: 'v-old', customer_id: 'c-1', service_type: 'Lawn Care', scheduled_date: '2026-11-01', status: 'pending', first_application_invoice_id: null, first_name: 'Sam', last_name: 'Backlog' },
+                  { id: 'v-comb', customer_id: 'c-2', service_type: 'Mosquito', scheduled_date: '2026-11-02', status: 'confirmed', first_application_invoice_id: 'inv-comb-1', first_name: 'Pat', last_name: 'Combined' },
+                ];
               });
             }
-            if (table === 'invoices') {
-              return makeChain(table, () => [{ id: 'inv-draft-1', scheduled_service_id: 'v-old', status: 'draft' }]);
+            if (table === 'invoices as i') {
+              return makeChain(table, () => {
+                if (failInvoiceRead) throw new Error('db timeout');
+                return [
+                  { id: 'inv-draft-1', scheduled_service_id: 'v-old', sr_scheduled_service_id: null, status: 'draft' },
+                  { id: 'inv-comb-1', scheduled_service_id: null, sr_scheduled_service_id: null, status: 'paid' },
+                ];
+              });
             }
             if (table === 'stripe_invoice_charge_attempts as a') {
               return makeChain(table, () => [{
@@ -136,7 +145,12 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
           });
           mockDb.raw = (sql, bindings) => ({ __raw: sql, bindings });
 
+          const listUninvoicedLeaks = jest.fn(async () => ({
+            leaks: [{ scheduled_service_id: 'unb-1', customer_id: 'c-9', customer: 'Pat Unbilled', service_type: 'General Pest', scheduled_date: '2026-12-10', price: 149 }],
+            needs_review: [],
+          }));
           jest.doMock('../models/db', () => mockDb);
+          jest.doMock('../routes/admin-billing-recovery', () => ({ listUninvoicedLeaks }));
           jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
           jest.doMock('../middleware/admin-auth', () => ({
             adminAuthenticate: (_r, _s, n) => n(),
@@ -154,27 +168,43 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
           const page = await __private.getStaleVisits(now, { limit: 25, offset: 50, sort: 'oldest' });
           expect(page.total).toBe(120);
           expect(page.sort).toBe('oldest');
-          expect(page.limit).toBe(25);
-          expect(page.offset).toBe(50);
           expect(page.hasMore).toBe(true);
-          expect(page.visits[0].metadata).toMatchObject({
-            invoiceId: 'inv-draft-1',
-            invoiceStatus: 'draft',
-          });
+          expect(page.invoiceStatusUnavailable).toBe(false);
+          expect(page.visits[0].metadata).toMatchObject({ invoiceId: 'inv-draft-1', invoiceStatus: 'draft' });
+          expect(page.visits[1].metadata).toMatchObject({ invoiceId: 'inv-comb-1', invoiceStatus: 'paid' });
           const listCalls = callsByTable.filter((x) => x.table === 'scheduled_services as s')[1].calls;
           expect(listCalls).toContainEqual(['orderBy', 's.scheduled_date', 'asc']);
           expect(listCalls).toContainEqual(['offset', 50]);
 
           const extras = await __private.getEodReconciliationExtras(now);
+          expect(listUninvoicedLeaks).toHaveBeenCalledWith(30);
+          expect(extras.unbilledCompletedError).toBeNull();
           expect(extras.unbilledCompleted).toEqual([
             expect.objectContaining({ id: 'unb-1', estimatedPrice: 149, customerName: 'Pat Unbilled' }),
           ]);
+          expect(extras.ambiguousChargesError).toBeNull();
           expect(extras.ambiguousCharges).toEqual([
             expect.objectContaining({
               id: 'att-1', invoiceNumber: 'WPC-900', amount: 129,
+              href: '/admin/invoices?invoice=inv-9',
               guidance: expect.stringMatching(/Stripe Dashboard/i),
             }),
           ]);
+          const chargeCalls = callsByTable.find((x) => x.table === 'stripe_invoice_charge_attempts as a').calls;
+          expect(chargeCalls).toContainEqual(['where', 'a.status', 'claimed']);
+          expect(chargeCalls).toContainEqual(['whereNotNull', 'a.submitted_at']);
+
+          // Explicit availability error when invoice lookup fails (must NOT fake 'none')
+          failInvoiceRead = true;
+          const degraded = await __private.getStaleVisits(now, { limit: 25, offset: 0, sort: 'newest' });
+          expect(degraded.invoiceStatusUnavailable).toBe(true);
+          expect(degraded.visits[0].metadata.invoiceStatus).toBeNull();
+
+          // Explicit availability error when Billing Recovery throws
+          listUninvoicedLeaks.mockRejectedValueOnce(new Error('recovery db down'));
+          const failedExtras = await __private.getEodReconciliationExtras(now);
+          expect(failedExtras.unbilledCompletedError).toMatch(/could not be loaded/i);
+          expect(failedExtras.ambiguousCharges).toHaveLength(1);
         })().then(resolve, reject);
       });
     });
