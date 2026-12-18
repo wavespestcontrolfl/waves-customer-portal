@@ -123,9 +123,13 @@ describe('dropUnneededCallCards', () => {
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'home_buyer', status: 'none' })).flags).toEqual(['quote_promised']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'other', status: 'none' })).flags).toEqual(['quote_promised']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'do_not_contact_requested'], ext({ relationship: 'property_manager', status: 'none' })).flags).toEqual(['do_not_contact_requested']);
-    // If the only sibling card was itself dropped (e.g. missing_last_name on file) or is SMS-only (e.g. no_sms_consent_captured), caller_not_authorized stays so the call is never silently lost
+    // If the only sibling card was itself dropped (e.g. missing_last_name on file, noActionCallCards) or is SMS-only (e.g. no_sms_consent_captured), caller_not_authorized stays so the call is never silently lost
     expect(dropUnneededCallCards(['caller_not_authorized', 'missing_last_name'], ext({ relationship: 'property_manager', status: 'none' }), { lastNameOnFile: true }).flags).toEqual(['caller_not_authorized']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'no_sms_consent_captured'], ext({ relationship: 'home_buyer', status: 'none' })).flags).toEqual(['caller_not_authorized', 'no_sms_consent_captured']);
+    expect(dropUnneededCallCards(['caller_not_authorized', 'missing_service_address'], { ...ext({ relationship: 'home_buyer', status: 'none', intent: 'new_service' }), recommended_disposition: 'no_action_needed', meta: { is_voicemail: false } }).flags).toEqual(['caller_not_authorized', 'missing_service_address']);
+    // Quote-promised requested call WITH an explicit scheduling preference/date keeps caller_not_authorized
+    const reqWithDate = { ...ext({ relationship: 'property_manager', status: 'requested' }), scheduling: { status: 'requested', requested_date_range_start: '2026-12-20' } };
+    expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], reqWithDate).flags).toEqual(['caller_not_authorized', 'quote_promised']);
     // Quote-promised requested/offered calls drop caller_not_authorized for non-tenants while keeping quote_promised
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'family_member', status: 'offered' })).flags).toEqual(['quote_promised']);
     expect(dropUnneededCallCards(['caller_not_authorized', 'quote_promised'], ext({ relationship: 'home_buyer', status: 'requested' })).flags).toEqual(['quote_promised']);
@@ -247,6 +251,8 @@ describe('redundantNotConfirmedCards: zero silently lost calls (owner 2026-12-18
       expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status } }, ['quote_promised'])).toEqual([]);
     }
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', requested_date_range_start: '2026-12-20' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', preferred_time_of_day: 'morning' } }, ['quote_promised'])).toEqual([]);
+    expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', blackout_dates: ['2026-12-21'] } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', callback_window_start: '2026-12-20T10:00' } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'estimate_send', scheduling: { status: 'requested', agent_committed_booking: true } }, ['quote_promised'])).toEqual([]);
     expect(redundantNotConfirmedCards({ recommended_disposition: 'complaint_escalated', scheduling: { status: 'requested', caller_accepted_slot: true } }, ['prior_complaint_unresolved'])).toEqual([]);

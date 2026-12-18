@@ -1782,9 +1782,16 @@ function isVoicemailCallRow(call) {
   return [call.answered_by, call.call_outcome].some((v) => String(v || '').toLowerCase() === 'voicemail');
 }
 
+function isUnstampedRecoveredCall(call) {
+  const meta = callMetadataObject(call) || {};
+  if (meta.source !== 'twilio_recording_status_recovered') return false;
+  const rawEnd = meta.ended_at;
+  return !(typeof rawEnd === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(rawEnd) && Number.isFinite(Date.parse(rawEnd)));
+}
+
 function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false } = {}) {
   const row = call || {};
-  if (isReprocess || isVoicemail || isVoicemailCallRow(row)) return false;
+  if (isReprocess || isVoicemail || isVoicemailCallRow(row) || isUnstampedRecoveredCall(row)) return false;
   if (!String(row.direction || '').toLowerCase().startsWith('inbound')) return false;
   return isFreshInboundCall(row, now);
 }

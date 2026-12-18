@@ -177,6 +177,7 @@ describe('engaged-caller quiet-hours bypass (owner 2026-12-18: no 10-min cutoff;
     expect(cardAddCustomerInitiated(freshInbound, now, { isVoicemail: true })).toBe(false);
     expect(cardAddCustomerInitiated({ ...freshInbound, answered_by: 'voicemail' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ ...freshInbound, call_outcome: 'voicemail' }, now)).toBe(false);
+    expect(cardAddCustomerInitiated({ direction: 'inbound', created_at: '2026-12-04T06:14:00.000Z', duration_seconds: 120, metadata: { source: 'twilio_recording_status_recovered' } }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'unknown', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
     expect(cardAddCustomerInitiated({ direction: 'outbound-api', created_at: '2026-12-04T06:15:00.000Z' }, now)).toBe(false);
