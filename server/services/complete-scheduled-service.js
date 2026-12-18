@@ -17904,7 +17904,7 @@ module.exports.buildTerminalSetupFeeNote = buildTerminalSetupFeeNote;
 module.exports.buildTerminalManualBillingBody = buildTerminalManualBillingBody;
 module.exports.productStatusInventoryBlock = productStatusInventoryBlock;
 function selectMoaAlertViolations(result, fallbackMoaGroup = null) {
-  const resolveGroup = (v) => ((v.matchType === 'moa_group' && v.matchValue) ? v.matchValue : (v.moaGroup || fallbackMoaGroup));
+  const resolveGroup = (v) => (v.moaGroup || ((v.matchType === 'moa_group' && v.matchValue) ? v.matchValue : fallbackMoaGroup));
   return [
     ...(result?.blocks || []).map((v) => ({ ...v, alertSeverity: 'critical', alertMoaGroup: resolveGroup(v) })),
     ...(result?.warnings || []).filter((v) => v.severity !== 'info').map((v) => ({ ...v, alertSeverity: 'warn', alertMoaGroup: resolveGroup(v) })),

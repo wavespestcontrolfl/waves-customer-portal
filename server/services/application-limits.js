@@ -378,8 +378,7 @@ async function loadMoaHistory(database, customerId, product, proposedDate, opts)
       'pc.irac_group', 'pc.frac_group', 'pc.hrac_group', 'pc.hrac_group_secondary',
       'ss_moa.property_id as visit_property_id', 'sr_moa.service_line as visit_service_line',
       'sr_moa.service_type as visit_service_type',
-    )
-    .limit(40);
+    );
 }
 
 async function loadMoaLimits(database, product) {
@@ -394,7 +393,8 @@ function groupMoaHistoryByVisit(moaHistory) {
   const indexByKey = new Map();
   for (const app of moaHistory || []) {
     const day = etCalendarDayOf(app.application_date) || String(app.application_date || '');
-    const key = app.service_record_id ? `sr:${app.service_record_id}` : `day:${day}`;
+    const propKey = treatedPropertyOfRow(app) || 'unplaced';
+    const key = app.service_record_id ? `sr:${app.service_record_id}` : `day:${day}:prop:${propKey}`;
     const tokens = extractMoaTokens(app);
     const existingIdx = indexByKey.get(key);
     if (existingIdx != null) {
@@ -417,8 +417,8 @@ function visitProvesPropertyRotation(visit, propertyId, targetLine) {
   if (!visit.tokens.size) return false;
   return visit.rows.some((row) => {
     if (propertyId && treatedPropertyOfRow(row) !== String(propertyId)) return false;
-    const line = normalizeMoaServiceLine(row.visit_service_line, row.visit_service_type);
-    return !line || line === targetLine;
+    if (!targetLine) return true;
+    return normalizeMoaServiceLine(row.visit_service_line, row.visit_service_type) === targetLine;
   });
 }
 
@@ -435,8 +435,7 @@ function resolveMoaTargetTokens(limit, product) {
 function countTokenStreakForProperty(visits, token, propertyId, explicitLine) {
   const matchedRow = visits.find((v) => v.tokens.has(token))?.rows[0];
   const targetLine = explicitLine
-    || (matchedRow ? normalizeMoaServiceLine(matchedRow.visit_service_line, matchedRow.visit_service_type) : null)
-    || 'lawn';
+    || (matchedRow ? normalizeMoaServiceLine(matchedRow.visit_service_line, matchedRow.visit_service_type) : null);
   let consecutive = 0;
   for (const visit of visits) {
     if (visit.tokens.has(token)) {
