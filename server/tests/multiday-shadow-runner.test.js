@@ -1,7 +1,7 @@
 'use strict';
 
 const featureGates = require('../config/feature-gates');
-const { runMultidayShadowIfEnabled } = require('../services/auto-dispatch/multiday-shadow-runner');
+const { runMultidayShadowIfEnabled, loadShadowSnapshot } = require('../services/auto-dispatch/multiday-shadow-runner');
 
 describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
   test('gate parser defaults to off, rejects non-shadow truthy values, and skips all DB reads when off', async () => {
@@ -99,5 +99,38 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
       else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
     }
+  });
+
+  test('deducts tech_schedule_blocks and timed calendar_reminders from shadow day capacity and blocks destination days', async () => {
+    const mockConn = (table) => {
+      const data = {
+        technicians: [{ id: 'tech-1', name: 'Adam', shift_start: '08:00', shift_end: '17:00', work_days: [3, 4, 5, 6, 0] }],
+        scheduled_services: [],
+        tech_schedule_blocks: [{ id: 'blk-1', date: '2026-12-23', technician_id: 'tech-1', start_time: '10:00:00', end_time: '13:00:00', title: 'Doctor' }],
+        calendar_reminders: [{ id: 'rem-1', reminder_date: '2026-12-24', assigned_to_id: 'tech-1', reminder_time: '14:00:00', duration_minutes: 60, status: 'active', title: 'Vendor walk' }],
+      };
+      const rows = data[table] || [];
+      const chain = {
+        leftJoin: () => chain, where: () => chain, whereNot: () => chain, whereNull: () => chain, whereNotNull: () => chain,
+        whereIn: () => chain, whereNotIn: () => chain, whereBetween: () => chain, whereRaw: () => chain,
+        groupBy: () => chain, orderBy: () => chain,
+        select: () => (table === 'scheduled_services' ? chain : Promise.resolve(rows)),
+        limit: () => Promise.resolve(rows),
+        first: () => Promise.resolve(null),
+        then: (res, rej) => Promise.resolve(rows).then(res, rej),
+      };
+      return chain;
+    };
+    const snap = await loadShadowSnapshot(mockConn, new Date('2026-12-18T09:40:00Z'), 8);
+    expect(snap.degraded).toBe(false);
+    const dec23 = snap.days.find((d) => d.date === '2026-12-23');
+    const dec24 = snap.days.find((d) => d.date === '2026-12-24');
+    const dec25 = snap.days.find((d) => d.date === '2026-12-25');
+    expect(dec23.isBlackout).toBe(true);
+    expect(dec23.maxWorkMin).toBe(360); // 540 - 180
+    expect(dec24.isBlackout).toBe(true);
+    expect(dec24.maxWorkMin).toBe(480); // 540 - 60
+    expect(dec25.isBlackout).toBe(false);
+    expect(dec25.maxWorkMin).toBe(540);
   });
 });

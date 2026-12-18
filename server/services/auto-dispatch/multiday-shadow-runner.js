@@ -30,6 +30,7 @@ const { isAssessmentVisit } = require('../assessment-booking');
 const { effectiveServiceAddress } = require('../stamped-address');
 const { mergeEffectiveSecondary } = require('../property-preferences-store');
 const { getBlackoutDates } = require('../scheduling/blackout-dates');
+const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('../scheduling/day-blocks');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
@@ -49,20 +50,36 @@ function hhmmMin(hhmm) {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
-function buildTechDays(techs, { startDate, endDate, blackouts, absentSet, startPoints }) {
+function dayBlockedMinutes(blocks, shiftStart, shiftEnd) {
+  return blocks.reduce((sum, b) => {
+    const lo = Math.max(shiftStart, b.startMin);
+    const hi = Math.min(shiftEnd, b.endMin);
+    return sum + Math.max(0, hi - lo);
+  }, 0);
+}
+
+function buildTechDayEntry(t, d, weekday, { blackouts, absentSet, startPoints, dayBlocks }) {
+  const sMin = hhmmMin(t.shift_start);
+  const eMin = hhmmMin(t.shift_end);
+  const validShift = sMin != null && eMin != null && eMin > sMin;
+  const shiftStart = validShift ? sMin : 8 * 60;
+  const shiftEnd = validShift ? eMin : 17 * 60;
+  const blocks = dayBlocks ? blocksForTechDate(dayBlocks, t.id, d) : [];
+  const blockedMin = dayBlockedMinutes(blocks, shiftStart, shiftEnd);
+  const unavailable = !blackouts || !absentSet || !dayBlocks || blackouts.has(d) || absentSet.has(`${t.id}:${d}`);
+  return {
+    date: d, technicianId: String(t.id), weekday,
+    isBlackout: unavailable || blockedMin > 0 || blocks.some(hasBlockCoords),
+    startPoint: (startPoints && homeFromMap(startPoints, t.id)) || HQ,
+    maxWorkMin: Math.max(0, (shiftEnd - shiftStart) - blockedMin),
+  };
+}
+
+function buildTechDays(techs, ctx) {
   const days = [];
-  for (let d = startDate; d <= endDate; d = shiftDateStr(d, 1)) {
+  for (const d of ctx.dateRange) {
     const weekday = dateOnlyWeekday(d);
-    for (const t of techs) {
-      const sMin = hhmmMin(t.shift_start);
-      const eMin = hhmmMin(t.shift_end);
-      days.push({
-        date: d, technicianId: String(t.id), weekday,
-        isBlackout: !blackouts || !absentSet || blackouts.has(d) || absentSet.has(`${t.id}:${d}`),
-        startPoint: (startPoints && homeFromMap(startPoints, t.id)) || HQ,
-        maxWorkMin: sMin != null && eMin != null && eMin > sMin ? eMin - sMin : 540,
-      });
-    }
+    for (const t of techs) days.push(buildTechDayEntry(t, d, weekday, ctx));
   }
   return days;
 }
@@ -258,6 +275,8 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
   const todayEt = etDateString(nowDate);
   const startDate = shiftDateStr(todayEt, 1);
   const endDate = shiftDateStr(todayEt, horizonDays);
+  const dateRange = [];
+  for (let d = startDate; d <= endDate; d = shiftDateStr(d, 1)) dateRange.push(d);
   const [rows, techs, blackouts] = await Promise.all([
     excludeHeld(
       conn('scheduled_services')
@@ -277,14 +296,16 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
     getBlackoutDates(startDate, endDate, conn, { strict: true }).catch(() => null),
   ]);
   const techIds = techs.map((t) => t.id);
-  const [startPoints, absentSet] = await Promise.all([
+  const [startPoints, absentSet, dayBlocks] = await Promise.all([
     loadTechStartPoints(conn, techIds).catch(() => null),
     absentTechDays(conn, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }).catch(() => null),
+    loadDayBlocks(conn, { dates: dateRange, technicianIds: techIds }).catch(() => null),
   ]);
-  const guards = await loadShadowGuards(conn, rows, nowDate, todayEt, blackouts === null || absentSet === null || startPoints === null);
+  const calendarFailed = blackouts === null || absentSet === null || startPoints === null || dayBlocks === null;
+  const guards = await loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed);
   return {
     todayEt, degraded: guards.degraded,
-    days: buildTechDays(techs, { startDate, endDate, blackouts, absentSet, startPoints }),
+    days: buildTechDays(techs, { dateRange, blackouts, absentSet, startPoints, dayBlocks }),
     stops: rows.map((r) => toSolverStop(r, guards)).filter(Boolean),
   };
 }
