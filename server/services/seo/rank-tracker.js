@@ -296,9 +296,14 @@ async function recordRankDropAlerts(alerts, today, { source } = {}) {
 const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false AND seo_rank_history.organic_position IS NULL";
 
 async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
-  const serpFeaturesJson = JSON.stringify(snapshot.serpFeatures || {});
-  const sourcesJson = JSON.stringify(snapshot.aiOverviewSources || []);
-  const competitorsJson = JSON.stringify(snapshot.competitorPositions || []);
+  const {
+    organicPosition = null,
+    mapPackPosition = null,
+    serpFeatures = {},
+    aiOverviewCited = false,
+    aiOverviewSources = [],
+    competitorPositions = [],
+  } = snapshot;
   const result = await db.raw(
     `INSERT INTO seo_rank_history (
        keyword_id, check_date, organic_position, map_pack_position,
@@ -317,29 +322,29 @@ async function upsertDailySerpSnapshot(keywordId, checkDate, snapshot) {
     [
       keywordId,
       checkDate,
-      snapshot.organicPosition ?? null,
-      snapshot.mapPackPosition ?? null,
-      serpFeaturesJson,
-      Boolean(snapshot.aiOverviewCited),
-      sourcesJson,
-      competitorsJson,
+      organicPosition,
+      mapPackPosition,
+      JSON.stringify(serpFeatures),
+      Boolean(aiOverviewCited),
+      JSON.stringify(aiOverviewSources),
+      JSON.stringify(competitorPositions),
     ],
   );
   const written = result?.rows?.[0];
   if (written) {
     return {
       wrote: true,
-      cited: typeof written.ai_overview_cited === 'boolean' ? written.ai_overview_cited : Boolean(snapshot.aiOverviewCited),
+      cited: Boolean(written.ai_overview_cited),
       organicPosition: written.organic_position ?? null,
       mapPackPosition: written.map_pack_position ?? null,
     };
   }
-  const winner = await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first();
+  const winner = (await db('seo_rank_history').where({ keyword_id: keywordId, check_date: checkDate }).first()) || {};
   return {
     wrote: false,
-    cited: Boolean(winner?.ai_overview_cited),
-    organicPosition: winner?.organic_position ?? null,
-    mapPackPosition: winner?.map_pack_position ?? null,
+    cited: Boolean(winner.ai_overview_cited),
+    organicPosition: winner.organic_position ?? null,
+    mapPackPosition: winner.map_pack_position ?? null,
   };
 }
 
