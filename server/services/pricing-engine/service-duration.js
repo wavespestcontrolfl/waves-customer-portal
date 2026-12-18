@@ -1178,10 +1178,10 @@ function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey =
   const explicit = positiveNumber(row.estimatedDurationMinutes)
     ?? positiveNumber(row.estimated_duration_minutes)
     ?? positiveNumber(row.durationMinutes);
+  if (capacityLive && explicit) return explicit;
   if (explicit && explicit > ROUTINE_SLOT_THRESHOLD_MINUTES) {
     return roundToNearestHour(explicit);
   }
-  if (capacityLive && explicit) return explicit;
   const isInstall = serviceKey === 'termite_bait' && hasTermiteInstallLine(row, estData, pricingAuthority);
   const calibrated = resolveDurationForMappedLine(row, estData, { isInstall, pricingAuthority });
   if (!calibrated || calibrated <= ROUTINE_SLOT_THRESHOLD_MINUTES) return null;

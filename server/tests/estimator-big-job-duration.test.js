@@ -1593,4 +1593,16 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     );
     expect(higherCatalog.duration).toBe(240);
   });
+
+  test('resolveRecurringSlotBigJobDuration preserves explicit operator override in capacity mode while rounding calibrated >60m engine durations', () => {
+    const { resolveRecurringSlotBigJobDuration } = require('../services/pricing-engine/service-duration');
+    expect(resolveRecurringSlotBigJobDuration({ estimatedDurationMinutes: 90 }, {}, 'pest_control', { capacityLive: true })).toBe(90);
+    expect(resolveRecurringSlotBigJobDuration({ estimatedDurationMinutes: 90 }, {}, 'pest_control', { capacityLive: false })).toBe(120);
+    expect(resolveRecurringSlotBigJobDuration(
+      { service: 'lawn_care', estimatedOnSiteMinutes: 90 },
+      {},
+      'lawn_care',
+      { capacityLive: true },
+    )).toBe(120);
+  });
 });
