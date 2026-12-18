@@ -1,7 +1,26 @@
 import React, { useEffect, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
+import { staticLinkPresent } from "../../lib/composerLinks";
 import { Button } from "../ui/Button";
 import { Badge } from "../ui/Badge";
+
+export function usePartnerReferralHeadsUp(customer, activeThread) {
+  const [inserted, setInserted] = useState(null);
+  const [pending, setPending] = useState(null);
+  const scopeKey = customer?.id ? `c:${customer.id}` : String(activeThread?.contactPhone || "").replace(/\D/g, "").slice(-10);
+
+  useEffect(() => { setInserted(null); setPending(null); }, [scopeKey]);
+
+  const trackInsert = (link) => { if (link?.category === "partners") setInserted(link); };
+  const recordAcceptedSend = (msgBody, sent) => {
+    const matched = inserted && staticLinkPresent(msgBody, inserted) ? inserted : null;
+    const nonce = String(sent?.providerMessageId || sent?.message?.id || `ref-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+    setPending(matched ? { ...matched, referralNonce: nonce } : null);
+    setInserted(null);
+  };
+  const dismiss = () => setPending(null);
+  return { pending, trackInsert, recordAcceptedSend, dismiss };
+}
 
 const sendButtonLabel = (sentOk, sending) => (sentOk ? "Heads-up sent" : sending ? "Sending…" : "Send heads-up text");
 const fallbackHint = (canSendSms) => (
@@ -15,8 +34,12 @@ const previewText = (partner) => (
   || `Waves just shared your ${(partner.trade || "service").toLowerCase()} contact info with a homeowner who asked. They may reach out directly.`
 );
 
+const allowHeadsUpSms = (canSendSms, isAdmin, gateLive) => Boolean(canSendSms && isAdmin && gateLive);
+const statusToneClass = (ok) => (ok ? "text-ui-caption text-zinc-900" : "text-ui-caption text-alert-fg");
+const copyButtonLabel = (copied) => (copied ? "Copied" : "Copy heads-up text");
+
 /** Post-send bar for optional zero-PII partner heads-up SMS (Copy fallback when dark). */
-export default function PartnerHeadsUpBar({ partner, canSendSms = false, onDismiss }) {
+export default function PartnerHeadsUpBar({ partner, canSendSms = false, isAdmin = true, gateLive = true, onDismiss }) {
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState(null);
@@ -25,7 +48,8 @@ export default function PartnerHeadsUpBar({ partner, canSendSms = false, onDismi
   useEffect(() => { setStatus(null); setCopied(false); }, [partner?.partnerId, partner?.referralNonce]);
   if (!partner) return null;
 
-  const canSendNow = Boolean(canSendSms && partner.notifySmsEnabled);
+  const allowSms = allowHeadsUpSms(canSendSms, isAdmin, gateLive);
+  const canSendNow = Boolean(allowSms && partner.notifySmsEnabled);
   const preview = previewText(partner);
   const idempotencyKey = String(partner.referralNonce || fallbackKey);
 
@@ -73,12 +97,12 @@ export default function PartnerHeadsUpBar({ partner, canSendSms = false, onDismi
           </Button>
         ) : (
           <>
-            <Button variant="secondary" onClick={handleCopy}>{copied ? "Copied" : "Copy heads-up text"}</Button>
-            <span className="text-ui-caption text-ink-secondary">{fallbackHint(canSendSms)}</span>
+            <Button variant="secondary" onClick={handleCopy}>{copyButtonLabel(copied)}</Button>
+            <span className="text-ui-caption text-ink-secondary">{fallbackHint(allowSms)}</span>
           </>
         )}
       </div>
-      {status && <div className={status.ok ? "text-ui-caption text-zinc-900" : "text-ui-caption text-alert-fg"}>{status.text}</div>}
+      {status && <div className={statusToneClass(status.ok)}>{status.text}</div>}
     </div>
   );
 }

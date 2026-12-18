@@ -1468,8 +1468,7 @@ const LINK_LIBRARY_CATEGORY_LABELS = Object.fromEntries(LINK_LIBRARY_CATEGORIES)
 
 function LinkLibraryTab() {
   const [links, setLinks] = useState(null);
-  const [partners, setPartners] = useState([]);
-  const [partnerNotifySmsEnabled, setPartnerNotifySmsEnabled] = useState(false);
+  const [partnerData, setPartnerData] = useState({ partners: [], notifyEnabled: false });
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [loadErr, setLoadErr] = useState(null);
   const [notice, setNotice] = useState(null); // { ok, text }
@@ -1488,8 +1487,7 @@ function LinkLibraryTab() {
       .then((d) => {
         if (seq !== loadSeq.current) return;
         setLinks(Array.isArray(d.links) ? d.links : []);
-        setPartners(Array.isArray(d.allReferralPartners) ? d.allReferralPartners : []);
-        setPartnerNotifySmsEnabled(d.partnerNotifySmsEnabled === true);
+        setPartnerData({ partners: Array.isArray(d.allReferralPartners) ? d.allReferralPartners : [], notifyEnabled: d.partnerNotifySmsEnabled === true });
         setLastSyncedAt(d.lastSyncedAt || null);
       })
       .catch((e) => {
@@ -1660,18 +1658,10 @@ function LinkLibraryTab() {
           <Field label="Link URL" required><Input type="url" value={form.url} onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))} placeholder="https://…" /></Field>
           <Field label="Category"><Select value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{LINK_LIBRARY_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
           <Field label="Message text before the link"><Input value={form.clause} onChange={(e) => setForm((f) => ({ ...f, clause: e.target.value }))} placeholder="Text before the link (optional) — e.g. Watch our termite video here" /></Field>
-          <Button type="submit" loading={saving} className="sm:justify-self-start">
-            {saving ? "Adding…" : "Add link"}
-          </Button>
-        </form>
-        </CardBody>
+          <Button type="submit" loading={saving} className="sm:justify-self-start">{saving ? "Adding…" : "Add link"}</Button>
+        </form></CardBody>
       </Card>
-
-      <ReferralPartnersCard
-        partners={partners}
-        partnerNotifySmsEnabled={partnerNotifySmsEnabled}
-        onChanged={load}
-      />
+      <ReferralPartnersCard partners={partnerData.partners} partnerNotifySmsEnabled={partnerData.notifyEnabled} onChanged={load} />
     </div>
   );
 }
