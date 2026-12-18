@@ -304,7 +304,7 @@ describe('onVisitCancelledForAutofill guards', () => {
     const lockedVisits = makeChain([{
       id: 'svc-1', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null,
-      estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
+      is_recurring: true, is_callback: false, estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
       source_action: null, customer_confirmed: true,
       phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_active: true, customer_deleted_at: null,
     }]);
@@ -372,9 +372,31 @@ describe('onVisitCancelledForAutofill guards', () => {
     const restoreTrx = jest.fn(() => restoreCalls.shift());
     const restoreConn = jest.fn();
     restoreConn.transaction = jest.fn(async (cb) => cb(restoreTrx));
-    const invalidated = await cancelAutofill.invalidateRestoredVisitCampaign('job-9', { conn: restoreConn, now });
+    const invalidated = await cancelAutofill.invalidateRestoredVisitCampaign('job-9', { conn: restoreConn, now, beforeGeneration: 1 });
     expect(restoreConn.transaction).toHaveBeenCalledTimes(1);
+    expect(restoreCamp._state.where).toContainEqual(['cancel_generation', '<', 1]);
     expect(invalidated).toBe(1);
+
+    // Delayed cancel hook from generation 0 is fenced out once restoration count advances to 1.
+    const staleTrxCalls = [
+      makeChain([{ status: 'cancelled', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00' }]),
+      makeChain(['job-9']),
+      makeChain([], { countVal: 1 }),
+    ];
+    const staleTrx = jest.fn(() => staleTrxCalls.shift());
+    staleTrx.raw = jest.fn(async () => ({}));
+    const staleOuter = [
+      makeChain([{ id: 'job-9', customer_id: 'cust-0', technician_id: 'tech-1', scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, status: 'cancelled' }]),
+      makeChain(['job-9']),
+      makeChain([], { countVal: 0 }),
+    ];
+    const staleConn = jest.fn(() => staleOuter.shift());
+    staleConn.transaction = jest.fn(async (cb) => cb(staleTrx));
+    const staleRes = await cancelAutofill.onVisitCancelledForAutofill('job-9', {
+      conn: staleConn, now, expectedGeneration: 0,
+      deps: { isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })), findCandidates: jest.fn(async () => []) },
+    });
+    expect(staleRes).toEqual({ skipped: 'stale_cancel_generation' });
     expect(restoreCamp._state.updates[0]).toMatchObject({ status: 'cancelled', skip_reason: 'cancelled_visit_restored' });
     expect(restoreOffers._state.updates[0]).toMatchObject({ status: 'cancelled', closed_reason: 'cancelled_visit_restored' });
   });
@@ -695,7 +717,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const lockedVisits = makeChain([{
       id: 'svc-addon', customer_id: 'cust-1', property_id: null, scheduled_date: '2026-12-24',
       window_start: '13:00:00', window_end: '14:00:00', status: 'confirmed', visit_id: null, service_type: 'Pest Control',
-      estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
+      is_recurring: true, is_callback: false, estimated_duration_minutes: 60, auto_dispatch_locked: false, auto_dispatch_excluded: false,
       source_action: null, customer_confirmed: true,
       phone: '9415550111', first_name: 'Pat', last_name: 'Sample', customer_active: true, customer_deleted_at: null,
     }]);
@@ -746,6 +768,6 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     const fs = require('fs');
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '../services/job-status.js'), 'utf8');
-    expect(src).toMatch(/runCancelAutofillHook\(jobId, fromStatus, toStatus, \{ suppressCancelAutofill \}\);\s*\n\s*if \(\['cancelled', 'skipped', 'no_show'\]/);
+    expect(src).toMatch(/runCancelAutofillHook\(jobId, fromStatus, toStatus, \{ suppressCancelAutofill, generation: cancelAutofillGeneration \}\);\s*\n\s*if \(\['cancelled', 'skipped', 'no_show'\]/);
   });
 });

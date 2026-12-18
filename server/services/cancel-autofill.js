@@ -364,7 +364,8 @@ function rowEligibleForMove(row) {
 
 function rowMatchesSnapshot(row, snap, phoneKey) {
   return Boolean(
-    rowEligibleForMove(row) && phoneLast10(row.phone) === phoneKey && dateOnlyString(row.scheduled_date) === snap.date
+    rowEligibleForMove(row) && row.is_recurring === true && !row.is_callback
+    && phoneLast10(row.phone) === phoneKey && dateOnlyString(row.scheduled_date) === snap.date
     && hhmm(row.window_start) === snap.start && hhmm(row.window_end) === snap.end
     && row.status === snap.status && String(row.customer_id) === String(snap.customer_id)
     && (row.visit_id ? String(row.visit_id) : null) === (snap.visit_id || null),
@@ -404,7 +405,7 @@ async function revalidateCandidatesUnderLock(trx, candidates, { visit, slot, ctx
   const custIds = [...new Set(candidates.map((c) => c.customerId))];
   const rows = await trx('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereIn('s.id', svcIds).forUpdate('s')
     .select('s.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.status', 's.visit_id', 's.service_type',
-      's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
+      's.is_recurring', 's.is_callback', 's.estimated_duration_minutes', 's.auto_dispatch_locked', 's.auto_dispatch_excluded', 's.source_action', 's.customer_confirmed',
       'c.phone', 'c.first_name', 'c.last_name', 'c.active as customer_active', 'c.deleted_at as customer_deleted_at', ...heldColumn('s.'));
   const byId = new Map(rows.map((r) => [String(r.id), r]));
   const coVisits = await trx('scheduled_services').whereIn('customer_id', custIds).whereNotIn('id', svcIds)
@@ -432,10 +433,11 @@ async function cancelledVisitUnchangedUnderLock(trx, visit, slot) {
     && dateOnlyString(row.scheduled_date) === slot.slotDate && hhmm(row.window_start) === slot.slotStart);
 }
 
-async function invalidateRestoredVisitCampaign(jobId, { conn = db, now = new Date() } = {}) {
+async function invalidateRestoredVisitCampaign(jobId, { conn = db, now = new Date(), beforeGeneration = null } = {}) {
   const run = async (trx) => {
-    const invalidated = await trx('cancel_autofill_campaigns').where({ cancelled_service_id: jobId, status: 'open' })
-      .update({ status: 'cancelled', skip_reason: 'cancelled_visit_restored', updated_at: now }).returning('id');
+    const q = trx('cancel_autofill_campaigns').where({ cancelled_service_id: jobId, status: 'open' });
+    if (beforeGeneration != null) q.where('cancel_generation', '<', beforeGeneration);
+    const invalidated = await q.update({ status: 'cancelled', skip_reason: 'cancelled_visit_restored', updated_at: now }).returning('id');
     const ids = invalidated.map((r) => r.id).filter(Boolean);
     if (!ids.length) return 0;
     await trx('cancel_autofill_offers').whereIn('campaign_id', ids).whereIn('status', ['shadow', 'pending_send'])
@@ -445,7 +447,7 @@ async function invalidateRestoredVisitCampaign(jobId, { conn = db, now = new Dat
   return typeof conn.transaction === 'function' ? conn.transaction(run) : run(conn);
 }
 
-async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates, now = new Date(), deps = {} }) {
+async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates, expectedGeneration = null, now = new Date(), deps = {} }) {
   return conn.transaction(async (trx) => {
     const phones = candidates.map((c) => c.phoneLast10);
     const customerIds = candidates.map((c) => c.customerId);
@@ -453,6 +455,7 @@ async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates,
     if (!(await cancelledVisitUnchangedUnderLock(trx, visit, slot))) return { created: false, skipped: 'cancelled_visit_restored', campaignId: null, offerCount: 0 };
     if ((await findRecentBurstCancelIds(trx, visit, now)).length >= 2) return { created: false, skipped: 'mass_or_series_cancel', campaignId: null, offerCount: 0 };
     const cancelGeneration = await (deps.countRestorations || countRestorations)(trx, visit.id);
+    if (expectedGeneration != null && cancelGeneration !== expectedGeneration) return { created: false, skipped: 'stale_cancel_generation', campaignId: null, offerCount: 0 };
     const { isSlotWorkableAndOpen: checkWorkable } = { isSlotWorkableAndOpen, ...deps };
     const workable = await checkWorkable(trx, { technicianId: visit.technician_id, slotDate: slot.slotDate, startMin: slot.startMin, endMin: slot.endMin, now, deps });
     if (!workable.ok) return { created: false, skipped: workable.reason, campaignId: null, offerCount: 0 };
@@ -500,14 +503,14 @@ async function evaluateCancellationEligibility(conn, jobId, now, deps, suppressN
   return { visit, slot, expiresAt, ctx: workable.ctx };
 }
 
-async function onVisitCancelledForAutofill(jobId, { conn = db, now = new Date(), deps = {}, suppressNewCampaign = false } = {}) {
+async function onVisitCancelledForAutofill(jobId, { conn = db, now = new Date(), deps = {}, suppressNewCampaign = false, expectedGeneration = null } = {}) {
   const mode = featureGates.cancelAutofillSmsMode?.() || 'off';
   if (mode === 'off') return { skipped: 'gate_off' };
   try {
     const check = await evaluateCancellationEligibility(conn, jobId, now, deps, suppressNewCampaign);
     if (check.skip) return { skipped: check.skip };
     const candidates = await (deps.findCandidates || findCancellationFillCandidates)(conn, check.visit, check.slot, { now, ctx: check.ctx, deps });
-    const persisted = await persistShadowCampaign(conn, { ...check, candidates, now, deps });
+    const persisted = await persistShadowCampaign(conn, { ...check, candidates, expectedGeneration, now, deps });
     if (!persisted.created) return { skipped: persisted.skipped || 'duplicate_campaign' };
     logger.info(`[cancel-autofill] recorded shadow campaign ${persisted.campaignId} for slot ${check.slot.slotDate} ${check.slot.slotStart} (${persisted.offerCount} candidate(s))`);
     return { mode: 'shadow', campaignId: persisted.campaignId, offerCount: persisted.offerCount };
