@@ -104,7 +104,7 @@ async function filterSingleVisitProjectBacked(candidates, knex, resolveProfile, 
       id: row.scheduled_service_id,
       service_id: row.service_id,
       service_type: row.service_type,
-    }, knex);
+    }, knex, { strict: true });
     if (!profile?.projectBacked) continue;
     // Skip multi-visit / auto-schedule follow-up projects that intentionally stay open.
     if (profile.followupPolicy === 'auto_schedule') continue;

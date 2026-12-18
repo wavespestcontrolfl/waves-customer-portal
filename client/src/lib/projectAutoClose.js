@@ -71,10 +71,9 @@ function sendFallbackNotice(mode, d, { deliverySummary, sendWithInvoiceNotice })
   return `Report delivered. ${summary}`.trim();
 }
 
-async function refreshCloseoutAfterSend(projectId, { adminFetch, readJsonResponse }) {
+async function refreshCloseoutAfterSend(loadProjectDetail) {
   try {
-    const pr = await adminFetch(`/admin/projects/${projectId}`);
-    const pd = await readJsonResponse(pr, "Could not refresh closeout preview");
+    const pd = await loadProjectDetail();
     if (!pd || !pd.project || !pd.closeoutPreview) {
       return { project: null, closeoutPreview: null };
     }
@@ -84,11 +83,11 @@ async function refreshCloseoutAfterSend(projectId, { adminFetch, readJsonRespons
   }
 }
 
-async function closeProjectAfterSend(projectId, { mode, d, adminFetch, readJsonResponse, deliverySummary }) {
+async function closeProjectAfterSend({ mode, d, postCloseProject, readJsonResponse, deliverySummary }) {
   const number = d.invoice?.invoice_number || "";
   const summary = deliverySummary(d.channels);
   try {
-    const cr = await adminFetch(`/admin/projects/${projectId}/close`, { method: "POST" });
+    const cr = await postCloseProject();
     const closed = await readJsonResponse(cr, "Could not close project");
     const serviceText = closed.serviceCompleted ? " and service closed" : "";
     const notice = mode === "hold_report"
@@ -108,14 +107,14 @@ async function closeProjectAfterSend(projectId, { mode, d, adminFetch, readJsonR
 }
 
 export async function finishAfterProjectSend({
-  projectId,
   mode,
   holdReport,
   confirmedAutoClose = false,
   d,
   project,
   closeoutPreview,
-  adminFetch,
+  loadProjectDetail,
+  postCloseProject,
   readJsonResponse,
   deliverySummary,
   sendWithInvoiceNotice,
@@ -138,7 +137,7 @@ export async function finishAfterProjectSend({
   if (!canTryClose) {
     return { visitCompleted: false, notice: sendFallbackNotice(mode, d, { deliverySummary, sendWithInvoiceNotice }) };
   }
-  const fresh = await refreshCloseoutAfterSend(projectId, { adminFetch, readJsonResponse });
+  const fresh = await refreshCloseoutAfterSend(loadProjectDetail);
   if (!shouldAutoCloseProjectAfterSend({
     holdReport,
     delivery: d,
@@ -147,5 +146,5 @@ export async function finishAfterProjectSend({
   })) {
     return { visitCompleted: false, notice: sendFallbackNotice(mode, d, { deliverySummary, sendWithInvoiceNotice }) };
   }
-  return closeProjectAfterSend(projectId, { mode, d, adminFetch, readJsonResponse, deliverySummary });
+  return closeProjectAfterSend({ mode, d, postCloseProject, readJsonResponse, deliverySummary });
 }

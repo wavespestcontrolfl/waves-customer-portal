@@ -71,61 +71,63 @@ describe("projectAutoClose shared predicate", () => {
   });
 
   it("finishAfterProjectSend handles sent=false + email.uncertain as uncertain notice, requires confirmedAutoClose, and fails closed when fresh preview is null", async () => {
-    const adminFetch = vi.fn(async () => ({ ok: true, json: async () => ({ project: openProject, closeoutPreview: null }) }));
+    const loadProjectDetail = vi.fn(async () => ({ project: openProject, closeoutPreview: null }));
+    const postCloseProject = vi.fn(async () => ({ ok: true, json: async () => ({ serviceCompleted: true }) }));
     const readJsonResponse = async (r) => r.json();
     const deliverySummary = () => "";
     const sendWithInvoiceNotice = () => "Uncertain invoice outcome.";
 
     // 1. sent=false with email.uncertain=true must NOT return a retry-prompting error
     const uncertainRes = await finishAfterProjectSend({
-      projectId: "p-1",
       mode: "send_with_invoice",
       holdReport: false,
       confirmedAutoClose: true,
       d: { sent: false, channels: { email: { ok: false, uncertain: true } } },
       project: openProject,
       closeoutPreview: readyPreview,
-      adminFetch,
+      loadProjectDetail,
+      postCloseProject,
       readJsonResponse,
       deliverySummary,
       sendWithInvoiceNotice,
     });
     expect(uncertainRes.error).toBeUndefined();
     expect(uncertainRes.notice).toBe("Uncertain invoice outcome.");
-    expect(adminFetch).not.toHaveBeenCalled();
+    expect(loadProjectDetail).not.toHaveBeenCalled();
 
     // 2. confirmedAutoClose=false (e.g. Resend) must NOT close
     const resendRes = await finishAfterProjectSend({
-      projectId: "p-1",
       mode: "send_report",
       holdReport: false,
       confirmedAutoClose: false,
       d: { sent: true, channels: { email: { ok: true } } },
       project: openProject,
       closeoutPreview: readyPreview,
-      adminFetch,
+      loadProjectDetail,
+      postCloseProject,
       readJsonResponse,
       deliverySummary,
       sendWithInvoiceNotice,
     });
     expect(resendRes.visitCompleted).toBe(false);
-    expect(adminFetch).not.toHaveBeenCalled();
+    expect(loadProjectDetail).not.toHaveBeenCalled();
 
     // 3. HTTP 200 with closeoutPreview=null must NOT fall back to pre-send readyPreview
     const nullPreviewRes = await finishAfterProjectSend({
-      projectId: "p-1",
       mode: "send_with_invoice",
       holdReport: false,
       confirmedAutoClose: true,
       d: { sent: true, channels: { email: { ok: true } } },
       project: openProject,
       closeoutPreview: readyPreview,
-      adminFetch,
+      loadProjectDetail,
+      postCloseProject,
       readJsonResponse,
       deliverySummary,
       sendWithInvoiceNotice,
     });
     expect(nullPreviewRes.visitCompleted).toBe(false);
-    expect(adminFetch).toHaveBeenCalledTimes(1); // fetched preview, did NOT call /close
+    expect(loadProjectDetail).toHaveBeenCalledTimes(1);
+    expect(postCloseProject).not.toHaveBeenCalled();
   });
 });
