@@ -78,11 +78,13 @@ const { etParts, parseETDateTime, etDateString, formatETTime } = require('../uti
 const { callEndedAt } = require('../utils/call-timeline');
 const {
   AUDIT_BELL_DEDUPE_PREFIX,
-  auditBellHashStale,
+  auditMediaKey,
+  auditBellMediaStale,
   auditRowClearsCall: checkAuditRowClearsCall,
   auditClearingRow: findAuditClearingRow,
   classifyOpenAuditBookingMiss: classifyAuditBell,
   auditMissAlert: buildAuditMissAlert,
+  ringAuditMiss,
   runAuditBookingMissPass,
 } = require('./call-audit-booking-miss');
 
@@ -703,10 +705,15 @@ async function alreadyAlerted(dedupeKey) {
   return !!existing;
 }
 
-async function alreadyAlertedPrefix(prefix) {
+// Has a date-check bell already fired for THIS exact call + confirmed day + wrong-day mismatch?
+// Scoped to the mismatch itself so historical date checks on a previous recording never block a
+// new wrong-day mismatch after recording replacement.
+async function alreadyAlertedDateCheck(callId, confirmedDateET, mismatch) {
+  const suffix = `${mismatch.visit_id}:${mismatch.date}:${mismatch.time ?? 'none'}`;
   const existing = await db('notifications')
     .where({ recipient_type: 'admin' })
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${prefix}%`])
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${BELL_DEDUPE_PREFIX}-date:${callId}:%:${suffix}`])
+    .whereRaw("metadata->>'confirmed_date_et' = ?", [confirmedDateET])
     .first('id')
     .catch(() => null);
   return !!existing;
@@ -846,14 +853,14 @@ function openEntriesForCall(call, rows) {
   if (auditRows.length) {
     // While a call is actively reprocessing, leave its open audit bell untouched until the pass
     // finishes (no premature date-check upgrade or audit close mid-flight). If the recording or
-    // transcript changed (stale hash), keep it on the audit close path to retire it as superseded
-    // rather than upgrading stale text onto the slot contract.
+    // transcript changed (stale media key), keep it on the audit close path to retire it as
+    // superseded rather than upgrading stale text onto the slot contract.
     const terminal = Boolean(call.processing_status && call.processing_status !== 'processing');
     if (!terminal) return out;
-    const upgraded = !slotRows.length && !auditBellHashStale(auditRows, call) && call.v2_extraction_status === 'valid'
+    const upgraded = !slotRows.length && !auditBellMediaStale(auditRows, call) && call.v2_extraction_status === 'valid'
       ? buildOpenSlotEntry(call, auditRows) : null;
     if (upgraded) upgraded.upgradedFromAudit = true;
-    out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0 });
+    out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0, holdReason: callHoldReason(call) });
   }
   return out;
 }
@@ -875,8 +882,9 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
       'id', 'title', 'created_at',
       db.raw("metadata->>'dedupeKey' AS dedupe_key"),
       db.raw("metadata->>'call_log_id' AS call_log_id"),
-      db.raw("metadata->>'audit_input_hash' AS audit_input_hash"),
+      db.raw("metadata->>'audit_media_key' AS audit_media_key"),
       db.raw("metadata->>'audit_hold_reason' AS audit_hold_reason"),
+      db.raw("metadata->>'audit_excerpt' AS audit_excerpt"),
       db.raw("metadata->>'confirmed_date_et' AS confirmed_date_et"),
       db.raw("metadata->>'confirmed_time_et' AS confirmed_time_et"),
       db.raw("metadata->>'confirmed_service' AS confirmed_service"),
@@ -890,8 +898,8 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
 
   const calls = await db('call_log')
     .whereIn('id', [...byCall.keys()])
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'transcription', 'ai_extraction', 'ai_extraction_enriched',
-      // callHoldReason's inputs and callStartedAt / valid-slot / auditInputHash inputs.
+    .select('id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'transcription', 'ai_extraction', 'ai_extraction_enriched',
+      // callHoldReason's inputs and callStartedAt / valid-slot / auditMediaKey inputs.
       'v2_extraction_status', 'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', db.raw(LIVE_DECISION_SELECT),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
   const entries = calls.flatMap((call) => openEntriesForCall(call, byCall.get(call.id)));
@@ -902,16 +910,16 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
   const taskCalls = await loadAgreedJobTaskCallIds(entries);
   return entries.map((e) => {
     const plan = e.audit
-      ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell })
+      ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell, holdReason: e.holdReason })
       : classifyOpenBookingMiss(e.call, e.slot, bookedRows, e.rows, { now, namesakes, officeTask: taskCalls.has(String(e.call.id)) });
-    // If reprocessing added or changed a hold on an open audit bell, replace it once so staff sees the current hold reason.
+    // If reprocessing added or changed a hold on an upgraded open audit bell, replace it once so staff sees the current hold reason.
     const newest = [...e.rows].sort(newestFirst)[0];
     if (e.upgradedFromAudit && plan.verdict === 'still_missed' && !plan.ring && e.holdReason && newest && newest.audit_hold_reason !== e.holdReason) {
       plan.ring = { mismatch: null, dedupeKey: `${BELL_DEDUPE_PREFIX}-hold:${e.call.id}:${newest.id}` };
       plan.keep = null;
       plan.closes = [{ ids: e.rows.map((r) => r.id), resolution: REPLACED }];
     }
-    return { call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly), plan };
+    return { call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly), auditExcerpt: newest?.audit_excerpt || null, plan };
   });
 }
 
@@ -948,15 +956,16 @@ async function closeResolvedBookingMissBells({ now = new Date() } = {}) {
   const closeRows = ({ ids, resolution }, callId) => NotificationService._private.openToCloser(db('notifications').where({ recipient_type: 'admin' }).whereIn('id', ids), BELL_DEDUPE_PREFIX)
     .update(NotificationService._private.doneColumns({ by: BELL_DEDUPE_PREFIX, resolution, keepExisting: true, conn: db }))
     .catch((err) => { logger.warn(`[call-booking-miss] failed to close bell(s) for call ${callId}: ${err.message}`); return 0; });
-  for (const { call, slot, holdReason, reviewOnly, plan } of plans) {
+  for (const { call, slot, holdReason, reviewOnly, auditExcerpt, plan } of plans) {
     if (plan.ring) {
       // One alert budget per run (MAX_ALERTS_PER_RUN), shared with the ring path: past
       // it, a plan that needs a new bell waits for the next tick with its old bells open;
       // plain closes still run.
       if (raised >= MAX_ALERTS_PER_RUN) { waiting += 1; continue; }
-      // A replacement bell for a call the call agent held says why and asks for a review, as its first bell did.
-      const miss = { call, slot, mismatch: plan.ring.mismatch, holdReason, reviewOnly };
-      const outcome = await ringMiss(miss, { dedupeKey: plan.ring.dedupeKey })
+      const ringPromise = plan.ring.auditHold
+        ? ringAuditMiss({ call, finding: { transcript_excerpt: auditExcerpt }, holdReason, mediaKey: auditMediaKey(call) }, { dedupeKey: plan.ring.dedupeKey }, { callFacts, likelyAccountSentence, maskPhone })
+        : ringMiss({ call, slot, mismatch: plan.ring.mismatch, holdReason, reviewOnly }, { dedupeKey: plan.ring.dedupeKey });
+      const outcome = await ringPromise
         .catch((err) => { logger.warn(`[call-booking-miss] failed to raise the replacement bell for call ${call.id}: ${err.message}`); return 'failed'; });
       // Close the old bells only once the replacement stands ('rung' or an
       // existing row under the same key). A suppressed or failed raise keeps them.
@@ -1031,7 +1040,7 @@ async function runInner({ now }) {
     .where({ v2_extraction_status: 'valid' })
     .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
     .whereNotNull('ai_extraction_enriched')
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone',
+    .select('id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone',
       'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status',
       // callHoldReason's inputs, then heldWaitStart's (a held call's wait).
       'processing_status', 'processing_started_at', db.raw(LIVE_DECISION_SELECT),
@@ -1064,11 +1073,11 @@ async function runInner({ now }) {
       if (officeTaskCalls.has(String(m.call.id))) continue;
       const dedupeKey = `call-booking-miss:${m.call.id}`;
       // Already rung once (owner 2026-10-14): suppress plain repeats when an audit alert already
-      // fired for the SAME call input hash, but allow fresh alerts after a recording replacement
-      // and allow one date-check bell when reprocessing uncovers a wrong-day mismatch.
+      // fired for the SAME recording/transcript mediaKey, but allow fresh alerts after recording
+      // replacement and allow one date-check bell when reprocessing uncovers a wrong-day mismatch.
       if (await alreadyAlerted(dedupeKey)) continue;
-      if (!m.mismatch && await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}:${require('./call-self-audit').auditInputHash(m.call)}`)) continue;
-      if (m.mismatch && await alreadyAlertedPrefix(`${BELL_DEDUPE_PREFIX}-date:${m.call.id}:`)) continue;
+      if (!m.mismatch && await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}:${auditMediaKey(m.call)}`)) continue;
+      if (m.mismatch && await alreadyAlertedDateCheck(m.call.id, m.slot.dateET, m.mismatch)) continue;
       const outcome = await ringMiss(m, { dedupeKey });
       if (outcome === 'rung') alerted += 1;
     }

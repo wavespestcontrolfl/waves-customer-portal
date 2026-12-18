@@ -37,11 +37,12 @@ jest.mock('../models/db', () => {
       // The columns each call_log read asks for (the held-call test checks what the scan reads).
       select: (...cols) => { if (table === 'call_log') mockState.callLogSelects.push(cols); return b; },
       first: () => Promise.resolve(
-        table === 'notifications' && ctx.rawArgs.some((k) => (
-          String(k).endsWith('%')
-            ? [...mockState.alertedKeys].some((a) => a.startsWith(String(k).slice(0, -1)))
-            : mockState.alertedKeys.has(k)
-        )) ? { id: 'n-old' } : undefined,
+        table === 'notifications' && ctx.rawArgs.some((k) => {
+          const s = String(k);
+          if (!s.includes('%')) return mockState.alertedKeys.has(s);
+          const re = new RegExp(`^${s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*')}$`);
+          return [...mockState.alertedKeys].some((a) => re.test(a));
+        }) ? { id: 'n-old' } : undefined,
       ),
       then: (res, rej) => Promise.resolve(rows()).then(res, rej),
     };
@@ -546,6 +547,7 @@ describe('officeClosedCall', () => {
 // call_audit_findings. The watchdog now rings one deduped bell when no visit exists.
 describe('audit-caught booking misses (self_audit appointment_agreed false -> true)', () => {
   const { auditInputHash } = require('../services/call-self-audit');
+  const { auditMediaKey } = require('../services/call-audit-booking-miss');
   const AUDIT_CALL_ID = 'call-audit-miss-1';
   const offeredCall = (over = {}) => ({
     id: AUDIT_CALL_ID,
@@ -591,9 +593,9 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     expect(title).toBe("Schedule — review Alex Sample's call");
     expect(why).toBe('Nightly audit flagged an agreed visit; nothing is on the calendar.');
     expect(opts.bell).toBe(true);
-    expect(opts.dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}:${auditInputHash(offeredCall())}`);
+    expect(opts.dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}:${auditMediaKey(offeredCall())}`);
     expect(opts.link).toBe(`/admin/communications#tab=calls&call=${AUDIT_CALL_ID}`);
-    expect(opts.metadata).toMatchObject({ call_log_id: AUDIT_CALL_ID, audit_miss: true, audit_finding_id: 'finding-1', audit_input_hash: auditInputHash(offeredCall()), doneWhen: 'visit_booked', who: 'person' });
+    expect(opts.metadata).toMatchObject({ call_log_id: AUDIT_CALL_ID, audit_miss: true, audit_finding_id: 'finding-1', audit_media_key: auditMediaKey(offeredCall()), doneWhen: 'visit_booked', who: 'person' });
     expect(opts.detail).toContain('Auditor noted: "Agent: I will see you 10 a.m. on Sunday. Caller: That would be fine."');
   });
 
@@ -691,41 +693,42 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
   });
 
-  test('dedupes in both directions, allows a fresh alert on a new recording hash, and allows one date-check after a closed audit alert', async () => {
+  test('dedupes in both directions, allows a fresh alert on a new recording mediaKey, and scopes date-check dedupe to the exact mismatch', async () => {
     const c = offeredCall();
-    const hash = auditInputHash(c);
+    const mediaKey = auditMediaKey(c);
     mockState.calls = [c];
     mockState.auditFindings = [finding({}, c)];
-    for (const key of [`call-booking-miss:audit:${AUDIT_CALL_ID}:${hash}`, `call-booking-miss:${AUDIT_CALL_ID}`]) {
+    for (const key of [`call-booking-miss:audit:${AUDIT_CALL_ID}:${mediaKey}`, `call-booking-miss:${AUDIT_CALL_ID}`]) {
       mockState.alertedKeys = new Set([key]);
       NotificationService.notifyAdmin.mockClear();
       expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
       expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
     }
-    // A prior audit alert under an OLD input hash (superseded recording) does NOT suppress a fresh finding on the new transcript.
-    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:old-superseded-hash`]);
+    // A prior audit alert under an OLD mediaKey (replaced recording) does NOT suppress a fresh finding on the new transcript.
+    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:old-media-key`]);
     NotificationService.notifyAdmin.mockClear();
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
-    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}:${hash}`);
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}:${mediaKey}`);
 
-    // Primary pass honors an audit bell for the SAME input hash when no wrong-day visit exists,
-    // but rings fresh when the recording/transcript hash changed since the old audit alert.
+    // Primary pass honors an audit bell for the SAME mediaKey when no wrong-day visit exists,
+    // even if known_caller or prompt classification changed, and rings fresh when mediaKey changed.
     mockState.auditFindings = [];
-    const confirmedSameHash = missCall({ id: AUDIT_CALL_ID, v2_extraction_status: 'valid', transcription: c.transcription, ai_extraction: c.ai_extraction });
-    mockState.calls = [confirmedSameHash];
-    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:${auditInputHash(confirmedSameHash)}`]);
+    const confirmedSameMedia = missCall({ id: AUDIT_CALL_ID, v2_extraction_status: 'valid', transcription: c.transcription, ai_extraction: JSON.stringify({ known_caller: 'current_customer' }) });
+    mockState.calls = [confirmedSameMedia];
+    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:${mediaKey}`]);
     NotificationService.notifyAdmin.mockClear();
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
 
-    // Replacement recording (different hash) rings fresh even if an old audit bell existed.
-    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:older-recording-hash`]);
+    // Replacement recording (different mediaKey) rings fresh even if an old audit bell existed.
+    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:older-recording-key`]);
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
     expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:${AUDIT_CALL_ID}`);
 
-    // If reprocessing reveals a wrong-day booking after a closed audit alert for the same hash, allow one date-check bell unless one exists.
+    // Wrong-day booking after a closed audit alert rings once; a historical date check for a DIFFERENT
+    // mismatch does not block it, while an existing date check for THIS exact mismatch does.
     NotificationService.notifyAdmin.mockClear();
-    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:${auditInputHash(confirmedSameHash)}`]);
+    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:${mediaKey}`, `call-booking-miss-date:${AUDIT_CALL_ID}:a0:visit-old:2026-10-09:09:00`]);
     mockState.booked = [{
       id: 'visit-wrong-day', customer_id: 'cust-9', status: 'confirmed', service_type: 'Wasp Nest Removal',
       sched_date: '2026-10-11', window_start: '11:00:00', created_at: '2026-09-28T22:15:00Z',
@@ -734,7 +737,7 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     expect(NotificationService.notifyAdmin.mock.calls[0][1]).toBe("Schedule — check Robin Example's visit date");
     expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:${AUDIT_CALL_ID}`);
 
-    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:${auditInputHash(confirmedSameHash)}`, `call-booking-miss-date:${AUDIT_CALL_ID}:a1:visit-wrong-day:2026-10-11:11:00`]);
+    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}:${mediaKey}`, `call-booking-miss-date:${AUDIT_CALL_ID}:a1:visit-wrong-day:2026-10-11:11:00`]);
     NotificationService.notifyAdmin.mockClear();
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
@@ -761,6 +764,6 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     mockState.calls = [schemaFailedCall];
     mockState.auditFindings = [finding({}, schemaFailedCall)];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ alerted: 1 });
-    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}:${auditInputHash(schemaFailedCall)}`);
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:${AUDIT_CALL_ID}:${auditMediaKey(schemaFailedCall)}`);
   });
 });

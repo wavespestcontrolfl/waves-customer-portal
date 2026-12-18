@@ -4,6 +4,7 @@
  * the primary valid-V2 pass, rings one deduped bell:true Schedule alert, and closes
  * open audit bells once booked, dismissed, replaced, or aged out past 14 days.
  */
+const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
@@ -87,13 +88,18 @@ function isAgedOutAuditCall(call, now) {
   return Boolean(created && !Number.isNaN(created.getTime()) && dayNumber(etDateString(now)) - dayNumber(etDateString(created)) >= PAST_AFTER_DAYS);
 }
 
-function auditBellHashStale(openRows, call) {
+function auditMediaKey(call) {
+  const input = `${call.recording_sid || ''}\n${call.direction || ''}\n${String(call.transcription || '')}`;
+  return crypto.createHash('sha256').update(input).digest('hex').slice(0, 16);
+}
+
+function auditBellMediaStale(openRows, call) {
   const newest = [...openRows].sort(newestFirst)[0];
-  return Boolean(newest?.audit_input_hash && newest.audit_input_hash !== require('./call-self-audit').auditInputHash(call));
+  return Boolean(newest?.audit_media_key && newest.audit_media_key !== auditMediaKey(call));
 }
 
 function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
-  const { now, officeTask, hasPrimaryBell, spokenSlot, windowStartMinutes, sameService } = opts;
+  const { now, officeTask, hasPrimaryBell, holdReason = null, spokenSlot, windowStartMinutes, sameService } = opts;
   const ordered = [...openRows].sort(newestFirst);
   const [newest] = ordered;
   const closesOf = (rows, resolution) => (rows.length ? [{ ids: rows.map((r) => r.id), resolution }] : []);
@@ -109,8 +115,16 @@ function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
   if (call.held_visit_dismissed_at) return result('dismissed', null, { closes: closeAll(DISMISSED_ON_DISPATCH) });
   if (officeTask) return result('office_task', null, { closes: closeAll(REPLACED_BY_OFFICE_TASK) });
   if (hasPrimaryBell) return result('replaced', null, { closes: closeAll(REPLACED) });
-  if (auditBellHashStale(ordered, call)) return result('superseded', null, { closes: closeAll(SUPERSEDED_INPUT) });
+  if (auditBellMediaStale(ordered, call)) return result('superseded', null, { closes: closeAll(SUPERSEDED_INPUT) });
   if (isAgedOutAuditCall(call, now)) return result('past', null, { closes: closeAll('Call aged out with no visit booked') });
+  // If reprocessing added or changed a hold on an unconfirmed open audit bell, replace it once
+  // so staff sees the current hold restriction (e.g. do_not_contact_requested).
+  if (holdReason && newest && newest.audit_hold_reason !== holdReason) {
+    return result('still_missed', null, {
+      ring: { mismatch: null, auditHold: true, dedupeKey: `${AUDIT_BELL_DEDUPE_PREFIX}hold:${call.id}:${newest.id}` },
+      closes: closeAll(REPLACED),
+    });
+  }
   return result('still_missed', null, { keep: newest ? newest.id : null, closes: closesOf(ordered.slice(1), REPLACED) });
 }
 
@@ -174,17 +188,25 @@ function selectAuditMissCandidates(calls, findingsByCall, now, deps) {
     if (!storedHash || storedHash !== auditInputHash(call)) continue;
     const holdReason = deps.callHoldReason(call);
     if (!isPastAuditGrace(call, holdReason, now, deps)) continue;
-    candidates.push({ call, finding, slot: null, auditInputHash: storedHash, holdReason });
+    candidates.push({ call, finding, slot: null, mediaKey: auditMediaKey(call), holdReason });
   }
   return candidates;
 }
 
 async function ringAuditMiss(entry, { dedupeKey }, { callFacts, likelyAccountSentence, maskPhone }) {
   const text = auditMissAlert(entry, { callFacts, likelyAccountSentence });
+  const excerpt = String(entry.finding?.transcript_excerpt || '').replace(/\s+/g, ' ').trim();
   const created = await raiseAdminAlert(
     'alert',
     { area: 'Schedule', action: text.action, why: text.why, severity: 'needs-you', link: text.link, subject: { type: 'call', id: entry.call.id }, doneWhen: 'visit_booked', who: 'person' },
-    { detail: text.detail, bell: true, dedupeKey, metadata: { call_log_id: entry.call.id, customer_id: entry.call.customer_id || null, audit_miss: true, audit_finding_id: entry.finding?.id || null, audit_input_hash: entry.auditInputHash || null, audit_hold_reason: entry.holdReason || null } },
+    {
+      detail: text.detail, bell: true, dedupeKey,
+      metadata: {
+        call_log_id: entry.call.id, customer_id: entry.call.customer_id || null, audit_miss: true,
+        audit_finding_id: entry.finding?.id || null, audit_media_key: entry.mediaKey || auditMediaKey(entry.call),
+        audit_hold_reason: entry.holdReason || null, ...(excerpt ? { audit_excerpt: excerpt } : {}),
+      },
+    },
   );
   if (!created || (created.id == null && !created.suppressed)) {
     throw new Error(`[call-booking-miss] notification insert failed for ${dedupeKey} — pager output lost`);
@@ -204,7 +226,7 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
   const calls = await db('call_log')
     .whereIn('id', [...findingsByCall.keys()])
     .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone',
+    .select('id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone',
       'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status', 'processing_status',
       'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
       db.raw(deps.liveDecisionSelect),
@@ -220,9 +242,9 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
   let alerted = 0;
   for (const entry of unbooked) {
     if (officeTaskCalls.has(String(entry.call.id))) continue;
-    // Version the audit key by auditInputHash so a replaced recording can alert again after
-    // its stale bell is superseded, while keeping identical-input dismissals silent forever.
-    const auditKey = `${AUDIT_BELL_DEDUPE_PREFIX}${entry.call.id}:${entry.auditInputHash}`;
+    // Version the audit key by mediaKey (recording_sid + direction + transcript) so a replaced
+    // recording can alert again while keeping same-recording dismissals silent forever.
+    const auditKey = `${AUDIT_BELL_DEDUPE_PREFIX}${entry.call.id}:${entry.mediaKey}`;
     if (await deps.alreadyAlerted(`${BELL_DEDUPE_PREFIX}:${entry.call.id}`) || await deps.alreadyAlerted(auditKey)) continue;
     if (alerted >= remainingBudget) {
       logger.warn(`[call-booking-miss] per-run alert cap hit (${deps.maxAlertsPerRun}); audit booking miss(es) wait for the next tick`);
@@ -237,10 +259,12 @@ module.exports = {
   AUDIT_BELL_DEDUPE_PREFIX,
   AUDIT_VISIT_MAX_DAYS_OUT,
   SUPERSEDED_INPUT,
-  auditBellHashStale,
+  auditMediaKey,
+  auditBellMediaStale,
   auditRowClearsCall,
   auditClearingRow,
   classifyOpenAuditBookingMiss,
   auditMissAlert,
+  ringAuditMiss,
   runAuditBookingMissPass,
 };

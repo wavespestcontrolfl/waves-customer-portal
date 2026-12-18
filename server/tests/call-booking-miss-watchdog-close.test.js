@@ -754,6 +754,27 @@ describe('audit-caught booking-miss bell close pass', () => {
       payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a newer alert for this call' },
     }]);
 
+    // Reprocessing adds do_not_contact_requested while call remains unconfirmed: replace open audit bell once with the hold reason.
+    mockState.updates = [];
+    mockState.booked = [];
+    NotificationService.notifyAdmin.mockClear();
+    mockState.calls = [auditCall({
+      live_decision: { final_action_taken: 'triage_review', blocked_reasons: ['do_not_contact_requested'], created_at: CALL_AT },
+    })];
+    mockState.open = [openAudit('a1', '10', { audit_hold_reason: null, audit_excerpt: 'Agent: see you Sunday.' })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 1 });
+    expect(NotificationService.notifyAdmin.mock.calls[0][2]).toBe('Nightly audit flagged a visit; held because the caller asked not to be contacted.');
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:audit:hold:${AUDIT_CALL_ID}:a1`);
+
+    // Reprocessing same recording/transcript with changed known_caller does NOT supersede open audit alert.
+    const { auditMediaKey } = require('../services/call-audit-booking-miss');
+    mockState.updates = [];
+    NotificationService.notifyAdmin.mockClear();
+    const sameMedia = auditCall({ transcription: 'Agent: see you Sunday.', ai_extraction: JSON.stringify({ known_caller: 'current_customer' }) });
+    mockState.calls = [sameMedia];
+    mockState.open = [openAudit('a1', '10', { audit_media_key: auditMediaKey(sameMedia) })];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 0, raised: 0 });
+
     // Replaced recording / changed transcript after processing finishes: retire stale audit alert
     // even when the replacement recording produces a valid confirmed slot (do not upgrade stale text).
     for (const nextCall of [
@@ -764,7 +785,7 @@ describe('audit-caught booking-miss bell close pass', () => {
       mockState.booked = [];
       NotificationService.notifyAdmin.mockClear();
       mockState.calls = [nextCall];
-      mockState.open = [openAudit('a1', '10', { audit_input_hash: 'old-hash-before-recording-swap' })];
+      mockState.open = [openAudit('a1', '10', { audit_media_key: 'old-media-key-before-swap' })];
       expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ closed: 1, raised: 0 });
       expect(mockState.updates).toEqual([{
         table: 'notifications',
