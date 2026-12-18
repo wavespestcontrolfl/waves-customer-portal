@@ -80,6 +80,7 @@ describe('Pack 4 — evaluateMoaRotation', () => {
     expect(res).toEqual({
       violated: true,
       message: 'MOA rotation due: 2 consecutive Group 4A.',
+      moaGroup: 'Group 4A',
       current: 2,
       max: 2,
     });
@@ -120,6 +121,31 @@ describe('Pack 4 — evaluateMoaRotation', () => {
     expect(res.violated).toBe(true);
     expect(res.current).toBe(2);
   });
+
+  test('without propertyId, another property rotation does NOT hide a consecutive streak on property A', () => {
+    const history = [
+      { moa_group: 'Group 3A', application_date: '2026-10-20', property_id: 'prop-B', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', application_date: '2026-10-10', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', application_date: '2026-09-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const res = evaluateMoaRotation(limit, 2, history, product);
+    expect(res.violated).toBe(true);
+    expect(res.current).toBe(2);
+  });
+
+  test('honors opts.service service_line/service_type context so tree/shrub rotations do not reset lawn streaks', () => {
+    const history = [
+      { moa_group: 'Group 3A', application_date: '2026-10-20', property_id: 'prop-A', visit_service_line: 'tree_shrub' },
+      { moa_group: 'Group 4A', application_date: '2026-10-10', property_id: 'prop-A', visit_service_line: 'lawn' },
+      { moa_group: 'Group 4A', application_date: '2026-09-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+    ];
+    const res = evaluateMoaRotation(limit, 2, history, product, {
+      propertyId: 'prop-A',
+      service: { service_type: 'Lawn Fertilization & Weed Control' },
+    });
+    expect(res.violated).toBe(true);
+    expect(res.current).toBe(2);
+  });
 });
 
 describe('Pack 4 — checkLimits MOA query scoping', () => {
@@ -155,6 +181,9 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     const result = await applicationLimits.checkLimits('cust-1', 'prod-xtra', '2026-11-01', db, { propertyId: 'prop-A', place: 'front' });
     // Must normalize category with pah.category fallback, filter date <= proposedDate, scope propertyId (not place), and NOT pre-filter by moa_group equality.
     expect(moaQuery.calls).toContainEqual(['leftJoin', 'products_catalog as pc', 'pah.product_id', 'pc.id']);
+    expect(moaQuery.calls).toContainEqual(['leftJoin', 'service_records as sr_moa', 'pah.service_record_id', 'sr_moa.id']);
+    expect(moaQuery.calls.some((c) => c[0] === 'select' && c.includes('sr_moa.service_line as visit_service_line'))).toBe(true);
+    expect(moaQuery.calls.some((c) => c[0] === 'select' && c.includes('ss_moa.service_line as visit_service_line'))).toBe(false);
     expect(moaQuery.calls).toContainEqual(['whereRaw', 'LOWER(COALESCE(pah.category, pc.category)) = ?', ['insecticide']]);
     expect(moaQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-11-01']);
     expect(moaQuery.calls).toContainEqual(['whereNotNull', 'pah.moa_group']);
@@ -213,6 +242,14 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
     expect(out).toEqual([
       { type: 'moa_rotation_max', matchType: 'moa_group', matchValue: 'Group 3A', message: 'Hard block', alertSeverity: 'critical', alertMoaGroup: 'Group 3A' },
       { type: 'moa_rotation_max', matchType: 'moa_group', matchValue: 'Group 4A', severity: 'warn', message: 'MOA rotation due: 2 consecutive Group 4A.', alertSeverity: 'warn', alertMoaGroup: 'Group 4A' },
+    ]);
+    // Product-specific consecutive_use_max with null catalog.moa_group still carries evaluator moaGroup into alertMoaGroup.
+    const typedOut = selectMoaAlertViolations({
+      blocks: [],
+      warnings: [{ type: 'consecutive_use_max', matchType: 'product', matchValue: null, moaGroup: 'Group 11', severity: 'warn', message: 'MOA rotation due' }],
+    }, null);
+    expect(typedOut).toEqual([
+      expect.objectContaining({ alertMoaGroup: 'Group 11', alertSeverity: 'warn' }),
     ]);
   });
 });

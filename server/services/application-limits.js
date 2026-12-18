@@ -326,8 +326,13 @@ function normalizeMoaServiceLine(line, serviceType) {
   const raw = String(line || '').trim().toLowerCase();
   if (raw) return raw === 'lawn_care' ? 'lawn' : raw;
   if (!serviceType) return null;
-  const detected = require('./service-report/service-line-configs').detectServiceLine(serviceType);
+  const detected = detectServiceLine(serviceType);
   return detected === 'lawn_care' ? 'lawn' : (detected || null);
+}
+
+function resolveOptsMoaServiceLine(opts) {
+  const resolved = resolveLimitServiceLine(opts);
+  return resolved === 'lawn_care' ? 'lawn' : (resolved || null);
 }
 
 async function loadMoaHistory(database, customerId, product, proposedDate, opts) {
@@ -371,7 +376,7 @@ async function loadMoaHistory(database, customerId, product, proposedDate, opts)
       'pah.service_record_id', 'pah.product_id', 'pah.category', 'pah.property_id',
       'pc.category as product_category', 'pc.moa_group as catalog_moa_group',
       'pc.irac_group', 'pc.frac_group', 'pc.hrac_group', 'pc.hrac_group_secondary',
-      'ss_moa.property_id as visit_property_id', 'ss_moa.service_line as visit_service_line',
+      'ss_moa.property_id as visit_property_id', 'sr_moa.service_line as visit_service_line',
       'sr_moa.service_type as visit_service_type',
     )
     .limit(40);
@@ -403,12 +408,15 @@ function groupMoaHistoryByVisit(moaHistory) {
   return visits;
 }
 
+function treatedPropertyOfRow(row) {
+  const id = row?.treated_property_id ?? row?.property_id ?? row?.visit_property_id ?? null;
+  return id == null || id === '' ? null : String(id);
+}
+
 function visitProvesPropertyRotation(visit, propertyId, targetLine) {
   if (!visit.tokens.size) return false;
-  if (!propertyId) return true;
   return visit.rows.some((row) => {
-    const treatedProp = row.treated_property_id ?? row.property_id ?? row.visit_property_id ?? null;
-    if (String(treatedProp ?? '') !== String(propertyId)) return false;
+    if (propertyId && treatedPropertyOfRow(row) !== String(propertyId)) return false;
     const line = normalizeMoaServiceLine(row.visit_service_line, row.visit_service_type);
     return !line || line === targetLine;
   });
@@ -424,7 +432,7 @@ function resolveMoaTargetTokens(limit, product) {
   return limitTokens.length ? limitTokens : prodTokens;
 }
 
-function countTokenStreak(visits, token, propertyId, explicitLine) {
+function countTokenStreakForProperty(visits, token, propertyId, explicitLine) {
   const matchedRow = visits.find((v) => v.tokens.has(token))?.rows[0];
   const targetLine = explicitLine
     || (matchedRow ? normalizeMoaServiceLine(matchedRow.visit_service_line, matchedRow.visit_service_type) : null)
@@ -440,6 +448,27 @@ function countTokenStreak(visits, token, propertyId, explicitLine) {
   return consecutive;
 }
 
+function countTokenStreak(visits, token, propertyId, explicitLine) {
+  if (propertyId) return countTokenStreakForProperty(visits, token, propertyId, explicitLine);
+  const propertyIds = new Set();
+  for (const visit of visits) {
+    for (const row of visit.rows) {
+      const pid = treatedPropertyOfRow(row);
+      if (pid) propertyIds.add(pid);
+    }
+  }
+  if (!propertyIds.size) return countTokenStreakForProperty(visits, token, null, explicitLine);
+  let best = 0;
+  for (const pid of propertyIds) {
+    const scoped = visits.filter((v) => v.rows.some((r) => {
+      const rpid = treatedPropertyOfRow(r);
+      return rpid === null || rpid === pid;
+    }));
+    best = Math.max(best, countTokenStreakForProperty(scoped, token, pid, explicitLine));
+  }
+  return best;
+}
+
 function formatMoaTargetLabel(limit, tokens, allTargetTokens) {
   if (tokens.length === 1 && allTargetTokens.length === 1 && limit.match_type === 'moa_group' && limit.match_value) {
     return limit.match_value;
@@ -453,7 +482,7 @@ function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) 
   if (!targetTokens.length) return { violated: false, current: 0, max };
   const visits = groupMoaHistoryByVisit(moaHistory);
   const propertyId = opts?.propertyId || null;
-  const explicitLine = normalizeMoaServiceLine(opts?.serviceLine, opts?.serviceType);
+  const explicitLine = resolveOptsMoaServiceLine(opts);
   const streaks = targetTokens.map((token) => ({
     token,
     count: countTokenStreak(visits, token, propertyId, explicitLine),
@@ -465,6 +494,7 @@ function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) 
     return {
       violated: true,
       message: `MOA rotation due: ${worst} consecutive ${label}.`,
+      moaGroup: label,
       current: worst,
       max,
     };
@@ -476,6 +506,7 @@ function evaluateMoaRotation(limit, limitValue, moaHistory, product, opts = {}) 
     return {
       approaching: true,
       message: `${label}: ${worst}/${max} consecutive. Rotate after next use.`,
+      moaGroup: label,
       current: worst,
       max,
     };
@@ -570,7 +601,16 @@ class ApplicationLimitChecker {
       const check = await this.evaluateLimit(limit, limitHistory, moaHistory, proposedDate, product, database, { customerId, yearStart, window, ...counted, ...opts });
 
       if (check.violated) {
-        const entry = { type: limit.limit_type, matchType: limit.match_type || null, matchValue: limit.match_value || null, message: check.message, description: limit.description, current: check.current, max: check.max };
+        const entry = {
+          type: limit.limit_type,
+          matchType: limit.match_type || null,
+          matchValue: limit.match_value || null,
+          ...(check.moaGroup ? { moaGroup: check.moaGroup } : {}),
+          message: check.message,
+          description: limit.description,
+          current: check.current,
+          max: check.max,
+        };
         if (limit.severity === 'hard_block') {
           results.blocks.push(entry);
           results.allowed = false;
