@@ -424,6 +424,7 @@ describe('audit-caught booking miss clearing and copy', () => {
     created_at: '2026-07-29T20:00:00Z',
     ai_extraction_enriched: {
       caller: { name_full: 'Alex Sample' },
+      service_request: { specific_service_name: 'Waves Assessment', primary_service_category: 'termite' },
       scheduling: { status: 'offered', confirmed_start_at: null },
     },
     ...over,
@@ -434,6 +435,18 @@ describe('audit-caught booking miss clearing and copy', () => {
     expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'cancelled', sched_date: '2026-07-01', source_call_log_id: 'call-audit-1' })])).toBeDefined();
     expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'cancelled', notes: 'Call SID: CAsynthetic888' })])).toBeDefined();
     expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'confirmed', internal_notes: 'Call ID: call-audit-1' })])).toBeDefined();
+  });
+
+  test('missing specific_service_name matches category keywords and fails closed when no service was extracted', () => {
+    const after = '2026-07-29T21:00:00Z';
+    const termiteOnly = unconfirmedCall({
+      ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, service_request: { specific_service_name: null, primary_service_category: 'termite' }, scheduling: { status: 'offered' } },
+    });
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Every 6 Weeks Lawn Care Service', created_at: after, sched_date: '2026-08-02' }), termiteOnly)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Termite Inspection', created_at: after, sched_date: '2026-08-02' }), termiteOnly)).toBe(true);
+    const noService = unconfirmedCall({ ai_extraction_enriched: { caller: { name_full: 'Alex Sample' }, scheduling: { status: 'offered' } } });
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: after, sched_date: '2026-08-02' }), noService)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: after, sched_date: '2026-08-02', source_call_log_id: 'call-audit-1' }), noService)).toBe(true);
   });
 
   test('live post-call non-extension visit clears; other services, conflicting provenance, far-future rows, recurring siblings, cancelled without provenance, pre-call, and backdated rows do not', () => {
@@ -466,8 +479,8 @@ describe('audit-caught booking miss clearing and copy', () => {
   test('a visit booked during a post-call status_callback call clears via callStartedAt', () => {
     // Call ran 15:50-16:00 ET (20:00Z created_at with 600s duration); staff booked at 15:55 ET.
     const c = unconfirmedCall({ created_at: '2026-07-29T20:00:00Z', duration_seconds: 600, metadata: { source: 'status_callback' } });
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: '2026-07-29T19:55:00Z', sched_date: '2026-08-02' }), c)).toBe(true);
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: '2026-07-29T19:45:00Z', sched_date: '2026-08-02' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T19:55:00Z', sched_date: '2026-08-02' }), c)).toBe(true);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T19:45:00Z', sched_date: '2026-08-02' }), c)).toBe(false);
   });
 
   test('auditMissAlert passes composeAdminAlert for both named and unknown callers', () => {
@@ -485,9 +498,9 @@ describe('audit-caught booking miss clearing and copy', () => {
   test('classifyOpenAuditBookingMiss closes on booking, dismiss, office task, primary bell, or 14-day age', () => {
     const c = unconfirmedCall();
     const open = [{ id: 'a1', created_at: '2026-07-30T08:00:00Z' }];
-    const baseOpts = { now: NOW, namesakes: new Map() };
+    const baseOpts = { now: NOW, phoneMatched: new Map() };
     expect(classifyOpenAuditBookingMiss(c, [], open, baseOpts)).toMatchObject({ verdict: 'still_missed', keep: 'a1', closes: [] });
-    expect(classifyOpenAuditBookingMiss(c, [bookedRow({ status: 'confirmed', created_at: '2026-07-29T21:00:00Z', sched_date: '2026-08-02' })], open, baseOpts))
+    expect(classifyOpenAuditBookingMiss(c, [bookedRow({ status: 'confirmed', service_type: 'Waves Assessment', created_at: '2026-07-29T21:00:00Z', sched_date: '2026-08-02' })], open, baseOpts))
       .toMatchObject({ verdict: 'booked', closes: [{ ids: ['a1'], resolution: 'Visit booked for Sun Aug 2 at 12:00 PM' }] });
     expect(classifyOpenAuditBookingMiss(unconfirmedCall({ held_visit_dismissed_at: '2026-07-30T10:00:00Z' }), [], open, baseOpts))
       .toMatchObject({ verdict: 'dismissed', closes: [{ ids: ['a1'], resolution: 'Dismissed on Dispatch: not booking' }] });

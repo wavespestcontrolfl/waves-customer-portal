@@ -620,6 +620,7 @@ describe('audit-caught booking-miss bell close pass', () => {
     direction: 'inbound',
     ai_extraction_enriched: {
       caller: { name_full: 'Alex Sample' },
+      service_request: { specific_service_name: 'Waves Assessment' },
       scheduling: { status: 'offered', confirmed_start_at: null },
     },
     ...over,
@@ -649,6 +650,7 @@ describe('audit-caught booking-miss bell close pass', () => {
     mockState.inserts = [];
     mockState.failClose = false;
     NotificationService.notifyAdmin.mockReset();
+    NotificationService.notifyAdmin.mockResolvedValue({ id: 'n-date', deduped: false });
   });
 
   test('auto-closes an open audit bell once a clearing visit is booked', async () => {
@@ -704,6 +706,24 @@ describe('audit-caught booking-miss bell close pass', () => {
       table: 'notifications',
       ids: ['a1'],
       payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a newer alert for this call' },
+    }]);
+  });
+
+  test('reprocessing an open audit bell into a valid confirmed slot preserves wrong-day date-check replacement', async () => {
+    mockState.calls = [call({ id: AUDIT_CALL_ID, customer_id: 'cust-audit', v2_extraction_status: 'valid' })];
+    mockState.open = [openAudit('a1', '10')];
+    mockState.booked = [visit({ id: 'visit-9', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL })];
+    const result = await runCallBookingMissWatchdog({ now: NOW });
+    expect(result).toMatchObject({ closed: 1, raised: 1 });
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    const [, title, why, opts] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(title).toBe("Schedule — check Sam Sample's visit date");
+    expect(why).toBe('Booked Wed Oct 28 at 4:00 PM; the call agreed Wed Nov 4 at 4:00 PM.');
+    expect(opts.dedupeKey).toBe(`call-booking-miss-date:${AUDIT_CALL_ID}:a1:visit-9:2026-10-28:16:00`);
+    expect(mockState.updates).toEqual([{
+      table: 'notifications',
+      ids: ['a1'],
+      payload: { done_by: 'call-booking-miss', resolution: 'Replaced by a date check' },
     }]);
   });
 });

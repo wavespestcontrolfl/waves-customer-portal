@@ -830,6 +830,22 @@ function buildOpenSlotEntry(call, slotRows) {
   return { call, slot, rows: slotRows, holdReason: ownSlot ? held : null, reviewOnly: !ownSlot && Boolean(held) };
 }
 
+function openEntriesForCall(call, rows) {
+  const auditRows = rows.filter((r) => String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
+  const slotRows = rows.filter((r) => !String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
+  const out = [];
+  const slotEntry = slotRows.length ? buildOpenSlotEntry(call, slotRows) : null;
+  if (slotEntry) out.push(slotEntry);
+  if (auditRows.length) {
+    // Once reprocessing yields a valid confirmed slot with no primary bell standing,
+    // upgrade the open audit bell onto the slot contract so date-check replacements fire.
+    const upgraded = !slotRows.length && call.v2_extraction_status === 'valid'
+      ? buildOpenSlotEntry(call, auditRows) : null;
+    out.push(upgraded || { call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0 });
+  }
+  return out;
+}
+
 // The close pass's plan (owner 2026-10-24), read-only: every open booking-miss
 // bell, not only the ones a new ring would reach, grouped by call, with that
 // call's verdict (classifyOpenBookingMiss). Returns [{ call, slot, plan }].
@@ -861,18 +877,10 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
   const calls = await db('call_log')
     .whereIn('id', [...byCall.keys()])
     .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'ai_extraction_enriched',
-      // callHoldReason's inputs and callStartedAt's inputs (for audit-miss close checks).
-      'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', db.raw(LIVE_DECISION_SELECT),
+      // callHoldReason's inputs and callStartedAt / valid-slot inputs (for audit-miss close checks).
+      'v2_extraction_status', 'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', db.raw(LIVE_DECISION_SELECT),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
-  const entries = [];
-  for (const call of calls) {
-    const rows = byCall.get(call.id);
-    const auditRows = rows.filter((r) => String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
-    const slotRows = rows.filter((r) => !String(r.dedupe_key || '').startsWith(AUDIT_BELL_DEDUPE_PREFIX));
-    const slotEntry = slotRows.length ? buildOpenSlotEntry(call, slotRows) : null;
-    if (slotEntry) entries.push(slotEntry);
-    if (auditRows.length) entries.push({ call, slot: null, rows: auditRows, audit: true, hasPrimaryBell: slotRows.length > 0 });
-  }
+  const entries = calls.flatMap((call) => openEntriesForCall(call, byCall.get(call.id)));
   if (!entries.length) return [];
 
   const { namesakes } = await loadNamesakeAccounts(entries);

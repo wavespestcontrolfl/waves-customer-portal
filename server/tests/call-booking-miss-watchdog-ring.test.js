@@ -566,6 +566,7 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     new_value: 'true',
     call_created_at: '2026-10-02T20:09:00Z',
     transcript_excerpt: 'Agent: I will see you 10 a.m. on Sunday. Caller: That would be fine.',
+    detail: JSON.stringify({ verdict: { appointment_agreed: true } }),
     created_at: '2026-10-03T07:40:00Z',
     ...over,
   });
@@ -601,13 +602,37 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
     }
   });
 
-  test('does not ring when an unlinked call matches a customer by phone with a post-call live visit', async () => {
-    mockState.calls = [offeredCall({ customer_id: null, ai_extraction_enriched: { caller: { first_name: 'Alex' }, scheduling: { status: 'offered' } } })];
+  test('ignores findings whose stored auditor verdict is not boolean true (e.g. string "false")', async () => {
+    mockState.calls = [offeredCall()];
+    for (const detail of [JSON.stringify({ verdict: { appointment_agreed: 'false' } }), JSON.stringify({ verdict: {} }), null]) {
+      mockState.auditFindings = [finding({ detail })];
+      NotificationService.notifyAdmin.mockClear();
+      expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
+      expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+    }
+  });
+
+  test('unlinked call clears only on an unambiguous single-account phone match; shared phones and linked-call siblings still ring', async () => {
+    const unlinked = offeredCall({ customer_id: null, ai_extraction_enriched: { caller: { first_name: 'Alex' }, service_request: { specific_service_name: 'Waves Assessment' }, scheduling: { status: 'offered' } } });
+    mockState.calls = [unlinked];
     mockState.auditFindings = [finding()];
     mockState.customers = [{ id: 'cust-phone', first_name: 'Alex', last_name: 'Sample', phone: '(941) 555-0142', pipeline_stage: 'active_customer' }];
-    mockState.booked = [{ customer_id: 'cust-phone', status: 'confirmed', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: null }];
+    mockState.booked = [{ customer_id: 'cust-phone', status: 'confirmed', service_type: 'Waves Assessment', sched_date: '2026-10-04', created_at: '2026-10-02T21:00:00Z', recurring_parent_id: null }];
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 0, alerted: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+
+    // Shared phone (two accounts, e.g. property manager) stays open for review.
+    mockState.customers.push({ id: 'cust-phone-2', first_name: 'Pat', last_name: 'Property', phone: '+19415550142', pipeline_stage: 'active_customer' });
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
+
+    // Linked call never clears via another account sharing the same phone number.
+    NotificationService.notifyAdmin.mockClear();
+    mockState.calls = [offeredCall({ customer_id: 'cust-audit-1' })];
+    mockState.customers = [
+      { id: 'cust-audit-1', first_name: 'Alex', last_name: 'Sample', phone: '+19415550142', pipeline_stage: 'active_customer' },
+      { id: 'cust-phone', first_name: 'Pat', last_name: 'Property', phone: '+19415550142', pipeline_stage: 'active_customer' },
+    ];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
   });
 
   test('still rings for unrelated services, conflicting call provenance, recurring siblings, or name-only namesakes', async () => {
