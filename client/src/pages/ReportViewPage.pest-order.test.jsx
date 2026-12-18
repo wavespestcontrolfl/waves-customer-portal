@@ -30,6 +30,15 @@ function renderPestReport(overrides = {}) {
         method: 'Exterior perimeter spray',
       },
     ],
+    pestReportV2: {
+      ...structuredClone(pestReportV2.pestReportV2),
+      primaryMove: {
+        title: 'Swap bright white porch bulbs for warm LED',
+        why: 'Bright white porch bulbs pull flying insects at night.',
+        impact: 'Cuts night bugs around the eaves.',
+        dueLabel: 'Before next service',
+      },
+    },
     blogPost: {
       id: 'post-spiders',
       title: 'How to Keep Spiders Off Florida Porch Lights',
@@ -82,9 +91,15 @@ describe('ReportViewPage General Pest V2 story order (owner 2026-12-18)', () => 
     expect(screen.queryByText(/Your Next Step/i)).toBeNull();
   });
 
-  it('keeps primaryMove visible when no techNote tips are present', async () => {
+  it('keeps primaryMove visible when techNote covers an unrelated topic, and preserves nextAppointment fallback when plan/upcoming cards are absent', async () => {
     renderPestReport({
-      techNote: null,
+      planSummary: null,
+      upcomingVisitsCard: null,
+      nextAppointment: { scheduledDate: '2027-03-19', windowStart: '09:00:00', windowEnd: '10:00:00' },
+      techNote: {
+        technicianFirstName: 'Adam',
+        tips: [{ id: 'porch_led', copy: 'Swap bright white porch bulbs for warm yellow LED.' }],
+      },
       pestReportV2: {
         ...structuredClone(pestReportV2.pestReportV2),
         primaryMove: {
@@ -96,6 +111,7 @@ describe('ReportViewPage General Pest V2 story order (owner 2026-12-18)', () => 
       },
     });
     expect(await screen.findByText('Trim shrubs off the siding')).toBeTruthy();
-    expect(document.getElementById('tech-note')).toBeNull();
+    expect(document.getElementById('tech-note')).toBeTruthy();
+    expect(document.getElementById('service-status').textContent).toContain('Next service:');
   });
 });

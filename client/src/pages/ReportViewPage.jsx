@@ -90,7 +90,7 @@ import {
   normalizeServiceCoverage,
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
-import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, hasTechNoteTips, pestLeadOrderActive } from '../components/report/pestV2/PestLeadLayout';
+import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
 
 export {
   formatDate,
@@ -4471,7 +4471,7 @@ function PestLeadReportView({
       <PestReportV2Section
         data={data.pestReportV2} reportSections={reportSections} nextVisitLabel={nextSameServiceLabel}
         print={false} token={token} mode={mode} tracedMap={data.treatmentMap?.traced || null}
-        hidePrimaryMove={hasTechNoteTips(data, mode)} pressureTrendSlot={trendSlot}
+        hidePrimaryMove={techNoteCoversPrimaryMove(data, mode)} pressureTrendSlot={trendSlot}
       />
       {recordedFindingsList && (
         <section data-glass="card" className="sr-section">
@@ -4481,12 +4481,14 @@ function PestLeadReportView({
       )}
     </div>
   );
+  const nextApptFallback = nextVisitShownInPlanCard(data, mode, data.nextAppointment) ? null : formatNextAppointmentLabel(data.nextAppointment);
   const statusCard = data.isCallback
     ? <LawnStatusCard data={data} mode={mode} layout={false} />
     : (
       <PestLeadHeaderCard
         data={data} firstName={greetingFirstName(data)} serviceLabel={serviceLabel} rawHeading={rawHeading}
         serviceDateTime={serviceReportDateTimeLabel(data)} technician={data.technician?.name || data.technicianName || 'Your Waves technician'}
+        nextAppointmentLabel={nextApptFallback}
       />
     );
   return (

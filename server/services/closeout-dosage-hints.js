@@ -243,17 +243,20 @@ function resolveFootprintCounty(svc, property, customer, isPrimary) {
   return SARASOTA_CITIES_RE.test(city) ? 'sarasota' : 'manatee';
 }
 
-function isMultiUnitProperty({ property, customer, isPrimary, lookupDims }) {
+const ATTACHED_OR_MULTI_UNIT_RE = /condo|hoa|multi|apartment|townhome|duplex/i;
+
+function isMultiUnitProperty({ property, customer, isPrimary, estimateDims, lookupDims }) {
   if (lookupDims?.unsafeAggregate) return true;
-  const rawType = String(property?.property_type || (isPrimary ? customer?.property_type : '') || '').trim();
-  return Boolean(rawType && MULTI_UNIT_LOOKUP_RE.test(rawType));
+  const primary = isPrimary ? customer : null;
+  if (String(property?.address_line2 || primary?.address_line2 || '').trim()) return true;
+  return ATTACHED_OR_MULTI_UNIT_RE.test(String(property?.property_type || estimateDims?.propertyType || primary?.property_type || ''));
 }
 
 async function loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps }) {
   const propertyType = resolvePropertyType({ property, customer, isPrimary, estimateDims });
   const hasLinear = Boolean(firstPos(property?.linear_ft_perimeter, estimateDims.linearFtPerimeter, isPrimary ? customer?.linear_ft_perimeter : null));
   const hasHomeSqft = Boolean(firstPos(estimateDims.homeSqFt, lookupDims.homeSqFt));
-  if ((hasLinear && hasHomeSqft) || propertyType === 'commercial' || isMultiUnitProperty({ property, customer, isPrimary, lookupDims })) {
+  if ((hasLinear && hasHomeSqft) || propertyType === 'commercial' || isMultiUnitProperty({ property, customer, isPrimary, estimateDims, lookupDims })) {
     return {};
   }
   const coords = resolveCoords(svc, property, customer, isPrimary);

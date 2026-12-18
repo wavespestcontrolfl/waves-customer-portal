@@ -292,5 +292,22 @@ describe('loadCloseoutDosageHints', () => {
     expect(fetchBlocked).not.toHaveBeenCalled();
     expect(condoRes.linearFtPerimeter).toBeUndefined();
     expect(condoRes.homeSqft).toBeNull();
+
+    // Attached residential types (townhome/duplex) also skip aggregate building footprint polygons
+    for (const attachedType of ['townhome_end', 'townhome_interior', 'duplex']) {
+      const dbAttached = fakeDb({
+        customers: [{ id: 'c13', address_line1: '400 Row Ln', city: 'Sarasota', zip: '34236', property_type: attachedType }],
+        customer_properties: [{ id: 'p13', customer_id: 'c13', active: true, address_line1: '400 Row Ln', city: 'Sarasota', zip: '34236', property_type: attachedType, latitude: 27.33, longitude: -82.53 }],
+        estimates: [],
+        customer_turf_profiles: [],
+      });
+      const attachedRes = await loadCloseoutDosageHints(
+        dbAttached,
+        { id: 's13', customer_id: 'c13', property_id: 'p13' },
+        { catalog: CATALOG, deps: { getCachedLookup: async () => null, getStoredPropertyDimensions: async () => null, fetchStarterFootprint: fetchBlocked } },
+      );
+      expect(attachedRes.linearFtPerimeter).toBeUndefined();
+    }
+    expect(fetchBlocked).not.toHaveBeenCalled();
   });
 });
