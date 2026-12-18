@@ -81,8 +81,12 @@ function sanitizeTechScheduleRow(row, today, stripNonTodayEstimatedPrice) {
   for (const key of TECH_STRIP_SCHEDULE_KEYS) delete row[key];
   if (row.billingLane) {
     delete row.billingLane.monthlyRate;
-    if (row.billingLane.prediction && !isToday) {
-      row.billingLane = { ...row.billingLane, prediction: { ...row.billingLane.prediction, amount: null, grossAmount: null } };
+    if (row.billingLane.prediction) {
+      const { breakdown: _b, ...safePred } = row.billingLane.prediction;
+      row.billingLane = {
+        ...row.billingLane,
+        prediction: isToday ? safePred : { ...safePred, amount: null, grossAmount: null },
+      };
     }
   }
 }

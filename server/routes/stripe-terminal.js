@@ -251,7 +251,7 @@ async function terminalVisitScopeRefusal(actor, invoice, trx = null) {
     return ok ? null : { status: 409, body: { error: 'Visit assignment changed since handoff', code: 'invoice_status_changed' } };
   } catch (err) {
     if (err?.code === 'visit_busy') {
-      return { status: 409, body: { error: err.message, code: 'visit_busy', retryable: true } };
+      return { status: 409, body: { error: err.message, code: 'visit_busy' } };
     }
     throw err;
   }

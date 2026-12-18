@@ -181,6 +181,11 @@ function CheckoutHeading({ service }) {
   );
 }
 
+function hasAuthoritativePrimary(service) {
+  return service.hasAuthoritativePrimaryPrice === true
+    || (service.primaryLinePrice != null && Number(service.primaryLinePrice) > 0);
+}
+
 export default function MobileCheckoutSheet({
   service,
   onClose,
@@ -522,8 +527,7 @@ export default function MobileCheckoutSheet({
   // unpriced-prediction `price` ternary it feeds.
   const attachedInvoiceHasAuthoritativeZeroPrice = service.estimatedPrice != null && service.estimatedPrice !== ''
     && Number(service.estimatedPrice) === 0
-    && (service.hasAuthoritativePrimaryPrice === true
-      || (service.primaryLinePrice != null && Number(service.primaryLinePrice) > 0));
+    && hasAuthoritativePrimary(service);
   // Codex pre-push P1 (round 13, Codex r11 finding): resolveScheduledServiceCharge
   // refuses the per_application_fee_at_completion shape UNCONDITIONALLY —
   // even when this visit already has an open, otherwise-collectible

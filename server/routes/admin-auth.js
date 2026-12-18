@@ -1117,7 +1117,7 @@ async function refreshSession(req, res, next) {
       return res.status(mfaBlock.status).json({ error: mfaBlock.error, code: mfaBlock.code });
     }
     const token = mintStaffAccessToken(tech, {
-      sid: isValidJti(claims.sid) ? claims.sid : claims.jti,
+      sid: resolveSessionSid(claims),
       mfa: claims.mfa === true,
       mfaRecoveryUntil: staffMfa.recoverySessionCanReplace(claims) ? claims.mfaRecoveryUntil : null,
       googleAuthAt: staffMfa.hasRecentGoogleAuth(claims) ? claims.googleAuthAt : null,
@@ -1127,6 +1127,17 @@ async function refreshSession(req, res, next) {
   } catch (err) {
     return next(err);
   }
+}
+
+function resolveSessionSid(claims) {
+  return isValidJti(claims?.sid) ? claims.sid : claims?.jti;
+}
+
+const LEGACY_TERMINAL_REVOCATION_FLOOR_MS = 15 * 60 * 1000;
+
+function legacyAccessRevocationExpiry(expSeconds) {
+  const claimMs = Number.isInteger(expSeconds) ? expSeconds * 1000 : 0;
+  return Math.max(claimMs, Date.now() + LEGACY_TERMINAL_REVOCATION_FLOOR_MS);
 }
 
 function sessionRevocationExpiry(expSeconds) {
@@ -1153,7 +1164,9 @@ async function logout(req, res, next) {
   const techId = req.technicianId || req.technician?.id;
   try {
     if (techId) {
-      const expiresAt = Number.isInteger(token.exp) ? token.exp * 1000 : null;
+      const expiresAt = isValidJti(token.sid)
+        ? (Number.isInteger(token.exp) ? token.exp * 1000 : null)
+        : legacyAccessRevocationExpiry(token.exp);
       await revokeStaffToken({ jti: token.jti, technicianId: techId, expiresAt });
       if (isValidJti(token.sid)) {
         await revokeStaffToken({ jti: token.sid, technicianId: techId, expiresAt: sessionRevocationExpiry(token.exp) });

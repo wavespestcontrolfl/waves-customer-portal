@@ -228,8 +228,7 @@ async function socketAuth(socket, next) {
     socket.userId = decoded.technicianId;
     socket.staffTokenVersion = decoded.tokenVersion;
     socket.staffTokenMfa = decoded.mfa === true;
-    socket.staffTokenJti = decoded.jti;
-    socket.staffTokenSid = decoded.sid;
+    socket.staffTokenJti = decoded.jti; socket.staffTokenSid = decoded.sid;
     socket.staffTokenExpiresAt = Number.isInteger(decoded.exp) ? decoded.exp * 1000 : null;
     socket.staffTokenIssuedAt = Number.isInteger(decoded.iat) ? decoded.iat * 1000 : null;
     return next();
