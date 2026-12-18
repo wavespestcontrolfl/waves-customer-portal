@@ -868,12 +868,12 @@ describe('pest insider fact manifest v1', () => {
   const bank = require('../data/pest-insider-facts-v1.json');
   const gate = require('../services/content/topic-targeting-gate');
   const { checkHubLinkPresent, checkRedactionPassed, checkRedactionPassedAllLanes } = require('../services/content/content-quality-gate')._internals;
-  const ALL = ['PI-P03', 'PI-L11', 'PI-L07', 'PI-P01', 'PI-P05', 'PI-T04', 'PI-M04', 'PI-M02'];
+  const ALL = ['PI-P03', 'PI-L11', 'PI-L07', 'PI-P01', 'PI-P05', 'PI-T04', 'PI-M04', 'PI-M02', 'PI-L13'];
   const ids = manifest.briefs.map((b) => b.id);
   const byId = (id) => manifest.briefs.find((b) => b.id === id);
   const claims = (b) => [b.thesis, ...b.outline].join(' ');
 
-  test('loads eight briefs whose drip windows open at most two a month, and whose ids, slugs and windows are unique, also against the other shipped manifests', () => {
+  test('loads nine briefs whose drip windows open at most two a month, and whose ids, slugs and windows are unique, also against the other shipped manifests', () => {
     expect(ids).toEqual(ALL);
     const windows = manifest.briefs.map((b) => b.window);
     expect(new Set(windows).size).toBe(windows.length);
@@ -916,6 +916,7 @@ describe('pest insider fact manifest v1', () => {
     ['PI-T04', ['does not directly harm the health of the tree', 'can weaken the tree structurally', 'especially in high winds']],
     ['PI-M04', ['one-night test that UF/IFAS reported in 1997', 'about 10,000 insects', 'only eight were mosquitoes']],
     ['PI-M02', ['will only fly a few blocks in their lifetime', 'has a long flight range', 'after rains and flooding events']],
+    ['PI-L13', ['encourage brown patch and gray leaf spot diseases', 'more of a problem on newly established turf', 'heavily fertilized in late summer']],
   ])('%s requires its fact with the amounts, time words and strength of the bank quotes', (id, phrases) => {
     for (const phrase of phrases) expect(byId(id).verify_notes[0]).toContain(phrase);
   });
@@ -988,14 +989,14 @@ describe('pest insider fact manifest v1', () => {
 
   // Tree and shrub posts are FAQ-blocked by service, and PI-T04 by its topic
   // (termites), so only the lawn and mosquito briefs carry an FAQ.
-  test('an FAQ is asked for, and composes as required, only on the four lawn and mosquito topics', () => {
+  test('an FAQ is asked for, and composes as required, only on the five lawn and mosquito topics', () => {
     const { isFaqBlockedService } = require('../services/content/content-guardrails');
     const blocked = manifest.briefs
       .filter((b) => isFaqBlockedService(composeSeedBrief(manifest, b.id).service) || seeder._internals.blockedTopicIdFor(b))
       .map((b) => b.id);
     expect(blocked).toEqual(['PI-P03', 'PI-P01', 'PI-P05', 'PI-T04']);
     const faq = manifest.briefs.filter((b) => (b.schema_types || []).includes('FAQPage')).map((b) => b.id);
-    expect(faq).toEqual(['PI-L11', 'PI-L07', 'PI-M04', 'PI-M02']);
+    expect(faq).toEqual(['PI-L11', 'PI-L07', 'PI-M04', 'PI-M02', 'PI-L13']);
     for (const id of ids) {
       expect([id, composeSeedBrief(manifest, id).voice_constraints.operator_brief.faq_required]).toEqual([id, faq.includes(id)]);
     }
