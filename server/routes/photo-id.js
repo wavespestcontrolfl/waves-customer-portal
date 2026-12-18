@@ -1052,13 +1052,16 @@ function treeShrubFieldEverReported(analyses, key) {
   return analyses.some((a) => a && (
     (a.claude && a.claude[key] != null && a.claude[key] !== '')
     || (a.gemini && a.gemini[key] != null && a.gemini[key] !== '')
+    || (a.openai && a.openai[key] != null && a.openai[key] !== '')
   ));
 }
 
 async function previewTreeShrubWithEvidence(photoInputs) {
   const analyses = await Promise.all(photoInputs.map((photo) => analyzeTreeShrubPhoto(photo.data, photo.mimeType)
     .catch((err) => { logger.warn(`[photo-id] tree-shrub analyzePhoto failed: ${err.message}`); return null; })));
-  const withEvidence = analyses.filter((a) => a && (treeShrubRawHasEvidence(a.claude) || treeShrubRawHasEvidence(a.gemini)));
+  const withEvidence = analyses.filter((a) => a && (
+    treeShrubRawHasEvidence(a.claude) || treeShrubRawHasEvidence(a.gemini) || treeShrubRawHasEvidence(a.openai)
+  ));
   const composites = withEvidence.map((a) => a.composite).filter(Boolean);
   if (!composites.length) return null;
   const mergedRaw = mergeTreeShrubComposites(composites);

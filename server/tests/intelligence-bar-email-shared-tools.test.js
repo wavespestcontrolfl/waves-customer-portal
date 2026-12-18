@@ -13,8 +13,9 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { EMAIL_TOOLS, EMAIL_SHARED_TOOLS } = require('../services/intelligence-bar/email-tools');
+const { EMAIL_TOOLS, EMAIL_SHARED_TOOLS, executeEmailTool, classifyEmailDeliveryStatus } = require('../services/intelligence-bar/email-tools');
 const { UI_GATED_WRITE_TOOL_NAMES } = require('../services/intelligence-bar/write-gates');
+const db = require('../models/db');
 
 describe('email shared tool subset', () => {
   test('exposes inbox read + reply tools and excludes inbox management', () => {
@@ -42,5 +43,109 @@ describe('email shared tool subset', () => {
     // the reply writes stay behind the pending-action card everywhere.
     expect(UI_GATED_WRITE_TOOL_NAMES.has('send_email_reply')).toBe(true);
     expect(UI_GATED_WRITE_TOOL_NAMES.has('reply_via_sms')).toBe(true);
+  });
+});
+
+describe('classifyEmailDeliveryStatus & draft labeling', () => {
+  test('classifies Gmail DRAFT, SENT, SENT+INBOX self-mail, INBOX, JSON string, Postgres text[], and empty labels', () => {
+    expect(classifyEmailDeliveryStatus(['DRAFT'])).toEqual({ is_draft: true, delivery_status: 'draft_snapshot' });
+    expect(classifyEmailDeliveryStatus(['SENT'])).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['SENT', 'INBOX'])).toEqual({ is_draft: false, delivery_status: 'received' });
+    expect(classifyEmailDeliveryStatus(['SENT', 'INBOX'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'customer@example.test',
+      cc_address: 'contact@wavespestcontrol.com',
+      bcc_address: '',
+    })).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['SENT', 'INBOX'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'contact@wavespestcontrol.com',
+      cc_address: '',
+      bcc_address: '',
+    })).toEqual({ is_draft: false, delivery_status: 'received' });
+    expect(classifyEmailDeliveryStatus(['SENT', 'INBOX'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'contact@wavespestcontrol.com',
+      cc_address: null,
+      bcc_address: null,
+    })).toEqual({ is_draft: false, delivery_status: 'unknown' });
+    expect(classifyEmailDeliveryStatus(['SENT'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'contact@wavespestcontrol.com',
+      cc_address: '',
+      bcc_address: '',
+    })).toEqual({ is_draft: false, delivery_status: 'received' });
+    expect(classifyEmailDeliveryStatus(['SENT'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'contact@wavespestcontrol.com',
+      cc_address: null,
+      bcc_address: null,
+    })).toEqual({ is_draft: false, delivery_status: 'unknown' });
+    expect(classifyEmailDeliveryStatus(['SENT'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'customer@example.test',
+      cc_address: null,
+      bcc_address: null,
+    })).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['SENT'], {
+      from_address: 'Waves <contact@wavespestcontrol.com>',
+      to_address: 'contact@wavespestcontrol.com',
+      cc_address: '',
+      bcc_address: 'customer@example.test',
+    })).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['DRAFT', 'SENT'])).toEqual({ is_draft: false, delivery_status: 'sent' });
+    expect(classifyEmailDeliveryStatus(['DRAFT', 'SENT', 'INBOX'])).toEqual({ is_draft: false, delivery_status: 'received' });
+    expect(classifyEmailDeliveryStatus(['INBOX', 'IMPORTANT'])).toEqual({ is_draft: false, delivery_status: 'received' });
+    expect(classifyEmailDeliveryStatus('["DRAFT"]')).toEqual({ is_draft: true, delivery_status: 'draft_snapshot' });
+    expect(classifyEmailDeliveryStatus('{DRAFT}')).toEqual({ is_draft: true, delivery_status: 'draft_snapshot' });
+    expect(classifyEmailDeliveryStatus(null)).toEqual({ is_draft: false, delivery_status: 'unknown' });
+  });
+
+  test('get_email_thread flags historical Gmail draft snapshots instead of presenting them as sent replies', async () => {
+    const threadRows = [
+      {
+        id: 'e1', from_name: 'Sample Customer', from_address: 'sample@example.test',
+        to_address: 'contact@wavespestcontrol.com', subject: 'Estimate EST-2026-9999',
+        body_text: 'Accepted start asap', received_at: '2026-12-04T18:51:29Z',
+        classification: 'lead_inquiry', has_attachments: false, customer_id: 'c1',
+        label_ids: ['INBOX', 'IMPORTANT'], auto_action: 'lead_created',
+      },
+      {
+        id: 'e2', from_name: null, from_address: 'contact@wavespestcontrol.com',
+        to_address: 'sample@example.test', subject: 'Re: Estimate EST-2026-9999',
+        body_text: '', received_at: '2026-12-04T18:52:10Z',
+        classification: null, has_attachments: false, customer_id: null,
+        label_ids: ['DRAFT'], auto_action: 'outbound_skipped',
+      },
+      {
+        id: 'e3', from_name: 'Waves Office', from_address: 'contact@wavespestcontrol.com',
+        to_address: 'contact@wavespestcontrol.com', cc_address: '', bcc_address: '',
+        subject: '[EA-1] Self control note',
+        body_text: 'approved', received_at: '2026-12-04T18:55:00Z',
+        classification: null, has_attachments: false, customer_id: null,
+        label_ids: ['SENT', 'INBOX'], auto_action: null,
+      },
+    ];
+    db.mockImplementation((table) => {
+      if (table === 'emails') {
+        return {
+          where: () => ({
+            orderBy: () => ({
+              select: async () => threadRows,
+            }),
+          }),
+        };
+      }
+      if (table === 'email_attachments') {
+        return { whereIn: () => ({ select: async () => [] }) };
+      }
+      throw new Error(`unexpected table ${table}`);
+    });
+
+    const out = await executeEmailTool('get_email_thread', { thread_id: 'th-1' }, {});
+    expect(out.message_count).toBe(3);
+    expect(out.messages[0]).toMatchObject({ id: 'e1', is_draft: false, delivery_status: 'received' });
+    expect(out.messages[1]).toMatchObject({ id: 'e2', is_draft: true, delivery_status: 'draft_snapshot', auto_action: 'outbound_skipped' });
+    expect(out.messages[2]).toMatchObject({ id: 'e3', is_draft: false, delivery_status: 'received' });
   });
 });

@@ -86,13 +86,21 @@ describe('assertApprovedRepriceState: the related state rechecked inside the sav
   const { assertApprovedRepriceState } = require('../routes/admin-schedule');
   const Renewals = require('../services/annual-prepay-renewals');
   const approved = { addonCount: 0, billingLane: 'per_visit', refreshablePrepayTerm: false };
-  function fakeTrx({ addons = 0, customer = { id: 'cust-1', billing_mode: 'per_visit' }, term = null } = {}) {
+  function fakeTrx({ addons = 0, customer = { id: 'cust-1', billing_mode: 'per_visit' }, term = null, staged = [], attempts = [], snapshotAttempts = [], records = [] } = {}) {
     jest.spyOn(Renewals, 'refreshableTermsForCustomer').mockResolvedValue(term ? [term] : []);
     return (table) => {
-      const q = { where() { return q; } };
+      let useSnapshots = false;
+      const q = {
+        where() { return q; },
+        whereIn() { return q; },
+        whereNotNull() { useSnapshots = true; return q; },
+      };
       if (table === 'scheduled_services') q.first = async () => ({ customer_id: 'cust-1' });
       if (table === 'customers') q.first = async () => customer;
       if (table === 'scheduled_service_addons') q.count = async () => [{ count: String(addons) }];
+      if (table === 'staged_service_completions') q.select = async () => staged;
+      if (table === 'service_completion_attempts') q.select = async () => (useSnapshots ? snapshotAttempts : attempts);
+      if (table === 'service_records') q.select = async () => records;
       return q;
     };
   }
@@ -106,8 +114,58 @@ describe('assertApprovedRepriceState: the related state rechecked inside the sav
     ['an add-on line was added', { addons: 1 }],
     ['the customer moved to monthly membership', { customer: { id: 'cust-1', billing_mode: 'monthly_membership', monthly_rate: '89.00' } }],
     ['a term the save would refresh appeared (active, prepay invoice voided)', { term: { id: 'term-1', status: 'active', prepay_invoice_id: 'inv-void' } }],
+    ['a staged completion is pending or committing', { staged: [{ scheduled_service_id: 'visit-1' }] }],
+    ['a completion attempt is active', { attempts: [{ service_id: 'visit-1' }] }],
+    ['a failed completion attempt persisted a snapshot', { snapshotAttempts: [{ service_id: 'visit-1' }] }],
+    ['a service record already exists for the visit', { records: [{ scheduled_service_id: 'visit-1' }] }],
   ])('%s: refuses 409 before any write', async (_label, state) => {
     await expect(assertApprovedRepriceState(fakeTrx(state), 'visit-1', approved))
       .rejects.toMatchObject({ statusCode: 409, code: 'VISIT_CHANGED_RETRY', reason: 'REPRICE_APPROVAL_DRIFT' });
+  });
+
+  test('lockStopIfPriceOrReprice acquires the stop lock for price edits or IB reprices, skips lockStopForRow for address-only bookings, and maps VISIT_STOP_MOVED', async () => {
+    const { lockStopIfPriceOrReprice } = require('../routes/admin-schedule');
+    const VisitGroups = require('../services/visit-groups');
+    const spy = jest.spyOn(VisitGroups, 'lockStopForRow').mockResolvedValue('stop-key');
+    const makeTrx = (peekRow, lockedRow = peekRow) => {
+      let sawForUpdate = false;
+      return () => {
+        const q = {
+          where: () => q,
+          forUpdate: () => { sawForUpdate = true; return q; },
+          first: async () => (sawForUpdate ? lockedRow : peekRow),
+        };
+        return q;
+      };
+    };
+    const linkedTrx = makeTrx({ customer_id: 'cust-1', property_id: null, scheduled_date: '2099-01-15' });
+
+    await lockStopIfPriceOrReprice(linkedTrx, 'visit-1', { preReadVisitId: 'v-1', priceEditPosted: true });
+    await lockStopIfPriceOrReprice(linkedTrx, 'visit-1', { reassignSeenVisitId: 'v-1', priceEditPosted: true });
+    await lockStopIfPriceOrReprice(linkedTrx, 'visit-1', { priceEditPosted: false, approvedRepriceState: null });
+    expect(spy).not.toHaveBeenCalled();
+
+    await lockStopIfPriceOrReprice(linkedTrx, 'visit-1', { priceEditPosted: true });
+    await lockStopIfPriceOrReprice(linkedTrx, 'visit-1', { approvedRepriceState: approved });
+    await lockStopIfPriceOrReprice(linkedTrx, 'visit-1', { createInvoicePosted: true });
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenCalledWith(linkedTrx, 'visit-1');
+
+    // Address-only booking (no customer_id and no property_id) must not crash stopBaseKey inside lockStopForRow
+    const addressOnlyTrx = makeTrx({ customer_id: null, property_id: null, scheduled_date: '2099-01-15' });
+    await expect(lockStopIfPriceOrReprice(addressOnlyTrx, 'visit-1', { priceEditPosted: true })).resolves.toBeUndefined();
+    expect(spy).toHaveBeenCalledTimes(3);
+
+    // If an address-only booking gains a customer/property before FOR UPDATE, fail closed with VISIT_CHANGED_RETRY
+    const racedTrx = makeTrx(
+      { customer_id: null, property_id: null, scheduled_date: '2099-01-15' },
+      { customer_id: 'cust-1', property_id: null, scheduled_date: '2099-01-15' },
+    );
+    await expect(lockStopIfPriceOrReprice(racedTrx, 'visit-1', { priceEditPosted: true }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'VISIT_CHANGED_RETRY' });
+
+    spy.mockRejectedValueOnce(Object.assign(new Error('moved'), { code: 'VISIT_STOP_MOVED' }));
+    await expect(lockStopIfPriceOrReprice(linkedTrx, 'visit-1', { approvedRepriceState: approved }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'VISIT_CHANGED_RETRY' });
   });
 });

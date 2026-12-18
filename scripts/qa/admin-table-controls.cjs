@@ -30,6 +30,7 @@ const bids = Array.from({ length: 52 }, (_, index) => ({
 function fixtures(url, method, report) {
   if (method === "POST" && url.pathname === "/api/admin/usage/track") return {};
   if (method !== "GET") return undefined;
+  if (url.pathname === "/api/tech/dictation/availability") return { available: false };
   if (url.pathname === "/api/admin/customers") {
     report.customerQueries.push(Object.fromEntries(url.searchParams));
     const query = (url.searchParams.get("search") || "").toLowerCase();
@@ -44,7 +45,7 @@ function fixtures(url, method, report) {
     if (!customer) return undefined;
     const related = {
       "collection-holds": { holds: [] }, "contact-notification-prefs": { live: false, contacts: [] },
-      activity: { enabled: false }, comms: { comms: [], composerComms: [] },
+      activity: { enabled: false }, moves: { enabled: false, moves: [] }, comms: { comms: [], composerComms: [] },
       timeline: { timeline: [], missingSources: [] }, properties: { properties: [] },
       "autopay-state": { recent_events: [] }, credits: { credits: [], balance: 0 },
     };
@@ -146,8 +147,9 @@ async function exerciseCustomers(page, server, report) {
   await customerSearch.waitFor({ timeout: 120000 });
   await page.getByRole("button", { name: "Open Customer Example 001 customer profile", exact: true }).waitFor();
   await waitForFonts(page);
-  report.geometry.push(await geometry(page, "Customers"));
   await screenshot(page, report, "customers-toolbar");
+  if (report.width < 768) await page.getByRole("button", { name: "List options", exact: true }).click();
+  report.geometry.push(await geometry(page, "Customers"));
   await columns(page, report, "Customers", "Property", '.customer-directory-table th[data-column="property"]');
   const customerPager = page.getByRole("navigation", { name: "Customers pagination", exact: true });
   await customerPager.getByRole("combobox").selectOption("25");
@@ -244,6 +246,8 @@ async function recordScroll(page, report, storageKey, stage) {
 }
 
 async function openViews(page, label) {
+  const options = page.getByRole("button", { name: "List options", expanded: false });
+  if (label === "Customers" && await options.isVisible()) await options.click();
   await page.getByRole("button", { name: `${label} saved views`, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: `${label} saved views`, exact: true });
   await dialog.waitFor();
@@ -266,6 +270,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await search.fill("Example");
   await pager.getByRole("combobox").selectOption("25");
   await pager.getByText(`Page 1 of ${spec.total}`, { exact: true }).waitFor();
+  if (kind === "customers" && report.width < 768) await toolbar.getByRole("button", { name: "List options" }).click();
   await toolbar.getByRole("button", { name: "Columns", exact: true }).click();
   const columnDialog = page.getByRole("dialog", { name: `${spec.label} columns`, exact: true });
   await columnDialog.getByRole("checkbox", { name: spec.optional, exact: true }).uncheck();
@@ -338,11 +343,12 @@ async function exerciseSavedViews(page, context, server, report, kind) {
     if (await tab.count()) await tab.click();
     else {
       await page.getByRole("button", { name: "Search pages", exact: true }).click();
-      finder = page.getByRole("dialog", { name: "Go to a page", exact: true });
+      finder = page.getByRole("dialog", { name: "Search Waves", exact: true });
       await finder.getByRole("searchbox").fill(spec.away);
       await finder.getByRole("link", { name: new RegExp(`^${spec.away}`) }).first().click();
     }
   } else {
+    if (kind === "customers") await page.getByRole("button", { name: "Growth", exact: true }).click();
     await page.getByRole("link", { name: spec.away, exact: true }).click();
   }
   await page.waitForURL((location) => location.pathname !== spec.path);

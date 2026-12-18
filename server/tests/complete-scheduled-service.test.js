@@ -800,6 +800,73 @@ describe('assignment is re-checked under the stop lock before the claim (#4759 r
   });
 });
 
+describe('pricing snapshot is revalidated under the stop lock before claiming', () => {
+  const makeRowBuilder = (firstFn) => {
+    const b = { first: jest.fn(firstFn), columnInfo: jest.fn(async () => ({})) };
+    for (const m of ['where', 'leftJoin', 'select', 'orderBy', 'whereNot', 'whereIn', 'whereRaw', 'forUpdate', 'whereNotNull', 'whereNull', 'limit']) {
+      b[m] = jest.fn(() => b);
+    }
+    return b;
+  };
+
+  test('a price change committed before lockTrx acquires the stop lock refuses 409 visit_price_changed without claiming', async () => {
+    service.estimated_price = '75.00';
+    service.primary_line_price = '75.00';
+    const priceBuilder = makeRowBuilder(async (...cols) => (
+      cols.includes('estimated_price')
+        ? { ...service, estimated_price: '60.00', primary_line_price: '60.00' }
+        : { ...service }
+    ));
+    const attemptBuilder = makeRowBuilder(async () => null);
+    db.mockImplementation((table) => (table === 'service_completion_attempts' ? attemptBuilder : priceBuilder));
+
+    const result = await complete();
+    expect(result).toMatchObject({ status: 409, body: { code: 'visit_price_changed' } });
+    expect(attempts.claimCompletionAttempt).not.toHaveBeenCalled();
+  });
+
+  test('a stale same-key pending retry (not yet committed) is refused 409 visit_price_changed when price drifted', async () => {
+    service.estimated_price = '75.00';
+    const attemptStatusesChecked = [];
+    const priceBuilder = makeRowBuilder(async (...cols) => (
+      cols.includes('estimated_price')
+        ? { ...service, estimated_price: '60.00' }
+        : { ...service }
+    ));
+    const attemptRows = [{ id: 'stale-pending-attempt', status: 'pending' }];
+    const attemptBuilder = makeRowBuilder(async () => null);
+    attemptBuilder.whereIn = jest.fn((col, vals) => {
+      if (col === 'status') attemptStatusesChecked.push(vals);
+      const match = attemptRows.find((r) => vals.includes(r[col])) || null;
+      attemptBuilder.first.mockResolvedValueOnce(match);
+      return attemptBuilder;
+    });
+    db.mockImplementation((table) => (table === 'service_completion_attempts' ? attemptBuilder : priceBuilder));
+
+    const result = await complete({ idempotencyKey: 'stale-key' });
+    expect(result).toMatchObject({ status: 409, body: { code: 'visit_price_changed' } });
+    expect(attemptStatusesChecked).toEqual([['side_effects_pending', 'side_effects_running', 'succeeded']]);
+    expect(attempts.claimCompletionAttempt).not.toHaveBeenCalled();
+  });
+
+  test('a replay/resume retry with an existing completion attempt is not blocked by price revalidation', async () => {
+    service.estimated_price = '75.00';
+    const priceBuilder = makeRowBuilder(async (...cols) => (
+      cols.includes('estimated_price')
+        ? { ...service, estimated_price: '60.00' }
+        : { ...service }
+    ));
+    const attemptBuilder = makeRowBuilder(async () => ({ id: 'existing-attempt' }));
+    db.mockImplementation((table) => (table === 'service_completion_attempts' ? attemptBuilder : priceBuilder));
+    const payload = { success: true, serviceRecordId: 'record-test' };
+    attempts.claimCompletionAttempt.mockResolvedValue({ action: 'replay', payload });
+
+    const result = await complete();
+    expect(result).toEqual({ status: 200, body: payload });
+    expect(attempts.claimCompletionAttempt).toHaveBeenCalled();
+  });
+});
+
 describe('assignment drift is re-checked on the record transaction\'s locked row (#4759 r13 P1)', () => {
   // Writers such as assignDispatchJob never take the stop lock the claim-time
   // re-check holds; the row lock in the record transaction is the one every

@@ -16,6 +16,7 @@ const { anthropicText } = require('../llm/call');
 const { etDateString, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 const { sendManualCustomerSms, manualSmsDeliveryState } = require('../messaging/send-manual-customer-sms');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { extractEmailAddresses, capturedRecipients } = require('../email/email-customer-link');
 
 const INTERLOCK_REFUSAL_CODE = 'MANUAL_REPLY_OUTCOME_UNRESOLVED';
 
@@ -62,7 +63,7 @@ Use for: "what came in today?", "morning inbox briefing", "any urgent emails?", 
   },
   {
     name: 'search_emails',
-    description: `Search emails by sender, subject, body content, category, or date range.
+    description: `Search emails by sender, subject, body content, category, or date range. Check is_draft and delivery_status on each row: "sent" means a SENT message with an external recipient; "received" means inbound or confirmed self-only mail; "unknown" means delivery scope could not be confirmed (e.g., incomplete legacy Cc/Bcc headers); is_draft=true (delivery_status="draft_snapshot") is a historical Gmail draft snapshot, never a sent reply, and does not prove the draft is still pending in Gmail Drafts (check the thread for a later "sent" row).
 Use for: "find the SiteOne invoice from last week", "emails from Henderson", "show me all lead inquiries this month", "any emails about termite"`,
     input_schema: {
       type: 'object',
@@ -79,7 +80,7 @@ Use for: "find the SiteOne invoice from last week", "emails from Henderson", "sh
   },
   {
     name: 'get_email_thread',
-    description: `Get a full email conversation thread. Shows all messages in order with bodies.
+    description: `Get a full email conversation thread. Shows all messages in order with bodies and delivery_status ("received", "sent" for SENT mail with external recipients, "unknown" when recipient capture is incomplete, or "draft_snapshot" for a historical Gmail draft snapshot). Never report is_draft=true or "unknown" rows as confirmed sent replies, and do not claim a draft_snapshot is still sitting pending in Gmail Drafts because discarded or superseded drafts retain their stored DRAFT label.
 Use for: "show me the conversation with Henderson", "pull up that SiteOne thread", "what did we say to the customer who asked about lawn care?"`,
     input_schema: {
       type: 'object',
@@ -314,11 +315,18 @@ async function searchEmails({ search, from, category, days_back = 30, has_attach
     if (has_attachment) query = query.where('has_attachments', true);
     if (is_unread) query = query.where('is_read', false);
 
-    const results = await query.select(
-      'id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name',
+    const rawResults = await query.select(
+      'id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address',
       'subject', 'snippet', 'received_at', 'is_read', 'is_starred',
-      'classification', 'has_attachments', 'customer_id', 'auto_action'
+      'classification', 'has_attachments', 'customer_id', 'auto_action', 'label_ids'
     );
+    const results = rawResults.map((row) => {
+      const { cc_address: _cc, bcc_address: _bcc, ...publicRow } = row;
+      return {
+        ...publicRow,
+        ...classifyEmailDeliveryStatus(row.label_ids, row),
+      };
+    });
 
     return { results, total: results.length };
   } catch (err) {
@@ -339,6 +347,57 @@ async function emailReadTargetFailure(messages, customerIds = []) {
   return null;
 }
 
+function normalizeEmailLabels(labelIds) {
+  if (Array.isArray(labelIds)) {
+    return labelIds.map((l) => String(l || '').trim().toUpperCase()).filter(Boolean);
+  }
+  if (typeof labelIds === 'string' && labelIds.trim()) {
+    const raw = labelIds.trim();
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((l) => String(l || '').trim().toUpperCase()).filter(Boolean);
+      }
+    } catch {
+      return raw
+        .replace(/^\{|\}$/g, '')
+        .split(',')
+        .map((l) => l.replace(/^"|"$/g, '').trim().toUpperCase())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
+function classifySentRecipientScope(row, hasInbox) {
+  if (!row) return hasInbox ? 'received' : 'sent';
+  const froms = extractEmailAddresses(row.from_address);
+  if (!froms.length) return hasInbox ? 'received' : 'sent';
+  const fromSet = new Set(froms);
+  const known = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
+  if (known.some((addr) => !fromSet.has(addr))) return 'sent';
+  const complete = capturedRecipients(row);
+  if (!complete) return 'unknown';
+  if (complete.length > 0 && complete.every((addr) => fromSet.has(addr))) return 'received';
+  return hasInbox ? 'received' : 'sent';
+}
+
+function classifyEmailDeliveryStatus(labelIds, row = null) {
+  const labels = normalizeEmailLabels(labelIds);
+  const isDraft = labels.includes('DRAFT') && !labels.includes('SENT');
+  // Match email-sync.js / email-customer-link.js: self-addressed SENT mail
+  // (whether still carrying INBOX or archived without INBOX) is inbound/self
+  // mail, while SENT mail with any known external recipient stays sent even
+  // when the sender is also copied (SENT+INBOX). When Cc/Bcc headers were
+  // never captured (NULL) on an archived self-addressed row, return unknown.
+  // Synced DRAFT rows keep their DRAFT label even if discarded (historical snapshot).
+  let deliveryStatus = 'unknown';
+  if (isDraft) deliveryStatus = 'draft_snapshot';
+  else if (labels.includes('SENT')) deliveryStatus = classifySentRecipientScope(row, labels.includes('INBOX'));
+  else if (labels.length > 0) deliveryStatus = 'received';
+  return { is_draft: isDraft, delivery_status: deliveryStatus };
+}
+
 async function getEmailThread({ thread_id, from_name, from_email, subject_search }, customerIds = []) {
   try {
     let threadId = thread_id;
@@ -357,8 +416,8 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
     const messages = await db('emails')
       .where('gmail_thread_id', threadId)
       .orderBy('received_at', 'asc')
-      .select('id', 'from_name', 'from_address', 'to_address', 'subject',
-        'body_text', 'received_at', 'classification', 'has_attachments', 'customer_id');
+      .select('id', 'from_name', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'subject',
+        'body_text', 'received_at', 'classification', 'has_attachments', 'customer_id', 'label_ids', 'auto_action');
     const targetFailure = await emailReadTargetFailure(messages, customerIds);
     if (targetFailure) return targetFailure;
 
@@ -368,11 +427,15 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
       ? await db('email_attachments').whereIn('email_id', emailIds).select('email_id', 'filename', 'mime_type', 'size_bytes')
       : [];
 
-    const enriched = messages.map(m => ({
-      ...m,
-      body_text: (m.body_text || '').substring(0, 2000),
-      attachments: attachments.filter(a => a.email_id === m.id),
-    }));
+    const enriched = messages.map(m => {
+      const { cc_address: _cc, bcc_address: _bcc, ...publicMsg } = m;
+      return {
+        ...publicMsg,
+        ...classifyEmailDeliveryStatus(m.label_ids, m),
+        body_text: (m.body_text || '').substring(0, 2000),
+        attachments: attachments.filter(a => a.email_id === m.id),
+      };
+    });
 
     return { thread_id: threadId, message_count: messages.length, messages: enriched };
   } catch (err) {
@@ -990,4 +1053,4 @@ async function executeEmailTool(toolName, input, actionContext = {}) {
   }
 }
 
-module.exports = { EMAIL_TOOLS, EMAIL_SHARED_TOOLS, executeEmailTool, draftEmailReply, renderedTextForLinkCheck, sendEmailReplyProposalRefusal, replyViaSmsProposalRefusal };
+module.exports = { EMAIL_TOOLS, EMAIL_SHARED_TOOLS, executeEmailTool, draftEmailReply, renderedTextForLinkCheck, sendEmailReplyProposalRefusal, replyViaSmsProposalRefusal, classifyEmailDeliveryStatus };

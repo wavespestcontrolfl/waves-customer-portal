@@ -99,7 +99,7 @@ describe('models registry — cross-provider routing', () => {
     expect(M.TEXT_POLICIES.report.fallback).toEqual({ provider: 'anthropic', model: M.FLAGSHIP });
   });
 
-  test('photoCaptions runs on dedicated GEMINI_REPORT_PHOTOS (Gemini 4 Neon) with GPT-6.2 Sol backup, off MODEL_GEMINI_VISION (owner 2026-12-16)', () => {
+  test('photoCaptions and treeShrubAssessment run on dedicated GEMINI_REPORT_PHOTOS (Gemini 4 Neon) with GPT-6.2 Sol backup, off MODEL_GEMINI_VISION (owners 2026-12-16 & 2026-12-18)', () => {
     const saved = { report: process.env.MODEL_GEMINI_REPORT_PHOTOS, vision: process.env.MODEL_GEMINI_VISION, legacyPin: process.env.GEMINI_VISION_MODEL };
     jest.resetModules();
     delete process.env.MODEL_GEMINI_REPORT_PHOTOS;
@@ -110,6 +110,8 @@ describe('models registry — cross-provider routing', () => {
       expect(M.GEMINI_REPORT_PHOTOS).toBe('gemini-4-neon');
       expect(M.TEXT_POLICIES.photoCaptions.primary).toEqual({ provider: 'gemini', model: 'gemini-4-neon' });
       expect(M.TEXT_POLICIES.photoCaptions.fallback).toEqual({ provider: 'openai', model: M.OPENAI_LAWN_ASSESSMENT });
+      expect(M.TEXT_POLICIES.treeShrubAssessment.primary).toEqual({ provider: 'gemini', model: 'gemini-4-neon' });
+      expect(M.TEXT_POLICIES.treeShrubAssessment.fallback).toEqual({ provider: 'openai', model: M.OPENAI_LAWN_ASSESSMENT });
       // Other photo lanes still follow MODEL_GEMINI_VISION / GEMINI_VISION_MODEL.
       expect(M.GEMINI_VISION_BEST).toBe('gemini-4-hydrogen');
       expect(M.TEXT_POLICIES.estimateVision.primary.model).toBe('gemini-legacy-pin');
@@ -120,6 +122,7 @@ describe('models registry — cross-provider routing', () => {
       M = require('../config/models');
       expect(M.GEMINI_REPORT_PHOTOS).toBe('gemini-report-canary');
       expect(M.TEXT_POLICIES.photoCaptions.primary.model).toBe('gemini-report-canary');
+      expect(M.TEXT_POLICIES.treeShrubAssessment.primary.model).toBe('gemini-report-canary');
       expect(M.GEMINI_VISION_BEST).toBe('gemini-4-hydrogen');
     } finally {
       if (saved.report === undefined) delete process.env.MODEL_GEMINI_REPORT_PHOTOS; else process.env.MODEL_GEMINI_REPORT_PHOTOS = saved.report;

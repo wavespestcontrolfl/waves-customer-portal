@@ -180,7 +180,7 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('completion captions run on their own MODEL_GEMINI_REPORT_PHOTOS selector (Gemini 4 Neon -> Sol), unaffected by GEMINI_VISION_MODEL', () => {
+  it('completion captions and tree & shrub assessment run on MODEL_GEMINI_REPORT_PHOTOS (Gemini 4 Neon -> Sol), unaffected by GEMINI_VISION_MODEL', () => {
     jest.resetModules();
     const prevPin = process.env.GEMINI_VISION_MODEL;
     const prevReport = process.env.MODEL_GEMINI_REPORT_PHOTOS;
@@ -189,15 +189,19 @@ describe('model-switchboard', () => {
     try {
       const fresh = require('../services/model-switchboard');
       const { lanes } = fresh.getSwitchboard();
-      const captions = lanes.find((l) => l.id === 'photo_scoring');
       const lawn = lanes.find((l) => l.id === 'lawn_assess');
-      expect(captions.primary.model).toBe('gemini-4-neon');
-      expect(captions.primary.selector).toBe('GEMINI_REPORT_PHOTOS');
-      expect(captions.primary.pinned).toBe(false);
-      expect(captions.fallback.selector).toBe('OPENAI_LAWN_ASSESSMENT');
-      expect(captions.primary.selector).not.toBe(lawn.primary.selector);
-      // The running policy agrees with what the tab reports.
-      expect(require('../config/models').TEXT_POLICIES.photoCaptions.primary.model).toBe('gemini-4-neon');
+      for (const id of ['photo_scoring', 'tree_shrub']) {
+        const lane = lanes.find((l) => l.id === id);
+        expect(lane.primary.model).toBe('gemini-4-neon');
+        expect(lane.primary.selector).toBe('GEMINI_REPORT_PHOTOS');
+        expect(lane.primary.pinned).toBe(false);
+        expect(lane.fallback.selector).toBe('OPENAI_LAWN_ASSESSMENT');
+        expect(lane.primary.selector).not.toBe(lawn.primary.selector);
+      }
+      // The running policies agree with what the tab reports.
+      const freshModels = require('../config/models');
+      expect(freshModels.TEXT_POLICIES.photoCaptions.primary.model).toBe('gemini-4-neon');
+      expect(freshModels.TEXT_POLICIES.treeShrubAssessment.primary.model).toBe('gemini-4-neon');
     } finally {
       if (prevPin === undefined) delete process.env.GEMINI_VISION_MODEL; else process.env.GEMINI_VISION_MODEL = prevPin;
       if (prevReport === undefined) delete process.env.MODEL_GEMINI_REPORT_PHOTOS; else process.env.MODEL_GEMINI_REPORT_PHOTOS = prevReport;
@@ -260,12 +264,11 @@ describe('model-switchboard', () => {
       expect(lane.also).toEqual([]);
     }
     expect(lanes.find((l) => l.id === 'property_trio').also[0].pinEnv).toBe('OPENAI_PROPERTY_MODEL');
-    // tree_shrub, the caption read, and the treatment-zone map are all
-    // sequential ladders in execution order (Gemini → the prior Gemini model →
-    // Claude, with the Gemini retry skipped since it resolves to the same
-    // model), not fan-outs — tree_shrub moved off the Claude+Gemini fan-out
-    // shape under the same 2026-09-24 owner ruling as satellite.
-    for (const id of ['tree_shrub', 'tech_caption_vision', 'treatment_zone']) {
+    // tech_caption_vision and treatment_zone remain sequential ladders in
+    // execution order (Gemini → the prior Gemini model → Claude, with the
+    // Gemini retry skipped since it resolves to the same model), not fan-outs.
+    // tree_shrub moved onto the guarded Neon -> Flash -> Sol chain (2026-12-18).
+    for (const id of ['tech_caption_vision', 'treatment_zone']) {
       const ladder = lanes.find((l) => l.id === id);
       expect({ id, fanout: ladder.fanout, primary: ladder.primary.provider, fallback: ladder.fallback.selector, fallbackSkipped: ladder.fallback.skipped, retry: ladder.retry.selector })
         .toEqual({ id, fanout: false, primary: 'gemini', fallback: 'GEMINI_VISION_FALLBACK', fallbackSkipped: true, retry: 'VISION' });
@@ -325,10 +328,9 @@ describe('model-switchboard', () => {
       process.env.GEMINI_VISION_FALLBACK_MODEL = 'gemini-9.9-prior';
       jest.resetModules();
       const { lanes } = require('../services/model-switchboard').getSwitchboard();
-      // pest_id and tree_shrub moved onto the same Gemini→prior-Gemini→Claude
-      // ladder shape as tech_caption_vision/treatment_zone (owner ruling
-      // 2026-09-24) — the Gemini retry now lives in `fallback`, not `retry`.
-      for (const id of ['pest_id', 'tree_shrub', 'tech_caption_vision', 'treatment_zone']) {
+      // pest_id, tech_caption_vision, and treatment_zone share the legacy
+      // Gemini→prior-Gemini→fallback ladder shape (the Gemini retry lives in `fallback`).
+      for (const id of ['pest_id', 'tech_caption_vision', 'treatment_zone']) {
         const ladder = lanes.find((l) => l.id === id);
         expect({ id, fallback: ladder.fallback.model, fallbackSelector: ladder.fallback.selector, fallbackSkipped: ladder.fallback.skipped, retry: ladder.retry.selector })
           .toEqual({ id, fallback: 'gemini-9.9-prior', fallbackSelector: 'GEMINI_VISION_FALLBACK', fallbackSkipped: undefined, retry: id === 'pest_id' ? 'OPENAI_FRONTIER' : 'VISION' });

@@ -952,4 +952,70 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
     expect(competing.status).toBe(409);
     expect(competing.body.code).toBe('service_already_completed');
   });
+
+  test('stageServiceCompletion locks the scheduled_services row FOR UPDATE inside its transaction', async () => {
+    const forUpdateMock = jest.fn();
+    const lockCheckKnex = (table) => {
+      if (table === 'scheduled_services') {
+        const q = {
+          where: () => q,
+          forUpdate: () => { forUpdateMock(); return q; },
+          first: async () => ({ id: VALID_SVC_ID, status: 'on_site', technician_id: 'tech-1', service_type: 'Pest' }),
+        };
+        return q;
+      }
+      const q = {
+        where: () => q,
+        whereIn: () => q,
+        orderBy: () => q,
+        first: async () => null,
+        insert: () => ({ returning: async () => [{ id: VALID_STAGE_ID, scheduled_service_id: VALID_SVC_ID, service_line: 'pest', status: 'pending', idempotency_key: 'k-lock', captured_completed_at: new Date(), send_after: new Date(), payload_json: '{}' }] }),
+      };
+      return q;
+    };
+    const res = await stagedService.stageServiceCompletion({
+      knex: lockCheckKnex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Done' },
+      idempotencyKey: 'k-lock',
+    });
+    expect(res.status).toBe(201);
+    expect(forUpdateMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('findActiveCompletionVisits skips querying staged_service_completions when the table does not exist (no aborted-tx 42P01)', async () => {
+    const queriedTables = [];
+    const conn = (table) => {
+      queriedTables.push(table);
+      const q = {
+        whereIn: () => q,
+        whereNotNull: () => q,
+        select: async () => (table === 'service_completion_attempts' ? [{ service_id: VALID_SVC_ID }] : []),
+      };
+      return q;
+    };
+    conn.schema = {
+      hasTable: async (name) => name === 'service_completion_attempts',
+    };
+    const active = await stagedService.findActiveCompletionVisits(conn, [VALID_SVC_ID]);
+    expect(active.has(VALID_SVC_ID)).toBe(true);
+    expect(queriedTables).not.toContain('staged_service_completions');
+    expect(queriedTables).toContain('service_completion_attempts');
+  });
+
+  test('findActiveCompletionVisits treats a linked service_records row without an attempt as active/completed', async () => {
+    const conn = (table) => {
+      const q = {
+        whereIn: () => q,
+        whereNotNull: () => q,
+        select: async () => (table === 'service_records' ? [{ scheduled_service_id: VALID_SVC_ID }] : []),
+      };
+      return q;
+    };
+    conn.schema = { hasTable: async () => true };
+    const active = await stagedService.findActiveCompletionVisits(conn, [VALID_SVC_ID]);
+    expect(active.has(VALID_SVC_ID)).toBe(true);
+  });
 });

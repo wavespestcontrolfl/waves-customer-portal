@@ -191,7 +191,7 @@ describe('screenCandidate (who the screen may challenge)', () => {
       const hit = jest.spyOn(allUnknown, 'screenAllUnknownHit').mockResolvedValue(true);
       slotRows([]);
       await expect(screenCandidate('+19412360303', A)).resolves.toEqual({ knownCaller: false, allUnknownTrigger: true });
-      expect(hit).toHaveBeenCalledWith('+19412360303');
+      expect(hit).toHaveBeenCalledWith('+19412360303', { withReason: true });
     });
 
     test('a customer-slot phone is never a trial candidate, and the trial reads never run', async () => {
@@ -230,6 +230,7 @@ describe('screenCandidate (who the screen may challenge)', () => {
       jest.spyOn(gates, 'callScreenAllUnknownLive').mockImplementation(() => on.includes('callScreenAllUnknown'));
       jest.spyOn(gates, 'callScreenSmartSignalsLive').mockImplementation(() => on.includes('callScreenSmartSignals'));
       jest.spyOn(gates, 'callScreenVoipLookupLive').mockImplementation(() => on.includes('callScreenVoipLookup'));
+      jest.spyOn(gates, 'callScreenVoipCVoicemailLive').mockImplementation(() => on.includes('callScreenVoipCVoicemail'));
       jest.spyOn(allUnknown, 'knownCallerWithinLimit').mockImplementation((from) => knownCallerPhoneExists(db, from));
     };
 
@@ -329,21 +330,174 @@ describe('screenCandidate (who the screen may challenge)', () => {
       }));
     });
 
-    test('replayStoredScreenChallenge replays stored smart challenge on redelivery only', async () => {
+    test('replayStoredScreenChallenge replays stored smart challenge or voicemail route on redelivery only', async () => {
       smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals']);
       const storedSpy = jest.spyOn(smartScreen, 'storedSmartDecision')
-        .mockResolvedValue({ gated: true, reason: 'thousand_block' });
+        .mockResolvedValue({ gated: true, routeVoicemail: false, reason: 'thousand_block' });
 
       await expect(replayStoredScreenChallenge({
         owned: false, callSid: 'CA_REDELIV', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
       })).resolves.toEqual({ replayedTrial: false, replayedSmart: true, smartReason: 'thousand_block' });
       expect(storedSpy).toHaveBeenCalledWith('CA_REDELIV');
 
+      storedSpy.mockResolvedValueOnce({ gated: false, routeVoicemail: true, reason: 'voip_stir_c' });
+      await expect(replayStoredScreenChallenge({
+        owned: false, callSid: 'CA_REDELIV_VM', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
+      })).resolves.toEqual({ replayedTrial: false, replayedSmart: 'voicemail', smartReason: 'voip_stir_c' });
+
       storedSpy.mockClear();
       await expect(replayStoredScreenChallenge({
         owned: true, callSid: 'CA_FIRST', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
       })).resolves.toEqual({ replayedTrial: false, replayedSmart: false, smartReason: null });
       expect(storedSpy).not.toHaveBeenCalled();
+    });
+
+    test('GATE_CALL_SCREEN_VOIP_C_VOICEMAIL routes voip_stir_c directly to Waves voicemail with greeting, stamps silent_voicemail, and preserves voicemail desk visibility', async () => {
+      const before = process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL;
+      try {
+        process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL = 'true';
+        expect(gates.callScreenVoipCVoicemailLive()).toBe(true);
+        process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL = '1';
+        expect(gates.callScreenVoipCVoicemailLive()).toBe(false);
+        delete process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL;
+        expect(gates.callScreenVoipCVoicemailLive()).toBe(false);
+      } finally {
+        if (before !== undefined) process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL = before;
+        else delete process.env.GATE_CALL_SCREEN_VOIP_C_VOICEMAIL;
+      }
+
+      smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals', 'callScreenVoipLookup', 'callScreenVoipCVoicemail']);
+      slotRows([]);
+      jest.spyOn(smartScreen, 'evaluateSmartScreen')
+        .mockResolvedValue({ bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true });
+
+      const cand = await screenCandidate('+13025550181', 'TN-Validation-Passed-C', { to: '+19412972606', callSid: 'CA_VOIP_C' });
+      expect(cand).toEqual({
+        knownCaller: false, allUnknownTrigger: false, smartTrigger: 'voicemail', smartReason: 'voip_stir_c',
+      });
+
+      const decision = preconnectScreenDecision({
+        knownCaller: cand.knownCaller,
+        stirVerstat: 'TN-Validation-Passed-C',
+        gateOn: true,
+        smartHit: cand.smartTrigger,
+      });
+      expect(decision).toBe('voicemail');
+
+      const stamps = preconnectScreenStamps({
+        screenDecision: decision, allUnknownTrigger: false, smartTrigger: cand.smartTrigger, smartReason: 'voip_stir_c', silentVoicemailRoute: false,
+      });
+      expect(stamps).toEqual({
+        spam_route: 'silent_voicemail',
+        preconnect_screen_smart: 'voicemail',
+        preconnect_screen_reason: 'voip_stir_c',
+      });
+
+      // Atomic persistence in the initial call_log transaction: silentVoicemailOutcomeFields persists
+      // answered_by='voicemail' and call_outcome='voicemail' for screenDecision='voicemail' without
+      // overwriting existing values or needing a second DB update.
+      expect(voiceRouter._test.silentVoicemailOutcomeFields(false, null, decision))
+        .toEqual({ answered_by: 'voicemail', call_outcome: 'voicemail' });
+      expect(voiceRouter._test.silentVoicemailOutcomeFields(false, { answered_by: 'human', call_outcome: 'answered' }, decision))
+        .toEqual({});
+      expect(voiceRouter._test.silentVoicemailOutcomeFields(false, null, 'gate')).toEqual({});
+
+      // Voicemail TwiML plays the normal disclosure greeting + Waves voicemail recorder (never dead air or <Hangup/> or <Dial>),
+      // and makes zero extra call_log updates.
+      db.mockClear();
+      const twiml = await voiceRouter._test.resolvePreconnectScreenTwiML({
+        silentVoicemailRoute: false,
+        screenReentry: null,
+        screenDecision: decision,
+        callSid: 'CA_VOIP_C',
+        callStatus: 'ringing',
+        from: '+13025550181',
+        greetingUrl: 'https://portal.wavespestcontrol.com/audio/greeting.mp3',
+        numberConfig: TWILIO_NUMBERS.findByNumber('+19412972606'),
+        body: {},
+        query: {},
+      });
+      expect(db).not.toHaveBeenCalled();
+      expect(twiml).toContain('<Play>https://portal.wavespestcontrol.com/audio/greeting.mp3</Play>');
+      expect(twiml).toContain('<Record');
+      expect(twiml).toContain('recordingStatusCallback="/api/webhooks/twilio/recording-status"');
+      expect(twiml).not.toContain('<Dial');
+      expect(twiml).not.toContain('<Hangup');
+
+      // Downstream contract: silent hang-up gets zero text-back, while a real 20s spoken voicemail stays visible in Voicemail Desk.
+      const { failedPreconnectScreen } = require('../services/missed-call-text-back');
+      expect(failedPreconnectScreen({ metadata: stamps })).toBe(true);
+      const { isConfirmedDeadAirVoicemail, classifyVoicemail } = require('../services/voicemail-desk');
+      const realVoicemailRow = {
+        id: 'vm-1', answered_by: 'voicemail', call_outcome: 'voicemail', disposition: 'voicemail_processed',
+        recording_duration_seconds: 22, transcription_status: 'completed',
+        transcription: 'Hi I need a pest control quote for my home.', metadata: stamps,
+      };
+      expect(isConfirmedDeadAirVoicemail(realVoicemailRow)).toBe(false);
+      expect(classifyVoicemail(realVoicemailRow)).toBe('lead');
+
+      // prior_spam callers stay strictly $0 DTMF-only across Smart Signals, STIR-B (first + retry),
+      // and trial-only (first + retry) even when GATE_CALL_SCREEN_VOICE_KEY is enabled.
+      const prevVoiceKey = process.env.GATE_CALL_SCREEN_VOICE_KEY;
+      try {
+        process.env.GATE_CALL_SCREEN_VOICE_KEY = 'true';
+
+        // 1. STIR-B under Smart Signals (first delivery + redelivery)
+        smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals']);
+        slotRows([]);
+        jest.spyOn(smartScreen, 'evaluateSmartScreen')
+          .mockResolvedValue({ bypassed: false, hit: false, reason: 'prior_spam' });
+        const stirBCand = await screenCandidate('+12125550170', B, { to: '+19412972606', callSid: 'CA_STIRB_SPAM' });
+        expect(stirBCand).toEqual({ knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' });
+        slotRows([]);
+        const stirBRetry = await screenCandidate('+12125550170', B, { to: '+19412972606', callSid: 'CA_STIRB_SPAM', redelivery: true });
+        expect(stirBRetry).toEqual({ knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' });
+        expect(preconnectScreenStamps({
+          screenDecision: 'gate', allUnknownTrigger: false, smartTrigger: false, smartReason: stirBCand.smartReason,
+        })).toEqual({ preconnect_screen: 'gated', preconnect_screen_reason: 'prior_spam' });
+
+        // 2. Trial-only path (first delivery + redelivery replay)
+        smartGatesOn(['callPreconnectScreen', 'callScreenAllUnknown']);
+        slotRows([]);
+        jest.spyOn(allUnknown, 'screenAllUnknownHit')
+          .mockResolvedValueOnce({ hit: true, priorSpam: true });
+        const trialCand = await screenCandidate('+12125550170', A, { to: '+19412972606', callSid: 'CA_TRIAL_SPAM' });
+        expect(trialCand).toEqual({ knownCaller: false, allUnknownTrigger: true, smartReason: 'prior_spam' });
+        expect(preconnectScreenStamps({
+          screenDecision: 'gate', allUnknownTrigger: true, smartTrigger: false, smartReason: trialCand.smartReason,
+        })).toEqual({
+          preconnect_screen: 'gated',
+          preconnect_screen_all_unknown: 'gated',
+          preconnect_screen_reason: 'prior_spam',
+        });
+        jest.spyOn(allUnknown, 'storedTrialDecision')
+          .mockResolvedValueOnce({ gated: true, reason: 'prior_spam' });
+        await expect(replayStoredScreenChallenge({
+          owned: false, callSid: 'CA_TRIAL_SPAM', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
+        })).resolves.toEqual({ replayedTrial: true, replayedSmart: false, smartReason: 'prior_spam' });
+
+        // 3. Every prior_spam challenge produces $0 DTMF-only TwiML (never paid speech Gather).
+        for (const reason of [stirBCand.smartReason, stirBRetry.smartReason, trialCand.smartReason]) {
+          const dtmfOnlyTwiml = await voiceRouter._test.resolvePreconnectScreenTwiML({
+            silentVoicemailRoute: false,
+            screenReentry: null,
+            screenDecision: 'gate',
+            smartReason: reason,
+            callSid: 'CA_PRIOR_SPAM',
+            callStatus: 'ringing',
+            from: '+12125550170',
+            greetingUrl: 'https://portal.wavespestcontrol.com/audio/greeting.mp3',
+            numberConfig: TWILIO_NUMBERS.findByNumber('+19412972606'),
+            body: {},
+            query: {},
+          });
+          expect(dtmfOnlyTwiml).toContain('input="dtmf"');
+          expect(dtmfOnlyTwiml).not.toContain('input="dtmf speech"');
+        }
+      } finally {
+        if (prevVoiceKey !== undefined) process.env.GATE_CALL_SCREEN_VOICE_KEY = prevVoiceKey;
+        else delete process.env.GATE_CALL_SCREEN_VOICE_KEY;
+      }
     });
   });
 });

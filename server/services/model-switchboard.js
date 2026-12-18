@@ -141,7 +141,7 @@ const SELECTORS = [
   { key: 'GEMINI_VISION_BEST', env: 'MODEL_GEMINI_VISION', description: 'Gemini leg of the photo lanes', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_PHOTO_ID_PEST', env: 'MODEL_GEMINI_PHOTO_ID_PEST', description: 'App Photo ID pest engine (Gemini-only, owner 2026-10-01)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_LAWN_ASSESSMENT', env: 'MODEL_GEMINI_LAWN_ASSESSMENT', description: 'Lawn visit assessment + paired recheck Gemini leg (owner 2026-10-24: Flash, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
-  { key: 'GEMINI_REPORT_PHOTOS', env: 'MODEL_GEMINI_REPORT_PHOTOS', description: 'Service-report photo captions & summaries across all non-lawn service lines (owner 2026-12-16: Gemini 4 Neon, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
+  { key: 'GEMINI_REPORT_PHOTOS', env: 'MODEL_GEMINI_REPORT_PHOTOS', description: 'Service-report photo analysis (captions + Tree & Shrub assessments) across all non-lawn service lines (owners 2026-12-16 & 2026-12-18: Gemini 4 Neon, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_CALL_SOUND_CHECK', env: 'MODEL_GEMINI_CALL_SOUND_CHECK', description: 'Call sound check: the model that listens to a call recording (owner 2026-11-25; dark behind GATE_CALL_SOUND_CHECK)', accepts: { providers: ['gemini'], cap: 'audio' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'audio input: only the Gemini leg takes a recording, and the daily cap needs the model\'s price row' } },
   { key: 'GEMINI_TRUCK_PHOTO_CHECK', env: 'MODEL_GEMINI_TRUCK_PHOTO_CHECK', description: 'Payday 7-photo truck cleanliness & safety check (owner 2026-11-27: Gemini 4 Carbon, off shared photo-lane model; dark behind GATE_TECH_TRUCK_PHOTO_CHECK)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_PHOTO_ID_PLANT', env: 'MODEL_GEMINI_PHOTO_ID_PLANT', description: 'App lawn + tree/shrub/palm Photo ID (Gemini-only, owner 2026-10-02)', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -200,6 +200,7 @@ const POLICY_SELECTOR = {
   visionAnalysis: { primary: 'VISION', fallback: 'OPENAI_BALANCED' },
   estimateVision: { primary: 'GEMINI_VISION_BEST', fallback: 'OPENAI_ESTIMATE_VISION' },
   photoCaptions: { primary: 'GEMINI_REPORT_PHOTOS', fallback: 'OPENAI_LAWN_ASSESSMENT' },
+  treeShrubAssessment: { primary: 'GEMINI_REPORT_PHOTOS', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   techSnapId: { primary: 'GEMINI_VISION_BEST', fallback: 'VISION' },
   truckPhotoCheck: { primary: 'GEMINI_TRUCK_PHOTO_CHECK', fallback: 'VISION' },
   lawnVisitAssessment: { primary: 'GEMINI_LAWN_ASSESSMENT', fallback: 'OPENAI_LAWN_ASSESSMENT' },
@@ -482,10 +483,10 @@ const LANES = [
   // or serious Gemini answer, and Fable breaks a Gemini/Sol NAME disagreement
   // (grass type, what a finding is) only. Single leg, no automatic fallback.
   L('lawn_assessment_referee', 'Lawn visit assessment referee (name tie-break)', 'lawn-visit-referee.js', 'multimodal', R('lawnAssessmentReferee'), null, { inbound: true, note: 'GATE_LAWN_ASSESSMENT_REFEREE; Sol second opinion when Gemini is unsure or serious, Claude Fable 5.1 breaks a grass/finding name disagreement only (owner ruling 2026-09-29)' }),
-  // Sequential ladder, not a fan-out (owner ruling 2026-09-24): analyzePhoto
-  // tries Gemini, then the prior Gemini, and reaches Claude VISION only when
-  // both miss (with schema validation gating each rung's acceptance).
-  L('tree_shrub', 'Tree & shrub assessment', 'tree-shrub-assessment.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: `Gemini-first (owner 2026-09-24); Claude is a fallback only when Gemini returns nothing · ${SHARED_GEMINI_PIN}` }),
+  // Guarded cross-provider chain (owner ruling 2026-12-18, "go neon"):
+  // Gemini 4 Neon primary (30s cap -> Gemini 3.8 Flash retry) -> GPT-6.2 Sol
+  // backup through dispatchWithFallback, matching Lawn and photo_scoring.
+  L('tree_shrub', 'Tree & shrub assessment', 'tree-shrub-assessment.js, config/models.js', 'multimodal', P('treeShrubAssessment', 'primary'), P('treeShrubAssessment', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Owner 2026-12-18: Gemini 4 Neon (30s cap -> 3.8 Flash retry) -> GPT-6.2 Sol backup; shares MODEL_GEMINI_REPORT_PHOTOS with all non-lawn report photos' }),
   // Sequential ladder like the caption read: Gemini, then the prior Gemini,
   // then Claude VISION only when both miss (treatment-zone-suggest.js attempts).
   L('treatment_zone', 'Treatment-zone suggestion (map)', 'treatment-zone-suggest.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),

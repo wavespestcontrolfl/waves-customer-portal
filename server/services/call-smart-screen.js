@@ -35,6 +35,7 @@ const {
   technicianRows,
   liveLeadRows,
   rememberedRows,
+  confirmedSpamRows,
   onBoundedConnection,
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,
@@ -44,6 +45,9 @@ const lineTypeValidator = require('./messaging/validators/line-type');
 
 const DEFAULT_GOOGLE_ASK_MAPS_NUMBERS = Object.freeze(['+18334101092']);
 const TOLL_FREE_NPA = new Set(['800', '833', '844', '855', '866', '877', '888']);
+// Regional SWFL / Tampa Bay / Heartland area codes exempt from the out-of-area
+// virtual-VoIP + STIR-C voicemail route (owner 2026-12-18 "fix both", Fable 5.2).
+const REGIONAL_FL_AREA_CODES = Object.freeze(new Set(['941', '239', '813', '727', '656', '863']));
 const LINE_TYPE_CACHE_TTL_DAYS = 180;
 const THOUSAND_BLOCK_DAYS = 30;
 const THOUSAND_BLOCK_MIN_PEERS = 2;
@@ -76,6 +80,14 @@ function isGoogleAskMapsAllowlisted(from, env = process.env) {
 
 function isNanpKey(key) {
   return key.length === 11 && key.startsWith('1');
+}
+
+function isOutOfAreaNanpKey(key) {
+  return isNanpKey(key) && !REGIONAL_FL_AREA_CODES.has(key.slice(1, 4));
+}
+
+function isStirAttestationC(stirVerstat) {
+  return /-C$/.test(String(stirVerstat || ''));
 }
 
 function isTollFreeCaller(from, env = process.env) {
@@ -217,6 +229,7 @@ function buildSmartEvaluationSelect({ key, e164, toKey, callSid, includeSignals 
     db.raw('EXISTS (?) AS lead', [liveLeadRows(key)]),
     db.raw('EXISTS (?) AS remembered', [rememberedRows(key)]),
     db.raw('EXISTS (?) AS staff_replied_sms', [staffRepliedSmsRows(key)]),
+    db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)]),
   ];
   if (!includeSignals) return cols;
   cols.push(
@@ -241,6 +254,7 @@ function buildSmartEvaluationSelect({ key, e164, toKey, callSid, includeSignals 
 }
 
 function pickZeroDollarSignal(row, from) {
+  if (row.prior_spam) return 'prior_spam';
   if (Number(row.thousand_block_peers || 0) >= THOUSAND_BLOCK_MIN_PEERS) return 'thousand_block';
   if (Number(row.repeat_silent_count || 0) >= REPEAT_SILENT_MIN) return 'repeat_silent';
   if (row.cross_line_silent) return 'cross_line_silent';
@@ -281,8 +295,9 @@ async function liveNonFixedVoipCheck(e164, { timeoutMs = VOIP_LOOKUP_TIMEOUT_MS 
   return result === 'nonFixedVoip';
 }
 
-// Replay a stored Smart Risk Shield challenge on a Twilio redelivery so one
-// call never gets two answers or incurs a second lookup. Fails open on error.
+// Replay a stored Smart Risk Shield challenge or voicemail route on a Twilio
+// redelivery so one call never gets two answers or incurs a second lookup.
+// Fails open on error.
 async function storedSmartDecision(callSid) {
   try {
     const row = await onBoundedConnection((connection, left) => db('call_log')
@@ -293,11 +308,17 @@ async function storedSmartDecision(callSid) {
         db.raw("metadata->>'preconnect_screen_smart' AS decision"),
         db.raw("metadata->>'preconnect_screen_reason' AS reason"),
       ));
-    if (!row || row === 'timeout' || row.decision !== 'gated') return { gated: false, reason: null };
-    return { gated: true, reason: row.reason || null };
+    if (!row || row === 'timeout') return { gated: false, routeVoicemail: false, reason: null };
+    if (row.decision === 'voicemail') {
+      return { gated: false, routeVoicemail: true, reason: row.reason || 'voip_stir_c' };
+    }
+    if (row.decision === 'gated') {
+      return { gated: true, routeVoicemail: false, reason: row.reason || null };
+    }
+    return { gated: false, routeVoicemail: false, reason: null };
   } catch (err) {
     logger.warn(`[preconnect-screen] stored smart decision read failed (failing open): ${err?.code || err?.name || 'error'}`);
-    return { gated: false, reason: null };
+    return { gated: false, routeVoicemail: false, reason: null };
   }
 }
 
@@ -324,22 +345,32 @@ function isBypassedRow(row) {
   return Boolean(row.tech || row.lead || row.remembered || row.staff_replied_sms);
 }
 
-async function resolveSmartSignalHit(row, { from, e164, voipLookupOn }) {
+async function resolveSmartSignalHit(row, { from, e164, voipLookupOn, voipCVoicemailEligible = false }) {
+  const cachedVoip = Boolean(row.cached_line_fresh && row.cached_line_type === 'nonFixedVoip');
+  if (voipCVoicemailEligible && cachedVoip) {
+    return { bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true };
+  }
   const freeReason = pickZeroDollarSignal(row, from);
   if (freeReason) return { bypassed: false, hit: true, reason: freeReason };
   const freshCache = Boolean(row.cached_line_type && row.cached_line_fresh);
   if (!voipLookupOn || !e164 || freshCache) return { bypassed: false, hit: false, reason: null };
   const isVoip = await liveNonFixedVoipCheck(e164);
+  if (isVoip && voipCVoicemailEligible) {
+    return { bypassed: false, hit: true, reason: 'voip_stir_c', routeVoicemail: true };
+  }
   return { bypassed: false, hit: isVoip, reason: isVoip ? 'live_voip' : null };
 }
 
 /**
  * Evaluate expanded safe bypasses + $0 Smart Risk Shield signals + optional live
  * Lookup v2 for a caller with no customer match.
- * @returns {Promise<{ bypassed: boolean, hit: boolean, reason: string|null }>}
+ * @returns {Promise<{ bypassed: boolean, hit: boolean, reason: string|null, routeVoicemail?: boolean }>}
  */
 async function evaluateSmartScreen(opts) {
-  const { from, to, callSid, attestationB, voipLookupOn, bypassOnly } = opts || {};
+  const {
+    from, to, callSid, attestationB, stirVerstat,
+    voipLookupOn, voipCVoicemailOn = false, bypassOnly,
+  } = opts || {};
   const key = callerKey(from);
   if (key.length < 10) return { bypassed: false, hit: false, reason: null };
   if (TWILIO_NUMBERS.isInternalNumber(from) || isGoogleAskMapsAllowlisted(from)) {
@@ -349,8 +380,13 @@ async function evaluateSmartScreen(opts) {
   const includeSignals = !attestationB && !bypassOnly;
   const row = await readSmartSignalsRow({ key, e164, toKey: to ? callerKey(to) : '', callSid, includeSignals });
   if (!row || isBypassedRow(row)) return { bypassed: true, hit: false, reason: null };
-  if (!includeSignals) return { bypassed: false, hit: false, reason: null };
-  return resolveSmartSignalHit(row, { from, e164, voipLookupOn });
+  if (!includeSignals) {
+    return { bypassed: false, hit: false, reason: row.prior_spam ? 'prior_spam' : null };
+  }
+  const voipCVoicemailEligible = Boolean(
+    voipCVoicemailOn && isStirAttestationC(stirVerstat) && isOutOfAreaNanpKey(key),
+  );
+  return resolveSmartSignalHit(row, { from, e164, voipLookupOn, voipCVoicemailEligible });
 }
 
 module.exports = {
@@ -358,8 +394,11 @@ module.exports = {
   storedSmartDecision,
   isGoogleAskMapsAllowlisted,
   isTollFreeCaller,
+  isOutOfAreaNanpKey,
+  isStirAttestationC,
   liveNonFixedVoipCheck,
   DEFAULT_GOOGLE_ASK_MAPS_NUMBERS,
+  REGIONAL_FL_AREA_CODES,
   LINE_TYPE_CACHE_TTL_DAYS,
   THOUSAND_BLOCK_DAYS,
   THOUSAND_BLOCK_MIN_PEERS,
