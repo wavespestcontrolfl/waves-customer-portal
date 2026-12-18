@@ -78,6 +78,7 @@ const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards')
 const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
 const { loadManualSmsTimePromiseIds } = require('../auto-dispatch/manual-sms-lock');
 const { loadProofreaderHoldIds } = require('../auto-dispatch/proofreader-hold-lock');
+const { loadSameNightAutoDispatchMoveIds } = require('../auto-dispatch/same-night-move-lock');
 const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
@@ -312,14 +313,20 @@ async function loadPersonPlaced(conn, rows) {
 }
 
 /** The date's live rows and the facts every tech-day plan of that date reads. Null when the date has no rows. Throws on a failed read. */
-async function loadDayContext(conn, dateStr, now, makeRoomWriteProof = false) {
+async function loadDayContext(conn, dateStr, now, makeRoomWriteProof = false, { lockSameNightAutoDispatch = false } = {}) {
   const rows = await loadDayStops(conn, dateStr, makeRoomWriteProof);
   if (!rows || rows.length === 0) return null;
   const sent24 = await loadReminder24hSent(conn, rows.map((r) => r.id));
   const reminder24hOff = await loadReminder24hOffIds(conn, rows);
   const manualSmsLocked = await loadManualSmsTimePromiseIds(conn, rows, dateStr, now);
   const proofreaderHeld = await loadProofreaderHoldIds(conn, rows, dateStr);
-  const ctx = { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24, reminder24hOff, manualSmsLocked, proofreaderHeld };
+  const movedByAutoDispatchToday = lockSameNightAutoDispatch
+    ? await loadSameNightAutoDispatchMoveIds(conn, rows, dateStr, now)
+    : new Set();
+  const ctx = {
+    dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'),
+    sent24, reminder24hOff, manualSmsLocked, proofreaderHeld, movedByAutoDispatchToday,
+  };
   const facts = await loadToldLevels(conn, rows, now, dateStr);
   // askRecorded: this context carries the set-time facts (the app records whether the customer asked for the time).
   const ask = { askRecorded: true, setTime: await loadSetTime(conn, rows, now) };
@@ -435,12 +442,15 @@ function hasOtherTechSameCustomer(row, ctx) {
     && (other.technician_id == null ? null : String(other.technician_id)) !== tech);
 }
 
+const hasVisitId = (set, id) => Boolean(set && (set.has(id) || set.has(String(id))));
+
 function reminderOrPromiseLockReason(row, ctx) {
   if (!startsMoreThanLockAway(row, ctx.dateStr, ctx.now)) return 'within_24h';
   if (ctx.sent24.has(row.id)) return 'reminder_24h_sent';
   if (ctx.reminder24hOff?.has(row.id)) return 'reminder_24h_off';
   if (ctx.manualSmsLocked?.has(row.id)) return 'manual_sms_time_promise';
-  if (ctx.proofreaderHeld?.has(row.id) || ctx.proofreaderHeld?.has(String(row.id))) return 'proofreader_hold';
+  if (hasVisitId(ctx.proofreaderHeld, row.id)) return 'proofreader_hold';
+  if (hasVisitId(ctx.movedByAutoDispatchToday, row.id)) return 'moved_by_auto_dispatch_today';
   return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
 }
 
@@ -1234,7 +1244,7 @@ function skipDay(summary, { dateStr, techId, reason, stops }) {
 async function applyPlan(conn, env, { dateStr, techId, plan, planId, summary }) {
   const { deps } = env;
   const replan = async () => {
-    const ctx = await loadDayContext(conn, dateStr, deps.now());
+    const ctx = await loadDayContext(conn, dateStr, deps.now(), false, { lockSameNightAutoDispatch: true });
     const techRows = ctx && groupByTech(ctx.allRows).find(([id]) => String(id) === String(techId));
     // The writer's own plan reads the hours again: a shift the office changed since the run began is the one obeyed.
     const fresh = { ...env, shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now: deps.now() }) };
@@ -1375,7 +1385,7 @@ function groupByTech(rows) {
 async function planDate(conn, env, dateStr, now, summary) {
   let dayContext;
   try {
-    dayContext = await loadDayContext(conn, dateStr, now);
+    dayContext = await loadDayContext(conn, dateStr, now, false, { lockSameNightAutoDispatch: true });
   } catch (err) {
     summary.failed.push({ date: dateStr, reason: 'LOAD_FAILED' });
     logger.error(`[day-replan] ${dateStr}: load failed (${err.message}); day skipped`);
@@ -1389,7 +1399,7 @@ async function planDate(conn, env, dateStr, now, summary) {
       // (their blocked hours and version hash must see the new hours).
       let rows = firstRows;
       if (dayContext.stale) {
-        dayContext = (await loadDayContext(conn, dateStr, env.deps ? env.deps.now() : now)) || dayContext;
+        dayContext = (await loadDayContext(conn, dateStr, env.deps ? env.deps.now() : now, false, { lockSameNightAutoDispatch: true })) || dayContext;
         techDays = groupByTech(dayContext.allRows);
         rows = (techDays.find(([id]) => String(id) === String(techId)) || [null, firstRows])[1];
       }
@@ -1496,6 +1506,7 @@ function applyDeps() {
     loadReminder24hOffIds,
     loadManualSmsTimePromiseIds,
     loadProofreaderHoldIds,
+    loadSameNightAutoDispatchMoveIds,
     loadPromiseFacts: (conn, ids, now) => require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now),
     loadSignupEmailToldVisitIds: (conn, ids, now) => require('../auto-dispatch/told-visits').loadSignupEmailToldVisitIds(conn, ids, now),
     toldFactsOf,

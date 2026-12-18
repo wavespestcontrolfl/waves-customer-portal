@@ -256,6 +256,9 @@ async function preloadRecheckSets(trx, deps, { moveIds, dateStr }) {
     out.manualSmsLocked = await deps.loadManualSmsTimePromiseIds(trx, moveRows, dateStr, deps.now());
   }
   out.proofreaderHeld = await deps.loadProofreaderHoldIds(trx, moveRows, dateStr, { throwOnError: true });
+  if (typeof deps.loadSameNightAutoDispatchMoveIds === 'function') {
+    out.movedByAutoDispatchToday = await deps.loadSameNightAutoDispatchMoveIds(trx, moveRows, dateStr, deps.now(), { throwOnError: true });
+  }
   return out;
 }
 
@@ -280,6 +283,14 @@ async function resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloaded)
   return deps.loadProofreaderHoldIds(trx, [row], dateStr, { throwOnError: true });
 }
 
+async function resolveRecheckSameNightMove(trx, deps, row, dateStr, preloaded) {
+  if (preloaded) return preloaded;
+  if (typeof deps.loadSameNightAutoDispatchMoveIds === 'function') {
+    return deps.loadSameNightAutoDispatchMoveIds(trx, [row], dateStr, deps.now(), { throwOnError: true });
+  }
+  return null;
+}
+
 async function assertCustomerCommsFree(trx, row) {
   if (!row.customer_id || !trx || !trx.isTransaction || typeof trx.raw !== 'function') return;
   const locked = await require('../../utils/customer-comms-lock').tryLockCustomerComms(trx, row.customer_id);
@@ -291,7 +302,7 @@ async function assertCustomerCommsFree(trx, row) {
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
 async function recheckVisit(trx, deps, {
-  id, dateStr, toStart, allowSameTechSameCustomer = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld,
+  id, dateStr, toStart, allowSameTechSameCustomer = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld, movedByAutoDispatchToday: preloadedSameNight,
 }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
@@ -313,6 +324,7 @@ async function recheckVisit(trx, deps, {
   const sent24 = await resolveRecheckSent24(trx, deps, id, preloadedSent24);
   const manualSmsLocked = await resolveRecheckManualSms(trx, deps, row, dateStr, preloadedManualSms);
   const proofreaderHeld = await resolveRecheckProofreaderHold(trx, deps, row, dateStr, preloadedProofreaderHeld);
+  const movedByAutoDispatchToday = await resolveRecheckSameNightMove(trx, deps, row, dateStr, preloadedSameNight);
   const ctx = {
     dateStr,
     now: deps.now(),
@@ -323,6 +335,7 @@ async function recheckVisit(trx, deps, {
     sent24,
     manualSmsLocked,
     proofreaderHeld,
+    movedByAutoDispatchToday,
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
     ...(await toldLockFacts(trx, deps, { row, id, dateStr })),
