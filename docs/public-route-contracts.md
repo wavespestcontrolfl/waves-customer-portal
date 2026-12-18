@@ -8089,10 +8089,10 @@ burn, this route refuses uncollectible statuses (`paid`, `prepaid`, `processing`
 third-party payer / statement-accrued / `payer_billed:*` withdrawn invoices with
 `409 { code: 'invoice_withdrawn_from_customer' }`, and `chemical_addon_review:*`
 held invoices with `409 { code: 'INVOICE_CHEMICAL_ADDON_HOLD' }` (each audited
-under outcome `invoice_changed`). `/handoff` refuses to mint a handoff for the
+under outcome `invoice_changed`). TECHNICIAN OWN-VISIT SCOPE & DEVICE-SESSION REVOCATION (2026-12-17): a technician may mint, validate, and collect only on an invoice bound to their own current assigned visit (`invoice.scheduled_service_id`); visit reassignment after mint refuses `/validate-handoff` and `/payment-intent` (pre-create and under the invoice row lock) with `409 { code: 'invoice_status_changed' }`. Both `/handoff` and `/save-card-handoff` stamp the originating device session's stable `sid` (or access `jti`) into `staff_session_jti`; `/validate-handoff` and `/validate-save-card-handoff` reject revoked sessions with `401 { code: 'staff_session_revoked' }`, and the minted 15m Terminal JWT carries `sessionJti` so single-device logout revokes active Terminal tokens even across access-token refresh. `/handoff` refuses to mint a handoff for the
 same terminal/payer/chemical-hold states (re-checked under the invoice row lock
 before credit apply), and `/payment-intent` and `/apply-surcharge` refuse with
-those same `409` codes both pre-create and under the invoice row lock). RESPONSE (2026-10-31, Waves Admin pay screens): beside
+those same `409` codes both pre-create and under the invoice row lock). RESPONSE (2026-10-31, updated 2026-12-17 for technician balance-only scope): beside
 `invoice_id`, `customer_name`, `amount_cents`, `currency`, `authToken` and the
 surcharge fields, a successful burn returns what the customer pays for:
 `invoice_number`, `items` (`{ description, amount_cents }`, the invoice's
@@ -8102,7 +8102,7 @@ visible service lines via `visibleInvoiceLines` / `invoiceLineParts`) and
 combined row when the discount lines cannot be told apart), commercial tax,
 deposit paid at acceptance, account credit applied, paid so far, via
 `invoiceTotalsFacts`) —
-the rows the invoice PDF prints, down to the amount due. When items plus
+the rows the invoice PDF prints, down to the amount due. For technician callers (`tech.role === 'technician'`), `terminalInvoiceLines` runs in balance-only mode: every item carries `amount_cents: null` and `adjustments` is empty so itemized prices, discounts, and credits stay admin-only while `amount_cents` / `credit_total_cents` show the balance due. When admin items plus
 adjustments do not add up to the handoff amount, every item carries
 `amount_cents: null` and `adjustments` is empty (names only), so the screen
 never shows prices that disagree with the charge; a failure building them
@@ -8125,14 +8125,14 @@ refuses a save_card token the same way), then ONE atomic
 `expired`). The row, not the claim, is the authority: technician, two-step
 proof and card request must agree with the claims (else 401
 `signature_invalid`); the technician must still be active (409
-`technician_not_active`) with the same token version and two-step proof (401
+`technician_not_active`) with the same token version, two-step proof, and unrevoked originating device session `staff_session_jti` (401
 `staff_session_revoked`); the card request must still be pending, its visit
 still need a card and the plan rule hold (409 `request_changed`); the
 SetupIntent must still await a card (409 `setup_intent_not_usable`, 503
 `setup_intent_unavailable` when Stripe cannot be read). Every outcome is
 audited (`terminal.handoff.validate`, metadata `kind: 'save_card'`). RESPONSE:
 `kind: 'save_card'`, `auth_token` (a 15-minute `scope: 'terminal'` staff JWT
-with `save_card: true` and the `jti`), `setup_intent_client_secret`,
+with `save_card: true`, `jti`, and originating `sessionJti`), `setup_intent_client_secret`,
 `setup_intent_id`, `customer_name` (first + last, or null), `service_name` (the
 visit's stored `service_type`) and `card_request_id`. The client secret is the
 only secret in the reply and works only for that one `card_present`
@@ -11450,3 +11450,6 @@ Paid Google Ads click IP logger (`GATE_AD_PAID_CLICKS`, owner 2026-12-17 `"build
 
 Multi-Day Group Route Solver shadow runner (`GATE_AUTO_DISPATCH_MULTIDAY_SOLVER`, owner 2026-12-17 `"do both phases"` / `"build our own"`, `server/config/feature-gates.js`, `server/services/auto-dispatch/multiday-shadow-runner.js`, `server/services/scheduler.js`):
 - `GATE_AUTO_DISPATCH_MULTIDAY_SOLVER` (`autoDispatchMultidaySolverMode()` in `server/config/feature-gates.js`, modes `off | shadow`, ships DARK by default, `$0/mo`): governs only the internal 4:40 AM scheduler read-only shadow soak after day re-plan (zero DB writes, zero customer comms). No public routes added or modified.
+
+Always-email 24-hour appointment reminders (`GATE_REMINDER_24H_ALWAYS_EMAIL`, owner 2026-12-18 `"ok go"`, `server/config/feature-gates.js`, `server/services/reminder-24h-channel.js`, `server/services/appointment-reminders.js`, `server/routes/notifications.js`):
+- `GATE_REMINDER_24H_ALWAYS_EMAIL` (`reminder24hAlwaysEmailLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo` within existing SendGrid plan): when off, 24-hour reminders and authenticated `GET/PUT /api/notifications/preferences` stay byte-identical. When `'true'`, promotes the default 24-hour reminder channel from `'sms'` to `'both'` (Text + Email) when SMS is enabled and the account carries a deliverable email on file, rechecking promoted preferences under the customer-comms lock before sending while honoring `service_reminder_24h=false`, `sms_enabled=false`, `email_enabled=false`, explicit Text opt-outs (`service_reminder_24h_channel_explicit=true`), App (`'push'`) choices, unreadable preferences, and global email suppressions. No public routes added or modified.

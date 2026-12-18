@@ -164,6 +164,46 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
     await waitFor(() => expect(onEditingChange).toHaveBeenLastCalledWith(false));
   });
 
+  test('TechNoteBoxPhotos inline caption blur keeps other photo textareas enabled while one photo PATCH is in flight', async () => {
+    let resolvePatch;
+    const request = vi.fn(() => new Promise((resolve) => { resolvePatch = resolve; }));
+    const onHold = vi.fn();
+    function Harness() {
+      const [photos, setPhotos] = useState([
+        { id: 'p1', url: 'https://img.test/1.jpg', caption: '' },
+        { id: 'p2', url: 'https://img.test/2.jpg', caption: '' },
+      ]);
+      return (
+        <TechNoteBoxPhotos
+          serviceId="svc-ri"
+          request={request}
+          photos={photos}
+          disabled={false}
+          readFailed={false}
+          inlineCaptions
+          onAdd={() => {}}
+          onUpdate={setPhotos}
+          onChanged={() => {}}
+          onRetry={() => {}}
+          onHold={onHold}
+        />
+      );
+    }
+    render(<Harness />);
+    const input1 = screen.getByLabelText('Description for photo 1');
+    const input2 = screen.getByLabelText('Description for photo 2');
+    fireEvent.change(input1, { target: { value: 'Rub mark at soffit' } });
+    fireEvent.blur(input1);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(input1.disabled).toBe(true);
+    expect(input2.disabled).toBe(false);
+    expect(onHold).toHaveBeenLastCalledWith('Saving the photo change…');
+
+    resolvePatch({ photo: { caption: 'Rub mark at soffit' } });
+    await waitFor(() => expect(input1.disabled).toBe(false));
+    expect(onHold).toHaveBeenLastCalledWith('');
+  });
+
   test('TechServicePhotosModal uploads staged batches on open visits and blocks multi-select on completed visits', async () => {
     const openVisit = { customerId: 'c1', propertyId: 'p1', technicianId: 't1', scheduledDate: '2026-12-15', revision: 'rev-1', status: 'on_site' };
     let uploadIdx = 0;

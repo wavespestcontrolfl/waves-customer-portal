@@ -71,7 +71,7 @@ const {
   markUnhandledExplicitOptinAsks,
 } = require('./call-explicit-optin-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
-const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
+const { callStartedAt, callEndedAt: callTimelineEndedAt, callDurationSeconds } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
 const { isInDesotoExclusion } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
@@ -200,7 +200,7 @@ function callExtractionV2PrimaryEnabled() {
   }
 }
 const { normalizeState, normalizeStreetLine } = require('../utils/address-normalizer');
-const { computeDeterministicTriageFlags, mergeTriageFlags, suppressAddressFlagsForAV, suppressUnsupportedModelFlags, isAuthorizedWdoArrangerBooking, isAuthorizedFamilyMemberBooking, canAutoRoute, hasCanonicalWriteBlock, deriveCallReviewBridge, deriveEmailReview, spelledEmailSettled, dropUnneededCallCards, CALLBACK_SPAM_MOOT_CODES, applyEmailDisagreementHold, spelledLettersSettleEmailDisagreement, mergeNeedsConfirmation, detectRentalSignal, normalizeCounty, ADVISORY_TRIAGE_FLAGS, FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS, streetCompareKey, isMissingUnitNumber, applyWholeStructureUnitWaiver, applyBusinessWholeBuildingUnitWaiver, serviceMayForceAssessment, SCHEDULING_CHANGE_REVIEW_FLAGS, statesNewAddress, onFileHouseNumberConflict, sameHouseNumberStreet, callbackNumberNeededBlocksSms, isInServiceAreaCounty, aniCannotText, aniCannotTextOnly, noTextSafeExtraction, isDialablePhone, isExplicitlyNonOwner, UNIT_LEVEL_WORDING_RE, EXISTING_SERVICE_INTENTS, noActionCallCards, callEndedWithNothingToDo, thirdPartyCustomerOnlyCards, thirdPartyCallMakesNoServiceAsk } = require('./call-triage-flags');
+const { computeDeterministicTriageFlags, mergeTriageFlags, suppressAddressFlagsForAV, suppressUnsupportedModelFlags, isAuthorizedWdoArrangerBooking, isAuthorizedFamilyMemberBooking, canAutoRoute, hasCanonicalWriteBlock, deriveCallReviewBridge, deriveEmailReview, spelledEmailSettled, dropUnneededCallCards, CALLBACK_SPAM_MOOT_CODES, applyEmailDisagreementHold, spelledLettersSettleEmailDisagreement, mergeNeedsConfirmation, detectRentalSignal, normalizeCounty, ADVISORY_TRIAGE_FLAGS, FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS, streetCompareKey, isMissingUnitNumber, applyWholeStructureUnitWaiver, applyBusinessWholeBuildingUnitWaiver, serviceMayForceAssessment, SCHEDULING_CHANGE_REVIEW_FLAGS, statesNewAddress, onFileHouseNumberConflict, sameHouseNumberStreet, callbackNumberNeededBlocksSms, isInServiceAreaCounty, aniCannotText, aniCannotTextOnly, noTextSafeExtraction, isDialablePhone, isExplicitlyNonOwner, UNIT_LEVEL_WORDING_RE, EXISTING_SERVICE_INTENTS, noActionCallCards, redundantNotConfirmedCards, callEndedWithNothingToDo, thirdPartyCustomerOnlyCards, thirdPartyCallMakesNoServiceAsk } = require('./call-triage-flags');
 const { recoverStreetAddress, RECOVERABLE_STATUSES } = require('./address-validation/recovery');
 const { validateWithOnFileAssist, withOnFileStreetCandidate, bindAssistCaller } = require('./address-validation/onfile-assist');
 
@@ -1767,7 +1767,6 @@ async function reopenParentOnCallbackCorrected(call, { callSid = null, procGener
 // customer just did, so it keeps the send-window hold (Fable review on
 // #5466). No call start = cannot prove freshness = fenced.
 const INBOUND_REPLY_MAX_CALL_AGE_MS = 24 * 60 * 60 * 1000;
-const CARD_ADD_CALL_END_WINDOW_MS = 10 * 60 * 1000;
 function isFreshInboundCall(call = {}, now = Date.now()) {
   if (isOutboundCall(call)) return false;
   const at = callStartedAt(call) || (call.created_at ? new Date(call.created_at) : null);
@@ -1775,24 +1774,62 @@ function isFreshInboundCall(call = {}, now = Date.now()) {
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
 }
 
-// Quiet-hours bypass for after-hours card-add links (owner ruling 2026-12-04 "build 10 min"):
-// only inbound calls whose call end is within 10 minutes bypass 8 AM–8 PM ET quiet hours.
-function isWithinCardAddCallWindow(call = {}, now = Date.now(), maxAgeMs = CARD_ADD_CALL_END_WINDOW_MS) {
-  if (!String(call.direction || '').toLowerCase().startsWith('inbound')) return false;
-  const rawEnd = callMetadataObject(call)?.ended_at;
-  const hasValidEndStamp = typeof rawEnd === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(rawEnd) && Number.isFinite(Date.parse(rawEnd));
-  if (!hasValidEndStamp && callDurationSeconds(call) <= 0) return false;
-  const endedAt = callEndedAt(call);
-  if (!endedAt) return false;
-  const ageMs = now - endedAt.getTime();
-  return Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= maxAgeMs;
+// Quiet-hours bypass for after-hours card-add links (owner ruling 2026-12-18:
+// engaged inbound callers always receive the card link right away without a
+// 10-minute cutoff; manual force-reprocesses, already-processed replays,
+// voicemails, outbound calls, and stale >24h rows still wait until 8 AM ET).
+function isVoicemailCallRow(call) {
+  return [call.answered_by, call.call_outcome].some((v) => String(v || '').toLowerCase() === 'voicemail');
 }
 
-function cardAddCustomerInitiated(call = {}, now = Date.now()) {
-  if (require('../config/feature-gates').unifiedCardAddTriggerLive()) {
-    return isWithinCardAddCallWindow(call, now);
-  }
-  return isFreshInboundCall(call, now);
+const ENDED_AT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
+function hasReliableCallEnd(call) {
+  const rawEnd = callMetadataObject(call)?.ended_at;
+  if (typeof rawEnd === 'string' && ENDED_AT_ISO_RE.test(rawEnd) && Number.isFinite(Date.parse(rawEnd))) return true;
+  return callDurationSeconds(call) > 0;
+}
+
+function isFreshCallEnd(call, now) {
+  if (!hasReliableCallEnd(call)) return false;
+  const ended = callTimelineEndedAt(call);
+  const ms = ended ? now - ended.getTime() : Number.NaN;
+  return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
+}
+
+function recipientMatchesInboundCaller(call, recipientPhone) {
+  if (recipientPhone === undefined) return true;
+  const { phoneMatchDigits } = require('../utils/phone');
+  const caller = phoneMatchDigits(call?.from_phone)[0];
+  const recipient = phoneMatchDigits(recipientPhone)[0];
+  return Boolean(caller && recipient && caller === recipient);
+}
+
+function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = false, isVoicemail = false, recipientPhone } = {}) {
+  const row = call || {};
+  if (isReprocess || isVoicemail || isVoicemailCallRow(row)) return false;
+  if (!String(row.direction || '').toLowerCase().startsWith('inbound')) return false;
+  if (!recipientMatchesInboundCaller(row, recipientPhone)) return false;
+  return isFreshCallEnd(row, now);
+}
+
+function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet, callbackSpam = false) {
+  for (const code of noActionCallCards(v2Extraction, { canonicalStreet })) unneededCards.add(code);
+  for (const code of thirdPartyCustomerOnlyCards(v2Extraction)) unneededCards.add(code);
+  if (callbackSpam) for (const code of CALLBACK_SPAM_MOOT_CODES) unneededCards.add(code);
+  const surviving = finalFlags.filter((f) => !unneededCards.has(f));
+  for (const code of redundantNotConfirmedCards(v2Extraction, surviving)) unneededCards.add(code);
+}
+
+async function cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, recipientPhone, dbh = db, customerId = null) {
+  const eligible = cardAddCustomerInitiated(call, Date.now(), {
+    isReprocess: Boolean(opts?.force || wasAlreadyProcessed),
+    isVoicemail: Boolean(voicemailChannel || v2CanonicalExtraction?.meta?.is_voicemail),
+    recipientPhone: recipientPhone || '',
+  });
+  if (!eligible) return false;
+  const { hasOpenCrossCallConsentHold } = require('./unified-card-add-sweep');
+  return !(await hasOpenCrossCallConsentHold(dbh, { customerId, phone: recipientPhone }));
 }
 
 // Single source of truth for whether implied SMS/email consent may apply to
@@ -15135,6 +15172,7 @@ const CallRecordingProcessor = {
           // Cards nobody needs (2026-10-05 audit) — trims the Needs Review
           // cards only; finalFlags, the route decision and the routing
           // verdict keep every flag.
+          const callbackSpam = callbackVerdictSpam(call);
           const unneededCards = new Set(dropUnneededCallCards(finalFlags, v2Extraction, {
             canonicalStreet: extracted?.address_line1,
             preConstructionPretreat: finalFlags.includes('missing_unit_number')
@@ -15147,19 +15185,10 @@ const CallRecordingProcessor = {
               call, knownCaller, lastNameOnFile: knownCallerLastNameOnFile,
               callMeta: parseJsonObjectSafe(call.metadata), before: callStartedAt(call) || call.created_at,
             }),
+            callbackSpam,
           }).dropped);
-          // A call that ended with nothing to do files no booking-hold card
-          // (2026-10-10 audit). Codes, not flags: not_confirmed is the
-          // routing reason, so it is never in finalFlags.
-          for (const code of noActionCallCards(v2Extraction, { canonicalStreet: extracted?.address_line1 })) unneededCards.add(code);
-          // An applicant / vendor call files no customer-only card.
-          for (const code of thirdPartyCustomerOnlyCards(v2Extraction)) unneededCards.add(code);
-          // A voicemail whose office callback reached a solicitor (the standing
-          // callback_verdict, written under the parent lock, so it is current
-          // for this pass): the asks a return call would have answered are
-          // moot and file no card again (CALLBACK_SPAM_MOOT_CODES' contract;
-          // codex #6271 r51 P2). The route decision keeps every flag.
-          if (callbackVerdictSpam(call)) for (const code of CALLBACK_SPAM_MOOT_CODES) unneededCards.add(code);
+          // No-action, applicant/vendor, callback-spam moot, and duplicate not_confirmed card trimming.
+          collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted?.address_line1, callbackSpam);
           if (unneededCards.size) {
             logger.info(`[call-proc] No card for ${maskSid(callSid)}: ${[...unneededCards].join(', ')} (nothing for the office to do)`);
             // Only cards this pass would file are skipped. Cards an earlier
@@ -24581,7 +24610,7 @@ const CallRecordingProcessor = {
             logger.info(`[call-proc] Skipping card-request SMS for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
             await stampCallSmsClearanceAndRequestCard({
-              db, scheduledServiceId, smsRecipient, customerInitiated: cardAddCustomerInitiated(call), heldForBillingParty, logger,
+              db, scheduledServiceId, smsRecipient, customerInitiated: await cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, smsRecipient, db, customerId), heldForBillingParty, logger,
             });
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview) {
             await runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldForBillingParty, logger });
@@ -27842,7 +27871,6 @@ CallRecordingProcessor._test = {
   resolveCallSecondaryContacts,
   withoutAnsweringStaffName,
   isFreshInboundCall,
-  isWithinCardAddCallWindow,
   shouldWarnOwnershipLost,
   resolveCallBillingPayer,
   persistCallSecondaryContact,
@@ -27994,7 +28022,6 @@ CallRecordingProcessor.reconcileCorrectedCallbackVerdicts = reconcileCorrectedCa
 CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
 
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
-CallRecordingProcessor.isWithinCardAddCallWindow = isWithinCardAddCallWindow;
 CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;
 CallRecordingProcessor.isUnlistedCustomerCallPhone = isUnlistedCustomerCallPhone;
 CallRecordingProcessor.resolveSavePhoneCustomerForVoicemail = resolveSavePhoneCustomerForVoicemail;

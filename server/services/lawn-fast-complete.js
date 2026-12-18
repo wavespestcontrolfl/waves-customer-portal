@@ -36,6 +36,8 @@ const { FUNGUS_NITROGEN_NOTE_KEY, RECLAIMED_NITROGEN_NOTE_KEY } = require('../co
 const { PRODUCT_SWAP_NOTE_KEY } = require('../config/lawn-v13-trouble-product-swaps');
 const { CHINCH_TETRINO_NOTE_KEY } = require('../config/lawn-v13-chinch-rate');
 const { LAWN_V13_VERSION } = require('./lawn-program');
+const { savepointScope } = require('../utils/savepoint-read');
+const { isHeadwayLiquidProduct, STROBE_PRO_SC_EPA } = require('../config/lawn-fungicide-equivalents');
 const BERMUDA_FULL_FORM_REASON = 'Bermuda removal mix this visit: use the full form';
 
 const LAWN_CATEGORY = 'lawn_care';
@@ -665,9 +667,80 @@ async function takeAllProductIdsFor(svc, knex = db) {
   return (await troubleTypeIdsFor(svc, knex)).takeAll;
 }
 
+// When the month's staged take-all row is liquid Headway Fungicide (EPA 100-1216), include its approved
+// one-jug backpack generic Quali-Pro Strobe Pro SC (EPA 53883-418) so Fast Complete governs both in search
+// and confirms `take_all` trouble areas when a tech logs Strobe Pro SC instead of Headway (owner 2026-12-18).
+async function expandTakeAllSubstituteIds(takeAllCandidates, knex) {
+  if (!Array.isArray(takeAllCandidates) || !takeAllCandidates.length) return [];
+  if (!takeAllCandidates.some((candidate) => isHeadwayLiquidProduct(candidate?.raw?.product || candidate?.item))) return [];
+  if (typeof knex !== 'function') return [];
+  try {
+    const rows = await savepointScope(knex, (k) => k('products_catalog')
+      .where({ epa_reg_number: STROBE_PRO_SC_EPA, active: true, tech_selectable: true })
+      .select('id', 'epa_reg_number', 'active', 'tech_selectable'));
+    return (Array.isArray(rows) ? rows : [])
+      .filter((row) => row?.id && String(row.epa_reg_number || '').trim() === STROBE_PRO_SC_EPA && row.active !== false && row.tech_selectable !== false)
+      .map((row) => row.id);
+  } catch {
+    return [];
+  }
+}
+
+async function takeAllIdsWithSubstitutes(candidates, rows, knex, { takeAllMapped = false, includeHeld = false } = {}) {
+  const guide = require('./lawn-treatment-guide');
+  const takeAll = guide.takeAllAddOns(candidates, rows);
+  const held = includeHeld ? guide.group11HeldAddOns(candidates, rows, { takeAllMapped }) : [];
+  const substituteIds = await expandTakeAllSubstituteIds(takeAll, knex);
+  return [...new Set([...takeAll.map((candidate) => candidate.item.productId), ...held.map((candidate) => candidate.item.productId), ...substituteIds])];
+}
+
+async function mergeTakeAllProductIds({ guided, heldContext, loaded, sheet, readFailures, knex }) {
+  if (readFailures.has('treatment_guide')) return {};
+  const base = [...(guided.takeAllProductIds || []), ...(heldContext.group11HeldProductIds || [])];
+  const subIds = loaded.eligible && featureGates.lawnTreatmentGuideLive()
+    ? await expandTakeAllSubstituteIds(
+      require('./lawn-treatment-guide').takeAllAddOns(
+        loaded.addOns.map((raw, i) => ({ raw, item: sheet.addOns[i] })),
+        require('./waveguard-plan-engine').v13ProtocolRows(loaded.plan?.protocol?.structured)
+      ),
+      knex
+    )
+    : [];
+  if (!heldContext.group11HeldProductIds?.length && !subIds.length) return {};
+  return { takeAllProductIds: [...new Set([...base, ...subIds])] };
+}
+
+function propagateSubstituteLimitState({ headwayId, subIds, limitWarned, unreadable, placeBlocked, placeBlockedTypes }) {
+  if (!headwayId || !subIds.length) return;
+  const copyMap = (map) => {
+    if (!map || !map[headwayId]) return;
+    for (const subId of subIds) if (!map[subId]) map[subId] = map[headwayId];
+  };
+  copyMap(limitWarned);
+  copyMap(placeBlocked);
+  copyMap(placeBlockedTypes);
+  if (unreadable.includes(headwayId)) {
+    for (const subId of subIds) if (!unreadable.includes(subId)) unreadable.push(subId);
+  }
+}
+
+async function buildGuideProductIds({ guide, candidates, rows, offers, chinch, weedMix, searched, takeAllMapped, knex }) {
+  const takeAllCandidates = guide.takeAllAddOns(candidates, rows);
+  const heldCandidates = guide.group11HeldAddOns(candidates, rows, { takeAllMapped });
+  const subIds = await expandTakeAllSubstituteIds(takeAllCandidates, knex);
+  const takeAll = [...new Set([...takeAllCandidates.map((c) => c.item.productId), ...heldCandidates.map((c) => c.item.productId), ...subIds])];
+  const limitWarned = { ...guide.limitWarnedProducts({ offers, chinch, weedMix }) };
+  const unreadable = [...guide.unreadableProductIds({ offers, chinch, weedMix })];
+  const placeBlocked = searched.blocked ? { ...searched.blocked } : searched.blocked;
+  const placeBlockedTypes = searched.types ? { ...searched.types } : searched.types;
+  const headwayMatch = takeAllCandidates.find((c) => isHeadwayLiquidProduct((c.raw && c.raw.product) || c.item));
+  propagateSubstituteLimitState({ headwayId: headwayMatch ? headwayMatch.item.productId : null, subIds, limitWarned, unreadable, placeBlocked, placeBlockedTypes });
+  return { blocked: guide.blockedProductIds({ offers, chinch, weedMix }), limitWarned, unreadable, takeAll, placeBlocked, placeBlockedTypes };
+}
+
 /**
  * What the completion confirms a trouble-type hint against, as `{ takeAll, chinch, chinchOnly }` (Sets of lower-case product ids): the month's take-all
- * fungicide rows (takeAllAddOns) and the chinch ladder's rungs (the staged-row rule resolveChinch uses). Empty for a visit with no plan.
+ * fungicide rows (takeAllAddOns, plus approved liquid Headway substitute Strobe Pro SC) and the chinch ladder's rungs (the staged-row rule resolveChinch uses). Empty for a visit with no plan.
  */
 async function troubleTypeIdsFor(svc, knex = db) {
   const empty = { takeAll: new Set(), chinch: new Set(), chinchOnly: new Set() };
@@ -680,8 +753,9 @@ async function troubleTypeIdsFor(svc, knex = db) {
   const candidates = loaded.addOns.map((raw, i) => ({ raw, item: sheet.addOns[i] }));
   const lower = (id) => String(id).toLowerCase();
   const ladder = await guide.chinchLadderSets({ structured, knex });
+  const takeAllIds = await takeAllIdsWithSubstitutes(candidates, rows, knex);
   return {
-    takeAll: new Set(guide.takeAllAddOns(candidates, rows).map((candidate) => lower(candidate.item.productId))),
+    takeAll: new Set(takeAllIds.map(lower)),
     chinch: new Set(ladder.ladder.map(lower)),
     chinchOnly: new Set(ladder.only.map(lower)),
   };
@@ -921,8 +995,7 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
     // With the guide on, the sheet's search leaves out only a product it governs, and its governed set comes from the picks and
     // takeAllProductIds. So every held id rides takeAllProductIds too, also when there are no picks (completion defaults not
     // eligible for this property): held and not governed, the search would still list it.
-    const governedHeld = heldContext.group11HeldProductIds?.length && !readFailures.has('treatment_guide')
-      ? { takeAllProductIds: [...new Set([...(guided.takeAllProductIds || []), ...heldContext.group11HeldProductIds])] } : {};
+    const governedHeld = await mergeTakeAllProductIds({ guided, heldContext, loaded, sheet, readFailures, knex });
     return {
       source: 'plan',
       unavailable: null,
@@ -1351,6 +1424,7 @@ async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, pro
   // missing run row, which a legacy assessment legitimately has, reads as no run.
   const run = (await require('./lawn-visit-runs').loadRun(assessment.id, knex)) || null;
   const searched = await withSearchedProducts({ svc, knex, rows, ids: productIds, known: offers.placeBlocked, knownTypes: offers.placeTypes });
+  const guideIds = await buildGuideProductIds({ guide, candidates, rows, offers, chinch, weedMix, searched, takeAllMapped, knex });
   return result(guide.buildCards({
     signals: guide.signalsFromAssessment(assessment, run),
     month: visitMonthOf(svc),
@@ -1358,7 +1432,7 @@ async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, pro
     weeds: guide.weedOffer(weedMix, sheet.addOns),
     // GATE_LAWN_TROUBLE_AREAS: the lawn's take-all areas on file (server-confirmed, active).
     troubleAreas: await takeAllAreasOn({ svc, knex }),
-  }), weedMix, chinch, { blocked: guide.blockedProductIds({ offers, chinch, weedMix }), limitWarned: guide.limitWarnedProducts({ offers, chinch, weedMix }), unreadable: guide.unreadableProductIds({ offers, chinch, weedMix }), takeAll: [...guide.takeAllAddOns(candidates, rows), ...guide.group11HeldAddOns(candidates, rows, { takeAllMapped })].map((candidate) => candidate.item.productId), placeBlocked: searched.blocked, placeBlockedTypes: searched.types });
+  }), weedMix, chinch, guideIds);
 }
 
 // ── completion preflight ────────────────────────────────────────────────────

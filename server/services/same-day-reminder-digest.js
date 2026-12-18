@@ -151,12 +151,27 @@ async function loadLiveServiceForDigest(scheduledServiceId, customerId, tier, he
   return tier === '72h' && helpers.isBookedAfterNoPick(svc) ? null : svc;
 }
 
+async function isReminderTemplateActive(tier, conn = db) {
+  const baseKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
+  try {
+    if (process.env.GATE_APPOINTMENT_PAGE === 'true') {
+      const v2Row = await conn('sms_templates').where({ template_key: `${baseKey}_v2` }).first('id', 'is_active');
+      if (v2Row) return v2Row.is_active !== false;
+    }
+    const baseRow = await conn('sms_templates').where({ template_key: baseKey }).first('id', 'is_active');
+    return !baseRow || baseRow.is_active !== false;
+  } catch (err) {
+    logger.warn(`[appt-remind] ${baseKey} digest template kill-switch lookup failed (${err.message}) - falling back per-row`);
+    return false;
+  }
+}
+
 async function resolveSmsEligibility(r, tier, helpers) {
   const prefs = await helpers.getReminderPrefs(r.customer_id, { scheduledServiceId: r.scheduled_service_id });
   if (prefs.unavailable || !prefs.smsEnabled) return null;
   const channel = tier === '72h'
     ? await helpers.resolve72hChannel(prefs.reminder72hChannel, r.scheduled_service_id, { prefsUnavailable: false, explicitChoice: prefs.reminder72hChannelExplicit, emailEnabled: prefs.emailEnabled })
-    : prefs.reminder24hChannel;
+    : (helpers.resolve24hChannelForPrefs ? helpers.resolve24hChannelForPrefs(prefs) : prefs.reminder24hChannel);
   const enabled = tier === '72h' ? prefs.serviceReminder72h : helpers.reminder24hWillSend(prefs);
   if (!enabled || channel !== 'sms') return null;
   if (await helpers.callbackNumberHoldActiveForVisit({ scheduledServiceId: r.scheduled_service_id })) return null;
@@ -290,6 +305,9 @@ async function recheckOneMemberAtHandoff({ m, freshCustomer, tier, expectedKey, 
 
 async function recheckDigestAtHandoff({ trx, customer, sorted, tier, helpers }) {
   try {
+    if (!(await isReminderTemplateActive(tier, trx))) {
+      return { ok: false, code: 'TEMPLATE_DISABLED', reason: 'Reminder template disabled before handoff' };
+    }
     const { customer: freshCustomer } = await helpers.getCustomerAndTech(customer.id, null);
     if (!freshCustomer || String(freshCustomer.line_type || '').toLowerCase() === 'landline') {
       return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Customer unavailable or landline before handoff' };
@@ -405,6 +423,7 @@ async function runLockedDigestAttempt({ trx, tier, customer, sorted, copy, sampl
 }
 
 async function sendBucketDigest({ tier, customer, sorted, now, results, handledSet, helpers }) {
+  if (!(await isReminderTemplateActive(tier, db))) return;
   const apptDateET = etDateString(sorted[0].apptTime);
   const verdict = triggerVerdict(tier, sorted, now, apptDateET, helpers.reminderSendWindowHold);
   if (verdict !== 'send') { if (verdict === 'defer') markAllHandled(sorted, handledSet); return; }

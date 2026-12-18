@@ -17,6 +17,7 @@ const {
   BILLING_DELIVERY_FIELDS,
   billingChannelsPayload,
 } = require('../services/billing-delivery-channels');
+const { resolve24hChannelForRow, accountHasDeliverableEmail } = require('../services/reminder-24h-channel');
 
 router.use(authenticate);
 
@@ -240,7 +241,7 @@ function channelValue(value, appPreferences = false) {
 // them (`includeChannels: false`) — otherwise a secondary property's local
 // default channels would clobber the account channels when the client merges a
 // property response into the top-level prefs.
-function preferencePayload(prefs = {}, { includeChannels = true, appPreferences = false, emailAvailable = true } = {}) {
+function preferencePayload(prefs = {}, { includeChannels = true, appPreferences = false, emailAvailable = true, channelEmailAvailable = true, ownerEmailEnabled = true } = {}) {
   const billingChannelsAvailable = gateEnvValue('GATE_BILLING_NOTIFICATION_CHANNELS');
   return {
     appointmentConfirmation: prefs.appointment_confirmation !== false,
@@ -271,7 +272,7 @@ function preferencePayload(prefs = {}, { includeChannels = true, appPreferences 
       // Per-notification delivery channel (sms | email | both)
       appointmentConfirmationChannel: channelValue(prefs.appointment_confirmation_channel, appPreferences),
       serviceReminder72hChannel: channelValue(prefs.service_reminder_72h_channel, appPreferences),
-      serviceReminder24hChannel: channelValue(prefs.service_reminder_24h_channel, appPreferences),
+      serviceReminder24hChannel: resolve24hChannelForRow(prefs, { hasEmail: channelEmailAvailable, ownerEmailEnabled, appPreferences }),
       enRouteChannel: channelValue(prefs.en_route_channel, appPreferences),
       techArrivedChannel: channelValue(prefs.tech_arrived_channel, appPreferences),
       // Billing delivery channels reuse the migration-104 columns so the
@@ -325,6 +326,22 @@ function dropLegacyReceiptAppEcho(updates) {
     delete updates.paymentConfirmationChannel;
   }
   return updates;
+}
+
+// An untouched 'sms' default renders as 'both' while GATE_REMINDER_24H_ALWAYS_EMAIL
+// is on. Drop an echoed 'both' on an unexplicit default so legacy full-form saves
+// never freeze a promoted default into an explicit DB choice (which would survive
+// gate rollback or email_enabled=false). Deliberate edits ('sms', 'email', or 'both'
+// after opting out) still persist normally.
+function stripPromoted24hEcho(updates, channelDbUpdates, beforeRow) {
+  if (updates?.serviceReminder24hChannel !== 'both') return false;
+  const stored = beforeRow?.service_reminder_24h_channel;
+  if ((stored && stored !== 'sms') || beforeRow?.service_reminder_24h_channel_explicit === true) return false;
+  if (resolve24hChannelForRow(beforeRow) !== 'both') return false;
+  delete channelDbUpdates.service_reminder_24h_channel;
+  delete channelDbUpdates.service_reminder_24h_channel_explicit;
+  delete updates.serviceReminder24hChannel;
+  return true;
 }
 
 // Marks the routed notices a customer wrote as explicit choices, Text included.
@@ -503,11 +520,14 @@ function preferenceChangeItems(updates = {}, before = {}, afterPrefs = {}, optio
     const label = ACCOUNT_PREF_LABELS[key];
     if (!label) continue;
     const dbField = DB_FIELD_BY_PREF[key];
-    const oldRaw = dbField ? before?.[dbField] : undefined;
+    const oldRaw = before?.[dbField];
     let oldValue;
     if (key === 'billingEmail' || key === 'billingContactName') oldValue = oldRaw || '';
     else if (BILLING_ARRAY_KEYS.has(key)) {
       oldValue = billingChannelsPayload(before, { emailAvailable: options.emailAvailable !== false })[key];
+    }
+    else if (key === 'serviceReminder24hChannel') {
+      oldValue = resolve24hChannelForRow(before, { hasEmail: options.channelEmailAvailable !== false, ownerEmailEnabled: options.ownerEmailEnabled !== false, appPreferences: options.appPreferences !== false });
     }
     else if (CHANNEL_PREF_KEYS.has(key)) oldValue = channelValue(oldRaw, true);
     else oldValue = oldRaw !== false;
@@ -608,11 +628,12 @@ async function loadPreferencePayload(req) {
       appointment_confirmation_channel: channelPrefs.appointment_confirmation_channel,
       service_reminder_72h_channel: channelPrefs.service_reminder_72h_channel,
       service_reminder_24h_channel: channelPrefs.service_reminder_24h_channel,
+      service_reminder_24h_channel_explicit: channelPrefs.service_reminder_24h_channel_explicit,
       en_route_channel: channelPrefs.en_route_channel,
       tech_arrived_channel: channelPrefs.tech_arrived_channel,
       service_complete_channel: channelPrefs.service_complete_channel,
       push_enabled: channelPrefs.push_enabled,
-    }, { appPreferences: appPreferencesAvailable(req), emailAvailable: billingHasEmail }),
+    }, { appPreferences: appPreferencesAvailable(req), emailAvailable: billingHasEmail, channelEmailAvailable: accountHasEmail, ownerEmailEnabled: channelPrefs.email_enabled !== false }),
     // Channels are account-level and the senders fall back to the account
     // primary's email on a secondary property (#1995 E), so the portal's
     // Email/Both offer keys on the ACCOUNT having an address — not on the
@@ -637,7 +658,9 @@ async function accountEmailAvailable(customerId, primaryId) {
   if (!ids.length) return false;
   try {
     const rows = await db('customers').whereIn('id', ids).select('id', 'email');
-    return rows.some((r) => deliverableEmail(r.email));
+    const current = rows.find((r) => String(r.id) === String(customerId)) || null;
+    const primary = rows.find((r) => String(r.id) === String(primaryId)) || null;
+    return accountHasDeliverableEmail(current, primary);
   } catch {
     return false;
   }
@@ -1165,13 +1188,12 @@ router.put('/preferences', async (req, res, next) => {
       .filter(([key]) => updates[key] === false).map(([, channel]) => channel);
     const disablesBillingDelivery = disabledBillingChannels.length || updates.paymentConfirmationSms === false;
     const primaryId = (Object.keys(channelDbUpdates).length || hasBillingArrayUpdates || updates.billingEmail !== undefined || disablesBillingDelivery)
-      ? await resolvePrimaryProfileId(req)
+      ? await resolvePrimaryProfileId(req, db, { onError: 'throw' })
       : req.customerId;
     const existingPrimary = String(primaryId) === String(req.customerId) ? existing : await ensurePrefs(primaryId);
 
     const checksBillingEmail = hasBillingArrayUpdates || updates.billingEmail !== undefined || disablesBillingDelivery;
-    let auditBefore = { ...(existing || {}) };
-    for (const col of CHANNEL_DB_COLUMNS) auditBefore[col] = existingPrimary?.[col];
+    let auditBefore = {};
     let previousBillingEmailAvailable = true;
     // Older native builds render an unknown channel as Text and may echo it
     // when saving another setting. Their saves must not erase an App choice.
@@ -1220,8 +1242,9 @@ router.put('/preferences', async (req, res, next) => {
       }
       const lockedExisting = lockedPrefs.get(String(req.customerId)) || existing || {};
       const lockedPrimary = lockedPrefs.get(String(primaryId)) || existingPrimary || {};
-      auditBefore = { ...lockedExisting };
+      auditBefore = { ...lockedExisting, __ownerEmailEnabled: lockedPrimary.email_enabled !== false };
       for (const col of CHANNEL_DB_COLUMNS) auditBefore[col] = lockedPrimary[col];
+      stripPromoted24hEcho(updates, channelDbUpdates, auditBefore);
       if (checksBillingEmail) {
         const lockedCustomer = await trx('customers').where({ id: req.customerId }).first('email');
         previousBillingEmailAvailable = deliverableEmail(lockedCustomer?.email)
@@ -1260,7 +1283,7 @@ router.put('/preferences', async (req, res, next) => {
     sendAccountUpdatedForPrefs({
       req,
       targetCustomerId: req.customerId,
-      items: preferenceChangeItems(updates, auditBefore, payload, { scope: 'Account', emailAvailable: previousBillingEmailAvailable }),
+      items: preferenceChangeItems(updates, auditBefore, payload, { scope: 'Account', emailAvailable: previousBillingEmailAvailable, channelEmailAvailable: payload.channelEmailAvailable, appPreferences }),
       section: 'Notification preferences',
     });
 
@@ -1710,6 +1733,7 @@ router._private = {
   comparableEmail,
   notificationPrefsDbUpdates,
   dropLegacyReceiptAppEcho,
+  stripPromoted24hEcho,
   preferencePayload,
   preferenceChangeItems,
   serviceContactPayload,

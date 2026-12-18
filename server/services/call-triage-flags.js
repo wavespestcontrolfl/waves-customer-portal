@@ -1030,43 +1030,115 @@ function thirdPartyCustomerOnlyCards(extraction) {
   return [...THIRD_PARTY_CUSTOMER_ONLY_CARDS];
 }
 
-function dropUnneededCallCards(flags, extraction, options) {
-  const { canonicalStreet, preConstructionPretreat, lastNameOnFile } = options || {};
-  const list = Array.isArray(flags) ? flags : [];
-  const dropped = new Set(noTextDroppedCards(extraction));
-  const has = (f) => list.includes(f);
+const NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS = new Set(['home_buyer', 'real_estate_agent', 'lender', 'property_manager', 'other', 'family_member', 'employee']);
+
+const QUOTE_DROP_AUTH_STATUSES = new Set(['requested']);
+
+function isDefaultNoAskAuthDrop(status, relationship, extraction) {
+  if (!SCHEDULING_NO_ASK_STATUSES.has(status)) return false;
+  if (AUTHORIZED_THIRD_PARTY_RELATIONSHIPS.has(relationship)) return true;
+  return WDO_ARRANGER_RELATIONSHIPS.has(relationship) && isWdoInspectionRequest(extraction?.service_request || {});
+}
+
+const EXPLICIT_DAYPARTS = new Set(['morning', 'afternoon', 'evening']);
+const TIME_SENSITIVE_URGENCY = new Set(['emergency_same_day', 'within_48_hours', 'within_one_week']);
+
+function hasOutstandingSchedulingWindow(sched = {}, extraction = null) {
+  const pref = String(sched.preferred_time_of_day || '').trim().toLowerCase();
+  const notes = String(sched.scheduling_notes_raw || '').trim();
+  const urgency = String(extraction?.service_request?.urgency || '').trim().toLowerCase();
+  return [
+    sched.agent_committed_booking, sched.caller_accepted_slot,
+    sched.confirmed_start_at, sched.proposed_start_at,
+    sched.requested_date_range_start, sched.requested_date_range_end,
+    sched.callback_window_start, sched.callback_window_end,
+    sched.follow_up_start_at, sched.follow_up_mentioned === true,
+    notes, EXPLICIT_DAYPARTS.has(pref), TIME_SENSITIVE_URGENCY.has(urgency),
+    Array.isArray(sched.blackout_dates) && sched.blackout_dates.length > 0,
+  ].some(Boolean);
+}
+
+function survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, callbackSpam = false }) {
+  const laterDropped = new Set([
+    ...noActionCallCards(extraction, { canonicalStreet }),
+    ...thirdPartyCustomerOnlyCards(extraction),
+    ...(callbackSpam ? CALLBACK_SPAM_MOOT_CODES : []),
+  ]);
+  return list.filter((f) => f !== 'caller_not_authorized' && !dropped.has(f) && !laterDropped.has(f) && !SMS_ONLY_FLAGS.has(f));
+}
+
+function shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam }) {
+  if (isDefaultNoAskAuthDrop(status, relationship, extraction)) return true;
+  if (!NON_BOOKING_REDUNDANT_AUTH_RELATIONSHIPS.has(relationship)) return false;
+  const otherVisible = survivingVisibleSiblings({ list, dropped, extraction, canonicalStreet, callbackSpam });
+  if (!otherVisible.length) return false;
+  if (status === 'none') return true;
+  const sched = extraction?.scheduling || {};
+  return QUOTE_DROP_AUTH_STATUSES.has(status)
+    && !hasOutstandingSchedulingWindow(sched, extraction)
+    && !hasIndependentBookingCommitment(extraction)
+    && otherVisible.includes('quote_promised');
+}
+
+const BOOKING_COMMITMENT_INTENTS = new Set(['active_infestation_treatment', 'preventative_one_time', 'follow_up_existing_service', 'inspection_only']);
+
+const ACCEPTED_RESPONSES = new Set(['accepted', 'accepted_with_condition']);
+
+function hasIndependentBookingCommitment(extraction) {
+  const sr = extraction?.service_request || {};
+  const prices = [sr.price, ...(Array.isArray(sr.prices) ? sr.prices : [])].filter(Boolean);
+  const priceAccepted = sr.price_accepted_by_caller === true
+    || ACCEPTED_RESPONSES.has(sr.estimate_response)
+    || prices.some((p) => p.accepted === true || ACCEPTED_RESPONSES.has(p.caller_response));
+  return priceAccepted || BOOKING_COMMITMENT_INTENTS.has(String(sr.service_intent || '').trim().toLowerCase());
+}
+
+function redundantNotConfirmedCards(extraction, keptFlags = []) {
+  if (!extraction) return [];
+  const sched = extraction.scheduling || {};
+  if (String(sched.status || 'none') !== 'requested'
+    || hasOutstandingSchedulingWindow(sched, extraction)
+    || hasIndependentBookingCommitment(extraction)) return [];
+  const surviving = Array.isArray(keptFlags) ? keptFlags : [];
+  const disp = extraction.recommended_disposition;
+  if (disp === 'estimate_send' && surviving.includes('quote_promised')) return ['not_confirmed'];
+  if (disp === 'complaint_escalated' && surviving.includes('prior_complaint_unresolved')) return ['not_confirmed'];
+  return [];
+}
+
+function dropScheduleDuplicateCards(has, status, dropped) {
   if (has('cancellation_request')) {
     dropped.add('reschedule_or_cancel');
     dropped.add('existing_appointment_coordination');
-  } else if (has('reschedule_or_cancel')) {
+  } else if (has('reschedule_or_cancel') || status === 'none') {
     dropped.add('existing_appointment_coordination');
   }
-  const status = String(extraction?.scheduling?.status || 'none');
-  if (status === 'none') dropped.add('existing_appointment_coordination');
-  // The merged canonical record counts too: adoptV2PrimaryFields keeps a
-  // V1-only street V2 dropped, and Step 3's backfill can copy it.
-  const statedStreet = String(extraction?.property?.service_address?.street_line_1 || canonicalStreet || '').trim();
-  if (callMakesNoServiceAsk(extraction) && !statedStreet) {
+}
+
+function dropNoStreetAddressCards(has, extraction, statedStreet, dropped) {
+  if (statedStreet) return;
+  if (callMakesNoServiceAsk(extraction)) {
     for (const f of NO_ASK_ADDRESS_CARDS) dropped.add(f);
   }
-  // One address card, not two (2026-10-09 audit: the pair landed on 6 of 16
-  // calls that day). missing_service_address is deterministic: the call gave
-  // no street, city or postal code. The model's address_unverifiable on the
-  // same call says the same thing a second time, so the office saw two cards
-  // for one ask. With a stated street both cards stay (each may carry a
-  // different reading for review). The routing verdict keeps both flags;
-  // only the card goes.
-  if (has('missing_service_address') && !statedStreet) dropped.add('address_unverifiable');
-  // The 2026-10-19 audit rule (one address card per call).
+  if (has('missing_service_address')) dropped.add('address_unverifiable');
+}
+
+function dropUnneededCallCards(flags, extraction, options) {
+  const { canonicalStreet, preConstructionPretreat, lastNameOnFile, callbackSpam } = options || {};
+  const list = Array.isArray(flags) ? flags : [];
+  const dropped = new Set(noTextDroppedCards(extraction));
+  const has = (f) => list.includes(f);
+  const status = String(extraction?.scheduling?.status || 'none');
+  dropScheduleDuplicateCards(has, status, dropped);
+  const statedStreet = String(extraction?.property?.service_address?.street_line_1 || canonicalStreet || '').trim();
+  dropNoStreetAddressCards(has, extraction, statedStreet, dropped);
   duplicateAddressCards(list, dropped).forEach((f) => dropped.add(f));
-  const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
-  if (SCHEDULING_NO_ASK_STATUSES.has(status)
-      && (AUTHORIZED_THIRD_PARTY_RELATIONSHIPS.has(relationship)
-        || (WDO_ARRANGER_RELATIONSHIPS.has(relationship) && isWdoInspectionRequest(extraction?.service_request || {})))) {
-    dropped.add('caller_not_authorized');
-  }
   pretreatDroppedCards(preConstructionPretreat).forEach((f) => dropped.add(f));
   lastNameOnFileDroppedCards(lastNameOnFile).forEach((f) => dropped.add(f));
+  const relationship = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
+  if (shouldDropRedundantAuthCard({ status, relationship, extraction, list, dropped, canonicalStreet, callbackSpam })) {
+    dropped.add('caller_not_authorized');
+  }
   const kept = list.filter((f) => !dropped.has(f));
   return { flags: kept, dropped: list.filter((f) => dropped.has(f)) };
 }
@@ -3761,6 +3833,7 @@ module.exports = {
   dropUnneededCallCards,
   callEndedWithNothingToDo,
   noActionCallCards,
+  redundantNotConfirmedCards,
   thirdPartyCustomerOnlyCards,
   thirdPartyCallMakesNoServiceAsk,
   isThirdPartyCallNature,

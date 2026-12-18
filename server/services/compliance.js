@@ -160,8 +160,14 @@ async function busiestLawnByProduct(productIds, yearStart) {
   return new Map(result.rows.map((row) => [String(row.product_id), Number(row.busiest)]));
 }
 
-// The applications a limit counts: its product's, its MOA group's, or every nitrogen one.
+// The applications a limit counts: its product's (or shared EPA family for a v13_amount cap), its MOA group's, or every nitrogen one.
 function matchingApplications(limit, apps) {
+  if (limit.match_type === V13_AMOUNT && (limit.history_epa_reg_number || limit.history_epa_reg_numbers?.length)) {
+    const epas = limit.history_epa_reg_numbers?.length ? limit.history_epa_reg_numbers : [limit.history_epa_reg_number];
+    return apps.filter((a) => a.product_id === limit.product_id
+      || (a.product_epa_reg_number && epas.includes(String(a.product_epa_reg_number).trim()))
+      || (a.epa_registration_number && epas.includes(String(a.epa_registration_number).trim())));
+  }
   if ((limit.match_type === 'product' || limit.match_type === V13_AMOUNT) && limit.product_id) return apps.filter((a) => a.product_id === limit.product_id);
   if (limit.match_type === 'moa_group') return apps.filter((a) => a.moa_group === limit.match_value);
   if (limit.match_type === 'nitrogen') return apps.filter(isNitrogenApplication);
@@ -635,7 +641,7 @@ const ComplianceService = {
       .leftJoin('products_catalog', 'property_application_history.product_id', 'products_catalog.id')
       .leftJoin('service_records as sr_prop', 'property_application_history.service_record_id', 'sr_prop.id')
       .leftJoin('scheduled_services as ss_prop', 'sr_prop.scheduled_service_id', 'ss_prop.id')
-      .select('property_application_history.*', 'products_catalog.name as product_name', 'ss_prop.property_id as visit_property_id')
+      .select('property_application_history.*', 'products_catalog.name as product_name', 'products_catalog.epa_reg_number as product_epa_reg_number', 'ss_prop.property_id as visit_property_id')
       .then(placeOnTheLedgerProperty);
     const apps = await appsSince(yearStart);
 

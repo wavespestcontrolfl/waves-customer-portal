@@ -931,39 +931,14 @@ router.get('/:id/recipients', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-const TECH_SAFE_INVOICE_KEYS = [
-  'id', 'customer_id', 'scheduled_service_id', 'invoice_number', 'title', 'status',
-  'subtotal', 'tax', 'tax_rate', 'tax_amount', 'total', 'amount_paid', 'balance_due',
-  'service_date', 'due_date', 'paid_at', 'created_at', 'updated_at', 'payment_method',
-];
-const TECH_SAFE_CUSTOMER_KEYS = [
-  'first_name', 'last_name', 'phone', 'email',
-];
-const TECH_SAFE_VISIT_CUSTOMER_KEYS = [
-  ...TECH_SAFE_CUSTOMER_KEYS, 'address_line1', 'city', 'state', 'zip',
-];
-
-function pickAllowedFields(source, keys) {
-  const out = {};
-  for (const key of keys) {
-    if (key in source) out[key] = source[key];
-  }
-  return out;
-}
+const { sanitizeTechInvoicePayload } = require('../services/tech-response-filter');
 
 // Explicit field-checkout allowlist for technician single-invoice reads so
-// permanent public bearer tokens, third-party payer snapshots (AP email /
-// address), annual-prepay plan pricing (monthlyRate / prepayAmount), saved
-// card metadata, discounts, credits, and office notes can never leak.
-// Only visit-bound invoices include the service customer's address fields;
-// customer-level prepay invoices omit address keys across multi-home accounts.
+// permanent public bearer tokens, itemized subtotal/tax/total/amount_paid,
+// third-party payer snapshots (AP email / address), annual-prepay plan pricing,
+// saved card metadata, discounts, credits, and office notes can never leak.
 function techSafeInvoicePayload(invoice) {
-  const safe = pickAllowedFields(invoice, TECH_SAFE_INVOICE_KEYS);
-  safe.tech_card_on_file = invoice.tech_card_on_file === true;
-  const c = invoice.customer;
-  const customerKeys = invoice.scheduled_service_id ? TECH_SAFE_VISIT_CUSTOMER_KEYS : TECH_SAFE_CUSTOMER_KEYS;
-  safe.customer = (c && typeof c === 'object') ? pickAllowedFields(c, customerKeys) : null;
-  return safe;
+  return sanitizeTechInvoicePayload(invoice);
 }
 
 // What a technician may read with GET /:id (technician visibility audit A10,

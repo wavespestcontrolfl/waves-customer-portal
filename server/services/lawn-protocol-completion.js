@@ -1,5 +1,6 @@
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const { failSoftRead } = require('../utils/savepoint-read');
+const { isHeadwayLiquidProduct, isStrobeProLiquidProduct } = require('../config/lawn-fungicide-equivalents');
 
 // GATE_LAWN_ACTUALS_LEDGER (dark): the ledger records EVERY lawn visit —
 // member, one-time, commercial, and incomplete visits that applied product —
@@ -555,6 +556,40 @@ function buildCompletionRow({
   });
 }
 
+// When a visit logs Quali-Pro Strobe Pro SC (EPA 53883-418) on a protocol window that stages liquid
+// Headway Fungicide (EPA 100-1216), map the actual row back to the staged Headway protocol row while
+// keeping Strobe Pro SC's own product_id and EPA registration on the ledger (owner 2026-12-18).
+function approvedGenericSubstitutions(protocolProducts = [], serviceProducts = [], existingBySubId = new Map()) {
+  const headwayRow = (protocolProducts || []).find((row) => isHeadwayLiquidProduct(row));
+  if (!headwayRow?.product_id) return [];
+  const extra = [];
+  for (const sp of serviceProducts || []) {
+    const subId = String(sp?.product_id || '');
+    if (!subId || existingBySubId.has(subId) || !isStrobeProLiquidProduct(sp)) continue;
+    extra.push({
+      originalProductId: headwayRow.product_id,
+      originalProductName: headwayRow.product_name,
+      substituteProductId: sp.product_id,
+      substituteProductName: sp.product_name || 'Quali-Pro Strobe Pro SC',
+      reason: 'Approved one-jug backpack generic substitute for Headway Fungicide (EPA 53883-418)',
+      source: 'approved_generic',
+    });
+  }
+  return extra;
+}
+
+function resolveSubstitutionsWithGenerics(plan, visitSubstitutions, { attributed, protocolProducts, serviceProducts }) {
+  const baseSubs = resolveSubstitutions(attributed ? plan : null, visitSubstitutions);
+  const genericSubs = attributed ? approvedGenericSubstitutions(protocolProducts, serviceProducts, baseSubs.bySubstituteProductId) : [];
+  return {
+    substitutions: [...baseSubs.substitutions, ...genericSubs],
+    bySubstituteProductId: new Map([
+      ...baseSubs.bySubstituteProductId.entries(),
+      ...genericSubs.map((sub) => [String(sub.substituteProductId), sub]),
+    ]),
+  };
+}
+
 async function recordLawnProtocolCompletion(trx, {
   service,
   serviceRecord,
@@ -578,7 +613,11 @@ async function recordLawnProtocolCompletion(trx, {
   // substitution labels either: an applied product that happens to be the
   // calendar plan's substitute is a plain application on a visit with no
   // applicable protocol, never an approved protocol substitution (Codex #4113).
-  const { substitutions, bySubstituteProductId } = resolveSubstitutions(attribution.attributed ? plan : null, visitSubstitutions);
+  const { substitutions, bySubstituteProductId } = resolveSubstitutionsWithGenerics(plan, visitSubstitutions, {
+    attributed: attribution.attributed,
+    protocolProducts: rows.protocolProducts,
+    serviceProducts,
+  });
   // A product the visit applied is not a skipped default, whatever the client
   // submitted: an applied and a skipped row for one product would inflate
   // Command Center's skip counts (pre-push audit P1).

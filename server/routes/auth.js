@@ -993,7 +993,7 @@ router.delete('/account', authenticate, async (req, res, next) => {
         const PushService = require('../services/push-notifications');
         await PushService.sendToAdmins(
           { title: 'Customer deleted their account', body: `An account self-deleted ${deletedProfiles} profile(s) from the app. Review billing/offboarding.`, url: '/admin/invoices' },
-          ...(require('../config/feature-gates').techLoginPrivacyLive?.() ? [{ adminOnly: true }] : []),
+          { adminOnly: true },
         );
       } catch (notifyErr) {
         logger.warn(`[auth] admin notify (account deletion) failed: ${notifyErr.message}`);

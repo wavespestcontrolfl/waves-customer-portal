@@ -266,14 +266,12 @@ function buildManualPaymentLedgerRow(row, locked, opts) {
   };
   if (row.payer_id) paymentRow.payer_id = row.payer_id;
   const partBefore = Number(locked.amount_paid);
-  if (row.payer_id || Number(row.credit_applied) > 0 || partBefore > 0 || opts.checkDepositId || opts.settledEventAt) {
-    const meta = { invoice_id: row.id };
-    if (opts.checkDepositId) meta.check_deposit_id = opts.checkDepositId;
-    if (opts.settledEventAt) meta.settled_event_at = opts.settledEventAt.toISOString();
-    if (partBefore > 0) { meta.completes_part_payments = true; meta.amount_paid_before = partBefore; }
-    if (row.payer_id) meta.payer_id = row.payer_id;
-    paymentRow.metadata = JSON.stringify(meta);
-  }
+  const meta = { invoice_id: row.id };
+  if (opts.checkDepositId) meta.check_deposit_id = opts.checkDepositId;
+  if (opts.settledEventAt) meta.settled_event_at = opts.settledEventAt.toISOString();
+  if (partBefore > 0) { meta.completes_part_payments = true; meta.amount_paid_before = partBefore; }
+  if (row.payer_id) meta.payer_id = row.payer_id;
+  paymentRow.metadata = JSON.stringify(meta);
   return paymentRow;
 }
 

@@ -83,8 +83,10 @@ const ENGINE_KEYS_REACHING_ACCEPT = [
 const KNOWN_UNMAPPED_ENGINE_KEYS = [
   // ONE key for four sanitation tier rows — no tier discriminator on the line.
   'rodent_sanitation',
-  // Shared raw key: the engine reuses one_time_lawn for the distinct
-  // "Lawn Pest Knockdown" identity, so it cannot name one catalog row.
+  // ONE raw engine key for two distinct catalog rows (`lawn_care_one_time` and
+  // `lawn_pest_knockdown`): engine_keys cannot name one row. Identity rides
+  // `catalogServiceKey` stamped by `priceOneTimeLawn` (and exact-key legacy
+  // resolution in `slot-reservation.js` for already-sent estimates).
   'one_time_lawn',
   // Exclusion + bait + guarantee bundle — mapping it to the payment-only
   // guarantee row would hide the sold field work from completion.

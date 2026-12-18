@@ -66,7 +66,7 @@ function makeService(overrides = {}) {
   };
 }
 
-function mockDbFor({ servicesById = {}, lockedRows = null, deliveredAuditRows = [] } = {}) {
+function mockDbFor({ servicesById = {}, lockedRows = null, deliveredAuditRows = [], templatesByKey = {} } = {}) {
   const updates = [];
   const makeQuery = (table) => {
     const state = { whereObj: {}, whereInIds: null, apptTime: null };
@@ -83,6 +83,7 @@ function mockDbFor({ servicesById = {}, lockedRows = null, deliveredAuditRows = 
       orderBy() { return chain; },
       limit() { return chain; },
       first: jest.fn(async () => {
+        if (table === 'sms_templates') return templatesByKey[state.whereObj.template_key] || null;
         if (table === 'scheduled_services') {
           const svc = servicesById[state.whereObj.id];
           if (!svc) return null;
@@ -972,6 +973,32 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     });
     expect(bounceHandoff).toHaveBeenCalledTimes(1);
     expect(recoverOk).toHaveBeenCalledTimes(1);
+  });
+
+  test('respects reminder_24h_v2 / reminder_72h_v2 template kill switches when GATE_APPOINTMENT_PAGE=true', async () => {
+    const prevApptPage = process.env.GATE_APPOINTMENT_PAGE;
+    process.env.GATE_APPOINTMENT_PAGE = 'true';
+    try {
+      const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z', reminder_72h_sent: true });
+      const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z', reminder_72h_sent: true });
+      mockDbFor({
+        servicesById: {
+          'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+          'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+        },
+        templatesByKey: { reminder_24h_v2: { id: 'tpl-24-v2', is_active: false } },
+      });
+      const { helpers, sentMessages } = makeHelpers();
+      const res = await runSameDayReminderDigests({
+        reminders: [r1, r2], now: new Date('2026-12-15T19:00:00.000Z'),
+        results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers,
+      });
+      expect(sentMessages).toHaveLength(0);
+      expect(res.handled24.size).toBe(0);
+    } finally {
+      if (prevApptPage === undefined) delete process.env.GATE_APPOINTMENT_PAGE;
+      else process.env.GATE_APPOINTMENT_PAGE = prevApptPage;
+    }
   });
 
   test('preDispatchCheck reloads fresh customer and aborts if primary phone changed before handoff', async () => {

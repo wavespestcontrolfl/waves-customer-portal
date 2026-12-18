@@ -10913,24 +10913,23 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const alertedMoa = new Set();
         for (const p of products) {
           if (!p.productId) continue;
-          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null, service: svc });
+          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id });
           // checkLimits returns blocks (hard_block severity) and
           // warnings (warn/info severity). We surface BOTH for MOA
           // violations — operationally the difference is that hard
           // blocks suggest "this should not have been applied," and
           // warnings suggest "this is right at the edge." Severity
           // on the alert mirrors the source.
-          const violations = [
-            ...result.blocks.map((v) => ({ ...v, alertSeverity: 'critical' })),
-            ...result.warnings.map((v) => ({ ...v, alertSeverity: 'warn' })),
-          ];
+          const productCatalog = await connection('products_catalog').where({ id: p.productId }).first();
+          // Only persist moa_violation dispatch_alerts for actual violations
+          // (blocks or warn-severity limit hits) — never info approaching notices.
+          const violations = selectMoaAlertViolations(result, productCatalog?.moa_group);
           for (const v of violations) {
             // The shared active-ingredient yearly cap has its own step below.
             if (v.matchType === 'active_ingredient') continue;
             // Only the MOA-rotation family of limit violations produces moa_violation alerts.
             if (!['moa_rotation_max', 'consecutive_use_max'].includes(v.type)) continue;
-            const productCatalog = await connection('products_catalog').where({ id: p.productId }).first();
-            const moaGroup = productCatalog?.moa_group;
+            const moaGroup = v.alertMoaGroup;
             if (!moaGroup || alertedMoa.has(moaGroup)) continue;
             alertedMoa.add(moaGroup);
             // The packet item lock serializes the existing alert writer. Its
@@ -13290,7 +13289,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
     }
     const toCents = (value) => Math.max(0, Math.round((Number(value) || 0) * 100));
-    const centsToDollars = (cents) => (cents / 100).toFixed(2);
+    let prepaidReconciliationHold = false;
     const applyPrepaidCreditToInvoice = async (invoiceRow) => {
       // Applying annual-prepay coverage to a PRE-EXISTING invoice is deferred to a
       // dedicated follow-up — it needs non-cash accounting (the money was already
@@ -13332,7 +13331,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const guard = await guardOpenPaymentIntentForPrepaid(invoiceRow);
         if (!guard.ok) {
           logger.error(`[dispatch] Prepaid credit NOT applied to invoice ${invoiceRow.invoice_number} for service ${svc.id}: open PaymentIntent (${guard.reason}) — a card/ACH payment may still settle; manual reconciliation needed`);
-          return invoiceRow;
+          prepaidReconciliationHold = true;
+          return null;
         }
         prepaidPiId = guard.piId;
       }
@@ -13350,14 +13350,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // pass rather than mark paid alongside a live session.
         if ((lockedInvoice.stripe_payment_intent_id || null) !== (prepaidPiId || null)) {
           logger.error(`[dispatch] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: PaymentIntent changed under lock — manual reconciliation needed`);
-          return lockedInvoice;
+          prepaidReconciliationHold = true;
+          return null;
         }
         const { invoiceAmountDue } = require('../services/invoice-helpers');
-        const invoiceTotalCents = toCents(lockedInvoice.total);
         const amountDueCents = toCents(invoiceAmountDue(lockedInvoice));
         if (!(amountDueCents > 0)) return lockedInvoice;
-        // A part payment is already on this invoice: this application reduces total and would paid-flip it with the part still in
-        // amount_paid. The office settles it from the Invoices page.
+        // A part payment is already on this invoice: the office settles the rest from the Invoices page.
         if (toCents(lockedInvoice.amount_paid) > 0) {
           logger.warn(`[dispatch] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: a part payment is on it — the office records the rest`);
           return lockedInvoice;
@@ -13370,50 +13369,26 @@ async function completeScheduledService(completionInput, packetContext = null) {
           .first('id');
         if (existingCredit) return lockedInvoice;
 
-        const creditCents = Math.min(prepaidCents, amountDueCents);
-        const remainingDueCents = Math.max(0, amountDueCents - creditCents);
-        const remainingTotalCents = Math.max(0, invoiceTotalCents - creditCents);
-        const prepaidCredit = centsToDollars(creditCents);
-        const remainingTotal = centsToDollars(remainingTotalCents);
-        const stamp = etDateString();
-        const noteLine = `[${stamp}] Prepaid amount applied after tax: $${prepaidCredit}`;
-        const nextNotes = lockedInvoice.notes ? `${lockedInvoice.notes}\n${noteLine}` : noteLine;
-        const paidByPrepayment = remainingDueCents <= 0;
-        flippedPaidByPrepayment = paidByPrepayment;
+        const {
+          planScheduledServicePrepayment,
+          assertPrepaymentSafeUnderLock,
+        } = require('../services/scheduled-service-prepaid');
+        try {
+          await assertPrepaymentSafeUnderLock(trx, lockedInvoice);
+        } catch (fenceErr) {
+          logger.error(`[dispatch] Prepaid credit NOT applied to invoice ${lockedInvoice.invoice_number}: ${fenceErr.message}`);
+          prepaidReconciliationHold = true;
+          return null;
+        }
+        const plan = planScheduledServicePrepayment(lockedInvoice, svc, { prepaidCents, nowSql: trx.fn.now() });
+        flippedPaidByPrepayment = plan.paidByPrepayment;
         const [updatedInvoice] = await trx('invoices')
           .where({ id: lockedInvoice.id })
-          .update({
-            total: remainingTotal,
-            status: paidByPrepayment ? 'paid' : lockedInvoice.status,
-            paid_at: paidByPrepayment ? trx.fn.now() : lockedInvoice.paid_at,
-            notes: nextNotes,
-            payment_method: svc.prepaid_method || lockedInvoice.payment_method || null,
-            payment_reference: svc.prepaid_note || lockedInvoice.payment_reference || null,
-            payment_recorded_at: svc.prepaid_at || trx.fn.now(),
-            updated_at: trx.fn.now(),
-          })
+          .update(plan.invoiceUpdate)
           .returning('*');
-        const creditedInvoice = updatedInvoice || {
-          ...lockedInvoice,
-          total: remainingTotal,
-          status: paidByPrepayment ? 'paid' : lockedInvoice.status,
-          notes: nextNotes,
-        };
-        await trx('payments').insert({
-          customer_id: svc.customer_id,
-          amount: prepaidCredit,
-          status: 'paid',
-          description: `Prepaid credit applied to invoice ${creditedInvoice.invoice_number}`,
-          payment_date: etDateString(),
-          metadata: JSON.stringify({
-            invoice_id: lockedInvoice.id,
-            scheduled_service_id: svc.id,
-            source: 'scheduled_service_prepaid',
-            method: svc.prepaid_method || null,
-            note: svc.prepaid_note || null,
-          }),
-        });
-        if (paidByPrepayment) {
+        const creditedInvoice = updatedInvoice || { ...lockedInvoice, ...plan.invoiceUpdate };
+        await trx('payments').insert(plan.paymentInsert);
+        if (plan.paidByPrepayment) {
           // The recorded prepayment fully settled the invoice — complete any
           // active payment plan on the SAME trx (codex r5 P1; mirrors the
           // admin-schedule prepaid-at-visit path).
@@ -13435,6 +13410,15 @@ async function completeScheduledService(completionInput, packetContext = null) {
         }
       }
       return creditedResult;
+    };
+    const resolvePrepaidInvoiceOutcome = async (result, { checkSettled = false } = {}) => {
+      if (prepaidReconciliationHold || !result) return { invoice: null, payUrl: null, invoiceCreated: false, alreadyPaid: false };
+      const url = await shortenOrPassthrough(`${portalUrl}/pay/${result.token}`, {
+        kind: 'invoice', entityType: 'invoices', entityId: result.id, customerId: result.customer_id,
+        codePrefix: invoiceShortCodePrefix(result),
+      });
+      const settled = checkSettled && ['paid', 'prepaid'].includes(result.status);
+      return { invoice: result, payUrl: url, invoiceCreated: !settled, alreadyPaid: settled };
     };
 
     // Secure plan-choice setup fee (owner decision 2026-07-24): a
@@ -13992,18 +13976,22 @@ async function completeScheduledService(completionInput, packetContext = null) {
           } catch (e) { logger.warn(`[dispatch] backfill accrual-skip review log failed: ${e.message}`); }
         }
         invoice = await applyPrepaidCreditToInvoice(invoice);
-        // An adopted concurrent invoice may already be settled — mirror the
-        // pre-minted suppressor's SMS branch instead of promising a fresh
-        // invoice.
-        if (adoptedConcurrentInvoice && ['paid', 'prepaid'].includes(invoice.status)) {
-          alreadyPaid = true;
+        if (prepaidReconciliationHold) {
+          invoice = null; payUrl = null; invoiceCreated = false;
         } else {
-          invoiceCreated = true;
+          // An adopted concurrent invoice may already be settled — mirror the
+          // pre-minted suppressor's SMS branch instead of promising a fresh
+          // invoice.
+          if (adoptedConcurrentInvoice && ['paid', 'prepaid'].includes(invoice.status)) {
+            alreadyPaid = true;
+          } else {
+            invoiceCreated = true;
+          }
+          payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
+            kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
+            codePrefix: invoiceShortCodePrefix(invoice),
+          });
         }
-        payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
-          kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
-          codePrefix: invoiceShortCodePrefix(invoice),
-        });
       } catch (invErr) {
         // A claimed setup fee whose mint failed goes back POSITIVE on the
         // series parent (guarded on the exact negative marker) — otherwise
@@ -14377,14 +14365,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
         logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on pre-minted invoice ${preMintedInvoice.id} pending chemical add-on billing review`);
       } else {
         preMintedInvoice = await applyPrepaidCreditToInvoice(preMintedInvoice);
-        invoice = preMintedInvoice;
-        payUrl = await shortenOrPassthrough(`${portalUrl}/pay/${invoice.token}`, {
-          kind: 'invoice', entityType: 'invoices', entityId: invoice.id, customerId: invoice.customer_id,
-          codePrefix: invoiceShortCodePrefix(invoice),
-        });
-        // Treat already-paid / prepaid pre-mint as the same SMS branch.
-        if (invoice.status === 'paid' || invoice.status === 'prepaid') alreadyPaid = true;
-        else invoiceCreated = true;
+        const prepaidOutcome = await resolvePrepaidInvoiceOutcome(preMintedInvoice, { checkSettled: true });
+        invoice = prepaidOutcome.invoice;
+        payUrl = prepaidOutcome.payUrl;
+        invoiceCreated = prepaidOutcome.invoiceCreated;
+        if (prepaidOutcome.alreadyPaid) alreadyPaid = true;
       }
     }
 
@@ -14442,7 +14427,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // (GATE_SERIES_PRICE_GUARDS; off = the two log lines above only).
     // Non-blocking: the closeout is already committed.
     if (!packetEffects && !recapReviewOnly && !systemQuietCloseout && !isBackfillCompletion
-      && !chemicalAddOnBillingHoldApplies
+      && !chemicalAddOnBillingHoldApplies && !prepaidReconciliationHold
       && SeriesPriceGuards.seriesPriceGuardsLive()
       && SeriesPriceGuards.unbilledCompletionAlertDue({
         visitPerformed, isCallback: svc.is_callback, serviceType: svc.service_type, reviewedVisitPrice,
@@ -17482,7 +17467,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       svc,
       record,
       review: addonBillingReview,
-      billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit),
+      billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit || prepaidReconciliationHold),
       confirmedCovered: Boolean(alreadyPaid || prepaidCovered || autopayCoversVisit || annualPrepayCovered),
       billingAlertSent: Boolean(chemicalAddOnBillingHoldApplies),
       completionInput,
@@ -17496,15 +17481,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
       serviceRecordId: record.id,
       servicePhotoVisit,
       invoiceId: invoice?.id || null,
-      // Amount DUE (total − applied account credit) so the mobile payment sheet
-      // collects/validates what Stripe/Terminal actually charge, not the pre-credit total.
-      invoiceTotal: invoice?.total != null ? require('../services/invoice-helpers').invoiceAmountDue(invoice) : null,
-      // Third-party Bill-To: never hand back the payer invoice's pay token — it
-      // is the AP's bearer pay link (/api/pay/:token); a cached/mobile client or
-      // the tech holding this response could open it and collect the AP's bill
-      // from the service recipient. Keep id/status/total for display only.
-      // (mirrors the track-public.js token suppression)
-      invoiceToken: invoice && !invoice.payer_id ? (invoice.token || null) : null,
+      // Amount DUE (0 when settled; otherwise total − applied credit − amount_paid)
+      // so the mobile payment sheet collects/validates only the unpaid remainder.
+      invoiceTotal: require('../services/scheduled-service-prepaid').completionInvoiceTotalDue(invoice),
+      // Third-party Bill-To and technician callers never receive the permanent public /api/pay/:token.
+      invoiceToken: require('../services/tech-response-filter').completionInvoiceTokenForActor(invoice, completionInput?.actor),
       // The same Bill-To read, for display: a payer-billed invoice is the
       // payer's (AP) to pay, so the tech sheet never shows it as the
       // customer's balance.
@@ -17900,4 +17881,13 @@ module.exports.buildUnmintedSetupFeeAlertBody = buildUnmintedSetupFeeAlertBody;
 module.exports.buildTerminalSetupFeeNote = buildTerminalSetupFeeNote;
 module.exports.buildTerminalManualBillingBody = buildTerminalManualBillingBody;
 module.exports.productStatusInventoryBlock = productStatusInventoryBlock;
+function selectMoaAlertViolations(result, fallbackMoaGroup = null) {
+  const resolveGroup = (v) => (v.moaGroup || ((v.matchType === 'moa_group' && v.matchValue) ? v.matchValue : fallbackMoaGroup));
+  return [
+    ...(result?.blocks || []).map((v) => ({ ...v, alertSeverity: 'critical', alertMoaGroup: resolveGroup(v) })),
+    ...(result?.warnings || []).filter((v) => v.severity !== 'info').map((v) => ({ ...v, alertSeverity: 'warn', alertMoaGroup: resolveGroup(v) })),
+  ];
+}
+
 module.exports.assertSelectableProductForCompletion = assertSelectableProductForCompletion;
+module.exports.selectMoaAlertViolations = selectMoaAlertViolations;

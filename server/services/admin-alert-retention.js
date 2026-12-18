@@ -235,6 +235,8 @@ const RERING = [
     decision: 'expire, capped: while a stale termite draft or unfollowed multi-view termite quote stays open, the daily sweep raises one fresh row (auto-closes on send/follow-up)' },
   { emitter: 'email-sync-health', files: ['services/email/email-sync-health.js'], prefixes: ['email-sync-health:'], kind: 'periodic',
     decision: 'expire, capped: while Gmail sync cursor stays missing/stale or historical emails trigger live automation, the next hourly check raises one fresh row' },
+  { emitter: 'permit-sync', files: ['services/property-lookup/permit-sync-run.js'], prefixes: ['permit_sync:'], kind: 'periodic',
+    decision: 'expire, capped: while Manatee permit sync keeps failing on back-to-back runs, the next failed run raises one fresh row (auto-closes on clean sync)' },
 ];
 
 const parseMeta = (metadata) => {
