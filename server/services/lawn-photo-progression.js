@@ -197,6 +197,83 @@ const LAST_VISIT_PHOTO_ZONE_LABELS = Object.freeze({
   side: 'Side',
 });
 const LAST_VISIT_MAX_PHOTOS = 4;
+const COMPARISON_MAX_PHOTOS = 2;
+const COMPARISON_LOAD_TIMEOUT_MS = 4000;
+const COMPARISON_ZONE_RANK = Object.freeze({
+  front: 0,
+  close_up: 1,
+  canopy: 1,
+  blade_crown: 1,
+  trouble: 2,
+  back: 3,
+  side: 4,
+});
+
+function pickComparisonPriorPhotos(rows = [], max = COMPARISON_MAX_PHOTOS) {
+  return [...(Array.isArray(rows) ? rows : [])]
+    .sort((a, b) => {
+      const ra = COMPARISON_ZONE_RANK[String(a?.zone || '').trim().toLowerCase()] ?? 9;
+      const rb = COMPARISON_ZONE_RANK[String(b?.zone || '').trim().toLowerCase()] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return (Number(a?.photo_order) || 0) - (Number(b?.photo_order) || 0);
+    })
+    .slice(0, max);
+}
+
+async function fetchPriorPhotoBase64WithTimeout(photoService, key, timeoutMs) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  try {
+    return await Promise.race([photoService.getPhotoBase64(key), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadOneComparisonImage(photo, { photoService, lightMatchLive, timeoutMs, date }) {
+  const lmKey = lightMatchedPhotoS3Key(photo, lightMatchLive);
+  const key = lmKey || preferredPhotoS3Key(photo);
+  if (!key) return null;
+  const img = await fetchPriorPhotoBase64WithTimeout(photoService, key, timeoutMs);
+  if (!img?.data) return null;
+  const zone = String(photo.zone || '').trim().toLowerCase() || null;
+  return {
+    zone,
+    label: (zone && LAST_VISIT_PHOTO_ZONE_LABELS[zone]) || 'Lawn photo',
+    date,
+    lightMatched: Boolean(lmKey),
+    data: img.data,
+    mimeType: String(img.mimeType || photo.mime_type || 'image/jpeg').toLowerCase(),
+  };
+}
+
+async function loadLastVisitComparisonImagesForVisit(scheduledService, opts) {
+  const { knex, photoService, propertyHistoryEnabled, lightMatchLive, timeoutMs, onError } = opts || {};
+  const customerId = scheduledService?.customer_id;
+  const visitDate = toYmd(scheduledService?.scheduled_date);
+  if (!customerId || !visitDate || typeof photoService?.getPhotoBase64 !== 'function') return [];
+  try {
+    const prevRow = await findPreviousRowForVisit(scheduledService, null, { knex, propertyHistoryEnabled: Boolean(propertyHistoryEnabled), customerId, visitDate });
+    if (!prevRow?.id) return [];
+    const rows = await knex('lawn_assessment_photos')
+      .where({ assessment_id: prevRow.id, customer_visible: true })
+      .orderBy('photo_order', 'asc')
+      .limit(6);
+    const chosen = pickComparisonPriorPhotos(rows, COMPARISON_MAX_PHOTOS);
+    if (!chosen.length) return [];
+    const date = toYmd(prevRow.visit_date || effectiveVisitYmd(prevRow));
+    const loaded = await Promise.all(chosen.map((photo) => loadOneComparisonImage(photo, {
+      photoService, lightMatchLive: Boolean(lightMatchLive), timeoutMs: timeoutMs || COMPARISON_LOAD_TIMEOUT_MS, date,
+    })));
+    return loaded.filter(Boolean);
+  } catch (err) {
+    if (typeof onError === 'function') onError(err);
+    return [];
+  }
+}
 
 function effectiveVisitYmd(row) {
   return toYmd(row?.service_id ? row.appointment_date : row?.service_date);
@@ -300,5 +377,6 @@ function formatReportV2Progression(source, beforeAfter, { monthLabel, num, basel
 module.exports = {
   LIGHT_LABELS, lightLabelOf, formatPhotoTimeEt, preferredPhotoS3Key, lightMatchedPhotoS3Key,
   pickBaselineFrontPhoto, chooseDefaultBeforeIndex, buildProgressionFrames,
-  loadBaselineFrontPhotoForVisit, loadBaselineFrontPhotoField, loadLastVisitPhotosForVisit, loadLastVisitPhotosField, formatReportV2Progression,
+  loadBaselineFrontPhotoForVisit, loadBaselineFrontPhotoField, loadLastVisitPhotosForVisit, loadLastVisitPhotosField,
+  pickComparisonPriorPhotos, loadLastVisitComparisonImagesForVisit, formatReportV2Progression,
 };

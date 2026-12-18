@@ -55,16 +55,45 @@ async function resolveVisitReferee({ refereeOn, outcome, policy, payload, photos
   return { assessed, referee };
 }
 
-async function analyzeVisit({ photos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), scale2 = lawnScoreScaleV2Live(), timeoutMs, skipReferee = false } = {}) {
+function priorComparisonImages(priorPhotos = []) {
+  return (Array.isArray(priorPhotos) ? priorPhotos : [])
+    .filter((p) => p && typeof p.data === 'string' && p.data.length > 0)
+    .slice(0, 2);
+}
+
+function withPriorContext(visionContext, validPrior) {
+  const base = visionContext || {};
+  if (!validPrior.length) return base;
+  return {
+    ...base,
+    priorPhotoCount: validPrior.length,
+    priorPhotoDate: validPrior[0].date || null,
+    priorPhotosLightMatched: validPrior.some((p) => p.lightMatched === true),
+  };
+}
+
+function labeledPriorImages(validPrior) {
+  return validPrior.map((p) => ({
+    data: p.data,
+    mimeType: String(p.mimeType || 'image/jpeg').toLowerCase(),
+    label: `Previous visit reference (${p.date || 'prior'}, ${p.label || 'Lawn photo'}${p.lightMatched ? ', light-matched' : ''}) — comparison only`,
+  }));
+}
+
+async function analyzeVisit({ photos = [], priorPhotos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), scale2 = lawnScoreScaleV2Live(), timeoutMs, skipReferee = false } = {}) {
   const { error, zones } = validateVisitPhotos(photos, { shotList });
   if (error) throw Object.assign(new Error(error), { code: 'INVALID_VISIT_PHOTOS', statusCode: 400 });
-  const context = visionContext || {};
-  const images = photos.map((photo, index) => ({ data: photo.data, mimeType: (photo.mimeType || 'image/jpeg').toLowerCase(), label: photoLabel(index, zones[index]) }));
+  const validPrior = priorComparisonImages(priorPhotos);
+  const context = withPriorContext(visionContext, validPrior);
+  const images = [
+    ...photos.map((photo, index) => ({ data: photo.data, mimeType: (photo.mimeType || 'image/jpeg').toLowerCase(), label: photoLabel(index, zones[index]) })),
+    ...labeledPriorImages(validPrior),
+  ];
   const prompt = promptFor({ shotList, lighting, scale2 });
   const started = Date.now();
   const policy = MODELS.TEXT_POLICIES.lawnVisitAssessment;
   const payload = {
-    system: prompt.system, text: buildUserText(photos.length, context, { shotList, zones }), images,
+    system: prompt.system, text: buildUserText(photos.length, context, { shotList, zones, priorPhotos: validPrior }), images,
     jsonMode: true, jsonSchema: prompt.schema, maxTokens: MAX_OUTPUT_TOKENS,
     ...(thinkingLevel ? { thinkingLevel } : {}),
     ...(timeoutMs != null ? { timeoutMs: Math.max(1000, timeoutMs) } : {}),
@@ -78,7 +107,7 @@ async function analyzeVisit({ photos = [], visionContext = {}, thinkingLevel, sh
   const refereeOn = !skipReferee && lawnAssessmentRefereeLive();
   const base = {
     promptVersion: prompt.version,
-    contextHash: contextHash({ photos, photoZones: zones, visionContext: context, shotList, lighting, scale2 }),
+    contextHash: contextHash({ photos, photoZones: zones, priorPhotos: validPrior, visionContext: context, shotList, lighting, scale2 }),
     visionContext: contextSnapshot(context),
     technicianNotesPresent: !!context.technicianNotes,
     latencyMs: Date.now() - started,
@@ -97,7 +126,7 @@ async function analyzeVisit({ photos = [], visionContext = {}, thinkingLevel, sh
 
 function contextSnapshot(context) {
   const snapshot = {};
-  for (const key of ['season', 'month', 'region', 'grassType', 'turfHeightIn', 'irrigation', 'priorSummary']) {
+  for (const key of ['season', 'month', 'region', 'grassType', 'turfHeightIn', 'irrigation', 'priorSummary', 'priorPhotoCount', 'priorPhotoDate', 'priorPhotosLightMatched']) {
     if (context[key] != null) snapshot[key] = context[key];
   }
   return snapshot;
