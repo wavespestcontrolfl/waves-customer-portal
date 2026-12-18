@@ -552,9 +552,11 @@ function applyComposerPlanOverrides(plan, { reviewChannel = null, reviewFollowup
   const first = { ...plan[0] };
   if (reviewChannel === 'email') {
     first.channel = 'email';
-    first.templateKey = 'review_request_email';
+    first.strictChannel = true;
+    if (first.templateKey !== 'first_treatment_ask') first.templateKey = 'review_request_email';
   } else if (reviewChannel === 'sms') {
     first.channel = 'sms';
+    first.strictChannel = true;
   }
   if (reviewFollowupCount === null) return [first, ...plan.slice(1)];
   const followups = [
@@ -574,7 +576,8 @@ async function loadCustomerComposerDetails(customerId, serviceId, database) {
     listPendingFollowupsForCustomer(customer.id, database),
   ]);
   const pending = allPending.filter((p) => String(p.scheduledServiceId || '') !== String(serviceId));
-  return { recipient, pending, customerId: customer.id, customerEmail: String(customer.email || '').trim() };
+  const contactEmail = require('./customer-contact').getServiceContact(customer)?.email || customer.email || '';
+  return { recipient, pending, customerId: customer.id, customerEmail: String(contactEmail).trim() };
 }
 
 async function loadCompletionComposerContext(serviceId, database) {

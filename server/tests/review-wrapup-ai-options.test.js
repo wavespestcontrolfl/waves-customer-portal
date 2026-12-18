@@ -122,7 +122,10 @@ describe('Wrap-up review channel and 0-2 total follow-up count overrides', () =>
     ];
 
     const zero = PostVisitFollowUp.applyComposerPlanOverrides(baseOneTime, { reviewChannel: 'email', reviewFollowupCount: 0 });
-    expect(zero).toEqual([{ day: 0, channel: 'email', templateKey: 'review_request_email' }]);
+    expect(zero).toEqual([{ day: 0, channel: 'email', strictChannel: true, templateKey: 'review_request_email' }]);
+
+    const opener = PostVisitFollowUp.applyComposerPlanOverrides([{ day: 0, channel: 'sms', templateKey: 'first_treatment_ask' }], { reviewChannel: 'email', reviewFollowupCount: 0 });
+    expect(opener).toEqual([{ day: 0, channel: 'email', strictChannel: true, templateKey: 'first_treatment_ask' }]);
 
     const one = PostVisitFollowUp.applyComposerPlanOverrides(baseRecurring, { reviewChannel: 'sms', reviewFollowupCount: 1 });
     expect(one).toHaveLength(2);

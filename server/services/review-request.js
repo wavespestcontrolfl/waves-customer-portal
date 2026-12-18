@@ -6846,7 +6846,7 @@ const ReviewService = {
    * started_at carries the intended firstTouchAt; completed_at records the
    * parking time for the 24h age cap. Write failures propagate.
    */
-  async _parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested = null, decision = null }) {
+  async _parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested = null, askContext = null, decision = null }) {
     const existingPark = await db("review_sequences")
       .where({ customer_id: customerId })
       .whereIn("status", ["deferred", "redeeming"])
@@ -6882,6 +6882,7 @@ const ReviewService = {
       service_type: serviceType || null,
       started_by: startedBy || null,
       started_at: firstTouchAt || null,
+      ...require("./post-visit-followup").askContextInsertColumn(askContext),
       completed_at: new Date(),
     });
   },
@@ -6994,7 +6995,7 @@ const ReviewService = {
         // Deliberately OUTSIDE the proof's catch (r26 P2): a parking-write
         // failure must propagate to the caller, never degrade into
         // already_active with no retry.
-        await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, decision });
+        await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, askContext, decision });
         return { started: false, reason: "deferred_inflight", deferred: true };
       }
       if (!supersedeOpenerId && !proceedFresh) {
@@ -7191,7 +7192,7 @@ const ReviewService = {
           // The cron CLAIMED the opener between the proof and the commit
           // (codex #3243 r27 P2) — its send is now in flight, so the final
           // parks durably instead of vanishing into already_active.
-          await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, decision });
+          await this._parkDeferredFinal({ customerId, customer, plan, locationId, serviceType, techName, serviceRecordId, scheduledServiceId, startedBy, firstTouchAt, seriesFinal, customerRequested, askContext, decision });
           return { started: false, reason: "deferred_inflight", deferred: true };
         }
         if (existing) return this._alreadyActive(existing, customerRequested, retryEnrollment);
@@ -7682,7 +7683,7 @@ const ReviewService = {
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
         askContext: seq.ask_context,
-        eveningCutoff: { seq, step },
+        strictChannel: Boolean(step.strictChannel), eveningCutoff: { seq, step },
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
@@ -7849,6 +7850,7 @@ const ReviewService = {
           firstTouchAt: row.started_at ? new Date(row.started_at) : null,
           seriesFinal: row.series_final === true,
           customerRequested: parseDecision(row.customer_requested),
+          askContext: parseDecision(row.ask_context),
           decision: parkedReason ? sequenceDecision({ reason: parkedReason, plannedAt: parkedAtISO, nextEvalAt: parkedAtISO }) : null,
         });
       } catch (err) {
