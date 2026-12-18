@@ -69,6 +69,7 @@ import {
   recipientSearchQuery,
   resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
+import ConversationRecords from "../../components/admin/ConversationRecords";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
 import {
   EMPTY_THREAD_ASSIST,
@@ -810,17 +811,37 @@ function ThreadLockNotice({ threadLock, onOverride }) {
 
 // A phone thread can cover several accounts. Never seed a booking from
 // the displayed name, a household guess or only the newest message.
-function threadBookingHref({ thread, isAdmin, toNumber, selectedCustomerId }) {
+function threadCustomerMatches({ thread, isAdmin, toNumber, selectedCustomerId }) {
   const id = thread?.customerId;
-  if (!isAdmin || !id || !thread.customerName || !Array.isArray(thread.messages)) return null;
-  if (!/^[A-Za-z0-9_-]+$/.test(id) || spamTagState(thread, { canAct: false }).spamTagged) return null;
-  if (selectedCustomerId && selectedCustomerId !== id) return null;
-  if (toNumber && smsThreadKey(toNumber) !== smsThreadKey(thread.contactPhone)) return null;
-  if (!thread.messages.some((message) => message.direction === "inbound")) return null;
+  if (!isAdmin || !id || !thread.customerName || !Array.isArray(thread.messages) || !thread.messages.length) return false;
+  if (!/^[A-Za-z0-9_-]+$/.test(id) || spamTagState(thread, { canAct: false }).spamTagged) return false;
+  if (selectedCustomerId && selectedCustomerId !== id) return false;
+  if (toNumber && smsThreadKey(toNumber) !== smsThreadKey(thread.contactPhone)) return false;
   if (!thread.messages.every((message) => message.customerId === id
     && (!message.linkedCustomerId || message.linkedCustomerId === id)
-    && (!message.householdContact || message.householdContact.customerId === id))) return null;
+    && (!message.householdContact || message.householdContact.customerId === id))) return false;
+  return true;
+}
+
+function threadBookingHref({ thread, ...identity }) {
+  if (!threadCustomerMatches({ thread, ...identity })) return null;
+  if (!thread.messages.some((message) => message.direction === "inbound")) return null;
+  const id = thread.customerId;
   return `/admin/dispatch?tab=schedule&customer=${encodeURIComponent(id)}&chooseTime=1`;
+}
+
+// The composer can outlive the open conversation. Recheck the phone thread
+// after Text back as well, including other accounts on a shared number.
+function conversationLinks({ active, customer, isAdmin, thread, threads, toNumber, selectedCustomerId, recipient, context, busy }) {
+  const fallback = { composer: <SmsCustomerContextStrip threadContext={context} /> };
+  if (!active || customer || !isAdmin || !selectedCustomerId || !context || busy) return fallback;
+  const phone = phoneKey(toNumber);
+  if (phone.length !== 10 || recipient !== [selectedCustomerId, phone].join("|")) return {};
+  const match = thread || threads.find((item) => smsThreadKey(item.contactPhone) === smsThreadKey(toNumber));
+  if (!threadCustomerMatches({ thread: match, isAdmin, toNumber, selectedCustomerId })) return fallback;
+  if (match.messages.some((message) => message.inboxPreview)) return fallback;
+  const links = <ConversationRecords key={recipient} customerId={selectedCustomerId} context={context} />;
+  return thread ? { ...fallback, header: links } : { composer: <div className="mb-3">{links}</div> };
 }
 
 function BookVisitAction({ href, name }) {
@@ -896,7 +917,7 @@ function useConversationView(messages, compact, highlight, unread, olderHistory)
 }
 
 function ConversationViewV2({
-  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory,
+  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts,
   onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
@@ -913,11 +934,9 @@ function ConversationViewV2({
   const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
   return (
     <div className="flex flex-col h-full">
-      <div className="staff-conversation-header flex flex-col md:flex-row md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
+      <div className="staff-conversation-header flex flex-col md:flex-row md:flex-wrap md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
-          <Button size="sm" variant="secondary" onClick={onBack}>
-            Back
-          </Button>{" "}
+          <Button size="sm" variant="secondary" onClick={onBack}>Back</Button>
           <div className="min-w-0 flex-1">
             {canOpenProfile ? (
               <button type="button" onClick={() => onOpenProfile(profileCustomerId)}
@@ -984,6 +1003,7 @@ function ConversationViewV2({
             Text back
           </Button>{" "}
         </div>{" "}
+        {shortcuts}
       </div>{" "}
       <HouseholdLinkStrip thread={thread} isAdmin={isAdmin} hasInbound={hasInbound} adminFetch={adminFetch} onChanged={onHouseholdChanged} />
       <div className="flex-1 md:max-h-[500px] md:overflow-y-auto flex flex-col gap-2">
@@ -3885,7 +3905,8 @@ export function SmsTab({
     );
   }
 
-  const booking = showInboxBooking && { isAdmin: smsIsAdminRole, toNumber, selectedCustomerId };
+  const recipientIdentity = { isAdmin: smsIsAdminRole, toNumber, selectedCustomerId };
+  const booking = showInboxBooking && recipientIdentity;
   const nameStyle = booking ? "min-w-0 max-w-full whitespace-normal break-words" : "truncate";
   const linkBusy = sending || insertingResched || insertingReservice || !!insertingCustomerLink;
   const runSuggestedAction = (action) => dispatchSuggestedAction(action, {
@@ -3904,6 +3925,10 @@ export function SmsTab({
     search: location.search,
   });
   const composerOpen = composerForcedOpen || composeOpen;
+  const recordLinks = conversationLinks({
+    ...recipientIdentity, active, customer, thread: activeThread, threads, context: threadAssist.context,
+    recipient: translationRecipientRef.current, busy: [sending, uploading, hearing].some(Boolean),
+  });
   const toggleCompose = () => (composerForcedOpen ? composerRef.current?.scrollIntoView?.({ block: "nearest" }) : setComposeOpen((open) => !open));
 
   return (
@@ -3918,8 +3943,7 @@ export function SmsTab({
           <SmsInboxToolbar composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose}
             refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
             loadError={smsLoadError} statsError={smsStatsError} />
-          <ThreadBookingLink view={smsView} thread={activeThread} isAdmin={smsIsAdminRole}
-            toNumber={toNumber} selectedCustomerId={selectedCustomerId} />
+          <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
         </>
       )}
       {/* Stats + auto-reply */}
@@ -4140,7 +4164,7 @@ export function SmsTab({
           })()}
         </>}
         <fieldset disabled={!toNumber.trim()} className="m-0 min-w-0 border-0 p-0">
-        <SmsCustomerContextStrip threadContext={threadAssist.context} />
+        {recordLinks.composer}
         <SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
           loadedMessageDraft={loadedMessageDraft}
@@ -4704,23 +4728,18 @@ export function SmsTab({
       {/* Thread list / conversation / log */}
       {smsView === "conversation" && activeThread ? (
         <Card className="p-5">
-          {" "}
-          <ConversationViewV2
-            key={smsThreadKey(activeThread.contactPhone)}
-            compact={compact}
+          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)}
+            shortcuts={recordLinks.header} compact={compact}
             olderHistory={renderLoadMore("Load older SMS history")}
             thread={activeThread}
             messages={activeThread.messages.slice().reverse()}
             highlightMessageId={highlightMessageId}
-            onReply={handleThreadReply}
-            onBack={returnToThreads}
+            onReply={handleThreadReply} onBack={returnToThreads}
             onOpenProfile={(id) => setSelected360Id(id)}
-            // Blocking a number is owner-only (2026-10-02); the server
-            // refuses a technician, so the button is not offered.
+            // The server only allows admins to block numbers.
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined}
             onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
-            onLiked={handleLiked}
-            onTriageThread={handleTriageThread}
+            onLiked={handleLiked} onTriageThread={handleTriageThread}
             triageDisabled={smsIsTechnicianRole}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
             isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}

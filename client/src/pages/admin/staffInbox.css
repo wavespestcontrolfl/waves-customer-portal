@@ -19,6 +19,9 @@
 .staff-inbox-sms .staff-inbox-row > .flex-1 > div:first-child :is(button, span.truncate) { color: var(--waves-navy, #1b2c5b); }
 .staff-inbox-sms .staff-inbox-row:hover, .staff-inbox-sms .staff-inbox-row.bg-zinc-50 { background: var(--surface-hover, #edf5fb); }
 .staff-inbox-sms .staff-inbox-row [aria-label="Unread"] { width: 9px; height: 9px; background: var(--waves-ocean, #065a8c); }
+@media (max-width: 359px) {
+  .staff-inbox-sms .staff-conversation-header .ui-control svg[aria-hidden="true"] { display: none; }
+}
 @media (max-width: 767px) {
   .staff-inbox-sms .staff-inbox-composer-collapsed { display: none; }
   .staff-inbox-sms > .mb-3, .staff-inbox-sms > .bg-white > .mb-3 { margin-bottom: 8px; }
