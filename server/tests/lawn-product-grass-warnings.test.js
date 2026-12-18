@@ -66,6 +66,8 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(ctx.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/tank-mix with Fusilade II/i);
     expect(matchMessages(ctx.rules, 'Fusilade II Post Emergent Liquid Herbicide')[0]).toMatch(/kills Bermudagrass/i);
     expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
+    expect(matchMessages(ctx.rules, 'Quali-Pro Strobe Pro SC')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
+    expect(matchMessages(ctx.rules, 'Strobe Pro G')).toEqual([]);
     expect(matchMessages(ctx.rules, 'Headway G')[0]).toMatch(/Headway G \(granular\) on Bermudagrass.*3 lb/i);
     expect(matchMessages(ctx.rules, 'Monument 75WG')).toEqual([]);
     expect(matchMessages(ctx.rules, 'Tribute Total WDG')).toEqual([]);

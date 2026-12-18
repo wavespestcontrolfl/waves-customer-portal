@@ -210,6 +210,17 @@ const PLAN_LABELED_SERVICES = new Set(['trap_only_retainer', 'area_addon']);
 // downstream guesses from the display name. One application per estimate, so
 // `price` is the whole charge. Empty for any other service.
 const AREA_ADDON_PRICE_UNIT = 'application';
+function oneTimeLineIdentityFields(li = {}) {
+  const fields = {};
+  if (typeof li.catalogServiceKey === 'string' && li.catalogServiceKey.trim()) {
+    fields.catalogServiceKey = li.catalogServiceKey.trim();
+  }
+  if (li.service === 'one_time_lawn' && typeof li.treatmentType === 'string' && li.treatmentType.trim()) {
+    fields.treatmentType = li.treatmentType.trim().toLowerCase();
+  }
+  return fields;
+}
+
 function areaAddOnFields(li = {}) {
   if (li.service !== 'area_addon') return {};
   return {
@@ -1410,7 +1421,7 @@ function mapV1ToLegacyShape(v1Result) {
         name,
         price,
         detail: mappedDetail,
-        ...areaAddOnFields(li),
+        ...oneTimeLineIdentityFields(li), ...areaAddOnFields(li),
         ...pluggingMetadataFields(li),
         ...measurementMetadataFields(li),
         ...termiticideMetadataFields(li),

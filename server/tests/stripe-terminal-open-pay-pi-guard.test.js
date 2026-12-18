@@ -74,6 +74,8 @@ function setup({ invoice, handoff }) {
     const q = {};
     q.where = () => q;
     q.whereNull = () => q;
+    q.whereNotIn = () => q;
+    q.modify = (fn) => { fn(q); return q; };
     q.forUpdate = () => q;
     q.first = async () => row;
     q.update = async (patch) => { if (updates) updates.push(patch); return 1; };
@@ -83,6 +85,15 @@ function setup({ invoice, handoff }) {
     if (table === 'technicians') return rowQuery({ id: 'tech-1', active: true, role: 'technician' });
     if (table === 'terminal_handoff_tokens') return rowQuery(handoff, handoffUpdates);
     if (table === 'invoices') return rowQuery(invoice, invoiceUpdates);
+    if (table === 'scheduled_services') {
+      return rowQuery({
+        id: 'svc-1',
+        customer_id: 'cust-1',
+        technician_id: 'tech-1',
+        status: 'on_site',
+        scheduled_date: new Date().toISOString().slice(0, 10),
+      });
+    }
     throw new Error(`unexpected table ${table}`);
   });
   db.fn = { now: () => 'now()' };
@@ -91,7 +102,7 @@ function setup({ invoice, handoff }) {
 
 function baseInvoice(extra = {}) {
   return {
-    id: 'inv-1', customer_id: 'cust-1', status: 'sent', total: '100.00',
+    id: 'inv-1', customer_id: 'cust-1', scheduled_service_id: 'svc-1', status: 'sent', total: '100.00',
     credit_applied: '0.00', stripe_payment_intent_id: null, ...extra,
   };
 }

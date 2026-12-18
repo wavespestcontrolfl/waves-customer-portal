@@ -108,14 +108,14 @@ describe('generateGroundedDraft — convergence loop', () => {
     afterAll(() => { if (OLD === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = OLD; });
 
     test('the empty reply is revised into the offer instead of converging', async () => {
-      const offer = { reply: "So sorry about the ants! I'm sending your free pest re-service booking link now.", intended_actions: [{ type: 'escalate', note: 'send_reservice_link' }], missing_info: null };
+      const offer = { reply: "So sorry about the ants! You're covered for a free pest re-service — where are you seeing them and about how many?", intended_actions: [{ type: 'escalate', note: 'send_reservice_link' }], missing_info: null };
       const client = makeClient([
         { reply: '', intended_actions: [{ type: 'none', note: 'no reply warranted' }], missing_info: null },
         offer, // the revision (the owed-offer violation skips the verifier)
         { supported: true, violations: [] },
       ]);
       const r = await generateGroundedDraft(args(client));
-      expect(r.parsed.reply).toMatch(/free pest re-service booking link/);
+      expect(r.parsed.reply).toMatch(/free pest re-service/);
       expect(r.converged).toBe(true);
     });
 
@@ -700,6 +700,46 @@ describe('generateGroundedDraft — a free re-service offer needs the facts to s
     expect(r.converged).toBe(true);
     expect(r.passes).toBe(2);
     expect(r.parsed.reply).not.toMatch(/free/i);
+  });
+
+  test('standalone billing dispute: a portal deflection or ABSTAIN without needs_person is caught deterministically and revises to ABSTAIN + needs_person', async () => {
+    const drafter = setup(['pest']);
+    const client = makeClient([
+      { kind: 'ANSWER', reply: 'Visit portal.wavespestcontrol.com.', intended_actions: [{ type: 'send_payment_link' }], missing_info: null },
+      { kind: 'ABSTAIN', reply: '', intended_actions: [{ type: 'none' }], missing_info: null },
+      { kind: 'ABSTAIN', reply: '', intended_actions: [{ type: 'escalate', note: 'needs_person' }], missing_info: null },
+    ]);
+    const r = await drafter.generateGroundedDraft({
+      ...args(client),
+      inboundMessage: 'Why was my card charged twice?',
+      intent: { intent: 'billing_question' },
+    });
+    expect(r.converged).toBe(true);
+    expect(r.passes).toBe(3);
+    expect(client.calls).toHaveLength(3); // draft + revise (still missing needs_person) + revise to ABSTAIN + needs_person (0 verifier calls)
+    expect(r.parsed.kind).toBe('ABSTAIN');
+    expect(r.parsed.reply).toBe('');
+    expect(r.parsed.intended_actions).toEqual([{ type: 'escalate', note: 'needs_person' }]);
+  });
+
+  test('billing dispute with allowAck: ACK is rejected by ackAllowed and revises to ABSTAIN + needs_person', async () => {
+    const drafter = setup(['pest']);
+    const client = makeClient([
+      { kind: 'ACK', reply: 'Got it, thank you.', intended_actions: [{ type: 'none' }], missing_info: null },
+      { kind: 'ABSTAIN', reply: '', intended_actions: [{ type: 'escalate', note: 'needs_person' }], missing_info: null },
+    ]);
+    const r = await drafter.generateGroundedDraft({
+      ...args(client),
+      inboundMessage: 'My card was declined.',
+      intent: { intent: 'billing_question' },
+      allowAck: true,
+    });
+    expect(r.converged).toBe(true);
+    expect(r.passes).toBe(2);
+    expect(client.calls).toHaveLength(2);
+    expect(r.parsed.kind).toBe('ABSTAIN');
+    expect(r.parsed.reply).toBe('');
+    expect(r.parsed.intended_actions).toEqual([{ type: 'escalate', note: 'needs_person' }]);
   });
 });
 

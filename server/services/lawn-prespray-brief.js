@@ -31,9 +31,9 @@ const RECENT_BLIND_SPOT_DAYS = 45;
 const OVERWATERING_MIN_DAYS = 3;
 
 const RESERVICE_TYPE_RE = /\b(re-?service|callback|follow-?up\s+spray)\b/i;
-const FUNGICIDE_TERM_RE = /\b(fungicide|artavia|heritage|velista|headway|propiconazole|azoxystrobin|pillar|insignia|disease\s*ex|scott'?s?\s*disease)\b/i;
-const FUNGICIDE_NEGATED_RE = /\b(no|not|didn'?t|did\s+not|without|skip(?:ped)?|hold(?:ing)?|held|avoid(?:ed)?|none)\b[^.!?\n;,]{0,30}\b(fungicide|artavia|heritage|velista|headway|propiconazole|azoxystrobin|pillar|insignia|disease\s*ex|scott'?s?\s*disease)\b/i;
-const FUNGICIDE_NOT_NEEDED_RE = /\b(fungicide|artavia|heritage|velista|headway)\b[^.!?\n;,]{0,20}\b(not\s+needed|not\s+applied|not\s+sprayed|skipped|held)\b/i;
+const FUNGICIDE_TERM_RE = /\b(fungicide|artavia|heritage|velista|headway|strobe\s*pro|propiconazole|azoxystrobin|pillar|insignia|disease\s*ex|scott'?s?\s*disease)\b/i;
+const FUNGICIDE_NEGATED_RE = /\b(no|not|didn'?t|did\s+not|without|skip(?:ped)?|hold(?:ing)?|held|avoid(?:ed)?|none)\b[^.!?\n;,]{0,30}\b(fungicide|artavia|heritage|velista|headway|strobe\s*pro|propiconazole|azoxystrobin|pillar|insignia|disease\s*ex|scott'?s?\s*disease)\b/i;
+const FUNGICIDE_NOT_NEEDED_RE = /\b(fungicide|artavia|heritage|velista|headway|strobe\s*pro)\b[^.!?\n;,]{0,20}\b(not\s+needed|not\s+applied|not\s+sprayed|skipped|held)\b/i;
 const GROUP_SPLIT_RE = /[+,/&]|\band\b/i;
 
 function calendarDayOf(value) {

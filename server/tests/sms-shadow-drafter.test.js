@@ -1303,7 +1303,18 @@ describe('draft kinds', () => {
       "I'm checking with the office on that.",
       'Your quote will be ready by 9 AM tomorrow morning.',
       'A teammate will text you tomorrow.',
+      'A teammate can text you tomorrow.',
       'Someone will call you back.',
+      // owner 2026-12-17: the leftover teammate link hand-off exception is gone (3 of 4 live unsafe drafts)
+      'A teammate will text their free re-service booking link.',
+      'Sorry about the ants. A teammate will text you the link to book the free re-service.',
+      'A teammate will text their pay link.',
+      'A teammate will resend your pay link.',
+      'A teammate is texting you the pay link.',
+      "A teammate's sending your booking link now.",
+      'A teammate will book the time you pick.',
+      "I'll have a teammate text you the pay link.",
+      'Our team is calling you back shortly.',
     ])('rejects %p', (reply) => {
       expect(validateNoFollowupPromise({ reply }).ok).toBe(false);
     });
@@ -1311,19 +1322,279 @@ describe('draft kinds', () => {
       'Your next visit is Tuesday, June 16, 9:00 AM - 11:00 AM.',
       'We check the traps at each visit.',
       'The tech will check the traps on the next visit.',
+      'We can send a technician out at either of those times.',
+      'The office can email a product label or Safety Data Sheet on request.',
       'You can pay at portal.wavespestcontrol.com.',
-      // the hand-off the rules allow: a teammate texts the pay link or the free re-service booking link, no time (Codex #8543 r1)
-      'A teammate will text their free re-service booking link.',
-      'Sorry about the ants. A teammate will text you the link to book the free re-service.',
-      'A teammate will text their pay link.',
+      'Thanks for your text.',
+      'Text us anytime.',
+      'We text you when your tech is on the way.',
       'Got it, thank you.',
       '',
     ])('accepts %p', (reply) => {
       expect(validateNoFollowupPromise({ reply }).ok).toBe(true);
     });
+    test('parity: validateReplyPromises (gate-on) and validateGroundedSmsDraft agree on teammate and passive link promises', () => {
+      process.env.GATE_SMS_REAL_ANSWERS = 'true';
+      process.env.GATE_SMS_PROMPT_B1 = 'true';
+      const { validateReplyPromises } = require('../services/sms-shadow-drafter');
+      const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
+      const factsBlock = 'FREE RE-SERVICE: Eligible for free return visit.\nBILLING:\n- Balance due: $91.20';
+      const actions = [{ type: 'send_payment_link' }, { type: 'escalate', note: 'send_reservice_link' }];
+      for (const bad of [
+        'A teammate will text your pay link.',
+        'A teammate will text your free re-service booking link.',
+        'A teammate will resend your pay link.',
+        'A teammate is texting you the pay link.',
+        "A teammate's sending your booking link now.",
+        'A teammate will book the time you pick.',
+        "I'll have a teammate text you the pay link.",
+        "We'll have our billing team text you a link.",
+        "We'll have a member of our team send you the link.",
+        "I'll have a teammate book the time you pick.",
+        "You'll get a link shortly.",
+        "You'll be texted a payment link.",
+        'You will be emailed a booking link.',
+        'You will receive a payment link here shortly.',
+        'Watch for a text here shortly.',
+        "I'll send your pay link: portal.wavespestcontrol.com/pay and your booking link shortly.",
+        'You should receive a payment link shortly.',
+        'You will receive a payment link here shortly.',
+        'Watch for a text with your pay link.',
+        'Watch for a text here shortly.',
+        'A link is on its way.',
+        'Your pay link will be on its way shortly.',
+        'Your pay link should be coming soon.',
+        'Pay link coming shortly.',
+        "There's a pay link coming your way.",
+        'Your booking link is coming.',
+        'Your booking link is coming shortly by text.',
+        'Your link is coming in a separate text.',
+        'Your payment link will arrive by text.',
+        'Your payment link will come by text.',
+        "We'll have the link sent to you shortly.",
+        'Your booking link is being texted to you.',
+        'Your report is coming soon via email.',
+        'Your report is being emailed now.',
+        'The pay link you requested is on its way.',
+        'The link you requested when we spoke is on its way.',
+        'Your booking link, as requested, is on its way.',
+        "Your link's on its way.",
+        'Your link to book your free re-service is on its way.',
+        'Your report from the technician is on its way.',
+        'Your report’s coming soon.',
+        "I'm sending your free re-service booking link now.",
+        "I'll send you one now.",
+        "We're sending it now.",
+        'Sending your pay link now.',
+        "We'll also send your booking link.",
+        "We're going to send you a payment link.",
+        "I'm going to text you a link now.",
+        "I'll send a receipt and your booking link.",
+        'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
+        'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
+        'You can pay at portal.wavespestcontrol.com and your booking link is on its way.',
+        'Here is your pay link: /l/p1 and your booking link is on its way.',
+        'Your booking link is on its way and you can pay at portal.wavespestcontrol.com/pay.',
+        "I'm sending your booking link now and you can pay at portal.wavespestcontrol.com/pay.",
+      ]) {
+        expect(validateReplyPromises({ reply: bad, factsBlock, intendedActions: actions }).ok).toBe(false);
+        expect(validateGroundedSmsDraft({ reply: bad, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(false);
+      }
+      // Also verify non-B1 real-answers rejects first-person, bare-coming, passive texting, resend, and delegated send claims without a delivered URL
+      delete process.env.GATE_SMS_PROMPT_B1;
+      for (const badNonB1 of [
+        "I'm sending your free re-service booking link now.",
+        "I'll send you one now.",
+        "We're sending it now.",
+        'Sending your pay link now.',
+        "We'll also send your booking link.",
+        'You should receive a payment link shortly.',
+        "You'll be texted a payment link.",
+        'You will be emailed a booking link.',
+        'You will receive a payment link here shortly.',
+        'Watch for a text here shortly.',
+        "I'll send your pay link: portal.wavespestcontrol.com/pay and your booking link shortly.",
+        "We're going to send you a payment link.",
+        "I'm going to text you a link now.",
+        'Your booking link is coming.',
+        'Your link is coming in a separate text.',
+        'Your payment link will arrive by text.',
+        'Your payment link will come by text.',
+        "We'll have the link sent to you shortly.",
+        'Your booking link is being texted to you.',
+        'A teammate will resend your pay link.',
+        "I'll have a teammate text you the pay link.",
+        "We'll have our billing team text you a link.",
+        "We'll have a member of our team send you the link.",
+      ]) {
+        expect(validateReplyPromises({ reply: badNonB1, factsBlock, intendedActions: actions }).ok).toBe(false);
+      }
+      process.env.GATE_SMS_PROMPT_B1 = 'true';
+      for (const good of [
+        'You can pay anytime at portal.wavespestcontrol.com.',
+        'We can send a technician out at either of those times.',
+        'The office can email a product label or Safety Data Sheet on request.',
+        'Thanks for your text.',
+        'Thanks for your text, we are coming Tuesday.',
+        'Text us anytime.',
+        'You can expect some activity after treatment, so text us if it persists.',
+        'Please text us if you still see ants in the coming days.',
+        'Please send a picture of where the ants are coming in.',
+        "I'll send your report: https://portal.wavespestcontrol.com/reports/abc, text us if needed.",
+        'We text you when your tech is on the way.',
+      ]) {
+        expect(validateReplyPromises({ reply: good, factsBlock, intendedActions: actions }).ok).toBe(true);
+        expect(validateGroundedSmsDraft({ reply: good, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(true);
+      }
+      delete process.env.GATE_SMS_PROMPT_B1;
+    });
     test('a gate-off draft is never judged by it', () => {
       delete process.env.GATE_SMS_REAL_ANSWERS;
       expect(validateNoFollowupPromise({ reply: 'A person will check and reply within the hour.' }).ok).toBe(true);
+    });
+    test('standalone billing disputes reject portal deflections and require escalate (or ABSTAIN)', () => {
+      const { validateReplyPromises } = require('../services/sms-shadow-drafter');
+      const factsBlock = 'BILLING:\n- Balance due: $117.00';
+      const portalDeflect = validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        inboundMessage: 'Why was my card charged twice?',
+        intendedActions: [{ type: 'send_payment_link' }],
+      });
+      expect(portalDeflect.ok).toBe(false);
+      expect(portalDeflect.violations.join(' ')).toMatch(/portal\.wavespestcontrol\.com/);
+      expect(portalDeflect.violations.join(' ')).toMatch(/needs_person/);
+
+      const portalWithEscalate = validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        inboundMessage: 'Why was my card charged twice?',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      });
+      expect(portalWithEscalate.ok).toBe(false);
+
+      const nonAbstainReply = validateReplyPromises({
+        reply: 'Please try paying again.',
+        factsBlock,
+        inboundMessage: 'I was charged twice.',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      });
+      expect(nonAbstainReply.ok).toBe(false);
+
+      const abstainNoEscalate = validateReplyPromises({
+        reply: '',
+        factsBlock,
+        inboundMessage: 'I was charged twice.',
+        intendedActions: [{ type: 'none' }],
+      });
+      expect(abstainNoEscalate.ok).toBe(false);
+      expect(abstainNoEscalate.violations.join(' ')).toMatch(/needs_person/);
+
+      for (const disputedInbound of [
+        "I don't know why my card was declined.",
+        'This double charge is not acceptable.',
+        "I can't believe you charged me twice.",
+        "I didn't authorize the duplicate charge.",
+        "I didn't authorize this charge.",
+        "I didn't authorize you to charge my card.",
+        "I don't recognize this charge.",
+        'I never authorized this charge.',
+        'I never approved this payment.',
+        'This charge was not authorized.',
+        "This charge isn't mine.",
+        "I can't pay because my card was declined.",
+        'My card keeps getting declined.',
+        "My payment hasn't gone through.",
+      ]) {
+        expect(validateReplyPromises({
+          reply: 'Visit portal.wavespestcontrol.com.',
+          factsBlock,
+          inboundMessage: disputedInbound,
+          intendedActions: [{ type: 'send_payment_link' }],
+        }).ok).toBe(false);
+      }
+
+      // Unanswered prior dispute from the same sender carries through failed/automated/other-phone outbounds
+      // (using ContextAggregator's normalized `type: m.message_type` + `status` shape; only HUMAN_REPLY_TYPES + SENT_STATUSES stop scan)
+      const priorDisputeCtx = {
+        smsHistory: [
+          { direction: 'outbound', toPhone: '+19415551234', status: 'failed', type: 'manual', body: 'Failed send' },
+          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'reminder', body: 'Visit reminder' },
+          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'receipt', body: 'Receipt' },
+          { direction: 'outbound', toPhone: null, status: 'delivered', type: 'manual', body: 'Missing recipient' },
+          { direction: 'outbound', toPhone: '+19415559999', status: 'delivered', type: 'manual', body: 'Reply to spouse' },
+          { direction: 'inbound', fromPhone: '+19415551234', type: 'inbound', body: 'You charged my card twice.' },
+        ],
+      };
+      expect(validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        context: priorDisputeCtx,
+        inboundMessage: 'What should I do?',
+        inboundPhone: '+19415551234',
+        intendedActions: [{ type: 'send_payment_link' }],
+      }).ok).toBe(false);
+
+      // A delivered human reply to the same sender DOES clear the prior dispute
+      const answeredDisputeCtx = {
+        smsHistory: [
+          { direction: 'outbound', toPhone: '+19415551234', status: 'delivered', type: 'manual', body: 'Refunded the duplicate charge.' },
+          { direction: 'inbound', fromPhone: '+19415551234', type: 'inbound', body: 'You charged my card twice.' },
+        ],
+      };
+      expect(validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        context: answeredDisputeCtx,
+        inboundMessage: 'How do I pay my balance?',
+        inboundPhone: '+19415551234',
+        intendedActions: [{ type: 'send_payment_link' }],
+      }).ok).toBe(true);
+
+      // Already-booked re-service beside an unanswered prior dispute still allows ABSTAIN + needs_person (no deadlock)
+      const { validateReserviceOffer } = require('../services/sms-shadow-drafter');
+      expect(validateReserviceOffer({
+        reply: '',
+        factsBlock: 'FREE RE-SERVICE: pest already booked (2026-06-16, 9:00 AM - 11:00 AM) — their free re-service for that line is already on the schedule',
+        context: { ...priorDisputeCtx, serviceHistory: [{ type: 'Quarterly Pest', date: '2026-05-20' }] },
+        inboundMessage: 'The ants are still back.',
+        inboundPhone: '+19415551234',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      }).ok).toBe(true);
+
+      const abstain = validateReplyPromises({
+        reply: '',
+        factsBlock,
+        inboundMessage: 'Why was my card charged twice?',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      });
+      expect(abstain.ok).toBe(true);
+
+      const wrongEscalateNote = validateReplyPromises({
+        reply: "You're covered for a free re-service.",
+        factsBlock,
+        inboundMessage: 'The ants are back. My autopay failed.',
+        intendedActions: [{ type: 'escalate', note: 'send_reservice_link' }],
+      });
+      expect(wrongEscalateNote.ok).toBe(false);
+      expect(wrongEscalateNote.violations.join(' ')).toMatch(/needs_person/);
+
+      for (const routineInbound of [
+        'How do I pay my balance?',
+        'When will you charge me again?',
+        'When will I be billed again?',
+        'When do I get billed again?',
+        'How do I make two payments?',
+        'I am not disputing the charge, just want to pay.',
+      ]) {
+        const routinePayQ = validateReplyPromises({
+          reply: 'Visit portal.wavespestcontrol.com.',
+          factsBlock,
+          inboundMessage: routineInbound,
+          intendedActions: [{ type: 'send_payment_link' }],
+        });
+        expect(routinePayQ.ok).toBe(true);
+      }
     });
   });
 

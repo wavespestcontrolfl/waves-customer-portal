@@ -22,6 +22,12 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { gateEnvValue } = require('../config/feature-gates');
 const { labelRainRuleFor } = require('../config/label-rain-rules');
+const {
+  isHeadwayLiquidProduct,
+  isStrobeProLiquidProduct,
+  AZOXY_PROP_HANDHELD_MIN_CARRIER_GAL,
+  STROBE_PRO_HANDHELD_MAX_FL_OZ_PER_GAL,
+} = require('../config/lawn-fungicide-equivalents');
 const RESCHEDULE_RULES = require('../config/reschedule-rules');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
@@ -2458,9 +2464,40 @@ function unselectedBaseBlock(plan, product) {
   return item ? { code: 'base_not_selected', message: UNSELECTED_BASE_REASONS[item.selectionReason] || 'Not selected by this visit\'s plan' } : null;
 }
 
+function findPlannedEntry(lawnPlan, product) {
+  const calc = lawnPlan && lawnPlan.plan && lawnPlan.plan.mixCalculator;
+  if (!calc) return null;
+  const entries = (calc.items || []).concat(calc.conditionalOptions || []);
+  const direct = entries.find((i) => i.product && i.product.id === product.id);
+  if (direct) return direct;
+  return isStrobeProLiquidProduct(product) ? entries.find((i) => isHeadwayLiquidProduct(i.product)) || null : null;
+}
+
+function strobeHandheldMinCarrier(product, effectiveRate) {
+  if (!isStrobeProLiquidProduct(product)) return null;
+  const rate = Number(effectiveRate);
+  const byCeiling = Number.isFinite(rate) && rate > 0
+    ? Math.ceil((rate / STROBE_PRO_HANDHELD_MAX_FL_OZ_PER_GAL) * 100) / 100
+    : 0;
+  return Math.max(AZOXY_PROP_HANDHELD_MIN_CARRIER_GAL, byCeiling);
+}
+
+function resolvePlannedMixForProduct(lawnPlan, product) {
+  const planned = findPlannedEntry(lawnPlan, product);
+  const mix = planned && planned.mix;
+  const spot = planned && planned.spot;
+  const plannedRate = mix && mix.ratePer1000 != null ? mix : (spot && spot.ratePer1000 != null ? spot : null);
+  const spotCarrier = plannedRate && plannedRate === spot ? Number(spot.carrierGalPer1000) : null;
+  // EPA 53883-418 caps handheld landscape-turf concentration at 0.62 fl oz/gal (3.0 fl oz in 5 gal = 0.60 fl oz/gal,
+  // 2.4 fl oz in 4-gal FlowZone); never drop below the minimum carrier, and never lower a higher calibrated rig carrier.
+  const minCarrier = strobeHandheldMinCarrier(product, plannedRate ? plannedRate.ratePer1000 : product.default_rate_per_1000);
+  const rowCarrier = spotCarrier > 0 ? (minCarrier ? Math.max(spotCarrier, minCarrier) : spotCarrier) : null;
+  return { planned, plannedRate, rowCarrier, minCarrier };
+}
+
 async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId = null, technicianId = null, dbh = db, deps = {}, now = new Date(), includePricing = false, selectedConditionalProductIds = [] } = {}) {
   const [product, svc] = await Promise.all([
-    dbh('products_catalog').where({ id: productId }).where(function activeProducts() { this.where({ active: true }).orWhereNull('active'); }).select('id', 'name', 'epa_reg_number', 'formulation', 'label_weather_review', 'category', 'application_method', 'analysis_n', 'analysis_p', 'analysis_k', 'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'inventory_on_hand', 'inventory_unit', 'best_price_amount_cached', 'label_verified_at', 'min_temp_f', 'max_temp_f', 'max_wind_mph', 'rain_free_hours', 'rainfast_minutes').first().catch((err) => { throw unavailable('Product catalog unavailable', err); }),
+    dbh('products_catalog').where({ id: productId }).where(function activeProducts() { this.where({ active: true }).orWhereNull('active'); }).where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); }).select('id', 'name', 'epa_reg_number', 'formulation', 'label_weather_review', 'category', 'application_method', 'analysis_n', 'analysis_p', 'analysis_k', 'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'inventory_on_hand', 'inventory_unit', 'best_price_amount_cached', 'label_verified_at', 'min_temp_f', 'max_temp_f', 'max_wind_mph', 'rain_free_hours', 'rainfast_minutes').first().catch((err) => { throw unavailable('Product catalog unavailable', err); }),
     serviceId
       ? dbh('scheduled_services as ss')
         .join('customers as c', 'ss.customer_id', 'c.id')
@@ -2496,7 +2533,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   // is dosed at the plan's rate, never the catalog default.
   // Same rule as the card: no plan at a non-primary address.
   const lawnPlan = primaryIsLawn ? (svc.address_diverges ? { plan: null, blocks: [ALTERNATE_ADDRESS_BLOCK] } : await loadLawnPlan(serviceId, { dbh, deps, now, selectedConditionalProductIds })) : null;
-  const planned = lawnPlan?.plan ? [...(lawnPlan.plan.mixCalculator?.items || []), ...(lawnPlan.plan.mixCalculator?.conditionalOptions || [])].find((i) => i.product?.id === product.id) : null;
+  const { planned, plannedRate, rowCarrier, minCarrier } = resolvePlannedMixForProduct(lawnPlan, product);
   // The Tank section's rig pick doses a full tank of THAT rig on its own
   // volume and carrier — the backpack's 1.33 gal/1,000 over 4 gal, not the
   // truck's — where the visit's rig otherwise resolves as the card does.
@@ -2533,10 +2570,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   const governedRows = addonLine?.governedRows || [];
   const plan = protocolLine && !lawnPlan?.error ? null : lawnPlan;
   // A v13 spot row has no quantity, but it states the program's rate (Arena 0.147 oz, not the catalog's 0.29 oz).
-  const plannedRate = planned?.mix?.ratePer1000 != null ? planned.mix : planned?.spot?.ratePer1000 != null ? planned.spot : null;
   const ratePer1000 = plannedRate ? plannedRate.ratePer1000 : product.default_rate_per_1000;
-  // The spot row's rate is stated over its own carrier (Arena 0.147 oz in 4 gal per 1,000 sq ft): the dose uses it, not the rig's or the window's.
-  const rowCarrier = plannedRate && plannedRate === planned?.spot ? Number(planned.spot.carrierGalPer1000) : null;
   const rateUnit = plannedRate?.rateUnit || product.rate_unit;
   // Pest / tree products whose label rate is per gallon of finished spray
   // (default_rate "X" or "X-Y" + default_unit "<unit>/gal") dilute straight
@@ -2621,7 +2655,9 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
       warnings: serviceWarnings,
     }),
     single: () => {
-      const dose = perGallon ? perGallonDose({ band: perGallon, volume, lineCarrier, tankOverrides: lineBand ? protocolLine?.tankOverrides : [], ...rigCtx }) : buildMixAmount({ ratePer1000, rateUnit, carrierGalPer1000: rowCarrier > 0 ? rowCarrier : (tank.calibrated ? tank.carrierGalPer1000 : null), gallons: volume });
+      const baseCarrier = rowCarrier > 0 ? rowCarrier : (tank.calibrated ? tank.carrierGalPer1000 : null);
+      const effectiveCarrier = minCarrier ? (baseCarrier > 0 ? Math.max(baseCarrier, minCarrier) : minCarrier) : baseCarrier;
+      const dose = perGallon ? perGallonDose({ band: perGallon, volume, lineCarrier, tankOverrides: lineBand ? protocolLine?.tankOverrides : [], ...rigCtx }) : buildMixAmount({ ratePer1000, rateUnit, carrierGalPer1000: effectiveCarrier, gallons: volume });
       // At another spray volume the tank covers the rig's own area, and the card's volume would cover another: both are said, neither read as the other's.
       const coverage = dose.labelCoversSqft ? `${rigCtx.rigName} sprays ${fmtGal(dose.rigSprayGalPer1000)} gal per 1,000 sq ft, so this tank covers ${dose.coversSqft.toLocaleString('en-US')} sq ft. At the card's ${fmtGal(dose.sprayVolumeGalPer1000)} gal per 1,000 sq ft the same tank would cover ${dose.labelCoversSqft.toLocaleString('en-US')} sq ft` : null;
       const tableNote = tankTableOverrideNote(dose);

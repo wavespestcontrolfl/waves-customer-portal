@@ -605,6 +605,15 @@ function calibratedOneTimeProfileFields(service, item, estData, rowAuthority) {
 // is actually billed/accepted: normalizeOneTimeBreakdown already drops on-program
 // (included) rows, reads top-level specItems, and infers the service for name-only
 // rows. Lazy require avoids a route<->service load cycle.
+const {
+  oneTimeLawnProfileFields,
+  commercialOneTimeProfileFields,
+  syntheticOneTimeChoiceRow,
+  isSkippedOneTimeChoiceRow,
+  oneTimeRowDisplayLabel,
+  profileDedupeKey,
+} = require('./scheduling/onetime-lawn-profile');
+
 function oneTimeProfileServices(estimate = {}, estData = {}) {
   let ep;
   try { ep = require('../routes/estimate-public'); } catch (_) { ep = {}; }
@@ -617,7 +626,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // `service` is the category (used for the row's service field + label dedup).
   const add = (service, label, engineKey = null, catalogServiceKey = null, extraFields = {}) => {
     const clean = String(label || '').trim();
-    const key = clean.toLowerCase();
+    const key = profileDedupeKey(clean, catalogServiceKey, extraFields);
     if (!clean || !service || seen.has(key)) return;
     // One ENGINE identity = one profile service, however many display rows
     // it was itemized into: a V2 rodent exclusion quote carries a row per
@@ -666,7 +675,8 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // its price, which becomes the visit's add-on row at accept
     // (area-addon-visit-rows.js). The price is internal: the public profile
     // drops it.
-    Object.assign(row, extraFields);
+    const { _rowDisambiguator, ...cleanExtras } = extraFields;
+    Object.assign(row, cleanExtras);
     rows.push(row);
     if (engineKey && !seenEngineKeys.has(engineKey)) seenEngineKeys.set(engineKey, row);
   };
@@ -678,23 +688,21 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // derive its category (pest, mosquito, …) so the appointment names the right
   // primary instead of a hardcoded pest visit, and so the matching priced row in
   // the breakdown isn't duplicated as an add-on.
+  const breakdownItems = normalizeOneTimeBreakdown(estData).items || [];
+  const estimateIsCommercial = typeof ep.estimateHasCommercialScope === 'function' && ep.estimateHasCommercialScope(estData);
   const showOneTimeOption = !!(estimate.show_one_time_option || estimate.showOneTimeOption);
   let primaryCategory = null;
+  let hasSyntheticChoice = false;
   if (showOneTimeOption && typeof serviceCategoryForOneTimeChoice === 'function') {
     primaryCategory = serviceCategoryForOneTimeChoice(estData) || null;
-    // The synthetic primary must carry the RAW one-time engine key: the
-    // priced choice row is deliberately skipped below, and a category-only
-    // primary queries the unkeyed family ('pest_control'/'mosquito') so the
-    // toggled accept keeps null identity and misses the one-time completion
-    // invoice / card-hold charge (codex #3485 r3 P1). Lawn stays keyless —
-    // one_time_lawn is a shared identity (see the engine-key migration).
-    const ONE_TIME_CHOICE_ENGINE_KEYS = { pest_control: 'one_time_pest', mosquito: 'one_time_mosquito' };
-    if (primaryCategory) {
-      add(
-        primaryCategory,
-        labelForCategory(primaryCategory) || 'One-time service',
-        ONE_TIME_CHOICE_ENGINE_KEYS[primaryCategory] || null,
-      );
+    // The synthetic primary carries the raw one-time engine key (pest/mosquito)
+    // or exact catalogServiceKey (lawn). When knockdown is the ONLY sold lawn
+    // service (no recurring lawn plan or other lawn treatment), skip the
+    // synthetic row so the real knockdown item becomes the sole primary.
+    const synthetic = syntheticOneTimeChoiceRow(primaryCategory, breakdownItems, estData, ep);
+    if (synthetic) {
+      hasSyntheticChoice = true;
+      add(synthetic.service, synthetic.label, synthetic.engineKey, synthetic.catalogServiceKey, synthetic.extraFields);
     }
   }
 
@@ -721,7 +729,8 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   const currentAddOnKeys = new Set(require('./pricing-engine/v1-legacy-mapper').estimateDataCarriesAreaAddOns(estData, rowAuthority)
     ? require('./estimate-result-container').storedAreaAddOnRows(estData, rowAuthority).map((row) => row.addOnKey)
     : []);
-  for (const item of (normalizeOneTimeBreakdown(estData).items || [])) {
+  let lawnRowIndex = 0;
+  for (const item of breakdownItems) {
     if (!item || typeof item !== 'object') continue;
     if (item.service === AREA_ADDON_ENGINE_KEY && !currentAddOnKeys.has(item.addOnKey)) continue;
     if (item.quoteRequired === true || item.kind === 'discount') continue;
@@ -734,26 +743,17 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // as whichever section happened to stay billable (codex #3521 r19 P1).
     const creditedScope = item.kind === 'included' || item.serviceSpecificDiscountApplied === true;
     if (!Number.isFinite(amount) || (amount <= 0 && !creditedScope)) continue;
-    const category = typeof serviceCategoryForOneTimeItem === 'function' ? serviceCategoryForOneTimeItem(item) : null;
-    // Skip the priced one-time CHOICE row for the chosen category — it's the visit
-    // already represented by the synthetic primary. The choice row is the generic
-    // primary service (`one_time_pest` / `one_time_mosquito`, or the legacy
-    // `pest_control` shape), NOT a specialty: pest specialties (roach cleanout, etc.)
-    // share the pest category but use distinct service keys, so they still surface.
-    if (showOneTimeOption && primaryCategory && category === primaryCategory
-      && (service === primaryCategory || service.startsWith('one_time_'))) continue;
-    let label = String(item.label || item.name || '').trim();
-    if (!label || label.toLowerCase() === service) {
-      label = (category && labelForCategory(category)) || label;
-    }
-    // Third arg is the RAW engine key off the breakdown item — the catalog's
-    // identity, distinct from the display category passed first.
-    add(category || service || 'one_time_service', label, service || null, item.catalogServiceKey || null,
-      {
-        ...areaAddOnProfileFields(service, item, amount),
-        ...deadAnimalProfileFields(service, item),
-        ...calibratedOneTimeProfileFields(service, item, estData, rowAuthority),
-      });
+    const rawCategory = typeof serviceCategoryForOneTimeItem === 'function' ? serviceCategoryForOneTimeItem(item) : null;
+    if (isSkippedOneTimeChoiceRow(hasSyntheticChoice, primaryCategory, rawCategory, service, item)) continue;
+    const category = service === 'one_time_lawn' ? 'lawn_care' : rawCategory;
+    const label = oneTimeRowDisplayLabel(service, item, category, labelForCategory);
+    add(category || service || 'one_time_service', label, service || null, item.catalogServiceKey || null, {
+      ...areaAddOnProfileFields(service, item, amount),
+      ...deadAnimalProfileFields(service, item),
+      ...oneTimeLawnProfileFields(service, item), ...commercialOneTimeProfileFields(item, estimateIsCommercial),
+      ...(service === 'one_time_lawn' && !item.catalogServiceKey && !item.treatmentType ? { _rowDisambiguator: `lawn#${++lawnRowIndex}` } : {}),
+      ...calibratedOneTimeProfileFields(service, item, estData, rowAuthority),
+    });
   }
   return rows;
 }

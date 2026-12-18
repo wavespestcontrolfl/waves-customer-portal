@@ -399,6 +399,26 @@ function ServiceDocumentPhotos({ typed, photos, data, suppressPhotoCaption, mark
   );
 }
 
+function buildPublicReportUrl(publicOrigin, token) {
+  const clean = token == null ? '' : String(token).trim();
+  return clean ? `${portalBase(publicOrigin)}/report/${encodeURIComponent(clean)}` : null;
+}
+
+function ReportFooterInteractiveLink({ reportUrl }) {
+  if (!reportUrl) {
+    return <span>Full interactive report link appears here once this report is sent.</span>;
+  }
+  return (
+    <>
+      Full interactive report:{' '}
+      {/* a real <a> so the PDF carries a link annotation — viewer URL
+          autodetection is optional, and this is the only route to the
+          analysis this record intentionally omits */}
+      <a href={reportUrl} style={{ color: NAVY, textDecoration: 'underline' }}>{reportUrl}</a>
+    </>
+  );
+}
+
 export default function ServiceReportDocument({ data, token }) {
   // Remote images (the traced S3 snapshot, photos) can fail during the
   // headless capture. A heading with no image under it is a broken-looking
@@ -631,7 +651,7 @@ export default function ServiceReportDocument({ data, token }) {
   const stationMap = data.stationMap?.available && Array.isArray(data.stationMap.stations) && data.stationMap.stations.length
     && !data.termiteReportV2?.stationSyncPartial
     ? data.stationMap : null;
-  const reportUrl = `${portalBase(data.publicOrigin)}/report/${encodeURIComponent(token)}`;
+  const reportUrl = buildPublicReportUrl(data.publicOrigin, token);
   const reportNumber = String(data.serviceRecordId || token || '').replace(/-/g, '').slice(0, 10).toUpperCase();
 
   // Termite V2 is the PDF's SOLE result summary, as on the live report: the
@@ -1929,11 +1949,7 @@ export default function ServiceReportDocument({ data, token }) {
             {isWaveGuard && data.lawnCopyFixes !== true ? <>WaveGuard members receive free re-service when covered activity continues after the treatment window.<br /></> : null}
             Questions about today&apos;s service? Ask Waves in your online report or call {WAVES_SUPPORT_PHONE_DISPLAY}.
             <br />
-            Full interactive report:{' '}
-            {/* a real <a> so the PDF carries a link annotation — viewer URL
-                autodetection is optional, and this is the only route to the
-                analysis this record intentionally omits */}
-            <a href={reportUrl} style={{ color: NAVY, textDecoration: 'underline' }}>{reportUrl}</a>
+            <ReportFooterInteractiveLink reportUrl={reportUrl} />
             <br />
             {/* Owner ask 2026-09-28: every record of service links to the
                 public Products & Safety page. The footer prints on every

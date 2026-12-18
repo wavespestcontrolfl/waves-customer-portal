@@ -31,7 +31,7 @@ const { employmentPatch } = require('../services/technician-eligibility');
 const { seedNewHireCapabilities } = require('../services/technician-capabilities');
 const { assertMayChangeFullAccessEmail, ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const staffMfa = require('../services/staff-mfa');
-const { isStaffTokenRevoked, isValidJti, revokeStaffToken } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked, isValidJti, revokeStaffToken } = require('../services/staff-token-revocation');
 const { noStore } = require('../middleware/no-store');
 const { loginMfaPreParserGuard } = require('../middleware/staff-mfa-guard');
 const googleSignin = require('../services/staff-google-signin');
@@ -146,6 +146,7 @@ function mintStaffAccessToken(tech, proof = {}) {
     name: tech.name,
     type: 'access',
     jti: crypto.randomUUID(),
+    ...(isValidJti(proof.sid) ? { sid: proof.sid } : {}),
     tokenVersion,
     ...staffSessionProofClaims(proof),
   }, config.jwt.secret, { expiresIn: STAFF_ACCESS_TOKEN_TTL });
@@ -153,12 +154,14 @@ function mintStaffAccessToken(tech, proof = {}) {
 
 function mintStaffTokens(tech, proof = {}) {
   const tokenVersion = staffTokenVersion(tech);
+  const sid = isValidJti(proof.sid) ? proof.sid : crypto.randomUUID();
   return {
-    token: mintStaffAccessToken(tech, proof),
+    token: mintStaffAccessToken(tech, { ...proof, sid }),
     refreshToken: jwt.sign({
       technicianId: tech.id,
       type: 'refresh',
       jti: crypto.randomUUID(),
+      sid,
       tokenVersion,
       ...staffSessionProofClaims(proof),
     }, config.jwt.secret, { expiresIn: STAFF_REFRESH_TOKEN_TTL }),
@@ -1099,7 +1102,7 @@ async function refreshSession(req, res, next) {
     const tech = await db('technicians').where({ id: claims.technicianId }).first();
     const activeStaff = Boolean(tech && tech.employment_status === 'active' && ['admin', 'technician'].includes(tech.role));
     const versionOk = activeStaff && Number(tech.auth_token_version) === claims.tokenVersion;
-    const revoked = versionOk ? await isStaffTokenRevoked(claims.jti) : true;
+    const revoked = versionOk ? await isStaffSessionRevoked(claims) : true;
     if (!activeStaff || !versionOk || revoked) {
       clearRefreshCookie(res);
       return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
@@ -1114,6 +1117,7 @@ async function refreshSession(req, res, next) {
       return res.status(mfaBlock.status).json({ error: mfaBlock.error, code: mfaBlock.code });
     }
     const token = mintStaffAccessToken(tech, {
+      sid: resolveSessionSid(claims),
       mfa: claims.mfa === true,
       mfaRecoveryUntil: staffMfa.recoverySessionCanReplace(claims) ? claims.mfaRecoveryUntil : null,
       googleAuthAt: staffMfa.hasRecentGoogleAuth(claims) ? claims.googleAuthAt : null,
@@ -1125,23 +1129,31 @@ async function refreshSession(req, res, next) {
   }
 }
 
+function resolveSessionSid(claims) {
+  return isValidJti(claims?.sid) ? claims.sid : claims?.jti;
+}
+
+const LEGACY_TERMINAL_REVOCATION_FLOOR_MS = 15 * 60 * 1000;
+
+function legacyAccessRevocationExpiry(expSeconds) {
+  const claimMs = Number.isInteger(expSeconds) ? expSeconds * 1000 : 0;
+  return Math.max(claimMs, Date.now() + LEGACY_TERMINAL_REVOCATION_FLOOR_MS);
+}
+
+function sessionRevocationExpiry(expSeconds) {
+  const claimMs = Number.isInteger(expSeconds) ? expSeconds * 1000 : 0;
+  return Math.max(claimMs, Date.now() + REFRESH_COOKIE_MAX_AGE_MS);
+}
+
 async function revokeRefreshCookieToken(req, techId) {
   const rawRefresh = readCookie(req, REFRESH_COOKIE);
   if (!rawRefresh || !JWT_SHAPE_RE.test(rawRefresh)) return;
   let claims;
-  try {
-    claims = jwt.verify(rawRefresh, config.jwt.secret, { algorithms: ['HS256'] });
-  } catch {
-    return;
-  }
-  if (claims?.type !== 'refresh' || String(claims.technicianId) !== String(techId) || !isValidJti(claims.jti)) {
-    return;
-  }
-  await revokeStaffToken({
-    jti: claims.jti,
-    technicianId: techId,
-    expiresAt: Number.isInteger(claims.exp) ? claims.exp * 1000 : null,
-  });
+  try { claims = jwt.verify(rawRefresh, config.jwt.secret, { algorithms: ['HS256'] }); } catch { return; }
+  if (claims?.type !== 'refresh' || String(claims.technicianId) !== String(techId) || !isValidJti(claims.jti)) return;
+  const refreshExpiry = sessionRevocationExpiry(claims.exp);
+  await revokeStaffToken({ jti: claims.jti, technicianId: techId, expiresAt: refreshExpiry });
+  if (isValidJti(claims.sid)) await revokeStaffToken({ jti: claims.sid, technicianId: techId, expiresAt: refreshExpiry });
 }
 
 async function logout(req, res, next) {
@@ -1151,25 +1163,24 @@ async function logout(req, res, next) {
   const token = req.staffToken || {};
   const techId = req.technicianId || req.technician?.id;
   try {
-    if (typeof token.jti === 'string' && isValidJti(token.jti) && techId) {
-      await revokeStaffToken({
-        jti: token.jti,
-        technicianId: techId,
-        expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
-      });
-    }
     if (techId) {
+      const expiresAt = isValidJti(token.sid)
+        ? (Number.isInteger(token.exp) ? token.exp * 1000 : null)
+        : legacyAccessRevocationExpiry(token.exp);
+      await revokeStaffToken({ jti: token.jti, technicianId: techId, expiresAt });
+      if (isValidJti(token.sid)) {
+        await revokeStaffToken({ jti: token.sid, technicianId: techId, expiresAt: sessionRevocationExpiry(token.exp) });
+      }
       await revokeRefreshCookieToken(req, techId);
     }
-  } catch (err) {
-    return next(err);
-  }
+  } catch (err) { return next(err); }
   // Ordinary sign-out ends only this device's live channel; the account's other
   // sessions stay valid, so their sockets stay up (logout-all sweeps them all).
   const session = {
     issuedAt: Number.isInteger(token.iat) ? token.iat * 1000 : null,
     expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
     ...(typeof token.jti === 'string' && token.jti ? { jti: token.jti } : {}),
+    ...(typeof token.sid === 'string' && token.sid ? { sid: token.sid } : {}),
   };
   disconnectRevokedStaffSessions(techId, 'staff_logout', session);
   return res.json({ ok: true });

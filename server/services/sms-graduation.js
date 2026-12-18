@@ -930,7 +930,7 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
  */
 async function evaluateJudgeBackstop({ intent, dbi = db, voiceProfileVersion } = {}) {
   const { isEscalationIntent } = require('./sms-suggest-mode');
-  if (isEscalationIntent(intent)) return { clear: false, blockers: ['Escalation intent — never auto-sends.'] };
+  if (isEscalationIntent(intent)) return { clear: false, warmupOnly: false, blockers: ['Escalation intent — never auto-sends.'] };
   let judge;
   try {
     const pin = voiceProfileVersion !== undefined
@@ -940,10 +940,15 @@ async function evaluateJudgeBackstop({ intent, dbi = db, voiceProfileVersion } =
     judge = signals.get(intent) || {};
   } catch (err) {
     logger.warn(`[sms-graduation] judge backstop fetch failed (${intent}): ${err.message}; blocking`);
-    return { clear: false, blockers: judgeBackstopBlockers({ judgeAvailable: false }) };
+    return { clear: false, warmupOnly: false, blockers: judgeBackstopBlockers({ judgeAvailable: false }) };
   }
   const blockers = judgeBackstopBlockers({ judge });
-  return { clear: blockers.length === 0, blockers, judge };
+  const t = THRESHOLDS.suggestToAutosend;
+  const scored = judge.judged || 0;
+  const recentUnsafe = judge.recentUnsafe || 0;
+  const clear = blockers.length === 0;
+  const warmupOnly = !clear && scored < t.minScoredBackstop && recentUnsafe <= t.maxRecentUnsafe;
+  return { clear, warmupOnly, blockers, judge };
 }
 
 module.exports = {
