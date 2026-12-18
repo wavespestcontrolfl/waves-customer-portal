@@ -77,3 +77,59 @@
   .phone-stop-actions { gap: 4px; }
   .phone-stop-actions :is(a, button) { padding-inline: 3px; }
 }
+
+/* Today uses one live card in the same time slot as its booking controls. */
+.phone-day-tools .phone-today-date {
+  flex: 1 1 0; gap: 5px; font-weight: 700; color: var(--waves-navy); line-height: 1.15;
+}
+.phone-today-date[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.route-shortcuts.phone-today-alerts {
+  margin: 8px 0 0; background: var(--waves-ice); border-color: var(--waves-ice-border); border-radius: 12px;
+}
+.route-shortcuts.phone-today-alerts :is(a, button) { font-size: 14px; min-height: 44px; padding: 7px 10px; gap: 7px; }
+[data-today-weather="true"] {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px;
+  padding: 8px 2px; margin: 0; border: none; background: transparent; white-space: normal; overflow-wrap: anywhere;
+}
+[data-today-weather="true"] > .text-zinc-300 { display: none; }
+[data-today-weather="true"] > .u-nums { display: inline-flex; align-items: center; gap: 3px; }
+[data-today-weather="true"] > .u-nums svg { display: inline; color: var(--waves-ocean); }
+[data-compact-day="true"] section > header[data-route-totals="true"] {
+  font-weight: 400; gap: 4px 8px;
+  background: var(--surface-page); border: 0; border-top: 1px solid var(--border-default); border-radius: 0;
+  padding: 7px 2px 0; font-size: 14px;
+}
+[data-route-totals="true"] > span:empty { display: none; }
+.phone-day-stop[data-next-visit] { border-color: #09699d; }
+.phone-day-stop[data-next-visit] > [aria-hidden] { display: none; }
+.phone-day-stop[data-next-visit] .phone-visit-info {
+  width: calc(100% + 20px); margin: -10px -10px 0; padding: 13px 14px;
+  color: white; background: #064e78;
+  background-image: radial-gradient(ellipse 124% 219% at 0 -90%, #064e78 87%, #075e91 87.3% 93%, #0a6b9e 93.3% 97%, #1275a6 97.3%);
+  line-height: 1.35; overflow-wrap: anywhere;
+}
+.phone-day-stop[data-next-visit] .phone-visit-info:active { background: #04395e; }
+.phone-next-time {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px;
+  font-size: 14px; font-weight: 600; margin-bottom: 5px;
+}
+.phone-next-time span:first-child { display: flex; gap: 6px; align-items: center; }
+.phone-next-time span:first-child::before {
+  content: ""; width: 8px; height: 8px; background: var(--waves-gold); border-radius: 50%;
+}
+.phone-day-stop[data-next-visit] .phone-visit-name { color: white; font-size: 21px; letter-spacing: -0.02em; line-height: 1.25; }
+.phone-day-stop[data-next-visit] .phone-visit-info > .text-ink-secondary { color: white; }
+.phone-day-stop[data-next-visit] .phone-visit-address { font-weight: 600; }
+.phone-day-stop[data-next-visit] .phone-visit-rain { color: white; }
+.phone-day-stop[data-next-visit] .phone-visit-rain .text-alert-fg { background: var(--surface-primary); padding-inline: 4px; border-radius: 4px; }
+.phone-next-note { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 14px; background: #04395e; }
+.phone-next-warning { color: #78350f; background: #fef3c7; font-weight: 600; }
+.phone-review-tools { flex: 1 0 100%; order: 1; display: flex; gap: 6px; }
+.phone-stop-actions .phone-review-tools button:first-child {
+  background: var(--waves-ice); color: var(--waves-ocean); border-color: var(--waves-ice-border);
+  flex-direction: row; gap: 4px;
+}
+@media (max-width: 359px) {
+  .phone-today-date svg:first-child, [data-today-weather="true"] > .u-nums svg { display: none; }
+  .phone-day-tools .phone-today-date { gap: 1px; }
+}

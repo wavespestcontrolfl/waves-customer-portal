@@ -55,7 +55,7 @@ import {
   resolveDispatchStaff,
   useDispatchOnlineReplay,
 } from "./dispatchOfflineSupport";
-import { Plus } from "lucide-react";
+import { Droplets, Plus, Thermometer, Wind } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
@@ -76,7 +76,7 @@ import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
 import PhoneScheduleDay from "../../components/schedule/PhoneScheduleDay";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
-import RouteFocus, { PendingDayControls } from "../../components/schedule/RouteFocus";
+import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../components/schedule/RouteFocus";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
@@ -446,14 +446,47 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
   return { visit, technicians, onProtocol, onEnRoute: isToday(date) ? null : onEnRoute, onRefresh };
 }
 
-function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
+function DayWeather({ inlineToday, weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }) {
+  const separator = <span className="text-zinc-300" aria-hidden="true">·</span>;
+  return (
+    <div data-today-weather={inlineToday} className="-mx-4 md:-mx-6 mb-3 md:mb-4 bg-white border-y border-hairline border-zinc-200 px-4 md:px-6 py-2 flex items-center justify-center gap-2 text-14 font-medium text-zinc-700 overflow-x-auto whitespace-nowrap">
+      <span className="u-nums font-medium text-zinc-900">
+        {inlineToday && <Thermometer size={16} aria-hidden />}
+        {weatherTemp == null ? "Weather unavailable" : `${weatherTemp}°F`}
+      </span>
+      {windSpeed != null && <>
+        {separator}
+        <span className="u-nums">{inlineToday && <Wind size={16} aria-hidden />}{windSpeed} mph</span>
+      </>}
+      {rainProbability != null && <>
+        {separator}
+        <span className="u-nums">{inlineToday && <Droplets size={16} aria-hidden />}{rainProbability}% rain</span>
+      </>}
+      {separator}
+      <span className={cn("font-medium uppercase tracking-label", SPRAY_STATUS_TONE[sprayStatus] || "text-zinc-900")}>
+        SPRAY: {sprayStatus}
+      </span>
+      {zoneRainAlerts.map(([zone, chance]) => (
+        <span key={zone} className="inline-flex items-center gap-2">
+          {separator}
+          <span className={cn("u-nums font-medium", chance >= 50 ? "text-alert-fg" : "text-amber-700")}
+            title={`${zoneLabels?.[zone] || zone}: ${chance}% chance of rain`}>
+            {zoneLabels?.[zone] || zone} {chance}%
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function DispatchDateControls({ phoneDay, inlineToday, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
   setViewMode, isMobile, shiftDate, onAppointment, children }) {
   const changeView = (mode) => {
     setViewMode(mode);
     if (mode === "day") setActiveTab("board");
   };
   if (phoneDay) return (
-    <PhoneScheduleDay date={date} onSelect={setDate} onShiftDay={shiftDate}
+    <PhoneScheduleDay inlineToday={inlineToday} date={date} onSelect={setDate} onShiftDay={shiftDate}
       onWeek={() => changeView("week")} onAppointment={onAppointment}>
       {children}
     </PhoneScheduleDay>
@@ -1592,6 +1625,11 @@ export default function DispatchPageV2({
   const safeData = data || {};
   const services = dayServices;
   const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
+  const routeLayout = selectRouteLayout({
+    viewMode, activeTab, date, dataDate: safeData.date, loading, error, offlineSnapshotAt, verifiedRole,
+    services, compactDay, owesCompletion: completionResumeMarked,
+  });
+  const inlineToday = Boolean(routeLayout.inlineVisit);
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, onReassignError: setError });
@@ -1838,13 +1876,12 @@ export default function DispatchPageV2({
       )}
 
       <RouteFocus
-        viewMode={viewMode} activeTab={activeTab} date={date} dataDate={safeData.date}
-        loading={loading} error={error} offlineSnapshotAt={offlineSnapshotAt} verifiedRole={verifiedRole}
+        layout={routeLayout} date={date} verifiedRole={verifiedRole}
         isMobile={isMobile} services={services} onReviewVisit={reviewMobileStop} onShiftDay={shiftDate}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}
         unread={outlet?.unreadConversations} owesCompletion={completionResumeMarked}
       >
-      <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
+      <DispatchDateControls inlineToday={inlineToday} phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} setActiveTab={setActiveTab} viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect}>
         <RainOutRouteButton verifiedRole={verifiedRole} enabled={safeData.rainoutBatchMover}
@@ -2162,69 +2199,8 @@ export default function DispatchPageV2({
       {/* Board tab content */}
       {onDayBoard && (
         <>
-          {/* Weather bar — full-bleed, single row */}
-          {(() => {
-            const rp = rainProbability ?? 0;
-            const weatherIcon = rp > 40 ? "" : rp > 15 ? "" : "";
-            return (
-              <div className="-mx-4 md:-mx-6 mb-3 md:mb-4 bg-white border-y border-hairline border-zinc-200 px-4 md:px-6 py-2 flex items-center justify-center gap-2 text-14 font-medium text-zinc-700 overflow-x-auto whitespace-nowrap">
-                {" "}
-                <span className="text-16" aria-hidden="true">
-                  {weatherIcon}
-                </span>{" "}
-                <span className="u-nums font-medium text-zinc-900">
-                  {weatherTemp == null ? "Weather unavailable" : `${weatherTemp}°F`}
-                </span>
-                {windSpeed != null && (
-                  <>
-                    {" "}
-                    <span className="text-zinc-300" aria-hidden="true">
-                      ·
-                    </span>{" "}
-                    <span className="u-nums">{windSpeed} mph</span>{" "}
-                  </>
-                )}
-                {rainProbability != null && (
-                  <>
-                    {" "}
-                    <span className="text-zinc-300" aria-hidden="true">
-                      ·
-                    </span>{" "}
-                    <span className="u-nums">{rainProbability}% rain</span>{" "}
-                  </>
-                )}
-                <span className="text-zinc-300" aria-hidden="true">
-                  ·
-                </span>{" "}
-                <span
-                  className={cn(
-                    "font-medium uppercase tracking-label",
-                    SPRAY_STATUS_TONE[sprayStatus] || "text-zinc-900",
-                  )}
-                >
-                  SPRAY: {sprayStatus}
-                </span>
-                {/* Per-zone rain chips — only zones at ≥40% render. */}
-                {zoneRainAlerts.map(([zone, chance]) => (
-                  <span key={zone} className="inline-flex items-center gap-2">
-                    {" "}
-                    <span className="text-zinc-300" aria-hidden="true">
-                      ·
-                    </span>{" "}
-                    <span
-                      className={cn(
-                        "u-nums font-medium",
-                        chance >= 50 ? "text-alert-fg" : "text-amber-700",
-                      )}
-                      title={`${zoneLabels?.[zone] || zone}: ${chance}% chance of rain`}
-                    >
-                      {zoneLabels?.[zone] || zone} {chance}%
-                    </span>
-                  </span>
-                ))}{" "}
-              </div>
-            );
-          })()}
+          <DayWeather inlineToday={inlineToday} weatherTemp={weatherTemp} windSpeed={windSpeed} rainProbability={rainProbability}
+            sprayStatus={sprayStatus} zoneRainAlerts={zoneRainAlerts} zoneLabels={zoneLabels} />
           {/* GATE_VISIT_HOLD: the office list of held visits (they are off every day view). */}
           <OnHoldStrip enabled={verifiedRole === "admin" && safeData.visitHold === true} refreshKey={scheduleRefreshKey} onChanged={() => fetchSchedule(date, { silent: true })}
             // Reschedule opens the office's own reschedule modal; the move releases the hold.
@@ -2287,7 +2263,7 @@ export default function DispatchPageV2({
           ) : (
           <div>
             <MobileDispatchList
-              mode="day" date={date} compactDay={compactDay} bookingHours={safeData.bookingHours || null}
+              mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
               onReschedule={setRescheduleService}
               canAssign={verifiedRole === "admin"}
