@@ -24,6 +24,16 @@ const {
 const { isEnabled } = require('../config/feature-gates');
 const { isCollectionHoldRefusal } = require('./collections/collection-hold');
 const { withRunBudget } = require('./spend-write-guard');
+const {
+  RETRY_POLICY_LOOKUP_FAILED,
+  RETRY_POLICY_RESCHEDULED,
+  guardPreChargeRetryPolicy,
+  carryBlockedMethodsToProcessingPayment,
+  graceAnchorForPayment,
+  planRetrySchedule,
+  evaluateRetryFailure,
+  buildFinalFailureCopy,
+} = require('./autopay-retry-guards');
 
 /**
  * Billing Cron Service
@@ -945,21 +955,7 @@ const BillingCron = {
           continue;
         }
 
-        // Schedule first retry (Day 3)
-        const retryAt = new Date();
-        retryAt.setDate(retryAt.getDate() + RETRY_DELAYS_DAYS[0]);
-
-        // Arm the failed row charge() recorded for THIS attempt (err.paymentRecord).
-        // This runs after the billing lock is released, so "the newest failed
-        // monthly row" can be an older month's retry rung that failed in the gap;
-        // arming it would leave this month's failure with no retry. charge() sets
-        // err.paymentRecord on every throw (null when recording the failed row
-        // itself failed); only then does the lookup run, held to this month's
-        // obligation stamp (chargeMonthly sets billed_month) and to rows no rung
-        // superseded. An error from anywhere else (the customer read, the lock,
-        // or the bookkeeping AFTER a charge that succeeded) left no failed
-        // attempt: arming a row then would email a "payment failed" retry notice
-        // to a customer whose charge may have gone through.
+        // Schedule first retry (Day 3) — or Day-6 grace check with no retry for permanent card declines.
         const fromCharge = Object.prototype.hasOwnProperty.call(err, 'paymentRecord');
         let failedPayment = null;
         if (err.paymentRecord?.id && err.paymentRecord.status === 'failed') {
@@ -980,13 +976,14 @@ const BillingCron = {
         // No failed row to arm: nothing will retry this customer this month.
         if (!failedPayment) unresolvedCustomerIds.push(customer.id);
 
+        const defaultRetryAt = new Date();
+        defaultRetryAt.setDate(defaultRetryAt.getDate() + RETRY_DELAYS_DAYS[0]);
+
         const emailChoice = failedPayment ? await paymentIssueEmailChoice(customer.id) : false;
-        const emailDescriptor = failedPayment && emailChoice !== false && emailChoice !== null
-          ? BillingRetryEmail.pendingDescriptor({
-            customerId: customer.id, paymentId: failedPayment.id, retryDate: retryAt,
-            preferenceState: emailChoice,
-          })
-          : null;
+        const { retryAt, emailDescriptor, parkedNoRetry, attemptPaymentId, metadataUpdate, logExtra } = await planRetrySchedule({
+          customer, paymentId: failedPayment?.id, paymentRecord: failedPayment, err, defaultRetryAt, emailChoice,
+          priorAchRetries: 0, isInitialAttempt: true,
+        });
 
         if (failedPayment) {
           await db('payments')
@@ -994,7 +991,7 @@ const BillingCron = {
             .update({
               retry_count: 0,
               next_retry_at: retryAt.toISOString(),
-              ...(emailDescriptor ? { metadata: BillingRetryEmail.mergePendingDescriptor(db, emailDescriptor) } : {}),
+              ...metadataUpdate,
             });
         }
 
@@ -1002,36 +999,42 @@ const BillingCron = {
           amountCents: Math.round(parseFloat(customer.monthly_rate) * 100),
           paymentMethodId: customer.autopay_payment_method_id || null,
           paymentId: failedPayment?.id || null,
-          details: { source: 'autopay', reason: err.message, next_retry_at: retryAt.toISOString() },
+          details: { source: 'autopay', reason: err.message, next_retry_at: retryAt.toISOString(), ...logExtra },
         });
 
         const hasPaymentIssueEmailLeg = Boolean(failedPayment) && emailChoice !== false;
-        // Send failure SMS with actionable card-update link
-        try {
-          // The row charge() just inserted for THIS attempt. Not
-          // failedPayment — that query can select an older monthly failure
-          // — and not monthly_rate, which omits the surcharge. Either would
-          // quote a figure the PaymentIntent never carried.
-          const amountText = resolveSmsAmount(err.paymentRecord?.amount);
-          if (!amountText) throw new Error(`no attempt amount for customer ${customer.id} (paymentRecord ${err.paymentRecord?.id || 'missing'})`);
-          const body = await renderTemplate('autopay_charge_failed',
-            { first_name: customer.first_name, amount: amountText, update_card_url: BILLING_PORTAL_URL },
-            { workflow: 'monthly_billing_failure', entity_type: 'customer', entity_id: customer.id },
-          );
-          await sendBillingSmsIfRendered({
-            customer,
-            body,
-            purpose: 'payment_failure',
-            messageType: 'autopay_charge_failed',
-            entryPoint: 'monthly_billing_failure',
-            paymentId: err.paymentRecord?.id, attemptPaymentId: err.paymentRecord?.id,
-            hasEmailLeg: hasPaymentIssueEmailLeg,
-          });
-        } catch (smsErr) {
-          logger.error(`[billing-cron] SMS notification failed: ${smsErr.message}`);
+        // Send failure SMS with actionable card-update link (skip retry-promising SMS on parked hard declines)
+        if (!parkedNoRetry) {
+          try {
+            // The row charge() just inserted for THIS attempt. Not
+            // failedPayment — that query can select an older monthly failure
+            // — and not monthly_rate, which omits the surcharge. Either would
+            // quote a figure the PaymentIntent never carried.
+            const amountText = resolveSmsAmount(err.paymentRecord?.amount);
+            if (!amountText) throw new Error(`no attempt amount for customer ${customer.id} (paymentRecord ${err.paymentRecord?.id || 'missing'})`);
+            const body = await renderTemplate('autopay_charge_failed',
+              { first_name: customer.first_name, amount: amountText, update_card_url: BILLING_PORTAL_URL },
+              { workflow: 'monthly_billing_failure', entity_type: 'customer', entity_id: customer.id },
+            );
+            await sendBillingSmsIfRendered({
+              customer,
+              body,
+              purpose: 'payment_failure',
+              messageType: 'autopay_charge_failed',
+              entryPoint: 'monthly_billing_failure',
+              paymentId: err.paymentRecord?.id, attemptPaymentId: err.paymentRecord?.id,
+              hasEmailLeg: hasPaymentIssueEmailLeg,
+            });
+          } catch (smsErr) {
+            logger.error(`[billing-cron] SMS notification failed: ${smsErr.message}`);
+          }
         }
 
-        if (failedPayment && hasPaymentIssueEmailLeg && !emailDescriptor) {
+        if (failedPayment && hasPaymentIssueEmailLeg && !emailDescriptor && parkedNoRetry) {
+          await BillingRetryEmail.sendPaymentFailedNotice({
+            customerId: customer.id, paymentId: attemptPaymentId || failedPayment.id, legacy: true,
+          }).catch((emailErr) => logger.warn(`[billing-cron] Parked payment-failed email failed for payment ${failedPayment.id}: ${emailErr.message}`));
+        } else if (failedPayment && hasPaymentIssueEmailLeg && !emailDescriptor) {
           // One email per failure (owner rule 2026-07-11): with the gate on,
           // the Automations-tab payment_failed sequence (editable; its copy
           // matches the Day-3 retry + portal card-update CTA) REPLACES the
@@ -1353,6 +1356,7 @@ const BillingCron = {
       let newPayment = null;
       let originalMeta = {};
       let baseAmount = parseFloat(payment.amount);
+      let attemptedMethodType = null;
       // ADMIN-BUG-R11: set inside the monthly charge's collection lock below
       // when a concurrent collector (Charge now, or this same sweep for a
       // different rung) already took this obligation between the
@@ -1418,12 +1422,13 @@ const BillingCron = {
           // above and here (the whole point of the lock) is caught instead
           // of charged again.
           const lockOutcome = await withCustomerBillingLock(payment.customer_id, async () => {
+            let lockedCustomer = monthlyCustomer || customer;
             if (obligationMonth) {
               // The customer row is re-read under the lock: a lane edit since
               // the sweep's first read must change this verdict (the
               // classifier's LANE_NOT_MONTHLY / paused / disabled guards).
-              const lockedCustomer = await db('customers').where({ id: payment.customer_id }).first();
-              const recheck = await classifyFailedPaymentRetry({ payment, customer: lockedCustomer || customer, ctx });
+              lockedCustomer = (await db('customers').where({ id: payment.customer_id }).first()) || lockedCustomer;
+              const recheck = await classifyFailedPaymentRetry({ payment, customer: lockedCustomer, ctx });
               if (recheck.reason === RETRY_REASONS.ALREADY_COLLECTED) {
                 return { alreadyCollected: recheck.collectedByPaymentId || payment.id };
               }
@@ -1442,16 +1447,20 @@ const BillingCron = {
                 return { deferred: true, deferredReason: recheck.reason };
               }
             }
+            const preCharge = await guardPreChargeRetryPolicy({ payment, customer: lockedCustomer, originalMeta });
+            attemptedMethodType = preCharge.attemptedMethodType;
             // Month-of-obligation stamp: this retry collects the ORIGINAL
             // failed attempt's month (obligationMonth, resolved above), not
             // the month the rung happens to land in — a July decline
             // recovered Aug 1 must not satisfy August's month-window dedupe
             // and skip a whole billing cycle.
-            const charged = await service.charge(payment.customer_id, baseAmount, monthlyDescription, {
+            const chargeArgs = [payment.customer_id, baseAmount, monthlyDescription, {
               type: 'monthly_autopay',
               tier: monthlyCustomer?.waveguard_tier || '',
               billed_month: obligationMonth || undefined,
-            }, retryIdempotencyKey);
+            }, retryIdempotencyKey];
+            if (preCharge.assertSelectedMethod) chargeArgs.push({ assertSelectedMethod: preCharge.assertSelectedMethod });
+            const charged = await service.charge(...chargeArgs);
             return { charged };
           }, {
             // This sweep IS the 'billing-retries' job (scheduler.js wraps
@@ -1475,7 +1484,9 @@ const BillingCron = {
             newPayment = lockOutcome.charged;
           }
         } else {
-          newPayment = await service.chargeOneTime(
+          const preCharge = await guardPreChargeRetryPolicy({ payment, customer, originalMeta });
+          attemptedMethodType = preCharge.attemptedMethodType;
+          const oneTimeArgs = [
             payment.customer_id,
             baseAmount,
             description,
@@ -1484,7 +1495,9 @@ const BillingCron = {
             // scheduled collection, not the customer's own action — its ACH
             // lifecycle notices must stay behind the 8AM-8PM send window.
             { initiated_by: 'machine' },
-          );
+          ];
+          if (preCharge.assertSelectedMethod) oneTimeArgs.push({ assertSelectedMethod: preCharge.assertSelectedMethod });
+          newPayment = await service.chargeOneTime(...oneTimeArgs);
         }
 
       } catch (err) {
@@ -1507,6 +1520,10 @@ const BillingCron = {
               details: { source: 'autopay_retry', code: err.code },
             });
           }
+          continue;
+        }
+        if (err.code === RETRY_POLICY_LOOKUP_FAILED || err.code === RETRY_POLICY_RESCHEDULED) {
+          logger.warn(`[billing-cron] Retry for payment ${payment.id} deferred (${err.code}: ${err.message}); left armed`);
           continue;
         }
         // STRIPE_CHARGED_DB_FAILED — Stripe accepted the retry charge but
@@ -1684,15 +1701,13 @@ const BillingCron = {
             .catch((updateErr) => logger.error(`[billing-cron] Could not supersede retry-attempt row ${err.paymentRecord.id}: ${updateErr.message}`));
         }
 
-        if (newRetryCount >= 3) {
+        const retryEval = await evaluateRetryFailure({ payment, originalMeta, customer, err, newRetryCount, attemptedMethodType });
+        if (retryEval.isFinalFailure) {
           // Final failure — escalate
-          await db('payments')
-            .where({ id: payment.id })
-            .update({
-              retry_count: newRetryCount,
-              next_retry_at: null,
-              failure_reason: `Final retry failed: ${err.message}`,
-            });
+          const { finalRetryCount, failureReason, hardDeclineGraceExpired, isBank, achCapHit, finalLogExtra } = retryEval;
+          await db('payments').where({ id: payment.id }).update({
+            retry_count: finalRetryCount, next_retry_at: null, failure_reason: failureReason,
+          });
 
           const amount = parseFloat(payment.amount).toFixed(2);
 
@@ -1722,7 +1737,7 @@ const BillingCron = {
               purpose: 'payment_failure',
               messageType: 'autopay_retry_final_failed',
               entryPoint: 'autopay_retry_final_failed',
-              paymentId: payment.id, attemptPaymentId: err.paymentRecord?.id, retryCount: newRetryCount,
+              paymentId: payment.id, attemptPaymentId: err.paymentRecord?.id, retryCount: finalRetryCount,
             });
           } catch (smsErr) {
             logger.error(`[billing-cron] Final SMS failed: ${smsErr.message}`);
@@ -1842,27 +1857,25 @@ const BillingCron = {
             settlement_veto: 'a payment settled during the attempt, so service is not paused',
             already_paused: 'an earlier pause stays in place',
           }[pauseOutcome] || 'the pause did not save, so service is not paused';
+          const pauseSummary = {
+            applied: 'Service auto-paused.',
+            settlement_veto: 'Not paused — a payment settled during the attempt.',
+            already_paused: 'Existing pause preserved.',
+          }[pauseOutcome] || 'PAUSE WRITE FAILED — customer is not paused; investigate.';
+          const finalCopy = buildFinalFailureCopy({ err, hardDeclineGraceExpired, isBank, achCapHit, amount, pauseLine, pauseSummary, customer });
           await alertOwner('autopay-exhausted', customer, {
             actions: [(who) => `get an updated card from ${who}`, (who) => `get ${who}'s card updated`],
-            why: `$${amount} failed 3 times and ${pauseLine}.`,
-            text: (name) => `Autopay exhausted: ${name} — $${amount} failed 3x; ${pauseLine}. Last error: ${err.message}`,
-            key: payment.id,
+            why: finalCopy.why, text: finalCopy.ownerText, key: payment.id,
           });
 
           // Create health alert for admin review
           try {
             await insertFencedHealthAlert({
-              customer_id: payment.customer_id,
-              alert_type: 'payment_failure',
-              severity: 'high',
-              title: `Payment failed after 3 retries — $${amount}`,
-              description: `Monthly payment for ${customer.first_name} ${customer.last_name} failed 3 times. ${pauseOutcome === 'applied' ? 'Service auto-paused.' : pauseOutcome === 'settlement_veto' ? 'Not paused — a payment settled during the attempt.' : pauseOutcome === 'already_paused' ? 'Existing pause preserved.' : 'PAUSE WRITE FAILED — customer is not paused; investigate.'} Last error: ${err.message}`,
+              customer_id: payment.customer_id, alert_type: 'payment_failure', severity: 'high',
+              title: finalCopy.alertTitle, description: finalCopy.alertDescription,
               trigger_data: JSON.stringify({
-                payment_id: payment.id,
-                amount: payment.amount,
-                retry_count: newRetryCount,
-                service_paused: pauseOutcome === 'applied',
-                pause_outcome: pauseOutcome,
+                payment_id: payment.id, amount: payment.amount, retry_count: finalRetryCount,
+                service_paused: pauseOutcome === 'applied', pause_outcome: pauseOutcome, ...finalLogExtra,
               }),
             });
           } catch (alertErr) {
@@ -1870,63 +1883,57 @@ const BillingCron = {
           }
 
           await logAutopay(payment.customer_id, 'retry_failed', {
-            amountCents: Math.round(parseFloat(payment.amount) * 100),
-            paymentId: payment.id,
-            details: { source: 'autopay', retry_count: newRetryCount, reason: err.message, final: true, service_paused: pauseOutcome === 'applied', pause_outcome: pauseOutcome },
+            amountCents: Math.round(parseFloat(payment.amount) * 100), paymentId: payment.id,
+            details: { source: 'autopay', retry_count: finalRetryCount, reason: err.message, final: true, service_paused: pauseOutcome === 'applied', pause_outcome: pauseOutcome, ...finalLogExtra },
           });
 
-          logger.warn(`[billing-cron] ESCALATED: customer id=${customer.id} — 3 retries exhausted, pause outcome: ${pauseOutcome}`);
+          logger.warn(`[billing-cron] ESCALATED: customer id=${customer.id} — ladder ended (retries=${finalRetryCount}), pause outcome: ${pauseOutcome}`);
         } else {
-          // Schedule next retry
-          const nextRetry = new Date();
+          // Schedule next retry — or park until Day-6 grace expiry on hard card decline
+          const defaultNextRetry = new Date();
           const delayIndex = Math.min(newRetryCount, RETRY_DELAYS_DAYS.length - 1);
-          nextRetry.setDate(nextRetry.getDate() + RETRY_DELAYS_DAYS[delayIndex]);
+          defaultNextRetry.setDate(defaultNextRetry.getDate() + RETRY_DELAYS_DAYS[delayIndex]);
 
           const emailChoice = await paymentIssueEmailChoice(customer.id);
-          const emailDescriptor = emailChoice !== false && emailChoice !== null
-            ? BillingRetryEmail.pendingDescriptor({
-              customerId: customer.id, paymentId: payment.id, retryDate: nextRetry,
-              preferenceState: emailChoice,
-            })
-            : null;
+          const { retryAt: nextRetry, emailDescriptor, parkedNoRetry, attemptPaymentId, metadataUpdate, logExtra } = await planRetrySchedule({
+            customer, paymentId: payment.id, paymentRecord: err.paymentRecord || payment, originalMeta, err,
+            defaultRetryAt: defaultNextRetry, graceAnchor: graceAnchorForPayment(payment, err), emailChoice,
+            priorAchRetries: retryEval.priorAchRetries,
+          });
 
-          await db('payments')
-            .where({ id: payment.id })
-            .update({
-              retry_count: newRetryCount,
-              next_retry_at: nextRetry.toISOString(),
-              failure_reason: err.message,
-              ...(emailDescriptor ? { metadata: BillingRetryEmail.mergePendingDescriptor(db, emailDescriptor) } : {}),
-            });
+          await db('payments').where({ id: payment.id }).update({
+            retry_count: newRetryCount, next_retry_at: nextRetry.toISOString(), failure_reason: err.message, ...metadataUpdate,
+          });
 
           await logAutopay(payment.customer_id, 'retry_failed', {
-            amountCents: Math.round(parseFloat(payment.amount) * 100),
-            paymentId: payment.id,
-            details: { source: 'autopay', retry_count: newRetryCount, reason: err.message, next_retry_at: nextRetry.toISOString() },
+            amountCents: Math.round(parseFloat(payment.amount) * 100), paymentId: payment.id,
+            details: { source: 'autopay', retry_count: newRetryCount, reason: err.message, next_retry_at: nextRetry.toISOString(), ...logExtra },
           });
 
           const hasPaymentIssueEmailLeg = emailChoice !== false;
-          // Send retry SMS with update-card link
-          try {
-            // Same rule as the final-failure site above: this attempt's
-            // recomputed gross, never the original obligation's.
-            const amountText = resolveSmsAmount(err.paymentRecord?.amount);
-            if (!amountText) throw new Error(`no attempt amount for retry of payment ${payment.id} (paymentRecord ${err.paymentRecord?.id || 'missing'})`);
-            const body = await renderTemplate('autopay_retry_failed',
-              { first_name: customer.first_name, amount: amountText, update_card_url: BILLING_PORTAL_URL },
-              { workflow: 'autopay_retry_failed', entity_type: 'payment', entity_id: payment.id },
-            );
-            await sendBillingSmsIfRendered({
-              customer,
-              body,
-              purpose: 'payment_failure',
-              messageType: 'autopay_retry_failed',
-              entryPoint: 'autopay_retry_failed',
-              paymentId: payment.id, attemptPaymentId: err.paymentRecord?.id, retryCount: newRetryCount,
-              hasEmailLeg: hasPaymentIssueEmailLeg,
-            });
-          } catch (smsErr) {
-            logger.error(`[billing-cron] Retry SMS failed: ${smsErr.message}`);
+          // Send retry SMS with update-card link (skip retry-promising SMS on parked hard declines)
+          if (!parkedNoRetry) {
+            try {
+              // Same rule as the final-failure site above: this attempt's
+              // recomputed gross, never the original obligation's.
+              const amountText = resolveSmsAmount(err.paymentRecord?.amount);
+              if (!amountText) throw new Error(`no attempt amount for retry of payment ${payment.id} (paymentRecord ${err.paymentRecord?.id || 'missing'})`);
+              const body = await renderTemplate('autopay_retry_failed',
+                { first_name: customer.first_name, amount: amountText, update_card_url: BILLING_PORTAL_URL },
+                { workflow: 'autopay_retry_failed', entity_type: 'payment', entity_id: payment.id },
+              );
+              await sendBillingSmsIfRendered({
+                customer,
+                body,
+                purpose: 'payment_failure',
+                messageType: 'autopay_retry_failed',
+                entryPoint: 'autopay_retry_failed',
+                paymentId: payment.id, attemptPaymentId: err.paymentRecord?.id, retryCount: newRetryCount,
+                hasEmailLeg: hasPaymentIssueEmailLeg,
+              });
+            } catch (smsErr) {
+              logger.error(`[billing-cron] Retry SMS failed: ${smsErr.message}`);
+            }
           }
 
           // Same gate swap as the initial-failure path: with the sequence
@@ -1938,7 +1945,13 @@ const BillingCron = {
           // fall back to the transactional notice — dunning never goes
           // email-silent.
           let retryEmailed = false;
-          if (hasPaymentIssueEmailLeg && !emailDescriptor && isEnabled('paymentFailedEnroll')) {
+          if (hasPaymentIssueEmailLeg && !emailDescriptor && parkedNoRetry) {
+            await BillingRetryEmail.sendPaymentFailedNotice({
+              customerId: customer.id, paymentId: attemptPaymentId || payment.id, legacy: true,
+            }).catch((emailErr) => logger.warn(`[billing-cron] Parked payment-failed email failed for payment ${payment.id}: ${emailErr.message}`));
+            retryEmailed = true;
+          }
+          if (hasPaymentIssueEmailLeg && !emailDescriptor && !retryEmailed && isEnabled('paymentFailedEnroll')) {
             const { enrollSequenceFromEvent } = require('./automation-enroll');
             const enrollResult = await enrollSequenceFromEvent({
               templateKey: 'payment_failed',
@@ -2033,6 +2046,7 @@ const BillingCron = {
               superseded_by_retry: true,
             }),
           });
+        await carryBlockedMethodsToProcessingPayment({ payment, newPayment, originalMeta });
       } catch (supersedeErr) {
         logger.error(`[billing-cron] CRITICAL: retry charged (payment ${newPayment?.id}) but supersede update on original ${payment.id} failed: ${supersedeErr.message}`);
         // Minimal fallback: disarm the sweep AND mark the row

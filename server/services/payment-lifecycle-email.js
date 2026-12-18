@@ -14,6 +14,7 @@ const { isDefiniteRejection } = require('./sendgrid-mail');
 const BillingEmailDetails = require('./billing-email-details');
 const { CARD_ON_FILE_REMINDER_CATEGORY } = require('../constants/email-replay-exclusions');
 const { qualifyNotificationLink } = require('./notification-links');
+const { isParkedNoRetryMetadata } = require('./autopay-retry-policy');
 
 const CONTACT_EMAIL = 'contact@wavespestcontrol.com';
 const TRANSACTIONAL_GROUP = 'transactional_required';
@@ -703,6 +704,7 @@ async function sendPaymentRetryNotice({
 } = {}) {
   const payment = paymentId ? await db('payments').where({ id: paymentId }).first() : null;
   if (!payment) return { ok: false, skipped: true, reason: 'payment_not_found' };
+  if (isParkedNoRetryMetadata(payment.metadata)) return { ok: false, skipped: true, reason: 'parked_no_retry' };
   const invoice = await invoiceForPayment(payment, invoiceId);
   // Third-party Bill-To: payer-billed invoices never retry against a homeowner
   // saved card (save-card is suppressed for them), but guard the notice anyway
@@ -838,7 +840,12 @@ function sameCardLabel(a, b) {
 // payments.next_retry_at (billing-cron's RETRY_DELAYS_DAYS ladder writes it),
 // never a computed guess. A pay-page failure the ladder does not retry has no
 // such row, and the answer is '' (the template drops the row).
-async function armedRetryDate({ payment, invoice }) {
+function retryDateIfNotParked(payment, suppressRetryDate = false) {
+  return suppressRetryDate || isParkedNoRetryMetadata(payment?.metadata) ? '' : displayDate(payment?.next_retry_at);
+}
+
+async function armedRetryDate({ payment, invoice, suppressRetryDate = false }) {
+  if (suppressRetryDate || isParkedNoRetryMetadata(payment?.metadata)) return null;
   if (payment?.next_retry_at) return payment.next_retry_at;
   if (!invoice?.id) return null;
   try {
@@ -847,6 +854,8 @@ async function armedRetryDate({ payment, invoice }) {
       .whereNotNull('next_retry_at')
       .where('next_retry_at', '>', new Date())
       .whereRaw(`metadata::jsonb ->> 'invoice_id' = ?`, [invoice.id])
+      .whereRaw("COALESCE((metadata->>'hard_decline_no_retry')::boolean, false) = false")
+      .whereRaw("COALESCE((metadata->>'ach_no_retry')::boolean, false) = false")
       .orderBy('created_at', 'desc')
       .first('next_retry_at');
     return armed?.next_retry_at || null;
@@ -872,6 +881,9 @@ async function sendPaymentFailed({
   amountDueOverride = null,
   idempotencyKey,
   customerInitiated = false,
+  suppressRetryDate = false,
+  emailOnly = false,
+  beforeProviderHandoff,
 } = {}) {
   let invoice = invoiceId ? await db('invoices').where({ id: invoiceId }).first().catch(() => null) : null;
   let payment = paymentId ? await db('payments').where({ id: paymentId }).first().catch(() => null) : null;
@@ -902,7 +914,7 @@ async function sendPaymentFailed({
       ? amountDueOverride
       : (payment?.amount || (invoice ? invoiceAmountDue(invoice) : 0))),
     failed_payment_date: displayDate(payment?.payment_date || payment?.created_at),
-    retry_date: displayDate(payment?.next_retry_at),
+    retry_date: retryDateIfNotParked(payment, suppressRetryDate),
     payment_method_label: method?.last4 ? method.label : '',
   };
   if (BillingEmailDetails.billingEmailDetailsLive()) {
@@ -954,7 +966,7 @@ async function sendPaymentFailed({
     // filters by it); an invoice that is not the customer this email goes to
     // supplies no retry date.
     if (!payload.retry_date && !(customerId && invoice?.customer_id && String(invoice.customer_id) !== String(customerId))) {
-      payload.retry_date = displayDate(await armedRetryDate({ payment, invoice }));
+      payload.retry_date = displayDate(await armedRetryDate({ payment, invoice, suppressRetryDate }));
     }
   }
   const effectiveCustomerId = customerId || invoice?.customer_id || payment?.customer_id;
@@ -975,7 +987,9 @@ async function sendPaymentFailed({
     // Stored on the email row so a provider-block retry keeps the exemption (the retry rail
     // reads it before its dispute-hold check).
     categories: customerInitiated === true ? [CUSTOMER_INITIATED_EMAIL_CATEGORY] : [],
+    beforeProviderHandoff,
   });
+  if (emailOnly) return emailResult;
   // A hold refusal (the ONE retryable COLLECTION_HOLD_DEFER outcome) is a wait, not an unavailable
   // preference read: nothing to retry the webhook for - the Text/App legs below are gated at their own
   // boundary and dunning after the release covers the email.
