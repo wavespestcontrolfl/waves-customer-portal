@@ -894,7 +894,7 @@ async function listSecondLookCandidates({
     if (onlyCurrentPrice && candidate.priceStatus !== 'current') continue;
     const asyncRes = await evaluateAsyncEligibility(est, syncRes, ctx);
     if (!asyncRes.ok) continue;
-    if (onlyCurrentPrice && !(await verifySecondLookCurrentPricing(est)).ok) continue;
+    if (onlyCurrentPrice && !(await verifySecondLookCurrentPricing(est, { throwOnOutage: true })).ok) continue;
     eligible.push(candidate);
   }
 
@@ -1230,7 +1230,7 @@ async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutof
   if (!conversionVerdict.ok) return conversionVerdict;
 
   if (requireCurrentPrice) {
-    const livePriceVerdict = await verifySecondLookCurrentPricing(snap.liveEst);
+    const livePriceVerdict = await verifySecondLookCurrentPricing(snap.liveEst, { throwOnOutage: true });
     if (!livePriceVerdict.ok) return livePriceVerdict;
   }
 
@@ -1476,6 +1476,7 @@ async function processSingleApprove(estimateId, ctx) {
 
   if (ctx.requireCurrentPrice) {
     const livePrice = await verifySecondLookCurrentPricing(previewEst);
+    if (livePrice.infrastructureError) return { estimateId, status: 'failed', reason: livePrice.reason };
     if (!livePrice.ok) return { estimateId, status: 'skipped', reason: livePrice.reason };
   }
 

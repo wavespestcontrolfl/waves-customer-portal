@@ -92,13 +92,25 @@ function parseEstimateDataObj(rawData) {
   return rawData && typeof rawData === 'object' && !Array.isArray(rawData) ? rawData : null;
 }
 
+const firstDefined = (...vals) => vals.find((v) => v !== undefined && v !== null);
+
+function hasQuoteDiscount(data) {
+  const fvd = firstDefined(data.firstVisitDiscount, data.result?.firstVisitDiscount);
+  if (fvd && (typeof fvd !== 'object' || (fvd.enabled !== false && Math.max(positiveNumber(fvd.amount), positiveNumber(fvd.percent)) > 0))) return true;
+  const op = data.operatorPriceAdjustment;
+  if (op && typeof op === 'object' && (positiveNumber(op.value) > 0 || op.waiveSetupFee === true)) return true;
+  return [
+    data.manualDiscount, data.result?.manualDiscount, data.engineResult?.manualDiscount,
+    data.engineInputs?.manualDiscount, data.engineRequest?.options?.manualDiscount,
+  ].some(Boolean);
+}
+
 function buildLiveRepricePayload(rawData) {
   const data = parseEstimateDataObj(rawData);
   if (!data || data.proposal?.enabled === true) return null;
+  if (hasQuoteDiscount(data)) return { discounted: true };
   const fresh = {};
-  if (data.engineRequest && typeof data.engineRequest === 'object') {
-    fresh.engineRequest = JSON.parse(JSON.stringify(data.engineRequest));
-  }
+  if (data.engineRequest && typeof data.engineRequest === 'object') fresh.engineRequest = JSON.parse(JSON.stringify(data.engineRequest));
   if (data.engineInputs && typeof data.engineInputs === 'object') {
     fresh.engineInputs = JSON.parse(JSON.stringify(data.engineInputs));
     delete fresh.engineInputs.fleaSizeBasisStamp;
@@ -113,12 +125,32 @@ function toValidCents(val) {
   return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) : null;
 }
 
+function sameCents(a, b) {
+  const ca = toValidCents(a);
+  const cb = toValidCents(b);
+  return ca !== null && cb !== null && ca === cb;
+}
+
 function totalsMatchLive(saved, live) {
-  return ['annualTotal', 'monthlyTotal', 'onetimeTotal'].every((k) => {
-    const s = toValidCents(saved?.[k]);
-    const l = toValidCents(live?.[k]);
-    return s !== null && l !== null && s === l;
-  });
+  return ['annualTotal', 'monthlyTotal', 'onetimeTotal'].every((k) => sameCents(saved?.[k], live?.[k]));
+}
+
+function firstYearTotalsMatch(savedData, liveResult) {
+  const sRec = firstDefined(savedData?.result?.recurring, savedData?.result?.results?.recurring, {});
+  const lRec = liveResult?.recurring || {};
+  const sY1 = firstDefined(sRec.year1, savedData?.result?.year1Total, sRec.totalAnnual);
+  const lY1 = firstDefined(lRec.year1, liveResult?.year1Total, lRec.totalAnnual);
+  const sFirst = firstDefined(savedData?.result?.firstVisitTotal, sRec.firstVisitTotal, sRec.initialFee);
+  const lFirst = firstDefined(liveResult?.firstVisitTotal, lRec.firstVisitTotal, lRec.initialFee);
+  return sameCents(sY1, lY1) && sameCents(sFirst, lFirst);
+}
+
+function isStandardResidentialPestOnly(v1Input) {
+  if (String(v1Input?.propertyType || 'residential').trim().toLowerCase() !== 'residential') return false;
+  const enabled = Object.entries(v1Input?.services || {})
+    .filter(([, cfg]) => cfg === true || (cfg && typeof cfg === 'object' && cfg.enabled !== false))
+    .map(([k]) => k);
+  return enabled.length === 1 && enabled[0] === 'pest';
 }
 
 function savedTotalsFromEstimate(est) {
@@ -127,39 +159,58 @@ function savedTotalsFromEstimate(est) {
 
 async function recomputeWithUnattendedSettings(fresh, opts) {
   const persistence = require('./admin-estimate-persistence');
-  if (opts?.recomputeFn) return opts.recomputeFn(fresh, opts);
   const pricingEngine = require('./pricing-engine');
   const dbBridge = require('./pricing-engine/db-bridge');
   const baseOpts = { database: opts?.database || db, replaySavedPricingKnobs: false, needsSync: () => false };
   let captured = null;
   try {
     await persistence.serverRecomputeFromEstimateData(fresh, {
-      ...baseOpts,
+      ...baseOpts, ...(opts?.withTrustedCatalogPricing ? { withTrustedCatalogPricing: opts.withTrustedCatalogPricing } : {}),
       generateEstimate: (input) => { captured = input; throw Object.assign(new Error('capture'), { failClosed: true }); },
     });
   } catch (err) {
     if (!captured) throw err;
   }
   if (!captured) return { recomputed: false, reason: 'NO_INPUTS' };
+  if (!isStandardResidentialPestOnly(captured)) return { recomputed: false, reason: 'UNSUPPORTED_AUTO_SERVICE' };
+  if (opts?.recomputeFn) return opts.recomputeFn(fresh, opts);
   const priced = await dbBridge.withSettingsForUnattendedPrice(() => pricingEngine.generateEstimate(captured));
-  if (priced?.priced !== true) return { recomputed: false, reason: `PRICING_SETTINGS_${priced?.reason || 'UNAVAILABLE'}` };
+  if (priced?.priced !== true) return { recomputed: false, reason: `PRICING_SETTINGS_${priced?.reason || 'UNAVAILABLE'}`, infrastructureError: true };
   return persistence.serverRecomputeFromEstimateData(fresh, {
     ...baseOpts, withTrustedCatalogPricing: async () => captured, generateEstimate: () => priced.value,
   });
 }
 
-// Verifies an expired quote's saved totals match CURRENT live DB-backed engine pricing (no legacy replay pins).
+function classifyPricingFailure(res, opts) {
+  if (res?.infrastructureError || res?.reason === 'ENGINE_ERROR') {
+    if (opts?.throwOnOutage) throw Object.assign(new Error('Second-Look live pricing unavailable'), { code: 'PRICING_OUTAGE' });
+    return { ok: false, reason: 'pricing_outage', infrastructureError: true };
+  }
+  if (res?.reason === 'UNSUPPORTED_AUTO_SERVICE') return { ok: false, reason: 'unsupported_auto_service' };
+  const live = res?.recomputed ? res.serverTotals : null;
+  if (!live || Math.max(positiveNumber(live.annualTotal), positiveNumber(live.onetimeTotal)) <= 0) {
+    return { ok: false, reason: 'price_unverifiable' };
+  }
+  return null;
+}
+
+// Verifies an expired quote's saved totals match CURRENT live DB-backed standard residential pest pricing.
 async function verifySecondLookCurrentPricing(est, opts) {
   if (est?.pricing_authority !== 'SERVER') return { ok: false, reason: 'pricing_authority_required' };
   const built = buildLiveRepricePayload(est.estimate_data);
   if (!built) return { ok: false, reason: 'price_unverifiable' };
+  if (built.discounted) return { ok: false, reason: 'discounted_quote' };
   let res;
-  try { res = await recomputeWithUnattendedSettings(built.fresh, opts); } catch { return { ok: false, reason: 'price_unverifiable' }; }
-  const live = res?.recomputed ? res.serverTotals : null;
-  if (!live || Math.max(positiveNumber(live.annualTotal), positiveNumber(live.onetimeTotal)) <= 0) return { ok: false, reason: 'price_unverifiable' };
+  try { res = await recomputeWithUnattendedSettings(built.fresh, opts); } catch {
+    res = { infrastructureError: true };
+  }
+  const failure = classifyPricingFailure(res, opts);
+  if (failure) return failure;
   const blobTotals = require('./admin-estimate-persistence').deriveTotalsFromEstimateData(built.data);
-  if (!totalsMatchLive(savedTotalsFromEstimate(est), live) || !totalsMatchLive(blobTotals, live)) return { ok: false, reason: 'price_outdated' };
-  return { ok: true };
+  const matched = totalsMatchLive(savedTotalsFromEstimate(est), res.serverTotals)
+    && totalsMatchLive(blobTotals, res.serverTotals)
+    && firstYearTotalsMatch(built.data, res.serverResult);
+  return matched ? { ok: true } : { ok: false, reason: 'price_outdated' };
 }
 
 function timestampMs(val) {
@@ -174,7 +225,21 @@ function sameEstimatePricingSnapshot(a, b) {
   if (timestampMs(a.updated_at) !== timestampMs(b.updated_at)) return false;
   const aBuilt = buildLiveRepricePayload(a.estimate_data);
   const bBuilt = buildLiveRepricePayload(b.estimate_data);
-  return Boolean(aBuilt && bBuilt && JSON.stringify(aBuilt.fresh) === JSON.stringify(bBuilt.fresh));
+  return Boolean(aBuilt?.fresh && bBuilt?.fresh && JSON.stringify(aBuilt.fresh) === JSON.stringify(bBuilt.fresh));
+}
+
+// Reuses lead-staleness.js::staleLeadScope so autonomous Win-Back skips leads with future callbacks,
+// recent non-shared-phone activity, or recent quote-wizard repeats.
+async function autoWinbackLeadQuietBlock(conn, lead, now, windowDays = 14) {
+  const nextFollowUpMs = timestampMs(lead?.next_follow_up_at);
+  const clock = resolveClock(now);
+  if (nextFollowUpMs !== null && nextFollowUpMs > clock.getTime()) return 'active_follow_up';
+  const cutoff = new Date(clock.getTime() - positiveNumber(windowDays || 14) * 86400000);
+  const { staleLeadScope } = require('./lead-staleness');
+  const quiet = await staleLeadScope(conn('leads').where('leads.id', lead.id), {
+    now: clock, cutoff, excludeSoftDeleted: true,
+  }).first('leads.id');
+  return quiet ? null : 'active_follow_up';
 }
 
 // Bidirectional guard for onetime-plan-offer.js (reservations + provider handoffs) while GATE_FOLLOWUP_EMAILS_AUTO=true.
@@ -257,7 +322,8 @@ async function runAutoWinback(conn, clock, deps, pinnedNow) {
   if (leadFollowupWinbackLive() !== true) return { skipped: 'queue_gate_off', sent: 0, skippedCount: 0, failed: 0 };
   const winback = deps.winback || require('./lead-followup-queue');
   const queue = await winback.getFollowUpQueue({
-    now: clock, winbackLimit: winback.MAX_WINBACK_BATCH, conn, crossQueueCooldownDays: CROSS_QUEUE_COOLDOWN_DAYS,
+    now: clock, winbackLimit: winback.MAX_WINBACK_BATCH, conn,
+    crossQueueCooldownDays: CROSS_QUEUE_COOLDOWN_DAYS, requireQuietLead: true,
   });
   const leadIds = (queue?.winback || []).map((item) => item.leadId).filter(Boolean);
   if (!leadIds.length) {
@@ -318,7 +384,7 @@ module.exports = {
   MAX_WEEKLY_AUTO_SECOND_LOOK, WEEKLY_WINDOW_DAYS, CROSS_QUEUE_COOLDOWN_DAYS,
   CROSS_QUEUE_EMAIL_TEMPLATES, ACTIVE_EMAIL_STATUSES, AUTO_SECOND_LOOK_ACTOR, AUTO_WINBACK_ACTOR,
   positiveNumber, isAutoFollowupWeekday, countWeeklySecondLookUsed, hasRecentCrossQueueMarketingEmail,
-  planOfferCrossQueueGuard, checkAutoSecondLookGates,
+  planOfferCrossQueueGuard, checkAutoSecondLookGates, autoWinbackLeadQuietBlock,
   verifySecondLookCurrentPricing, sameEstimatePricingSnapshot,
   lockWeeklySecondLookCap, checkSecondLookCrossQueue, checkAutoSecondLookClaimGuards,
   runWeeklyAutoFollowupEmails, runAutoFollowupEmailsTick,

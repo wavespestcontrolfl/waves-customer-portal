@@ -27,6 +27,7 @@ const {
   countWeeklySecondLookUsed,
   hasRecentCrossQueueMarketingEmail,
   planOfferCrossQueueGuard,
+  autoWinbackLeadQuietBlock,
   verifySecondLookCurrentPricing,
   sameEstimatePricingSnapshot,
   runWeeklyAutoFollowupEmails,
@@ -146,6 +147,7 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
       winbackLimit: 20,
       conn,
       crossQueueCooldownDays: CROSS_QUEUE_COOLDOWN_DAYS,
+      requireQuietLead: true,
     });
     expect(winback.approveAndSendWinback).toHaveBeenCalledWith({
       leadIds: ['22222222-2222-4222-8222-222222222222'],
@@ -445,6 +447,7 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
       replaySavedPricingKnobs: false,
       withTrustedCatalogPricing: async (i) => i,
     });
+    const pricingOpts = { recomputeFn: recomputeLive, withTrustedCatalogPricing: async (i) => i };
 
     // 1. Obsolete 8,000 sq ft v4.2 quote saved at $128/visit ($512/yr) must be rejected as price_outdated.
     const obsoleteEst = {
@@ -458,15 +461,15 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
         result: { recurring: { totalAnnual: 512, totalMonthly: 42.67 }, oneTime: { total: 0 } },
       },
     };
-    expect(await verifySecondLookCurrentPricing(obsoleteEst, { recomputeFn: recomputeLive }))
+    expect(await verifySecondLookCurrentPricing(obsoleteEst, pricingOpts))
       .toEqual({ ok: false, reason: 'price_outdated' });
 
     // 2. Non-SERVER authority rejected.
-    expect(await verifySecondLookCurrentPricing({ ...obsoleteEst, pricing_authority: 'CLIENT_FALLBACK' }, { recomputeFn: recomputeLive }))
+    expect(await verifySecondLookCurrentPricing({ ...obsoleteEst, pricing_authority: 'CLIENT_FALLBACK' }, pricingOpts))
       .toEqual({ ok: false, reason: 'pricing_authority_required' });
 
     // 3. Unverifiable quote with no replayable inputs rejected.
-    expect(await verifySecondLookCurrentPricing({ pricing_authority: 'SERVER', annual_total: 512, estimate_data: {} }, { recomputeFn: recomputeLive }))
+    expect(await verifySecondLookCurrentPricing({ pricing_authority: 'SERVER', annual_total: 512, estimate_data: {} }, pricingOpts))
       .toEqual({ ok: false, reason: 'price_unverifiable' });
 
     // 4. One-cent discrepancy rejected (exact integer cents, never loose tolerance).
@@ -477,10 +480,44 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
       onetime_total: live.serverTotals.onetimeTotal,
       estimate_data: { engineInputs, result: live.serverResult },
     };
-    expect(await verifySecondLookCurrentPricing(offByOneCent, { recomputeFn: recomputeLive }))
+    expect(await verifySecondLookCurrentPricing(offByOneCent, pricingOpts))
       .toEqual({ ok: false, reason: 'price_outdated' });
 
-    // 5. Quote matching today's exact live engine totals passes.
+    // 5. Expired first-visit discount ($50 off first year) rejected as discounted_quote or price_outdated.
+    const discountedEst = {
+      pricing_authority: 'SERVER',
+      pricing_version: 'v4.2',
+      annual_total: live.serverTotals.annualTotal,
+      monthly_total: live.serverTotals.monthlyTotal,
+      onetime_total: live.serverTotals.onetimeTotal,
+      estimate_data: {
+        engineInputs,
+        firstVisitDiscount: { enabled: true, amount: 50 },
+        result: {
+          ...live.serverResult,
+          recurring: { ...live.serverResult.recurring, year1: live.serverResult.recurring.year1 - 50 },
+        },
+      },
+    };
+    expect(await verifySecondLookCurrentPricing(discountedEst, pricingOpts))
+      .toEqual({ ok: false, reason: 'discounted_quote' });
+
+    // 6. Non-pest service (mosquito) excluded from unattended standard-pest pricing automation.
+    const mosquitoEst = {
+      pricing_authority: 'SERVER',
+      pricing_version: 'v4.2',
+      annual_total: 765,
+      monthly_total: 63.75,
+      onetime_total: 0,
+      estimate_data: {
+        engineInputs: { homeSqFt: 2500, propertyType: 'residential', services: { mosquito: { enabled: true } } },
+        result: { recurring: { totalAnnual: 765, totalMonthly: 63.75 }, oneTime: { total: 0 } },
+      },
+    };
+    expect(await verifySecondLookCurrentPricing(mosquitoEst, pricingOpts))
+      .toEqual({ ok: false, reason: 'unsupported_auto_service' });
+
+    // 7. Quote matching today's exact live engine totals passes.
     const currentEst = {
       pricing_authority: 'SERVER',
       pricing_version: 'v4.2',
@@ -490,10 +527,10 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
       updated_at: new Date('2026-12-18T15:00:00.100Z'),
       estimate_data: { engineInputs, result: live.serverResult },
     };
-    expect(await verifySecondLookCurrentPricing(currentEst, { recomputeFn: recomputeLive }))
+    expect(await verifySecondLookCurrentPricing(currentEst, pricingOpts))
       .toEqual({ ok: true });
 
-    // 6. sameEstimatePricingSnapshot catches same-second millisecond edits and estimate_data input changes.
+    // 8. sameEstimatePricingSnapshot catches same-second millisecond edits and estimate_data input changes.
     expect(sameEstimatePricingSnapshot(currentEst, { ...currentEst })).toBe(true);
     expect(sameEstimatePricingSnapshot(currentEst, { ...currentEst, updated_at: new Date('2026-12-18T15:00:00.250Z') })).toBe(false);
     expect(sameEstimatePricingSnapshot(currentEst, {
@@ -502,7 +539,7 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
     })).toBe(false);
   });
 
-  test('verifySecondLookCurrentPricing fails closed when unattended DB pricing settings cannot load', async () => {
+  test('verifySecondLookCurrentPricing signals infrastructureError=true when unattended DB pricing settings cannot load', async () => {
     const dbBridge = require('../services/pricing-engine/db-bridge');
     const spy = jest.spyOn(dbBridge, 'withSettingsForUnattendedPrice').mockResolvedValue({ priced: false, reason: 'not_loaded' });
     try {
@@ -515,10 +552,19 @@ describe('GATE_FOLLOWUP_EMAILS_AUTO & autonomous weekly follow-up runner', () =>
           engineInputs: { homeSqFt: 2000, propertyType: 'residential', services: { pest: { enabled: true, frequency: 'quarterly' } } },
         },
       };
-      expect(await verifySecondLookCurrentPricing(est)).toEqual({ ok: false, reason: 'price_unverifiable' });
+      expect(await verifySecondLookCurrentPricing(est, { withTrustedCatalogPricing: async (i) => i }))
+        .toEqual({ ok: false, reason: 'pricing_outage', infrastructureError: true });
       expect(spy).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
     }
+  });
+
+  test('autoWinbackLeadQuietBlock skips leads with future scheduled callbacks before DB query', async () => {
+    const conn = jest.fn(() => { throw new Error('must short-circuit on future callback'); });
+    const now = new Date('2026-12-18T15:00:00Z');
+    const blocked = await autoWinbackLeadQuietBlock(conn, { id: 'lead-1', next_follow_up_at: '2026-12-20T14:00:00Z' }, now);
+    expect(blocked).toBe('active_follow_up');
+    expect(conn).not.toHaveBeenCalled();
   });
 });

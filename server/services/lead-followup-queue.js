@@ -17,7 +17,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { leadFollowupWinbackLive, followupEmailsAutoLive } = require('../config/feature-gates');
-const { hasRecentCrossQueueMarketingEmail } = require('./followup-emails-auto');
+const { hasRecentCrossQueueMarketingEmail, autoWinbackLeadQuietBlock } = require('./followup-emails-auto');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { CUSTOMER_STAGES } = require('./customer-stages');
 const { NON_LIVE_APPOINTMENT_STATUSES } = require('./estimate-conversion-guard');
@@ -523,6 +523,7 @@ async function winbackEmailBlockReason(conn, lead, email, now, opts = {}) {
     || await mailboxPrefsWinbackBlock(conn, lead.customer_id, email)
     || await customerWinbackBlock(conn, lead.customer_id, email)
     || await estimateAndCooldownWinbackBlock(conn, lead, email, now, opts)
+    || (opts.requireQuietLead ? await autoWinbackLeadQuietBlock(conn, lead, now, WINBACK_MIN_AGE_DAYS) : null)
     || await crossQueueWinbackBlock(conn, email, now, opts.crossQueueCooldownDays);
 }
 
@@ -561,7 +562,7 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
       'l.id', 'l.customer_id', 'l.estimate_id', 'l.first_name', 'l.last_name',
       'l.phone', 'l.email', 'l.status', 'l.lost_reason', 'l.converted_at',
       'l.is_commercial', 'l.service_interest', 'l.service_key', 'l.extracted_data',
-      'l.city', 'l.created_at',
+      'l.city', 'l.next_follow_up_at', 'l.created_at',
     );
 
   const eligible = [];
@@ -605,12 +606,12 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
   };
 }
 
-async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_BATCH, conn = db, crossQueueCooldownDays = 0 } = {}) {
+async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_BATCH, conn = db, crossQueueCooldownDays = 0, requireQuietLead = false } = {}) {
   const [hotClicks, staleDrafts, quietCallers, winback] = await Promise.all([
     loadHotClicksBucket(conn, now),
     loadStaleDraftsBucket(conn, now),
     loadQuietCallersBucket(conn, now),
-    loadWinbackBucket(conn, now, winbackLimit, { crossQueueCooldownDays }),
+    loadWinbackBucket(conn, now, winbackLimit, { crossQueueCooldownDays, requireQuietLead }),
   ]);
   return {
     winbackGateLive: leadFollowupWinbackLive() === true,
@@ -691,7 +692,7 @@ async function mintWinbackQuoteUrl(lead) {
 const WINBACK_LEAD_COLS = Object.freeze([
   'id', 'customer_id', 'estimate_id', 'first_name', 'last_name', 'phone', 'email',
   'status', 'lost_reason', 'converted_at', 'is_commercial', 'service_interest', 'service_key',
-  'extracted_data', 'created_at',
+  'extracted_data', 'next_follow_up_at', 'created_at',
 ]);
 
 async function claimWinbackLead(conn, { leadId, actor, batchKey, now, crossQueueCooldownDays = 0, requireAutoGate = false }) {
@@ -713,7 +714,7 @@ async function claimWinbackLead(conn, { leadId, actor, batchKey, now, crossQueue
     if (!email) return { skipped: 'no_email' };
 
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`lead_followup_winback:${email}`]);
-    const blocked = await winbackEmailBlockReason(trx, lead, email, now, { crossQueueCooldownDays });
+    const blocked = await winbackEmailBlockReason(trx, lead, email, now, { crossQueueCooldownDays, requireQuietLead: Boolean(requireAutoGate) });
     if (blocked) return { skipped: blocked };
 
     const track = classifyTrack(lead);
@@ -746,7 +747,9 @@ async function winbackBoundaryReason(conn, leadId, expectedEmail, claimId, { cro
   const freshLead = await conn('leads').where({ id: leadId }).whereNull('deleted_at').first(...WINBACK_LEAD_COLS);
   if (!freshLead) return 'lead_deleted';
   if (normalizeEmail(freshLead.email) !== expectedEmail) return 'email_changed';
-  const blocked = await winbackEmailBlockReason(conn, freshLead, expectedEmail, new Date(), { excludeClaimId: claimId, crossQueueCooldownDays });
+  const blocked = await winbackEmailBlockReason(conn, freshLead, expectedEmail, new Date(), {
+    excludeClaimId: claimId, crossQueueCooldownDays, requireQuietLead: Boolean(requireAutoGate),
+  });
   return blocked || winbackGateBlockReason(requireAutoGate);
 }
 
