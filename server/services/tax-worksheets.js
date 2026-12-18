@@ -118,12 +118,29 @@ function dr15DueDate(periodEnd) {
 // column 1. A return is on time only when it is filed AND its tax is paid by
 // the due date: `filedOn` and `paidOn` come from the filing calendar row, and
 // a missing one is judged from `today`.
-function dr15Lines({ revenue, collected, reversed, dueDate, today, filedOn = null, paidOn = null }) {
+function dr15Notes({ skipped, late, dueDate }) {
+  if (skipped) {
+    return {
+      allowance_note: 'Not required: this filing period is marked skipped.',
+      penalty_note: 'None: this filing period is marked skipped.',
+    };
+  }
+  return {
+    allowance_note: late
+      ? `None: the return is past its ${dueDate} due date.`
+      : `If you e-file and pay by ${dueDate}: 2.5% of the first $1,200 of tax, $30 at most.`,
+    penalty_note: late
+      ? 'Late: 10% of the tax due, at least $50 even with no tax due. DOR can waive it on request.'
+      : `None if you file and pay by ${dueDate}.`,
+  };
+}
+
+function dr15Lines({ revenue, collected, reversed, dueDate, today, filedOn = null, paidOn = null, skipped = false }) {
   const grossSales = round2(revenue + reversed.taxable);
   const taxDue = round2(Math.max(0, collected.tax - reversed.tax));
   const excessDeduction = round2(Math.max(0, reversed.tax - collected.tax));
-  const late = (filedOn || today) > dueDate || (taxDue > 0 && (paidOn || today) > dueDate);
-  const allowance = late ? 0 : round2(ALLOWANCE_RATE * Math.min(taxDue, ALLOWANCE_TAX_CAP));
+  const late = !skipped && ((filedOn || today) > dueDate || (taxDue > 0 && (paidOn || today) > dueDate));
+  const allowance = (skipped || late) ? 0 : round2(ALLOWANCE_RATE * Math.min(taxDue, ALLOWANCE_TAX_CAP));
   const penalty = late ? round2(Math.max(PENALTY_MIN, PENALTY_RATE * taxDue)) : 0;
   return {
     late,
@@ -138,14 +155,9 @@ function dr15Lines({ revenue, collected, reversed, dueDate, today, filedOn = nul
       surtax_collected: round2(collected.surtax),
       collection_allowance: allowance,
       penalty,
-      amount_due: round2(taxDue - allowance + penalty),
+      amount_due: skipped ? 0 : round2(taxDue - allowance + penalty),
     },
-    allowance_note: late
-      ? `None: the return is past its ${dueDate} due date.`
-      : `If you e-file and pay by ${dueDate}: 2.5% of the first $1,200 of tax, $30 at most.`,
-    penalty_note: late
-      ? 'Late: 10% of the tax due, at least $50 even with no tax due. DOR can waive it on request.'
-      : `None if you file and pay by ${dueDate}.`,
+    ...dr15Notes({ skipped, late, dueDate }),
   };
 }
 
@@ -163,6 +175,12 @@ function filingOut(row) {
   };
 }
 
+function filingDatesForSheet(filing) {
+  if (!filing) return { filedOn: null, paidOn: null, skipped: false };
+  const filedOn = ['filed', 'paid'].includes(filing.status) ? (filing.filed_date || filing.paid_date) : null;
+  return { filedOn, paidOn: filing.paid_date || null, skipped: filing.status === 'skipped' };
+}
+
 async function salesTaxSheet({ kind = 'month', year, index } = {}) {
   const period = periodFor(kind, year, index);
   const today = etDateString();
@@ -173,11 +191,9 @@ async function salesTaxSheet({ kind = 'month', year, index } = {}) {
     db('tax_filing_calendar').where({ filing_type: 'dr15_sales_tax', period_label: period.label }).first(),
   ]);
   const filing = filingOut(filingRow);
-  const filedOn = filing && ['filed', 'paid'].includes(filing.status) ? (filing.filed_date || filing.paid_date) : null;
-  const paidOn = filing?.paid_date || null;
   const dueDate = dr15DueDate(period.end);
   const revenue = Number(pnl.revenue?.total) || 0;
-  const sheet = dr15Lines({ revenue, collected: legs.collected, reversed: legs.reversed, dueDate, today, filedOn, paidOn });
+  const sheet = dr15Lines({ revenue, collected: legs.collected, reversed: legs.reversed, dueDate, today, ...filingDatesForSheet(filing) });
   const { gross_sales: grossSales, taxable_amount: taxable } = sheet.lines;
   const warnings = [
     period.end >= today && { code: 'in_progress', text: `This period runs to ${period.end}; the figures will change.` },

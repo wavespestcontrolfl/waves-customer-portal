@@ -76,12 +76,12 @@ router.get('/dashboard', async (req, res, next) => {
     // item and both groups always have room.
     const [overdueDeadlines, upcomingDeadlines] = await Promise.all([
       db('tax_filing_calendar')
-        .whereNotIn('status', ['filed', 'paid'])
+        .whereNotIn('status', CLOSED_FILING_STATUSES)
         .where('due_date', '<', db.fn.now())
         .orderBy('due_date', 'desc').limit(3)
         .catch(() => []),
       db('tax_filing_calendar')
-        .whereNotIn('status', ['filed', 'paid'])
+        .whereNotIn('status', CLOSED_FILING_STATUSES)
         .where('due_date', '>=', db.fn.now())
         .orderBy('due_date', 'asc').limit(5)
         .catch(() => []),
@@ -788,8 +788,9 @@ router.get('/filings', async (req, res, next) => {
 
 // The statuses tax_filing_calendar uses (its migration comment and the Filing calendar tab). `paid`
 // must match exactly: paidDeposits in payroll-form-figures.js counts only 'paid'.
-const FILING_STATUSES = ['upcoming', 'prepared', 'filed', 'paid', 'late'];
+const FILING_STATUSES = ['upcoming', 'prepared', 'filed', 'paid', 'late', 'skipped'];
 const DONE_FILING_STATUSES = ['filed', 'paid'];
+const CLOSED_FILING_STATUSES = ['filed', 'paid', 'skipped'];
 
 // Checks the request's own fields, before the row is read. Trims update.confirmation_number in place.
 function filingFieldProblem(update) {
@@ -805,21 +806,34 @@ function filingFieldProblem(update) {
 }
 
 // Server-enforced rules for a row moving to filed or paid, or getting an amount paid. Returns the 400 text, or null.
-// A payroll row (source_key payroll:) needs a confirmation number, the request's or the stored one.
+// A payroll row (source_key payroll:) needs a confirmation number, the request's or the stored one, and cannot be skipped.
 // A paid filing MUST carry a valid amount (codex r4-push P1): the quarterly estimate credits SUM(amount_paid) of
 // paid rows, and an amount-less paid row silently credits $0 and re-bills the installment. Explicit null/blank is
 // rejected BEFORE coercion (Number(null) is 0, r5-push P1): the merged row needs a real amount whether the request
 // changes status, the amount, or both. The client prompt is a convenience, not the gate.
+function payrollFilingProblem(update, current, movesToDone) {
+  if (!String(current.source_key || '').startsWith('payroll:')) return null;
+  if (update.status === 'skipped') return 'payroll filings cannot be marked skipped';
+  if (!movesToDone) return null;
+  const conf = update.confirmation_number !== undefined ? update.confirmation_number : current.confirmation_number;
+  return (typeof conf === 'string' && conf.trim()) ? null : 'confirmationNumber is required to mark a payroll filing filed or paid';
+}
+
 function filingUpdateProblem(update, current, movesToDone) {
-  if (movesToDone && String(current.source_key || '').startsWith('payroll:')) {
-    const conf = update.confirmation_number !== undefined ? update.confirmation_number : current.confirmation_number;
-    if (!(typeof conf === 'string' && conf.trim())) return 'confirmationNumber is required to mark a payroll filing filed or paid';
-  }
+  const payrollErr = payrollFilingProblem(update, current, movesToDone);
+  if (payrollErr) return payrollErr;
   const mergedStatus = update.status !== undefined ? update.status : current.status;
   if (mergedStatus !== 'paid' || !(update.status === 'paid' || update.amount_paid !== undefined)) return null;
   const amtSource = update.amount_paid !== undefined ? update.amount_paid : current.amount_paid;
   const amt = amtSource === null || amtSource === '' ? NaN : Number(amtSource);
   return Number.isFinite(amt) && amt >= 0 ? null : 'amountPaid is required when marking a filing paid — future estimates credit it';
+}
+
+function closeFilingReminderBells(id, status) {
+  const reminders = require('../services/tax-deadline-reminders');
+  return status === 'skipped'
+    ? reminders.closeBellsForFiling(id, { resolution: 'The filing was marked skipped' })
+    : reminders.closeBellsForFiling(id);
 }
 
 router.put('/filings/:id', async (req, res, next) => {
@@ -834,10 +848,10 @@ router.put('/filings/:id', async (req, res, next) => {
     for (const [k, col] of Object.entries(map)) { if (fields[k] !== undefined) update[col] = fields[k]; }
     const fieldProblem = filingFieldProblem(update);
     if (fieldProblem) return res.status(400).json({ error: fieldProblem });
-    const movesToDone = update.status !== undefined && DONE_FILING_STATUSES.includes(update.status);
-    let current = null;
-    if (movesToDone || update.status === 'paid' || update.amount_paid !== undefined) {
-      current = await db('tax_filing_calendar').where({ id: req.params.id }).first();
+    const movesToDone = DONE_FILING_STATUSES.includes(update.status);
+    const closesBells = CLOSED_FILING_STATUSES.includes(update.status);
+    if (closesBells || update.amount_paid !== undefined) {
+      const current = await db('tax_filing_calendar').where({ id: req.params.id }).first();
       if (!current) return res.status(404).json({ error: 'Filing not found' });
       const problem = filingUpdateProblem(update, current, movesToDone);
       if (problem) return res.status(400).json({ error: problem });
@@ -845,10 +859,7 @@ router.put('/filings/:id', async (req, res, next) => {
       if (update.status === 'paid' && update.paid_date === undefined && !current.paid_date) update.paid_date = etDateString();
     }
     await db('tax_filing_calendar').where({ id: req.params.id }).update(update);
-    // A marked row's reminder bells are done.
-    if (movesToDone) {
-      await require('../services/tax-deadline-reminders').closeBellsForFiling(req.params.id);
-    }
+    if (closesBells) await closeFilingReminderBells(req.params.id, update.status);
     res.json({ success: true });
   } catch (err) { next(err); }
 });

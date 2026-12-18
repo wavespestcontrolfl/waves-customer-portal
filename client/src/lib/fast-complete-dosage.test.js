@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyPropertySizedPestRows,
   largeHomePestChip,
+  pestTankTierForProperty,
+  productSizingBadge,
   servicedOrActiveStationCount,
   suggestedSpecialtyDose,
   suggestedStationBaitDose,
@@ -105,5 +108,30 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
       { productId: 'trelona-cart', perStation: 2, unit: 'each' },
       count,
     )).toEqual({ amount: '4', unit: 'each', label: '2 serviced/active × 2' });
+  });
+
+  it('sizes General Pest tank mix from home sq ft + linear perimeter feet and displays both on the badge', () => {
+    // 2,500 sq ft ranch with 265 ft sprawling perimeter upsizes from 4 gal to 6 gal
+    const tierBoth = pestTankTierForProperty({ homeSqft: 2500, linearFtPerimeter: 265 });
+    expect(tierBoth.known).toBe(true);
+    expect(tierBoth.gal).toBe(6);
+
+    // Linear perimeter alone sizes even when homeSqft is missing
+    const tierLinearOnly = pestTankTierForProperty({ homeSqft: null, linearFtPerimeter: 215 });
+    expect(tierLinearOnly.known).toBe(true);
+    expect(tierLinearOnly.gal).toBe(4);
+
+    const rows = [
+      { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '1.6', amountUnit: 'fl_oz' },
+      { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '2.5', amountUnit: 'fl_oz' },
+    ];
+    const sized = applyPropertySizedPestRows(rows, { homeSqft: 2500, linearFtPerimeter: 265 });
+    expect(sized[0].totalAmount).toBe('2.4');
+    expect(sized[1].totalAmount).toBe('3.75');
+    expect(productSizingBadge({
+      houseMix: true,
+      rows: sized,
+      dosageHints: { homeSqft: 2500, linearFtPerimeter: 265 },
+    })).toEqual({ text: 'Auto · 6 gal · 2,500 sq ft · 265 ft perimeter', unknown: false });
   });
 });

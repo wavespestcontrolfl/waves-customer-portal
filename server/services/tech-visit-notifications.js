@@ -292,6 +292,13 @@ function pushDetail(parts) {
   return [whoLine(parts), whenWhereLine(parts), was].filter(Boolean).join('\n');
 }
 
+function trackingPushBody({ name, service, when }) {
+  return fitBody([name, service, when].filter(Boolean).join(' · '));
+}
+function trackingPushUrl(visitId) {
+  return visitId ? `/admin/today?visit=${encodeURIComponent(`row:${visitId}`)}` : '/admin/today';
+}
+
 // A push's detail lines stay well inside the providers' 4 KB payload (APNs,
 // FCM) with its title and keys: past the budget it is cut, with "…".
 const BODY_BYTE_BUDGET = 1500;
@@ -636,15 +643,14 @@ async function newerCardExists(notice, conn) {
 // A tech who left field work since the card hears nothing (stillAssignable).
 // `liveBody()`, when given, is the details as the visit reads at this
 // recheck (the row checkCurrent just read), or null to keep the written one.
-async function pushCard(notice, { checkCurrent = null, liveBody = null } = {}) {
+async function pushCard(notice, { checkCurrent = null, liveBody = null, failClosedOnError = false } = {}) {
   try {
     const PushService = require('./push-notifications');
     let stale = false;
     const push = {
       title: notice.pushTitle,
-      // A tracking notice carries no detail: its push stays one line.
       body: notice.pushBody || '',
-      url: '/tech',
+      url: notice.url || '/tech',
       tag: `visit-${notice.visitId}`,
       priority: 'high',
     };
@@ -655,13 +661,17 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null } = {}) {
         if (checkCurrent && (await checkCurrent(db)) === false) stale = true;
         else if (notice.cardId && await newerCardExists(notice, db)) stale = true;
         else if (!(await stillAssignable(notice.technicianId, db))) stale = true;
-        else if (push.body) {
-          const live = liveBody ? liveBody() : null;
-          if (live) push.body = live;
-          verified = await namedDevices(notice.technicianId, db);
+        else {
+          const live = liveBody ? await liveBody(db) : null;
+          if (live !== null && live !== undefined) push.body = live;
+          if (push.body) verified = await namedDevices(notice.technicianId, db);
         }
       } catch (err) {
         push.body = '';
+        if (failClosedOnError) {
+          logger.warn(`[tech-visit-notifications] push recheck failed for visit ${notice.visitId} (${errorTag(err)}); skipping tracking push`);
+          return false;
+        }
         logger.warn(`[tech-visit-notifications] push recheck failed for visit ${notice.visitId} (${errorTag(err)}); sending the first line only`);
         return true;
       }
@@ -1338,6 +1348,21 @@ async function flushBundledPushes({ now = new Date() } = {}) {
   }
 }
 
+// Owner 2026-12-18: generic push title/URL; verified Waves Admin iOS devices get customer details in body.
+function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
+  if (!row) return null;
+  const p = payload || {};
+  const promisedWindow = p.promised_window || null;
+  return {
+    technicianId, visitId, stage, promisedWindow,
+    promisedStartAt: promisedWindow ? promisedWindow.start_at || null : null,
+    pushTitle: stage === 2 ? 'A visit needs an arrival check' : 'Arrival window ending soon',
+    pushBody: trackingPushBody({ name: p.customer_full_name || null, service: p.service_type || null, when: p.when || null }),
+    url: trackingPushUrl(visitId),
+    cardId: (typeof row === 'object' ? row.id : row) || null,
+  };
+}
+
 // Follow-through shares the staff notification and push paths. Its live
 // card is rendered by the shared feed, so it needs no separate Got it tap.
 async function recordTrackingNotice(trx, { visitId, technicianId, stage, dedupeKey, message, payload }) {
@@ -1375,17 +1400,26 @@ async function recordTrackingNotice(trx, { visitId, technicianId, stage, dedupeK
       .returning('id');
     row = revived;
   }
-  // GENERIC on the push, unlike the visit-change pushes above: the owner's
-  // 2026-11-18 ruling put the customer, the time and the street on those
-  // pushes only and left this one as it was. The customer name and promised
-  // window ride on the durable card instead (payload.customer_name /
-  // payload.when, rendered by the feed), so a tech with more than one open
-  // stop still knows which visit this is as soon as they are authenticated
-  // (codex P1 round 5, correcting the round-1 fix that put the name in the
-  // push title).
-  const pushTitle = stage === 2 ? 'A visit needs an arrival check' : 'A visit window is underway';
-  // cardId: the push recheck's newer-card comparison (newerCardExists).
-  return row ? { technicianId, visitId, pushTitle, cardId: (row && typeof row === 'object' ? row.id : row) || null } : null;
+  return trackingNoticeMeta({ row, technicianId, visitId, stage, payload });
+}
+
+// Tracking push delivery: re-runs checkCurrent at each device's provider
+// boundary, fails CLOSED on recheck errors (never sends an unverified tracking
+// push), and refreshes the verified-device body from the current visit row
+// while keeping the immutable promised window text.
+function pushTrackingNotice(notice, { checkCurrent = null, liveBody = null } = {}) {
+  const refreshBody = liveBody || (notice?.promisedWindow
+    ? async (conn) => {
+      const row = await loadVisit(notice.visitId, conn);
+      if (!row || String(row.technician_id || '') !== String(notice.technicianId || '')) return '';
+      return trackingPushBody({
+        name: customerFullName(row),
+        service: row.service_type || null,
+        when: formatPromisedWindow(notice.promisedWindow.start_at, notice.promisedWindow.end_at),
+      });
+    }
+    : null);
+  return pushCard(notice, { checkCurrent, liveBody: refreshBody, failClosedOnError: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -1678,12 +1712,15 @@ module.exports = {
   // device's provider boundary so an arrival/completion/reassignment that
   // commits while the push is under way is never followed by a stale
   // tracking push.
-  pushTrackingNotice: (notice, { checkCurrent = null } = {}) => pushCard(notice, { checkCurrent }),
+  pushTrackingNotice,
   // Reused by no-show-detector.js so a tracking notice reads the same "who
   // / when" a visit_* card does, instead of a second date formatter.
   formatWhen,
   formatPromisedWindow,
   customerLabel,
+  customerFullName,
+  trackingPushBody,
+  trackingPushUrl,
   GATE,
   KINDS,
   isEnabled: enabled,

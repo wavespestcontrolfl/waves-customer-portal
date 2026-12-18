@@ -66,6 +66,7 @@ const BillingModeRules = require('../billing-mode-rules');
 const { resolveBillingLane } = require('../billing-lane');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('../visit-outcomes');
 const { tryLockCustomerPaymentMethods } = require('../../utils/payment-method-lock');
+const { formatBlockingPricedVisits } = require('./safety-guards');
 
 const BILLING_EDIT_FIELDS = ['billing_mode', 'per_application_fee'];
 // decimal(10,2) — migration 20260709000010.
@@ -102,7 +103,7 @@ function feeWords(fee) {
   return Number(fee) > 0 ? money(fee) : 'none on file';
 }
 
-const refuse = (error, code) => ({ error, code });
+const refuse = (error, code, extra = null) => (extra ? { error, code, ...extra } : { error, code });
 
 // The per-application fee the card would write: a positive dollar amount with
 // at most two decimals that fits the column. Anything else is refused.
@@ -594,7 +595,8 @@ async function billingEditRefusal(dbh, customerId, row, fields, visits, facts = 
   if (rootRefusal) return rootRefusal;
   const priced = pricedVisitCount(visits);
   if (priced > 0) {
-    return refuse(`This customer has ${plural(priced, 'upcoming visit', 'upcoming visits')} with a price, a prepayment or an invoice. The bar changes the billing type only when no upcoming visit carries one, so it can\'t do this from here. Nothing was changed.`, 'billing_visits_priced');
+    const { detailClause, blockingVisits } = formatBlockingPricedVisits(visits, (v) => hasOwnBilling(v) || v.sibling_invoice_id);
+    return refuse(`This customer has ${plural(priced, 'upcoming visit', 'upcoming visits')} with a price, a prepayment or an invoice. The bar changes the billing type only when no upcoming visit carries one, so it can\'t do this from here.${detailClause} Nothing was changed.`, 'billing_visits_priced', { blocking_visits: blockingVisits });
   }
   const voidHeld = visits.find((v) => v.void_hold_invoice_id);
   if (voidHeld) {

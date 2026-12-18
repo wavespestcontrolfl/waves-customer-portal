@@ -9,7 +9,7 @@ import {
   detectCurrentPestTankGal,
   largeHomePestChip,
   pestTankPatchesForGallons,
-  pestTankTierForHomeSqft,
+  pestTankTierForProperty,
   productSizingBadge,
   topchoiceLimitNote,
 } from '../../lib/fast-complete-dosage';
@@ -39,7 +39,7 @@ export function TopchoiceLimitNotice({ note }) {
 export function PestTankSwitcher({ rows, dosageHints, locked, onScale }) {
   if (!Array.isArray(rows) || !rows.length) return null;
   const currentGal = detectCurrentPestTankGal(rows);
-  const tier = pestTankTierForHomeSqft(dosageHints?.homeSqft);
+  const tier = pestTankTierForProperty(dosageHints);
   return (
     <div className="tech-speed-chips" role="group" aria-label="Tank size">
       {PEST_TANK_TIERS.map((option) => {

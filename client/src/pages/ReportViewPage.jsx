@@ -90,6 +90,7 @@ import {
   normalizeServiceCoverage,
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
+import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
 
 export {
   formatDate,
@@ -4456,6 +4457,70 @@ function LawnWateringBannerSlot({ isLawnReport, data, mode }) {
   );
 }
 
+function PestLeadReportView({
+  data, mode, token, dynamicContext, reportSections, nextSameServiceLabel, recordedFindingsList, reviewAskOnTop,
+  visitTimelineServiceType, normalizedVisitTimeline, orderedProofMoments,
+}) {
+  const serviceLabel = serviceDisplayName(data);
+  const rawHeading = smartStatusSummary(data, mode, Date.now()).heading;
+  const trendSlot = dynamicContext.pressureTrend && data.pestReportV2?.status
+    ? <PressureTrendCard context={dynamicContext.pressureTrend} neighborhood={dynamicContext.neighborhoodPressure} mode={mode} token={token} embedded />
+    : null;
+  const pestV2 = (
+    <div id="visit-summary">
+      <PestReportV2Section
+        data={data.pestReportV2} reportSections={reportSections} nextVisitLabel={nextSameServiceLabel}
+        print={false} token={token} mode={mode} tracedMap={data.treatmentMap?.traced || null}
+        hidePrimaryMove={techNoteCoversPrimaryMove(data, mode)} pressureTrendSlot={trendSlot}
+      />
+      {recordedFindingsList && (
+        <section data-glass="card" className="sr-section">
+          <h2>What we found</h2>
+          {recordedFindingsList}
+        </section>
+      )}
+    </div>
+  );
+  const nextApptFallback = nextVisitShownInPlanCard(data, mode, data.nextAppointment) ? null : formatNextAppointmentLabel(data.nextAppointment);
+  const statusCard = data.isCallback
+    ? <LawnStatusCard data={data} mode={mode} layout={false} />
+    : (
+      <PestLeadHeaderCard
+        data={data} firstName={greetingFirstName(data)} serviceLabel={serviceLabel} rawHeading={rawHeading}
+        serviceDateTime={serviceReportDateTimeLabel(data)} technician={data.technician?.name || data.technicianName || 'Your Waves technician'}
+        nextAppointmentLabel={nextApptFallback}
+      />
+    );
+  return (
+    <PestLeadBody
+      slots={{
+        status: statusCard,
+        reservice: <ReserviceReportCard data={data} mode={mode} />,
+        plan: <PlanSummaryCard data={data} mode={mode} />,
+        pestV2,
+        customerConcern: data.customerConcernCard ? <PestCustomerConcern concern={data.customerConcernCard} /> : null,
+        review: reviewAskOnTop ? <ReviewRequestCard data={data} token={token} mode={mode} placement="top" /> : null,
+        products: <AppliedProductsSection data={data} mode={mode} />,
+        reentry: <ReentryReadinessCard context={dynamicContext.reentry} mode={mode} token={token} />,
+        timeline: <ServiceTimelineSection serviceType={visitTimelineServiceType} visitTimeline={normalizedVisitTimeline} workflowEvents={data.workflowEvents} customerInteraction={data.customerInteraction} visitTiming={data.visitTiming} timingSource={data} priorVisits={[]} />,
+        recap: <RecapVideoCard recap={data.recap} token={token} />,
+        photos: <LiveServicePhotosCard data={data} mode={mode} isLawnReport={false} />,
+        markedPhotos: <MarkedPhotosSection data={data} mode={mode} />,
+        relevance: <ReportRelevanceSection relevance={data.reportRelevance} mode={mode} />,
+        recommendations: <RecommendationsSection data={data} />,
+        techNote: <TechNoteCard data={data} mode={mode} />,
+        blog: <BlogPostCard data={data} mode={mode} />,
+        upcoming: <UpcomingVisitsCard data={data} mode={mode} />,
+        nearYou: <NearYouCard data={data} mode={mode} />,
+        crossSell: <CrossSellCard data={data} token={token} mode={mode} />,
+        referral: <ReferralCard data={data} token={token} mode={mode} />,
+        stationMap: shouldShowStandaloneStationMap(data, mode) ? <StationMapCard stationMap={data.stationMap} trapPins={false} animate={false} stationPins={false} /> : null,
+        highlights: <ServiceHighlightsSection moments={orderedProofMoments} />,
+      }}
+    />
+  );
+}
+
 function ServiceReportV1({ data, token, mode = 'live' }) {
   const location = useLocation();
   // The live web view takes the shared customer header and the stacked layout (reportTemplate.css).
@@ -4698,21 +4763,17 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   );
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
-
       {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
           route wrap, owner 2026-07-06) provides the standard chrome. */}
       {/* div, not <main> — WavesShell supplies the main landmark. */}
       <CustomerColumn className="sr-shell">
         {/* Staff-only shadow reports keep the internal notice on top. */}
         {mode === 'live' && data.internalOnly && <InternalReviewBar />}
-
         {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
             the report tools — Download PDF / Share / Print / Portal Login —
             render at the TOP of EVERY service report, above the Waves AI
             bar. */}
-        {mode === 'live' && !data.internalOnly && (
-          <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={share} fileName={reportPdfDownloadName(data)} />
-        )}
+        {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={share} fileName={reportPdfDownloadName(data)} />}
 
         {/* Ask Waves floats with the customer: sticky under the shell header for
             the whole scroll (owner ask 2026-07-09). Live only — the pdf/static
@@ -4727,6 +4788,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             LawnLayoutBody prints the same sections in the phone order (LAYOUT_ORDER), built from the
             elements in `slots`. LawnLayoutSwitch returns these children unchanged otherwise. The
             children below are not re-indented, to keep this change reviewable. */}
+        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
         <LawnLayoutSwitch
           data={data}
           mode={mode}
@@ -5328,10 +5390,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* V2 and pest show the review ask up top — don't also render the bottom one (dup CTA + dup events). */}
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
         </LawnLayoutSwitch>
-
-
-
-
+        </PestLeadSwitch>
         <ServiceReportFooter live={mode === 'live'}>
           Questions about today&apos;s service? Ask Waves in your portal or call (941) 297-5749.
           {/* Owner ask 2026-09-28: every report links to the public Products &

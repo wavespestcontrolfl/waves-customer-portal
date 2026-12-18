@@ -30,8 +30,8 @@ postgres('the no-show detector dismisses a tracking notice for a visit that beca
     savedGate = process.env.GATE_NOSHOW_DETECTOR;
     savedPing = process.env.NOSHOW_TECH_PING_ENABLED;
     process.env.GATE_NOSHOW_DETECTOR = 'true';
-    // This suite exercises the stage-1 tech notice, which is off by default (office cards only).
-    process.env.NOSHOW_TECH_PING_ENABLED = 'true';
+    // Assigned stage-1 tech warning is ON by default at 105 minutes.
+    delete process.env.NOSHOW_TECH_PING_ENABLED;
     knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 6 } });
   });
   afterEach(async () => {
@@ -60,8 +60,8 @@ postgres('the no-show detector dismisses a tracking notice for a visit that beca
     await knex('customers').insert({ id: customerId, first_name: 'Fixture', phone: '+19415550100' });
     await knex('technicians').insert({ id: techId, name: 'Fixture Tech', employment_status: 'active', field_dispatchable: true });
     await knex('call_log').insert({ id: callId });
-    // The promised window opened an hour ago (stage 1: no departure recorded after 45 minutes).
-    const start = new Date(Date.now() - 60 * 60 * 1000);
+    // The promised window opened 110 minutes ago (stage 1 for assigned tech: >= 105 minutes).
+    const start = new Date(Date.now() - 110 * 60 * 1000);
     const hhmm = start.toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour12: false });
     await knex('scheduled_services').insert({
       id: visitId, customer_id: customerId, technician_id: techId, scheduled_date: etDateString(start), window_start: hhmm,

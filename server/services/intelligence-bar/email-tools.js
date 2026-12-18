@@ -17,6 +17,7 @@ const { etDateString, parseETDateTime, addETDays } = require('../../utils/dateti
 const { sendManualCustomerSms, manualSmsDeliveryState } = require('../messaging/send-manual-customer-sms');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
 const { extractEmailAddresses, capturedRecipients } = require('../email/email-customer-link');
+const { smsBrandRefusal, stripHandTypedEmailSignOff, appendSavedGmailSignatureHtml } = require('./safety-guards');
 
 const INTERLOCK_REFUSAL_CODE = 'MANUAL_REPLY_OUTCOME_UNRESOLVED';
 
@@ -530,13 +531,13 @@ RULES:
 - If it's a scheduling/service question, be specific about next steps
 - If it's a complaint, acknowledge and offer resolution
 - If it's a vendor, keep it professional and direct
-- Sign off: "Best,\\nThe Waves Pest Control Team"
+- Do NOT add a sign-off or hand-typed signature block (the saved Waves Gmail signature is appended automatically when sent)
 
 Return ONLY the email body text, no subject line, no metadata.`
       }],
     }), { laneId: 'ib_tools' });
 
-    const draft = anthropicText(msg);
+    const draft = stripHandTypedEmailSignOff(anthropicText(msg));
     // An empty/refusal answer (a thinking-only or refused reply has no
     // .text) renders as a blank draft the human silently never sends —
     // recorded a success with nothing usable produced, the same gap this
@@ -614,6 +615,8 @@ async function proposalReplyTarget(params, sourceEmail) {
 }
 async function replyViaSmsProposalRefusal(params = {}) {
   if (!params.message) return null;
+  const brandRefusal = smsBrandRefusal(params.message);
+  if (brandRefusal) return brandRefusal;
   try {
     const sourceEmail = params.email_id ? await db('emails').where('id', params.email_id).first() : null;
     const target = await proposalReplyTarget(params, sourceEmail);
@@ -630,6 +633,11 @@ async function replyViaSmsProposalRefusal(params = {}) {
 async function sendEmailReplyProposalRefusal(params = {}) {
   if (!params.body) return null;
   return emailReplyLinkRefusal(params.body);
+}
+
+function formatReplySubject(subject) {
+  const raw = String(subject || '(no subject)');
+  return /^re:/i.test(raw) ? raw : `Re: ${raw}`;
 }
 
 async function sendEmailReply({ email_id, body, _pinned_email }) {
@@ -664,10 +672,14 @@ async function sendEmailReply({ email_id, body, _pinned_email }) {
     // in Reply-To — mirrors the rule the draft path above and the admin
     // Email tab's manual reply already apply.
     const effectiveRecipient = email.reply_to || email.from_address;
+    const signed = await appendSavedGmailSignatureHtml(encodeEmailBody(body), gmailClient, logger, email.id);
+    if (!signed.ok) {
+      return { success: false, blocked: true, error: signed.error };
+    }
     const result = await gmailClient.sendMessage(
       effectiveRecipient,
-      /^re:/i.test(email.subject || '') ? email.subject : `Re: ${email.subject || '(no subject)'}`,
-      encodeEmailBody(body),
+      formatReplySubject(email.subject),
+      signed.html,
       email.gmail_thread_id,
       email.message_id || undefined
     );
@@ -754,6 +766,8 @@ async function pinnedSourceEmail(email_id, _pinned_email) {
 // boundary), or a customer link only the Communications composer may send
 // (comms-tools customerLinkSendRefusal).
 async function replyRecipientRefusal({ phone, custId, recipientSelected }, message, _pinned_phone) {
+  const brandRefusal = smsBrandRefusal(message);
+  if (brandRefusal) return brandRefusal;
   if (!phone) return { error: 'Could not find phone number for this customer' };
   if (_pinned_phone && String(phone) !== String(_pinned_phone)) {
     return { error: 'The customer\'s phone changed after the card was shown — nothing was sent. Ask again for a fresh card.', preview_changed: true };

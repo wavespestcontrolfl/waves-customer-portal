@@ -463,6 +463,11 @@ async function attachLedgerFacts(recordId, products, knex) {
   }
 }
 
+function onSiteAtField(svc) {
+  const value = svc?.actual_start_time || svc?.arrived_at || svc?.check_in_time || null;
+  return value ? { onSiteAt: value } : {};
+}
+
 async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false } = {}) {
   const { ok, reason, svc, profile, eligible } = await resolveEligibility(serviceId, knex);
   if (!ok) return { ok: false, reason };
@@ -567,6 +572,7 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
       phone: svc.cust_phone || null,
       email: svc.cust_email || null,
     },
+    ...onSiteAtField(svc),
     timeline,
     products,
     ...(commonProducts && { commonProducts }),

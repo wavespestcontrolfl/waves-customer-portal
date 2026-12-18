@@ -99,11 +99,11 @@ const CLOSERS = {
     return closed;
   }),
   email: (conn, row, rule) => conn.transaction(async (trx) => {
+    await trx('emails').where({ id: row.email_id }).forUpdate().first('id');
     const closed = await dismiss(trx, row, rule);
     if (closed) {
-      const { openToCloser } = require('./notification-service')._private;
-      await openToCloser(trx('notifications').where({ recipient_type: 'admin' })
-        .whereRaw("metadata->>'dedupeKey' = ?", [`email-commitment:${row.id}`]), DONE_BY).update(doneColumns(trx, rule.now));
+      await require('./email-operational-actions').closeEmailCommitmentAlerts(trx,
+        { commitmentId: row.id, emailId: row.email_id, doneBy: DONE_BY, now: rule.now }, doneColumns(trx, rule.now));
     }
     return closed;
   }),
@@ -208,13 +208,14 @@ async function reopenPromiseAgeOut({ run, apply = false, conn = db, now = new Da
   return conn.transaction(async (trx) => {
     // `->` gives NULL for a promise that carried no proof.
     const rows = await dismissedBy(trx, run).update({ status: 'open', fulfillment: trx.raw("fulfillment -> 'prior'"), fulfilled_at: null, updated_at: now })
-      .returning(['id', 'sms_log_id']);
+      .returning(['id', 'sms_log_id', 'email_id']);
     const ids = rows.map((row) => row.id);
-    // The text lane holds its customers' alert locks around the reopen, then puts back a text promise that the run
-    // only took off a customer's alert (that alert stayed open, so the run closed no row for it).
+    // Hold both SMS customer alert locks and email thread alert locks around reopenAlerts so surviving
+    // and reopened thread rows consolidate cleanly without leaving duplicate open alerts.
+    const emailIds = rows.filter((row) => row.email_id).map((row) => row.id);
     const alertsReopened = ids.length
       ? await require('./sms-operational-actions').restoreSmsCommitmentAlerts(trx, rows.filter((row) => row.sms_log_id).map((row) => row.id),
-        () => reopenAlerts(trx, run, ids), { now })
+        () => require('./email-operational-actions').restoreEmailCommitmentAlerts(trx, emailIds, () => reopenAlerts(trx, run, ids)), { now })
       : 0;
     await require('./audit-log').recordAuditEvent({ actor_type: 'system', action: UNDO_AUDIT_ACTION, resource_type: 'call_commitment',
       metadata: { runId: String(run), reopened: ids.length, alertsReopened }, critical: true, trx });

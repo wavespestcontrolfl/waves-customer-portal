@@ -172,12 +172,12 @@ describe('wrapUp key in the context', () => {
     await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
   });
 
-  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line, renders one Saw something button, and preserves Spot & flag inside Wrap-up', async () => {
+  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line, removes Saw something button, and preserves Spot & flag inside Wrap-up', async () => {
     await openSheet({ request: makeRequest({ contextExtra: { fastCompletePhase1: true } }) });
     const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
     const zoneMap = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(zoneMap.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /Saw something/i })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /Saw something/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
     expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
   });

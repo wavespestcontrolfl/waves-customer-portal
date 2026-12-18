@@ -662,11 +662,6 @@ const ALLOWLIST = [
     reason: 'confirmationLoggedForVisitPhone per-visit dedupe existence check (the on-site replay and the call pipeline contact fan-out): deliberately counts an in-flight reservation — a confirmation already being sent to this phone for this visit must block a second one; it presents nothing as a delivered message.',
   },
   {
-    file: 'services/promise-age-out.js',
-    snippet: "await trx('sms_log').where({ id: row.sms_log_id }).forUpdate().first('id');",
-    reason: 'single-row lock by id (the text lane\'s lock for one text\'s promises); it selects only the id — not a list read.',
-  },
-  {
     file: 'services/twilio-failure-alerts.js',
     snippet: "const row = await db('sms_log')",
     reason: 'closeCarrierFilterAlertOnSmsDelivery single-row lookup by twilio_sid: an unresolved sending reservation has no Twilio SID and cannot match.',

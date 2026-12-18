@@ -45,6 +45,7 @@ jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(asyn
 jest.mock('../services/open-balance', () => ({
   openSelfPayInvoicesByAmountDue: jest.fn(async () => []),
   rowIsSelfPayDue: jest.fn(async () => true),
+  MAX_AMOUNT_CANDIDATES: 25,
 }));
 jest.mock('../services/admin-alert-episodes', () => ({ closeAdminAlertKeys: jest.fn(async () => 1) }));
 
@@ -164,6 +165,22 @@ describe('POST /payment-notices/:id/apply', () => {
     expect(fenceTrx.where).toEqual({ id: 'notice-1', status: 'processing', claim_token: updates[0].claim_token });
     expect(tables.emails.calls.find(([m]) => m === 'update')[1]).toMatchObject({ auto_action: 'zelle_notice_applied:WPC-2026-0500' });
     expect(closeAdminAlertKeys).toHaveBeenCalledWith(db, ['zelle-notice:notice-1'], 'zelle notice applied', { resolution: 'Recorded on WPC-2026-0500' });
+  });
+
+  test('validates a selected exact-cent invoice directly when more than 25 open invoices share the amount', async () => {
+    tables.inbound_payment_notices = { firsts: [parked()], selects: [], updates: [], calls: [] };
+    const fullPage = Array.from({ length: 25 }, (_, i) => ({
+      id: `inv-other-${i}`, invoice_number: `WPC-2026-01${String(i).padStart(2, '0')}`, customer_id: `cust-${i}`, total: '117.00', credit_applied: 0,
+    }));
+    OpenBalance.openSelfPayInvoicesByAmountDue
+      .mockResolvedValueOnce(fullPage)
+      .mockResolvedValueOnce([{ id: 'inv-26', invoice_number: 'WPC-2026-0526', customer_id: 'cust-26', total: '117.00', credit_applied: 0 }]);
+    await withServer(async (call) => {
+      const r = await call('POST', '/payment-notices/notice-1/apply', { invoiceId: 'inv-26' });
+      expect(r.status).toBe(200);
+    });
+    expect(OpenBalance.openSelfPayInvoicesByAmountDue).toHaveBeenNthCalledWith(2, 11700, { invoiceId: 'inv-26' });
+    expect(recordManualPayment).toHaveBeenCalledWith('inv-26', expect.objectContaining({ expectedAmountCents: 11700 }));
   });
 
   // received_at = the posting day's ET midnight, as the reconciler claims it.

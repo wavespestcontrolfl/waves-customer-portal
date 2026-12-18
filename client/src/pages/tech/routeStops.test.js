@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentStopOf, groupServicesIntoStops, nextStopOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
+import { currentStopOf, findSelectedStop, groupServicesIntoStops, nextStopOf, resolveTrackingStop, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
 
 const visit = { id: 'v1', serviceCount: 2 };
 
@@ -240,5 +240,73 @@ describe('read-time same-driveway stop grouping (PR 1A, zero visit_id)', () => {
     expect(threeChain).toHaveLength(2);
     expect(threeChain[0].services.map((s) => s.id)).toEqual(['s1', 's2']);
     expect(threeChain[1].services.map((s) => s.id)).toEqual(['s3']);
+  });
+});
+
+describe('findSelectedStop & resolveTrackingStop (late-arrival deep link & card actions)', () => {
+  const row = (id, overrides = {}) => ({
+    id,
+    status: 'confirmed',
+    customerId: 'cust-1',
+    propertyId: 'prop-1',
+    technicianId: 'tech-1',
+    scheduledDate: '2026-12-18',
+    windowStart: '09:00:00',
+    windowEnd: '11:00:00',
+    ...overrides,
+  });
+  const trackingNotice = (visitId, startAt = '2026-12-18T14:00:00.000Z') => ({
+    id: `n-${visitId}`,
+    type: 'follow_through_tracking',
+    payload: { visit_id: visitId, stage: 1, promised_window: { start_at: startAt, end_at: '2026-12-18T16:00:00.000Z' } },
+  });
+
+  it('findSelectedStop resolves exact stop key and row:<id> inside grouped or driveway stops, never guessing on miss', () => {
+    const stops = groupServicesIntoStops([
+      row('single-1', { customerId: 'c-single', propertyId: 'p-single' }),
+      row('grp-a', { visit: { id: 'visit-g1' } }),
+      row('grp-b', { visit: { id: 'visit-g1' } }),
+      row('drv-1', { customerId: 'c-drv', propertyId: 'p-drv', windowStart: '09:00:00' }),
+      row('drv-2', { customerId: 'c-drv', propertyId: 'p-drv', windowStart: '10:00:00' }),
+    ]);
+    expect(findSelectedStop(stops, 'row:single-1')?.primary.id).toBe('single-1');
+    expect(findSelectedStop(stops, 'visit:visit-g1')?.key).toBe('visit:visit-g1');
+    expect(findSelectedStop(stops, 'row:grp-b')?.key).toBe('visit:visit-g1');
+    expect(findSelectedStop(stops, 'row:drv-2')?.isDrivewayGroup).toBe(true);
+    expect(findSelectedStop(stops, 'row:missing')).toBeNull();
+  });
+
+  it('resolveTrackingStop enforces day, live route, pending, status, hold, slot match, and exact driveway member', () => {
+    const stops = groupServicesIntoStops([
+      row('drv-1', { customerId: 'c-drv', propertyId: 'p-drv', windowStart: '09:00:00', status: 'on_site' }),
+      row('drv-2', { customerId: 'c-drv', propertyId: 'p-drv', windowStart: '10:00:00', status: 'confirmed' }),
+    ]);
+    // Driveway group: drv-2 resolves to drv-2 itself (NOT stop.primary drv-1), even though drv-1 is on_site.
+    const drvMatch = resolveTrackingStop(trackingNotice('drv-2', '2026-12-18T15:00:00.000Z'), { stops, todayET: '2026-12-18', routeLive: true });
+    expect(drvMatch?.service.id).toBe('drv-2');
+    expect(drvMatch?.canEnRoute).toBe(true);
+
+    // Stale / guarded conditions return null.
+    const singleStops = groupServicesIntoStops([row('s1')]);
+    const n = trackingNotice('s1');
+    expect(resolveTrackingStop(n, { stops: singleStops, todayET: '2026-12-19', routeLive: true })).toBeNull(); // off-day
+    expect(resolveTrackingStop(n, { stops: singleStops, todayET: '2026-12-18', routeLive: false })).toBeNull(); // offline/error
+    expect(resolveTrackingStop(n, { stops: singleStops, todayET: '2026-12-18', routeLive: true, pending: true })).toBeNull(); // action pending
+    expect(resolveTrackingStop(n, { stops: groupServicesIntoStops([row('s1', { windowStart: '13:00:00' })]), todayET: '2026-12-18', routeLive: true })).toBeNull(); // slot moved
+    expect(resolveTrackingStop(n, { stops: groupServicesIntoStops([row('s1', { status: 'completed' })]), todayET: '2026-12-18', routeLive: true })).toBeNull(); // terminal
+    expect(resolveTrackingStop(n, { stops: groupServicesIntoStops([row('s1', { status: 'on_site' })]), todayET: '2026-12-18', routeLive: true })).toBeNull(); // arrived
+    expect(resolveTrackingStop(n, { stops: groupServicesIntoStops([row('s1', { heldAt: '2026-12-18T12:00:00Z' })]), todayET: '2026-12-18', routeLive: true })).toBeNull(); // held
+
+    // Already en_route: card actions stay available, En Route button hides.
+    const enRouteMatch = resolveTrackingStop(n, { stops: groupServicesIntoStops([row('s1', { status: 'en_route' })]), todayET: '2026-12-18', routeLive: true });
+    expect(enRouteMatch?.service.id).toBe('s1');
+    expect(enRouteMatch?.canEnRoute).toBe(false);
+
+    // Visit group where a sibling is already on_site: whole stop settled -> null.
+    const visitGroup = groupServicesIntoStops([
+      row('vg-1', { visit: { id: 'vg' }, status: 'confirmed' }),
+      row('vg-2', { visit: { id: 'vg' }, status: 'on_site' }),
+    ]);
+    expect(resolveTrackingStop(trackingNotice('vg-1'), { stops: visitGroup, todayET: '2026-12-18', routeLive: true })).toBeNull();
   });
 });

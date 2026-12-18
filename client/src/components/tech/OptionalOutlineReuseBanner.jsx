@@ -72,9 +72,9 @@ export default function OptionalOutlineReuseBanner({ reusableOutline, outlineReu
   return (
     <div data-testid="optional-outline-reuse-banner" style={BANNER_STYLE}>
       <span>
-        <strong>Saved home outline{ftNote}</strong>
+        <strong>Home perimeter outline{ftNote}</strong>
         {' · '}
-        <span style={{ color: '#525252' }}>{isSkipped ? 'Skipped for this visit (optional)' : 'Optional: included on report'}</span>
+        <span style={{ color: '#525252' }}>{isSkipped ? 'Skipped for this visit' : 'Included on report · optional'}</span>
       </span>
       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
         <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={handleToggle}>

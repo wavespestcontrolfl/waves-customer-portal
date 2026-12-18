@@ -5,6 +5,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { runExclusive } = require('../utils/cron-lock');
+const { etDateString } = require('../utils/datetime-et');
+const { isClosedHoliday } = require('./scheduling/holidays');
 const { followupEmailsAutoLive, estimateSecondLookLive, leadFollowupWinbackLive } = require('../config/feature-gates');
 const { normalizeEmail } = require('../utils/internal-email-recipients');
 
@@ -14,6 +16,9 @@ const CROSS_QUEUE_COOLDOWN_DAYS = 14;
 const AUTO_SECOND_LOOK_ACTOR = 'auto:weekly_second_look';
 const AUTO_WINBACK_ACTOR = 'auto:weekly_winback';
 const SCHEDULED_ET_WEEKDAYS = Object.freeze(new Set(['Tue', 'Fri']));
+const CLOSED_HOLIDAY_KEYS = Object.freeze(new Set([
+  'new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas',
+]));
 const CROSS_QUEUE_EMAIL_TEMPLATES = Object.freeze([
   'estimate.second_look', 'lead.followup_winback', 'nurture.plan_offer', 'nurture.plan_offer_reminder',
 ]);
@@ -37,6 +42,12 @@ function resolveClock(now) {
 function isAutoFollowupWeekday(now = new Date()) {
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short' }).format(resolveClock(now));
   return SCHEDULED_ET_WEEKDAYS.has(weekday);
+}
+
+// Skip Waves' Big 6 company holidays on their actual dates (owner 2026-12-15 actual-date-only rule;
+// e.g. Fri Dec 25 Christmas Day, Fri Jan 1 New Year's Day, Tue Jul 4 Independence Day).
+function isClosedCompanyHoliday(now = new Date()) {
+  return isClosedHoliday(etDateString(resolveClock(now)), CLOSED_HOLIDAY_KEYS);
 }
 
 async function countWeeklySecondLookUsed(conn, now = new Date()) {
@@ -375,6 +386,7 @@ async function runGuardedPass(label, fn, errors) {
 async function runWeeklyAutoFollowupEmails({ now = null, conn = db, deps = {} } = {}) {
   if (followupEmailsAutoLive() !== true) return { ok: true, skipped: 'gate_off', secondLook: null, winback: null };
   const clock = resolveClock(now);
+  if (isClosedCompanyHoliday(clock)) return { ok: true, skipped: 'company_holiday', secondLook: null, winback: null };
   const pinnedNow = now != null ? clock : undefined;
   const errors = [];
   const secondLookResult = await runGuardedPass('second_look', () => runAutoSecondLook(conn, clock, deps, pinnedNow), errors);
@@ -395,7 +407,9 @@ async function runWeeklyAutoFollowupEmails({ now = null, conn = db, deps = {} } 
 async function runAutoFollowupEmailsTick({ now = null, runExclusiveFn = runExclusive, runWeeklyFn = runWeeklyAutoFollowupEmails } = {}) {
   if (followupEmailsAutoLive() !== true) return { ok: true, skipped: 'gate_off' };
   const explicitNow = now != null;
-  if (!isAutoFollowupWeekday(resolveClock(now))) return { ok: true, skipped: 'not_scheduled_day' };
+  const clock = resolveClock(now);
+  if (!isAutoFollowupWeekday(clock)) return { ok: true, skipped: 'not_scheduled_day' };
+  if (isClosedCompanyHoliday(clock)) return { ok: true, skipped: 'company_holiday' };
   return runExclusiveFn('followup-emails-auto-weekly', async () => {
     const res = await runWeeklyFn(explicitNow ? { now } : {});
     logger.info(`[followup-emails-auto] weekly run: secondLook=${res?.secondLook?.sent || 0}, winback=${res?.winback?.sent || 0}`);
@@ -404,9 +418,9 @@ async function runAutoFollowupEmailsTick({ now = null, runExclusiveFn = runExclu
 }
 
 module.exports = {
-  MAX_WEEKLY_AUTO_SECOND_LOOK, WEEKLY_WINDOW_DAYS, CROSS_QUEUE_COOLDOWN_DAYS,
+  MAX_WEEKLY_AUTO_SECOND_LOOK, WEEKLY_WINDOW_DAYS, CROSS_QUEUE_COOLDOWN_DAYS, CLOSED_HOLIDAY_KEYS,
   CROSS_QUEUE_EMAIL_TEMPLATES, ACTIVE_EMAIL_STATUSES, AUTO_SECOND_LOOK_ACTOR, AUTO_WINBACK_ACTOR,
-  positiveNumber, isAutoFollowupWeekday, countWeeklySecondLookUsed, hasRecentCrossQueueMarketingEmail,
+  positiveNumber, isAutoFollowupWeekday, isClosedCompanyHoliday, countWeeklySecondLookUsed, hasRecentCrossQueueMarketingEmail,
   planOfferCrossQueueGuard, checkAutoSecondLookGates, autoWinbackLeadQuietBlock,
   verifySecondLookCurrentPricing, sameEstimatePricingSnapshot,
   lockWeeklySecondLookCap, checkSecondLookCrossQueue, checkAutoSecondLookClaimGuards,

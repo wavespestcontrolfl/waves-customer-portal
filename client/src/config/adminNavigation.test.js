@@ -113,9 +113,10 @@ describe("getAdminMobileTabs", () => {
 });
 
 describe("getAdminMobileMenu", () => {
-  it("builds the 3 compact sections (13 rows) for admin without duplicating bottom tabs or Invoices", () => {
+  it("keeps Recruiting in Team and adds an office shortcut without duplicating bottom tabs or Invoices", () => {
     const menu = getAdminMobileMenu("admin", { fieldView: false });
-    expect(menu.quickAccess.map(({ id }) => id)).toEqual(["today", "invoices", "dashboard"]);
+    expect(menu.quickAccess.map(({ id }) => id)).toEqual(["today", "invoices", "dashboard", "recruiting"]);
+    expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toContain("recruiting");
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["money", "fieldOps", "salesExtras", "growth", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "money").items.map(({ id }) => id)).not.toContain("invoices");
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["agents", "settings"]);

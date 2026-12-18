@@ -2,6 +2,11 @@
 
 const { gateEnvValue } = require('../config/feature-gates');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const {
+  ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS,
+  stage1MinutesFor, formatETClock, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush,
+  loadArrivalHistory, loadAssignableTechIds, loadRecipientTech,
+} = require('./no-show-tracking-rules');
 const { dateOnlyString } = require('../utils/date-only');
 // Lazy, like this file's other write-path requires (./dispatch-alerts,
 // ./tech-visit-notifications): audit-log.js requires ../models/db at module
@@ -26,11 +31,8 @@ const isAssignable = (...args) => require('./technician-eligibility').isAssignab
 const CALL_MOVE_ACTIONS = ['call_reschedule_applied', 'call_makeup_move_applied'];
 
 const enabled = () => gateEnvValue('GATE_NOSHOW_DETECTOR');
-// Office-card-only by default (owner approved 2026-10-27, gate audit 10-25): the stage-1 ping to an
-// ASSIGNED tech at 45 minutes was mostly noise, so with the gate on it is not sent unless this is
-// exactly 'true'. Read at call time. Stage 2 (the 150-minute card) and every card for a visit with
-// no recipient tech (the office alert) are unaffected.
-const techPingEnabled = () => process.env.NOSHOW_TECH_PING_ENABLED === 'true';
+// Assigned Stage-1 warning is ON by default; NOSHOW_TECH_PING_ENABLED=false kills it without touching Stage 2 or unassigned alerts.
+const techPingEnabled = () => process.env.NOSHOW_TECH_PING_ENABLED !== 'false';
 // True for the one card this setting silences: stage 1 with a recipient tech.
 const skipsTechPing = ({ stage, recipient }) => stage === 1 && !!recipient && !techPingEnabled();
 const LIVE_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
@@ -136,15 +138,17 @@ function promisedStartAt({ promise, now = new Date(), ignoreHorizon = false } = 
 }
 
 // Pure, exported for tests: the stage half of the rule. `null` means nothing
-// to raise — the tech is demonstrably there (an arrival stamp, or on_site),
+// to raise — the tech is demonstrably there (an arrival stamp, on_site, or a
+// permanent job_status_history on_site row since the standing window floor),
 // or neither threshold has been crossed yet. Every stamp must fall between
 // the promised day's ET midnight and `now`: a stale stamp from another day
 // is not evidence for this window, and a future one cannot erase a warning
 // that was already true (which is what keeps the replay honest).
-function trackingStage({ visit, start, nowMs, stage1Minutes }) {
+function trackingStage({ visit, start, nowMs, stage1Minutes, arrivalTimestamps = [], arrivalFloorMs = null }) {
   const dayStart = parseETDateTime(`${etDateString(new Date(start))}T00:00`).getTime();
   const observed = (stamp) => Number.isFinite(instant(stamp)) && instant(stamp) >= dayStart && instant(stamp) <= nowMs;
   if (visit.status === 'on_site' || ARRIVAL_STAMPS.some((key) => observed(visit[key]))) return null;
+  if (arrivalTimestamps.length && hasHistoricalArrival({ arrivalTimestamps, floorMs: arrivalFloorMs ?? dayStart, nowMs })) return null;
   // The STATUS counts as departure too: admin-dispatch commits
   // transitionJobStatus before calling trackTransitions.markEnRoute, and a
   // failure there is caught — so a visit can sit at status 'en_route' with no
@@ -155,23 +159,30 @@ function trackingStage({ visit, start, nowMs, stage1Minutes }) {
   return !departed && nowMs >= start + stage1Minutes * 60000 ? { stage: 1, departed } : null;
 }
 
-function stageMessage(stage, departed) {
-  if (stage === 1) return 'No departure or arrival is recorded for this window yet.';
+function stageMessage(stage, departed, endMs = null) {
+  if (stage === 1) {
+    const endClock = endMs != null ? formatETClock(endMs) : null;
+    return endClock
+      ? `No En Route recorded. The promised arrival window ends at ${endClock}.`
+      : 'No En Route recorded for this promised arrival window yet.';
+  }
   return departed
     ? 'En Route was recorded, but no arrival is recorded after the promised window.'
     : 'The promised window ended over 30 minutes ago; no arrival is recorded.';
 }
 
-function evaluateNoShow({ visit, promise, now = new Date(), stage1Minutes = 45, ignoreHorizon = false } = {}) {
+function evaluateNoShow({ visit, promise, now = new Date(), stage1Minutes = ASSIGNED_STAGE1_MINUTES, ignoreHorizon = false, promiseEvents = [], arrivalTimestamps = [] } = {}) {
   if (!visit || !LIVE_STATUSES.includes(visit.status) || !promise) return null;
   const start = promisedStartAt({ promise, now, ignoreHorizon });
   if (start == null) return null;
   const nowMs = instant(now);
-  const staged = trackingStage({ visit, start, nowMs, stage1Minutes });
+  const arrivalFloorMs = arrivalTimestamps.length ? standingWindowFloor({ promise, promiseEvents, start, nowMs }) : null;
+  const staged = trackingStage({ visit, start, nowMs, stage1Minutes, arrivalTimestamps, arrivalFloorMs });
   if (!staged) return null;
   const { stage, departed } = staged;
-  return { stage, evidence: 'missing_tracking', promised_window: { start_at: new Date(start).toISOString(), end_at: new Date(start + ARRIVAL_WINDOW_MINUTES * 60000).toISOString() },
-    message: stageMessage(stage, departed),
+  const endMs = start + ARRIVAL_WINDOW_MINUTES * 60000;
+  return { stage, evidence: 'missing_tracking', promised_window: { start_at: new Date(start).toISOString(), end_at: new Date(endMs).toISOString() },
+    message: stageMessage(stage, departed, endMs),
     due_at: new Date(start + (stage === 2 ? 150 : stage1Minutes) * 60000).toISOString(),
     promise_source: promise.source, promise_id: promise.source_id };
 }
@@ -1435,7 +1446,12 @@ async function listNoShows(conn, { now = new Date(), limit = 100 } = {}) {
       .whereIn('s.visit_id', stopIds).whereNotIn('s.id', liveRows.map((r) => r.id))
       .select('s.*', 'c.first_name', 'c.last_name', 'c.phone')
     : [];
-  const events = await loadPromiseEvents(conn, [...liveRows, ...siblings].map((r) => String(r.id)), { now });
+  const allIds = [...liveRows, ...siblings].map((r) => String(r.id));
+  const [events, arrivalHistory, assignableTechIds] = await Promise.all([
+    loadPromiseEvents(conn, allIds, { now }),
+    loadArrivalHistory(conn, allIds, { now }),
+    loadAssignableTechIds(conn, liveRows.map((r) => r.technician_id)),
+  ]);
   // Event ARRAYS, the shape stopPromise needs: it computes each member's
   // latest itself so a grouped send stays visible even when a later
   // per-service notice displaced it (codex P1 round 24).
@@ -1455,9 +1471,19 @@ async function listNoShows(conn, { now = new Date(), limit = 100 } = {}) {
     const r = members.some((m) => candidateIds.has(String(m.id))) ? representativeOf(members) : null;
     if (!r) return null;
     const promise = stopPromise(members, promises, now);
-    const alert = evaluateNoShow({ visit: stopState(members, { now, since: promise?.start_at }), promise, now });
+    const hasAssignableTech = !!(r.technician_id && assignableTechIds.has(String(r.technician_id)));
+    const stopEvents = members.flatMap((m) => promises.get(String(m.id)) || []);
+    const stopArrivals = members.flatMap((m) => arrivalHistory.get(String(m.id)) || []);
+    const alert = evaluateNoShow({
+      visit: stopState(members, { now, since: promise?.start_at }),
+      promise,
+      now,
+      stage1Minutes: stage1MinutesFor(hasAssignableTech),
+      promiseEvents: stopEvents,
+      arrivalTimestamps: stopArrivals,
+    });
     return alert ? { id: r.id, customer_id: r.customer_id, technician_id: r.technician_id, first_name: r.first_name,
-      last_name: r.last_name, phone: r.phone, scheduled_date: r.scheduled_date,
+      last_name: r.last_name, phone: r.phone, scheduled_date: r.scheduled_date, service_type: r.service_type || null,
       ...(members.length > 1 ? { grouped_service_ids: members.map((m) => String(m.id)) } : {}), ...alert } : null;
   }).filter(Boolean).sort((a, b) => b.stage - a.stage || instant(a.due_at) - instant(b.due_at) || a.id.localeCompare(b.id));
   return cards.slice(0, limit);
@@ -1540,11 +1566,17 @@ async function alreadyHasOpenAlert(trx, { jobId, type, key }) {
 // 04ecfd821).
 // `held`: the visit is a live street-level address hold — never dispatched, so no technician notice about it is
 // current (the one place the reconcile decides this; the dismissal below is the existing automatic one).
+function noticeMatchesLive(live, notice) {
+  const payload = notice && notice.payload;
+  return Boolean(payload && live.stage === payload.stage
+    && live.promised_window.start_at === (payload.promised_window && payload.promised_window.start_at));
+}
+
 function noticeStillCurrent({ live, visit, notice, recipientTech, held = false }) {
-  const sameRecipient = !!(live && visit?.technician_id === notice?.technician_id);
-  return !held && sameRecipient && isAssignable(recipientTech)
-    && live.stage === notice?.payload?.stage
-    && live.promised_window.start_at === notice?.payload?.promised_window?.start_at;
+  if (held || !live || !visit || visit.technician_id !== notice?.technician_id) return false;
+  if (!isAssignable(recipientTech)) return false;
+  if (live.stage === 1 && !techPingEnabled()) return false;
+  return noticeMatchesLive(live, notice);
 }
 
 // The office half of one card's reconciliation, lifted out of the per-visit
@@ -1627,7 +1659,29 @@ async function reconcileOfficeAlert(trx, { card, visit, live, key, type, recipie
 // `lock: false` — the same evaluation as a plain read (no stop lock, no FOR
 // UPDATE), for the push recheck at the provider boundary, which must never
 // wait on or block a schedule write mid-send.
-async function lockedStop(trx, serviceId, { now = new Date(), ignoreHorizon = false, promises = null, lock = true } = {}) {
+async function evaluateStopMembers(trx, { serviceId, visit, members, now, ignoreHorizon, promises, arrivalHistory, assignableTechIds }) {
+  const memberIds = members.map((m) => String(m.id));
+  const reads = [
+    () => (promises ? Promise.resolve(promises) : loadPromiseEvents(trx, memberIds, { now }).then(byVisit)),
+    () => (arrivalHistory ? Promise.resolve(arrivalHistory) : loadArrivalHistory(trx, memberIds, { now })),
+    () => loadRecipientTech(trx, visit.technician_id, assignableTechIds),
+  ];
+  const [known, arrivals, recipientTech] = trx.isTransaction
+    ? [await reads[0](), await reads[1](), await reads[2]()]
+    : await Promise.all(reads.map((read) => read()));
+  const promise = stopPromise(members, known, now);
+  const live = evaluateNoShow({
+    visit: stopState(members, { now, since: promise?.start_at }), promise, now, ignoreHorizon,
+    stage1Minutes: stage1MinutesFor(isAssignable(recipientTech)),
+    promiseEvents: members.flatMap((m) => known.get(String(m.id)) || []),
+    arrivalTimestamps: members.flatMap((m) => arrivals.get(String(m.id)) || []),
+  });
+  const representative = representativeOf(members);
+  const stale = !!representative && String(representative.id) !== String(serviceId);
+  return { visit, members, promise, representative, recipientTech, live: stale || require('./visit-hold').rowIsHeld(visit) ? null : live };
+}
+
+async function lockedStop(trx, serviceId, { now = new Date(), ignoreHorizon = false, promises = null, arrivalHistory = null, assignableTechIds = null, lock = true } = {}) {
   // The STOP's advisory lock first, the same one visit-groups takes for every
   // create/join/split: its splitChild can lock the higher-id child and then
   // wait for its sibling, while an id-ordered FOR UPDATE here locks the
@@ -1647,12 +1701,12 @@ async function lockedStop(trx, serviceId, { now = new Date(), ignoreHorizon = fa
   // deadlock. The group below is locked in id order, the one order every
   // pass uses (codex P1 round 10).
   const row = await trx('scheduled_services').where({ id: serviceId }).first();
-  if (!row) return { visit: null, members: [], promise: null, live: null };
+  if (!row) return { visit: null, members: [], promise: null, live: null, recipientTech: null };
   const forUpdate = (q) => (lock ? q.forUpdate() : q);
   let members = row.visit_id
     ? await forUpdate(trx('scheduled_services').where({ visit_id: row.visit_id })).orderBy('id').select('*')
     : await forUpdate(trx('scheduled_services').where({ id: serviceId })).select('*');
-  if (!members.length) return { visit: null, members: [], promise: null, live: null };
+  if (!members.length) return { visit: null, members: [], promise: null, live: null, recipientTech: null };
   // Membership is re-checked against the LOCKED row: visit-groups can attach
   // or split this service between the unlocked read above and the lock, and
   // the snapshot would then be of the wrong stop — most sharply when the
@@ -1667,7 +1721,7 @@ async function lockedStop(trx, serviceId, { now = new Date(), ignoreHorizon = fa
     // the stale pre-lock copy against a stop it no longer belongs to (codex
     // P2 round 21).
     [locked] = await forUpdate(trx('scheduled_services').where({ id: serviceId })).select('*');
-    if (!locked) return { visit: null, members: [], promise: null, live: null };
+    if (!locked) return { visit: null, members: [], promise: null, live: null, recipientTech: null };
   }
   if (String(locked.visit_id || '') !== String(row.visit_id || '')) {
     members = locked.visit_id
@@ -1682,18 +1736,7 @@ async function lockedStop(trx, serviceId, { now = new Date(), ignoreHorizon = fa
   // (codex P2 round 16). The lock still protects the schedule rows, which are
   // what the decision writes against; evidence a few seconds old cannot make
   // a card appear or vanish that the next tick would not correct.
-  const known = promises || byVisit(await loadPromiseEvents(trx, members.map((m) => String(m.id)), { now }));
-  const promise = stopPromise(members, known, now);
-  const live = evaluateNoShow({ visit: stopState(members, { now, since: promise?.start_at }), promise, now, ignoreHorizon });
-  // A card belongs to the stop's representative. If this row is no longer it
-  // — the previous representative completed or cancelled and the stop moved
-  // to the next live member — its card is superseded by that member's, so the
-  // reconcile passes must clear it instead of keeping two up for one stop.
-  const representative = representativeOf(members);
-  const stale = !!representative && String(representative.id) !== String(serviceId);
-  // GATE_VISIT_HOLD: a visit put on hold after its alert or tech notice was raised is no longer overdue work; read on
-  // the locked row, so the reconcile passes close the office alert and dismiss the technician notice (live: null).
-  return { visit, members, promise, representative, live: stale || require('./visit-hold').rowIsHeld(visit) ? null : live };
+  return evaluateStopMembers(trx, { serviceId, visit, members, now, ignoreHorizon, promises, arrivalHistory, assignableTechIds });
 }
 
 // The kill switch has to CLEAN UP, not just stop creating: sweep() is the
@@ -1753,10 +1796,20 @@ async function cleanupAfterDisable(conn) {
 // way.
 // `rethrow`: the push-boundary recheck lets tech-visit-notifications apply
 // its own error policy (send anyway) instead of this one (stand down).
+function stillOverdueMatches({ visit, live, recipientTech, notice, now }) {
+  if (!live || !visit || String(visit.technician_id || '') !== String(notice.technicianId || '')) return false;
+  if (!isAssignable(recipientTech)) return false;
+  if (notice.stage != null && live.stage !== notice.stage) return false;
+  if (notice.promisedStartAt && live.promised_window?.start_at !== notice.promisedStartAt) return false;
+  return isFreshTrackingPush(live, now);
+}
+
 async function stillOverdue(conn, notice, { now = new Date(), lock = true, rethrow = false } = {}) {
   try {
-    const { visit, live } = await lockedStop(conn, notice.visitId, { now, ignoreHorizon: true, lock });
-    return !!live && !!visit && String(visit.technician_id || '') === String(notice.technicianId || '');
+    if (!enabled() || (notice?.stage === 1 && !techPingEnabled())) return false;
+    const stop = await lockedStop(conn, notice.visitId, { now, ignoreHorizon: true, lock });
+    if (!stillOverdueMatches({ ...stop, notice, now })) return false;
+    return !(await require('./street-level-hold').isStreetLevelHoldVisit(notice.visitId, conn));
   } catch (err) {
     if (rethrow) throw err;
     require('./logger').warn(`[no-show-detector] push recheck failed for ${notice.visitId}: ${err.message}`);
@@ -1776,6 +1829,30 @@ async function withRow(id, run) {
   }
 }
 
+function trackingCardPayload(techNotices, card, visit, live) {
+  return { ...live, visit_id: card.id,
+    customer_name: techNotices.customerLabel({ cust_last_name: card.last_name, cust_first_name: card.first_name }),
+    customer_full_name: techNotices.customerFullName({ cust_first_name: card.first_name, cust_last_name: card.last_name }),
+    service_type: visit.service_type || card.service_type || null,
+    when: techNotices.formatPromisedWindow(live.promised_window.start_at, live.promised_window.end_at) };
+}
+
+async function loadReconcileTickEvidence(conn, openAlerts, activeNotices, now) {
+  const touched = [...new Set([...openAlerts.map((a) => String(a.job_id)), ...activeNotices.map((n) => String(n.payload?.visit_id || ''))].filter(Boolean))];
+  const stopsTouched = touched.length
+    ? (await conn('scheduled_services').whereIn('visit_id',
+      (await conn('scheduled_services').whereIn('id', touched).whereNotNull('visit_id').distinct('visit_id')).map((r) => r.visit_id)).select('id')).map((r) => String(r.id))
+    : [];
+  const evidenceIds = [...new Set([...touched, ...stopsTouched])];
+  if (!evidenceIds.length) return { tickPromises: new Map(), tickArrivalHistory: new Map(), tickAssignableTechIds: new Set() };
+  const [tickPromises, tickArrivalHistory, tickAssignableTechIds] = await Promise.all([
+    loadPromiseEvents(conn, evidenceIds, { now }).then(byVisit),
+    loadArrivalHistory(conn, evidenceIds, { now }),
+    conn('technicians').where({ employment_status: 'active', field_dispatchable: true }).select('id').then((list) => new Set(list.map((r) => String(r.id)))),
+  ]);
+  return { tickPromises, tickArrivalHistory, tickAssignableTechIds };
+}
+
 async function sweep(conn, { now = new Date() } = {}) {
   if (!enabled()) return { alerted: 0 };
   const rows = await listNoShows(conn, { now, limit: 10000 });
@@ -1790,18 +1867,7 @@ async function sweep(conn, { now = new Date() } = {}) {
     .whereNull('resolved_at').whereRaw("payload->>'source' = 'no_show_detector'").select('id', 'job_id', 'payload');
   const activeNotices = await conn('tech_notifications').where({ type: 'follow_through_tracking' })
     .whereNull('dismissed_at').select('id', 'technician_id', 'payload');
-  const touched = [...new Set([
-    ...openAlerts.map((alert) => String(alert.job_id)),
-    ...activeNotices.map((notice) => String(notice.payload?.visit_id || '')),
-  ].filter(Boolean))];
-  const stopsTouched = touched.length
-    ? (await conn('scheduled_services').whereIn('visit_id',
-      (await conn('scheduled_services').whereIn('id', touched).whereNotNull('visit_id').distinct('visit_id')).map((r) => r.visit_id))
-      .select('id')).map((r) => String(r.id))
-    : [];
-  const evidenceIds = [...new Set([...touched, ...stopsTouched])];
-  const tickPromises = evidenceIds.length
-    ? byVisit(await loadPromiseEvents(conn, evidenceIds, { now })) : new Map();
+  const { tickPromises, tickArrivalHistory, tickAssignableTechIds } = await loadReconcileTickEvidence(conn, openAlerts, activeNotices, now);
   for (const card of rows) {
     // One row's failure — a stop lock that could not be taken, a moved stop —
     // must not abort the sweep: the next tick retries it.
@@ -1824,14 +1890,13 @@ async function sweep(conn, { now = new Date() } = {}) {
       // resolve or dismiss and the next tick recreates anything cleared too
       // eagerly.
       const at = new Date();
-      const { visit, live } = await lockedStop(trx, card.id, { now: at });
+      const { visit, live, recipientTech: liveTech } = await lockedStop(trx, card.id, { now: at });
       if (!enabled() || !visit) return null;
       // lockedStop holds the visit's row lock FOR UPDATE (the promoter's own lock): a street-level hold
       // promoted after the candidate scan is seen here, atomically, and gets no card or notice.
       if (await require('./street-level-hold').isStreetLevelHoldVisit(card.id, trx)) return null;
       if (!live || live.stage !== card.stage || live.promised_window.start_at !== card.promised_window.start_at) return null;
-      const recipientTech = visit.technician_id ? await trx('technicians').where({ id: visit.technician_id,
-        employment_status: 'active', field_dispatchable: true }).first('id', 'name') : null;
+      const recipientTech = isAssignable(liveTech) ? liveTech : null;
       const recipient = recipientTech?.id || null;
       const type = recipient ? 'tech_late' : 'unassigned_overdue';
       const key = trackingKey({ visitId: card.id, startAt: live.promised_window.start_at, stage: live.stage, type, recipient });
@@ -1842,12 +1907,10 @@ async function sweep(conn, { now = new Date() } = {}) {
       // window_start/window_end — those are mutable and a shorter service
       // block or an uncommunicated internal move must not repaint what was
       // promised (codex P1).
-      const customerName = techNotices.customerLabel({ cust_last_name: card.last_name, cust_first_name: card.first_name });
-      const when = techNotices.formatPromisedWindow(live.promised_window.start_at, live.promised_window.end_at);
       const notice = skipsTechPing({ stage: live.stage, recipient }) ? null
         : await techNotices.recordTrackingNotice(trx, { visitId: card.id, technicianId: recipient,
           stage: live.stage, dedupeKey: key, message: live.message,
-          payload: { ...live, visit_id: card.id, customer_name: customerName, when } });
+          payload: trackingCardPayload(techNotices, card, visit, live) });
       const office = live.stage === 2 || !recipient;
       const created = await reconcileOfficeAlert(trx, { card, visit, live, key, type, recipient, recipientTech, office });
       if (notice || created) {
@@ -1876,7 +1939,7 @@ async function sweep(conn, { now = new Date() } = {}) {
   // The same rows the evidence preload above was built from.
   for (const alert of openAlerts) await withRow(alert.job_id, () => conn.transaction(async (trx) => {
     if (!enabled()) return;
-    const { live } = await lockedStop(trx, alert.job_id, { now, ignoreHorizon: true, promises: tickPromises });
+    const { live } = await lockedStop(trx, alert.job_id, { now, ignoreHorizon: true, promises: tickPromises, arrivalHistory: tickArrivalHistory, assignableTechIds: tickAssignableTechIds });
     // ignoreHorizon: true — past the 48h horizon this alert's own visit
     // would no longer appear in listNoShows' candidate set at all (the
     // horizon gates CREATION, not retention — see evaluateNoShow), and
@@ -1910,19 +1973,13 @@ async function sweep(conn, { now = new Date() } = {}) {
   for (const notice of activeNotices) await withRow(notice.payload?.visit_id, () => conn.transaction(async (trx) => {
     if (!enabled()) return;
     const visitId = notice.payload?.visit_id;
-    const { visit, live } = visitId ? await lockedStop(trx, visitId, { now, ignoreHorizon: true, promises: tickPromises })
-      : { visit: null, live: null };
+    const { visit, live, recipientTech } = visitId
+      ? await lockedStop(trx, visitId, { now, ignoreHorizon: true, promises: tickPromises, arrivalHistory: tickArrivalHistory, assignableTechIds: tickAssignableTechIds })
+      : { visit: null, live: null, recipientTech: null };
     // ignoreHorizon: true for the same reason as the dispatch_alerts pass
     // above — elapsed time alone must not dismiss a notice for a visit
     // that is still live with no arrival evidence.
     const sameRecipient = !!(live && visit.technician_id === notice.technician_id);
-    // The tech this notice was written for may have gone
-    // field_dispatchable=false since (a deliberate move to office-only —
-    // future visits stay assigned, and the account still uses the portal).
-    // Only fetched when otherwise current, to skip the extra read once
-    // any other mismatch already dismisses the notice.
-    const recipientTech = sameRecipient ? await trx('technicians').where({ id: visit.technician_id })
-      .first('id', 'employment_status', 'field_dispatchable') : null;
     // A visit promoted to a street-level hold after its notice was raised: lockedStop holds the stop's row lock,
     // so this read is atomic with it. Only asked when the notice would otherwise stay current.
     const held = !!(visitId && sameRecipient && await require('./street-level-hold').isStreetLevelHoldVisit(visitId, trx));
@@ -1944,4 +2001,4 @@ async function sweep(conn, { now = new Date() } = {}) {
   return { alerted, active: rows.length };
 }
 
-module.exports = { textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell };
+module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, stage1MinutesFor, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, stillOverdue, textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell };

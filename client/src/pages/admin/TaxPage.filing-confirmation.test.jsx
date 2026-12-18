@@ -114,3 +114,15 @@ it('keeps a Late filing in the open list with its status control; All caught up 
   render(<FilingCalendarTab />);
   await waitFor(() => expect(screen.getByText('All caught up!')).toBeInTheDocument());
 });
+
+it('treats skipped filings as completed and hides skipped from payroll rows', async () => {
+  list = [
+    { ...filings[0], sourceKey: 'payroll:941:2099-Q1' },
+    { ...filings[1], id: 'f-skipped', title: 'FL Sales Tax Return (DR-15) — Nov 2026', status: 'skipped', filedDate: null, confirmationNumber: null },
+  ];
+  render(<FilingCalendarTab />);
+  await waitFor(() => expect(screen.getByText('Completed (1)')).toBeInTheDocument());
+  expect(screen.getByText('FL Sales Tax Return (DR-15) — Nov 2026')).toBeInTheDocument();
+  const options = Array.from(screen.getByLabelText('Filing status').querySelectorAll('option')).map((o) => o.value);
+  expect(options).not.toContain('skipped');
+});

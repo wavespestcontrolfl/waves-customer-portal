@@ -12731,7 +12731,7 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                   snapshot: { date: bulkTargetDate, windowStart: nextStartRaw || null, windowEnd: nextEndRaw || null },
                 } : null;
                 await require('../services/dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-                  jobId: id, newDate: bulkTargetDate, newWindowStart: nextStartRaw, newWindowEnd: nextEndRaw, resolvedBy: req.technicianId, trx,
+                  jobId: id, newDate: bulkTargetDate, newWindowStart: nextStartRaw, newWindowEnd: nextEndRaw, resolvedBy: req.technicianId, arrivedAt: svc.arrived_at || svc.check_in_time || svc.actual_start_time, completedAt: svc.completed_at, trx,
                 });
               }
               // Rebooker-parity side effects of the live → confirmed flip.
@@ -12919,7 +12919,7 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                 notifyCustomer: payload?.notifyCustomer === false ? 'caller_suppress' : 'caller',
                 // The batch's shared date set: one route refresh after the
                 // loop instead of a concurrent pass per cancelled row.
-                qualityDates,
+                qualityDates, suppressCancelAutofill: serviceIds.length > 1,
               });
               // Part of a plan reduction → its ledger row commits WITH the
               // cancel (see bulkPlanReductions above).
@@ -22227,7 +22227,7 @@ async function reconcileRecurringSeriesVisitCount(trx, {
         trx,
         // Caller-owned and silent: the post-commit finalize adopts exactly
         // these claims with sendNotification:false.
-        notifyCustomer: 'caller_suppress',
+        notifyCustomer: 'caller_suppress', suppressCancelAutofill: true,
         cancelNoticeToken: claimToken,
       });
       result.cancelledIds.push(visit.id);
@@ -23851,7 +23851,7 @@ async function cancelReplacedVisits(trx, root, replaced, { actorId, claimToken, 
       // Caller-owned and silent: settleSeriesFrequencyChange adopts exactly
       // these claims with sendNotification:false. The customer asked for the
       // new schedule on the screen that showed it.
-      notifyCustomer: 'caller_suppress',
+      notifyCustomer: 'caller_suppress', suppressCancelAutofill: true,
       cancelNoticeToken: claimToken,
     });
   }

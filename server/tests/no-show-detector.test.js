@@ -2,7 +2,11 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/dispatch-alerts', () => ({ resolveAlert: jest.fn().mockResolvedValue({ id: 'resolved' }) }));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn().mockResolvedValue({ id: 'audit' }) }));
-const { evaluateNoShow, latestPromises, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, loadPromiseEvents, noticeStillCurrent, stopPromise, byVisit } = require('../services/no-show-detector');
+const {
+  evaluateNoShow, latestPromises, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert,
+  loadPromiseEvents, noticeStillCurrent, stopPromise, byVisit,
+  ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, standingWindowFloor, isFreshTrackingPush, stillOverdue,
+} = require('../services/no-show-detector');
 const { resolveAlert } = require('../services/dispatch-alerts');
 const { replay } = require('../../ops/agents/replay-no-show-detector');
 
@@ -16,14 +20,24 @@ describe('missing tracking stages', () => {
     // visit can sit at status 'en_route' with no en_route_at, and stage 1
     // ("no departure recorded") would be a false warning about a tech who is
     // already driving.
-    expect(at('09:45', { status: 'en_route' })).toBeNull();
+    expect(at('10:45', { status: 'en_route' })).toBeNull();
     // Stage 2 still fires: departure is not arrival.
     expect(at('11:30', { status: 'en_route' })).toMatchObject({ stage: 2 });
   });
-  test('45 minutes warns; an en-route stamp stops stage 1 but cannot stop stage 2', () => {
-    expect(at('09:44')).toBeNull();
-    expect(at('09:45')?.stage).toBe(1);
-    expect(at('09:45', { en_route_at: '2026-09-10T09:30:00-04:00' })).toBeNull();
+  test('105 minutes warns assigned visits (45 min for unassigned); en-route stops stage 1 only', () => {
+    expect(ASSIGNED_STAGE1_MINUTES).toBe(105);
+    expect(UNASSIGNED_STAGE1_MINUTES).toBe(45);
+    // 104 min -> silent; 105 min -> Stage 1 with accurate end-clock message.
+    expect(at('10:44')).toBeNull();
+    const s1 = at('10:45');
+    expect(s1).toMatchObject({ stage: 1, evidence: 'missing_tracking' });
+    expect(s1.message).toBe('No En Route recorded. The promised arrival window ends at 11 AM.');
+    // Unassigned keeps the 45-minute escalation threshold.
+    expect(evaluateNoShow({ visit, promise, now: new Date('2026-09-10T09:44:00-04:00'), stage1Minutes: UNASSIGNED_STAGE1_MINUTES })).toBeNull();
+    expect(evaluateNoShow({ visit, promise, now: new Date('2026-09-10T09:45:00-04:00'), stage1Minutes: UNASSIGNED_STAGE1_MINUTES })?.stage).toBe(1);
+    expect(at('10:45', { en_route_at: '2026-09-10T09:30:00-04:00' })).toBeNull();
+    // 149 min -> still stage 1 (if not departed), 150 min -> stage 2.
+    expect(at('11:29')?.stage).toBe(1);
     expect(at('11:30', { en_route_at: '2026-09-10T09:30:00-04:00' })).toMatchObject({ stage: 2, evidence: 'missing_tracking' });
   });
   test('a later arrival is not used in the past, but an observed arrival clears the card', () => {
@@ -66,12 +80,16 @@ describe('missing tracking stages', () => {
     const map = latestPromises([promise, { ...promise, start_at: null, communicated_at: '2026-09-10T08:00:00-04:00' }], new Date('2026-09-10T12:00:00-04:00'));
     expect(map.get('visit').start_at).toBeNull();
   });
-  test('replay reconstructs state before a later completion and compares both thresholds', () => {
+  test('replay reconstructs state before a later completion and compares 45, 60, and 105 min thresholds', () => {
     const report = replay({ synthetic: true, from: '2026-09-01T00:00:00Z', to: '2026-09-11T00:00:00Z', visits: [{
       id: 'visit', initial: visit, promises: [promise], events: [{ at: '2026-09-10T12:00:00-04:00', patch: { status: 'completed' } }],
       outcome: 'late', complaint_at: '2026-09-10T11:40:00-04:00',
     }] });
-    expect(report.thresholds.map((r) => [r.stage1_minutes, r.stage1_alerts, r.stage2_alerts, r.before_complaint])).toEqual([[45, 1, 1, 2], [60, 1, 1, 2]]);
+    expect(report.thresholds.map((r) => [r.stage1_minutes, r.stage1_alerts, r.stage2_alerts, r.before_complaint])).toEqual([
+      [45, 1, 1, 2],
+      [60, 1, 1, 2],
+      [105, 1, 1, 2],
+    ]);
   });
   test('a reassignment re-alerts in the replay, as production does (round-10 P2)', () => {
     // trackingKey folds in the recipient, so A -> B with the same promise and
@@ -80,14 +98,14 @@ describe('missing tracking stages', () => {
     const report = replay({ synthetic: true, from: '2026-09-10T09:00:00-04:00', to: '2026-09-10T12:00:00-04:00', visits: [{
       id: 'visit', initial: { ...visit, technician_id: 'tech-a' }, outcome: 'late',
       promises: [{ start_at: '2026-09-10T09:00:00-04:00', communicated_at: '2026-09-09T12:00:00-04:00', source: 'message' }],
-      // After BOTH thresholds (09:45 and 10:00), so each run sees a card for
-      // A and then a fresh one for B.
-      events: [{ at: '2026-09-10T10:30:00-04:00', patch: { technician_id: 'tech-b' } }],
+      // After all three stage-1 thresholds (09:45, 10:00, 10:45), so each run
+      // sees a card for A and then a fresh one for B.
+      events: [{ at: '2026-09-10T11:00:00-04:00', patch: { technician_id: 'tech-b' } }],
     }] });
     for (const result of report.thresholds) {
       const stage1 = result.alerts.filter((a) => a.stage === 1);
       expect(stage1).toHaveLength(2);
-      expect(stage1[1].at).toBe('2026-09-10T14:30:00.000Z');
+      expect(stage1[1].at).toBe('2026-09-10T15:00:00.000Z');
     }
   });
   test('a card that auto-resolves and recurs alerts twice in the replay (round-10 P1)', () => {
@@ -139,7 +157,10 @@ describe('missing tracking stages', () => {
       id: 'visit', initial: { ...visit, en_route_at: '2026-09-10T09:30:00-04:00' }, promises: [promise],
       events: [{ at: '2026-09-10T10:07:00-04:00', patch: { en_route_at: null } }], outcome: 'tracking_gap',
     }] });
-    for (const result of report.thresholds) expect(result.alerts).toMatchObject([{ stage: 1, at: '2026-09-10T14:10:00.000Z' }]);
+    for (const result of report.thresholds) {
+      const expectedAt = result.stage1_minutes === 105 ? '2026-09-10T14:45:00.000Z' : '2026-09-10T14:10:00.000Z';
+      expect(result.alerts).toMatchObject([{ stage: 1, at: expectedAt }]);
+    }
   });
   test('a grouped stop\'s member rows replay as ONE visit (round-12 P2)', () => {
     // Production collapses rows sharing a service_visits row into one card
@@ -703,7 +724,7 @@ describe('lockedStop: creation and both reconcile passes see the same stop (roun
     trx.isTransaction = true;
     const preloaded = new Map([['bbb', [{ visit_id: 'bbb', start_at: '2026-09-10T13:00:00Z',
       communicated_at: '2026-09-09T12:00:00Z', source: 'message' }]]]);
-    const { promise, live } = await lockedStop(trx, 'aaa', { now, promises: preloaded });
+    const { promise, live } = await lockedStop(trx, 'aaa', { now, promises: preloaded, arrivalHistory: new Map() });
     expect(evidenceReads).toBe(0);
     expect(promise).toMatchObject({ visit_id: 'bbb' });
     expect(live).toMatchObject({ stage: 2 });
@@ -2051,7 +2072,7 @@ describe('loadPromiseEvents: no fixed lookback — confirmations older than 100 
   });
 });
 
-describe('office cards only: the 45-minute tech ping is off unless NOSHOW_TECH_PING_ENABLED is exactly true', () => {
+describe('15-min-left stage-1 tech warning default ON + NOSHOW_TECH_PING_ENABLED=false kill switch', () => {
   const detector = require('../services/no-show-detector');
   const saved = { ping: process.env.NOSHOW_TECH_PING_ENABLED, gate: process.env.GATE_NOSHOW_DETECTOR };
   afterEach(() => {
@@ -2060,31 +2081,46 @@ describe('office cards only: the 45-minute tech ping is off unless NOSHOW_TECH_P
     }
   });
 
-  test('default: only the stage-1 card for an assigned tech is silenced', () => {
+  test('default: stage-1 tech warning is ON unless NOSHOW_TECH_PING_ENABLED is exactly false', () => {
     delete process.env.NOSHOW_TECH_PING_ENABLED;
+    expect(detector.techPingEnabled()).toBe(true);
+    expect(detector.skipsTechPing({ stage: 1, recipient: 'tech-1' })).toBe(false);
+    for (const value of ['true', '1', 'yes', '']) {
+      process.env.NOSHOW_TECH_PING_ENABLED = value;
+      expect(detector.techPingEnabled()).toBe(true);
+      expect(detector.skipsTechPing({ stage: 1, recipient: 'tech-1' })).toBe(false);
+    }
+    process.env.NOSHOW_TECH_PING_ENABLED = 'false';
+    expect(detector.techPingEnabled()).toBe(false);
     expect(detector.skipsTechPing({ stage: 1, recipient: 'tech-1' })).toBe(true);
-    // Stage 2 keeps its tech notice and office card; the no-tech card keeps its office alert.
+    // Stage 2 and unassigned office alerts stay active even with the stage-1 kill switch off.
     expect(detector.skipsTechPing({ stage: 2, recipient: 'tech-1' })).toBe(false);
     expect(detector.skipsTechPing({ stage: 2, recipient: null })).toBe(false);
     expect(detector.skipsTechPing({ stage: 1, recipient: null })).toBe(false);
   });
 
-  test('only the exact string true brings the stage-1 ping back', () => {
-    for (const value of ['1', 'TRUE', 'yes', 'on', '']) {
-      process.env.NOSHOW_TECH_PING_ENABLED = value;
-      expect(detector.skipsTechPing({ stage: 1, recipient: 'tech-1' })).toBe(true);
-    }
-    process.env.NOSHOW_TECH_PING_ENABLED = 'true';
-    expect(detector.techPingEnabled()).toBe(true);
-    expect(detector.skipsTechPing({ stage: 1, recipient: 'tech-1' })).toBe(false);
-  });
-
-  test('stage rules are unchanged: the pure evaluator still reports stage 1 and stage 2', () => {
-    const promise = { visit_id: 'v', start_at: '2026-09-10T09:00:00-04:00', communicated_at: '2026-09-09T12:00:00-04:00', source: 'message' };
-    const visit = { id: 'v', status: 'confirmed', scheduled_date: '2026-09-10' };
-    const at = (time) => evaluateNoShow({ visit, promise, now: new Date(`2026-09-10T${time}:00-04:00`) });
-    expect(at('09:45')?.stage).toBe(1);
-    expect(at('11:30')?.stage).toBe(2);
+  test('noticeStillCurrent auto-dismisses active stage-1 notices when NOSHOW_TECH_PING_ENABLED=false, keeps stage 2', () => {
+    const tech = { id: 'tech-a', employment_status: 'active', field_dispatchable: true };
+    const visit = { technician_id: 'tech-a' };
+    const startAt = '2026-09-10T13:00:00.000Z';
+    const stage1Args = {
+      live: { stage: 1, promised_window: { start_at: startAt } },
+      visit,
+      notice: { technician_id: 'tech-a', payload: { stage: 1, promised_window: { start_at: startAt } } },
+      recipientTech: tech,
+    };
+    const stage2Args = {
+      live: { stage: 2, promised_window: { start_at: startAt } },
+      visit,
+      notice: { technician_id: 'tech-a', payload: { stage: 2, promised_window: { start_at: startAt } } },
+      recipientTech: tech,
+    };
+    delete process.env.NOSHOW_TECH_PING_ENABLED;
+    expect(noticeStillCurrent(stage1Args)).toBe(true);
+    expect(noticeStillCurrent(stage2Args)).toBe(true);
+    process.env.NOSHOW_TECH_PING_ENABLED = 'false';
+    expect(noticeStillCurrent(stage1Args)).toBe(false);
+    expect(noticeStillCurrent(stage2Args)).toBe(true);
   });
 
   test('gate off: the sweep does nothing and never touches the database, whatever the setting says', async () => {
@@ -2093,5 +2129,161 @@ describe('office cards only: the 45-minute tech ping is off unless NOSHOW_TECH_P
     const conn = jest.fn(() => { throw new Error('database touched with the gate off'); });
     await expect(detector.sweep(conn)).resolves.toEqual({ alerted: 0 });
     expect(conn).not.toHaveBeenCalled();
+  });
+});
+
+describe('permanent job_status_history arrival proof + push freshness guard (2026-12-18)', () => {
+  const basePromise = {
+    visit_id: 'visit-1',
+    start_at: '2026-12-16T21:00:00.000Z', // 4:00 PM EST
+    communicated_at: '2026-12-15T21:00:00.000Z',
+    source: 'message',
+  };
+  const resetVisit = { id: 'visit-1', status: 'confirmed', scheduled_date: '2026-12-18', arrived_at: null, en_route_at: null };
+
+  test('already-arrived visit silently moved 35h later is suppressed via job_status_history', () => {
+    const now = new Date('2026-12-18T09:00:00.000Z'); // 4:00 AM EST Fri Dec 18
+    const arrived = ['2026-12-16T22:09:00.000Z']; // 5:09 PM EST Wed Dec 16
+    expect(evaluateNoShow({ visit: resetVisit, promise: basePromise, now, promiseEvents: [basePromise], arrivalTimestamps: arrived })).toBeNull();
+    // Never arrived -> still flags Stage 2 within the 48h horizon.
+    expect(evaluateNoShow({ visit: resetVisit, promise: basePromise, now, promiseEvents: [basePromise], arrivalTimestamps: [] })).toMatchObject({ stage: 2 });
+  });
+
+  test('repeated notice for the identical window after arrival preserves arrival proof via standingWindowFloor', () => {
+    const duplicateAfterArrival = { ...basePromise, communicated_at: '2026-12-16T22:15:00.000Z', source: 'email' };
+    const now = new Date('2026-12-18T09:00:00.000Z');
+    const arrived = ['2026-12-16T22:09:00.000Z'];
+    const floor = standingWindowFloor({
+      promise: duplicateAfterArrival,
+      promiseEvents: [basePromise, duplicateAfterArrival],
+      start: Date.parse(basePromise.start_at),
+      nowMs: now.getTime(),
+    });
+    expect(floor).toBeLessThanOrEqual(Date.parse(arrived[0]));
+    expect(evaluateNoShow({
+      visit: resetVisit,
+      promise: duplicateAfterArrival,
+      now,
+      promiseEvents: [basePromise, duplicateAfterArrival],
+      arrivalTimestamps: arrived,
+    })).toBeNull();
+  });
+
+  test('same-day replacement promise communicated AFTER an earlier arrival still alerts against the replacement', () => {
+    const morningPromise = { visit_id: 'visit-1', start_at: '2026-12-16T14:00:00.000Z', communicated_at: '2026-12-15T17:00:00.000Z', source: 'message' };
+    const afternoonPromise = { visit_id: 'visit-1', start_at: '2026-12-16T19:00:00.000Z', communicated_at: '2026-12-16T15:00:00.000Z', source: 'message' };
+    const morningArrival = ['2026-12-16T14:30:00.000Z']; // 9:30 AM EST, before 10:00 AM replacement
+    const now = new Date('2026-12-16T20:45:00.000Z'); // 3:45 PM EST (105m into 2-4 PM)
+    const result = evaluateNoShow({
+      visit: resetVisit,
+      promise: afternoonPromise,
+      now,
+      promiseEvents: [morningPromise, afternoonPromise],
+      arrivalTimestamps: morningArrival,
+    });
+    expect(result).toMatchObject({ stage: 1 });
+    expect(result.message).toContain('4 PM');
+  });
+
+  test('future arrival timestamp in history does not erase an earlier warning', () => {
+    const now = new Date('2026-12-16T22:45:00.000Z'); // 5:45 PM EST (105m into 4-6 PM)
+    expect(evaluateNoShow({
+      visit: resetVisit,
+      promise: basePromise,
+      now,
+      arrivalTimestamps: ['2026-12-16T23:05:00.000Z'],
+    })).toMatchObject({ stage: 1 });
+  });
+
+  test('replay suppresses an already-arrived stop silently moved later', () => {
+    const report = replay({
+      synthetic: true,
+      from: '2026-12-16T21:00:00.000Z',
+      to: '2026-12-17T06:00:00.000Z',
+      visits: [{
+        id: 'visit-1',
+        initial: { status: 'confirmed', scheduled_date: '2026-12-16' },
+        promises: [basePromise],
+        events: [
+          { at: '2026-12-16T22:09:00.000Z', patch: { status: 'on_site', arrived_at: '2026-12-16T22:09:00.000Z' } },
+          { at: '2026-12-16T22:40:00.000Z', patch: { status: 'completed' } },
+          { at: '2026-12-17T04:00:00.000Z', patch: { status: 'confirmed', arrived_at: null, en_route_at: null } },
+        ],
+        outcome: 'on_time',
+      }],
+    });
+    const at105 = report.thresholds.find((t) => t.stage1_minutes === 105);
+    expect(at105.stage1_alerts).toBe(0);
+    expect(at105.stage2_alerts).toBe(0);
+  });
+
+  test('isFreshTrackingPush enforces exact 105/119/120 and 150/209/210 minute boundaries and blocks 4 AM pushes', () => {
+    const promise = { visit_id: 'v', start_at: '2026-09-10T09:00:00-04:00', communicated_at: '2026-09-09T12:00:00-04:00', source: 'message' };
+    const v = { id: 'v', status: 'confirmed', scheduled_date: '2026-09-10' };
+    const evalAt = (hhmm) => evaluateNoShow({ visit: v, promise, now: new Date(`2026-09-10T${hhmm}:00-04:00`) });
+
+    expect(isFreshTrackingPush(evalAt('10:45'), new Date('2026-09-10T10:45:00-04:00'))).toBe(true); // 105m
+    expect(isFreshTrackingPush(evalAt('10:59'), new Date('2026-09-10T10:59:00-04:00'))).toBe(true); // 119m
+    expect(isFreshTrackingPush(evalAt('11:00'), new Date('2026-09-10T11:00:00-04:00'))).toBe(false); // 120m window closed
+    expect(isFreshTrackingPush(evalAt('11:30'), new Date('2026-09-10T11:30:00-04:00'))).toBe(true); // 150m stage 2
+    expect(isFreshTrackingPush(evalAt('12:29'), new Date('2026-09-10T12:29:00-04:00'))).toBe(true); // 209m (59m after due)
+    expect(isFreshTrackingPush(evalAt('12:30'), new Date('2026-09-10T12:30:00-04:00'))).toBe(false); // 210m (60m cap)
+    // 35h-old 4 AM rediscovery: durable card stands, push blocked.
+    const rediscovered = evaluateNoShow({ visit: resetVisit, promise: basePromise, now: new Date('2026-12-18T09:00:00.000Z') });
+    expect(rediscovered?.stage).toBe(2);
+    expect(isFreshTrackingPush(rediscovered, new Date('2026-12-18T09:00:00.000Z'))).toBe(false);
+  });
+
+  test('stillOverdue rejects stage/window drift, stale pushes, and stage-1 kill switch', async () => {
+    const savedGate = process.env.GATE_NOSHOW_DETECTOR;
+    const savedPing = process.env.NOSHOW_TECH_PING_ENABLED;
+    process.env.GATE_NOSHOW_DETECTOR = 'true';
+    delete process.env.NOSHOW_TECH_PING_ENABLED;
+    try {
+      const startAt = '2026-09-10T13:00:00.000Z'; // 9:00 AM EDT
+      const row = { id: 'v1', technician_id: 'tech-a', status: 'confirmed', scheduled_date: '2026-09-10' };
+      const fakeConn = (table) => {
+        const chain = {};
+        for (const m of ['join', 'leftJoin', 'whereIn', 'whereRaw', 'whereBetween', 'whereNull', 'whereNotNull', 'where', 'forUpdate', 'orderBy', 'whereExists', 'whereNotExists']) {
+          chain[m] = () => chain;
+        }
+        if (table === 'scheduled_services') {
+          chain.first = async () => row;
+          chain.select = async () => [row];
+          return chain;
+        }
+        if (table === 'technicians') {
+          chain.first = async () => ({ id: 'tech-a', name: 'Fixture Tech', employment_status: 'active', field_dispatchable: true });
+          return chain;
+        }
+        if (table === 'messaging_audit_log as a') {
+          chain.select = async () => [{ id: 'm1', appointment_id: 'v1', sent_at: '2026-09-09T16:00:00.000Z', metadata: { rendered_slot_ms: Date.parse(startAt) } }];
+          return chain;
+        }
+        if (table === 'triage_items') {
+          chain.first = async () => null;
+          return chain;
+        }
+        chain.select = async () => [];
+        chain.first = async () => null;
+        return chain;
+      };
+      fakeConn.raw = (sql) => ({ sql });
+      const notice = { visitId: 'v1', technicianId: 'tech-a', stage: 1, promisedStartAt: startAt };
+      // Fresh Stage 1 at 10:45 AM EDT (14:45Z) -> true.
+      expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T14:45:00.000Z'), lock: false })).toBe(true);
+      // Stage changed to Stage 2 at 11:30 AM EDT (15:30Z) -> Stage-1 notice must NOT push.
+      expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T15:30:00.000Z'), lock: false })).toBe(false);
+      // Promised window changed -> false.
+      expect(await stillOverdue(fakeConn, { ...notice, promisedStartAt: '2026-09-10T15:00:00.000Z' }, { now: new Date('2026-09-10T14:45:00.000Z'), lock: false })).toBe(false);
+      // Past window end (11:00 AM EDT = 15:00Z) -> Stage-1 push blocked by freshness guard.
+      expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T15:00:00.000Z'), lock: false })).toBe(false);
+      // Stage-1 kill switch off -> false.
+      process.env.NOSHOW_TECH_PING_ENABLED = 'false';
+      expect(await stillOverdue(fakeConn, notice, { now: new Date('2026-09-10T14:45:00.000Z'), lock: false })).toBe(false);
+    } finally {
+      if (savedGate === undefined) delete process.env.GATE_NOSHOW_DETECTOR; else process.env.GATE_NOSHOW_DETECTOR = savedGate;
+      if (savedPing === undefined) delete process.env.NOSHOW_TECH_PING_ENABLED; else process.env.NOSHOW_TECH_PING_ENABLED = savedPing;
+    }
   });
 });

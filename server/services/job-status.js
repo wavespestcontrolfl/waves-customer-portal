@@ -163,6 +163,30 @@ function nextClaimTs() {
   return new Date(lastClaimMs);
 }
 
+const ROUTE_OCCUPYING_CANCEL_FROM_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
+
+async function readCancelAutofillGeneration(t, jobId, fromStatus, toStatus) {
+  if (require('../config/feature-gates').cancelAutofillSmsEnabled?.() !== true) return null;
+  const entering = String(toStatus) === 'cancelled' && ROUTE_OCCUPYING_CANCEL_FROM_STATUSES.has(String(fromStatus || ''));
+  const leaving = String(fromStatus) === 'cancelled' && String(toStatus) !== 'cancelled';
+  return entering || leaving ? require('./cancel-generation-fence').countRestorations(t, jobId) : null;
+}
+
+function runCancelAutofillHook(jobId, fromStatus, toStatus, { suppressCancelAutofill = false, generation = null } = {}) {
+  if (require('../config/feature-gates').cancelAutofillSmsEnabled?.() !== true) return;
+  if (String(toStatus) === 'cancelled' && ROUTE_OCCUPYING_CANCEL_FROM_STATUSES.has(String(fromStatus || ''))) {
+    void require('./cancel-autofill').onVisitCancelledForAutofill(jobId, {
+      suppressNewCampaign: Boolean(suppressCancelAutofill), expectedGeneration: generation,
+    }).catch((e) => {
+      logger.warn(`[job-status] cancel-autofill hook failed for ${jobId}: ${e.code || e.name || 'error'}`);
+    });
+  } else if (String(fromStatus) === 'cancelled' && String(toStatus) !== 'cancelled') {
+    void require('./cancel-autofill').invalidateRestoredVisitCampaign(jobId, { beforeGeneration: generation }).catch((e) => {
+      logger.warn(`[job-status] cancel-autofill restore invalidate failed for ${jobId}: ${e.code || e.name || 'error'}`);
+    });
+  }
+}
+
 function customerRoom(customerId) {
   return `customer:${customerId}`;
 }
@@ -290,10 +314,12 @@ async function buildPayloads(trx, jobId, fromStatus, toStatus, transitionedBy) {
     updated_at: row.updated_at,
   };
 
+  const cancelAutofillGeneration = await readCancelAutofillGeneration(trx, jobId, fromStatus, toStatus);
   return {
     customerId: row.customer_id,
     customerPayload,
     adminPayload,
+    cancelAutofillGeneration,
   };
 }
 
@@ -357,7 +383,7 @@ async function hasDeliveredVisitNotice(jobId) {
 
 async function transitionJobStatus({
   jobId, fromStatus, toStatus, transitionedBy, lat, lng, notes, trx, notifyCustomer,
-  cancelNoticeToken, legacyOutboundActivation, suppressTechNotice = false, holdCompletionOutcome = 'performed',
+  cancelNoticeToken, legacyOutboundActivation, suppressTechNotice = false, suppressCancelAutofill = false, holdCompletionOutcome = 'performed',
   // 'caller': the caller runs the invoice void and inspection-credit reversal itself, on the effects it was shown
   // (the Intelligence Bar cancel card's pinned follow-through), so this writer's unpinned seam stands down.
   moneySeam,
@@ -1131,7 +1157,7 @@ async function transitionJobStatus({
   if (trx) {
     // Caller-owned trx. Do the writes; defer both emits until the enclosing
     // transaction and savepoint settle (savepoint-safe via enclosingCommitPromise).
-    const { customerId, customerPayload, adminPayload } = await doWrites(trx);
+    const { customerId, customerPayload, adminPayload, cancelAutofillGeneration } = await doWrites(trx);
     const commitPromise = enclosingCommitPromise(trx);
     if (commitPromise) {
       commitPromise
@@ -1139,6 +1165,7 @@ async function transitionJobStatus({
           emitBoth(customerId, customerPayload, adminPayload);
           maybeReparkFollowupObligation();
           notifyTechOfCancel(adminPayload);
+          runCancelAutofillHook(jobId, fromStatus, toStatus, { suppressCancelAutofill, generation: cancelAutofillGeneration });
           processCancelNoticeClaim();
           processLegacyOutboundActivation();
         })
@@ -1165,12 +1192,10 @@ async function transitionJobStatus({
   emitBoth(captured.customerId, captured.customerPayload, captured.adminPayload);
   maybeReparkFollowupObligation();
   notifyTechOfCancel(captured.adminPayload);
+  runCancelAutofillHook(jobId, fromStatus, toStatus, { suppressCancelAutofill, generation: captured.cancelAutofillGeneration });
   processCancelNoticeClaim();
   processLegacyOutboundActivation();
-  return {
-    customerPayload: captured.customerPayload,
-    adminPayload: captured.adminPayload,
-  };
+  return { customerPayload: captured.customerPayload, adminPayload: captured.adminPayload };
 }
 
 function emitToCustomer(customerId, payload) {
@@ -1277,5 +1302,6 @@ module.exports = {
   _test: {
     buildCustomerEta,
     emitToAdmins,
+    runCancelAutofillHook,
   },
 };

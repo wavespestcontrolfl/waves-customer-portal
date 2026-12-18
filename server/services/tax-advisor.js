@@ -174,6 +174,90 @@ function withPartialNote(report, gaps) {
   return report;
 }
 
+const { dateOnlyString } = require('../utils/date-only');
+const OPEN_TAX_ALERT_STATUSES = ['new', 'reviewed', 'acknowledged'];
+
+function normalizeAlertKey(alertType, title, actionByDate = null) {
+  const deadline = (actionByDate instanceof Date ? dateOnlyString(actionByDate) : taxDate(actionByDate)) || '';
+  return `${String(alertType || '').trim().toLowerCase()}::${String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()}::${deadline}`;
+}
+
+function deduplicateIncomingAlerts(allAlerts) {
+  const incomingByKey = new Map();
+  for (const alert of allAlerts) {
+    const key = normalizeAlertKey(alert.alert_type, alert.title, alert.action_by_date);
+    if (!incomingByKey.has(key)) incomingByKey.set(key, alert);
+  }
+  return incomingByKey;
+}
+
+function partitionOpenAlerts(existingOpen) {
+  const keeperByKey = new Map();
+  const duplicateIds = [];
+  for (const row of existingOpen) {
+    const key = normalizeAlertKey(row.alert_type, row.title, row.action_by_date);
+    if (!keeperByKey.has(key)) keeperByKey.set(key, row);
+    else duplicateIds.push(row.id);
+  }
+  return { keeperByKey, duplicateIds };
+}
+
+async function applyReportAlertSync(trx, allAlerts, now) {
+  if (typeof trx.raw === 'function') {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['tax_advisor_alerts:sync']);
+  }
+  const incomingByKey = deduplicateIncomingAlerts(allAlerts);
+  const existingOpen = await trx('tax_advisor_alerts')
+    .whereIn('status', OPEN_TAX_ALERT_STATUSES)
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
+    .select('id', 'alert_type', 'title', 'action_by_date', 'status');
+  const { keeperByKey, duplicateIds } = partitionOpenAlerts(existingOpen);
+
+  const dismissedDuplicates = duplicateIds.length > 0
+    ? await trx('tax_advisor_alerts')
+      .whereIn('id', duplicateIds)
+      .whereIn('status', OPEN_TAX_ALERT_STATUSES)
+      .update({ status: 'dismissed', updated_at: now })
+    : 0;
+
+  let updated = 0;
+  const toInsert = [];
+  for (const [key, alert] of incomingByKey.entries()) {
+    const keeper = keeperByKey.get(key);
+    if (keeper) {
+      const touched = await trx('tax_advisor_alerts')
+        .where({ id: keeper.id })
+        .whereIn('status', OPEN_TAX_ALERT_STATUSES)
+        .update({
+          report_id: alert.report_id,
+          priority: alert.priority,
+          description: alert.description ?? null,
+          estimated_savings: alert.estimated_savings ?? null,
+          action_by_date: alert.action_by_date ?? null,
+          updated_at: now,
+        });
+      if (touched) updated += 1;
+      else toInsert.push(alert);
+    } else {
+      toInsert.push(alert);
+    }
+  }
+
+  if (toInsert.length > 0) await trx('tax_advisor_alerts').insert(toInsert);
+  return { inserted: toInsert.length, updated, dismissedDuplicates };
+}
+
+async function syncReportAlerts(allAlerts, conn = db, now = new Date()) {
+  if (!Array.isArray(allAlerts) || allAlerts.length === 0) {
+    return { inserted: 0, updated: 0, dismissedDuplicates: 0 };
+  }
+  if (typeof conn.transaction === 'function') {
+    return conn.transaction((trx) => applyReportAlertSync(trx, allAlerts, now));
+  }
+  return applyReportAlertSync(conn, allAlerts, now);
+}
+
 class TaxAdvisor {
 
   async generateWeeklyReport() {
@@ -427,7 +511,7 @@ Please search for current FL and federal tax changes, then provide your analysis
     try {
       const upcoming = await db('tax_filing_calendar')
         .where('due_date', '>=', db.fn.now())
-        .whereNotIn('status', ['filed', 'paid'])
+        .whereNotIn('status', ['filed', 'paid', 'skipped'])
         .orderBy('due_date')
         .limit(10);
 
@@ -591,11 +675,9 @@ Please search for current FL and federal tax changes, then provide your analysis
         })),
       ].filter((alert) => typeof alert.title === 'string' && alert.title.trim() && alert.title.length <= 300);
 
-      if (allAlerts.length > 0) {
-        await db('tax_advisor_alerts').insert(allAlerts);
-      }
+      const syncResult = await syncReportAlerts(allAlerts, db);
 
-      logger.info(`[TaxAdvisor] Report stored with ${allAlerts.length} alerts`);
+      logger.info(`[TaxAdvisor] Report stored with ${syncResult.inserted} new, ${syncResult.updated} updated, ${syncResult.dismissedDuplicates} duplicate alerts dismissed`);
     } catch (err) {
       logger.error(`[TaxAdvisor] Failed to store report: ${err.message}`);
     }
@@ -664,3 +746,5 @@ module.exports.isUsableTaxReport = isUsableTaxReport;
 module.exports.normalizeTaxAlerts = normalizeTaxAlerts;
 module.exports.normalizeTaxReportHeader = normalizeTaxReportHeader;
 module.exports.taxDate = taxDate;
+module.exports.syncReportAlerts = syncReportAlerts;
+module.exports.normalizeAlertKey = normalizeAlertKey;

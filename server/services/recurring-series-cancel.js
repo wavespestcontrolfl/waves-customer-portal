@@ -197,7 +197,7 @@ async function cancelSeriesRemainder({
           // request flag) plus one combined notice — the hook must stand
           // down entirely, not race those claims.
           notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller',
-          cancelNoticeToken: seriesClaimToken,
+          cancelNoticeToken: seriesClaimToken, suppressCancelAutofill: true,
         });
       }
 
