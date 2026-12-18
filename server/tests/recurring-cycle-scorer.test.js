@@ -180,5 +180,59 @@ describe('Waves 12-Month Multi-Cycle Birth-Time Recurring Scorer (Phase 2b)', ()
       candidateAnchorDates: ['2027-01-05'], existingByDate: new Map(),
     });
     expect(weeklyFixed[0].occurrenceCount).toBe(5);
+
+    // Explicit visitsPerYear=52 is not capped at 24, and explicit multi-year plannedCount stays inside 365-day horizon
+    const weeklyAnnual = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'weekly', visitsPerYear: 52,
+      candidateAnchorDates: ['2027-01-05'], existingByDate: new Map(),
+    });
+    expect(weeklyAnnual[0].occurrenceCount).toBeGreaterThanOrEqual(50);
+    const quarterlyLong = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'quarterly', plannedCount: 24,
+      candidateAnchorDates: ['2027-01-05'], existingByDate: new Map(),
+    });
+    expect(quarterlyLong[0].occurrenceCount).toBeLessThanOrEqual(4);
+  });
+
+  test('scores multi-tech trucks separately (two 5-stop trucks are not over-cap) and filters seasonal/blackout offset anchors', async () => {
+    // Two separate trucks on the same dates (5 Venice stops on tech-1 + 5 Parrish stops on tech-2)
+    const existingByDate = new Map();
+    for (const d of ['2027-04-06', '2027-07-06', '2027-10-05']) {
+      existingByDate.set(d, [
+        ...Array.from({ length: 5 }, () => ({ technicianId: 'tech-1', lat: VENICE_PT.lat, lng: VENICE_PT.lng, corridor: 'south_venice' })),
+        ...Array.from({ length: 5 }, () => ({ technicianId: 'tech-2', lat: PARRISH_PT.lat, lng: PARRISH_PT.lng, corridor: 'north_manatee' })),
+      ]);
+    }
+    const ranked = scoreAnchorCandidates({
+      point: VENICE_PT, zip: '34285', pattern: 'quarterly',
+      candidateAnchorDates: ['2027-01-05'], existingByDate,
+    });
+    expect(ranked[0].overCapHits).toBe(0);
+    expect(ranked[0].corridorMatches).toBe(3);
+
+    // Seasonal Feb-Oct anchor on 2027-02-01 must NOT pick off-season January anchors or company blackout dates
+    const prev = process.env.GATE_RECURRING_BIRTH_CORRIDOR;
+    try {
+      process.env.GATE_RECURRING_BIRTH_CORRIDOR = 'shadow';
+      const emptyConn = () => {
+        const chain = {
+          leftJoin: () => chain, where: () => chain, whereNull: () => chain, whereNotNull: () => chain,
+          whereIn: () => chain, whereBetween: () => chain, whereNot: () => chain, whereNotIn: () => chain,
+          select: () => chain, limit: () => Promise.resolve([]), first: () => Promise.resolve(null),
+        };
+        return chain;
+      };
+      const res = await evaluateBirthCorridorShadow(
+        emptyConn,
+        { id: 's-1', scheduled_date: '2027-02-01', lat: VENICE_PT.lat, lng: VENICE_PT.lng, service_address_zip: '34285' },
+        { pattern: 'seasonal_feb_oct', blackoutDates: new Set(['2027-02-02', '2027-02-03']) },
+      );
+      expect(res.status).toBe('shadow');
+      expect(res.best.anchorDate >= '2027-02-01').toBe(true);
+      expect(['2027-02-02', '2027-02-03']).not.toContain(res.best.anchorDate);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_RECURRING_BIRTH_CORRIDOR;
+      else process.env.GATE_RECURRING_BIRTH_CORRIDOR = prev;
+    }
   });
 });
