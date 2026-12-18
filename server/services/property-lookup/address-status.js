@@ -122,18 +122,22 @@ function parseStatusGisQuery(address, timeoutMs) {
 
 async function tryCountyGisFallback(address, value, opts, timeoutMs) {
   const mode = typeof opts.resolverMode === 'string' ? opts.resolverMode : sharedAddressResolverMode();
-  if (value.state !== STATES.NEEDS_CONFIRMATION) return value;
-  if (mode === 'off' && !sharedAddressResolverEnabled() && typeof opts.resolveCountyGis !== 'function') return value;
+  if (value.state !== STATES.NEEDS_CONFIRMATION) return { value, transientError: false };
+  if (mode === 'off' && !sharedAddressResolverEnabled() && typeof opts.resolveCountyGis !== 'function') return { value, transientError: false };
   try {
     const resolver = opts.resolveCountyGis || resolveAddressViaCountyGis;
     const gis = await resolver(parseStatusGisQuery(address, timeoutMs));
-    if (gis?.status !== 'resolved' || !gis.resolved) return value;
+    if (gis?.status === 'county_error') return { value, transientError: true };
+    if (gis?.status !== 'resolved' || !gis.resolved) return { value, transientError: false };
     logger.info('[address-status] county GIS exact parcel hit', { mode, county: gis.resolved.county });
-    if (mode !== 'live') return value;
-    return { state: STATES.CONFIRMED, source: 'county_parcel_gis', resolvedAddress: gis.resolved, use: value.use, checkedAt: value.checkedAt };
+    if (mode !== 'live') return { value, transientError: false };
+    return {
+      value: { state: STATES.CONFIRMED, source: 'county_parcel_gis', resolvedAddress: gis.resolved, use: value.use, checkedAt: value.checkedAt },
+      transientError: false,
+    };
   } catch (gisErr) {
     logger.warn(`[address-status] county GIS fallback failed open: ${gisErr.message}`);
-    return value;
+    return { value, transientError: true };
   }
 }
 
@@ -156,9 +160,9 @@ async function askProvider(address, key, opts, now) {
     if (timer) clearTimeout(timer);
   }
   const baseValue = { ...addressStatusFromValidation(av), checkedAt: new Date(now()).toISOString() };
-  const value = await tryCountyGisFallback(address, baseValue, opts, timeoutMs);
-  // An unavailable answer is not remembered: the next lookup tries again.
-  if (value.state !== STATES.UNAVAILABLE) {
+  const { value, transientError } = await tryCountyGisFallback(address, baseValue, opts, timeoutMs);
+  // An unavailable answer or transient county GIS outage is not remembered: the next lookup tries again.
+  if (value.state !== STATES.UNAVAILABLE && !transientError) {
     if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
     memo.set(key, { at: now(), value });
   }

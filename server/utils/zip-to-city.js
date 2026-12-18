@@ -137,14 +137,10 @@ function zipToCity(zip) {
 // r57; mirrors the postal-city aliasing customer-address-fanout.js relies
 // on). Every alias a customer might state as their "city" belongs here.
 const ZIP_CITY_ALIASES = {
-  '34201': ['sarasota', 'university park'],
-  '34202': ['lakewood ranch', 'sarasota'],
+  '34202': ['lakewood ranch'],
   '34211': ['lakewood ranch'],
   '34212': ['lakewood ranch'],
-  '34228': ['sarasota', 'bradenton'],
-  '34238': ['palmer ranch'],
-  '34240': ['lakewood ranch'],
-  '34243': ['sarasota', 'bradenton'], // USPS labels this Sarasota; map says University Park
+  '34243': ['sarasota'], // USPS labels this Sarasota; map says University Park
   '34242': ['siesta key'],
   '33980': ['charlotte harbor', 'punta gorda'],
   '33981': ['gulf cove', 'el jobean'],

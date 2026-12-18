@@ -57,6 +57,17 @@ const SWFL_TOWN_TYPO_MAP = Object.freeze({
   'apolo beach': 'apollo beach',
 });
 
+// Additional verified SWFL postal-city aliases layered on top of zip-to-city.js
+// strictly for live GATE_SHARED_ADDRESS_RESOLVER consumers (zero off/shadow impact).
+const RESOLVER_EXTRA_ZIP_ALIASES = Object.freeze({
+  34201: ['sarasota', 'university park'],
+  34202: ['lakewood ranch', 'sarasota'],
+  34228: ['sarasota', 'bradenton'],
+  34238: ['palmer ranch'],
+  34240: ['lakewood ranch'],
+  34243: ['sarasota', 'bradenton'],
+});
+
 const CITY_ALIAS_PAIRS = Object.freeze([
   ['lakewood ranch', 'bradenton'],
   ['lakewood ranch', 'sarasota'],
@@ -112,7 +123,7 @@ const DIR_MAP = Object.freeze({
   ne: 'ne', northeast: 'ne', nw: 'nw', northwest: 'nw', se: 'se', southeast: 'se', sw: 'sw', southwest: 'sw',
 });
 const MULTI_HOUSE_ADDRESS_RE = /\b\d{2,6}\s*(?:and|&)\s*\d{2,6}\b/i;
-const SECOND_STREET_ADDRESS_RE = /(?:,|\band\b|&)\s*\d{1,6}\s+(?!(?:fl|florida)\b)[a-z]{2,}\s+[a-z0-9]/i;
+const SECOND_STREET_ADDRESS_RE = /(?:,|\band\b|&)\s*\d{1,6}\s+(?:[nsew]\s+)?(?!(?:fl|florida)\b)[a-z0-9]/i;
 const cleanCityKey = (v) => String(v || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
 const zip5Of = (v) => (String(v || '').match(/\d{5}/) || [''])[0];
 
@@ -131,15 +142,21 @@ function isServedServiceAreaZip(zip) {
   return Boolean(z) && ALL_SERVED_ZIPS.has(z) && !isExcludedZip(z);
 }
 
+function resolverCityAcceptedForZip(z, normCity) {
+  if (cityAcceptedForZip(z, normCity)) return true;
+  return (RESOLVER_EXTRA_ZIP_ALIASES[z] || []).includes(normCity);
+}
+
 function swflCitiesCorroborate(spokenCity, resolvedCity, resolvedZip = null) {
   const a = normalizeSwflTown(spokenCity);
   const b = normalizeSwflTown(resolvedCity);
   if (!a || !b) return false;
+  if (isExcludedLocality(a) || isExcludedLocality(b)) return false;
   if (a === b) return true;
   const z = zip5Of(resolvedZip);
-  // Consolidate ZIP-scoped aliases on the shared zip-to-city.js registry.
+  // Consolidate ZIP-scoped aliases on the shared zip-to-city.js registry + live resolver extras.
   if (z) {
-    return Boolean(zipToCity(z)) && cityAcceptedForZip(z, a) && cityAcceptedForZip(z, b);
+    return Boolean(zipToCity(z)) && resolverCityAcceptedForZip(z, a) && resolverCityAcceptedForZip(z, b);
   }
   return CITY_ALIAS_PAIRS.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
 }
@@ -391,7 +408,7 @@ async function resolveAddressViaCountyGis({
   }
 }
 
-const RAW_UNIT_DESIGNATOR_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|space|trlr|rm|floor)\.?\s*#?\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b|#\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b/gi;
+const RAW_UNIT_DESIGNATOR_RE = /\b(?:apt|apartment|unit|ste|suite|bldg|building|lot|spc|space|trlr|rm|floor)\b(?:\.?\s+#?|\.?#\s*)([A-Z0-9]+(?:-[A-Z0-9]+)*)\b|#\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\b/gi;
 
 function extractUnitFromRawAddress(raw) {
   const s = String(raw || '').trim();
@@ -400,15 +417,34 @@ function extractUnitFromRawAddress(raw) {
   return unitAnywhereOnLine(s) || '';
 }
 
+function hasUnconsumedTailSegments(raw, parsed, unit) {
+  const parts = String(raw || '').split(',').slice(1);
+  if (!parts.length) return false;
+  const strip = [parsed.city, parsed.state, parsed.zip, 'FL', 'Florida', ...(unit ? unit.split(/\s+/) : [])]
+    .filter(Boolean).map((t) => String(t).trim().toLowerCase());
+  for (const seg of parts) {
+    let rem = seg.trim().toLowerCase();
+    for (const tok of strip) {
+      rem = rem.replace(new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'), ' ');
+    }
+    if (/[a-z0-9]/i.test(rem)) return true;
+  }
+  return false;
+}
+
 function parseGisQueryFromRawAddress(rawAddress, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const raw = String(rawAddress || '').trim();
   if (isMultiHouseAddress(raw)) {
-    return { street: raw, unit: '', city: '', state: 'FL', zip: '', timeoutMs };
+    return { street: '', unit: '', city: '', state: 'FL', zip: '', timeoutMs };
   }
   const parsed = parseRawAddress(raw);
+  const unit = extractUnitFromRawAddress(raw);
+  if (hasUnconsumedTailSegments(raw, parsed, unit)) {
+    return { street: '', unit: '', city: '', state: 'FL', zip: '', timeoutMs };
+  }
   return {
     street: parsed.line1 || raw,
-    unit: extractUnitFromRawAddress(raw),
+    unit,
     city: parsed.city || '',
     state: parsed.state || 'FL',
     zip: parsed.zip || '',

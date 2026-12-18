@@ -460,7 +460,9 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
       // clarify cooldown suppresses the re-ask — the quote strands.
       const combinedAddress = extractAddressCandidate(body);
       if (combinedAddress) {
-        if (!(await persistAddressAndMarkClarified(customer, combinedAddress))) return { handled: false };
+        if (!(await persistAddressAndMarkClarified(customer, combinedAddress))) {
+          return { handled: true, terminal: true, next: status };
+        }
         hasAddress = true;
       }
     }
@@ -561,7 +563,9 @@ async function handleIntakeReply(customer, body, { triggerSmsLogId } = {}) {
     // Friday's visit, please treat the backyard") in the comms log.
     if (scopePreCheck.terminal) return { handled: true, terminal: true, next: status };
 
-    if (!(await persistAddressAndMarkClarified(customer, body.trim()))) return { handled: false };
+    if (!(await persistAddressAndMarkClarified(customer, body.trim()))) {
+      return { handled: true, terminal: true, next: status };
+    }
 
     const interest = customer.lead_service_interest;
     if (!interest) {

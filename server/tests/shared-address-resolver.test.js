@@ -53,6 +53,9 @@ describe('SWFL town normalization & ZIP-scoped postal-city corroboration', () =>
     expect(swflCitiesCorroborate('Bradenton', 'Parrish', '34219')).toBe(false);
     expect(swflCitiesCorroborate('Paris', 'Parrish', '34219')).toBe(true);
     expect(swflCitiesCorroborate('Venice', 'Bradenton', '34205')).toBe(false);
+    // Excluded Punta Gorda NEVER corroborates with Port Charlotte on shared ZIPs 33980/33982/33983
+    expect(swflCitiesCorroborate('Punta Gorda', 'Port Charlotte', '33980')).toBe(false);
+    expect(swflCitiesCorroborate('Punta Gorda', 'Babcock Ranch', '33982')).toBe(false);
   });
 });
 
@@ -369,7 +372,25 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
       resolverMode: 'live',
     });
     expect(seenStatusUnit).toBe('Bldg 2 Apt 4');
-    expect(isMultiHouseAddress('100 Sample St, Bradenton and 200 Oak Ave, Bradenton')).toBe(true);
+    // Ordinary street names starting with 'Lot' or 'Ste' ('Lotus', 'Sterling') MUST NOT trigger unit extraction
+    expect(_private.extractUnitFromRawAddress('100 Lotus Dr, Bradenton, FL 34211')).toBe('');
+    expect(_private.extractUnitFromRawAddress('100 Sterling Ave, Sarasota, FL 34240')).toBe('');
+    // Trailing bare unit (', 4B') and numbered second street ('and 200 4th Ave') reject before adoption
+    expect(isMultiHouseAddress('100 Sample St, Bradenton and 200 4th Ave')).toBe(true);
+    let sawBareUnitLookup = false;
+    await resolveAddressStatus('11743 Sample Rina Cv, Lakewood Ranch, FL 34211, 4B', {
+      validate: async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} }),
+      resolveCountyGis: async (q) => { if (q.street) sawBareUnitLookup = true; return { status: 'not_eligible', resolved: null }; },
+      resolverMode: 'live',
+    });
+    expect(sawBareUnitLookup).toBe(false);
+    // Transient county_error MUST NOT be cached for 24 hours in address-status
+    let countyAttempts = 0;
+    const transientValidate = async () => ({ status: 'confirm_needed', inServiceArea: true, granularity: 'ROUTE', missingComponents: [], addressUse: {} });
+    const transientGis = async () => { countyAttempts += 1; return { status: 'county_error', resolved: null }; };
+    await resolveAddressStatus('888 Sample Transient Rd, Bradenton, FL 34211', { validate: transientValidate, resolveCountyGis: transientGis, resolverMode: 'live' });
+    await resolveAddressStatus('888 Sample Transient Rd, Bradenton, FL 34211', { validate: transientValidate, resolveCountyGis: transientGis, resolverMode: 'live' });
+    expect(countyAttempts).toBe(2);
 
     // Prefix fallback county failure propagates county_error and is NOT cached as not_found
     let prefixCalls = 0;
