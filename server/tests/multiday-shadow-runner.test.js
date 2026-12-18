@@ -181,5 +181,26 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       new Date('2026-12-18T09:40:00Z'),
     );
     expect(coRej.has('next-m')).toBe(true);
+
+    // Sub-60-min recurring co-visit (lawn 20m + mosquito 30m = 50m) preserves aggregate 50m on initial check
+    const sub60Snap = {
+      rawRows: [
+        { id: 'lm-1', visit_id: 'vg-50', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', is_recurring: true, lat: 27.4331, lng: -82.4057, customer_id: 'c-5', service_type: 'Lawn Care' },
+        { id: 'lm-2', visit_id: 'vg-50', scheduled_date: '2026-12-23', technician_id: 'tech-1', status: 'confirmed', window_start: '09:00', window_end: '10:00', is_recurring: true, lat: 27.4331, lng: -82.4057, customer_id: 'c-5', service_type: 'Mosquito Control' },
+      ],
+      dayBlocks: [],
+      // Shift 08:00-08:40 (40 min) fits 20m alone but CANNOT fit the combined 50m co-visit
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 8 * 60 + 40, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+    };
+    const sub60Rej = findHourlyInfeasibleIds(
+      [
+        { serviceId: 'lm-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+        { serviceId: 'lm-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
+      ],
+      sub60Snap,
+      new Date('2026-12-18T09:40:00Z'),
+    );
+    expect(sub60Rej.has('lm-1')).toBe(true);
+    expect(sub60Rej.has('lm-2')).toBe(true);
   });
 });

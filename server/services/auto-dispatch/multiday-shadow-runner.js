@@ -31,9 +31,11 @@ const { normalizePreferences } = require('./preferences');
 const { isAssessmentVisit } = require('../assessment-booking');
 const { effectiveServiceAddress } = require('../stamped-address');
 const { mergeEffectiveSecondary } = require('../property-preferences-store');
+const { attachPropertySizing } = require('../property-sizing-sync');
 const { getBlackoutDates } = require('../scheduling/blackout-dates');
 const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('../scheduling/day-blocks');
 const { enumerateArrivalPlacements } = require('../scheduling/arrival-route');
+const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
@@ -72,6 +74,7 @@ function buildTechDayEntry(t, d, weekday, { blackouts, absentSet, startPoints, d
   const unavailable = !blackouts || !absentSet || !dayBlocks || blackouts.has(d) || absentSet.has(`${t.id}:${d}`);
   return {
     date: d, technicianId: String(t.id), weekday, shiftStartMin: shiftStart, shiftEndMin: shiftEnd,
+    rampExtraMinutes: normalizeRampMinutes(t.ramp_extra_minutes),
     isBlackout: unavailable || blockedMin > 0 || blocks.some(hasBlockCoords),
     startPoint: (startPoints && homeFromMap(startPoints, t.id)) || HQ,
     maxWorkMin: Math.max(0, (shiftEnd - shiftStart) - blockedMin),
@@ -197,10 +200,11 @@ function toSolverStop(row, guards) {
   const bounds = buildBounds(row, guards);
   const unassigned = row.technician_id == null;
   const { hasTimePref, ...prefFields } = stopPrefConstraints(row, guards);
+  const rampExtra = unassigned ? 0 : (guards.rampByTech.get(String(row.technician_id)) || 0);
   return {
     id: String(row.id), serviceDate, technicianId: unassigned ? null : String(row.technician_id),
     seriesKey: flexTier.seriesKeyOf(row), lat: geo ? geo.lat : null, lng: geo ? geo.lng : null,
-    durationMin: stopPlanningMinutes(row),
+    durationMin: stopPlanningMinutes(row) + rampExtra,
     locked: !geo || unassigned || hasTimePref || isRowLocked(row, guards, bounds),
     minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
     skipWeekends: row.skip_weekends === true, coVisitKey: coVisitKeyOf(row), ...prefFields,
@@ -297,17 +301,19 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
       'c.address_line1 as customer_address_line1', 'c.address_line2 as customer_address_line2',
       'c.city as customer_city', 'c.state as customer_state', 'c.zip as customer_zip',
     ).limit(5000),
-    applyAssignable(conn('technicians')).select('id', 'name', 'shift_start', 'shift_end', 'work_days'),
+    applyAssignable(conn('technicians')).select('id', 'name', 'shift_start', 'shift_end', 'work_days', 'ramp_extra_minutes'),
     getBlackoutDates(startDate, endDate, conn, { strict: true }).catch(() => null),
   ]);
+  await attachPropertySizing(conn, rows);
   const techIds = techs.map((t) => t.id);
+  const rampByTech = new Map(techs.map((t) => [String(t.id), normalizeRampMinutes(t.ramp_extra_minutes)]));
   const [startPoints, absentSet, dayBlocks] = await Promise.all([
     loadTechStartPoints(conn, techIds).catch(() => null),
     absentTechDays(conn, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }).catch(() => null),
     loadDayBlocks(conn, { dates: dateRange, technicianIds: techIds }).catch(() => null),
   ]);
   const calendarFailed = blackouts === null || absentSet === null || startPoints === null || dayBlocks === null;
-  const guards = await loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed);
+  const guards = { ...(await loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed)), rampByTech };
   return {
     todayEt, degraded: guards.degraded, rawRows: rows, dayBlocks,
     days: buildTechDays(techs, { dateRange, blackouts, absentSet, startPoints, dayBlocks }),
@@ -332,6 +338,7 @@ function checkDayHourlyPlacements(dayMoves, day, dayRows, blocks, rowById, now) 
   const simRows = dayRows.map((r) => ({ ...withResolvedGeo(r), technician_id: day.technicianId }));
   const shiftStart = day.shiftStartMin ?? 8 * 60;
   const shiftEnd = day.shiftEndMin ?? 17 * 60;
+  const rampExtra = Number(day.rampExtraMinutes) || 0;
   for (const unitRows of units.values()) {
     const head = withResolvedGeo(unitRows[0]);
     const dur = unitRows.reduce((s, r) => s + stopPlanningMinutes(r), 0);
@@ -339,21 +346,18 @@ function checkDayHourlyPlacements(dayMoves, day, dayRows, blocks, rowById, now) 
     const ctx = {
       target, rows: simRows, date: day.date, now, grouped: false, activeTarget: false, activeStop: null,
       prospective: true, insertTarget: true, placedAt: null, routeOrderPinned: false,
-      blocks, home: day.startPoint || HQ, preserveCapacity: true,
+      blocks, home: day.startPoint || HQ, preserveCapacity: true, planningMinutes: false, rampExtraMinutes: rampExtra,
     };
     const { placements } = enumerateArrivalPlacements(ctx, {
       durationMinutes: dur, earliestStartMin: shiftStart, departureMin: shiftStart,
       latestServiceEndMin: shiftEnd, shiftEndMin: shiftEnd, dayEndMin: Math.max(shiftEnd, 18 * 60),
     });
     if (!placements.length) { unitRows.forEach((r) => rejected.push(String(r.id))); continue; }
-    const groupVisitId = unitRows.length > 1 ? `shadow:${head.id}` : null;
-    for (const member of unitRows) {
-      simRows.push({
-        ...withResolvedGeo(member), id: `shadow:${member.id}`, visit_id: groupVisitId,
-        scheduled_date: day.date, technician_id: day.technicianId,
-        window_start: placements[0].windowStart, window_end: placements[0].windowEnd, route_order: null,
-      });
-    }
+    simRows.push({
+      ...head, id: `shadow:${head.id}`, visit_id: null, scheduled_date: day.date, technician_id: day.technicianId,
+      window_start: placements[0].windowStart, window_end: placements[0].windowEnd,
+      estimated_duration_minutes: dur, planning_exempt: true, route_order: null,
+    });
   }
   return rejected;
 }
