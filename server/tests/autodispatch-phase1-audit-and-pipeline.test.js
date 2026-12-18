@@ -669,5 +669,52 @@ describe("4. Proofreader unsure hold deduplication", () => {
     ];
     expect(buildUnsureHoldIssues(visitDistinctQuestions)).toHaveLength(2);
     expect(buildUnsureHoldIssues([...visitDistinctQuestions].reverse())).toHaveLength(2);
+
+    // Record-local entry_id ('E1') on two reciprocal services can cite different notes -> must NOT collapse
+    const reciprocalEntryIds = [
+      {
+        scheduled_service_id: 're-1', customer_id: 'c-re', property_id: 'p-re', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Blake', last_name: 'Ross', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'model_unsure', entry_id: 'E1' } },
+      },
+      {
+        scheduled_service_id: 're-2', customer_id: 'c-re', property_id: 'p-re', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Blake', last_name: 'Ross', city: 'Bradenton',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 18 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'model_unsure', entry_id: 'E1' } },
+      },
+    ];
+    expect(buildUnsureHoldIssues(reciprocalEntryIds)).toHaveLength(2);
+
+    // Identical cached proofreader.question deduplicates even if pairKind changed between runs
+    const pairKindChangedRetry = [
+      {
+        scheduled_service_id: 'pk-1', customer_id: 'c-pk', property_id: 'p-pk', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jamie', last_name: 'Lane', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'model_unsure', question: 'sha-pk-same' } },
+      },
+      {
+        scheduled_service_id: 'pk-1', customer_id: 'c-pk', property_id: 'p-pk', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jamie', last_name: 'Lane', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 22 }, candidate_score_breakdown: { reason_codes: [] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-pk-same' } },
+      },
+    ];
+    for (const ordered of [pairKindChangedRetry, [...pairKindChangedRetry].reverse()]) {
+      const out = buildUnsureHoldIssues(ordered);
+      expect(out).toHaveLength(1);
+      expect(out[0].text).toContain('~22 min');
+      expect(out[0].text).toContain('model_unsure');
+    }
   });
 });

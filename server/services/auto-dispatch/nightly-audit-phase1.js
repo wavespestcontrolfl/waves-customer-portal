@@ -232,11 +232,11 @@ function mergeEntryInto(target, incoming) {
 
 function retryQuestionKey(entry) {
   if (!entry.question || !CACHEABLE_OR_KEPT_UNSURE.has(entry.why)) return null;
-  return `retry|${entry.svcKey}|${entry.oldDate}|${entry.newDate}|${entry.oldTechId || ''}|${entry.newTechId || ''}|${entry.pairKind || ''}|q:${entry.question}|ev:${entry.fullEvidence}|en:${entry.entryId || ''}`;
+  return `retry|${entry.svcKey}|q:${entry.question}|ev:${entry.fullEvidence}|en:${entry.entryId || ''}`;
 }
 
 function directedPairingKey(entry, reverse = false) {
-  if (!entry.cust || entry.pairKind !== 'same_house' || !entry.propertyId || !entry.oldTechId || !entry.newTechId) return null;
+  if (entry.entryId || !entry.cust || entry.pairKind !== 'same_house' || !entry.propertyId || !entry.oldTechId || !entry.newTechId) return null;
   if (entry.oldDate === '?' || entry.newDate === '?' || entry.oldDate === entry.newDate) return null;
   const [fromDate, toDate, fromTech, toTech] = reverse
     ? [entry.newDate, entry.oldDate, entry.newTechId, entry.oldTechId]
