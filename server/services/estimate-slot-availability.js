@@ -615,14 +615,64 @@ function oneTimeLawnProfileFields(service, item) {
   return treatmentType ? { treatmentType } : {};
 }
 
+function isCommercialOneTimeItem(item) {
+  return item?.isCommercial === true || item?.commercial === true;
+}
+
 function commercialOneTimeProfileFields(item) {
-  return (item?.isCommercial === true || item?.commercial === true) ? { commercial: true } : {};
+  return isCommercialOneTimeItem(item) ? { commercial: true } : {};
 }
 
 function isLawnKnockdownOneTimeItem(item = {}) {
   if (String(item.catalogServiceKey || '').trim().toLowerCase() === 'lawn_pest_knockdown') return true;
   if (String(item.treatmentType || '').trim().toLowerCase() === 'pest') return true;
   return /\blawn\s+pest\s+knockdown\b/i.test(String(item.label || item.name || ''));
+}
+
+function isBillableOneTimeRow(item) {
+  if (!item || item.quoteRequired === true || item.kind === 'discount') return false;
+  const amt = Number(item.amount ?? item.price ?? item.total);
+  return (Number.isFinite(amt) && amt > 0) || item.kind === 'included' || item.serviceSpecificDiscountApplied === true;
+}
+
+function isBillableOneTimeLawnItem(item) {
+  return isBillableOneTimeRow(item) && String(item.service || '').toLowerCase() === 'one_time_lawn';
+}
+
+const RECURRING_ENGINE_KEYS = new Set(['pest_control', 'lawn_care', 'mosquito', 'tree_shrub', 'termite_bait', 'rodent_bait']);
+
+function authContainerHasRecurringServices(estData) {
+  const auth = require('./estimate-result-container').storedEstimateContainer(estData);
+  if (!auth) return false;
+  const nestedRec = auth.results && auth.results.recurring ? auth.results.recurring.services : null;
+  const recs = [auth.recurring && auth.recurring.services, nestedRec].filter(Array.isArray).flat();
+  if (recs.some((r) => r && (Number(r.annual ?? r.price ?? r.monthly) > 0 || r.service || r.key))) return true;
+  const lines = Array.isArray(auth.lineItems) ? auth.lineItems : [];
+  return lines.some((l) => l && RECURRING_ENGINE_KEYS.has(l.service) && Number(l.annual ?? l.monthly) > 0);
+}
+
+function isKnockdownOnlyOneTimeChoice(primaryCategory, breakdownItems, estData) {
+  const billableLawn = (breakdownItems || []).filter(isBillableOneTimeLawnItem);
+  if (!billableLawn.length || billableLawn.some((item) => !isLawnKnockdownOneTimeItem(item))) return false;
+  if (primaryCategory === 'lawn_care') return true;
+  if (primaryCategory !== 'pest_control') return false;
+  const hasOtherBillable = (breakdownItems || []).some((item) => isBillableOneTimeRow(item) && !isLawnKnockdownOneTimeItem(item));
+  return !hasOtherBillable && !authContainerHasRecurringServices(estData);
+}
+
+function syntheticOneTimeChoiceRow(primaryCategory, breakdownItems, estData, ep) {
+  if (!primaryCategory || isKnockdownOnlyOneTimeChoice(primaryCategory, breakdownItems, estData)) return null;
+  const ONE_TIME_CHOICE_ENGINE_KEYS = { pest_control: 'one_time_pest', mosquito: 'one_time_mosquito' };
+  const labelFor = ep.oneTimeInvoiceLabelForCategory;
+  const isCommercial = (breakdownItems || []).some(isCommercialOneTimeItem)
+    || (typeof ep.estimateHasCommercialScope === 'function' && ep.estimateHasCommercialScope(estData));
+  return {
+    service: primaryCategory,
+    label: (typeof labelFor === 'function' && labelFor(primaryCategory)) || 'One-time service',
+    engineKey: ONE_TIME_CHOICE_ENGINE_KEYS[primaryCategory] || null,
+    catalogServiceKey: isCommercial ? null : oneTimeChoiceCatalogKey(primaryCategory),
+    extraFields: isCommercial ? { commercial: true } : {},
+  };
 }
 
 function isSkippedOneTimeChoiceRow(showOneTimeOption, primaryCategory, category, service, item) {
@@ -704,21 +754,17 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // derive its category (pest, mosquito, …) so the appointment names the right
   // primary instead of a hardcoded pest visit, and so the matching priced row in
   // the breakdown isn't duplicated as an add-on.
+  const breakdownItems = normalizeOneTimeBreakdown(estData).items || [];
   const showOneTimeOption = !!(estimate.show_one_time_option || estimate.showOneTimeOption);
   let primaryCategory = null;
   if (showOneTimeOption && typeof serviceCategoryForOneTimeChoice === 'function') {
     primaryCategory = serviceCategoryForOneTimeChoice(estData) || null;
-    // The synthetic primary must carry the RAW one-time engine key: the
-    // priced choice row is deliberately skipped below, and a category-only
-    // primary queries the unkeyed family ('pest_control'/'mosquito') so the
-    // toggled accept keeps null identity and misses the one-time completion
-    // invoice / card-hold charge (codex #3485 r3 P1). Lawn keeps engineKey
-    // null (one_time_lawn is shared) and links via exact catalogServiceKey.
-    const ONE_TIME_CHOICE_ENGINE_KEYS = { pest_control: 'one_time_pest', mosquito: 'one_time_mosquito' };
-    if (primaryCategory) {
-      add(primaryCategory, labelForCategory(primaryCategory) || 'One-time service',
-        ONE_TIME_CHOICE_ENGINE_KEYS[primaryCategory] || null, oneTimeChoiceCatalogKey(primaryCategory));
-    }
+    // The synthetic primary carries the raw one-time engine key (pest/mosquito)
+    // or exact catalogServiceKey (lawn). When knockdown is the ONLY sold lawn
+    // service (no recurring lawn plan or other lawn treatment), skip the
+    // synthetic row so the real knockdown item becomes the sole primary.
+    const synthetic = syntheticOneTimeChoiceRow(primaryCategory, breakdownItems, estData, ep);
+    if (synthetic) add(synthetic.service, synthetic.label, synthetic.engineKey, synthetic.catalogServiceKey, synthetic.extraFields);
   }
 
   // Setup fees and discounts carry no dispatchable service. A positive
@@ -744,7 +790,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   const currentAddOnKeys = new Set(require('./pricing-engine/v1-legacy-mapper').estimateDataCarriesAreaAddOns(estData, rowAuthority)
     ? require('./estimate-result-container').storedAreaAddOnRows(estData, rowAuthority).map((row) => row.addOnKey)
     : []);
-  for (const item of (normalizeOneTimeBreakdown(estData).items || [])) {
+  for (const item of breakdownItems) {
     if (!item || typeof item !== 'object') continue;
     if (item.service === AREA_ADDON_ENGINE_KEY && !currentAddOnKeys.has(item.addOnKey)) continue;
     if (item.quoteRequired === true || item.kind === 'discount') continue;

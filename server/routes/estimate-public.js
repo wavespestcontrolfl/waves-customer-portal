@@ -1109,10 +1109,26 @@ const lineCatalogKeyFor = (lines, svc) => {
   const hit = lines.find((l) => (!svc || l?.service === svc) && knownCatalogKey(itemCatalogKey(l)));
   return hit ? itemCatalogKey(hit) : null;
 };
+function recoveredOneTimeLawnCatalogKey(estData, src) {
+  if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
+  const label = String(src.label || src.name || '');
+  if (/\blawn\s+pest\s+knockdown\b/i.test(label)) return 'lawn_pest_knockdown';
+  const directType = String(src.treatmentType || '').trim().toLowerCase();
+  if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');
+  if (authRows.length === 1) {
+    const authKey = knownCatalogKey(authRows[0].catalogServiceKey);
+    if (authKey) return authKey;
+    return authRows[0].treatmentType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  }
+  return 'lawn_care_one_time';
+}
 const recoveredCatalogKey = (estData, itemOrList) => {
   const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
   const direct = itemCatalogKey(src);
   if (knownCatalogKey(direct)) return direct;
+  const lawnKey = recoveredOneTimeLawnCatalogKey(estData, src);
+  if (lawnKey) return lawnKey;
   const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
   return lineCatalogKeyFor(lines, src?.service) || estData?.inputs?.pestInitialRoach?.catalogServiceKey || direct || itemOrList;
 };
@@ -24771,8 +24787,6 @@ const EXACT_ONE_TIME_SERVICE_CATEGORY = new Map([
   ['termite_slab_pretreat', 'pre_slab_termiticide'],
   ['termite_foam', 'termite_foam'],
   ['foam_drill', 'termite_foam'],
-  ['one_time_lawn', 'lawn_care'],
-  ['lawn_pest_knockdown', 'lawn_care'],
 ]);
 
 function serviceCategoryForOneTimeItem(item = {}) {

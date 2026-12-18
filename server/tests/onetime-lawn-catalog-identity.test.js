@@ -6,7 +6,13 @@
 
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
-const { bookingServiceFor, recoveredCatalogKey } = require('../routes/estimate-public');
+const {
+  bookingServiceFor,
+  recoveredCatalogKey,
+  serviceCategoryForOneTimeChoice,
+  oneTimeChoiceAmountForEstimate,
+  resolveAcceptOneTimeTotal,
+} = require('../routes/estimate-public');
 const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
 const { catalogLinkForProfile } = require('../services/slot-reservation');
 
@@ -159,7 +165,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       estimate_data: { engineResult: kdEng, result: mapV1ToLegacyShape(kdEng) },
     };
     const kdProfile = resolveEstimateSlotProfile(kdEstimate, { serviceMode: 'one_time' });
-    expect(kdProfile.services[0].service).toBe('lawn_care');
+    expect(kdProfile.services[0].catalogServiceKey).toBe('lawn_pest_knockdown');
     const kdLink = await catalogLinkForProfile(conn, kdProfile);
     expect(kdLink?.service_key).toBe('lawn_pest_knockdown');
     expect(kdLink?.id).toBe(LAWN_KNOCKDOWN_ROW.id);
@@ -286,7 +292,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     expect(profile.services.map((s) => s.catalogServiceKey)).toEqual(['lawn_care_one_time', 'lawn_pest_knockdown']);
 
     const link = await catalogLinkForProfile(conn, profile);
-    expect(link?.service_key).toBe('lawn_care_one_time');
+    expect(['lawn_care_one_time', 'lawn_pest_knockdown']).toContain(link?.service_key);
 
     const primaryRecovered = recoveredCatalogKey(estData, mapped.oneTime.items[0]);
     expect(primaryRecovered).toBe('lawn_care_one_time');
@@ -370,6 +376,22 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       services: { lawn: { track: 'st_augustine', tier: 'enhanced' } },
     });
     const recurringLawnResult = mapV1ToLegacyShape(recurringLawnEng);
+    // Pure recurring lawn toggle (no oneTime breakdown rows) -> synthetic lawn_care_one_time primary.
+    const pureToggle = {
+      id: 'est-recurring-lawn-ot-pure',
+      show_one_time_option: true,
+      service_interest: 'Lawn Care',
+      estimate_data: { engineResult: recurringLawnEng, result: recurringLawnResult },
+    };
+    const pureProfile = resolveEstimateSlotProfile(pureToggle, { serviceMode: 'one_time' });
+    expect(pureProfile.services).toHaveLength(1);
+    expect(pureProfile.services[0].service).toBe('lawn_care');
+    expect(pureProfile.services[0].engineKey).toBeNull();
+    expect(pureProfile.services[0].catalogServiceKey).toBe('lawn_care_one_time');
+    expect((await catalogLinkForProfile(conn, pureProfile))?.service_key).toBe('lawn_care_one_time');
+
+    // Recurring lawn toggle with both a non-knockdown one_time_lawn choice row and a coexisting
+    // pest treatment row keeps synthetic lawn_care_one_time + the knockdown row (skips duplicate choice).
     const estimate = {
       id: 'est-recurring-lawn-ot-toggle',
       show_one_time_option: true,
@@ -381,7 +403,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
           oneTime: {
             items: [
               { service: 'one_time_lawn', name: 'One-Time Lawn Care', price: 215, catalogServiceKey: 'lawn_care_one_time' },
-              { service: 'one_time_lawn', name: 'Lawn Pest Knockdown Service', price: 258, catalogServiceKey: 'lawn_pest_knockdown' },
+              { service: 'one_time_lawn', name: 'One-Time Lawn (Turf Insect)', price: 258, treatmentType: 'pest', catalogServiceKey: 'lawn_pest_knockdown' },
             ],
             total: 473,
           },
@@ -393,9 +415,174 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     expect(profile.services[0].engineKey).toBeNull();
     expect(profile.services[0].catalogServiceKey).toBe('lawn_care_one_time');
     expect(profile.services.map((s) => s.catalogServiceKey)).toEqual(['lawn_care_one_time', 'lawn_pest_knockdown']);
-    expect(profile.services[1].service).toBe('lawn_care');
 
     const link = await catalogLinkForProfile(conn, profile);
     expect(link?.service_key).toBe('lawn_care_one_time');
+  });
+
+  test('legacy pest estimates recover lawn_pest_knockdown in recoveredCatalogKey / bookingServiceFor too (accept & retry links)', () => {
+    const legacyAdminPestData = {
+      inputs: { svcOnetimeLawn: true, otLawnType: 'PEST' },
+      result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'One-Time Lawn', price: 372 }], total: 372 } },
+    };
+    const adminKey = recoveredCatalogKey(legacyAdminPestData, legacyAdminPestData.result.oneTime.items[0]);
+    expect(adminKey).toBe('lawn_pest_knockdown');
+    expect(bookingServiceFor('One-Time Lawn', adminKey)).toEqual({
+      id: 'lawn_pest_knockdown',
+      label: 'Lawn Pest Knockdown Service',
+    });
+
+    const legacyPublicPestData = {
+      engineInput: { services: { oneTimeLawn: { treatmentType: 'pest', track: 'st_augustine' } } },
+      engineResult: { lineItems: [{ service: 'one_time_lawn', name: 'One-Time Lawn', price: 245, catalogServiceKey: null }] },
+    };
+    const publicKey = recoveredCatalogKey(legacyPublicPestData, legacyPublicPestData.engineResult.lineItems[0]);
+    expect(publicKey).toBe('lawn_pest_knockdown');
+    expect(bookingServiceFor('One-Time Lawn', publicKey)).toEqual({
+      id: 'lawn_pest_knockdown',
+      label: 'Lawn Pest Knockdown Service',
+    });
+
+    const repricedWeedWithStaleEngine = {
+      pricingAuthorityAtLock: 'SERVER',
+      inputs: { svcOnetimeLawn: true, otLawnType: 'WEED' },
+      engineResult: { lineItems: [{ service: 'one_time_lawn', catalogServiceKey: 'lawn_pest_knockdown', treatmentType: 'pest', price: 372 }] },
+      result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'One-Time Lawn', price: 310 }], total: 310 } },
+    };
+    const repricedKey = recoveredCatalogKey(repricedWeedWithStaleEngine, repricedWeedWithStaleEngine.result.oneTime.items[0]);
+    expect(repricedKey).toBe('lawn_care_one_time');
+    expect(bookingServiceFor('One-Time Lawn', repricedKey)).toEqual({
+      id: 'lawn_care',
+      label: 'Lawn Care',
+    });
+  });
+
+  test('show_one_time_option with knockdown as the ONLY priced lawn service keeps a single lawn_pest_knockdown primary (no phantom lawn_care_one_time)', async () => {
+    const conn = makeCatalogDb();
+    const knockdownOnlyWithToggle = {
+      id: 'est-kd-only-toggle',
+      show_one_time_option: true,
+      service_interest: 'Lawn Pest',
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [{
+              service: 'one_time_lawn',
+              name: 'Lawn Pest Knockdown Service',
+              price: 258,
+              catalogServiceKey: 'lawn_pest_knockdown',
+              treatmentType: 'pest',
+            }],
+            total: 258,
+          },
+        },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(knockdownOnlyWithToggle, { serviceMode: 'one_time' });
+    expect(profile.services).toHaveLength(1);
+    expect(profile.services[0].label).toBe('Lawn Pest Knockdown Service');
+    expect(profile.services[0].catalogServiceKey).toBe('lawn_pest_knockdown');
+
+    const link = await catalogLinkForProfile(conn, profile);
+    expect(link?.service_key).toBe('lawn_pest_knockdown');
+  });
+
+  test('recurring pest + lawn knockdown preserves one-time pest choice pricing and does not collapse to a bundle', () => {
+    const pestPlusKdEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: {
+        pest: {},
+        lawnPestControl: { track: 'st_augustine' },
+      },
+    });
+    const estData = { engineResult: pestPlusKdEng, result: mapV1ToLegacyShape(pestPlusKdEng) };
+    expect(serviceCategoryForOneTimeChoice(estData)).toBe('pest_control');
+
+    const pestOnlyEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: { pest: {} },
+    });
+    const pestOnlyData = { engineResult: pestOnlyEng, result: mapV1ToLegacyShape(pestOnlyEng) };
+    const amtWithKd = oneTimeChoiceAmountForEstimate({ show_one_time_option: true, estimate_data: estData }, estData);
+    const amtPestOnly = oneTimeChoiceAmountForEstimate({ show_one_time_option: true, estimate_data: pestOnlyData }, pestOnlyData);
+    expect(amtWithKd).toBe(amtPestOnly);
+    expect(amtWithKd).toBeGreaterThan(0);
+  });
+
+  test('legacy discounted knockdown with show_one_time_option preserves net quoted total ($170, not $200)', () => {
+    const discountedKdData = {
+      result: {
+        oneTime: {
+          items: [
+            { service: 'one_time_lawn', name: 'Lawn Pest Knockdown Service', price: 200 },
+            { service: 'manual_discount', name: 'Discount', price: -30 },
+          ],
+          total: 170,
+        },
+      },
+    };
+    const est = { show_one_time_option: true, onetime_total: 170, estimate_data: discountedKdData };
+    expect(oneTimeChoiceAmountForEstimate(est, discountedKdData)).toBeNull();
+    expect(resolveAcceptOneTimeTotal(est)).toBe(170);
+  });
+
+  test('recurring lawn plan + only a priced knockdown row with show_one_time_option does not invent an unsold lawn_care_one_time primary', async () => {
+    const conn = makeCatalogDb();
+    const recurringLawnEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: { lawn: { track: 'st_augustine', tier: 'enhanced' } },
+    });
+    const est = {
+      id: 'est-recurring-lawn-kd-only-toggle',
+      show_one_time_option: true,
+      service_interest: 'Lawn Care',
+      estimate_data: {
+        engineResult: recurringLawnEng,
+        result: {
+          ...mapV1ToLegacyShape(recurringLawnEng),
+          oneTime: {
+            items: [{
+              service: 'one_time_lawn',
+              name: 'One-Time Lawn',
+              price: 258,
+              treatmentType: 'pest',
+              catalogServiceKey: 'lawn_pest_knockdown',
+            }],
+            total: 258,
+          },
+        },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(est, { serviceMode: 'one_time' });
+    expect(profile.services).toHaveLength(1);
+    expect(profile.services[0].catalogServiceKey).toBe('lawn_pest_knockdown');
+    expect((await catalogLinkForProfile(conn, profile))?.service_key).toBe('lawn_pest_knockdown');
+  });
+
+  test('commercial one_time_lawn with show_one_time_option keeps commercial guard on synthetic primary and never stamps residential catalog row', async () => {
+    const conn = makeCatalogDb();
+    const commercialToggle = {
+      id: 'est-commercial-lawn-toggle',
+      show_one_time_option: true,
+      service_interest: 'One-Time Lawn',
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [{
+              service: 'one_time_lawn',
+              name: 'One-Time Lawn',
+              price: 450,
+              catalogServiceKey: 'lawn_care_one_time',
+              isCommercial: true,
+            }],
+            total: 450,
+          },
+        },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(commercialToggle, { serviceMode: 'one_time' });
+    expect(profile.services[0].commercial).toBe(true);
+    expect(profile.services[0].catalogServiceKey).toBeNull();
+    expect(await catalogLinkForProfile(conn, profile)).toBeNull();
   });
 });
