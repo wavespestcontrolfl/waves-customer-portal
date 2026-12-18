@@ -73,6 +73,7 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
     expect(res.after.activeDays).toBe(1);
     expect(res.clearedLightDays).toBe(2);
     expect(res.savedDriveMin).toBeGreaterThan(60);
+    expect(() => JSON.stringify(res)).not.toThrow();
     expect(res.moves).toEqual([
       expect.objectContaining({ serviceId: 'sat-lone', fromDate: '2026-12-26', toDate: '2026-12-24' }),
     ]);
@@ -99,7 +100,7 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
 
   test('strictly respects hard locks, 5-day destination floor, mowing day, Sunday last-resort, and 15-30d reserve cap', () => {
     // Target dates: Dec 21 (< 5-day floor from Dec 17), Dec 27 (Sunday), Dec 23 (Wed mowing blocked), Jan 05 (19d out, already at reserveCap=9)
-    const days = makeDays(['2026-12-21', '2026-12-23', '2026-12-24', '2026-12-27', '2027-01-05']);
+    const days = makeDays(['2026-12-21', '2026-12-23', '2026-12-24', '2026-12-27', '2027-01-05', '2027-01-06']);
     const stops = [
       // Locked Visit 1 outlier -> MUST NOT move
       { id: 'locked-v1', serviceDate: '2026-12-24', technicianId: 'tech-1', ...VENICE_1, durationMin: 25, locked: true, minDate: '2026-12-22', maxDate: '2026-12-30' },
@@ -117,6 +118,22 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
     ];
     const res = solveMultiDaySchedule({ stops, days, todayEt, options: { reserveMinDaysOut: 15, reserveCap: 9 } });
     expect(res.moves).toEqual([]);
+    // Raising reserveCap to 10 permits jan6-lone to consolidate onto Jan 05 (proving the reserve guard actually fired)
+    const relaxed = solveMultiDaySchedule({ stops, days, todayEt, options: { reserveMinDaysOut: 15, reserveCap: 10 } });
+    expect(relaxed.moves).toEqual([expect.objectContaining({ serviceId: 'jan6-lone', fromDate: '2027-01-06', toDate: '2027-01-05' })]);
+    // Missing todayEt fails closed instead of disabling 5-day floor
+    expect(() => solveMultiDaySchedule({ stops, days, todayEt: null })).toThrow(/todayEt/);
+    // Missing-geo locked co-visit sibling locks its partner too
+    const coRes = solveMultiDaySchedule({
+      stops: [
+        { id: 'c1', coVisitKey: 'v-lock', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, locked: false, minDate: '2026-12-22', maxDate: '2026-12-28' },
+        { id: 'c2', coVisitKey: 'v-lock', serviceDate: '2026-12-24', technicianId: 'tech-1', lat: null, lng: null, locked: true },
+        { id: 'anc', serviceDate: '2026-12-23', technicianId: 'tech-1', ...PARRISH_2, locked: true },
+      ],
+      days: makeDays(['2026-12-23', '2026-12-24']),
+      todayEt,
+    });
+    expect(coRes.moves).toEqual([]);
   });
 
   test('never collapses recurring siblings onto one date, never ping-pongs lone stops across empty days, and honors customer blackouts & preferred weekdays', () => {

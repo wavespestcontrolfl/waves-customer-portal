@@ -6,7 +6,7 @@
  */
 const { HQ, driveMin, haversine } = require('./geo');
 const { toDateStr, shiftDateStr } = require('./dates');
-const { dateOnlyWeekday } = require('../../utils/date-only');
+const { dateOnlyWeekday, validDateOnly } = require('../../utils/date-only');
 const { MIN_DESTINATION_DAYS_OUT, daysBetween } = require('./route-tiers');
 
 const DEFAULTS = Object.freeze({
@@ -85,19 +85,24 @@ function intersectAllowedWeekdays(members) {
   return allowed;
 }
 
+function hasCoords(s) {
+  return s && s.lat != null && s.lng != null && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng));
+}
 function buildUnits(stops = []) {
   const grouped = new Map();
   for (const s of stops) {
     const date = toDateStr(s.serviceDate);
-    if (!date || s.lat == null || s.lng == null) continue;
+    if (!date) continue;
     const key = s.coVisitKey ? `covisit|${date}|${s.technicianId || ''}|${s.coVisitKey}` : `stop|${String(s.id)}`;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push({ ...s, serviceDate: date });
   }
   return [...grouped.entries()].map(([key, members]) => {
     const first = members[0];
-    const minDates = members.map((m) => toDateStr(m.minDate)).filter(Boolean).sort();
-    const maxDates = members.map((m) => toDateStr(m.maxDate)).filter(Boolean).sort();
+    const geoMember = members.find(hasCoords);
+    const missingGeo = members.some((m) => !hasCoords(m));
+    const minDates = members.map((m) => toDateStr(m.minDate) || first.serviceDate).sort();
+    const maxDates = members.map((m) => toDateStr(m.maxDate) || first.serviceDate).sort();
     const blackouts = members.filter((m) => m.blackoutStart && m.blackoutEnd)
       .map((m) => ({ start: toDateStr(m.blackoutStart), end: toDateStr(m.blackoutEnd) }));
     return {
@@ -105,15 +110,13 @@ function buildUnits(stops = []) {
       seriesKeys: [...new Set(members.map((m) => m.seriesKey).filter(Boolean).map(String))],
       origDate: first.serviceDate, curDate: first.serviceDate,
       origTechId: first.technicianId == null ? '' : String(first.technicianId),
-      lat: Number(first.lat), lng: Number(first.lng),
+      lat: geoMember ? Number(geoMember.lat) : HQ.lat, lng: geoMember ? Number(geoMember.lng) : HQ.lng,
       workMin: members.reduce((sum, m) => sum + (Number(m.durationMin) || 25), 0),
-      locked: members.some((m) => m.locked === true),
-      minDate: minDates.length ? minDates[minDates.length - 1] : first.serviceDate,
-      maxDate: maxDates.length ? maxDates[0] : first.serviceDate,
+      locked: missingGeo || members.some((m) => m.locked === true),
+      minDate: minDates[minDates.length - 1], maxDate: maxDates[0],
       skipWeekends: members.some((m) => m.skipWeekends === true),
       blockedWeekdays: new Set(members.flatMap((m) => (m.blockedWeekdays || []).map(Number))),
-      allowedWeekdays: intersectAllowedWeekdays(members),
-      blackouts,
+      allowedWeekdays: intersectAllowedWeekdays(members), blackouts,
     };
   });
 }
@@ -234,7 +237,7 @@ function tryLightDayClear(state) {
       const t = bestLightTarget(u, src.key, pending, state, planned);
       if (!t) { plan.length = 0; break; }
       pending.set(t.dst.key, { units: t.nextUnits, evald: t.evald, driveMin: t.evald.driveMin });
-      plan.push({ unit: u, toKey: t.dst.key });
+      plan.push({ ids: u.ids, toKey: t.dst.key });
       planned.push([u, t.dst.date]);
     }
     if (!plan.length) continue;
@@ -346,9 +349,7 @@ function tryBestExchange(state, opts) {
 }
 
 function summarizeState(state) {
-  let totalDriveMin = 0;
-  let activeDays = 0;
-  let lightDays = 0;
+  let totalDriveMin = 0; let activeDays = 0; let lightDays = 0;
   for (const d of state.dayList) {
     totalDriveMin += d.evald.driveMin;
     if (d.units.length > 0) activeDays += 1;
@@ -370,9 +371,11 @@ function collectMoves(state) {
 
 function solveMultiDaySchedule({ stops = [], days = [], todayEt, options = {} }) {
   const started = Date.now();
+  const safeToday = toDateStr(todayEt);
+  if (!validDateOnly(safeToday)) throw new Error('solveMultiDaySchedule requires a valid YYYY-MM-DD todayEt');
   const opts = { ...DEFAULTS, ...options };
   const units = buildUnits(stops);
-  const state = buildState(units, days, toDateStr(todayEt), opts);
+  const state = buildState(units, days, safeToday, opts);
   const before = summarizeState(state);
   const operations = [];
   let iterations = 0;
