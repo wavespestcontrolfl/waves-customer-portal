@@ -2199,8 +2199,8 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(composedShu.highCount).toBe(1);
       expect(composedShu.text).toContain('Unassigned overlap on 2026-12-31 (TechA):');
 
-      // Unrelated afternoon 75m conflict must NOT invalidate a valid 9 AM shared pair on the same day
-      const validMorningWithAfternoonConflict = findScheduledOverlaps([
+      // Unrelated afternoon 75m booked window (14:00-15:15) overlapping 15:00 must NOT invalidate a valid 9 AM shared pair (in-memory & DB paths)
+      const validMorningStops = [
         {
           id: 'vma-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
           visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
@@ -2213,7 +2213,7 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         },
         {
           id: 'vma-14', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
-          visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 75,
+          visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:15:00', estimated_duration_minutes: 75,
           lat: 27.410, lng: -82.510, customer_name: 'Jordan Park',
         },
         {
@@ -2221,11 +2221,77 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
           visit_id: null, status: 'confirmed', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 30,
           lat: 27.415, lng: -82.515, customer_name: 'Taylor Ross',
         },
-      ]);
+      ];
+      const validMorningWithAfternoonConflict = findScheduledOverlaps(validMorningStops);
       const pair9 = validMorningWithAfternoonConflict.find((r) => r.id_a === 'vma-9a' && r.id_b === 'vma-9b');
       const pair14 = validMorningWithAfternoonConflict.find((r) => r.id_a === 'vma-14' && r.id_b === 'vma-15');
       expect(pair9?.physical_hour_ok).toBe(true);
       expect(pair14?.physical_hour_ok).toBe(false);
+      const deferredMorning = findScheduledOverlaps(validMorningStops, { deferRouteCheck: true });
+      const verifySpy2 = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValue({ fits: false, reason: 'exclusive_stop_overlap', hour: 15 });
+      const loadSpy2 = jest.spyOn(sharedWindows, 'loadTechDayForSharedCheck').mockResolvedValue({
+        stops: validMorningStops, origin: { lat: 27.400, lng: -82.500 }, departureMin: 540, blockedIntervals: [],
+      });
+      try {
+        const verifiedDb = await verifyDbSharedOverlapCandidates({}, deferredMorning);
+        expect(verifiedDb.find((r) => r.id_a === 'vma-9a' && r.id_b === 'vma-9b')?.physical_hour_ok).toBe(true);
+        expect(verifiedDb.find((r) => r.id_a === 'vma-14' && r.id_b === 'vma-15')?.physical_hour_ok).toBe(false);
+      } finally {
+        verifySpy2.mockRestore();
+        loadSpy2.mockRestore();
+      }
+
+      // Connected visit_id with 2x 9 AM (60m each -> 11 AM) + locked 11 AM sibling keeps earlier unlocked member in lock aggregation
+      const accumVisitLock = findScheduledOverlaps([
+        {
+          id: 'avl-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-avl', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: false, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'avl-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-avl', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'avl-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: 'vis-avl', status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'avl-other', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00',
+          estimated_duration_minutes: 60, auto_dispatch_locked: true, customer_name: 'Riley Chen',
+        },
+      ]);
+      const composedAvl = composeNightlyAuditEmail({
+        todayEt: '2026-12-18',
+        run: { status: 'completed', total_evaluated: 10, total_skipped: 10, total_failed: 0 },
+        overlaps: accumVisitLock,
+      });
+      expect(composedAvl.highCount).toBe(1);
+
+      // Equivalent midnight bounds (00:00 vs 24:00) under GATE_SCHEDULING_CAPACITY=plan produce identical ramp occupancy
+      const prevCapGate = process.env.GATE_SCHEDULING_CAPACITY;
+      try {
+        process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+        const makeMidnightPair = (endVal) => findScheduledOverlaps([
+          {
+            id: 'mp-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+            visit_id: null, status: 'confirmed', window_start: '22:00:00', window_end: endVal,
+            estimated_duration_minutes: 60, ramp_extra_minutes: 30, service_type: 'Quarterly Pest Control Service', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'mp-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+            visit_id: null, status: 'confirmed', window_start: '00:00:00', window_end: '01:00:00',
+            estimated_duration_minutes: 60, service_type: 'Quarterly Pest Control Service', customer_name: 'Riley Chen',
+          },
+        ]);
+        expect(makeMidnightPair('00:00:00')).toEqual(makeMidnightPair('24:00:00'));
+      } finally {
+        if (prevCapGate === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+        else process.env.GATE_SCHEDULING_CAPACITY = prevCapGate;
+      }
 
       // Overnight 23:00-01:00 visit with 60m estimate + 30m ramp extends to 01:30 and catches a 01:00 next-day conflict
       const overnightRamp = findScheduledOverlaps([
