@@ -3,23 +3,21 @@ const defaultLogger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const { isCommercialServiceReport } = require('./service-report/commercial-partner-mode');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
+const { dateOnlyAtNoonUtc, validDateOnly } = require('../utils/date-only');
 const { clean, maskEmail, visitAgreementScope, contractFamily, matchesVisitAgreement, serializePendingContract, fetchCustomerDocumentContracts } = require('./pending-visit-agreement');
-
 const CUSTOMER_ELIGIBLE_STATUSES = new Set(['sent', 'viewed']);
 const [CLOSEOUT_REMINDER_COOLDOWN_MS, PUBLIC_REPORT_RESEND_COOLDOWN_MS, ACTIVE_CLAIM_TTL_MS] = [12 * 3600e3, 5 * 60e3, 5 * 60e3];
 const [UNLINKED_BEFORE_VISIT_MS, UNLINKED_AFTER_VISIT_MS] = [90 * 86400e3, 7 * 86400e3];
 const [CLOSEOUT_CLAIM_EVENT, CLOSEOUT_SENT_EVENT, SUPERSEDED_EVENT] = ['closeout_reminder_claim', 'closeout_reminder_sent', 'superseded_reprocessed'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 const escapeHtml = (v) => clean(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const validContractEmail = (row) => { const e = clean(row?.recipient_email); return EMAIL_RE.test(e) ? e : ''; };
 const isCloseoutGateOn = () => featureGates.closeoutUnsignedAgreementEmailLive?.() === true;
 const resolveDeliverFn = (deliver) => deliver || require('./document-contract-delivery').deliverDocumentRequest;
-
 function parseVisitDate(value) {
   if (!value) return null;
-  const raw = String(value).trim();
-  const dt = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T12:00:00Z`) : new Date(raw);
+  const raw = typeof value === 'string' ? value.trim() : value;
+  const dt = validDateOnly(raw) ? dateOnlyAtNoonUtc(raw) : new Date(raw);
   return Number.isNaN(dt.getTime()) ? null : dt;
 }
 function parseSnapshot(row) {
