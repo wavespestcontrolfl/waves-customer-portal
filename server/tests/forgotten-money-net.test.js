@@ -266,6 +266,13 @@ describe('forgotten-money-net', () => {
     expect(snap.forgottenQuotes.map((q) => q.callLogId)).toEqual(['call-q-owed', 'call-q-legacy']);
     expect(snap.forgottenQuotes[0].hasDraftEstimate).toBe(true);
     expect(snap.forgottenQuotes[1].hasDraftEstimate).toBe(false);
+
+    // Offset pagination slices cleanly while keeping full totalCount
+    const page2 = await getForgottenMoneySnapshot({ conn, now, limit: 1, offset: 1 });
+    expect(page2.summary.forgottenQuotesCount).toBe(2);
+    expect(page2.forgottenQuotes.map((q) => q.callLogId)).toEqual(['call-q-legacy']);
+    expect(page2.offset).toBe(1);
+    expect(page2.limit).toBe(1);
   });
 
   test('buildDailyBellSpec passes real composeAdminAlert validation and links directly to Schedule tab + ET date', () => {

@@ -99,7 +99,7 @@ function shortDateEt(ymd) {
   return Number.isNaN(d.getTime()) ? String(ymd).slice(0, 10) : formatETDayDate(d).replace(/^\w+, /, '');
 }
 
-async function loadStuckOnSite(conn, todayEt, limit) {
+async function loadStuckOnSite(conn, todayEt, limit, offset = 0) {
   const rows = await conn('scheduled_services as s')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
     .where('s.status', 'on_site')
@@ -138,7 +138,7 @@ async function loadStuckOnSite(conn, todayEt, limit) {
     real.reduce((sum, r) => sum + outstandingOf(r), 0) * 100,
   ) / 100;
 
-  const items = real.slice(0, limit).map((r) => {
+  const items = real.slice(offset, offset + limit).map((r) => {
     const dateStr = dateOnlyString(r.scheduled_date);
     return {
       id: r.id,
@@ -187,7 +187,7 @@ async function loadAgreedJobTaskCallIds(conn, callIds) {
   return ids;
 }
 
-async function loadDroppedBookings(conn, callSince, now, limit) {
+async function loadDroppedBookings(conn, callSince, now, limit, offset = 0) {
   const scanned = await whereNotSandboxCall(conn('call_log'))
     .leftJoin('customers as c', 'c.id', 'call_log.customer_id')
     .where('call_log.created_at', '>=', callSince)
@@ -240,7 +240,7 @@ async function loadDroppedBookings(conn, callSince, now, limit) {
 
   const items = openMisses
     .sort((a, b) => (new Date(b.call.created_at) - new Date(a.call.created_at)) || String(b.call.id).localeCompare(String(a.call.id)))
-    .slice(0, limit)
+    .slice(offset, offset + limit)
     .map(({ call: r, slot }) => {
       const v2 = parseJson(r.ai_extraction_enriched) || {};
       const first = r.first_name || v2.caller?.first_name || '';
@@ -392,7 +392,7 @@ function draftMatchesQuoteItem(draft, item) {
   return !serviceLinesConflict(item.askedLines, estimateServiceLines(draft));
 }
 
-async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit) {
+async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit, offset = 0) {
   const [commitmentRows, legacyRows] = await Promise.all([
     listAllOpenEstimateCommitments(conn, callSince, now),
     loadUnkeptPromises(conn, { limit: null, includeAskedSource: true, since: callSince }),
@@ -405,7 +405,7 @@ async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit) {
   const ordered = [...byCallId.values()].sort(
     (a, b) => (new Date(b.callAt) - new Date(a.callAt)) || String(b.callLogId).localeCompare(String(a.callLogId)),
   );
-  const page = ordered.slice(0, limit);
+  const page = ordered.slice(offset, offset + limit);
   const [drafts] = await Promise.all([
     loadCandidateDrafts(conn, page, callSince),
     enrichAskedLinesForPage(conn, page),
@@ -422,21 +422,24 @@ async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit) {
 /**
  * Compute the complete Forgotten-Money Net snapshot (used by Schedule API and daily bell).
  */
-async function getForgottenMoneySnapshot({ conn = defaultDb, now = new Date(), limit = DEFAULT_LIMIT } = {}) {
+async function getForgottenMoneySnapshot({ conn = defaultDb, now = new Date(), limit = DEFAULT_LIMIT, offset = 0 } = {}) {
   const safeLimit = Math.min(MAX_LIMIT, Math.max(1, Number(limit) || DEFAULT_LIMIT));
+  const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
   const todayEt = etDateString(now);
   const callSince = new Date(now.getTime() - CALL_LOOKBACK_DAYS * 24 * 3600 * 1000);
   const quoteBefore = new Date(now.getTime() - QUOTE_GRACE_HOURS * 3600 * 1000);
 
   const [stuckOnSite, droppedBookings, forgottenQuotes] = await Promise.all([
-    loadStuckOnSite(conn, todayEt, safeLimit),
-    loadDroppedBookings(conn, callSince, now, safeLimit),
-    loadForgottenQuotes(conn, callSince, quoteBefore, now, safeLimit),
+    loadStuckOnSite(conn, todayEt, safeLimit, safeOffset),
+    loadDroppedBookings(conn, callSince, now, safeLimit, safeOffset),
+    loadForgottenQuotes(conn, callSince, quoteBefore, now, safeLimit, safeOffset),
   ]);
 
   const totalCount = stuckOnSite.totalCount + droppedBookings.totalCount + forgottenQuotes.totalCount;
   return {
     asOfDateEt: todayEt,
+    limit: safeLimit,
+    offset: safeOffset,
     totalCount,
     summary: {
       stuckOnSiteCount: stuckOnSite.totalCount,

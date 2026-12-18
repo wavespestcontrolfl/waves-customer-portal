@@ -11,7 +11,29 @@ import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDate, formatETDateOnly } from '../../lib/timezone';
 
 const INITIAL_LIMIT = 25;
-const EXPANDED_LIMIT = 200;
+const PAGE_LIMIT = 200;
+
+function mergeUniqueRows(existing, incoming, keyField) {
+  const out = [...existing];
+  const seen = new Set(existing.map((r) => String(r[keyField])));
+  for (const row of incoming) {
+    const key = String(row[keyField]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+function mergeSnapshotPage(prev, next, append) {
+  if (!append || !prev) return next;
+  return {
+    ...next,
+    stuckOnSite: mergeUniqueRows(prev.stuckOnSite || [], next.stuckOnSite || [], 'id'),
+    droppedBookings: mergeUniqueRows(prev.droppedBookings || [], next.droppedBookings || [], 'callLogId'),
+    forgottenQuotes: mergeUniqueRows(prev.forgottenQuotes || [], next.forgottenQuotes || [], 'callLogId'),
+  };
+}
 
 function formatUsd(amount) {
   const num = Number(amount);
@@ -19,7 +41,7 @@ function formatUsd(amount) {
   return `$${num.toLocaleString('en-US', { minimumFractionDigits: num % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
-function Section({ title, count, shownCount, onShowAll, loadingMore, children }) {
+function Section({ title, count, shownCount, onLoadMore, loadingMore, children }) {
   if (!count) return null;
   const remaining = Math.max(0, count - shownCount);
   return (
@@ -28,15 +50,15 @@ function Section({ title, count, shownCount, onShowAll, loadingMore, children })
         <span>
           {title} <span className="u-nums text-ink-secondary font-normal">({count})</span>
         </span>
-        {remaining > 0 && onShowAll && (
+        {remaining > 0 && onLoadMore && (
           <button
             type="button"
-            onClick={onShowAll}
+            onClick={onLoadMore}
             disabled={loadingMore}
-            className="rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium text-14 u-focus-ring cursor-pointer"
+            className="shrink-0 whitespace-nowrap rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium text-14 u-focus-ring cursor-pointer"
             style={{ padding: '4px 12px' }}
           >
-            {loadingMore ? 'Loading…' : `Show all (${count})`}
+            {loadingMore ? 'Loading…' : `Load more (${remaining} left)`}
           </button>
         )}
       </div>
@@ -85,10 +107,10 @@ function SummaryBadges({ summary, stuckUsd }) {
   );
 }
 
-function ForgottenMoneySections({ summary, dropped, stuck, quotes, onShowAll, loadingMore }) {
+function ForgottenMoneySections({ summary, dropped, stuck, quotes, onLoadMore, loadingMore }) {
   return (
     <div className="mt-3 flex flex-col gap-3">
-      <Section title="Dropped confirmed phone bookings" count={summary.droppedBookingsCount} shownCount={dropped.length} onShowAll={onShowAll} loadingMore={loadingMore}>
+      <Section title="Dropped confirmed phone bookings" count={summary.droppedBookingsCount} shownCount={dropped.length} onLoadMore={onLoadMore} loadingMore={loadingMore}>
         {dropped.map((row) => (
           <ItemRow
             key={row.callLogId}
@@ -103,7 +125,7 @@ function ForgottenMoneySections({ summary, dropped, stuck, quotes, onShowAll, lo
         ))}
       </Section>
 
-      <Section title="Unclosed on-site past visits" count={summary.stuckOnSiteCount} shownCount={stuck.length} onShowAll={onShowAll} loadingMore={loadingMore}>
+      <Section title="Unclosed on-site past visits" count={summary.stuckOnSiteCount} shownCount={stuck.length} onLoadMore={onLoadMore} loadingMore={loadingMore}>
         {stuck.map((row) => (
           <ItemRow
             key={row.id}
@@ -119,7 +141,7 @@ function ForgottenMoneySections({ summary, dropped, stuck, quotes, onShowAll, lo
         ))}
       </Section>
 
-      <Section title="Promised phone quotes still unsent (>24h)" count={summary.forgottenQuotesCount} shownCount={quotes.length} onShowAll={onShowAll} loadingMore={loadingMore}>
+      <Section title="Promised phone quotes still unsent (>24h)" count={summary.forgottenQuotesCount} shownCount={quotes.length} onLoadMore={onLoadMore} loadingMore={loadingMore}>
         {quotes.map((row) => (
           <ItemRow
             key={row.callLogId}
@@ -139,19 +161,23 @@ function ForgottenMoneySections({ summary, dropped, stuck, quotes, onShowAll, lo
 
 export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 }) {
   const [data, setData] = useState(null);
-  const [limit, setLimit] = useState(INITIAL_LIMIT);
+  const [nextOffset, setNextOffset] = useState(INITIAL_LIMIT);
   const [loadingMore, setLoadingMore] = useState(false);
   const reqIdRef = useRef(0);
 
-  const load = useCallback(async (reqLimit) => {
+  const loadPage = useCallback(async (reqLimit, reqOffset, append) => {
     const seq = ++reqIdRef.current;
     try {
-      const res = await adminFetch(`/admin/schedule/forgotten-money?limit=${reqLimit}`);
+      const res = await adminFetch(`/admin/schedule/forgotten-money?limit=${reqLimit}&offset=${reqOffset}`);
       if (seq !== reqIdRef.current) return;
-      setData(res && typeof res === 'object' ? res : null);
+      if (res && typeof res === 'object') {
+        setData((prev) => mergeSnapshotPage(prev, res, append));
+        setNextOffset(reqOffset + reqLimit);
+      } else if (!append) {
+        setData(null);
+      }
     } catch {
-      if (seq !== reqIdRef.current) return;
-      setData(null);
+      if (seq === reqIdRef.current && !append) setData(null);
     } finally {
       if (seq === reqIdRef.current) setLoadingMore(false);
     }
@@ -163,9 +189,11 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
       setData(null);
       return undefined;
     }
-    load(limit);
+    setLoadingMore(false);
+    setNextOffset(INITIAL_LIMIT);
+    loadPage(INITIAL_LIMIT, 0, false);
     return undefined;
-  }, [enabled, refreshKey, limit, load]);
+  }, [enabled, refreshKey, loadPage]);
 
   if (!enabled || !data || !data.totalCount) return null;
 
@@ -174,10 +202,10 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
   const dropped = Array.isArray(data.droppedBookings) ? data.droppedBookings : [];
   const quotes = Array.isArray(data.forgottenQuotes) ? data.forgottenQuotes : [];
   const stuckUsd = formatUsd(summary.stuckOnSiteUsd);
-  const handleShowAll = limit < EXPANDED_LIMIT ? () => {
+  const handleLoadMore = () => {
     setLoadingMore(true);
-    setLimit(EXPANDED_LIMIT);
-  } : null;
+    loadPage(PAGE_LIMIT, nextOffset, true);
+  };
 
   return (
     <details
@@ -195,7 +223,7 @@ export default function ForgottenMoneyStrip({ enabled = false, refreshKey = 0 })
         dropped={dropped}
         stuck={stuck}
         quotes={quotes}
-        onShowAll={handleShowAll}
+        onLoadMore={handleLoadMore}
         loadingMore={loadingMore}
       />
     </details>

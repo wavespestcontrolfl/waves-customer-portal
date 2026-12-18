@@ -85,16 +85,31 @@ describe('ForgottenMoneyStrip', () => {
     expect(callLinks[1]).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-301');
   });
 
-  it('offers Show all when a bucket has more items than shown and fetches expanded limit', async () => {
-    const truncated = {
+  it('paginates with offset past 200 items until every remaining row is loaded', async () => {
+    const page1 = {
       ...PAYLOAD,
-      totalCount: 41,
-      summary: { ...PAYLOAD.summary, stuckOnSiteCount: 41 },
+      totalCount: 250,
+      summary: { stuckOnSiteCount: 250, stuckOnSiteUsd: 25000, droppedBookingsCount: 0, forgottenQuotesCount: 0 },
+      droppedBookings: [],
+      forgottenQuotes: [],
     };
-    adminFetch.mockResolvedValueOnce(truncated).mockResolvedValueOnce(truncated);
+    const page2 = {
+      ...page1,
+      stuckOnSite: [{ ...PAYLOAD.stuckOnSite[0], id: 'v-202', customerName: 'Alex Second' }],
+    };
+    const page3 = {
+      ...page1,
+      stuckOnSite: [{ ...PAYLOAD.stuckOnSite[0], id: 'v-303', customerName: 'Sam Third' }],
+    };
+    adminFetch.mockResolvedValueOnce(page1).mockResolvedValueOnce(page2).mockResolvedValueOnce(page3);
     render(<ForgottenMoneyStrip enabled />);
-    const btn = await screen.findByRole('button', { name: 'Show all (41)' });
-    fireEvent.click(btn);
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/forgotten-money?limit=200'));
+    const btn1 = await screen.findByRole('button', { name: 'Load more (249 left)' });
+    fireEvent.click(btn1);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/forgotten-money?limit=200&offset=25'));
+    expect(await screen.findByText(/Alex Second/)).toBeInTheDocument();
+    const btn2 = screen.getByRole('button', { name: 'Load more (248 left)' });
+    fireEvent.click(btn2);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/forgotten-money?limit=200&offset=225'));
+    expect(await screen.findByText(/Sam Third/)).toBeInTheDocument();
   });
 });

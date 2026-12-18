@@ -7307,7 +7307,8 @@ router.get('/forgotten-money', requireAdmin, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
-    const snapshot = await require('../services/forgotten-money-net').getForgottenMoneySnapshot({ conn: db, limit });
+    const offset = req.query.offset !== undefined ? Number(req.query.offset) : undefined;
+    const snapshot = await require('../services/forgotten-money-net').getForgottenMoneySnapshot({ conn: db, limit, offset });
     return res.json(snapshot);
   } catch (err) { return next(err); }
 });
