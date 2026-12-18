@@ -86,6 +86,7 @@ import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
+import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
 import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
@@ -2209,6 +2210,7 @@ export default function DispatchPageV2({
               technicianId: row.technicianId, estimatedDuration: row.estimatedDuration, heldAt: row.heldAt,
             })} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
+          <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
           <CalendarRemindersStrip
             date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
             refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}

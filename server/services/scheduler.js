@@ -3013,6 +3013,19 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Promised-estimate watcher failed: ${err.message}`);
     }
+    // Daily Forgotten-Money Net bell (owner 2026-12-18). Reuses the 7:11am ET
+    // cron slot (no-new-cron-schedule). Quiet when clean; zero customer comms, $0.
+    // Kill switch: FORGOTTEN_MONEY_DAILY_BELL=off (not a gate).
+    if (process.env.FORGOTTEN_MONEY_DAILY_BELL !== 'off') {
+      try {
+        await runExclusive('forgotten-money-daily', async () => {
+          const result = await require('./forgotten-money-net').runForgottenMoneyBell();
+          logger.info(`Forgotten money daily bell: ${result.total} item(s) (${result.outcome})`);
+        });
+      } catch (err) {
+        logger.error(`Forgotten money daily bell failed: ${err.message}`);
+      }
+    }
   }, { timezone: 'America/New_York' });
 
   // Model-judged closing of Waves "other" call promises (PROMISE_CONTACT_CHECK,
@@ -4666,15 +4679,29 @@ function initScheduledJobs() {
   // a customer, no paid API. Kill switch: LEAD_WHY_WEEKLY=off (not a gate).
   // =========================================================================
   cron.schedule('15 8 * * 1', async () => {
-    if (process.env.LEAD_WHY_WEEKLY === 'off') return;
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      await runExclusive('lead-why-weekly', async () => {
-        const result = await require('./lead-why-weekly').runLeadWhyWeekly();
-        logger.info(`Lead why weekly: ${result.leads} lead(s) (${result.outcome})`);
-      });
-    } catch (err) {
-      logger.error(`Lead why weekly failed: ${err.message}`);
+    const { runExclusive } = require('../utils/cron-lock');
+    if (process.env.LEAD_WHY_WEEKLY !== 'off') {
+      try {
+        await runExclusive('lead-why-weekly', async () => {
+          const result = await require('./lead-why-weekly').runLeadWhyWeekly();
+          logger.info(`Lead why weekly: ${result.leads} lead(s) (${result.outcome})`);
+        });
+      } catch (err) {
+        logger.error(`Lead why weekly failed: ${err.message}`);
+      }
+    }
+    // Weekly risky-claim compliance bell (owner 2026-12-18). Reuses the Monday
+    // 8:15am ET slot (no-new-cron-schedule). Admin-only (never emails staff or
+    // customers); quiet when 0 claims. Kill switch: CALL_RISKY_CLAIM_WEEKLY=off.
+    if (process.env.CALL_RISKY_CLAIM_WEEKLY !== 'off') {
+      try {
+        await runExclusive('call-risky-claim-weekly', async () => {
+          const result = await require('./call-risky-claim-weekly').runWeeklyRiskyClaimBell();
+          logger.info(`Weekly risky claim bell: ${result.claims} claim(s) (${result.outcome})`);
+        });
+      } catch (err) {
+        logger.error(`Weekly risky claim bell failed: ${err.message}`);
+      }
     }
   }, { timezone: 'America/New_York' });
 
