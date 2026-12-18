@@ -19,19 +19,21 @@ const REPLACED = 'Replaced by a newer alert for this call';
 const DISMISSED_ON_DISPATCH = 'Dismissed on Dispatch: not booking';
 const REPLACED_BY_OFFICE_TASK = 'Replaced by the one-time job notification for this call';
 
-// Category-to-service-name keywords when specific_service_name is null on the call extraction.
+// Persisted V2 primary_service_category enum -> non-overlapping service_type keywords
+// used only when specific_service_name is null ("other" fails closed to provenance only).
 const CATEGORY_SERVICE_PATTERNS = {
-  general_pest: /\b(?:pest|roach|ant|spider|wasp|bee|flea|tick|silverfish|bug|perimeter)\b/i,
-  pest: /\b(?:pest|roach|ant|spider|wasp|bee|flea|tick|silverfish|bug|perimeter)\b/i,
-  lawn: /\b(?:lawn|turf|sod|weed|fertiliz|chinch|fungus|grass)\b/i,
+  pest_general: /\b(?:pest\s+control|general\s+pest|roach|cockroach|ant|spider|flea|tick|silverfish)\b/i,
+  termite: /\b(?:termite|termidor|pre-?slab|subterranean|drywood|trelona|sentricon)\b/i,
+  rodent: /\b(?:rodent|rat|mouse|mice|trap|trapping)\b/i,
   mosquito: /\bmosquito\b/i,
-  termite: /\b(?:termite|wdo|termidor|pre-?slab|subterranean|drywood)\b/i,
-  wdo: /\b(?:wdo|wood[\s-]destroying|termite)\b/i,
-  rodent: /\b(?:rodent|rat|mouse|mice|trap|bait\s*station|exclusion)\b/i,
+  stinging_insect: /\b(?:wasp|hornet|yellow\s*jacket|bee|stinging)\b/i,
+  lawn_care: /\b(?:lawn|turf|sod|tree\s*&?\s*shrub|ornamental|chinch|weed|fertiliz)\b/i,
+  palm_injection: /\bpalm\b/i,
   bed_bug: /\bbed\s*bug\b/i,
-  tree_shrub: /\b(?:tree|shrub|ornamental|palm)\b/i,
-  palm: /\bpalm\b/i,
+  wdo: /\b(?:wdo|wood[\s-]destroying)\b/i,
   exclusion: /\bexclusion\b/i,
+  inspection_only: /\b(?:assessment|inspection)\b/i,
+  bundled_waveguard: /\bwaveguard\b/i,
 };
 
 const dayNumber = (dateET) => Date.parse(`${dateET}T00:00:00Z`) / 86400000;

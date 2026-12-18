@@ -37,7 +37,11 @@ jest.mock('../models/db', () => {
       // The columns each call_log read asks for (the held-call test checks what the scan reads).
       select: (...cols) => { if (table === 'call_log') mockState.callLogSelects.push(cols); return b; },
       first: () => Promise.resolve(
-        table === 'notifications' && ctx.rawArgs.some((k) => mockState.alertedKeys.has(k)) ? { id: 'n-old' } : undefined,
+        table === 'notifications' && ctx.rawArgs.some((k) => (
+          String(k).endsWith('%')
+            ? [...mockState.alertedKeys].some((a) => a.startsWith(String(k).slice(0, -1)))
+            : mockState.alertedKeys.has(k)
+        )) ? { id: 'n-old' } : undefined,
       ),
       then: (res, rej) => Promise.resolve(rows()).then(res, rej),
     };
@@ -663,10 +667,25 @@ describe('audit-caught booking misses (self_audit appointment_agreed false -> tr
       expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
       expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
     }
-    // Primary pass also honors an already-rung audit bell after reprocessing.
+    // Primary pass also honors an already-rung audit bell after reprocessing when no wrong-day visit exists.
     mockState.auditFindings = [];
     mockState.calls = [missCall({ id: AUDIT_CALL_ID, v2_extraction_status: 'valid' })];
     mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}`]);
+    NotificationService.notifyAdmin.mockClear();
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+
+    // If reprocessing reveals a wrong-day booking after a closed audit alert, allow one date-check bell
+    // (unless a date-check bell already exists for this call).
+    mockState.booked = [{
+      id: 'visit-wrong-day', customer_id: 'cust-9', status: 'confirmed', service_type: 'Wasp Nest Removal',
+      sched_date: '2026-10-11', window_start: '11:00:00', created_at: '2026-09-28T22:15:00Z',
+    }];
+    expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 1 });
+    expect(NotificationService.notifyAdmin.mock.calls[0][1]).toBe("Schedule — check Robin Example's visit date");
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe(`call-booking-miss:${AUDIT_CALL_ID}`);
+
+    mockState.alertedKeys = new Set([`call-booking-miss:audit:${AUDIT_CALL_ID}`, `call-booking-miss-date:${AUDIT_CALL_ID}:a1:visit-wrong-day:2026-10-11:11:00`]);
     NotificationService.notifyAdmin.mockClear();
     expect(await runCallBookingMissWatchdog({ now: NOW })).toMatchObject({ misses: 1, alerted: 0 });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();

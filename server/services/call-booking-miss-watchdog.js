@@ -703,6 +703,15 @@ async function alreadyAlerted(dedupeKey) {
   return !!existing;
 }
 
+async function alreadyAlertedPrefix(prefix) {
+  const existing = await db('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${prefix}%`])
+    .first('id')
+    .catch(() => null);
+  return !!existing;
+}
+
 // The evidence rows for a set of calls ({ call, slot } entries): one bulk
 // lookup, three OR'd fetch branches matching what computeBookingMisses reads
 // — date-agnostic, customer-agnostic provenance (source_call_log_id / Call SID
@@ -1045,8 +1054,12 @@ async function runInner({ now }) {
       }
       if (officeTaskCalls.has(String(m.call.id))) continue;
       const dedupeKey = `call-booking-miss:${m.call.id}`;
-      // Already rung once (primary or audit): the first ring stands alone (owner 2026-10-14).
-      if (await alreadyAlerted(dedupeKey) || await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}`)) continue;
+      // Already rung once (owner 2026-10-14): suppress plain repeats after an audit bell,
+      // but allow one date-check bell if reprocessing uncovers a wrong-day mismatch after an
+      // earlier audit bell already closed without knowing the agreed date.
+      if (await alreadyAlerted(dedupeKey)) continue;
+      if (!m.mismatch && await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}`)) continue;
+      if (m.mismatch && await alreadyAlertedPrefix(`${BELL_DEDUPE_PREFIX}-date:${m.call.id}:`)) continue;
       const outcome = await ringMiss(m, { dedupeKey });
       if (outcome === 'rung') alerted += 1;
     }
