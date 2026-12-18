@@ -110,7 +110,20 @@ async function appointmentMoveHeld(input) {
   // implementation with the appointment-email path, codex r47): live hold,
   // rendered-slot ABA comparison, and a hold RE-READ after the slot/visit
   // awaits. Fail closed inside the helper.
-  return require('../visit-groups').appointmentSendHeld(input.appointmentId, Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : null);
+  const { appointmentSendHeld } = require('../visit-groups');
+  const guardSlot = Number(input.metadata?.guard_slot_ms);
+  const primarySlot = Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : (Number.isFinite(guardSlot) ? guardSlot : null);
+  if (await appointmentSendHeld(input.appointmentId, primarySlot)) {
+    return true;
+  }
+  const digestMembers = input.metadata?.digest_members;
+  if (!Array.isArray(digestMembers) || digestMembers.length < 2) return false;
+  for (const m of digestMembers) {
+    if (!m?.scheduled_service_id || String(m.scheduled_service_id) === String(input.appointmentId)) continue;
+    const slot = Number(m.rendered_slot_ms ?? m.guard_slot_ms);
+    if (await appointmentSendHeld(m.scheduled_service_id, Number.isFinite(slot) ? slot : null)) return true;
+  }
+  return false;
 }
 
 // Street-level address hold (GATE_CALL_LEAD_FORM_ADDRESS_STREET_LEVEL, owner ruling
@@ -1888,6 +1901,26 @@ async function recordPromiseEvidenceFallback(sendInput, providerOutcome, audit) 
     // A day-only send is recorded as a DAY promise, not an unknown window (which the readers count as an hour).
     promiseLevel: promiseLevelOf(sendInput.metadata),
   }).catch(() => {});
+  await recordDigestPromiseFallbacks(sendInput, providerOutcome, providerSid);
+}
+
+async function recordDigestPromiseFallbacks(sendInput, providerOutcome, providerSid) {
+  const digestMembers = Array.isArray(sendInput.metadata?.digest_members) ? sendInput.metadata.digest_members : [];
+  const secondary = digestMembers.filter((m) => m?.scheduled_service_id && String(m.scheduled_service_id) !== String(sendInput.appointmentId));
+  if (!secondary.length) return;
+  const { recordSentWindowFallback } = require('../no-show-detector');
+  const communicatedAt = providerOutcome.sentAt || new Date();
+  const sid = providerOutcome.provider === 'push' ? null : providerSid;
+  for (const m of secondary) {
+    const mUnknown = m.window_unknown === true || m.promise_level === 'day';
+    const rawSlot = Number(m.rendered_slot_ms);
+    const mSlot = !mUnknown && m.rendered_slot_ms != null && Number.isFinite(rawSlot) ? rawSlot : null;
+    if (mSlot == null && !mUnknown) continue;
+    await recordSentWindowFallback({
+      visitId: m.scheduled_service_id, startAtMs: mSlot, windowUnknown: mUnknown,
+      communicatedAt, providerSid: sid, seriesMoveId: null, stopWide: false, promiseLevel: promiseLevelOf(m),
+    }).catch(() => {});
+  }
 }
 
 function validateContract(input) {
