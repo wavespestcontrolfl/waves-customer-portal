@@ -1905,21 +1905,20 @@ async function recordPromiseEvidenceFallback(sendInput, providerOutcome, audit) 
 }
 
 async function recordDigestPromiseFallbacks(sendInput, providerOutcome, providerSid) {
-  const digestMembers = sendInput.metadata?.digest_members;
-  if (!Array.isArray(digestMembers) || digestMembers.length < 2) return;
-  const primaryId = sendInput.appointmentId;
+  const digestMembers = Array.isArray(sendInput.metadata?.digest_members) ? sendInput.metadata.digest_members : [];
+  const secondary = digestMembers.filter((m) => m?.scheduled_service_id && String(m.scheduled_service_id) !== String(sendInput.appointmentId));
+  if (!secondary.length) return;
   const { recordSentWindowFallback } = require('../no-show-detector');
-  for (const m of digestMembers) {
-    if (!m?.scheduled_service_id || String(m.scheduled_service_id) === String(primaryId)) continue;
+  const communicatedAt = providerOutcome.sentAt || new Date();
+  const sid = providerOutcome.provider === 'push' ? null : providerSid;
+  for (const m of secondary) {
     const mUnknown = m.window_unknown === true || m.promise_level === 'day';
-    const mSlot = !mUnknown && m.rendered_slot_ms != null && Number.isFinite(Number(m.rendered_slot_ms))
-      ? Number(m.rendered_slot_ms) : null;
+    const rawSlot = Number(m.rendered_slot_ms);
+    const mSlot = !mUnknown && m.rendered_slot_ms != null && Number.isFinite(rawSlot) ? rawSlot : null;
     if (mSlot == null && !mUnknown) continue;
     await recordSentWindowFallback({
       visitId: m.scheduled_service_id, startAtMs: mSlot, windowUnknown: mUnknown,
-      communicatedAt: providerOutcome.sentAt || new Date(),
-      providerSid: providerOutcome.provider === 'push' ? null : providerSid,
-      seriesMoveId: null, stopWide: false, promiseLevel: promiseLevelOf(m),
+      communicatedAt, providerSid: sid, seriesMoveId: null, stopWide: false, promiseLevel: promiseLevelOf(m),
     }).catch(() => {});
   }
 }
