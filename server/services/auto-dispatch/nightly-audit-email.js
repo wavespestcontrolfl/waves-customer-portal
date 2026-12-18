@@ -412,8 +412,9 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
     .select(
       'l.auto_dispatch_run_id', 'l.scheduled_service_id', 'l.customer_id', 'l.action', 'l.reason_code', 'l.reason_description',
       'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
+      'l.old_technician_id', 'l.new_technician_id',
       'l.created_at', 'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
-      'c.first_name', 'c.last_name', 'c.city', 'ss.service_type', 'ss.visit_id',
+      'c.first_name', 'c.last_name', 'c.city', 'ss.service_type', 'ss.visit_id', 'ss.property_id',
       'ss.is_recurring', 'ss.recurring_parent_id', 'ss.source_estimate_id',
     )
     .orderBy('l.created_at', 'asc');

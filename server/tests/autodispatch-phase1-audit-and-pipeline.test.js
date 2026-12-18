@@ -380,3 +380,236 @@ describe('3. Repeated proofreader hold alert includes exact unread evidence (wit
     expect(text).toBe('unverified email sender (2026-10-12); time masked near access code in text');
   });
 });
+
+describe("4. Proofreader unsure hold deduplication", () => {
+  const { buildUnsureHoldIssues } = nightlyAuditEmail._private;
+
+  test('buildUnsureHoldIssues collapses reciprocal pairing holds while keeping distinct evidence, properties, and technicians separate', () => {
+    const holdIssues = buildUnsureHoldIssues([
+      // Reciprocal same-house pairing pair (kept_unsure + record_incomplete, same email evidence + tech) -> 1 issue picking 24 min
+      {
+        scheduled_service_id: 'p1', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 8 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'p2', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 24 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'record_incomplete', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Duplicate audit log row for p2 (e.g., catch-up re-run) -> must NOT inflate (+1 paired visit) to (+2 paired visits)
+      {
+        scheduled_service_id: 'p2', customer_id: 'c-pair', property_id: 'prop-1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 24 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Different property for same customer under same-house pairing -> stays separate
+      {
+        scheduled_service_id: 'p3', customer_id: 'c-pair', property_id: 'prop-2', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Lakewood Ranch',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Nearby multi-property holds stay separate (no partner property identity in audit logs)
+      {
+        scheduled_service_id: 'm1', customer_id: 'c-multi', property_id: 'prop-a', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
+        old_scheduled_date: '2027-01-08', new_scheduled_date: '2027-01-07',
+        route_metrics_snapshot: { drive_saving_minutes: 55, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+      {
+        scheduled_service_id: 'm2', customer_id: 'c-multi', property_id: 'prop-b', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Jordan', last_name: 'Park', city: 'Sarasota',
+        old_scheduled_date: '2027-01-07', new_scheduled_date: '2027-01-08',
+        route_metrics_snapshot: { drive_saving_minutes: 18, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+    ]);
+
+    expect(holdIssues).toHaveLength(4);
+    expect(holdIssues[0].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-16, ~24 min\) \(\+1 paired visit\): record_incomplete \(unverified email sender\)\./);
+    expect(holdIssues[1].text).toMatch(/Morgan Lee \(Lakewood Ranch\) \(2027-01-12, ~15 min\): kept_unsure \(unverified email sender\)\./);
+    expect(holdIssues[2].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-08, ~55 min\): kept_unsure \(time masked near access code in text\)\./);
+    expect(holdIssues[3].text).toMatch(/Jordan Park \(Sarasota\) \(2027-01-07, ~18 min\): kept_unsure \(time masked near access code in text\)\./);
+  });
+
+  test('buildUnsureHoldIssues enforces opposite direction, matching tech, full unread key, entry_id, and order-independent retries', () => {
+    const fourReasonsA = [
+      { channel: 'email', reason: 'sender_not_verified', at: '2026-10-01' },
+      { channel: 'text', reason: 'time_masked', at: '2026-10-02' },
+      { channel: 'call', reason: 'call_still_transcribing', at: '2026-10-03' },
+      { channel: 'email', reason: 'attachment_unread', at: '2026-10-04' },
+    ];
+    const fourReasonsB = [
+      ...fourReasonsA.slice(0, 3),
+      { channel: 'email', reason: 'body_truncated', at: '2026-10-05' },
+    ];
+    const issues = buildUnsureHoldIssues([
+      // Same-direction proposals -> must NOT collapse
+      {
+        scheduled_service_id: 'sd1', customer_id: 'c-sd', property_id: 'p1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Sam', last_name: 'Reed', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'sd2', customer_id: 'c-sd', property_id: 'p1', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Sam', last_name: 'Reed', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 12 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Opposite dates but unrelated technicians (t1 vs t2) -> must NOT collapse
+      {
+        scheduled_service_id: 'tech-a', customer_id: 'c-tech', property_id: 'p2', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Alex', last_name: 'Stone', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'tech-b', customer_id: 'c-tech', property_id: 'p2', visit_id: null,
+        old_technician_id: 't2', new_technician_id: 't2',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Alex', last_name: 'Stone', city: 'Bradenton',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      // Opposite directions but 4th unread reason differs -> must NOT collapse
+      {
+        scheduled_service_id: 'u4a', customer_id: 'c-u4', property_id: 'p4', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Casey', last_name: 'West', city: 'Venice',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: fourReasonsA } },
+      },
+      {
+        scheduled_service_id: 'u4b', customer_id: 'c-u4', property_id: 'p4', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Casey', last_name: 'West', city: 'Venice',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: fourReasonsB } },
+      },
+      // Opposite directions with same unread evidence but different entry_id -> must NOT collapse
+      {
+        scheduled_service_id: 'e1a', customer_id: 'c-ent', property_id: 'p5', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Drew', last_name: 'Hale', city: 'Parrish',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', entry_id: 'E1', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+      {
+        scheduled_service_id: 'e1b', customer_id: 'c-ent', property_id: 'p5', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Drew', last_name: 'Hale', city: 'Parrish',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 15 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', entry_id: 'E9', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+      },
+    ]);
+    expect(issues).toHaveLength(8);
+
+    // Order-independence: a higher-saving non-pairing retry must not inherit an earlier pairing match
+    const retryRows = [
+      {
+        scheduled_service_id: 'r1', customer_id: 'c-ret', property_id: 'p9', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Quinn', last_name: 'Hart', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 8 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'r1', customer_id: 'c-ret', property_id: 'p9', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Quinn', last_name: 'Hart', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-14',
+        route_metrics_snapshot: { road: { saving_minutes: 30 }, candidate_score_breakdown: { reason_codes: [] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'r2', customer_id: 'c-ret', property_id: 'p9', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Quinn', last_name: 'Hart', city: 'Sarasota',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 20 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+    ];
+    expect(buildUnsureHoldIssues(retryRows)).toHaveLength(2);
+    expect(buildUnsureHoldIssues([...retryRows].reverse())).toHaveLength(2);
+
+    // Ambiguous 4-property nearby holds (2 forward + 2 reverse) must stay separate and order-independent
+    const mkNearby = (id, prop, fromD, toD, save) => ({
+      scheduled_service_id: id, customer_id: 'c-ambig', property_id: prop, visit_id: null,
+      old_technician_id: 't1', new_technician_id: 't1',
+      reason_code: 'PROOFREADER_UNSURE', first_name: 'Pat', last_name: 'Bell', city: 'Sarasota',
+      old_scheduled_date: fromD, new_scheduled_date: toD,
+      route_metrics_snapshot: { drive_saving_minutes: save, candidate_score_breakdown: { reason_codes: ['PAIRED_NEARBY_MULTI_PROPERTY'] } },
+      constraints_checked: { proofreader: { why: 'kept_unsure', unread: [{ channel: 'text', reason: 'time_masked' }] } },
+    });
+    const ambig = [
+      mkNearby('a1', 'pa', '2027-01-08', '2027-01-07', 40),
+      mkNearby('a2', 'pb', '2027-01-08', '2027-01-07', 10),
+      mkNearby('a3', 'pc', '2027-01-07', '2027-01-08', 25),
+      mkNearby('a4', 'pd', '2027-01-07', '2027-01-08', 15),
+    ];
+    expect(buildUnsureHoldIssues(ambig)).toHaveLength(4);
+    expect(buildUnsureHoldIssues([...ambig].reverse())).toHaveLength(4);
+
+    // Cached model_unsure -> kept_unsure retry with identical proofreader.question collapses order-independently
+    const cachedRetry = [
+      {
+        scheduled_service_id: 'cr-1', customer_id: 'c-cr', property_id: 'p-cr', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 15 } },
+        constraints_checked: { proofreader: { why: 'model_unsure', question: 'sha256-same-q' } },
+      },
+      {
+        scheduled_service_id: 'cr-1', customer_id: 'c-cr', property_id: 'p-cr', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 15 } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha256-same-q' } },
+      },
+      {
+        scheduled_service_id: 'cr-1', customer_id: 'c-cr', property_id: 'p-cr', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Bradenton',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 15 } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha256-diff-q' } },
+      },
+    ];
+    const cachedFwd = buildUnsureHoldIssues(cachedRetry);
+    const cachedRev = buildUnsureHoldIssues([...cachedRetry].reverse());
+    expect(cachedFwd).toHaveLength(2);
+    expect(cachedRev).toHaveLength(2);
+    expect(cachedFwd.some((i) => i.text.includes('model_unsure'))).toBe(true);
+    expect(cachedRev.some((i) => i.text.includes('model_unsure'))).toBe(true);
+  });
+});
