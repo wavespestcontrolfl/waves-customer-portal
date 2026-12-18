@@ -611,5 +611,63 @@ describe("4. Proofreader unsure hold deduplication", () => {
     expect(cachedRev).toHaveLength(2);
     expect(cachedFwd.some((i) => i.text.includes('~20 min'))).toBe(true);
     expect(cachedRev.some((i) => i.text.includes('~20 min'))).toBe(true);
+    expect(cachedFwd.some((i) => i.text.includes('model_unsure'))).toBe(true);
+    expect(cachedRev.some((i) => i.text.includes('model_unsure'))).toBe(true);
+
+    // Higher-saving kept_unsure retry must preserve model_unsure cause and NOT merge with reciprocal record_incomplete
+    const preserveCauseRows = [
+      {
+        scheduled_service_id: 'pc-1', customer_id: 'c-pc', property_id: 'p-pc', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Taylor', last_name: 'Fox', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 10 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'model_unsure', question: 'sha-pc-1', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'pc-1', customer_id: 'c-pc', property_id: 'p-pc', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Taylor', last_name: 'Fox', city: 'Sarasota',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 25 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-pc-1', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+      {
+        scheduled_service_id: 'pc-2', customer_id: 'c-pc', property_id: 'p-pc', visit_id: null,
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Taylor', last_name: 'Fox', city: 'Sarasota',
+        old_scheduled_date: '2027-01-16', new_scheduled_date: '2027-01-12',
+        route_metrics_snapshot: { road: { saving_minutes: 18 }, candidate_score_breakdown: { reason_codes: ['PAIRED_SAME_TECH_CO_VISIT'] } },
+        constraints_checked: { proofreader: { why: 'record_incomplete', question: 'sha-pc-2', unread: [{ channel: 'email', reason: 'sender_not_verified' }] } },
+      },
+    ];
+    for (const ordered of [preserveCauseRows, [...preserveCauseRows].reverse()]) {
+      const out = buildUnsureHoldIssues(ordered);
+      expect(out).toHaveLength(2);
+      expect(out.some((i) => i.text.includes('~25 min') && i.text.includes('model_unsure'))).toBe(true);
+      expect(out.some((i) => i.text.includes('~18 min') && i.text.includes('record_incomplete'))).toBe(true);
+    }
+
+    // Non-null visit_id with two distinct proofreader questions for the same service must stay separate
+    const visitDistinctQuestions = [
+      {
+        scheduled_service_id: 'vq-1', customer_id: 'c-vq', property_id: 'p-vq', visit_id: 'vis-single',
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Devon', last_name: 'Cole', city: 'Venice',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
+        route_metrics_snapshot: { road: { saving_minutes: 12 } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-vq-A' } },
+      },
+      {
+        scheduled_service_id: 'vq-1', customer_id: 'c-vq', property_id: 'p-vq', visit_id: 'vis-single',
+        old_technician_id: 't1', new_technician_id: 't1',
+        reason_code: 'PROOFREADER_UNSURE', first_name: 'Devon', last_name: 'Cole', city: 'Venice',
+        old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-18',
+        route_metrics_snapshot: { road: { saving_minutes: 19 } },
+        constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha-vq-B' } },
+      },
+    ];
+    expect(buildUnsureHoldIssues(visitDistinctQuestions)).toHaveLength(2);
+    expect(buildUnsureHoldIssues([...visitDistinctQuestions].reverse())).toHaveLength(2);
   });
 });

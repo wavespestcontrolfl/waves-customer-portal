@@ -163,8 +163,8 @@ function unsureCauseKey(why, fullEvidence, entryId) {
   return `${whyNorm}|ev:${fullEvidence}|en:${entryId || ''}`;
 }
 
-function baseUnsureGroupKey(entry, svcKey) {
-  if (entry.cust && entry.visitId != null) {
+function baseUnsureGroupKey(entry, svcKey, multiQuestionSvcs = null) {
+  if (entry.cust && entry.visitId != null && !multiQuestionSvcs?.has(svcKey)) {
     return `visit|${entry.cust}|${entry.oldDate}|${entry.visitId}|${entry.causeKey}`;
   }
   return `single|${svcKey}|${entry.newDate}|${entry.oldTechId || ''}|${entry.newTechId || ''}|${entry.pairKind || ''}|q:${entry.question || ''}|${entry.causeKey}`;
@@ -212,15 +212,21 @@ function incomingBeatsTarget(target, incoming) {
 
 function mergeEntryInto(target, incoming) {
   incoming.seenIds.forEach((id) => target.seenIds.add(id));
+  const keepTargetCause = whyRank(target.why) > whyRank(incoming.why);
+  const causeFields = {
+    why: incoming.why, evidence: incoming.evidence, fullEvidence: incoming.fullEvidence,
+    entryId: incoming.entryId, question: incoming.question, causeKey: incoming.causeKey,
+  };
   if (incomingBeatsTarget(target, incoming)) {
     Object.assign(target, {
-      bestSave: incoming.bestSave, row: incoming.row, why: incoming.why,
-      evidence: incoming.evidence, fullEvidence: incoming.fullEvidence,
-      entryId: incoming.entryId, question: incoming.question, causeKey: incoming.causeKey,
-      svcKey: incoming.svcKey, oldDate: incoming.oldDate, newDate: incoming.newDate,
+      bestSave: incoming.bestSave, row: incoming.row, svcKey: incoming.svcKey,
+      oldDate: incoming.oldDate, newDate: incoming.newDate,
       oldTechId: incoming.oldTechId, newTechId: incoming.newTechId,
       pairKind: incoming.pairKind, propertyId: incoming.propertyId,
+      ...(keepTargetCause ? {} : causeFields),
     });
+  } else if (whyRank(incoming.why) > whyRank(target.why)) {
+    Object.assign(target, causeFields);
   }
 }
 
@@ -283,6 +289,16 @@ function mergeUnambiguousReciprocalPairs(entries) {
   return merged;
 }
 
+function findMultiQuestionServices(entries) {
+  const qsBySvc = new Map();
+  for (const e of entries) {
+    if (!e.question) continue;
+    if (!qsBySvc.has(e.svcKey)) qsBySvc.set(e.svcKey, new Set());
+    qsBySvc.get(e.svcKey).add(e.question);
+  }
+  return new Set([...qsBySvc.entries()].filter(([, set]) => set.size > 1).map(([k]) => k));
+}
+
 function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } = {}) {
   const labelOf = customerLabel || defaultLabel;
   const dedupedRetries = [];
@@ -295,9 +311,10 @@ function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } 
     if (rk) retryByKey.set(rk, entry);
     dedupedRetries.push(entry);
   });
+  const multiQuestionSvcs = findMultiQuestionServices(dedupedRetries);
   const baseGroups = new Map();
   for (const entry of dedupedRetries) {
-    const key = baseUnsureGroupKey(entry, entry.svcKey);
+    const key = baseUnsureGroupKey(entry, entry.svcKey, multiQuestionSvcs);
     const prev = baseGroups.get(key);
     if (prev) mergeEntryInto(prev, entry);
     else baseGroups.set(key, entry);
