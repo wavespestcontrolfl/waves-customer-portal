@@ -319,6 +319,7 @@ describe('handleCancelAutofillReply (MOVE claim, latest-outbound guard, dedupe, 
       makeChain([], { countVal: 0 }), // countRestorations matches cancel_generation=0
       makeChain([offer]),
       makeChain([svc]),
+      makeChain([{ id: 'cust-1', first_name: 'Jordan', phone: '+19415550111', active: true }]), // locked sender re-authorization
       makeChain([]), // no same-day co-visit under lock
       makeChain([]), // no newer outbound under lock
       makeChain([]), // no newer inbound/conversation message under lock

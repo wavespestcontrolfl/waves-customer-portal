@@ -67,9 +67,10 @@ async function hasNewerOutboundOnLine(conn, { phoneKey, wavesLine, sentAt, provi
 }
 
 async function loadAuthorizedCustomer(conn, customerId, phoneKey) {
-  const cols = [...new Set(['id', 'first_name', 'phone', ...KNOWN_CALLER_PHONE_COLS])];
+  const cols = [...new Set(['id', 'first_name', 'phone', 'active', ...KNOWN_CALLER_PHONE_COLS])];
   const row = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first(...cols);
-  return row && KNOWN_CALLER_PHONE_COLS.some((col) => phoneLast10(row[col]) === phoneKey) ? row : null;
+  if (!row || row.active === false) return null;
+  return KNOWN_CALLER_PHONE_COLS.some((col) => phoneLast10(row[col]) === phoneKey) ? row : null;
 }
 
 async function hasNewerConversationMessage(conn, { phoneKey, wavesLine, repliedAt, smsLogId }) {
@@ -84,7 +85,7 @@ async function hasNewerConversationMessage(conn, { phoneKey, wavesLine, repliedA
 
 async function buildLiveSlotTakenBody(conn, offer, customer, expired) {
   const snap = parseOfferSnapshot(offer.visit_snapshot);
-  const liveVisit = await conn('scheduled_services').where({ id: offer.scheduled_service_id })
+  const liveVisit = await conn('scheduled_services').where({ id: offer.scheduled_service_id, customer_id: offer.customer_id })
     .first('scheduled_date', 'window_start', 'status', 'service_type').catch(() => null);
   const liveVisitStillSet = Boolean(liveVisit && ['pending', 'confirmed'].includes(liveVisit.status));
   return buildSlotTakenMessage({
@@ -171,6 +172,7 @@ function buildAutofillMoveGuard({ campaign, offer, snap, phoneKey, smsLogId, mes
     ];
     const row = await trx('scheduled_services').where({ id: offer.scheduled_service_id }).forUpdate().first(...svcCols);
     assertLockedRowMovable(row, snap, offer.customer_id, campaign.technician_id);
+    if (!(await loadAuthorizedCustomer(trx, offer.customer_id, phoneKey))) throw guardError('VISIT_CHANGED');
     await assertNoCompetingActivityUnderLock(trx, { offer, row, lockedOffer, phoneKey, smsLogId, repliedAt, now, deps });
 
     await trx('cancel_autofill_campaigns').where({ id: campaign.id })
@@ -246,8 +248,10 @@ async function finishPendingAutofillMoveEffects({ now = new Date(), dbh = db, de
   return finished;
 }
 
-function slotMatchesOffer(slot, { offeredStart, offeredEnd, technicianId }) {
-  if (!slot || hhmm(slot.start_time) !== offeredStart || hhmm(slot.end_time) !== offeredEnd) return false;
+function slotMatchesOffer(slot, { offeredStart, maxEndMin, technicianId }) {
+  if (!slot || hhmm(slot.start_time) !== offeredStart) return false;
+  const endMin = parseHHMM(hhmm(slot.end_time));
+  if (endMin == null || (maxEndMin != null && endMin > maxEndMin)) return false;
   if (slot.technician_id != null && String(slot.technician_id) !== String(technicianId)) return false;
   return true;
 }
@@ -256,17 +260,19 @@ async function verifyClaimAvailability({ dbh, page, svc, campaign, offer, now, d
   const offeredDate = dateOnlyString(offer.offered_date);
   const offeredStart = hhmm(offer.offered_start);
   const offeredEnd = hhmm(offer.offered_end);
+  const maxEndMin = parseHHMM(hhmm(campaign.slot_end) || offeredEnd);
   const config = await (deps.loadBookingConfig || require('../routes/booking')._internals.loadBookingConfig)();
   const range = page.bookingRange(config, now);
   if (offeredDate < range.rangeFrom || offeredDate > range.rangeTo) return { open: false, offeredDate, offeredStart, offeredEnd };
   const availability = await page.buildAvailabilityForService(svc, { rangeFrom: offeredDate, rangeTo: offeredDate, config, singleMove: true });
   const day = availability?.days?.find((d) => d.date === offeredDate);
-  const dayMatch = Boolean(day?.slots?.find((s) => slotMatchesOffer(s, { offeredStart, offeredEnd, technicianId: campaign.technician_id })));
-  if (!dayMatch) return { open: false, offeredDate, offeredStart, offeredEnd };
+  const matchedSlot = day?.slots?.find((s) => slotMatchesOffer(s, { offeredStart, maxEndMin, technicianId: campaign.technician_id }));
+  if (!matchedSlot) return { open: false, offeredDate, offeredStart, offeredEnd };
+  const resolvedEnd = hhmm(matchedSlot.end_time) || offeredEnd;
   const workable = await (deps.isSlotWorkableAndOpen || isSlotWorkableAndOpen)(dbh, {
-    technicianId: campaign.technician_id, slotDate: offeredDate, startMin: parseHHMM(offeredStart), endMin: parseHHMM(offeredEnd), now, deps,
+    technicianId: campaign.technician_id, slotDate: offeredDate, startMin: parseHHMM(offeredStart), endMin: parseHHMM(resolvedEnd), now, deps,
   });
-  return { open: Boolean(workable?.ok), offeredDate, offeredStart, offeredEnd };
+  return { open: Boolean(workable?.ok), offeredDate, offeredStart, offeredEnd: resolvedEnd };
 }
 
 async function handleClaimError(err, { dbh, offer, fromPhone, customer, smsLogId, messageSid, now, deps }) {
