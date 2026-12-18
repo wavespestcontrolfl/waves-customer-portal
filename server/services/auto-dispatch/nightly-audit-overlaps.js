@@ -399,7 +399,7 @@ async function verifyDbSharedOverlapCandidates(conn, overlapRows) {
   await Promise.all([...dayKeys.entries()].map(async ([key, { dateStr, techId, hours }]) => {
     const v = await sharedWindows.verifyTechDaySharedHours(conn, { dateStr, techId });
     if (v?.fits === true && Array.isArray(v.sharedHours)) { verifiedByDay.set(key, new Set(v.sharedHours)); return; }
-    if (!OCCUPANCY_FAIL_REASONS.has(v?.reason) || typeof sharedWindows.loadTechDayForSharedCheck !== 'function') { verifiedByDay.set(key, null); return; }
+    if (!OCCUPANCY_FAIL_REASONS.has(v?.reason)) { verifiedByDay.set(key, null); return; }
     const day = await sharedWindows.loadTechDayForSharedCheck(conn, { dateStr, techId }).catch(() => null);
     verifiedByDay.set(key, day?.stops?.length ? fallbackVerifiedSharedHours(currentOrder(day.stops), day, hours) : null);
   }));
