@@ -20,9 +20,14 @@ const { isInternalEmailRecipient } = require('../../utils/internal-email-recipie
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { toDateStr } = require('./dates');
 const { heldSqlGuard } = require('../visit-hold');
+const { stampedDivergesSql } = require('../stamped-address');
 const {
   sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
 } = require('../scheduling/shared-arrival-windows');
+const {
+  findScheduledOverlaps, verifyDbSharedOverlapCandidates,
+  exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps,
+} = require('./nightly-audit-overlaps');
 const { dayReplanMode } = require('../../config/feature-gates');
 const {
   formatPackGainTag,
@@ -163,22 +168,19 @@ function customerLabel(row) {
   return row.city ? `${name} (${row.city})` : name;
 }
 
-function isApprovedSharedOverlap(row, hourStopCounts = null) {
-  if (!sharedArrivalWindowsLive()) return false;
-  if (!row.start_a || !row.start_b || String(row.start_a) !== String(row.start_b)) return false;
+function hourStopCountFor(row, hourStopCounts) {
+  if (!hourStopCounts) return Number(row.hour_stop_count || 2);
   const hourKey = `${fmtDate(row.scheduled_date)}|${row.technician_id}|${String(row.start_a).slice(0, 5)}`;
-  const hourCount = hourStopCounts ? (hourStopCounts.get(hourKey)?.size || 2) : Number(row.hour_stop_count || 2);
-  if (hourCount > MAX_STOPS_PER_SHARED_HOUR) return false;
-  const rowA = {
-    id: row.id_a, technician_id: row.technician_id, visit_id: row.visit_id_a, status: row.status_a,
-    window_start: row.start_a, window_end: row.end_a, estimated_duration_minutes: row.dur_a,
-    service_type: row.svc_a, reservation_policy_version: row.rpv_a, held_at: row.held_a,
-  };
-  const rowB = {
-    id: row.id_b, technician_id: row.technician_id, visit_id: row.visit_id_b, status: row.status_b,
-    window_start: row.start_b, window_end: row.end_b, estimated_duration_minutes: row.dur_b,
-    service_type: row.svc_b, reservation_policy_version: row.rpv_b, held_at: row.held_b,
-  };
+  return hourStopCounts.get(hourKey)?.size || 2;
+}
+
+function isApprovedSharedOverlap(row, hourStopCounts = null) {
+  if (!sharedArrivalWindowsLive() || !row.start_a || !row.start_b) return false;
+  if (String(row.start_a) !== String(row.start_b) || exceedsSharedDuration(row)) return false;
+  if (typeof row.physical_hour_ok === 'boolean') return row.physical_hour_ok;
+  if (hourStopCountFor(row, hourStopCounts) > MAX_STOPS_PER_SHARED_HOUR) return false;
+  const rowA = toSharedOverlapStop(row, 'a');
+  const rowB = toSharedOverlapStop(row, 'b');
   return !isHardConflictRow(rowA, row.technician_id)
     && !isHardConflictRow(rowB, row.technician_id)
     && canShareHour(rowA)
@@ -443,35 +445,31 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
   return { moves, repackMoves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves };
 }
 
-function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
-  return conn.raw(`
-    SELECT a.scheduled_date, a.technician_id, t.name AS tech,
-           a.id AS id_a, a.visit_id AS visit_id_a, a.status AS status_a,
-           a.window_start AS start_a, a.window_end AS end_a, a.estimated_duration_minutes AS dur_a,
-           a.service_type AS svc_a, a.reservation_policy_version AS rpv_a, a.held_at AS held_a, a.auto_dispatch_locked AS locked_a,
-           ca.first_name || ' ' || ca.last_name AS cust_a,
-           b.id AS id_b, b.visit_id AS visit_id_b, b.status AS status_b,
-           b.window_start AS start_b, b.window_end AS end_b, b.estimated_duration_minutes AS dur_b,
-           b.service_type AS svc_b, b.reservation_policy_version AS rpv_b, b.held_at AS held_b, b.auto_dispatch_locked AS locked_b,
-           cb.first_name || ' ' || cb.last_name AS cust_b
-    FROM scheduled_services a
-    JOIN scheduled_services b
-      ON a.scheduled_date = b.scheduled_date
-     AND a.technician_id = b.technician_id
-     AND a.id < b.id
-     AND a.customer_id <> b.customer_id
-     AND a.window_start IS NOT NULL AND b.window_start IS NOT NULL
-     AND a.window_start < b.window_end AND b.window_start < a.window_end
-    LEFT JOIN customers ca ON ca.id = a.customer_id
-    LEFT JOIN customers cb ON cb.id = b.customer_id
-    LEFT JOIN technicians t ON t.id = a.technician_id
-    WHERE a.scheduled_date BETWEEN ? AND ?
-      AND a.status IN ('pending', 'confirmed')
-      AND b.status IN ('pending', 'confirmed')
-      ${heldSqlGuard('a')}
-      ${heldSqlGuard('b')}
-    ORDER BY a.scheduled_date, a.window_start
+async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
+  const res = await conn.raw(`
+    SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech, t.ramp_extra_minutes,
+           s.customer_id, s.property_id, s.visit_id, s.status, s.route_order, s.created_at,
+           s.window_start, s.window_end, s.estimated_duration_minutes, s.service_type,
+           s.is_recurring, s.is_callback, s.followup_included, s.notes,
+           s.reservation_policy_version, s.reservation_service_mix, s.held_at, s.auto_dispatch_locked,
+           COALESCE(s.lat, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.latitude END) AS lat,
+           COALESCE(s.lng, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.longitude END) AS lng,
+           s.service_address_line1, s.service_address_line2, s.service_address_city, s.service_address_zip,
+           c.address_line1 AS customer_address_line1, c.address_line2 AS customer_address_line2,
+           c.city AS customer_city, c.state AS customer_state, c.zip AS customer_zip,
+           c.first_name || ' ' || c.last_name AS customer_name
+    FROM scheduled_services s
+    LEFT JOIN customers c ON c.id = s.customer_id
+    LEFT JOIN technicians t ON t.id = s.technician_id
+    WHERE s.scheduled_date BETWEEN ? AND ?
+      AND s.customer_id IS NOT NULL
+      AND (s.window_start IS NOT NULL OR s.visit_id IS NOT NULL)
+      AND s.status IN ('pending', 'confirmed')
+      ${heldSqlGuard('s')}
+    ORDER BY s.scheduled_date, s.window_start, s.id
   `, [todayEt, horizonEnd]);
+  const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true });
+  return { rows: await verifyDbSharedOverlapCandidates(conn, candidates) };
 }
 
 function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
@@ -567,7 +565,9 @@ async function loadNightAuditData(conn, nowDate) {
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
-  const overlaps = rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)).slice(0, 20);
+  const overlaps = dedupeOverlaps(
+    rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)),
+  );
 
   return {
     todayEt,
@@ -740,7 +740,12 @@ function isTodayOrLockedOverlap(o, todayEt) {
 }
 
 function overlapLineText(o, tag = null) {
-  const base = `Same-tech overlap on ${fmtDate(o.scheduled_date)} (${o.tech || 'Tech'}): ${o.cust_a} (${fmtTime(o.start_a)}) vs ${o.cust_b} (${fmtTime(o.start_b)})`;
+  const unassignedA = o.tech_id_a === null;
+  const unassignedB = o.tech_id_b === null;
+  const labelA = `${o.cust_a} (${fmtTime(o.start_a)}${unassignedA ? ', unassigned' : ''})`;
+  const labelB = `${o.cust_b} (${fmtTime(o.start_b)}${unassignedB ? ', unassigned' : ''})`;
+  const kind = (unassignedA || unassignedB) ? 'Unassigned overlap' : 'Same-tech overlap';
+  const base = `${kind} on ${fmtDate(o.scheduled_date)} (${o.tech || 'Tech'}): ${labelA} vs ${labelB}`;
   return tag ? `${base} (${tag}).` : `${base}.`;
 }
 
@@ -805,7 +810,7 @@ function buildIssuesList(data) {
     severity: 'high',
     text: `Unexpected customer SMS sent during auto-dispatch for ${customerLabel(s)}.`,
   }));
-  const overlapIssues = (data.overlaps || [])
+  const overlapIssues = dedupeOverlaps(data.overlaps || [])
     .filter((o) => !isTodayOrLockedOverlap(o, data.todayEt))
     .map((o) => ({ severity: 'high', text: overlapLineText(o, 'unresolved — needs person') }));
   return [
@@ -820,8 +825,9 @@ function buildIssuesList(data) {
 }
 
 function buildInformationalSections(data) {
-  const manualOverlaps = (data.overlaps || [])
+  const manualOverlaps = dedupeOverlaps(data.overlaps || [])
     .filter((o) => isTodayOrLockedOverlap(o, data.todayEt))
+    .slice(0, 20)
     .map((o) => overlapLineText(o, (data.todayEt && fmtDate(o.scheduled_date) === data.todayEt) ? 'today — needs person' : 'staff-locked — needs person'));
   const protectedHolds = (data.proofreaderHolds || [])
     .filter((h) => h.reason_code === 'PROOFREADER_HOLD')
@@ -960,10 +966,11 @@ function renderAuditHtml({
 }
 
 function composeNightlyAuditEmail(data) {
-  const issues = buildIssuesList(data);
+  const normalizedData = { ...data, overlaps: dedupeOverlaps(data.overlaps) };
+  const issues = buildIssuesList(normalizedData);
   const issueCount = issues.length;
   const highCount = issues.filter((i) => i.severity === 'high').length;
-  const { manualOverlaps, protectedHolds, rainSkippedNote } = buildInformationalSections(data);
+  const { manualOverlaps, protectedHolds, rainSkippedNote } = buildInformationalSections(normalizedData);
   const moves = data.moves || [];
   const { netMin, measuredCount, totalCount } = summarizeDriveSavings(moves);
   const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);
@@ -1118,6 +1125,9 @@ module.exports = {
     summarizeDriveSavings,
     sumNetDriveMinutes,
     isApprovedSharedOverlap,
+    dedupeOverlaps,
+    findScheduledOverlaps,
+    queryScheduledOverlaps,
     loadDayReplanAuditData,
     loadYesterdayGpsSummary,
     formatGpsRealityLine,
