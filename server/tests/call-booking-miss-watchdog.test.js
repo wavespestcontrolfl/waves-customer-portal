@@ -436,20 +436,31 @@ describe('audit-caught booking miss clearing and copy', () => {
     expect(auditClearingRow(c, [bookedRow({ customer_id: 'cust-other', status: 'confirmed', internal_notes: 'Call ID: call-audit-1' })])).toBeDefined();
   });
 
-  test('live post-call non-extension visit clears; recurring siblings, cancelled without provenance, pre-call, and backdated rows do not', () => {
-    const c = unconfirmedCall();
+  test('live post-call non-extension visit clears; other services, conflicting provenance, far-future rows, recurring siblings, cancelled without provenance, pre-call, and backdated rows do not', () => {
+    const c = unconfirmedCall({
+      ai_extraction_enriched: {
+        caller: { name_full: 'Alex Sample' },
+        service_request: { specific_service_name: 'Wasp Nest Removal' },
+        scheduling: { status: 'offered', confirmed_start_at: null },
+      },
+    });
     const after = '2026-07-29T21:00:00Z';
     const before = '2026-07-29T19:00:00Z';
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: after, sched_date: '2026-08-02', recurring_parent_id: null }), c)).toBe(true);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', recurring_parent_id: null }), c)).toBe(true);
+    // Unrelated service, conflicting call provenance, or booking months later must not clear.
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Every 6 Weeks Lawn Care Service', created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', source_call_log_id: 'call-other' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', notes: 'Call SID: CAother999' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-10-15' }), c)).toBe(false);
     // Routine auto-seeded recurring sibling must never suppress a missed new booking.
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: after, sched_date: '2026-08-02', recurring_parent_id: 'parent-visit-1' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02', recurring_parent_id: 'parent-visit-1' }), c)).toBe(false);
     // Cancelled / skipped without call provenance does not clear.
     for (const status of ['cancelled', 'rescheduled', 'skipped', 'no_show']) {
-      expect(auditRowClearsCall(bookedRow({ status, created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
+      expect(auditRowClearsCall(bookedRow({ status, service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-08-02' }), c)).toBe(false);
     }
     // Created before call start or backdated before call ET date does not clear.
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: before, sched_date: '2026-08-02' }), c)).toBe(false);
-    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', created_at: after, sched_date: '2026-07-28' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: before, sched_date: '2026-08-02' }), c)).toBe(false);
+    expect(auditRowClearsCall(bookedRow({ status: 'confirmed', service_type: 'Wasp Nest Removal', created_at: after, sched_date: '2026-07-28' }), c)).toBe(false);
   });
 
   test('a visit booked during a post-call status_callback call clears via callStartedAt', () => {

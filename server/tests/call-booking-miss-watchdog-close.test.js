@@ -672,11 +672,20 @@ describe('audit-caught booking-miss bell close pass', () => {
     expect(result).toMatchObject({ closed: 1, raised: 0 });
   });
 
-  test('leaves an open audit bell alone when only a recurring sibling or cancelled non-provenance visit exists', async () => {
+  test('leaves an open audit bell alone for recurring siblings, cancelled non-provenance rows, other services, or conflicting calls', async () => {
+    mockState.calls = [auditCall({
+      ai_extraction_enriched: {
+        caller: { name_full: 'Alex Sample' },
+        service_request: { specific_service_name: 'Waves Assessment' },
+        scheduling: { status: 'offered', confirmed_start_at: null },
+      },
+    })];
     mockState.open = [openAudit('a1', '10')];
     mockState.booked = [
       visit({ customer_id: 'cust-audit', sched_date: '2026-11-10', created_at: AFTER_CALL, recurring_parent_id: 'parent-1' }),
       visit({ id: 'v2', customer_id: 'cust-audit', status: 'cancelled', sched_date: '2026-10-28', created_at: AFTER_CALL, source_call_log_id: null }),
+      visit({ id: 'v3', customer_id: 'cust-audit', service_type: 'Every 6 Weeks Lawn Care Service', sched_date: '2026-10-28', created_at: AFTER_CALL }),
+      visit({ id: 'v4', customer_id: 'cust-audit', sched_date: '2026-10-28', created_at: AFTER_CALL, source_call_log_id: 'call-other' }),
     ];
     const result = await runCallBookingMissWatchdog({ now: NOW });
     expect(result).toMatchObject({ closed: 0, raised: 0 });

@@ -370,19 +370,21 @@ describe('case: closing commitment with confirmation notice (v38)', () => {
     expect(user).not.toContain('CLOSING COMMITMENT WITH CONFIRMATION NOTICE');
   });
 
-  test('draws the confirmation-notice vs open-next-step contrast and keeps bare okay and exclusions closed', () => {
+  test('draws the confirmation-notice vs open-next-step contrast and keeps bare okay, mixed-turn questions, and exclusions closed', () => {
     expect(PROMPT).toContain('CLOSING COMMITMENT WITH CONFIRMATION NOTICE');
     expect(PROMPT).toContain('IMMEDIATELY NEXT turn opens with a clear affirmative');
+    expect(PROMPT).toContain('with NO unrelated question asked in that turn');
     expect(PROMPT).toContain('A bare "okay" or "uh-huh" counts ONLY when the caller also arranges access for that visit');
-    expect(PROMPT).toContain('"you\'ll get a confirmation text" is a notice about a booked visit; "I\'ll text you a link to book", "I\'ll check and text you", or "I\'ll call you back with a time" is an open next step and stays NOT confirmed');
+    expect(PROMPT).toContain('"you\'ll get a confirmation text" is a declarative notice about a booked visit; "I\'ll text you a link to book", "I\'ll check and text you", or "I\'ll call you back with a time" is an open next step and stays NOT confirmed');
     for (const guard of [
+      'staff turn also asks an unrelated question (such as confirming a phone number, gate code, email, or reminder opt-in)',
       'depends on a later step (callback, schedule check, booking or payment link)',
       'the caller adds a condition, doubt, or another time',
       'staff offered alternatives and none was chosen',
       'the call checks or moves an existing visit',
     ]) expect(PROMPT).toContain(guard);
-    // caller_accepted_slot keeps the standalone unrelated-question bar while pointing to this rule.
-    expect(PROMPT).toContain('A "yes" to an unrelated question asked on its own (reminders, a gate code, or an email spelling with no slot commitment in that turn) is not acceptance');
+    // caller_accepted_slot keeps the unrelated-question bar even inside mixed turns.
+    expect(PROMPT).toContain('A "yes" to a different question (reminders, the gate code, a phone number, or an email — whether asked alone or inside a mixed turn) is not acceptance');
     expect(PROMPT).toContain('see CLOSING COMMITMENT WITH CONFIRMATION NOTICE above');
   });
 

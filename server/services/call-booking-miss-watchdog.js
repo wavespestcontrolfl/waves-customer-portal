@@ -78,11 +78,10 @@ const { etParts, parseETDateTime, etDateString, formatETTime } = require('../uti
 const { callStartedAt, callEndedAt } = require('../utils/call-timeline');
 const {
   AUDIT_BELL_DEDUPE_PREFIX,
-  auditRowClearsCall,
-  auditClearingRow,
+  auditRowClearsCall: checkAuditRowClearsCall,
+  auditClearingRow: findAuditClearingRow,
   classifyOpenAuditBookingMiss: classifyAuditBell,
   loadPhoneMatchedAccounts,
-  mergeCustomerMaps,
   auditMissAlert: buildAuditMissAlert,
   runAuditBookingMissPass,
 } = require('./call-audit-booking-miss');
@@ -810,9 +809,11 @@ function bookItAlert(m) {
   };
 }
 
+const auditRowClearsCall = (row, call) => checkAuditRowClearsCall(row, call, { sameService });
+const auditClearingRow = (call, bookedRows, phoneMatchedIds) => findAuditClearingRow(call, bookedRows, phoneMatchedIds, { sameService });
 const auditMissAlert = (entry) => buildAuditMissAlert(entry, { callFacts, likelyAccountSentence });
 const classifyOpenAuditBookingMiss = (call, bookedRows, openRows, opts) => classifyAuditBell(call, bookedRows, openRows, {
-  ...opts, spokenSlot, windowStartMinutes,
+  ...opts, spokenSlot, windowStartMinutes, sameService,
 });
 
 function buildOpenSlotEntry(call, slotRows) {
@@ -876,14 +877,15 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
 
   const { namesakes } = await loadNamesakeAccounts(entries);
   const auditEntries = entries.filter((e) => e.audit);
-  const phoneMatched = auditEntries.length ? await loadPhoneMatchedAccounts(auditEntries, { callFacts }) : null;
-  const matched = mergeCustomerMaps(namesakes, phoneMatched);
-  const bookedRows = await loadBookingRows(entries, matched);
+  const phoneMatched = auditEntries.length ? await loadPhoneMatchedAccounts(auditEntries, { callFacts }) : new Map();
+  const bookingPeers = new Map(namesakes);
+  for (const [id, ids] of phoneMatched.entries()) bookingPeers.set(id, new Set([...(bookingPeers.get(id) || []), ...ids]));
+  const bookedRows = await loadBookingRows(entries, bookingPeers);
   const taskCalls = await loadAgreedJobTaskCallIds(entries);
   return entries.map((e) => ({
     call: e.call, slot: e.slot, holdReason: e.holdReason || null, reviewOnly: Boolean(e.reviewOnly),
     plan: e.audit
-      ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, namesakes: matched, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell })
+      ? classifyOpenAuditBookingMiss(e.call, bookedRows, e.rows, { now, phoneMatched, officeTask: taskCalls.has(String(e.call.id)), hasPrimaryBell: e.hasPrimaryBell })
       : classifyOpenBookingMiss(e.call, e.slot, bookedRows, e.rows, { now, namesakes, officeTask: taskCalls.has(String(e.call.id)) }),
   }));
 }
@@ -1035,7 +1037,8 @@ async function runInner({ now }) {
       }
       if (officeTaskCalls.has(String(m.call.id))) continue;
       const dedupeKey = `call-booking-miss:${m.call.id}`;
-      if (await alreadyAlerted(dedupeKey)) continue;
+      // Already rung once (primary or audit): the first ring stands alone (owner 2026-10-14).
+      if (await alreadyAlerted(dedupeKey) || await alreadyAlerted(`${AUDIT_BELL_DEDUPE_PREFIX}${m.call.id}`)) continue;
       const outcome = await ringMiss(m, { dedupeKey });
       if (outcome === 'rung') alerted += 1;
     }
@@ -1044,7 +1047,7 @@ async function runInner({ now }) {
     { now, windowStart, remainingBudget: Math.max(0, MAX_ALERTS_PER_RUN - raised - alerted) },
     {
       extractConfirmedSlot, heldWaitStart, heldGraceMinutes: HELD_GRACE_MINUTES, maxAlertsPerRun: MAX_ALERTS_PER_RUN,
-      loadNamesakeAccounts, loadBookingRows, nameLikelyAccounts, loadAgreedJobTaskCallIds, alreadyAlerted, callFacts, likelyAccountSentence, maskPhone,
+      loadNamesakeAccounts, loadBookingRows, nameLikelyAccounts, loadAgreedJobTaskCallIds, alreadyAlerted, callFacts, likelyAccountSentence, maskPhone, sameService,
     },
   );
   return { skipped: false, scanned: calls.length, misses: misses.length + audit.misses, alerted: alerted + audit.alerted, closed, raised };
