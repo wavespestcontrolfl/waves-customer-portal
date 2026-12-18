@@ -1,0 +1,289 @@
+/**
+ * Guard tests for splitting the shared `one_time_lawn` engine key into durable
+ * catalog identities (`lawn_care_one_time` vs `lawn_pest_knockdown`) at booking
+ * without changing any pricing or breaking legacy pre-deploy estimates.
+ */
+
+const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+const { catalogLinkForProfile } = require('../services/slot-reservation');
+
+const LAWN_ONE_TIME_ROW = {
+  id: '105a3761-f5d7-41d6-a1e6-1965b1e869a3',
+  service_key: 'lawn_care_one_time',
+  name: 'One-Time Lawn Care Service',
+  default_duration_minutes: 60,
+  min_duration_minutes: 30,
+  max_duration_minutes: 90,
+  is_active: true,
+};
+
+const LAWN_KNOCKDOWN_ROW = {
+  id: '070d4939-7d78-4d24-bee1-2bd91e08dad9',
+  service_key: 'lawn_pest_knockdown',
+  name: 'Lawn Pest Knockdown Service',
+  default_duration_minutes: 30,
+  min_duration_minutes: 25,
+  max_duration_minutes: 60,
+  is_active: true,
+};
+
+const TERMITE_BAIT_ROW = {
+  id: '22222222-2222-2222-2222-222222222222',
+  service_key: 'termite_bait',
+  name: 'Termite Bait Station Service',
+  default_duration_minutes: 60,
+  is_active: true,
+};
+
+function makeCatalogDb(rows = [LAWN_ONE_TIME_ROW, LAWN_KNOCKDOWN_ROW, TERMITE_BAIT_ROW]) {
+  const conn = {
+    isTransaction: false,
+    transaction: async (cb) => {
+      const sp = (table) => {
+        if (table !== 'services') throw new Error(`Unexpected table ${table}`);
+        const filters = {};
+        const q = {
+          where(cond) {
+            if (cond && typeof cond === 'object') Object.assign(filters, cond);
+            return q;
+          },
+          whereRaw() { return q; },
+          andWhere(cond) {
+            if (cond && typeof cond === 'object') Object.assign(filters, cond);
+            return q;
+          },
+          limit() { return q; },
+          select() {
+            const matched = rows.filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v));
+            return Promise.resolve(matched);
+          },
+        };
+        return q;
+      };
+      return cb(sp);
+    },
+  };
+  return conn;
+}
+
+const RESIDENTIAL_HOME = {
+  homeSqFt: 2200,
+  stories: 1,
+  lotSqFt: 10000,
+  lawnSqFt: 5500,
+};
+
+describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
+  test('priceOneTimeLawn stamps lawn_care_one_time for fert/weed/fungicide and lawn_pest_knockdown for pest/lawnPestControl with identical pricing', () => {
+    const byType = {};
+    for (const treatmentType of ['fert', 'weed', 'fungicide', 'pest']) {
+      const eng = generateEstimate({
+        ...RESIDENTIAL_HOME,
+        services: { oneTimeLawn: { treatmentType, track: 'st_augustine' } },
+      });
+      const line = eng.lineItems.find((l) => l.service === 'one_time_lawn');
+      expect(line).toBeDefined();
+      expect(line.price).toBeGreaterThan(0);
+      byType[treatmentType] = line;
+
+      const mapped = mapV1ToLegacyShape(eng);
+      const otItem = mapped.oneTime.items.find((i) => i.service === 'one_time_lawn');
+      expect(otItem.catalogServiceKey).toBe(line.catalogServiceKey);
+      expect(otItem.treatmentType).toBe(treatmentType);
+      expect(otItem.price).toBe(line.price);
+    }
+
+    expect(byType.fert.catalogServiceKey).toBe('lawn_care_one_time');
+    expect(byType.weed.catalogServiceKey).toBe('lawn_care_one_time');
+    expect(byType.fungicide.catalogServiceKey).toBe('lawn_care_one_time');
+    expect(byType.pest.catalogServiceKey).toBe('lawn_pest_knockdown');
+    expect(byType.fert.price).toBe(byType.weed.price);
+    expect(byType.pest.price).toBeGreaterThan(byType.weed.price);
+
+    const knockdownEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: { lawnPestControl: { track: 'st_augustine' } },
+    });
+    const knockdownLine = knockdownEng.lineItems.find((l) => l.service === 'one_time_lawn');
+    expect(knockdownLine.name).toBe('Lawn Pest Knockdown Service');
+    expect(knockdownLine.catalogServiceKey).toBe('lawn_pest_knockdown');
+    expect(knockdownLine.price).toBe(byType.pest.price);
+
+    const knockdownMapped = mapV1ToLegacyShape(knockdownEng);
+    expect(knockdownMapped.oneTime.items[0].catalogServiceKey).toBe('lawn_pest_knockdown');
+  });
+
+  test('new One-Time Lawn (weed) and Lawn Pest Knockdown estimates resolve their distinct catalog rows end-to-end under lawn_care category', async () => {
+    const conn = makeCatalogDb();
+
+    const weedEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: { oneTimeLawn: { treatmentType: 'weed', track: 'st_augustine' } },
+    });
+    const weedEstimate = {
+      id: 'est-weed-new',
+      service_interest: 'One-Time Lawn',
+      estimate_data: { engineResult: weedEng, result: mapV1ToLegacyShape(weedEng) },
+    };
+    const weedProfile = resolveEstimateSlotProfile(weedEstimate, { serviceMode: 'one_time' });
+    expect(weedProfile.services[0].service).toBe('lawn_care');
+    const weedLink = await catalogLinkForProfile(conn, weedProfile);
+    expect(weedLink?.service_key).toBe('lawn_care_one_time');
+    expect(weedLink?.id).toBe(LAWN_ONE_TIME_ROW.id);
+
+    const pestEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: { oneTimeLawn: { treatmentType: 'pest', track: 'st_augustine' } },
+    });
+    const pestEstimate = {
+      id: 'est-pest-new',
+      service_interest: 'One-Time Lawn',
+      estimate_data: { engineResult: pestEng, result: mapV1ToLegacyShape(pestEng) },
+    };
+    const pestProfile = resolveEstimateSlotProfile(pestEstimate, { serviceMode: 'one_time' });
+    expect(pestProfile.services[0].service).toBe('lawn_care');
+    const pestLink = await catalogLinkForProfile(conn, pestProfile);
+    expect(pestLink?.service_key).toBe('lawn_pest_knockdown');
+    expect(pestLink?.id).toBe(LAWN_KNOCKDOWN_ROW.id);
+
+    const kdEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: { lawnPestControl: { track: 'st_augustine' } },
+    });
+    const kdEstimate = {
+      id: 'est-kd-new',
+      service_interest: 'Lawn Pest',
+      estimate_data: { engineResult: kdEng, result: mapV1ToLegacyShape(kdEng) },
+    };
+    const kdProfile = resolveEstimateSlotProfile(kdEstimate, { serviceMode: 'one_time' });
+    expect(kdProfile.services[0].service).toBe('lawn_care');
+    const kdLink = await catalogLinkForProfile(conn, kdProfile);
+    expect(kdLink?.service_key).toBe('lawn_pest_knockdown');
+    expect(kdLink?.id).toBe(LAWN_KNOCKDOWN_ROW.id);
+  });
+
+  test('legacy pre-deploy One-Time Lawn weed and pest estimates (without catalogServiceKey) still resolve the right catalog row', async () => {
+    const conn = makeCatalogDb();
+
+    // Synthetic copy of an already-sent pre-deploy One-Time Lawn WEED estimate (no catalogServiceKey).
+    const legacyWeedEstimate = {
+      id: 'est-legacy-weed',
+      service_interest: 'One-Time Lawn',
+      pricing_authority: 'LOCKED',
+      estimate_data: {
+        inputs: { svcOnetimeLawn: true, otLawnType: 'WEED' },
+        engineResult: { lineItems: [{ service: 'one_time_lawn', treatmentType: 'weed', price: 310, estimatedOnSiteMinutes: 63 }] },
+        result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'One-Time Lawn', price: 310 }], total: 310 } },
+      },
+    };
+    const legacyWeedProfile = resolveEstimateSlotProfile(legacyWeedEstimate, { serviceMode: 'one_time' });
+    const legacyWeedLink = await catalogLinkForProfile(conn, legacyWeedProfile);
+    expect(legacyWeedLink?.service_key).toBe('lawn_care_one_time');
+
+    // Legacy pre-deploy admin estimate with otLawnType='PEST' (result lacks treatmentType; engineResult has it).
+    const legacyAdminPestEstimate = {
+      id: 'est-legacy-admin-pest',
+      service_interest: 'One-Time Lawn',
+      pricing_authority: 'LOCKED',
+      estimate_data: {
+        inputs: { svcOnetimeLawn: true, otLawnType: 'PEST' },
+        engineResult: { lineItems: [{ service: 'one_time_lawn', treatmentType: 'pest', price: 372 }] },
+        result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'One-Time Lawn', price: 372 }], total: 372 } },
+      },
+    };
+    const legacyPestProfile = resolveEstimateSlotProfile(legacyAdminPestEstimate, { serviceMode: 'one_time' });
+    const legacyPestLink = await catalogLinkForProfile(conn, legacyPestProfile);
+    expect(legacyPestLink?.service_key).toBe('lawn_pest_knockdown');
+
+    // Legacy pre-deploy Lawn Pest Knockdown estimate with no treatmentType, matched by exact phrase.
+    const legacyKnockdownEstimate = {
+      id: 'est-legacy-kd',
+      service_interest: 'Lawn Pest',
+      estimate_data: {
+        result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'Lawn Pest Knockdown Service', price: 245 }], total: 245 } },
+      },
+    };
+    const legacyKdProfile = resolveEstimateSlotProfile(legacyKnockdownEstimate, { serviceMode: 'one_time' });
+    const legacyKdLink = await catalogLinkForProfile(conn, legacyKdProfile);
+    expect(legacyKdLink?.service_key).toBe('lawn_pest_knockdown');
+  });
+
+  test('tight knockdown regex does not misclassify unrelated knockdown labels as lawn_pest_knockdown', async () => {
+    const conn = makeCatalogDb();
+    const mixedLabelProfile = {
+      serviceMode: 'one_time',
+      services: [{ service: 'lawn_care', label: 'One-Time Lawn Care Service + Mosquito Knockdown', engineKey: 'one_time_lawn' }],
+    };
+    const link = await catalogLinkForProfile(conn, mixedLabelProfile);
+    expect(link?.service_key).toBe('lawn_care_one_time');
+  });
+
+  test('allowlist rejects untrusted catalogServiceKey values on one_time_lawn rows (fails closed to null)', async () => {
+    const conn = makeCatalogDb();
+    const spoofedProfile = {
+      serviceMode: 'one_time',
+      services: [{
+        service: 'lawn_care',
+        label: 'One-Time Lawn Care Service',
+        engineKey: 'one_time_lawn',
+        catalogServiceKey: 'termite_bait',
+      }],
+    };
+    const link = await catalogLinkForProfile(conn, spoofedProfile);
+    expect(link).toBeNull();
+  });
+
+  test('commercial one_time_lawn never stamps a residential catalog row', async () => {
+    const conn = makeCatalogDb();
+    const commercialProfile = {
+      serviceMode: 'one_time',
+      services: [{
+        service: 'lawn_care',
+        label: 'Commercial One-Time Lawn',
+        engineKey: 'one_time_lawn',
+        catalogServiceKey: 'lawn_care_one_time',
+        commercial: true,
+      }],
+    };
+    const link = await catalogLinkForProfile(conn, commercialProfile);
+    expect(link).toBeNull();
+  });
+
+  test('show_one_time_option recurring lawn toggle resolves lawn_care_one_time without setting engineKey and keeps a coexisting knockdown line', async () => {
+    const conn = makeCatalogDb();
+    const recurringLawnEng = generateEstimate({
+      ...RESIDENTIAL_HOME,
+      services: { lawn: { track: 'st_augustine', tier: 'enhanced' } },
+    });
+    const recurringLawnResult = mapV1ToLegacyShape(recurringLawnEng);
+    const estimate = {
+      id: 'est-recurring-lawn-ot-toggle',
+      show_one_time_option: true,
+      service_interest: 'Lawn Care',
+      estimate_data: {
+        engineResult: recurringLawnEng,
+        result: {
+          ...recurringLawnResult,
+          oneTime: {
+            items: [
+              { service: 'one_time_lawn', name: 'One-Time Lawn Care', price: 215, catalogServiceKey: 'lawn_care_one_time' },
+              { service: 'one_time_lawn', name: 'Lawn Pest Knockdown Service', price: 258, catalogServiceKey: 'lawn_pest_knockdown' },
+            ],
+            total: 473,
+          },
+        },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(estimate, { serviceMode: 'one_time' });
+    expect(profile.services[0].service).toBe('lawn_care');
+    expect(profile.services[0].engineKey).toBeNull();
+    expect(profile.services[0].catalogServiceKey).toBe('lawn_care_one_time');
+    expect(profile.services.map((s) => s.catalogServiceKey)).toEqual(['lawn_care_one_time', 'lawn_pest_knockdown']);
+    expect(profile.services[1].service).toBe('lawn_care');
+
+    const link = await catalogLinkForProfile(conn, profile);
+    expect(link?.service_key).toBe('lawn_care_one_time');
+  });
+});

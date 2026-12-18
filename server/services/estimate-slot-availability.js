@@ -605,6 +605,28 @@ function calibratedOneTimeProfileFields(service, item, estData, rowAuthority) {
 // is actually billed/accepted: normalizeOneTimeBreakdown already drops on-program
 // (included) rows, reads top-level specItems, and infers the service for name-only
 // rows. Lazy require avoids a route<->service load cycle.
+function oneTimeChoiceCatalogKey(primaryCategory) {
+  return primaryCategory === 'lawn_care' ? 'lawn_care_one_time' : null;
+}
+
+function oneTimeLawnProfileFields(service, item) {
+  if (service !== 'one_time_lawn') return {};
+  const treatmentType = typeof item?.treatmentType === 'string' ? item.treatmentType.trim().toLowerCase() : '';
+  return treatmentType ? { treatmentType } : {};
+}
+
+function isLawnKnockdownOneTimeItem(item = {}) {
+  if (String(item.catalogServiceKey || '').trim().toLowerCase() === 'lawn_pest_knockdown') return true;
+  if (String(item.treatmentType || '').trim().toLowerCase() === 'pest') return true;
+  return /\blawn\s+pest\s+knockdown\b/i.test(String(item.label || item.name || ''));
+}
+
+function isSkippedOneTimeChoiceRow(showOneTimeOption, primaryCategory, category, service, item) {
+  if (!showOneTimeOption || !primaryCategory || category !== primaryCategory) return false;
+  if (service !== primaryCategory && !service.startsWith('one_time_')) return false;
+  return !(service === 'one_time_lawn' && isLawnKnockdownOneTimeItem(item));
+}
+
 function oneTimeProfileServices(estimate = {}, estData = {}) {
   let ep;
   try { ep = require('../routes/estimate-public'); } catch (_) { ep = {}; }
@@ -686,15 +708,12 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // priced choice row is deliberately skipped below, and a category-only
     // primary queries the unkeyed family ('pest_control'/'mosquito') so the
     // toggled accept keeps null identity and misses the one-time completion
-    // invoice / card-hold charge (codex #3485 r3 P1). Lawn stays keyless —
-    // one_time_lawn is a shared identity (see the engine-key migration).
+    // invoice / card-hold charge (codex #3485 r3 P1). Lawn keeps engineKey
+    // null (one_time_lawn is shared) and links via exact catalogServiceKey.
     const ONE_TIME_CHOICE_ENGINE_KEYS = { pest_control: 'one_time_pest', mosquito: 'one_time_mosquito' };
     if (primaryCategory) {
-      add(
-        primaryCategory,
-        labelForCategory(primaryCategory) || 'One-time service',
-        ONE_TIME_CHOICE_ENGINE_KEYS[primaryCategory] || null,
-      );
+      add(primaryCategory, labelForCategory(primaryCategory) || 'One-time service',
+        ONE_TIME_CHOICE_ENGINE_KEYS[primaryCategory] || null, oneTimeChoiceCatalogKey(primaryCategory));
     }
   }
 
@@ -740,8 +759,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // primary service (`one_time_pest` / `one_time_mosquito`, or the legacy
     // `pest_control` shape), NOT a specialty: pest specialties (roach cleanout, etc.)
     // share the pest category but use distinct service keys, so they still surface.
-    if (showOneTimeOption && primaryCategory && category === primaryCategory
-      && (service === primaryCategory || service.startsWith('one_time_'))) continue;
+    if (isSkippedOneTimeChoiceRow(showOneTimeOption, primaryCategory, category, service, item)) continue;
     let label = String(item.label || item.name || '').trim();
     if (!label || label.toLowerCase() === service) {
       label = (category && labelForCategory(category)) || label;
@@ -752,6 +770,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
       {
         ...areaAddOnProfileFields(service, item, amount),
         ...deadAnimalProfileFields(service, item),
+        ...oneTimeLawnProfileFields(service, item),
         ...calibratedOneTimeProfileFields(service, item, estData, rowAuthority),
       });
   }

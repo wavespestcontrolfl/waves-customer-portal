@@ -22043,6 +22043,25 @@ function deadAnimalBreakdownFields(item) {
 
 const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
 
+function singleEngineOneTimeLawnTreatment(estData) {
+  const lines = Array.isArray(estData?.engineResult?.lineItems) ? estData.engineResult.lineItems : [];
+  const lawnLines = lines.filter((l) => l && l.service === 'one_time_lawn');
+  if (lawnLines.length !== 1) return null;
+  const t = typeof lawnLines[0].treatmentType === 'string' ? lawnLines[0].treatmentType.trim().toLowerCase() : '';
+  return t || null;
+}
+
+function breakdownIdentityFields(item, service, estData) {
+  const catalogServiceKey = item.catalogServiceKey || null;
+  const directTreatment = service === 'one_time_lawn' && typeof item.treatmentType === 'string' && item.treatmentType.trim()
+    ? item.treatmentType.trim().toLowerCase()
+    : null;
+  const treatmentType = directTreatment || (service === 'one_time_lawn' && !catalogServiceKey
+    ? singleEngineOneTimeLawnTreatment(estData)
+    : null);
+  return { catalogServiceKey, ...(treatmentType ? { treatmentType } : {}) };
+}
+
 function normalizeOneTimeBreakdown(estData) {
   // The authoritative container (estimate-result-container.js), the one the area add-on readers use.
   const result = storedEstimateContainer(estData);
@@ -22110,7 +22129,7 @@ function normalizeOneTimeBreakdown(estData) {
         // containment is deliberately blind (codex #3842 r3 P1).
         // Only the dedicated field — the engine's own `serviceKey` is a
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
-        catalogServiceKey: item.catalogServiceKey || null,
+        ...breakdownIdentityFields(item, service, estData),
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
         ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
@@ -24736,6 +24755,8 @@ const EXACT_ONE_TIME_SERVICE_CATEGORY = new Map([
   ['termite_slab_pretreat', 'pre_slab_termiticide'],
   ['termite_foam', 'termite_foam'],
   ['foam_drill', 'termite_foam'],
+  ['one_time_lawn', 'lawn_care'],
+  ['lawn_pest_knockdown', 'lawn_care'],
 ]);
 
 function serviceCategoryForOneTimeItem(item = {}) {
