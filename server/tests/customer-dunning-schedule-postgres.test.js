@@ -970,8 +970,13 @@ postgres('customer_dunning_schedules engine (PostgreSQL)', () => {
           expClaim.schedule, { id: c }, [expiredMember.invoiceId], { claimStamp: expClaim.claimStamp, now: NOW, database: app },
         );
         expect(expOut).toEqual({ releasedSeqIds: [], reconciledCount: 1 });
-        expect(await seqRow(expiredMember.seq.id)).toMatchObject({ status: 'completed', is_autopay_held: false, next_touch_at: null, touch_claimed_at: null });
+        expect(await seqRow(expiredMember.seq.id)).toMatchObject({
+          status: 'completed', step_index: Schedule.STEPS.length, is_autopay_held: false, next_touch_at: null, touch_claimed_at: null,
+        });
         await Schedule.releaseClaim(expClaim, { database: app });
+        // Subsequent revival pass must NOT revive the expired completed member (step_index === STEPS.length).
+        await Followups._test.reviveReopenedLowStepSequences();
+        expect(await seqRow(expiredMember.seq.id)).toMatchObject({ status: 'completed', step_index: Schedule.STEPS.length });
 
         // Deferring a reconciled schedule preserves 'held' status (so planStage never skips the held step) and activates 'autopay_hold'.
         await app('customer_dunning_schedules').where({ id: s.id }).update({ status: 'held', held_reason: 'member_autopay_hold', next_touch_at: ago(0.05) });

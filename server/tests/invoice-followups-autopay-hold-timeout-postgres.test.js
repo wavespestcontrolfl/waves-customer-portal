@@ -2163,7 +2163,14 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       };
       const softOut = await Followups._test.fireStep(dueSoftRow, { report: {} });
       expect(softOut).toEqual({ notClaimed: true });
-      expect(await seqOf(soft.invoiceId)).toMatchObject({ status: 'autopay_hold', is_autopay_held: true, next_touch_at: null });
+      const deferredSoft = await seqOf(soft.invoiceId);
+      expect(deferredSoft).toMatchObject({ status: 'active', is_autopay_held: false });
+      expect(new Date(deferredSoft.next_touch_at).getTime()).toBeGreaterThan(now.getTime());
+
+      // 1b) Legacy card row with null method_type cannot be charged by smart retry (requireCardMethod),
+      // so it does NOT keep smart retry pending or block release/sending.
+      await mockPg('payment_methods').where({ id: pmOld }).update({ method_type: null });
+      expect(await invoiceHasTerminalSavedCardDecline(mockPg, soft.invoiceId)).toBe(true);
 
       // 2) Released terminal decline with a new unresolved charge attempt ('started') also refuses to claim/send.
       const blocked = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
@@ -2180,7 +2187,8 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       expect(blockedOut).toEqual({ notClaimed: true });
       expect(await seqOf(blocked.invoiceId)).toMatchObject({ status: 'active' });
 
-      // 3) Positive control: a clean terminal card decline (no retry pending, no open attempt) DOES pass takeDueClaim.
+      // 3) Positive controls: clean terminal card decline AND historical null-code refusal / released ACH failure
+      // all pass takeDueClaim without permanent suppression.
       const terminal = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
       const pmTerm = await enrollCard(terminal.customerId);
       await recordDecline(terminal, { declineCode: 'lost_card', pmId: pmTerm, createdAt: postCutoff });
@@ -2194,6 +2202,19 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       }, { report: {} });
       expect(termOut?.notClaimed).not.toBe(true);
       expect(await seqOf(terminal.invoiceId)).toMatchObject({ status: 'paused', touch_claimed_at: null });
+
+      const histRefusal = await held({ visitStatus: 'completed', sentAt: postCutoff, ageDays: 5 });
+      await mockPg('stripe_invoice_charge_attempts').insert({ invoice_id: histRefusal.invoiceId, status: 'failed', decline_code: null, created_at: postCutoff });
+      await mockPg('customers').where({ id: histRefusal.customerId }).update({ autopay_enabled: false, deleted_at: now });
+      await mockPg('invoice_followup_sequences').where({ id: histRefusal.sequenceId }).update({
+        status: 'active', is_autopay_held: false, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      });
+      const histOut = await Followups._test.fireStep({
+        id: histRefusal.sequenceId, invoice_id: histRefusal.invoiceId, customer_id: histRefusal.customerId,
+        status: 'active', step_index: 0, next_touch_at: new Date(now.getTime() - 60 * 1000),
+      }, { report: {} });
+      expect(histOut?.notClaimed).not.toBe(true);
+      expect(await seqOf(histRefusal.invoiceId)).toMatchObject({ status: 'paused', touch_claimed_at: null });
     });
   });
 });

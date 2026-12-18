@@ -40,7 +40,7 @@ const config = require('../config/invoice-followups');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { customerOnAutopay, isBankMethodType, isPaused } = require('./autopay-eligibility');
-const { autopayHoldsInvoice, invoiceDeclineState, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
+const { autopayHoldsInvoice, invoiceActiveSendBlocker, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
 const { savepointScope } = require('../utils/savepoint-read');
 const { publicPortalUrl } = require('../utils/portal-url');
 const EmailTemplateLibrary = require('./email-template-library');
@@ -1817,16 +1817,17 @@ const TOUCH_CLAIM_TTL_MS = 10 * 60 * 1000;
 // on the invoice row this claim locks; a difference claims and sends nothing (returns { previewChanged: true }).
 // report (the same caller only): an object fireTouch fills with the per-leg outcomes (touchLegReport); the return value then
 // says what happened: { notClaimed }, { previewChanged } or { legs }. Every other caller passes neither and gets what it got.
-// Re-checks pending smart retries (e.g., card re-enrolled after a soft-decline release) and
-// unresolved charge attempts/fences under the invoice lock before claiming a due reminder touch.
+// Re-checks active payment risks and pending smart retries under the invoice lock before claiming.
+// Defers smart_retry_pending to the next send-window day while keeping status 'active' so reminders
+// resume automatically once retries finish across all GATE_AUTOPAY_HOLD_TIMEOUT modes.
 async function guardReleasedDeclineBeforeClaim(trx, sequenceId, invoice, claimStamp) {
-  const state = await invoiceDeclineState(trx, invoice, { now: claimStamp });
-  if (state === 'smart_retry_pending') {
+  const blocker = await invoiceActiveSendBlocker(trx, invoice, { now: claimStamp });
+  if (!blocker) return true;
+  if (blocker === 'smart_retry_pending') {
     await trx('invoice_followup_sequences').where({ id: sequenceId, status: 'active' })
-      .update({ status: 'autopay_hold', is_autopay_held: true, next_touch_at: null, updated_at: trx.fn.now() });
-    return false;
+      .update({ next_touch_at: heldTouchFloor(claimStamp), updated_at: trx.fn.now() });
   }
-  return state !== 'blocked';
+  return false;
 }
 
 // The cron's claim: a sequence nobody holds (or whose claim expired) takes this stamp.

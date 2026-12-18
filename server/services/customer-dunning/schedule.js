@@ -1104,7 +1104,7 @@ async function raiseAutopayHoldAlert(schedule, now) {
 function memberReleasePatch(seq, invoice, now, claimStamp, trx) {
   const anchor = seq.anchor_at || invoice.sent_at || invoice.sms_sent_at || invoice.created_at;
   const landing = Followups.adoptionLanding(anchor, now, seq.step_index);
-  if (!landing) return { active: false, patch: { status: 'completed', is_autopay_held: false, next_touch_at: null, updated_at: trx.fn.now() } };
+  if (!landing) return { active: false, patch: { status: 'completed', step_index: STEPS.length, is_autopay_held: false, next_touch_at: null, updated_at: trx.fn.now() } };
   return {
     active: true,
     patch: {
