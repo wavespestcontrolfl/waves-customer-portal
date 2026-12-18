@@ -11748,8 +11748,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               aiPanelBlock spot above and the shared tail below. */}
           {glassContent ? (
             <>
-              <WaveGuardIntelligenceCard
-                intelligence={walkthroughState.effectiveIntelligence}
+              <WaveGuardIntelligenceCard intelligence={walkthroughState.effectiveIntelligence}
                 address={estimate.address}
                 copy={copy}
                 showYourWork={data.showYourWork || null}
