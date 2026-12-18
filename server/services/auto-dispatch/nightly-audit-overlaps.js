@@ -34,11 +34,12 @@ function physicalStopOccupiedEnd(ps) {
   let maxRowEnd = null;
   let summedSpan = 0;
   for (const r of ps.rows) {
-    const start = parseHHMM(r.window_start);
-    if (start == null) continue;
     const dur = rawRowDurationMin(r);
     summedSpan += dur;
-    maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur);
+    const start = parseHHMM(r.window_start);
+    if (start != null) {
+      maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur);
+    }
   }
   if (maxRowEnd == null || ps.startMin == null) return maxRowEnd;
   if (ps.grouped) return Math.max(maxRowEnd, ps.startMin + summedSpan);
@@ -159,7 +160,8 @@ function collectDayOverlaps(dayStops, out, opts = {}) {
 function findScheduledOverlaps(stops = [], opts = {}) {
   const byTechDay = new Map();
   for (const s of stops) {
-    if (!s || s.technician_id == null || s.customer_id == null || !s.window_start) continue;
+    if (!s || s.technician_id == null || s.customer_id == null) continue;
+    if (!s.window_start && s.visit_id == null) continue;
     const key = `${fmtDate(s.scheduled_date)}|${s.technician_id}`;
     if (!byTechDay.has(key)) byTechDay.set(key, []);
     byTechDay.get(key).push(s);
@@ -243,9 +245,10 @@ function sameOverlapCustomer(s1, s2) {
 }
 
 function sameOverlapStop(s1, s2) {
-  if (s1.start !== s2.start || !sameOverlapCustomer(s1, s2)) return false;
-  if (s1.id != null && s2.id != null && String(s1.id) === String(s2.id)) return true;
+  if (!sameOverlapCustomer(s1, s2)) return false;
   if (s1.visit_id != null && s2.visit_id != null && String(s1.visit_id) === String(s2.visit_id)) return true;
+  if (s1.start !== s2.start) return false;
+  if (s1.id != null && s2.id != null && String(s1.id) === String(s2.id)) return true;
   return samePlace(s1, s2);
 }
 

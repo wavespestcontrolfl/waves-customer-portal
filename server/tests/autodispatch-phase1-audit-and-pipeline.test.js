@@ -400,6 +400,9 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
     expect(capturedSql).toContain('s.estimated_duration_minutes');
     expect(capturedSql).toContain('s.property_id');
     expect(capturedSql).toContain('s.created_at');
+    expect(capturedSql).toContain('s.is_recurring');
+    expect(capturedSql).toContain('t.ramp_extra_minutes');
+    expect(capturedSql).toContain('(s.window_start IS NOT NULL OR s.visit_id IS NOT NULL)');
 
     // Long job with short calendar window_end (07:00-08:00, 180m) collides with 09:00 stop
     const longJobOverlaps = findScheduledOverlaps([
@@ -910,6 +913,42 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
         },
       ]);
       expect(nightlyAuditEmail._private.dedupeOverlaps(ungroupedThreeChain)).toHaveLength(1);
+
+      // Grouped visit_id with a windowless 60m sibling at 09:00 occupies until 11:00 -> catches 10:00 conflict
+      const windowlessGrouped = findScheduledOverlaps([
+        {
+          id: 'wg-1', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-wl',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'wg-2', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-wl',
+          status: 'confirmed', window_start: null, window_end: null, estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'wg-10am', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(windowlessGrouped).toHaveLength(1);
+      expect(windowlessGrouped[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
+
+      // Grouped visit_id spanning 09:00-10:00 and 10:00-11:00 deduplicates to 1 alert against one 10:00 stop
+      const multiStartGrouped = findScheduledOverlaps([
+        {
+          id: 'mg-1', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-ms',
+          status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mg-2', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c1', property_id: 'p1', visit_id: 'vis-ms',
+          status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'mg-10am', scheduled_date: '2026-12-22', technician_id: 't1', customer_id: 'c2', property_id: 'p2', visit_id: null,
+          status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(multiStartGrouped).toHaveLength(2);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(multiStartGrouped)).toHaveLength(1);
 
       // Earlier heavy job pushing a later shared hour past arrival margin prevents shared approval
       const lateFullDay = findScheduledOverlaps([

@@ -447,9 +447,10 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
 
 async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
   const res = await conn.raw(`
-    SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech,
+    SELECT s.id, s.scheduled_date, s.technician_id, t.name AS tech, t.ramp_extra_minutes,
            s.customer_id, s.property_id, s.visit_id, s.status, s.route_order, s.created_at,
            s.window_start, s.window_end, s.estimated_duration_minutes, s.service_type,
+           s.is_recurring, s.is_callback, s.followup_included, s.notes,
            s.reservation_policy_version, s.reservation_service_mix, s.held_at, s.auto_dispatch_locked,
            COALESCE(s.lat, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.latitude END) AS lat,
            COALESCE(s.lng, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.longitude END) AS lng,
@@ -463,7 +464,7 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
     WHERE s.scheduled_date BETWEEN ? AND ?
       AND s.technician_id IS NOT NULL
       AND s.customer_id IS NOT NULL
-      AND s.window_start IS NOT NULL
+      AND (s.window_start IS NOT NULL OR s.visit_id IS NOT NULL)
       AND s.status IN ('pending', 'confirmed')
       ${heldSqlGuard('s')}
     ORDER BY s.scheduled_date, s.window_start, s.id
