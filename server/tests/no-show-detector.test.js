@@ -411,10 +411,10 @@ describe('cleanupAfterDisable stands down while the feature runs elsewhere (roun
   // the enabled replica is still maintaining is old — so the signal is
   // detector ACTIVITY anywhere in the fleet.
   function fakeConn({ sweepRan = null, recentAlert = null, recentNotice = null } = {}) {
-    const calls = { updated: 0, probed: [] };
+    const calls = { updated: 0, updatedTables: [], probed: [] };
     const conn = (table) => {
       const chain = {};
-      for (const m of ['whereIn', 'whereRaw', 'whereNull', 'where']) chain[m] = () => chain;
+      for (const m of ['whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'where', 'whereNotExists', 'whereExists']) chain[m] = () => chain;
       chain.first = async () => {
         calls.probed.push(table);
         if (table === 'job_health') return sweepRan;
@@ -422,7 +422,7 @@ describe('cleanupAfterDisable stands down while the feature runs elsewhere (roun
       };
       chain.first.catch = undefined;
       chain.select = async () => [];
-      chain.update = async () => { calls.updated += 1; return 0; };
+      chain.update = async () => { calls.updated += 1; calls.updatedTables.push(table); return 0; };
       return chain;
     };
     conn.raw = (sql) => ({ sql });
@@ -451,7 +451,8 @@ describe('cleanupAfterDisable stands down while the feature runs elsewhere (roun
     const { conn, calls } = fakeConn();
     const result = await cleanupAfterDisable(conn);
     expect(result.deferred).toBeUndefined();
-    expect(calls.updated).toBe(1);
+    expect(calls.updated).toBe(2);
+    expect(calls.updatedTables).toEqual(['notifications', 'tech_notifications']);
   });
 
   test('the gate being ON is still the first thing checked', async () => {
@@ -2285,5 +2286,112 @@ describe('permanent job_status_history arrival proof + push freshness guard (202
       if (savedGate === undefined) delete process.env.GATE_NOSHOW_DETECTOR; else process.env.GATE_NOSHOW_DETECTOR = savedGate;
       if (savedPing === undefined) delete process.env.NOSHOW_TECH_PING_ENABLED; else process.env.NOSHOW_TECH_PING_ENABLED = savedPing;
     }
+  });
+});
+
+describe('owner stop office bell muting and Tech #2 stretch cap (owner 2026-12-18)', () => {
+  const { isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, officeAlertBell } = require('../services/no-show-detector');
+  let savedAllowlist;
+  beforeEach(() => {
+    savedAllowlist = process.env.IB_FULL_ACCESS_EMAILS;
+    delete process.env.IB_FULL_ACCESS_EMAILS;
+  });
+  afterEach(() => {
+    if (savedAllowlist === undefined) delete process.env.IB_FULL_ACCESS_EMAILS;
+    else process.env.IB_FULL_ACCESS_EMAILS = savedAllowlist;
+  });
+
+  test('isOwnerTechnician matches owner admin only and fails open (rings bell) on missing fields or non-owner staff', () => {
+    expect(isOwnerTechnician({ role: 'admin', email: 'contact@wavespestcontrol.com' })).toBe(true);
+    expect(isOwnerTechnician({ role: 'admin', email: '  CONTACT@WavesPestControl.com  ' })).toBe(true);
+    // Pinned behavior: a second dispatchable admin explicitly added to IB_FULL_ACCESS_EMAILS is also muted.
+    process.env.IB_FULL_ACCESS_EMAILS = 'contact@wavespestcontrol.com, partner@wavespestcontrol.com';
+    expect(isOwnerTechnician({ role: 'admin', email: 'partner@wavespestcontrol.com' })).toBe(true);
+    expect(isOwnerTechnician({ role: 'admin', email: 'virginia@wavespestcontrol.com' })).toBe(false);
+    expect(isOwnerTechnician({ role: 'technician', email: 'tech2@wavespestcontrol.com' })).toBe(false);
+    expect(isOwnerTechnician({ role: 'technician', email: 'contact@wavespestcontrol.com' })).toBe(false);
+    expect(isOwnerTechnician({ role: 'admin', email: '' })).toBe(false);
+    expect(isOwnerTechnician({ email: 'contact@wavespestcontrol.com' })).toBe(false);
+    expect(isOwnerTechnician(null)).toBe(false);
+  });
+
+  test('lateStretchFor keys by ET fire time (AM < 12:00, PM >= 12:00) and returns null on missing id or invalid clock', () => {
+    // 2027-01-05 is EST (UTC-5): 15:30Z = 10:30 AM ET, 17:00Z = 12:00 PM ET.
+    expect(lateStretchFor('tech-2', new Date('2027-01-05T15:30:00Z'))).toEqual({
+      key: 'tech-late-stretch:tech-2:2027-01-05:am',
+      dateStr: '2027-01-05',
+      session: 'am',
+      label: 'morning',
+    });
+    expect(lateStretchFor('tech-2', new Date('2027-01-05T17:00:00Z'))).toEqual({
+      key: 'tech-late-stretch:tech-2:2027-01-05:pm',
+      dateStr: '2027-01-05',
+      session: 'pm',
+      label: 'afternoon',
+    });
+    expect(lateStretchFor(null, new Date('2027-01-05T15:30:00Z'))).toBeNull();
+    expect(lateStretchFor('tech-2', 'not-a-date')).toBeNull();
+  });
+
+  test('stretchAlertBell builds generic non-stale copy within 60 chars and links to dispatch date', () => {
+    const am = lateStretchFor('tech-2', new Date('2027-01-05T15:30:00Z'));
+    const bell = stretchAlertBell({ name: 'Mike Carter' }, am);
+    expect(bell.title).toBe('Schedule — Mike running late (morning)');
+    expect(bell.title.length).toBeLessThanOrEqual(60);
+    expect(bell.body).toMatch(/Mike is behind schedule this morning/);
+    expect(bell.link).toBe('/admin/dispatch?tab=schedule&date=2027-01-05');
+
+    const longName = stretchAlertBell({ name: 'BartholomewAlexandrovichTheThird' }, { ...am, label: 'afternoon' });
+    expect(longName.title.length).toBeLessThanOrEqual(60);
+
+    const unnamed = stretchAlertBell({ name: '' }, am);
+    expect(unnamed.title).toBe('Schedule — tech running late (morning)');
+  });
+
+  test('officeTrackingBell mutes owner stops, caps Tech #2 by stretch without per-stop IDs, and keeps unassigned/fallback per-stop', () => {
+    const card = { id: 'visit-1', customer_id: 'cust-1', first_name: 'Taylor', last_name: 'Brooks', scheduled_date: '2027-01-05' };
+    const visit = { scheduled_date: '2027-01-05' };
+    const live = { stage: 2, message: 'No arrival recorded.' };
+    const stretch = lateStretchFor('tech-2', new Date('2027-01-05T15:30:00Z'));
+    const trx = { marker: 'trx' };
+
+    // Owner assigned stop: muted (0 office bell).
+    expect(officeTrackingBell({
+      type: 'tech_late', card, visit, live, recipient: 'owner-1',
+      recipientTech: { id: 'owner-1', name: 'Adam', role: 'admin', email: 'contact@wavespestcontrol.com' },
+      alertId: 'alert-owner', stretch: null, trx, officeAlertBell,
+    })).toBeNull();
+
+    // Non-owner Tech #2 stop: stretch-keyed, explicit no-refresh/no-ring-on-refresh, no per-stop metadata.
+    const tech2Bell = officeTrackingBell({
+      type: 'tech_late', card, visit, live, recipient: 'tech-2',
+      recipientTech: { id: 'tech-2', name: 'Mike Carter', role: 'technician', email: 'mike@wavespestcontrol.com' },
+      alertId: 'alert-2', stretch, trx, officeAlertBell,
+    });
+    expect(tech2Bell.title).toBe('Schedule — Mike running late (morning)');
+    expect(tech2Bell.opts.dedupeKey).toBe(stretch.key);
+    expect(tech2Bell.opts.refreshOnDedupe).toBe(false);
+    expect(tech2Bell.opts.ringOnRefresh()).toBe(false);
+    expect(tech2Bell.opts.metadata).toEqual({ late_stretch_key: stretch.key, technician_id: 'tech-2' });
+    expect(tech2Bell.opts.metadata.dispatch_alert_id).toBeUndefined();
+    expect(tech2Bell.opts.metadata.customerId).toBeUndefined();
+    expect(tech2Bell.opts.metadata.scheduled_service_id).toBeUndefined();
+
+    // Fallback when stretch is null (missing tech/bad clock): per-stop bell still fires.
+    const fallback = officeTrackingBell({
+      type: 'tech_late', card, visit, live, recipient: 'tech-2',
+      recipientTech: { id: 'tech-2', name: 'Mike Carter', role: 'technician', email: 'mike@wavespestcontrol.com' },
+      alertId: 'alert-fallback', stretch: null, trx, officeAlertBell,
+    });
+    expect(fallback.opts.dedupeKey).toBe('dispatch-alert:alert-fallback');
+    expect(fallback.opts.metadata.dispatch_alert_id).toBe('alert-fallback');
+
+    // Unassigned stop: always per-stop bell.
+    const unassigned = officeTrackingBell({
+      type: 'unassigned_overdue', card, visit, live: { stage: 1, message: 'Unassigned.' },
+      recipient: null, recipientTech: null, alertId: 'alert-unassigned', stretch: null, trx, officeAlertBell,
+    });
+    expect(unassigned.opts.dedupeKey).toBe('dispatch-alert:alert-unassigned');
+    expect(unassigned.opts.metadata.dispatch_alert_id).toBe('alert-unassigned');
   });
 });

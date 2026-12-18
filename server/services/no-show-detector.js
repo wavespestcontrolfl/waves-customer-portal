@@ -6,6 +6,7 @@ const {
   ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS,
   stage1MinutesFor, formatETClock, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush,
   loadArrivalHistory, loadAssignableTechIds, loadRecipientTech,
+  isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells,
 } = require('./no-show-tracking-rules');
 const { dateOnlyString } = require('../utils/date-only');
 // Lazy, like this file's other write-path requires (./dispatch-alerts,
@@ -1600,7 +1601,7 @@ function officeAlertBell(card, visit) {
   return { title, link };
 }
 
-async function reconcileOfficeAlert(trx, { card, visit, live, key, type, recipient, recipientTech, office }) {
+async function reconcileOfficeAlert(trx, { card, visit, live, key, type, recipient, recipientTech, office, now = new Date() }) {
   const dispatch = require('./dispatch-alerts');
   // Only alerts THIS detector created (matches clearTrackingBells in
   // dispatch-alerts.js) — a pre-existing tech_late/unassigned_overdue row
@@ -1622,26 +1623,19 @@ async function reconcileOfficeAlert(trx, { card, visit, live, key, type, recipie
   }
   if (!office || await alreadyHasOpenAlert(trx, { jobId: card.id, type, key })) return false;
   await resolveLegacyCollision(trx, { jobId: card.id, type });
+  // Owner stops stay on the Dispatch Board with zero office Admin Bell; non-owner
+  // assigned stops cap office Admin Bells at 1 per ET half-day stretch (owner 2026-12-18).
+  const stretch = type === 'tech_late' && !isOwnerTechnician(recipientTech) ? lateStretchFor(recipient, now) : null;
   const result = await dispatch.createAlertOnce({ type, severity: live.stage === 2 ? 'critical' : 'warn',
     techId: recipient, jobId: card.id, trx, payload: { source: 'no_show_detector', tracking_key: key, ...live,
+      ...(stretch ? { late_stretch_key: stretch.key } : {}),
       scheduled_date: visit.scheduled_date, window_start: visit.window_start, window_end: visit.window_end,
       ...trackingIdentityFields(recipientTech, card) } });
   if (!result.created) return false;
-  const { title, link } = officeAlertBell(card, visit);
-  await require('./notification-service').notifyAdmin('alert', title, live.message, {
-    // The tracking card lives on the dispatch Action Queue (this office alert
-    // is a tech_late/unassigned_overdue dispatch_alerts row), not
-    // Communications -> Owed — that tab loads only
-    // /admin/call-recordings/commitments/open, which never includes this
-    // alert type (codex P1 af4925f71).
-    dedupeKey: `dispatch-alert:${result.row.id}`, trx, link, bell: true,
-    metadata: {
-      dispatch_alert_id: result.row.id,
-      scheduled_service_id: card.id,
-      stage: live.stage,
-      ...(card.customer_id ? { customerId: card.customer_id } : {}),
-    },
-  });
+  // Single notifyAdmin callsite: owner stops return null (muted), non-owner tech_late
+  // uses the per-stretch dedupeKey, and unassigned_overdue keeps the per-stop bell.
+  const bell = officeTrackingBell({ type, card, visit, live, recipient, recipientTech, alertId: result.row.id, stretch, trx, officeAlertBell });
+  if (bell) await require('./notification-service').notifyAdmin('alert', bell.title, bell.body, bell.opts);
   return true;
 }
 
@@ -1776,6 +1770,7 @@ async function cleanupAfterDisable(conn) {
     .whereNull('resolved_at').whereRaw("payload->>'source' = 'no_show_detector'")
     .select('id');
   for (const alert of open) await dispatch.resolveAlert({ id: alert.id, auto: true });
+  await reconcileStretchBells(conn, { allowReopen: false });
   const dismissedAt = new Date();
   const dismissed = await conn('tech_notifications').where({ type: 'follow_through_tracking' })
     .whereNull('dismissed_at')
@@ -1912,7 +1907,7 @@ async function sweep(conn, { now = new Date() } = {}) {
           stage: live.stage, dedupeKey: key, message: live.message,
           payload: trackingCardPayload(techNotices, card, visit, live) });
       const office = live.stage === 2 || !recipient;
-      const created = await reconcileOfficeAlert(trx, { card, visit, live, key, type, recipient, recipientTech, office });
+      const created = await reconcileOfficeAlert(trx, { card, visit, live, key, type, recipient, recipientTech, office, now: at });
       if (notice || created) {
         await recordAuditEvent({ actor_type: 'system', action: 'missing_tracking_alerted', resource_type: 'scheduled_service', resource_id: card.id,
           metadata: { stage: live.stage, promise_start_at: live.promised_window.start_at, evidence: live.evidence }, critical: true, trx });
@@ -1998,7 +1993,8 @@ async function sweep(conn, { now = new Date() } = {}) {
           payload: trx.raw("COALESCE(payload, '{}'::jsonb) || jsonb_build_object('superseded_at', ?::text)", [dismissedAt.toISOString()]) });
     }
   }));
+  if (enabled()) await reconcileStretchBells(conn);
   return { alerted, active: rows.length };
 }
 
-module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, stage1MinutesFor, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, stillOverdue, textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell };
+module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, stage1MinutesFor, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, stillOverdue, textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells, reconcileOfficeAlert };
