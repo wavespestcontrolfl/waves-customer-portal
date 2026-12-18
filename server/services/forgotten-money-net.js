@@ -31,6 +31,8 @@ const {
   officeClosedCall,
   LIVE_DECISION_SELECT,
 } = require('./call-booking-miss-watchdog');
+const { AGREED_ONE_TIME_JOB_ALERT_PREFIX } = require('./call-one-time-job');
+const { askedServiceLinesRequired, estimateServiceLines, serviceLinesConflict } = require('./call-estimate-service-match');
 const { listOpenCommitments, pagerRows } = require('./call-commitments');
 const { _private: { loadUnkeptPromises } } = require('./promised-estimate-watcher');
 
@@ -42,8 +44,16 @@ const QUOTE_GRACE_HOURS = 24;
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
 const DETAIL_LIMIT = 6;
+const COMMITMENT_PAGE_SIZE = 200;
+const COMMITMENT_MAX_PAGES = 10;
 const REPLACED_NOTE = "Replaced by today's forgotten-money list";
 const CLEARED_NOTE = 'Cleared — no open forgotten-money items';
+
+// Canonical 4-way visit -> invoice link (matches rate-review.js VISIT_INVOICE_LINK_SQL).
+const VISIT_INVOICE_LINK_SQL = `(i.scheduled_service_id = s.id
+  OR EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = s.id AND i.service_record_id = sr.id)
+  OR s.first_application_invoice_id = i.id
+  OR EXISTS (SELECT 1 FROM visit_completion_packet_items pm2 WHERE pm2.invoice_id = i.id AND pm2.scheduled_service_id = s.id))`;
 
 function parseJson(raw) {
   if (!raw) return null;
@@ -97,14 +107,14 @@ async function loadStuckOnSite(conn, todayEt, limit) {
     .whereNull('c.deleted_at')
     .whereNotExists(function paidInvoice() {
       this.select(1).from('invoices as i')
-        .whereRaw('i.scheduled_service_id = s.id')
-        .where('i.status', 'paid');
+        .whereRaw(VISIT_INVOICE_LINK_SQL)
+        .whereIn('i.status', ['paid', 'prepaid']);
     })
     .orderBy('s.scheduled_date', 'desc')
     .select(
       's.id', 's.customer_id', 's.scheduled_date', 's.service_type', 's.estimated_price',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
-      conn.raw("(SELECT i.status FROM invoices i WHERE i.scheduled_service_id = s.id AND i.status <> 'void' ORDER BY i.created_at DESC LIMIT 1) AS invoice_status"),
+      conn.raw(`(SELECT i.status FROM invoices i WHERE ${VISIT_INVOICE_LINK_SQL} AND i.status <> 'void' ORDER BY i.created_at DESC LIMIT 1) AS invoice_status`),
     );
 
   const real = rows.filter((r) => !isInternalTestContact({
@@ -130,7 +140,7 @@ async function loadStuckOnSite(conn, todayEt, limit) {
       serviceType: r.service_type || 'Visit',
       estimatedPrice: Number(r.estimated_price) || 0,
       invoiceStatus: r.invoice_status || null,
-      link: `/admin/dispatch?date=${encodeURIComponent(dateStr || todayEt)}&visit=${encodeURIComponent(r.id)}`,
+      link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(dateStr || todayEt)}&appointment=${encodeURIComponent(r.id)}`,
     };
   });
 
@@ -151,6 +161,23 @@ async function loadTriageByCall(conn, callIds) {
   return byCall;
 }
 
+async function loadAgreedJobTaskCallIds(conn, callIds) {
+  const ids = new Set();
+  if (!callIds.length) return ids;
+  const keys = callIds.map((id) => `${AGREED_ONE_TIME_JOB_ALERT_PREFIX}${id}`);
+  const rows = await conn('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' = ANY(?)", [keys])
+    .select(conn.raw("metadata->>'dedupeKey' AS dedupe_key"));
+  for (const r of rows) {
+    const k = String(r.dedupe_key || '');
+    if (k.startsWith(AGREED_ONE_TIME_JOB_ALERT_PREFIX)) {
+      ids.add(k.slice(AGREED_ONE_TIME_JOB_ALERT_PREFIX.length));
+    }
+  }
+  return ids;
+}
+
 async function loadDroppedBookings(conn, callSince, now, limit) {
   const scanned = await whereNotSandboxCall(conn('call_log'))
     .leftJoin('customers as c', 'c.id', 'call_log.customer_id')
@@ -169,7 +196,6 @@ async function loadDroppedBookings(conn, callSince, now, limit) {
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
     );
 
-  // Exclude office-dismissed Dispatch held rows and internal test contacts.
   const calls = scanned.filter((r) => {
     if (r.held_visit_dismissed_at) return false;
     const v2 = parseJson(r.ai_extraction_enriched) || {};
@@ -186,16 +212,21 @@ async function loadDroppedBookings(conn, callSince, now, limit) {
   const provisional = computeBookingMisses(calls, [], { now });
   if (!provisional.length) return { totalCount: 0, items: [] };
 
+  const callIds = provisional.map((m) => m.call.id);
   const { namesakes } = await loadNamesakeAccounts(provisional, conn);
-  const [bookedRows, triageByCall] = await Promise.all([
+  const [bookedRows, triageByCall, officeTaskCallIds] = await Promise.all([
     loadBookingRows(provisional, namesakes, conn),
-    loadTriageByCall(conn, provisional.map((m) => m.call.id)),
+    loadTriageByCall(conn, callIds),
+    loadAgreedJobTaskCallIds(conn, callIds),
   ]);
 
   const openMisses = computeBookingMisses(calls, bookedRows, { now, namesakes }).filter((m) => {
-    if (officeClosedCall(triageByCall.get(String(m.call.id)) || [])) return false;
+    const cid = String(m.call.id);
+    if (officeTaskCallIds.has(cid)) return false;
+    if (officeClosedCall(triageByCall.get(cid) || [])) return false;
     const { verdict } = classifyOpenBookingMiss(m.call, m.slot, bookedRows, [], { now, namesakes });
-    return verdict !== 'done_other_day' && verdict !== 'past';
+    // Keep only truly unbooked calls; booked_other_day already has a live visit on Schedule.
+    return verdict === 'still_missed';
   });
 
   const items = openMisses
@@ -224,20 +255,30 @@ async function loadDroppedBookings(conn, callSince, now, limit) {
   return { totalCount: openMisses.length, items };
 }
 
-async function loadDraftEstimateCustomerIds(conn, customerIds, since) {
-  if (!customerIds.length) return new Set();
-  const rows = await conn('estimates')
-    .whereIn('customer_id', customerIds)
-    .whereNull('archived_at')
-    .where('status', 'draft')
-    .where('created_at', '>=', new Date(since.getTime() - 2 * 3600 * 1000))
-    .select('customer_id');
-  return new Set(rows.map((r) => String(r.customer_id)));
-}
-
 function inQuoteWindow(ts, minMs, maxMs) {
   const ms = new Date(ts).getTime();
   return Number.isFinite(ms) && ms >= minMs && ms <= maxMs;
+}
+
+async function listAllOpenEstimateCommitments(conn, callSince, now) {
+  if (!isEnabled('callCommitments')) return [];
+  const all = [];
+  for (let page = 0; page < COMMITMENT_MAX_PAGES; page += 1) {
+    const batch = await listOpenCommitments(conn, {
+      party: 'waves',
+      kind: 'send_estimate',
+      activeSince: callSince,
+      limit: COMMITMENT_PAGE_SIZE,
+      offset: page * COMMITMENT_PAGE_SIZE,
+      includeHints: false,
+      prepare: false,
+      now,
+    });
+    if (!Array.isArray(batch) || !batch.length) break;
+    all.push(...batch);
+    if (batch.length < COMMITMENT_PAGE_SIZE) break;
+  }
+  return all;
 }
 
 function collectCommitmentQuotes(rows, { minMs, maxMs, now }) {
@@ -262,6 +303,7 @@ function collectCommitmentQuotes(rows, { minMs, maxMs, now }) {
       shortName: shortName(r.customer_first_name, r.customer_last_name, 'Caller'),
       callAt,
       serviceName: String(r.summary || '').trim() || 'Quote',
+      askedLines: null,
       link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.call_log_id)}`,
     });
   }
@@ -287,25 +329,44 @@ async function mergeLegacyQuotes(conn, legacyRows, byCallId, { minMs, maxMs }) {
       shortName: shortFromFull(callerName, 'Caller'),
       callAt: r.created_at,
       serviceName: 'Quote',
+      askedLines: r.asked_source ? askedServiceLinesRequired(r.asked_source) : null,
       link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.id)}`,
     });
   }
 }
 
+async function loadCandidateDrafts(conn, pageItems, since) {
+  const customerIds = [...new Set(pageItems.map((p) => p.customerId).filter(Boolean))];
+  const callIds = pageItems.map((p) => String(p.callLogId));
+  if (!customerIds.length && !callIds.length) return [];
+  return conn('estimates')
+    .whereNull('archived_at')
+    .where('status', 'draft')
+    .where('created_at', '>=', since)
+    .where(function draftOwner() {
+      if (callIds.length) this.whereRaw("estimate_data #>> '{estimatorEngine,callLogId}' = ANY(?)", [callIds]);
+      if (customerIds.length) this.orWhereIn('customer_id', customerIds);
+    })
+    .select('id', 'customer_id', 'created_at', 'service_interest', 'estimate_data', 'pricing_authority');
+}
+
+function draftMatchesQuoteItem(draft, item) {
+  const draftMs = new Date(draft.created_at).getTime();
+  const callMs = new Date(item.callAt).getTime();
+  if (!Number.isFinite(draftMs) || !Number.isFinite(callMs) || draftMs < callMs) return false;
+  const data = parseJson(draft.estimate_data) || {};
+  if (data?.estimatorEngine?.callLogId && String(data.estimatorEngine.callLogId) === String(item.callLogId)) {
+    return true;
+  }
+  if (!item.customerId || String(draft.customer_id) !== String(item.customerId)) return false;
+  if (!item.askedLines?.length) return true;
+  return !serviceLinesConflict(item.askedLines, estimateServiceLines(draft));
+}
+
 async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit) {
   const [commitmentRows, legacyRows] = await Promise.all([
-    isEnabled('callCommitments')
-      ? listOpenCommitments(conn, {
-        party: 'waves',
-        kind: 'send_estimate',
-        activeSince: callSince,
-        limit: 200,
-        includeHints: false,
-        prepare: false,
-        now,
-      })
-      : [],
-    loadUnkeptPromises(conn),
+    listAllOpenEstimateCommitments(conn, callSince, now),
+    loadUnkeptPromises(conn, { limit: null, includeAskedSource: true }),
   ]);
 
   const windowBounds = { minMs: callSince.getTime(), maxMs: quoteBefore.getTime(), now };
@@ -314,16 +375,12 @@ async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit) {
 
   const ordered = [...byCallId.values()].sort((a, b) => new Date(b.callAt) - new Date(a.callAt));
   const page = ordered.slice(0, limit);
-  const draftCustIds = await loadDraftEstimateCustomerIds(
-    conn,
-    [...new Set(page.map((p) => p.customerId).filter(Boolean))],
-    callSince,
-  );
+  const drafts = await loadCandidateDrafts(conn, page, callSince);
   return {
     totalCount: ordered.length,
-    items: page.map((item) => ({
+    items: page.map(({ askedLines, ...item }) => ({
       ...item,
-      hasDraftEstimate: Boolean(item.customerId && draftCustIds.has(String(item.customerId))),
+      hasDraftEstimate: drafts.some((d) => draftMatchesQuoteItem(d, { ...item, askedLines })),
     })),
   };
 }
@@ -393,7 +450,7 @@ function buildDailyBellSpec(snapshot) {
       action,
       why,
       severity: 'needs-you',
-      link: `/admin/dispatch?date=${encodeURIComponent(snapshot.asOfDateEt)}`,
+      link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(snapshot.asOfDateEt)}`,
       subject: { type: 'check', id: 'forgotten-money-daily' },
       doneWhen: 'reviewed',
       who: 'person',
@@ -428,6 +485,7 @@ async function runForgottenMoneyBell({ conn = defaultDb, now = new Date(), raise
   const created = await raise(ALERT_CATEGORY, spec, {
     dedupeKey,
     detail,
+    bell: true,
     metadata: {
       as_of_date_et: snapshot.asOfDateEt,
       ...snapshot.summary,
@@ -436,7 +494,8 @@ async function runForgottenMoneyBell({ conn = defaultDb, now = new Date(), raise
   if (!created || (created.id == null && !created.suppressed)) {
     throw new Error(`[forgotten-money-net] notification insert failed for ${dedupeKey}`);
   }
-  const closed = await closePriorKeys(conn, now, dedupeKey, 'replaced', REPLACED_NOTE);
+  // Preserve prior open alerts if the replacement was suppressed.
+  const closed = created.suppressed ? 0 : await closePriorKeys(conn, now, dedupeKey, 'replaced', REPLACED_NOTE);
   const outcome = created.deduped ? 'deduped' : (created.suppressed ? 'silenced' : 'raised');
   logger.info(`[forgotten-money-net] ${snapshot.asOfDateEt}: ${snapshot.totalCount} item(s) (${outcome})`);
   return { dateEt: snapshot.asOfDateEt, total: snapshot.totalCount, outcome, closed };
@@ -449,7 +508,9 @@ module.exports = {
     KEY_PREFIX,
     CALL_LOOKBACK_DAYS,
     QUOTE_GRACE_HOURS,
+    VISIT_INVOICE_LINK_SQL,
     buildDailyBellSpec,
+    draftMatchesQuoteItem,
     formatMoney,
     formatServiceLabel,
   },

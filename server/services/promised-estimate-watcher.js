@@ -178,7 +178,7 @@ const DUPLICATE_OWNER_LEG = `
 `;
 
 // conn: the caller's connection (the retention sweep's live check passes its own); defaults to the app db.
-async function loadUnkeptPromises(conn) {
+async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource = false } = {}) {
   const q = conn || db;
   const { PLACEHOLDER_NAME_SQL_RE } = require('./call-commitments');
   const { rows } = await q.raw(
@@ -240,8 +240,13 @@ async function loadUnkeptPromises(conn) {
   });
   const oldest = owed.reduce((min, r) => (min == null || new Date(r.created_at) < new Date(min) ? r.created_at : min), null);
   const allIds = owed.map((r) => String(r.id));
-  return owed.slice(0, MAX_ROWS).map(({ asked_source: _asked, candidate_estimates: _cand, duplicate_owner_estimates: _dup, ...r }) => ({
-    ...r, total_count: owed.length, oldest_created_at: oldest, all_ids: allIds,
+  const sliced = limit == null ? owed : owed.slice(0, limit);
+  return sliced.map(({ asked_source, candidate_estimates: _cand, duplicate_owner_estimates: _dup, ...r }) => ({
+    ...r,
+    ...(includeAskedSource ? { asked_source } : {}),
+    total_count: owed.length,
+    oldest_created_at: oldest,
+    all_ids: allIds,
   }));
 }
 

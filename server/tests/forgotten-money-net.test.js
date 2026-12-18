@@ -47,6 +47,7 @@ function makeFakeConn({
   customers = [],
   triageRows = [],
   draftEstimates = [],
+  notifications = [],
 } = {}) {
   const conn = (table) => {
     if (table === 'scheduled_services as s') return makeChain(stuckRows);
@@ -55,6 +56,7 @@ function makeFakeConn({
     if (table === 'customers') return makeChain(customers);
     if (table === 'triage_items') return makeChain(triageRows);
     if (table === 'estimates') return makeChain(draftEstimates);
+    if (table === 'notifications') return makeChain(notifications);
     return makeChain([]);
   };
   conn.raw = (sql) => sql;
@@ -158,7 +160,12 @@ describe('forgotten-money-net', () => {
           internal_notes: '',
         },
       ],
-      draftEstimates: [{ customer_id: 'cust-q1' }],
+      draftEstimates: [
+        // Created AFTER call-q-owed (2026-12-14T15:00Z) — matches
+        { id: 'est-after', customer_id: 'cust-q1', created_at: '2026-12-14T16:00:00Z', estimate_data: {} },
+        // Created BEFORE call — must NOT falsely mark a later call as having a draft
+        { id: 'est-before', customer_id: 'cust-q9', created_at: '2026-12-10T10:00:00Z', estimate_data: {} },
+      ],
     });
 
     listOpenCommitments.mockResolvedValue([
@@ -225,6 +232,7 @@ describe('forgotten-money-net', () => {
       shortName: 'Jordan R.',
       estimatedPrice: 117,
       invoiceStatus: 'draft',
+      link: '/admin/dispatch?tab=schedule&date=2026-12-11&appointment=visit-1',
     });
     expect(snap.droppedBookings).toHaveLength(1);
     expect(snap.droppedBookings[0]).toMatchObject({
@@ -237,7 +245,7 @@ describe('forgotten-money-net', () => {
     expect(snap.forgottenQuotes[1].hasDraftEstimate).toBe(false);
   });
 
-  test('buildDailyBellSpec passes real composeAdminAlert validation and links directly to Schedule ET date', () => {
+  test('buildDailyBellSpec passes real composeAdminAlert validation and links directly to Schedule tab + ET date', () => {
     const { spec } = _private.buildDailyBellSpec({
       asOfDateEt: '2026-12-18',
       totalCount: 46,
@@ -246,10 +254,23 @@ describe('forgotten-money-net', () => {
       droppedBookings: [],
       forgottenQuotes: [],
     });
-    expect(spec.link).toBe('/admin/dispatch?date=2026-12-18');
+    expect(spec.link).toBe('/admin/dispatch?tab=schedule&date=2026-12-18');
     expect(() => composeAdminAlert(spec)).not.toThrow();
     const composed = composeAdminAlert(spec);
     expect(composed.headline).toBe('Schedule — review 46 open items on Schedule');
+  });
+
+  test('draftMatchesQuoteItem ignores drafts created before the call or for a conflicting service line', () => {
+    const item = { callLogId: 'call-1', customerId: 'cust-1', callAt: '2026-12-14T15:00:00Z', askedLines: ['lawn'] };
+    expect(_private.draftMatchesQuoteItem({
+      customer_id: 'cust-1', created_at: '2026-12-14T14:00:00Z', estimate_data: {},
+    }, item)).toBe(false);
+    expect(_private.draftMatchesQuoteItem({
+      customer_id: 'cust-1', created_at: '2026-12-14T16:00:00Z', service_interest: 'Quarterly Pest Control', estimate_data: {},
+    }, item)).toBe(false);
+    expect(_private.draftMatchesQuoteItem({
+      customer_id: 'cust-1', created_at: '2026-12-14T16:00:00Z', service_interest: 'Every 6 Weeks Lawn Care', estimate_data: {},
+    }, item)).toBe(true);
   });
 
   test('runForgottenMoneyBell stays quiet when clean and closes prior standing rows', async () => {
@@ -299,12 +320,34 @@ describe('forgotten-money-net', () => {
       expect.objectContaining({
         area: 'Schedule',
         severity: 'needs-you',
-        link: '/admin/dispatch?date=2026-12-18',
+        link: '/admin/dispatch?tab=schedule&date=2026-12-18',
       }),
       expect.objectContaining({
         dedupeKey: 'forgotten-money-daily:2026-12-18',
+        bell: true,
         detail: expect.stringContaining('Sam P.'),
       }),
     );
+  });
+
+  test('runForgottenMoneyBell preserves prior alerts when the replacement bell is suppressed', async () => {
+    episodes.openAdminAlertKeys.mockResolvedValue(['forgotten-money-daily:2026-12-17']);
+    const raise = jest.fn(async () => ({ suppressed: true, reason: 'policy' }));
+    const conn = makeFakeConn({
+      stuckRows: [{
+        id: 'visit-9',
+        customer_id: 'cust-9',
+        scheduled_date: '2026-12-15',
+        service_type: 'Bi-Monthly Pest Control',
+        estimated_price: '84.74',
+        first_name: 'Sam',
+        last_name: 'Patel',
+      }],
+    });
+
+    const res = await runForgottenMoneyBell({ conn, now: new Date('2026-12-18T12:25:00Z'), raise });
+
+    expect(res).toMatchObject({ dateEt: '2026-12-18', total: 1, outcome: 'silenced', closed: 0 });
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 });
