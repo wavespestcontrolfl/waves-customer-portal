@@ -66,7 +66,7 @@ function looksLikeAddress(body) {
 // body separately, so the tail is simply dropped here.
 const SERVICE_TAIL_RE = /[,\s]+((?:quarterly\s+|monthly\s+|recurring\s+|one[-\s]?time\s+)?(?:pest|lawn|mosquito(?:es)?|termites?|bed\s?bugs?|fleas?|ticks?|rodents?|mice|rats?|ants?|roach(?:es)?|wasps?|spiders?)(?:\s+(?:control|care|service|treatment|program|removal))?)\s*$/i;
 const { sharedAddressResolverMode } = require('../config/feature-gates');
-const { resolveAddressViaCountyGis, parseGisQueryFromRawAddress } = require('./address-validation/shared-resolver');
+const { resolveAddressViaCountyGis, parseGisQueryFromRawAddress, swflCitiesCorroborate } = require('./address-validation/shared-resolver');
 
 function formatResolvedSmsPatch(resolved) {
   const patch = { address_line1: resolved.street_line_1, state: 'FL' };
@@ -110,12 +110,31 @@ function formatCustomerFullAddress(customer) {
 
 const normAddrCmp = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+const firstNonEmpty = (...vals) => vals.map((v) => String(v || '').trim()).find(Boolean) || '';
+
+function savedLocalityConsistent(saved, rawAddress, patch) {
+  const { normalizeState } = require('../utils/address-normalizer');
+  const s = saved || {};
+  const p = patch || {};
+  const parsed = parseGisQueryFromRawAddress(rawAddress);
+  const targetZip = firstNonEmpty(p.zip, parsed.zip).slice(0, 5);
+  const savedZip = firstNonEmpty(s.zip).slice(0, 5);
+  const targetCity = firstNonEmpty(p.city, parsed.city);
+  const savedCity = firstNonEmpty(s.city);
+  const targetState = normalizeState(firstNonEmpty(p.state, parsed.state));
+  const savedState = normalizeState(firstNonEmpty(s.state));
+  return [
+    !savedZip || !targetZip || savedZip === targetZip,
+    !savedCity || !targetCity || swflCitiesCorroborate(savedCity, targetCity, targetZip || savedZip),
+    !savedState || !targetState || savedState === targetState,
+  ].every(Boolean);
+}
+
 function savedCustomerAddressMatches(saved, rawAddress, patch) {
   const savedLine1 = normAddrCmp(saved?.address_line1);
-  if (!savedLine1) return false;
+  if (!savedLine1 || !savedLocalityConsistent(saved, rawAddress, patch)) return false;
   if (savedLine1 === normAddrCmp(rawAddress)) return true;
-  if (!patch?.address_line1 || savedLine1 !== normAddrCmp(patch.address_line1)) return false;
-  return !patch.zip || !saved.zip || String(saved.zip).slice(0, 5) === String(patch.zip).slice(0, 5);
+  return Boolean(patch?.address_line1 && savedLine1 === normAddrCmp(patch.address_line1));
 }
 
 async function persistSmsIntakeAddressLive(customer, rawAddress, hadExisting) {

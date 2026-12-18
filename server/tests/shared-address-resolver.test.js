@@ -457,5 +457,8 @@ describe('Cross-channel wiring (calls recovery, estimate address-status, SMS int
     expect(intakeTest.savedCustomerAddressMatches({ address_line1: '11743 SAMPLE RINA CV', zip: '34211' }, '11743 Sample Rina Cv, Lakewood Ranch 34211', { address_line1: '11743 SAMPLE RINA CV', zip: '34211' })).toBe(true);
     expect(intakeTest.savedCustomerAddressMatches({ address_line1: '11743 SAMPLE RINA CV', zip: '34211' }, '11743 Sample Rina Cv', null)).toBe(true);
     expect(intakeTest.savedCustomerAddressMatches({ address_line1: '999 Other Rd', zip: '34211' }, '11743 Sample Rina Cv', { address_line1: '11743 SAMPLE RINA CV', zip: '34211' })).toBe(false);
+    // Contradictory saved city with blank ZIP MUST NOT match (Venice vs Bradenton 34211)
+    expect(intakeTest.savedCustomerAddressMatches({ address_line1: '100 SAMPLE AVE', city: 'Venice', zip: null }, '100 Sample Ave, Bradenton, FL 34211', { address_line1: '100 SAMPLE AVE', city: 'BRADENTON', state: 'FL', zip: '34211' })).toBe(false);
+    expect(intakeTest.savedCustomerAddressMatches({ address_line1: '100 SAMPLE AVE', city: 'Lakewood Ranch', zip: null }, '100 Sample Ave, Bradenton, FL 34211', { address_line1: '100 SAMPLE AVE', city: 'BRADENTON', state: 'FL', zip: '34211' })).toBe(true);
   });
 });
