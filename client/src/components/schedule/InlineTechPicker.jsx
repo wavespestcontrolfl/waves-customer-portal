@@ -4,18 +4,19 @@ import { apiErrorMessage } from './seriesMove';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
-export default function InlineTechPicker({ serviceId, currentTechId, technicians = [], onAssigned, onClose, anchorRect }) {
+export default function InlineTechPicker({ serviceId, currentTechId, technicians = [], onAssigned, onClose, anchorRect, embedded = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const ref = useRef(null);
 
   useEffect(() => {
+    if (embedded) return;
     const handle = (e) => {
       if (ref.current && !ref.current.contains(e.target)) onClose();
     };
     document.addEventListener('pointerdown', handle, true);
     return () => document.removeEventListener('pointerdown', handle, true);
-  }, [onClose]);
+  }, [onClose, embedded]);
 
   const assign = async (techId) => {
     setBusy(true);
@@ -38,7 +39,7 @@ export default function InlineTechPicker({ serviceId, currentTechId, technicians
     setBusy(false);
   };
 
-  const style = anchorRect ? {
+  const style = embedded ? {} : anchorRect ? {
     position: 'fixed',
     top: anchorRect.bottom + 4,
     left: anchorRect.left,

@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { CalendarDays, ClipboardList, CreditCard, FileText, Link2, MessageSquare, Phone, Star, XCircle } from 'lucide-react';
+import { CalendarDays, ClipboardList, CreditCard, FileText, Link2, MessageSquare, Navigation, Phone, Star, UserRound, XCircle } from 'lucide-react';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { callViaBridge } from '../admin/CallBridgeLink';
 import { LINK_CHANNELS } from '../../lib/composerLinks';
 import { customerMessageHref, stopPhone } from './customerMessageHref';
+import InlineTechPicker from './InlineTechPicker';
 import { stopSubtitle } from './timeWindow';
 import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
 
@@ -90,12 +91,57 @@ function QuickLinksGroup({ service, href, settled, settledSince, onQuickLink, li
   );
 }
 
-// The ⋯ stop menu on phone schedule cards (owner 2026-12-03), open while `service` is set. Each row closes it and
-// opens a screen a person finishes (message sheet, Waves-line call confirm or dialer, move window, cancel panel):
-// the menu never texts, calls or changes a visit. The one send is a Review request by Email, picked by name on a
-// second tap. `office` = verified admin login; others get technician rows. A Quick link row keeps the menu open
-// while its link is made (`linkPending`, `linkError`, `linkNotice`); the page closes it.
-export default function QuickActionMenu({ service, office, onMessage, onQuickLink, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
+// The two choices that can change a stop require a separate, deliberate press.
+function DayStopActions({ office, actions, rowAction, settled, settledSince, onClose }) {
+  const [panel, setPanel] = useState(null);
+  const revealedAt = useRef(0);
+  if (!office || !actions) return null;
+  const { visit, technicians, onEnRoute, onProtocol, onRefresh } = actions;
+  const toggle = (key) => (event) => {
+    if (!settled(event)) return;
+    revealedAt.current = Date.now();
+    setPanel(panel === key ? null : key);
+  };
+  const guardChoice = (event) => {
+    if (!settledSince(event, revealedAt.current)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  return (
+    <div role="group" aria-label="Visit tools" onClickCapture={panel ? guardChoice : undefined}>
+      <button type="button" className={rowClass} onClick={rowAction(() => onProtocol(visit))}>
+        <ClipboardList {...iconProps} /> Protocol
+      </button>
+      {technicians.length > 0 && (
+        <button type="button" className={rowClass} aria-expanded={panel === 'tech'} onClick={toggle('tech')}>
+          <UserRound {...iconProps} /> Technician
+          <span className="ml-auto text-ink-secondary">{visit.technicianName}</span>
+        </button>
+      )}
+      {panel === 'tech' && technicians.length > 0 && (
+        <div className="mx-4 [&_button]:min-h-11 [&_button]:text-14 [&_span]:text-14">
+          <InlineTechPicker embedded serviceId={visit.id} currentTechId={visit.technicianId}
+            technicians={technicians} onAssigned={onRefresh} onClose={onClose} />
+        </div>
+      )}
+      {onEnRoute && (
+        <button type="button" className={rowClass} aria-expanded={panel === 'route'} onClick={toggle('route')}>
+          <Navigation {...iconProps} /> En route
+        </button>
+      )}
+      {panel === 'route' && onEnRoute && (
+        <button type="button" className={`${rowClass} pl-12 font-bold`} onClick={rowAction(() => onEnRoute(visit))}>
+          Mark en route
+        </button>
+      )}
+    </div>
+  );
+}
+
+// The phone stop menu is open while service is set. Only verified office staff see day actions and quick links.
+// Review email, reassignment and en route each require a separate choice. The page closes the menu after a link is made.
+export default function QuickActionMenu({ service, office, dayActions, onMessage, onQuickLink, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
   const openedAt = useRef(0);
   const pressStartedAt = useRef(0);
   const dialogRef = useModalFocus(Boolean(service), onClose);
@@ -145,9 +191,7 @@ export default function QuickActionMenu({ service, office, onMessage, onQuickLin
         className="fixed bottom-0 left-0 right-0 max-h-[85dvh] overflow-y-auto bg-white rounded-t-xl z-[9999]"
         style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
       >
-        <div className="flex justify-center pt-2 pb-1">
-          <div className="w-10 h-1 rounded-full bg-zinc-300" />
-        </div>
+        <div className="flex justify-center pt-2 pb-1"><div className="w-10 h-1 rounded-full bg-zinc-300" /></div>
         <div className="px-4 pb-3 border-0 border-b-hairline border-solid border-zinc-200">
           <div className="text-16 font-bold text-zinc-900 truncate">{name || 'Appointment'}</div>
           {subtitle && <div className="text-14 text-zinc-500 truncate">{subtitle}</div>}
@@ -170,6 +214,8 @@ export default function QuickActionMenu({ service, office, onMessage, onQuickLin
             Call
           </a>
         ))}
+        <DayStopActions key={dayActions?.visit.id} office={office} actions={dayActions} onClose={onClose}
+          rowAction={rowAction} settled={settled} settledSince={settledSince} />
         {allLinksHref && (
           <QuickLinksGroup
             service={service}

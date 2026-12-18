@@ -24,8 +24,22 @@ export function canOpenMoveLink(visit, { moveId, targetDate, dataDate, isAdminRo
   return Boolean(targetDate && targetDate === dataDate && moveId === String(visit.id) && canRescheduleVisit(visit));
 }
 
+export function canMarkEnRoute(service) {
+  return ['pending', 'confirmed', 'rescheduled'].includes(service?.status);
+}
+
+// Keep assignment and recovery tools exposed for stops that need attention.
+export function compactDayStop(service, date) {
+  return Boolean(service?.id && service.technicianId && service.technicianName && service.customerName?.trim()
+    && service.scheduledDate === date && canMarkEnRoute(service));
+}
+
+export function scheduleDayUrl(date) {
+  return `/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`;
+}
+
 // Always re-open the stop on its scheduled day. The schedule resolves the
 // current record before it offers any action.
 export function appointmentUrl(id, scheduledDate) {
-  return `/admin/dispatch?tab=schedule&date=${String(scheduledDate).slice(0, 10)}&appointment=${encodeURIComponent(id)}`;
+  return `${scheduleDayUrl(String(scheduledDate).slice(0, 10))}&appointment=${encodeURIComponent(id)}`;
 }

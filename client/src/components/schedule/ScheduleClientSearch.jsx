@@ -53,7 +53,7 @@ function groupByCustomer(services) {
   return Array.from(groups.values());
 }
 
-export default function ScheduleClientSearch({ onSelect, className }) {
+export default function ScheduleClientSearch({ onSelect, className, autoFocus = false }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -142,7 +142,7 @@ export default function ScheduleClientSearch({ onSelect, className }) {
         />
         <input
           ref={inputRef}
-          type="text"
+          type="text" autoFocus={autoFocus}
           inputMode="search"
           value={query}
           onChange={(e) => {

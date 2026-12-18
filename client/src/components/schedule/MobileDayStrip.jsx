@@ -34,27 +34,29 @@ function shiftISO(iso, days) {
 // One record per day in [start, end]; built once per range (the page
 // re-renders on every fetch / modal / status change, and each record costs
 // several Intl formats).
+const weekdayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' });
+const monthFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short' });
+const labelFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'full' });
+
 function buildDays(start, end) {
   const out = [];
-  for (let iso = start; iso <= end; iso = shiftISO(iso, 1)) {
-    const d = anchor(iso);
+  // The endpoints already represent ET calendar days at noon UTC. Walk
+  // those dates without reformatting time zones for every one of the 181 days.
+  const d = anchor(start);
+  const last = anchor(end);
+  for (; d <= last; d.setUTCDate(d.getUTCDate() + 1)) {
+    const iso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
     const dow = d.getUTCDay();
     out.push({
       iso,
       dayNum: d.getUTCDate(),
       weekend: dow === 0 || dow === 6,
       firstOfMonth: d.getUTCDate() === 1,
-      weekday: d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' }),
-      monthShort: d.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short' }),
+      weekday: weekdayFormat.format(d),
+      monthShort: monthFormat.format(d),
       // Accessible name: "Fri 4" repeats every few weeks in a 181-day list,
       // so screen readers get the whole date.
-      label: d.toLocaleDateString('en-US', {
-        timeZone: 'UTC',
-        weekday: 'long',
-        month: 'long',
-        day: 'numeric',
-        year: 'numeric',
-      }),
+      label: labelFormat.format(d),
     });
   }
   return out;
@@ -72,7 +74,7 @@ function seedRange(iso) {
   return { start: shiftISO(iso, -DAYS_BACK), end: shiftISO(iso, DAYS_FORWARD) };
 }
 
-export default function MobileDayStrip({ date, onSelect }) {
+export default function MobileDayStrip({ date, onSelect, compact }) {
   const [range, setRange] = useState(() => seedRange(date));
   const [visibleMonth, setVisibleMonth] = useState(() => monthLabel(date));
   const listRef = useRef(null);
@@ -201,10 +203,10 @@ export default function MobileDayStrip({ date, onSelect }) {
   };
 
   return (
-    <div className="mb-4">
+    <div className={compact ? undefined : 'mb-4'}>
       <div
-        className="px-1 pb-1.5 text-14 uppercase tracking-label font-medium text-zinc-900 u-nums"
-        aria-live="polite"
+        className={cn('px-1 pb-1.5 text-14 uppercase tracking-label font-medium text-zinc-900 u-nums',
+          compact && visibleMonth === monthLabel(date) && 'sr-only')} aria-live="polite"
       >
         {visibleMonth}
       </div>
