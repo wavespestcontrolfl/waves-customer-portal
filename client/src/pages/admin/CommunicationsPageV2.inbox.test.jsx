@@ -1572,12 +1572,23 @@ it("keeps a reply in place across both read-only details and closes on a recipie
   fireEvent.click(visit);
   await tick();
   expect(screen.getByText("Sample Tech")).toBeVisible();
+  const otherDay = screen.getByLabelText("Check another day");
+  const beforeDate = fetch.mock.calls.length;
+  fireEvent.change(otherDay, { target: { value: "2099-03-08" } });
+  const dateLink = screen.getByRole("link", { name: /Open .*Mar 8 in Schedule/ });
+  expect(dateLink).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2099-03-08");
+  expect(dateLink).toHaveAttribute("target", "_blank");
+  expect(dateLink).toHaveAttribute("rel", "noopener noreferrer");
+  fireEvent.change(otherDay, { target: { value: "" } });
+  expect(dateLink).not.toBeInTheDocument();
+  expect(fetch.mock.calls).toHaveLength(beforeDate);
   expect(screen.getByRole("link", { name: /Open in Schedule/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2099-12-19&appointment=visit-1");
   fireEvent.click(screen.getByRole("button", { name: "Back to Messages" }));
   expect(visit).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: /Quote Sent/i }));
   await tick();
   expect(screen.getByText("Sample service")).toBeVisible();
+  expect(screen.queryByLabelText("Check another day")).toBeNull();
   const link = screen.getByRole("link", { name: /Open in Quotes/ });
   expect(link).toHaveAttribute("href", "/admin/pipeline?tab=estimates&selectedQuote=quote-1");
   expect(link).toHaveAttribute("target", "_blank");
@@ -1623,6 +1634,7 @@ it.each([
   await tick();
   const modal = within(screen.getByRole("dialog"));
   expect(modal.getByRole("alert")).toHaveTextContent("no longer available");
+  expect(modal.queryByLabelText("Check another day")).toBeNull();
   expect(modal.queryByRole("link")).toBeNull();
 });
 

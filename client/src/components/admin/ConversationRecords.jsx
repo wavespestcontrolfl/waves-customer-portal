@@ -4,7 +4,7 @@ import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } f
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, formatETDate, formatETDateOnly } from '../../lib/timezone';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
-import { appointmentUrl } from '../schedule/visitActions';
+import { appointmentUrl, scheduleDayUrl } from '../schedule/visitActions';
 import { SmsCustomerContextStrip } from './SmsThreadAssistPanels';
 
 const shortDate = { month: 'short', day: 'numeric' };
@@ -42,6 +42,25 @@ async function readQuote(id, customerId, options) {
   };
 }
 
+function CheckScheduleDay() {
+  const [date, setDate] = useState('');
+  return (
+    <div className="my-2 border-t border-zinc-200 pt-3">
+      <label className="flex flex-wrap items-center justify-between gap-2 font-medium">
+        Check another day
+        <input type="date" min="1000-01-01" max="9999-12-31"
+          onChange={(event) => setDate(event.target.validity.valid ? event.target.value : '')}
+          className="u-focus-ring min-h-11 min-w-0 max-w-full rounded-[10px] border border-zinc-300 bg-white px-2 text-16 text-zinc-900" />
+      </label>
+      {date && <a className="u-focus-ring mt-3 flex min-h-11 items-center justify-center gap-2 rounded-[10px] bg-[#ffd700] px-2 text-center font-medium no-underline !text-[#04395e]"
+        href={scheduleDayUrl(date)} target="_blank" rel="noopener noreferrer">
+        Open {formatETDateOnly(date, { weekday: 'short', ...shortDate })} in Schedule
+        <ExternalLink size={16} aria-hidden /><span className="sr-only">in a new tab</span>
+      </a>}
+    </div>
+  );
+}
+
 function RecordDetails({ record, visit }) {
   return <div className="text-14 text-ink-primary [overflow-wrap:anywhere]">
     <div className="mb-4">
@@ -57,6 +76,7 @@ function RecordDetails({ record, visit }) {
         </div>
       ))}
     </dl>
+    {visit && <CheckScheduleDay />}
     <a href={record.href} target="_blank" rel="noopener noreferrer"
       className="u-focus-ring mt-2 inline-flex min-h-11 items-center gap-2 font-medium text-sky-700 underline">
       {visit ? 'Open in Schedule' : 'Open in Quotes'}<ExternalLink size={16} aria-hidden />

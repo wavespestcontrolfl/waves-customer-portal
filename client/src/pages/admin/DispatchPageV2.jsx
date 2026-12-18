@@ -59,7 +59,7 @@ import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
-import { canOpenMoveLink } from "../../components/schedule/visitActions";
+import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
 import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
@@ -73,6 +73,7 @@ import TimeGridDay from "../../components/schedule/TimeGridDay";
 import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/schedule/RouteListDay";
 import TimeGridDays from "../../components/schedule/TimeGridDays";
 import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
+import PhoneScheduleDay from "../../components/schedule/PhoneScheduleDay";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
 import RouteFocus, { PendingDayControls } from "../../components/schedule/RouteFocus";
@@ -434,6 +435,67 @@ function useDispatchVisitStepReloadHold(values) {
     if (!open) return undefined;
     return acquireVisitStepReloadHold();
   }, [open]);
+}
+
+// A menu can outlive a day refresh. Only move actions off the card when
+// the live visit still belongs to this customer on the displayed day.
+function phoneStopActions({ compactDay, services, date, stopMenuService, technicians, onProtocol, onEnRoute, onRefresh }) {
+  if (!compactDay || !stopMenuService || stopMenuService.scheduledDate !== date) return null;
+  const visit = services.find((row) => row.id === stopMenuService.id && row.customerId === stopMenuService.customerId);
+  if (!compactDayStop(visit, date)) return null;
+  return { visit, technicians, onProtocol, onEnRoute: isToday(date) ? null : onEnRoute, onRefresh };
+}
+
+function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
+  setViewMode, isMobile, shiftDate, onAppointment, children }) {
+  const changeView = (mode) => {
+    setViewMode(mode);
+    if (mode === "day") setActiveTab("board");
+  };
+  if (phoneDay) return (
+    <PhoneScheduleDay date={date} onSelect={setDate} onShiftDay={shiftDate}
+      onWeek={() => changeView("week")} onAppointment={onAppointment}>
+      {children}
+    </PhoneScheduleDay>
+  );
+  const arrow = "w-11 h-11 md:w-8 md:h-8 rounded-sm border-hairline border-solid border-zinc-300 bg-white text-zinc-700 text-14 u-focus-ring hover:bg-zinc-50 inline-flex items-center justify-center flex-shrink-0";
+  return (
+    <>
+      <div className="flex justify-center items-center gap-1.5 mb-4 flex-wrap">
+        <button type="button" onClick={() => shiftDate(-1)} className={arrow} title="Previous">Prev</button>
+        <span className="u-nums text-14 font-medium text-zinc-900 text-center px-2 md:min-w-[220px]">{dateHeader}</span>
+        <button type="button" onClick={() => shiftDate(1)} className={arrow} title="Next">Next</button>
+        {!isToday(date) && (
+          <Button size="sm" variant="secondary" onClick={() => setDate(formatDateISO(new Date()))}>Today</Button>
+        )}
+        {children}
+      </div>
+      {activeTab === "board" && (
+        <div className="max-w-md mx-auto mb-4">
+          <ScheduleClientSearch onSelect={onAppointment} />
+        </div>
+      )}
+      {!isMobile && activeTab === "board" && (
+        <div className="flex justify-center mb-4">
+          <ViewModeSelectorV2 viewMode={viewMode} onViewModeChange={changeView} />
+        </div>
+      )}
+      {isMobile && viewMode === "day" && <MobileDayStrip date={date} onSelect={setDate} />}
+      {activeTab === "board" && (
+        <div className="md:hidden mb-3 grid grid-cols-2 gap-1.5">
+          {["day", "week"].map((mode) => (
+            <button type="button" key={mode} onClick={() => changeView(mode)}
+              className={cn(
+                "inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
+                viewMode === mode ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-ink-secondary border-zinc-300",
+              )}>
+              {mode === "day" ? "Day" : "Week"}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }
 
 function ScheduleBlockButton({ verifiedRole, onClick }) {
@@ -1483,6 +1545,7 @@ export default function DispatchPageV2({
 
   const isReferencePanel = activeTab !== "board" && viewMode === "day";
   const onDayBoard = activeTab === "board" && viewMode === "day";
+  const phoneDay = isMobile && isAdminRole && onDayBoard;
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
   const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady });
@@ -1528,6 +1591,7 @@ export default function DispatchPageV2({
 
   const safeData = data || {};
   const services = dayServices;
+  const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, onReassignError: setError });
@@ -1780,103 +1844,14 @@ export default function DispatchPageV2({
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}
         unread={outlet?.unreadConversations} owesCompletion={completionResumeMarked}
       >
-      {/* Centered date nav — every tab. */}
-      <div className="flex justify-center items-center gap-1.5 mb-4 flex-wrap">
-        {" "}
-        <button
-          type="button"
-          onClick={() => shiftDate(-1)}
-          className="w-11 h-11 md:w-8 md:h-8 rounded-sm border-hairline border-solid border-zinc-300 bg-white text-zinc-700 text-14 u-focus-ring hover:bg-zinc-50 inline-flex items-center justify-center flex-shrink-0"
-          title="Previous"
-        >
-          Prev
-        </button>{" "}
-        <span className="u-nums text-14 font-medium text-zinc-900 text-center px-2 md:min-w-[220px]">
-          {dateHeader}
-        </span>{" "}
-        <button
-          type="button"
-          onClick={() => shiftDate(1)}
-          className="w-11 h-11 md:w-8 md:h-8 rounded-sm border-hairline border-solid border-zinc-300 bg-white text-zinc-700 text-14 u-focus-ring hover:bg-zinc-50 inline-flex items-center justify-center flex-shrink-0"
-          title="Next"
-        >
-          Next
-        </button>
-        {!isToday(date) && (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setDate(formatDateISO(new Date()))}
-          >
-            Today
-          </Button>
-        )}
-        <RainOutRouteButton
-          verifiedRole={verifiedRole}
-          enabled={safeData.rainoutBatchMover}
-          activeTab={activeTab}
-          viewMode={viewMode}
-          onClick={() => setShowBatchRainOut(true)}
-        />
+      <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
+        activeTab={activeTab} setActiveTab={setActiveTab} viewMode={viewMode} setViewMode={setViewMode}
+        isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect}>
+        <RainOutRouteButton verifiedRole={verifiedRole} enabled={safeData.rainoutBatchMover}
+          activeTab={activeTab} viewMode={viewMode} onClick={() => setShowBatchRainOut(true)} />
         <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />
-      </div>
-      {/* Client search — find a customer's upcoming appointments from any
-          view and jump to that day. Board tab only. */}
-      {activeTab === "board" && (
-        <div className="max-w-md mx-auto mb-4">
-          {" "}
-          <ScheduleClientSearch onSelect={handleClientSearchSelect} />{" "}
-        </div>
-      )}
-      {/* Centered view-mode selector — schedule grid sub-tab + desktop only. */}
-      {!isMobile && activeTab === "board" && (
-        <div className="flex justify-center mb-4">
-          {" "}
-          <ViewModeSelectorV2
-            viewMode={viewMode}
-            onViewModeChange={(m) => {
-              setViewMode(m);
-              if (m === "day") setActiveTab("board");
-            }}
-          />{" "}
-        </div>
-      )}
-
-      {syncMsg && (
-        <div className="text-14 text-ink-secondary mb-2">{syncMsg}</div>
-      )}
-
-      {/* Mobile day strip — scrollable window of days with a live month
-          label; scrolling browses, tapping selects. Mounted only on mobile
-          so it measures and centers itself on a real layout (a CSS-hidden
-          mount would never re-center after a resize). */}
-      {isMobile && viewMode === "day" && (
-        <MobileDayStrip date={date} onSelect={setDate} />
-      )}
-
-      {/* Mobile-only ViewMode selector — Day + Week only on phones. */}
-      {activeTab === "board" && (<div className="md:hidden mb-3 grid grid-cols-2 gap-1.5">
-        {[
-          { id: "day", label: "Day" },
-          { id: "week", label: "Week" },
-        ].map((m) => (
-          <button
-            key={m.id}
-            onClick={() => {
-              setViewMode(m.id);
-              if (m.id === "day") setActiveTab("board");
-            }}
-            className={cn(
-              "inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
-              viewMode === m.id
-                ? "bg-zinc-900 text-white border-zinc-900"
-                : "bg-white text-ink-secondary border-zinc-300",
-            )}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>)}
+      </DispatchDateControls>
+      {syncMsg && <div className="text-14 text-ink-secondary mb-2">{syncMsg}</div>}
       </RouteFocus>
       {showNewAppt && (
         <Suspense fallback={null}>
@@ -2312,7 +2287,7 @@ export default function DispatchPageV2({
           ) : (
           <div>
             <MobileDispatchList
-              mode="day" date={date} bookingHours={safeData.bookingHours || null}
+              mode="day" date={date} compactDay={compactDay} bookingHours={safeData.bookingHours || null}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
               onReschedule={setRescheduleService}
               canAssign={verifiedRole === "admin"}
@@ -3255,6 +3230,8 @@ export default function DispatchPageV2({
       />
       <QuickActionMenu
         service={stopMenuService}
+        dayActions={phoneStopActions({ compactDay, services, date, stopMenuService, technicians,
+          onProtocol: setProtocolService, onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}
         office={isAdminRole}
         onMessage={openCustomerMessages}
         onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}

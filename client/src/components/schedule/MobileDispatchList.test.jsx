@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MobileDispatchList from './MobileDispatchList';
+import { etDateString } from '../../lib/timezone';
 
 const SERVICE = {
   id: 'svc-1',
@@ -26,6 +27,21 @@ afterEach(() => {
 });
 
 describe('MobileDispatchList technician workflow', () => {
+  it('keeps En route, rain and the technician visible today and exposes assignment for an unassigned visit', () => {
+    const date = etDateString();
+    const visit = { ...SERVICE, scheduledDate: date, technicianId: 'tech-1', technicianName: 'Alex Tech', rainAtStop: 65 };
+    const props = { date, mode: 'day', compactDay: true, onOpenStopMenu: vi.fn(), onEnRoute: vi.fn(),
+      technicians: [{ id: 'tech-1', name: 'Alex Tech' }], onProtocol: vi.fn() };
+    const { rerender } = render(<MobileDispatchList {...props} services={[visit]} />);
+    expect(screen.getByText(/Pest Control · Alex Tech/)).toBeVisible();
+    expect(screen.getByText('65% rain')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Tech En Route' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Protocol' })).toBeNull();
+    rerender(<MobileDispatchList {...props} services={[{ ...visit, technicianId: null, technicianName: null }]} />);
+    expect(screen.getByRole('button', { name: 'Assign technician' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
+  });
+
   it('offers technician assignment for an unassigned appointment and refreshes after success', async () => {
     const onRefresh = vi.fn();
     fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
