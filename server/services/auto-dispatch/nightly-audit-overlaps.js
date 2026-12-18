@@ -34,24 +34,41 @@ function rawRowDurationMin(row) {
   return Math.max(span, Number(row.estimated_duration_minutes) > 0 ? Number(row.estimated_duration_minutes) : 0) || 60;
 }
 
+function mergedCoVisitWorkMin(rows) {
+  if (rows.length === 1) return workDuration(rows[0]);
+  let chain = { clock: 0, arrivalMin: 0, ...startCoVisitChain(rows[0]) };
+  for (const r of rows.slice(1)) chain = advanceCoVisit(chain, r);
+  return chain.coMerged;
+}
+
 function physicalStopOccupiedEnd(ps) {
   let maxRowEnd = null;
   let summedSpan = 0;
   let summedBaseWork = 0;
   let maxRamp = 0;
+  const timedStarts = new Set();
   for (const r of ps.rows) {
     const dur = rawRowDurationMin(r);
     summedSpan += dur;
     summedBaseWork += baseWorkDuration(r);
     maxRamp = Math.max(maxRamp, normalizeRampMinutes(r.ramp_extra_minutes));
     const start = parseHHMM(r.window_start);
-    if (start != null) maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur);
+    if (start != null) {
+      timedStarts.add(start);
+      maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur);
+    }
   }
   if (maxRowEnd == null || ps.startMin == null) return maxRowEnd;
   const workEnd = Number.isFinite(ps.workMin) && ps.workMin > 0 ? ps.startMin + ps.workMin : 0;
   const isGrouped = ps.rows.some((r) => r.visit_id != null || Boolean(allocationKey(r)));
-  const groupedEnd = isGrouped ? ps.startMin + Math.max(summedSpan, summedBaseWork) + maxRamp : 0;
-  return Math.max(maxRowEnd, workEnd, groupedEnd);
+  let bestEnd = Math.max(maxRowEnd, workEnd, isGrouped ? ps.startMin + Math.max(summedSpan, summedBaseWork) + maxRamp : 0);
+  if (timedStarts.size > 1) {
+    for (const s of timedStarts) {
+      const suffix = ps.rows.filter((r) => { const rs = parseHHMM(r.window_start); return rs != null && rs >= s; });
+      bestEnd = Math.max(bestEnd, s + mergedCoVisitWorkMin(suffix));
+    }
+  }
+  return bestEnd;
 }
 
 function buildPhysicalStopMaps(physicalStops) {
@@ -59,7 +76,7 @@ function buildPhysicalStopMaps(physicalStops) {
   const lockedById = new Map();
   const stopKeyById = new Map();
   for (const ps of physicalStops) {
-    const end = physicalStopOccupiedEnd(ps);
+    const end = ps.occEnd ?? physicalStopOccupiedEnd(ps);
     const allLocked = ps.rows.length > 0 && ps.rows.every((r) => r.auto_dispatch_locked === true);
     const stopKey = `stop:${ps.rows.map((r) => String(r.id)).sort().join(',')}`;
     for (const r of ps.rows) {
@@ -114,16 +131,31 @@ function splitVisitByConnectedWindows(rows) {
   return components;
 }
 
-function splitConflictingPhysicalStops(physicalStops) {
+function findAmbiguousDayRows(rows) {
+  const ambig = new Set();
+  const spans = rows.map((r) => {
+    const start = parseHHMM(r.window_start);
+    return { r, start, end: start != null ? start + rawRowDurationMin(r) : null };
+  });
+  for (const item of spans) {
+    if (item.r.visit_id != null || allocationKey(item.r)) continue;
+    const peers = spans
+      .filter((o) => String(o.r.customer_id) === String(item.r.customer_id)
+        && (item.start == null || o.start == null || (item.start < o.end && o.start < item.end)))
+      .map((o) => o.r);
+    if (isAmbiguousByPlace(item.r, peers)) ambig.add(item.r);
+  }
+  return ambig;
+}
+
+function splitConflictingPhysicalStops(physicalStops, dayAmbig = null) {
+  const ambig = dayAmbig || findAmbiguousDayRows(physicalStops.flatMap((ps) => ps.rows));
   const out = [];
   for (const ps of physicalStops) {
     const hasVisit = ps.rows.some((r) => r.visit_id != null);
-    const needsSplit = ps.rows.length > 1 && (hasPairwiseConflict(ps.rows, isSamePremiseStop) || hasVisit);
+    const hasAmbig = ps.rows.some((r) => ambig.has(r));
+    const needsSplit = ps.rows.length > 1 && (hasAmbig || hasPairwiseConflict(ps.rows, isSamePremiseStop) || hasVisit);
     if (!needsSplit) { out.push(ps); continue; }
-    const ambig = new Set(ps.rows.filter((r) => (
-      r.visit_id == null && !allocationKey(r)
-      && isAmbiguousByPlace(r, ps.rows.filter((o) => String(o.customer_id) === String(r.customer_id)))
-    )));
     const groups = [];
     for (const r of ps.rows) {
       const grp = ambig.has(r) ? null : groups.find((g) => !ambig.has(g[0]) && g.every((p) => isSamePremiseStop(p, r)));
@@ -206,13 +238,6 @@ function resolveDayApprovedHours(ordered, physicalStops, { dayMeta = null, defer
 const rowOrderKey = (r) => `${String(parseHHMM(r.window_start) ?? 99999).padStart(5, '0')}|${String(r.id ?? '')}`;
 const sortRowsCanonically = (rows) => [...rows].sort((a, b) => rowOrderKey(a).localeCompare(rowOrderKey(b)));
 
-function mergedCoVisitWorkMin(rows) {
-  if (rows.length === 1) return workDuration(rows[0]);
-  let chain = { clock: 0, arrivalMin: 0, ...startCoVisitChain(rows[0]) };
-  for (const r of rows.slice(1)) chain = advanceCoVisit(chain, r);
-  return chain.coMerged;
-}
-
 function groupsCanMergeOccupancy(a, b, ambig) {
   if (a.startMin == null || a.occEnd == null || b.startMin == null || b.occEnd == null) return false;
   if (a.rows.some((r) => ambig.has(r)) || b.rows.some((r) => ambig.has(r))) return false;
@@ -245,20 +270,21 @@ function findAmbiguousOccupancyRows(groups) {
   return ambig;
 }
 
-function mergeSamePremiseOccupancyStops(physicalStops) {
+function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
   const groups = physicalStops
     .map((ps) => ({ ...ps, rows: sortRowsCanonically(ps.rows), occEnd: physicalStopOccupiedEnd(ps) }))
     .sort((a, b) => (a.startMin ?? 99999) - (b.startMin ?? 99999) || rowOrderKey(a.rows[0]).localeCompare(rowOrderKey(b.rows[0])));
-  const ambig = findAmbiguousOccupancyRows(groups);
+  const ambig = new Set([...(dayAmbig || []), ...findAmbiguousOccupancyRows(groups)]);
   for (let pair = findFirstMergePair(groups, ambig); pair; pair = findFirstMergePair(groups, ambig)) {
     const [i, j] = pair;
+    const prevMaxEnd = Math.max(groups[i].occEnd ?? 0, groups[j].occEnd ?? 0);
     const byId = new Map();
     for (const r of [...groups[i].rows, ...groups[j].rows]) byId.set(String(r.id), r);
     const rows = sortRowsCanonically([...byId.values()]);
     const startMin = Math.min(groups[i].startMin, groups[j].startMin);
     const workMin = mergedCoVisitWorkMin(rows);
     groups[i] = { ...groups[i], rows, startMin, workMin };
-    groups[i].occEnd = physicalStopOccupiedEnd(groups[i]);
+    groups[i].occEnd = Math.max(prevMaxEnd, physicalStopOccupiedEnd(groups[i]));
     groups.splice(j, 1);
   }
   return groups;
@@ -266,8 +292,9 @@ function mergeSamePremiseOccupancyStops(physicalStops) {
 
 function prepareDayStops(dayStops) {
   const ordered = currentOrder(dayStops);
-  const physicalStops = splitConflictingPhysicalStops(collapsePhysicalStops(ordered));
-  const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(mergeSamePremiseOccupancyStops(physicalStops));
+  const dayAmbig = findAmbiguousDayRows(ordered);
+  const physicalStops = splitConflictingPhysicalStops(collapsePhysicalStops(ordered), dayAmbig);
+  const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(mergeSamePremiseOccupancyStops(physicalStops, dayAmbig));
   const timed = ordered
     .map((s) => ({
       s, start: parseHHMM(s.window_start), end: endById.get(String(s.id)),

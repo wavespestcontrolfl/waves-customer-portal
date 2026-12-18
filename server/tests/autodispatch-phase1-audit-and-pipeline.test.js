@@ -1778,6 +1778,67 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       ]);
       expect(staleV2ConflictProps).toHaveLength(1);
       expect(staleV2ConflictProps[0]).toMatchObject({ id_a: 'sv2c-1', id_b: 'sv2c-2', locked_a: true, locked_b: false });
+
+      // Staggered starts (09:00-11:00 missing est + two 60m at 10:00) preserve noon occupied end and catch 11:00 conflict in all orders
+      const stgA = {
+        id: 'stg-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+        visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: null, customer_name: 'Avery Vance',
+      };
+      const stgB = {
+        id: 'stg-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+        visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const stgC = {
+        id: 'stg-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+        visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const stg11 = {
+        id: 'stg-11am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+        visit_id: null, route_order: 4, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00',
+        estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+      };
+      for (const order of [[stgA, stgB, stgC], [stgB, stgC, stgA], [stgB, stgA, stgC]]) {
+        const tagged = order.map((s, idx) => ({ ...s, route_order: idx + 1 }));
+        const deduped = nightlyAuditEmail._private.dedupeOverlaps(findScheduledOverlaps([...tagged, stg11]));
+        expect(deduped).toHaveLength(1);
+        expect(deduped[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
+      }
+
+      // Ambiguous address-only sibling with two distinct properties at same address stays uncollapsed across all route orders (no false 10 AM)
+      const ambP1 = {
+        id: 'amb-p1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+        visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+        auto_dispatch_locked: true, lat: 27.4, lng: -82.5, service_address_line1: '100 Oak Ln',
+        service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+      };
+      const ambNull = {
+        id: 'amb-null', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+        visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+        auto_dispatch_locked: false, lat: 27.4, lng: -82.5, service_address_line1: '100 Oak Ln',
+        service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+      };
+      const ambP2 = {
+        id: 'amb-p2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+        visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+        auto_dispatch_locked: true, lat: 27.4, lng: -82.5, service_address_line1: '100 Oak Ln',
+        service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+      };
+      const amb10 = {
+        id: 'amb-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-C',
+        visit_id: null, route_order: 4, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+        auto_dispatch_locked: true, lat: 27.41, lng: -82.51, service_address_line1: '300 Elm St',
+        service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+      };
+      for (const order of [[ambP1, ambNull, ambP2], [ambP1, ambP2, ambNull], [ambNull, ambP1, ambP2]]) {
+        const tagged = order.map((s, idx) => ({ ...s, route_order: idx + 1 }));
+        const found = findScheduledOverlaps([...tagged, amb10]);
+        expect(found.every((r) => r.id_a !== 'amb-10am' && r.id_b !== 'amb-10am')).toBe(true);
+        const propPair = found.find((r) => [r.id_a, r.id_b].sort().join('|') === 'amb-p1|amb-p2');
+        expect(propPair).toMatchObject({ locked_a: true, locked_b: true });
+      }
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
