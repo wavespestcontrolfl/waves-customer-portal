@@ -95,9 +95,9 @@ import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
-  ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody,
+  ClockHeader, CollapsibleWrapUp, DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
   canAdjustTimeOnSite, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
-  stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
+  recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -609,6 +609,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     }),
     visit,
     contact: data?.contact || null,
+    onSiteAt: data?.onSiteAt || null,
     products,
     commonProducts: commonProductsFrom(data),
     rows: initialRows,
@@ -629,6 +630,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     lastTechHandoff: handoffFromContext(data),
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
+    recentCustomerComms: recentCustomerCommsFromContext(data),
     undoSend: undoSendFromContext(data),
     ...treatmentAddonsContextFrom(data),
     rating: ratingFromContract(ratingContract, typedType),
@@ -1056,16 +1058,16 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body" {...picker.coverProps}>
-        <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
+        <ClockHeader enabled={ctx.fastCompletePhase1} since={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} standardMinutes={25}>
+          <WrapUpClock wrapUp={wrapUp} since={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} />
+        </ClockHeader>
         {/* One mic at a time: the note's mic recording (the upload path is not stopped
             by another tap) holds this one. */}
         <VoiceFillMicBar voice={voice} locked={locked || dictationPending} onPendingChange={setVoiceMicPending} />
         {/* Disabled as one block while the voice mic is live, so no control inside
             (now or added later) can end the speech session early. */}
         <fieldset className="tech-visit-form" disabled={formLocked}>
-          <LastTechHandoffStrip enabled={ctx.fastCompletePhase1} handoff={ctx.lastTechHandoff} />
-          <HotspotMemoryStrip enabled={ctx.fastCompletePhase1} hotspots={ctx.hotspotMemory} />
-          <CustomerRequestStrip enabled={ctx.fastCompletePhase1} suppressed={asks.shows} request={ctx.customerRequest} />
+          <VisitContextStrips enabled={ctx.fastCompletePhase1} ctx={ctx} suppressCustomerRequest={asks.shows} />
           <FastCompleteReserviceAsks asks={asks} locked={formLocked} />
           <TreatmentAddonsSection check={addonCheck} locked={formLocked} />
           <VoiceFillReview voice={voice} locked={formLocked} />
@@ -1112,13 +1114,9 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           </div>
           {tipsAvailable && (
             <TipSection
-              library={tips}
-              tipId={form.tipId}
-              customTip={form.customTip}
-              locked={formLocked}
+              library={tips} tipId={form.tipId} customTip={form.customTip} locked={formLocked} quiet allowCustom={false} quickPick
               onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-              onCustom={setCustomTip}
-              mic={{ serviceId, onPendingChange: dictating.tip }}
+              onCustom={setCustomTip} mic={{ serviceId, onPendingChange: dictating.tip }}
             />
           )}
           <FastCompleteWrapUp wrapUp={wrapUp} />
@@ -2186,6 +2184,22 @@ function diagnosticInspectionUi(service, form, tips) {
   };
 }
 
+function applyTipPickWithBlog(prev, id, { blogPosts, blogAvailable, pairedPostId }) {
+  const isPairedCurrent = Boolean(pairedPostId && prev.blogPost?.id === pairedPostId);
+  if (prev.tipId === id) {
+    return {
+      form: { ...prev, tipId: '', customTip: '', blogPost: isPairedCurrent ? null : prev.blogPost },
+      nextPairedPostId: isPairedCurrent ? null : pairedPostId,
+    };
+  }
+  const linked = blogAvailable && blogPosts ? (blogPosts[id] || null) : null;
+  const replaceBlog = Boolean(linked && (!prev.blogPost || isPairedCurrent));
+  return {
+    form: { ...prev, tipId: id, customTip: '', blogPost: replaceBlog ? linked : prev.blogPost },
+    nextPairedPostId: replaceBlog ? (linked.id || linked.url || id) : pairedPostId,
+  };
+}
+
 function ReportFlowForm({
   service, request, ctx, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
@@ -2202,6 +2216,7 @@ function ReportFlowForm({
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
+  const [blogPairedPostId, setBlogPairedPostId] = useState(null);
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
@@ -2454,14 +2469,8 @@ function ReportFlowForm({
   if (step === 'report') {
     return (
       <ReportStep
-        wrapUp={wrapUp}
-        service={service}
-        phase1={phase1}
-        report={report}
-        stale={stale}
-        action={action}
-        locked={locked}
-        submission={submission}
+        wrapUp={wrapUp} service={service} onSiteSince={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} phase1={phase1}
+        report={report} stale={stale} action={action} locked={locked} submission={submission}
         generateMissing={generateMissing}
         completeMissing={completeHeld}
         stockButton={stockButton}
@@ -2525,8 +2534,7 @@ function ReportFlowForm({
       products={products}
       active={active}
       sprayMethod={reportSprayMethod(draft?.facts)}
-      tips={diagUi.tips}
-      blog={blog}
+      tips={diagUi.tips} blog={blog} blogPairedPostId={blogPairedPostId} onBlogPairedPostId={setBlogPairedPostId}
       visitPromises={visitPromises}
       photos={visitPhotos.photos}
       onPhotos={photos.open}
@@ -2574,7 +2582,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 // write again), the trace, and the footer that fits: answer a completion
 // prompt, write the report, or complete & send.
 function ReportStep({
-  wrapUp, service, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
+  wrapUp, service, onSiteSince, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
   blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
   onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest,
 }) {
@@ -2604,8 +2612,8 @@ function ReportStep({
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body">
-        <ClockHeader enabled={phase1} since={service.onSiteAt} standardMinutes={25}>
-          <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
+        <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
+          <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         </ClockHeader>
         <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || !!tracer} onClick={() => { setEditing(false); onBack(); }}>
           Back to the visit
@@ -2686,10 +2694,50 @@ function VisitStepProducts({
   );
 }
 
+function VisitTipAndBlogSection({ tips, blog, form, setForm, setField, setCustomTip, blogPairedPostId, onBlogPairedPostId, locked, mic }) {
+  const handlePickTip = (id) => {
+    const next = applyTipPickWithBlog(form, id, {
+      blogPosts: tips?.blogPosts,
+      blogAvailable: blog.available,
+      pairedPostId: blogPairedPostId,
+    });
+    setForm(next.form);
+    onBlogPairedPostId(next.nextPairedPostId);
+  };
+  return (
+    <>
+      {tips && (
+        <TipSection
+          library={tips}
+          tipId={form.tipId}
+          customTip={form.customTip}
+          locked={locked}
+          quiet
+          allowCustom={false}
+          quickPick
+          onPick={handlePickTip}
+          onCustom={setCustomTip}
+          mic={mic}
+        />
+      )}
+      {blog.available && (
+        <BlogPostSection
+          quiet
+          search={blog.search}
+          value={form.blogPost}
+          pairedFromTip={Boolean(blogPairedPostId && form.blogPost?.id === blogPairedPostId)}
+          locked={locked}
+          onChange={(post) => { onBlogPairedPostId(null); setField('blogPost', post); }}
+        />
+      )}
+    </>
+  );
+}
+
 // The visit step: talk, products, photos, activity, optional extras, promises,
 // and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
-  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, visitPromises, photos, onPhotos, locked, dictationPending,
+  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, blogPairedPostId, onBlogPairedPostId, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, stockNotices, trace, tracer, onTrace,
@@ -2697,6 +2745,7 @@ function VisitStep({
   diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
+  const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
   const photoPrompt = useMemo(() => resolveVisitPhotoPrompt(service, ctx, form), [service, ctx, form]);
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
   const [productsOpen, setProductsOpen] = useState(() => Boolean(ctx.protocolSeeded || ctx.pickerProducts?.length));
@@ -2741,14 +2790,12 @@ function VisitStep({
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body" {...picker.coverProps}>
-        <ClockHeader enabled={phase1} since={service.onSiteAt} standardMinutes={25}>
-          <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
+        <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
+          <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         </ClockHeader>
-        <OvernightTimerChips since={onSiteSinceOf(service.onSiteAt, ctx.visit)} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
+        <OvernightTimerChips since={onSiteSince} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
-          <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
-          <CustomerRequestStrip enabled={phase1} suppressed={asks.shows} request={ctx.customerRequest} />
+          <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           <VisitPromisesSlot show={phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
@@ -2781,7 +2828,7 @@ function VisitStep({
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
-          {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} />}
+          {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} quiet />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection
@@ -2791,20 +2838,11 @@ function VisitStep({
             locked={locked}
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
           />
-          {tips && (
-            <TipSection
-              library={tips}
-              tipId={form.tipId}
-              customTip={form.customTip}
-              locked={locked}
-              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-              onCustom={setCustomTip}
-              mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
-            />
-          )}
-          {blog.available && (
-            <BlogPostSection search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
-          )}
+          <VisitTipAndBlogSection
+            tips={tips} blog={blog} form={form} setForm={setForm} setField={setField} setCustomTip={setCustomTip}
+            blogPairedPostId={blogPairedPostId} onBlogPairedPostId={onBlogPairedPostId} locked={locked}
+            mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
+          />
           <VisitPromisesSlot show={!phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           {/* The Wrap-up: expanded while GATE_FAST_COMPLETE_PHASE1 is off, collapsed to 1 line when on. */}
           <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />

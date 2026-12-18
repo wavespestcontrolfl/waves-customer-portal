@@ -292,17 +292,16 @@ describe('FastCompleteSheet tip for the customer', () => {
   const searchTips = (value) => fireEvent.change(screen.getByLabelText('Search tips'), { target: { value } });
   const tipButton = (name) => screen.getByRole('button', { name });
 
-  test('no tip is listed until the tech searches; a pick shows alone and one tip goes on the wire (owner 2026-10-12)', async () => {
+  test('quick-pick tips show immediately with no Pick 1 (optional) or Write your own clutter, and a pick shows full wording (owner 2026-12-18)', async () => {
     const request = makeRequest({ tips: TIP_LIBRARY });
     await openSheet(request);
     await screen.findByText('Tip for the customer');
 
-    expect(screen.getByText('Pick 1 (optional)')).toBeTruthy();
-    // Nothing from the library before a search, and no "Show all".
-    for (const name of [/Fix drips at hose bibs/, /Check under the kitchen sink/, /Warm porch bulbs/, /Lights on a motion sensor/, /Aim landscape lights away/]) {
-      expect(screen.queryByRole('button', { name })).toBeNull();
-    }
-    expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
+    expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
+    // Top library tips appear as 1-tap quick-pick chips before typing.
+    expect(tipButton('Fix drips at hose bibs')).toBeTruthy();
+    expect(tipButton('Check under the kitchen sink')).toBeTruthy();
 
     searchTips('light');
     expect(tipButton(/Lights on a motion sensor/)).toBeTruthy();
@@ -314,8 +313,10 @@ describe('FastCompleteSheet tip for the customer', () => {
 
     searchTips('sink');
     fireEvent.click(tipButton(/Check under the kitchen sink/));
-    // The pick shows alone, pressed, with Remove tip; the search is gone until it is removed.
-    expect(tipButton(/Check under the kitchen sink/).getAttribute('aria-pressed')).toBe('true');
+    // The pick shows alone, pressed, with full tip wording and Remove tip; the search is gone until removed.
+    const pickedBtn = tipButton(/Check under the kitchen sink/);
+    expect(pickedBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(pickedBtn.textContent).toContain('Check under the kitchen sink copy. More detail.');
     expect(screen.queryByLabelText('Search tips')).toBeNull();
     expect(screen.getByText('1 picked')).toBeTruthy();
 
@@ -360,49 +361,5 @@ describe('FastCompleteSheet tip for the customer', () => {
     expect(tipButton(/Open up where pets rest outside/).getAttribute('aria-pressed')).toBe('true');
     const body = await completeAndReadBody(request);
     expect(body.techTips).toEqual({ ids: ['flea_yard'], custom: null });
-  });
-
-  test('the tech\'s own line has the note\'s microphone, and a spoken line joins what is there (owner 2026-10-09)', async () => {
-    const request = makeRequest({ tips: TIP_LIBRARY });
-    await openSheet(request);
-    await screen.findByText('Tip for the customer');
-    expect(screen.queryByRole('button', { name: 'Say your own tip' })).toBeNull();
-    searchTips('hose');
-    fireEvent.click(screen.getByRole('button', { name: /Fix drips at hose bibs/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write your own' }));
-    expect(screen.getByRole('button', { name: 'Say your own tip' })).toBeTruthy();
-    // The last mic mounted is the tip's: its words go on the tip line, not the note.
-    React.act(() => dictation.onTranscript('I brushed the mud dauber nests off the lanai'));
-    React.act(() => dictation.onTranscript('and it is ready for paint.'));
-    expect(screen.getByLabelText('Your own tip (one sentence)').value).toBe('I brushed the mud dauber nests off the lanai and it is ready for paint.');
-    expect(screen.getByLabelText('Tell me about the visit').value).toBe('');
-    // The spoken line replaces the library pick, as a typed one does.
-    expect(screen.queryByRole('button', { name: 'Remove tip' })).toBeNull();
-    expect(screen.getByRole('button', { name: /Fix drips at hose bibs/ }).getAttribute('aria-pressed')).toBe('false');
-  });
-
-  test('a tip the tech writes replaces a library pick, and the other way round', async () => {
-    const request = makeRequest({ tips: TIP_LIBRARY });
-    await openSheet(request);
-    await screen.findByText('Tip for the customer');
-
-    searchTips('hose');
-    fireEvent.click(screen.getByRole('button', { name: /Fix drips at hose bibs/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write your own' }));
-    const own = screen.getByLabelText('Your own tip (one sentence)');
-    expect(own.getAttribute('maxlength')).toBe('240');
-    fireEvent.change(own, { target: { value: 'Keep the pet bowls off the lanai overnight.' } });
-    // The typed line replaces the pick: the search is back, with the tip unpicked in its results.
-    expect(screen.queryByRole('button', { name: 'Remove tip' })).toBeNull();
-    expect(screen.getByRole('button', { name: /Fix drips at hose bibs/ }).getAttribute('aria-pressed')).toBe('false');
-
-    searchTips('motion');
-    fireEvent.click(screen.getByRole('button', { name: /Lights on a motion sensor/ }));
-    expect(screen.queryByLabelText('Your own tip (one sentence)')?.value || '').toBe('');
-
-    fireEvent.click(screen.getByRole('button', { name: /Lights on a motion sensor/ }));
-    fireEvent.change(screen.getByLabelText('Your own tip (one sentence)'), { target: { value: '  Trim the hedge off the wall.  ' } });
-    const body = await completeAndReadBody(request);
-    expect(body.techTips).toEqual({ ids: [], custom: 'Trim the hedge off the wall.' });
   });
 });

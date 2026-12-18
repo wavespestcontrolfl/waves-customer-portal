@@ -28,6 +28,7 @@ import '../../styles/tech-workflow.css';
 // 2026-10-01): "home — spoke with them" is picked every time the sheet opens.
 export const CUSTOMER_HOME_CHOICES = [
   { value: 'tech_home_spoke_with_them', label: 'Home — spoke with them', writerLabel: 'Customer home — spoke with them' },
+  { value: 'tech_home_no_answer', label: "Home — didn't speak with them", writerLabel: "Customer home — didn't speak with them" },
   { value: 'not_home_full_access', label: 'Not home — full access', writerLabel: 'Customer not home — full access' },
   { value: 'not_home_partial_access', label: 'Not home — partial access', writerLabel: 'Customer not home — partial access' },
 ];
@@ -113,13 +114,13 @@ export function photoCaptionsOf(photos) {
 
 const PHOTO_STRIP_COUNT = 4;
 
-export function PhotoStripSection({ photos, locked, onOpen }) {
+export function PhotoStripSection({ photos, locked, onOpen, quiet = false }) {
   const count = photos.length;
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Photos</h3>
-        <span className="tech-visit-muted">{count ? `${count} added` : 'Optional'}</span>
+        {(count > 0 || !quiet) && <span className="tech-visit-muted">{count ? `${count} added` : 'Optional'}</span>}
       </div>
       {count > 0 && (
         <ul className="tech-report-photo-strip" aria-label="Photos added">
@@ -379,7 +380,7 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
@@ -388,7 +389,7 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
     <section className="tech-visit-choice-section" aria-label="Blog post for the customer" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Blog post for the customer</h3>
-        {(!quiet || value) && <span className="tech-visit-muted">{value ? '1 picked' : 'Pick 1 (optional)'}</span>}
+        {(!quiet || value) && <span className="tech-visit-muted">{value ? (pairedFromTip ? 'Paired from tip' : '1 picked') : 'Pick 1 (optional)'}</span>}
       </div>
       {value ? (
         <>

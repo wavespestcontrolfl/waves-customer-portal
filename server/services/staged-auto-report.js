@@ -311,6 +311,8 @@ async function generateAutoReportBody({
 }) {
   const { nextBody, areas, actions, observations } = extracted;
   const hasFullNote = countNoteWords(rawNote) >= MIN_AI_REPORT_WORDS;
+  const photoContentLive = require('../config/feature-gates').reportPhotoContentLive?.() === true;
+  const hasPhotoCaptions = photoContentLive && asList(autoCtx?.photoCaptions).some((c) => String(c || '').trim().length > 0);
   const ownNoteLive = !autoCtx.mode && require('../config/feature-gates').reportOwnNoteLive();
 
   if (ownNoteLive) {
@@ -324,10 +326,11 @@ async function generateAutoReportBody({
     return { ok: true, body: { ...nextBody, technicianNotes: rawNote, reportNote: { source: cleaned.source, text: cleaned.text } } };
   }
 
-  // Full note: delegate to canonical /generate-report (which already owns its AI
-  // call, wording screens, and screened deterministic fallback). Never bypass its
+  // Full note OR captioned photos (owner 2026-12-18 "do your picks" — photos ai):
+  // delegate to canonical /generate-report (which already owns its AI call,
+  // wording screens, and screened deterministic fallback). Never bypass its
   // 503 safety refusal with unscreened prose.
-  if (hasFullNote) {
+  if (hasFullNote || hasPhotoCaptions) {
     const draft = await tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn });
     if (!draft.ok) return draft;
     return { ok: true, body: { ...nextBody, technicianNotes: draft.text, reportDraftBase: draft.text } };

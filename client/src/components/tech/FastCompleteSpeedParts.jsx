@@ -49,9 +49,10 @@ export function canAdjustTimeOnSite() {
   return getAdminUser()?.role === 'admin';
 }
 
-export function onSiteSinceOf(since, service) {
+export function onSiteSinceOf(since, service, fallback = null) {
   return [
     since,
+    fallback,
     service?.onSiteAt,
     service?.arrivedAt,
     service?.arrived_at,
@@ -113,6 +114,9 @@ export function handoffFromContext(data) {
 }
 
 export const hotspotMemoryFromContext = (data) => (Array.isArray(data?.hotspotMemory) ? data.hotspotMemory.filter((h) => h && typeof h.label === 'string' && h.count >= 2) : []);
+export const recentCustomerCommsFromContext = (data) => (Array.isArray(data?.recentCustomerComms)
+  ? data.recentCustomerComms.map((line) => String(line || '').trim()).filter(Boolean)
+  : []);
 export function customerRequestFromContext(data) {
   const r = data?.customerRequest;
   if (!r || typeof r !== 'object') return null;
@@ -314,6 +318,28 @@ export function CustomerRequestStrip({ request, enabled = true, suppressed = fal
   if (!text && !pests.length) return null;
   const body = text ? (request.quoted !== false ? `“${text}”` : text) : '';
   return <div className="tech-handoff-strip tech-customer-request-strip" role="note" aria-label="Customer request"><span className="tech-handoff-strip-meta">Customer asked: </span><span>{`${body}${pests.length ? `${body ? ' · ' : ''}${pests.join(', ')}` : ''}`}</span></div>;
+}
+
+export function RecentCustomerCommsStrip({ items, enabled = true }) {
+  const list = enabled && Array.isArray(items) ? items.filter((line) => typeof line === 'string' && line.trim()) : [];
+  if (!list.length) return null;
+  return (
+    <div className="tech-handoff-strip tech-customer-comms-strip" role="note" aria-label="Recent customer messages">
+      <span className="tech-handoff-strip-meta">Recent texts, calls &amp; emails: </span>
+      <span>{list.join(' · ')}</span>
+    </div>
+  );
+}
+
+export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = false }) {
+  return (
+    <>
+      <LastTechHandoffStrip enabled={enabled} handoff={ctx?.lastTechHandoff} />
+      <HotspotMemoryStrip enabled={enabled} hotspots={ctx?.hotspotMemory} />
+      <CustomerRequestStrip enabled={enabled} suppressed={suppressCustomerRequest} request={ctx?.customerRequest} />
+      <RecentCustomerCommsStrip enabled={enabled} items={ctx?.recentCustomerComms} />
+    </>
+  );
 }
 
 const wrapUpToggleText = (composerMeta, hideComposer) => (hideComposer ? 'Edit wrap-up' : wrapUpExpandLabel(composerMeta));

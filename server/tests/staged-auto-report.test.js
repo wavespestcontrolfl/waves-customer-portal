@@ -656,4 +656,70 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
     expect(row.committing_started_at.getTime()).toBeGreaterThan(initialStamp.getTime());
     expect(JSON.parse(row.payload_json).preparedBody.technicianNotes).toContain('WHAT WE FOUND');
   });
+
+  test('runs AI writer on <8-word note when photo captions exist and GATE_REPORT_PHOTO_CONTENT is live, but stays deterministic when gate is off', async () => {
+    const prevPhotoGate = process.env.GATE_REPORT_PHOTO_CONTENT;
+    const knex = makeStagedKnex({
+      service: {
+        id: 'svc-photo-ai',
+        customer_id: 'cust-1',
+        service_type: 'General Pest Control',
+        scheduled_date: '2026-12-18',
+        technician_id: 'tech-1',
+        first_name: 'Pat',
+        last_name: 'Jones',
+        technician_name: 'Adam',
+      },
+    });
+    const makeBody = () => ({
+      visitOutcome: 'completed',
+      autoGenerateReport: true,
+      products: [{ productId: 'p1', name: 'Demand CS' }],
+      autoReportContext: {
+        rawNote: 'Ants on lanai.',
+        areas: ['Exterior Perimeter', 'Lanai'],
+        actions: ['Perimeter barrier spray'],
+        photoCount: 1,
+        photoCaptions: ['Ghost ants trailing along the screened lanai threshold.'],
+      },
+    });
+
+    try {
+      process.env.GATE_REPORT_PHOTO_CONTENT = 'true';
+      const generateReportFn = jest.fn(async (req, res) => {
+        expect(req.body.photoCaptions).toEqual(['Ghost ants trailing along the screened lanai threshold.']);
+        res.status(200).json({ report: 'WHAT WE FOUND\n\nGhost ants trailing along the screened lanai threshold.\n\nWHAT WE DID\n\nTreated the perimeter and lanai.' });
+      });
+      const withGateOn = await prepareStagedAutoReport({
+        knex,
+        scheduledServiceId: 'svc-photo-ai',
+        body: makeBody(),
+        actor: { technicianId: 'tech-1' },
+        generateReportFn,
+        buildDeterministicFn: () => 'Deterministic fallback',
+        screenFallbackFn: async () => true,
+      });
+      expect(withGateOn.ok).toBe(true);
+      expect(generateReportFn).toHaveBeenCalledTimes(1);
+      expect(withGateOn.body.technicianNotes).toContain('Ghost ants trailing');
+
+      process.env.GATE_REPORT_PHOTO_CONTENT = 'false';
+      const skippedAi = jest.fn();
+      const withGateOff = await prepareStagedAutoReport({
+        knex,
+        scheduledServiceId: 'svc-photo-ai',
+        body: makeBody(),
+        actor: { technicianId: 'tech-1' },
+        generateReportFn: skippedAi,
+        buildDeterministicFn: () => 'Deterministic fallback summary for exterior perimeter.',
+        screenFallbackFn: async () => true,
+      });
+      expect(withGateOff.ok).toBe(true);
+      expect(skippedAi).not.toHaveBeenCalled();
+      expect(withGateOff.body.technicianNotes).toContain('Deterministic fallback summary');
+    } finally {
+      if (prevPhotoGate === undefined) delete process.env.GATE_REPORT_PHOTO_CONTENT;
+      else process.env.GATE_REPORT_PHOTO_CONTENT = prevPhotoGate;
+    }
+  });
 });

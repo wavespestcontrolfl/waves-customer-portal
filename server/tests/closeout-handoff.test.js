@@ -1032,4 +1032,67 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
     }
   });
+
+  test('handoffContextField includes sanitized recentCustomerComms (strips call prompt tags & redacts access codes) and fails soft', async () => {
+    const prevPhase1 = process.env.GATE_FAST_COMPLETE_PHASE1;
+    const prevCallGate = process.env.GATE_TECH_REPORT_CALL_COMMS;
+    const commsCtx = require('../services/completion-comms-context');
+    const spy = jest.spyOn(commsCtx, 'buildCustomerWordsContext').mockResolvedValue({
+      text: [
+        'Customer text 2026-12-17: Seeing ants by the kitchen pantry. Gate code 9876.',
+        'Call 2026-12-16 (the customer called; customer-reported service issue only, not verified): Customer reported ghost ants near sink.',
+        'Customer email 2026-12-15: Please spray the lanai screen.',
+        'Customer text 2026-12-10: Fourth item should be capped.',
+      ].join('\n'),
+      promptHint: 'internal hint',
+    });
+    try {
+      process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+      process.env.GATE_TECH_REPORT_CALL_COMMS = 'true';
+      const knex = buildMockKnex({
+        currentVisit: { id: 'svc-comms', property_id: 'prop-1' },
+        properties: { 'prop-1': PROPERTY_A },
+      });
+      const out = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
+      });
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({
+        customerId: 'cust-1',
+        scheduledServiceId: 'svc-comms',
+        excludeCalls: false,
+        structuredCallsOnly: true,
+      }));
+      expect(out.recentCustomerComms).toHaveLength(3);
+      expect(out.recentCustomerComms[0]).toContain('Seeing ants by the kitchen pantry');
+      expect(out.recentCustomerComms[0]).not.toContain('9876');
+      expect(out.recentCustomerComms[1]).toBe('Call 2026-12-16: Customer reported ghost ants near sink.');
+      expect(out.recentCustomerComms[2]).toBe('Customer email 2026-12-15: Please spray the lanai screen.');
+
+      // When GATE_TECH_REPORT_CALL_COMMS is false, excludes calls
+      process.env.GATE_TECH_REPORT_CALL_COMMS = 'false';
+      await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
+      });
+      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ excludeCalls: true, structuredCallsOnly: true }));
+
+      // Fails soft when comms lookup throws
+      spy.mockRejectedValueOnce(new Error('comms down'));
+      const softOut = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
+      });
+      expect(softOut.recentCustomerComms).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+      if (prevPhase1 === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prevPhase1;
+      if (prevCallGate === undefined) delete process.env.GATE_TECH_REPORT_CALL_COMMS;
+      else process.env.GATE_TECH_REPORT_CALL_COMMS = prevCallGate;
+    }
+  });
 });

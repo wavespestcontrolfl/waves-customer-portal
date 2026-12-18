@@ -540,8 +540,79 @@ describe('generate and read', () => {
     expect(await screen.findByText('1 added')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add or view photos' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
-    expect(await screen.findByText('Optional')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('1 added')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Add photos' })).toBeTruthy();
     expect(screen.queryByText('Read the photos again first.')).toBeNull();
+  });
+
+  test('PR 1 Pest UX: clickable header, Screen-1 on-site clock, Home didnt speak, quick-pick tip + auto-paired blog, recent comms strip, and no Saw something (owner 2026-12-18)', async () => {
+    const linkedPost = { id: 'post-spiders', title: 'Why Spiders Come Back After Treatment', url: 'https://wavespestcontrol.com/pest-control/why-spiders-come-back-after-treatment/' };
+    const onViewDetails = vi.fn();
+    const request = makeRequest({
+      context: {
+        fastCompletePhase1: true,
+        contact: { phone: '9415550190', email: 'pat@example.invalid' },
+        onSiteAt: new Date(Date.now() - 12 * 60000).toISOString(),
+        recentCustomerComms: ['SMS (Dec 16): Saw ants near the garage door seal'],
+      },
+      service: {
+        ...REGULAR,
+        address: { line1: '123 Main St', city: 'Bradenton', state: 'FL', zip: '34201' },
+      },
+      tips: {
+        available: true,
+        groups: [{
+          key: 'pest',
+          label: 'Pest',
+          tips: [{ id: 'porch_led', label: 'Warm porch bulbs', copy: 'Switch bright white porch bulbs to warm yellow LED to reduce night bugs and spider webs.' }],
+        }],
+        more: [],
+        lastSent: {},
+        blogPosts: { porch_led: linkedPost },
+      },
+      blog: { available: true, posts: [linkedPost] },
+    });
+    render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} onViewDetails={onViewDetails} />);
+    await screen.findByRole('button', { name: 'Generate AI report' });
+
+    // No Saw something button, clickable header lines (customer name, service, address Maps link, phone & email).
+    expect(screen.queryByRole('button', { name: /Saw something/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pat Jones' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quarterly Pest Control' }));
+    expect(onViewDetails).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('link', { name: /123 Main St/ }).getAttribute('href')).toContain('maps.google.com');
+    expect(screen.getByRole('link', { name: '(941) 555-0190' }).getAttribute('href')).toBe('tel:9415550190');
+    expect(screen.getByRole('link', { name: 'pat@example.invalid' }).getAttribute('href')).toBe('mailto:pat@example.invalid');
+
+    // Screen-1 time-on-site clock uses visit.arrivedAt even when service.onSiteAt is absent.
+    expect(screen.getByLabelText(/Stop clock \d+ of 25 minute standard/)).toBeTruthy();
+
+    // Recent customer texts/calls/emails surface right on Screen 1.
+    expect(screen.getByLabelText('Recent customer messages').textContent).toContain('Saw ants near the garage door seal');
+
+    // 4th customer option: Home — didn't speak with them.
+    fireEvent.click(screen.getByRole('button', { name: "Home — didn't speak with them" }));
+    expect(screen.getByRole('button', { name: "Home — didn't speak with them" }).getAttribute('aria-pressed')).toBe('true');
+
+    // 1-tap quick-pick tip shows full copy and auto-pairs linked Waves blog post (no Write your own or Pick 1 optional).
+    expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
+    expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Warm porch bulbs' }));
+    expect(screen.getByRole('button', { name: /Warm porch bulbs/ }).textContent).toContain('reduce night bugs and spider webs.');
+    expect(screen.getByText('Paired from tip')).toBeTruthy();
+    expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+    await screen.findByText('Report the customer will see');
+    expect(request.bodies('/generate-report')[0].customerInteraction).toBe("Customer home — didn't speak with them");
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByTestId('fast-complete-sent');
+    expect(request.bodies('/complete')[0]).toMatchObject({
+      customerInteraction: 'tech_home_no_answer',
+      techTips: { ids: ['porch_led'], custom: null },
+      blogPostId: 'post-spiders',
+    });
   });
 
   test('a photo read still landing after the manager closes holds the send', async () => {

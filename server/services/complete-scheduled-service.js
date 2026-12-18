@@ -610,6 +610,7 @@ const TREE_SHRUB_MIN_CLOSEOUT_PHOTOS = 2;
 
 const CUSTOMER_INTERACTION_ALIASES = {
   spoke: 'tech_home_spoke_with_them',
+  home_no_answer: 'tech_home_no_answer',
   not_home_full: 'not_home_full_access',
   not_home_partial: 'not_home_partial_access',
   concern: 'customer_specific_concern',

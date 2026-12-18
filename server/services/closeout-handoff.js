@@ -283,10 +283,42 @@ function phase1ContextField() {
   return featureGates.fastCompletePhase1Live?.() === true ? { fastCompletePhase1: true } : {};
 }
 
+const RECENT_COMMS_MAX_ITEMS = 3;
+const RECENT_COMMS_MAX_CHARS = 180;
+const CALL_PROVENANCE_RE = /\s*\((?:the customer called|Waves called the customer|caller unknown);\s*[^)]*\)/i;
+
+async function loadRecentCustomerCommsField(knex, service) {
+  if (!service?.customerId) return {};
+  try {
+    const { buildCustomerWordsContext } = require('./completion-comms-context');
+    const includeCalls = featureGates.techReportCallCommsLive?.() === true;
+    const out = await buildCustomerWordsContext({
+      customerId: service.customerId,
+      scheduledServiceId: service.id || null,
+      originDate: service.scheduledDate || null,
+      knex,
+      excludeCalls: !includeCalls,
+      structuredCallsOnly: true,
+    });
+    const raw = String(out?.text || '').trim();
+    if (!raw) return {};
+    const items = raw
+      .split('\n')
+      .map((line) => redactAccessCodes(line.replace(CALL_PROVENANCE_RE, '')).replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, RECENT_COMMS_MAX_ITEMS)
+      .map((line) => cutAtWord(line, RECENT_COMMS_MAX_CHARS));
+    return items.length ? { recentCustomerComms: items } : {};
+  } catch (err) {
+    logger.warn(`[closeout-handoff] recent customer comms unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
+    return {};
+  }
+}
+
 /**
  * Shared context-endpoint spread helper used by pest, lawn, and T&S fast context
- * routes. Returns `{ lastTechHandoff }` when GATE_FAST_COMPLETE_PHASE1 is live
- * and an eligible visit has a prior note, or `{}` when off/absent/ineligible.
+ * routes. Returns `{ lastTechHandoff, hotspotMemory, customerRequest, recentCustomerComms }`
+ * when GATE_FAST_COMPLETE_PHASE1 is live, or `{}` when off/absent/ineligible.
  */
 async function handoffContextField(knex, contextOrService, explicitServiceLine = null) {
   if (featureGates.fastCompletePhase1Live?.() !== true) return {};
@@ -296,13 +328,17 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
   if (!service?.customerId) return {};
   const serviceLine = explicitServiceLine || detectServiceLine(service.serviceType || '');
   try {
-    return await loadPhase2VisitContext(knex, service, serviceLine, {
-      loadPage: loadHandoffCandidatePage,
-      matchesLine: matchesHandoffServiceLine,
-      summarize: summarizeHandoffNote,
-      shortDate: formatShortDate,
-      loadHandoff: loadLastTechHandoff,
-    });
+    const [phase2, recentComms] = await Promise.all([
+      loadPhase2VisitContext(knex, service, serviceLine, {
+        loadPage: loadHandoffCandidatePage,
+        matchesLine: matchesHandoffServiceLine,
+        summarize: summarizeHandoffNote,
+        shortDate: formatShortDate,
+        loadHandoff: loadLastTechHandoff,
+      }),
+      loadRecentCustomerCommsField(knex, service),
+    ]);
+    return { ...phase2, ...recentComms };
   } catch (err) {
     logger.warn(`[closeout-handoff] unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
     return {};
