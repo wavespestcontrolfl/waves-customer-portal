@@ -286,13 +286,14 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(res).toEqual({ skipped: 'tech_day_cap' });
   });
 
-  test('records shadow campaign & offers under advisory phone locks, rechecks cooldown in trx, and NEVER throws on DB errors', async () => {
+  test('records shadow campaign & offers under canonical occupancy/tech-day/sms_offers locks, rechecks slot & cooldown in trx, and NEVER throws', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live'; // Slice 1 still writes shadow only, zero sends
     const burstRecheck = makeChain(['job-9']);
     const cooldownRecheck = makeChain([{ phone_last10: '9415550222', customer_id: 'cust-2' }]); // concurrently claimed!
+    const smsOfferRecheck = makeChain(['9415550333']); // competing sms_offers opened concurrently!
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const offerInsert = makeChain([]);
-    const trxCalls = [burstRecheck, cooldownRecheck, campInsert, offerInsert];
+    const trxCalls = [burstRecheck, cooldownRecheck, smsOfferRecheck, campInsert, offerInsert];
     const trx = jest.fn(() => trxCalls.shift());
     trx.raw = jest.fn(async () => ({}));
     const calls = [
@@ -308,11 +309,12 @@ describe('onVisitCancelledForAutofill guards', () => {
     conn.transaction = jest.fn(async (cb) => cb(trx));
 
     const now = new Date('2026-12-18T15:00:00.000Z');
+    const workableSpy = jest.fn(async () => ({ ok: true }));
     const res = await cancelAutofill.onVisitCancelledForAutofill('job-9', {
       conn,
       now,
       deps: {
-        isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })),
+        isSlotWorkableAndOpen: workableSpy,
         findCandidates: jest.fn(async () => [
           {
             customerId: 'cust-1', scheduledServiceId: 'svc-1', phoneLast10: '9415550111',
@@ -324,10 +326,17 @@ describe('onVisitCancelledForAutofill guards', () => {
             fromDate: '2026-12-24', fromStart: '14:00', addedDriveMin: 8,
             visitSnapshot: { date: '2026-12-24', start: '14:00', end: '15:00', status: 'confirmed' },
           },
+          {
+            customerId: 'cust-3', scheduledServiceId: 'svc-3', phoneLast10: '9415550333',
+            fromDate: '2026-12-24', fromStart: '15:00', addedDriveMin: 9,
+            visitSnapshot: { date: '2026-12-24', start: '15:00', end: '16:00', status: 'confirmed' },
+          },
         ]),
       },
     });
     expect(res).toEqual({ mode: 'shadow', campaignId: 'camp-99', offerCount: 1 });
+    expect(workableSpy).toHaveBeenCalledTimes(2); // initial check + locked recheck inside trx!
+    expect(trx.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['sms_offers', '9415550111']);
     expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['p:9415550111']);
     expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', slot_date: '2026-12-22', slot_start: '10:00' });
     expect(offerInsert._state.inserts[0]).toMatchObject({ campaign_id: 'camp-99', status: 'shadow', phone_last10: '9415550111' });
@@ -389,8 +398,8 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
 
     const calls = [
       makeChain([{ phone_last10: '9415550006', customer_id: 'cust-6' }]), // recent autofill cooldown
-      makeChain([{ phone: '9415550001' }]), // cancelling customer's phones (blocks spouse sharing phone!)
       makeChain(['9415550007']), // open sms_offers
+      makeChain([{ phone: '9415550001' }]), // cancelling customer's phones (blocks spouse sharing phone!)
       makeChain([
         { customer_id: 'cust-8', sms_enabled: false, appointment_notify_primary: true },
         { customer_id: 'cust-14', sms_enabled: true, appointment_notify_primary: false },
