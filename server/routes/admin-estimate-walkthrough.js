@@ -36,21 +36,21 @@ function readSinglePhoto(req, res, next) {
   });
 }
 
-function handleError(err, res, next, context) {
+function handleError(err, req, res, context) {
   if (err?.isOperational) return res.status(err.statusCode || 400).json({ error: err.message });
-  logger.error(`[admin-estimate-walkthrough] ${context} failed: ${err.message}`);
-  return next(err);
+  logger.error(`[admin-estimate-walkthrough] ${context} failed estimate=${req.params?.id || 'n/a'} code=${err?.code || 'error'}`);
+  return res.status(500).json({ error: 'Could not complete walkthrough photo request.' });
 }
 
-router.get('/:id/walkthrough-photos', ...adminOnly, async (req, res, next) => {
+router.get('/:id/walkthrough-photos', ...adminOnly, async (req, res) => {
   try {
     return res.json(await listWalkthroughPhotos(req.params.id));
   } catch (err) {
-    return handleError(err, res, next, 'list');
+    return handleError(err, req, res, 'list');
   }
 });
 
-router.post('/:id/walkthrough-photos', ...adminOnly, readSinglePhoto, async (req, res, next) => {
+router.post('/:id/walkthrough-photos', ...adminOnly, readSinglePhoto, async (req, res) => {
   try {
     if (!req.file?.buffer) {
       return res.status(400).json({ error: 'Select a photo to upload.' });
@@ -66,11 +66,11 @@ router.post('/:id/walkthrough-photos', ...adminOnly, readSinglePhoto, async (req
     });
     return res.status(201).json({ photo });
   } catch (err) {
-    return handleError(err, res, next, 'upload');
+    return handleError(err, req, res, 'upload');
   }
 });
 
-router.put('/:id/walkthrough-photos/order', ...adminOnly, async (req, res, next) => {
+router.put('/:id/walkthrough-photos/order', ...adminOnly, async (req, res) => {
   try {
     const result = await reorderWalkthroughPhotos({
       estimateId: req.params.id,
@@ -78,20 +78,20 @@ router.put('/:id/walkthrough-photos/order', ...adminOnly, async (req, res, next)
     });
     return res.json(result);
   } catch (err) {
-    return handleError(err, res, next, 'reorder');
+    return handleError(err, req, res, 'reorder');
   }
 });
 
-router.post('/:id/walkthrough-photos/publish', ...adminOnly, async (req, res, next) => {
+router.post('/:id/walkthrough-photos/publish', ...adminOnly, async (req, res) => {
   try {
     const result = await publishWalkthroughPhotos(req.params.id);
     return res.json(result);
   } catch (err) {
-    return handleError(err, res, next, 'publish');
+    return handleError(err, req, res, 'publish');
   }
 });
 
-router.patch('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res, next) => {
+router.patch('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res) => {
   try {
     const photo = await updateWalkthroughPhoto({
       estimateId: req.params.id,
@@ -100,11 +100,11 @@ router.patch('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res, 
     });
     return res.json({ photo });
   } catch (err) {
-    return handleError(err, res, next, 'update');
+    return handleError(err, req, res, 'update');
   }
 });
 
-router.delete('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res, next) => {
+router.delete('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res) => {
   try {
     const result = await deleteWalkthroughPhoto({
       estimateId: req.params.id,
@@ -112,7 +112,7 @@ router.delete('/:id/walkthrough-photos/:photoId', ...adminOnly, async (req, res,
     });
     return res.json(result);
   } catch (err) {
-    return handleError(err, res, next, 'delete');
+    return handleError(err, req, res, 'delete');
   }
 });
 

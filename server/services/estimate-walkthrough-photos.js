@@ -7,7 +7,7 @@ const logger = require('./logger');
 const PhotoService = require('./photos');
 const { convertHeicToJpeg, MAX_HEIC_BYTES } = require('./heic-to-jpeg');
 const {
-  ALLOWED_SERVICE_KEYS, deriveEstimateGuaranteeScope, cleanText, validateWalkthroughFields,
+  ALLOWED_SERVICE_KEYS, deriveEstimateGuaranteeScope, cleanText, validateWalkthroughFields, isWalkthroughItemSafe,
 } = require('./estimate-walkthrough-sanitizer');
 const {
   PHOTOS_TABLE, SNAPSHOTS_TABLE, PHOTO_ORDER, isUuid, operationalError,
@@ -106,12 +106,26 @@ async function loadEstimateOrThrow(estimateId, knex = db, { forUpdate = false } 
   return estimate;
 }
 
-function countLivePublished(snapshot, ownedRows, estimate) {
-  if (!snapshot || !holderMatches(snapshot, estimate) || !sameHome(snapshot.address, estimate.address)) return 0;
+function snapshotIsFresh(snapshot, estimate) {
+  const copyMs = snapshot?.delivered_at ? new Date(snapshot.delivered_at).getTime() : NaN;
+  if (!Number.isFinite(copyMs)) return false;
+  const latestRaw = parseJson(estimate.estimate_data)?.deliveryState?.lastDeliveredAt;
+  const latestMs = latestRaw ? new Date(latestRaw).getTime() : NaN;
+  return !Number.isFinite(latestMs) || copyMs >= latestMs;
+}
+
+function livePublishedInfo(snapshot, ownedRows, estimate) {
+  if (!snapshot || !snapshotIsFresh(snapshot, estimate) || !holderMatches(snapshot, estimate) || !sameHome(snapshot.address, estimate.address)) {
+    return { publishedCount: 0, publishedAt: null };
+  }
   const parsed = parseJson(snapshot.snapshot, []);
-  if (!Array.isArray(parsed)) return 0;
+  if (!Array.isArray(parsed)) return { publishedCount: 0, publishedAt: null };
+  const estimateScope = deriveEstimateGuaranteeScope(estimate);
   const visibleKeys = new Map(ownedRows.filter((r) => r.visible_to_customer !== false).map((r) => [r.id, r.s3_key]));
-  return parsed.filter((item) => item?.id && item?.s3Key && visibleKeys.get(item.id) === item.s3Key).length;
+  const publishedCount = parsed.filter((item) => (
+    item?.id && item?.s3Key && visibleKeys.get(item.id) === item.s3Key && isWalkthroughItemSafe(item, { estimateScope })
+  )).length;
+  return { publishedCount, publishedAt: publishedCount > 0 ? (snapshot.frozen_at || snapshot.delivered_at || null) : null };
 }
 
 async function listWalkthroughPhotos(estimateId, { knex = db } = {}) {
@@ -122,14 +136,15 @@ async function listWalkthroughPhotos(estimateId, { knex = db } = {}) {
   ]);
   const ownedRows = rows.filter((row) => rowOwnedForEstimate(row, estimate));
   const photos = await Promise.all(ownedRows.map(shapeAdminPhoto));
+  const { publishedCount, publishedAt } = livePublishedInfo(snapshot, ownedRows, estimate);
   return {
     enabled: walkthroughPhotosEnabled(),
     aiEnabled: walkthroughAiEnabled(),
     maxPhotos: MAX_PHOTOS_PER_ESTIMATE,
     allowedServiceKeys: ALLOWED_SERVICE_KEYS,
     photos,
-    publishedCount: countLivePublished(snapshot, ownedRows, estimate),
-    publishedAt: snapshot?.frozen_at || snapshot?.delivered_at || null,
+    publishedCount,
+    publishedAt,
     canPublish: ['sent', 'viewed'].includes(String(estimate.status || '').toLowerCase()),
   };
 }
