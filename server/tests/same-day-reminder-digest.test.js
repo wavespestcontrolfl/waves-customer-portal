@@ -102,6 +102,10 @@ function mockDbFor({ servicesById = {}, lockedRows = null, deliveredAuditRows = 
               appointment_time: svc._apptTime || '2026-12-16T17:00:00.000Z',
               status: svc.status || 'confirmed',
               visit_id: svc.visit_id ?? null,
+              property_id: svc.property_id ?? null,
+              service_address_line1: svc.service_address_line1 ?? null,
+              service_address_line2: svc.service_address_line2 ?? null,
+              service_address_zip: svc.service_address_zip ?? null,
               is_held: svc.is_held === true,
             };
           });
@@ -921,6 +925,50 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
       },
     });
     expect(recoverSpy).not.toHaveBeenCalled();
+
+    // 5. Re-armed reminder (updated_at newer than old digest sent_at) is NOT suppressed by obsolete digest evidence
+    const rRearmed = makeReminder({ id: 'ar-rearm', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z', updated_at: '2026-12-13T16:00:00.000Z' });
+    const { updates: uRearm } = mockDbFor({
+      servicesById: { 'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-rearm', _apptTime: rRearmed.appointment_time }) },
+      deliveredAuditRows: [{
+        customer_id: 'cust-1',
+        sent_at: '2026-12-13T12:00:00.000Z',
+        metadata: { digest_members: [{ scheduled_service_id: 'svc-1', rendered_slot_ms: new Date(rRearmed.appointment_time).getTime() }] },
+      }],
+    });
+    const resRearm = await runSameDayReminderDigests({
+      reminders: [rRearmed], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hZip,
+    });
+    expect(uRearm).toHaveLength(0);
+    expect(resRearm.handled72.size).toBe(0);
+
+    // 6. Bounce recovery DB lookup failure hands off to office and continues recovering remaining members
+    const recoverOk = jest.fn(async () => {});
+    const bounceHandoff = jest.fn(async () => true);
+    db.mockImplementation((table) => ({
+      where(obj) { this._sid = obj?.scheduled_service_id || obj?.id; return this; },
+      first: jest.fn(async () => {
+        if (this._sid === 'svc-err') throw new Error('db timeout');
+        return table === 'appointment_reminders'
+          ? { scheduled_service_id: 'svc-ok', customer_id: 'cust-1', appointment_time: slotOrig.toISOString(), service_type: 'Quarterly Pest', cancelled: false }
+          : { id: 'svc-ok', status: 'confirmed', is_held: false };
+      }),
+    }));
+    await recoverBouncedDigestSms({
+      audit: { metadata: { digest_members: [{ scheduled_service_id: 'svc-err', rendered_slot_ms: slotOrig.getTime() }, { scheduled_service_id: 'svc-ok', rendered_slot_ms: slotOrig.getTime() }] } },
+      kind: '24h', customerId: 'cust-1',
+      helpers: {
+        heldColumn: () => ['is_held'], rowIsHeld: () => false,
+        REMINDER_BLOCKING_STATUSES: new Set(['cancelled']),
+        bouncedOccurrenceDate: () => '2026-12-16',
+        smsServiceLabelStored: (s) => s,
+        recoverBouncedNotice: recoverOk,
+        handOffToOffice: bounceHandoff,
+      },
+    });
+    expect(bounceHandoff).toHaveBeenCalledTimes(1);
+    expect(recoverOk).toHaveBeenCalledTimes(1);
   });
 
   test('preDispatchCheck reloads fresh customer and aborts if primary phone changed before handoff', async () => {

@@ -53,6 +53,18 @@ function multiPropertyAddressesDistinguishable(members) {
   return seenAddrByProp.size >= 2;
 }
 
+function computePropertyKey(svc, customer, address) {
+  if (svc?.property_id) return `prop:${svc.property_id}`;
+  const zip = String(effectiveServiceAddress(svc || {}, customer || {}).zip || '').trim().slice(0, 5);
+  return `addr:${String(address || '').toLowerCase()}|${zip}`;
+}
+
+function reminderFloorMs(r) {
+  const c = r?.created_at ? new Date(r.created_at).getTime() : 0;
+  const u = r?.updated_at ? new Date(r.updated_at).getTime() : 0;
+  return Math.max(Number.isFinite(c) ? c : 0, Number.isFinite(u) ? u : 0);
+}
+
 function recipientPhonesKey(allowedContacts, lastTenDigits) {
   return [...new Set((allowedContacts || []).map((c) => lastTenDigits(c?.phone)).filter(Boolean))].sort().join(',');
 }
@@ -165,13 +177,11 @@ async function evaluateMemberEligibility({ entry, customer, tier, now, helpers }
   );
   const recipientKey = recipientPhonesKey(allowedContacts, helpers.lastTenDigits);
   if (!recipientKey) return null;
-  const effAddr = effectiveServiceAddress(svc, customer);
   const address = formatDigestAddress(svc, customer);
-  const zip = String(effAddr.zip || '').trim().slice(0, 5);
   return {
     r, svc, prefs, apptTime, recipientKey, address,
     hoursUntil: (apptTime.getTime() - now.getTime()) / 3600000,
-    propertyKey: svc.property_id ? `prop:${svc.property_id}` : `addr:${address.toLowerCase()}|${zip}`,
+    propertyKey: computePropertyKey(svc, customer, address),
   };
 }
 
@@ -200,14 +210,14 @@ async function enrichBucketCopy(tier, sorted, helpers) {
   return { multiProperty: new Set(sorted.map((m) => m.propertyKey)).size >= 2, lawnPrepLine };
 }
 
-async function verifyOwnedMembersUnderLock(trx, customerId, sorted, tier, now, helpers) {
+async function verifyOwnedMembersUnderLock(trx, customer, sorted, tier, now, helpers) {
   const sentCol = tier === '72h' ? 'reminder_72h_sent' : 'reminder_24h_sent';
   const rows = await trx('appointment_reminders as ar')
     .join('scheduled_services as ss', 'ss.id', 'ar.scheduled_service_id')
     .whereIn('ar.id', sorted.map((m) => m.r.id))
     .where({
-      'ar.customer_id': customerId,
-      'ss.customer_id': customerId,
+      'ar.customer_id': customer.id,
+      'ss.customer_id': customer.id,
       'ar.cancelled': false,
       'ar.confirmation_sent': true,
       'ar.windows_preclosed': false,
@@ -215,13 +225,19 @@ async function verifyOwnedMembersUnderLock(trx, customerId, sorted, tier, now, h
       [`ar.${sentCol}`]: false,
     })
     .where(function notMoveHeld() { this.whereNull('ar.move_hold_until').orWhere('ar.move_hold_until', '<', now); })
-    .select('ar.id', 'ar.appointment_time', 'ss.status', 'ss.visit_id', ...helpers.heldColumn().map((c) => `ss.${c}`));
+    .select(
+      'ar.id', 'ar.appointment_time', 'ss.status', 'ss.visit_id', 'ss.property_id',
+      'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_zip',
+      ...helpers.heldColumn().map((c) => `ss.${c}`),
+    );
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   for (const m of sorted) {
     const fresh = byId.get(String(m.r.id));
     if (!fresh || fresh.visit_id != null || helpers.rowIsHeld(fresh)) return false;
     if (helpers.REMINDER_BLOCKING_STATUSES.has(String(fresh.status || '').toLowerCase())) return false;
     if (new Date(fresh.appointment_time).getTime() !== m.apptTime.getTime()) return false;
+    const freshAddr = formatDigestAddress(fresh, customer);
+    if (freshAddr !== m.address || computePropertyKey(fresh, customer, freshAddr) !== m.propertyKey) return false;
   }
   return true;
 }
@@ -235,12 +251,14 @@ async function findAlreadyDeliveredDigestIds(trx, customerId, sorted, tier) {
     .whereRaw("jsonb_exists(metadata, 'digest_members')")
     .orderBy('sent_at', 'desc')
     .limit(10)
-    .select('metadata');
+    .select('sent_at', 'metadata');
   const delivered = new Set();
   for (const row of rows || []) {
+    const sentAtMs = row?.sent_at ? new Date(row.sent_at).getTime() : 0;
     const list = row?.metadata?.digest_members;
     if (!Array.isArray(list)) continue;
     for (const m of sorted) {
+      if (sentAtMs && sentAtMs < reminderFloorMs(m.r)) continue;
       if (list.some((e) => String(e?.scheduled_service_id) === String(m.r.scheduled_service_id) && Number(e?.rendered_slot_ms ?? e?.guard_slot_ms) === m.apptTime.getTime())) {
         delivered.add(m.r.id);
       }
@@ -270,12 +288,12 @@ async function recheckOneMemberAtHandoff({ m, freshCustomer, tier, expectedKey, 
 
 async function recheckDigestAtHandoff({ trx, customer, sorted, tier, helpers }) {
   try {
-    if (!(await verifyOwnedMembersUnderLock(trx, customer.id, sorted, tier, new Date(), helpers))) {
-      return { ok: false, code: 'MOVE_HOLD', reason: 'Digest member changed before provider handoff' };
-    }
     const { customer: freshCustomer } = await helpers.getCustomerAndTech(customer.id, null);
     if (!freshCustomer || String(freshCustomer.line_type || '').toLowerCase() === 'landline') {
       return { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'Customer unavailable or landline before handoff' };
+    }
+    if (!(await verifyOwnedMembersUnderLock(trx, freshCustomer, sorted, tier, new Date(), helpers))) {
+      return { ok: false, code: 'MOVE_HOLD', reason: 'Digest member changed before provider handoff' };
     }
     const expectedKey = sorted[0].recipientKey;
     for (const m of sorted) {
@@ -315,10 +333,12 @@ async function recordDigestSent({ tier, customer, sorted, sendOutcome, apptDateE
     await helpers.dispatchVisitOnlyLeg({ kind: tier, customerId: customer.id, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...baseServed] });
   }
   const unreached = Array.isArray(sendOutcome.failedRecipients) ? sendOutcome.failedRecipients.length : 0;
-  if (unreached > 0 || sendOutcome.windowHeldAny === true) {
+  const servedKey = recipientPhonesKey(baseServed.map((phone) => ({ phone })), helpers.lastTenDigits);
+  const missingRecipients = Boolean(sorted[0]?.recipientKey && servedKey && servedKey !== sorted[0].recipientKey);
+  if (unreached > 0 || sendOutcome.windowHeldAny === true || missingRecipients) {
     await helpers.handOffToOffice(
       `Combined ${tier} reminder partially delivered`,
-      `A combined ${tier} reminder text for customer ${customer.id} on ${apptDateET} reached one contact but not all contacts (${unreached} failed, windowHeld=${sendOutcome.windowHeldAny === true}) - check Messages before resending.`,
+      `A combined ${tier} reminder text for customer ${customer.id} on ${apptDateET} reached one contact but not all contacts (${unreached} failed, windowHeld=${sendOutcome.windowHeldAny === true}, incomplete=${missingRecipients}) - check Messages before resending.`,
     );
   }
 }
@@ -339,7 +359,7 @@ async function finalizeDigestOutcome({ outcome, reconciledIds, tier, customer, s
 }
 
 async function runLockedDigestAttempt({ trx, tier, customer, sorted, copy, sampleBody, sendOutcome, state, helpers }) {
-  if (!(await verifyOwnedMembersUnderLock(trx, customer.id, sorted, tier, new Date(), helpers))) { state.outcome = 'fenced'; return; }
+  if (!(await verifyOwnedMembersUnderLock(trx, customer, sorted, tier, new Date(), helpers))) { state.outcome = 'fenced'; return; }
   const alreadyDelivered = await findAlreadyDeliveredDigestIds(trx, customer.id, sorted, tier);
   if (alreadyDelivered.size > 0) {
     await markBucketSentUnderLock(trx, customer.id, sorted.filter((m) => alreadyDelivered.has(m.r.id)), tier);
@@ -422,15 +442,18 @@ async function processCustomerDayGroup({ entries, tier, now, results, handledSet
   }
 }
 
-function deliveredDigestKeySet(rows) {
-  const keys = new Set();
+function deliveredDigestLatestSentMap(rows) {
+  const latestByKey = new Map();
   for (const row of rows || []) {
+    const sentAtMs = row?.sent_at ? new Date(row.sent_at).getTime() : Number.MAX_SAFE_INTEGER;
     for (const m of row?.metadata?.digest_members || []) {
       const slot = Number(m?.rendered_slot_ms ?? m?.guard_slot_ms);
-      if (m?.scheduled_service_id && Number.isFinite(slot)) keys.add(`${row.customer_id}|${m.scheduled_service_id}|${slot}`);
+      if (!m?.scheduled_service_id || !Number.isFinite(slot)) continue;
+      const key = `${row.customer_id}|${m.scheduled_service_id}|${slot}`;
+      if ((latestByKey.get(key) || 0) < sentAtMs) latestByKey.set(key, sentAtMs);
     }
   }
-  return keys;
+  return latestByKey;
 }
 
 async function reconcilePriorDeliveredDigests({ groups, tier, now, handledSet }) {
@@ -444,11 +467,14 @@ async function reconcilePriorDeliveredDigests({ groups, tier, now, handledSet })
     .where('sent_at', '>=', new Date(now.getTime() - 5 * 86400000))
     .whereRaw("provider_message_id ~ '^(SM|MM)'")
     .whereRaw("jsonb_exists(metadata, 'digest_members')")
-    .select('customer_id', 'metadata');
-  const deliveredKeys = deliveredDigestKeySet(rows);
-  if (!deliveredKeys.size) return;
+    .select('customer_id', 'sent_at', 'metadata');
+  const latestSent = deliveredDigestLatestSentMap(rows);
+  if (!latestSent.size) return;
   for (const [key, entries] of groups.entries()) {
-    const matched = entries.filter((e) => deliveredKeys.has(`${e.r.customer_id}|${e.r.scheduled_service_id}|${e.apptTime.getTime()}`));
+    const matched = entries.filter((e) => {
+      const sentAtMs = latestSent.get(`${e.r.customer_id}|${e.r.scheduled_service_id}|${e.apptTime.getTime()}`);
+      return sentAtMs != null && sentAtMs >= reminderFloorMs(e.r);
+    });
     if (!matched.length) continue;
     await markBucketSentUnderLock(db, matched[0].r.customer_id, matched, tier);
     markAllHandled(matched, handledSet);
@@ -485,29 +511,32 @@ async function applySameDayDigestPass({ reminders, now, results, helpers }) {
     : { ...r, ...(handled72.has(r.id) ? { reminder_72h_sent: true } : {}), ...(handled24.has(r.id) ? { reminder_24h_sent: true } : {}) }));
 }
 
+function bouncedMemberMatchesAppt(member, apptTime, bouncedOccurrenceDate) {
+  const renderedSlot = Number(member?.rendered_slot_ms);
+  if (member?.rendered_slot_ms != null && Number.isFinite(renderedSlot)) return apptTime.getTime() === renderedSlot;
+  const textedDate = bouncedOccurrenceDate(member);
+  return !textedDate || etDateString(apptTime) === textedDate;
+}
+
 async function recoverOneBouncedDigestMember({ member, baseMeta, audit, kind, customerId, helpers }) {
   const sid = member?.scheduled_service_id;
   if (!sid) return;
-  const row = await db('appointment_reminders').where({ scheduled_service_id: sid, customer_id: customerId }).first().catch(() => null);
-  if (!row || row.cancelled) return;
-  const svc = await db('scheduled_services')
-    .where({ id: sid, customer_id: customerId })
-    .first('id', 'status', ...helpers.heldColumn())
-    .catch(() => null);
-  if (!svc || helpers.rowIsHeld(svc) || helpers.REMINDER_BLOCKING_STATUSES.has(String(svc.status || '').toLowerCase())) return;
-  const apptTime = new Date(row.appointment_time);
-  const renderedSlot = Number(member?.rendered_slot_ms);
-  if (member?.rendered_slot_ms != null && Number.isFinite(renderedSlot)) {
-    if (apptTime.getTime() !== renderedSlot) return;
-  } else {
-    const textedDate = helpers.bouncedOccurrenceDate(member);
-    if (textedDate && etDateString(apptTime) !== textedDate) return;
+  try {
+    const row = await db('appointment_reminders').where({ scheduled_service_id: sid, customer_id: customerId }).first();
+    if (!row || row.cancelled) return;
+    const svc = await db('scheduled_services').where({ id: sid, customer_id: customerId }).first('id', 'status', ...helpers.heldColumn());
+    if (!svc || helpers.rowIsHeld(svc) || helpers.REMINDER_BLOCKING_STATUSES.has(String(svc.status || '').toLowerCase())) return;
+    const apptTime = new Date(row.appointment_time);
+    if (!bouncedMemberMatchesAppt(member, apptTime, helpers.bouncedOccurrenceDate)) return;
+    await helpers.recoverBouncedNotice({
+      audit: { ...audit, metadata: { ...baseMeta, ...member, scheduled_service_id: sid } },
+      kind, customerId, scheduledServiceId: sid, apptTime,
+      serviceLabel: helpers.smsServiceLabelStored(row.service_type), cardHoldNote: null, emailIdempotencyKey: null,
+    });
+  } catch (err) {
+    logger.error(`[appt-remind] bounced ${kind} digest recovery lookup failed for customer ${customerId} visit ${sid}: ${err.message}`);
+    await helpers.handOffToOffice?.(`Bounced ${kind} reminder recovery failed`, `Could not verify visit ${sid} for customer ${customerId} after a bounced combined ${kind} reminder SMS - check Messages.`);
   }
-  await helpers.recoverBouncedNotice({
-    audit: { ...audit, metadata: { ...baseMeta, ...member, scheduled_service_id: sid } },
-    kind, customerId, scheduledServiceId: sid, apptTime,
-    serviceLabel: helpers.smsServiceLabelStored(row.service_type), cardHoldNote: null, emailIdempotencyKey: null,
-  });
 }
 
 async function recoverBouncedDigestSms({ audit, kind, customerId, helpers }) {

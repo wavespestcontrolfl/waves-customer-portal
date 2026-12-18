@@ -4336,7 +4336,7 @@ async function recoverBouncedReminderEmail({ audit, kind, customerId, scheduledS
   if (await require('./same-day-reminder-digest').recoverBouncedDigestSms({
     audit, kind, customerId,
     helpers: {
-      REMINDER_BLOCKING_STATUSES, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice,
+      REMINDER_BLOCKING_STATUSES, bouncedOccurrenceDate, smsServiceLabelStored, recoverBouncedNotice, handOffToOffice,
       heldColumn: () => require('./visit-hold').heldColumn(),
       rowIsHeld: (svc) => require('./visit-hold').rowIsHeld(svc),
     },

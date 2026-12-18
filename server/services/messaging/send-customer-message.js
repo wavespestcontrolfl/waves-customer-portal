@@ -111,7 +111,9 @@ async function appointmentMoveHeld(input) {
   // rendered-slot ABA comparison, and a hold RE-READ after the slot/visit
   // awaits. Fail closed inside the helper.
   const { appointmentSendHeld } = require('../visit-groups');
-  if (await appointmentSendHeld(input.appointmentId, Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : null)) {
+  const guardSlot = Number(input.metadata?.guard_slot_ms);
+  const primarySlot = Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : (Number.isFinite(guardSlot) ? guardSlot : null);
+  if (await appointmentSendHeld(input.appointmentId, primarySlot)) {
     return true;
   }
   const digestMembers = input.metadata?.digest_members;
