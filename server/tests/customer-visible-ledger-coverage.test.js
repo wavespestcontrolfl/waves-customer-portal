@@ -112,52 +112,72 @@ describe('customer_visible direct_sdk ledger closure', () => {
     });
   });
 
-  describe('tree_shrub Gemini + Claude legs', () => {
+  describe('tree_shrub Gemini + OpenAI guarded chain', () => {
     const origGem = process.env.GEMINI_API_KEY;
-    const origAnth = process.env.ANTHROPIC_API_KEY;
+    const origOai = process.env.OPENAI_API_KEY;
     const origFetch = global.fetch;
 
     afterEach(() => {
       if (origGem === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = origGem;
-      if (origAnth === undefined) delete process.env.ANTHROPIC_API_KEY;
-      else process.env.ANTHROPIC_API_KEY = origAnth;
+      if (origOai === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = origOai;
       global.fetch = origFetch;
       jest.resetModules();
     });
 
-    test('records Gemini miss and Claude fallback under laneId tree_shrub', async () => {
+    test('records Gemini schema miss and OpenAI Sol fallback under laneId tree_shrub', async () => {
       process.env.GEMINI_API_KEY = 'test-gemini';
-      process.env.ANTHROPIC_API_KEY = 'test-anth';
+      process.env.OPENAI_API_KEY = 'test-oai';
       jest.resetModules();
-      const mockLedgerCall = jest.fn((p, m, fn) => fn());
-      const mockLedgerCallRejected = jest.fn();
-      const mockCreate = jest.fn().mockResolvedValue({
-        content: [{
-          type: 'text',
-          text: JSON.stringify({
-            foliage_fullness: 85, leaf_color_vigor: 80,
-            pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none',
-            observations: 'Full, vibrant hedges with no visible pest or disease signals.',
-          }),
-        }],
-        stop_reason: 'end_turn',
-      });
-      jest.doMock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockCreate } })));
-      jest.doMock('../services/llm-dispatch-metrics', () => ({ ledgerCall: mockLedgerCall, ledgerCallRejected: mockLedgerCallRejected }));
-      jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-      global.fetch = jest.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }),
+      const mockRecordCall = jest.fn(() => 'call-ts-1');
+      const mockFailCall = jest.fn();
+      const mockRecordDispatch = jest.fn();
+      jest.doMock('../services/llm-dispatch-metrics', () => ({
+        recordCall: mockRecordCall,
+        failCall: mockFailCall,
+        recordDispatch: mockRecordDispatch,
+        recordedPolicyLabel: (p) => p?.name || 'treeShrubAssessment',
+        ledgerCall: jest.fn((p, m, fn) => fn()),
+        ledgerCallRejected: jest.fn(),
       }));
+      jest.doMock('../services/llm/circuit-breaker', () => ({
+        beforeAttempt: () => ({ allow: true, disabled: false }),
+        afterAttempt: jest.fn(),
+        releaseReservation: jest.fn(),
+        providerCredential: (provider) => (provider === 'gemini' ? 'test-gemini' : provider === 'openai' ? 'test-oai' : null),
+      }));
+      jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+      global.fetch = jest.fn(async (url) => {
+        if (String(url).includes('openai.com')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              id: 'resp_ts_fallback',
+              model: 'gpt-6.2-sol',
+              status: 'completed',
+              output_text: JSON.stringify({
+                foliage_fullness: 85, leaf_color_vigor: 80,
+                pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none',
+                observations: 'Full, vibrant hedges with no visible pest or disease signals.',
+              }),
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{}' }] } }] }),
+        };
+      });
 
       const ts = require('../services/tree-shrub-assessment');
       const result = await ts.analyzePhoto('AA==', 'image/jpeg');
-      expect(result.claude).toBeTruthy();
-      expect(mockLedgerCall).toHaveBeenCalledWith('gemini', expect.any(String), expect.any(Function), { laneId: 'tree_shrub' });
-      expect(mockLedgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'schema_invalid');
-      expect(mockLedgerCall).toHaveBeenCalledWith('anthropic', expect.any(String), expect.any(Function), { laneId: 'tree_shrub' });
+      expect(result.openai).toBeTruthy();
+      expect(mockRecordCall).toHaveBeenCalledWith(expect.objectContaining({ provider: 'gemini', laneId: 'tree_shrub' }));
+      expect(mockFailCall).toHaveBeenCalledWith('call-ts-1', 'schema_invalid:tree_shrub', { validator: true });
+      expect(mockRecordCall).toHaveBeenCalledWith(expect.objectContaining({ provider: 'openai', laneId: 'tree_shrub' }));
     });
   });
 
@@ -499,71 +519,92 @@ describe('customer_visible direct_sdk ledger closure', () => {
     });
 
     test('malformed non-array Gemini candidates object is rejected as a miss and triggers fallback across pest_id, lawn_assess, and tree_shrub', async () => {
+      const prevOai = process.env.OPENAI_API_KEY;
       process.env.GEMINI_API_KEY = 'test-gemini';
       process.env.ANTHROPIC_API_KEY = 'test-anth';
+      process.env.OPENAI_API_KEY = 'test-oai';
       delete process.env.GEMINI_VISION_MODEL;
       delete process.env.GEMINI_VISION_FALLBACK_MODEL;
       delete process.env.MODEL_GEMINI_VISION;
       delete process.env.MODEL_GEMINI_VISION_FALLBACK;
-      jest.resetModules();
-      const mockLedgerCall = jest.fn((p, m, fn) => fn());
-      const mockLedgerCallRejected = jest.fn();
-      const validScores = JSON.stringify({
-        pest_key: 'fire_ant',
-        category: 'ants',
-        confidence: 'high',
-        confidence_score: 0.95,
-        visual_notes: 'Red ants.',
-        turf_density: 82,
-        weed_coverage: 6,
-        color_health: 8,
-        fungal_activity: 'none',
-        insect_damage: 'none',
-        drought_stress: 'none',
-        mechanical_damage: 'none',
-        thatch_visibility: 'low',
-        grass_type: 'st_augustine',
-        overwatering_signal: false,
-        foliage_fullness: 85,
-        leaf_color_vigor: 80,
-        pest_signals: 'none',
-        disease_signals: 'none',
-        water_heat_stress: 'none',
-        pruning_mechanical: 'none',
-        observations: 'Healthy turf and foliage with no visible stress.',
-      });
-      const mockCreate = jest.fn().mockResolvedValue({
-        content: [{ type: 'text', text: validScores }],
-        stop_reason: 'end_turn',
-      });
-      jest.doMock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockCreate } })));
-      jest.doMock('../services/llm-dispatch-metrics', () => ({
-        ledgerCall: mockLedgerCall,
-        ledgerCallRejected: mockLedgerCallRejected,
-        recordCall: jest.fn(() => null),
-        failCall: jest.fn(),
-        recordDispatch: jest.fn(),
-        recordedPolicyLabel: jest.fn(() => 'photoIdVision'),
-      }));
-      jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-      global.fetch = jest.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          candidates: { 0: { content: { parts: [{ text: validScores }] } } },
-        }),
-      }));
+      try {
+        jest.resetModules();
+        const mockLedgerCall = jest.fn((p, m, fn) => fn());
+        const mockLedgerCallRejected = jest.fn();
+        const validScores = JSON.stringify({
+          pest_key: 'fire_ant',
+          category: 'ants',
+          confidence: 'high',
+          confidence_score: 0.95,
+          visual_notes: 'Red ants.',
+          turf_density: 82,
+          weed_coverage: 6,
+          color_health: 8,
+          fungal_activity: 'none',
+          insect_damage: 'none',
+          drought_stress: 'none',
+          mechanical_damage: 'none',
+          thatch_visibility: 'low',
+          grass_type: 'st_augustine',
+          overwatering_signal: false,
+          foliage_fullness: 85,
+          leaf_color_vigor: 80,
+          pest_signals: 'none',
+          disease_signals: 'none',
+          water_heat_stress: 'none',
+          pruning_mechanical: 'none',
+          observations: 'Healthy turf and foliage with no visible stress.',
+        });
+        const mockCreate = jest.fn().mockResolvedValue({
+          content: [{ type: 'text', text: validScores }],
+          stop_reason: 'end_turn',
+        });
+        jest.doMock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockCreate } })));
+        jest.doMock('../services/llm-dispatch-metrics', () => ({
+          ledgerCall: mockLedgerCall,
+          ledgerCallRejected: mockLedgerCallRejected,
+          recordCall: jest.fn(() => null),
+          failCall: jest.fn(),
+          recordDispatch: jest.fn(),
+          recordedPolicyLabel: jest.fn(() => 'photoIdVision'),
+        }));
+        jest.doMock('../services/llm/circuit-breaker', () => ({
+          beforeAttempt: () => ({ allow: true, disabled: false }),
+          afterAttempt: jest.fn(),
+          releaseReservation: jest.fn(),
+          providerCredential: (provider) => (provider === 'gemini' ? 'test-gemini' : provider === 'openai' ? 'test-oai' : null),
+        }));
+        jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+        global.fetch = jest.fn(async (url) => {
+          if (String(url).includes('openai.com')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ id: 'resp_oai_fallback', model: 'gpt-6.2-sol', status: 'completed', output_text: validScores }),
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              candidates: { 0: { content: { parts: [{ text: validScores }] } } },
+            }),
+          };
+        });
 
-      const pest = require('../services/pest-identification');
-      const lawn = require('../services/lawn-assessment');
-      const ts = require('../services/tree-shrub-assessment');
-      expect((await pest.analyzePhoto('AA==', 'image/jpeg')).gemini).toBeNull();
-      const lawnRes = await lawn.analyzePhoto('AA==', 'image/jpeg');
-      const tsRes = await ts.analyzePhoto('AA==', 'image/jpeg');
-      expect(lawnRes.gemini).toBeNull();
-      expect(lawnRes.claude).toBeTruthy();
-      expect(tsRes.gemini).toBeNull();
-      expect(tsRes.claude).toBeTruthy();
+        const pest = require('../services/pest-identification');
+        const lawn = require('../services/lawn-assessment');
+        const ts = require('../services/tree-shrub-assessment');
+        expect((await pest.analyzePhoto('AA==', 'image/jpeg')).gemini).toBeNull();
+        const lawnRes = await lawn.analyzePhoto('AA==', 'image/jpeg');
+        const tsRes = await ts.analyzePhoto('AA==', 'image/jpeg');
+        expect(lawnRes.gemini).toBeNull();
+        expect(lawnRes.claude).toBeTruthy();
+        expect(tsRes.gemini).toBeNull();
+        expect(tsRes.openai).toBeTruthy();
+      } finally {
+        if (prevOai === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prevOai;
+      }
     });
   });
 });

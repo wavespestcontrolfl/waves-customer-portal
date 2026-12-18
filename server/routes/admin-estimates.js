@@ -4869,6 +4869,15 @@ router.get('/source-performance', async (req, res, next) => {
 // ambiguous" error, and every admin estimate search — by name, phone, or
 // address alike — 500'd instead of returning rows. Qualify anything added
 // here, even when the column is unique on `estimates` today.
+const ESTIMATE_SLUG_SEARCH_RE = /^#?est[-\s]+\d+(?:[-\s]+\d+)*$/i;
+
+function normalizedEstimateSlugSearch(search) {
+  if (typeof search !== 'string') return null;
+  const trimmed = search.trim();
+  if (!ESTIMATE_SLUG_SEARCH_RE.test(trimmed)) return null;
+  return trimmed.replace(/^#/, '').replace(/[\s-]+/g, '-');
+}
+
 function applyEstimateSearchFilter(query, search, selectedQuote) {
   if (selectedQuote !== undefined) {
     if (typeof selectedQuote !== 'string' || !ESTIMATE_UUID_RE.test(selectedQuote)) {
@@ -4877,9 +4886,11 @@ function applyEstimateSearchFilter(query, search, selectedQuote) {
     query = query.where('estimates.id', selectedQuote);
   }
   if (!search) return query;
-  return applyListSearch(query, search, {
+  const slugSearch = normalizedEstimateSlugSearch(search);
+  return applyListSearch(query, slugSearch || search, {
     nameExprs: ['estimates.customer_name'],
     textExprs: [
+      ...(slugSearch ? ['estimates.estimate_slug'] : []),
       'estimates.customer_name',
       'estimates.customer_phone',
       'estimates.customer_email',
@@ -5319,7 +5330,7 @@ router.get('/', async (req, res, next) => {
           ),
         } : null;
         return {
-          id: e.id, customerName: e.customer_name,
+          id: e.id, estimateSlug: e.estimate_slug || null, customerName: e.customer_name,
           customerId: e.customer_id,
           address: e.address,
           customerEmail: e.customer_email,

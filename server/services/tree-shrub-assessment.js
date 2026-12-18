@@ -2,14 +2,16 @@
  * Tree & Shrub Health Assessment Service
  *
  * Gemini-first vision analysis that scores landscape-plant health from the
- * visit's tree/shrub photos, mirroring lawn-assessment.js. Owner ruling
- * 2026-09-24: no more Claude+Gemini fan-out — analyzePhoto tries Gemini
- * first; Claude runs ONLY when Gemini returns nothing (HTTP/parse/empty/
- * schema-invalid miss). Produces the five customer-facing diagnosis
- * categories as 0-100 "health" scores (higher = healthier / fewer problem
- * signals), persists a tree_shrub_assessments row, and exposes the report
- * loader (buildTreeShrubAssessmentReportData) that shapes a stored assessment
- * into the payload buildTreeShrubReportV2 consumes.
+ * visit's tree/shrub photos, mirroring lawn-visit-assessment.js. Owner ruling
+ * 2026-12-18 ("go neon"): runs through the shared guarded dispatchWithFallback
+ * chain on TEXT_POLICIES.treeShrubAssessment — Gemini 4 Neon primary (30s hard
+ * deadline -> Gemini 3.8 Flash fast retry) -> GPT-6.2 Sol cross-provider
+ * backup — matching Lawn and all non-lawn service report photo analysis.
+ * Produces the five customer-facing diagnosis categories as 0-100 "health"
+ * scores (higher = healthier / fewer problem signals), persists a
+ * tree_shrub_assessments row, and exposes the report loader
+ * (buildTreeShrubAssessmentReportData) that shapes a stored assessment into
+ * the payload buildTreeShrubReportV2 consumes.
  *
  * GUARDRAIL: the vision models rate the SEVERITY of visible signals (none → severe);
  * we never ask them to "confirm" a pest or disease. Severity → health score is a
@@ -22,9 +24,8 @@ const Ajv = require('ajv');
 const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
-const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
-const { anthropicText, geminiText, geminiEnvelopeError, dispatchWithFallback } = require('./llm/call');
-const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
+const { dispatchWithFallback } = require('./llm/call');
+const { fastFlashRetryOptions } = require('./lawn-visit-assessment');
 const {
   TECH_FINDING_LABELS, PALM_CROWN_PROMPT_RULE, techFindingsCopyLive, normalizeTechFindings, editText,
   hideFrozenFindingsInScores, loadFrozenTechFindingsByRecord, withholdScores,
@@ -167,16 +168,12 @@ function validateTreeShrubReviewForReport(review, { serviceId } = {}) {
   return { ok: true, grounding };
 }
 
-let Anthropic;
-try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
-
 // Presigner for S3-backed photos (same view-URL helper the lawn report uses).
 let PhotoService = null;
 try { PhotoService = require('./photos'); } catch { PhotoService = null; }
 
-const GEMINI_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
-const GEMINI_VISION_MODEL = process.env.GEMINI_VISION_MODEL || MODELS.GEMINI_VISION_BEST;
-const GEMINI_VISION_FALLBACK_MODEL = MODELS.GEMINI_VISION_FALLBACK;
+const VISION_READ_TIMEOUT_MS = 75 * 1000;
+const VISION_MAX_OUTPUT_TOKENS = 2048; // thinking/reasoning spend counts against this ceiling
 
 // Severity word → 0-100 "health" display (higher = healthier). Same ramp as the
 // lawn scorer's FUNGUS_DISPLAY so the two reports agree on how a signal reads.
@@ -388,127 +385,53 @@ function watchListLive() {
 function activeWatchMonth(month) {
   return watchListLive() ? validWatchMonth(month) : null;
 }
-async function callClaudeVision(base64Image, mimeType) {
-  if (!Anthropic || !process.env.ANTHROPIC_API_KEY) return null;
-  try {
-    const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await ledgerCall('anthropic', MODELS.VISION, () => anthropic.messages.create({
-      model: MODELS.VISION,
-      ...anthropicEffortConfig(MODELS.VISION),
-      max_tokens: anthropicMaxTokens(MODELS.VISION, 500),
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64Image } },
-          { type: 'text', text: visionPromptText() },
-        ],
-      }],
-    }), { laneId: 'tree_shrub' });
-    if (response?.stop_reason === 'refusal' || response?.stop_reason === 'max_tokens') {
-      logger.warn(`[tree-shrub-assessment] Claude stopped with ${response.stop_reason}`);
-      return null;
-    }
-    const text = anthropicText(response);
-    if (!text) {
-      ledgerCallRejected(response, 'empty_text');
-      logger.warn('[tree-shrub-assessment] Claude returned empty content');
-      return null;
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
-    } catch (err) {
-      ledgerCallRejected(response, 'invalid_json');
-      throw err;
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      ledgerCallRejected(response, 'schema_invalid');
-      logger.warn('[tree-shrub-assessment] Claude vision response failed schema validation');
-      return null;
-    }
-    normalizeTreeShrubScores(parsed);
-    if (!isValidTreeShrubScores(parsed)) {
-      ledgerCallRejected(response, 'schema_invalid');
-      logger.warn('[tree-shrub-assessment] Claude vision response failed schema validation');
-      return null;
-    }
-    return parsed;
-  } catch (err) {
-    logger.error(`Tree-shrub assessment Claude vision failed: ${err.message}`);
-    return null;
-  }
+function parseValidTreeShrubRead(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  const copy = { ...json };
+  normalizeTreeShrubScores(copy);
+  return isValidTreeShrubScores(copy) ? copy : null;
 }
 
-async function geminiVisionAttempt(model, base64Image, mimeType) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  let data;
+// Guarded cross-provider vision chain (owner 2026-12-18 "go neon"):
+// Gemini 4 Neon primary (30s hard cap -> Gemini 3.8 Flash retry) -> GPT-6.2 Sol
+// cross-provider backup via shared dispatchWithFallback (preserving circuit
+// breaker, call ledger, and schema-validation retry semantics).
+async function callVisionChain(base64Image, mimeType) {
+  const policy = MODELS.TEXT_POLICIES.treeShrubAssessment;
   try {
-    data = await ledgerCall('gemini', model, async () => {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
-        body: JSON.stringify({
-          contents: [{ parts: [{ inline_data: { mime_type: mimeType, data: base64Image } }, { text: visionPromptText() }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 2048 }, // thinking spend counts against this ceiling (Gemini 3.x)
-        }),
-      });
-      if (!response.ok) {
-        throw Object.assign(new Error(`Gemini API ${response.status} (${model}): ${response.statusText}`), {
-          status: response.status,
-          statusText: response.statusText,
-          httpError: true,
-        });
-      }
-      return response.json();
-    }, { laneId: 'tree_shrub' });
-  } catch (err) {
-    if (err?.httpError) {
-      logger.error(`Tree-shrub assessment Gemini API ${err.status} (${model}): ${err.statusText}`);
-      return null;
+    const outcome = await dispatchWithFallback(policy, {
+      text: visionPromptText(),
+      images: [{ data: base64Image, mimeType: mimeType || 'image/jpeg' }],
+      jsonMode: true,
+      maxTokens: VISION_MAX_OUTPUT_TOKENS,
+      temperature: 0.2,
+      reasoningEffort: 'medium',
+      timeoutMs: VISION_READ_TIMEOUT_MS,
+      laneId: 'tree_shrub',
+    }, {
+      validate: (candidate) => (parseValidTreeShrubRead(candidate.json) ? null : 'schema_invalid:tree_shrub'),
+      reserveFallbackBudget: true,
+      hardDeadline: true,
+      ...fastFlashRetryOptions(policy),
+    });
+    if (!outcome || !outcome.ok) {
+      logger.warn(`[tree-shrub-assessment] vision chain unavailable (${(outcome && outcome.reason) || 'error'})`);
+      return { gemini: null, openai: null, claude: null };
     }
-    throw err;
-  }
-  if (geminiEnvelopeError(data, 2048)) return null;
-  const text = geminiText(data);
-  if (!text) {
-    ledgerCallRejected(data, 'empty_text');
-    return null;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(text.replace(/```json|```/g, '').trim());
-  } catch (err) {
-    ledgerCallRejected(data, 'invalid_json');
-    throw err;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    ledgerCallRejected(data, 'schema_invalid');
-    logger.warn(`Tree-shrub assessment Gemini vision response failed schema validation (${model})`);
-    return null;
-  }
-  normalizeTreeShrubScores(parsed);
-  if (!isValidTreeShrubScores(parsed)) {
-    ledgerCallRejected(data, 'schema_invalid');
-    logger.warn(`Tree-shrub assessment Gemini vision response failed schema validation (${model})`);
-    return null;
-  }
-  return parsed;
-}
-
-async function callGeminiVision(base64Image, mimeType) {
-  if (!GEMINI_KEY) return null;
-  const models = GEMINI_VISION_FALLBACK_MODEL && GEMINI_VISION_FALLBACK_MODEL !== GEMINI_VISION_MODEL
-    ? [GEMINI_VISION_MODEL, GEMINI_VISION_FALLBACK_MODEL]
-    : [GEMINI_VISION_MODEL];
-  for (const model of models) {
-    try {
-      const parsed = await geminiVisionAttempt(model, base64Image, mimeType);
-      if (parsed) return parsed;
-    } catch (err) {
-      logger.error(`Tree-shrub assessment Gemini vision failed (${model}): ${err.message}`);
+    const parsed = parseValidTreeShrubRead(outcome.json);
+    if (!parsed) {
+      logger.warn('[tree-shrub-assessment] vision chain response failed schema validation');
+      return { gemini: null, openai: null, claude: null };
     }
+    return {
+      gemini: outcome.provider === MODELS.PROVIDER.GEMINI ? parsed : null,
+      openai: outcome.provider === MODELS.PROVIDER.OPENAI ? parsed : null,
+      claude: outcome.provider === MODELS.PROVIDER.ANTHROPIC ? parsed : null,
+    };
+  } catch (err) {
+    logger.error(`Tree-shrub assessment vision chain failed: ${err.message}`);
+    return { gemini: null, openai: null, claude: null };
   }
-  return null;
 }
 
 // GATE_TS_WATCH_LIST: the watch-signal read. A SEPARATE, small call with its own
@@ -640,7 +563,7 @@ function averageScores(claude, gemini) {
  */
 function isCompleteVisionResult(result) {
   if (!result || !result.composite) return false;
-  const readings = [result.claude, result.gemini].filter(Boolean);
+  const readings = [result.claude, result.gemini, result.openai].filter(Boolean);
   return Object.entries(VISION_RESULT_SCHEMA).every(([field, spec]) => {
     const present = readings.map((raw) => raw[field]).filter((value) => value != null);
     return present.length > 0 && present.every((value) => SCHEMA_VALIDATORS[spec.kind](value, spec));
@@ -648,37 +571,35 @@ function isCompleteVisionResult(result) {
 }
 
 /**
- * Analyze one photo with Gemini vision — Gemini-only per owner ruling
- * 2026-09-24 (no more Claude+Gemini averaging/fan-out). Claude runs ONLY as a
- * fallback when Gemini returns nothing (empty/error/schema-invalid).
+ * Analyze one photo through the guarded Tree & Shrub vision chain
+ * (TEXT_POLICIES.treeShrubAssessment: Gemini 4 Neon primary -> 30s Gemini 3.8
+ * Flash retry -> GPT-6.2 Sol cross-provider backup).
  * GATE_TS_WATCH_LIST: an optional third argument { month } (the visit's month,
  * 1-12, America/New_York) runs the separate watch-signal read in parallel with
  * the main read and adds a `watchSignals` array (known keys on that month's
  * list, list order) to the result. The main read is untouched. Gate off, or no
  * valid month = exactly one call and the result as before.
- * @returns {Promise<{claude, gemini, composite, divergenceFlags, watchSignals?}|null>}
+ * @returns {Promise<{claude, gemini, openai, composite, divergenceFlags, watchSignals?}|null>}
  */
 async function analyzePhoto(base64Image, mimeType = 'image/jpeg', options = {}) {
   const watchMonth = activeWatchMonth(options && options.month);
-  const mainRead = async () => {
-    const g = await callGeminiVision(base64Image, mimeType);
-    const c = g ? null : await callClaudeVision(base64Image, mimeType);
-    return { gemini: g, claude: c };
-  };
+  const mainRead = () => callVisionChain(base64Image, mimeType);
   if (!watchMonth) {
-    const { gemini, claude } = await mainRead();
-    if (!claude && !gemini) return null;
-    const { composite, divergenceFlags } = averageScores(claude, gemini);
-    return { claude, gemini, composite, divergenceFlags };
+    const { gemini, openai, claude } = await mainRead();
+    const fallback = openai || claude;
+    if (!fallback && !gemini) return null;
+    const { composite, divergenceFlags } = averageScores(fallback, gemini);
+    return { claude, gemini, openai, composite, divergenceFlags };
   }
   // readWatchSignals never rejects, so it cannot fail the main read.
-  const [{ gemini, claude }, watchSignals] = await Promise.all([
+  const [{ gemini, openai, claude }, watchSignals] = await Promise.all([
     mainRead(),
     readWatchSignals(base64Image, mimeType, watchMonth),
   ]);
-  if (!claude && !gemini) return null;
-  const { composite, divergenceFlags } = averageScores(claude, gemini);
-  return { claude, gemini, composite, divergenceFlags, watchSignals };
+  const fallback = openai || claude;
+  if (!fallback && !gemini) return null;
+  const { composite, divergenceFlags } = averageScores(fallback, gemini);
+  return { claude, gemini, openai, composite, divergenceFlags, watchSignals };
 }
 
 // ── Tech-facing findings (exception-based closeout) ─────────────────────────────

@@ -181,10 +181,6 @@
       "paid-sdk-import": 1,
       "raw-provider-url": 1
     },
-    "server/services/tree-shrub-assessment.js": {
-      "paid-sdk-import": 1,
-      "raw-provider-url": 1
-    },
     "server/services/turf-height-ocr.js": {
       "paid-sdk-import": 1,
       "raw-provider-url": 1
