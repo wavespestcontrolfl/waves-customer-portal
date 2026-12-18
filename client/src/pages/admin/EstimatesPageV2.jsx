@@ -5339,27 +5339,18 @@ function EstimatesWorkspace() {
       moveId: params.get("moveId") || "",
     };
   }, []);
-
-  // Prefill from URL params — populated when arriving from a Customer/Lead
-  // row's "+ Estimate" quick action. Stays in state so consuming the params
-  // (clearing the URL) doesn't blow away the wizard the user just landed on.
-  const [prefill, setPrefill] = useState(() => readLeadPrefill(searchParams));
-  const hasPrefill = !!(
-    prefill.leadId ||
-    prefill.customerId ||
-    prefill.address ||
-    prefill.customerName ||
-    prefill.customerPhone ||
-    prefill.customerEmail ||
-    prefill.serviceInterest ||
-    prefill.editEstimateId ||
-    prefill.moveId
-  );
-  const initialTab = TABS.some((t) => t.key === searchParams.get("tab"))
-    ? searchParams.get("tab")
-    : // A notification deep-link (?estimateId=<id>) or estimate filter (?filter=drafts / ?view=call_today)
-      // carries no tab but must land on the Estimates list.
-      searchParams.get("estimateId") || readLinkedEstimateFilter(searchParams)
+  const incoming = useMemo(() => readLeadPrefill(searchParams), [readLeadPrefill, searchParams]);
+  const hasIncoming = Object.values(incoming).some(Boolean);
+  const [prefill, setPrefill] = useState(incoming);
+  const hasPrefill = Object.values(prefill).some(Boolean);
+  // Explicit tabs take priority over notification highlights and list filters.
+  const tabParam = searchParams.get("tab");
+  const hasTabParam = TABS.some((t) => t.key === tabParam);
+  const estimateId = searchParams.get("estimateId");
+  const linkedFilterParam = readLinkedEstimateFilter(searchParams);
+  const initialTab = hasTabParam
+    ? tabParam
+    : estimateId || linkedFilterParam
       ? "estimates"
       : null;
 
@@ -5401,80 +5392,38 @@ function EstimatesWorkspace() {
   });
   const strippedEstimateIdRef = useRef(false);
 
-  // Watch URL params for incoming prefill. Two cases this needs to handle:
-  //   1. First mount with prefill in URL (e.g. arriving from a Customer panel
-  //      "+ Estimate" link). useState initializer already captured the values;
-  //      this effect just strips the keys so a refresh doesn't re-snap.
-  //   2. Same-route navigation — user clicks the FilePlus2 icon on a row of
-  //      this very page. The component is already mounted, so the useState
-  //      initializer does NOT re-run. We have to react to searchParams here,
-  //      pull the values into prefill state, and switch into the create flow.
+  // A same-route action can supply new builder details without remounting the workspace.
   useEffect(() => {
-    const incoming = readLeadPrefill(searchParams);
-    const hasIncoming = !!(
-      incoming.leadId ||
-      incoming.customerId ||
-      incoming.address ||
-      incoming.customerName ||
-      incoming.customerPhone ||
-      incoming.customerEmail ||
-      incoming.serviceInterest ||
-      incoming.editEstimateId ||
-      incoming.moveId
-    );
-    const tabParam = searchParams.get("tab");
-    const hasTabParam = TABS.some((t) => t.key === tabParam);
-    // A notification deep-link (?estimateId=) that arrives via client-side
-    // navigation while this page is already mounted must still snap to the
-    // Estimates tab so the row can be scrolled to + highlighted. An explicit
-    // tab still wins (e.g. ?estimateId=…&tab=new honors new).
-    const estimateId = searchParams.get("estimateId");
     const secondLookParam = searchParams.get("secondLook") === "1";
-    const linkedFilterParam = readLinkedEstimateFilter(searchParams);
     const justStrippedEstimateId = strippedEstimateIdRef.current;
     strippedEstimateIdRef.current = false;
-    if (
-      !hasIncoming &&
-      !hasTabParam &&
-      !estimateId &&
-      !secondLookParam &&
-      !linkedFilterParam
-    ) {
-      if (justStrippedEstimateId) return;
-      setActiveTab("leads");
+    if (!hasIncoming && !initialTab && !secondLookParam) {
+      if (!justStrippedEstimateId) setActiveTab("leads");
       return;
     }
-    if (hasIncoming) {
-      setPrefill(incoming);
-      setActiveTab("new");
-    } else if (hasTabParam) {
-      setActiveTab(tabParam);
-    } else if (estimateId || secondLookParam || linkedFilterParam) {
-      setActiveTab("estimates");
-    }
+    if (hasIncoming) setPrefill(incoming);
+    setActiveTab(hasIncoming ? "new" : initialTab || "estimates");
     if (linkedFilterParam && !hasTabParam) {
       strippedEstimateIdRef.current = true;
     }
     if (secondLookParam) {
       setShowSecondLook(true);
     }
-    if (estimateId)
-      setDeepLink((prev) => ({
-        id: estimateId,
-        token: prev.token + 1,
-      }));
     // Keep editor identity in the URL so refresh reopens the saved draft.
     // Notification highlights and Second-Look jump remain one-shot; selectTab clears editor keys.
     if (estimateId || secondLookParam) {
       strippedEstimateIdRef.current = true;
       const next = new URLSearchParams(searchParams);
-      if (estimateId) next.delete("estimateId");
+      if (estimateId) {
+        setDeepLink((prev) => ({ id: estimateId, token: prev.token + 1 }));
+        next.delete("estimateId");
+      }
       if (secondLookParam) next.delete("secondLook");
       setSearchParams(next, {
         replace: true,
       });
     }
-  }, [searchParams, setSearchParams, readLeadPrefill]);
+  }, [searchParams, setSearchParams, incoming, hasIncoming, initialTab, estimateId, linkedFilterParam, hasTabParam]);
 
   // One-shot the deep link: once the operator leaves the Estimates tab, drop the
   // captured target. The list unmounts/remounts across tab switches, so without
@@ -5539,7 +5488,9 @@ function EstimatesWorkspace() {
         showSecondLook={showSecondLook}
         onToggleSecondLook={() => setShowSecondLook((prev) => !prev)}
       />
-      {activeTab === "leads" && (
+      {/* Unmount immediately on prefill. Otherwise the queue consumes the builder's
+          leadId as a legacy notification before the tab effect can run. */}
+      {activeTab === "leads" && !hasIncoming && (
         <LeadsSection newLeadRequest={newLeadRequest} />
       )}
       {activeTab === "estimates" &&

@@ -215,24 +215,77 @@
   .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-workspace-nav-action > svg { display: none; }
   .admin-shell-v2 nav[aria-label="Lead tools"] {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    overflow-x: visible;
+    grid-template-columns: 1.2fr 1fr 1fr;
+    gap: 6px;
+    overflow: visible;
+    margin-bottom: 8px;
   }
-  .admin-shell-v2 nav[aria-label="Lead tools"] > button {
+  .admin-shell-v2 nav[aria-label="Lead tools"] > button,
+  .admin-shell-v2 nav[aria-label="Lead tools"] button[aria-expanded] {
     width: 100%;
     min-width: 0;
     height: auto;
     min-height: 44px;
-    padding: 8px 10px;
+    padding: 8px 4px;
+    gap: 4px;
     white-space: normal;
     text-align: center;
     line-height: 1.25;
     overflow-wrap: anywhere;
   }
+  .admin-shell-v2 nav[aria-label="Lead tools"] button[aria-expanded]:not([aria-current]) {
+    color: var(--waves-ocean);
+  }
+  .admin-shell-v2 .lead-queue-search > div { flex-basis: 140px; }
+  .admin-shell-v2 .lead-queue-search :is(input, button) { border-radius: 9px; min-height: 44px; }
+  .admin-shell-v2 .lead-queue-search > button { padding-inline: 10px; }
+  .admin-shell-v2 .lead-queue-table[data-mode="phone"] .lead-queue-record {
+    padding: 9px clamp(9px, 3vw, 14px) 12px;
+    border-color: var(--border-default);
+  }
+  .admin-shell-v2 .phone-lead { display: grid; gap: 5px; color: var(--text-secondary); font-size: 14px; }
+  .admin-shell-v2 .phone-lead-line, .admin-shell-v2 .phone-lead-info {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .admin-shell-v2 .phone-lead-line > button[aria-expanded] {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    padding: 0;
+    min-width: 44px;
+    height: auto;
+    justify-content: flex-start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--waves-ocean);
+  }
+  .admin-shell-v2 .phone-lead-line > button.ui-btn-primary { flex: none; padding-inline: 10px; }
+  .admin-shell-v2 .phone-lead-line select.ui-control {
+    field-sizing: content;
+    min-width: 76px;
+    min-height: 44px;
+    border-radius: 10px;
+    padding-inline: 10px 26px;
+    font-size: 16px;
+    font-weight: 500;
+    text-transform: capitalize;
+  }
+  .admin-shell-v2 .phone-lead-line select.phone-lead-open {
+    background-color: var(--waves-ice);
+    border-color: var(--waves-ice-border);
+    color: var(--waves-navy);
+  }
+  .admin-shell-v2 .phone-lead-line [title] { font-weight: 500; color: var(--waves-navy); }
+  .admin-shell-v2 .phone-lead-info { flex-wrap: wrap; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
+  .admin-shell-v2 .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
 }
 
 /* Selected controls should never compete with a primary action. */
+.admin-shell-v2 nav[aria-label="Lead tools"] .ui-btn-primary[aria-current],
 .admin-shell-v2 .ui-btn-primary:is([aria-current], [aria-pressed="true"], [role="tab"]):not(.tech-field *) {
   background-color: var(--waves-ocean);
   border-color: var(--waves-ocean);
