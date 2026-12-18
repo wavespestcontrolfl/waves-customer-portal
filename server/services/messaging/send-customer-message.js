@@ -110,7 +110,18 @@ async function appointmentMoveHeld(input) {
   // implementation with the appointment-email path, codex r47): live hold,
   // rendered-slot ABA comparison, and a hold RE-READ after the slot/visit
   // awaits. Fail closed inside the helper.
-  return require('../visit-groups').appointmentSendHeld(input.appointmentId, Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : null);
+  const { appointmentSendHeld } = require('../visit-groups');
+  if (await appointmentSendHeld(input.appointmentId, Number.isFinite(input.renderedSlotMs) ? input.renderedSlotMs : null)) {
+    return true;
+  }
+  const digestMembers = input.metadata?.digest_members;
+  if (!Array.isArray(digestMembers) || digestMembers.length < 2) return false;
+  for (const m of digestMembers) {
+    if (!m?.scheduled_service_id || String(m.scheduled_service_id) === String(input.appointmentId)) continue;
+    const slot = Number(m.rendered_slot_ms ?? m.guard_slot_ms);
+    if (await appointmentSendHeld(m.scheduled_service_id, Number.isFinite(slot) ? slot : null)) return true;
+  }
+  return false;
 }
 
 // Street-level address hold (GATE_CALL_LEAD_FORM_ADDRESS_STREET_LEVEL, owner ruling

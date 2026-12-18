@@ -844,6 +844,85 @@ describe('GATE_SAME_DAY_REMINDER_DIGEST & same-day-reminder-digest', () => {
     spy.mockRestore();
   });
 
+  test('future >72.25h groups skip eligibility queries, partial delivery alerts office, same-day bounce time mismatch skips email, and legacy ZIP collision falls back per-row', async () => {
+    // 1. Future >72.25h group does zero eligibility/DB queries
+    const rFar1 = makeReminder({ id: 'ar-far-1', scheduled_service_id: 'svc-far-1', appointment_time: '2026-12-25T17:00:00.000Z' });
+    const rFar2 = makeReminder({ id: 'ar-far-2', scheduled_service_id: 'svc-far-2', appointment_time: '2026-12-25T18:00:00.000Z' });
+    const { helpers: hFar } = makeHelpers();
+    const resFar = await runSameDayReminderDigests({
+      reminders: [rFar1, rFar2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hFar,
+    });
+    expect(resFar.handled72.size).toBe(0);
+    expect(hFar.getCustomerAndTech).not.toHaveBeenCalled();
+    expect(db).not.toHaveBeenCalled();
+
+    // 2. Partial multi-contact delivery (windowHeldAny / failedRecipients) hands off to office without PII
+    const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z' });
+    const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });
+    mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: 'p1', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: 'p2', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+    });
+    const { helpers: hPartial, handOffCalls } = makeHelpers({
+      safeSendAppointment: jest.fn(async (c, _p, renderBody, _mt, _pu, _m, opts) => {
+        await renderBody({ name: c.first_name, phone: c.phone });
+        opts.sendOutcome.providerAccepted = true;
+        opts.sendOutcome.windowHeldAny = true;
+        opts.sendOutcome.failedRecipients = ['service contact'];
+        return true;
+      }),
+    });
+    await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hPartial,
+    });
+    expect(handOffCalls).toHaveLength(1);
+    expect(handOffCalls[0][1]).toContain('customer cust-1');
+    expect(handOffCalls[0][1]).not.toContain('Alex');
+
+    // 3. Legacy properties with same street address in different ZIPs are distinct properties -> ambiguous display falls back per-row
+    mockDbFor({
+      servicesById: {
+        'svc-1': makeService({ id: 'svc-1', property_id: null, service_address_line1: '101 Main St', service_address_zip: '34202', _arId: 'ar-1', _apptTime: r1.appointment_time }),
+        'svc-2': makeService({ id: 'svc-2', property_id: null, service_address_line1: '101 Main St', service_address_zip: '34232', _arId: 'ar-2', _apptTime: r2.appointment_time }),
+      },
+    });
+    const { helpers: hZip, sentMessages: mZip } = makeHelpers();
+    const resZip = await runSameDayReminderDigests({
+      reminders: [r1, r2], now: new Date('2026-12-13T17:00:00.000Z'),
+      results: { sent72h: 0, sent24h: 0, skipped: 0, errors: 0 }, helpers: hZip,
+    });
+    expect(mZip).toHaveLength(0);
+    expect(resZip.handled72.size).toBe(0);
+
+    // 4. Same-day bounce after slot moved to a later hour on the SAME ET day skips stale email recovery
+    const { recoverBouncedDigestSms } = require('../services/same-day-reminder-digest');
+    const recoverSpy = jest.fn(async () => {});
+    const slotOrig = new Date('2026-12-16T15:00:00.000Z');
+    const slotSameDayMoved = new Date('2026-12-16T19:00:00.000Z');
+    db.mockImplementation((table) => ({
+      where() { return this; },
+      first: jest.fn(async () => (table === 'appointment_reminders'
+        ? { scheduled_service_id: 'svc-1', customer_id: 'cust-1', appointment_time: slotSameDayMoved.toISOString(), service_type: 'Quarterly Pest', cancelled: false }
+        : { id: 'svc-1', status: 'confirmed', is_held: false })),
+    }));
+    await recoverBouncedDigestSms({
+      audit: { metadata: { digest_members: [{ scheduled_service_id: 'svc-1', rendered_slot_ms: slotOrig.getTime() }, { scheduled_service_id: 'svc-2', rendered_slot_ms: slotOrig.getTime() }] } },
+      kind: '24h', customerId: 'cust-1',
+      helpers: {
+        heldColumn: () => ['is_held'], rowIsHeld: () => false,
+        REMINDER_BLOCKING_STATUSES: new Set(['cancelled']),
+        bouncedOccurrenceDate: () => '2026-12-16',
+        smsServiceLabelStored: (s) => s,
+        recoverBouncedNotice: recoverSpy,
+      },
+    });
+    expect(recoverSpy).not.toHaveBeenCalled();
+  });
+
   test('preDispatchCheck reloads fresh customer and aborts if primary phone changed before handoff', async () => {
     const r1 = makeReminder({ id: 'ar-1', scheduled_service_id: 'svc-1', appointment_time: '2026-12-16T17:00:00.000Z' });
     const r2 = makeReminder({ id: 'ar-2', scheduled_service_id: 'svc-2', appointment_time: '2026-12-16T18:00:00.000Z' });

@@ -120,6 +120,11 @@ function groupCandidatesByCustomerDay(reminders, tier, now, tomorrowET, holdFres
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ r, apptTime });
   }
+  if (tier === '72h') {
+    for (const [key, entries] of groups.entries()) {
+      if (entries.every((e) => (e.apptTime.getTime() - now.getTime()) / 3600000 > 72.25)) groups.delete(key);
+    }
+  }
   return groups;
 }
 
@@ -160,11 +165,13 @@ async function evaluateMemberEligibility({ entry, customer, tier, now, helpers }
   );
   const recipientKey = recipientPhonesKey(allowedContacts, helpers.lastTenDigits);
   if (!recipientKey) return null;
+  const effAddr = effectiveServiceAddress(svc, customer);
   const address = formatDigestAddress(svc, customer);
+  const zip = String(effAddr.zip || '').trim().slice(0, 5);
   return {
     r, svc, prefs, apptTime, recipientKey, address,
     hoursUntil: (apptTime.getTime() - now.getTime()) / 3600000,
-    propertyKey: svc.property_id ? `prop:${svc.property_id}` : `addr:${address.toLowerCase()}`,
+    propertyKey: svc.property_id ? `prop:${svc.property_id}` : `addr:${address.toLowerCase()}|${zip}`,
   };
 }
 
@@ -300,19 +307,26 @@ function classifyDigestThrow(err, sendOutcome, handoffStarted) {
   return handoffStarted ? 'unknown' : 'not_sent';
 }
 
-async function recordDigestSent({ tier, customer, sorted, sendOutcome, results, handledSet, helpers }) {
+async function recordDigestSent({ tier, customer, sorted, sendOutcome, apptDateET, results, handledSet, helpers }) {
   markAllHandled(sorted, handledSet);
   if (tier === '72h') results.sent72h++; else results.sent24h++;
   const baseServed = Array.isArray(sendOutcome.servedPhones) ? sendOutcome.servedPhones : [];
   for (const m of sorted) {
     await helpers.dispatchVisitOnlyLeg({ kind: tier, customerId: customer.id, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...baseServed] });
   }
+  const unreached = Array.isArray(sendOutcome.failedRecipients) ? sendOutcome.failedRecipients.length : 0;
+  if (unreached > 0 || sendOutcome.windowHeldAny === true) {
+    await helpers.handOffToOffice(
+      `Combined ${tier} reminder partially delivered`,
+      `A combined ${tier} reminder text for customer ${customer.id} on ${apptDateET} reached one contact but not all contacts (${unreached} failed, windowHeld=${sendOutcome.windowHeldAny === true}) - check Messages before resending.`,
+    );
+  }
 }
 
 async function finalizeDigestOutcome({ outcome, reconciledIds, tier, customer, sorted, sendOutcome, caughtErr, apptDateET, results, handledSet, helpers }) {
   if (outcome === 'fenced') { markAllHandled(sorted, handledSet); return; }
   if (outcome === 'reconciled') { for (const id of reconciledIds || []) handledSet.add(id); return; }
-  if (outcome === 'sent') { await recordDigestSent({ tier, customer, sorted, sendOutcome, results, handledSet, helpers }); return; }
+  if (outcome === 'sent') { await recordDigestSent({ tier, customer, sorted, sendOutcome, apptDateET, results, handledSet, helpers }); return; }
   if (outcome === 'uncertain') {
     results.errors++;
     markAllHandled(sorted, handledSet);
@@ -482,8 +496,13 @@ async function recoverOneBouncedDigestMember({ member, baseMeta, audit, kind, cu
     .catch(() => null);
   if (!svc || helpers.rowIsHeld(svc) || helpers.REMINDER_BLOCKING_STATUSES.has(String(svc.status || '').toLowerCase())) return;
   const apptTime = new Date(row.appointment_time);
-  const textedDate = helpers.bouncedOccurrenceDate(member);
-  if (textedDate && etDateString(apptTime) !== textedDate) return;
+  const renderedSlot = Number(member?.rendered_slot_ms);
+  if (member?.rendered_slot_ms != null && Number.isFinite(renderedSlot)) {
+    if (apptTime.getTime() !== renderedSlot) return;
+  } else {
+    const textedDate = helpers.bouncedOccurrenceDate(member);
+    if (textedDate && etDateString(apptTime) !== textedDate) return;
+  }
   await helpers.recoverBouncedNotice({
     audit: { ...audit, metadata: { ...baseMeta, ...member, scheduled_service_id: sid } },
     kind, customerId, scheduledServiceId: sid, apptTime,
