@@ -11,13 +11,12 @@ const { applyAssignable, absentTechDays } = require('../technician-eligibility')
 const adsCapacityWorkDaysLive = () => typeof featureGates.adsCapacityWorkDaysLive === 'function' && featureGates.adsCapacityWorkDaysLive();
 // GATE_ADS_GAP_RULE: 'off' | 'shadow' | 'live', same missing-reader rule (a partial mock reads as off).
 const adsGapRuleMode = () => (typeof featureGates.adsGapRuleMode === 'function' ? featureGates.adsGapRuleMode() : 'off');
-// GATE_ADS_ROUTE_FILL_LIVE: when on, route-fill.js owns budgets for route-marked campaigns (single automated owner).
-const adsRouteFillLive = () => typeof featureGates.adsRouteFillLive === 'function' && featureGates.adsRouteFillLive();
-const isRouteFillOwned = (c) => adsRouteFillLive() && Boolean(require('./route-fill').routeLineOf(c));
+// Route-marked campaigns (metadata.route_line = 'pest' | 'lawn') are owned exclusively by route-fill.js,
+// never by general budget-manager automation (adjustBudgets / 7-day gap rule), even while GATE_ADS_ROUTE_FILL_LIVE is off.
+const isRouteFillOwned = (c) => Boolean(require('./route-fill').routeLineOf(c));
 const canCapacityAdjust = (c) => isCapacityEligibleCampaign(c) && !isRouteFillOwned(c);
 
 function excludeRouteFillCampaigns(campaigns) {
-  if (!adsRouteFillLive()) return campaigns;
   const routeOwned = campaigns.filter((c) => isRouteFillOwned(c));
   if (routeOwned.length) {
     logger.info(`Budget adjust: left ${routeOwned.length} route-fill campaign(s) alone: ${routeOwned.map((c) => c.campaign_name).join(', ')}`);
@@ -25,7 +24,47 @@ function excludeRouteFillCampaigns(campaigns) {
   return campaigns.filter((c) => !isRouteFillOwned(c));
 }
 
-function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate }) {
+function buildSetModeUpdateOpts(preventRaise, verifyReadback) {
+  if (preventRaise) {
+    return { requireDirection: 'decrease', allowAtOrBelow: true, ...(verifyReadback ? { verifyReadback: true } : {}) };
+  }
+  return verifyReadback ? { verifyReadback: true } : null;
+}
+
+async function pushLiveModeBudget(campaign, mode, newBudget, { lockAcquiredAt, opId, preventRaise, verifyReadback }) {
+  if (campaign.daily_budget_base == null || !getGoogleAds().isConfigured()) {
+    const err = new Error(`"${campaign.campaign_name}" is linked to a live Google Ads campaign, but the live push can't run (Google Ads API not configured, or no base budget set) — nothing was changed.`);
+    err.code = 'live_push_unavailable';
+    throw err;
+  }
+  const updateOpts = buildSetModeUpdateOpts(preventRaise, verifyReadback);
+  const pushed = updateOpts
+    ? await getGoogleAds().updateBudget(campaign.platform_campaign_id, newBudget, updateOpts)
+    : await getGoogleAds().updateBudget(campaign.platform_campaign_id, newBudget);
+  if (!pushed) {
+    const err = new Error(`Google Ads refused the budget update for "${campaign.campaign_name}" — nothing was changed. Check the campaign in Google Ads (shared budgets can't be updated from here).`);
+    err.code = 'live_push_failed';
+    throw err;
+  }
+  if (pushed.noop) {
+    const appliedBudget = Number.isFinite(Number(pushed.dailyBudget)) ? Number(pushed.dailyBudget) : newBudget;
+    return { googleAdsUpdated: false, appliedBudget, pushedCampaign: null };
+  }
+  return {
+    googleAdsUpdated: true,
+    appliedBudget: newBudget,
+    pushedCampaign: {
+      campaign,
+      attempted: newBudget,
+      startedAt: lockAcquiredAt,
+      opId,
+      preLive: pushed.previousDailyBudget ?? null,
+      successResult: { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget, googleAdsUpdated: true, livePushAttempted: true },
+    },
+  };
+}
+
+function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise = false }) {
   if (respectActiveHold) {
     const todayEt = holdCheckDate || etDateString(new Date());
     if (activeBudgetHold(campaign.metadata, todayEt)) {
@@ -49,12 +88,14 @@ function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSa
   }
   const expectedCents = Math.round(newBudget * 100);
   const currentCents = Math.round(parseFloat(campaign.daily_budget_current) * 100);
-  if (Number.isFinite(currentCents) && currentCents === expectedCents) {
+  const alreadyMatches = Number.isFinite(currentCents)
+    && (preventRaise && mode === 'stop' ? currentCents <= expectedCents : currentCents === expectedCents);
+  if (alreadyMatches) {
     return {
       campaign: campaign.campaign_name,
       previousMode: campaign.budget_mode,
       newMode: mode,
-      newBudget,
+      newBudget: preventRaise && mode === 'stop' ? Number(campaign.daily_budget_current) : newBudget,
       googleAdsUpdated: false,
       livePushAttempted: false,
       noop: true,
@@ -1167,7 +1208,12 @@ class BudgetManager {
    * opts.trigger: ad_budget_log.trigger attribution (default 'manual';
    * the advisor route passes 'advisor').
    */
-  async setMode(campaignId, mode, reason = 'manual', { requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual', hold, clearHold, allowSameModeReconcile = false, respectActiveHold = false, holdCheckDate = null } = {}) {
+  async setMode(campaignId, mode, reason = 'manual', opts = {}) {
+    const {
+      requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual',
+      hold, clearHold, allowSameModeReconcile = false, respectActiveHold = false, holdCheckDate = null,
+      preventRaise, verifyReadback,
+    } = opts;
     reason = boundReason(reason);
     const holdOrClear = Boolean(hold || clearHold);
     const expectedHoldChecks = clearHold?.requireIneligibleRestore
@@ -1270,34 +1316,17 @@ class BudgetManager {
           // already in the held mode: a recorded mode or amount never proves what
           // Google runs, so a linked campaign is always pushed the held amount.
           const newBudget = this.calculateBudget(campaign, mode);
-          const guardSkip = lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate });
+          const guardSkip = lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate, preventRaise });
           if (guardSkip) return guardSkip;
           assertBudgetWithinCap(newBudget, campaign.campaign_name);
           const linked = Boolean(campaign.platform_campaign_id);
           let googleAdsUpdated = false;
+          let appliedBudget = newBudget;
           if (linked) {
-            if (campaign.daily_budget_base == null || !getGoogleAds().isConfigured()) {
-              const err = new Error(`"${campaign.campaign_name}" is linked to a live Google Ads campaign, but the live push can't run (Google Ads API not configured, or no base budget set) — nothing was changed.`);
-              err.code = 'live_push_unavailable';
-              throw err;
-            }
-            const pushed = await getGoogleAds().updateBudget(campaign.platform_campaign_id, newBudget);
-            if (!pushed) {
-              const err = new Error(`Google Ads refused the budget update for "${campaign.campaign_name}" — nothing was changed. Check the campaign in Google Ads (shared budgets can't be updated from here).`);
-              err.code = 'live_push_failed';
-              throw err;
-            }
-            googleAdsUpdated = true;
-            pushedCampaign = {
-              campaign,
-              attempted: newBudget,
-              startedAt: lockAcquiredAt,
-              opId,
-              preLive: pushed.previousDailyBudget ?? null,
-              // Returned as-is if the rollback discovers the COMMIT actually
-              // landed (lost acknowledgement) — the apply succeeded.
-              successResult: { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget, googleAdsUpdated: true, livePushAttempted: true },
-            };
+            const livePush = await pushLiveModeBudget(campaign, mode, newBudget, { lockAcquiredAt, opId, preventRaise, verifyReadback });
+            googleAdsUpdated = livePush.googleAdsUpdated;
+            appliedBudget = livePush.appliedBudget;
+            pushedCampaign = livePush.pushedCampaign;
           }
 
           // Wall-clock stamps (not trx.fn.now(), which is transaction-START
@@ -1306,7 +1335,7 @@ class BudgetManager {
           // so a slow writer must stamp when its write actually happens.
           await trx('ad_campaigns').where({ id: campaignId }).update({
             budget_mode: mode,
-            daily_budget_current: newBudget,
+            daily_budget_current: appliedBudget,
             ...withHold(campaign),
             updated_at: new Date(),
           });
@@ -1316,7 +1345,7 @@ class BudgetManager {
             previous_mode: campaign.budget_mode,
             new_mode: mode,
             previous_budget: campaign.daily_budget_current,
-            new_budget: newBudget,
+            new_budget: appliedBudget,
             reason,
             trigger,
             op_id: opId,
@@ -1324,7 +1353,7 @@ class BudgetManager {
             created_at: new Date(),
           });
 
-          pendingResult = { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget, googleAdsUpdated, livePushAttempted: linked };
+          pendingResult = { campaign: campaign.campaign_name, previousMode: campaign.budget_mode, newMode: mode, newBudget: appliedBudget, googleAdsUpdated, livePushAttempted: linked };
           return pendingResult;
         });
       } catch (err) {

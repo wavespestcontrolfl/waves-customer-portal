@@ -559,10 +559,53 @@ async function enableCampaign(platformCampaignId) {
   }
 }
 
+function checkLiveBudgetDirection(platformCampaignId, dailyBudgetDollars, previousDailyBudget, { requireDirection, allowAtOrBelow }) {
+  if (!requireDirection) return null;
+  if (!(Number.isFinite(previousDailyBudget) && previousDailyBudget > 0)) {
+    const err = new Error(`Cannot verify live Google Ads daily budget for campaign ${platformCampaignId} before applying ${requireDirection}_budget — refusing to update.`);
+    err.code = 'budget_direction_invalid';
+    throw err;
+  }
+  if (allowAtOrBelow && requireDirection === 'decrease' && previousDailyBudget <= dailyBudgetDollars) {
+    logger.info(`[google-ads] Budget for campaign ${platformCampaignId} is already $${previousDailyBudget}/day (<= $${dailyBudgetDollars}/day); skipping decrease mutation`);
+    return {
+      success: true,
+      noop: true,
+      platformCampaignId,
+      dailyBudget: previousDailyBudget,
+      previousDailyBudget,
+    };
+  }
+  const wrongDirection = {
+    decrease: (next, prev) => next >= prev,
+    increase: (next, prev) => next <= prev,
+  }[requireDirection];
+  if (wrongDirection?.(dailyBudgetDollars, previousDailyBudget)) {
+    const err = new Error(`Refusing ${requireDirection}_budget to $${dailyBudgetDollars}/day because live Google Ads budget is currently $${previousDailyBudget}/day.`);
+    err.code = 'budget_direction_invalid';
+    throw err;
+  }
+  return null;
+}
+
+async function verifyBudgetReadback(customer, platformCampaignId, amountMicros) {
+  const [afterData] = await customer.query(`
+    SELECT campaign.id, campaign_budget.amount_micros
+    FROM campaign
+    WHERE campaign.id = ${platformCampaignId}
+  `);
+  const afterMicros = Number(afterData?.campaign_budget?.amount_micros);
+  if (!Number.isFinite(afterMicros) || afterMicros !== amountMicros) {
+    logger.error(`[google-ads] Budget read-back mismatch for campaign ${platformCampaignId}: expected ${amountMicros} micros, got ${afterData?.campaign_budget?.amount_micros ?? 'missing'}`);
+    return false;
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // updateBudget — change a campaign's daily budget via Google Ads API
 // ---------------------------------------------------------------------------
-async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDirection = null } = {}) {
+async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDirection = null, allowAtOrBelow = false, verifyReadback = false } = {}) {
   const customer = getCustomer();
   if (!customer) return null;
 
@@ -600,26 +643,13 @@ async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDir
     const previousDailyBudget = previousMicros != null && previousMicros !== ''
       ? Number(previousMicros) / 1_000_000
       : null;
-    // W16 live-direction guard: when the caller requires a strict increase or
-    // decrease (advisor apply), verify against the LIVE Google Ads amount right
-    // before mutating — an unreadable live amount or wrong-way move is refused
-    // before mutateResources runs so a decrease can never raise live spend.
-    if (requireDirection) {
-      if (!(Number.isFinite(previousDailyBudget) && previousDailyBudget > 0)) {
-        const err = new Error(`Cannot verify live Google Ads daily budget for campaign ${platformCampaignId} before applying ${requireDirection}_budget — refusing to update.`);
-        err.code = 'budget_direction_invalid';
-        throw err;
-      }
-      const wrongDirection = {
-        decrease: (next, prev) => next >= prev,
-        increase: (next, prev) => next <= prev,
-      }[requireDirection];
-      if (wrongDirection?.(dailyBudgetDollars, previousDailyBudget)) {
-        const err = new Error(`Refusing ${requireDirection}_budget to $${dailyBudgetDollars}/day because live Google Ads budget is currently $${previousDailyBudget}/day.`);
-        err.code = 'budget_direction_invalid';
-        throw err;
-      }
-    }
+    const noopResult = checkLiveBudgetDirection(
+      platformCampaignId,
+      dailyBudgetDollars,
+      previousDailyBudget,
+      { requireDirection, allowAtOrBelow },
+    );
+    if (noopResult) return noopResult;
 
     const budgetResourceName = campaignData.campaign.campaign_budget;
     const amountMicros = Math.round(dailyBudgetDollars * 1_000_000);
@@ -634,6 +664,10 @@ async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDir
         },
       },
     ]);
+
+    if (verifyReadback && !(await verifyBudgetReadback(customer, platformCampaignId, amountMicros))) {
+      return null;
+    }
 
     logger.info(`[google-ads] Budget updated for campaign ${platformCampaignId}: $${dailyBudgetDollars}/day`);
     return {
@@ -908,26 +942,47 @@ async function findPostalGeoTargets(zips) {
   }
 }
 
+async function verifyZipTargetsReadback(platformCampaignId, toAdd, toRemove) {
+  const after = await readCampaignGeoTargets(platformCampaignId);
+  if (!after || !Array.isArray(after.targets) || !after.targets.length) {
+    logger.error(`[google-ads] syncCampaignZipTargets read-back failed for campaign ${platformCampaignId}: empty or unreadable targets`);
+    return false;
+  }
+  const afterGeoIds = new Set(after.targets.map((t) => String(t.geoId ?? '')));
+  const afterResources = new Set(after.targets.map((t) => String(t.resourceName ?? '')));
+  const missingAdded = toAdd.filter((id) => !afterGeoIds.has(id));
+  const leftoverRemoved = toRemove.filter((rn) => afterResources.has(rn));
+  if (missingAdded.length || leftoverRemoved.length) {
+    logger.error(`[google-ads] syncCampaignZipTargets read-back mismatch for campaign ${platformCampaignId}: missing=${missingAdded.length} leftover=${leftoverRemoved.length}`);
+    return false;
+  }
+  return true;
+}
+
+function zipSyncArgsValid(platformCampaignId, toAdd, toRemove) {
+  if (toAdd.some((id) => !/^\d+$/.test(id))) {
+    logger.error(`[google-ads] syncCampaignZipTargets: invalid geo target id for campaign ${platformCampaignId}`);
+    return false;
+  }
+  if (toRemove.some((rn) => !/^customers\/[^/]+\/campaignCriteria\/[^/]+$/.test(rn))) {
+    logger.error(`[google-ads] syncCampaignZipTargets: invalid criterion resource name for campaign ${platformCampaignId}`);
+    return false;
+  }
+  return true;
+}
+
 /**
  * Syncs positive location (ZIP) targets on a campaign in one atomic mutate call.
  * Creates new targets BEFORE removing old ones so the campaign never transiently has zero locations.
  * Returns { ok: true, added, removed } on success (or immediate no-op when both lists are empty),
  * or null on any validation/API failure. Never throws.
  */
-async function syncCampaignZipTargets(platformCampaignId, { addGeoIds = [], removeResourceNames = [] } = {}) {
+async function syncCampaignZipTargets(platformCampaignId, { addGeoIds = [], removeResourceNames = [], verifyReadback = false } = {}) {
   if (!campaignIdOk(platformCampaignId)) return null;
-  const toAdd = [...new Set((addGeoIds || []).map(String))];
-  const toRemove = [...new Set((removeResourceNames || []).filter(Boolean).map(String))];
+  const toAdd = [...new Set(addGeoIds.map(String))];
+  const toRemove = [...new Set(removeResourceNames.filter(Boolean).map(String))];
   if (!toAdd.length && !toRemove.length) return { ok: true, added: 0, removed: 0 };
-
-  if (toAdd.some((id) => !/^\d+$/.test(id))) {
-    logger.error(`[google-ads] syncCampaignZipTargets: invalid geo target id for campaign ${platformCampaignId}`);
-    return null;
-  }
-  if (toRemove.some((rn) => !/^customers\/[^/]+\/campaignCriteria\/[^/]+$/.test(rn))) {
-    logger.error(`[google-ads] syncCampaignZipTargets: invalid criterion resource name for campaign ${platformCampaignId}`);
-    return null;
-  }
+  if (!zipSyncArgsValid(platformCampaignId, toAdd, toRemove)) return null;
 
   const customer = getCustomer();
   if (!customer) return null;
@@ -953,7 +1008,12 @@ async function syncCampaignZipTargets(platformCampaignId, { addGeoIds = [], remo
 
     logger.info(`[google-ads] Syncing geo targets for campaign ${platformCampaignId}: +${toAdd.length} -${toRemove.length}`);
     await customer.mutateResources(operations);
-    return { ok: true, added: toAdd.length, removed: toRemove.length };
+    if (verifyReadback && !(await verifyZipTargetsReadback(platformCampaignId, toAdd, toRemove))) {
+      return null;
+    }
+    return verifyReadback
+      ? { ok: true, added: toAdd.length, removed: toRemove.length, verified: true }
+      : { ok: true, added: toAdd.length, removed: toRemove.length };
   } catch (err) {
     logger.error(`[google-ads] syncCampaignZipTargets failed: ${err.message}`);
     return null;

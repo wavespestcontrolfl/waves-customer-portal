@@ -319,21 +319,14 @@ function reserveCallbackLimit(limit) {
   return Math.max(0, Number(limit ?? 12) - 1);
 }
 
-function selectPestCountTechs(win) {
+function selectPestEligibleTechs(win) {
   const lineOff = new Set(win.rule.line_off || []);
-  const eligible = win.technicians.filter((t) => !lineOff.has(`${t.id}:general`));
-  const card = win.rule.line_card?.general;
-  const homeId = idOf(card?.homeId);
-  if (!homeId) return eligible;
-  const home = eligible.filter((t) => t.id === homeId);
-  if (home.length) return home;
-  const gapId = idOf(card?.gapId);
-  return gapId ? eligible.filter((t) => t.id === gapId) : [];
+  return win.technicians.filter((t) => !lineOff.has(`${t.id}:general`));
 }
 
 /**
- * Pure: 4-workday pest route-fill stop count and open-day ZIPs using real route capacity
- * (`buildRouteAreas` shift/minutes/route-check openings + 1 callback slot/day reserve).
+ * Pure: multi-tech pest route-fill stop count, staffed callback-reserved capacity,
+ * and open-slot total across all pest-eligible technicians in the window.
  */
 function evaluatePestRouteFillWindow(input = {}) {
   const limits = input.limits || {};
@@ -346,17 +339,13 @@ function evaluatePestRouteFillWindow(input = {}) {
     },
   };
   const win = buildRouteAreas(adjustedInput);
-  const countTechs = selectPestCountTechs(win);
-  const dayStops = (date) => sum(countTechs, (t) => t.days.find((d) => d.date === date)?.stops || 0)
+  const eligibleTechs = selectPestEligibleTechs(win);
+  const dayStops = (date) => sum(eligibleTechs, (t) => t.days.find((d) => d.date === date)?.stops || 0)
     + (win.unassigned.find((u) => u.date === date)?.stops || 0);
   const weeklyStops = sum(win.dates, dayStops);
-  const techDayMap = new Map();
-  for (const t of win.technicians) {
-    for (const d of t.days) techDayMap.set(`${t.id}:${d.date}`, d);
-  }
-  const hasOpenStaffedDay = win.lines.pest.days.some((d) => (
-    d.technician_ids.some((id) => techDayMap.get(`${id}:${d.date}`)?.room === true)
-  ));
+  const staffedCapacity = sum(eligibleTechs, (t) => sum(t.days, (d) => (d.staffed ? d.limit : 0)));
+  const openStops = Math.max(0, staffedCapacity - weeklyStops);
+  const hasOpenStaffedDay = eligibleTechs.some((t) => t.days.some((d) => d.room === true));
   const useLineZips = win.lines.pest.zips.length > 0;
   const openZips = useLineZips
     ? win.lines.pest.zips
@@ -367,22 +356,41 @@ function evaluatePestRouteFillWindow(input = {}) {
   return {
     workdays: win.dates,
     weekly_stops: weeklyStops,
+    staffed_capacity: staffedCapacity,
+    open_stops: openStops,
     has_open_staffed_day: hasOpenStaffedDay,
     open_day_zips: openZips,
     open_day_areas: openAreas,
   };
 }
 
-/** Reads the 4-workday pest route-fill window used by two-phase Route Fill (route-fill.js). */
+function pestWindowTechIds(record) {
+  const lineOff = new Set(record?.rule?.line_off || []);
+  const eligibleIds = (record?.technicians || [])
+    .map((t) => String(t.id))
+    .filter((id) => !lineOff.has(`${id}:general`));
+  if (eligibleIds.length) return eligibleIds;
+  const card = record?.rule?.line_card?.general;
+  return [idOf(card?.homeId), idOf(card?.gapId)].filter(Boolean);
+}
+
+async function loadUnionWorkDays(conn, techIds) {
+  if (!techIds.length) return null;
+  const { normalizeWorkDays } = require('../technician-eligibility');
+  const parseDays = typeof normalizeWorkDays === 'function'
+    ? normalizeWorkDays
+    : (v) => (Array.isArray(v) ? v.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : null);
+  const rows = await conn('technicians').whereIn('id', techIds).select('work_days');
+  const union = [...new Set(rows.flatMap((r) => parseDays(r?.work_days) || []))].sort((a, b) => a - b);
+  return union.length ? union : null;
+}
+
+/** Reads the multi-tech pest route-fill window used by Route Fill (route-fill.js). */
 async function loadPestRouteFillWindow(conn, now, record) {
   const todayEt = record?.dates?.[0] || etDateString(now);
-  const homeId = idOf(record?.rule?.line_card?.general?.homeId);
-  let workDays = null;
-  if (homeId) {
-    const row = await conn('technicians').where({ id: homeId }).first('work_days');
-    if (Array.isArray(row?.work_days) && row.work_days.length) workDays = row.work_days;
-  }
-  const workdays = nextLineWorkdays(todayEt, workDays, 4);
+  const workDays = await loadUnionWorkDays(conn, pestWindowTechIds(record));
+  const windowCount = Math.min(7, Math.max(4, workDays ? workDays.length : 4));
+  const workdays = nextLineWorkdays(todayEt, workDays, windowCount);
   const windowInput = await loadRouteAreasInput(conn, now, { dates: workdays, today: todayEt });
   return evaluatePestRouteFillWindow(windowInput);
 }
@@ -727,5 +735,5 @@ module.exports = {
   buildRouteAreas,
   loadRouteAreasInput,
   recordRouteAreas,
-  _internals: { compactEntry, parseHistory, zipRule, lineTechIds, limitFor },
+  _internals: { compactEntry, parseHistory, zipRule, lineTechIds, limitFor, loadUnionWorkDays },
 };

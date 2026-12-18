@@ -6,7 +6,10 @@ jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => false) }));
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('the module must use the conn it is given'); }));
 jest.mock('../services/scheduling/blackout-dates', () => ({ getBlackoutDates: jest.fn() }));
-jest.mock('../services/technician-eligibility', () => ({ applyAssignable: jest.fn((q) => q), absentTechDays: jest.fn(), loadTechShifts: jest.fn() }));
+jest.mock('../services/technician-eligibility', () => {
+  const actual = jest.requireActual('../services/technician-eligibility');
+  return { applyAssignable: jest.fn((q) => q), absentTechDays: jest.fn(), loadTechShifts: jest.fn(), normalizeWorkDays: actual.normalizeWorkDays };
+});
 jest.mock('../services/scheduling/policy', () => ({ SHIFT: { startMinutes: 480, endMinutes: 1080 } }));
 jest.mock('../services/day-replan/close-gaps', () => ({ SLOT_MIN: 80 }));
 
@@ -18,7 +21,7 @@ const {
   coreCorridorZips,
   nextLineWorkdays,
   evaluatePestRouteFillWindow,
-  buildRouteAreas, recordRouteAreas, LAST_KEY, HISTORY_KEY, HISTORY_MAX,
+  buildRouteAreas, recordRouteAreas, LAST_KEY, HISTORY_KEY, HISTORY_MAX, _internals,
 } = require('../services/ads/route-areas');
 
 const T1 = 'tech-1';
@@ -878,7 +881,101 @@ describe('two-phase pest Route Fill helpers', () => {
       limits: { weekday_limit: 12, saturday_limit: 12, sunday_limit: 12 },
     }));
     expect(win.weekly_stops).toBe(0);
+    expect(win.staffed_capacity).toBe(44);
+    expect(win.open_stops).toBe(44);
     expect(win.has_open_staffed_day).toBe(true);
     expect(win.open_day_zips).toEqual(['34202', '34231']);
+  });
+
+  test('evaluatePestRouteFillWindow counts ALL pest-eligible technicians so Tech #1 at 44 stops does not shut off open Tech #2', () => {
+    const territory = [
+      { zip: '34202', area: 'ranch', technicianId: null },
+      { zip: '34231', area: 'sarasota', technicianId: null },
+    ];
+    const workdays = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'];
+    const baseLimits = { weekday_limit: 12, saturday_limit: 12, sunday_limit: 12 };
+    // Tech #1 full (11 stops/day = 44); Tech #2 empty (0 stops/day = 44 open callback-reserved slots).
+    const t1Full = workdays.flatMap((date) => (
+      Array.from({ length: 11 }, () => stop({ technicianId: T1, date, zip: '34202', minutes: 25 }))
+    ));
+
+    // Even when the line card only lists homeId: T1 (gapId: null), Tech #2 is pest-eligible and has open capacity.
+    const twoTechOpen = evaluatePestRouteFillWindow(input({
+      dates: workdays,
+      today: '2026-11-22',
+      nowMin: 480,
+      techIds: [T1, T2],
+      stops: t1Full,
+      territory,
+      lineCard: { general: { homeId: T1, gapId: null }, lawn: null },
+      limits: baseLimits,
+    }));
+    expect(twoTechOpen).toMatchObject({
+      weekly_stops: 44,
+      staffed_capacity: 88,
+      open_stops: 44,
+      has_open_staffed_day: true,
+    });
+
+    // 87/88 stops (1 slot open on Tech #2) stays open; 88/88 closes.
+    const t2AlmostFull = [
+      ...Array.from({ length: 10 }, () => stop({ technicianId: T2, date: '2026-11-23', zip: '34231', minutes: 25 })),
+      ...workdays.slice(1).flatMap((date) => (
+        Array.from({ length: 11 }, () => stop({ technicianId: T2, date, zip: '34231', minutes: 25 }))
+      )),
+    ];
+    const at87 = evaluatePestRouteFillWindow(input({
+      dates: workdays,
+      today: '2026-11-22',
+      nowMin: 480,
+      techIds: [T1, T2],
+      stops: [...t1Full, ...t2AlmostFull],
+      territory,
+      lineCard: { general: { homeId: T1, gapId: T2 }, lawn: null },
+      limits: baseLimits,
+    }));
+    expect(at87).toMatchObject({ weekly_stops: 87, staffed_capacity: 88, open_stops: 1, has_open_staffed_day: true });
+
+    const at88 = evaluatePestRouteFillWindow(input({
+      dates: workdays,
+      today: '2026-11-22',
+      nowMin: 480,
+      techIds: [T1, T2],
+      stops: [...t1Full, ...t2AlmostFull, stop({ technicianId: T2, date: '2026-11-23', zip: '34231', minutes: 25 })],
+      territory,
+      lineCard: { general: { homeId: T1, gapId: T2 }, lawn: null },
+      limits: baseLimits,
+    }));
+    expect(at88).toMatchObject({ weekly_stops: 88, staffed_capacity: 88, open_stops: 0, has_open_staffed_day: false });
+
+    // Absences reduce staffed_capacity automatically (Tech #2 absent 2 of 4 days -> 44 + 22 = 66).
+    const withAbsence = evaluatePestRouteFillWindow(input({
+      dates: workdays,
+      today: '2026-11-22',
+      nowMin: 480,
+      techIds: [T1, T2],
+      stops: t1Full,
+      absent: new Set([`${T2}:2026-11-25`, `${T2}:2026-11-26`]),
+      territory,
+      lineCard: { general: { homeId: T1, gapId: T2 }, lawn: null },
+      limits: baseLimits,
+    }));
+    expect(withAbsence).toMatchObject({ weekly_stops: 44, staffed_capacity: 66, open_stops: 22, has_open_staffed_day: true });
+  });
+
+  test('loadUnionWorkDays unions work_days across all pest-eligible techs (handles Postgres text arrays too)', async () => {
+    const fakeConn = () => ({
+      whereIn: () => ({
+        select: async () => [
+          { work_days: [1, 2, 3, 4] },
+          { work_days: '{2,3,4,5}' },
+        ],
+      }),
+    });
+    const union = await _internals.loadUnionWorkDays(fakeConn, [T1, T2]);
+    expect(union).toEqual([1, 2, 3, 4, 5]);
+    expect(nextLineWorkdays('2026-11-23', union, union.length)).toEqual([
+      '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27',
+    ]);
   });
 });

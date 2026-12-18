@@ -319,6 +319,57 @@ describe('Google Ads campaign sync', () => {
     expect(mockMutateResources).toHaveBeenCalledTimes(1);
   });
 
+  test('updateBudget allowAtOrBelow skips mutateResources when live budget is already below stop target and verifyReadback checks post-write amount', async () => {
+    // Live Google is $0.25, stop target is $0.50 -> clean noop without raising spend.
+    mockCustomerQuery.mockResolvedValueOnce([{
+      campaign: { id: '22594274874', campaign_budget: 'customers/3393936713/campaignBudgets/987654321' },
+      campaign_budget: { amount_micros: '250000' },
+    }]);
+    const noop = await GoogleAds.updateBudget('22594274874', 0.5, {
+      requireDirection: 'decrease',
+      allowAtOrBelow: true,
+      verifyReadback: true,
+    });
+    expect(noop).toEqual({
+      success: true,
+      noop: true,
+      platformCampaignId: '22594274874',
+      dailyBudget: 0.25,
+      previousDailyBudget: 0.25,
+    });
+    expect(mockMutateResources).not.toHaveBeenCalled();
+
+    // Valid decrease ($50 -> $0.50) with matching read-back succeeds.
+    mockCustomerQuery
+      .mockResolvedValueOnce([{
+        campaign: { id: '22594274874', campaign_budget: 'customers/3393936713/campaignBudgets/987654321' },
+        campaign_budget: { amount_micros: '50000000' },
+      }])
+      .mockResolvedValueOnce([{ campaign: { id: '22594274874' }, campaign_budget: { amount_micros: '500000' } }]);
+    mockMutateResources.mockResolvedValueOnce({});
+    const verified = await GoogleAds.updateBudget('22594274874', 0.5, {
+      requireDirection: 'decrease',
+      allowAtOrBelow: true,
+      verifyReadback: true,
+    });
+    expect(verified).toMatchObject({ success: true, dailyBudget: 0.5, previousDailyBudget: 50 });
+
+    // Read-back mismatch ($50 still returned after write) returns null.
+    mockCustomerQuery
+      .mockResolvedValueOnce([{
+        campaign: { id: '22594274874', campaign_budget: 'customers/3393936713/campaignBudgets/987654321' },
+        campaign_budget: { amount_micros: '50000000' },
+      }])
+      .mockResolvedValueOnce([{ campaign: { id: '22594274874' }, campaign_budget: { amount_micros: '50000000' } }]);
+    mockMutateResources.mockResolvedValueOnce({});
+    const mismatch = await GoogleAds.updateBudget('22594274874', 0.5, {
+      requireDirection: 'decrease',
+      allowAtOrBelow: true,
+      verifyReadback: true,
+    });
+    expect(mismatch).toBeNull();
+  });
+
   test('gaqlDateRange returns a finite, dashed YYYY-MM-DD range', () => {
     const { since, until } = GoogleAds._private.gaqlDateRange(7, new Date('2026-06-27T12:00:00Z'));
     expect(since).toBe('2026-06-20');
