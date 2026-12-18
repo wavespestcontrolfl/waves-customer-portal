@@ -1,6 +1,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const dataforseo = require('./dataforseo');
+const { runExclusive } = require('../../utils/cron-lock');
 const { isOwnedUrl } = require('./aeo-measurement');
 const { WAVES_LOCATIONS } = require('../../config/locations');
 const { etParts, etDateString, addETDays, dateOnlyString } = require('../../utils/datetime-et');
@@ -271,26 +272,72 @@ function rankTrend(delta) {
   return delta < 0 ? 'declining' : 'stable';
 }
 
-function priorityRankDrop(kw, result) {
-  if (kw.priority !== 1 || !result.previousPosition || !result.organicPosition) return null;
-  const delta = result.organicPosition - result.previousPosition;
-  return delta >= 3
-    ? { keyword: kw.keyword, city: kw.primary_city, from: result.previousPosition, to: result.organicPosition, delta }
-    : null;
+const inFlightKeywordClaims = new Map();
+
+async function withKeywordSerpClaim(keywordId, date, work) {
+  const key = `${keywordId}:${date}`;
+  const pending = inFlightKeywordClaims.get(key);
+  if (pending) {
+    await pending.catch(() => {});
+    return { claimed: false, waited: true };
+  }
+  const exec = (async () => {
+    const lockRes = await runExclusive(`seo-serp:${key}`, async () => ({
+      claimed: true,
+      value: await work(),
+    }), { recordHealth: false });
+    if (!lockRes || lockRes.skipped) return { claimed: false, waited: false };
+    return lockRes;
+  })();
+  inFlightKeywordClaims.set(key, exec);
+  try {
+    return await exec;
+  } finally {
+    if (inFlightKeywordClaims.get(key) === exec) inFlightKeywordClaims.delete(key);
+  }
 }
 
-async function recordRankDropAlerts(alerts, today, { source } = {}) {
-  if (!alerts.length) return;
-  const alertText = alerts.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
-  const dedupeKey = source ? `owner-alert:seo-rank-drops:${source}:${today}` : `owner-alert:seo-rank-drops:${today}`;
+async function loadTodayPriorityDrops(today) {
+  const result = await db.raw(
+    `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr, p.organic_position AS prev
+     FROM seo_target_keywords k
+     JOIN seo_rank_history t ON t.keyword_id = k.id AND t.check_date = ?
+     JOIN LATERAL (
+       SELECT organic_position
+       FROM seo_rank_history
+       WHERE keyword_id = k.id AND check_date < ?
+       ORDER BY check_date DESC
+       LIMIT 1
+     ) p ON true
+     WHERE k.priority = 1
+       AND t.organic_position IS NOT NULL
+       AND p.organic_position IS NOT NULL
+       AND (t.organic_position - p.organic_position) >= 3
+     ORDER BY (t.organic_position - p.organic_position) DESC, k.keyword ASC`,
+    [today, today],
+  );
+  return (result?.rows || []).map((r) => ({
+    keyword: r.keyword,
+    city: r.city,
+    from: Number(r.prev),
+    to: Number(r.curr),
+    delta: Number(r.curr) - Number(r.prev),
+  }));
+}
+
+async function refreshDailyRankDropAlert(today) {
+  const drops = await loadTodayPriorityDrops(today);
+  if (!drops.length) return [];
+  const alertText = drops.slice(0, 3).map(a => `"${a.keyword}" ${a.from}→${a.to} (↓${a.delta})`).join('\n');
   await require('../owner-alerts').recordOwnerAlert('seo-rank-drops', {
     action: 'check SEO rank drops',
-    why: `${alerts.length} priority keyword${alerts.length === 1 ? '' : 's'} fell 3 or more places today.`,
+    why: `${drops.length} priority keyword${drops.length === 1 ? '' : 's'} fell 3 or more places today.`,
     subject: { type: 'check', id: 'seo-rank-drops' },
-    text: `SEO Rank Drops:\n${alertText}${alerts.length > 3 ? `\n+${alerts.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
+    text: `SEO Rank Drops:\n${alertText}${drops.length > 3 ? `\n+${drops.length - 3} more` : ''}\n\nCheck: /admin/ads → SEO`,
     link: '/admin/ads',
-    dedupeKey,
+    dedupeKey: `owner-alert:seo-rank-drops:${today}`,
   });
+  return drops;
 }
 
 const UNPOPULATED_SERP_ROW_SQL = "(seo_rank_history.serp_features IS NULL OR seo_rank_history.serp_features = '{}'::jsonb) AND COALESCE(seo_rank_history.ai_overview_cited, false) = false";
@@ -416,7 +463,7 @@ class RankTracker {
     const keywords = await query;
     logger.info(`Rank tracker: checking ${keywords.length} keywords`);
 
-    let tracked = 0, alerts = [];
+    let tracked = 0;
 
     for (const kw of keywords) {
       try {
@@ -427,56 +474,55 @@ class RankTracker {
         }
         if (result?.skipped || result?.wrote === false) continue;
         tracked++;
-
-        const drop = priorityRankDrop(kw, result);
-        if (drop) alerts.push(drop);
       } catch (err) {
         logger.error(`Rank check failed for "${kw.keyword}": ${err.message}`);
       }
     }
 
-    // Rank drops leave an owner alert (was an internal text to the owner's
-    // phone, silenced since 2026-09; services/owner-alerts.js). One row per day.
-    await recordRankDropAlerts(alerts, today);
+    // Rebuild the daily rank-drop alert from all persisted snapshots for today
+    // so partial retries and concurrent AIO scans never drop or duplicate alerts.
+    const alerts = tracked > 0 ? await refreshDailyRankDropAlert(today) : [];
 
     logger.info(`Rank tracker: ${tracked} checked, ${alerts.length} alerts`);
     return { tracked, alerts };
   }
 
   async checkKeyword(kw, date) {
-    // Reuse an already-populated same-day SERP snapshot instead of paying DataForSEO twice.
-    const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first();
-    const reused = reusableTodayResult(todayRow);
-    if (reused) return reused;
+    // Fast path: reuse an already-populated same-day SERP snapshot without taking a claim.
+    const existing = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first());
+    if (existing) return existing;
 
-    // Get previous position strictly before today for delta calculation
-    const prev = await db('seo_rank_history')
-      .where('keyword_id', kw.id)
-      .where('check_date', '<', date)
-      .orderBy('check_date', 'desc')
-      .first();
-    const previousPosition = prev ? prev.organic_position : undefined;
+    const claim = await withKeywordSerpClaim(kw.id, date, async () => {
+      // Recheck inside the claim in case another scan just populated today's row.
+      const rechecked = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first());
+      if (rechecked) return rechecked;
 
-    const fetched = await fetchKeywordSnapshot(kw);
-    if (fetched.skipped) {
+      const prev = await db('seo_rank_history')
+        .where('keyword_id', kw.id)
+        .where('check_date', '<', date)
+        .orderBy('check_date', 'desc')
+        .first();
+      const previousPosition = prev ? prev.organic_position : undefined;
+
+      const fetched = await fetchKeywordSnapshot(kw);
+      if (fetched.skipped) {
+        return { skipped: fetched.skipped, organicPosition: null, previousPosition, mapPackPosition: null, serpFeatures: {} };
+      }
+
+      const persisted = await upsertDailySerpSnapshot(kw.id, date, fetched.snapshot);
       return {
-        skipped: fetched.skipped,
-        organicPosition: null,
+        wrote: persisted.wrote,
+        organicPosition: persisted.organicPosition,
         previousPosition,
-        mapPackPosition: null,
-        serpFeatures: {},
+        mapPackPosition: persisted.mapPackPosition,
+        serpFeatures: fetched.snapshot.serpFeatures,
       };
-    }
+    });
 
-    const persisted = await upsertDailySerpSnapshot(kw.id, date, fetched.snapshot);
-
-    return {
-      wrote: persisted.wrote,
-      organicPosition: persisted.organicPosition,
-      previousPosition,
-      mapPackPosition: persisted.mapPackPosition,
-      serpFeatures: fetched.snapshot.serpFeatures,
-    };
+    if (claim.claimed) return claim.value;
+    const afterWait = reusableTodayResult(await db('seo_rank_history').where({ keyword_id: kw.id, check_date: date }).first());
+    if (afterWait) return afterWait;
+    return { skipped: 'in_progress', wrote: false, organicPosition: null, previousPosition: undefined, mapPackPosition: null, serpFeatures: {} };
   }
 
   /**
@@ -526,9 +572,9 @@ module.exports._private = {
   hasPopulatedSerpRow,
   pageFacts,
   parseSerpSnapshot,
-  priorityRankDrop,
-  recordRankDropAlerts,
+  refreshDailyRankDropAlert,
   upsertDailySerpSnapshot,
+  withKeywordSerpClaim,
   resultHost,
   resolveItemHost,
   findMapPackPosition,

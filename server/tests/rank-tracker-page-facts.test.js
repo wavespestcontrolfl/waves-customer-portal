@@ -3,6 +3,7 @@
 
 const mockInserted = [];
 let mockUpsertWinner = null;
+let mockPersistedDrops = [];
 const mockChain = {
   where: jest.fn(() => mockChain),
   orderBy: jest.fn(() => mockChain),
@@ -15,6 +16,9 @@ const mockChain = {
 jest.mock('../models/db', () => {
   const fn = jest.fn(() => mockChain);
   fn.raw = jest.fn(async (sql, bindings) => {
+    if (String(sql).includes('SELECT k.keyword')) {
+      return { rows: mockPersistedDrops };
+    }
     const [keyword_id, check_date, organic_position, map_pack_position, serp_features, ai_overview_cited, ai_overview_sources, competitor_positions] = bindings;
     mockInserted.push({
       sql, keyword_id, check_date, organic_position, map_pack_position,
@@ -25,13 +29,18 @@ jest.mock('../models/db', () => {
   });
   return fn;
 });
+jest.mock('../utils/cron-lock', () => ({
+  runExclusive: jest.fn(async (_key, task) => task()),
+}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({ configured: true, serpOrganic: jest.fn(), isPaymentRequired: jest.fn(() => false) }));
 jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => {}) }));
 
 const dataforseo = require('../services/seo/dataforseo');
 const ownerAlerts = require('../services/owner-alerts');
+const { runExclusive } = require('../utils/cron-lock');
 const tracker = require('../services/seo/rank-tracker');
+const aiOverviewTracker = require('../services/seo/ai-overview-tracker');
 
 const { pageFacts } = tracker._private;
 const page = (items) => ({ tasks: [{ result: [{ items }] }] });
@@ -40,9 +49,11 @@ const keyword = { id: 'kw-1', keyword: 'pest control example town', primary_city
 beforeEach(() => {
   mockInserted.length = 0;
   mockUpsertWinner = null;
+  mockPersistedDrops = [];
   jest.clearAllMocks();
   const db = require('../models/db');
   db.mockImplementation(() => mockChain);
+  runExclusive.mockImplementation(async (_key, task) => task());
   mockChain.first.mockReset();
   mockChain.first.mockResolvedValue(null);
   dataforseo.isPaymentRequired.mockReturnValue(false);
@@ -386,47 +397,121 @@ describe('checkKeyword', () => {
     expect(mockInserted).toHaveLength(0);
   });
 
-  test('trackRanks emits a drop alert when it wins today snapshot and suppresses duplicates when a concurrent AIOverviewTracker write wins first', async () => {
+  test('concurrent RankTracker and AIOverviewTracker checks for the same keyword make only one paid DataForSEO call', async () => {
+    const kwP1 = { id: 'kw-race', keyword: 'pest control sarasota', primary_city: 'Sarasota', priority: 1 };
+    let storedToday = null;
     const db = require('../models/db');
-    const kwP1 = { id: 'kw-p1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
+    db.mockImplementation(() => {
+      let queryDate = null;
+      const q = {
+        where(arg, opOrVal, val) {
+          if (arg && typeof arg === 'object' && arg.check_date) queryDate = arg.check_date;
+          else if (arg === 'check_date' && val !== undefined) queryDate = `${opOrVal}:${val}`;
+          return q;
+        },
+        orderBy() { return q; },
+        first: jest.fn(async () => (queryDate === '2026-12-20' ? storedToday : null)),
+      };
+      return q;
+    });
 
-    // Case 1: RankTracker wins the upsert -> tracked=1 and alert fires for #3 -> #9.
-    db.mockImplementationOnce(() => ({
-      where: jest.fn(() => Promise.resolve([kwP1])),
+    let releaseSerp;
+    dataforseo.serpOrganic.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseSerp = () => {
+        storedToday = {
+          organic_position: 4,
+          map_pack_position: 2,
+          serp_features: JSON.stringify({ ai_overview: true }),
+          ai_overview_cited: true,
+        };
+        resolve(page([
+          { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 4 },
+          {
+            type: 'ai_overview',
+            items: [{
+              type: 'ai_overview_element',
+              text: 'Waves Pest Control in Sarasota',
+              references: [{ domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/', title: 'Waves' }],
+            }],
+          },
+        ]));
+      };
     }));
-    mockChain.first
-      .mockResolvedValueOnce(null) // no populated row for today yet
-      .mockResolvedValueOnce({ organic_position: 3 }); // prev row strictly before today
-    dataforseo.serpOrganic.mockResolvedValueOnce(page([
-      { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 9 },
-    ]));
 
-    const won = await tracker.trackRanks(1);
-    expect(won.tracked).toBe(1);
-    expect(won.alerts).toHaveLength(1);
+    const rankPromise = tracker.checkKeyword(kwP1, '2026-12-20');
+    const aioPromise = aiOverviewTracker.checkKeyword(kwP1, '2026-12-20');
+    // Allow both callers to reach the claim barrier, then complete the single SERP request.
+    await new Promise((r) => setImmediate(r));
+    releaseSerp();
+
+    const [rankRes, aioRes] = await Promise.all([rankPromise, aioPromise]);
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(1);
+    expect(rankRes.wrote).toBe(true);
+    expect(aioRes).toEqual({ reused: true, wrote: false, cited: true });
+  });
+
+  test('partial failure followed by retry rebuilds the daily rank-drop alert with both earlier and retried drops intact', async () => {
+    const db = require('../models/db');
+    const kw1 = { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
+    const kw2 = { id: 'kw-2', keyword: 'lawn care sarasota', primary_city: 'Sarasota', priority: 1 };
+    const todayRows = new Map();
+
+    db.mockImplementation((table) => {
+      if (table === 'seo_target_keywords') {
+        return { where: jest.fn(() => Promise.resolve([kw1, kw2])) };
+      }
+      let kwId = null;
+      let exactDate = null;
+      const q = {
+        where(arg, opOrVal, val) {
+          if (arg && typeof arg === 'object') {
+            kwId = arg.keyword_id || kwId;
+            exactDate = arg.check_date || exactDate;
+          } else if (arg === 'keyword_id') {
+            kwId = opOrVal;
+          } else if (arg === 'check_date' && val === undefined) {
+            exactDate = opOrVal;
+          }
+          return q;
+        },
+        orderBy() { return q; },
+        first: jest.fn(async () => (exactDate ? (todayRows.get(kwId) || null) : { organic_position: kwId === 'kw-1' ? 2 : 3 })),
+      };
+      return q;
+    });
+
+    // Run 1: kw1 drops #2 -> #6 and persists; kw2 fails transiently (returns null).
+    dataforseo.serpOrganic
+      .mockImplementationOnce(async () => {
+        todayRows.set('kw-1', { organic_position: 6, serp_features: JSON.stringify({ ai_overview: false }), ai_overview_cited: false });
+        mockPersistedDrops = [{ keyword: kw1.keyword, city: kw1.primary_city, prev: 2, curr: 6 }];
+        return page([{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 6 }]);
+      })
+      .mockResolvedValueOnce(null);
+
+    const run1 = await tracker.trackRanks(1);
+    expect(run1.tracked).toBe(1);
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(1);
-    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledWith(
-      'seo-rank-drops',
-      expect.objectContaining({ text: expect.stringContaining('3→9 (↓6)') }),
-    );
+    expect(ownerAlerts.recordOwnerAlert.mock.calls[0][1].text).toContain('"pest control bradenton" 2→6 (↓4)');
 
-    // Case 2: Concurrent AIOverviewTracker write wins first -> tracked=0 and NO duplicate alert.
-    ownerAlerts.recordOwnerAlert.mockClear();
-    mockUpsertWinner = { organic_position: 9, map_pack_position: null, ai_overview_cited: false };
-    db.mockImplementationOnce(() => ({
-      where: jest.fn(() => Promise.resolve([kwP1])),
-    }));
-    mockChain.first
-      .mockResolvedValueOnce(null) // no row for today before SERP call
-      .mockResolvedValueOnce({ organic_position: 3 }) // prev row strictly before today
-      .mockResolvedValueOnce(mockUpsertWinner); // post-conflict winner read
-    dataforseo.serpOrganic.mockResolvedValueOnce(page([
-      { type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 9 },
-    ]));
+    // Run 2 (retry): kw1 is reused without calling DataForSEO; kw2 succeeds and drops #3 -> #8.
+    // Rebuilt daily alert contains BOTH kw2 AND kw1 under the single daily dedupeKey.
+    dataforseo.serpOrganic.mockImplementationOnce(async () => {
+      todayRows.set('kw-2', { organic_position: 8, serp_features: JSON.stringify({ ai_overview: false }), ai_overview_cited: false });
+      mockPersistedDrops = [
+        { keyword: kw2.keyword, city: kw2.primary_city, prev: 3, curr: 8 },
+        { keyword: kw1.keyword, city: kw1.primary_city, prev: 2, curr: 6 },
+      ];
+      return page([{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 8 }]);
+    });
 
-    const lost = await tracker.trackRanks(1);
-    expect(lost).toEqual({ tracked: 0, alerts: [] });
-    expect(mockChain.first).toHaveBeenCalledTimes(5);
-    expect(ownerAlerts.recordOwnerAlert).not.toHaveBeenCalled();
+    const run2 = await tracker.trackRanks(1);
+    expect(run2.tracked).toBe(1);
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3); // kw1 was reused on retry
+    expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(2);
+    const refreshed = ownerAlerts.recordOwnerAlert.mock.calls[1][1];
+    expect(refreshed.why).toContain('2 priority keywords');
+    expect(refreshed.text).toContain('"lawn care sarasota" 3→8 (↓5)');
+    expect(refreshed.text).toContain('"pest control bradenton" 2→6 (↓4)');
   });
 });

@@ -2,6 +2,7 @@ const mockUpdates = [];
 const mockUpserts = [];
 let mockHistoryRow = null;
 let mockUpsertWinner = null;
+let mockPersistedDrops = [];
 const mockKeywords = [
   { id: 'kw-1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 },
   { id: 'kw-2', keyword: 'termite treatment sarasota', primary_city: 'Sarasota', priority: 1 },
@@ -43,6 +44,9 @@ jest.mock('../models/db', () => {
     throw new Error(`Unexpected table ${table}`);
   });
   fn.raw = jest.fn(async (sql, bindings) => {
+    if (String(sql).includes('SELECT k.keyword')) {
+      return { rows: mockPersistedDrops };
+    }
     const [keyword_id, check_date, organic_position, map_pack_position, serp_features, ai_overview_cited, ai_overview_sources, competitor_positions] = bindings;
     const row = {
       sql,
@@ -62,6 +66,9 @@ jest.mock('../models/db', () => {
   fn.schema = { hasTable: jest.fn(async () => true) };
   return fn;
 });
+jest.mock('../utils/cron-lock', () => ({
+  runExclusive: jest.fn(async (_key, task) => task()),
+}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({ serpOrganic: jest.fn() }));
 jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => {}) }));
@@ -75,6 +82,7 @@ beforeEach(() => {
   mockUpserts.length = 0;
   mockHistoryRow = null;
   mockUpsertWinner = null;
+  mockPersistedDrops = [];
   jest.clearAllMocks();
 });
 
@@ -236,15 +244,15 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dash.results[0].aioPresent).toBe(true);
   });
 
-  test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and emits NO duplicate drop alert', async () => {
+  test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and does not refresh rank-drop alerts', async () => {
     let todayReadCount = 0;
     mockUpsertWinner = { ai_overview_cited: false, organic_position: 9 };
+    mockPersistedDrops = [{ keyword: 'pest control bradenton', city: 'Bradenton', prev: 2, curr: 9 }];
     mockHistoryRow = (whereArg) => {
-      if (whereArg && whereArg['check_date <']) return { organic_position: 2 };
       if (whereArg && whereArg.check_date) {
         todayReadCount++;
-        // First read (before SERP call) sees no row; post-conflict read sees concurrent RankTracker winner.
-        return todayReadCount % 2 === 1 ? null : mockUpsertWinner;
+        // Calls 1 & 2 (pre-claim + inside-claim recheck) see no row; call 3 (post-conflict winner read) sees RankTracker winner.
+        return todayReadCount % 3 === 0 ? mockUpsertWinner : null;
       }
       return null;
     };
@@ -272,11 +280,11 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(ownerAlerts.recordOwnerAlert).not.toHaveBeenCalled();
   });
 
-  test('records a shared seo-rank-drops owner alert when a weekday AI Overview scan actually writes a 3+ position drop', async () => {
-    mockHistoryRow = (whereArg) => {
-      if (whereArg && whereArg['check_date <']) return { organic_position: 3 };
-      return null;
-    };
+  test('rebuilds the shared daily seo-rank-drops owner alert from persisted snapshots when a weekday AI Overview scan writes a drop', async () => {
+    mockHistoryRow = () => null;
+    mockPersistedDrops = [
+      { keyword: 'pest control bradenton', city: 'Bradenton', prev: 3, curr: 8 },
+    ];
     dataforseo.serpOrganic.mockResolvedValue({
       tasks: [{
         result: [{
@@ -293,7 +301,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledWith(
       'seo-rank-drops',
       expect.objectContaining({
-        dedupeKey: expect.stringMatching(/^owner-alert:seo-rank-drops:aio:\d{4}-\d{2}-\d{2}$/),
+        dedupeKey: expect.stringMatching(/^owner-alert:seo-rank-drops:\d{4}-\d{2}-\d{2}$/),
         text: expect.stringContaining('3→8 (↓5)'),
       }),
     );
