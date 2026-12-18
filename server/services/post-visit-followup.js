@@ -114,7 +114,9 @@ const EMPTY_PLAN = Object.freeze({
   noteReviewCustomNote: undefined, noteReviewDelayDays: undefined, noteReviewSendAt: undefined,
 });
 const isGateOn = () => featureGates.visitFollowupComposerLive?.() === true;
+const isAiRewriteOn = () => featureGates.visitFollowupAiRewriteLive?.() === true;
 const isReviewSequencesOn = () => process.env.GATE_REVIEW_SEQUENCES === 'true';
+const MAX_REVIEW_FOLLOWUP_COUNT = 2;
 const digits10 = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
 
 function operationalError(message, statusCode = 400, code = 'visit_followup_invalid') {
@@ -216,6 +218,8 @@ function computeDelayedSendAtET(opts = {}) {
 function hasComposerInputs(body = {}) {
   return (typeof body.reviewCustomNote === 'string' && body.reviewCustomNote.trim() !== '')
     || (body.reviewDelayDays !== undefined && body.reviewDelayDays !== null && body.reviewDelayDays !== '')
+    || (body.reviewChannel !== undefined && body.reviewChannel !== null && body.reviewChannel !== '')
+    || (body.reviewFollowupCount !== undefined && body.reviewFollowupCount !== null && body.reviewFollowupCount !== '')
     || (Array.isArray(body.visitFollowups) && body.visitFollowups.length > 0);
 }
 
@@ -228,17 +232,58 @@ function parseReviewDelayDays(raw) {
   return parsed;
 }
 
-function validateReviewFields({ body, requestReview, serviceDate, firstName, techName, closing, now }) {
+function parseReviewChannel(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (!isAiRewriteOn()) return null;
+  const v = String(raw).trim().toLowerCase();
+  if (v !== 'sms' && v !== 'email') {
+    throw operationalError('Review channel must be SMS or Email (one channel per visit).');
+  }
+  return v;
+}
+
+function parseReviewFollowupCount(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (!isAiRewriteOn()) return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_REVIEW_FOLLOWUP_COUNT) {
+    throw operationalError(`Review follow-up count must be 0 to ${MAX_REVIEW_FOLLOWUP_COUNT}.`);
+  }
+  return n;
+}
+
+function buildReviewExtras(reviewChannel, reviewFollowupCount) {
+  return {
+    ...(reviewChannel ? { reviewChannel } : {}),
+    ...(reviewFollowupCount !== null ? { reviewFollowupCount } : {}),
+  };
+}
+
+function checkReviewPreconditions(requestReview, hasAny, reviewChannel, hasEmail) {
+  if (!requestReview || !hasAny) return false;
+  if (!isReviewSequencesOn()) throw operationalError('Custom review notes and wait days require review sequences to be enabled.');
+  if (reviewChannel === 'email' && !hasEmail) {
+    throw operationalError('Cannot send an email review request because this customer has no email address on file.');
+  }
+  return true;
+}
+
+function validateReviewFields({ body, requestReview, serviceDate, firstName, techName, closing, now, hasEmail = true }) {
   const rawNote = typeof body.reviewCustomNote === 'string' ? body.reviewCustomNote.trim() : '';
   const hasRevDays = body.reviewDelayDays !== undefined && body.reviewDelayDays !== null && body.reviewDelayDays !== '';
-  if (!requestReview || (!rawNote && !hasRevDays)) return { reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null };
-  if (!isReviewSequencesOn()) throw operationalError('Custom review notes and wait days require review sequences to be enabled.');
+  const reviewChannel = parseReviewChannel(body.reviewChannel);
+  const reviewFollowupCount = parseReviewFollowupCount(body.reviewFollowupCount);
+  const hasAny = Boolean(rawNote || hasRevDays || reviewChannel || reviewFollowupCount !== null);
+  if (!checkReviewPreconditions(requestReview, hasAny, reviewChannel, hasEmail)) {
+    return { reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null };
+  }
   const reviewDelayDays = parseReviewDelayDays(body.reviewDelayDays);
   const reviewSendAt = reviewDelayDays > 0 ? computeDelayedSendAtET({ baseDate: serviceDate, delayDays: reviewDelayDays, now }) : null;
-  if (!rawNote) return { reviewCustomNote: null, reviewDelayDays, reviewSendAt };
+  const extras = buildReviewExtras(reviewChannel, reviewFollowupCount);
+  if (!rawNote) return { reviewCustomNote: null, reviewDelayDays, reviewSendAt, ...extras };
   const check = composerCopyViolations(rawNote, { kind: 'review_ask', firstName, techName, closing, delayDays: reviewDelayDays || 0, now });
   if (!check.ok) throw operationalError(`Review note: ${check.errors[0]}`);
-  return { reviewCustomNote: check.clean, reviewDelayDays, reviewSendAt };
+  return { reviewCustomNote: check.clean, reviewDelayDays, reviewSendAt, ...extras };
 }
 
 function validateFollowupItems({ items, pendingFollowups, reviewDelayedDay, serviceDate, firstName, techName, now }) {
@@ -275,7 +320,7 @@ function validateVisitComposerPayload(opts = {}) {
   }
   const now = opts.now || new Date();
   const base = { serviceDate: opts.serviceDate, firstName: opts.firstName, techName: opts.techName, now };
-  const rev = validateReviewFields({ ...base, body, requestReview: Boolean(opts.requestReview), closing: opts.closing || DEFAULT_CLOSING });
+  const rev = validateReviewFields({ ...base, body, requestReview: Boolean(opts.requestReview), closing: opts.closing || DEFAULT_CLOSING, hasEmail: opts.hasEmail !== false });
   const followups = opts.allowFollowups === false ? [] : validateFollowupItems({
     ...base, items: body.visitFollowups, pendingFollowups: opts.pendingFollowups,
     reviewDelayedDay: rev.reviewSendAt ? etDateString(rev.reviewSendAt) : null,
@@ -465,37 +510,82 @@ async function resolveOnSiteSmsRecipient(customer, conn = db, opts = {}) {
   return { phone, name, isAccountHolder: !isSecondaryContact };
 }
 
+function resolveCustomEmailIntroAtSend(opts = {}) {
+  if (!isGateOn() || !isAiRewriteOn()) return null;
+  const ctx = parseAskContext(opts.seq?.ask_context);
+  const middle = typeof ctx?.customMiddle === 'string' ? ctx.customMiddle.trim() : '';
+  if (!middle) return null;
+  const firstName = firstToken(opts.contact?.name || opts.customer?.first_name);
+  const check = composerCopyViolations(middle, { kind: 'review_ask', firstName, techName: opts.techName || '' });
+  if (!check.ok) return null;
+  return require('./review-wrapup-ai').formatCustomReviewEmailPreview({ firstName, techName: opts.techName || '', middle: check.clean }).body;
+}
+
+async function loadPriorReviewBodies(conn, customerId) {
+  if (!customerId) return [];
+  const rows = await excludeUnresolvedSendReservations(
+    conn('sms_log').where({ customer_id: customerId, direction: 'outbound', message_type: 'review_request' }),
+  ).orderBy('created_at', 'desc').limit(3).select('message_body').catch(() => []);
+  return rows.map((r) => r.message_body).filter(Boolean);
+}
+
+function shouldResolveCustomReviewBody(opts, fallback) {
+  return isGateOn() && Boolean(opts.askContext) && !fallback && !opts.noLinkSend && opts.sequenceStep === 0;
+}
+
 async function resolveCustomReviewBodyForSend(opts = {}, conn = db) {
   const fallback = opts.persistedBody || null;
-  if (!isGateOn() || !opts.askContext || opts.channel !== 'sms' || fallback || opts.noLinkSend || opts.sequenceStep !== 0) {
-    return fallback;
+  if (!shouldResolveCustomReviewBody(opts, fallback)) return fallback;
+  const techName = (opts.voiceVisit ? opts.voiceTechName : opts.techName) || '';
+  const seq = { ask_context: opts.askContext };
+  if (opts.channel === 'email') {
+    return resolveCustomEmailIntroAtSend({ seq, customer: opts.customer, contact: opts.contact, techName }) || fallback;
   }
-  let priorBodies = [];
-  if (opts.customer?.id) {
-    const rows = await excludeUnresolvedSendReservations(
-      conn('sms_log').where({ customer_id: opts.customer.id, direction: 'outbound', message_type: 'review_request' }),
-    ).orderBy('created_at', 'desc').limit(3).select('message_body').catch(() => []);
-    priorBodies = rows.map((r) => r.message_body).filter(Boolean);
+  if (opts.channel !== 'sms') return fallback;
+  const priorBodies = await loadPriorReviewBodies(conn, opts.customer?.id);
+  return resolveCustomReviewBodyAtSend({ seq, customer: opts.customer, contact: opts.contact, techName, priorBodies }) || fallback;
+}
+
+function applyComposerPlanOverrides(plan, { reviewChannel = null, reviewFollowupCount = null } = {}) {
+  if (!Array.isArray(plan) || !plan.length || !isAiRewriteOn()) return plan;
+  if (!reviewChannel && reviewFollowupCount === null) return plan;
+  const first = { ...plan[0] };
+  if (reviewChannel === 'email') {
+    first.channel = 'email';
+    first.templateKey = 'review_request_email';
+  } else if (reviewChannel === 'sms') {
+    first.channel = 'sms';
   }
-  const techName = opts.voiceVisit ? opts.voiceTechName : opts.techName;
-  return resolveCustomReviewBodyAtSend({
-    seq: { ask_context: opts.askContext }, customer: opts.customer, contact: opts.contact,
-    techName: techName || '', priorBodies,
-  }) || fallback;
+  if (reviewFollowupCount === null) return [first, ...plan.slice(1)];
+  const followups = [
+    { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
+    { day: 7, channel: 'email', templateKey: 'final_nudge' },
+  ].slice(0, Math.max(0, Math.min(MAX_REVIEW_FOLLOWUP_COUNT, reviewFollowupCount)));
+  return [first, ...followups];
+}
+
+async function loadCustomerComposerDetails(customerId, serviceId, database) {
+  const fallback = { recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null, customerEmail: '' };
+  if (!customerId) return fallback;
+  const customer = await database('customers').where({ id: customerId }).first();
+  if (!customer) return fallback;
+  const [recipient, allPending] = await Promise.all([
+    resolveOnSiteSmsRecipient(customer, database),
+    listPendingFollowupsForCustomer(customer.id, database),
+  ]);
+  const pending = allPending.filter((p) => String(p.scheduledServiceId || '') !== String(serviceId));
+  return { recipient, pending, customerId: customer.id, customerEmail: String(customer.email || '').trim() };
 }
 
 async function loadCompletionComposerContext(serviceId, database) {
-  if (!serviceId) return { visit: null, latestRecord: null, serviceDate: null, techName: '', recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null };
+  if (!serviceId) return { visit: null, latestRecord: null, serviceDate: null, techName: '', recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null, customerEmail: '' };
   const visit = await database('scheduled_services as s').leftJoin('technicians as t', 's.technician_id', 't.id')
     .where('s.id', serviceId).first('s.id', 's.customer_id', 's.scheduled_date', 's.service_type', 's.customer_request', 's.notes', 't.name as tech_name');
-  const customer = visit?.customer_id ? await database('customers').where({ id: visit.customer_id }).first() : null;
-  const recipient = customer ? await resolveOnSiteSmsRecipient(customer, database) : { phone: '', name: '', isAccountHolder: true };
-  const allPending = customer?.id ? await listPendingFollowupsForCustomer(customer.id, database) : [];
-  const pending = allPending.filter((p) => String(p.scheduledServiceId || '') !== String(serviceId));
+  const details = await loadCustomerComposerDetails(visit?.customer_id, serviceId, database);
   const latestRecord = visit?.id
     ? await database('service_records').where({ scheduled_service_id: visit.id }).orderBy('created_at', 'desc').first('structured_notes').catch(() => null)
     : null;
-  return { visit, latestRecord, serviceDate: visit?.scheduled_date || null, techName: visit?.tech_name || '', recipient, pending, customerId: customer?.id || null };
+  return { visit, latestRecord, serviceDate: visit?.scheduled_date || null, techName: visit?.tech_name || '', ...details };
 }
 
 function completionComposerFlags(opts) {
@@ -513,6 +603,8 @@ function attachCompletionPlanMeta(plan, ctx) {
     noteReviewCustomNote: plan.reviewCustomNote || undefined,
     noteReviewDelayDays: plan.reviewDelayDays ?? undefined,
     noteReviewSendAt: plan.reviewSendAt ? plan.reviewSendAt.toISOString() : undefined,
+    noteReviewChannel: plan.reviewChannel || undefined,
+    noteReviewFollowupCount: plan.reviewFollowupCount ?? undefined,
     preparedCustomerId: ctx.customerId, recipientPhone: ctx.recipient.phone, recipientIsAccountHolder: ctx.recipient.isAccountHolder,
   };
 }
@@ -521,13 +613,13 @@ async function prepareForCompletion(opts = {}) {
   if (!isGateOn()) return { ...EMPTY_PLAN };
   const { ignoreReviewFields, allowFollowups, reqReview } = completionComposerFlags(opts);
   const rawBody = opts.body || {};
-  const body = ignoreReviewFields ? { ...rawBody, reviewCustomNote: undefined, reviewDelayDays: undefined } : rawBody;
+  const body = ignoreReviewFields ? { ...rawBody, reviewCustomNote: undefined, reviewDelayDays: undefined, reviewChannel: undefined, reviewFollowupCount: undefined } : rawBody;
   if (!hasComposerInputs(body)) return { ...EMPTY_PLAN, active: true };
   const ctx = await loadCompletionComposerContext(opts.serviceId, opts.database || db);
   const closing = require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId });
   const plan = validateVisitComposerPayload({
     body, actor: opts.actor, requestReview: reqReview, allowFollowups,
-    serviceDate: ctx.serviceDate, firstName: ctx.recipient.name,
+    serviceDate: ctx.serviceDate, firstName: ctx.recipient.name, hasEmail: Boolean(ctx.customerEmail),
     techName: ctx.techName || opts.actor?.technician?.name || '', closing, pendingFollowups: ctx.pending,
   });
   if (plan.followups.length > 0 && ctx.visit && !ctx.recipient.phone) {
@@ -545,24 +637,30 @@ function structuredNotesFields(plan) {
     ...(plan?.reviewCustomNote ? { reviewCustomNote: plan.reviewCustomNote } : {}),
     ...(plan?.reviewDelayDays != null ? { reviewDelayDays: plan.reviewDelayDays } : {}),
     ...(plan?.reviewSendAt ? { reviewSendAt: new Date(plan.reviewSendAt).toISOString() } : {}),
+    ...(plan?.reviewChannel ? { reviewChannel: plan.reviewChannel } : {}),
+    ...(plan?.reviewFollowupCount != null ? { reviewFollowupCount: plan.reviewFollowupCount } : {}),
   };
 }
 
 function reviewEnrollOverrides(src) {
-  const customMiddle = src?.reviewCustomNote || null;
-  const delayDays = Number.isInteger(src?.reviewDelayDays) ? src.reviewDelayDays : null;
-  return {
+  const s = src || {};
+  const customMiddle = s.reviewCustomNote || null;
+  const delayDays = Number.isInteger(s.reviewDelayDays) ? s.reviewDelayDays : null;
+  const out = {
     askContext: customMiddle ? { customMiddle, customReviewDelayDays: delayDays ?? 0 } : null,
-    ...(src?.reviewSendAt ? { firstTouchAtOverride: src.reviewSendAt } : {}),
     customReviewDelayDays: delayDays,
   };
+  if (s.reviewSendAt) out.firstTouchAtOverride = s.reviewSendAt;
+  if (['sms', 'email'].includes(s.reviewChannel)) out.reviewChannel = s.reviewChannel;
+  if (Number.isInteger(s.reviewFollowupCount)) out.reviewFollowupCount = s.reviewFollowupCount;
+  return out;
 }
 
 function clearPlanReviewFields(plan) {
   if (plan) {
     Object.assign(plan, {
-      reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null,
-      noteReviewCustomNote: undefined, noteReviewDelayDays: undefined, noteReviewSendAt: undefined,
+      reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null, reviewChannel: null, reviewFollowupCount: null,
+      noteReviewCustomNote: undefined, noteReviewDelayDays: undefined, noteReviewSendAt: undefined, noteReviewChannel: undefined, noteReviewFollowupCount: undefined,
     });
   }
 }
@@ -623,8 +721,11 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   if (!ctx?.customerId) return base;
   const pendingFollowups = await listPendingFollowupsForCustomer(ctx.customerId, conn).catch(() => []);
   const composerPestChips = extractSafePestChips(collectVisitPestSources(ctx));
+  const aiFields = isAiRewriteOn()
+    ? { aiRewriteEnabled: true, composerHasEmail: Boolean(ctx.customerEmail), composerServiceName: String(ctx.visit?.service_type || '') }
+    : {};
   return {
-    ...base, pendingFollowups, composerPestChips,
+    ...base, ...aiFields, pendingFollowups, composerPestChips,
     composerFirstName: firstToken(ctx.recipient.name),
     composerTechName: firstToken(ctx.visit?.tech_name),
     composerClosing: require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId }),
@@ -634,8 +735,8 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
 
 module.exports = {
   FOLLOWUP_MESSAGE_TYPE, FOLLOWUP_ENTRY_POINT, MAX_FOLLOWUP_DAYS, MAX_PENDING_FOLLOWUPS_PER_CUSTOMER,
-  FOLLOWUP_EXPIRY_HOURS, DAY0_SAMPLE_URL, BIG_6_HOLIDAY_KEYS, SAFE_PEST_CHIP_CATALOG,
-  extractSafePestChips, collectVisitPestSources,
+  FOLLOWUP_EXPIRY_HOURS, DAY0_SAMPLE_URL, BIG_6_HOLIDAY_KEYS, SAFE_PEST_CHIP_CATALOG, MAX_REVIEW_FOLLOWUP_COUNT,
+  extractSafePestChips, collectVisitPestSources, applyComposerPlanOverrides,
   normalizeComposerText, buildGreeting, formatCustomReviewTemplate, formatFollowupSms,
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,

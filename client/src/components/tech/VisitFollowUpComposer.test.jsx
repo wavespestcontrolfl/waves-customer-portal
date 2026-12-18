@@ -221,4 +221,59 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     fireEvent.click(chip);
     await waitFor(() => expect(screen.getByLabelText('Review text preview').textContent).toContain('mud daubers'));
   });
+
+  test('AI 5-option rewrite fetches once, cycles options locally, switches to Email preview, and posts channel + follow-up count', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
+    let aiCalls = 0;
+    const request = vi.fn(async (path) => {
+      if (path.includes('/send-time-preview')) {
+        return {
+          schedulerEnabled: true,
+          reviewSequencesEnabled: true,
+          visitFollowupComposerEnabled: true,
+          reviewComposerEnabled: true,
+          aiRewriteEnabled: true,
+          composerHasEmail: true,
+          composerServiceName: 'Quarterly Pest Control Service',
+          pendingFollowups: [],
+          composerFirstName: 'Ronni',
+          composerTechName: 'Adam',
+          composerClosing: 'Share how it went:',
+          composerServiceDate: '2026-12-18',
+          composerPestChips: [{ key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we handled those mud daubers for you.' }],
+        };
+      }
+      if (path === '/admin/reviews/compose-ai-options') {
+        aiCalls += 1;
+        return {
+          enabled: true,
+          skipReason: null,
+          options: [
+            'Glad we handled those mud daubers around your home.',
+            'Appreciate you having us out for those mud daubers.',
+            'Good getting those mud dauber spots taken care of.',
+          ],
+        };
+      }
+      return {};
+    });
+    let latestWrapUp;
+    function AiHarness() {
+      latestWrapUp = useWrapUp({ gate: true, service: { id: 'svc-ai', customerId: 'cust-ai', serviceType: 'Quarterly Pest Control Service' }, request, base: '/admin/dispatch/svc-ai' });
+      return <FastCompleteWrapUp wrapUp={latestWrapUp} />;
+    }
+    render(<AiHarness />);
+    const chip = await screen.findByRole('button', { name: 'Mud daubers' });
+    fireEvent.click(chip);
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Try another (1/3)' })).toBeTruthy());
+    expect(aiCalls).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Try another (1/3)' }));
+    expect(screen.getByRole('button', { name: 'Try another (2/3)' })).toBeTruthy();
+    expect(aiCalls).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
+    expect(screen.getByLabelText('Review email preview').textContent).toContain('Quick question about your Waves visit, Ronni');
+    fireEvent.click(screen.getByRole('button', { name: '1' }));
+    expect(latestWrapUp.fields({})).toMatchObject({ reviewChannel: 'email', reviewFollowupCount: 1 });
+  });
 });

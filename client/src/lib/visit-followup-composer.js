@@ -37,6 +37,9 @@ export function composerMetaFrom(data) {
   return {
     enabled: true,
     reviewComposerEnabled: data.reviewComposerEnabled !== false,
+    aiRewriteEnabled: data.aiRewriteEnabled === true,
+    hasEmail: data.composerHasEmail === true,
+    serviceName: String(data.composerServiceName || ''),
     pendingFollowups: Array.isArray(data.pendingFollowups) ? data.pendingFollowups : [],
     pestChips: Array.isArray(data.composerPestChips)
       ? data.composerPestChips.filter((c) => c && typeof c.label === 'string' && typeof c.middle === 'string')
@@ -46,6 +49,15 @@ export function composerMetaFrom(data) {
     closing: String(data.composerClosing || DEFAULT_CLOSING),
     serviceDate: String(data.composerServiceDate || ''),
   };
+}
+
+export function formatReviewEmailPreview({ firstName = '', techName = '', middle = '' } = {}) {
+  const greeting = buildGreeting({ firstName, techName });
+  const clean = normalizeComposerText(middle);
+  const sentence = clean ? ensurePunctuation(clean) : 'Thanks for having us out.';
+  const f = firstToken(firstName);
+  const subject = f ? `Quick question about your Waves visit, ${f}` : 'Quick question about your Waves visit';
+  return { subject, body: `${greeting} ${sentence} If you have 30 seconds, we'd love to hear how your visit went.` };
 }
 
 export function normalizeComposerText(raw) {
@@ -165,7 +177,14 @@ export function parseDelayDaysInput(raw) {
   return Number.isInteger(n) && n >= 0 && n <= MAX_FOLLOWUP_DAYS ? n : NaN;
 }
 
-export function visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly, allowFollowups = true, reviewCustomNote, reviewDelayDays, followups } = {}) {
+function appendReviewAiBodyFields(out, { aiRewriteEnabled, reviewChannel, reviewFollowupCount }) {
+  if (!aiRewriteEnabled) return;
+  if (reviewChannel === 'email') out.reviewChannel = 'email';
+  const parsedCount = String(reviewFollowupCount ?? '').trim();
+  if (parsedCount === '0' || parsedCount === '1' || parsedCount === '2') out.reviewFollowupCount = Number(parsedCount);
+}
+
+export function visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly, allowFollowups = true, reviewCustomNote, reviewDelayDays, reviewChannel, reviewFollowupCount, followups } = {}) {
   if (!composerMeta?.enabled) return {};
   const out = {};
   if (willReview && !oneTimeRecapOnly && composerMeta.reviewComposerEnabled !== false) {
@@ -173,6 +192,7 @@ export function visitComposerBodyFields({ composerMeta, willReview, oneTimeRecap
     if (cleanNote) out.reviewCustomNote = cleanNote;
     const parsedDays = parseDelayDaysInput(reviewDelayDays);
     if (Number.isInteger(parsedDays)) out.reviewDelayDays = parsedDays;
+    appendReviewAiBodyFields(out, { aiRewriteEnabled: composerMeta.aiRewriteEnabled, reviewChannel, reviewFollowupCount });
   }
   const rows = allowFollowups && Array.isArray(followups) ? followups : [];
   if (rows.length) {
@@ -208,6 +228,8 @@ export function visitComposerHasDraft(state) {
   return Boolean(
     String(state?.reviewCustomNote || '').trim()
     || String(state?.reviewDelayDays ?? '').trim() !== ''
+    || state?.reviewChannel === 'email'
+    || String(state?.reviewFollowupCount ?? '').trim() !== ''
     || (Array.isArray(state?.followups) && state.followups.length > 0),
   );
 }
@@ -217,6 +239,8 @@ export function visitComposerDraftPayload(state) {
   return {
     reviewCustomNote: String(state?.reviewCustomNote || ''),
     reviewDelayDays: String(state?.reviewDelayDays ?? ''),
+    ...(state?.reviewChannel === 'email' ? { reviewChannel: 'email' } : {}),
+    ...(String(state?.reviewFollowupCount ?? '').trim() !== '' ? { reviewFollowupCount: String(state.reviewFollowupCount) } : {}),
     visitFollowups: rows.map((r, i) => ({
       id: String(r?.id || `fu-draft-${i}`),
       delayDays: String(r?.delayDays ?? '7'),

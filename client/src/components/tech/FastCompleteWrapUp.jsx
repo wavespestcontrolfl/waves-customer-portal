@@ -135,7 +135,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
   const hint = completionReviewHint({ willReview, effectiveSendSms: choice.sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, previewStatus: review.previewStatus, reviewAwaitsPayment: billing.reviewAwaitsPayment, customerPhone: service?.customerPhone }).text;
 
-  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, followups: composer.followups };
+  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewChannel: composer.reviewChannel, reviewFollowupCount: composer.reviewFollowupCount, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
   useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.followups]);
@@ -196,7 +196,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink,
       spotFlagEnabled: spotFlagOn,
-      composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview,
+      composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner,
       visit1TrappingPrompt: sameDayExclusionPromptCopy(service) ? { href: exclusionQuoteHref(service), isAdmin, copy: sameDayExclusionPromptCopy(service) } : null,
     },
@@ -398,7 +398,7 @@ export function Visit1TrappingExclusionPrompt({ service }) {
 
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <div className="tech-visit-section-head">
@@ -423,6 +423,7 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
           isAdmin={wrapUp.isAdmin}
           previewStatus={previewStatus}
           onRetryPreview={onRetryPreview}
+          request={request}
         />
       )}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}

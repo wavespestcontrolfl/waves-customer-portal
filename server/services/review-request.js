@@ -2110,7 +2110,7 @@ const ReviewService = {
     customerRequested = null,
     // What happened to the report text ({ status: 'sent'|'paid', at }).
     reportTextAnchor = null, isBackfill,
-    askContext, firstTouchAtOverride, customReviewDelayDays,
+    askContext, firstTouchAtOverride, customReviewDelayDays, reviewChannel, reviewFollowupCount,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
@@ -2187,9 +2187,8 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${resolved.skip})`);
         return { started: false, reason: resolved.skip };
       }
-      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({
-        delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, isBackfill,
-      });
+      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType, isBackfill });
+      const effectivePlan = require("./post-visit-followup").applyComposerPlanOverrides(resolved.plan, { reviewChannel, reviewFollowupCount });
       const result = await this.startReviewSequence({
         customerId,
         serviceRecordId,
@@ -2198,7 +2197,7 @@ const ReviewService = {
         techName: tName,
         startedBy: "post_service",
         firstTouchAt,
-        plan: resolved.plan,
+        plan: effectivePlan,
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
         askContext,

@@ -97,7 +97,7 @@ export function spotFlagFields(spotFlag) {
 // The body fragment. Untouched it is the four customer-text flags the sheets always posted; every
 // other key appears only when the tech changed it (the next-visit note: lib/completion-next-visit-note.js). `adjusted` is the admin's typed minutes ('' for
 // anyone else): blank sends nothing (the server measures check-in to Complete), a number overrides.
-export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, followups }) {
+export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, reviewChannel, reviewFollowupCount, followups }) {
   const timing = { willReview, reviewTiming, reviewCustomAt };
   return {
     sendCompletionSms: sendSms,
@@ -110,7 +110,7 @@ export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview,
     ...reentryFields({ ext, int, seeds }),
     ...nextVisitNoteFields({ nextVisitNote, nextVisit }),
     ...spotFlagFields(spotFlag),
-    ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, reviewCustomNote, reviewDelayDays, followups }),
+    ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, reviewCustomNote, reviewDelayDays, reviewChannel, reviewFollowupCount, followups }),
   };
 }
 
