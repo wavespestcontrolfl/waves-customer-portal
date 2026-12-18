@@ -325,4 +325,62 @@ describe('Pack 4 — checkLimits MOA query scoping', () => {
       expect.objectContaining({ alertMoaGroup: 'Group 11', alertSeverity: 'warn' }),
     ]);
   });
+
+  test('explicit MOA family prefix scopes history, recorded historical MOA beats mutated catalog, and FRAC Group 3 limit does not match HRAC Group 3', async () => {
+    // 1. Uncategorized product with explicit "IRAC Group 4A" prefix must NOT have its streak reset by a fungicide.
+    const iracPrefixed = { id: 'p-irac-pref', name: 'Uncat IRAC', moa_group: 'IRAC Group 4A', category: null };
+    const streak = evaluateMoaRotation(
+      { match_type: 'moa_group', match_value: 'IRAC Group 4A', limit_type: 'moa_rotation_max', limit_value: '2', severity: 'warn' },
+      2,
+      [
+        { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-10-10', property_id: 'prop-A', visit_service_line: 'lawn' },
+        { moa_group: 'Group 11', category: 'fungicide', application_date: '2026-10-05', property_id: 'prop-A', visit_service_line: 'lawn' },
+        { moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-09-20', property_id: 'prop-A', visit_service_line: 'lawn' },
+      ],
+      iracPrefixed,
+      { propertyId: 'prop-A' },
+    );
+    expect(streak.violated).toBe(true);
+    expect(streak.current).toBe(2);
+
+    // 2. Historical row with recorded moa_group='Group 3A' whose catalog was later edited to 'Group 4A' must count as 3A only (breaks 4A streak).
+    const catMutated = evaluateMoaRotation(
+      { match_type: 'moa_group', match_value: 'Group 4A', limit_type: 'moa_rotation_max', limit_value: '2', severity: 'warn' },
+      2,
+      [
+        { moa_group: 'Group 4A', catalog_moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-10-10', property_id: 'prop-A', visit_service_line: 'lawn' },
+        { moa_group: 'Group 3A', catalog_moa_group: 'Group 4A', irac_group: '4A', category: 'insecticide', application_date: '2026-10-01', property_id: 'prop-A', visit_service_line: 'lawn' },
+        { moa_group: 'Group 4A', catalog_moa_group: 'Group 4A', category: 'insecticide', application_date: '2026-09-15', property_id: 'prop-A', visit_service_line: 'lawn' },
+      ],
+      { id: 'p-4a', name: '4A Product', moa_group: 'Group 4A', category: 'insecticide' },
+      { propertyId: 'prop-A' },
+    );
+    expect(catMutated.violated).toBeFalsy();
+    expect(catMutated.approaching).toBe(true);
+    expect(catMutated.current).toBe(1);
+
+    // 3. FRAC Group 3 limit must NOT apply to an HRAC Group 3 herbicide.
+    const herbicide = { id: 'p-hrac3', name: 'Prodiamine', moa_group: 'Group 3', hrac_group: '3', category: 'herbicide' };
+    const fracLimit = { id: 'lim-frac3', match_type: 'moa_group', match_value: 'FRAC Group 3', limit_type: 'moa_rotation_max', limit_value: '2', severity: 'warn' };
+    const limitsCalls = [];
+    db.mockImplementation((table) => {
+      if (table === 'products_catalog') return chain({ first: herbicide });
+      if (table === 'customers') return chain({ first: { id: 'cust-1', city: 'Sarasota' } });
+      if (table === 'property_application_history as pah') return chain({ rows: [
+        { id: 'h2', moa_group: 'Group 3', hrac_group: '3', application_date: '2026-10-01', product_category: 'herbicide', property_id: 'prop-A' },
+        { id: 'h1', moa_group: 'Group 3', hrac_group: '3', application_date: '2026-08-01', product_category: 'herbicide', property_id: 'prop-A' },
+      ] });
+      if (table === 'property_application_history') return chain({ rows: [] });
+      if (table === 'product_limits') {
+        const q = chain({ rows: limitsCalls.length === 1 ? [fracLimit] : [] });
+        limitsCalls.push(q);
+        return q;
+      }
+      if (table === 'service_records') return chain({ rows: [] });
+      throw new Error(`unexpected table ${table}`);
+    });
+    const res = await applicationLimits.checkLimits('cust-1', 'p-hrac3', '2026-11-01', db, { propertyId: 'prop-A' });
+    expect(res.blocks).toEqual([]);
+    expect(res.warnings).toEqual([]);
+  });
 });

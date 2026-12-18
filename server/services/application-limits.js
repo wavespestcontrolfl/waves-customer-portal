@@ -344,26 +344,34 @@ function inferRecordFallbackMoaFamily(record) {
 function extractTypedMoaTokens(record) {
   if (!record || typeof record !== 'object') return [];
   const fallback = inferRecordFallbackMoaFamily(record);
-  const sources = [
+  const isHistoryRow = 'catalog_moa_group' in record || 'service_record_id' in record || 'application_date' in record;
+  const recordedSources = [[fallback, record.moa_group]];
+  const catalogSources = [
     ['irac', record.irac_group],
     ['frac', record.frac_group],
     ['hrac', record.hrac_group],
     ['hrac', record.hrac_group_secondary],
-    [fallback, record.moa_group],
     [fallback, record.catalog_moa_group],
   ];
-  const seen = new Map();
-  for (const [baseFamily, field] of sources) {
-    if (!field) continue;
-    const rawStr = String(field);
-    const prefixMatch = baseFamily === 'moa' && rawStr.match(RESISTANCE_FAMILY_PREFIX_RE);
-    const inferred = prefixMatch ? prefixMatch[1].toLowerCase() : baseFamily;
-    for (const code of parseMoaGroups(rawStr, { family: inferred === 'moa' ? null : inferred })) {
-      const key = `${inferred}:${code}`;
-      if (!seen.has(key)) seen.set(key, { family: inferred, code, key });
+  const collect = (list) => {
+    const seen = new Map();
+    for (const [baseFamily, field] of list) {
+      if (!field) continue;
+      const rawStr = String(field);
+      const prefixMatch = baseFamily === 'moa' && rawStr.match(RESISTANCE_FAMILY_PREFIX_RE);
+      const inferred = prefixMatch ? prefixMatch[1].toLowerCase() : baseFamily;
+      for (const code of parseMoaGroups(rawStr, { family: inferred === 'moa' ? null : inferred })) {
+        const key = `${inferred}:${code}`;
+        if (!seen.has(key)) seen.set(key, { family: inferred, code, key });
+      }
     }
+    return [...seen.values()];
+  };
+  if (isHistoryRow) {
+    const recorded = collect(recordedSources);
+    return recorded.length ? recorded : collect(catalogSources);
   }
-  return [...seen.values()];
+  return collect([...catalogSources, ...recordedSources]);
 }
 
 function extractMoaTokens(record, targetFamily = null) {
@@ -384,7 +392,8 @@ function productResistanceFamily(product) {
   if (product?.irac_group) return 'irac';
   if (product?.frac_group) return 'frac';
   if (product?.hrac_group || product?.hrac_group_secondary) return 'hrac';
-  return null;
+  const fromPrefix = String(product?.moa_group || '').match(RESISTANCE_FAMILY_PREFIX_RE);
+  return fromPrefix ? fromPrefix[1].toLowerCase() : null;
 }
 
 function normalizeMoaServiceLine(line, serviceType) {
@@ -467,7 +476,12 @@ async function loadMoaLimits(database, product) {
   const productTokens = new Set(extractMoaTokens(product, family));
   if (!productTokens.size) return [];
   const rows = await database('product_limits').where({ match_type: 'moa_group' });
-  return rows.filter((row) => parseMoaGroups(row.match_value, { family }).some((tok) => productTokens.has(tok)));
+  return rows.filter((row) => {
+    const rowFamilyMatch = String(row.match_value || '').match(RESISTANCE_FAMILY_PREFIX_RE);
+    const rowFamily = rowFamilyMatch ? rowFamilyMatch[1].toLowerCase() : null;
+    if (family && rowFamily && rowFamily !== family) return false;
+    return parseMoaGroups(row.match_value, { family: rowFamily || family }).some((tok) => productTokens.has(tok));
+  });
 }
 
 function rowProvesFamilyForReset(row, targetFamily) {
