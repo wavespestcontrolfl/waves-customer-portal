@@ -4788,6 +4788,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             LawnLayoutBody prints the same sections in the phone order (LAYOUT_ORDER), built from the
             elements in `slots`. LawnLayoutSwitch returns these children unchanged otherwise. The
             children below are not re-indented, to keep this change reviewable. */}
+        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
         <LawnLayoutSwitch
           data={data}
           mode={mode}
@@ -4821,7 +4822,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             />
           )}
         >
-        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
         <LawnStatusCard data={data} mode={mode} layout={false} />
 
         {/* The Waves blog post picked at completion, right under the status
@@ -5389,8 +5389,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
 
         {/* V2 and pest show the review ask up top — don't also render the bottom one (dup CTA + dup events). */}
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
-        </PestLeadSwitch>
         </LawnLayoutSwitch>
+        </PestLeadSwitch>
         <ServiceReportFooter live={mode === 'live'}>
           Questions about today&apos;s service? Ask Waves in your portal or call (941) 297-5749.
           {/* Owner ask 2026-09-28: every report links to the public Products &
