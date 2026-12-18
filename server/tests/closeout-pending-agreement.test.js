@@ -130,7 +130,7 @@ describe('closeout-pending-agreement', () => {
     else process.env.GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL = ORIGINAL_GATE;
   });
 
-  test('email append is fail-closed when gate is off, excludes drafts and missing recipient_email, includes persisted expired', async () => {
+  test('email append is fail-closed when gate is off, excludes drafts/expired/missing recipient_email, and carries no raw token', async () => {
     const db = createMockDb({
       contracts: [
         {
@@ -145,8 +145,15 @@ describe('closeout-pending-agreement', () => {
         },
         {
           id: 'ctr-expired', customer_id: 'cust-1', contract_type: 'document_template',
-          title: 'Bora-Care Wood Treatment Agreement', status: 'expired',
+          title: 'Bora-Care Wood Treatment Agreement (Expired)', status: 'sent',
+          share_token_expires_at: '2026-12-10T00:00:00Z',
           recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-01T12:00:00Z',
+        },
+        {
+          id: 'ctr-live', customer_id: 'cust-1', contract_type: 'document_template',
+          title: 'Bora-Care Wood Treatment Agreement', status: 'sent',
+          share_token_expires_at: '2027-01-01T00:00:00Z',
+          recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
         },
       ],
     });
@@ -161,7 +168,7 @@ describe('closeout-pending-agreement', () => {
       customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, reportUrl: 'https://portal.wavespestcontrol.com/report/abc123', db, now: NOW,
     });
     expect(live).not.toBeNull();
-    expect(live.contracts.map((c) => c.id)).toEqual(['ctr-expired']);
+    expect(live.contracts.map((c) => c.id)).toEqual(['ctr-live']);
     expect(live.html).toContain('https://portal.wavespestcontrol.com/report/abc123#pending-agreement');
     expect(live.html).not.toContain('/contract/');
   });
@@ -186,11 +193,13 @@ describe('closeout-pending-agreement', () => {
       customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: multiPropDb, now: NOW,
     })).toEqual([]);
 
-    // Superseded or obsolete-version expired agreements are excluded, and unmatched public requests return uniform 404
+    // Superseded, replaced, or conflicting-snapshot-date agreements are excluded; unmatched public requests return uniform 404
     const supersededDb = createMockDb({
       contracts: [
         { ...contract, id: 'ctr-sup' },
-        { ...contract, id: 'ctr-stale-ver', status: 'expired', document_template_version_id: 'v1', document_template_active_version_id: 'v2' },
+        { ...contract, id: 'ctr-wrong-date', document_variables_snapshot: { service: { date: '2026-11-01' } } },
+        { ...contract, id: 'ctr-replaced', document_template_key: 'service_agreement.bora_care', created_at: '2026-12-10T00:00:00Z' },
+        { ...contract, id: 'ctr-newer-signed', document_template_key: 'service_agreement.bora_care', status: 'signed', created_at: '2026-12-16T00:00:00Z' },
       ],
       events: [{ id: 'ev-sup', contract_id: 'ctr-sup', event_type: 'superseded_reprocessed', created_at: '2026-12-16T00:00:00Z' }],
     });

@@ -133,10 +133,8 @@ async function fetchCustomerDocumentContracts(customerId, db = defaultDb) {
       'cc.id', 'cc.customer_id', 'cc.contract_type', 'cc.title', 'cc.status',
       'cc.service_name', 'cc.recipient_email', 'cc.shared_at', 'cc.share_token_expires_at',
       'cc.signed_at', 'cc.created_at', 'cc.updated_at', 'cc.document_template_key',
-      'cc.document_template_id', 'cc.document_template_version_id',
       'cc.document_variables_snapshot', 'cc.requires_signature_snapshot',
       'dt.requires_signature as document_template_requires_signature',
-      'dt.active_version_id as document_template_active_version_id',
       'dt.category as document_template_category', 'c.email as customer_email',
     )
     .orderBy('cc.created_at', 'desc')

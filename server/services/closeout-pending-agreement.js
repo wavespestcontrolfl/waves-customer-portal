@@ -4,7 +4,7 @@ const featureGates = require('../config/feature-gates');
 const { isCommercialServiceReport } = require('./service-report/commercial-partner-mode');
 const { clean, maskEmail, visitAgreementScope, matchesVisitAgreement, serializePendingContract, fetchCustomerDocumentContracts } = require('./pending-visit-agreement');
 
-const CUSTOMER_ELIGIBLE_STATUSES = new Set(['sent', 'viewed', 'expired']);
+const CUSTOMER_ELIGIBLE_STATUSES = new Set(['sent', 'viewed']);
 const CLOSEOUT_REMINDER_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const PUBLIC_REPORT_RESEND_COOLDOWN_MS = 5 * 60 * 1000;
 const ACTIVE_CLAIM_TTL_MS = 2 * 60 * 1000;
@@ -50,30 +50,42 @@ function hasDirectVisitOrEstimateLink(row, { visitId, sourceEstimateId }) {
   const linkedEst = clean(vars.estimate_id || vars.estimate?.id);
   return Boolean((visitId && linkedVisit === String(visitId)) || (sourceEstimateId && linkedEst === String(sourceEstimateId)));
 }
+function isEffectivelyLive(row, now) {
+  if (!CUSTOMER_ELIGIBLE_STATUSES.has(clean(row?.status).toLowerCase())) return false;
+  if (!row?.share_token_expires_at) return true;
+  const exp = new Date(row.share_token_expires_at);
+  return Number.isNaN(exp.getTime()) || exp >= now;
+}
+function snapshotServiceDate(row) {
+  let vars = row?.document_variables_snapshot;
+  if (typeof vars === 'string') { try { vars = JSON.parse(vars); } catch { return null; } }
+  return parseVisitDate(vars?.service?.date || vars?.service_date || vars?.agreement?.start_date);
+}
 function matchesCloseoutWindow(row, ctx, { visitId, sourceEstimateId }) {
   if (hasDirectVisitOrEstimateLink(row, { visitId, sourceEstimateId })) return true;
   if (ctx.multiProperty || !ctx.visitDate) return false;
+  const snapDate = snapshotServiceDate(row);
+  if (snapDate && Math.abs(snapDate.getTime() - ctx.visitDate.getTime()) > UNLINKED_AFTER_VISIT_MS) return false;
   const created = parseVisitDate(row.created_at);
   if (!created) return false;
   const delta = created.getTime() - ctx.visitDate.getTime();
   return delta >= -UNLINKED_BEFORE_VISIT_MS && delta <= UNLINKED_AFTER_VISIT_MS;
 }
-async function filterOutSupersededContracts(rows, db) {
+function isSupersededByNewer(row, allContracts) {
+  return Boolean(row.document_template_key) && allContracts.some((other) => (
+    String(other.id) !== String(row.id) && other.document_template_key === row.document_template_key
+    && ['sent', 'viewed', 'signed'].includes(clean(other.status).toLowerCase()) && new Date(other.created_at || 0) > new Date(row.created_at || 0)
+  ));
+}
+async function filterOutSupersededContracts(rows, allContracts, db) {
   if (!rows.length) return [];
   const superseded = await db('customer_contract_events').whereIn('contract_id', rows.map((r) => r.id)).where({ event_type: SUPERSEDED_EVENT }).select('contract_id');
   const badIds = new Set(superseded.map((e) => String(e.contract_id)));
-  return rows.filter((r) => {
-    if (badIds.has(String(r.id))) return false;
-    if (clean(r.status).toLowerCase() === 'expired' && r.document_template_active_version_id) {
-      return String(r.document_template_version_id || '') === String(r.document_template_active_version_id);
-    }
-    return true;
-  });
+  return rows.filter((r) => !badIds.has(String(r.id)) && !isSupersededByNewer(r, allContracts));
 }
 function serializeCloseoutContract(row, now) {
   const email = validContractEmail(row);
-  if (!email) return null;
-  return { ...serializePendingContract({ ...row, customer_email: null }, now), recipientEmailHint: maskEmail(email), canResend: true };
+  return email ? { ...serializePendingContract({ ...row, customer_email: null }, now), recipientEmailHint: maskEmail(email), canResend: true } : null;
 }
 async function loadCloseoutPendingAgreements(options = {}) {
   const db = options.db || defaultDb;
@@ -82,14 +94,12 @@ async function loadCloseoutPendingAgreements(options = {}) {
   const scope = visitAgreementScope({ serviceType: options.serviceType || '', serviceKey: options.serviceKey || '' });
   const ctx = await resolveVisitContext({ sourceEstimateId: options.sourceEstimateId, visitId: options.visitId, visitDate: options.visitDate, customerId: options.customerId, db });
   const allContracts = await fetchCustomerDocumentContracts(options.customerId, db);
-  const candidates = allContracts
-    .filter((row) => CUSTOMER_ELIGIBLE_STATUSES.has(clean(row.status).toLowerCase()) && Boolean(validContractEmail(row)))
-    .filter((row) => matchesVisitAgreement(row, scope, { visitId: options.visitId || null, sourceEstimateId: ctx.sourceEstimateId, now }))
-    .filter((row) => matchesCloseoutWindow(row, ctx, { visitId: options.visitId || null, sourceEstimateId: ctx.sourceEstimateId }));
-  const eligible = await filterOutSupersededContracts(candidates, db);
+  const candidates = allContracts.filter((row) => isEffectivelyLive(row, now) && Boolean(validContractEmail(row))
+    && matchesVisitAgreement(row, scope, { visitId: options.visitId || null, sourceEstimateId: ctx.sourceEstimateId, now })
+    && matchesCloseoutWindow(row, ctx, { visitId: options.visitId || null, sourceEstimateId: ctx.sourceEstimateId }));
+  const eligible = await filterOutSupersededContracts(candidates, allContracts, db);
   return eligible.map((row) => serializeCloseoutContract(row, now)).filter(Boolean);
 }
-
 async function buildCloseoutPendingAgreementAppend(options = {}) {
   if (!isCloseoutGateOn() || !options.customerId) return null;
   const contracts = await loadCloseoutPendingAgreements(options);
@@ -124,19 +134,12 @@ async function hasActiveSendOrCooldown(trx, contractId, cooldownMs, now) {
     .select('id', 'event_type', 'metadata', 'created_at');
   return rows.some((ev) => (ev.event_type === CLOSEOUT_CLAIM_EVENT ? new Date(ev.created_at) >= claimCutoff : (new Date(ev.created_at) >= emailCutoff && isEmailDeliveryEvent(ev))));
 }
-async function isContractSupersededOrStale(trx, liveRow) {
-  const sup = await trx('customer_contract_events').where({ contract_id: liveRow.id, event_type: SUPERSEDED_EVENT }).first('id');
-  if (sup) return true;
-  if (clean(liveRow.status).toLowerCase() !== 'expired' || !liveRow.document_template_id) return false;
-  const tpl = await trx('document_templates').where({ id: liveRow.document_template_id }).first('active_version_id');
-  return Boolean(tpl?.active_version_id && String(liveRow.document_template_version_id || '') !== String(tpl.active_version_id));
-}
 async function claimContractEmailSend({ contractId, customerId, actorType, cooldownMs, db = defaultDb, now = new Date() }) {
   const runClaim = async (trx) => {
     if (typeof trx.raw === 'function') await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['closeout_agreement_send', String(contractId)]);
-    const liveRow = await trx('customer_contracts').where({ id: contractId, customer_id: customerId }).first('id', 'status', 'recipient_email', 'document_template_id', 'document_template_version_id');
-    if (!liveRow || !CUSTOMER_ELIGIBLE_STATUSES.has(clean(liveRow.status).toLowerCase()) || !validContractEmail(liveRow)) return { claimed: false, reason: 'ineligible' };
-    if (await isContractSupersededOrStale(trx, liveRow)) return { claimed: false, reason: 'ineligible' };
+    const liveRow = await trx('customer_contracts').where({ id: contractId, customer_id: customerId }).first('id', 'status', 'recipient_email', 'share_token_expires_at');
+    if (!isEffectivelyLive(liveRow, now) || !validContractEmail(liveRow)) return { claimed: false, reason: 'ineligible' };
+    if (await trx('customer_contract_events').where({ contract_id: liveRow.id, event_type: SUPERSEDED_EVENT }).first('id')) return { claimed: false, reason: 'ineligible' };
     if (await hasActiveSendOrCooldown(trx, contractId, cooldownMs, now)) return { claimed: false, reason: 'cooldown' };
     const inserted = await trx('customer_contract_events').insert({
       contract_id: contractId, customer_id: customerId, event_type: CLOSEOUT_CLAIM_EVENT,
@@ -148,11 +151,8 @@ async function claimContractEmailSend({ contractId, customerId, actorType, coold
 }
 async function finalizeContractEmailClaim(claimId, { ok, db = defaultDb }) {
   if (!claimId) return;
-  if (ok) {
-    await db('customer_contract_events').where({ id: claimId, event_type: CLOSEOUT_CLAIM_EVENT }).update({ event_type: CLOSEOUT_SENT_EVENT }).catch(() => {});
-    return;
-  }
-  await db('customer_contract_events').where({ id: claimId, event_type: CLOSEOUT_CLAIM_EVENT }).del().catch(() => {});
+  const q = db('customer_contract_events').where({ id: claimId, event_type: CLOSEOUT_CLAIM_EVENT });
+  await (ok ? q.update({ event_type: CLOSEOUT_SENT_EVENT }) : q.del()).catch(() => {});
 }
 async function deliverClaimedContract(contract, { customerId, deliverFn, req, actorType, cooldownMs, db, now }) {
   const claim = await claimContractEmailSend({ contractId: contract.id, customerId, actorType, cooldownMs, db, now });
