@@ -1349,6 +1349,7 @@ describe('draft kinds', () => {
         "I'll have a teammate text you the pay link.",
         "I'll have a teammate book the time you pick.",
         "You'll get a link shortly.",
+        'You should receive a payment link shortly.',
         'Watch for a text with your pay link.',
         'A link is on its way.',
         'Your pay link will be on its way shortly.',
@@ -1368,6 +1369,8 @@ describe('draft kinds', () => {
         'Your report from the technician is on its way.',
         'Your report’s coming soon.',
         "I'm sending your free re-service booking link now.",
+        'Sending your pay link now.',
+        "We'll also send your booking link.",
         "We're going to send you a payment link.",
         "I'm going to text you a link now.",
         "I'll send a receipt and your booking link.",
@@ -1385,6 +1388,9 @@ describe('draft kinds', () => {
       delete process.env.GATE_SMS_PROMPT_B1;
       for (const badNonB1 of [
         "I'm sending your free re-service booking link now.",
+        'Sending your pay link now.',
+        "We'll also send your booking link.",
+        'You should receive a payment link shortly.',
         "We're going to send you a payment link.",
         "I'm going to text you a link now.",
         'Your booking link is coming.',
@@ -1437,6 +1443,31 @@ describe('draft kinds', () => {
       });
       expect(portalWithEscalate.ok).toBe(false);
 
+      const nonAbstainReply = validateReplyPromises({
+        reply: 'Please try paying again.',
+        factsBlock,
+        inboundMessage: 'I was charged twice.',
+        intendedActions: [{ type: 'escalate', note: 'needs_person' }],
+      });
+      expect(nonAbstainReply.ok).toBe(false);
+
+      const abstainNoEscalate = validateReplyPromises({
+        reply: '',
+        factsBlock,
+        inboundMessage: 'I was charged twice.',
+        intendedActions: [{ type: 'none' }],
+      });
+      expect(abstainNoEscalate.ok).toBe(false);
+      expect(abstainNoEscalate.violations.join(' ')).toMatch(/needs_person/);
+
+      const epistemicDeclined = validateReplyPromises({
+        reply: 'Visit portal.wavespestcontrol.com.',
+        factsBlock,
+        inboundMessage: "I don't know why my card was declined.",
+        intendedActions: [{ type: 'send_payment_link' }],
+      });
+      expect(epistemicDeclined.ok).toBe(false);
+
       const abstain = validateReplyPromises({
         reply: '',
         factsBlock,
@@ -1457,6 +1488,7 @@ describe('draft kinds', () => {
       for (const routineInbound of [
         'How do I pay my balance?',
         'When will you charge me again?',
+        'When will I be billed again?',
         'How do I make two payments?',
         'I am not disputing the charge, just want to pay.',
       ]) {

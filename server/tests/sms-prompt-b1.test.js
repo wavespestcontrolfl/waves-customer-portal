@@ -197,6 +197,9 @@ describe('validateB1Promises', () => {
 
   test.each([
     "I'm sending your free re-service booking link now.",
+    'Sending your pay link now.',
+    "We'll also send your booking link.",
+    'You should receive a payment link shortly.',
     "We're going to send you a payment link.",
     "I'm going to text you a link now.",
     'Your link is on its way.',
@@ -574,6 +577,7 @@ describe('re-service offer validation with openings', () => {
     'The ants are back. Why did you charge me twice?',
     "The ants are back. Why didn't my payment go through?",
     'The ants are back. Why is my card being declined?',
+    "The ants are back. I don't know why my card was declined.",
     'The ants are back. Why did my autopay not go through?',
     'The ants are back. You charged me $117 twice.',
     'The ants are back. Why do I have a duplicate charge?',
@@ -603,6 +607,7 @@ describe('re-service offer validation with openings', () => {
     'The ants are back. Is there an extra charge for a re-service?',
     'The ants are back. Did my payment go through?',
     'The ants are back. When will you charge me again?',
+    'The ants are back. When will I be billed again?',
     'The ants are back. How do I make two payments?',
     'The ants are back. I am not disputing the charge.',
   ])('non-failing card or routine billing mention beside a pest report still owes the re-service offer: %s', (inboundMessage) => {

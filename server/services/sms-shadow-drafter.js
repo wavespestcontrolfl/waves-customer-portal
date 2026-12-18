@@ -1837,9 +1837,14 @@ function pronounOnlyReportLane(text, context, coveredLanes) {
 // (offering the re-service when eligible), so only the true hand-offs — cancel / refund / dispute / damage,
 // plus legal and chemical/medical exposure, which the prompt's held categories cover — suppress the offer and
 // plain anger stays owed. With it OFF the prompt HOLDS complaints for a person, so anger suppresses it too.
-const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?:charged|billed)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:charge|charging|bill|billing)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|incorrect\\w*|too\\s+much)|(?:duplicate|double|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:two|2)\\s+(?:charges?|billings?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|process(?:ing)?|work(?:ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
+const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?<!\\bbe\\s+)(?:charged|billed)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:charged|billed|charge|charging|bill|billing)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|incorrect\\w*|too\\s+much)|(?:duplicate|double|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:two|2)\\s+(?:charges?|billings?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|process(?:ing)?|work(?:ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
 const BILLING_DISPUTE_RE = new RegExp(`\\b(?:${BILLING_DISPUTE_SOURCE})\\b`, 'i');
-const PORTAL_URL_RE = /\bportal\.wavespestcontrol\.com\b/i;
+// Epistemic uncertainty ("I don't know why my card was declined", "Not sure why my payment failed") does NOT negate the embedded event.
+const EPISTEMIC_UNCERTAINTY_LEAD_RE = /\b(?:(?:i|we)\s+)?(?:(?:don['’]?t|do\s+not|didn['’]?t|did\s+not|can['’]?t|cannot)\s+(?:even\s+)?(?:know|understand|see|figure\s+out)|(?:(?:i['’]?m|i\s+am|we['’]?re|we\s+are)\s+)?not\s+sure|no\s+idea)\b/gi;
+function billingDisputeAffirmed(inboundMessage) {
+  const cleaned = String(inboundMessage || '').replace(EPISTEMIC_UNCERTAINTY_LEAD_RE, (m) => ' '.repeat(m.length));
+  return require('./reservice-scheduler').mentionsAffirmed(cleaned, BILLING_DISPUTE_RE);
+}
 const PEST_COMPLAINT_TIEBREAK = Object.freeze([
   { label: 'anger', anger: true, source: "angry|furious|upset|frustrated|disappointed|unacceptable|ridiculous|terrible|awful|outraged|livid|fed\\s+up|sick\\s+of|sick\\s+and\\s+tired|worst" },
   { label: 'property damage', source: 'damag\\w*' },
@@ -1880,7 +1885,9 @@ function reserviceRefusalAffirmed(text) {
 // ADDRESSEE ("can you cancel on Friday", "I told you to cancel") have no past / obligation lead and stay requests.
 const RESERVICE_CANCEL_DESCRIBED_RE = /\b(?:(?:(?:your|the|a|our)\s+)?(?:tech\w*|office|team|crew|company|staff|dispatcher|rep|guy|lady|girl|person|someone|somebody|they|he|she|you|u|waves)|(?:i|we)(?=\s+(?:(?:already|just)\s+)?had\s+to\b))\s+(?:(?:already|just|always|never|also|actually|then)\s+)*(?:had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+(?:(?:(?:already|just|always|never|also|actually|then|had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+){0,2})(?:to\s+)?cancel(?:l?ing)?\b/gi;
 function reserviceOfferSuppressed(inboundMessage) {
-  const text = String(inboundMessage || '').replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length));
+  const text = String(inboundMessage || '')
+    .replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length))
+    .replace(EPISTEMIC_UNCERTAINTY_LEAD_RE, (m) => ' '.repeat(m.length));
   // Codex round-24 P2: only an AFFIRMED hand-off clause suppresses the offer — "I don't need a refund" or
   // "I don't want to cancel" mentions the term to negate it (the scheduler's clause-level negation rule).
   return require('./reservice-scheduler').mentionsAffirmed(text, RESERVICE_HANDOFF_WITH_ANGER_RE) || reserviceRefusalAffirmed(inboundMessage);
@@ -5516,17 +5523,21 @@ function validateNoFollowupPromise({ reply }) {
   return { ok: false, violations: ['the reply promises a check, a confirmation, a reply or a follow-up (or quotes the follow-up timing) - remove it: answer only what the facts cover, or return kind ABSTAIN with an empty reply'] };
 }
 function validateBillingDisputeHandling({ reply, inboundMessage = '', intendedActions = null }) {
-  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !String(reply || '').trim()) return { ok: true, violations: [] };
-  if (!require('./reservice-scheduler').mentionsAffirmed(String(inboundMessage || ''), BILLING_DISPUTE_RE)) return { ok: true, violations: [] };
+  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !billingDisputeAffirmed(inboundMessage)) return { ok: true, violations: [] };
   const violations = [];
-  if (PORTAL_URL_RE.test(String(reply))) {
-    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — do not deflect them to portal.wavespestcontrol.com; return kind ABSTAIN with an empty reply and {"type":"escalate","note":"needs_person"}');
+  if (String(reply || '').trim()) {
+    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — return kind ABSTAIN with an empty reply and {"type":"escalate","note":"needs_person"} instead of answering or deflecting to portal.wavespestcontrol.com');
   }
   const actions = Array.isArray(intendedActions) ? intendedActions : [];
   if (!actions.some((a) => a && a.type === 'escalate' && a.note === 'needs_person')) {
-    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — add {"type":"escalate","note":"needs_person"} to intended_actions (or return kind ABSTAIN with an empty reply and needs_person)');
+    violations.push('the customer reported a failed charge, double charge, autopay error, or billing dispute — add {"type":"escalate","note":"needs_person"} to intended_actions');
   }
   return { ok: violations.length === 0, violations };
+}
+function abstainAllowed({ parsed, factsBlock, inboundMessage, context }) {
+  const owed = validateReserviceOffer({ reply: '', factsBlock, intendedActions: parsed.intended_actions, inboundMessage, offeredTimes: parsed.offered_times, context });
+  if (!owed.ok) return false;
+  return validateBillingDisputeHandling({ reply: '', inboundMessage, intendedActions: parsed.intended_actions }).ok;
 }
 // Every deterministic check on what a draft's TEXT promises: the B1 ones (claimed sends, office actions, name greeting) and the
 // no-follow-up rule. One call, so the draft loop and the single-pass path judge the same set.
@@ -6761,10 +6772,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     // DO answer that one, so the empty reply is checked like any other and revised.
     // An ACK is the server's own fixed line for a text the server read as asking nothing (settleDraftKind): nothing for a verifier to judge.
     if (parsed.kind === DRAFT_KINDS.ACK) { converged = true; break; }
-    if (parsed.kind === DRAFT_KINDS.ABSTAIN) {
-      const owed = validateReserviceOffer({ reply: '', factsBlock, intendedActions: parsed.intended_actions, inboundMessage, offeredTimes: parsed.offered_times, context });
-      if (owed.ok) { converged = true; break; }
-    }
+    if (parsed.kind === DRAFT_KINDS.ABSTAIN && abstainAllowed({ parsed, factsBlock, inboundMessage, context })) { converged = true; break; }
 
     // Owner-directed structural fix: check the model's own offered_times
     // declaration deterministically FIRST, before spending a verifier call —

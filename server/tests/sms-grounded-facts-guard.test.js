@@ -227,6 +227,7 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
     // Passive, first-person, and present-progressive teammate send promises (including unrelated later URLs) are blocked when teammate handoff is off
     for (const passive of [
       "You'll get a link shortly.",
+      'You should receive a payment link shortly.',
       'Watch for a text.',
       'Your pay link is on its way.',
       'Your pay link will be on its way shortly.',
@@ -246,6 +247,8 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'Your report from the technician is on its way.',
       'Your report’s coming soon.',
       "I'm sending your free re-service booking link now.",
+      'Sending your pay link now.',
+      "We'll also send your booking link.",
       "We're going to send you a payment link.",
       "I'm going to text you a link now.",
       "I'm resending your pay link now.",
