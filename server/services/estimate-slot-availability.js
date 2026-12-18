@@ -605,81 +605,14 @@ function calibratedOneTimeProfileFields(service, item, estData, rowAuthority) {
 // is actually billed/accepted: normalizeOneTimeBreakdown already drops on-program
 // (included) rows, reads top-level specItems, and infers the service for name-only
 // rows. Lazy require avoids a route<->service load cycle.
-function oneTimeChoiceCatalogKey(primaryCategory) {
-  return primaryCategory === 'lawn_care' ? 'lawn_care_one_time' : null;
-}
-
-function oneTimeLawnProfileFields(service, item) {
-  if (service !== 'one_time_lawn') return {};
-  const treatmentType = typeof item?.treatmentType === 'string' ? item.treatmentType.trim().toLowerCase() : '';
-  return treatmentType ? { treatmentType } : {};
-}
-
-function isCommercialOneTimeItem(item) {
-  return item?.isCommercial === true || item?.commercial === true;
-}
-
-function commercialOneTimeProfileFields(item) {
-  return isCommercialOneTimeItem(item) ? { commercial: true } : {};
-}
-
-function isLawnKnockdownOneTimeItem(item = {}) {
-  if (String(item.catalogServiceKey || '').trim().toLowerCase() === 'lawn_pest_knockdown') return true;
-  if (String(item.treatmentType || '').trim().toLowerCase() === 'pest') return true;
-  return /\blawn\s+pest\s+knockdown\b/i.test(String(item.label || item.name || ''));
-}
-
-function isBillableOneTimeRow(item) {
-  if (!item || item.quoteRequired === true || item.kind === 'discount') return false;
-  const amt = Number(item.amount ?? item.price ?? item.total);
-  return (Number.isFinite(amt) && amt > 0) || item.kind === 'included' || item.serviceSpecificDiscountApplied === true;
-}
-
-function isBillableOneTimeLawnItem(item) {
-  return isBillableOneTimeRow(item) && String(item.service || '').toLowerCase() === 'one_time_lawn';
-}
-
-const RECURRING_ENGINE_KEYS = new Set(['pest_control', 'lawn_care', 'mosquito', 'tree_shrub', 'termite_bait', 'rodent_bait']);
-
-function authContainerHasRecurringServices(estData) {
-  const auth = require('./estimate-result-container').storedEstimateContainer(estData);
-  if (!auth) return false;
-  const nestedRec = auth.results && auth.results.recurring ? auth.results.recurring.services : null;
-  const recs = [auth.recurring && auth.recurring.services, nestedRec].filter(Array.isArray).flat();
-  if (recs.some((r) => r && (Number(r.annual ?? r.price ?? r.monthly) > 0 || r.service || r.key))) return true;
-  const lines = Array.isArray(auth.lineItems) ? auth.lineItems : [];
-  return lines.some((l) => l && RECURRING_ENGINE_KEYS.has(l.service) && Number(l.annual ?? l.monthly) > 0);
-}
-
-function isKnockdownOnlyOneTimeChoice(primaryCategory, breakdownItems, estData) {
-  const billableLawn = (breakdownItems || []).filter(isBillableOneTimeLawnItem);
-  if (!billableLawn.length || billableLawn.some((item) => !isLawnKnockdownOneTimeItem(item))) return false;
-  if (primaryCategory === 'lawn_care') return true;
-  if (primaryCategory !== 'pest_control') return false;
-  const hasOtherBillable = (breakdownItems || []).some((item) => isBillableOneTimeRow(item) && !isLawnKnockdownOneTimeItem(item));
-  return !hasOtherBillable && !authContainerHasRecurringServices(estData);
-}
-
-function syntheticOneTimeChoiceRow(primaryCategory, breakdownItems, estData, ep) {
-  if (!primaryCategory || isKnockdownOnlyOneTimeChoice(primaryCategory, breakdownItems, estData)) return null;
-  const ONE_TIME_CHOICE_ENGINE_KEYS = { pest_control: 'one_time_pest', mosquito: 'one_time_mosquito' };
-  const labelFor = ep.oneTimeInvoiceLabelForCategory;
-  const isCommercial = (breakdownItems || []).some(isCommercialOneTimeItem)
-    || (typeof ep.estimateHasCommercialScope === 'function' && ep.estimateHasCommercialScope(estData));
-  return {
-    service: primaryCategory,
-    label: (typeof labelFor === 'function' && labelFor(primaryCategory)) || 'One-time service',
-    engineKey: ONE_TIME_CHOICE_ENGINE_KEYS[primaryCategory] || null,
-    catalogServiceKey: isCommercial ? null : oneTimeChoiceCatalogKey(primaryCategory),
-    extraFields: isCommercial ? { commercial: true } : {},
-  };
-}
-
-function isSkippedOneTimeChoiceRow(hasSyntheticChoice, primaryCategory, category, service, item) {
-  if (!hasSyntheticChoice || !primaryCategory || category !== primaryCategory) return false;
-  if (service !== primaryCategory && !service.startsWith('one_time_')) return false;
-  return !(primaryCategory === 'lawn_care' && service === 'one_time_lawn' && isLawnKnockdownOneTimeItem(item));
-}
+const {
+  oneTimeLawnProfileFields,
+  commercialOneTimeProfileFields,
+  syntheticOneTimeChoiceRow,
+  isSkippedOneTimeChoiceRow,
+  oneTimeRowDisplayLabel,
+  profileDedupeKey,
+} = require('./scheduling/onetime-lawn-profile');
 
 function oneTimeProfileServices(estimate = {}, estData = {}) {
   let ep;
@@ -693,7 +626,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // `service` is the category (used for the row's service field + label dedup).
   const add = (service, label, engineKey = null, catalogServiceKey = null, extraFields = {}) => {
     const clean = String(label || '').trim();
-    const key = clean.toLowerCase();
+    const key = profileDedupeKey(clean, catalogServiceKey);
     if (!clean || !service || seen.has(key)) return;
     // One ENGINE identity = one profile service, however many display rows
     // it was itemized into: a V2 rodent exclusion quote carries a row per
@@ -813,10 +746,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // excluded from a one-time pest choice stays skipped with the accepted price.
     if (isSkippedOneTimeChoiceRow(hasSyntheticChoice, primaryCategory, rawCategory, service, item)) continue;
     const category = service === 'one_time_lawn' ? 'lawn_care' : rawCategory;
-    let label = String(item.label || item.name || '').trim();
-    if (!label || label.toLowerCase() === service) {
-      label = (category && labelForCategory(category)) || label;
-    }
+    const label = oneTimeRowDisplayLabel(service, item, category, labelForCategory);
     // Third arg is the RAW engine key off the breakdown item — the catalog's
     // identity, distinct from the display category passed first.
     add(category || service || 'one_time_service', label, service || null, item.catalogServiceKey || null,

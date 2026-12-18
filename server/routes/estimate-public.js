@@ -22131,7 +22131,7 @@ function normalizeOneTimeBreakdown(estData) {
       const detail = isTermiteInstallItem({ ...item, label, service })
         ? formatTermiteBaitDetail(result.results?.tmBait, rawDetail)
         : (isMistingSystemIdentity(service) ? customerSafeMistingDetail(rawDetail) : rawDetail);
-      const key = [service || '', label, amount, detail || ''].join('|');
+      const key = [service || '', item.catalogServiceKey || '', label, amount, detail || ''].join('|');
       if (seen.has(key)) continue;
       seen.add(key);
 
