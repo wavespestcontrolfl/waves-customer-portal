@@ -1641,7 +1641,7 @@ export function SmsTab({
   const smsIsAdminRole = staff.role === "admin";
   // Deferred sends are office-only: the server replays a queued text later with
   // no re-check of the sender's route, so a technician login only sends now.
-  const smsIsTechnicianRole = staff.role === "technician";
+  const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
   const navigate = useNavigate();
   const [inboxRows, setMessages] = useState([]);
   const messages = useMemo(() => inboxRows.filter((m) => !m.inboxPreview), [inboxRows]);
