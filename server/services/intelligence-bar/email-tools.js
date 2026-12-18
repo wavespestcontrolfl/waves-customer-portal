@@ -635,6 +635,11 @@ async function sendEmailReplyProposalRefusal(params = {}) {
   return emailReplyLinkRefusal(params.body);
 }
 
+function formatReplySubject(subject) {
+  const raw = String(subject || '(no subject)');
+  return /^re:/i.test(raw) ? raw : `Re: ${raw}`;
+}
+
 async function sendEmailReply({ email_id, body, _pinned_email }) {
   try {
     const email = await db('emails').where('id', email_id).first();
@@ -667,11 +672,14 @@ async function sendEmailReply({ email_id, body, _pinned_email }) {
     // in Reply-To — mirrors the rule the draft path above and the admin
     // Email tab's manual reply already apply.
     const effectiveRecipient = email.reply_to || email.from_address;
-    const htmlBody = await appendSavedGmailSignatureHtml(encodeEmailBody(body), gmailClient, logger, email.id);
+    const signed = await appendSavedGmailSignatureHtml(encodeEmailBody(body), gmailClient, logger, email.id);
+    if (!signed.ok) {
+      return { success: false, blocked: true, error: signed.error };
+    }
     const result = await gmailClient.sendMessage(
       effectiveRecipient,
-      /^re:/i.test(email.subject || '') ? email.subject : `Re: ${email.subject || '(no subject)'}`,
-      htmlBody,
+      formatReplySubject(email.subject),
+      signed.html,
       email.gmail_thread_id,
       email.message_id || undefined
     );

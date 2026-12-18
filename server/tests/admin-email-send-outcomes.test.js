@@ -7,7 +7,10 @@ jest.mock('../middleware/admin-auth', () => ({
   },
   requireAdmin: (req, res, next) => req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin required' }),
 }));
-jest.mock('../services/email/gmail-client', () => ({ sendMessage: jest.fn() }));
+jest.mock('../services/email/gmail-client', () => ({
+  sendMessage: jest.fn(),
+  getSendAsSignature: jest.fn(async () => '<div>Waves</div>'),
+}));
 jest.mock('../services/email/email-sync', () => ({ syncEmails: jest.fn() }));
 jest.mock('../services/email/email-classifier', () => ({ classifyEmail: jest.fn() }));
 jest.mock('../services/email/email-actions', () => ({ executeAutoAction: jest.fn() }));
@@ -36,7 +39,13 @@ test('reports the exact accepted message id', async () => {
   const res = await send();
   expect(res.status).toBe(200);
   expect(res.body).toEqual({ success: true, status: 'provider_accepted', messageId: 'fixture-message' });
-  expect(gmail.sendMessage).toHaveBeenCalledWith(payload.to, payload.subject, payload.body, payload.threadId, undefined);
+  expect(gmail.sendMessage).toHaveBeenCalledWith(
+    payload.to,
+    payload.subject,
+    `${payload.body}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>`,
+    payload.threadId,
+    undefined,
+  );
 });
 
 test.each(['timeout', 'missing-id'])('%s stays unknown and never invites an unverified retry', async mode => {
@@ -66,5 +75,18 @@ test('invalid input is definitely not submitted', async () => {
   const res = await send('admin', { to: payload.to });
   expect(res.status).toBe(400);
   expect(res.body.status).toBe('failed');
+  expect(gmail.sendMessage).not.toHaveBeenCalled();
+});
+
+test('refuses to send unsigned when saved Gmail signature is empty or lookup fails', async () => {
+  gmail.getSendAsSignature.mockResolvedValueOnce('');
+  const emptyRes = await send();
+  expect(emptyRes.status).toBe(502);
+  expect(emptyRes.body).toMatchObject({ status: 'failed', error: expect.stringContaining('signature') });
+
+  gmail.getSendAsSignature.mockRejectedValueOnce(new Error('signature unavailable'));
+  const errRes = await send();
+  expect(errRes.status).toBe(502);
+  expect(errRes.body).toMatchObject({ status: 'failed', error: expect.stringContaining('signature') });
   expect(gmail.sendMessage).not.toHaveBeenCalled();
 });

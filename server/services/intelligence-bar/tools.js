@@ -2184,12 +2184,12 @@ async function bulkUpdateCustomers(customerIds, updates) {
         .whereIn('id', customerIds)
         .forUpdate()
         .whereNull('deleted_at')
-        .select('id', 'first_name', 'last_name', 'pipeline_stage', 'active', 'autopay_enabled', 'next_charge_date', 'monthly_rate');
+        .select('id', 'first_name', 'last_name', 'phone', 'service_contact_phone', 'service_contact2_phone', 'service_contact3_phone', 'pipeline_stage', 'active', 'autopay_enabled', 'next_charge_date', 'monthly_rate');
       const liveIds = new Set(liveRows.map((r) => String(r.id)));
       const skipped = customerIds
         .filter((cid) => !liveIds.has(String(cid)))
         .map((cid) => ({ customer_id: String(cid) }));
-      let targetIds = [...liveIds];
+      let targetIds = require('./safety-guards').filterBulkPhoneBlockedRows(liveRows, clean, [...liveIds], skipped);
       // A bulk rate is a first rate only (owner 2026-10-06): a customer who
       // has a monthly bill by commit time is skipped and reported, never
       // overwritten — the bill would lose every service line. Decided BEFORE
@@ -2427,6 +2427,7 @@ async function bulkUpdateCustomers(customerIds, updates) {
           err.customerNoLongerLive = true;
           throw err;
         }
+        require('./safety-guards').assertLockedPhoneGuards(lockedBefore, clean, null);
         if (clean.monthly_rate !== undefined && bulkRateChanges(lockedBefore, clean.monthly_rate)
           && (await require('./rate-change').customersWithBill(trx, [lockedBefore])).size) {
           const err = new Error(BULK_RATE_BILLED_ERROR);
@@ -2492,20 +2493,9 @@ async function bulkUpdateCustomers(customerIds, updates) {
         }
       });
     } catch (e) {
-      if (e && e.customerNoLongerLive) {
-        errors.push({ customer_id: customerId, error: 'Customer record is no longer live (deleted or merged)' });
-        continue;
-      }
-      if (e && e.rateBlocked) {
-        errors.push({ customer_id: customerId, error: e.message, rate_blocked: true });
-        continue;
-      }
-      if (e && e.churnBlocked) {
-        errors.push({ customer_id: customerId, error: e.message, churn_blocked: true });
-        continue;
-      }
-      if (e && e.code === '23505') {
-        errors.push({ customer_id: customerId, error: 'That address already exists as another property on this customer.' });
+      const rowErr = require('./safety-guards').mapBulkRowLockError(customerId, e);
+      if (rowErr) {
+        errors.push(rowErr);
         continue;
       }
       throw e;

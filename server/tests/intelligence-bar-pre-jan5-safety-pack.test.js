@@ -1,8 +1,8 @@
 /**
  * Pre-Jan-5 Intelligence Bar Safety Pack guards:
  * 1. SMS brand & unsigned enforcement (drafts + send_sms + reply_via_sms + schedule_sms).
- * 2. Gmail API saved signature attachment once on send_email_reply + draft sign-off strip.
- * 3. Sole-phone-loss guard on update_customer (blanking, holder swap, secondary promotion).
+ * 2. Gmail API saved signature attachment (fail-closed) across IB send_email_reply + Email page POST /send.
+ * 3. Sole-phone-loss guard on update_customer & bulk_update_customers (real DB columns service_contact2_phone / service_contact3_phone).
  * 4. Gap #31 blocking-visit details on billing_visits_priced refusals.
  * 5. Comms & Tech prompt invariants (HQ 297-5749 primary, no false Virginia claim, no tech mix math).
  */
@@ -39,30 +39,34 @@ describe('SMS brand & unsigned enforcement', () => {
     jest.clearAllMocks();
   });
 
-  test('blocks Waves Pest Control, legacy lawn variants, and trailing sign-offs while allowing Waves and official URLs', () => {
+  test('blocks Waves Pest Control, legacy lawn variants, and complete signature lines while allowing appointment details and URLs', () => {
     expect(SafetyGuards.smsBrandRefusal('Hi, this is Waves confirming your Thursday visit.')).toBeNull();
     expect(SafetyGuards.smsBrandRefusal('View your prep guide at https://wavespestcontrol.com/prep')).toBeNull();
-    expect(SafetyGuards.smsBrandRefusal('Hi, this is Waves Pest Control confirming your visit.')).toMatchObject({
-      blocked: true,
-      code: 'sms_brand_violation',
-    });
-    expect(SafetyGuards.smsBrandRefusal('Thanks from Waves Pest Control & Lawn Care!')).toMatchObject({
-      blocked: true,
-      code: 'sms_brand_violation',
-    });
-    expect(SafetyGuards.smsBrandRefusal('We are on the way - Waves')).toMatchObject({
-      blocked: true,
-      code: 'sms_brand_violation',
-    });
-    expect(SafetyGuards.smsBrandRefusal('See you at 2pm.\nThanks,\nAdam')).toMatchObject({
-      blocked: true,
-      code: 'sms_brand_violation',
-    });
+    expect(SafetyGuards.smsBrandRefusal('Yes, we can help.\nThanks!\nWaves will arrive Thursday at 9 AM.')).toBeNull();
+
+    for (const bad of [
+      'Hi, this is Waves Pest Control confirming your visit.',
+      'Thanks from Waves Pest Control & Lawn Care!',
+      'We are on the way - Waves',
+      'We are on the way - Adam',
+      'See you at 2pm.\nWaves',
+      'See you at 2pm.\nThanks,\nAdam',
+      'See you at 2pm.\nBest,\nAdam Benetti',
+    ]) {
+      expect(SafetyGuards.smsBrandRefusal(bad)).toMatchObject({
+        blocked: true,
+        code: 'sms_brand_violation',
+      });
+    }
   });
 
-  test('sanitizeSmsDraft strips trailing sign-off and normalizes brand while preserving wavespestcontrol.com links', () => {
+  test('sanitizeSmsDraft strips complete signature lines without deleting valid appointment sentences', () => {
     expect(SafetyGuards.sanitizeSmsDraft('Hi Taylor, Waves Pest Control can come Tuesday. Info: https://wavespestcontrol.com/pest - Waves Pest Control'))
       .toBe('Hi Taylor, Waves can come Tuesday. Info: https://wavespestcontrol.com/pest');
+    expect(SafetyGuards.sanitizeSmsDraft('Yes, we can help.\nThanks!\nWaves will arrive Thursday at 9 AM.'))
+      .toBe('Yes, we can help.\nThanks!\nWaves will arrive Thursday at 9 AM.');
+    expect(SafetyGuards.sanitizeSmsDraft('See you Tuesday at 9 AM - Adam')).toBe('See you Tuesday at 9 AM');
+    expect(SafetyGuards.sanitizeSmsDraft('See you Tuesday at 9 AM.\nWaves')).toBe('See you Tuesday at 9 AM.');
   });
 
   test('send_sms and sendSmsProposalRefusal refuse brand-violating texts before hitting Twilio', async () => {
@@ -83,7 +87,7 @@ describe('SMS brand & unsigned enforcement', () => {
   test('reply_via_sms and replyViaSmsProposalRefusal refuse brand-violating texts before sending', async () => {
     const proposal = await emailTools.replyViaSmsProposalRefusal({
       phone: '+19415550199',
-      message: 'Got your email - Waves Pest Control',
+      message: 'Got your email - Adam',
     });
     expect(proposal).toMatchObject({ blocked: true, code: 'sms_brand_violation' });
 
@@ -112,22 +116,9 @@ describe('SMS brand & unsigned enforcement', () => {
   });
 });
 
-describe('Gmail saved signature attachment on IB email replies', () => {
+describe('Gmail saved signature attachment on IB email replies (fail-closed)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-  });
-
-  test('stripHandTypedEmailSignOff strips hardcoded Waves team and Adam blocks without altering normal body text', () => {
-    expect(SafetyGuards.stripHandTypedEmailSignOff('We can move your visit to Thursday morning.\n\nBest,\nThe Waves Pest Control Team'))
-      .toBe('We can move your visit to Thursday morning.');
-    expect(SafetyGuards.stripHandTypedEmailSignOff('We are confirmed for 9 AM.\n\nThank you,\nAdam Benetti\nWaves Pest Control\n(941) 297-5749'))
-      .toBe('We are confirmed for 9 AM.');
-    expect(SafetyGuards.stripHandTypedEmailSignOff('We can arrive Thursday at 9 AM.')).toBe('We can arrive Thursday at 9 AM.');
-  });
-
-  test('send_email_reply appends the saved Gmail signature exactly once and never doubles an existing signature', async () => {
-    gmailClient.getSendAsSignature.mockResolvedValue('<table><tr><td>Waves Pest Control</td></tr></table>');
-    gmailClient.sendMessage.mockResolvedValue({ id: 'gmail-msg-1' });
     db.mockImplementation((table) => {
       if (table === 'emails') {
         return {
@@ -145,6 +136,19 @@ describe('Gmail saved signature attachment on IB email replies', () => {
       }
       throw new Error(`unexpected table ${table}`);
     });
+  });
+
+  test('stripHandTypedEmailSignOff strips hardcoded Waves team and Adam blocks without altering normal body text', () => {
+    expect(SafetyGuards.stripHandTypedEmailSignOff('We can move your visit to Thursday morning.\n\nBest,\nThe Waves Pest Control Team'))
+      .toBe('We can move your visit to Thursday morning.');
+    expect(SafetyGuards.stripHandTypedEmailSignOff('We are confirmed for 9 AM.\n\nThank you,\nAdam Benetti\nWaves Pest Control\n(941) 297-5749'))
+      .toBe('We are confirmed for 9 AM.');
+    expect(SafetyGuards.stripHandTypedEmailSignOff('We can arrive Thursday at 9 AM.')).toBe('We can arrive Thursday at 9 AM.');
+  });
+
+  test('send_email_reply appends the saved Gmail signature exactly once and never doubles an existing signature', async () => {
+    gmailClient.getSendAsSignature.mockResolvedValue('<table><tr><td>Waves Pest Control</td></tr></table>');
+    gmailClient.sendMessage.mockResolvedValue({ id: 'gmail-msg-1' });
 
     const res = await emailTools.executeEmailTool('send_email_reply', {
       email_id: 'em-sig-1',
@@ -155,23 +159,66 @@ describe('Gmail saved signature attachment on IB email replies', () => {
     expect(sentHtml).toContain('We can visit Thursday at 9 AM.');
     expect(sentHtml).toContain('class="gmail_signature"');
     expect(sentHtml).toContain('<table><tr><td>Waves Pest Control</td></tr></table>');
-    expect((sentHtml.match(/gmail_signature/g) || []).length).toBe(2); // class + data-smartmail on one wrapper
+    expect((sentHtml.match(/gmail_signature/g) || []).length).toBe(2);
 
     const once = await SafetyGuards.appendSavedGmailSignatureHtml(sentHtml, gmailClient, null, 'em-sig-1');
-    expect(once).toBe(sentHtml);
+    expect(once).toEqual({ ok: true, html: sentHtml });
+  });
+
+  test('send_email_reply refuses to send unsigned when saved signature is empty or lookup fails', async () => {
+    gmailClient.getSendAsSignature.mockResolvedValueOnce('');
+    const emptyRes = await emailTools.executeEmailTool('send_email_reply', {
+      email_id: 'em-sig-1',
+      body: 'We can visit Thursday at 9 AM.',
+    });
+    expect(emptyRes).toMatchObject({ blocked: true, error: expect.stringContaining('signature') });
+
+    gmailClient.getSendAsSignature.mockRejectedValueOnce(new Error('Gmail scope missing'));
+    const errRes = await emailTools.executeEmailTool('send_email_reply', {
+      email_id: 'em-sig-1',
+      body: 'We can visit Thursday at 9 AM.',
+    });
+    expect(errRes).toMatchObject({ blocked: true, error: expect.stringContaining('signature') });
+    expect(gmailClient.sendMessage).not.toHaveBeenCalled();
   });
 });
 
-describe('Sole-phone-loss guard on update_customer', () => {
+describe('Sole-phone-loss guard on update_customer & bulk_update_customers', () => {
   const alexRow = {
     id: 'cust-1',
     first_name: 'Alex',
     last_name: 'Sample',
     phone: '+16145550101',
     service_contact_phone: '+19415550102',
-    service_contact_2_phone: null,
-    service_contact_3_phone: null,
+    service_contact2_phone: null,
+    service_contact3_phone: null,
   };
+
+  test('uses real Postgres column names service_contact2_phone and service_contact3_phone', async () => {
+    expect(SafetyGuards.SERVICE_CONTACT_PHONE_COLS).toEqual([
+      'service_contact_phone',
+      'service_contact2_phone',
+      'service_contact3_phone',
+    ]);
+    let selectedCols = null;
+    const mockDb = jest.fn(() => ({
+      where: () => ({
+        first: async (...cols) => {
+          selectedCols = cols;
+          return alexRow;
+        },
+      }),
+    }));
+    const res = await SafetyGuards.loadAndCheckPhoneReplaceProposal(mockDb, {
+      customer_id: 'cust-1',
+      updates: { first_name: 'Adeia', phone: '+19415550102' },
+    });
+    expect(selectedCols).toEqual([
+      'phone', 'first_name', 'last_name',
+      'service_contact_phone', 'service_contact2_phone', 'service_contact3_phone',
+    ]);
+    expect(res).toMatchObject({ failed: true, modelResult: { code: 'sole_phone_loss_blocked' } });
+  });
 
   test('blocks blanking primary phone, swapping holder name + phone, and promoting a service contact phone over sole holder phone', () => {
     expect(SafetyGuards.solePhoneLossRefusal(alexRow, { phone: '' })).toMatchObject({
@@ -192,9 +239,9 @@ describe('Sole-phone-loss guard on update_customer', () => {
     });
   });
 
-  test('allows ordinary same-person phone corrections and swaps when the old phone is already saved in a service contact slot', () => {
+  test('allows ordinary same-person phone corrections and swaps when the old phone is already saved in service_contact2_phone', () => {
     expect(SafetyGuards.solePhoneLossRefusal(alexRow, { phone: '+19415550199' })).toBeNull();
-    const backedUp = { ...alexRow, service_contact_2_phone: '+16145550101' };
+    const backedUp = { ...alexRow, service_contact2_phone: '+16145550101' };
     expect(SafetyGuards.solePhoneLossRefusal(backedUp, { first_name: 'Adeia', phone: '+19415550102' })).toBeNull();
   });
 
@@ -227,6 +274,24 @@ describe('Sole-phone-loss guard on update_customer', () => {
       code: 'sole_phone_loss_blocked',
       error: expect.stringContaining('+16145550101'),
     });
+  });
+
+  test('enforces sole-phone-loss guard on bulk_update_customers fast path', () => {
+    const skipped = [];
+    const safeRow = {
+      id: 'cust-2', first_name: 'Jordan', last_name: 'Safe',
+      phone: '+19415550188', service_contact_phone: null, service_contact2_phone: null, service_contact3_phone: null,
+    };
+    const remaining = SafetyGuards.filterBulkPhoneBlockedRows(
+      [alexRow, safeRow],
+      { phone: '+19415550102' },
+      ['cust-1', 'cust-2'],
+      skipped,
+    );
+    expect(remaining).toEqual(['cust-2']);
+    expect(skipped).toEqual([
+      expect.objectContaining({ customer_id: 'cust-1', phone_blocked: true }),
+    ]);
   });
 });
 

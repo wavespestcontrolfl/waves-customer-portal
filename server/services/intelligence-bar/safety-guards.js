@@ -3,24 +3,36 @@
  * server/services/intelligence-bar/safety-guards.js
  *
  * Pure deterministic guards shared across SMS drafting/sending, Gmail API email
- * replies, sole-phone customer edits, and Gap #31 priced-visit billing refusals.
+ * replies, sole-phone customer edits (single + bulk), and Gap #31 priced-visit
+ * billing refusals.
  */
 
 const URL_RE = /(?:https?:\/\/\S+|\b(?:www\.)?wavespestcontrol\.com\S*)/gi;
 const LEGACY_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?)\b/i;
 const FULL_NAME_SMS_RE = /\bwaves\s+pest\s+control\b/i;
-const SMS_TRAILING_SIGNOFF_RE = /(?:(?:^|\n)\s*(?:[-\u2013\u2014]\s*waves(?:\s+pest\s+control)?(?:\s+team)?|(?:best|thanks|thank you|sincerely|regards)[,!]?\s*\n\s*(?:adam\b[^\n]*|waves\b[^\n]*|the\s+waves\b[^\n]*))|\s+[-\u2013\u2014]\s*waves(?:\s+pest\s+control)?(?:\s+team)?\s*[.!]?)\s*$/i;
+const SMS_SIGNER_NAME = String.raw`(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves(?:\s+pest\s+control)?(?:\s+team)?|adam(?:\s+benetti)?)`;
+const SMS_INLINE_SIGNOFF_RE = new RegExp(String.raw`\s+[-\u2013\u2014]\s*${SMS_SIGNER_NAME}\s*[.!]?\s*$`, 'i');
+const SMS_LINE_SIGNOFF_RE = new RegExp(
+  String.raw`(?:^|\n)\s*(?:(?:best|best regards|kind regards|warm regards|regards|sincerely|thanks|thank you)[,!]?\s*\n\s*)?(?:[-\u2013\u2014]\s*)?${SMS_SIGNER_NAME}\s*[.!]?\s*$`,
+  'i',
+);
 const EMAIL_HAND_SIGNOFF_RE = /\n{1,2}\s*(?:best|best regards|kind regards|warm regards|regards|sincerely|thank you|thanks)[,!]?\s*\n\s*(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves\s+pest\s+control(?:\s+team)?|adam(?:\s+benetti)?(?:\s*\n[\s\S]{0,120})?)\s*$/i;
-const SERVICE_CONTACT_PHONE_COLS = ['service_contact_phone', 'service_contact_2_phone', 'service_contact_3_phone'];
+const SERVICE_CONTACT_PHONE_COLS = ['service_contact_phone', 'service_contact2_phone', 'service_contact3_phone'];
 
 function stripUrlsForBrandCheck(text) {
   return String(text || '').replace(URL_RE, ' ');
 }
 
+function hasSmsSignOff(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return false;
+  return SMS_INLINE_SIGNOFF_RE.test(trimmed) || SMS_LINE_SIGNOFF_RE.test(trimmed);
+}
+
 function smsBrandRefusal(message) {
   const checked = stripUrlsForBrandCheck(message);
   if (!checked.trim()) return null;
-  if (LEGACY_BRAND_RE.test(checked) || FULL_NAME_SMS_RE.test(checked) || SMS_TRAILING_SIGNOFF_RE.test(checked)) {
+  if (LEGACY_BRAND_RE.test(checked) || FULL_NAME_SMS_RE.test(checked) || hasSmsSignOff(checked)) {
     return {
       success: false,
       blocked: true,
@@ -40,7 +52,8 @@ function sanitizeSmsDraft(text) {
     return `__WAVES_URL_${urls.length - 1}__`;
   });
   const cleaned = tokenized
-    .replace(SMS_TRAILING_SIGNOFF_RE, '')
+    .replace(SMS_LINE_SIGNOFF_RE, '')
+    .replace(SMS_INLINE_SIGNOFF_RE, '')
     .replace(new RegExp(LEGACY_BRAND_RE.source, 'gi'), 'Waves')
     .replace(new RegExp(FULL_NAME_SMS_RE.source, 'gi'), 'Waves')
     .trim();
@@ -53,21 +66,7 @@ function stripHandTypedEmailSignOff(text) {
   return raw.replace(EMAIL_HAND_SIGNOFF_RE, '').trim();
 }
 
-async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, logger, contextId = '') {
-  const html = String(encodedBody || '');
-  if (/class=["'][^"']*\bgmail_signature\b/i.test(html)) return html;
-  if (typeof gmailClient?.getSendAsSignature !== 'function') return html;
-  try {
-    const signature = await gmailClient.getSendAsSignature();
-    if (!signature) return html;
-    return `${html}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature}</div>`;
-  } catch (err) {
-    if (logger?.warn) {
-      logger.warn(`[intelligence-bar:email] saved signature unavailable (${contextId || 'reply'}) — sending without appended signature: ${err.message}`);
-    }
-    return html;
-  }
-}
+const { appendSavedGmailSignatureHtml } = require('../email/send-message');
 
 function phoneDigits10(value) {
   const digits = String(value || '').replace(/\D/g, '');
@@ -171,11 +170,25 @@ function assertLockedPhoneGuards(lockedBefore, clean, phonePin) {
   }
 }
 
+function filterBulkPhoneBlockedRows(liveRows, clean, targetIds, skipped) {
+  if (clean.phone === undefined) return targetIds;
+  const blockedIds = new Set();
+  for (const row of liveRows) {
+    const refusal = solePhoneLossRefusal(row, clean);
+    if (refusal) {
+      const id = String(row.id);
+      blockedIds.add(id);
+      skipped.push({ customer_id: id, error: refusal.error, phone_blocked: true });
+    }
+  }
+  return blockedIds.size ? targetIds.filter((id) => !blockedIds.has(String(id))) : targetIds;
+}
+
 async function loadAndCheckPhoneReplaceProposal(db, params) {
   let current;
   try {
     current = await db('customers').where('id', params.customer_id).first(
-      'phone', 'first_name', 'last_name', 'service_contact_phone', 'service_contact_2_phone', 'service_contact_3_phone',
+      'phone', 'first_name', 'last_name', ...SERVICE_CONTACT_PHONE_COLS,
     );
   } catch {
     return { failed: true, modelResult: { error: 'Could not read this customer\'s current phone number — nothing was proposed. Try again in a moment.' } };
@@ -198,7 +211,17 @@ function mapUpdateCustomerLockError(err) {
   return null;
 }
 
+function mapBulkRowLockError(customerId, err) {
+  if (err?.customerNoLongerLive) return { customer_id: customerId, error: 'Customer record is no longer live (deleted or merged)' };
+  if (err?.rateBlocked) return { customer_id: customerId, error: err.message, rate_blocked: true };
+  if (err?.churnBlocked) return { customer_id: customerId, error: err.message, churn_blocked: true };
+  if (err?.solePhoneLoss) return { customer_id: customerId, error: err.solePhoneLoss.error, phone_blocked: true };
+  if (err?.code === '23505') return { customer_id: customerId, error: 'That address already exists as another property on this customer.' };
+  return null;
+}
+
 module.exports = {
+  SERVICE_CONTACT_PHONE_COLS,
   smsBrandRefusal,
   sanitizeSmsDraft,
   stripHandTypedEmailSignOff,
@@ -206,6 +229,8 @@ module.exports = {
   solePhoneLossRefusal,
   formatBlockingPricedVisits,
   assertLockedPhoneGuards,
+  filterBulkPhoneBlockedRows,
   loadAndCheckPhoneReplaceProposal,
   mapUpdateCustomerLockError,
+  mapBulkRowLockError,
 };

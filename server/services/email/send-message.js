@@ -100,4 +100,28 @@ function encodeEmailBody(text) {
     .replace(/\n/g, '<br>');
 }
 
-module.exports = { sendEmailMessage, encodeEmailBody, __resetIdempotencyCache };
+const SIGNATURE_MISSING_ERROR = 'Saved Waves Gmail signature could not be loaded — nothing was sent. Try again in a moment.';
+
+async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, log = logger, contextId = 'send') {
+  const html = String(encodedBody || '');
+  if (/class=["'][^"']*\bgmail_signature\b/i.test(html)) return { ok: true, html };
+  try {
+    const rawSig = typeof gmailClient?.getSendAsSignature === 'function'
+      ? await gmailClient.getSendAsSignature()
+      : '';
+    const signature = String(rawSig || '').trim();
+    if (!signature) {
+      if (log && log.warn) log.warn(`[email] saved signature unavailable (${contextId}) — refusing unsigned send`);
+      return { ok: false, error: SIGNATURE_MISSING_ERROR };
+    }
+    return {
+      ok: true,
+      html: `${html}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature}</div>`,
+    };
+  } catch (err) {
+    if (log && log.warn) log.warn(`[email] saved signature lookup failed (${contextId}): ${err.message}`);
+    return { ok: false, error: SIGNATURE_MISSING_ERROR };
+  }
+}
+
+module.exports = { sendEmailMessage, encodeEmailBody, appendSavedGmailSignatureHtml, __resetIdempotencyCache };
