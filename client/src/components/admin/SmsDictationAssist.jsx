@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 
-/** Pure cursor-aware text splice preserving surrounding spaces and blank lines. */
-export function spliceComposerText(base, start, end, snippet) {
+function spliceComposerWithCaret(base, start, end, snippet) {
   const text = String(base || "");
   const insStart = typeof start === "number" && start <= text.length ? start : text.length;
   const insEnd = typeof end === "number" && end <= text.length ? end : insStart;
@@ -11,7 +10,15 @@ export function spliceComposerText(base, start, end, snippet) {
   const after = text.slice(insEnd);
   const lead = before.length > 0 && !/[\s\n]$/.test(before) && !snippet.startsWith("\n") ? " " : "";
   const trail = after.length > 0 && !/^[\s\n.,!?;:]/.test(after) && !snippet.endsWith("\n") ? " " : "";
-  return `${before}${lead}${snippet}${trail}${after}`;
+  return {
+    text: `${before}${lead}${snippet}${trail}${after}`,
+    caret: insStart + lead.length + snippet.length,
+  };
+}
+
+/** Pure cursor-aware text splice preserving surrounding spaces and blank lines. */
+export function spliceComposerText(base, start, end, snippet) {
+  return spliceComposerWithCaret(base, start, end, snippet).text;
 }
 
 function restoreCaret(el, nextCaret) {
@@ -64,23 +71,23 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   const [money, setMoney] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
   const [voiceSendConfirm, setVoiceSendConfirm] = useState(false);
+  const msgBodyRef = useRef(msgBody);
+  msgBodyRef.current = msgBody;
 
-  const insertAtCursor = useCallback((snippet, { rawSnippet = null, preserveUndo = false, moveCaret = false } = {}) => {
+  const insertAtCursor = useCallback((snippet, options) => {
     if (!snippet) return;
+    const opts = options || {};
     const el = smsComposerRef.current;
-    const start = typeof el?.selectionStart === "number" ? el.selectionStart : null;
-    const end = typeof el?.selectionEnd === "number" ? el.selectionEnd : start;
-    let nextCaret = null;
-    setMsgBody((prev) => {
-      const base = String(prev || "");
-      const insStart = typeof start === "number" && start <= base.length ? start : base.length;
-      if (moveCaret) nextCaret = insStart + snippet.length;
-      if (preserveUndo) {
-        setUndo({ prevBody: base, rawBody: rawSnippet ? spliceComposerText(base, start, end, rawSnippet) : null });
-      }
-      return spliceComposerText(base, start, end, snippet);
-    });
-    if (moveCaret) restoreCaret(el, nextCaret);
+    const start = el ? el.selectionStart : null;
+    const end = el ? el.selectionEnd : start;
+    const base = el ? el.value : String(msgBodyRef.current || "");
+    const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
+    msgBodyRef.current = nextBody;
+    if (opts.preserveUndo) {
+      setUndo({ prevBody: base, rawBody: opts.rawSnippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null });
+    }
+    setMsgBody(nextBody);
+    if (opts.moveCaret) restoreCaret(el, caret);
   }, [setMsgBody, smsComposerRef]);
 
   const insertParagraphBreak = useCallback(() => {

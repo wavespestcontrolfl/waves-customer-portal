@@ -2965,7 +2965,7 @@ export default function CustomersPageV2() {
           {attachNotice && (
             <div
               role="status"
-              className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[130] rounded-sm bg-zinc-900 text-white text-ui-body px-4 py-2 shadow-lg"
+              className="fixed left-1/2 -translate-x-1/2 z-[130] rounded-sm bg-zinc-900 text-white text-ui-body px-4 py-2 shadow-lg" style={{ bottom: "var(--admin-float-bottom, 16px)" }}
             >
               {attachNotice}
             </div>

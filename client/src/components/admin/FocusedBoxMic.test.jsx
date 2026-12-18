@@ -452,4 +452,43 @@ describe("FocusedBoxMic", () => {
     await waitFor(() => expect(anchorCount()).toBe(0));
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
+
+  it("clears Undo once the user edits the field manually so Undo never erases manual changes", async () => {
+    stubServer({ available: true });
+    await mount(<textarea aria-label="notes" defaultValue="Hello" />);
+    const box = screen.getByLabelText("notes");
+    await focusBox();
+    box.setSelectionRange(5, 5);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    const stop = await screen.findByRole("button", { name: "Stop dictation" });
+    await act(async () => { fireEvent.click(stop); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
+    await waitFor(() => expect(box).toHaveValue("Hello world"));
+    const undoToast = await screen.findByTestId("focused-mic-undo");
+    expect(undoToast.style.bottom).toBe("var(--admin-float-bottom, 16px)");
+
+    // Subsequent manual edit dismisses Undo instead of leaving a destructive full-value restore.
+    await act(async () => {
+      box.value = "Hello world — manually edited";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await waitFor(() => expect(screen.queryByTestId("focused-mic-undo")).toBeNull());
+    expect(box).toHaveValue("Hello world — manually edited");
+  });
+
+  it("restores pre-dictation text when Undo is tapped before any manual edit", async () => {
+    stubServer({ available: true });
+    await mount(<textarea aria-label="notes" defaultValue="Hello" />);
+    const box = screen.getByLabelText("notes");
+    await focusBox();
+    box.setSelectionRange(5, 5);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    const stop = await screen.findByRole("button", { name: "Stop dictation" });
+    await act(async () => { fireEvent.click(stop); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
+    await waitFor(() => expect(box).toHaveValue("Hello world"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
+    expect(box).toHaveValue("Hello");
+    expect(screen.queryByTestId("focused-mic-undo")).toBeNull();
+  });
 });

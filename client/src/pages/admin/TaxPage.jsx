@@ -4623,48 +4623,11 @@ function ExportsTab() {
 // ACCOUNTS RECEIVABLE TAB
 // ═══════════════════════════════════════════════════════════════
 function AccountsReceivableTab() {
-  const actionRef = useRef(false);
-  const [pendingAction, setPendingAction] = useState("");
-  const [actionError, setActionError] = useState("");
   const isMobile = useIsMobile(640);
   const [data, setData] = useState(null);
-  const [sending, setSending] = useState(null);
   const read = useTaxRead("/admin/tax/accounts-receivable", setData);
   const loading = read.loading,
     loadError = read.error;
-  const sendReminder = async (inv) => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setPendingAction("sendReminder");
-    setActionError("");
-    try {
-      // Outbound customer SMS — never one accidental click away.
-      if (
-        !window.confirm(
-          `Text ${inv.customerName} a payment reminder for ${fmtM(inv.amount)} (Invoice #${inv.invoiceNumber})?`,
-        )
-      ) {
-        return;
-      }
-      setSending(inv.id);
-      try {
-        await adminFetch("/admin/sms/send", {
-          method: "POST",
-          body: JSON.stringify({
-            to: inv.phone,
-            message: `Hi ${inv.customerName}, it's Waves. You have an outstanding balance of ${fmtM(inv.amount)} (Invoice #${inv.invoiceNumber}). Please call or reply to arrange payment. Thank you!`,
-          }),
-        });
-        alert("Reminder sent!");
-      } catch (e) {
-        setActionError("Failed to send: " + e.message);
-      }
-      setSending(null);
-    } finally {
-      actionRef.current = false;
-      setPendingAction("");
-    }
-  };
   if (loading)
     return (
       <div
@@ -4689,11 +4652,6 @@ function AccountsReceivableTab() {
   };
   return (
     <div>
-      {actionError && (
-        <ActionFeedback error className="mb-4 whitespace-pre-wrap">
-          {actionError}
-        </ActionFeedback>
-      )}{" "}
       <h2
         style={{
           fontSize: 18,
@@ -4774,7 +4732,6 @@ function AccountsReceivableTab() {
                   "Due Date",
                   "Days Overdue",
                   "Bucket",
-                  "",
                 ].map((h) => (
                   <TH
                     key={h}
@@ -4857,20 +4814,6 @@ function AccountsReceivableTab() {
                               ? "30 days"
                               : "Current"}
                       </Badge>
-                    </TD>
-                    <TD>
-                      {inv.phone && inv.daysOverdue > 0 && (
-                        <Button
-                          onClick={() => sendReminder(inv)}
-                          disabled={!!pendingAction || sending === inv.id}
-                          type="button"
-                          variant="secondary"
-                          loading={sending === inv.id}
-                          className="min-w-11"
-                        >
-                          {"Send Reminder"}
-                        </Button>
-                      )}
                     </TD>
                   </TR>
                 );
