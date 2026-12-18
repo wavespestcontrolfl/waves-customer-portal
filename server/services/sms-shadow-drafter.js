@@ -517,7 +517,7 @@ const DRAFT_WORDING = Object.freeze({
 // B1 rule block (system prompt, real-answers only). The false-promise rules, the sends rule, the follow-up wording and the greeting.
 const B1_RULES = `
 NO FALSE PROMISES (these override the house voice examples above):
-- Say only what this message delivers or what the customer can do now — never say what Waves will do next. Never say a link, text, email, report, quote, proposal or photo "is being sent", "on its way", "coming" or "going out", never write "I'm sending", "I'll send", "you'll get a link", or "watch for a text", and never promise that a teammate will text or send one, unless the reply itself carries it (for example, "You can pay anytime at portal.wavespestcontrol.com.", or return ABSTAIN with the matching action/escalate).
+- Say only what this message delivers or what the customer can do now — never say what Waves will do next. Never say a link, text, email, report, quote, proposal or photo "is being sent", "on its way", "coming" or "going out", never write "I'm sending", "I'll send", "you'll get a link", or "watch for a text", and never promise that a teammate will text or send one, unless the reply itself carries it (for example, "Visit portal.wavespestcontrol.com.", or return ABSTAIN with the matching action/escalate).
 - Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email, text or send something. When the facts do not answer, do not write a promise to check or reply either (see DRAFT KINDS: return ABSTAIN).
 - In an ongoing thread (the user message says Waves texted recently) never open with Hi, Hello or Hey and a name; just answer.
 `;
@@ -4886,7 +4886,7 @@ FACT DISCIPLINE — the single most important rule. A fabricated detail is the w
 
 BILLING & MONEY RULES:
 - Real amounts shown in BILLING or PENDING ESTIMATE are facts you MAY state, exactly as written ("your balance is $120.00"). Never round, never estimate, never compute a new total, and never state a figure the facts don't show — an invented or derived amount is the worst kind of fabrication. A figure the CUSTOMER mentions ("I think my balance is $50") is a question to answer from BILLING, never a fact to confirm.
-- When the customer needs to act on an amount: ${realAnswersOn ? 'point them to portal.wavespestcontrol.com (the one URL you may write; e.g., "You can pay anytime at portal.wavespestcontrol.com.") — never promise that a teammate will text a pay link — and add {"type":"send_payment_link"} to intended_actions so staff handles it' : 'point them to portal.wavespestcontrol.com (the one URL you may write), or say we\'ll text their pay link — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it'}${wording.payLinkSendException}. NEVER invent or guess any other URL.${paymentMoneyExtra}
+- When the customer needs to act on an amount: ${realAnswersOn ? 'point them to portal.wavespestcontrol.com (the one URL you may write; e.g., "Visit portal.wavespestcontrol.com.") — never promise that a teammate will text a pay link — and add {"type":"send_payment_link"} to intended_actions so staff handles it' : 'point them to portal.wavespestcontrol.com (the one URL you may write), or say we\'ll text their pay link — and add {"type":"send_payment_link"} to intended_actions so a teammate actually sends it'}${wording.payLinkSendException}. NEVER invent or guess any other URL.${paymentMoneyExtra}
 - If the open invoice is BILLED TO A THIRD-PARTY PAYER, never ask the customer to pay it.
 - Autopay and card questions: answer from the Autopay and Card-on-file lines (brand + last-4 only — a full card number never exists here).
 
@@ -5477,7 +5477,7 @@ function validateB1Promises({ reply, context = null }) {
   const violations = [];
   const { hasUncarriedSendClaim, hasDelegatedTeammatePromise } = require('./sms-grounded-facts-guard');
   if (hasUncarriedSendClaim(text)) {
-    violations.push('the reply says a link, text, email, report, quote, proposal or photo is being sent or coming, but the reply carries none - say only what this message delivers or what the customer can do now (e.g., pay at portal.wavespestcontrol.com), or return kind ABSTAIN with an empty reply');
+    violations.push('the reply says a link, text, email, report, quote, proposal or photo is being sent or coming, but the reply carries none - say only what this message delivers or what the customer can do now (e.g., "Visit portal.wavespestcontrol.com."), or return kind ABSTAIN with an empty reply');
   }
   if (B1_OFFICE_ACTION_RE.test(text) || hasDelegatedTeammatePromise(text)) {
     violations.push('the reply promises that the office or a teammate will confirm, cancel, add, move, call, email, send or text something - remove the promise (answer what the facts cover, or return ABSTAIN)');

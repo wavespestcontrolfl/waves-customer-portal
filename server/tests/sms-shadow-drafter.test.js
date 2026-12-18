@@ -1345,6 +1345,8 @@ describe('draft kinds', () => {
         'Watch for a text with your pay link.',
         'A link is on its way.',
         'Your booking link is coming.',
+        'The pay link you requested is on its way.',
+        'Your booking link, as requested, is on its way.',
         "Your link's on its way.",
         'Your link to book your free re-service is on its way.',
         'Your report from the technician is on its way.',

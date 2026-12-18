@@ -109,7 +109,7 @@ describe('system prompt: gate off vs on', () => {
     expect(off).toContain('note they are covered for a free re-service, ALSO ask in the same reply where they are seeing the activity');
     expect(off).toContain('Never offer OPEN TIMES for the missed visit, and promise no reply');
     expect(off).not.toContain("or say we'll text their pay link");
-    expect(off).toContain('You can pay anytime at portal.wavespestcontrol.com.');
+    expect(off).toContain('Visit portal.wavespestcontrol.com.');
     expect(off).not.toContain('NO FALSE PROMISES');
     // owner 2026-11-25: neither variant orders a follow-up promise any more; both carry the DRAFT KINDS rules
     expect(off).toContain('DRAFT KINDS (every reply is exactly one kind');
@@ -161,7 +161,7 @@ describe('system prompt: gate off vs on', () => {
     expect(p).toContain('Never promise that the office, the team, a teammate or someone will confirm, cancel, add, move, call, email, text or send something');
     expect(p).not.toContain('promises only a REPLY');
     expect(p).toContain('never open with Hi, Hello or Hey and a name');
-    expect(p).toContain('You can pay anytime at portal.wavespestcontrol.com.');
+    expect(p).toContain('Visit portal.wavespestcontrol.com.');
     expect(p).not.toContain("or say we'll text their pay link");
     // owner 2026-11-25 & 2026-12-17: no stall line, no teammate link promise exception, billing disputes ABSTAIN, unstated account details never confirmed
     expect(p).not.toContain('a person will check');
@@ -199,6 +199,8 @@ describe('validateB1Promises', () => {
     "I'm sending your free re-service booking link now.",
     'Your link is on its way.',
     'Your booking link is coming.',
+    'The pay link you requested is on its way.',
+    'Your booking link, as requested, is on its way.',
     "Your link's on its way.",
     'Your link to book your free re-service is on its way.',
     'Your report from the technician is on its way.',
@@ -234,6 +236,8 @@ describe('validateB1Promises', () => {
     expect(check("You're covered for a free re-service. I have Tuesday, June 16 at 9:00 AM - 11:00 AM or 1:00 PM - 3:00 PM. Which works better?").ok).toBe(true);
     expect(check('Thanks for your text.').ok).toBe(true);
     expect(check('Thanks for your text, we are coming Tuesday.').ok).toBe(true);
+    expect(check('Thanks for your text, our tech is coming Tuesday.').ok).toBe(true);
+    expect(check('Got your email — your tech is on the way.').ok).toBe(true);
     expect(check('Text us anytime.').ok).toBe(true);
     expect(check('You can expect some activity after treatment, so text us if it persists.').ok).toBe(true);
     expect(check('We text you when your tech is on the way.').ok).toBe(true);
@@ -253,6 +257,16 @@ describe('validateB1Promises', () => {
       expect(d.validateNoFollowupPromise({ reply: fact }).ok).toBe(true);
       expect(validateGroundedSmsDraft({ reply: fact, factsBlock, allowTeammateLinkHandoff: false }).ok).toBe(true);
     }
+    // Prompt portal example ("Visit portal.wavespestcontrol.com.") appended to ACH manual-entry instructions passes BOTH payment-status and promise guards
+    const paymentStatus = require('../services/payment-status-contract');
+    const achFact = COMPANY_FACTS.find((f) => f.startsWith('Bank account (ACH) payments:'));
+    const achCombined = `${achFact.replace(/^Bank account \(ACH\) payments:\s+/, '')} Visit portal.wavespestcontrol.com.`;
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: achCombined,
+      sentences: [],
+      inboundText: 'How can I pay by ACH without bank sign-in?',
+    }).ok).toBe(true);
+    expect(d.validateReplyPromises({ reply: achCombined, factsBlock }).ok).toBe(true);
   });
 
   test.each([

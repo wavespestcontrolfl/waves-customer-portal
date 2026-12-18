@@ -230,6 +230,8 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       'Watch for a text.',
       'Your pay link is on its way.',
       'Your booking link is coming.',
+      'The pay link you requested is on its way.',
+      'Your booking link, as requested, is on its way.',
       "Your link's on its way.",
       'Your link to book your free re-service is on its way.',
       'Your report from the technician is on its way.',
