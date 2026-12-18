@@ -51,3 +51,14 @@
   .c360-directory-page section[aria-label="Customers controls"] > button:disabled.bg-transparent { display: none; }
   .c360-directory-page section[aria-label="Customers controls"] > .ui-field .ui-control { width: 100%; }
 }
+
+.customer-list-options { min-width: 0; }
+.customer-list-options[open] { flex-basis: 100%; }
+.customer-list-options summary {
+  color: var(--waves-ocean, #065a8c);
+  min-height: 44px;
+  padding: 11px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}

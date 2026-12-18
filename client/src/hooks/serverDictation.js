@@ -102,7 +102,7 @@ function createClipAbort(signal, timeoutMs) {
   };
 }
 
-async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs = CLIP_UPLOAD_TIMEOUT_MS } = {}) {
+async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs = CLIP_UPLOAD_TIMEOUT_MS, headers: extraHeaders } = {}) {
   const abort = createClipAbort(signal, timeoutMs);
   let r;
   let data;
@@ -110,7 +110,7 @@ async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs =
     try {
       r = await fetch(url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, ...(extraHeaders || {}) },
         body: clipForm(blob, durationSeconds),
         signal: abort.signal,
       });
@@ -134,22 +134,35 @@ async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs =
     err.status = r.status;
     throw err;
   }
-  // `money` rides beside the words when the server sends it.
-  return { text: String(data?.text || "").trim(), money: data?.money && typeof data.money === "object" ? data.money : null };
+  return parseClipAnswer(data);
+}
+
+function parseClipAnswer(data) {
+  const out = {
+    text: String(data?.text || "").trim(),
+    money: data?.money && typeof data.money === "object" ? data.money : null,
+  };
+  if (typeof data?.rawText === "string") out.rawText = data.rawText;
+  if (data?.cleaned === true) out.cleaned = true;
+  if (data?.commands && typeof data.commands === "object") out.commands = data.commands;
+  return out;
 }
 
 /**
- * Sends one clip and returns { text, money } (the words, and the server's dictated-amount notes when it sends them). Only ids go with it, in the query string
+ * Sends one clip and returns { text, money, rawText?, cleaned?, commands? }. Only ids/phone/channel go with it, in the query string
  * (the server checks them before it reads the clip, and builds the transcriber's
  * word list from its own records). Throws an Error carrying `status` when the
  * server refuses.
  */
-export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId } = {}, token, options) {
+export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId, phone, channel } = {}, token, options) {
   const ids = new URLSearchParams();
   if (customerId) ids.set("customer_id", String(customerId));
   if (serviceId) ids.set("service_id", String(serviceId));
+  if (channel) ids.set("channel", String(channel));
   const query = ids.toString();
-  return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token, options);
+  // Phone travels in a header (never the URL query) so Morgan request logs never record customer phone numbers.
+  const headers = phone ? { "X-Dictation-Phone": String(phone) } : undefined;
+  return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token, { ...options, headers });
 }
 
 /** One clip to words by the path the recording was made for (`clip.server`, else the per-visit route). */
@@ -216,7 +229,9 @@ export function transcribeServiceClip(blob, durationSeconds, serviceId, token, o
 export function dictationTarget(options, server = false) {
   const customerId = options.dictationContext?.customerId || null;
   const serviceId = options.dictationContext?.serviceId || options.uploadServiceId || null;
-  return { customerId, serviceId, server, key: `${customerId || ""}|${serviceId || ""}` };
+  const phone = options.dictationContext?.phone ? String(options.dictationContext.phone).trim() : null;
+  const channel = options.dictationContext?.channel ? String(options.dictationContext.channel).trim() : null;
+  return { customerId, serviceId, phone, channel, server, key: `${customerId || ""}|${serviceId || ""}|${phone || ""}` };
 }
 
 /** The mic's path: "speech" (browser), "upload" (record, then transcribe) or null (no mic). */

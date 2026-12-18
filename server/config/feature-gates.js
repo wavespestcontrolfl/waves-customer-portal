@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_AD_PAID_CLICKS=true (owner 2026-12-17 "build both, use fable and astra as advisors", $0/mo, dark by default: enables POST /api/public/visit-check to log GCLID-only paid Google Ads clicks [gclid, ip, truncated UA, webdriver flag] for 60 days on wavespestcontrol.com to surface repeat-IP click-fraud evidence in Ad Health; strict hub Origin, 30/min per-IP limiter, ET-day caps [2,000 global / 25 per IP bucket] under advisory lock, dashboard evidence only, never auto-blocks IPs or drives automatic alerts. Read at call time via adPaidClicksLive(), strict 'true'. Off = generic unknown-route 404 before limiter/parser; 60-day daily retention purge always runs. Kill = unset.)
  *   GATE_ONSITE_CONTACT_AUTO_TEXTS=true (owner 2026-12-15 "add auto text", est. ~$0.10-$0.95/mo Twilio SMS, dark by default: enables automatic single-visit booking confirmation, 72h/24h reminders, and en-route map-only vr_... tracker texts via visit_text_recipients [source='admin_onsite_contact', consent_version='third-party-provided-admin-entered'] to a manually added visit_onsite_contacts person [server API PR 2a; Create/Edit checkbox UI ships in PR #9517] while keeping invoices, pay links, portal logins, and service reports strictly with the buyer; bypasses buyer-only SMS prefs for this source only, enforces fail-closed opt-out/pending/disclaimed blocks, pre-claims already-passed stages on Edit so Edit sends zero immediate texts, and revalidates live visit_onsite_contacts phone match on send and tracker GET. Read at call time via onsiteContactAutoTextsLive(), strict 'true'. Off = checkbox hidden, API refuses autoText with 409, clearing/editing still revokes any row, and cron/en-route/tracker ignore admin_onsite_contact [$0 spend]. Owner-flip only. Kill = unset.)
  *   GATE_EXCLUSION_PRICING_V2=true (owner 2026-12-15 "ok go", $0/mo, dark by default: raises whole-home rodent exclusion minimums on ground-floor footprint from $395/$595/$895/$1,295 to $795/$1,095/$1,495/$1,995, raises eligible roof/high point two-story and tile multipliers to 1.50x/1.50x [never double-multiplying $210 tile bird boxes], defaults new exclusion quotes to Whole-Home + 1-Yr Guarantee first [spot seal stays 1-tap selectable], credits the $75 rodent inspection on any whole-home exclusion signed same day [WaveGuard members remain $0], and replaces 7%-10% rodent bundle percentage cuts [trap_exclusion, full_remediation] on exclusion quotes with that credit. Pre-gate and saved quotes replay unchanged via stamped exclusionPricingV2. Read at call time via exclusionPricingV2Live(), strict 'true'. Off = legacy exclusion pricing byte-identical. Owner-flip only. Kill = unset.)
  *   GATE_CARD_ASK_RETURNING_ONETIME=true (owner 2026-12-15 "ok do your piocks", est. ~$0.10-$0.18/mo Twilio SMS, dark by default [modes: off | shadow | live], paired with GATE_CARD_ASK_RETURNING_ONETIME_SINCE ISO cutoff: lets returning self-pay cardless customers receive a card-on-file link on priced one-time bookings created at/after the cutoff, skipping recurring visits, active plan/recurring members, callbacks/always-free services, payer/Auto Pay/hold visits, saved-card lookup errors [fail closed], and any customer invited in the last 30 days. Off = legacy July 30 first-timer-only rule byte-identically. Kill = unset.)
@@ -9714,3 +9715,14 @@ function exclusionPricingV2Live(env = process.env) {
 }
 // GATE_EXCLUSION_PRICING_V2 reader, on its own line so gate PRs never conflict.
 module.exports.exclusionPricingV2Live = exclusionPricingV2Live;
+
+// GATE_AD_PAID_CLICKS read at CALL time (owner 2026-12-17 "build both, use fable and astra as advisors", DARK by default).
+// Strict 'true'. Enables POST /api/public/visit-check to log GCLID-only paid Google Ads clicks (gclid, ip, truncated UA,
+// webdriver flag) for 60 days on wavespestcontrol.com to surface repeat-IP click-fraud evidence in Ad Health.
+// Named kill-switch risk: public write endpoint retaining visitor IPs; off = generic unknown-route 404 before limiter/parser.
+// The 60-day retention purge always runs regardless of gate state. $0/mo. Kill = unset.
+function adPaidClicksLive(env = process.env) {
+  return env.GATE_AD_PAID_CLICKS === 'true';
+}
+// GATE_AD_PAID_CLICKS reader, on its own line so gate PRs never conflict.
+module.exports.adPaidClicksLive = adPaidClicksLive;

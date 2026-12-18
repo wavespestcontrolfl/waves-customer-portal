@@ -16,6 +16,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn((name) => name === 'cronJobs'), gateEnvValue: jest.fn(() => false), logGateStatus: jest.fn(),
   adsNegativesLive: jest.fn(() => false),
+  adPaidClicksLive: jest.fn(() => false),
   lsaLeadFeedbackEnabled: jest.fn(() => false),
 }));
 jest.mock('../services/ads/campaign-link', () => ({ linkCampaigns: jest.fn().mockResolvedValue({ checked: 0, linked: { gclid_click_view: 0 }, unlinked: 0 }) }));

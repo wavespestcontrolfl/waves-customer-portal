@@ -339,6 +339,13 @@ app.use('/api/public/blog-read-depth', require('./routes/public-blog-read-depth'
 // charge, reprice, delete data or spend money.
 app.use('/api/public/form-steps', require('./routes/public-form-steps'));
 
+// First-party paid Google Ads click logger (owner-approved 2026-12-17,
+// "build both, use fable and astra as advisors") — routes/public-visit-check.js.
+// Neutral path avoids ad-blocker filters. Mounted ABOVE global cors(), global
+// `/api/` limiter, and global body parsers; dark behind GATE_AD_PAID_CLICKS
+// (generic 404 before limiter/parser while off); ends in a terminal 404.
+app.use('/api/public/visit-check', require('./routes/public-visit-check'));
+
 // /book "Can't find a time?" preferred-time request (GATE_BOOK_PREFERRED_TIME,
 // dark). The guard (no-store/noindex/no-referrer headers + the generic
 // unknown-route 404 while the gate is off) is mounted ABOVE the global cors()

@@ -49,10 +49,34 @@ describe('dictation-cleanup', () => {
     expect(res).toEqual({ text: 'Move the visit to Wednesday morning.', cleaned: true });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
-    expect(body.model).toBe('gpt-5-mini');
+    expect(body.model).toBe('gpt-5.6-luna');
     expect(body.store).toBe(false);
-    expect(body.reasoning).toEqual({ effort: 'low' });
+    expect(body.reasoning).toEqual({ effort: 'none' });
     expect(body.max_output_tokens).toBeGreaterThanOrEqual(1024);
+  });
+
+  test('passes verified customer/staff names and SMS channel into instructions and rejects mutated facts', async () => {
+    const fetchImpl = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ status: 'completed', output_text: 'Hi Toma, see you tomorrow at 7 AM.' }),
+    }));
+    const res = await cleanupDictationTranscript('Hi Thomas, see you tomorrow at 7 AM.', {
+      fetchImpl,
+      channel: 'sms',
+      context: { customerNames: ['Toma Popescu', 'Toma'], staffNames: ['Adam Benetti'] },
+    });
+    expect(res).toEqual({ text: 'Hi Toma, see you tomorrow at 7 AM.', cleaned: true });
+    const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(body.instructions).toContain('Toma Popescu');
+    expect(body.instructions).toContain('Channel: Customer SMS reply');
+
+    // Rejects cleanup if it alters a protected dollar amount, gate code, or negation.
+    const badPriceFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ status: 'completed', output_text: 'The quote is $61.00 and I did treat the yard.' }),
+    }));
+    const rawFact = 'The quote is $61.33 and I did not treat the yard.';
+    expect(await cleanupDictationTranscript(rawFact, { fetchImpl: badPriceFetch })).toEqual({ text: rawFact, cleaned: false });
   });
 
   test('rejects incomplete responses with partial text and returns the full original transcript', async () => {

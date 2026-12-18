@@ -1765,3 +1765,36 @@ function NewCustomerLink() {
     <a href="/admin/customers/new" onClick={(e) => { e.preventDefault(); navigate('/admin/customers/new'); }}>New customer</a>
   </>;
 }
+
+it('keeps phone search focused during first load and ignores late results while typing', async () => {
+  vi.useFakeTimers();
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  const replies = [];
+  vi.stubGlobal('fetch', vi.fn((url, init) => String(url).includes('/admin/customers?')
+    ? new Promise((resolve) => replies.push({ url, init, resolve })) : response({})));
+  try {
+    render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter>);
+    const field = screen.getByRole('searchbox', { name: 'Customers search' });
+    field.focus();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    fireEvent.change(field, { target: { value: 'Blake' } });
+    expect(replies[0].init.signal.aborted).toBe(true);
+    await act(async () => replies[0].resolve(await response(list)));
+    expect(screen.queryByText('Avery Customer')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(160));
+    expect(replies[1].url).toContain('search=Blake');
+    await act(async () => replies[1].resolve(await response({ ...list, customers: [{ ...list.customers[0], firstName: 'Blake' }] })));
+    expect(field).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Open Blake Customer customer profile' })).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'Blak' } });
+    expect(screen.getByText('Blake Customer')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open Blake Customer customer profile' })).toBeNull();
+    expect(screen.getByText('Searching customers…')).toBeInTheDocument();
+    expect(field).toHaveFocus();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+  }
+});

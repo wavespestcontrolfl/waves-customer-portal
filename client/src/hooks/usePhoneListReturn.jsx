@@ -3,7 +3,7 @@ import { getStaffDeviceDataEpoch } from "../lib/adminAuth";
 import { etDateString, formatETDateOnly } from "../lib/timezone";
 
 // The route error boundary remounts the shell on every pathname. Keep only
-// two short-lived list positions here, never in history or device storage.
+// short-lived list positions here, never in history or device storage.
 const places = new Map();
 const lifetime = 15 * 60 * 1000;
 let capture;
@@ -98,18 +98,18 @@ export function usePhoneListPosition(outlet, tab, place, ready, options) {
 
 // A separate, non-interactive preview. A previous response never enters
 // the live list, composer, booking form or any other action handler.
-export function PhoneListPreview({ place, children }) {
+export function PhoneListPreview({ place, children, status, fallbackName = "Conversation" }) {
   if (!place) return children;
   const { date } = place.options;
   return (
     <section aria-busy="true" className="rounded-md border border-hairline border-zinc-200 bg-white px-4 py-3">
       <div role="status" className="mb-1 text-14 font-medium text-ink-secondary">
-        {date ? `Updating schedule for ${formatETDateOnly(date, { weekday: "short", month: "short", day: "numeric" })}…` : "Updating conversations…"}
+        {status || (date ? `Updating schedule for ${formatETDateOnly(date, { weekday: "short", month: "short", day: "numeric" })}…` : "Updating conversations…")}
       </div>
       {place.rows.map(({ id, name, detail }) => (
         <div key={id} className="flex items-center justify-between gap-2 border-t border-zinc-200 py-4">
-          <div className="truncate text-16 font-medium text-ink-primary">{name || "Conversation"}</div>
-          <div className="shrink-0 text-14 text-ink-secondary">{detail}</div>
+          <div className="truncate text-16 font-medium text-ink-primary">{name || fallbackName}</div>
+          <div className="max-w-[55%] text-right text-14 text-ink-secondary">{detail}</div>
         </div>
       ))}
     </section>
@@ -133,4 +133,24 @@ export function PhoneListLoading({ children }) {
       </div>
     </div>
   );
+}
+
+// Keep a few label-only previews while the phone day board is mounted.
+// The day feed remains the sole source for editing or contacting a stop.
+export function useRecentDays({ outlet, date, ready, getRows, offlineSnapshotAt, services }) {
+  const days = useRef(new Map());
+  const scope = outlet?.phoneLists ? currentScope(outlet.user) : null;
+  useLayoutEffect(() => {
+    if (!scope) {
+      days.current.clear();
+      return;
+    }
+    if (!ready || offlineSnapshotAt) return;
+    const recent = days.current;
+    recent.delete(date);
+    recent.set(date, { scope, until: Date.now() + lifetime, options: { date }, rows: getRows(services) });
+    if (recent.size > 4) recent.delete(recent.keys().next().value);
+  }, [scope, date, ready, getRows, offlineSnapshotAt, services]);
+  const day = days.current.get(date);
+  return scope && day?.scope === scope && Date.now() < day.until ? day : null;
 }

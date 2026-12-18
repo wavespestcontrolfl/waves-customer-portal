@@ -32,7 +32,7 @@ const mockDb = jest.fn((table) => {
 });
 let mockNegativeRows = [];
 // db.raw(sql) inside a select is a marker; db.raw(sql, bindings) distinguishes
-// negative keyword events from click-quality summaries.
+// negative keyword events from click-quality and repeat paid-click IP queries.
 mockDb.raw = jest.fn((sql, bindings) => {
   if (!bindings) return { raw: sql };
   if (sql.includes('FROM ad_negative_keywords k')) return Promise.resolve({ rows: mockNegativeRows });

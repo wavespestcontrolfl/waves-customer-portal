@@ -301,7 +301,7 @@ async function buildAdsHealth(now = new Date()) {
   const customer = getCustomer();
   const configured = Boolean(customer);
   const clickQualityMod = require('./click-quality');
-  const [serving, disapprovals, uploadCheck, hygiene, googleRows, budgetRows, holdRows, negativeRows, googleUploads, metaUploads, clickQuality] = await Promise.all([
+  const [serving, disapprovals, uploadCheck, hygiene, googleRows, budgetRows, holdRows, negativeRows, googleUploads, metaUploads, clickQuality, paidClicks] = await Promise.all([
     configured ? servingSection() : null,
     configured ? disapprovalSection() : null,
     configured ? uploadCheckSection(customer) : null,
@@ -314,6 +314,7 @@ async function buildAdsHealth(now = new Date()) {
     attempt('Google upload counts', notes, null, () => uploadCounts(db('google_ads_conversion_uploads').where('validate_only', false), since)),
     attempt('Meta upload counts', notes, null, () => uploadCounts(db('meta_conversion_uploads').where('test_mode', false), since)),
     attempt('Click quality', notes, null, () => clickQualityMod.readClickQualitySummary(now)),
+    attempt('Repeat paid-click IPs', notes, null, () => require('./paid-clicks').readRepeatPaidClickIps(now)),
   ]);
   const names = new Map((serving?.campaigns || []).map((c) => [c.id, c.name]));
   const googleNamed = googleRows.map(({ campaignId, ...row }) => ({
@@ -329,6 +330,7 @@ async function buildAdsHealth(now = new Date()) {
     google: { configured, serving, disapprovals, uploadCheck, hygiene },
     uploads: { google: googleUploads, meta: metaUploads },
     clickQuality,
+    paidClicks,
     timeline,
     notes,
   };

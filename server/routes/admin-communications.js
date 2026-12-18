@@ -28,7 +28,8 @@ const {
 } = require('../services/sms-response-policy');
 const { loadPendingSmsConversations, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
-const { resolveVerifiedOutboundAttachments, signMediaForClient } = require('../services/sms-media');
+const { logPage } = require('../services/inbox-preview');
+const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
@@ -2613,7 +2614,7 @@ router.get('/log', async (req, res, next) => {
     const spamTag = require('../services/sms-spam-tag');
     const taggedKeys = await spamTag.taggedSenderKeys();
 
-    const messages = await Promise.all(rows.map(async (m) => {
+    const messages = rows.map((m) => {
       const {
         fallbackCustomer, contact, contactKey, customerName, recipientCustomerId, householdContact,
       } = resolveMessageHouseholdIdentity(m, fallbackCustomers, customerDisplayName);
@@ -2636,9 +2637,7 @@ router.get('/log', async (req, res, next) => {
       return {
         id: m.id, conversationId: m.conversation_id, twilioSid: m.twilio_sid || null, direction: m.direction, from, to,
         body: m.body, status: m.status, messageType: m.message_type,
-        responseMessageType,
-        responseStatus,
-        responseIsAnswer,
+        responseMessageType, responseStatus, responseIsAnswer,
         ...(needsResponse === 'true'
           ? { responseNeedsResponse: pendingIdSet.has(String(m.id)) }
           : {}),
@@ -2663,12 +2662,12 @@ router.get('/log', async (req, res, next) => {
         ...officeLike.likeFieldsForClient({
           direction: m.direction, body: m.body, metadata: m.metadata, messageType: m.message_type,
         }),
-        media: await signMediaForClient(m.media),
+        media: m.media,
       };
-    }));
-
+    });
+    const payload = await logPage(req, messages, { page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null });
     res.json(await require('../services/sms-household-link-admin').attachThreadHouseholdSuggestion(
-      db, { messages, page: requestedPage, limit: effectiveLimit, hasMore, nextPage: hasMore ? requestedPage + 1 : null }, { req, contactFilter, anchorSid, messages },
+      db, payload, { req, contactFilter, anchorSid, messages: payload.messages },
     ));
   } catch (err) { next(err); }
 });

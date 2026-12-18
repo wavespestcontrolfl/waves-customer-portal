@@ -28,6 +28,7 @@ jest.mock('../middleware/admin-auth', () => {
 
 const mockGoogle = {
   isConfigured: jest.fn(),
+  getCustomer: jest.fn(() => null),
   syncCampaigns: jest.fn(),
   syncDailyPerformance: jest.fn(),
   syncSearchTerms: jest.fn(),
