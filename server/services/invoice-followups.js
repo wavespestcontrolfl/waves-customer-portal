@@ -39,7 +39,7 @@ const { sendMicrodepositVerificationEmail } = require('./microdeposit-verificati
 const config = require('../config/invoice-followups');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
-const { customerOnAutopay, isBankMethodType } = require('./autopay-eligibility');
+const { customerOnAutopay, isBankMethodType, isPaused } = require('./autopay-eligibility');
 const { autopayHoldsInvoice, invoiceHasTerminalSavedCardDecline, invoiceHeldUnderTemporaryPause, terminalCardDeclineHoldSql } = require('./autopay-invoice-hold');
 const { savepointScope } = require('../utils/savepoint-read');
 const { publicPortalUrl } = require('../utils/portal-url');
@@ -761,7 +761,8 @@ async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, a
   const run = (fn) => (adoption ? fn(trx) : savepointScope(trx, fn));
   try {
     if (onAutopay) return !await run((k) => invoiceHasTerminalSavedCardDecline(k, invoice, { customer, failClosed: true }));
-    if (customer?.autopay_enabled !== false && customer?.autopay_paused_until) {
+    if (customer?.autopay_enabled !== false && typeof isPaused === 'function' && isPaused(customer)) {
+      if (await run((k) => require('./bill-by-invoice').billByInvoiceInvoice(k, invoice))) return false;
       return await run((k) => invoiceHeldUnderTemporaryPause(k, invoice, { customer, failClosed: true }));
     }
     return false;

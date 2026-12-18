@@ -577,7 +577,7 @@ async function runClaimed(claimed, opts) {
   if (reconciled) set = await resolveDunnableSet(run.schedule.customer_id, { now: run.now });
   const stop = await decideAfterSet(run, set);
   if (stop) return applyDecision(run, stop);
-  if (reconciled && await deferIfReconciledNotDue(run, set)) return outcome('deferred', { reason: 'member_hold_reconciled' });
+  if (!run.operatorInitiated && await deferIfReconciledNotDue(run, set)) return outcome('deferred', { reason: 'member_hold_reconciled' });
   if (stop) return applyDecision(run, stop);
   // Revisited from an autopay hold and no longer on autopay: the ordinary send path takes the step.
   if (run.schedule.status === 'autopay_hold') {

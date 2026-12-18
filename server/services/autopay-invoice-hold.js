@@ -52,14 +52,12 @@ function attemptCardTypeFromPayments(attempt, ownPaymentRows) {
   }
   return null;
 }
-
 async function loadPaymentMethodTypes(database, attempts, ownPaymentRows) {
   const pmIds = [...new Set([...attempts.map((a) => a.payment_method_id), ...(ownPaymentRows || []).map((p) => p.payment_method_id)].filter(Boolean))];
   if (!pmIds.length) return new Map();
   const rows = await database('payment_methods').whereIn('id', pmIds).select('id', 'method_type');
   return new Map((rows || []).map((pm) => [String(pm.id), String(pm.method_type || '').trim().toLowerCase()]));
 }
-
 function allAttemptsConfirmedCard(attempts, ownPaymentRows, pmById) {
   return attempts.every((att) => {
     const pmType = att.payment_method_id ? pmById.get(String(att.payment_method_id)) : null;
@@ -68,17 +66,12 @@ function allAttemptsConfirmedCard(attempts, ownPaymentRows, pmById) {
     return metaType === 'card' && !isBankType(metaType);
   });
 }
-
 async function hasReconciliationPending(database, invoiceId) {
-  try {
-    await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoiceId, database, { readOnly: true });
-    return false;
-  } catch (err) {
+  try { await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoiceId, database, { readOnly: true }); return false; } catch (err) {
     if (RECONCILIATION_FENCE_CODES.has(err?.code)) return true;
     throw err;
   }
 }
-
 async function hasOpenVisitOrActivePlan(database, invoice) {
   const visitId = await require('./bill-by-invoice').invoiceVisitId(database, invoice);
   if (visitId) {
@@ -86,8 +79,7 @@ async function hasOpenVisitOrActivePlan(database, invoice) {
     const st = String(visit?.status || '').trim().toLowerCase();
     if (visit && (!st || !TERMINAL_SCHEDULED_SERVICE_STATUSES.includes(st))) return true;
   }
-  const plan = await database('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id');
-  return Boolean(plan);
+  return Boolean(await database('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id'));
 }
 
 function invoicePaymentMatches(payment, invoiceId, invoiceNumber) {
@@ -109,8 +101,8 @@ function isBlockingOwnInvoicePayment(payment) {
   const meta = parseJsonObject(payment?.metadata);
   if (meta.ambiguous_outcome === true) return true;
   if (meta.source === FAILED_CARD_SOURCE && meta.ambiguous_outcome !== false) return true;
-  const dc = String(meta.decline_code || meta.stripe_decline?.decline_code || '').trim().toLowerCase();
-  if (dc === 'authentication_required') return true;
+  const scaCodes = [meta.decline_code, meta.stripe_decline?.decline_code, meta.stripe_decline?.code];
+  if (scaCodes.some((c) => String(c || '').trim().toLowerCase() === 'authentication_required')) return true;
   return paymentMetadataMethodTypes(meta).some((t) => isBankType(t));
 }
 
@@ -274,7 +266,7 @@ function terminalCardDeclineHoldSql(query) {
       this.select(defaultDb.raw('1')).from('payments as p')
         .join('invoices as ci', 'ci.id', 's.invoice_id').whereRaw('p.customer_id = s.customer_id')
         .whereRaw(`(p.metadata->>'invoice_id' = s.invoice_id::text OR p.metadata->>'waves_invoice_id' = s.invoice_id::text OR (p.metadata->>'invoice_id' IS NULL AND p.metadata->>'waves_invoice_id' IS NULL AND NULLIF(BTRIM(ci.invoice_number), '') IS NOT NULL AND POSITION(LOWER(BTRIM(ci.invoice_number)) IN LOWER(COALESCE(p.description, ''))) > 0))`)
-        .whereRaw(`((p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER})) OR (p.status = 'failed' AND (COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false') OR LOWER(COALESCE(p.metadata->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->>'payment_method', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}))))`);
+        .whereRaw(`((p.status IS DISTINCT FROM 'failed' AND NOT (${OFF_GATEWAY_PAID_TENDER})) OR (p.status = 'failed' AND (COALESCE((p.metadata->>'ambiguous_outcome')::boolean, false) = true OR (p.metadata->>'source' = '${FAILED_CARD_SOURCE}' AND p.metadata->>'ambiguous_outcome' IS DISTINCT FROM 'false') OR LOWER(COALESCE(p.metadata->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'decline_code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'code', '')) = 'authentication_required' OR LOWER(COALESCE(p.metadata->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->>'payment_method', '')) IN (${BANK_METHOD_TYPES_SQL}) OR LOWER(COALESCE(p.metadata->'stripe_decline'->>'payment_method_type', '')) IN (${BANK_METHOD_TYPES_SQL}))))`);
     })
     .whereNotExists(function noCustomerInFlightPayment() {
       this.select(defaultDb.raw('1')).from('payments as p')
