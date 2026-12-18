@@ -259,7 +259,7 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
 
   test('behavior rules (part 3, 2026-10-09): pest report asks where and how many AND still sends the link; three attention rules; gate-off prompt has none', () => {
     const prompt = buildSystemPrompt();
-    expect(prompt).toContain("say CONCRETELY that you're sending their free re-service booking link now, ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place — ask AND send the link, never ask instead of sending it), and add {\"type\":\"escalate\",\"note\":\"send_reservice_link\"}");
+    expect(prompt).toContain("note they are covered for a free re-service, ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place — note the free re-service AND ask, never say a link is being sent, on its way or coming, and never promise a teammate will text or send a link), and add {\"type\":\"escalate\",\"note\":\"send_reservice_link\"}");
     expect(prompt).toContain('- A text with MORE THAN ONE question or request gets an answer to EACH one.');
     expect(prompt).toContain('- When part of the text needs a person, still answer the parts the facts DO answer in the same reply.');
     expect(prompt).toContain('- When two facts give DIFFERENT dates or times for what looks like the same visit, do not pick one and do not tell the customer our records disagree: state neither time and promise no check or reply (answer what the facts do cover, or return ABSTAIN), and add {"type":"escalate","note":"needs_person"}.');

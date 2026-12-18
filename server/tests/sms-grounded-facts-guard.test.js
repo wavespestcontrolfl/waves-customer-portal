@@ -224,15 +224,19 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
       intendedActions: [{ type: 'none' }],
     }).codes).toContain('unowned_teammate_promise');
 
-    // Passive send promises (including contractions and unrelated-URL sentences) are blocked when teammate handoff is off; safe non-promise wording passes
+    // Passive & first-person send promises (including contractions, long descriptions, and same-sentence portal URLs) are blocked when teammate handoff is off
     for (const passive of [
       "You'll get a link shortly.",
       'Watch for a text.',
       'Your pay link is on its way.',
       "Your link's on its way.",
+      'Your link to book your free re-service is on its way.',
       'Your report’s coming soon.',
+      "I'm sending your free re-service booking link now.",
       'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
       'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
+      'You can pay at portal.wavespestcontrol.com and your booking link is on its way.',
+      'Here is your pay link: portal.wavespestcontrol.com/pay and your booking link is on its way.',
       'Pay at portal.wavespestcontrol.com and watch for a text with your booking link.',
     ]) {
       expect(validateGroundedSmsDraft({

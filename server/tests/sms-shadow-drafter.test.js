@@ -1338,13 +1338,20 @@ describe('draft kinds', () => {
         'Watch for a text with your pay link.',
         'A link is on its way.',
         "Your link's on its way.",
+        'Your link to book your free re-service is on its way.',
         'Your report’s coming soon.',
+        "I'm sending your free re-service booking link now.",
         'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
         'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
+        'You can pay at portal.wavespestcontrol.com and your booking link is on its way.',
       ]) {
         expect(validateReplyPromises({ reply: bad, factsBlock, intendedActions: actions }).ok).toBe(false);
         expect(validateGroundedSmsDraft({ reply: bad, factsBlock, allowTeammateLinkHandoff: false, intendedActions: actions }).ok).toBe(false);
       }
+      // Also verify non-B1 real-answers rejects first-person send claims without a delivered URL
+      delete process.env.GATE_SMS_PROMPT_B1;
+      expect(validateReplyPromises({ reply: "I'm sending your free re-service booking link now.", factsBlock, intendedActions: actions }).ok).toBe(false);
+      process.env.GATE_SMS_PROMPT_B1 = 'true';
       for (const good of [
         'You can pay anytime at portal.wavespestcontrol.com.',
         'Thanks for your text.',

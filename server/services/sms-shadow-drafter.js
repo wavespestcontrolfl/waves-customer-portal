@@ -601,7 +601,7 @@ function realAnswersHandoffBullets() {
   // generateGroundedDraft's auto-send-safety check), so a model that misreads
   // a complaint as a plain pest report is caught by the human in the loop,
   // not by code.
-  const eligibleReserviceOffer = smsPromptB1Live() ? PEST_REPORT_ELIGIBLE_OFFER_B1 : `acknowledge what they're seeing, say CONCRETELY that you're sending their free re-service booking link now, ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place — ask AND send the link, never ask instead of sending it), and add {"type":"escalate","note":"send_reservice_link"} to intended_actions so a teammate texts it right away (that page shows its own real availability; NEVER quote OPEN TIMES for a re-service).`;
+  const eligibleReserviceOffer = smsPromptB1Live() ? PEST_REPORT_ELIGIBLE_OFFER_B1 : `acknowledge what they're seeing, note they are covered for a free re-service, ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place — note the free re-service AND ask, never say a link is being sent, on its way or coming, and never promise a teammate will text or send a link), and add {"type":"escalate","note":"send_reservice_link"} to intended_actions so staff handles the link (that page shows its own real availability; NEVER quote OPEN TIMES for a re-service).`;
   lines.push(`- PEST REPORTS ("still seeing bugs/ants/etc", "they're back", a new pest sighting after a service) are NOT a complaint for hand-off purposes — answer from the facts, don't hold this for a person, but ONLY when it is a plain report of pest activity. If the SAME text is ALSO a complaint — ${pestComplaintTieBreakLabels()} — ${pestComplaintTieBreak}; pest activity never overrides an actual complaint. Offer a free re-service ONLY when FREE RE-SERVICE in the facts says eligible, and only for the service line(s) it lists: ${eligibleReserviceOffer} When FREE RE-SERVICE says that service line is ALREADY BOOKED, do NOT offer a new link, OPEN TIMES or a paid visit for it — acknowledge what they're seeing and refer to the appointment already on the schedule (the date/window in the fact), offering to help with that visit. When FREE RE-SERVICE says not eligible, is absent, or doesn't list that service line, never offer or imply a free visit: acknowledge, then offer 2–3 SPECIFIC times from OPEN TIMES for a normal visit when OPEN TIMES is present (add {"type":"book_appointment"} once they confirm one), or — only when OPEN TIMES is absent — add {"type":"escalate","note":"needs_person"}, promise no reply, follow-up or timing, and return ABSTAIN when nothing else is left to say.`);
   lines.push(CANCELLATIONS_LINE);
   return lines.join('\n');
@@ -2023,7 +2023,7 @@ function reserviceStateReplyFault({ reply, factsBlock, inboundMessage, context, 
 }
 const OWED_RESERVICE_OFFER_MSG = Object.freeze({
   true: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (note they are covered for a free re-service, offer 2–3 times from FREE RE-SERVICE OPENINGS if present or ask where/how many if not, never promise a teammate will text or send a link, and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
-  false: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (say you are sending their free re-service booking link and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
+  false: 'the customer reported a pest issue and FREE RE-SERVICE in the facts says they are eligible — offer the covered free re-service (note they are covered for a free re-service and ask where/how many, never say a link is being sent or promise a teammate will text one, and add {"type":"escalate","note":"send_reservice_link"} to intended_actions)',
 });
 function validateReserviceOffer({ reply, factsBlock, intendedActions, inboundMessage, offeredTimes, context }) {
   if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return { ok: true, violations: [] };
@@ -5465,11 +5465,12 @@ function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, off
 // with the gate off. The follow-up wording check moved to validateNoFollowupPromise (owner 2026-11-25): no draft quotes it any more.
 const B1_SENT_OBJECT = '(?:link|text|email|e-mail|report|quote|proposal|photos?|pictures?|estimate|invoice|booking page)';
 const B1_CLAIMED_SEND_RES = [
-  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${B1_SENT_OBJECT}s?(?:['’](?:s|re))?\\b(?:\\s+(?!when\\b|if\\b|while\\b|tech\\w*\\b)\\S+){0,4}\\s+(?:(?:is|are|will\\s+be)\\s+)?(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))`, 'i'),
+  new RegExp(`(?<!\\b(?:we|i|you|they)\\s+)\\b${B1_SENT_OBJECT}s?(?:['’](?:s|re))?\\b(?:(?!(?:\\b(?:when|if|while|tech\\w*)\\b|[.?!])).){0,55}\\b(?:being sent|on (?:its|the|their|your) way|coming (?:your way|shortly|soon|right over|now)|headed your way|going out|will be (?:sent|texted|emailed)|(?:is|are) (?:sent|texted|emailed) (?:now|right now|right away))\\b`, 'i'),
   new RegExp(`\\b(?:i['’]m|i am|we['’]re|we are|i['’]ll|i will|we['’]ll|we will|let me)\\s+(?:be\\s+)?(?:sending|send|texting|text|emailing|email)\\b[^.?!]{0,50}\\b${B1_SENT_OBJECT}s?\\b`, 'i'),
 ];
 const B1_PASSIVE_FUTURE_SEND_RE = new RegExp(`\\b(?:you(?:['’]ll|\\s+will)\\s+(?:get|receive)|watch\\s+for|expect)\\b[^.?!]{0,35}\\b${B1_SENT_OBJECT}s?\\b`, 'i');
-const B1_CARRIES_LINK_RE = /https?:\/\/|\b[a-z0-9-]+\.(?:com|net|org)\b|\/l\/\w+/i;
+const B1_CARRIES_LINK_RE = /https?:\/\/\S+\/\S+|\b[a-z0-9-]+\.(?:com|net|org)\/\S+|\/l\/\w+/i;
+const B1_CLAUSE_SPLIT_RE = /(?<=[.!?])\s+|\n+|;\s*|(?:,\s*|\s+\b(?:and|but)\b\s+)(?=(?:your|the|a|our|we(?:['’]ll|\s+will|['’]re|\s+are)|i(?:['’]ll|\s+will|['’]m|\s+am)|you(?:['’]ll|\s+will)|watch|expect)\b)/i;
 const B1_OFFICE_ACTION_RE = /\b(?:the\s+)?(?:office|team|teammate|team member|someone|somebody|a person|dispatch|staff)\b[^.?!]{0,25}?\b(?:will|['’]ll|is going to|are going to|gonna)\s+(?:be\s+)?(?:confirm|cancel|add|move|call|email|send|text)\w*/i;
 const B1_NAME_GREETING_RE = /^\s*(?:[Hh]i|[Hh]ello|[Hh]ey)\b[\s,!.-]*[A-Z][a-z]+/;
 const B1_ONGOING_THREAD_MS = 3 * 24 * 60 * 60 * 1000;
@@ -5479,8 +5480,8 @@ function wavesTextedRecently(context, now = Date.now()) {
 }
 const ONGOING_THREAD_HINT = 'ONGOING THREAD: Waves texted this customer within the last three days. Do not open the reply with Hi, Hello or Hey and a name; just answer.';
 function hasUncarriedClaimedSend(text) {
-  const sentences = String(text || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
-  return sentences.some((s) => B1_PASSIVE_FUTURE_SEND_RE.test(s)
+  const clauses = String(text || '').split(B1_CLAUSE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+  return clauses.some((s) => B1_PASSIVE_FUTURE_SEND_RE.test(s)
     || (B1_CLAIMED_SEND_RES.some((re) => re.test(s)) && !B1_CARRIES_LINK_RE.test(s)));
 }
 function validateB1Promises({ reply, context = null }) {

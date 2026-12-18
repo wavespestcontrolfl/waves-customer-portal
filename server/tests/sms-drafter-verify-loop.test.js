@@ -108,14 +108,14 @@ describe('generateGroundedDraft — convergence loop', () => {
     afterAll(() => { if (OLD === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = OLD; });
 
     test('the empty reply is revised into the offer instead of converging', async () => {
-      const offer = { reply: "So sorry about the ants! I'm sending your free pest re-service booking link now.", intended_actions: [{ type: 'escalate', note: 'send_reservice_link' }], missing_info: null };
+      const offer = { reply: "So sorry about the ants! You're covered for a free pest re-service — where are you seeing them and about how many?", intended_actions: [{ type: 'escalate', note: 'send_reservice_link' }], missing_info: null };
       const client = makeClient([
         { reply: '', intended_actions: [{ type: 'none', note: 'no reply warranted' }], missing_info: null },
         offer, // the revision (the owed-offer violation skips the verifier)
         { supported: true, violations: [] },
       ]);
       const r = await generateGroundedDraft(args(client));
-      expect(r.parsed.reply).toMatch(/free pest re-service booking link/);
+      expect(r.parsed.reply).toMatch(/free pest re-service/);
       expect(r.converged).toBe(true);
     });
 

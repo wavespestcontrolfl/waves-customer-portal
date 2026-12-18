@@ -105,7 +105,8 @@ describe('system prompt: gate off vs on', () => {
 
   test('gate off keeps every old line (no B1 section)', () => {
     const off = promptOff();
-    expect(off).toContain("say CONCRETELY that you're sending their free re-service booking link now");
+    expect(off).not.toContain("say CONCRETELY that you're sending their free re-service booking link now");
+    expect(off).toContain('note they are covered for a free re-service, ALSO ask in the same reply where they are seeing the activity');
     expect(off).toContain('Never offer OPEN TIMES for the missed visit, and promise no reply');
     expect(off).not.toContain("or say we'll text their pay link");
     expect(off).toContain('You can pay anytime at portal.wavespestcontrol.com.');
@@ -198,6 +199,7 @@ describe('validateB1Promises', () => {
     "I'm sending your free re-service booking link now.",
     'Your link is on its way.',
     "Your link's on its way.",
+    'Your link to book your free re-service is on its way.',
     'Your report’s coming soon.',
     "We'll text you the link shortly.",
     'The quote is being sent over.',
@@ -209,6 +211,8 @@ describe('validateB1Promises', () => {
     'Expect a booking page soon.',
     'You can pay at portal.wavespestcontrol.com. Watch for a text with your booking link.',
     'You can pay at portal.wavespestcontrol.com. Your booking link is on its way.',
+    'You can pay at portal.wavespestcontrol.com and your booking link is on its way.',
+    'Here is your pay link: portal.wavespestcontrol.com/pay and your booking link is on its way.',
     'Pay at portal.wavespestcontrol.com and watch for a text with your booking link.',
   ])('rejects a claimed or passive send with no link in the reply: %s', (reply) => {
     const r = check(reply);
