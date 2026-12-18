@@ -161,6 +161,43 @@ describe('pending-visit-agreement (pre-visit status + admin resend)', () => {
     });
     const legacyOk = await loadVisitAgreementStatus(visit, { db: legacyDocDb, now: NOW });
     expect(legacyOk.status).toBe('ok');
+
+    // Persisted status: 'expired' (after daily expireDocumentRequests sweep) still shows expired + resendable
+    const persistedExpiredDb = createMockDb({
+      contracts: [{
+        id: 'ctr-persisted-exp',
+        customer_id: 'cust-1',
+        contract_type: 'document_template',
+        title: 'Bora-Care Wood Treatment Agreement',
+        status: 'expired',
+        recipient_email: 'maija@example.com',
+        requires_signature_snapshot: true,
+        share_token_expires_at: '2026-12-01T00:00:00Z',
+        created_at: '2026-11-15T12:00:00Z',
+      }],
+    });
+    const persistedExpired = await loadVisitAgreementStatus(visit, { db: persistedExpiredDb, now: NOW });
+    expect(persistedExpired.status).toBe('expired');
+    expect(persistedExpired.contracts).toHaveLength(1);
+    expect(persistedExpired.contracts[0]).toMatchObject({ id: 'ctr-persisted-exp', isExpired: true, canResend: true });
+
+    // Signed agreement explicitly tied to a DIFFERENT estimate must NOT suppress missing-agreement warning
+    const mismatchedEstimateVisit = { ...visit, source_estimate_id: 'est-new' };
+    const mismatchedDb = createMockDb({
+      contracts: [{
+        id: 'ctr-other-est',
+        customer_id: 'cust-1',
+        contract_type: 'document_template',
+        title: 'Bora-Care Wood Treatment Agreement',
+        status: 'signed',
+        recipient_email: 'maija@example.com',
+        requires_signature_snapshot: true,
+        document_variables_snapshot: { estimate: { id: 'est-old' } },
+        created_at: '2026-12-10T12:00:00Z',
+      }],
+    });
+    const mismatched = await loadVisitAgreementStatus(mismatchedEstimateVisit, { db: mismatchedDb, now: NOW });
+    expect(mismatched.status).toBe('missing');
   });
 
   test('resendVisitAgreementEmail enforces customer ownership, rejects signed contracts, and masks recipient email', async () => {

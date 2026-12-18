@@ -2,7 +2,7 @@ const defaultDb = require('../models/db');
 const { documentRequiresSignature } = require('./contracts');
 
 const TERMINAL_STATUSES = new Set(['signed', 'cancelled', 'voided']);
-const STAFF_OPEN_STATUSES = new Set(['draft', 'sent', 'viewed']);
+const STAFF_OPEN_STATUSES = new Set(['draft', 'sent', 'viewed', 'expired']);
 const MATCH_LOOKBACK_DAYS = 180;
 
 const PURE_INSPECTION_RE = /\b(wdo\s*inspection|termite\s*inspection|wood[-\s]?destroying\s*organism\s*inspection|real\s*estate\s*inspection|13645)\b/i;
@@ -82,20 +82,21 @@ function firstNonEmpty(values) {
   return values.map(clean).find(Boolean) || '';
 }
 
-function hasExplicitVisitLink(row = {}, { visitId = null, sourceEstimateId = null } = {}) {
+function explicitVisitLinkVerdict(row = {}, { visitId = null, sourceEstimateId = null } = {}) {
   const vars = parseJsonObject(row.document_variables_snapshot);
   const linkedVisitId = firstNonEmpty([vars.scheduled_service_id, vars.service_id, vars.visit_id, vars.visit?.id]);
   const linkedEstimateId = firstNonEmpty([vars.estimate_id, vars.estimate?.id]);
-  return Boolean(
-    (visitId && linkedVisitId === String(visitId))
-    || (sourceEstimateId && linkedEstimateId === String(sourceEstimateId)),
-  );
+  if (linkedVisitId) return visitId && linkedVisitId === String(visitId) ? 'match' : 'mismatch';
+  if (linkedEstimateId) return sourceEstimateId && linkedEstimateId === String(sourceEstimateId) ? 'match' : 'mismatch';
+  return 'none';
 }
 
 function matchesVisitAgreement(row, scope, { visitId = null, sourceEstimateId = null, now = new Date() } = {}) {
   if (!row || row.contract_type !== 'document_template') return false;
   if (!documentRequiresSignature(row)) return false;
-  if (hasExplicitVisitLink(row, { visitId, sourceEstimateId })) return true;
+  const linkVerdict = explicitVisitLinkVerdict(row, { visitId, sourceEstimateId });
+  if (linkVerdict === 'match') return true;
+  if (linkVerdict === 'mismatch') return false;
   if (!isRecentEnough(row, now)) return false;
   if (!scope?.family || scope.family === 'other') return false;
   return contractFamily(row) === scope.family;
@@ -103,7 +104,7 @@ function matchesVisitAgreement(row, scope, { visitId = null, sourceEstimateId = 
 
 function serializePendingContract(row, now = new Date()) {
   const rawStatus = clean(row.status || 'draft').toLowerCase();
-  const expired = !TERMINAL_STATUSES.has(rawStatus) && isContractExpired(row, now);
+  const expired = !TERMINAL_STATUSES.has(rawStatus) && (rawStatus === 'expired' || isContractExpired(row, now));
   const recipientEmail = clean(row.recipient_email || row.customer_email);
   return {
     id: row.id,
