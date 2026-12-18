@@ -1,7 +1,7 @@
 'use strict';
 
 // Overlap window (shared-arrival-windows.js) & co-visit dedupe helpers for nightly-audit-email.js ($0/mo, read-only).
-const { toDateStr, shiftDateStr } = require('./dates');
+const { toDateStr } = require('./dates');
 const { samePlace } = require('./current-conflict');
 const { currentOrder, baseWorkDuration, workDuration, startCoVisitChain, advanceCoVisit, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
@@ -54,14 +54,21 @@ function hasAlignedSharedBounds(row) {
   return endUs != null && endUs > startUs && endUs % US_PER_MIN === 0;
 }
 function coveredHoursUs(startUs, endUs) {
-  const [first, out] = [Math.floor(startUs / US_PER_HOUR), []];
-  for (let h = first, last = Math.max(first, Math.ceil(Math.max(endUs, startUs + 1) / US_PER_HOUR) - 1); h <= last; h += 1) out.push(h);
+  const [first, out] = [Math.max(0, Math.floor(startUs / US_PER_HOUR)), []];
+  const last = Math.min(23, Math.max(first, Math.ceil(Math.max(endUs, startUs + 1) / US_PER_HOUR) - 1));
+  for (let h = first; h <= last; h += 1) out.push(h);
   return out;
 }
+function normalizeOvernightRow(r) {
+  const [startUs, endUs] = [parseTimeUs(r?.window_start), parseTimeUs(r?.window_end, true)];
+  if (startUs == null || endUs == null || endUs >= startUs) return r;
+  return { ...r, window_end: null, estimated_duration_minutes: Math.max(Number(r.estimated_duration_minutes) || 0, (endUs + US_PER_DAY - startUs) / US_PER_MIN) };
+}
 function mergedCoVisitWorkMin(rows) {
-  if (rows.length === 1) return workDuration(rows[0]);
-  let chain = { clock: 0, arrivalMin: 0, ...startCoVisitChain(rows[0]) };
-  for (const r of rows.slice(1)) chain = advanceCoVisit(chain, r);
+  const norm = rows.map(normalizeOvernightRow);
+  if (norm.length === 1) return workDuration(norm[0]);
+  let chain = { clock: 0, arrivalMin: 0, ...startCoVisitChain(norm[0]) };
+  for (const r of norm.slice(1)) chain = advanceCoVisit(chain, r);
   return chain.coMerged;
 }
 function suffixMaxEndUs(rows, timedStarts) {
@@ -83,7 +90,7 @@ function explicitGroupMaxEndUs(rows) {
     const start = stopStartUs(gRows);
     if (start == null) continue;
     let [sumSpan, sumBase, maxRamp] = [0, 0, 0];
-    for (const r of gRows) { sumSpan += rawRowDurationUs(r); sumBase += Math.round(baseWorkDuration(r) * US_PER_MIN); maxRamp = Math.max(maxRamp, Math.round(normalizeRampMinutes(r.ramp_extra_minutes) * US_PER_MIN)); }
+    for (const r of gRows) { sumSpan += rawRowDurationUs(r); sumBase += Math.round(baseWorkDuration(normalizeOvernightRow(r)) * US_PER_MIN); maxRamp = Math.max(maxRamp, Math.round(normalizeRampMinutes(r.ramp_extra_minutes) * US_PER_MIN)); }
     maxEndRef.v = Math.max(maxEndRef.v, start + Math.max(sumSpan, sumBase) + maxRamp);
   }
   return maxEndRef.v;
@@ -96,8 +103,8 @@ function physicalStopOccupiedEndUs(ps) {
     if (start != null) { timedStarts.add(start); minStart = minStart == null ? start : Math.min(minStart, start); maxRowEnd = maxRowEnd == null ? start + dur : Math.max(maxRowEnd, start + dur); }
   }
   if (maxRowEnd == null || minStart == null) return maxRowEnd;
-  const workEnd = Number.isFinite(ps.workMin) && ps.workMin > 0 ? minStart + Math.round(ps.workMin * US_PER_MIN) : 0;
-  const baseEnd = Math.max(maxRowEnd, workEnd, explicitGroupMaxEndUs(ps.rows));
+  const workMin = Math.max(Number.isFinite(ps.workMin) ? ps.workMin : 0, ps.rows.length ? mergedCoVisitWorkMin(ps.rows) : 0);
+  const baseEnd = Math.max(maxRowEnd, workMin > 0 ? minStart + Math.round(workMin * US_PER_MIN) : 0, explicitGroupMaxEndUs(ps.rows));
   return timedStarts.size > 1 ? Math.max(baseEnd, suffixMaxEndUs(ps.rows, timedStarts)) : baseEnd;
 }
 function buildPhysicalStopMaps(physicalStops) {
@@ -188,7 +195,6 @@ function cleanSharedHoursFromPhysical(physicalStops, techId) {
     return { ...ps, hours, shareable };
   });
   const [occ, approved] = [checkSharedHourOccupancy(preciseStops), new Set()];
-  if (!occ.ok) return approved;
   for (const hour of occ.sharedHours) {
     const inHourRows = preciseStops.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
     if (inHourRows.length > 0 && inHourRows.every((r) => !isHardConflictRow(r, techId) && hasAlignedSharedBounds(r) && !(rawRowDurationUs(r) > maxSharedUs) && hasUsableCoords(r))) approved.add(hour);
@@ -291,11 +297,19 @@ function groupStopsByDate(stops) {
   }
   return byDate;
 }
-function addSpilloverItems(spillByDate, dateStr, techKey, timed) {
+const dayDiff = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000);
+function addSpilloverItems(spillCtx, dateStr, techKey, timed) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !spillCtx.maxDate) return;
+  const futureDates = spillCtx.sortedDates.filter((d) => d > dateStr && d <= spillCtx.maxDate && /^\d{4}-\d{2}-\d{2}$/.test(d));
+  if (!futureDates.length) return;
   for (const t of timed) {
-    for (let day = 1, rem = t.end - US_PER_DAY; rem > 0; day += 1, rem -= US_PER_DAY) {
-      const target = shiftDateStr(dateStr, day);
-      const b = spillByDate.get(target) || spillByDate.set(target, { byTech: new Map(), unassigned: [] }).get(target);
+    if (t.end <= US_PER_DAY) continue;
+    for (const target of futureDates) {
+      const days = dayDiff(dateStr, target);
+      if (!Number.isFinite(days) || days <= 0) continue;
+      const rem = t.end - days * US_PER_DAY;
+      if (rem <= 0) break;
+      const b = spillCtx.spillByDate.get(target) || spillCtx.spillByDate.set(target, { byTech: new Map(), unassigned: [] }).get(target);
       const item = { ...t, start: 0, end: Math.min(rem, US_PER_DAY), spillover: true, collisionDate: target };
       if (techKey == null) b.unassigned.push(item); else pushMap(b.byTech, techKey, item);
     }
@@ -324,14 +338,14 @@ function collectSpilloverOverlaps(preps, unPrep, spill, techScoped, out) {
     if (peerSpill.length) collectCrossOverlaps(prep.timed, peerSpill, out);
   }
 }
-function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts, spillByDate) {
+function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts, spillCtx) {
   const techScoped = techScopedConfirmActive();
   const unPrep = unassigned.length ? prepareDayStops(unassigned) : null;
   const preps = [...byTech.entries()].map(([techKey, dayStops]) => ({ techKey, prep: prepareDayStops(dayStops) }));
-  if (unPrep?.timed.length) addSpilloverItems(spillByDate, dateStr, null, unPrep.timed);
-  preps.forEach(({ techKey, prep }) => addSpilloverItems(spillByDate, dateStr, techKey, prep.timed));
+  if (unPrep?.timed.length) addSpilloverItems(spillCtx, dateStr, null, unPrep.timed);
+  preps.forEach(({ techKey, prep }) => addSpilloverItems(spillCtx, dateStr, techKey, prep.timed));
   if (opts.minDate && dateStr < opts.minDate) return;
-  const [unassignedHours, spill] = [unPrep ? unassignedBlockedHours(unPrep.timed) : new Set(), spillByDate.get(dateStr) || null];
+  const [unassignedHours, spill] = [unPrep ? unassignedBlockedHours(unPrep.timed) : new Set(), spillCtx.spillByDate.get(dateStr) || null];
   if (unPrep && unPrep.timed.length >= 2) collectPairOverlaps(unPrep.timed, out, new Set());
   preps.forEach(({ techKey, prep }, idx) => {
     if (prep.timed.length >= 2) {
@@ -345,7 +359,10 @@ function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts, spillBy
 }
 function findScheduledOverlaps(stops = [], opts = {}) {
   const [byDate, spillByDate, out] = [groupStopsByDate(stops), new Map(), []];
-  for (const dateStr of [...byDate.keys()].sort()) collectDateOverlaps(dateStr, byDate.get(dateStr), out, opts, spillByDate);
+  const sortedDates = [...byDate.keys()].sort();
+  const lastValidDate = [...sortedDates].reverse().find((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) || null;
+  const maxDate = opts.maxDate && lastValidDate ? (opts.maxDate < lastValidDate ? opts.maxDate : lastValidDate) : (opts.maxDate || lastValidDate);
+  for (const dateStr of sortedDates) collectDateOverlaps(dateStr, byDate.get(dateStr), out, opts, { sortedDates, spillByDate, maxDate });
   return out.sort((x, y) => fmtDate(x.scheduled_date).localeCompare(fmtDate(y.scheduled_date))
     || String(x.start_a || '').localeCompare(String(y.start_a || '')) || String(x.start_b || '').localeCompare(String(y.start_b || ''))
     || String(x.id_a || '').localeCompare(String(y.id_a || '')) || String(x.id_b || '').localeCompare(String(y.id_b || '')));

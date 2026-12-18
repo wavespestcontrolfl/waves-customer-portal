@@ -468,7 +468,7 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
       ${heldSqlGuard('s')}
     ORDER BY s.scheduled_date, s.window_start, s.id
   `, [shiftDateStr(todayEt, -1), horizonEnd]);
-  const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true, minDate: todayEt });
+  const candidates = findScheduledOverlaps(res?.rows || [], { deferRouteCheck: true, minDate: todayEt, maxDate: horizonEnd });
   return { rows: await verifyDbSharedOverlapCandidates(conn, candidates) };
 }
 

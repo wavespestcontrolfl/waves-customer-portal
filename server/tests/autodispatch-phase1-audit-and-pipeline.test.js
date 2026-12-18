@@ -2199,6 +2199,67 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(composedShu.highCount).toBe(1);
       expect(composedShu.text).toContain('Unassigned overlap on 2026-12-31 (TechA):');
 
+      // Unrelated afternoon 75m conflict must NOT invalidate a valid 9 AM shared pair on the same day
+      const validMorningWithAfternoonConflict = findScheduledOverlaps([
+        {
+          id: 'vma-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'vma-9b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+          lat: 27.405, lng: -82.505, customer_name: 'Riley Chen',
+        },
+        {
+          id: 'vma-14', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+          visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00', estimated_duration_minutes: 75,
+          lat: 27.410, lng: -82.510, customer_name: 'Jordan Park',
+        },
+        {
+          id: 'vma-15', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c4', property_id: 'prop-4',
+          visit_id: null, status: 'confirmed', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 30,
+          lat: 27.415, lng: -82.515, customer_name: 'Taylor Ross',
+        },
+      ]);
+      const pair9 = validMorningWithAfternoonConflict.find((r) => r.id_a === 'vma-9a' && r.id_b === 'vma-9b');
+      const pair14 = validMorningWithAfternoonConflict.find((r) => r.id_a === 'vma-14' && r.id_b === 'vma-15');
+      expect(pair9?.physical_hour_ok).toBe(true);
+      expect(pair14?.physical_hour_ok).toBe(false);
+
+      // Overnight 23:00-01:00 visit with 60m estimate + 30m ramp extends to 01:30 and catches a 01:00 next-day conflict
+      const overnightRamp = findScheduledOverlaps([
+        {
+          id: 'ovr-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '23:00:00', window_end: '01:00:00',
+          estimated_duration_minutes: 60, ramp_extra_minutes: 30, service_type: 'Custom Inspection Service', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'ovr-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '01:00:00', window_end: '02:00:00',
+          estimated_duration_minutes: 60, service_type: 'Custom Inspection Service', customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(overnightRamp).toHaveLength(1);
+      expect(overnightRamp[0]).toMatchObject({ scheduled_date: '2026-12-31', date_a: '2026-12-30', date_b: '2026-12-31' });
+
+      // Malformed huge estimated_duration_minutes stays bounded by audit horizon and completes immediately
+      const tHuge = Date.now();
+      const hugeDur = findScheduledOverlaps([
+        {
+          id: 'hd-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 100000000, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'hd-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ], { maxDate: '2026-12-31' });
+      expect(hugeDur).toHaveLength(1);
+      expect(Date.now() - tHuge).toBeLessThan(500);
+
       // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
       const lateAmbigRepartition = findScheduledOverlaps([
         {
