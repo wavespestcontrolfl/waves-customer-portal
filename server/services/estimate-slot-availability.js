@@ -615,6 +615,10 @@ function oneTimeLawnProfileFields(service, item) {
   return treatmentType ? { treatmentType } : {};
 }
 
+function commercialOneTimeProfileFields(item) {
+  return (item?.isCommercial === true || item?.commercial === true) ? { commercial: true } : {};
+}
+
 function isLawnKnockdownOneTimeItem(item = {}) {
   if (String(item.catalogServiceKey || '').trim().toLowerCase() === 'lawn_pest_knockdown') return true;
   if (String(item.treatmentType || '').trim().toLowerCase() === 'pest') return true;
@@ -770,7 +774,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
       {
         ...areaAddOnProfileFields(service, item, amount),
         ...deadAnimalProfileFields(service, item),
-        ...oneTimeLawnProfileFields(service, item),
+        ...oneTimeLawnProfileFields(service, item), ...commercialOneTimeProfileFields(item),
         ...calibratedOneTimeProfileFields(service, item, estData, rowAuthority),
       });
   }

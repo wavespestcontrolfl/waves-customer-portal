@@ -1093,6 +1093,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
 const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
   cockroach_control: { id: 'cockroach_control', label: 'Cockroach Treatment Service' }, german_roach: { id: 'german_roach', label: 'German Roach Cleanout Service' },
   vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
+  lawn_care_one_time: { id: 'lawn_care', label: 'Lawn Care' },
   ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
 });
 const itemCatalogKey = (item) => (typeof item === 'string' ? item : (item?.catalogServiceKey || (item?.service === 'flea_package' ? 'flea_tick' : '') || item?.serviceKey || item?.service_key || ''));
@@ -22043,21 +22044,36 @@ function deadAnimalBreakdownFields(item) {
 
 const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
 
-function singleEngineOneTimeLawnTreatment(estData) {
-  const lines = Array.isArray(estData?.engineResult?.lineItems) ? estData.engineResult.lineItems : [];
-  const lawnLines = lines.filter((l) => l && l.service === 'one_time_lawn');
-  if (lawnLines.length !== 1) return null;
-  const t = typeof lawnLines[0].treatmentType === 'string' ? lawnLines[0].treatmentType.trim().toLowerCase() : '';
-  return t || null;
+const normLawnTreatment = (val) => (typeof val === 'string' ? val.trim().toLowerCase() : '') || null;
+
+function singleOneTimeLawnInputTreatment(svcs) {
+  if (!svcs || typeof svcs !== 'object') return null;
+  if (svcs.oneTimeLawn && !svcs.lawnPestControl) return normLawnTreatment(svcs.oneTimeLawn.treatmentType);
+  return svcs.lawnPestControl && !svcs.oneTimeLawn ? 'pest' : null;
 }
 
-function breakdownIdentityFields(item, service, estData) {
+function legacyOneTimeLawnTreatment(estData, result, list) {
+  if (!estData || !Array.isArray(list)) return null;
+  if (list.filter((r) => r && r.service === 'one_time_lawn').length !== 1) return null;
+  // When engineResult IS the authoritative container (public-quote / agent draft), recover
+  // treatmentType for pre-PR compact rows from the frozen request inputs (engineInput / services).
+  if (result && result === estData.engineResult) {
+    const req = estData.engineInput || estData.engineInputs || {};
+    return singleOneTimeLawnInputTreatment(req.services || estData.services);
+  }
+  // When `result` is authoritative (admin estimate or SERVER-repriced draft), never borrow from
+  // a potentially stale `engineResult` / `engineInput`; only read the current admin `inputs`.
+  const inputs = estData.inputs || {};
+  return normLawnTreatment(inputs.otLawnType ?? inputs.onetimeLawnType);
+}
+
+function breakdownIdentityFields(item, service, estData, result, list) {
   const catalogServiceKey = item.catalogServiceKey || null;
   const directTreatment = service === 'one_time_lawn' && typeof item.treatmentType === 'string' && item.treatmentType.trim()
     ? item.treatmentType.trim().toLowerCase()
     : null;
   const treatmentType = directTreatment || (service === 'one_time_lawn' && !catalogServiceKey
-    ? singleEngineOneTimeLawnTreatment(estData)
+    ? legacyOneTimeLawnTreatment(estData, result, list)
     : null);
   return { catalogServiceKey, ...(treatmentType ? { treatmentType } : {}) };
 }
@@ -22129,7 +22145,7 @@ function normalizeOneTimeBreakdown(estData) {
         // containment is deliberately blind (codex #3842 r3 P1).
         // Only the dedicated field — the engine's own `serviceKey` is a
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
-        ...breakdownIdentityFields(item, service, estData),
+        ...breakdownIdentityFields(item, service, estData, result, list),
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
         ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
@@ -35027,6 +35043,7 @@ module.exports.withSupplementedRecurringServices = withSupplementedRecurringServ
 module.exports.foamFrequenciesFromEngineResult = foamFrequenciesFromEngineResult;
 module.exports.applySelectedTreeShrubTierToEstimateData = applySelectedTreeShrubTierToEstimateData;
 module.exports.bookingServiceFor = bookingServiceFor;
+module.exports.recoveredCatalogKey = recoveredCatalogKey;
 module.exports.attachPublicPricingContract = attachPublicPricingContract;
 module.exports.serviceCategoryForOneTimeChoice = serviceCategoryForOneTimeChoice;
 module.exports.serviceCategoryForOneTimeItem = serviceCategoryForOneTimeItem;

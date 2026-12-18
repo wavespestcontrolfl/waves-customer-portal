@@ -203,7 +203,10 @@ function treeShrubLegacyTierRows(v1Result = {}, tsLI = {}) {
 // persisted labels for every other one-time service.
 // area_addon: one service key, several add-ons (bed pre-emergent, web sweep...),
 // so the row name must come from the line's own `name`.
-const PLAN_LABELED_SERVICES = new Set(['trap_only_retainer', 'area_addon']);
+// one_time_lawn: oneTimeLawn emits no `name` (keeps 'One-Time Lawn'), while
+// lawnPestControl sets `name: 'Lawn Pest Knockdown Service'` so a mixed weed +
+// knockdown estimate keeps both rows distinct through slot-profile dedupe.
+const PLAN_LABELED_SERVICES = new Set(['trap_only_retainer', 'area_addon', 'one_time_lawn']);
 
 // Identity of an area add-on row (which add-on, which tier, which catalog
 // service) so a stored row can be told apart from its siblings and nothing
