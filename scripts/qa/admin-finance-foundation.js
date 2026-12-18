@@ -416,7 +416,6 @@ function fixtures(state) {
         invoices: state.empty ? [] : [receivable],
       }),
     ],
-    ["POST /api/admin/sms/send", () => ({ success: true })],
     [
       "GET /api/admin/tax/bank-import/status",
       () => ({ enabled: state.bankImport !== false, counts: { unmatched: 1 } }),

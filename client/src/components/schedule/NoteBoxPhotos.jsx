@@ -139,24 +139,28 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
   );
 }
 
-function PhotoListGrid({ photos, inlineCaptions, disabled, palette, button, captionPresets, onOpen, onZoom, onCaption, onRemove, onInlineDirty }) {
+function PhotoListGrid({ photos, inlineCaptions, disabled, savingKeys, palette, button, captionPresets, onOpen, onZoom, onCaption, onRemove, onInlineDirty }) {
   if (!photos.length) return null;
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-      {photos.map((photo, index) => (inlineCaptions ? (
-        <InlinePhotoCard
-          key={photo.id ?? (photo.data ? `${index}-${photo.name}` : index)}
-          photo={photo} index={index} disabled={disabled} palette={palette} button={button}
-          captionPresets={captionPresets} onZoom={() => onZoom(index)} onCaption={onCaption} onRemove={() => onRemove(index)}
-          onDirtyChange={(dirty) => onInlineDirty?.(String(photoKey(photo) ?? index), dirty)}
-        />
-      ) : (
-        <PhotoThumb
-          key={photo.id ?? (photo.data ? `${index}-${photo.name}` : index)}
-          photo={photo} index={index} disabled={disabled} palette={palette}
-          onOpen={() => onOpen(index)} onRemove={() => onRemove(index)}
-        />
-      )))}
+      {photos.map((photo, index) => {
+        const key = String(photoKey(photo) ?? index);
+        const cardDisabled = disabled || Boolean(savingKeys && savingKeys[key]);
+        return inlineCaptions ? (
+          <InlinePhotoCard
+            key={photo.id ?? (photo.data ? `${index}-${photo.name}` : index)}
+            photo={photo} index={index} disabled={cardDisabled} palette={palette} button={button}
+            captionPresets={captionPresets} onZoom={() => onZoom(index)} onCaption={onCaption} onRemove={() => onRemove(index)}
+            onDirtyChange={(dirty) => onInlineDirty?.(key, dirty)}
+          />
+        ) : (
+          <PhotoThumb
+            key={photo.id ?? (photo.data ? `${index}-${photo.name}` : index)}
+            photo={photo} index={index} disabled={cardDisabled} palette={palette}
+            onOpen={() => onOpen(index)} onRemove={() => onRemove(index)}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -168,9 +172,7 @@ function photoActionHint(count, editing, inlineCaptions, nudgeText) {
 }
 
 export default function NoteBoxPhotos({
-  photos,
-  max,
-  disabled,
+  photos, max, disabled, savingKeys,
   palette,
   dictationServiceId,
   addLockedWhileEditing = false,
@@ -235,7 +237,7 @@ export default function NoteBoxPhotos({
   return (
     <div style={{ display: 'grid', gap: 10, padding: '10px 12px 12px', borderTop: `1px solid ${palette.border}` }}>
       <PhotoListGrid
-        photos={photos} inlineCaptions={inlineCaptions} disabled={disabled} palette={palette} button={button}
+        photos={photos} inlineCaptions={inlineCaptions} disabled={disabled} savingKeys={savingKeys} palette={palette} button={button}
         captionPresets={captionPresets} onOpen={open} onZoom={setZoomIndex} onCaption={onCaption}
         onRemove={(index) => { close(); setZoomIndex(null); onRemove(index); }}
         onInlineDirty={inlineDirty.setDirty}
