@@ -681,12 +681,20 @@ function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
   return step?.weekdaysOnly ? shiftToWeekdayMorning(date) : date;
 }
 
-function eveningCutoffRetryAt(seq, step, now = new Date()) {
-  const isSms = String(step?.channel || "sms").toLowerCase() === "sms";
-  const isSameDayImmediate = Number(seq.current_step || 0) === 0
+function isEveningCutoffExempt(seq, now = new Date()) {
+  if (!seq || seq.customer_requested) return true;
+  const isOperatorStarted = Boolean(seq.started_by && seq.started_by !== "post_service" && seq.started_by !== "yearly");
+  if (isOperatorStarted) return true;
+  return Number(seq.current_step || 0) === 0
     && Number(seq.touches_sent || 0) === 0
-    && parseDecision(seq.decision)?.reason === "after_report";
-  if (!isSms || seq.customer_requested || seq.started_by === "manual" || isSameDayImmediate) return null;
+    && parseDecision(seq.decision)?.reason === "after_report"
+    && Boolean(seq.started_at)
+    && etDateString(new Date(seq.started_at)) === etDateString(now);
+}
+
+function eveningCutoffRetryAt(seq, step, now = new Date(), resolvedChannel = null) {
+  const isSms = String(resolvedChannel || step?.channel || "sms").toLowerCase() === "sms";
+  if (!isSms || isEveningCutoffExempt(seq, now)) return null;
   return etParts(now).hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET
     ? clampDelayedReviewSendET(now, { weekdaysOnly: Boolean(step?.weekdaysOnly) })
     : null;
@@ -4969,6 +4977,8 @@ const ReviewService = {
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
     staffComposer, askContext,
+    eveningCutoffSeq = null,
+    eveningCutoffStep = null,
   }) {
     if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
@@ -5144,6 +5154,10 @@ const ReviewService = {
     if (!actualChannel) {
       const optedOut = reviewBlocked || (intended === "email" ? emailBlocked : smsBlocked);
       return { ok: false, reason: optedOut ? "opted_out" : "no_contact", blocked: optedOut, terminal: true };
+    }
+    if (eveningCutoffSeq && actualChannel === "sms") {
+      const retryAt = eveningCutoffRetryAt(eveningCutoffSeq, eveningCutoffStep, new Date(), actualChannel);
+      if (retryAt) return { ok: false, deferred: true, reason: "evening_cutoff", nextAllowedAt: retryAt };
     }
 
     // Effective template + what we RECORD for analytics. A manual send with no
@@ -7679,6 +7693,8 @@ const ReviewService = {
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
         askContext: seq.ask_context,
+        eveningCutoffSeq: seq,
+        eveningCutoffStep: step,
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
@@ -8812,6 +8828,7 @@ ReviewService.__private = {
   sequenceDecision,
   nextTouchRunAt,
   clampDelayedReviewSendET,
+  eveningCutoffRetryAt,
   resolvePostServiceFirstTouch,
   shiftToWeekdayMorning,
   buildReviewUrl,

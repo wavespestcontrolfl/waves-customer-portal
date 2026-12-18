@@ -178,6 +178,44 @@ describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
       jest.useRealTimers();
     }
   });
+  test('eveningCutoffRetryAt recognizes operator technician IDs, requires same ET day on after_report, and applies to resolved SMS fallback', () => {
+    const { eveningCutoffRetryAt } = ReviewService.__private;
+    const friEvening = new Date('2026-12-18T22:30:00Z'); // 5:30 PM ET Friday
+    const thursEvening = new Date('2026-12-17T22:30:00Z'); // 5:30 PM ET Thursday
+
+    expect(
+      eveningCutoffRetryAt(
+        { current_step: 0, touches_sent: 0, started_by: 'tech-uuid-adam', started_at: friEvening, decision: '{}' },
+        { day: 0, channel: 'sms' },
+        friEvening,
+      ),
+    ).toBeNull();
+
+    const afterReportDecision = JSON.stringify({ reason: 'after_report' });
+    expect(
+      eveningCutoffRetryAt(
+        { current_step: 0, touches_sent: 0, started_by: 'post_service', started_at: friEvening, decision: afterReportDecision },
+        { day: 0, channel: 'sms' },
+        friEvening,
+      ),
+    ).toBeNull();
+    const overdueRetry = eveningCutoffRetryAt(
+      { current_step: 0, touches_sent: 0, started_by: 'post_service', started_at: thursEvening, decision: afterReportDecision },
+      { day: 0, channel: 'sms' },
+      friEvening,
+    );
+    expect(overdueRetry).toBeInstanceOf(Date);
+    expect(etParts(overdueRetry).hour).toBe(10);
+
+    const fallbackRetry = eveningCutoffRetryAt(
+      { current_step: 2, touches_sent: 2, started_by: 'post_service', started_at: thursEvening, decision: '{}' },
+      { day: 7, channel: 'email' },
+      friEvening,
+      'sms',
+    );
+    expect(fallbackRetry).toBeInstanceOf(Date);
+    expect(etParts(fallbackRetry).hour).toBe(10);
+  });
 });
 
 describe('Wrap-up 1-tap safe pest chips (lock-screen privacy & GSM-7 1-segment guard)', () => {
