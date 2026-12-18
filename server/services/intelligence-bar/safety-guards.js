@@ -1,0 +1,211 @@
+/**
+ * Intelligence Bar Pre-Jan-5 Safety Guards
+ * server/services/intelligence-bar/safety-guards.js
+ *
+ * Pure deterministic guards shared across SMS drafting/sending, Gmail API email
+ * replies, sole-phone customer edits, and Gap #31 priced-visit billing refusals.
+ */
+
+const URL_RE = /(?:https?:\/\/\S+|\b(?:www\.)?wavespestcontrol\.com\S*)/gi;
+const LEGACY_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?)\b/i;
+const FULL_NAME_SMS_RE = /\bwaves\s+pest\s+control\b/i;
+const SMS_TRAILING_SIGNOFF_RE = /(?:(?:^|\n)\s*(?:[-\u2013\u2014]\s*waves(?:\s+pest\s+control)?(?:\s+team)?|(?:best|thanks|thank you|sincerely|regards)[,!]?\s*\n\s*(?:adam\b[^\n]*|waves\b[^\n]*|the\s+waves\b[^\n]*))|\s+[-\u2013\u2014]\s*waves(?:\s+pest\s+control)?(?:\s+team)?\s*[.!]?)\s*$/i;
+const EMAIL_HAND_SIGNOFF_RE = /\n{1,2}\s*(?:best|best regards|kind regards|warm regards|regards|sincerely|thank you|thanks)[,!]?\s*\n\s*(?:the\s+waves(?:\s+pest\s+control)?\s+team|waves\s+pest\s+control(?:\s+team)?|adam(?:\s+benetti)?(?:\s*\n[\s\S]{0,120})?)\s*$/i;
+const SERVICE_CONTACT_PHONE_COLS = ['service_contact_phone', 'service_contact_2_phone', 'service_contact_3_phone'];
+
+function stripUrlsForBrandCheck(text) {
+  return String(text || '').replace(URL_RE, ' ');
+}
+
+function smsBrandRefusal(message) {
+  const checked = stripUrlsForBrandCheck(message);
+  if (!checked.trim()) return null;
+  if (LEGACY_BRAND_RE.test(checked) || FULL_NAME_SMS_RE.test(checked) || SMS_TRAILING_SIGNOFF_RE.test(checked)) {
+    return {
+      success: false,
+      blocked: true,
+      code: 'sms_brand_violation',
+      error: 'Customer texts must refer to the company as "Waves" only (never "Waves Pest Control" or lawn-care variants) and stay unsigned. Revise the text and try again.',
+    };
+  }
+  return null;
+}
+
+function sanitizeSmsDraft(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return raw;
+  const urls = [];
+  const tokenized = raw.replace(URL_RE, (m) => {
+    urls.push(m);
+    return `__WAVES_URL_${urls.length - 1}__`;
+  });
+  const cleaned = tokenized
+    .replace(SMS_TRAILING_SIGNOFF_RE, '')
+    .replace(new RegExp(LEGACY_BRAND_RE.source, 'gi'), 'Waves')
+    .replace(new RegExp(FULL_NAME_SMS_RE.source, 'gi'), 'Waves')
+    .trim();
+  return cleaned.replace(/__WAVES_URL_(\d+)__/g, (_, i) => urls[Number(i)] || '');
+}
+
+function stripHandTypedEmailSignOff(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return raw;
+  return raw.replace(EMAIL_HAND_SIGNOFF_RE, '').trim();
+}
+
+async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, logger, contextId = '') {
+  const html = String(encodedBody || '');
+  if (/class=["'][^"']*\bgmail_signature\b/i.test(html)) return html;
+  if (typeof gmailClient?.getSendAsSignature !== 'function') return html;
+  try {
+    const signature = await gmailClient.getSendAsSignature();
+    if (!signature) return html;
+    return `${html}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature}</div>`;
+  } catch (err) {
+    if (logger?.warn) {
+      logger.warn(`[intelligence-bar:email] saved signature unavailable (${contextId || 'reply'}) — sending without appended signature: ${err.message}`);
+    }
+    return html;
+  }
+}
+
+function phoneDigits10(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function nameFieldChanges(currentRow, updates, key) {
+  if (!Object.prototype.hasOwnProperty.call(updates, key)) return false;
+  const before = String(currentRow?.[key] || '').trim().toLowerCase();
+  const after = String(updates[key] ?? '').trim().toLowerCase();
+  return Boolean(before && after !== before);
+}
+
+function solePhoneLossRefusal(currentRow, updates) {
+  if (!currentRow || !updates || !Object.prototype.hasOwnProperty.call(updates, 'phone')) return null;
+  const oldDigits = phoneDigits10(currentRow.phone);
+  if (!oldDigits) return null;
+  const newDigits = phoneDigits10(updates.phone);
+  if (newDigits === oldDigits) return null;
+
+  const slotDigits = SERVICE_CONTACT_PHONE_COLS.map((c) => phoneDigits10(currentRow[c])).filter(Boolean);
+  if (slotDigits.includes(oldDigits)) return null;
+
+  let reason = null;
+  if (!newDigits) {
+    reason = 'clearing the primary phone leaves no copy on the account';
+  } else if (nameFieldChanges(currentRow, updates, 'first_name') || nameFieldChanges(currentRow, updates, 'last_name')) {
+    reason = 'swapping the account holder without saving their phone to a service contact slot';
+  } else if (slotDigits.includes(newDigits)) {
+    reason = 'promoting an existing service contact number over the sole copy of the account holder phone';
+  }
+  if (!reason) return null;
+
+  return {
+    code: 'sole_phone_loss_blocked',
+    error: `Changing this customer's phone would erase the only copy of ${currentRow.phone} on file (${reason}). Save ${currentRow.phone} as a service contact first or swap contacts on the Customers page so no phone number is lost. Nothing was changed.`,
+  };
+}
+
+function formatMoneyAmount(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? `$${n.toFixed(2)}` : null;
+}
+
+function visitPriceLabel(visit) {
+  if (Number(visit.estimated_price) > 0) return `price ${formatMoneyAmount(visit.estimated_price)}`;
+  if (Number(visit.primary_line_price) > 0) return `line price ${formatMoneyAmount(visit.primary_line_price)}`;
+  const isZeroStamp = visit.estimated_price != null && visit.estimated_price !== '' && Number(visit.estimated_price) === 0;
+  return isZeroStamp && !visit.is_callback ? '$0.00 price override' : null;
+}
+
+function visitBillingLabel(visit) {
+  if (visit.invoice_id) return 'invoice attached';
+  if (visit.sibling_invoice_id) return 'linked estimate invoice';
+  return visit.create_invoice_on_complete === true ? 'set to invoice on completion' : null;
+}
+
+function blockingVisitReason(visit) {
+  const parts = [
+    visitPriceLabel(visit),
+    Number(visit.prepaid_amount) > 0 ? `prepaid ${formatMoneyAmount(visit.prepaid_amount)}` : null,
+    visitBillingLabel(visit),
+  ].filter(Boolean);
+  return parts.join(', ') || 'priced visit';
+}
+
+function formatVisitDate(raw) {
+  if (!raw) return 'unscheduled';
+  if (raw instanceof Date) return raw.toISOString().slice(0, 10);
+  return String(raw).slice(0, 10);
+}
+
+function formatBlockingPricedVisits(visits, isBlockingVisit) {
+  const blocking = (visits || []).filter(isBlockingVisit);
+  const items = blocking.slice(0, 10).map((v) => ({
+    id: v.id,
+    service_type: v.service_type || 'visit',
+    scheduled_date: formatVisitDate(v.scheduled_date),
+    status: v.status || null,
+    source_estimate_id: v.source_estimate_id || null,
+    reason: blockingVisitReason(v),
+  }));
+  const shown = items.slice(0, 3).map((v) => `${v.service_type} on ${v.scheduled_date} (id ${String(v.id || '').slice(0, 8)}, ${v.reason})`);
+  const extra = blocking.length > 3 ? ` and ${blocking.length - 3} more` : '';
+  const summaryText = shown.length ? `${shown.join('; ')}${extra}` : '';
+  return {
+    summaryText,
+    detailClause: summaryText ? ` Blocking: ${summaryText}. Open the customer page to adjust billing or clear/complete the blocking visit first.` : '',
+    blockingVisits: items,
+  };
+}
+
+function assertLockedPhoneGuards(lockedBefore, clean, phonePin) {
+  if (phonePin && clean.phone !== undefined && (lockedBefore.phone ?? null) !== (phonePin.value ?? null)) {
+    throw Object.assign(new Error('This customer\'s phone number changed since this action was prepared. Review a fresh proposal.'), { previewChanged: true });
+  }
+  const solePhoneLoss = solePhoneLossRefusal(lockedBefore, clean);
+  if (solePhoneLoss) {
+    throw Object.assign(new Error(solePhoneLoss.error), { solePhoneLoss });
+  }
+}
+
+async function loadAndCheckPhoneReplaceProposal(db, params) {
+  let current;
+  try {
+    current = await db('customers').where('id', params.customer_id).first(
+      'phone', 'first_name', 'last_name', 'service_contact_phone', 'service_contact_2_phone', 'service_contact_3_phone',
+    );
+  } catch {
+    return { failed: true, modelResult: { error: 'Could not read this customer\'s current phone number — nothing was proposed. Try again in a moment.' } };
+  }
+  if (!current) return { failed: true, modelResult: { error: 'Customer no longer exists' } };
+  const phoneLoss = solePhoneLossRefusal(current, params.updates);
+  if (phoneLoss) return { failed: true, modelResult: phoneLoss };
+  return { failed: false, phoneBefore: current.phone ?? null };
+}
+
+function mapUpdateCustomerLockError(err) {
+  if (err?.solePhoneLoss) return err.solePhoneLoss;
+  if (err?.previewChanged) return { error: err.message, preview_changed: true };
+  if (err?.customerNoLongerLive) {
+    return { error: 'This customer record is no longer live (deleted or merged since the card was shown) — nothing was updated.', preview_changed: true };
+  }
+  if (err?.code === '23505') {
+    return { error: 'That address already exists as another property on this customer.' };
+  }
+  return null;
+}
+
+module.exports = {
+  smsBrandRefusal,
+  sanitizeSmsDraft,
+  stripHandTypedEmailSignOff,
+  appendSavedGmailSignatureHtml,
+  solePhoneLossRefusal,
+  formatBlockingPricedVisits,
+  assertLockedPhoneGuards,
+  loadAndCheckPhoneReplaceProposal,
+  mapUpdateCustomerLockError,
+};

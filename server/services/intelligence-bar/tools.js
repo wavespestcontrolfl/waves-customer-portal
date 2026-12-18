@@ -1784,12 +1784,8 @@ async function updateCustomer(customerId, updates, expectedVersion, notesPin = n
         throw err;
       }
       // The number the phone card showed as replaced is still the stored
-      // one, compared by value on the locked row like the notes above.
-      if (phonePin && clean.phone !== undefined && (lockedBefore.phone ?? null) !== (phonePin.value ?? null)) {
-        const err = new Error('This customer\'s phone number changed since this action was prepared. Review a fresh proposal.');
-        err.previewChanged = true;
-        throw err;
-      }
+      // one, and no sole phone copy is silently erased under the row lock.
+      require('./safety-guards').assertLockedPhoneGuards(lockedBefore, clean, phonePin);
       // The billing fields still read as the card showed, and the customer
       // page's billing-type rules still hold (no-op without billing fields).
       await BillingModeChange.assertBillingEditUnderLock(trx, customerId, lockedBefore, billingEdit.fields, billingPin);
@@ -1925,13 +1921,8 @@ async function updateCustomer(customerId, updates, expectedVersion, notesPin = n
       }
     });
   } catch (e) {
-    if (e?.previewChanged) return { error: e.message, preview_changed: true };
-    if (e && e.customerNoLongerLive) {
-      return { error: 'This customer record is no longer live (deleted or merged since the card was shown) — nothing was updated.', preview_changed: true };
-    }
-    if (e && e.code === '23505') {
-      return { error: 'That address already exists as another property on this customer.' };
-    }
+    const mapped = require('./safety-guards').mapUpdateCustomerLockError(e);
+    if (mapped) return mapped;
     throw e;
   }
   // pendingConfirmation carries the DOI bearer token (the link that ACTIVATES

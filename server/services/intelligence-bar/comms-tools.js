@@ -1537,8 +1537,12 @@ async function resolveSmsRecipient(input) {
     : { phone: directPhone, custId: null, customerName: null };
 }
 
+const { smsBrandRefusal, sanitizeSmsDraft } = require('./safety-guards');
+
 async function sendSms(input) {
   const { message, message_type = 'manual' } = input;
+  const brandRefusal = smsBrandRefusal(message);
+  if (brandRefusal) return brandRefusal;
   const recipient = await resolveSmsRecipient(input);
   if (recipient.error) return recipient;
   const { phone, custId, customerName, inferred } = recipient;
@@ -1825,6 +1829,8 @@ async function sendSmsProposalRefusal(params = {}) {
   const messageType = params.message_type || 'manual';
   if (!params.phone && !params.customer_id) return null;
   if (!params.message) return null;
+  const brandRefusal = smsBrandRefusal(params.message);
+  if (brandRefusal) return brandRefusal;
   const recipient = await resolveSmsRecipient(params);
   if (recipient.error || !recipient.phone) return null;
   const linkRefusal = await customerLinkSendRefusal(params.message, recipient.phone, recipient.custId || null, { phase: 'proposal', recipientSelected: !recipient.inferred });
@@ -1872,7 +1878,7 @@ async function draftSmsReply(input) {
     max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 200),
     messages: [{
       role: 'user',
-      content: `Draft a short SMS reply (max 160 chars) for Waves Pest Control.
+      content: `Draft a short SMS reply (max 160 chars) for Waves.
 
 Customer: ${customer.first_name} ${customer.last_name} (${customer.waveguard_tier || 'Bronze'} tier)
 Their message: "${lastInbound.message_body}"
@@ -1880,13 +1886,13 @@ ${lastService ? `Last service: ${lastService.service_type} on ${lastService.serv
 ${nextService ? `Next service: ${nextService.service_type} on ${nextService.scheduled_date}` : ''}
 ${input.context ? `Additional context: ${input.context}` : ''}
 
-Keep it friendly, concise, and action-oriented. Sign as "- Waves Pest Control" only if there's room.
+Keep it friendly, concise, and action-oriented. Refer to the company as "Waves" only (never "Waves Pest Control" or lawn-care variants) and leave the text completely unsigned (no sign-off line or signature).
 Plain keyboard punctuation only: straight quotes and hyphens, never curly quotes, em dashes, or the ellipsis character (they force UCS-2 encoding and multiply SMS segments).
 Return ONLY the SMS text, nothing else.`
     }],
   }), { laneId: 'ib_tools' });
 
-  const draft = anthropicText(msg);
+  const draft = sanitizeSmsDraft(anthropicText(msg));
   // An empty/refusal answer (a thinking-only or refused reply has no .text)
   // renders as a blank draft the human silently never sends — recorded a
   // success with nothing usable produced, the same gap this call ledger
