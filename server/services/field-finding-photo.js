@@ -134,7 +134,7 @@ async function toAdminPreview(raw, { signPhotoKey = signFieldFindingPhotoKey } =
   if (!n) return null;
   const { photoKey, technicianId: _t, ...pub } = n;
   const photoUrl = photoKey ? await signPhotoKey(photoKey) : null;
-  const gateMode = require('../config/feature-gates').fieldFindingEstimatePhotosMode();
+  const gateMode = require('../config/feature-gates').fieldFindingEstimatePhotosMode?.() || 'off';
   return { ...pub, hasPhoto: Boolean(photoKey), photoUrl, gateMode };
 }
 

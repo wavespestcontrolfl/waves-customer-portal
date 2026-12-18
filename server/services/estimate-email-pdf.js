@@ -166,9 +166,10 @@ async function documentInputHash(row, { validThrough = null, omitExpiry = false,
   const estimate = structuredClone(row);
   await estimatePublic.reconcileFrozenMembershipSnapshot(estimate);
   const pinned = validThrough ? new Date(validThrough).toISOString() : null;
+  const deliveryPin = deliveryRender && require('./field-finding-publication').isYardFindingEstimate(estimate) ? { deliveryRender: true } : {};
   const payload = await estimatePublic.composeEstimateDataPayload(estimate, {
     isPdfRenderPass: true,
-    docRenderPin: { validThrough: pinned, ...(deliveryRender ? { deliveryRender: true } : {}) },
+    docRenderPin: { validThrough: pinned, ...deliveryPin },
   });
   const projection = documentInputProjection(payload);
   if (omitExpiry) delete projection.estimate.expiresAt;

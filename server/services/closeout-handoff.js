@@ -399,7 +399,7 @@ async function loadFieldFindingContext(knex, service, opts = {}) {
       loadOwnedRecurringServiceKeys(knex, service.customerId, { streetScope }).catch(() => []),
       hasVisitGrassType(knex, { customerId: service.customerId, propertyId: visitRow?.property_id, customer, isPrimary }),
     ]);
-    const barEnabled = opts?.techRole ? featureGates.fieldFindingBarAllowedForRole(opts.techRole) : true;
+    const barEnabled = opts?.techRole ? featureGates.fieldFindingBarAllowedForRole?.(opts.techRole) === true : true;
     return { fieldFindingContext: { ownedServiceKeys: Array.isArray(owned) ? [...new Set(owned)] : [], hasGrassType, barEnabled } };
   } catch (err) {
     logger.warn(`[closeout-handoff] field finding context unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);

@@ -5,7 +5,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
-const { etParts, etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { addETDays, etParts, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { isClosedHoliday } = require('./scheduling/holidays');
 const { isWithinSendWindowET } = require('./messaging/send-window');
@@ -28,7 +28,7 @@ const YARD_FINDING_SMS_KEY_SET = new Set(Object.values(YARD_FINDING_SMS_KEYS));
 const YARD_FINDING_EMAIL_KEY = 'estimate.yard_finding_delivery';
 const TERMINAL_HIDDEN_STATUSES = new Set(['expired', 'declined', 'voided', 'cancelled', 'archived']);
 const SMS_CAP_EXCLUDED = ['failed', 'blocked', 'suppressed', 'cancelled', 'scheduled'];
-const [FLORIDA_24H_SMS_CAP, DAY_MS] = [3, 24 * 60 * 60 * 1000];
+const [FLORIDA_24H_SMS_CAP, HOURS_24_MS] = [3, 24 * 3600 * 1000];
 const YARD_FINDING_PHRASES = Object.freeze({ lawn_care: 'lawn care needs', mosquito: 'mosquito control needs', rodent: 'exterior rodent control needs', termite: 'an exterior area to inspect', pest_control: 'exterior pest control needs', tree_shrub: 'tree and shrub care needs', other: 'an exterior yard care need' });
 
 const parseJson = (v) => { if (!v) return null; if (typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
@@ -43,27 +43,29 @@ function matchesBoundScope(src, est) { return Boolean(src?.customerId && est?.cu
 function formatVisitWeekday(serviceDate) { const ymd = dateOnlyString(serviceDate); const noon = ymd ? parseETDateTime(`${ymd}T12:00:00`) : null; return noon && !Number.isNaN(noon.getTime()) ? new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'America/New_York' }).format(noon) : null; }
 const formatVisitDayPhrase = (d) => { const w = formatVisitWeekday(d); return w ? `on ${w}` : 'recently'; };
 
+const gateLive = () => featureGates.fieldFindingEstimatePhotosLive?.() === true;
+const gateModeOf = () => featureGates.fieldFindingEstimatePhotosMode?.() || 'off';
 function isPhotoApprovedForCustomer(estimate) {
-  if (featureGates.fieldFindingEstimatePhotosLive() !== true) return false;
+  if (!gateLive()) return false;
   const data = parseJson(estimate?.estimate_data ?? estimate?.estimateData) || {};
   if (data.fieldSpotFlag?.photoRemoved === true || data.fieldFindingPhotoFrozen?.removed === true) return false;
   return photoEligibleFromFlag(data.fieldSpotFlag) && matchesBoundScope({ customerId: data.fieldSpotFlag.boundCustomerId, address: data.fieldSpotFlag.boundAddress }, estimate);
 }
 function yardFindingSmsSpec(estimate, { rendererReady = CUSTOMER_PHOTO_RENDERER_READY } = {}) {
-  if (!isYardFindingEstimate(estimate) || featureGates.fieldFindingEstimatePhotosLive() !== true) return null;
+  if (!isYardFindingEstimate(estimate) || !gateLive()) return null;
   const [flag, withPhoto] = [getFieldSpotFlag(estimate) || {}, rendererReady === true && isPhotoApprovedForCustomer(estimate)];
   return { key: withPhoto ? YARD_FINDING_SMS_KEYS.withPhoto : YARD_FINDING_SMS_KEYS.noPhoto, withPhoto, vars: { visit_day_phrase: formatVisitDayPhrase(flag.serviceDate), finding_phrase: findingPhraseFor(flag) } };
 }
 function yardFindingEmailVariables(estimate, { rendererReady = CUSTOMER_PHOTO_RENDERER_READY } = {}) {
-  if (!isYardFindingEstimate(estimate) || featureGates.fieldFindingEstimatePhotosLive() !== true) return null;
+  if (!isYardFindingEstimate(estimate) || !gateLive()) return null;
   const flag = getFieldSpotFlag(estimate) || {};
   return { visit_day_phrase: formatVisitDayPhrase(flag.serviceDate), yard_finding_summary: findingPhraseFor(flag), yard_finding_photo_note: rendererReady === true && isPhotoApprovedForCustomer(estimate) ? 'A photo from the visit is included inside your quote.' : '' };
 }
 function nextEligibleYardFindingSendAt(now = new Date()) {
   const cur = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   let ymd = etDateString(cur);
-  if (etParts(cur).hour >= 8) ymd = etDateString(new Date(parseETDateTime(`${ymd}T12:00:00`).getTime() + DAY_MS));
-  for (let i = 0; i < 14 && isClosedHoliday(ymd, BIG_6_HOLIDAY_KEYS); i += 1) ymd = etDateString(new Date(parseETDateTime(`${ymd}T12:00:00`).getTime() + DAY_MS));
+  if (etParts(cur).hour >= 8) ymd = etDateString(addETDays(parseETDateTime(`${ymd}T12:00:00`), 1));
+  for (let i = 0; i < 14 && isClosedHoliday(ymd, BIG_6_HOLIDAY_KEYS); i += 1) ymd = etDateString(addETDays(parseETDateTime(`${ymd}T12:00:00`), 1));
   return parseETDateTime(`${ymd}T09:00:00`);
 }
 function buildFrozenPayload(flag, at, estimate) {
@@ -85,7 +87,7 @@ async function freezeFieldFindingPhotoForEstimate(estimate, { deliveredAt, knex 
       const rowData = parseJson(row.estimate_data) || {};
       const existingAt = timeMs(rowData.fieldFindingPhotoFrozen?.deliveredAt);
       if (Number.isFinite(existingAt) && existingAt > timeMs(at)) return 'skipped';
-      const frozen = claimedApproved && featureGates.fieldFindingEstimatePhotosLive() === true ? buildFrozenPayload(rowData.fieldSpotFlag, at, row) : null;
+      const frozen = claimedApproved && gateLive() ? buildFrozenPayload(rowData.fieldSpotFlag, at, row) : null;
       const nextData = { ...rowData };
       if (frozen) nextData.fieldFindingPhotoFrozen = frozen; else delete nextData.fieldFindingPhotoFrozen;
       await trx('estimates').where({ id: estimate.id }).update({ estimate_data: JSON.stringify(nextData) });
@@ -116,7 +118,7 @@ function resolveUpdatedFlag(flag, { showPhotoToCustomer, observationKey, removeP
 }
 
 async function updateFieldFindingPhotoSettings(knex, estimateId, { showPhotoToCustomer, observationKey, removePhoto = false, actor = 'admin' } = {}) {
-  if (showPhotoToCustomer === true && featureGates.fieldFindingEstimatePhotosLive() !== true) return { ok: false, status: 403, code: 'GATE_DARK', error: 'Yard-finding customer photo sharing is turned off.' };
+  if (showPhotoToCustomer === true && !gateLive()) return { ok: false, status: 403, code: 'GATE_DARK', error: 'Yard-finding customer photo sharing is turned off.' };
   const nowIso = new Date().toISOString();
   return knex.transaction(async (trx) => {
     const row = await trx('estimates').where({ id: estimateId }).forUpdate().first('id', 'customer_id', 'address', 'estimate_data');
@@ -155,7 +157,7 @@ function formatPublicPhotoBlock(src, photoUrl, preview) {
   return { fieldFindingPhoto: { photoId: src.photoId || null, photoUrl, serviceKey: src.serviceKey, serviceLabel: src.serviceLabel || FIELD_FINDING_SERVICES[src.serviceKey] || 'Yard Care', observationLabel: obs?.observationLabel || null, serviceDate: dateOnlyString(src.serviceDate), visitWeekday: formatVisitWeekday(src.serviceDate), ...(preview ? { preview: true } : {}) } };
 }
 async function fieldFindingPhotoDocBlock(estimate, opts = {}) {
-  if (featureGates.fieldFindingEstimatePhotosLive() !== true) return {};
+  if (!gateLive()) return {};
   const now = opts.now instanceof Date ? opts.now : new Date();
   if (!isVerifiedStaffPreview(opts) && isEstimateHiddenForCustomerPhoto(estimate, now)) return {};
   const data = parseJson(estimate?.estimate_data);
@@ -211,7 +213,7 @@ async function queryMarketingSmsCheck(conn, estimate, phone, now) {
     return { ok: false, code: 'NO_MARKETING_SMS_CONSENT', reason: 'Customer has not opted in to marketing texts for this phone number.' };
   }
   const [digits, cids] = [digitsOf(phone), [...new Set([estimate.customer_id, ...(consent.matchedCustomerIds || [])].filter(Boolean))]];
-  const recent = await conn('sms_log').where('direction', 'outbound').where('created_at', '>=', new Date(now.getTime() - DAY_MS)).whereNotIn('status', SMS_CAP_EXCLUDED).modify(excludeUnresolvedSendReservations)
+  const recent = await conn('sms_log').where('direction', 'outbound').where('created_at', '>=', new Date(now.getTime() - HOURS_24_MS)).whereNotIn('status', SMS_CAP_EXCLUDED).modify(excludeUnresolvedSendReservations)
     .where((w) => { if (cids.length) w.whereIn('customer_id', cids); if (digits.length === 10) w.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '\\D', '', 'g'), 10) = ?", [digits]); })
     .count('* as cnt').first();
   if (Number(recent?.cnt || 0) >= FLORIDA_24H_SMS_CAP) return { ok: false, code: 'FLORIDA_3_PER_24H_CAP', reason: 'Florida 3-texts-in-24-hours limit reached for this customer.' };
@@ -280,7 +282,7 @@ function originalScheduleMsFor(estimate) {
 }
 function scheduledWindowBlock(estimate, now) {
   const baseMs = originalScheduleMsFor(estimate);
-  if (Number.isFinite(baseMs) && now.getTime() - baseMs > DAY_MS) return { ok: false, code: 'YARD_FINDING_STALE_SCHEDULE', reason: 'Scheduled yard-finding send is more than 24 hours past due; parked for office review.' };
+  if (Number.isFinite(baseMs) && now.getTime() - baseMs > HOURS_24_MS) return { ok: false, code: 'YARD_FINDING_STALE_SCHEDULE', reason: 'Scheduled yard-finding send is more than 24 hours past due; parked for office review.' };
   if (!isWithinSendWindowET(now) || isClosedHoliday(etDateString(now), BIG_6_HOLIDAY_KEYS)) return { ok: false, deferTo: nextEligibleYardFindingSendAt(now), code: 'YARD_FINDING_DEFERRED_WINDOW', reason: 'Deferred to next eligible 9:00 AM ET window (quiet hours or holiday).' };
   return null;
 }
@@ -299,7 +301,7 @@ async function collectChannelGuards(knex, estimate, sendMethod, now) {
   ]);
   return { ok: true, isYardFinding: true, ...(sms && !sms.ok ? { smsBlocked: sms } : {}), ...(sms?.ok ? { smsConsentBasis: sms.consentBasis, matchedCustomerIds: sms.matchedCustomerIds } : {}), ...(email && !email.ok ? { emailBlocked: email } : {}) };
 }
-const gateOffYardFindingBlock = (isScheduledRun, reviewedMessages) => (featureGates.fieldFindingEstimatePhotosLive() !== true && (isScheduledRun || hasReviewedYardFindingCopy(reviewedMessages)) ? { ok: false, code: 'YARD_FINDING_GATE_OFF', reason: 'Yard-finding photo/follow-up gate is turned off; review this estimate again before sending.' } : null);
+const gateOffYardFindingBlock = (isScheduledRun, reviewedMessages) => (!gateLive() && (isScheduledRun || hasReviewedYardFindingCopy(reviewedMessages)) ? { ok: false, code: 'YARD_FINDING_GATE_OFF', reason: 'Yard-finding photo/follow-up gate is turned off; review this estimate again before sending.' } : null);
 const isProposalEstimate = (est) => parseJson(est?.estimate_data)?.proposal?.enabled === true;
 function staticYardFindingSendBlock(estimate, isScheduledRun, reviewedMessages) {
   if (isProposalEstimate(estimate)) return { ok: false, code: 'YARD_FINDING_PROPOSAL_UNSUPPORTED', reason: 'Yard-finding quotes cannot be sent as commercial proposals.' };
@@ -318,7 +320,7 @@ async function evaluateYardFindingSendGuards(knex, estimate, opts = {}) {
 const previewSmsFields = (sms) => (sms ? { marketingSmsEligible: sms.ok, marketingSmsBlockReason: sms.ok ? null : sms.reason } : {});
 async function buildYardFindingSendPreview(knex, estimate, { now = new Date() } = {}) {
   if (!isYardFindingEstimate(estimate)) return null;
-  const [gateMode, flag] = [featureGates.fieldFindingEstimatePhotosMode(), getFieldSpotFlag(estimate) || {}];
+  const [gateMode, flag] = [gateModeOf(), getFieldSpotFlag(estimate) || {}];
   const live = gateMode !== 'off';
   const photoKey = flag.photoRemoved === true ? null : safeFieldFindingPhotoKey(flag.photoKey, flag.serviceId);
   const [thirdPartyPayerWarning, sms, photoUrl] = await Promise.all([
