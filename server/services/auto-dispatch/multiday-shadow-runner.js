@@ -74,17 +74,31 @@ function lookupSeriesNeighbors(row, neighborMap) {
   return { ok: false, neighbors: null };
 }
 
-function buildBounds(row, { anchorMap, neighborMap, todayEt }) {
+function effectiveFloorDate(todayEt, config) {
+  const legacyDays = (!config.flexTier && !config.routeTiers) ? config.lockWindowDays + 1 : 0;
+  return shiftDateStr(todayEt, Math.max(routeTiers.MIN_DESTINATION_DAYS_OUT, legacyDays));
+}
+
+function blockedByRouteTier(orig, todayEt, config) {
+  if (config.flexTier || !config.routeTiers) return false;
+  return (routeTiers.daysBetween(todayEt, orig) ?? 0) < routeTiers.TIER2_MIN_DAYS_OUT;
+}
+
+function clampDayMoveSpan(row, win, orig, floor) {
+  if (!win || !win.dateFrom || !win.dateTo) return null;
+  if (win.dateFrom === orig && win.dateTo === orig) return null;
+  const clamped = clampHardDateBounds(row, win.dayMoveFrom || win.dateFrom, win.dayMoveTo || win.dateTo);
+  const minDate = clamped.dateFrom > floor ? clamped.dateFrom : floor;
+  return clamped.dateTo && minDate <= clamped.dateTo ? { minDate, maxDate: clamped.dateTo } : null;
+}
+
+function buildBounds(row, { anchorMap, neighborMap, todayEt, config }) {
   const anchor = routeTiers.resolveAnchor(row, anchorMap);
   const orig = toDateStr(row.scheduled_date);
   const { ok, neighbors } = lookupSeriesNeighbors(row, neighborMap);
-  if (!anchor || !orig || !ok) return null;
+  if (!anchor || !orig || !ok || blockedByRouteTier(orig, todayEt, config)) return null;
   const win = flexTier.flexTierMoveWindow({ origDate: orig, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.flexRadiusDaysFor(row) });
-  if (!win || !win.dateFrom || !win.dateTo || (win.dateFrom === orig && win.dateTo === orig)) return null;
-  const clamped = clampHardDateBounds(row, win.dayMoveFrom || win.dateFrom, win.dayMoveTo || win.dateTo);
-  const floor = shiftDateStr(todayEt, routeTiers.MIN_DESTINATION_DAYS_OUT);
-  const minDate = clamped.dateFrom && clamped.dateFrom > floor ? clamped.dateFrom : floor;
-  return clamped.dateTo && minDate <= clamped.dateTo ? { minDate, maxDate: clamped.dateTo } : null;
+  return clampDayMoveSpan(row, win, orig, effectiveFloorDate(todayEt, config));
 }
 
 function withinOwnFreeze(row, nowDate) {
@@ -99,7 +113,13 @@ function rowBaseLocked(row, guards) {
   if (row.auto_dispatch_locked || row.auto_dispatch_excluded || row.customer_asked_time) return true;
   if (row.customer_pick_by && new Date(row.customer_pick_by).getTime() > guards.nowDate.getTime()) return true;
   if (isAssessmentVisit(row) || withinOwnFreeze(row, guards.nowDate)) return true;
-  return !isEligibleForAutoDispatch(row, { today: guards.todayEt, lockBoundary: guards.todayEt, guardMode: 'flex' }).eligible;
+  return !isEligibleForAutoDispatch(row, {
+    today: guards.todayEt,
+    lockWindowDays: guards.config.lockWindowDays,
+    lockBoundary: shiftDateStr(guards.todayEt, guards.config.lockWindowDays),
+    flexTier: { enabled: guards.config.flexTier === true },
+    routeTiers: { enabled: guards.config.routeTiers === true, today: guards.todayEt },
+  }).eligible;
 }
 
 function isRowLocked(row, guards, bounds) {

@@ -874,8 +874,8 @@ async function runMultidayShadowSafely() {
 async function runDayReplanNightlyWithAudit(runReplan) {
   // Call-time read so a Railway var flip takes effect on the next tick.
   if (require('../config/feature-gates').dayReplanMode() === 'off') {
-    await runMultidayShadowSafely();
     await triggerNightlyAuditEmail(false);
+    void runMultidayShadowSafely();
     return;
   }
   logger.info('Running: Day re-plan');
@@ -890,12 +890,12 @@ async function runDayReplanNightlyWithAudit(runReplan) {
   // once its moves commit (never send an incomplete audit from the losing worker).
   const losingWorker = outerOutcome && outerOutcome.skipped === true && outerOutcome.reason === 'lease_held';
   if (!losingWorker) {
-    await runMultidayShadowSafely();
     try {
       await triggerNightlyAuditEmail(false);
     } catch (emailErr) {
       logger.error(`[auto-dispatch-audit] cron failed: ${emailErr.message}`);
     }
+    void runMultidayShadowSafely();
   }
   if (replanErr) throw replanErr;
 }

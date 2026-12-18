@@ -71,9 +71,9 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
           technicians: [{ id: 'tech-1', name: 'Adam', shift_start: '08:00', shift_end: '17:00', work_days: [3, 4, 5, 6, 0] }],
           scheduled_services: [
             {
-              id: 'assess-1', scheduled_date: '2026-12-24', window_start: '09:00', window_end: '11:00',
+              id: 'assess-1', status: 'confirmed', scheduled_date: '2026-12-24', window_start: '09:00', window_end: '11:00',
               technician_id: 'tech-1', customer_id: 'c-1', property_id: 'prop-2', lat: 27.588, lng: -82.426,
-              service_type: 'Custom Consult Name', catalog_service_key: 'lawn_inspection', is_recurring: false,
+              service_type: 'Custom Consult Name', catalog_service_key: 'lawn_inspection', is_recurring: true, customer_active: true,
             },
           ],
           property_preferences: [{ customer_id: 'c-1', preferred_day: 'thursday', mowing_days: 'wednesday' }],
