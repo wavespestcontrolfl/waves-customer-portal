@@ -32,7 +32,7 @@ function mergeMoneyWarnings(prev, incoming) {
 }
 
 /** Encapsulates SMS dictation, cursor insertion, paragraph breaks, Undo, money warnings, and "send now". */
-export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody }) {
+export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled = false }) {
   const [undo, setUndo] = useState(null);
   const [money, setMoney] = useState(null);
   const [voiceSendConfirm, setVoiceSendConfirm] = useState(false);
@@ -56,9 +56,10 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   }, [setMsgBody, smsComposerRef]);
 
   const insertParagraphBreak = useCallback(() => {
+    if (disabled) return;
     setVoiceSendConfirm(false);
     insertAtCursor("\n\n", { moveCaret: true });
-  }, [insertAtCursor]);
+  }, [disabled, insertAtCursor]);
 
   const clearTransient = useCallback(() => {
     setUndo(null);
@@ -93,6 +94,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     money,
     voiceSendConfirm,
     insertParagraphBreak,
+    breakDisabled: Boolean(disabled),
     clearTransient,
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => {
@@ -153,10 +155,10 @@ function MoneyWarningBanner({ money, busy, onDismiss, onApply }) {
 }
 
 /** Spoken-money warning, 1-tap voice "send now" confirm bar, and Undo/Raw links for SMS dictation. */
-export default function SmsDictationAssist({ dict, msgBody, nameCheck, busyFlags, onConfirmVoiceSend }) {
+export default function SmsDictationAssist({ dict, msgBody, nameCheck, busyFlags, sendTiming = "now", onConfirmVoiceSend }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
   const { money, undo, voiceSendConfirm, dismissMoney, applyMoneyChange, cancelVoiceSend, useRaw, undoLast } = dict;
-  const showSendConfirm = Boolean(voiceSendConfirm && String(msgBody || "").trim() && !nameCheck?.fix);
+  const showSendConfirm = Boolean(voiceSendConfirm && sendTiming === "now" && String(msgBody || "").trim() && !nameCheck?.fix);
 
   return (
     <>
