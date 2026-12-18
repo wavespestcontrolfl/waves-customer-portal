@@ -1610,6 +1610,79 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       ]);
       expect(nightlyAuditEmail._private.dedupeOverlaps(missingCoordCoVisit)).toHaveLength(1);
       expect(missingCoordCoVisit.every((r) => r.physical_hour_ok === false)).toBe(true);
+
+      // Shared stale visit_id across conflicting property_ids reports their real 09:00 conflict and does NOT invent a 10:00 conflict
+      const staleVisitConflictProps = findScheduledOverlaps([
+        {
+          id: 'sv-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          visit_id: 'vis-stale', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sv-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+          visit_id: 'vis-stale', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'sv-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-C',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(staleVisitConflictProps).toHaveLength(1);
+      expect(staleVisitConflictProps[0]).toMatchObject({ id_a: 'sv-1', id_b: 'sv-2' });
+
+      // Stale frozen visit_id with disconnected windows (09:00-10:00 and 14:00-15:00) must NOT sum durations into 10:00
+      const disconnectedVisit = findScheduledOverlaps([
+        {
+          id: 'dv-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          visit_id: 'vis-disc', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dv-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          visit_id: 'vis-disc', status: 'confirmed', window_start: '14:00:00', window_end: '15:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+        },
+        {
+          id: 'dv-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-B',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00',
+          estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+        },
+      ]);
+      expect(disconnectedVisit).toHaveLength(0);
+
+      // Connected same-property co-visit chain (09:00-11:00, 10:00-12:00, 11:00-12:00) vs 13:00 yields 1 deduped alert in all 6 route orders
+      const chA = {
+        id: 'ch-1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+        visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '11:00:00',
+        estimated_duration_minutes: 120, customer_name: 'Avery Vance',
+      };
+      const chB = {
+        id: 'ch-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+        visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '12:00:00',
+        estimated_duration_minutes: 120, customer_name: 'Avery Vance',
+      };
+      const chC = {
+        id: 'ch-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+        visit_id: null, status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00',
+        estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+      };
+      const chOther = {
+        id: 'ch-13', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+        visit_id: null, route_order: 4, status: 'confirmed', window_start: '13:00:00', window_end: '14:00:00',
+        estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+      };
+      const chainOrders = [
+        [chA, chB, chC], [chA, chC, chB], [chB, chA, chC],
+        [chB, chC, chA], [chC, chA, chB], [chC, chB, chA],
+      ];
+      for (const order of chainOrders) {
+        const tagged = order.map((s, idx) => ({ ...s, route_order: idx + 1 }));
+        const deduped = nightlyAuditEmail._private.dedupeOverlaps(findScheduledOverlaps([...tagged, chOther]));
+        expect(deduped).toHaveLength(1);
+        expect(deduped[0]).toMatchObject({ cust_a: 'Avery Vance', cust_b: 'Riley Chen' });
+      }
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
