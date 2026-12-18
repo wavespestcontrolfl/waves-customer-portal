@@ -620,12 +620,12 @@ function callerNameKey(extractionRaw) {
 // (`live`), so a lead row is never named as an account and never makes a
 // unique account look ambiguous.
 // Returns { namesakes: Map(call id -> Set(customer id)), accounts: Map(customer id -> row) }.
-async function loadNamesakeAccounts(misses) {
+async function loadNamesakeAccounts(misses, conn = db) {
   const namesakes = new Map();
   const accounts = new Map();
   const linkedIds = [...new Set(misses.map((m) => m.call.customer_id).filter(Boolean))];
   const linked = linkedIds.length
-    ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name')
+    ? await conn('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name')
     : [];
   const linkedKey = new Map(linked.map((c) => [c.id, nameKey(c.first_name, c.last_name)]));
   const keyByCall = new Map();
@@ -638,7 +638,7 @@ async function loadNamesakeAccounts(misses) {
   const keys = [...new Set([...keyByCall.values()].map((k) => k.unsplit || unsplitKey(k.split)))];
   if (!keys.length) return { namesakes, accounts };
   const squash = (col) => `lower(btrim(regexp_replace(COALESCE(${col}, ''), '\\s+', ' ', 'g')))`;
-  const rows = await db('customers')
+  const rows = await conn('customers')
     .where('active', true)
     .whereNull('deleted_at')
     .whereRaw(`(${squash('first_name')} || ' ' || ${squash('last_name')}) = ANY(?)`, [keys])
@@ -705,7 +705,7 @@ async function alreadyAlerted(dedupeKey) {
 // — and a fourth for classifyOpenBookingMiss: every visit of the call's own
 // customer and its namesakes created after the earliest call, any date, any
 // status (the "later visits").
-async function loadBookingRows(entries, namesakes) {
+async function loadBookingRows(entries, namesakes, conn = db) {
   const customerIds = evidenceCustomerIds(entries, namesakes);
   const dates = [...new Set(entries.map((m) => m.slot.dateET))];
   const callIds = entries.map((m) => m.call.id);
@@ -714,7 +714,7 @@ async function loadBookingRows(entries, namesakes) {
     .filter(Boolean)
     .map((sid) => `%Call SID: ${sid}%`);
   const earliestCallAt = new Date(Math.min(...entries.map((m) => new Date(m.call.created_at).getTime())));
-  return db('scheduled_services')
+  return conn('scheduled_services')
     .where(function bookedEvidence() {
       this.whereIn('source_call_log_id', callIds);
       const markerPatterns = [...sidPatterns, ...callIds.map((id) => `%Call ID: ${id}%`)];
@@ -733,7 +733,7 @@ async function loadBookingRows(entries, namesakes) {
     })
     .select(
       'id', 'customer_id', 'status', 'service_type', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes',
-      db.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
+      conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
     );
 }
 
@@ -1140,6 +1140,8 @@ module.exports = {
   rowCarriesCall,
   namesakeRowClearsSlot,
   loadNamesakeAccounts,
+  loadBookingRows,
+  LIVE_DECISION_SELECT,
   likelyAccountSentence,
   LOOKBACK_HOURS,
   GRACE_MINUTES,

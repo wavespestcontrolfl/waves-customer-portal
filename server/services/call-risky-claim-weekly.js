@@ -18,6 +18,7 @@ const defaultDb = require('../models/db');
 const logger = require('./logger');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isInternalTestContact } = require('./internal-test-customers');
+const { stripEmoji } = require('../utils/strip-emoji');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
 const {
   etWeekStart, etDateString, addETDays, parseETDateTime, formatETDayDate, formatETTime,
@@ -25,7 +26,7 @@ const {
 
 const KEY_PREFIX = 'call-risky-claim-weekly:';
 const CATEGORY = 'comms';
-const AREA = 'Calls';
+const AREA = 'Comms';
 const CALLS_LINK = '/admin/communications#tab=calls';
 const DETAIL_LIMIT = 10;
 const REPLACED_NOTE = "Replaced by this week's risky-claim review";
@@ -106,6 +107,17 @@ function formatClaimBullet(item) {
   return `- ${when}(${item.caller}): ${item.what} → ${item.link}`;
 }
 
+function sanitizeWhyExcerpt(text) {
+  return stripEmoji(String(text || ''))
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/[!?]+/g, '.')
+    .replace(/\.\s+(?=[A-Z])/g, '; ')
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, '')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function composeWeeklyRiskyClaims(week, { claims, upsetCount }) {
   const n = claims.length;
   const claimWord = plural(n, 'claim', 'claims');
@@ -115,7 +127,8 @@ function composeWeeklyRiskyClaims(week, { claims, upsetCount }) {
   }
 
   const extra = upsetCount > 0 ? ` (${upsetCount} upset ${plural(upsetCount, 'caller', 'callers')})` : '';
-  const rawWhy = `${n} flagged safety/guarantee ${claimWord}${extra}: ${claims[0]?.what || ''}`;
+  const excerpt = sanitizeWhyExcerpt(claims[0]?.what || '');
+  const rawWhy = `${n} flagged safety/guarantee ${claimWord}${extra}${excerpt ? `: ${excerpt}` : ''}`;
   const why = rawWhy.length <= MAX_WHY_CHARS ? rawWhy : `${cutAtWord(rawWhy, MAX_WHY_CHARS - 1)}…`;
 
   const range = `${shortDate(week.start)} to ${shortDate(week.sunday)}`;

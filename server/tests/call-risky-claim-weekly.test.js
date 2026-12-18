@@ -6,6 +6,7 @@ jest.mock('../services/admin-alert-episodes', () => ({
 }));
 
 const episodes = require('../services/admin-alert-episodes');
+const { composeAdminAlert } = require('../services/admin-alert-compose');
 const {
   runWeeklyRiskyClaimBell,
   KEY_PREFIX,
@@ -63,7 +64,10 @@ describe('call-risky-claim-weekly', () => {
 
   test('raises ONE admin-only bell listing flagged safety claims with short names and deep links', async () => {
     episodes.openAdminAlertKeys.mockResolvedValue([`${KEY_PREFIX}2026-12-07`]);
-    const alertFn = jest.fn(async () => ({ id: 'notif-rc-1', deduped: false }));
+    const alertFn = jest.fn(async (_cat, spec) => {
+      composeAdminAlert(spec);
+      return { id: 'notif-rc-1', deduped: false };
+    });
     const conn = makeFakeConn([
       {
         id: 'call-risky-1',
@@ -114,7 +118,9 @@ describe('call-risky-claim-weekly', () => {
 
     const [category, spec, opts] = alertFn.mock.calls[0];
     expect(category).toBe('comms');
+    expect(spec.area).toBe('Comms');
     expect(spec.severity).toBe('needs-you');
+    expect(() => composeAdminAlert(spec)).not.toThrow();
     expect(spec.who).toBe('person');
     expect(spec.link).toBe('/admin/communications#tab=calls&call=call-risky-1');
     expect(opts.bell).toBe(true);
@@ -135,5 +141,22 @@ describe('call-risky-claim-weekly', () => {
     const week = _private.reportWeek(new Date('2026-12-21T12:30:00Z'));
     expect(week.start).toBe('2026-12-14');
     expect(week.sunday).toBe('2026-12-20');
+  });
+
+  test('composeWeeklyRiskyClaims sanitizes risky excerpts so composeAdminAlert never rejects them', () => {
+    const { spec } = _private.composeWeeklyRiskyClaims(
+      { start: '2026-12-14', sunday: '2026-12-20' },
+      {
+        claims: [{
+          callLogId: 'c-1',
+          createdAt: new Date('2026-12-15T15:00:00Z'),
+          caller: 'Jordan P.',
+          what: '[FLAG] 100% pet_safe! Guaranteed zero bugs on 2026-12-15. Extra sentence.',
+          link: '/admin/communications#tab=calls&call=c-1',
+        }],
+        upsetCount: 1,
+      },
+    );
+    expect(() => composeAdminAlert(spec)).not.toThrow();
   });
 });

@@ -6,9 +6,9 @@
  * Surfaces three revenue/service leaks directly on the admin Schedule page
  * (`GET /api/admin/schedule/forgotten-money`) and in one daily morning bell:
  *   1. Unclosed `on_site` past visits (started by a tech, never completed/billed).
- *   2. Dropped confirmed phone bookings (V2 confirmed call with no matching visit).
- *   3. Forgotten promised phone quotes (>24h old with no delivered estimate and no
- *      matching-line booking after the call; draft estimates still count as unsent).
+ *   2. Dropped confirmed phone bookings (reuses call-booking-miss-watchdog.js).
+ *   3. Forgotten promised phone quotes >24h (reuses call-commitments.js open
+ *      send_estimate rows + promised-estimate-watcher.js unkept legacy promises).
  *
  * Zero customer messages, zero paid API calls, zero migrations, no GATE_*.
  * Kill switch for the daily bell: FORGOTTEN_MONEY_DAILY_BELL=off (read in scheduler.js).
@@ -16,19 +16,27 @@
 
 const defaultDb = require('../models/db');
 const logger = require('./logger');
+const { isEnabled } = require('../config/feature-gates');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isInternalTestContact } = require('./internal-test-customers');
-const { firstDeliveryEvidenceMs } = require('./self-serve-estimates');
-const { lineOfV2Category, lineOfServiceName, linesOfServiceName } = require('./call-estimate-service-match');
 const { v2PrimaryLabelForCategory } = require('../utils/lead-service-interest');
 const { etDateString, parseETDateTime, formatETDayDate } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
+const {
+  computeBookingMisses,
+  classifyOpenBookingMiss,
+  loadNamesakeAccounts,
+  loadBookingRows,
+  officeClosedCall,
+  LIVE_DECISION_SELECT,
+} = require('./call-booking-miss-watchdog');
+const { listOpenCommitments, pagerRows } = require('./call-commitments');
+const { _private: { loadUnkeptPromises } } = require('./promised-estimate-watcher');
 
 const KEY_PREFIX = 'forgotten-money-daily:';
 const ALERT_CATEGORY = 'billing';
 const ALERT_AREA = 'Schedule';
-const SCHEDULE_LINK = '/admin/dispatch?tab=schedule';
 const CALL_LOOKBACK_DAYS = 14;
 const QUOTE_GRACE_HOURS = 24;
 const DEFAULT_LIMIT = 25;
@@ -52,62 +60,21 @@ function formatServiceLabel(specificName, primaryCategory, fallback = 'Service')
 }
 
 function fullDisplayName(firstName, lastName, fallback = 'Caller') {
-  const parts = [firstName, lastName].map((s) => String(s || '').trim()).filter(Boolean);
+  const parts = [firstName, lastName].map((v) => String(v || '').trim()).filter(Boolean);
   return parts.length ? parts.join(' ') : fallback;
 }
 
-// Bell detail uses first name + last initial only (never exposes full names, phones, or emails).
 function shortName(firstName, lastName, fallback = 'Caller') {
   const first = String(firstName || '').trim();
   const last = String(lastName || '').trim();
-  if (first && last) return `${first} ${last[0].toUpperCase()}.`;
-  return first || fallback;
+  if (!first) return fallback;
+  return last ? `${first} ${last[0].toUpperCase()}.` : first;
 }
 
-function callEndMsOf(row) {
-  const durMs = Math.max(0, Number(row.duration_seconds) || 0) * 1000;
-  if (row.bridged_at) return new Date(row.bridged_at).getTime() + durMs;
-  const createdMs = new Date(row.created_at).getTime();
-  return String(row.direction || '').toLowerCase() === 'inbound' ? createdMs + durMs : createdMs;
-}
-
-function askedLineOf(v2) {
-  const sr = v2?.service_request || {};
-  return lineOfV2Category(sr.primary_service_category) || lineOfServiceName(sr.specific_service_name) || null;
-}
-
-function estimateLinesOf(estimate) {
-  const lines = new Set();
-  const data = parseJson(estimate.estimate_data) || {};
-  const fromServiceType = linesOfServiceName(data.service_type || data.serviceType);
-  fromServiceType.forEach((l) => lines.add(l));
-  const rawItems = Array.isArray(data.line_items) ? data.line_items : (Array.isArray(data.items) ? data.items : []);
-  for (const item of rawItems) {
-    linesOfServiceName(item?.name || item?.description || item?.service_type).forEach((l) => lines.add(l));
-  }
-  return lines;
-}
-
-function estimateCoversCall(estimate, call, callEndMs, askedLine) {
-  const deliveredMs = firstDeliveryEvidenceMs(estimate);
-  if (deliveredMs == null || deliveredMs <= callEndMs) return false;
-  const data = parseJson(estimate.estimate_data) || {};
-  const directCallId = data?.estimatorEngine?.callLogId;
-  if (directCallId && String(directCallId) === String(call.id)) return true;
-  if (!call.customer_id || String(estimate.customer_id) !== String(call.customer_id)) return false;
-  if (!askedLine) return true;
-  const estLines = estimateLinesOf(estimate);
-  return estLines.size === 0 || estLines.has(askedLine);
-}
-
-function visitCoversQuoteCall(visit, call, callEndMs, askedLine) {
-  if (!call.customer_id || String(visit.customer_id) !== String(call.customer_id)) return false;
-  if (String(visit.status || '').toLowerCase() === 'cancelled') return false;
-  const createdMs = new Date(visit.created_at).getTime();
-  if (!Number.isFinite(createdMs) || createdMs < callEndMs - 2 * 3600 * 1000) return false;
-  if (!askedLine) return true;
-  const visitLines = linesOfServiceName(visit.service_type);
-  return visitLines.length === 0 || visitLines.includes(askedLine);
+function shortFromFull(fullName, fallback = 'Caller') {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return fallback;
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
 }
 
 function formatMoney(amount) {
@@ -134,81 +101,77 @@ async function loadStuckOnSite(conn, todayEt, limit) {
         .where('i.status', 'paid');
     })
     .orderBy('s.scheduled_date', 'desc')
-    .orderBy('s.id', 'asc')
     .select(
       's.id', 's.customer_id', 's.scheduled_date', 's.service_type', 's.estimated_price',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
-      conn.raw("(SELECT i.status FROM invoices i WHERE i.scheduled_service_id = s.id AND i.status <> 'void' ORDER BY i.created_at DESC LIMIT 1) as invoice_status"),
+      conn.raw("(SELECT i.status FROM invoices i WHERE i.scheduled_service_id = s.id AND i.status <> 'void' ORDER BY i.created_at DESC LIMIT 1) AS invoice_status"),
     );
 
   const real = rows.filter((r) => !isInternalTestContact({
-    customerId: r.customer_id, firstName: r.first_name, lastName: r.last_name, email: r.email, phone: r.phone,
+    customerId: r.customer_id,
+    firstName: r.first_name,
+    lastName: r.last_name,
+    email: r.email,
+    phone: r.phone,
   }));
 
-  let totalEstimatedUsd = 0;
-  for (const r of real) {
-    const p = Number(r.estimated_price);
-    if (Number.isFinite(p) && p > 0) totalEstimatedUsd += p;
-  }
-  totalEstimatedUsd = Math.round(totalEstimatedUsd * 100) / 100;
+  const totalEstimatedUsd = Math.round(
+    real.reduce((sum, r) => sum + (Number(r.estimated_price) || 0), 0) * 100,
+  ) / 100;
 
   const items = real.slice(0, limit).map((r) => {
-    const dt = dateOnlyString(r.scheduled_date) || String(r.scheduled_date || '').slice(0, 10);
-    const price = r.estimated_price != null && Number.isFinite(Number(r.estimated_price))
-      ? Math.round(Number(r.estimated_price) * 100) / 100 : null;
+    const dateStr = dateOnlyString(r.scheduled_date);
     return {
       id: r.id,
       customerId: r.customer_id || null,
       customerName: fullDisplayName(r.first_name, r.last_name, 'Customer'),
       shortName: shortName(r.first_name, r.last_name, 'Customer'),
-      scheduledDate: dt,
+      scheduledDate: dateStr,
       serviceType: r.service_type || 'Visit',
-      estimatedPrice: price,
+      estimatedPrice: Number(r.estimated_price) || 0,
       invoiceStatus: r.invoice_status || null,
-      link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(dt)}&appointment=${encodeURIComponent(r.id)}`,
+      link: `/admin/dispatch?date=${encodeURIComponent(dateStr || todayEt)}&visit=${encodeURIComponent(r.id)}`,
     };
   });
 
   return { totalCount: real.length, totalEstimatedUsd, items };
 }
 
-async function loadDroppedBookings(conn, since, limit) {
-  const rows = await whereNotSandboxCall(conn('call_log as cl'))
-    .leftJoin('customers as c', 'c.id', 'cl.customer_id')
-    .where('cl.created_at', '>=', since)
-    .where('cl.v2_extraction_status', 'valid')
-    .whereRaw("COALESCE(cl.processing_status, '') NOT IN ('spam', 'voicemail')")
-    .whereRaw("COALESCE(cl.ai_extraction_enriched->'meta'->>'is_spam', 'false') <> 'true'")
-    .whereRaw("COALESCE(cl.ai_extraction_enriched->'meta'->>'is_voicemail', 'false') <> 'true'")
-    .whereRaw("cl.ai_extraction_enriched->'scheduling'->>'status' = 'confirmed'")
-    .whereRaw("cl.metadata->>'held_visit_dismissed_at' IS NULL")
-    .whereNotExists(function linkedVisit() {
-      this.select(1).from('scheduled_services as ss')
-        .whereRaw('ss.source_call_log_id = cl.id')
-        .whereRaw("COALESCE(ss.status, '') <> 'cancelled'");
-    })
-    .whereNotExists(function sameCustomerVisit() {
-      this.select(1).from('scheduled_services as ss')
-        .whereNotNull('cl.customer_id')
-        .whereRaw('ss.customer_id = cl.customer_id')
-        .whereRaw("COALESCE(ss.status, '') <> 'cancelled'")
-        .whereRaw("ss.created_at >= cl.created_at - INTERVAL '2 hours'");
-    })
-    .whereNotExists(function humanDismissed() {
-      this.select(1).from('triage_items as ti')
-        .whereRaw('ti.call_log_id = cl.id')
-        .whereIn('ti.reason_code', ['auto_booking_skipped_after_approval', 'not_confirmed', 'address_unverified', 'address_unverifiable'])
-        .where('ti.resolution_source', 'human')
-        .whereIn('ti.status', ['resolved', 'dismissed']);
-    })
-    .orderBy('cl.created_at', 'desc')
+async function loadTriageByCall(conn, callIds) {
+  const byCall = new Map();
+  if (!callIds.length) return byCall;
+  const rows = await conn('triage_items')
+    .whereIn('call_log_id', callIds)
+    .select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');
+  for (const r of rows) {
+    const key = String(r.call_log_id);
+    if (!byCall.has(key)) byCall.set(key, []);
+    byCall.get(key).push(r);
+  }
+  return byCall;
+}
+
+async function loadDroppedBookings(conn, callSince, now, limit) {
+  const scanned = await whereNotSandboxCall(conn('call_log'))
+    .leftJoin('customers as c', 'c.id', 'call_log.customer_id')
+    .where('call_log.created_at', '>=', callSince)
+    .where('call_log.v2_extraction_status', 'valid')
+    .whereRaw("call_log.processing_status IS NOT NULL AND call_log.processing_status <> 'processing'")
+    .whereNotNull('call_log.ai_extraction_enriched')
+    .whereRaw("call_log.ai_extraction_enriched::text LIKE '%confirmed_start_at%'")
     .select(
-      'cl.id', 'cl.customer_id', 'cl.created_at', 'cl.from_phone', 'cl.to_phone', 'cl.direction',
-      'cl.ai_extraction_enriched',
+      'call_log.id', 'call_log.twilio_call_sid', 'call_log.customer_id', 'call_log.direction', 'call_log.created_at',
+      'call_log.from_phone', 'call_log.to_phone', 'call_log.ai_extraction_enriched',
+      'call_log.processing_status', 'call_log.processing_started_at',
+      conn.raw(LIVE_DECISION_SELECT),
+      'call_log.metadata', 'call_log.duration_seconds', 'call_log.recording_duration_seconds', 'call_log.bridged_at',
+      conn.raw("call_log.metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"),
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
     );
 
-  const real = rows.filter((r) => {
+  // Exclude office-dismissed Dispatch held rows and internal test contacts.
+  const calls = scanned.filter((r) => {
+    if (r.held_visit_dismissed_at) return false;
     const v2 = parseJson(r.ai_extraction_enriched) || {};
     const phone = String(r.direction || '').startsWith('outbound') ? r.to_phone : r.from_phone;
     return !isInternalTestContact({
@@ -220,113 +183,149 @@ async function loadDroppedBookings(conn, since, limit) {
     });
   });
 
-  const items = real.slice(0, limit).map((r) => {
-    const v2 = parseJson(r.ai_extraction_enriched) || {};
-    const first = r.first_name || v2.caller?.first_name || '';
-    const last = r.last_name || v2.caller?.last_name || '';
-    return {
+  const provisional = computeBookingMisses(calls, [], { now });
+  if (!provisional.length) return { totalCount: 0, items: [] };
+
+  const { namesakes } = await loadNamesakeAccounts(provisional, conn);
+  const [bookedRows, triageByCall] = await Promise.all([
+    loadBookingRows(provisional, namesakes, conn),
+    loadTriageByCall(conn, provisional.map((m) => m.call.id)),
+  ]);
+
+  const openMisses = computeBookingMisses(calls, bookedRows, { now, namesakes }).filter((m) => {
+    if (officeClosedCall(triageByCall.get(String(m.call.id)) || [])) return false;
+    const { verdict } = classifyOpenBookingMiss(m.call, m.slot, bookedRows, [], { now, namesakes });
+    return verdict !== 'done_other_day' && verdict !== 'past';
+  });
+
+  const items = openMisses
+    .sort((a, b) => new Date(b.call.created_at) - new Date(a.call.created_at))
+    .slice(0, limit)
+    .map(({ call: r, slot }) => {
+      const v2 = parseJson(r.ai_extraction_enriched) || {};
+      const first = r.first_name || v2.caller?.first_name || '';
+      const last = r.last_name || v2.caller?.last_name || '';
+      return {
+        callLogId: r.id,
+        customerId: r.customer_id || null,
+        callerName: fullDisplayName(first, last, 'Caller'),
+        shortName: shortName(first, last, 'Caller'),
+        callAt: r.created_at,
+        serviceName: formatServiceLabel(
+          slot.service || v2.service_request?.specific_service_name,
+          v2.service_request?.primary_service_category,
+          'Service',
+        ),
+        confirmedStartAt: v2.scheduling?.confirmed_start_at || null,
+        link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.id)}`,
+      };
+    });
+
+  return { totalCount: openMisses.length, items };
+}
+
+async function loadDraftEstimateCustomerIds(conn, customerIds, since) {
+  if (!customerIds.length) return new Set();
+  const rows = await conn('estimates')
+    .whereIn('customer_id', customerIds)
+    .whereNull('archived_at')
+    .where('status', 'draft')
+    .where('created_at', '>=', new Date(since.getTime() - 2 * 3600 * 1000))
+    .select('customer_id');
+  return new Set(rows.map((r) => String(r.customer_id)));
+}
+
+function inQuoteWindow(ts, minMs, maxMs) {
+  const ms = new Date(ts).getTime();
+  return Number.isFinite(ms) && ms >= minMs && ms <= maxMs;
+}
+
+function collectCommitmentQuotes(rows, { minMs, maxMs, now }) {
+  const byCallId = new Map();
+  for (const r of pagerRows(rows || [])) {
+    const callAt = r.call_started_at || r.created_at;
+    if (!inQuoteWindow(callAt, minMs, maxMs)) continue;
+    if (r.snoozed_until && new Date(r.snoozed_until) > now) continue;
+    const contactPhone = r.phone || (String(r.direction || '').startsWith('outbound') ? r.to_phone : r.from_phone);
+    if (isInternalTestContact({
+      customerId: r.customer_id,
+      firstName: r.customer_first_name,
+      lastName: r.customer_last_name,
+      phone: contactPhone,
+    })) continue;
+    const callKey = String(r.call_log_id);
+    if (byCallId.has(callKey)) continue;
+    byCallId.set(callKey, {
+      callLogId: r.call_log_id,
+      customerId: r.customer_id || null,
+      callerName: fullDisplayName(r.customer_first_name, r.customer_last_name, 'Caller'),
+      shortName: shortName(r.customer_first_name, r.customer_last_name, 'Caller'),
+      callAt,
+      serviceName: String(r.summary || '').trim() || 'Quote',
+      link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.call_log_id)}`,
+    });
+  }
+  return byCallId;
+}
+
+async function mergeLegacyQuotes(conn, legacyRows, byCallId, { minMs, maxMs }) {
+  const legacyFiltered = (legacyRows || []).filter((r) => (
+    inQuoteWindow(r.created_at, minMs, maxMs)
+    && !byCallId.has(String(r.id))
+    && !isInternalTestContact({ customerId: r.customer_id, firstName: r.customer_name, phone: r.from_phone })
+  ));
+  if (!legacyFiltered.length) return;
+  const legacyTriage = await loadTriageByCall(conn, legacyFiltered.map((r) => r.id));
+  for (const r of legacyFiltered) {
+    const quoteCards = (legacyTriage.get(String(r.id)) || []).filter((t) => t.reason_code === 'quote_promised');
+    if (officeClosedCall(quoteCards)) continue;
+    const callerName = String(r.customer_name || '').trim() || 'Caller';
+    byCallId.set(String(r.id), {
       callLogId: r.id,
       customerId: r.customer_id || null,
-      callerName: fullDisplayName(first, last, 'Caller'),
-      shortName: shortName(first, last, 'Caller'),
+      callerName,
+      shortName: shortFromFull(callerName, 'Caller'),
       callAt: r.created_at,
-      serviceName: formatServiceLabel(v2.service_request?.specific_service_name, v2.service_request?.primary_service_category, 'Service'),
-      confirmedStartAt: v2.scheduling?.confirmed_start_at || null,
+      serviceName: 'Quote',
       link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.id)}`,
-    };
-  });
-
-  return { totalCount: real.length, items };
+    });
+  }
 }
 
-function isRealCallerRow(r) {
-  const v2 = parseJson(r.ai_extraction_enriched) || {};
-  const phone = String(r.direction || '').startsWith('outbound') ? r.to_phone : r.from_phone;
-  return !isInternalTestContact({
-    customerId: r.customer_id,
-    firstName: r.first_name || v2.caller?.first_name,
-    lastName: r.last_name || v2.caller?.last_name,
-    email: r.email || v2.caller?.email,
-    phone: r.phone || phone,
-  });
-}
+async function loadForgottenQuotes(conn, callSince, quoteBefore, now, limit) {
+  const [commitmentRows, legacyRows] = await Promise.all([
+    isEnabled('callCommitments')
+      ? listOpenCommitments(conn, {
+        party: 'waves',
+        kind: 'send_estimate',
+        activeSince: callSince,
+        limit: 200,
+        includeHints: false,
+        prepare: false,
+        now,
+      })
+      : [],
+    loadUnkeptPromises(conn),
+  ]);
 
-function hasRecentDraftEstimate(estimates, r) {
-  if (!r.customer_id) return false;
-  const minMs = new Date(r.created_at).getTime() - 2 * 3600 * 1000;
-  return estimates.some((e) => (
-    String(e.customer_id) === String(r.customer_id)
-    && String(e.status || '').toLowerCase() === 'draft'
-    && new Date(e.created_at).getTime() >= minMs
-  ));
-}
+  const windowBounds = { minMs: callSince.getTime(), maxMs: quoteBefore.getTime(), now };
+  const byCallId = collectCommitmentQuotes(commitmentRows, windowBounds);
+  await mergeLegacyQuotes(conn, legacyRows, byCallId, windowBounds);
 
-function toForgottenQuoteItem(r, estimates) {
-  const v2 = parseJson(r.ai_extraction_enriched) || {};
-  const first = r.first_name || v2.caller?.first_name || '';
-  const last = r.last_name || v2.caller?.last_name || '';
+  const ordered = [...byCallId.values()].sort((a, b) => new Date(b.callAt) - new Date(a.callAt));
+  const page = ordered.slice(0, limit);
+  const draftCustIds = await loadDraftEstimateCustomerIds(
+    conn,
+    [...new Set(page.map((p) => p.customerId).filter(Boolean))],
+    callSince,
+  );
   return {
-    callLogId: r.id,
-    customerId: r.customer_id || null,
-    callerName: fullDisplayName(first, last, 'Caller'),
-    shortName: shortName(first, last, 'Caller'),
-    callAt: r.created_at,
-    serviceCategory: v2.service_request?.primary_service_category || null,
-    serviceName: formatServiceLabel(v2.service_request?.specific_service_name, v2.service_request?.primary_service_category, 'Quote'),
-    hasDraftEstimate: hasRecentDraftEstimate(estimates, r),
-    link: `/admin/communications#tab=calls&call=${encodeURIComponent(r.id)}`,
+    totalCount: ordered.length,
+    items: page.map((item) => ({
+      ...item,
+      hasDraftEstimate: Boolean(item.customerId && draftCustIds.has(String(item.customerId))),
+    })),
   };
-}
-
-async function loadForgottenQuotes(conn, since, before, limit) {
-  const candidates = await whereNotSandboxCall(conn('call_log as cl'))
-    .leftJoin('customers as c', 'c.id', 'cl.customer_id')
-    .where('cl.created_at', '>=', since)
-    .where('cl.created_at', '<=', before)
-    .where('cl.v2_extraction_status', 'valid')
-    .whereRaw("COALESCE(cl.processing_status, '') NOT IN ('spam', 'voicemail')")
-    .whereRaw("COALESCE(cl.ai_extraction_enriched->'meta'->>'is_spam', 'false') <> 'true'")
-    .whereRaw("COALESCE(cl.ai_extraction_enriched->'meta'->>'is_voicemail', 'false') <> 'true'")
-    .whereRaw("cl.ai_extraction_enriched->'service_request'->>'quote_promised' = 'true'")
-    .whereNotExists(function humanHandled() {
-      this.select(1).from('triage_items as ti')
-        .whereRaw('ti.call_log_id = cl.id')
-        .where('ti.reason_code', 'quote_promised')
-        .where('ti.resolution_source', 'human')
-        .whereIn('ti.status', ['resolved', 'dismissed']);
-    })
-    .orderBy('cl.created_at', 'desc')
-    .select(
-      'cl.id', 'cl.customer_id', 'cl.created_at', 'cl.bridged_at', 'cl.duration_seconds',
-      'cl.direction', 'cl.from_phone', 'cl.to_phone', 'cl.ai_extraction_enriched',
-      'c.first_name', 'c.last_name', 'c.email', 'c.phone',
-    );
-
-  const filtered = candidates.filter(isRealCallerRow);
-  if (!filtered.length) return { totalCount: 0, items: [] };
-
-  const custIds = [...new Set(filtered.map((r) => r.customer_id).filter(Boolean))];
-  const [estimates, visits] = custIds.length
-    ? await Promise.all([
-      conn('estimates').whereIn('customer_id', custIds).whereNull('archived_at')
-        .select('id', 'customer_id', 'status', 'source', 'created_at', 'sent_at', 'viewed_at', 'accepted_at', 'estimate_data'),
-      conn('scheduled_services').whereIn('customer_id', custIds)
-        .where('created_at', '>=', new Date(since.getTime() - 2 * 3600 * 1000))
-        .whereRaw("COALESCE(status, '') <> 'cancelled'")
-        .select('id', 'customer_id', 'service_type', 'status', 'created_at'),
-    ])
-    : [[], []];
-
-  const owed = filtered
-    .filter((r) => {
-      const callEndMs = callEndMsOf(r);
-      const askedLine = askedLineOf(parseJson(r.ai_extraction_enriched) || {});
-      return !estimates.some((e) => estimateCoversCall(e, r, callEndMs, askedLine))
-        && !visits.some((v) => visitCoversQuoteCall(v, r, callEndMs, askedLine));
-    })
-    .map((r) => toForgottenQuoteItem(r, estimates));
-
-  return { totalCount: owed.length, items: owed.slice(0, limit) };
 }
 
 /**
@@ -340,8 +339,8 @@ async function getForgottenMoneySnapshot({ conn = defaultDb, now = new Date(), l
 
   const [stuckOnSite, droppedBookings, forgottenQuotes] = await Promise.all([
     loadStuckOnSite(conn, todayEt, safeLimit),
-    loadDroppedBookings(conn, callSince, safeLimit),
-    loadForgottenQuotes(conn, callSince, quoteBefore, safeLimit),
+    loadDroppedBookings(conn, callSince, now, safeLimit),
+    loadForgottenQuotes(conn, callSince, quoteBefore, now, safeLimit),
   ]);
 
   const totalCount = stuckOnSite.totalCount + droppedBookings.totalCount + forgottenQuotes.totalCount;
@@ -371,29 +370,22 @@ function buildDailyBellSpec(snapshot) {
   if (`${ALERT_AREA} — ${action}`.length > MAX_HEADLINE_CHARS) {
     throw new Error('forgotten money bell headline too long');
   }
-  const rawWhy = `${parts.join('; ')}.`;
-  const why = rawWhy.length <= MAX_WHY_CHARS ? rawWhy : `${cutAtWord(rawWhy.replace(/\.$/, ''), MAX_WHY_CHARS - 1)}.`;
+  const rawWhy = parts.join('; ');
+  const why = rawWhy.length <= MAX_WHY_CHARS ? rawWhy : `${cutAtWord(rawWhy, MAX_WHY_CHARS - 1)}…`;
 
-  const lines = [`Daily forgotten-money list for ${shortDateEt(snapshot.asOfDateEt)} (read-only; nothing texted or billed):`];
-  if (stuckOnSiteCount) {
-    const shown = snapshot.stuckOnSite.slice(0, DETAIL_LIMIT)
-      .map((r) => `${r.shortName} (${shortDateEt(r.scheduledDate)}, ${r.serviceType}${r.estimatedPrice ? `, ${formatMoney(r.estimatedPrice)}` : ''})`);
-    const more = stuckOnSiteCount > shown.length ? ` +${stuckOnSiteCount - shown.length} more` : '';
-    lines.push(`Unclosed on-site visits (${stuckOnSiteCount}, ${formatMoney(stuckOnSiteUsd)}): ${shown.join('; ')}${more}.`);
+  const lines = [
+    `Daily forgotten-money list as of ${shortDateEt(snapshot.asOfDateEt)}.`,
+    ...parts.map((p) => `- ${p}`),
+  ];
+  for (const v of snapshot.stuckOnSite.slice(0, DETAIL_LIMIT)) {
+    lines.push(`- Unclosed on-site: ${v.shortName} (${shortDateEt(v.scheduledDate)}, ${formatMoney(v.estimatedPrice)})`);
   }
-  if (droppedBookingsCount) {
-    const shown = snapshot.droppedBookings.slice(0, DETAIL_LIMIT)
-      .map((r) => `${r.shortName} (${r.serviceName})`);
-    const more = droppedBookingsCount > shown.length ? ` +${droppedBookingsCount - shown.length} more` : '';
-    lines.push(`Dropped confirmed phone bookings (${droppedBookingsCount}): ${shown.join('; ')}${more}.`);
+  for (const b of snapshot.droppedBookings.slice(0, DETAIL_LIMIT)) {
+    lines.push(`- Dropped booking: ${b.shortName} (${b.serviceName})`);
   }
-  if (forgottenQuotesCount) {
-    const shown = snapshot.forgottenQuotes.slice(0, DETAIL_LIMIT)
-      .map((r) => `${r.shortName} (${r.serviceName}${r.hasDraftEstimate ? ', draft unsent' : ''})`);
-    const more = forgottenQuotesCount > shown.length ? ` +${forgottenQuotesCount - shown.length} more` : '';
-    lines.push(`Forgotten phone quotes >24h (${forgottenQuotesCount}): ${shown.join('; ')}${more}.`);
+  for (const q of snapshot.forgottenQuotes.slice(0, DETAIL_LIMIT)) {
+    lines.push(`- Unsent quote: ${q.shortName} (${q.serviceName}${q.hasDraftEstimate ? ', draft unsent' : ''})`);
   }
-  lines.push(`Open Schedule: ${SCHEDULE_LINK}`);
 
   return {
     spec: {
@@ -401,7 +393,7 @@ function buildDailyBellSpec(snapshot) {
       action,
       why,
       severity: 'needs-you',
-      link: SCHEDULE_LINK,
+      link: `/admin/dispatch?date=${encodeURIComponent(snapshot.asOfDateEt)}`,
       subject: { type: 'check', id: 'forgotten-money-daily' },
       doneWhen: 'reviewed',
       who: 'person',
@@ -410,58 +402,55 @@ function buildDailyBellSpec(snapshot) {
   };
 }
 
-async function closePriorBells(conn, now, keepKey, resolution) {
+async function closePriorKeys(conn, now, keepKey, status, resolution) {
   const episodes = require('./admin-alert-episodes');
-  const keys = (await episodes.openAdminAlertKeys(conn, KEY_PREFIX)).filter((k) => !keepKey || k < keepKey);
+  const keys = (await episodes.openAdminAlertKeys(conn, KEY_PREFIX))
+    .filter((k) => !keepKey || k < keepKey);
   if (!keys.length) return 0;
-  return Number(await episodes.closeAdminAlertKeys(conn, keys, 'replaced', { now, resolution })) || 0;
+  return Number(await episodes.closeAdminAlertKeys(conn, keys, status, { now, resolution })) || 0;
 }
 
 /**
- * Daily 7:25 AM ET cron entry point. Quiet when zero items exist.
+ * Daily morning admin bell entry point. Quiet when nothing is open; closes
+ * any standing forgotten-money row once the list clears.
  */
-async function runForgottenMoneyBell({ conn = defaultDb, now = new Date(), alertFn = raiseAdminAlert } = {}) {
-  const snapshot = await getForgottenMoneySnapshot({ conn, now, limit: DEFAULT_LIMIT });
+async function runForgottenMoneyBell({ conn = defaultDb, now = new Date(), raise = raiseAdminAlert } = {}) {
+  const snapshot = await getForgottenMoneySnapshot({ conn, now, limit: DETAIL_LIMIT });
+  const dedupeKey = `${KEY_PREFIX}${snapshot.asOfDateEt}`;
+
   if (snapshot.totalCount === 0) {
-    await closePriorBells(conn, now, null, CLEARED_NOTE);
+    const closed = await closePriorKeys(conn, now, null, 'cleared', CLEARED_NOTE);
     logger.info(`[forgotten-money-net] ${snapshot.asOfDateEt}: 0 items (clean)`);
-    return { total: 0, outcome: 'clean' };
+    return { dateEt: snapshot.asOfDateEt, total: 0, outcome: 'clean', closed };
   }
 
   const { spec, detail } = buildDailyBellSpec(snapshot);
-  const dedupeKey = `${KEY_PREFIX}${snapshot.asOfDateEt}`;
-  const result = await alertFn(ALERT_CATEGORY, spec, {
+  const created = await raise(ALERT_CATEGORY, spec, {
     dedupeKey,
-    bell: true,
     detail,
     metadata: {
-      forgottenMoneyDaily: true,
-      dateEt: snapshot.asOfDateEt,
-      summary: snapshot.summary,
+      as_of_date_et: snapshot.asOfDateEt,
+      ...snapshot.summary,
     },
   });
-  if (!result) throw new Error('forgotten money daily bell was not written');
-
-  let outcome = 'raised';
-  if (result.suppressed) outcome = 'suppressed';
-  else if (result.deduped) outcome = 'unchanged';
-
-  if (outcome !== 'suppressed') await closePriorBells(conn, now, dedupeKey, REPLACED_NOTE);
+  if (!created || (created.id == null && !created.suppressed)) {
+    throw new Error(`[forgotten-money-net] notification insert failed for ${dedupeKey}`);
+  }
+  const closed = await closePriorKeys(conn, now, dedupeKey, 'replaced', REPLACED_NOTE);
+  const outcome = created.deduped ? 'deduped' : (created.suppressed ? 'silenced' : 'raised');
   logger.info(`[forgotten-money-net] ${snapshot.asOfDateEt}: ${snapshot.totalCount} item(s) (${outcome})`);
-  return { total: snapshot.totalCount, summary: snapshot.summary, outcome };
+  return { dateEt: snapshot.asOfDateEt, total: snapshot.totalCount, outcome, closed };
 }
 
 module.exports = {
   getForgottenMoneySnapshot,
   runForgottenMoneyBell,
-  KEY_PREFIX,
   _private: {
-    askedLineOf,
-    estimateCoversCall,
-    visitCoversQuoteCall,
+    KEY_PREFIX,
+    CALL_LOOKBACK_DAYS,
+    QUOTE_GRACE_HOURS,
     buildDailyBellSpec,
-    shortName,
     formatMoney,
-    callEndMsOf,
+    formatServiceLabel,
   },
 };

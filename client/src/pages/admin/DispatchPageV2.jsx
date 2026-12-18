@@ -2169,6 +2169,9 @@ export default function DispatchPageV2({
         document.body,
       )}
 
+      {/* Daily forgotten-money net is admin-only and visible in both Day and Week schedule views. */}
+      <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
+
       {/* Recurring-series alerts are office-only on the server. */}
       {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
@@ -2210,7 +2213,6 @@ export default function DispatchPageV2({
               technicianId: row.technicianId, estimatedDuration: row.estimatedDuration, heldAt: row.heldAt,
             })} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
-          <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
           <CalendarRemindersStrip
             date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
             refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}

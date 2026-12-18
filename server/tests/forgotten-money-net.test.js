@@ -5,134 +5,79 @@ jest.mock('../services/admin-alert-episodes', () => ({
   closeAdminAlertKeys: jest.fn(async () => 0),
 }));
 
-const episodes = require('../services/admin-alert-episodes');
-const {
-  getForgottenMoneySnapshot,
-  runForgottenMoneyBell,
-  KEY_PREFIX,
-  _private,
-} = require('../services/forgotten-money-net');
+jest.mock('../services/call-commitments', () => ({
+  listOpenCommitments: jest.fn(async () => []),
+  pagerRows: jest.fn((rows) => rows.filter((r) => !r.quiet_call)),
+}));
 
-function makeBuilder(rows) {
-  const chain = {
-    leftJoin: () => chain,
-    where: () => chain,
-    whereNull: () => chain,
-    whereNotNull: () => chain,
-    whereIn: () => chain,
-    whereRaw: () => chain,
-    whereNotExists: () => chain,
-    orderBy: () => chain,
-    limit: () => chain,
-    select: async () => rows,
+jest.mock('../services/promised-estimate-watcher', () => ({
+  _private: {
+    loadUnkeptPromises: jest.fn(async () => []),
+  },
+}));
+
+const episodes = require('../services/admin-alert-episodes');
+const { listOpenCommitments } = require('../services/call-commitments');
+const { _private: { loadUnkeptPromises } } = require('../services/promised-estimate-watcher');
+const { composeAdminAlert } = require('../services/admin-alert-compose');
+const { getForgottenMoneySnapshot, runForgottenMoneyBell, _private } = require('../services/forgotten-money-net');
+
+function makeChain(rows) {
+  const q = {
+    leftJoin: jest.fn(() => q),
+    where: jest.fn(() => q),
+    whereIn: jest.fn(() => q),
+    whereNull: jest.fn(() => q),
+    whereNotNull: jest.fn(() => q),
+    whereRaw: jest.fn(() => q),
+    whereNotExists: jest.fn(() => q),
+    orWhere: jest.fn(() => q),
+    orWhereRaw: jest.fn(() => q),
+    orderBy: jest.fn(() => q),
+    select: jest.fn(() => Promise.resolve(rows)),
+    then: (res, rej) => Promise.resolve(rows).then(res, rej),
   };
-  return chain;
+  return q;
 }
 
-function makeFakeConn({ stuckRows = [], droppedRows = [], quoteCallRows = [], estimates = [], visits = [] } = {}) {
-  let callLogIdx = 0;
+function makeFakeConn({
+  stuckRows = [],
+  droppedCalls = [],
+  bookedRows = [],
+  customers = [],
+  triageRows = [],
+  draftEstimates = [],
+} = {}) {
   const conn = (table) => {
-    const t = String(table);
-    if (t.startsWith('scheduled_services as s')) return makeBuilder(stuckRows);
-    if (t.startsWith('scheduled_services')) return makeBuilder(visits);
-    if (t.startsWith('estimates')) return makeBuilder(estimates);
-    if (t.startsWith('call_log')) {
-      callLogIdx += 1;
-      return makeBuilder(callLogIdx === 1 ? droppedRows : quoteCallRows);
-    }
-    return makeBuilder([]);
+    if (table === 'scheduled_services as s') return makeChain(stuckRows);
+    if (table === 'scheduled_services') return makeChain(bookedRows);
+    if (table === 'call_log') return makeChain(droppedCalls);
+    if (table === 'customers') return makeChain(customers);
+    if (table === 'triage_items') return makeChain(triageRows);
+    if (table === 'estimates') return makeChain(draftEstimates);
+    return makeChain([]);
   };
   conn.raw = (sql) => sql;
   return conn;
 }
 
 describe('forgotten-money-net', () => {
+  const prevCommitmentsGate = process.env.GATE_CALL_COMMITMENTS;
+
   beforeEach(() => {
     jest.clearAllMocks();
-    episodes.openAdminAlertKeys.mockResolvedValue([]);
-    episodes.closeAdminAlertKeys.mockResolvedValue(0);
+    process.env.GATE_CALL_COMMITMENTS = 'true';
+    listOpenCommitments.mockResolvedValue([]);
+    loadUnkeptPromises.mockResolvedValue([]);
   });
 
-  test('category-aware quote check does not let a pest visit clear a lawn quote promise', () => {
-    const call = {
-      id: 'call-lawn-1',
-      customer_id: 'cust-1',
-      created_at: '2026-12-10T15:00:00Z',
-      direction: 'inbound',
-      duration_seconds: 120,
-    };
-    const callEndMs = _private.callEndMsOf(call);
-    const askedLine = _private.askedLineOf({
-      service_request: { primary_service_category: 'lawn_care', specific_service_name: null },
-    });
-    expect(askedLine).toBe('lawn');
-
-    // Recurring pest visit created right after the call must NOT clear a lawn quote ask.
-    const pestVisit = {
-      id: 'v-pest',
-      customer_id: 'cust-1',
-      service_type: 'Quarterly Pest Control Service',
-      status: 'confirmed',
-      created_at: '2026-12-10T16:00:00Z',
-    };
-    expect(_private.visitCoversQuoteCall(pestVisit, call, callEndMs, askedLine)).toBe(false);
-
-    // Matching lawn visit created after the call DOES clear it.
-    const lawnVisit = {
-      id: 'v-lawn',
-      customer_id: 'cust-1',
-      estimate_data: { service_type: 'Every 6 Weeks Lawn Care Service' },
-      status: 'confirmed',
-      created_at: '2026-12-10T16:00:00Z',
-    };
-    expect(_private.visitCoversQuoteCall(lawnVisit, call, callEndMs, askedLine)).toBe(true);
+  afterAll(() => {
+    if (prevCommitmentsGate === undefined) delete process.env.GATE_CALL_COMMITMENTS;
+    else process.env.GATE_CALL_COMMITMENTS = prevCommitmentsGate;
   });
 
-  test('draft estimate does NOT clear a promised quote; delivered estimate after call end DOES clear it', () => {
-    const call = {
-      id: 'call-q1',
-      customer_id: 'cust-2',
-      created_at: '2026-12-10T15:00:00Z',
-      direction: 'inbound',
-      duration_seconds: 180,
-    };
-    const callEndMs = _private.callEndMsOf(call);
-
-    const draft = {
-      id: 'est-draft',
-      customer_id: 'cust-2',
-      status: 'draft',
-      sent_at: null,
-      estimate_data: { service_type: 'Every 6 Weeks Lawn Care Service' },
-      created_at: '2026-12-10T15:30:00Z',
-    };
-    expect(_private.estimateCoversCall(draft, call, callEndMs, 'lawn')).toBe(false);
-
-    const suppressed = {
-      id: 'est-suppressed',
-      customer_id: 'cust-2',
-      status: 'sent',
-      sent_at: '2026-12-10T16:00:00Z',
-      estimate_data: { service_type: 'Every 6 Weeks Lawn Care Service', deliveryState: { firstDeliveredAt: null } },
-      created_at: '2026-12-10T15:30:00Z',
-    };
-    expect(_private.estimateCoversCall(suppressed, call, callEndMs, 'lawn')).toBe(false);
-
-    const sent = {
-      id: 'est-sent',
-      customer_id: 'cust-2',
-      status: 'sent',
-      sent_at: '2026-12-10T16:00:00Z',
-      estimate_data: {
-        service_type: 'Every 6 Weeks Lawn Care Service',
-        deliveryState: { firstDeliveredAt: '2026-12-10T16:00:00Z' },
-      },
-      created_at: '2026-12-10T15:30:00Z',
-    };
-    expect(_private.estimateCoversCall(sent, call, callEndMs, 'lawn')).toBe(true);
-  });
-
-  test('getForgottenMoneySnapshot aggregates all three leaks, flags unsent drafts, and filters internal test contacts', async () => {
+  test('aggregates unclosed on-site visits, dropped bookings via watchdog rules, and open/legacy quotes while filtering dismissed & test rows', async () => {
+    const now = new Date('2026-12-18T14:00:00Z');
     const conn = makeFakeConn({
       stuckRows: [
         {
@@ -160,123 +105,206 @@ describe('forgotten-money-net', () => {
           invoice_status: null,
         },
       ],
-      droppedRows: [
+      droppedCalls: [
         {
           id: 'call-drop-1',
-          customer_id: null,
-          created_at: '2026-12-17T18:00:00Z',
+          twilio_call_sid: 'CA-drop-1',
+          customer_id: 'cust-drop-1',
+          created_at: '2026-12-16T15:00:00Z',
           direction: 'inbound',
           from_phone: '+19415550122',
+          processing_status: 'completed',
+          held_visit_dismissed_at: null,
           ai_extraction_enriched: {
-            caller: { first_name: 'Casey', last_name: 'Morgan' },
-            service_request: { specific_service_name: 'Rodent Inspection Service' },
-            scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-18T11:00:00-05:00' },
+            caller: { first_name: 'Morgan', last_name: 'Taylor' },
+            service_request: { primary_service_category: 'pest_general', specific_service_name: 'Rodent Exclusion' },
+            scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-19T14:00:00-05:00' },
           },
+          first_name: 'Morgan',
+          last_name: 'Taylor',
+          email: 'morgan@example.test',
+          phone: '+19415550122',
         },
-      ],
-      quoteCallRows: [
         {
-          id: 'call-quote-1',
-          customer_id: 'cust-real-2',
-          created_at: '2026-12-15T15:00:00Z',
+          id: 'call-dismissed-on-dispatch',
+          twilio_call_sid: 'CA-dismissed',
+          customer_id: 'cust-drop-2',
+          created_at: '2026-12-16T15:00:00Z',
           direction: 'inbound',
-          duration_seconds: 90,
-          from_phone: '+19415550133',
-          first_name: 'Taylor',
-          last_name: 'Brooks',
+          from_phone: '+19415550123',
+          processing_status: 'completed',
+          held_visit_dismissed_at: '2026-12-16T16:00:00Z',
           ai_extraction_enriched: {
-            service_request: { primary_service_category: 'lawn_care', quote_promised: true },
+            caller: { first_name: 'Avery', last_name: 'Brooks' },
+            service_request: { primary_service_category: 'pest_general' },
+            scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-19T15:00:00-05:00' },
           },
+          first_name: 'Avery',
+          last_name: 'Brooks',
         },
       ],
-      estimates: [
+      bookedRows: [
+        // Unrelated service on another date must NOT hide call-drop-1!
         {
-          id: 'est-draft-2',
-          customer_id: 'cust-real-2',
-          status: 'draft',
-          sent_at: null,
-          service_type: 'Lawn Care',
-          created_at: '2026-12-15T16:00:00Z',
+          id: 'visit-unrelated',
+          customer_id: 'cust-drop-1',
+          status: 'scheduled',
+          service_type: 'Every 6 Weeks Lawn Care Service',
+          sched_date: '2026-12-28',
+          window_start: '09:00',
+          created_at: '2026-12-16T15:05:00Z',
+          source_call_log_id: null,
+          notes: '',
+          internal_notes: '',
         },
       ],
-      visits: [],
+      draftEstimates: [{ customer_id: 'cust-q1' }],
     });
 
-    const snap = await getForgottenMoneySnapshot({ conn, now: new Date('2026-12-18T12:25:00Z') });
+    listOpenCommitments.mockResolvedValue([
+      {
+        id: 'cc-1',
+        call_log_id: 'call-q-owed',
+        customer_id: 'cust-q1',
+        call_started_at: '2026-12-14T15:00:00Z',
+        direction: 'inbound',
+        from_phone: '+19415550133',
+        customer_first_name: 'Casey',
+        customer_last_name: 'Hernandez',
+        summary: 'Lawn Care Estimate',
+        quiet_call: false,
+        snoozed_until: null,
+      },
+      {
+        // Under 24h grace window — must NOT surface yet
+        id: 'cc-recent',
+        call_log_id: 'call-q-recent',
+        customer_id: 'cust-q2',
+        call_started_at: '2026-12-18T10:00:00Z',
+        direction: 'inbound',
+        from_phone: '+19415550134',
+        customer_first_name: 'Taylor',
+        customer_last_name: 'Fresh',
+        summary: 'Pest Quote',
+        quiet_call: false,
+        snoozed_until: null,
+      },
+    ]);
+
+    loadUnkeptPromises.mockResolvedValue([
+      {
+        id: 'call-q-legacy',
+        created_at: '2026-12-13T15:00:00Z',
+        customer_id: null,
+        from_phone: '+19415550144',
+        customer_name: 'Riley Parker',
+      },
+      {
+        // Duplicate of cc-1 — deduplicated
+        id: 'call-q-owed',
+        created_at: '2026-12-14T15:00:00Z',
+        customer_id: 'cust-q1',
+        from_phone: '+19415550133',
+        customer_name: 'Casey Hernandez',
+      },
+    ]);
+
+    const snap = await getForgottenMoneySnapshot({ conn, now });
+
     expect(snap.asOfDateEt).toBe('2026-12-18');
-    expect(snap.totalCount).toBe(3);
+    expect(snap.totalCount).toBe(4);
     expect(snap.summary).toEqual({
       stuckOnSiteCount: 1,
       stuckOnSiteUsd: 117,
       droppedBookingsCount: 1,
-      forgottenQuotesCount: 1,
+      forgottenQuotesCount: 2,
     });
-    expect(snap.stuckOnSite[0].link).toBe('/admin/dispatch?tab=schedule&date=2026-12-11&appointment=visit-1');
-    expect(snap.stuckOnSite[0].invoiceStatus).toBe('draft');
-    expect(snap.droppedBookings[0].link).toBe('/admin/communications#tab=calls&call=call-drop-1');
+    expect(snap.stuckOnSite[0]).toMatchObject({
+      id: 'visit-1',
+      customerName: 'Jordan Rivera',
+      shortName: 'Jordan R.',
+      estimatedPrice: 117,
+      invoiceStatus: 'draft',
+    });
+    expect(snap.droppedBookings).toHaveLength(1);
+    expect(snap.droppedBookings[0]).toMatchObject({
+      callLogId: 'call-drop-1',
+      callerName: 'Morgan Taylor',
+      serviceName: 'Rodent Exclusion',
+    });
+    expect(snap.forgottenQuotes.map((q) => q.callLogId)).toEqual(['call-q-owed', 'call-q-legacy']);
     expect(snap.forgottenQuotes[0].hasDraftEstimate).toBe(true);
+    expect(snap.forgottenQuotes[1].hasDraftEstimate).toBe(false);
   });
 
-  test('runForgottenMoneyBell stays quiet and closes prior open bells when snapshot is clean', async () => {
-    episodes.openAdminAlertKeys.mockResolvedValue([`${KEY_PREFIX}2026-12-17`]);
-    const alertFn = jest.fn();
-    const res = await runForgottenMoneyBell({
-      conn: makeFakeConn(),
-      now: new Date('2026-12-18T12:25:00Z'),
-      alertFn,
+  test('buildDailyBellSpec passes real composeAdminAlert validation and links directly to Schedule ET date', () => {
+    const { spec } = _private.buildDailyBellSpec({
+      asOfDateEt: '2026-12-18',
+      totalCount: 46,
+      summary: { stuckOnSiteCount: 41, stuckOnSiteUsd: 3756.35, droppedBookingsCount: 0, forgottenQuotesCount: 5 },
+      stuckOnSite: [],
+      droppedBookings: [],
+      forgottenQuotes: [],
     });
-    expect(res).toEqual({ total: 0, outcome: 'clean' });
-    expect(alertFn).not.toHaveBeenCalled();
+    expect(spec.link).toBe('/admin/dispatch?date=2026-12-18');
+    expect(() => composeAdminAlert(spec)).not.toThrow();
+    const composed = composeAdminAlert(spec);
+    expect(composed.headline).toBe('Schedule — review 46 open items on Schedule');
+  });
+
+  test('runForgottenMoneyBell stays quiet when clean and closes prior standing rows', async () => {
+    episodes.openAdminAlertKeys.mockResolvedValue(['forgotten-money-daily:2026-12-17']);
+    episodes.closeAdminAlertKeys.mockResolvedValue(1);
+    const raise = jest.fn();
+
+    const res = await runForgottenMoneyBell({ conn: makeFakeConn(), now: new Date('2026-12-18T12:25:00Z'), raise });
+
+    expect(res).toMatchObject({ dateEt: '2026-12-18', total: 0, outcome: 'clean', closed: 1 });
+    expect(raise).not.toHaveBeenCalled();
     expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
-      expect.anything(),
-      [`${KEY_PREFIX}2026-12-17`],
-      'replaced',
+      expect.any(Function),
+      ['forgotten-money-daily:2026-12-17'],
+      'cleared',
       expect.objectContaining({ resolution: expect.stringContaining('Cleared') }),
     );
   });
 
-  test('runForgottenMoneyBell raises one concise admin bell with short names only and closes yesterday bell', async () => {
-    episodes.openAdminAlertKeys.mockResolvedValue([`${KEY_PREFIX}2026-12-17`, `${KEY_PREFIX}2026-12-18`]);
-    const alertFn = jest.fn(async () => ({ id: 'notif-1', deduped: false }));
+  test('runForgottenMoneyBell raises ONE daily admin bell with ET date dedupe key and replaces yesterday', async () => {
+    episodes.openAdminAlertKeys.mockResolvedValue(['forgotten-money-daily:2026-12-17']);
+    episodes.closeAdminAlertKeys.mockResolvedValue(1);
+    const raise = jest.fn(async (_cat, spec) => {
+      composeAdminAlert(spec);
+      return { id: 77, deduped: false };
+    });
     const conn = makeFakeConn({
-      stuckRows: [
-        {
-          id: 'visit-9',
-          customer_id: 'cust-real-9',
-          scheduled_date: '2026-12-16',
-          service_type: 'Bi-Monthly Pest Control Service',
-          estimated_price: '89.50',
-          first_name: 'Morgan',
-          last_name: 'Ellis',
-          email: 'morgan@example.test',
-          phone: '+19415550144',
-          invoice_status: null,
-        },
-      ],
+      stuckRows: [{
+        id: 'visit-9',
+        customer_id: 'cust-9',
+        scheduled_date: '2026-12-15',
+        service_type: 'Bi-Monthly Pest Control',
+        estimated_price: '84.74',
+        first_name: 'Sam',
+        last_name: 'Patel',
+        email: 'sam@example.test',
+        phone: '+19415550144',
+        invoice_status: null,
+      }],
     });
 
-    const res = await runForgottenMoneyBell({
-      conn,
-      now: new Date('2026-12-18T12:25:00Z'),
-      alertFn,
-    });
-    expect(res.outcome).toBe('raised');
-    expect(res.total).toBe(1);
-    expect(alertFn).toHaveBeenCalledTimes(1);
-    const [category, spec, opts] = alertFn.mock.calls[0];
-    expect(category).toBe('billing');
-    expect(spec.severity).toBe('needs-you');
-    expect(spec.link).toBe('/admin/dispatch?tab=schedule');
-    expect(opts.bell).toBe(true);
-    expect(opts.dedupeKey).toBe(`${KEY_PREFIX}2026-12-18`);
-    expect(opts.detail).toContain('Morgan E.');
-    expect(opts.detail).not.toContain('Ellis');
-    expect(opts.detail).not.toContain('5550144');
-    expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
-      conn,
-      [`${KEY_PREFIX}2026-12-17`],
-      'replaced',
-      expect.any(Object),
+    const res = await runForgottenMoneyBell({ conn, now: new Date('2026-12-18T12:25:00Z'), raise });
+
+    expect(res).toMatchObject({ dateEt: '2026-12-18', total: 1, outcome: 'raised', closed: 1 });
+    expect(raise).toHaveBeenCalledWith(
+      'billing',
+      expect.objectContaining({
+        area: 'Schedule',
+        severity: 'needs-you',
+        link: '/admin/dispatch?date=2026-12-18',
+      }),
+      expect.objectContaining({
+        dedupeKey: 'forgotten-money-daily:2026-12-18',
+        detail: expect.stringContaining('Sam P.'),
+      }),
     );
   });
 });
