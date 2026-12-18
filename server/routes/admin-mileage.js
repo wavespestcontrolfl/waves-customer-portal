@@ -132,6 +132,31 @@ router.put('/trips/:id', async (req, res, next) => {
   }
 });
 
+function isValidIsoCalendarDate(value) {
+  const s = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+// POST /admin/mileage/revert-auto-job-match — sticky 1-step undo of auto_job_match tags
+router.post('/revert-auto-job-match', async (req, res, next) => {
+  try {
+    const startDate = req.body?.start_date || null;
+    const endDate = req.body?.end_date || null;
+    if ((startDate && !isValidIsoCalendarDate(startDate)) || (endDate && !isValidIsoCalendarDate(endDate))) {
+      return res.status(400).json({ error: 'start_date and end_date must be valid YYYY-MM-DD dates' });
+    }
+    if (startDate && endDate && endDate < startDate) {
+      return res.status(400).json({ error: 'end_date must be on or after start_date' });
+    }
+    const result = await mileageService.revertAutoJobMatchedTrips({ startDate, endDate });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ─── Daily Summaries ─────────────────────────────────────────────
 // GET /admin/mileage/daily
 router.get('/daily', async (req, res, next) => {

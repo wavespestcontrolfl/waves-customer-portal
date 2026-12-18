@@ -9,8 +9,16 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString, etParts } = require('../utils/datetime-et');
+const { etDateString, etParts, addETDays, dateOnlyString } = require('../utils/datetime-et');
 const { firstPresent, num } = require('./bouncie-payload');
+const { isInternalTestContact } = require('./internal-test-customers');
+
+// Classification method tokens (must stay <= 20 chars for mileage_log.classification_method varchar(20)).
+const AUTO_JOB_MATCH_METHOD = 'auto_job_match';
+const RATE_PENDING_JOB_METHOD = 'rate_pending_job';
+const AUTO_REVERTED_METHOD = 'auto_reverted';
+const PROTECTED_CLASSIFICATION_METHODS = Object.freeze(['manual', 'manual_review', AUTO_REVERTED_METHOD]);
+const WORKED_JOB_STATUSES = Object.freeze(['completed', 'on_site', 'en_route']);
 
 // ─── Helpers ─────────────────────────────────────────────────────
 
@@ -169,16 +177,48 @@ function windowDistanceMinutes(service, eventTime) {
  * @param {string} tripDate - YYYY-MM-DD
  * @returns {{ customer_id, job_id, customer_name, distance_m } | null}
  */
+function isTestServiceContact(svc) {
+  return isInternalTestContact({
+    customerId: svc.customer_id,
+    firstName: svc.first_name,
+    lastName: svc.last_name,
+    email: svc.email,
+    phone: svc.phone,
+  });
+}
+
+function pickBestJobMatch(services, endLat, endLng, eventTime) {
+  let best = null;
+  let bestScore = Infinity;
+  for (const svc of services) {
+    if (isTestServiceContact(svc)) continue;
+    const dist = haversineMeters(endLat, endLng, parseFloat(svc.latitude), parseFloat(svc.longitude));
+    const timeDistance = windowDistanceMinutes(svc, eventTime);
+    if (timeDistance > 240 || dist >= 200) continue;
+    const score = dist + timeDistance * 2;
+    if (score >= bestScore) continue;
+    bestScore = score;
+    best = {
+      customer_id: svc.customer_id,
+      job_id: svc.job_id,
+      technician_id: svc.technician_id,
+      customer_name: `${svc.first_name || ''} ${svc.last_name || ''}`.trim(),
+      distance_m: Math.round(dist),
+    };
+  }
+  return best;
+}
+
 async function matchTripToJob(endLat, endLng, tripDate, options = {}) {
   if (!endLat || !endLng) return null;
-  const { technicianId = null, eventTime = null } = options;
+  const { technicianId = null, eventTime = null, conn = db } = options;
 
   try {
     const loadServices = async (scopeToTech) => {
-      let query = db('scheduled_services as ss')
+      let query = conn('scheduled_services as ss')
         .join('customers as c', 'ss.customer_id', 'c.id')
         .where('ss.scheduled_date', tripDate)
-        .whereNotIn('ss.status', ['cancelled', 'skipped'])
+        .whereIn('ss.status', WORKED_JOB_STATUSES)
         .whereNotNull('c.latitude')
         .whereNotNull('c.longitude')
         .select(
@@ -190,6 +230,8 @@ async function matchTripToJob(endLat, endLng, tripDate, options = {}) {
           'ss.status',
           'c.first_name',
           'c.last_name',
+          'c.email',
+          'c.phone',
           'c.latitude',
           'c.longitude'
         );
@@ -202,36 +244,45 @@ async function matchTripToJob(endLat, endLng, tripDate, options = {}) {
       services = await loadServices(false);
     }
 
-    let best = null;
-    let bestDist = Infinity;
-    let bestScore = Infinity;
-
-    for (const svc of services) {
-      const dist = haversineMeters(
-        endLat, endLng,
-        parseFloat(svc.latitude), parseFloat(svc.longitude)
-      );
-      const timeDistance = windowDistanceMinutes(svc, eventTime);
-      if (timeDistance > 240) continue;
-      const score = dist + timeDistance * 2;
-      if (dist < 200 && score < bestScore) {
-        bestDist = dist;
-        bestScore = score;
-        best = {
-          customer_id: svc.customer_id,
-          job_id: svc.job_id,
-          technician_id: svc.technician_id,
-          customer_name: `${svc.first_name || ''} ${svc.last_name || ''}`.trim(),
-          distance_m: Math.round(dist),
-        };
-      }
-    }
-
-    return best;
+    return pickBestJobMatch(services, endLat, endLng, eventTime);
   } catch (err) {
     logger.error(`[bouncie-mileage] matchTripToJob error: ${err.message}`);
     return null;
   }
+}
+
+/**
+ * Pure classification patch for a worked-job match (owner 2026-12-18 "miles rec").
+ * - Personal geo-fence matches stay personal ($0).
+ * - Dates past the verified IRS rate horizon fail closed as rate_pending_job ($0)
+ *   so they never freeze at $0 business and self-heal once the rate is added.
+ * - Verified dates auto-tag as business under 'auto_job_match' (1-step reversible).
+ */
+function buildJobMatchClassification({ distanceMiles, tripDate, jobMatch, currentPurpose }) {
+  if (!jobMatch || currentPurpose === 'personal') return null;
+  const tripDay = dateOnlyString(tripDate) || String(tripDate || '').slice(0, 10);
+  const irsRate = getIrsRate(tripDay);
+  const distSuffix = jobMatch.distance_m != null ? ` (${jobMatch.distance_m}m)` : '';
+  const label = `${jobMatch.customer_name || 'customer'}${distSuffix}`;
+  if (!(irsRate > 0)) {
+    return {
+      is_business: false,
+      purpose: 'unclassified',
+      method: RATE_PENDING_JOB_METHOD,
+      irs_rate: 0,
+      deduction_amount: 0,
+      notes: `Job matched — ${label}. Awaiting verified IRS mileage rate.`,
+    };
+  }
+  const miles = Math.max(0, Number(distanceMiles) || 0);
+  return {
+    is_business: true,
+    purpose: 'business',
+    method: AUTO_JOB_MATCH_METHOD,
+    irs_rate: irsRate,
+    deduction_amount: parseFloat((miles * irsRate).toFixed(2)),
+    notes: `Auto business — job match: ${label}. Reversible.`,
+  };
 }
 
 // ─── Trip Classification ─────────────────────────────────────────
@@ -370,22 +421,7 @@ async function processTripWebhook(event) {
       eventTime: firstPresent(trip.endTime, trip.end_time, trip.endedAt, trip.ended_at, startTime),
     });
 
-    if (jobMatch) {
-      // Attach job context for review, but do NOT auto-classify as business
-      // or write a deduction. A proximity job match is a SUGGESTION, not
-      // substantiation — business-vs-personal is an operator/CPA decision
-      // made in the Tax Center mileage review (PR #2931). Auto-deducting on a
-      // geographic match turned false matches into tax deductions with no
-      // review. An operator-configured business geo-fence (classifyTrip above)
-      // still classifies, since that's a deliberate rule the operator set.
-      classification.notes = `Suggested business — job match: ${jobMatch.customer_name} (${jobMatch.distance_m}m away). Confirm in Tax Center.`;
-      if (!classification.is_business) classification.method = 'job_match_suggested';
-    }
-
-    const irsRate = getIrsRate(tripDate);
-    const deductionAmount = classification.is_business
-      ? parseFloat((distanceMiles * irsRate).toFixed(2))
-      : 0;
+    const { irsRate, deductionAmount } = resolveWebhookDeduction(classification, { distanceMiles, tripDate, jobMatch });
 
     const startAddr = trip.startLocation?.address ||
       (startLat && startLng ? `${startLat}, ${startLng}` : 'Unknown');
@@ -451,8 +487,8 @@ async function processTripWebhook(event) {
       .returning('*');
 
     const logState = classification.is_business
-      ? 'business'
-      : (jobMatch ? 'unclassified (job-match suggested — awaits review)' : 'unclassified');
+      ? `business (${classification.method})`
+      : (jobMatch ? `unclassified (${classification.method})` : 'unclassified');
     logger.info(`[bouncie-mileage] Processed trip ${tripId}: ${distanceMiles}mi, ${logState}`);
 
     // Update daily summary
@@ -935,15 +971,247 @@ async function exportIrsCsv(year) {
   }
 }
 
+function resolveWebhookDeduction(classification, { distanceMiles, tripDate, jobMatch }) {
+  const patch = buildJobMatchClassification({
+    distanceMiles,
+    tripDate,
+    jobMatch,
+    currentPurpose: classification.purpose,
+  });
+  if (patch) {
+    classification.is_business = patch.is_business;
+    classification.purpose = patch.purpose;
+    classification.method = patch.method;
+    classification.notes = patch.notes;
+    return { irsRate: patch.irs_rate, deductionAmount: patch.deduction_amount };
+  }
+  const irsRate = getIrsRate(tripDate);
+  const deductionAmount = classification.is_business
+    ? parseFloat((distanceMiles * irsRate).toFixed(2))
+    : 0;
+  return { irsRate, deductionAmount };
+}
+
+// ─── Auto Job-Match Tagging & 1-Step Revert ──────────────────────
+
+function whereAutoTagEligible(query) {
+  return query
+    .where('source', 'bouncie')
+    .whereRaw("classification_method IS DISTINCT FROM 'manual'")
+    .whereRaw("classification_method IS DISTINCT FROM 'manual_review'")
+    .whereRaw("classification_method IS DISTINCT FROM 'auto_reverted'")
+    .whereRaw("purpose IS DISTINCT FROM 'personal'");
+}
+
+function tripCalendarDate(tripDate) {
+  return dateOnlyString(tripDate) || etDateString();
+}
+
+async function recomputeSummariesForTrips(rows, { dailyFn = computeDailySummary, monthlyFn = computeMonthlySummary } = {}) {
+  const dailyKeys = new Set();
+  const monthKeys = new Set();
+  for (const row of rows) {
+    if (!row?.equipment_id || !row?.trip_date) continue;
+    const day = tripCalendarDate(row.trip_date);
+    dailyKeys.add(`${row.equipment_id}|${day}`);
+    monthKeys.add(`${row.equipment_id}|${day.slice(0, 7)}`);
+  }
+  let failures = 0;
+  for (const key of dailyKeys) {
+    const [equipmentId, day] = key.split('|');
+    try { await dailyFn(equipmentId, day); } catch (err) {
+      failures += 1;
+      logger.warn(`[bouncie-mileage] daily summary recompute failed for ${equipmentId} ${day}: ${err.message}`);
+    }
+  }
+  for (const key of monthKeys) {
+    const [equipmentId, month] = key.split('|');
+    try { await monthlyFn(equipmentId, `${month}-01`); } catch (err) {
+      failures += 1;
+      logger.warn(`[bouncie-mileage] monthly summary recompute failed for ${equipmentId} ${month}: ${err.message}`);
+    }
+  }
+  return { dailyRecomputed: dailyKeys.size, monthlyRecomputed: monthKeys.size, failures };
+}
+
+async function loadWorkedNonTestJob(conn, jobId) {
+  if (!jobId) return null;
+  const row = await conn('scheduled_services as ss')
+    .join('customers as c', 'ss.customer_id', 'c.id')
+    .where('ss.id', jobId)
+    .first('ss.id as job_id', 'ss.customer_id', 'ss.status', 'c.first_name', 'c.last_name', 'c.email', 'c.phone');
+  if (!row || !WORKED_JOB_STATUSES.includes(row.status) || isTestServiceContact(row)) return null;
+  return {
+    job_id: row.job_id,
+    customer_id: row.customer_id,
+    customer_name: `${row.first_name || ''} ${row.last_name || ''}`.trim(),
+    distance_m: null,
+  };
+}
+
+async function promoteRatePendingTrips(conn, touchedRows) {
+  const pending = await conn('mileage_log')
+    .where({ source: 'bouncie', classification_method: RATE_PENDING_JOB_METHOD })
+    .whereNotNull('job_id')
+    .whereRaw("purpose IS DISTINCT FROM 'personal'")
+    .select('id', 'trip_date', 'distance_miles', 'equipment_id', 'job_id', 'classification_notes');
+
+  let promoted = 0;
+  for (const trip of pending) {
+    const tripDay = tripCalendarDate(trip.trip_date);
+    const irsRate = getIrsRate(tripDay);
+    if (!(irsRate > 0) || !(await loadWorkedNonTestJob(conn, trip.job_id))) continue;
+    const miles = Math.max(0, Number(trip.distance_miles) || 0);
+    const changed = await conn('mileage_log')
+      .where({ id: trip.id, source: 'bouncie', classification_method: RATE_PENDING_JOB_METHOD })
+      .whereRaw("purpose IS DISTINCT FROM 'personal'")
+      .update({
+        is_business: true,
+        purpose: 'business',
+        classification_method: AUTO_JOB_MATCH_METHOD,
+        irs_rate: irsRate,
+        deduction_amount: parseFloat((miles * irsRate).toFixed(2)),
+        classification_notes: `${trip.classification_notes || 'Job matched'} Auto business once IRS rate verified. Reversible.`,
+        updated_at: conn.fn.now(),
+      });
+    if (changed) {
+      promoted += 1;
+      touchedRows.push({ equipment_id: trip.equipment_id, trip_date: tripDay });
+    }
+  }
+  return promoted;
+}
+
+async function applyAutoMatchForTrip(conn, trip, matcher) {
+  const tripDay = tripCalendarDate(trip.trip_date);
+  const jobMatch = await matcher(parseFloat(trip.end_lat), parseFloat(trip.end_lng), tripDay, {
+    technicianId: trip.technician_id,
+    conn,
+  });
+  const patch = buildJobMatchClassification({
+    distanceMiles: trip.distance_miles,
+    tripDate: tripDay,
+    jobMatch,
+    currentPurpose: trip.purpose,
+  });
+  if (!patch) return null;
+  const changed = await whereAutoTagEligible(conn('mileage_log').where('id', trip.id).whereNull('customer_id'))
+    .update({
+      customer_id: jobMatch.customer_id,
+      job_id: jobMatch.job_id,
+      is_business: patch.is_business,
+      purpose: patch.purpose,
+      classification_method: patch.method,
+      irs_rate: patch.irs_rate,
+      deduction_amount: patch.deduction_amount,
+      classification_notes: patch.notes,
+      updated_at: conn.fn.now(),
+    });
+  return changed ? { method: patch.method, equipment_id: trip.equipment_id, trip_date: tripDay } : null;
+}
+
+/**
+ * Match recent unclassified Bouncie trips (after coords fill) to worked non-test jobs
+ * and auto-tag them under classification_method='auto_job_match'. Also promotes any
+ * un-windowed 'rate_pending_job' rows once their date's IRS rate is verified.
+ * Never touches manual, manual_review, auto_reverted, personal, or legacy job_match_suggested rows.
+ */
+async function autoMatchUnclassifiedTrips({ sinceDate = null, untilDate = null, conn = db, deps = {} } = {}) {
+  const floorDate = sinceDate || etDateString(addETDays(new Date(), -3));
+  let query = whereAutoTagEligible(conn('mileage_log'))
+    .whereNull('customer_id')
+    .whereNotNull('end_lat')
+    .whereNotNull('end_lng')
+    .where('trip_date', '>=', floorDate);
+  if (untilDate) query = query.where('trip_date', '<=', untilDate);
+
+  const trips = await query.select(
+    'id', 'trip_date', 'distance_miles', 'end_lat', 'end_lng', 'technician_id', 'equipment_id', 'purpose'
+  );
+  const matcher = deps.matchTripToJob || matchTripToJob;
+  const touchedRows = [];
+  const counts = { matched: 0, [AUTO_JOB_MATCH_METHOD]: 0, [RATE_PENDING_JOB_METHOD]: 0 };
+
+  for (const trip of trips) {
+    const applied = await applyAutoMatchForTrip(conn, trip, matcher);
+    if (!applied) continue;
+    counts.matched += 1;
+    counts[applied.method] = (counts[applied.method] || 0) + 1;
+    touchedRows.push({ equipment_id: applied.equipment_id, trip_date: applied.trip_date });
+  }
+
+  const promoted = await promoteRatePendingTrips(conn, touchedRows);
+  const summaries = await recomputeSummariesIfNeeded(touchedRows, deps);
+  return {
+    scanned: trips.length,
+    matched: counts.matched,
+    autoTagged: counts[AUTO_JOB_MATCH_METHOD],
+    ratePending: counts[RATE_PENDING_JOB_METHOD],
+    promoted,
+    summaries,
+  };
+}
+
+async function recomputeSummariesIfNeeded(touchedRows, deps) {
+  if (!touchedRows.length) return { dailyRecomputed: 0, monthlyRecomputed: 0, failures: 0 };
+  return recomputeSummariesForTrips(touchedRows, {
+    dailyFn: deps.computeDailySummary || computeDailySummary,
+    monthlyFn: deps.computeMonthlySummary || computeMonthlySummary,
+  });
+}
+
+/**
+ * One-step sticky revert of auto_job_match rows back to unclassified ($0).
+ * Stamps classification_method='auto_reverted' so future crons never re-tag them.
+ * Never modifies manual or manual_review rows.
+ */
+async function revertAutoJobMatchedTrips({ startDate = null, endDate = null, conn = db, deps = {} } = {}) {
+  const revertedRows = await conn.transaction(async (trx) => {
+    let query = trx('mileage_log').where('classification_method', AUTO_JOB_MATCH_METHOD);
+    if (startDate) query = query.where('trip_date', '>=', startDate);
+    if (endDate) query = query.where('trip_date', '<=', endDate);
+    return query
+      .update({
+        is_business: false,
+        purpose: 'unclassified',
+        classification_method: AUTO_REVERTED_METHOD,
+        irs_rate: 0,
+        deduction_amount: 0,
+        classification_notes: 'Reverted auto job-match classification — confirm in Tax Center.',
+        updated_at: trx.fn.now(),
+      })
+      .returning(['id', 'equipment_id', 'trip_date', 'distance_miles']);
+  });
+
+  const miles = parseFloat(
+    revertedRows.reduce((sum, r) => sum + parseFloat(r.distance_miles || 0), 0).toFixed(2)
+  );
+  const summaries = revertedRows.length
+    ? await recomputeSummariesForTrips(revertedRows, { dailyFn: deps.computeDailySummary || computeDailySummary, monthlyFn: deps.computeMonthlySummary || computeMonthlySummary })
+    : { dailyRecomputed: 0, monthlyRecomputed: 0, failures: 0 };
+
+  return { reverted: revertedRows.length, miles, summaries };
+}
+
 // ─── Exports ─────────────────────────────────────────────────────
 
 module.exports = {
+  AUTO_JOB_MATCH_METHOD,
+  RATE_PENDING_JOB_METHOD,
+  AUTO_REVERTED_METHOD,
+  PROTECTED_CLASSIFICATION_METHODS,
+  WORKED_JOB_STATUSES,
   haversineMeters,
   getIrsRate,
   tripDateForBouncieStart,
   matchTripToJob,
+  buildJobMatchClassification,
   classifyTrip,
   processTripWebhook,
+  autoMatchUnclassifiedTrips,
+  loadWorkedNonTestJob,
+  revertAutoJobMatchedTrips,
+  recomputeSummariesForTrips,
   computeDailySummary,
   computeMonthlySummary,
   getDashboard,
