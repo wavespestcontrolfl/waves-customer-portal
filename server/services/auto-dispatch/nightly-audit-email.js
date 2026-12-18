@@ -966,10 +966,11 @@ function renderAuditHtml({
 }
 
 function composeNightlyAuditEmail(data) {
-  const issues = buildIssuesList(data);
+  const normalizedData = { ...data, overlaps: dedupeOverlaps(data.overlaps) };
+  const issues = buildIssuesList(normalizedData);
   const issueCount = issues.length;
   const highCount = issues.filter((i) => i.severity === 'high').length;
-  const { manualOverlaps, protectedHolds, rainSkippedNote } = buildInformationalSections(data);
+  const { manualOverlaps, protectedHolds, rainSkippedNote } = buildInformationalSections(normalizedData);
   const moves = data.moves || [];
   const { netMin, measuredCount, totalCount } = summarizeDriveSavings(moves);
   const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);

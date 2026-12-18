@@ -1180,6 +1180,48 @@ describe('4. Audit overlap duration, co-visit dedupe, and reciprocal pairing hol
       expect(composedMany.highCount).toBe(1);
       expect(composedMany.text).toContain('Unassigned overlap on 2026-12-19 (TechA): Avery Vance (10 AM) vs Riley Chen (10 AM, unassigned)');
       expect(composedMany.text).toContain('Today / Staff-Locked Overlaps — Needs Person (20):');
+
+      // Conflicting property_ids sharing fallback address/coords must NOT collapse for shared-hour approval (even with deferRouteCheck)
+      const conflictingPropStops = [
+        {
+          id: 'cp-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          visit_id: null, route_order: 1, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 20, service_type: 'Quarterly Pest Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'cp-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+          visit_id: null, route_order: 2, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 20, service_type: 'Quarterly Pest Control Service', lat: 27.4, lng: -82.5,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'cp-3', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-C',
+          visit_id: null, route_order: 3, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+          estimated_duration_minutes: 20, service_type: 'Quarterly Pest Control Service', lat: 27.41, lng: -82.51,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        },
+      ];
+      const cpInMemory = findScheduledOverlaps(conflictingPropStops);
+      const cpDeferred = findScheduledOverlaps(conflictingPropStops, { deferRouteCheck: true });
+      expect(cpInMemory).toHaveLength(3);
+      expect(cpInMemory.every((r) => !nightlyAuditEmail.isApprovedSharedOverlap(r))).toBe(true);
+      expect(cpDeferred.every((r) => r.physical_hour_ok === false)).toBe(true);
+
+      // 35 simultaneous unassigned visits (595 pairs) deduplicate in O(pairs) without blocking the event loop
+      const busyUnassigned = Array.from({ length: 35 }, (_, i) => ({
+        id: `bu-${i}`, scheduled_date: '2026-12-31', technician_id: null, tech: null,
+        customer_id: `bu-c-${i}`, property_id: `bu-p-${i}`, status: 'pending',
+        window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+        customer_name: `Busy Cust ${i}`,
+      }));
+      const t0 = Date.now();
+      const busyPairs = findScheduledOverlaps(busyUnassigned);
+      const busyDeduped = nightlyAuditEmail._private.dedupeOverlaps(busyPairs);
+      const elapsedMs = Date.now() - t0;
+      expect(busyDeduped).toHaveLength((35 * 34) / 2);
+      expect(nightlyAuditEmail._private.dedupeOverlaps(busyDeduped)).toBe(busyDeduped);
+      expect(elapsedMs).toBeLessThan(250);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;
