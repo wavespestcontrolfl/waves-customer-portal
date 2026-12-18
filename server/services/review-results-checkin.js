@@ -35,7 +35,6 @@ const REPLY_HOLD_MAX_DAYS = 14;
 const PRAISE_CARD_FALLBACK_HOURS = 24;
 const PRAISE_CARD_CATEGORY = 'review_praise_card';
 const UNPERFORMED_OUTCOMES = new Set(['inspection_only', 'customer_declined', 'incomplete']);
-const RESOLUTION_MARKERS = new Set(['resolved', 'issue_resolved', 'triaged_resolved', 'praise_dismissed']);
 
 const BEE_WASP_RE = /\b(?:bee|bees|wasp|wasps|hornet|hornets|yellow\s*jacket|mud\s*dauber|nest)\b/i;
 const RODENT_RE = /\b(?:rodent|rat|rats|mice|mouse|trapping|trap)\b/i;
@@ -51,23 +50,25 @@ function pickOnetimeCheckinTemplateKey({ serviceKey = '', serviceType = '', serv
   return 'checkin_onetime_general';
 }
 
-function buildOnetimeCheckinPlan(visit = {}) {
+function buildOnetimeCheckinPlan(visit = {}, { anchorAt = null } = {}) {
   const templateKey = pickOnetimeCheckinTemplateKey({
     serviceKey: visit?.service_key,
     serviceType: visit?.service_type,
     serviceName: visit?.service_name,
   });
+  const anchor = anchorAt ? new Date(anchorAt).toISOString() : null;
   return [
-    { day: 3, channel: 'sms', templateKey, sendHourET: CHECKIN_SEND_HOUR_ET },
-    { day: 5, channel: 'sms', templateKey: OUTREACH.DAY0_ASK_TEMPLATE_KEY, sendHourET: CHECKIN_SEND_HOUR_ET },
-    { day: 8, channel: 'email', templateKey: 'final_nudge' },
+    { day: 3, channel: 'sms', templateKey, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
+    { day: 5, channel: 'sms', templateKey: OUTREACH.DAY0_ASK_TEMPLATE_KEY, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
+    { day: 8, channel: 'email', templateKey: 'final_nudge', ...(anchor ? { anchorAt: anchor } : {}) },
   ];
 }
 
-function buildRecurringPestV1CheckinPlan() {
+function buildRecurringPestV1CheckinPlan({ anchorAt = null } = {}) {
+  const anchor = anchorAt ? new Date(anchorAt).toISOString() : null;
   return [
-    { day: 5, channel: 'sms', templateKey: 'checkin_recurring_pest_v1', sendHourET: CHECKIN_SEND_HOUR_ET },
-    { day: 8, channel: 'sms', templateKey: OUTREACH.DAY0_ASK_TEMPLATE_KEY, sendHourET: CHECKIN_SEND_HOUR_ET },
+    { day: 5, channel: 'sms', templateKey: 'checkin_recurring_pest_v1', sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
+    { day: 8, channel: 'sms', templateKey: OUTREACH.DAY0_ASK_TEMPLATE_KEY, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
   ];
 }
 
@@ -79,7 +80,8 @@ function hasCustomComposerOverride(askContext) {
   }
   if (!parsed || typeof parsed !== 'object') return false;
   return Boolean(
-    parsed.customReviewNote
+    parsed.customTimingOverride
+    || parsed.customReviewNote
     || parsed.reviewCustomNote
     || Number.isInteger(parsed.customReviewDelayDays)
     || Number.isInteger(parsed.reviewDelayDays)
@@ -159,21 +161,33 @@ function checkinPlanBypassed({ resolved, customerRequested, customOverride, askC
   return !resolved?.plan || Boolean(customerRequested) || Boolean(customOverride) || hasCustomComposerOverride(askContext);
 }
 
-async function applyResultsCheckinPlan(opts = {}) {
-  const { resolved, db, customerId, scheduledServiceId = null, serviceRecordId = null, env = process.env } = opts;
-  if (checkinPlanBypassed(opts)) return resolved;
+async function customerCannotReceiveSmsCheckin(db, customerId) {
+  const customer = await db('customers').where({ id: customerId }).first('phone', 'email').catch(() => null);
+  const prefs = await db('notification_prefs').where({ customer_id: customerId }).first('sms_enabled', 'email_enabled', 'review_request_channel').catch(() => null);
+  const smsUnavailable = (customer && !customer.phone) || prefs?.sms_enabled === false || prefs?.review_request_channel === 'email';
+  const emailAvailable = Boolean(customer?.email) && prefs?.email_enabled !== false;
+  return Boolean(smsUnavailable && emailAvailable);
+}
+
+async function applyResultsCheckinPlan(opts) {
+  const args = opts || {};
+  const env = args.env || process.env;
   const onetimeOn = isOnetimeCheckinLive(env);
   const recurringPestOn = isRecurringPestCheckinLive(env);
-  if (!onetimeOn && !recurringPestOn) return resolved;
+  if ((!onetimeOn && !recurringPestOn) || checkinPlanBypassed(args)) return args.resolved;
+  if (await customerCannotReceiveSmsCheckin(args.db, args.customerId)) return args.resolved;
 
-  const visit = await loadVisitForCheckin(db, { scheduledServiceId, serviceRecordId });
-  if (onetimeOn && resolved.plan === OUTREACH.DEFAULT_SEQUENCE_PLAN) {
-    return { ...resolved, plan: buildOnetimeCheckinPlan(visit) };
+  const visit = await loadVisitForCheckin(args.db, args);
+  const anchorAt = args.completedAt || visit?.scheduled_date || null;
+  if (onetimeOn && args.resolved.plan === OUTREACH.DEFAULT_SEQUENCE_PLAN) {
+    return { ...args.resolved, plan: buildOnetimeCheckinPlan(visit, { anchorAt }) };
   }
-  if (recurringPestOn && resolved.plan === OUTREACH.RECURRING_SEQUENCE_PLAN && await isRecurringPestVisit1({ db, customerId, visit })) {
-    return { ...resolved, plan: buildRecurringPestV1CheckinPlan() };
+  if (recurringPestOn && args.resolved.plan === OUTREACH.RECURRING_SEQUENCE_PLAN) {
+    return (await isRecurringPestVisit1({ db: args.db, customerId: args.customerId, visit }))
+      ? { ...args.resolved, plan: buildRecurringPestV1CheckinPlan({ anchorAt }) }
+      : args.resolved;
   }
-  return resolved;
+  return args.resolved;
 }
 
 async function resolveCheckinSentAt(db, seq) {
@@ -189,8 +203,10 @@ async function resolveCheckinSentAt(db, seq) {
 }
 
 async function isPraiseCardUntouchedPastFallback(db, customerId, checkinSentAt, replyAt, now) {
-  const card = await db('admin_alerts')
-    .where({ customer_id: customerId, category: PRAISE_CARD_CATEGORY, status: 'open' })
+  const card = await db('notifications')
+    .where({ recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'customerId' = ?", [String(customerId)])
     .where('created_at', '>=', checkinSentAt)
     .orderBy('created_at', 'desc')
     .first('id', 'created_at')
@@ -202,14 +218,16 @@ async function isPraiseCardUntouchedPastFallback(db, customerId, checkinSentAt, 
 }
 
 async function isCheckinIssueResolved(db, customerId, replyAt) {
-  const closedAlert = await db('admin_alerts')
-    .where({ customer_id: customerId })
-    .where('status', '!=', 'open')
-    .where('resolved_at', '>=', replyAt)
-    .orderBy('resolved_at', 'desc')
-    .first('id', 'resolution')
+  const closedAlert = await db('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereIn('category', ['inbound_sms', PRAISE_CARD_CATEGORY])
+    .whereRaw("metadata->>'customerId' = ?", [String(customerId)])
+    .whereNotNull('done_at')
+    .where('done_at', '>=', replyAt)
+    .orderBy('done_at', 'desc')
+    .first('id', 'done_by', 'resolution')
     .catch(() => null);
-  if (closedAlert && RESOLUTION_MARKERS.has(String(closedAlert.resolution || ''))) return true;
+  if (closedAlert && closedAlert.done_by !== 'quiet_policy') return true;
   const interaction = await db('customer_interactions')
     .where({ customer_id: customerId, interaction_type: 'checkin_resolved' })
     .where('created_at', '>=', replyAt)

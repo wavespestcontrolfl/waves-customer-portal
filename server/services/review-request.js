@@ -661,10 +661,11 @@ function shiftToWeekdayMorning(date) {
  *  - weekdaysOnly steps land Mon-Fri (ET) — Sat/Sun shifts to Monday 10 AM.
  */
 function baseNextTouchAt(startedAt, step, dayOffset, now) {
+  const anchor = step?.anchorAt || startedAt;
   if (step?.sendHourET) {
-    return require("./review-results-checkin").computeCheckinStepSendAtET({ baseDate: startedAt, dayOffset, sendHourET: step.sendHourET, now });
+    return require("./review-results-checkin").computeCheckinStepSendAtET({ baseDate: anchor, dayOffset, sendHourET: step.sendHourET, now });
   }
-  return new Date(new Date(startedAt).getTime() + dayOffset * 86400000);
+  return new Date(new Date(anchor).getTime() + dayOffset * 86400000);
 }
 
 function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date() }) {
@@ -1617,6 +1618,7 @@ const ReviewService = {
       customerRequested: args.customerRequested || null,
       customOverride: Boolean(args.customOverride),
       askContext: args.askContext || null,
+      completedAt: args.completedAt || null,
     });
   },
 
@@ -2139,8 +2141,11 @@ const ReviewService = {
       // one-time = full cadence, multi-treatment = one after the first visit
       // then the cadence after the final one (middle visits send nothing).
       const customOverride = Boolean(firstTouchAtOverride || customReviewDelayDays != null || (delayMinutes !== undefined && delayMinutes !== null));
+      const effectiveAskContext = customOverride
+        ? { ...(askContext && typeof askContext === "object" ? askContext : {}), customTimingOverride: true }
+        : askContext;
       const resolved = await this.resolveSequencePlanForEnrollment({
-        customerId, serviceRecordId, scheduledServiceId, customerRequested, customOverride, askContext,
+        customerId, serviceRecordId, scheduledServiceId, customerRequested, customOverride, askContext: effectiveAskContext, completedAt,
       });
       if (resolved.error) {
         // Fail toward FEWER sends: enrolling on a guessed plan risks a
@@ -2167,7 +2172,7 @@ const ReviewService = {
         plan: resolved.plan,
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
-        askContext,
+        askContext: effectiveAskContext,
         decision: sequenceDecision({
           reason: customerRequested ? "customer_requested" : timingReason,
           plannedAt: firstTouchAt,

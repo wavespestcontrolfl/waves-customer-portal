@@ -37,6 +37,11 @@ function makeMockDb(tables = {}) {
         chain._rows = chain._rows.filter((r) => vals.includes(r[col]));
         return chain;
       },
+      whereNull(colRaw) {
+        const col = colRaw.includes('.') ? colRaw.split('.').pop() : colRaw;
+        chain._rows = chain._rows.filter((r) => r[col] == null);
+        return chain;
+      },
       whereNotNull(colRaw) {
         const col = colRaw.includes('.') ? colRaw.split('.').pop() : colRaw;
         chain._rows = chain._rows.filter((r) => r[col] != null);
@@ -134,7 +139,7 @@ describe('GATE_REVIEW_CHECKIN_ONETIME & GATE_REVIEW_CHECKIN_RECURRING_PEST plan 
       db: v1Db, customerId: 'c1', scheduledServiceId: 'v1',
       env: { GATE_REVIEW_CHECKIN_RECURRING_PEST: 'true' },
     });
-    expect(v1Out.plan).toEqual([
+    expect(v1Out.plan).toMatchObject([
       { day: 5, channel: 'sms', templateKey: 'checkin_recurring_pest_v1', sendHourET: 10 },
       { day: 8, channel: 'sms', templateKey: 'day0_ask', sendHourET: 10 },
     ]);
@@ -167,7 +172,21 @@ describe('GATE_REVIEW_CHECKIN_ONETIME & GATE_REVIEW_CHECKIN_RECURRING_PEST plan 
     expect(lawnOut.plan).toBe(OUTREACH.RECURRING_SEQUENCE_PLAN);
   });
 
-  test('Wrap-up custom overrides and customerRequested bypass automatic check-in replacement', async () => {
+  test('email-only customers keep the email-capable plan instead of getting an SMS-only check-in', async () => {
+    const db = makeMockDb({
+      customers: [{ id: 'c-email', phone: null, email: 'pat@example.com' }],
+      notification_prefs: [{ customer_id: 'c-email', sms_enabled: false, email_enabled: true }],
+      scheduled_services: [{ id: 'v1', customer_id: 'c-email', is_recurring: false, service_key: 'one_time_pest', service_type: 'One-Time Pest Control' }],
+    });
+    const out = await Checkin.applyResultsCheckinPlan({
+      resolved: { plan: OUTREACH.DEFAULT_SEQUENCE_PLAN },
+      db, customerId: 'c-email', scheduledServiceId: 'v1',
+      env: { GATE_REVIEW_CHECKIN_ONETIME: 'true' },
+    });
+    expect(out.plan).toBe(OUTREACH.DEFAULT_SEQUENCE_PLAN);
+  });
+
+  test('Wrap-up custom overrides, customTimingOverride, and customerRequested bypass automatic check-in replacement', async () => {
     const db = makeMockDb({
       scheduled_services: [{ id: 'v1', customer_id: 'c1', is_recurring: false, service_key: 'one_time_pest', service_type: 'One-Time Pest Control' }],
     });
@@ -178,6 +197,13 @@ describe('GATE_REVIEW_CHECKIN_ONETIME & GATE_REVIEW_CHECKIN_RECURRING_PEST plan 
       env: { GATE_REVIEW_CHECKIN_ONETIME: 'true' },
     });
     expect(withCustom.plan).toBe(OUTREACH.DEFAULT_SEQUENCE_PLAN);
+
+    const withTiming = await Checkin.applyResultsCheckinPlan({
+      resolved: base, db, customerId: 'c1', scheduledServiceId: 'v1',
+      askContext: { customTimingOverride: true },
+      env: { GATE_REVIEW_CHECKIN_ONETIME: 'true' },
+    });
+    expect(withTiming.plan).toBe(OUTREACH.DEFAULT_SEQUENCE_PLAN);
 
     const withReq = await Checkin.applyResultsCheckinPlan({
       resolved: base, db, customerId: 'c1', scheduledServiceId: 'v1',
@@ -240,17 +266,30 @@ describe('Deterministic send-time reply hold (14-day max ceiling + 24h praise fa
     expect(res).toBeNull();
   });
 
-  test('24-hour fallback: an untouched open praise card older than 24h lets scheduled neutral ask proceed', async () => {
+  test('24-hour fallback: an untouched open praise card older than 24h in notifications lets scheduled neutral ask proceed', async () => {
     const replyAt = new Date('2026-12-21T16:10:00Z');
     const cardAt = new Date('2026-12-21T16:10:30Z');
     const db = makeMockDb({
       review_requests: [{ sequence_id: 'seq-1', template_key: 'checkin_bee_wasp', sent_at: checkinSentAt }],
       sms_log: [{ id: 'sms-99', customer_id: 'cust-1', direction: 'inbound', created_at: replyAt }],
-      admin_alerts: [{ id: 'a1', customer_id: 'cust-1', category: 'review_praise_card', status: 'open', created_at: cardAt }],
+      notifications: [{ id: 'n1', recipient_type: 'admin', category: 'review_praise_card', done_at: null, created_at: cardAt }],
       customer_interactions: [],
     });
     const after25h = new Date(cardAt.getTime() + 25 * 3600000);
     const res = await Checkin.evaluateCheckinReplyHold({ db, seq, plan: checkinPlan, now: after25h });
+    expect(res).toBeNull();
+  });
+
+  test('staff marking the inbound notification Done releases the reply hold cleanly', async () => {
+    const replyAt = new Date('2026-12-21T16:10:00Z');
+    const doneAt = new Date('2026-12-21T18:00:00Z');
+    const db = makeMockDb({
+      review_requests: [{ sequence_id: 'seq-1', template_key: 'checkin_bee_wasp', sent_at: checkinSentAt }],
+      sms_log: [{ id: 'sms-99', customer_id: 'cust-1', direction: 'inbound', created_at: replyAt }],
+      notifications: [{ id: 'n2', recipient_type: 'admin', category: 'inbound_sms', done_at: doneAt, done_by: 'admin-1', created_at: replyAt }],
+      customer_interactions: [],
+    });
+    const res = await Checkin.evaluateCheckinReplyHold({ db, seq, plan: checkinPlan, now: new Date('2026-12-23T15:00:00Z') });
     expect(res).toBeNull();
   });
 });
