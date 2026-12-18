@@ -242,7 +242,7 @@ describe('AdminPageFinder customer lookup', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/estimates?search=Jamie&limit=6');
     const quotes = screen.getAllByRole('link', { name: /Jamie Reed.*Bayside.*sent/ });
     expect(quotes).toHaveLength(5);
-    expect(quotes[1]).toHaveAttribute('href', '/admin/pipeline?tab=estimates&estimateId=e%2F1');
+    expect(quotes[1]).toHaveAttribute('href', '/admin/pipeline?tab=estimates&selectedQuote=e%2F1');
     expect(screen.getByText(/Showing the first 5/)).toBeVisible();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
     expect(screen.queryByRole('link')).toBeNull();

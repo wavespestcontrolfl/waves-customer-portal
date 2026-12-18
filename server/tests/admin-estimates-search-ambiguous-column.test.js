@@ -24,6 +24,15 @@ const listQuery = () => knex('estimates')
   .select('estimates.*', 'technicians.name as created_by_name');
 
 describe('applyEstimateSearchFilter', () => {
+  test('binds the exact estimate id on the joined query and rejects invalid IDs', () => {
+    const id = '520fa446-a899-4f51-b8ec-34fd11c71970';
+    const { sql, bindings } = applyEstimateSearchFilter(listQuery(), undefined, id).toSQL().toNative();
+    expect(sql).toContain('"estimates"."id" = $1');
+    expect(bindings).toEqual([id]);
+    for (const bad of ['', 'wrong', [id], { id }]) {
+      expect(() => applyEstimateSearchFilter(listQuery(), undefined, bad)).toThrow('Invalid quote ID');
+    }
+  });
   test('qualifies every searched column to the estimates table', () => {
     const { sql } = applyEstimateSearchFilter(listQuery(), 'Testerson').toSQL().toNative();
     expect(sql).toContain('estimates.customer_name');

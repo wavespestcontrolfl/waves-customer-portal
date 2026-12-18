@@ -4869,7 +4869,14 @@ router.get('/source-performance', async (req, res, next) => {
 // ambiguous" error, and every admin estimate search — by name, phone, or
 // address alike — 500'd instead of returning rows. Qualify anything added
 // here, even when the column is unique on `estimates` today.
-function applyEstimateSearchFilter(query, search) {
+function applyEstimateSearchFilter(query, search, selectedQuote) {
+  if (selectedQuote !== undefined) {
+    if (typeof selectedQuote !== 'string' || !ESTIMATE_UUID_RE.test(selectedQuote)) {
+      throw Object.assign(new Error('Invalid quote ID'), { status: 400 });
+    }
+    query = query.where('estimates.id', selectedQuote);
+  }
+  if (!search) return query;
   return applyListSearch(query, search, {
     nameExprs: ['estimates.customer_name'],
     textExprs: [
@@ -5060,7 +5067,7 @@ router.get('/', async (req, res, next) => {
       sources: source ? source.split(',') : null,
       archived,
     });
-    if (search) query = applyEstimateSearchFilter(query, search);
+    query = applyEstimateSearchFilter(query, search, req.query.selectedQuote);
 
     let estimates;
     if (limit === 'all') {

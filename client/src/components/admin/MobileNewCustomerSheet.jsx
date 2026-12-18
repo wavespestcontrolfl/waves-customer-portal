@@ -210,29 +210,29 @@ export default function MobileNewCustomerSheet({
         }}
       >
         <p className="my-4 text-14 text-ink-secondary">Only first name and phone number are required.</p>
+        <div className="mb-3 grid grid-cols-2 gap-3">
+          <Field id="mobile-new-customer-first-name" label="First name">
+            <input
+              className={ringClass()}
+              style={{ height: 48 }}
+              placeholder="First name"
+              value={form.firstName}
+              onChange={(e) => set("firstName", e.target.value)}
+              autoComplete="given-name" required
+            />
+          </Field>
+          <Field id="mobile-new-customer-last-name" label="Last name">
+            <input
+              className={ringClass()}
+              style={{ height: 48 }}
+              placeholder="Last name"
+              value={form.lastName}
+              onChange={(e) => set("lastName", e.target.value)}
+              autoComplete="family-name"
+            />
+          </Field>
+        </div>
         <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-3">
-            <Field id="mobile-new-customer-first-name" label="First name">
-              <input
-                className={ringClass()}
-                style={{ height: 48 }}
-                placeholder="First name"
-                value={form.firstName}
-                onChange={(e) => set("firstName", e.target.value)}
-                autoComplete="given-name" required
-              />
-            </Field>
-            <Field id="mobile-new-customer-last-name" label="Last name">
-              <input
-                className={ringClass()}
-                style={{ height: 48 }}
-                placeholder="Last name"
-                value={form.lastName}
-                onChange={(e) => set("lastName", e.target.value)}
-                autoComplete="family-name"
-              />
-            </Field>
-          </div>
           <div className="ui-field">
             <label className="ui-label" htmlFor="mobile-new-customer-phone">
               Phone number

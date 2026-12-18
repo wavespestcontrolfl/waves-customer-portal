@@ -71,6 +71,8 @@ function renderPage(path, width = 1440) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <EstimatesPageV2 />
+      <Link to="/admin/pipeline?tab=estimates&selectedQuote=older">Find older quote</Link>
+      <Link to="/admin/pipeline?tab=estimates&selectedQuote=gone">Find removed quote</Link>
       <Link to="/admin/pipeline?tab=estimates">Exit preview</Link>
     </MemoryRouter>,
   );
@@ -83,6 +85,10 @@ beforeEach(() => {
     vi.fn(async (url) => {
       const parsed = new URL(String(url), "http://fixture.invalid");
       if (parsed.pathname === "/api/admin/estimates") {
+        if (parsed.searchParams.has("selectedQuote")) {
+          const row = { ...ESTIMATES[0], id: "older", customerName: "Older quote" };
+          return response({ estimates: parsed.searchParams.get("selectedQuote") === "older" ? [row] : [ESTIMATES[1]] });
+        }
         if (parsed.searchParams.get("sentOnly") === "1") {
           return response({ estimates: ESTIMATES, truncated: true });
         }
@@ -395,4 +401,21 @@ it("ignores unsupported ?filter= values such as ?filter=won and falls back to al
   renderPage("/admin/pipeline?tab=estimates&filter=won", 375);
   await screen.findByText("Accepted Fallback Customer");
   expect(screen.getByText("Sent Fallback Customer")).toBeInTheDocument();
+});
+
+it.each([390, 1440])("opens one exact finder quote outside a narrowed, capped list at %i px", async (width) => {
+  const { container } = renderPage("/admin/pipeline?tab=estimates&tableControls=1", width);
+  await screen.findByText("Estimate 001");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Estimates search" }), { target: { value: "26 Fixture Avenue" } });
+  await screen.findByText("Estimate 026");
+  fireEvent.click(screen.getByText("Find older quote"));
+  await screen.findByText("Older quote");
+  expect(container.querySelectorAll("[data-estimate-id]")).toHaveLength(1);
+  expect(container.querySelector("[data-estimate-id]")).toHaveAttribute("data-estimate-id", "older");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(screen.getByText("Find removed quote"));
+  await screen.findByText("Quote unavailable");
+  expect(container.querySelector("[data-estimate-id]")).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "All quotes" }));
+  expect(await screen.findByText("Estimate 001")).toBeInTheDocument();
 });

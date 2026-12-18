@@ -55,7 +55,7 @@ function quoteResult(row) {
     title: row.customerName || 'Quote',
     summary: [row.serviceInterest, date].filter(Boolean).join(' · '),
     details: [row.address, row.status?.replaceAll('_', ' ')].filter(Boolean).join(' · '),
-    to: `/admin/pipeline?tab=estimates&estimateId=${encodeURIComponent(row.id)}`,
+    to: `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(row.id)}`,
   };
 }
 
