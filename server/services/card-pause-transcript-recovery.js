@@ -356,6 +356,17 @@ async function applyCardPauseRecovery({ call, callSid, transcription, transcript
   if (outcome.partialCoverage) await fileCardPauseAdvisoryCard({ callLogId: call.id, reason: 'partial_pause_window_coverage', pauses: outcome.pauses, db, buildTriageItem }).catch((err) => logger.warn(`[call-proc] card-pause partial-coverage card failed for call ${call.id}: ${err.message}`));
   return { transcription: outcome.transcription, ownershipLost: false, outcome };
 }
+async function recoverAndSyncPausedCall({ call, callSid, transcription, transcriptionProvenance, procToken, db, buildTriageItem, liveProvider, updateUnifiedVoiceMessage, now = Date.now() }) {
+  if (!transcription) return { transcription, ownershipLost: false, outcome: { action: 'none' } };
+  let nextText = transcription;
+  if (transcriptionProvenance?.provider !== liveProvider) {
+    const rec = await applyCardPauseRecovery({ call, callSid, transcription, transcriptionProvenance, procToken, db, buildTriageItem, now });
+    if (rec.ownershipLost) return rec;
+    nextText = rec.transcription;
+  }
+  await updateUnifiedVoiceMessage({ ...call, transcription: nextText }, { body: nextText });
+  return { transcription: nextText, ownershipLost: false };
+}
 async function stripSupplementIfQuarantined(db, callId, transcription) {
   if (!callId || !transcription || !String(transcription).includes(CARD_PAUSE_BLOCK_HEADER)) return transcription;
   const fresh = await db('call_log').where({ id: callId }).first('transcription_metadata', 'metadata');
@@ -367,5 +378,5 @@ module.exports = {
   CARD_PAUSE_BLOCK_HEADER, CARD_PAUSE_TRIAGE_FLAG, PAUSE_START_SLACK_MS, PAUSE_END_SLACK_MS, LIVE_SETTLE_GRACE_MS,
   stripCardPauseSupplement, stripSupplementIfQuarantined, appendPauseWindow, extendPauseWindow, closePauseWindow, dropUnlandedFirstPauseWindow,
   hasCardPauseFired, extractPauseWindows, scrubPausedSupplementText, scrubRowsAcrossBoundaries, hasCardDetailSpeech,
-  recoverCardPauseTranscriptGap, fileCardPauseAdvisoryCard, applyCardPauseRecovery,
+  recoverCardPauseTranscriptGap, fileCardPauseAdvisoryCard, applyCardPauseRecovery, recoverAndSyncPausedCall,
 };

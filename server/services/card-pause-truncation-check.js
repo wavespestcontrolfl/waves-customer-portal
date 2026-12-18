@@ -8,7 +8,6 @@ const { deliverOpsDigest } = require('./ops-digest');
 const { retireIfClean } = require('./ops-digest-fall-off');
 const { etDateString } = require('../utils/datetime-et');
 const { CARD_PAUSE_TRIAGE_FLAG } = require('./card-pause-transcript-recovery');
-
 const OPS_KEY = 'card-pause-truncation-check';
 const DEPLOY_FLOOR_ISO = '2026-12-18T00:00:00.000Z';
 const RETIRES_AFTER_ET = '2027-01-05';
@@ -16,13 +15,11 @@ const LISTED_MAX = 20;
 const OPS_INBOX = 'contact@wavespestcontrol.com';
 const PAN_BLOCK_REASONS = new Set(['pan_masked_in_live_utterances', 'call_quarantined_or_pan_detected', 'card_detail_speech_in_pause']);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
 function resolveSinceDate(since) {
   if (since instanceof Date && !Number.isNaN(since.getTime())) return since;
   const parsed = new Date(since || process.env.CARD_PAUSE_CHECK_SINCE || DEPLOY_FLOOR_ISO);
   return Number.isNaN(parsed.getTime()) ? new Date(DEPLOY_FLOOR_ISO) : parsed;
 }
-
 async function readPostDeployCardPauses(knex, since) {
   const cp = "c.metadata -> 'live_transcription' -> 'card_pause'";
   return knex('call_log as c').where('c.created_at', '>=', since)
@@ -56,7 +53,6 @@ function summarizeRows(rows) {
   }
   return { total: rows.length, supplemented, partial, panBlocked, advisoryOpen, unrecoveredIds };
 }
-
 function composeDigest(stats, sinceIso) {
   const displayed = stats.unrecoveredIds.slice(0, LISTED_MAX);
   const more = stats.unrecoveredIds.length > LISTED_MAX ? ` (+${stats.unrecoveredIds.length - LISTED_MAX} more)` : '';
@@ -74,7 +70,6 @@ function composeDigest(stats, sinceIso) {
     html: `<p><strong>${esc(summary)}</strong></p><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`,
   };
 }
-
 async function runCardPauseTruncationCheck({ knex = db, now = new Date(), since = null, mailer = sendgrid, deliver = deliverOpsDigest, retire = retireIfClean } = {}) {
   if (etDateString(now) > RETIRES_AFTER_ET) { await retire(OPS_KEY); return { retired: true, stats: summarizeRows([]) }; }
   const floor = resolveSinceDate(since);
@@ -92,7 +87,6 @@ async function runCardPauseTruncationCheck({ knex = db, now = new Date(), since 
   });
   return { retired: false, since: floor.toISOString(), stats, delivery };
 }
-
 async function runScheduledTick(runExclusive) {
   try {
     await runExclusive(OPS_KEY, async () => {
@@ -102,5 +96,4 @@ async function runScheduledTick(runExclusive) {
     });
   } catch (err) { logger.error(`Card-pause truncation check failed: ${err.message}`); }
 }
-
 module.exports = { runCardPauseTruncationCheck, runScheduledTick, OPS_KEY, DEPLOY_FLOOR_ISO, RETIRES_AFTER_ET, _private: { resolveSinceDate, readPostDeployCardPauses, summarizeRows, composeDigest } };
