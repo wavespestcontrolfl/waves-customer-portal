@@ -326,6 +326,23 @@ jest.setTimeout(30000);
     await expect(evaluateSmartScreen({
       from: realHomeowner, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
     })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
+    // Scenario 3: legitimate partner or job applicant with disposition='vendor_logged'
+    // and processing_status='processed' (NOT spam) KEEPS remembered bypass.
+    const legitApplicant = '+19415550192';
+    await insertCall({
+      twilio_call_sid: 'CA_LEGIT_APPLICANT',
+      from_phone: legitApplicant,
+      answered_by: 'human',
+      disposition: 'vendor_logged',
+      processing_status: 'processed',
+      metadata: {
+        forward_acceptance: { accepted_at: daysAgo(2).toISOString() },
+        ended_at: new Date(daysAgo(2).getTime() + 90_000).toISOString(),
+      },
+    });
+    await expect(evaluateSmartScreen({
+      from: legitApplicant, to: LINE_A, stirVerstat: 'TN-Validation-Passed-C', voipLookupOn: true, voipCVoicemailOn: true,
+    })).resolves.toEqual({ bypassed: true, hit: false, reason: null });
     expect(lookupSpy).not.toHaveBeenCalled();
   });
 });

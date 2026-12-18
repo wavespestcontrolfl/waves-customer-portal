@@ -36,11 +36,6 @@ const TALK_SECONDS = 30;
 const MESSAGE_SECONDS = 10;
 // Sandy's call outcomes.
 const AI_OUTCOMES = ['ai_handled', 'ai_transferred'];
-// Confirmed spam/vendor classifications that veto the remembered-caller bypass
-// at the phone-number level (owner 2026-12-18 "fix both"). Deliberately excludes
-// metadata->>'spam_route' so a real caller routed to voicemail who leaves a
-// genuine message can still earn the remembered bypass.
-const CONFIRMED_SPAM_DISPOSITIONS = Object.freeze(['vendor_logged', 'spam_discarded']);
 
 // Same key as phoneKeySql gives a stored column: '1' + last 10 for a US number.
 function callerKey(phone) {
@@ -86,34 +81,35 @@ const NO_SPEECH_SQL = String.raw`\[(VOICEMAIL|NO SPEECH)\]|\[Recording had no us
 // prod 2026-11-24 held one. Those prove nothing.
 const CARRIER_GREETING_SQL = String.raw`forwarded to (an automated voice messaging system|voice ?mail)|(person|party) you('re| are) (trying to reach|calling) is (not available|unavailable)|is not available\. at the tone|at the tone,? please record`;
 
-// Number-level veto SQL: any confirmed spam or sales-vendor inbound call for this
-// phone revokes the remembered-caller bypass (even if an earlier voicemail or
-// call was not yet classified as spam). Never keys on routing stamps like
+// Confirmed-spam SQL predicate shared by rememberedRows veto and Smart Risk
+// Shield's $0 prior_spam signal. Deliberately excludes bare disposition
+// 'vendor_logged' (which call-disposition.js also assigns to legitimate
+// partners and job_applicant calls) and never keys on routing stamps like
 // metadata.spam_route so a real caller routed to voicemail can still earn trust.
+function confirmedSpamConditionSql(alias = '') {
+  const p = alias ? `${alias}.` : '';
+  return `(COALESCE(${p}processing_status, '') = 'spam'`
+    + ` OR COALESCE(${p}disposition, '') = 'spam_discarded'`
+    + ` OR COALESCE(${p}metadata->>'is_spam', '') = 'true')`;
+}
+
 function confirmedSpamVeto(key) {
-  const dispPlaceholders = CONFIRMED_SPAM_DISPOSITIONS.map(() => '?').join(', ');
   return {
     sql: `NOT EXISTS (SELECT 1 FROM call_log sp WHERE sp.direction = 'inbound'`
       + ` AND COALESCE(sp.source, '') <> ? AND COALESCE(sp.source, '') <> ?`
       + ` AND right(regexp_replace(sp.from_phone, '\\D', '', 'g'), 10) = ?`
       + ` AND ${phoneKeySql('sp.from_phone')} = ?`
-      + ` AND (COALESCE(sp.processing_status, '') = 'spam'`
-      + ` OR COALESCE(sp.disposition, '') IN (${dispPlaceholders})`
-      + ` OR COALESCE(sp.metadata->>'is_spam', '') = 'true'))`,
-    bindings: [VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, key.slice(-10), key, ...CONFIRMED_SPAM_DISPOSITIONS],
+      + ` AND ${confirmedSpamConditionSql('sp')})`,
+    bindings: [VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, key.slice(-10), key],
   };
 }
 
 function confirmedSpamRows(key) {
-  const dispPlaceholders = CONFIRMED_SPAM_DISPOSITIONS.map(() => '?').join(', ');
   return whereNotSandboxCall(db('call_log').select(db.raw('1')))
     .where('direction', 'inbound')
     .whereRaw("right(regexp_replace(from_phone, '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
     .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key])
-    .whereRaw(
-      `(COALESCE(processing_status, '') = 'spam' OR COALESCE(disposition, '') IN (${dispPlaceholders}) OR COALESCE(metadata->>'is_spam', '') = 'true')`,
-      CONFIRMED_SPAM_DISPOSITIONS,
-    );
+    .whereRaw(confirmedSpamConditionSql());
 }
 
 // Inbound history only: a person the office called back is almost always on
@@ -260,13 +256,13 @@ module.exports = {
   technicianRows,
   liveLeadRows,
   rememberedRows,
+  confirmedSpamConditionSql,
   confirmedSpamVeto,
   confirmedSpamRows,
   onBoundedConnection,
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,
   AI_OUTCOMES,
-  CONFIRMED_SPAM_DISPOSITIONS,
   READ_TIMEOUT_MS,
   TALK_SECONDS,
   MESSAGE_SECONDS,

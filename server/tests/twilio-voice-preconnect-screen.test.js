@@ -435,6 +435,30 @@ describe('screenCandidate (who the screen may challenge)', () => {
       };
       expect(isConfirmedDeadAirVoicemail(realVoicemailRow)).toBe(false);
       expect(classifyVoicemail(realVoicemailRow)).toBe('lead');
+
+      // prior_spam callers stay strictly $0 DTMF-only even when GATE_CALL_SCREEN_VOICE_KEY is enabled.
+      const prevVoiceKey = process.env.GATE_CALL_SCREEN_VOICE_KEY;
+      try {
+        process.env.GATE_CALL_SCREEN_VOICE_KEY = 'true';
+        const dtmfOnlyTwiml = await voiceRouter._test.resolvePreconnectScreenTwiML({
+          silentVoicemailRoute: false,
+          screenReentry: null,
+          screenDecision: 'gate',
+          smartReason: 'prior_spam',
+          callSid: 'CA_PRIOR_SPAM',
+          callStatus: 'ringing',
+          from: '+12125550170',
+          greetingUrl: 'https://portal.wavespestcontrol.com/audio/greeting.mp3',
+          numberConfig: TWILIO_NUMBERS.findByNumber('+19412972606'),
+          body: {},
+          query: {},
+        });
+        expect(dtmfOnlyTwiml).toContain('input="dtmf"');
+        expect(dtmfOnlyTwiml).not.toContain('input="dtmf speech"');
+      } finally {
+        if (prevVoiceKey !== undefined) process.env.GATE_CALL_SCREEN_VOICE_KEY = prevVoiceKey;
+        else delete process.env.GATE_CALL_SCREEN_VOICE_KEY;
+      }
     });
   });
 });

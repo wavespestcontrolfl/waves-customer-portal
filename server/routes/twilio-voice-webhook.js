@@ -1651,7 +1651,7 @@ router.post('/voice', async (req, res) => {
     // intentional.
     const greetingUrl = greetingUrlForVoiceReentry(screenReentry, req);
     const screenTwiml = await resolvePreconnectScreenTwiML({
-      silentVoicemailRoute, screenReentry, screenDecision, callSid: CallSid,
+      silentVoicemailRoute, screenReentry, screenDecision, smartReason, callSid: CallSid,
       callStatus: CallStatus, from: From, greetingUrl, numberConfig, body: req.body, query: req.query,
     });
     if (screenTwiml) return res.type('text/xml').send(screenTwiml);
@@ -5481,7 +5481,7 @@ async function resolvePreconnectPassedTwiML({ callSid, callStatus, from, greetin
 }
 
 async function resolvePreconnectScreenTwiML({
-  silentVoicemailRoute, screenReentry, screenDecision, callSid, callStatus, from, greetingUrl, numberConfig, body, query,
+  silentVoicemailRoute, screenReentry, screenDecision, smartReason = null, callSid, callStatus, from, greetingUrl, numberConfig, body, query,
 }) {
   if (silentVoicemailRoute) {
     logger.info(`[spam-block] silent_voicemail for ${maskPhone(from)} (${maskSid(callSid)}) — routing directly to Waves voicemail`);
@@ -5498,7 +5498,8 @@ async function resolvePreconnectScreenTwiML({
     return resolvePreconnectPassedTwiML({ callSid, callStatus, from, greetingUrl, numberConfig, body, query });
   }
   if (screenDecision === 'gate') {
-    const voiceKey = require('../config/feature-gates').callScreenVoiceKeyLive();
+    // prior_spam callers stay strictly $0 DTMF-only (never incur Gather 2.0 STT spend).
+    const voiceKey = smartReason !== 'prior_spam' && require('../config/feature-gates').callScreenVoiceKeyLive();
     logger.info(`[preconnect-screen] challenging unknown caller ${maskPhone(from)} (${maskSid(callSid)}, voiceKey=${voiceKey})`);
     return buildPreconnectChallengeTwiML(numberConfig, { voiceKey });
   }

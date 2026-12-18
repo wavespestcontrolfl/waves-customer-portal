@@ -254,13 +254,13 @@ function buildSmartEvaluationSelect({ key, e164, toKey, callSid, includeSignals 
 }
 
 function pickZeroDollarSignal(row, from) {
+  if (row.prior_spam) return 'prior_spam';
   if (Number(row.thousand_block_peers || 0) >= THOUSAND_BLOCK_MIN_PEERS) return 'thousand_block';
   if (Number(row.repeat_silent_count || 0) >= REPEAT_SILENT_MIN) return 'repeat_silent';
   if (row.cross_line_silent) return 'cross_line_silent';
   if (row.undelivered_sms) return 'undelivered_sms';
   if (isTollFreeCaller(from)) return 'toll_free';
   if (row.cached_line_fresh && row.cached_line_type === 'nonFixedVoip') return 'cached_voip';
-  if (row.prior_spam) return 'prior_spam';
   return null;
 }
 
