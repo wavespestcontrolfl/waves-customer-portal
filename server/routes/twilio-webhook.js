@@ -286,6 +286,24 @@ async function pickSharedPhoneCustomer(key, phone) {
   return picked.customer;
 }
 
+async function handleInboundRecruitingReply({
+  recruitingReply, requireInboxMessage, from, to, body, messageSid, inboundMedia, inboundTouchpoint,
+  claimOwned, persisted, releaseInboundWebhook,
+}) {
+  requireInboxMessage();
+  try {
+    await require('../services/recruiting-inbound').recordApplicantReply({
+      applicationId: recruitingReply.applicationId, from, to, body, messageSid,
+      mediaCount: inboundMedia.length, media: inboundMedia, unifiedMessageId: inboundTouchpoint?.message?.id || null,
+    });
+    return { status: 200, persisted: true };
+  } catch (e) {
+    logger.error(`[recruiting-inbound] persistence failed (${e.name || 'Error'}${e.code ? ` ${e.code}` : ''}) — deferring inbound for retry`);
+    if (claimOwned && !persisted) await releaseInboundWebhook(messageSid);
+    return { status: 503, persisted: false };
+  }
+}
+
 // POST /api/webhooks/twilio/sms — inbound SMS webhook
 // How the inbound handler must treat a lead-intake result. Extracted and
 // exported so the rule is pinnable — it decides whether an inbound text
@@ -667,13 +685,9 @@ router.post('/sms', async (req, res) => {
     } catch (e) {
       recruitingLedgerLookupFailed = true;
     }
-    const complianceEligible = isAiNumber
-      || staffSender
-      || Boolean(knownCallerLookupFailed || knownCallerRecord)
-      || outboundHistoryMatch
-      || outboundHistoryLookupFailed
-      || recruitingLedgerEvidence
-      || recruitingLedgerLookupFailed;
+    const partnerState = await require('../services/referral-partners').resolveInboundPartnerState({ from: From, customer, standaloneReply, knownCallerRecord, staffSender, recruitingReply });
+    const complianceEligible = isAiNumber || staffSender || Boolean(knownCallerLookupFailed || knownCallerRecord)
+      || outboundHistoryMatch || outboundHistoryLookupFailed || recruitingLedgerEvidence || recruitingLedgerLookupFailed || partnerState.complianceEligible;
 
     // ── STOP / UNSUBSCRIBE / HELP / START keyword handling ──
     // Consent runs BEFORE the classifier, and ONLY for eligible senders, on
@@ -1018,33 +1032,22 @@ router.post('/sms', async (req, res) => {
         : `<Response><Message>We received your request to receive texts from Waves. Our office will confirm your subscription shortly.</Message></Response>`);
     }
 
-    // ── Recruiting: an applicant replying to our interview invite /
-    // confirmation text (classified above, before the inbox persist).
-    // Owner-only boundary (utils/recruiting-thread-scope.js): the reply
-    // lands on the application + the admin-only bell and never reaches the
-    // tech-visible sms_reply bell or any customer automation below — even
-    // when this phone also belongs to a customer (Codex r1 P1 on #4623).
-    // Placed AFTER STOP/HELP/START handling so compliance keywords are
-    // always honored first.
+    // ── Recruiting & referral partner replies (placed AFTER STOP/HELP/START):
     if (recruitingReply) {
-      requireInboxMessage();
-      try {
-        // sms_log row + comms_history entry commit together, idempotent on
-        // the SID — a retry after a partial failure cannot double-record.
-        await require('../services/recruiting-inbound').recordApplicantReply({
-          applicationId: recruitingReply.applicationId,
-          from: From, to: To, body: Body, messageSid: MessageSid, mediaCount: inboundMedia.length,
-          media: inboundMedia, unifiedMessageId: inboundTouchpoint?.message?.id || null,
-        });
-      } catch (e) {
-        // Fail closed: the typed inbox row is already hidden from shared
-        // readers; release the claim and 503 so Twilio redelivers the rest.
-        logger.error(`[recruiting-inbound] persistence failed (${e.name || 'Error'}${e.code ? ` ${e.code}` : ''}) — deferring inbound for retry`);
-        if (claimOwned && !persisted) await releaseInboundWebhook(MessageSid);
-        return res.status(503).type('text/xml').send('<Response></Response>');
-      }
-      persisted = true;
-      return res.type('text/xml').send('<Response></Response>');
+      const recOut = await handleInboundRecruitingReply({
+        recruitingReply, requireInboxMessage, from: From, to: To, body: Body,
+        messageSid: MessageSid, inboundMedia, inboundTouchpoint, claimOwned, persisted, releaseInboundWebhook,
+      });
+      if (recOut.persisted) persisted = true;
+      return res.status(recOut.status).type('text/xml').send('<Response></Response>');
+    }
+    const partnerOut = await require('../services/referral-partners').handleInboundPartnerOutcome({
+      partnerState, from: From, to: To, body: Body, messageSid: MessageSid, numberConfig, inboundMedia,
+      requireInboxMessageType, isRead: Boolean(quietReaction || courtesyOnly), claimOwned, persisted, releaseInboundWebhook,
+    });
+    if (partnerOut.handled) {
+      if (partnerOut.persisted) persisted = true;
+      return res.status(partnerOut.status).type('text/xml').send('<Response></Response>');
     }
 
     if (smsReaction) {
@@ -1257,22 +1260,9 @@ router.post('/sms', async (req, res) => {
       });
     }
 
-    // Check for pending reschedule reply FIRST
-    if (customer && numberConfig.type === 'location') {
-      try {
-        const RescheduleSMS = require('../services/reschedule-sms');
-        const rescheduleResult = await RescheduleSMS.handleRescheduleReply(customer.id, Body);
-        if (rescheduleResult?.handled) {
-          logger.info(`Reschedule reply handled for customer ${customer.id}: ${rescheduleResult.action}`);
-          await retypeConsumedInbound(smsLogEntry.id, 'reschedule_reply', 'reschedule');
-          // A handled reschedule reply can still CONTAIN an explicit contact
-          // correction ("1. Also, my email is wrong; use …") — the
-          // correction block further down is unreachable past this return,
-          // so it fires here too (round-11), through the entry reservation.
-          await fireContactCorrection(smsLogEntry.id);
-          return res.type('text/xml').send('<Response></Response>');
-        }
-      } catch (e) { logger.error(`Reschedule reply check failed: ${e.message}`); }
+    // Check for pending cancellation-autofill MOVE reply or reschedule reply FIRST
+    if (await handlePendingScheduleSmsReply({ customer, numberConfig, isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, fireContactCorrection, res })) {
+      return;
     }
 
     // LEAD INTAKE STATE MACHINE — catches replies to the "What are you
@@ -2124,6 +2114,57 @@ router.post('/status', async (req, res) => {
 // what later readers (the scheduling decide sweep, the response policy) use
 // to leave the text alone. Three tries, since for lead intake it is the only
 // record that this text was consumed; never throws.
+async function markAutofillInboundRead(smsLogId, messageSid) {
+  await retypeConsumedInbound(smsLogId, 'reschedule_reply', 'cancel-autofill');
+  await db('sms_log').where({ id: smsLogId }).update({ is_read: true }).catch(() => {});
+  await updateByTwilioSid(messageSid, { is_read: true, read_at: new Date() }).catch(() => {});
+}
+
+async function finishAsyncAutofillReply({ reserved, smsLogEntry, MessageSid, From }) {
+  try {
+    const out = await require('../services/cancel-autofill-reply').processReservedAutofillReply({ ...reserved.context, fromPhone: From });
+    if (out?.handled && out?.markRead !== false) {
+      logger.info(`[cancel-autofill] reply handled (${out.outcome})`);
+      await markAutofillInboundRead(smsLogEntry.id, MessageSid);
+    }
+  } catch (e) { logger.error(`Cancel autofill async reply failed (${e?.code || e?.name || 'error'})`); }
+}
+
+async function tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res }) {
+  if (isAiNumber || staffSender || inboundMedia.length > 0) return false;
+  try {
+    const reserved = await require('../services/cancel-autofill-reply').reserveCancelAutofillReply({
+      fromPhone: From, toPhone: To, body: Body, messageSid: MessageSid, smsLogId: smsLogEntry.id, repliedAt: smsLogEntry.created_at,
+    });
+    if (!reserved?.matched) return false;
+    if (reserved.duplicate) await markAutofillInboundRead(smsLogEntry.id, MessageSid);
+    res.type('text/xml').send('<Response></Response>');
+    if (!reserved.duplicate) setImmediate(() => { void finishAsyncAutofillReply({ reserved, smsLogEntry, MessageSid, From }); });
+    return true;
+  } catch (e) {
+    logger.error(`Cancel autofill reply check failed (${e?.code || e?.name || 'error'})`);
+    return false;
+  }
+}
+
+async function handlePendingScheduleSmsReply({ customer, numberConfig, isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, fireContactCorrection, res }) {
+  if (numberConfig.type !== 'location') return false;
+  if (await tryReserveAutofillReply({ isAiNumber, staffSender, inboundMedia, Body, From, To, MessageSid, smsLogEntry, res })) return true;
+  if (!customer) return false;
+  try {
+    const RescheduleSMS = require('../services/reschedule-sms');
+    const rescheduleResult = await RescheduleSMS.handleRescheduleReply(customer.id, Body);
+    if (rescheduleResult?.handled) {
+      logger.info(`Reschedule reply handled for customer ${customer.id}: ${rescheduleResult.action}`);
+      await retypeConsumedInbound(smsLogEntry.id, 'reschedule_reply', 'reschedule');
+      await fireContactCorrection(smsLogEntry.id);
+      res.type('text/xml').send('<Response></Response>');
+      return true;
+    }
+  } catch (e) { logger.error(`Reschedule reply check failed: ${e.message}`); }
+  return false;
+}
+
 async function retypeConsumedInbound(smsLogId, messageType, label) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {

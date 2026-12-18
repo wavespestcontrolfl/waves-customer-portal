@@ -37,27 +37,33 @@ export function isSheetLocked(submission, service, wrapChecking) {
   return Boolean(held || submission?.prompt || wrapChecking);
 }
 
+const firstString = (...values) => values.find((v) => typeof v === 'string') || '';
+const restoredBlogStub = (draft) => {
+  const id = firstString(draft?.blogPostId).trim();
+  return id ? { id, title: 'Saved blog post', url: '' } : null;
+};
+
 export function initialReportFormFromUndo(service, defaultCustomerHome) {
   const base = {
     note: '',
-    customerHome: (service && service.initialCustomerHome) || defaultCustomerHome,
+    customerHome: service?.initialCustomerHome || defaultCustomerHome,
     tipId: '',
     customTip: '',
     promiseMarks: {},
     blogPost: null,
   };
-  const draft = service && service.restoredFromUndo;
+  const draft = service?.restoredFromUndo;
   if (!isEditableOneTapUndoDraft(draft)) return base;
   const ctx = draft.autoReportContext || {};
   const tips = draft.techTips || {};
   const ids = Array.isArray(tips.ids) ? tips.ids : (Array.isArray(tips.tipIds) ? tips.tipIds : []);
-  const custom = typeof tips.custom === 'string' ? tips.custom : (typeof tips.customTip === 'string' ? tips.customTip : '');
   return {
     ...base,
-    note: String(ctx.rawNote != null ? ctx.rawNote : (draft.technicianNotes || '')),
+    note: String(ctx.rawNote ?? draft.technicianNotes ?? ''),
     customerHome: draft.customerInteraction || base.customerHome,
     tipId: ids[0] ? String(ids[0]) : '',
-    customTip: custom,
+    customTip: firstString(tips.custom, tips.customTip),
+    blogPost: restoredBlogStub(draft),
   };
 }
 
@@ -106,7 +112,8 @@ export function oneTapVisitCompletionBody({
 }) {
   const active = rows.filter((row) => row.active);
   const rawNote = form.note.trim();
-  const captions = photoCaptionsOf(visitPhotos.photos);
+  const photosConfirmed = readAnswered(visitPhotos);
+  const captions = photosConfirmed ? photoCaptionsOf(visitPhotos.photos) : [];
   return {
     visitOutcome: 'completed',
     ...(visitIdentity ? { expectedVisit: visitIdentity } : {}),
@@ -151,7 +158,7 @@ export function oneTapVisitCompletionBody({
       })),
     },
     ...(promiseMarks.length ? { promiseMarks } : {}),
-    ...(readAnswered(visitPhotos) ? { photoCaptionsSeen: captions } : {}),
+    ...(photosConfirmed ? { photoCaptionsSeen: captions } : {}),
     techTips: techTipsOf(form, tipsAvailable),
     ...(form.blogPost ? { blogPostId: form.blogPost.id } : {}),
     ...customerText,

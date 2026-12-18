@@ -295,11 +295,114 @@ function personCorroborates(person, customerFirst, customerLast) {
   }
   return false;
 }
+function personSurnameMatches(person, customerLast) {
+  if (person.fixedSurname) {
+    return person.given.length > 0 && person.surname.join('') === customerLast;
+  }
+  const tokens = person.all || [];
+  for (let k = tokens.length - 1; k >= 1; k -= 1) {
+    if (tokens.slice(k).join('') === customerLast) {
+      if (SURNAME_PARTICLES.has(tokens[k - 1])) continue;
+      return true;
+    }
+  }
+  return false;
+}
 function payerNameCorroborates(payerName, customer = {}) {
   const customerLast = normalizeNameFolded(customer.last_name);
   const customerFirst = normalizeNameFolded(customer.first_name);
   if (!customerLast || !customerFirst) return false;
   return personsOf(payerName).some((person) => personCorroborates(person, customerFirst, customerLast));
+}
+// Whole-surname match for ranking/reviewing household Zelle payments (e.g. spouse
+// or sibling paying under the same surname). Requires a surname >= 3 normalized
+// chars and at least one given-name token beside it; respects surname particles.
+function payerLastNameMatches(payerName, customer = {}) {
+  const customerLast = normalizeNameFolded(customer.last_name);
+  if (!customerLast || customerLast.length < 3) return false;
+  return personsOf(payerName).some((person) => personSurnameMatches(person, customerLast));
+}
+const BUSINESS_DESIGNATORS = new Set([
+  'llc', 'inc', 'corp', 'corporation', 'co', 'company', 'ltd', 'limited',
+  'lp', 'llp', 'pllc', 'pc', 'pa', 'trust', 'estate', 'holdings', 'properties',
+  'property', 'services', 'service', 'group', 'management', 'mgmt', 'hoa',
+  'association', 'assoc', 'bank', 'church', 'foundation', 'partners', 'dba',
+  'enterprises', 'solutions', 'ventures', 'capital', 'realty', 'investments',
+  'pest', 'control', 'lawn', 'landscape', 'landscaping',
+]);
+function rawNameTokens(text) {
+  return String(text || '').trim().split(/\s+/).filter(Boolean)
+    .map((raw) => ({ raw, norm: normalizeNameFolded(raw) }))
+    .filter((t) => t.norm.length > 0);
+}
+function popSuffixes(tokens) {
+  while (tokens.length && NAME_SUFFIXES.has(tokens[tokens.length - 1].norm)) tokens.pop();
+  return tokens;
+}
+function isCredibleSimpleGiven(given) {
+  if (!given.length || given.length > 2) return false;
+  if (given[0].norm.length < 2 || BUSINESS_DESIGNATORS.has(given[0].norm)) return false;
+  return given.length === 1 || given[1].norm.length === 1;
+}
+function simpleCommaSurnameMatches(rawPayer, comma, customerLast) {
+  if (rawPayer.indexOf(',', comma + 1) > -1) return false;
+  const before = rawNameTokens(rawPayer.slice(0, comma));
+  const after = popSuffixes(rawNameTokens(rawPayer.slice(comma + 1)));
+  if (!after.length) return null; // suffix-only comma ("Pat Vance, Jr.") -> parse before-comma as First Last
+  return before.length === 1 && !before[0].raw.includes('-') && before[0].norm === customerLast && isCredibleSimpleGiven(after);
+}
+function simpleTrailingSurnameMatches(text, customerLast) {
+  const tokens = popSuffixes(rawNameTokens(text));
+  if (tokens.length < 2) return false;
+  const surname = tokens[tokens.length - 1];
+  if (surname.raw.includes('-') || surname.norm !== customerLast) return false;
+  if (SURNAME_PARTICLES.has(tokens[tokens.length - 2].norm)) return false;
+  return isCredibleSimpleGiven(tokens.slice(0, -1));
+}
+// Strict single-word surname guard for dark-gated last-name auto-apply:
+// validates raw token positions (never dropping trailing initials), rejects
+// business designators, compound/hyphenated surnames, multi-word payer names,
+// joint bank lines ("A & B"), single-word lines, and particle fragments.
+function isSimpleWholeSurname(payerName, customerLastName) {
+  const rawLast = String(customerLastName || '').trim();
+  const customerLast = normalizeNameFolded(rawLast);
+  if (!rawLast || /[\s-]/.test(rawLast) || customerLast.length < 3 || BUSINESS_DESIGNATORS.has(customerLast)) return false;
+  const rawPayer = String(payerName || '').trim();
+  if (!rawPayer || /\s*[&/+;]\s*|\s+(?:and|or)\s+/i.test(rawPayer)) return false;
+  const comma = rawPayer.indexOf(',');
+  if (comma > -1) {
+    const commaMatch = simpleCommaSurnameMatches(rawPayer, comma, customerLast);
+    if (commaMatch !== null) return commaMatch;
+    return simpleTrailingSurnameMatches(rawPayer.slice(0, comma), customerLast);
+  }
+  return simpleTrailingSurnameMatches(rawPayer, customerLast);
+}
+function personIdentityKeys(person) {
+  if (person.fixedSurname) {
+    const first = person.given[0];
+    const last = person.surname.join('');
+    return first && last ? [`${first}|${last}`] : [];
+  }
+  const tokens = person.all || [];
+  if (tokens.length < 2) return [];
+  const first = tokens[0];
+  const keys = new Set();
+  for (let k = tokens.length - 1; k >= 1; k -= 1) {
+    if (SURNAME_PARTICLES.has(tokens[k - 1])) continue;
+    keys.add(`${first}|${tokens.slice(k).join('')}`);
+  }
+  return [...keys];
+}
+// Format-invariant payer identity check (matches "Pat Vance", "Vance, Pat",
+// "Pat A Vance", "VANCE, PAT JR", accented variants, and joint lines).
+function samePayerIdentity(payerA, payerB) {
+  const foldedA = normalizeNameFolded(payerA);
+  const foldedB = normalizeNameFolded(payerB);
+  if (!foldedA || !foldedB) return false;
+  if (foldedA === foldedB) return true;
+  const keysA = new Set(personsOf(payerA).flatMap(personIdentityKeys));
+  if (!keysA.size) return false;
+  return personsOf(payerB).some((p) => personIdentityKeys(p).some((k) => keysA.has(k)));
 }
 
 // Finite transcription spellings for phone-scoped call identity, and for
@@ -345,4 +448,7 @@ module.exports = {
   spokenFirstNameVariants,
   spokenFirstNameSpellings,
   payerNameCorroborates,
+  payerLastNameMatches,
+  isSimpleWholeSurname,
+  samePayerIdentity,
 };

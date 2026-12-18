@@ -72,12 +72,11 @@
 const { randomUUID } = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { gateEnvValue } = require('../config/feature-gates');
 const {
   memoInvoiceNumbers,
   isZelleBankCredit, parseBareNameAccounts, parseBankZellePayer,
 } = require('./zelle-notice');
-const { normalizeNamePart, payerNameCorroborates } = require('../utils/name-match');
+const { normalizeNamePart, normalizeNameFolded, payerNameCorroborates, payerLastNameMatches, isSimpleWholeSurname, samePayerIdentity } = require('../utils/name-match');
 const { openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, MAX_AMOUNT_CANDIDATES } = require('./open-balance');
 const { invoiceAmountDue } = require('./invoice-helpers');
 const { raiseAdminAlert } = require('./admin-alert-compose');
@@ -92,6 +91,9 @@ const NEAR_AMOUNT_TOLERANCE_CENTS = 500;
 const BANK_STALE_MS = 72 * 60 * 60 * 1000;
 const BANK_LOOKBACK_DAYS = 14;
 const BANK_LINK_GRACE_DAYS = 2;
+const LAST_NAME_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const MISMATCH_CHECK_WINDOW_DAYS = 30;
+const DEFAULT_LAST_NAME_DENY = Object.freeze(['benetti']);
 // Rows one hourly page reads (Zelle credits in the 14-day window); keyset
 // pagination advances past rejected non-person credits up to MAX_SCAN_PAGES.
 const BANK_SCAN_LIMIT = 500;
@@ -104,6 +106,20 @@ function isZelleBankReconcileEnabled(env = process.env) {
   return require('../config/feature-gates').zelleBankReconcileLive(env);
 }
 
+function isZelleLastNameMatchEnabled(env = process.env) {
+  return require('../config/feature-gates').zelleLastNameMatchLive(env);
+}
+
+function deniedLastNamesFromEnv(env = process.env) {
+  const set = new Set(DEFAULT_LAST_NAME_DENY);
+  const extra = String(env.ZELLE_LAST_NAME_DENY_SURNAMES || '').split(',');
+  for (const raw of extra) {
+    const norm = normalizeNameFolded(raw);
+    if (norm) set.add(norm);
+  }
+  return set;
+}
+
 function bareNameAccountsFromEnv(env = process.env) {
   return parseBareNameAccounts(env.ZELLE_BARE_NAME_ACCOUNTS);
 }
@@ -112,7 +128,7 @@ function customerName(row) {
   return [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ');
 }
 
-function candidateEntry(row, { exactAmount, nameMatch }) {
+function candidateEntry(row, { exactAmount, nameMatch, lastNameMatch = false }) {
   return {
     invoice_id: row.id,
     invoice_number: row.invoice_number,
@@ -121,31 +137,61 @@ function candidateEntry(row, { exactAmount, nameMatch }) {
     amount_due_cents: Math.round(invoiceAmountDue(row) * 100),
     status: row.status,
     service_date: row.service_date || null,
+    created_at: row.created_at || null,
     exact_amount: exactAmount,
     name_match: nameMatch,
+    last_name_match: Boolean(lastNameMatch),
   };
 }
 
-// Exact-cent rows first (in their query order), then near-amount rows the
-// exact list did not already contain — the operator's dropdown, capped by
-// the query's own limit. Near rows pass the SAME fail-closed self-pay
-// predicate as the exact rows (live payer re-resolution): the dropdown
-// must never offer third-party debt as a Zelle candidate.
-async function buildCandidates(parsed, exactRows) {
-  const seen = new Set(exactRows.map((r) => r.id));
-  const exact = exactRows.map((r) => candidateEntry(r, {
-    exactAmount: true,
-    nameMatch: payerNameCorroborates(parsed.payerName, { first_name: r.customer_first_name, last_name: r.customer_last_name }),
-  }));
+function candidateRank(c) {
+  if (c.exact_amount && c.name_match) return 0;
+  if (c.exact_amount && c.last_name_match) return 1;
+  if (c.exact_amount) return 2;
+  if (c.name_match) return 3;
+  if (c.last_name_match) return 4;
+  return 5;
+}
+
+function candidateRecencyKey(c, refMs) {
+  const raw = c.service_date || c.created_at;
+  const ts = raw ? new Date(raw).getTime() : NaN;
+  if (!Number.isFinite(ts)) return Number.MAX_SAFE_INTEGER;
+  return Number.isFinite(refMs) ? Math.abs(refMs - ts) : -ts;
+}
+
+async function extraExactCandidateRows(amountCents, initialRows) {
+  const extra = [];
+  let after = nextOpenInvoiceCursor(initialRows);
+  for (let page = 1; after && page < MAX_SCAN_PAGES; page += 1) {
+    const batch = await openSelfPayInvoicesByAmountDue(amountCents, { after });
+    for (const r of batch) {
+      if (await rowIsSelfPayDue(r.customer_id, r)) extra.push(r);
+    }
+    after = nextOpenInvoiceCursor(batch);
+  }
+  return extra;
+}
+
+async function buildCandidates(parsed, exactRows, { receivedAt = null, fallbackMs = null, rawExactPage = null } = {}) {
+  const receivedAtMs = receivedAt ? new Date(receivedAt).getTime() : fallbackMs;
+  const allExact = rawExactPage && rawExactPage.length >= MAX_AMOUNT_CANDIDATES
+    ? [...exactRows, ...(await extraExactCandidateRows(parsed.amountCents, rawExactPage))] : exactRows;
+  const seen = new Set(allExact.map((r) => r.id));
+  const toEntry = (r, exactAmount) => {
+    const cust = { first_name: r.customer_first_name, last_name: r.customer_last_name };
+    return candidateEntry(r, { exactAmount, nameMatch: payerNameCorroborates(parsed.payerName, cust), lastNameMatch: payerLastNameMatches(parsed.payerName, cust) });
+  };
+  const exact = allExact.map((r) => toEntry(r, true));
   const near = [];
   for (const r of await openSelfPayInvoicesByAmountDue(parsed.amountCents, { toleranceCents: NEAR_AMOUNT_TOLERANCE_CENTS })) {
-    if (seen.has(r.id) || !(await rowIsSelfPayDue(r.customer_id, r))) continue;
-    near.push(candidateEntry(r, {
-      exactAmount: false,
-      nameMatch: payerNameCorroborates(parsed.payerName, { first_name: r.customer_first_name, last_name: r.customer_last_name }),
-    }));
+    if (!seen.has(r.id) && await rowIsSelfPayDue(r.customer_id, r)) near.push(toEntry(r, false));
   }
-  return [...exact, ...near];
+  return [...exact, ...near]
+    .map((entry, idx) => ({ entry, idx }))
+    .sort((a, b) => candidateRank(a.entry) - candidateRank(b.entry) || candidateRecencyKey(a.entry, receivedAtMs) - candidateRecencyKey(b.entry, receivedAtMs) || a.idx - b.idx)
+    .slice(0, MAX_AMOUNT_CANDIDATES)
+    .map(({ entry }) => entry);
 }
 
 // A bank-feed notice has no email row — nothing to stamp.
@@ -269,6 +315,39 @@ function bankChangedAlert(notice) {
       bellDefault: true,
       metadata: { noticeId: notice.id, invoiceId },
       detail: 'The change waits on the bank row in Taxes, Bank Import. If the money was withdrawn, the invoice is not paid.',
+    },
+  };
+}
+
+// Pure: a manual apply credited an unrelated customer while an exact-amount
+// invoice for the payer's own surname is still sitting open.
+function crossAppliedMismatchAlert(notice, openMatch) {
+  const invoiceId = notice.matched_invoice_id || null;
+  const creditedNum = notice.matched_invoice_number || 'an invoice';
+  const openNum = openMatch.invoice_number || 'another invoice';
+  const creditedName = [notice.matched_first_name, notice.matched_last_name].filter(Boolean).join(' ') || 'another customer';
+  const openName = customerName(openMatch) || 'another customer';
+  return {
+    spec: {
+      area: 'Billing',
+      action: zelleAction(notice, 'check'),
+      why: `Recorded on ${creditedNum}, while ${openNum} is still open for the same amount and last name.`,
+      severity: 'needs-you',
+      link: invoiceId ? `/admin/invoices?invoice=${invoiceId}` : '/admin/invoices',
+      subject: invoiceId ? { type: 'invoice', id: String(invoiceId) } : { type: 'check', id: String(notice.id) },
+      doneWhen: 'zelle_mismatch_checked',
+      who: 'person',
+    },
+    opts: {
+      dedupeKey: `${noticeAlertKey(notice.id)}:mismatch`,
+      bellDefault: true,
+      metadata: {
+        noticeId: notice.id,
+        invoiceId,
+        openInvoiceId: openMatch.id,
+        openInvoiceNumber: openMatch.invoice_number,
+      },
+      detail: `Credited ${creditedName} (${creditedNum}) while ${openName} (${openNum}) stayed open. Check whether this Zelle was applied to the wrong customer.`,
     },
   };
 }
@@ -532,26 +611,28 @@ async function settledInvoiceFor(invoiceId, { recordedBy, reference }) {
   return row;
 }
 
-// { rows, truncated }: the exact-cent query is bounded; a FULL page means
-// invoices may exist beyond it, so "exactly one corroborates" cannot be
-// decided — the caller parks instead of auto-applying on a partial view.
+// { rows, truncated, resolveFailed }: the exact-cent query is bounded, and any
+// live payer lookup failure leaves the exact candidate set incomplete — either
+// condition parks instead of auto-applying on a partial view.
 async function exactOpenInvoices(parsed) {
   const rows = await openSelfPayInvoicesByAmountDue(parsed.amountCents, { limit: MAX_AMOUNT_CANDIDATES });
   const truncated = rows.length >= MAX_AMOUNT_CANDIDATES;
+  let resolveFailed = false;
+  const onResolveFailure = () => { resolveFailed = true; };
   const out = [];
   for (const row of rows) {
-    if (await rowIsSelfPayDue(row.customer_id, row)) out.push(row);
+    if (await rowIsSelfPayDue(row.customer_id, row, { onResolveFailure })) out.push(row);
   }
-  return { rows: out, truncated };
+  return { rows: out, rawRows: rows, truncated, resolveFailed };
 }
 
 // Step 6 of the decision table: the one invoice to settle and how it was
 // found ({ match, matchMethod }), or the reason to park ({ park }).
-function pickMatch(parsed, exact, { truncated }) {
-  // A full candidate page means invoices may exist beyond it: "exactly one
-  // corroborates" cannot be decided on a partial view.
-  if (truncated) {
-    logger.warn(`[zelle-notice] ${exact.length}+ open invoices at ${parsed.amountCents} cents — candidate page full, parking as ambiguous`);
+function pickMatch(parsed, exact, { truncated, resolveFailed = false }) {
+  // A full candidate page or failed payer lookup means invoices may be missing:
+  // "exactly one corroborates" cannot be decided on a partial view.
+  if (truncated || resolveFailed) {
+    logger.warn(`[zelle-notice] exact candidate set incomplete at ${parsed.amountCents} cents (${resolveFailed ? 'payer resolve failed' : 'candidate page full'}) — parking as ambiguous`);
     return { park: 'multiple_matches' };
   }
   const memoNumbers = new Set(memoInvoiceNumbers(parsed.memo));
@@ -566,19 +647,77 @@ function pickMatch(parsed, exact, { truncated }) {
   return { park: byName.length === 0 ? 'name_mismatch' : 'multiple_matches' };
 }
 
+async function hasUniqueCustomerSurname(rawLastName, expectedCustomerId, database = db) {
+  const target = normalizeNameFolded(rawLastName);
+  if (!target) return false;
+  const rows = await database('customers').select('id', 'last_name');
+  const matches = rows.filter((r) => normalizeNameFolded(r.last_name) === target);
+  return matches.length === 1 && String(matches[0].id) === String(expectedCustomerId);
+}
+
+async function payerHadPriorPersonalCredit(payerName, noticeId, { bareNameAccounts = bareNameAccountsFromEnv(), database = db } = {}) {
+  if (!normalizeNameFolded(payerName)) return true;
+  const priorNotices = await database('inbound_payment_notices as pn')
+    .whereNot({ 'pn.id': noticeId }).whereNotNull('pn.payer_name')
+    .where((q) => { q.where({ 'pn.status': 'ignored' }).orWhere({ 'pn.status': 'parked', 'pn.park_reason': 'no_match' }); })
+    .select('pn.id', 'pn.payer_name');
+  if (priorNotices.some((r) => samePayerIdentity(r.payer_name, payerName))) return true;
+  const ignoredCredits = await database('bank_transactions as ib')
+    .where({ 'ib.status': 'ignored', 'ib.direction': 'credit' })
+    .select('ib.id', 'ib.account_label', 'ib.description', 'ib.original_description');
+  return ignoredCredits.some((row) => {
+    const parsedPayer = parseBankZellePayer(row, { bareNameAccounts });
+    return Boolean(parsedPayer && samePayerIdentity(parsedPayer, payerName));
+  });
+}
+
+async function lastNameFenceHolds(conn, locked, match, parsed, noticeId) {
+  const ownerId = locked ? locked.customer_id : match.customer_id;
+  if (String(ownerId) !== String(match.customer_id)) return false;
+  const cust = await conn('customers').where({ id: match.customer_id }).first('id', 'last_name');
+  if (!cust || !isSimpleWholeSurname(parsed.payerName, cust.last_name)) return false;
+  const surnameNorm = normalizeNameFolded(cust.last_name);
+  if (!surnameNorm || deniedLastNamesFromEnv().has(surnameNorm)) return false;
+  if (!(await hasUniqueCustomerSurname(cust.last_name, cust.id, conn))) return false;
+  return !(await payerHadPriorPersonalCredit(parsed.payerName, noticeId, { database: conn }));
+}
+
+function buildSettlementFence(notice, match, matchMethod, parsed) {
+  return async (conn, locked) => Boolean(await conn('inbound_payment_notices')
+    .where({ id: notice.id, status: 'processing', claim_token: notice.claim_token }).forUpdate().first('id'))
+    && await bankEvidenceHolds(conn, notice, { lock: !!locked })
+    && (matchMethod !== 'amount_last_name' || await lastNameFenceHolds(conn, locked, match, parsed, notice.id));
+}
+
+async function resolveLastNameAutoMatch(parsed, exact, exactAll, { cutoffMs, noticeId }) {
+  if (!isZelleLastNameMatchEnabled() || !parsed?.payerName) return null;
+  const allByLast = exactAll.filter((r) => payerLastNameMatches(parsed.payerName, { first_name: r.customer_first_name, last_name: r.customer_last_name }));
+  if (allByLast.length !== 1) return null;
+  const match = allByLast[0];
+  if (!exact.some((r) => String(r.id) === String(match.id)) || !isSimpleWholeSurname(parsed.payerName, match.customer_last_name)) return null;
+  const createdMs = match.created_at == null ? NaN : new Date(match.created_at).getTime();
+  if (!Number.isFinite(createdMs) || cutoffMs < createdMs || (cutoffMs - createdMs) > LAST_NAME_MAX_AGE_MS) return null;
+  const surnameNorm = normalizeNameFolded(match.customer_last_name);
+  if (!surnameNorm || deniedLastNamesFromEnv().has(surnameNorm)) return null;
+  if (!(await hasUniqueCustomerSurname(match.customer_last_name, match.customer_id))) return null;
+  if (await payerHadPriorPersonalCredit(parsed.payerName, noticeId)) return null;
+  return { match, matchMethod: 'amount_last_name' };
+}
+
+async function resolveMatchDecision(parsed, exact, exactAll, { truncated, resolveFailed, cutoffMs, noticeId }) {
+  const pick = pickMatch(parsed, exact, { truncated, resolveFailed });
+  if (pick.park !== 'name_mismatch' || truncated || resolveFailed) return pick;
+  return (await resolveLastNameAutoMatch(parsed, exact, exactAll, { cutoffMs, noticeId })) || pick;
+}
+
 // The decision both sources share once a notice is claimed and parsed
 // ({ payerName, amountCents, memo }): match, then settle or park. `email` is
 // the source email (null for a bank-feed notice); `cutoffMs` the latest
 // moment the money can have arrived; `stale` whether the notice is too old
 // to auto-settle. Always returns true (the notice is handled).
 async function settleOrPark(notice, email, parsed, { cutoffMs, stale, ageMs, ref }) {
-  const { rows: exactAll, truncated } = await exactOpenInvoices(parsed);
-  const candidates = await buildCandidates(parsed, exactAll);
-  // Only debt that EXISTED when the money arrived can be what the payer
-  // meant: an invoice issued during a sync delay — the next same-amount
-  // recurring visit — is never auto-settled by an older transfer. It stays
-  // in the parked candidates, where the operator's Apply is the explicit
-  // override. Unknown created_at ⇒ not auto-matched.
+  const { rows: exactAll, rawRows, truncated, resolveFailed } = await exactOpenInvoices(parsed);
+  const candidates = await buildCandidates(parsed, exactAll, { receivedAt: notice.received_at, fallbackMs: cutoffMs, rawExactPage: rawRows });
   const exact = exactAll.filter((r) => {
     const createdAt = r.created_at == null ? NaN : new Date(r.created_at).getTime();
     return Number.isFinite(createdAt) && createdAt <= cutoffMs;
@@ -586,7 +725,6 @@ async function settleOrPark(notice, email, parsed, { cutoffMs, stale, ageMs, ref
   if (exact.length !== exactAll.length) {
     logger.warn(`[zelle-notice] ${ref}: ${exactAll.length - exact.length} exact-amount invoice(s) created after the payment — excluded from auto-match`);
   }
-
   if (await recentlyApplied(parsed)) {
     await finishParked(notice, email, 'possible_duplicate', { candidates });
     return true;
@@ -596,7 +734,7 @@ async function settleOrPark(notice, email, parsed, { cutoffMs, stale, ageMs, ref
     await finishParked(notice, email, 'stale_notice', { candidates });
     return true;
   }
-  const pick = pickMatch(parsed, exact, { truncated });
+  const pick = await resolveMatchDecision(parsed, exact, exactAll, { truncated, resolveFailed, cutoffMs, noticeId: notice.id });
   if (pick.park) {
     await finishParked(notice, email, pick.park, { candidates });
     return true;
@@ -673,11 +811,7 @@ async function settleOrPark(notice, email, parsed, { cutoffMs, stale, ageMs, ref
       // pre-lock call is the check before anything is retired), held FOR
       // SHARE under the lock (`locked` = the locked invoice, second call);
       // a refusal parks apply_failed below.
-      settlementFence: async (conn, locked) => Boolean(await conn('inbound_payment_notices')
-        .where({ id: notice.id, status: 'processing', claim_token: notice.claim_token })
-        .forUpdate()
-        .first('id'))
-        && bankEvidenceHolds(conn, notice, { lock: !!locked }),
+      settlementFence: buildSettlementFence(notice, match, matchMethod, parsed),
     });
   } catch (err) {
     // A statusCode-shaped refusal settled nothing. Anything else may have
@@ -861,6 +995,66 @@ async function alertChangedSettlements() {
   return changed.length;
 }
 
+function candidateCreatedAfterApplied(cand, appliedMs) {
+  if (!Number.isFinite(appliedMs) || !cand.created_at) return false;
+  const createdMs = new Date(cand.created_at).getTime();
+  return Number.isFinite(createdMs) && createdMs > appliedMs;
+}
+
+function nextOpenInvoiceCursor(openRows) {
+  if (openRows.length < MAX_AMOUNT_CANDIDATES) return null;
+  const last = openRows[openRows.length - 1];
+  const createdAt = last?.cursor_created_at || (last?.created_at ? new Date(last.created_at).toISOString() : null);
+  return createdAt && last?.id ? { created_at: createdAt, id: last.id } : null;
+}
+
+async function findOpenSurnameMatch(row) {
+  const appliedMs = row.applied_at ? new Date(row.applied_at).getTime() : NaN;
+  let after = null;
+  for (let page = 0; page < MAX_SCAN_PAGES; page += 1) {
+    const openRows = await openSelfPayInvoicesByAmountDue(row.amount_cents, after ? { after } : undefined);
+    for (const cand of openRows) {
+      if (candidateCreatedAfterApplied(cand, appliedMs)) return null;
+      if (String(cand.id) === String(row.matched_invoice_id)) continue;
+      if (!payerLastNameMatches(row.payer_name, { first_name: cand.customer_first_name, last_name: cand.customer_last_name })) continue;
+      if (await rowIsSelfPayDue(cand.customer_id, cand)) return cand;
+    }
+    after = nextOpenInvoiceCursor(openRows);
+    if (!after) break;
+  }
+  return null;
+}
+
+// Read-only lesson check: catches a manual Zelle Apply credited to an unrelated
+// customer while an exact-amount open invoice matching the payer's surname still
+// sits unpaid (e.g. a household payer credited to an unrelated invoice while the
+// matching surname invoice stayed open). Distinct table alias (`mn`) keeps mock isolation clean.
+async function alertCrossAppliedMismatches({ now = Date.now() } = {}) {
+  const since = new Date(now - MISMATCH_CHECK_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const rows = await db('inbound_payment_notices as mn')
+    .join('invoices as mi', 'mi.id', 'mn.matched_invoice_id')
+    .join('customers as mc', 'mc.id', 'mi.customer_id')
+    .where({ 'mn.status': 'applied', 'mn.match_method': 'manual' })
+    .whereNotNull('mn.payer_name')
+    .whereNotNull('mn.amount_cents')
+    .where('mn.applied_at', '>', since)
+    .select(
+      'mn.id', 'mn.source', 'mn.payer_name', 'mn.amount_cents', 'mn.matched_invoice_id', 'mn.applied_at',
+      'mi.invoice_number as matched_invoice_number',
+      'mc.first_name as matched_first_name', 'mc.last_name as matched_last_name',
+    );
+  let raised = 0;
+  for (const row of rows) {
+    const credited = { first_name: row.matched_first_name, last_name: row.matched_last_name };
+    if (payerNameCorroborates(row.payer_name, credited) || payerLastNameMatches(row.payer_name, credited)) continue;
+    const openMatch = await findOpenSurnameMatch(row);
+    if (!openMatch) continue;
+    await raise(crossAppliedMismatchAlert(row, openMatch), row.id);
+    raised += 1;
+  }
+  return raised;
+}
+
 async function decideBankRow(row, nowMs, opts = { bareNameAccounts: bareNameAccountsFromEnv() }) {
   const amountCents = amountCentsOf(row.amount);
   if (!amountCents) return 'skipped';
@@ -868,10 +1062,9 @@ async function decideBankRow(row, nowMs, opts = { bareNameAccounts: bareNameAcco
   const notice = await claimBankNotice(row, { payerName, amountCents });
   if (!notice) return 'owned';
   if (!payerName) {
-    // The amount is known, so the operator still gets the candidates.
     const parsed = { payerName: null, amountCents, memo: null };
-    const { rows } = await exactOpenInvoices(parsed);
-    await finishParked(notice, null, 'parse_failed', { candidates: await buildCandidates(parsed, rows) });
+    const { rows, rawRows } = await exactOpenInvoices(parsed);
+    await finishParked(notice, null, 'parse_failed', { candidates: await buildCandidates(parsed, rows, { rawExactPage: rawRows }) });
     return 'decided';
   }
   const dayStart = etDayStartMs(row.txn_date);
@@ -918,6 +1111,7 @@ async function reconcileZelleBankFeed({ now = Date.now(), pageSize = BANK_SCAN_L
   await recoverStaleClaims().catch((err) => logger.warn(`[zelle-notice] stale-claim recovery failed: ${err.message}`));
   // Money already recorded is checked against the bank whatever the gate says.
   await alertChangedSettlements().catch((err) => logger.warn(`[zelle-notice] changed-settlement check failed: ${err.message}`));
+  await alertCrossAppliedMismatches({ now }).catch((err) => logger.warn(`[zelle-notice] cross-applied mismatch check failed: ${err.message}`));
   if (!isZelleBankReconcileEnabled()) return { skipped: 'gate_off' };
   const opts = { bareNameAccounts: bareNameAccountsFromEnv() };
   const counts = { read: 0, decided: 0, owned: 0, skipped: 0, failed: 0 };
@@ -952,10 +1146,14 @@ module.exports = {
   BANK_LINK_GRACE_DAYS,
   NEAR_AMOUNT_TOLERANCE_CENTS,
   isZelleBankReconcileEnabled,
+  isZelleLastNameMatchEnabled,
   reconcileZelleBankFeed,
   buildCandidates,
   amountCentsOf,
   bankEvidenceHolds,
   BANK_CHANGED_ERROR,
-  _private: { settleOrPark, parkedAlert, receiptCheckAlert, lateSettlementAlert, bankChangedAlert, bankRowsToDecide, claimBankNotice, alertChangedSettlements },
+  _private: {
+    settleOrPark, parkedAlert, receiptCheckAlert, lateSettlementAlert, bankChangedAlert, crossAppliedMismatchAlert,
+    bankRowsToDecide, claimBankNotice, alertChangedSettlements, alertCrossAppliedMismatches, resolveLastNameAutoMatch,
+  },
 };

@@ -16,11 +16,14 @@ import {
   invoiceDepositCreditTotal,
   invoiceListRowDate,
   isAllowedAttachmentFile,
+  noticeApplyConfirmMessage,
   noticeCandidateLabel,
   noticeMemoLine,
   noticeEmailTag,
+  noticeSelectionHint,
   orderNoticeCandidates,
   persistedSendDisposition,
+  selectedNoticeInvoiceId,
   sendErrorMessage,
   resendConflictMessage,
   sendOutcomeMessage,
@@ -28,13 +31,15 @@ import {
 } from "./AdminInvoicesPage.jsx";
 
 describe("AdminInvoicesPage Zelle notice candidates", () => {
-  const near = { invoice_id: "n", invoice_number: "WPC-2026-0003", customer_name: "Sam Roe", amount_due_cents: 12000, exact_amount: false, name_match: false };
-  const exact = { invoice_id: "e", invoice_number: "WPC-2026-0002", customer_name: "Pat Roe", amount_due_cents: 11700, exact_amount: true, name_match: false };
-  const best = { invoice_id: "b", invoice_number: "WPC-2026-0001", customer_name: "Pat Doe", amount_due_cents: 11700, exact_amount: true, name_match: true };
-  const nameOnly = { invoice_id: "m", invoice_number: "WPC-2026-0004", customer_name: "Pat Doe", amount_due_cents: 9900, exact_amount: false, name_match: true };
+  const near = { invoice_id: "n", invoice_number: "WPC-2026-0003", customer_name: "Sam Roe", amount_due_cents: 12000, exact_amount: false, name_match: false, last_name_match: false };
+  const exact = { invoice_id: "e", invoice_number: "WPC-2026-0002", customer_name: "Pat Roe", amount_due_cents: 11700, exact_amount: true, name_match: false, last_name_match: false };
+  const exactLast = { invoice_id: "el", invoice_number: "WPC-2026-0092", customer_name: "Sam Vance", service_date: "2026-10-24T00:00:00.000Z", amount_due_cents: 35000, exact_amount: true, name_match: false, last_name_match: true };
+  const best = { invoice_id: "b", invoice_number: "WPC-2026-0001", customer_name: "Pat Doe", amount_due_cents: 11700, exact_amount: true, name_match: true, last_name_match: true };
+  const nameOnly = { invoice_id: "m", invoice_number: "WPC-2026-0004", customer_name: "Pat Doe", amount_due_cents: 9900, exact_amount: false, name_match: true, last_name_match: true };
+  const lastOnly = { invoice_id: "ml", invoice_number: "WPC-2026-0005", customer_name: "Sam Vance", amount_due_cents: 34900, exact_amount: false, name_match: false, last_name_match: true };
 
-  it("orders exact+name, then exact amount, then name-only, then the rest — stable within a band", () => {
-    expect(orderNoticeCandidates([near, nameOnly, exact, best]).map((c) => c.invoice_id)).toEqual(["b", "e", "m", "n"]);
+  it("orders exact+name, exact+last-name, exact, near+name, near+last-name, then the rest — stable within a band", () => {
+    expect(orderNoticeCandidates([near, lastOnly, nameOnly, exact, exactLast, best]).map((c) => c.invoice_id)).toEqual(["b", "el", "e", "m", "ml", "n"]);
     const twoExact = orderNoticeCandidates([{ ...exact, invoice_id: "e1" }, { ...exact, invoice_id: "e2" }]);
     expect(twoExact.map((c) => c.invoice_id)).toEqual(["e1", "e2"]);
   });
@@ -44,9 +49,31 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
     expect(orderNoticeCandidates("nope")).toEqual([]);
   });
 
-  it("labels a candidate with number, customer, amount due and its match flags", () => {
+  it("labels a candidate with number, customer, optional service date, amount due and its match flags", () => {
     expect(noticeCandidateLabel(best)).toBe("WPC-2026-0001 · Pat Doe · $117.00 (exact amount, name match)");
+    expect(noticeCandidateLabel(exactLast)).toBe("WPC-2026-0092 · Sam Vance · Oct 24 · $350.00 (exact amount, last name match)");
     expect(noticeCandidateLabel(near)).toBe("WPC-2026-0003 · Sam Roe · $120.00");
+  });
+
+  it("builds a customer-name-first confirm prompt and warns loudly when payer and customer names do not match", () => {
+    const notice = { payer_name: "Pat Vance", amount_cents: 35000 };
+    const matchedMsg = noticeApplyConfirmMessage(notice, exactLast);
+    expect(matchedMsg).toBe("Apply $350.00 Zelle from Pat Vance to Sam Vance (WPC-2026-0092, Oct 24) and send Sam Vance the receipt (email + SMS)?");
+    expect(matchedMsg).not.toContain("WARNING:");
+
+    const mismatch = { invoice_id: "m1", invoice_number: "WPC-2026-0041", customer_name: "Alex Mercer", service_date: "2026-09-30T00:00:00.000Z", amount_due_cents: 35000, exact_amount: true, name_match: false, last_name_match: false };
+    const warnMsg = noticeApplyConfirmMessage(notice, mismatch);
+    expect(warnMsg).toContain("WARNING: Payer name (Pat Vance) does not match Alex Mercer.");
+    expect(warnMsg).toContain("to Alex Mercer (WPC-2026-0041, Sep 30) and send Alex Mercer the receipt");
+  });
+
+  it("starts every parked Zelle notice blank until an operator explicitly chooses an invoice", () => {
+    expect(selectedNoticeInvoiceId({}, "notice-1")).toBe("");
+    expect(selectedNoticeInvoiceId({ "notice-2": "inv-other" }, "notice-1")).toBe("");
+    expect(selectedNoticeInvoiceId({ "notice-1": "inv-vance" }, "notice-1")).toBe("inv-vance");
+    expect(noticeSelectionHint(true, "", false)).toBe("Choose the matching customer invoice before applying.");
+    expect(noticeSelectionHint(true, "inv-near", false)).toContain("Near-amount lead");
+    expect(noticeSelectionHint(true, "inv-exact", true)).toBe("");
   });
 
   it("names the bank feed instead of a missing memo on a bank-feed notice", () => {

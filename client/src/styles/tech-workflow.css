@@ -525,6 +525,19 @@
    a long email breaks rather than widen the header. */
 .tech-visit-contact { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .tech-visit-contact a { color: inherit; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; min-height: 24px; }
+.tech-visit-header-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.tech-visit-header-link:disabled { text-decoration: none; cursor: default; opacity: 0.7; }
 /* The stop's gate and access codes under the contact lines (SheetAccessCodes): large digits read at arm's length at the gate. */
 .tech-visit-access { display: grid; gap: 4px; margin-top: 10px; padding: 8px 12px; border: 0.5px solid var(--tech-border-strong); border-radius: 6px; background: var(--tech-subtle); }
 .tech-visit-access.is-unconfirmed { border-color: var(--tech-warn-line); background: var(--tech-warn-bg); }

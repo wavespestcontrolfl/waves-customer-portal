@@ -1598,7 +1598,12 @@ describe('the submit body', () => {
   test('Customer is preset to home, spoke with them, sits after the products before the tips, and rides /complete as customerInteraction', async () => {
     await openSheet();
     const chips = within(screen.getByRole('heading', { name: 'Customer' }).closest('section')).getAllByRole('button');
-    expect(chips.map((b) => b.textContent)).toEqual(['Home — spoke with them', 'Not home — full access', 'Not home — partial access']);
+    expect(chips.map((b) => b.textContent)).toEqual([
+      'Home — spoke with them',
+      "Home — didn't speak with them",
+      'Not home — full access',
+      'Not home — partial access',
+    ]);
     expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
     await analyzeAndComplete();
     expect(completeCalls()[0].body.customerInteraction).toBe('tech_home_spoke_with_them');

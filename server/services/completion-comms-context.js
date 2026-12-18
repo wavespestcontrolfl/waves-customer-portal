@@ -38,6 +38,7 @@ const { stripQuotedAndSignature, emailPlainText } = require('./email/email-strip
 const ContextAggregator = require('./context-aggregator');
 const { etDateString } = require('../utils/datetime-et');
 const { isSmsReaction } = require('./sms-intent');
+const { excludeRecruitingSmsLog, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { PEST_TARGET_SUGGESTIONS } = require('../config/treatment-target-vocabulary');
 const featureGates = require('../config/feature-gates');
 
@@ -685,8 +686,8 @@ const CUSTOMER_WORDS_CHANNELS = Object.freeze([
   },
   {
     name: 'sms',
-    read: (knex, customerId, floor) => excludeUnresolvedSendReservations(knex('sms_log')
-      .where({ customer_id: customerId }))
+    read: (knex, customerId, floor) => excludeRecruitingSmsLog(excludeUnresolvedSendReservations(knex('sms_log')
+      .where({ customer_id: customerId })))
       .where('created_at', '>=', floor)
       .where('direction', 'inbound')
       .select('created_at', 'direction', 'message_body', 'message_type')
@@ -695,7 +696,7 @@ const CUSTOMER_WORDS_CHANNELS = Object.freeze([
       .limit(24),
     // A tapback ("Liked \"Your visit is confirmed…\"") quotes a Waves text,
     // quiet or loud, and is never the customer's own words.
-    keep: (row) => row.direction === 'inbound' && row.message_type !== 'sms_reaction' && !isSmsReaction(row.message_body),
+    keep: (row) => row.direction === 'inbound' && row.message_type !== 'sms_reaction' && !isRecruitingMessageType(row.message_type) && !isSmsReaction(row.message_body),
     max: 8,
     line: (row) => {
       const summary = compactText(scrubReportChannelText(row.message_body), 260);

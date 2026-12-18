@@ -627,6 +627,16 @@ async function blogPostVisit(req, res) {
   return { svc, allowed: blogPostAllowedFor({ serviceType: svc.service_type, profile }) };
 }
 
+async function loadBlogPostsForQuery(query) {
+  const { searchReportBlogPosts, resolveReportBlogPostPick } = require('../services/service-report/report-blog-post');
+  const idParam = typeof query?.id === 'string' ? query.id.trim() : '';
+  if (idParam) {
+    const picked = await resolveReportBlogPostPick((fn) => fn(db), idParam);
+    return picked.post ? [picked.post] : [];
+  }
+  return searchReportBlogPosts(db, query?.q);
+}
+
 router.get('/:serviceId/blog-posts', async (req, res, next) => {
   try {
     const gates = require('../config/feature-gates');
@@ -636,8 +646,7 @@ router.get('/:serviceId/blog-posts', async (req, res, next) => {
     const visit = await blogPostVisit(req, res);
     if (!visit) return undefined;
     if (!visit.allowed) return res.json({ available: false, posts: [] });
-    const { searchReportBlogPosts } = require('../services/service-report/report-blog-post');
-    const posts = await searchReportBlogPosts(db, req.query?.q);
+    const posts = await loadBlogPostsForQuery(req.query);
     // `suggest`: whether a search no post covers can be suggested as a new
     // post (GATE_BLOG_SEARCH_SUGGEST): only to the office (an admin login),
     // the one the suggestion route takes.
@@ -4092,6 +4101,22 @@ function recapStatusForReason(reason) {
   return 400;
 }
 
+async function stripRecentCommsIfReassigned(req, ctx, payload) {
+  if (!payload.recentCustomerComms || req.techRole === 'admin') return payload;
+  const omit = () => { const { recentCustomerComms: _omitted, ...rest } = payload; return rest; };
+  const day = dateOnlyString(ctx.service?.scheduledDate);
+  if (!ctx.service?.id || !ctx.service?.customerId || !day) return omit();
+  try {
+    const still = await db('scheduled_services')
+      .where({ id: ctx.service.id, customer_id: ctx.service.customerId, scheduled_date: day })
+      .first('technician_id', 'status', 'scheduled_date');
+    return still && technicianVisitRowInScope(req, still) ? payload : omit();
+  } catch (err) {
+    logger.warn(`[pest-recap/context] ownership recheck failed for ${ctx.service.id}: ${err?.code || 'Error'}`);
+    return omit();
+  }
+}
+
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
 // ?include=common_products adds the Fast Complete picker's most-used list.
 router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
@@ -4114,14 +4139,21 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
       id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,
       scheduled_date: ctx.service?.scheduledDate,
     });
+    const [topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
+      require('../services/topchoice-yearly-count').autofillContextFields(ctx),
+      require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true }),
+      require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
+      require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
+    ]);
+    const safeHandoff = await stripRecentCommsIfReassigned(req, ctx, handoff);
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
-      ...await require('../services/topchoice-yearly-count').autofillContextFields(ctx),
+      ...topchoice,
       ...require('../services/closeout-handoff').phase1ContextField(),
-      ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
-      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
-      ...await require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
+      ...safeHandoff,
+      ...treatmentAddons,
+      ...undoSend,
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
       ...(gates.oneTapReportLive()

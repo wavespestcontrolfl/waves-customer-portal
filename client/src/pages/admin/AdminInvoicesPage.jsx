@@ -1325,17 +1325,18 @@ const NOTICE_REASON_LABELS = {
 // settlement) — everything else is an ordinary review item.
 const NOTICE_ALERT_REASONS = new Set(["apply_failed", "sender_unverified"]);
 
-// Dropdown order: exact-amount + name match first, then exact amount, then
-// the near-amount leads; stable within each band. Exported for the vitest.
+// Dropdown order: exact-amount + full-name match, exact-amount + last-name
+// match, exact amount, near + full-name, near + last-name, then the rest;
+// stable within each band. Exported for the vitest.
 export function orderNoticeCandidates(candidates = []) {
-  const rank = (c) =>
-    c.exact_amount && c.name_match
-      ? 0
-      : c.exact_amount
-        ? 1
-        : c.name_match
-          ? 2
-          : 3;
+  const rank = (c) => {
+    if (c.exact_amount && c.name_match) return 0;
+    if (c.exact_amount && c.last_name_match) return 1;
+    if (c.exact_amount) return 2;
+    if (c.name_match) return 3;
+    if (c.last_name_match) return 4;
+    return 5;
+  };
   return (Array.isArray(candidates) ? candidates : [])
     .map((c, i) => ({
       c,
@@ -1344,14 +1345,62 @@ export function orderNoticeCandidates(candidates = []) {
     .sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i)
     .map(({ c }) => c);
 }
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function shortCandidateDate(serviceDate) {
+  if (!serviceDate) return "";
+  const m = String(serviceDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    const month = SHORT_MONTHS[Number(m[2]) - 1];
+    const day = Number(m[3]);
+    if (month && day >= 1 && day <= 31) return `${month} ${day}`;
+  }
+  const d = new Date(serviceDate);
+  if (Number.isNaN(d.getTime())) return "";
+  return formatETDate(serviceDate, { month: "short", day: "numeric" });
+}
 export function noticeCandidateLabel(c = {}) {
   const due = Number.isFinite(Number(c.amount_due_cents))
     ? `$${(Number(c.amount_due_cents) / 100).toFixed(2)}`
     : "";
-  const flags = [c.exact_amount && "exact amount", c.name_match && "name match"]
+  const when = shortCandidateDate(c.service_date);
+  const flags = [
+    c.exact_amount && "exact amount",
+    c.name_match ? "name match" : c.last_name_match && "last name match",
+  ]
     .filter(Boolean)
     .join(", ");
-  return `${c.invoice_number || c.invoice_id} · ${c.customer_name || "—"} · ${due}${flags ? ` (${flags})` : ""}`;
+  const parts = [
+    c.invoice_number || c.invoice_id,
+    c.customer_name || "—",
+    when,
+    due,
+  ].filter(Boolean);
+  return `${parts.join(" · ")}${flags ? ` (${flags})` : ""}`;
+}
+// Parked Zelle notices always start blank so a hasty click can never credit
+// an unintended customer (2026-12-18 guard). Exported for the vitest.
+export function selectedNoticeInvoiceId(choiceMap, noticeId) {
+  return (choiceMap && noticeId && choiceMap[noticeId]) || "";
+}
+export function noticeSelectionHint(hasCandidates, selected, selectedExact) {
+  if (!hasCandidates) return "";
+  if (!selected) return "Choose the matching customer invoice before applying.";
+  return selectedExact ? "" : "Near-amount lead — record the payment from that invoice, then ignore this notice.";
+}
+// Customer-name-first confirm copy so an operator can never accidentally credit
+// an unrelated customer behind a bare invoice number. Exported for the vitest.
+export function noticeApplyConfirmMessage(notice = {}, picked = {}) {
+  const customer = picked.customer_name || "this customer";
+  const invNum = picked.invoice_number || picked.invoice_id || "this invoice";
+  const when = shortCandidateDate(picked.service_date);
+  const target = when ? `${customer} (${invNum}, ${when})` : `${customer} (${invNum})`;
+  const payer = notice.payer_name || "unknown payer";
+  const amount = noticeAmount(notice);
+  const base = `Apply ${amount} Zelle from ${payer} to ${target} and send ${customer} the receipt (email + SMS)?`;
+  if (!picked.name_match && !picked.last_name_match) {
+    return `WARNING: Payer name (${payer}) does not match ${customer}.\n\n${base}`;
+  }
+  return base;
 }
 // A bank-feed notice (GATE_ZELLE_BANK_RECONCILE) has no memo: the line names
 // its source instead. Exported for the vitest.
@@ -1366,6 +1415,20 @@ export function noticeMemoLine(n = {}) {
 export function noticeEmailTag(n = {}) {
   if (n.source === "plaid_zelle" || !n.email_id) return "";
   return ` · email …${String(n.email_id).slice(-6)}`;
+}
+function noticeReasonLabel(n) {
+  return NOTICE_REASON_LABELS[n.park_reason] || n.park_reason || "Needs review";
+}
+function noticeMetaLine(n) {
+  const when = n.received_at
+    ? ` · ${formatETDate(n.received_at, { month: "short", day: "numeric" })}${n.email_id ? ` ${formatETTime(n.received_at)}` : ""}`
+    : "";
+  return `${noticeMemoLine(n)}${when}${noticeEmailTag(n)}`;
+}
+function noticeApplyReceiptNote(receipt) {
+  if (receipt == null) return " — receipt unknown, check the invoice";
+  const legs = [receipt.email?.ok && "email", receipt.sms?.ok && "SMS"].filter(Boolean).join(" + ");
+  return legs ? ` — receipt sent (${legs})` : " — receipt not delivered";
 }
 function noticeAmount(n) {
   return n?.amount_cents == null
@@ -1403,19 +1466,14 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
   const apply = async (n) => {
     if (busyRef.current) return;
     const ordered = orderNoticeCandidates(n.candidates);
-    const invoiceId = choice[n.id] || ordered[0]?.invoice_id;
+    const invoiceId = selectedNoticeInvoiceId(choice, n.id);
     if (!invoiceId) return;
     const picked = ordered.find((c) => c.invoice_id === invoiceId);
     // The apply route only settles an exact-cent match; near-amount leads are
     // dropdown context, recorded from the invoice itself.
     if (!picked?.exact_amount || pending) return;
     const label = picked.invoice_number;
-    if (
-      !window.confirm(
-        `Mark ${label} paid via Zelle (${noticeAmount(n)} from ${n.payer_name || "unknown payer"}) and send the receipt (email + SMS)?`,
-      )
-    )
-      return;
+    if (!window.confirm(noticeApplyConfirmMessage(n, picked))) return;
     busyRef.current = true;
     setBusy({ id: n.id, action: "apply" });
     try {
@@ -1431,18 +1489,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
       // receipt: { email, sms } from the send, or null when the invoice
       // settled but a later step threw (server closes the notice as applied
       // and cannot say whether the receipt went out).
-      const legs = [
-        res?.receipt?.email?.ok && "email",
-        res?.receipt?.sms?.ok && "SMS",
-      ]
-        .filter(Boolean)
-        .join(" + ");
-      const receiptNote =
-        res?.receipt == null
-          ? " — receipt unknown, check the invoice"
-          : legs
-            ? ` — receipt sent (${legs})`
-            : " — receipt not delivered";
+      const receiptNote = noticeApplyReceiptNote(res?.receipt);
       showToast(`${label} marked paid via Zelle${receiptNote}`);
       await load();
       onRefresh?.();
@@ -1526,10 +1573,11 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
       )}
       {notices.map((n) => {
         const ordered = orderNoticeCandidates(n.candidates);
-        const selected = choice[n.id] || ordered[0]?.invoice_id || "";
-        const selectedExact = Boolean(
-          ordered.find((c) => c.invoice_id === selected)?.exact_amount,
-        );
+        // Parked notices always start blank so a hasty click cannot credit another customer.
+        const selected = selectedNoticeInvoiceId(choice, n.id);
+        const selectedExact = Boolean(selected && ordered.find((c) => c.invoice_id === selected)?.exact_amount);
+        const selectionHint = noticeSelectionHint(ordered.length > 0, selected, selectedExact);
+        const pickerLabel = `Invoice for ${n.payer_name || "payer"} ${noticeAmount(n)}`;
         const alert = NOTICE_ALERT_REASONS.has(n.park_reason);
         return (
           <div
@@ -1560,14 +1608,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                 }}
                 className="text-ui-body text-ink-secondary"
               >
-                {noticeMemoLine(n)}
-                {n.received_at
-                  ? ` · ${formatETDate(n.received_at, {
-                      month: "short",
-                      day: "numeric",
-                    })}${n.email_id ? ` ${formatETTime(n.received_at)}` : ""}`
-                  : ""}
-                {noticeEmailTag(n)}
+                {noticeMetaLine(n)}
               </div>
               <div
                 style={{
@@ -1578,9 +1619,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                   className="max-w-full whitespace-normal"
                   tone={alert ? "alert" : "neutral"}
                 >
-                  {NOTICE_REASON_LABELS[n.park_reason] ||
-                    n.park_reason ||
-                    "Needs review"}
+                  {noticeReasonLabel(n)}
                 </Badge>
                 {n.apply_error && (
                   <span
@@ -1602,10 +1641,10 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
               {ordered.length ? (
                 <Field
                   className="min-w-0"
-                  label={`Invoice for ${n.payer_name || "payer"} ${noticeAmount(n)}`}
+                  label={pickerLabel}
                 >
                   <Select
-                    aria-label={`Invoice for ${n.payer_name || "payer"} ${noticeAmount(n)}`}
+                    aria-label={pickerLabel}
                     value={selected}
                     onChange={(e) =>
                       setChoice((prev) => ({
@@ -1615,6 +1654,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                     }
                     disabled={pending}
                   >
+                    <option value="">Choose an invoice…</option>
                     {ordered.map((c) => (
                       <option key={c.invoice_id} value={c.invoice_id}>
                         {noticeCandidateLabel(c)}
@@ -1628,17 +1668,7 @@ function ZelleNoticesCard({ showToast, onRefresh, isMobile }) {
                   exists, or ignore.
                 </div>
               )}
-              {ordered.length > 0 && !selectedExact && (
-                <div
-                  style={{
-                    marginTop: 4,
-                  }}
-                  className="text-ui-body text-ink-secondary"
-                >
-                  Near-amount lead — record the payment from that invoice, then
-                  ignore this notice.
-                </div>
-              )}
+              {selectionHint && <div style={{ marginTop: 4 }} className="text-ui-body text-ink-secondary">{selectionHint}</div>}
             </div>
             <div
               style={{

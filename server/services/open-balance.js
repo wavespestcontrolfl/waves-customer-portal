@@ -104,22 +104,28 @@ function openInvoiceQuery(customerId, { excludeInvoiceId = null, database = db }
 // corroboration. Callers still run rowIsSelfPayDue per row (live payer
 // re-resolution, fail closed) before treating a row as settleable.
 const MAX_AMOUNT_CANDIDATES = 25;
-async function openSelfPayInvoicesByAmountDue(amountCents, { toleranceCents = 0, limit = MAX_AMOUNT_CANDIDATES, database = db } = {}) {
+async function openSelfPayInvoicesByAmountDue(amountCents, { toleranceCents = 0, limit = MAX_AMOUNT_CANDIDATES, after = null, invoiceId = null, database = db } = {}) {
   const cents = Math.round(Number(amountCents));
   if (!Number.isFinite(cents) || cents <= 0) return [];
   const lo = cents - Math.max(0, Math.round(Number(toleranceCents) || 0));
   const hi = cents + Math.max(0, Math.round(Number(toleranceCents) || 0));
-  return applyOpenSelfPayPredicates(database('invoices'))
+  const query = applyOpenSelfPayPredicates(database('invoices'))
     .join('customers', 'customers.id', 'invoices.customer_id')
     .whereRaw('ROUND((invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0)) * 100) BETWEEN ? AND ?', [lo, hi])
     // Whole-balance match only (partial payments, owner 2026-10-29): a notice never matches an invoice that already holds a part payment.
     // The office records what is left from the invoice itself.
-    .whereRaw('COALESCE(invoices.amount_paid, 0) = 0')
-    .orderBy('invoices.created_at', 'asc')
+    .whereRaw('COALESCE(invoices.amount_paid, 0) = 0');
+  if (invoiceId) query.where('invoices.id', invoiceId);
+  if (after) {
+    query.whereRaw('(invoices.created_at, invoices.id) > (?::timestamptz, ?::uuid)', [after.created_at, after.id]);
+  }
+  return query
+    .orderBy([{ column: 'invoices.created_at', order: 'asc' }, { column: 'invoices.id', order: 'asc' }])
     .limit(Math.min(Math.max(1, Number(limit) || MAX_AMOUNT_CANDIDATES), MAX_AMOUNT_CANDIDATES))
     .select(
       'invoices.id', 'invoices.invoice_number', 'invoices.status', 'invoices.customer_id',
       'invoices.service_type', 'invoices.service_date', 'invoices.due_date', 'invoices.created_at',
+      database.raw('invoices.created_at::text as cursor_created_at'),
       'invoices.total', 'invoices.credit_applied', 'invoices.amount_paid', 'invoices.scheduled_service_id',
       'customers.first_name as customer_first_name', 'customers.last_name as customer_last_name',
     );
