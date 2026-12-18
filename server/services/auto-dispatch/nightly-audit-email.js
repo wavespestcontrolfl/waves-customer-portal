@@ -343,7 +343,7 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
   const [plans, healthRows] = await Promise.all([
     conn('day_replan_plans').where('created_at', '>=', dayStart).where('created_at', '<', dayEnd)
       .select(
-        'id', 'mode', 'service_date', 'technician_id', 'stop_count', 'current_drive_min', 'current_end_min',
+        'id', 'mode', 'service_date', 'technician_id', 'stop_count', 'current_drive_min', 'planned_drive_min', 'current_end_min',
         'accepted', 'reason', 'saved_min', 'changes', 'close_gaps', 'apply_status', 'apply_reason', 'created_at', 'applied_at',
       ),
     conn('job_health').where({ job_name: 'day-replan-nightly' })
@@ -390,7 +390,7 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
 
 async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, runStartById = new Map(), dayEnd = null) {
   if (!runIds.length) {
-    return { moves: [], failures: [], proofreaderHolds: [], rainBlocks: [], unexpectedSms: [], protectedMoves: [] };
+    return { moves: [], repackMoves: [], failures: [], proofreaderHolds: [], rainBlocks: [], unexpectedSms: [], protectedMoves: [] };
   }
   const applyIdList = applyRunIds || [];
   const auditRows = await conn('auto_dispatch_audit_logs as l')
@@ -410,10 +410,10 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
       }
     })
     .select(
-      'l.auto_dispatch_run_id', 'l.scheduled_service_id', 'l.action', 'l.reason_code', 'l.reason_description',
+      'l.auto_dispatch_run_id', 'l.scheduled_service_id', 'l.customer_id', 'l.action', 'l.reason_code', 'l.reason_description',
       'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
       'l.created_at', 'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
-      'c.first_name', 'c.last_name', 'c.city', 'ss.service_type',
+      'c.first_name', 'c.last_name', 'c.city', 'ss.service_type', 'ss.visit_id',
       'ss.is_recurring', 'ss.recurring_parent_id', 'ss.source_estimate_id',
     )
     .orderBy('l.created_at', 'asc');
@@ -439,7 +439,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, ru
   const repackMoves = await loadRepackNeighborMoves(conn, earliestStart, dayEnd);
   const protectedMoves = await detectProtectedMoves(conn, [...movesWithCutoff, ...repackMoves], 'Auto-dispatch', earliestStart);
 
-  return { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves };
+  return { moves, repackMoves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves };
 }
 
 function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
@@ -557,7 +557,7 @@ async function loadNightAuditData(conn, nowDate) {
   const earliestStart = runs.length ? runs[runs.length - 1].started_at : null;
   const runStartById = new Map(runs.map((r) => [String(r.id), r.started_at]));
 
-  const { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves } = await loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, runStartById, dayEnd);
+  const { moves, repackMoves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves } = await loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, runStartById, dayEnd);
   const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
   const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
@@ -572,6 +572,7 @@ async function loadNightAuditData(conn, nowDate) {
     todayEt,
     run,
     moves,
+    repackMoves,
     failures,
     proofreaderHolds,
     rainBlocks,
@@ -809,7 +810,7 @@ function buildIssuesList(data) {
   return [
     ...runStatusIssues(data), ...buildDayReplanIssues(data.dayReplan, data.todayEt),
     ...buildUnplannableDayIssues(data.dayReplan, data.todayEt),
-    ...buildDoubleMoveIssues(data.moves, data.dayReplan),
+    ...buildDoubleMoveIssues([...(data.moves || []), ...(data.repackMoves || [])], data.dayReplan),
     ...buildProtectedMoveIssues(data.protectedMoves),
     ...buildFailureIssues(data.failures), ...smsIssues,
     ...overlapIssues, ...buildSplitIssues(data.splitVisits), ...buildRainIssues(data.rainBlocks),

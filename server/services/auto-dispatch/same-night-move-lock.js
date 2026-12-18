@@ -41,27 +41,20 @@ function sameEtDayRange(nowDate) {
 }
 
 async function querySameNightMoves(conn, ids, dateStr, { dayStart, dayEnd }) {
-  const [auditRows, repackRows] = await Promise.all([
-    conn('auto_dispatch_audit_logs as a')
-      .join('auto_dispatch_runs as r', 'r.id', 'a.auto_dispatch_run_id')
-      .where('r.mode', 'apply')
-      .where('a.action', 'changed')
-      .whereIn('a.scheduled_service_id', ids)
-      .where('a.new_scheduled_date', dateStr)
-      .where('a.created_at', '>=', dayStart)
-      .where('a.created_at', '<', dayEnd)
-      .select('a.scheduled_service_id', 'a.new_window_start'),
-    conn('reschedule_log')
-      .where({ initiated_by: 'auto_dispatch', reason_code: 'auto_dispatch_repack', new_date: dateStr })
-      .whereIn('scheduled_service_id', ids)
-      .where('created_at', '>=', dayStart)
-      .where('created_at', '<', dayEnd)
-      .select('scheduled_service_id', 'new_window'),
-  ]);
-  return [
-    ...(auditRows || []).map((r) => ({ id: r.scheduled_service_id, start: r.new_window_start })),
-    ...(repackRows || []).map((r) => ({ id: r.scheduled_service_id, start: r.new_window })),
-  ];
+  const rows = await conn('reschedule_log')
+    .where('new_date', dateStr)
+    .whereIn('scheduled_service_id', ids)
+    .where('created_at', '>=', dayStart)
+    .where('created_at', '<', dayEnd)
+    .where(function sameNightWriters() {
+      // Actual transactional writer signatures:
+      // - rebooker.js live auto-dispatch moves: initiated_by='auto_dispatch', reason_code='auto_dispatch'
+      // - full-day-repack-apply.js shifted neighbors: initiated_by='day_replan', reason_code='auto_dispatch_repack'
+      this.where({ initiated_by: 'auto_dispatch', reason_code: 'auto_dispatch' })
+        .orWhere({ initiated_by: 'day_replan', reason_code: 'auto_dispatch_repack' });
+    })
+    .select('scheduled_service_id', 'new_window');
+  return (rows || []).map((r) => ({ id: r.scheduled_service_id, start: r.new_window }));
 }
 
 function indexMovedStarts(rows) {

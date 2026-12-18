@@ -40,6 +40,21 @@ function formatHoursMins(min) {
   return rem ? `${h}h ${rem}m` : `${h}h`;
 }
 
+function formatBlockTag(p1) {
+  const gainMin = finiteNum(p1.gainMin);
+  const biggest = finiteNum(p1.packed?.biggestMin);
+  if (!(biggest > 0)) return null;
+  const slots = finiteNum(p1.packed?.slots);
+  const nowSlots = finiteNum(p1.now?.slots);
+  if (gainMin > 0) {
+    const delta = slots != null && nowSlots != null ? slots - nowSlots : 0;
+    const deltaTag = delta > 0 ? `, +${delta} ${delta === 1 ? 'slot' : 'slots'}` : '';
+    return `widens open block +${Math.round(gainMin)}m to ${Math.round(biggest)}m${deltaTag}`;
+  }
+  const slotTag = slots > 0 ? ` / ${slots} ${slots === 1 ? 'slot' : 'slots'}` : '';
+  return `leaves ${Math.round(biggest)}-min open block${slotTag}`;
+}
+
 function formatPackGainTag(plan) {
   if (plan?.reason !== 'packed') return null;
   const p1 = parseJsonObj(plan.close_gaps)?.p1;
@@ -47,12 +62,8 @@ function formatPackGainTag(plan) {
   const bits = [];
   const endSaved = finiteNum(p1.endSavedMin);
   if (endSaved > 0) bits.push(`finishes ${formatHoursMins(endSaved)} earlier`);
-  const biggest = finiteNum(p1.packed?.biggestMin);
-  const slots = finiteNum(p1.packed?.slots);
-  if (biggest > 0) {
-    const slotText = slots > 0 ? ` / ${slots} ${slots === 1 ? 'slot' : 'slots'}` : '';
-    bits.push(`opens ${Math.round(biggest)}-min block${slotText}`);
-  }
+  const blockTag = formatBlockTag(p1);
+  if (blockTag) bits.push(blockTag);
   return bits.length ? ` (${bits.join(', ')})` : null;
 }
 
@@ -78,9 +89,11 @@ function extractHighWasteDays(allPlans = []) {
   const rows = [];
   for (const p of newestPlanByTechDate(allPlans)) {
     const stops = Number(p.stop_count || 0);
-    const drive = finiteNum(p.current_drive_min);
-    if (stops < HIGH_WASTE_MIN_STOPS || drive == null || drive / stops <= HIGH_WASTE_MIN_PER_STOP) continue;
-    rows.push({ date: fmtDate(p.service_date), stops, driveMin: Math.round(drive), perStop: Math.round(drive / stops) });
+    const effectiveDrive = p.apply_status === 'applied' && finiteNum(p.planned_drive_min) != null
+      ? finiteNum(p.planned_drive_min)
+      : finiteNum(p.current_drive_min);
+    if (stops < HIGH_WASTE_MIN_STOPS || effectiveDrive == null || effectiveDrive / stops <= HIGH_WASTE_MIN_PER_STOP) continue;
+    rows.push({ date: fmtDate(p.service_date), stops, driveMin: Math.round(effectiveDrive), perStop: Math.round(effectiveDrive / stops) });
   }
   return rows.sort((a, b) => b.perStop - a.perStop).slice(0, 5);
 }
@@ -107,6 +120,8 @@ function buildUnplannableDayIssues(dayReplan, todayEt) {
   });
 }
 
+const moveDateOf = (m) => fmtDate(m.new_scheduled_date || m.new_date || m.old_scheduled_date || m.original_date);
+
 function buildDoubleMoveIssues(moves = [], dayReplan = null, customerLabelFn = null) {
   const replanIds = new Set((dayReplan?.appliedServiceIds || []).map(String));
   if (!replanIds.size) return [];
@@ -119,17 +134,25 @@ function buildDoubleMoveIssues(moves = [], dayReplan = null, customerLabelFn = n
     seen.add(id);
     out.push({
       severity: 'medium',
-      text: `Same-night double-move: ${labelOf(m)} (${fmtDate(m.new_scheduled_date || m.old_scheduled_date)}) was moved by both auto-dispatch and overnight route re-plan.`,
+      text: `Same-night double-move: ${labelOf(m)} (${moveDateOf(m)}) was moved by both auto-dispatch and overnight route re-plan.`,
     });
   }
   return out;
 }
 
-function mergeUnsureGroup(groups, row, labelOf, saved) {
+function unsureGroupKey(row, pr, why, idx) {
+  const cust = row.customer_id != null ? String(row.customer_id) : null;
+  const dateStr = fmtDate(row.old_scheduled_date);
+  if (cust && row.visit_id != null) return `visit|${cust}|${dateStr}|${row.visit_id}|${why}`;
+  if (cust && pr.entry_id != null) return `entry|${cust}|${dateStr}|${pr.entry_id}|${why}`;
+  return `single|${row.scheduled_service_id != null ? String(row.scheduled_service_id) : idx}`;
+}
+
+function mergeUnsureGroup(groups, row, saved, idx) {
   const pr = row.constraints_checked?.proofreader || {};
   const evidence = formatUnreadEvidence(pr.unread);
   const why = pr.why || row.reason_description || 'record incomplete';
-  const key = `${labelOf(row)}|${why}|${evidence || pr.entry_id || fmtDate(row.old_scheduled_date)}`;
+  const key = unsureGroupKey(row, pr, why, idx);
   const prev = groups.get(key);
   if (!prev) {
     groups.set(key, { row, why, evidence, entryId: pr.entry_id || null, bestSave: saved, extraCount: 0 });
@@ -155,31 +178,53 @@ function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, extraCo
 function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } = {}) {
   const labelOf = customerLabel || defaultLabel;
   const groups = new Map();
-  for (const row of holds) {
-    if (row.reason_code === 'PROOFREADER_HOLD') continue;
-    mergeUnsureGroup(groups, row, labelOf, driveSavedMinutes ? driveSavedMinutes(row).minutes : null);
-  }
+  holds.forEach((row, idx) => {
+    if (row.reason_code === 'PROOFREADER_HOLD') return;
+    mergeUnsureGroup(groups, row, driveSavedMinutes ? driveSavedMinutes(row).minutes : null, idx);
+  });
   return [...groups.values()].map((g) => formatUnsureGroupIssue(g, labelOf));
+}
+
+function physicalGpsKey(row) {
+  const arrivalMs = row.gps_arrived_at ? new Date(row.gps_arrived_at).getTime() : NaN;
+  const stop = Number.isFinite(arrivalMs) ? String(arrivalMs) : `group:${row.leg_group_key || row.scheduled_service_id || ''}`;
+  return `${row.technician_id || ''}|${fmtDate(row.service_date)}|${stop}`;
+}
+
+function summarizePhysicalGpsRows(rows = [], dateStr) {
+  const seen = new Set();
+  let matched = 0;
+  let driveMin = 0;
+  let driveMiles = 0;
+  let onsiteMin = 0;
+  for (const row of rows) {
+    const key = physicalGpsKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    matched += 1;
+    driveMin += Number(row.drive_minutes || 0);
+    driveMiles += Number(row.drive_miles || 0);
+    onsiteMin += Number(row.gps_on_site_minutes || 0);
+  }
+  if (matched <= 0) return null;
+  return {
+    date: dateStr,
+    matched,
+    driveMin: Math.round(driveMin),
+    driveMiles: Math.round(driveMiles * 10) / 10,
+    onsiteMin: Math.round(onsiteMin),
+  };
 }
 
 async function loadYesterdayGpsSummary(conn, nowDate) {
   try {
     const yesterdayEt = etDateString(addETDays(nowDate, -1));
-    const res = await conn.raw(`
-      SELECT count(*) FILTER (WHERE drive_minutes IS NOT NULL)::int AS matched,
-             coalesce(sum(drive_minutes), 0)::float AS drive_min,
-             coalesce(sum(drive_miles), 0)::float AS drive_miles,
-             coalesce(sum(gps_on_site_minutes), 0)::float AS onsite_min
-      FROM visit_gps_legs WHERE service_date = ?`, [yesterdayEt]);
-    const row = res?.rows?.[0];
-    if (!row || Number(row.matched || 0) <= 0) return null;
-    return {
-      date: yesterdayEt,
-      matched: Number(row.matched),
-      driveMin: Math.round(Number(row.drive_min || 0)),
-      driveMiles: Math.round(Number(row.drive_miles || 0) * 10) / 10,
-      onsiteMin: Math.round(Number(row.onsite_min || 0)),
-    };
+    const rows = await conn('visit_gps_legs')
+      .where('service_date', yesterdayEt)
+      .whereNotNull('drive_minutes')
+      .orderBy([{ column: 'gps_arrived_at', order: 'asc' }, { column: 'scheduled_service_id', order: 'asc' }])
+      .select('scheduled_service_id', 'technician_id', 'service_date', 'gps_arrived_at', 'leg_group_key', 'drive_minutes', 'drive_miles', 'gps_on_site_minutes');
+    return summarizePhysicalGpsRows(rows || [], yesterdayEt);
   } catch (err) {
     logger.warn(`[auto-dispatch-audit] yesterday GPS summary skipped (${err.code || err.name || 'error'})`);
     return null;
@@ -200,5 +245,5 @@ const formatHighWasteLines = (dayReplan) => (dayReplan?.highWasteDays || []).map
 module.exports = {
   formatPackGainTag, extractUnplannablePlans, extractHighWasteDays,
   buildUnplannableDayIssues, buildDoubleMoveIssues, buildUnsureHoldIssues,
-  loadYesterdayGpsSummary, formatGpsRealityLine, formatHighWasteLines,
+  summarizePhysicalGpsRows, loadYesterdayGpsSummary, formatGpsRealityLine, formatHighWasteLines,
 };
