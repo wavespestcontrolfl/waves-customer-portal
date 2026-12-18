@@ -242,33 +242,33 @@ async function recordPartnerReferralReply({
   partnerReply, from, to, body, messageSid, numberConfig, inboundMedia, requireInboxMessageType, isRead = false,
 }, conn = db) {
   await requireInboxMessageType('partner_referral_reply');
+  const readUnified = async () => (messageSid
+    ? conn('messages').where({ channel: 'sms', twilio_sid: messageSid }).first('is_read').then((r) => r?.is_read === true).catch(() => false)
+    : false);
+  const initialRead = Boolean(isRead || await readUnified());
   const writeRow = async (trx) => {
     if (messageSid && typeof trx.raw === 'function') {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`partner_reply:${messageSid}`]);
     }
-    const readUnified = async () => (messageSid
-      ? trx('messages').where({ channel: 'sms', twilio_sid: messageSid }).first('is_read').then((r) => r?.is_read === true).catch(() => false)
-      : false);
     const existing = messageSid
       ? await trx('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).first('id')
       : null;
-    if (!existing) {
-      await trx('sms_log').insert({
-        customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
-        message_body: body, twilio_sid: messageSid, status: 'received',
-        message_type: 'partner_referral_reply', is_read: Boolean(isRead || await readUnified()),
-        metadata: JSON.stringify({
-          locationId: numberConfig?.locationId, source: numberConfig?.type,
-          referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
-        }),
-      });
-    }
-    if (!isRead && await readUnified()) {
-      await trx('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).update({ is_read: true }).catch(() => {});
-    }
+    if (existing) return;
+    await trx('sms_log').insert({
+      customer_id: null, direction: 'inbound', from_phone: from, to_phone: to,
+      message_body: body, twilio_sid: messageSid, status: 'received',
+      message_type: 'partner_referral_reply', is_read: initialRead,
+      metadata: JSON.stringify({
+        locationId: numberConfig?.locationId, source: numberConfig?.type,
+        referralPartnerId: partnerReply.id, referralPartnerName: partnerReply.business_name, media: inboundMedia,
+      }),
+    });
   };
   if (typeof conn.transaction === 'function') await conn.transaction(writeRow);
   else await writeRow(conn);
+  if (!initialRead && await readUnified()) {
+    await conn('sms_log').where({ twilio_sid: messageSid, message_type: 'partner_referral_reply' }).update({ is_read: true }).catch(() => {});
+  }
 }
 
 function partnerHeadsUpEligibilityError(partner) {
@@ -398,6 +398,7 @@ async function sendPartnerHeadsUp({ partnerId, idempotencyKey, adminUserId = nul
       },
     });
   } catch (err) {
+    if (err?.providerOutcome) return settleHeadsUpClaim(conn, claimId, err.providerOutcome, body, partner.id);
     await conn('referral_partner_notifications').where({ id: claimId }).update({ status: 'uncertain', updated_at: new Date() }).catch(() => {});
     throw err;
   }
