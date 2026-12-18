@@ -1950,10 +1950,72 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
 
         process.env.GATE_MULTI_TECH_CONFIRM = 'true';
         expect(findScheduledOverlaps(twoTechRows)).toHaveLength(0);
+
+        // Unassigned address-only sibling with 2 techs at distinct properties sharing that address still alerts both techs
+        const crossTechUnassignedAmbig = findScheduledOverlaps([
+          {
+            id: 'ctu-t1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+            service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'ctu-t2', scheduled_date: '2026-12-31', technician_id: 't2', tech: 'TechB', customer_id: 'c1', property_id: 'prop-B',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+            service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+          {
+            id: 'ctu-u', scheduled_date: '2026-12-31', technician_id: null, tech: null, customer_id: 'c1', property_id: null,
+            visit_id: null, status: 'pending', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+            service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+          },
+        ]);
+        expect(crossTechUnassignedAmbig).toHaveLength(2);
       } finally {
         if (prevMultiTech === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
         else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
       }
+
+      // Extended 9 AM merged stop touching 10 AM second property repartitions cleanly (no false self-overlap on shared stop_key)
+      const lateAmbigRepartition = findScheduledOverlaps([
+        {
+          id: 'lar-p1', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: true, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'lar-null', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: false, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+        {
+          id: 'lar-p2-10am', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-B',
+          visit_id: null, status: 'confirmed', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 60,
+          auto_dispatch_locked: true, service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        },
+      ]);
+      // Once repartitioned, lar-p1 (09:00-10:00) and lar-null (09:00-10:00) no longer falsely collide with 10:00 prop-B, and only conflict with each other as separate stop_keys
+      expect(lateAmbigRepartition).toHaveLength(1);
+      expect(lateAmbigRepartition[0]).toMatchObject({ id_a: 'lar-null', id_b: 'lar-p1' });
+      expect(lateAmbigRepartition[0].stop_key_a).not.toBe(lateAmbigRepartition[0].stop_key_b);
+
+      // 9 address-only services per customer (81 cross pairs in one bucket) deduplicate cleanly in fast time
+      const ninePerCust = [
+        ...Array.from({ length: 9 }, (_, i) => ({
+          id: `nc-a-${i}`, scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c-nc-1', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 10,
+          service_address_line1: '100 Oak Ln', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Avery Vance',
+        })),
+        ...Array.from({ length: 9 }, (_, i) => ({
+          id: `nc-b-${i}`, scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c-nc-2', property_id: null,
+          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 10,
+          service_address_line1: '300 Elm St', service_address_city: 'Bradenton', service_address_zip: '34211', customer_name: 'Riley Chen',
+        })),
+      ];
+      const ninePairs = findScheduledOverlaps(ninePerCust);
+      expect(ninePairs).toHaveLength(81);
+      const tNine = Date.now();
+      expect(nightlyAuditEmail._private.dedupeOverlaps(ninePairs)).toHaveLength(1);
+      expect(Date.now() - tNine).toBeLessThan(500);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevGate;

@@ -205,14 +205,10 @@ function verifiedSharedHoursInMemory(ordered, dayMeta = null) {
 }
 
 function sideFields(r, locked, stopKey, s) {
-  const out = {
-    [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r),
-    [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null,
-  };
+  const out = { [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null };
   for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col];
   return out;
 }
-
 function pairTechMeta(a, b) {
   const hasUnassigned = a.technician_id == null || b.technician_id == null;
   const crossTech = !hasUnassigned && String(a.technician_id) !== String(b.technician_id);
@@ -220,7 +216,6 @@ function pairTechMeta(a, b) {
   const tech = crossTech ? ([a.tech, b.tech].filter(Boolean).join(' / ') || 'Tech') : (a.tech || b.tech || (techId == null ? 'Unassigned' : null));
   return { hasUnassigned, crossTech, techId, tech };
 }
-
 function toOverlapPairRow(a, b, approvedHours) {
   const [first, second] = String(a.s.id) <= String(b.s.id) ? [a, b] : [b, a];
   const { hasUnassigned, crossTech, techId, tech } = pairTechMeta(first.s, second.s);
@@ -231,7 +226,6 @@ function toOverlapPairRow(a, b, approvedHours) {
     ...sideFields(first.s, first.locked, first.stopKey, 'a'), ...sideFields(second.s, second.locked, second.stopKey, 'b'),
   };
 }
-
 function resolveDayApprovedHours(ordered, physicalStops, { dayMeta = null, deferRouteCheck = false, blockedHours = null } = {}) {
   const candidateHours = cleanSharedHoursFromPhysical(physicalStops, ordered[0]?.technician_id);
   if (blockedHours) blockedHours.forEach((h) => candidateHours.delete(h));
@@ -239,30 +233,20 @@ function resolveDayApprovedHours(ordered, physicalStops, { dayMeta = null, defer
   const verified = verifiedSharedHoursInMemory(ordered, dayMeta);
   return new Set([...candidateHours].filter((h) => verified.has(h)));
 }
-
 const rowOrderKey = (r) => `${String(parseHHMM(r.window_start) ?? 99999).padStart(5, '0')}|${String(r.id ?? '')}`;
 const sortRowsCanonically = (rows) => [...rows].sort((a, b) => rowOrderKey(a).localeCompare(rowOrderKey(b)));
-
 function groupsCanMergeOccupancy(a, b, ambig) {
   if (a.startMin == null || a.occEnd == null || b.startMin == null || b.occEnd == null) return false;
   if (a.rows.some((r) => ambig.has(r)) || b.rows.some((r) => ambig.has(r))) return false;
-  if (!(a.startMin < b.occEnd && b.startMin < a.occEnd)) return false;
-  return a.rows.every((ar) => b.rows.every((br) => isSamePremiseStop(ar, br)));
+  return a.startMin < b.occEnd && b.startMin < a.occEnd && a.rows.every((ar) => b.rows.every((br) => isSamePremiseStop(ar, br)));
 }
-
 function findFirstMergePair(groups, ambig) {
-  for (let i = 0; i < groups.length; i += 1) {
-    for (let j = i + 1; j < groups.length; j += 1) {
-      if (groupsCanMergeOccupancy(groups[i], groups[j], ambig)) return [i, j];
-    }
-  }
+  for (let i = 0; i < groups.length; i += 1) for (let j = i + 1; j < groups.length; j += 1) if (groupsCanMergeOccupancy(groups[i], groups[j], ambig)) return [i, j];
   return null;
 }
-
 const findAmbiguousOccupancyRows = (groups) => findAmbiguousByEntries(
   groups.flatMap((g) => g.rows.map((r) => ({ r, windows: g.startMin != null && g.occEnd != null ? [{ start: g.startMin, end: g.occEnd }] : [] }))),
 );
-
 function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
   const groups = physicalStops
     .map((ps) => ({ ...ps, rows: sortRowsCanonically(ps.rows), occEnd: physicalStopOccupiedEnd(ps) }))
@@ -275,46 +259,46 @@ function mergeSamePremiseOccupancyStops(physicalStops, dayAmbig = null) {
     for (const r of [...groups[i].rows, ...groups[j].rows]) byId.set(String(r.id), r);
     const rows = sortRowsCanonically([...byId.values()]);
     const startMin = Math.min(groups[i].startMin, groups[j].startMin);
-    const workMin = mergedCoVisitWorkMin(rows);
-    groups[i] = { ...groups[i], rows, startMin, workMin };
+    groups[i] = { ...groups[i], rows, startMin, workMin: mergedCoVisitWorkMin(rows) };
     groups[i].occEnd = Math.max(prevMaxEnd, physicalStopOccupiedEnd(groups[i]));
     groups.splice(j, 1);
   }
   return groups;
 }
-
-function prepareDayStops(dayStops) {
+function prepareDayStops(dayStops, extraAmbigRows = []) {
   const ordered = currentOrder(dayStops);
-  const dayAmbig = findAmbiguousDayRows(ordered);
-  const physicalStops = splitConflictingPhysicalStops(collapsePhysicalStops(ordered), dayAmbig);
-  const occupancyStops = mergeSamePremiseOccupancyStops(physicalStops, dayAmbig);
-  const allAmbig = new Set([...dayAmbig, ...findAmbiguousOccupancyRows(occupancyStops)]);
+  const basePhysical = collapsePhysicalStops(ordered);
+  let ambig = findAmbiguousDayRows([...ordered, ...extraAmbigRows]);
+  let physicalStops = splitConflictingPhysicalStops(basePhysical, ambig);
+  let occupancyStops = mergeSamePremiseOccupancyStops(physicalStops, ambig);
+  const lateAmbig = findAmbiguousOccupancyRows(occupancyStops);
+  if ([...lateAmbig].some((r) => !ambig.has(r))) {
+    ambig = new Set([...ambig, ...lateAmbig]);
+    physicalStops = splitConflictingPhysicalStops(basePhysical, ambig);
+    occupancyStops = mergeSamePremiseOccupancyStops(physicalStops, ambig);
+  }
   const { endById, lockedById, stopKeyById } = buildPhysicalStopMaps(occupancyStops);
   const timed = ordered
     .map((s) => ({
       s, start: parseHHMM(s.window_start), end: endById.get(String(s.id)),
       locked: lockedById.has(String(s.id)) ? lockedById.get(String(s.id)) : (s.auto_dispatch_locked === true),
-      stopKey: stopKeyById.get(String(s.id)) || null,
-      ambiguous: allAmbig.has(s),
+      stopKey: stopKeyById.get(String(s.id)) || null, ambiguous: ambig.has(s),
     }))
     .filter((x) => x.start != null && x.end != null);
   return { ordered, physicalStops, timed };
 }
-
 const pushOverlapIfHit = (a, b, approvedHours, out) => {
+  if (a.stopKey && b.stopKey && a.stopKey === b.stopKey) return;
   const samePremise = !(a.ambiguous || b.ambiguous) && isSamePremiseStop(a.s, b.s);
   if (!samePremise && a.start < b.end && b.start < a.end) out.push(toOverlapPairRow(a, b, approvedHours));
 };
-
 function collectPairOverlaps(timed, out, approvedHours) {
   for (let i = 0; i < timed.length; i += 1) for (let j = i + 1; j < timed.length; j += 1) pushOverlapIfHit(timed[i], timed[j], approvedHours, out);
 }
-
 function collectCrossOverlaps(techTimed, unassignedTimed, out) {
   const noneApproved = new Set();
   for (const a of techTimed) for (const b of unassignedTimed) pushOverlapIfHit(a, b, noneApproved, out);
 }
-
 function groupStopsByDate(stops) {
   const byDate = new Map();
   for (const s of stops) {
@@ -329,26 +313,26 @@ function groupStopsByDate(stops) {
   }
   return byDate;
 }
-
 function blockedHoursForTech(idx, preps, unassignedHours, techScoped) {
   const blocked = new Set(unassignedHours);
   if (techScoped) return blocked;
   preps.forEach((p, k) => { if (k !== idx) unassignedBlockedHours(p.prep.timed).forEach((h) => blocked.add(h)); });
   return blocked;
 }
-
 function collectCrossTechOverlaps(preps, out) {
-  for (let i = 0; i < preps.length; i += 1) {
-    for (let j = i + 1; j < preps.length; j += 1) collectCrossOverlaps(preps[i].prep.timed, preps[j].prep.timed, out);
-  }
+  for (let i = 0; i < preps.length; i += 1) for (let j = i + 1; j < preps.length; j += 1) collectCrossOverlaps(preps[i].prep.timed, preps[j].prep.timed, out);
 }
 
 function collectDateOverlaps(dateStr, { byTech, unassigned }, out, opts) {
   const techScoped = techScopedConfirmActive();
-  const unPrep = unassigned.length ? prepareDayStops(unassigned) : null;
+  const allAssigned = [...byTech.values()].flat();
+  const unPrep = unassigned.length ? prepareDayStops(unassigned, allAssigned) : null;
   const unassignedHours = unPrep ? unassignedBlockedHours(unPrep.timed) : new Set();
   if (unPrep && unPrep.timed.length >= 2) collectPairOverlaps(unPrep.timed, out, new Set());
-  const preps = [...byTech.entries()].map(([techKey, dayStops]) => ({ techKey, prep: prepareDayStops(dayStops) }));
+  const preps = [...byTech.entries()].map(([techKey, dayStops]) => ({
+    techKey,
+    prep: prepareDayStops(dayStops, techScoped ? unassigned : [...allAssigned.filter((r) => String(r.technician_id) !== techKey), ...unassigned]),
+  }));
   preps.forEach(({ techKey, prep }, idx) => {
     if (prep.timed.length >= 2) {
       const blockedHours = blockedHoursForTech(idx, preps, unassignedHours, techScoped);
@@ -438,22 +422,46 @@ function overlapBucketKey(r, pA, pB) {
 const sameOverlapPremisePair = (a1, a2, b1, b2) => (
   (sameOverlapStop(a1, b1) && sameOverlapStop(a2, b2)) || (sameOverlapStop(a1, b2) && sameOverlapStop(a2, b1))
 );
+const legacyStopKey = (s) => (s.id != null ? `id:${s.id}|${s.technician_id ?? ''}|${s.start}` : null);
 function markAmbiguousBucketStops(items) {
-  const stops = items.flatMap((it) => [it.pA, it.pB]);
-  for (const s of stops) {
-    const peers = stops.filter((o) => o !== s && String(s.technician_id ?? '') === String(o.technician_id ?? '') && s.start === o.start && sameOverlapCustomer(s, o));
-    if (isAmbiguousByPlace(s, peers)) s.ambiguous = true;
+  const legacyStops = items.flatMap((it) => [it.pA, it.pB]).filter((s) => s.stop_key == null);
+  const unique = new Map();
+  for (const s of legacyStops) {
+    const k = legacyStopKey(s) || Symbol('u');
+    if (!unique.has(k)) unique.set(k, s);
   }
+  const uniqList = [...unique.values()];
+  const ambigKeys = new Set();
+  for (const [k, s] of unique.entries()) {
+    const peers = uniqList.filter((o) => o !== s && String(s.technician_id ?? '') === String(o.technician_id ?? '') && s.start === o.start && sameOverlapCustomer(s, o));
+    if (isAmbiguousByPlace(s, peers)) ambigKeys.add(k);
+  }
+  if (!ambigKeys.size) return;
+  for (const s of legacyStops) { if (ambigKeys.has(legacyStopKey(s))) s.ambiguous = true; }
 }
+const pickPreferredOverlapRow = (prev, next) => (
+  (prev.locked_a === true && prev.locked_b === true) && !(next.locked_a === true && next.locked_b === true) ? { ...next } : prev
+);
 function dedupeBucket(items) {
   if (items.length === 1) return [items[0]];
+  if (items.every((it) => it.pA.stop_key != null && it.pB.stop_key != null)) {
+    const byKey = new Map();
+    for (const it of items) {
+      const [s1, s2] = it.pA.stop_key <= it.pB.stop_key ? [it.pA.stop_key, it.pB.stop_key] : [it.pB.stop_key, it.pA.stop_key];
+      const k = `${s1}|${s2}`;
+      const hit = byKey.get(k);
+      if (!hit) byKey.set(k, { row: { ...it.row }, idx: it.idx });
+      else hit.row = pickPreferredOverlapRow(hit.row, it.row);
+    }
+    return [...byKey.values()];
+  }
   markAmbiguousBucketStops(items);
   const groups = [];
   for (const it of items) {
     const hit = groups.find((g) => g.members.every((m) => sameOverlapPremisePair(m.pA, m.pB, it.pA, it.pB)));
     if (!hit) { groups.push({ row: { ...it.row }, idx: it.idx, members: [it] }); continue; }
     hit.members.push(it);
-    if ((hit.row.locked_a === true && hit.row.locked_b === true) && !(it.row.locked_a === true && it.row.locked_b === true)) hit.row = { ...it.row };
+    hit.row = pickPreferredOverlapRow(hit.row, it.row);
   }
   return groups;
 }
