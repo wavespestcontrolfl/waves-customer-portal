@@ -249,6 +249,77 @@ function Timeline({ rows }) {
   );
 }
 
+function RepeatIpRow({ row, copied, onCopy }) {
+  const verifiedNote = row.verifiedClicks > 0
+    ? `${row.verifiedClicks} Google-confirmed${row.unverifiedClicks > 0 ? `, ${row.unverifiedClicks} unconfirmed` : ""}`
+    : `${row.unverifiedClicks} unconfirmed`;
+  return (
+    <TR>
+      <TD className="text-ui-body align-top whitespace-nowrap">
+        <div className="font-mono">{row.ipBucket}</div>
+        <div className="flex flex-wrap [gap:4px] [margin-top:4px]">
+          {row.becameLead && <Badge tone="strong">Became lead</Badge>}
+          {row.isMobileHint && <Badge tone="neutral">Mobile carrier IP (shared)</Badge>}
+          {row.hasWebdriver && <Badge tone="alert">Automated browser</Badge>}
+        </div>
+      </TD>
+      <TD className="text-ui-body align-top">
+        <div>{row.distinctClicks} paid clicks</div>
+        <Muted>{verifiedNote}</Muted>
+      </TD>
+      <TD className="text-ui-body whitespace-nowrap align-top">{whenET(row.lastSeenAt)}</TD>
+      <TD className="text-ui-body align-top">
+        <Button variant="secondary" className="whitespace-nowrap" onClick={() => onCopy(row.ipBucket)}>
+          {copied ? "Copied" : "Copy IP"}
+        </Button>
+      </TD>
+    </TR>
+  );
+}
+
+function RepeatPaidClickIps({ data }) {
+  const [copiedIp, setCopiedIp] = useState(null);
+  if (!data) return null;
+  const repeatIps = data.repeatIps || [];
+  const handleCopy = (ip) => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(ip).catch(() => {});
+    }
+    setCopiedIp(ip);
+  };
+  return (
+    <Section title={`Repeat paid-click IPs (last ${data.windowDays || 7} days)`} data={data}>
+      <Muted className="[margin-bottom:8px]">
+        Paid Google Ads clicks logged on wavespestcontrol.com. Never auto-block shared mobile carrier IPs.
+      </Muted>
+      {repeatIps.length === 0 ? (
+        <Muted>No repeat paid-click IPs logged in the last {data.windowDays || 7} days.</Muted>
+      ) : (
+        <Table aria-label="Repeat paid-click IPs">
+          <THead>
+            <TR>
+              <TH className="text-ui-body">IP / Network</TH>
+              <TH className="text-ui-body">Clicks</TH>
+              <TH className="text-ui-body">Last seen (ET)</TH>
+              <TH className="text-ui-body">Action</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {repeatIps.map((row) => (
+              <RepeatIpRow
+                key={row.ipBucket}
+                row={row}
+                copied={copiedIp === row.ipBucket}
+                onCopy={handleCopy}
+              />
+            ))}
+          </TBody>
+        </Table>
+      )}
+    </Section>
+  );
+}
+
 function CardBody({ data }) {
   const google = data.google || {};
   return (
@@ -262,6 +333,7 @@ function CardBody({ data }) {
         </>
       )}
       <Uploads uploads={data.uploads} check={google.configured === false ? null : google.uploadCheck} />
+      <RepeatPaidClickIps data={data.paidClicks} />
       <Timeline rows={data.timeline || []} />
       {(data.notes || []).map((n) => (
         <Muted key={n}>{n}</Muted>

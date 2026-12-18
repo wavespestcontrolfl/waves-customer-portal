@@ -31,8 +31,13 @@ const mockDb = jest.fn((table) => {
   return builder;
 });
 let mockNegativeRows = [];
-// db.raw(sql) inside a select is a marker; db.raw(sql, bindings) is the negative keyword query.
-mockDb.raw = jest.fn((sql, bindings) => (bindings ? Promise.resolve({ rows: mockNegativeRows }) : { raw: sql }));
+// db.raw(sql) inside a select is a marker; db.raw(sql, bindings) distinguishes
+// negative keyword events from repeat paid-click IP queries.
+mockDb.raw = jest.fn((sql, bindings) => {
+  if (!bindings) return { raw: sql };
+  if (sql.includes('FROM ad_negative_keywords k')) return Promise.resolve({ rows: mockNegativeRows });
+  return Promise.resolve({ rows: [] });
+});
 jest.mock('../models/db', () => mockDb);
 
 const { errors } = require('google-ads-api');

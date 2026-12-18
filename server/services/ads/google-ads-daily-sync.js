@@ -55,6 +55,13 @@ async function runGoogleAdsDailySync() {
   if (failed.length) {
     throw Object.assign(new Error(failed[0].message), { syncResult: { synced, failed } });
   }
+  if (require('../../config/feature-gates').adPaidClicksLive()) {
+    try {
+      await require('./paid-clicks').verifyPaidClicksWithGoogle(googleAds.getCustomer());
+    } catch (err) {
+      require('../logger').warn(`[google-ads-sync] paid click verify failed: ${require('./google-ads-config').errorText(err)}`);
+    }
+  }
   return { synced, failed };
 }
 
