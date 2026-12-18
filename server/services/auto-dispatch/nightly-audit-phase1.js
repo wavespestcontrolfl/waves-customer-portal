@@ -167,7 +167,7 @@ function baseUnsureGroupKey(entry, svcKey) {
   if (entry.cust && entry.visitId != null) {
     return `visit|${entry.cust}|${entry.oldDate}|${entry.visitId}|${entry.causeKey}`;
   }
-  return `single|${svcKey}|${entry.newDate}|${entry.oldTechId || ''}|${entry.newTechId || ''}|${entry.pairKind || ''}|${entry.causeKey}`;
+  return `single|${svcKey}|${entry.newDate}|${entry.oldTechId || ''}|${entry.newTechId || ''}|${entry.pairKind || ''}|q:${entry.question || ''}|${entry.causeKey}`;
 }
 
 const strId = (v) => (v != null ? String(v) : null);

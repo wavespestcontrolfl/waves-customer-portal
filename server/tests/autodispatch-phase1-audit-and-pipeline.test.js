@@ -593,7 +593,7 @@ describe("4. Proofreader unsure hold deduplication", () => {
         old_technician_id: 't1', new_technician_id: 't1',
         reason_code: 'PROOFREADER_UNSURE', first_name: 'Morgan', last_name: 'Lee', city: 'Bradenton',
         old_scheduled_date: '2027-01-12', new_scheduled_date: '2027-01-16',
-        route_metrics_snapshot: { road: { saving_minutes: 15 } },
+        route_metrics_snapshot: { road: { saving_minutes: 20 } },
         constraints_checked: { proofreader: { why: 'kept_unsure', question: 'sha256-same-q' } },
       },
       {
@@ -609,7 +609,7 @@ describe("4. Proofreader unsure hold deduplication", () => {
     const cachedRev = buildUnsureHoldIssues([...cachedRetry].reverse());
     expect(cachedFwd).toHaveLength(2);
     expect(cachedRev).toHaveLength(2);
-    expect(cachedFwd.some((i) => i.text.includes('model_unsure'))).toBe(true);
-    expect(cachedRev.some((i) => i.text.includes('model_unsure'))).toBe(true);
+    expect(cachedFwd.some((i) => i.text.includes('~20 min'))).toBe(true);
+    expect(cachedRev.some((i) => i.text.includes('~20 min'))).toBe(true);
   });
 });
