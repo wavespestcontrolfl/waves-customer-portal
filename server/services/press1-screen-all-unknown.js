@@ -29,7 +29,7 @@ const logger = require('./logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { phoneKeySql } = require('../middleware/spam-block');
 const { voiceKnownCallerPhoneExists } = require('../utils/known-caller-phone');
-const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { whereNotSandboxCall, VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('./voice-agent/relay-protocol');
 
 const READ_TIMEOUT_MS = 1500;
 const TALK_SECONDS = 30;
@@ -81,9 +81,42 @@ const NO_SPEECH_SQL = String.raw`\[(VOICEMAIL|NO SPEECH)\]|\[Recording had no us
 // prod 2026-11-24 held one. Those prove nothing.
 const CARRIER_GREETING_SQL = String.raw`forwarded to (an automated voice messaging system|voice ?mail)|(person|party) you('re| are) (trying to reach|calling) is (not available|unavailable)|is not available\. at the tone|at the tone,? please record`;
 
+// Confirmed-spam SQL predicate shared by rememberedRows veto and Smart Risk
+// Shield's $0 prior_spam signal. Deliberately excludes bare disposition
+// 'vendor_logged' (which call-disposition.js also assigns to legitimate
+// partners and job_applicant calls) and never keys on routing stamps like
+// metadata.spam_route so a real caller routed to voicemail can still earn trust.
+function confirmedSpamConditionSql(alias = '') {
+  const p = alias ? `${alias}.` : '';
+  return `(COALESCE(${p}metadata->>'spoof_callback_voicemail', '') <> 'true'`
+    + ` AND ((COALESCE(${p}processing_status, '') = 'spam' AND COALESCE(${p}disposition, '') <> 'wrong_number_closed')`
+    + ` OR COALESCE(${p}disposition, '') = 'spam_discarded'`
+    + ` OR COALESCE(${p}metadata->>'is_spam', '') = 'true'))`;
+}
+
+function confirmedSpamVeto(key) {
+  return {
+    sql: `NOT EXISTS (SELECT 1 FROM call_log sp WHERE sp.direction = 'inbound'`
+      + ` AND COALESCE(sp.source, '') <> ? AND COALESCE(sp.source, '') <> ?`
+      + ` AND right(regexp_replace(sp.from_phone, '\\D', '', 'g'), 10) = ?`
+      + ` AND ${phoneKeySql('sp.from_phone')} = ?`
+      + ` AND ${confirmedSpamConditionSql('sp')})`,
+    bindings: [VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, key.slice(-10), key],
+  };
+}
+
+function confirmedSpamRows(key) {
+  return whereNotSandboxCall(db('call_log').select(db.raw('1')))
+    .where('direction', 'inbound')
+    .whereRaw("right(regexp_replace(from_phone, '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
+    .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key])
+    .whereRaw(confirmedSpamConditionSql());
+}
+
 // Inbound history only: a person the office called back is almost always on
 // a lead, and the lead check already lets them through.
 function rememberedRows(key) {
+  const spamVeto = confirmedSpamVeto(key);
   // Sandy sandbox and tech-voice rows are never caller history.
   return whereNotSandboxCall(db('call_log').select(db.raw('1')))
     .where('direction', 'inbound')
@@ -91,6 +124,9 @@ function rememberedRows(key) {
     // history read is an index lookup; the full key check follows.
     .whereRaw("right(regexp_replace(from_phone, '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
     .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key])
+    // Number-level spam/vendor veto: confirmed spam or vendor callers never
+    // earn a free screening bypass on callback.
+    .whereRaw(spamVeto.sql, spamVeto.bindings)
     // Sandy's time counts toward duration_seconds on a transfer, so any call
     // Sandy touched proves nothing here.
     .whereRaw(`COALESCE(call_outcome, '') NOT IN (${AI_OUTCOMES.map(() => '?').join(', ')})`, AI_OUTCOMES)
@@ -174,41 +210,53 @@ async function knownCallerWithinLimit(from) {
 // A Twilio redelivery of the first /voice request repeats the first
 // delivery's trial decision (its call_log stamp) instead of reading again, so
 // one call never gets two answers. No stamp, or a failed read: no challenge.
-async function storedTrialDecision(callSid) {
+async function storedTrialDecision(callSid, { withReason = false } = {}) {
   try {
+    const cols = withReason
+      ? [
+        db.raw("metadata->>'preconnect_screen_all_unknown' AS decision"),
+        db.raw("metadata->>'preconnect_screen_reason' AS reason"),
+      ]
+      : [db.raw("metadata->>'preconnect_screen_all_unknown' AS decision")];
     const row = await onBoundedConnection((connection, left) => db('call_log')
       .connection(connection)
       .where('twilio_call_sid', callSid)
       .timeout(left, { cancel: true })
-      .first(db.raw("metadata->>'preconnect_screen_all_unknown' AS decision")));
-    return Boolean(row && row !== 'timeout' && row.decision === 'gated');
+      .first(...cols));
+    const gated = Boolean(row && row !== 'timeout' && row.decision === 'gated');
+    if (withReason) return { gated, reason: gated ? (row.reason || null) : null };
+    return gated;
   } catch (err) {
     logger.warn(`[preconnect-screen] stored trial decision read failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
-    return false;
+    return withReason ? { gated: false, reason: null } : false;
   }
 }
 
-async function screenAllUnknownHit(from) {
+async function screenAllUnknownHit(from, opts) {
+  const withReason = Boolean(opts && opts.withReason);
+  const answer = (hit, priorSpam = false) => (withReason ? { hit, priorSpam } : hit);
   const key = callerKey(from);
-  if (key.length < 10) return false;
-  if (TWILIO_NUMBERS.isInternalNumber(from)) return false;
+  if (key.length < 10 || TWILIO_NUMBERS.isInternalNumber(from)) return answer(false);
   try {
-    // ONE statement answers all three questions, on a bounded connection.
-    const row = await onBoundedConnection((connection, left) => db.select(
+    // ONE statement answers all questions, on a bounded connection.
+    const cols = [
       db.raw('EXISTS (?) AS tech', [technicianRows(key)]),
       db.raw('EXISTS (?) AS lead', [liveLeadRows(key)]),
       db.raw('EXISTS (?) AS remembered', [rememberedRows(key)]),
-    ).connection(connection).timeout(left, { cancel: true }).first());
+    ];
+    if (withReason) cols.push(db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)]));
+    const row = await onBoundedConnection((connection, left) => db.select(...cols)
+      .connection(connection).timeout(left, { cancel: true }).first());
     if (row === 'timeout') {
       logger.warn('[preconnect-screen] all-unknown check ran past its limit (failing open, no challenge)');
-      return false;
+      return answer(false);
     }
-    if (!row) return false;
-    return !(row.tech || row.lead || row.remembered);
+    if (!row) return answer(false);
+    return answer(![row.tech, row.lead, row.remembered].some(Boolean), Boolean(row.prior_spam));
   } catch (err) {
     // A code only: a Knex error echoes the bound values, here the caller's number.
     logger.warn(`[preconnect-screen] all-unknown check failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
-    return false;
+    return answer(false);
   }
 }
 
@@ -221,6 +269,9 @@ module.exports = {
   technicianRows,
   liveLeadRows,
   rememberedRows,
+  confirmedSpamConditionSql,
+  confirmedSpamVeto,
+  confirmedSpamRows,
   onBoundedConnection,
   ACCEPTED_AT_SQL,
   NO_SPEECH_SQL,

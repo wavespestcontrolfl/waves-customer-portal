@@ -271,4 +271,15 @@ describe('knownCallerWithinLimit and storedTrialDecision (bounded reads)', () =>
     db.mockImplementation(() => builderAnswering(row));
     await expect(storedTrialDecision('CA123')).resolves.toBe(expected);
   });
+
+  test('withReason option returns priorSpam on screenAllUnknownHit and stored reason on storedTrialDecision', async () => {
+    fakeDb({ tech: false, lead: false, remembered: false, prior_spam: true });
+    await expect(screenAllUnknownHit(CALLER, { withReason: true }))
+      .resolves.toEqual({ hit: true, priorSpam: true });
+
+    fakePool();
+    db.mockImplementation(() => builderAnswering({ decision: 'gated', reason: 'prior_spam' }));
+    await expect(storedTrialDecision('CA_TRIAL_SPAM', { withReason: true }))
+      .resolves.toEqual({ gated: true, reason: 'prior_spam' });
+  });
 });
