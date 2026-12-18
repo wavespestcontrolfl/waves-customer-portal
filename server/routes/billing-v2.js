@@ -234,6 +234,45 @@ router.get('/cards', async (req, res, next) => {
 // stale rows: a succeeded SI marks the row verified, a dead SI marks it
 // failed.
 // =========================================================================
+async function healSucceededBankVerification(req, row, si) {
+  const needsAchClear = row.ach_status !== 'verified';
+  if (needsAchClear) {
+    await db('payment_methods').where({ id: row.id }).update({ ach_status: 'verified' });
+  }
+  const ConsentService = require('../services/payment-method-consents');
+  const hasConsent = await ConsentService.hasEnrollmentScopedConsent(req.customerId, row.stripe_payment_method_id);
+  const enrollArgs = hasConsent ? {
+    customerId: req.customerId,
+    paymentMethodId: row.id,
+    source: 'portal_add_bank',
+    details: { via: 'bank_verification_link_heal', setup_intent_id: row.stripe_setup_intent_id },
+    authorizedAt: si.created ? new Date(si.created * 1000) : null,
+  } : null;
+  if (isContactSetupIntent(si)) {
+    const enrollment = await completeContactConsentAndEnrollInTx({
+      customerId: req.customerId,
+      setupIntent: si,
+      isBank: needsAchClear,
+      needsConsent: false,
+      enrollArgs,
+    });
+    const enrolled = Boolean(enrollment.enrolled || enrollment.reason === 'already_enrolled');
+    if (enrollArgs && !enrolled) logger.warn(`[billing-v2] verification-link heal enrollment refused (${enrollment.reason}) for customer ${req.customerId} pm ${row.id}`);
+    return { verified: true, enrolled };
+  }
+  if (needsAchClear) {
+    await db('customers').where({ id: req.customerId, ach_status: 'needs_verification' }).update({ ach_status: 'active' });
+  }
+  let enrolled = false;
+  if (enrollArgs) {
+    const { enrollConsentedMethod } = require('../services/autopay-enrollment');
+    const enrollment = await enrollConsentedMethod(enrollArgs);
+    enrolled = enrollment.enrolled || enrollment.reason === 'already_enrolled';
+    if (!enrolled) logger.warn(`[billing-v2] verification-link heal enrollment refused (${enrollment.reason}) for customer ${req.customerId} pm ${row.id}`);
+  }
+  return { verified: true, enrolled };
+}
+
 router.get('/cards/:id/bank-verification-link', requireContactWalletUnlocked, async (req, res, next) => {
   try {
     const featureGates = require('../config/feature-gates');
@@ -250,41 +289,7 @@ router.get('/cards/:id/bank-verification-link', requireContactWalletUnlocked, as
     if (!si) return res.status(404).json({ error: 'No verification in progress for this payment method' });
     await assertContactSetupIntentAuthorized(req, si);
     if (si.status === 'succeeded') {
-      // Stale pending row (missed webhook) — heal the visible state AND
-      // finish what the webhook would have done (Codex r4): the deferred
-      // save recorded the Auto Pay consent but deliberately never
-      // enrolled, so without this the customer ends up with a verified
-      // bank that ignores the authorization they accepted. Same
-      // consent-gated enrollment as the webhook; a refusal (ach_blocked)
-      // leaves the method saved and the response still reports verified.
-      if (row.ach_status !== 'verified') {
-        await db('payment_methods').where({ id: row.id }).update({ ach_status: 'verified' });
-        await db('customers')
-          .where({ id: req.customerId, ach_status: 'needs_verification' })
-          .update({ ach_status: 'active' });
-      }
-      const ConsentService = require('../services/payment-method-consents');
-      let enrolled = false;
-      if (await ConsentService.hasEnrollmentScopedConsent(req.customerId, row.stripe_payment_method_id)) {
-        const { enrollConsentedMethod } = require('../services/autopay-enrollment');
-        const enrollment = await enrollConsentedMethod({
-          customerId: req.customerId,
-          paymentMethodId: row.id,
-          source: 'portal_add_bank',
-          details: { via: 'bank_verification_link_heal', setup_intent_id: row.stripe_setup_intent_id },
-          // Delayed-completion path like the webhooks: this heal recovers a
-          // missed setup_intent.succeeded, possibly days after the customer
-          // authorized at signup — an Auto Pay disable recorded since must
-          // win over that stale authorization. Clicking the verify link is
-          // a status check, not a fresh enrollment consent.
-          authorizedAt: si.created ? new Date(si.created * 1000) : null,
-        });
-        enrolled = enrollment.enrolled || enrollment.reason === 'already_enrolled';
-        if (!enrolled) {
-          logger.warn(`[billing-v2] verification-link heal enrollment refused (${enrollment.reason}) for customer ${req.customerId} pm ${row.id}`);
-        }
-      }
-      return res.json({ verified: true, enrolled });
+      return res.json(await healSucceededBankVerification(req, row, si));
     }
     if (si.status === 'requires_action' && si.next_action?.type === 'verify_with_microdeposits') {
       return res.json({ url: si.next_action.verify_with_microdeposits?.hosted_verification_url || null });

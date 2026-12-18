@@ -3084,10 +3084,9 @@ async function armMonthlyAutopayRetryForAsyncFailure(paymentIntent, processingRo
       .first())?.cnt || 0);
   }
 
-  if (priorAttempts >= 3) {
-    logger.warn(`[stripe-webhook] Monthly autopay PI ${piId} bounced with ${priorAttempts} prior failed attempts for ${obligationMonth || 'unknown month'} — ladder exhausted, not re-arming`);
-    return;
-  }
+  const { allowAsyncBounceRetry } = require('../services/ach-async-bounce-policy');
+  const retryDecision = await allowAsyncBounceRetry({ paymentIntent, processingRow, obligationMonth, priorAttempts, db });
+  if (!retryDecision.allow) return;
 
   // Lazy require: pulls only the cadence constant, keeping the cron
   // machinery out of this module's load path.
@@ -3097,14 +3096,18 @@ async function armMonthlyAutopayRetryForAsyncFailure(paymentIntent, processingRo
 
   // whereNull guards make this idempotent under webhook redelivery and
   // keep it from clobbering a ladder some other path armed first.
+  const armPatch = {
+    retry_count: priorAttempts,
+    next_retry_at: retryAt.toISOString(),
+    ...(retryDecision.achRetryCount != null
+      ? { metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ ach_retry_count: retryDecision.achRetryCount })]) }
+      : {}),
+  };
   const armed = await db('payments')
     .where({ id: processingRow.id })
     .whereNull('superseded_by_payment_id')
     .whereNull('next_retry_at')
-    .update({
-      retry_count: priorAttempts,
-      next_retry_at: retryAt.toISOString(),
-    });
+    .update(armPatch);
   if (armed > 0) {
     const { logAutopay } = require('../services/autopay-log');
     await logAutopay(processingRow.customer_id, 'charge_failed', {

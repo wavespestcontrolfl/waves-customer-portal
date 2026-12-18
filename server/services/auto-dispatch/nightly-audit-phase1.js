@@ -5,7 +5,7 @@
  */
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
-const { diffDateOnlyDays } = require('../../utils/date-only');
+const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
 const { toDateStr } = require('./dates');
 const { _internals: { formatUnreadEvidence } } = require('./proofreader/nightly');
 
@@ -135,31 +135,127 @@ function buildDoubleMoveIssues(moves = [], dayReplan = null, customerLabelFn = n
   return out;
 }
 
-function unsureGroupKey(row, why, idx) {
-  const cust = row.customer_id != null ? String(row.customer_id) : null;
-  const dateStr = fmtDate(row.old_scheduled_date);
-  if (cust && row.visit_id != null) return `visit|${cust}|${dateStr}|${row.visit_id}|${why}`;
-  return `single|${row.scheduled_service_id != null ? String(row.scheduled_service_id) : idx}`;
+const PAIRING_SAME_HOUSE_CODE = 'PAIRED_SAME_TECH_CO_VISIT';
+const CACHEABLE_OR_KEPT_UNSURE = new Set(['model_unsure', 'record_incomplete', 'kept_unsure']);
+
+function pairingKindOf(row) {
+  const snap = parseJsonObj(row?.route_metrics_snapshot);
+  const codes = snap?.candidate_score_breakdown?.reason_codes;
+  return Array.isArray(codes) && codes.includes(PAIRING_SAME_HOUSE_CODE) ? 'same_house' : null;
 }
 
-function mergeUnsureGroup(groups, row, saved, idx) {
-  const pr = row.constraints_checked?.proofreader || {};
-  const evidence = formatUnreadEvidence(pr.unread);
+function unreadItemKey(u) {
+  if (!u || typeof u !== 'object') return String(u ?? '').trim().toLowerCase();
+  return `${String(u.channel || '').trim().toLowerCase()}:${String(u.reason || '').trim().toLowerCase()}:${dateOnlyString(u.at) || ''}`;
+}
+
+function sortedUnreadItems(unread) {
+  if (!Array.isArray(unread) || !unread.length) return [];
+  return [...unread].sort((a, b) => unreadItemKey(a).localeCompare(unreadItemKey(b)));
+}
+
+function fullUnreadEvidenceKey(unread) {
+  const parts = sortedUnreadItems(unread).map(unreadItemKey).filter(Boolean);
+  return [...new Set(parts)].join(';');
+}
+
+const unsureCauseKey = (why, fullEvidence, entryId) => `${why}|ev:${fullEvidence}|en:${entryId || ''}`;
+
+function baseUnsureGroupKey(entry, svcKey, multiQuestionSvcs = null) {
+  if (entry.cust && entry.visitId != null && !multiQuestionSvcs?.has(svcKey)) {
+    return `visit|${entry.cust}|${entry.oldDate}|${entry.visitId}|${entry.causeKey}`;
+  }
+  return `single|${svcKey}|${entry.newDate}|${entry.oldTechId || ''}|${entry.newTechId || ''}|${entry.pairKind || ''}|q:${entry.question || ''}|${entry.causeKey}`;
+}
+
+const strId = (v) => (v != null ? String(v) : null);
+
+function toUnsureEntry(row, saved, idx) {
+  const pr = parseJsonObj(row?.constraints_checked)?.proofreader || {};
+  const sortedUnread = sortedUnreadItems(pr.unread);
+  const evidence = formatUnreadEvidence(sortedUnread);
+  const fullEvidence = fullUnreadEvidenceKey(sortedUnread);
   const why = pr.why || row.reason_description || 'record incomplete';
-  const key = unsureGroupKey(row, why, idx);
-  const prev = groups.get(key);
-  if (!prev) {
-    groups.set(key, { row, why, evidence, entryId: pr.entry_id || null, bestSave: saved, extraCount: 0 });
-    return;
-  }
-  prev.extraCount += 1;
-  if (saved != null && (prev.bestSave == null || saved > prev.bestSave)) {
-    prev.bestSave = saved;
-    prev.row = row;
+  const entryId = pr.entry_id || null;
+  const question = pr.question ? String(pr.question).trim() : null;
+  const svcKey = strId(row.scheduled_service_id) || `idx:${idx}`;
+  return {
+    row, why, rowWhy: why, evidence, fullEvidence, entryId, question,
+    causeKey: unsureCauseKey(why, fullEvidence, entryId),
+    bestSave: saved,
+    cust: strId(row.customer_id),
+    visitId: strId(row.visit_id),
+    propertyId: strId(row.property_id),
+    oldDate: fmtDate(row.old_scheduled_date),
+    newDate: fmtDate(row.new_scheduled_date),
+    oldTechId: strId(row.old_technician_id),
+    newTechId: strId(row.new_technician_id),
+    pairKind: pairingKindOf(row),
+    seenIds: new Set([svcKey]),
+    svcKey,
+    paired: false,
+  };
+}
+
+const whyRank = (w) => (w === 'kept_unsure' ? 0 : 1);
+const tieKey = (e) => `${e.svcKey}|${e.oldDate}|${e.newDate}|${e.oldTechId || ''}|${e.newTechId || ''}|${e.pairKind || ''}|${e.rowWhy}`;
+
+function incomingBeatsTarget(target, incoming) {
+  if (incoming.bestSave != null && target.bestSave == null) return true;
+  if (incoming.bestSave == null && target.bestSave != null) return false;
+  if (incoming.bestSave != null && incoming.bestSave !== target.bestSave) return incoming.bestSave > target.bestSave;
+  if (whyRank(incoming.rowWhy) !== whyRank(target.rowWhy)) return whyRank(incoming.rowWhy) > whyRank(target.rowWhy);
+  return tieKey(incoming) < tieKey(target);
+}
+
+function mergeEntryInto(target, incoming) {
+  incoming.seenIds.forEach((id) => target.seenIds.add(id));
+  const keepTargetCause = whyRank(target.why) > whyRank(incoming.why);
+  const causeFields = {
+    why: incoming.why, evidence: incoming.evidence, fullEvidence: incoming.fullEvidence,
+    entryId: incoming.entryId, question: incoming.question, causeKey: incoming.causeKey,
+  };
+  if (incomingBeatsTarget(target, incoming)) {
+    Object.assign(target, {
+      bestSave: incoming.bestSave, row: incoming.row, rowWhy: incoming.rowWhy, svcKey: incoming.svcKey,
+      oldDate: incoming.oldDate, newDate: incoming.newDate,
+      oldTechId: incoming.oldTechId, newTechId: incoming.newTechId,
+      pairKind: incoming.pairKind, propertyId: incoming.propertyId,
+      ...(keepTargetCause ? {} : causeFields),
+    });
+  } else if (whyRank(incoming.why) > whyRank(target.why)) {
+    Object.assign(target, causeFields);
   }
 }
 
-function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, extraCount }, labelOf) {
+function retryQuestionKey(entry) {
+  if (!entry.question || !CACHEABLE_OR_KEPT_UNSURE.has(entry.why)) return null;
+  return `retry|${entry.svcKey}|q:${entry.question}|ev:${entry.fullEvidence}|en:${entry.entryId || ''}`;
+}
+
+function directedPairingKey(entry, reverse = false) {
+  if (entry.entryId || !entry.cust || entry.pairKind !== 'same_house' || !entry.propertyId || !entry.oldTechId || !entry.newTechId) return null;
+  if (entry.oldDate === '?' || entry.newDate === '?' || entry.oldDate === entry.newDate) return null;
+  const [fromDate, toDate, fromTech, toTech] = reverse
+    ? [entry.newDate, entry.oldDate, entry.newTechId, entry.oldTechId]
+    : [entry.oldDate, entry.newDate, entry.oldTechId, entry.newTechId];
+  return `same_house|${entry.cust}|${entry.propertyId}|${fromDate}|${toDate}|${fromTech}|${toTech}|${entry.causeKey}`;
+}
+
+function findUniqueReciprocalPartner(entry, byDir, consumed) {
+  const dk = directedPairingKey(entry, false);
+  const rk = directedPairingKey(entry, true);
+  const fwd = dk ? byDir.get(dk) : null;
+  const rev = rk ? byDir.get(rk) : null;
+  if (fwd?.length !== 1 || rev?.length !== 1) return null;
+  const partner = rev[0];
+  const sharesService = [...entry.seenIds].some((id) => partner.seenIds.has(id));
+  if (partner === entry || consumed.has(partner) || sharesService) return null;
+  return partner;
+}
+
+function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds }, labelOf) {
+  const extraCount = Math.max(0, (seenIds?.size || 1) - 1);
   const saveTag = bestSave > 0 ? `, ~${Math.round(bestSave)} min` : '';
   const extraTag = extraCount > 0 ? ` (+${extraCount} paired ${extraCount === 1 ? 'visit' : 'visits'})` : '';
   const detail = evidence ? `${why} (${evidence})` : (entryId ? `${why} (entry ${entryId})` : why);
@@ -169,14 +265,88 @@ function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, extraCo
   };
 }
 
+function mergeUnambiguousReciprocalPairs(entries) {
+  const byDir = new Map();
+  for (const e of entries) {
+    const dk = directedPairingKey(e, false);
+    if (!dk) continue;
+    if (!byDir.has(dk)) byDir.set(dk, []);
+    byDir.get(dk).push(e);
+  }
+  const merged = [];
+  const consumed = new Set();
+  for (const e of entries) {
+    if (consumed.has(e)) continue;
+    const partner = findUniqueReciprocalPartner(e, byDir, consumed);
+    if (partner) {
+      mergeEntryInto(e, partner);
+      consumed.add(partner);
+    }
+    consumed.add(e);
+    merged.push(e);
+  }
+  return merged;
+}
+
+function findMultiQuestionServices(entries) {
+  const qsBySvc = new Map();
+  for (const e of entries) {
+    if (!e.question) continue;
+    if (!qsBySvc.has(e.svcKey)) qsBySvc.set(e.svcKey, new Set());
+    qsBySvc.get(e.svcKey).add(e.question);
+  }
+  return new Set([...qsBySvc.entries()].filter(([, set]) => set.size > 1).map(([k]) => k));
+}
+
+function mergeEntryList(list) {
+  const out = list[0];
+  for (let i = 1; i < list.length; i += 1) mergeEntryInto(out, list[i]);
+  return out;
+}
+
+function dedupeCachedRetries(entries) {
+  const buckets = new Map();
+  const passthrough = [];
+  for (const e of entries) {
+    const rk = retryQuestionKey(e);
+    if (!rk) { passthrough.push(e); continue; }
+    if (!buckets.has(rk)) buckets.set(rk, []);
+    buckets.get(rk).push(e);
+  }
+  const out = [...passthrough];
+  for (const list of buckets.values()) {
+    const concrete = new Set(list.filter((e) => e.why !== 'kept_unsure').map((e) => e.why));
+    if (concrete.size <= 1) {
+      out.push(mergeEntryList(list));
+      continue;
+    }
+    const byWhy = new Map();
+    for (const e of list) {
+      if (!byWhy.has(e.why)) byWhy.set(e.why, []);
+      byWhy.get(e.why).push(e);
+    }
+    for (const sub of byWhy.values()) out.push(mergeEntryList(sub));
+  }
+  return out;
+}
+
 function buildUnsureHoldIssues(holds = [], { customerLabel, driveSavedMinutes } = {}) {
   const labelOf = customerLabel || defaultLabel;
-  const groups = new Map();
+  const rawEntries = [];
   holds.forEach((row, idx) => {
     if (row.reason_code === 'PROOFREADER_HOLD') return;
-    mergeUnsureGroup(groups, row, driveSavedMinutes ? driveSavedMinutes(row).minutes : null, idx);
+    rawEntries.push(toUnsureEntry(row, driveSavedMinutes ? driveSavedMinutes(row).minutes : null, idx));
   });
-  return [...groups.values()].map((g) => formatUnsureGroupIssue(g, labelOf));
+  const dedupedRetries = dedupeCachedRetries(rawEntries);
+  const multiQuestionSvcs = findMultiQuestionServices(dedupedRetries);
+  const baseGroups = new Map();
+  for (const entry of dedupedRetries) {
+    const key = baseUnsureGroupKey(entry, entry.svcKey, multiQuestionSvcs);
+    const prev = baseGroups.get(key);
+    if (prev) mergeEntryInto(prev, entry);
+    else baseGroups.set(key, entry);
+  }
+  return mergeUnambiguousReciprocalPairs([...baseGroups.values()]).map((g) => formatUnsureGroupIssue(g, labelOf));
 }
 
 function physicalGpsKey(row) {

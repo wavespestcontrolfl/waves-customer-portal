@@ -543,6 +543,7 @@ async function completeContactConsentAndEnrollInTx({ customerId, setupIntent, is
     if (needsConsent && consentArgs) {
       await ConsentService.recordConsent({ ...consentArgs, database: trx });
     }
+    if (!enrollArgs) return { enrolled: false, reason: 'no_consent' };
     const res = await enrollConsentedMethod({ ...enrollArgs, contactSetupIntent: setupIntent, dbh: trx });
     if (res && !res.enrolled && res.reason === 'contact_access_revoked') {
       throw makeGrantError(403, 'CONTACT_ACCESS_REVOKED', 'Authorized contact access changed before setup completed.');

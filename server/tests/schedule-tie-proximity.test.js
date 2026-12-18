@@ -191,6 +191,17 @@ describe('schedule-tie-proximity', () => {
       const late = stop('late', { windowStart: '14:00', lat: 1, lng: 1, routeOrder: 1 });
       expect(ids(orderStopsByTieProximity([late, early]))).toEqual(['early', 'late']);
     });
+
+    it('never updates previous-stop coordinates from a skipped or no_show stop', () => {
+      const first = stop('first', { windowStart: '07:00', lat: 1, lng: 1 });
+      const skippedFar = { ...stop('skipped-800', { windowStart: '08:00', lat: 50, lng: 1 }), status: 'skipped' };
+      const nearToSkipped = stop('near-skipped', { windowStart: '09:00', lat: 49, lng: 1 });
+      const nearToFirst = stop('near-first', { windowStart: '09:00', lat: 2, lng: 1 });
+
+      // Because 08:00 was skipped, 09:00 measures from 07:00 (first), not from the skipped house.
+      const result = orderStopsByTieProximity([first, skippedFar, nearToSkipped, nearToFirst]);
+      expect(ids(result)).toEqual(['first', 'skipped-800', 'near-first', 'near-skipped']);
+    });
   });
 });
 
