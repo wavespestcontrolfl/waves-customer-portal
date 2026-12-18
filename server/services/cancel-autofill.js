@@ -2,15 +2,8 @@
 
 /**
  * Cancellation autofill campaign & candidate engine (owner 2026-12-18 "autofill",
- * GATE_CANCEL_AUTOFILL_SMS — dark by default).
- *
- * Slice 1 (shadow foundation): when a future single visit cancels on an active
- * tech's day outside the 25h pre-lock cutoff, evaluates up to 3 nearby later-week
- * customers using the existing pure-math gap/route fit checks (zero paid Google API
- * calls) and records durable shadow rows in cancel_autofill_campaigns and
- * cancel_autofill_offers. Sends ZERO customer texts (live send + 8 AM ET drain +
- * deterministic MOVE reply + atomic claim ship together in follow-up PR 2b).
- *
+ * GATE_CANCEL_AUTOFILL_SMS — dark by default). Slice 1 records shadow rows only
+ * (zero customer texts; live send + MOVE reply + atomic claim ship in PR 2b).
  * PII: never logs phone numbers, customer names, or SMS bodies.
  */
 const db = require('../models/db');
@@ -35,7 +28,7 @@ const { loadDayBlocks } = require('./scheduling/day-blocks');
 const { DISPATCH_DAY_END } = require('./day-replan/route-check');
 const { rowIsHeld, heldColumn } = require('./visit-hold');
 const { getAppointmentContacts } = require('./customer-contact');
-const { loadVisitProperties, overlayPropertyPrefs } = require('./property-notification-prefs');
+const { propertyTextsEnforced, loadVisitProperties, overlayPropertyPrefs } = require('./property-notification-prefs');
 
 const MAX_OFFERS_PER_CAMPAIGN = 3;
 const MAX_CAMPAIGNS_PER_TECH_DAY = 2;
@@ -47,44 +40,27 @@ const LONG_CADENCE_MAX_MOVE_UP_DAYS = 7;
 const LEAD_TIME_BEFORE_LOCK_HOURS = 25;
 const MIN_OPEN_CAMPAIGN_MINUTES = 60;
 const MASS_CANCEL_WINDOW_MINUTES = 5;
-const SHORT_CADENCE_PATTERNS = new Set([
-  'weekly', 'biweekly', 'bi_weekly', 'monthly', 'monthly_nth_weekday', 'seasonal_feb_oct', 'lawn_rounds_9',
-]);
+const SHORT_CADENCE_PATTERNS = new Set(['weekly', 'biweekly', 'bi_weekly', 'monthly', 'monthly_nth_weekday', 'seasonal_feb_oct', 'lawn_rounds_9']);
 const SHORT_CADENCE_PREFIX_RE = /^(weekly|biweekly|bi_weekly|monthly|seasonal_)/;
 const ROUTE_OCCUPYING_FROM_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
-
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function errorCode(err) {
-  return String(err?.code || err?.name || 'error').slice(0, 40);
-}
-
+const errorCode = (err) => String(err?.code || err?.name || 'error').slice(0, 40);
+const dayDiff = (fromDay, toDay) => Math.round((Date.parse(`${toDay}T12:00:00Z`) - Date.parse(`${fromDay}T12:00:00Z`)) / 86400000);
 function hhmm(value) {
   if (value == null) return null;
   const m = String(value).match(/^(\d{1,2}):(\d{2})/);
   return m ? `${String(Number(m[1])).padStart(2, '0')}:${m[2]}` : null;
 }
-
 function phoneLast10(value) {
   const key = phoneIdentityKey(String(value || ''));
   return key && !key.startsWith('+') ? key : null;
 }
-
-function dayDiff(fromDay, toDay) {
-  return Math.round((Date.parse(`${toDay}T12:00:00Z`) - Date.parse(`${fromDay}T12:00:00Z`)) / 86400000);
-}
-
 function shortDayLabel(isoDate) {
   const d = new Date(`${isoDate}T12:00:00Z`);
   return `${WEEKDAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
-
-/**
- * Pure: max days a visit may be pulled forward. Monthly (incl. monthly_nth_weekday
- * and seasonal_feb_oct), weekly, biweekly, and lawn cadences cap at 3 days;
- * bi-monthly/quarterly cap at 7.
- */
 function maxMoveUpDaysForVisit(service) {
   const pattern = String(service?.recurring_pattern || '').trim().toLowerCase();
   const interval = Number(service?.recurring_interval_days);
@@ -92,26 +68,17 @@ function maxMoveUpDaysForVisit(service) {
   if (Number.isFinite(interval) && interval > 0 && interval <= 35) return SHORT_CADENCE_MAX_MOVE_UP_DAYS;
   return LONG_CADENCE_MAX_MOVE_UP_DAYS;
 }
-
-/** Pure: expires 25h before slot start (strictly before the 24h route lock). */
 function campaignExpiresAt(slotDate, slotStart) {
   return new Date(parseETDateTime(`${slotDate}T${slotStart}`).getTime() - LEAD_TIME_BEFORE_LOCK_HOURS * 3600000);
 }
-
 function buildVisitSnapshot(service) {
   return {
-    date: dateOnlyString(service.scheduled_date),
-    start: hhmm(service.window_start),
-    end: hhmm(service.window_end),
-    status: service.status || null,
-    customer_id: service.customer_id ? String(service.customer_id) : null,
-    visit_id: service.visit_id ? String(service.visit_id) : null,
-    service_type: service.service_type || null,
+    date: dateOnlyString(service.scheduled_date), start: hhmm(service.window_start), end: hhmm(service.window_end),
+    status: service.status || null, customer_id: service.customer_id ? String(service.customer_id) : null,
+    visit_id: service.visit_id ? String(service.visit_id) : null, service_type: service.service_type || null,
     recurring_pattern: service.recurring_pattern || null,
   };
 }
-
-/** Pure: Waves-only unsigned GSM-7 offer copy using distinct MOVE keyword. */
 function buildOfferMessage({ firstName, serviceType, slotDate, slotStart, fromDate }) {
   const who = String(firstName || '').trim().split(/\s+/)[0] || 'there';
   const svc = String(serviceType || 'visit').trim().replace(/\s+Service$/i, '');
@@ -130,9 +97,16 @@ function resolveSlotBounds(visit) {
   return { slotDate, slotStart: block.start, slotEnd: block.end, startMin, endMin, durationMin: endMin - startMin };
 }
 
-async function isMassOrSeriesCancel(conn, visit, now) {
+async function lockAutofillKeys(trx, keys) {
+  if (typeof trx.raw !== 'function') return;
+  for (const key of [...new Set(keys)].sort()) {
+    await trx.raw("SELECT pg_advisory_xact_lock(hashtext('cancel_autofill:' || ?))", [key]);
+  }
+}
+
+async function findRecentBurstCancelIds(conn, visit, now) {
   const since = new Date(now.getTime() - MASS_CANCEL_WINDOW_MINUTES * 60000);
-  const recent = await conn('job_status_history as h')
+  return conn('job_status_history as h')
     .join('scheduled_services as s', 's.id', 'h.job_id')
     .where('h.to_status', 'cancelled')
     .where('h.transitioned_at', '>=', since)
@@ -142,7 +116,32 @@ async function isMassOrSeriesCancel(conn, visit, now) {
     })
     .distinct('h.job_id')
     .pluck('h.job_id');
-  return recent.length >= 2;
+}
+
+async function cancelBurstCampaigns(conn, visit, recentJobIds, now) {
+  const slotDate = dateOnlyString(visit.scheduled_date);
+  const run = async (trx) => {
+    await lockAutofillKeys(trx, [`tech:${visit.technician_id}:${slotDate}`, `cust:${visit.customer_id}`]);
+    const invalidated = await trx('cancel_autofill_campaigns')
+      .whereIn('cancelled_service_id', recentJobIds)
+      .where('status', 'open')
+      .update({ status: 'cancelled', skip_reason: 'mass_or_series_cancel', updated_at: now })
+      .returning('id');
+    const ids = invalidated.map((r) => r.id).filter(Boolean);
+    if (!ids.length) return;
+    await trx('cancel_autofill_offers')
+      .whereIn('campaign_id', ids)
+      .whereIn('status', ['shadow', 'pending_send'])
+      .update({ status: 'cancelled', closed_at: now, closed_reason: 'mass_or_series_cancel', updated_at: now });
+  };
+  return typeof conn.transaction === 'function' ? conn.transaction(run) : run(conn);
+}
+
+async function isMassOrSeriesCancel(conn, visit, now) {
+  const recent = await findRecentBurstCancelIds(conn, visit, now);
+  if (recent.length < 2) return false;
+  await cancelBurstCampaigns(conn, visit, recent, now);
+  return true;
 }
 
 async function loadDayRouteContext(conn, slotDate, techId, now = new Date()) {
@@ -203,17 +202,12 @@ async function isSlotWorkableAndOpen(conn, { technicianId, slotDate, startMin, e
   return collision ? { ok: false, reason: collision } : { ok: true, ctx };
 }
 
-/** Fail closed: DB errors on cooldown, open-offer, or preference reads propagate to abort the hook. */
-async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shadowMode = true } = {}) {
+async function loadActiveOfferBlocks(conn, phones, customerIds, now, { shadowMode = true } = {}) {
   const blockedPhones = new Set();
   const blockedCustomers = new Set();
-  const prefsByCustomer = new Map();
-  if (!phones.length) return { blockedPhones, blockedCustomers, prefsByCustomer };
-
+  if (!phones.length && !customerIds.length) return { blockedPhones, blockedCustomers };
   const cooldownCutoff = new Date(now.getTime() - COOLDOWN_DAYS * 86400000);
-  const cooldownStatuses = shadowMode
-    ? ['accepted', 'slot_taken', 'declined', 'shadow']
-    : ['accepted', 'slot_taken', 'declined'];
+  const cooldownStatuses = shadowMode ? ['accepted', 'slot_taken', 'declined', 'shadow'] : ['accepted', 'slot_taken', 'declined'];
   const recentOffers = await conn('cancel_autofill_offers')
     .where((q) => q.whereIn('phone_last10', phones).orWhereIn('customer_id', customerIds))
     .where((q) => q.whereIn('status', ['pending_send', 'sent'])
@@ -223,6 +217,14 @@ async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shado
     if (row.phone_last10) blockedPhones.add(row.phone_last10);
     if (row.customer_id) blockedCustomers.add(String(row.customer_id));
   }
+  return { blockedPhones, blockedCustomers };
+}
+
+/** Fail closed: DB errors on cooldown, open-offer, or preference reads propagate to abort the hook. */
+async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shadowMode = true } = {}) {
+  const { blockedPhones, blockedCustomers } = await loadActiveOfferBlocks(conn, phones, customerIds, now, { shadowMode });
+  const prefsByCustomer = new Map();
+  if (!phones.length) return { blockedPhones, blockedCustomers, prefsByCustomer };
 
   const openSmsOffers = await conn('sms_offers')
     .whereIn('phone_last10', phones)
@@ -238,7 +240,6 @@ async function loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shado
     prefsByCustomer.set(String(row.customer_id), row);
     if (row.sms_enabled === false) blockedCustomers.add(String(row.customer_id));
   }
-
   return { blockedPhones, blockedCustomers, prefsByCustomer };
 }
 
@@ -333,10 +334,9 @@ async function findCancellationFillCandidates(conn, cancelledVisit, slot, opts =
   const phones = [...new Set(preliminary.map((v) => v.phoneLast10))];
   const customerIds = [...new Set(preliminary.map((v) => String(v.row.customer_id)))];
   const { blockedPhones, blockedCustomers, prefsByCustomer } = await loadBlockedPhonesAndPrefs(conn, phones, customerIds, now, { shadowMode });
-  const visitProps = await loadProps(
-    conn,
-    preliminary.map((v) => ({ id: v.row.id, customer_id: v.row.customer_id, property_id: v.row.property_id })),
-  );
+  const visitProps = propertyTextsEnforced()
+    ? await loadProps(conn, preliminary.map((v) => ({ id: v.row.id, customer_id: v.row.customer_id, property_id: v.row.property_id })))
+    : new Map();
   const ctx = opts.ctx ?? await loadCtx(conn, slot.slotDate, techId, now);
   const today = etDateString(now);
 
@@ -350,51 +350,46 @@ async function findCancellationFillCandidates(conn, cancelledVisit, slot, opts =
   return pickTopDistinctByPhone(matched, maxOffers);
 }
 
-async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates }) {
+async function persistShadowCampaign(conn, { visit, slot, expiresAt, candidates, now = new Date() }) {
   return conn.transaction(async (trx) => {
+    const phones = candidates.map((c) => c.phoneLast10);
+    const customerIds = candidates.map((c) => c.customerId);
+    await lockAutofillKeys(trx, [
+      `tech:${visit.technician_id}:${slot.slotDate}`, `cust:${visit.customer_id}`,
+      ...phones.map((p) => `p:${p}`), ...customerIds.map((c) => `c:${c}`),
+    ]);
+    const recent = await findRecentBurstCancelIds(trx, visit, now);
+    if (recent.length >= 2) return { created: false, skipped: 'mass_or_series_cancel', campaignId: null, offerCount: 0 };
+    const { blockedPhones, blockedCustomers } = await loadActiveOfferBlocks(trx, phones, customerIds, now, { shadowMode: true });
+    const eligible = candidates.filter((c) => !blockedPhones.has(c.phoneLast10) && !blockedCustomers.has(c.customerId));
+
     const [campaign] = await trx('cancel_autofill_campaigns')
       .insert({
-        cancelled_service_id: visit.id,
-        technician_id: visit.technician_id,
-        slot_date: slot.slotDate,
-        slot_start: slot.slotStart,
-        slot_end: slot.slotEnd,
-        slot_duration_min: slot.durationMin,
-        mode: 'shadow',
-        status: candidates.length ? 'open' : 'skipped',
-        expires_at: expiresAt,
-        skip_reason: candidates.length ? null : 'no_eligible_candidates',
+        cancelled_service_id: visit.id, technician_id: visit.technician_id, slot_date: slot.slotDate,
+        slot_start: slot.slotStart, slot_end: slot.slotEnd, slot_duration_min: slot.durationMin,
+        mode: 'shadow', status: eligible.length ? 'open' : 'skipped', expires_at: expiresAt,
+        skip_reason: eligible.length ? null : 'no_eligible_candidates',
       })
-      .onConflict('cancelled_service_id')
-      .ignore()
-      .returning('id');
+      .onConflict('cancelled_service_id').ignore().returning('id');
     if (!campaign) return { created: false, campaignId: null, offerCount: 0 };
 
-    for (const cand of candidates) {
+    for (const cand of eligible) {
       await trx('cancel_autofill_offers').insert({
-        campaign_id: campaign.id,
-        customer_id: cand.customerId,
-        scheduled_service_id: cand.scheduledServiceId,
-        phone_last10: cand.phoneLast10,
-        offered_date: slot.slotDate,
-        offered_start: slot.slotStart,
-        offered_end: slot.slotEnd,
-        from_date: cand.fromDate,
-        from_start: cand.fromStart,
-        added_drive_min: cand.addedDriveMin,
-        visit_snapshot: JSON.stringify(cand.visitSnapshot),
-        status: 'shadow',
+        campaign_id: campaign.id, customer_id: cand.customerId, scheduled_service_id: cand.scheduledServiceId,
+        phone_last10: cand.phoneLast10, offered_date: slot.slotDate, offered_start: slot.slotStart, offered_end: slot.slotEnd,
+        from_date: cand.fromDate, from_start: cand.fromStart, added_drive_min: cand.addedDriveMin,
+        visit_snapshot: JSON.stringify(cand.visitSnapshot), status: 'shadow',
       });
     }
-    return { created: true, campaignId: campaign.id, offerCount: candidates.length };
+    return { created: true, campaignId: campaign.id, offerCount: eligible.length };
   });
 }
 
 async function evaluateCancellationEligibility(conn, jobId, now, deps) {
   const cols = [
     'id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes', 'status',
-    heldColumn(),
-  ].filter(Boolean);
+    ...heldColumn(),
+  ];
   const visit = await conn('scheduled_services').where({ id: jobId }).first(...cols);
   if (!visit || visit.status !== 'cancelled' || !visit.technician_id) return { skip: 'not_eligible_cancelled_visit' };
   if (rowIsHeld(visit)) return { skip: 'visit_was_held' };
@@ -431,8 +426,8 @@ async function onVisitCancelledForAutofill(jobId, { conn = db, now = new Date(),
     const check = await evaluateCancellationEligibility(conn, jobId, now, deps);
     if (check.skip) return { skipped: check.skip };
     const candidates = await (deps.findCandidates || findCancellationFillCandidates)(conn, check.visit, check.slot, { now, ctx: check.ctx, deps });
-    const persisted = await persistShadowCampaign(conn, { ...check, candidates });
-    if (!persisted.created) return { skipped: 'duplicate_campaign' };
+    const persisted = await persistShadowCampaign(conn, { ...check, candidates, now });
+    if (!persisted.created) return { skipped: persisted.skipped || 'duplicate_campaign' };
     logger.info(`[cancel-autofill] recorded shadow campaign ${persisted.campaignId} for slot ${check.slot.slotDate} ${check.slot.slotStart} (${persisted.offerCount} candidate(s))`);
     return { mode: 'shadow', campaignId: persisted.campaignId, offerCount: persisted.offerCount };
   } catch (err) {

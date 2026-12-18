@@ -31,10 +31,6 @@ jest.mock('../services/technician-eligibility', () => ({
 jest.mock('../services/scheduling/day-blocks', () => ({
   loadDayBlocks: jest.fn(async () => []),
 }));
-jest.mock('../services/visit-hold', () => ({
-  rowIsHeld: jest.fn((row) => Boolean(row?.held_at)),
-  heldColumn: jest.fn(() => 'held_at'),
-}));
 
 const featureGates = require('../config/feature-gates');
 const { analyzeGapCandidate } = require('../services/scheduling/gap-candidates');
@@ -42,7 +38,7 @@ const { shiftExcluding } = require('../services/technician-eligibility');
 const cancelAutofill = require('../services/cancel-autofill');
 
 function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
-  const state = { inserts: [], where: [] };
+  const state = { inserts: [], updates: [], where: [], firstArgs: [] };
   const chain = {
     _state: state,
     join: jest.fn(() => chain),
@@ -57,8 +53,15 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
     distinct: jest.fn(() => chain),
     select: jest.fn(() => chain),
     pluck: jest.fn(async () => rows),
-    first: jest.fn(async () => (Array.isArray(rows) ? rows[0] || null : rows)),
+    first: jest.fn(async (...args) => { state.firstArgs.push(args); return Array.isArray(rows) ? rows[0] || null : rows; }),
     count: jest.fn(() => ({ first: jest.fn(async () => ({ cnt: String(countVal) })) })),
+    update: jest.fn((payload) => {
+      state.updates.push(payload);
+      return {
+        returning: jest.fn(async () => returningRows ?? []),
+        then: (resolve, reject) => Promise.resolve(1).then(resolve, reject),
+      };
+    }),
     insert: jest.fn((payload) => {
       state.inserts.push(payload);
       return {
@@ -76,9 +79,18 @@ function makeChain(rows = [], { countVal = 0, returningRows = null } = {}) {
 }
 
 const origGate = process.env.GATE_CANCEL_AUTOFILL_SMS;
+const origHoldGate = process.env.GATE_VISIT_HOLD;
+const origPropScope = process.env.GATE_APP_PROPERTY_SCOPE;
+const origPropTexts = process.env.GATE_APP_PROPERTY_TEXTS;
 afterEach(() => {
   if (origGate === undefined) delete process.env.GATE_CANCEL_AUTOFILL_SMS;
   else process.env.GATE_CANCEL_AUTOFILL_SMS = origGate;
+  if (origHoldGate === undefined) delete process.env.GATE_VISIT_HOLD;
+  else process.env.GATE_VISIT_HOLD = origHoldGate;
+  if (origPropScope === undefined) delete process.env.GATE_APP_PROPERTY_SCOPE;
+  else process.env.GATE_APP_PROPERTY_SCOPE = origPropScope;
+  if (origPropTexts === undefined) delete process.env.GATE_APP_PROPERTY_TEXTS;
+  else process.env.GATE_APP_PROPERTY_TEXTS = origPropTexts;
   jest.clearAllMocks();
   analyzeGapCandidate.mockReset();
   shiftExcluding.mockReset();
@@ -126,14 +138,27 @@ describe('pure scheduling & copy rules', () => {
     expect(slot).toMatchObject({ slotDate: '2026-12-22', slotStart: '10:00', slotEnd: '10:30', durationMin: 30 });
   });
 
-  test('skips held visits whose cancellation did not free route time', async () => {
+  test('spreads real heldColumn() cleanly in both GATE_VISIT_HOLD off and on modes and skips held visits when on', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
-    const conn = jest.fn(() => makeChain([{
+    delete process.env.GATE_VISIT_HOLD;
+    const offVisit = makeChain([{
+      id: 'job-off', customer_id: 'cust-0', technician_id: 'tech-1',
+      scheduled_date: '2026-12-19', window_start: '09:00:00', window_end: '10:00:00',
+      estimated_duration_minutes: 60, status: 'cancelled', held_at: '2026-12-10T12:00:00Z',
+    }]);
+    await cancelAutofill.onVisitCancelledForAutofill('job-off', { conn: jest.fn(() => offVisit), now: new Date('2026-12-18T15:00:00.000Z') });
+    expect(offVisit._state.firstArgs[0].every((c) => typeof c === 'string')).toBe(true);
+    expect(offVisit._state.firstArgs[0]).not.toContain('held_at');
+
+    process.env.GATE_VISIT_HOLD = 'true';
+    const onVisit = makeChain([{
       id: 'job-held', customer_id: 'cust-0', technician_id: 'tech-1',
       scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
       estimated_duration_minutes: 60, status: 'cancelled', held_at: '2026-12-10T12:00:00Z',
-    }]));
-    const res = await cancelAutofill.onVisitCancelledForAutofill('job-held', { conn, now: new Date('2026-12-18T15:00:00.000Z') });
+    }]);
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-held', { conn: jest.fn(() => onVisit), now: new Date('2026-12-18T15:00:00.000Z') });
+    expect(onVisit._state.firstArgs[0].every((c) => typeof c === 'string')).toBe(true);
+    expect(onVisit._state.firstArgs[0]).toContain('held_at');
     expect(res).toEqual({ skipped: 'visit_was_held' });
   });
 
@@ -178,20 +203,26 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(res).toEqual({ skipped: 'inside_24h_cutoff' });
   });
 
-  test('skips mass/series cancellations (>=2 cancels in 5m on same tech-day or customer)', async () => {
+  test('skips mass/series cancellations (>=2 cancels in 5m) and invalidates any earlier burst campaign & offers', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'shadow';
+    const campCancel = makeChain([], { returningRows: [{ id: 'camp-earlier' }] });
+    const offerCancel = makeChain([]);
     const calls = [
       makeChain([{
-        id: 'job-1', customer_id: 'cust-0', technician_id: 'tech-1',
+        id: 'job-2', customer_id: 'cust-0', technician_id: 'tech-1',
         scheduled_date: '2026-12-22', window_start: '10:00:00', window_end: '11:00:00',
         estimated_duration_minutes: 60, status: 'cancelled',
       }]),
       makeChain(['job-1', 'job-2']), // 2 cancelled jobs in last 5 min
+      campCancel,
+      offerCancel,
     ];
     const conn = jest.fn(() => calls.shift());
     const now = new Date('2026-12-18T15:00:00.000Z');
-    const res = await cancelAutofill.onVisitCancelledForAutofill('job-1', { conn, now });
+    const res = await cancelAutofill.onVisitCancelledForAutofill('job-2', { conn, now });
     expect(res).toEqual({ skipped: 'mass_or_series_cancel' });
+    expect(campCancel._state.updates[0]).toMatchObject({ status: 'cancelled', skip_reason: 'mass_or_series_cancel' });
+    expect(offerCancel._state.updates[0]).toMatchObject({ status: 'cancelled', closed_reason: 'mass_or_series_cancel' });
   });
 
   test('enforces MAX_CAMPAIGNS_PER_TECH_DAY cap', async () => {
@@ -211,12 +242,15 @@ describe('onVisitCancelledForAutofill guards', () => {
     expect(res).toEqual({ skipped: 'tech_day_cap' });
   });
 
-  test('records shadow campaign & offers (max 3) and NEVER throws on DB errors', async () => {
+  test('records shadow campaign & offers under advisory phone locks, rechecks cooldown in trx, and NEVER throws on DB errors', async () => {
     process.env.GATE_CANCEL_AUTOFILL_SMS = 'live'; // Slice 1 still writes shadow only, zero sends
+    const burstRecheck = makeChain(['job-9']);
+    const cooldownRecheck = makeChain([{ phone_last10: '9415550222', customer_id: 'cust-2' }]); // concurrently claimed!
     const campInsert = makeChain([], { returningRows: [{ id: 'camp-99' }] });
     const offerInsert = makeChain([]);
-    const trxCalls = [campInsert, offerInsert];
+    const trxCalls = [burstRecheck, cooldownRecheck, campInsert, offerInsert];
     const trx = jest.fn(() => trxCalls.shift());
+    trx.raw = jest.fn(async () => ({}));
     const calls = [
       makeChain([{
         id: 'job-9', customer_id: 'cust-0', technician_id: 'tech-1',
@@ -235,14 +269,22 @@ describe('onVisitCancelledForAutofill guards', () => {
       now,
       deps: {
         isSlotWorkableAndOpen: jest.fn(async () => ({ ok: true })),
-        findCandidates: jest.fn(async () => [{
-          customerId: 'cust-1', scheduledServiceId: 'svc-1', phoneLast10: '9415550111',
-          fromDate: '2026-12-24', fromStart: '13:00', addedDriveMin: 6,
-          visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed' },
-        }]),
+        findCandidates: jest.fn(async () => [
+          {
+            customerId: 'cust-1', scheduledServiceId: 'svc-1', phoneLast10: '9415550111',
+            fromDate: '2026-12-24', fromStart: '13:00', addedDriveMin: 6,
+            visitSnapshot: { date: '2026-12-24', start: '13:00', end: '14:00', status: 'confirmed' },
+          },
+          {
+            customerId: 'cust-2', scheduledServiceId: 'svc-2', phoneLast10: '9415550222',
+            fromDate: '2026-12-24', fromStart: '14:00', addedDriveMin: 8,
+            visitSnapshot: { date: '2026-12-24', start: '14:00', end: '15:00', status: 'confirmed' },
+          },
+        ]),
       },
     });
     expect(res).toEqual({ mode: 'shadow', campaignId: 'camp-99', offerCount: 1 });
+    expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['p:9415550111']);
     expect(campInsert._state.inserts[0]).toMatchObject({ mode: 'shadow', status: 'open', slot_date: '2026-12-22', slot_start: '10:00' });
     expect(offerInsert._state.inserts[0]).toMatchObject({ campaign_id: 'camp-99', status: 'shadow', phone_last10: '9415550111' });
 
@@ -329,7 +371,7 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     expect(picked.map((p) => p.addedDriveMin)).toEqual([4, 8, 12]);
   });
 
-  test('excludes candidate when visit property override disables appointment_notify_primary', async () => {
+  test('honors propertyTextsEnforced gate: ignores property overrides when off, enforces when scope + texts gates are on', async () => {
     const slot = { slotDate: '2026-12-22', slotStart: '10:00', slotEnd: '11:00', startMin: 600, endMin: 660, durationMin: 60 };
     const cancelledVisit = { id: 'job-x', customer_id: 'cust-0', technician_id: 'tech-1' };
     const visits = [{
@@ -340,28 +382,49 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
         service: { id: 'v-prop', customer_id: 'cust-1', estimated_duration_minutes: 60, recurring_pattern: 'bimonthly' },
       },
     }];
-    const calls = [
-      makeChain([]),
-      makeChain([]),
-      makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true }]),
+    // Gates OFF: property true must NOT override account appointment_notify_primary=false, and loadVisitProperties isn't called.
+    delete process.env.GATE_APP_PROPERTY_SCOPE;
+    delete process.env.GATE_APP_PROPERTY_TEXTS;
+    const loadPropsSpy = jest.fn(async () => new Map([[
+      'v-prop',
+      { property: { id: 'prop-2', is_primary: false, active: true, relationship: 'rental_owned' }, row: { appointment_notify_primary: true } },
+    ]]));
+    const offCalls = [
+      makeChain([]), makeChain([]),
+      makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: false }]),
     ];
-    const conn = jest.fn(() => calls.shift());
-    const picked = await cancelAutofill.findCancellationFillCandidates(conn, cancelledVisit, slot, {
+    const pickedOff = await cancelAutofill.findCancellationFillCandidates(jest.fn(() => offCalls.shift()), cancelledVisit, slot, {
       now: new Date('2026-12-18T15:00:00.000Z'),
       deps: {
-        fillList: {
-          movableVisits: jest.fn(async () => ({ visits })),
-          fitInside: require('../services/day-replan/fill-list')._internals.fitInside,
-        },
+        fillList: { movableVisits: jest.fn(async () => ({ visits })), fitInside: require('../services/day-replan/fill-list')._internals.fitInside },
+        loadVisitProperties: loadPropsSpy,
+        loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, targetReturnMinutes: 1020, home: null, rampExtraMinutes: 0 })),
+        loadSuppressionState: jest.fn(async () => ({ suppressionLoaded: true, suppression: null })),
+      },
+    });
+    expect(loadPropsSpy).not.toHaveBeenCalled();
+    expect(pickedOff).toEqual([]);
+
+    // Gates ON: property appointment_notify_primary=false overrides account true and excludes candidate.
+    process.env.GATE_APP_PROPERTY_SCOPE = 'true';
+    process.env.GATE_APP_PROPERTY_TEXTS = 'true';
+    const onCalls = [
+      makeChain([]), makeChain([]),
+      makeChain([{ customer_id: 'cust-1', sms_enabled: true, appointment_notify_primary: true }]),
+    ];
+    const pickedOn = await cancelAutofill.findCancellationFillCandidates(jest.fn(() => onCalls.shift()), cancelledVisit, slot, {
+      now: new Date('2026-12-18T15:00:00.000Z'),
+      deps: {
+        fillList: { movableVisits: jest.fn(async () => ({ visits })), fitInside: require('../services/day-replan/fill-list')._internals.fitInside },
         loadVisitProperties: jest.fn(async () => new Map([[
           'v-prop',
-          { property: { id: 'prop-2', is_primary: false, active: true, relationship: 'rental' }, row: { appointment_notify_primary: false } },
+          { property: { id: 'prop-2', is_primary: false, active: true, relationship: 'rental_owned' }, row: { appointment_notify_primary: false } },
         ]])),
         loadDayRouteContext: jest.fn(async () => ({ stops: [], scheduleBlocks: [], departure: 480, targetReturnMinutes: 1020, home: null, rampExtraMinutes: 0 })),
         loadSuppressionState: jest.fn(async () => ({ suppressionLoaded: true, suppression: null })),
       },
     });
-    expect(picked).toEqual([]);
+    expect(pickedOn).toEqual([]);
   });
 
   test('rejects a placement whose modeled arrival/departure overruns the freed opening (fitInside)', async () => {
