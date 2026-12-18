@@ -760,10 +760,10 @@ describe('findCancellationFillCandidates filtering & ranking', () => {
     expect(campInsert._state.inserts[0]).toMatchObject({ status: 'skipped', skip_reason: 'no_eligible_candidates' });
   });
 
-  test('job-status invokes runCancelAutofillHook outside the terminal branch so cancelled -> confirmed restores invalidate campaigns', () => {
+  test('job-status invokes runCancelAutofillHook on both post-commit paths so cancelled -> confirmed restores invalidate campaigns', () => {
     const fs = require('fs');
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '../services/job-status.js'), 'utf8');
-    expect(src).toMatch(/runCancelAutofillHook\(jobId, fromStatus, toStatus, \{ suppressCancelAutofill, generation: cancelAutofillGeneration \}\);\s*\n\s*if \(\['cancelled', 'skipped', 'no_show'\]/);
+    expect(src.match(/runCancelAutofillHook\(jobId, fromStatus, toStatus, \{ suppressCancelAutofill, generation:/g)).toHaveLength(2);
   });
 });
